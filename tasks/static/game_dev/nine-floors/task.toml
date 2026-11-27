@@ -1,0 +1,72 @@
+schema_version = "1.4"
+artifacts = [{ source = "/app/game", destination = "game" }]
+
+[task]
+name = "abundant/swe-m2_game-development_nine-floors"
+description = "Build the interactions and complete nine-floor campaign for a deterministic, JIT-compiled JAX survival game."
+authors = [{ name = "Rundong Liu", email = "rundong@abundant.ai" }]
+
+[metadata]
+category = "game_dev"
+tags = ["game-development", "jax", "swe-marathon-2"]
+reward_type = "continuous"
+
+[agent]
+user = "agent"
+timeout_sec = 28800
+network_mode = "no-network"
+
+[environment]
+workdir = "/app/game"
+cpus = 8
+memory_mb = 16384
+storage_mb = 30720
+network_mode = "no-network"
+build_timeout_sec = 3600
+
+[environment.env]
+JAX_PLATFORMS = "cpu"
+JAX_DISABLE_JIT = "0"
+JAX_ENABLE_X64 = "0"
+JAX_THREEFRY_PARTITIONABLE = "0"
+JAX_DEFAULT_PRNG_IMPL = "threefry2x32"
+
+[verifier]
+user = "root"
+environment_mode = "separate"
+timeout_sec = 7200
+network_mode = "no-network"
+
+[verifier.environment]
+workdir = "/app/game"
+cpus = 12
+memory_mb = 131072
+storage_mb = 204800
+gpus = 1
+gpu_types = ["H100"]
+build_timeout_sec = 10800
+network_mode = "no-network"
+
+[metadata.task_rating]
+schema_version = 1
+status = "rated"
+scale_max = 5
+stage = "implementation"
+rated_at = "2026-11-27T04:24:34Z"
+source_ref = "sha256:0cd2eb63387cae4255d50c51983cefe442a47b61b29dc882e852d11d500b68da"
+harbor_report = "experiment/reviews/nine-floors-ship-check/check_report.json"
+rubric_sha256 = "5fcba0cf139695f1ed5390085b37ed71d64023ea2ae6c44d340dea7e7e31db70"
+
+[metadata.task_rating.scores]
+novelty = 3
+verifiability = 4
+realism = 4
+difficulty = 4
+initial_feasibility = 3
+
+[metadata.task_rating.confidence]
+novelty = "medium"
+verifiability = "high"
+realism = "high"
+difficulty = "medium"
+initial_feasibility = "medium"
