@@ -1,7 +1,6 @@
 {
  "format": "qa-play/1",
  "name": "people.jump_climb_vault/plaza",
- "template": "people.jump_climb_vault",
  "about": "On the plaza: a jump from standing; walking into a 1.2 m and a 2.2 m ledge and pressing jump; running at a 0.8 m barrier and pressing jump 1.2 m before it; then standing 2 m in front of a wall with the camera behind it, turning the camera and backing towards the wall. QA reads the bones every tick and checks them against each prop.",
  "rules": ["FT-3", "FT-4", "FT-5", "CM-4"],
  "role": "solo",

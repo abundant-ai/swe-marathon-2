@@ -1,7 +1,6 @@
 {
  "format": "qa-play/1",
  "name": "alert.death/during-alert",
- "template": "alert.death",
  "about": "On the plaza with traffic and people set to none. The player, holding a pistol, 30 armour and $180, punches a tourist with a police officer watching from 25 m (level 1); two seconds later the player's health is set to 0.",
  "rules": ["AL-10"],
  "role": "solo",

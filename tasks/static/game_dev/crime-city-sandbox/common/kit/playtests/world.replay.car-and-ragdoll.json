@@ -1,7 +1,6 @@
 {
  "format": "qa-play/1",
  "name": "world.replay/car-and-ragdoll",
- "template": "world.replay",
  "about": "One input timeline played twice, the second time with a pause between ticks: the player drives a sedan at 30 km/h into a person standing in the lane, who goes limp and is thrown. Traffic and people set to none. The game does the same thing tick for tick, the car and the ragdoll's bones included.",
  "rules": ["AC-15", "AC-17", "FT-9"],
  "role": "solo",

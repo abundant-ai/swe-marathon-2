@@ -6,7 +6,6 @@ explicit, so it runs the same way without whatever produced it:
     {
       "format": "qa-play/1",
       "name": "world.replay/two-paces",
-      "template": "world.replay",
       "rules": ["AC-15", "AC-17"],
       "role": "solo",
       "args": ["--role=solo", "--variation=4", "--save-dir={save_dir}"],
@@ -123,8 +122,8 @@ class Play:
     """A validated play.
 
     Attributes:
-        name: Unique name, "<template>/<label>".
-        template: The check family this play belongs to.
+        name: Unique name, "<group>/<label>".
+        template: The group of plays it belongs to: the part of its name before the slash.
         rules: Design rule ids it exercises.
         role: "solo", "server" or "client".
         args: Game arguments (may contain {save_dir} and {home}).
@@ -298,7 +297,7 @@ def parse_play(obj: object) -> Play:
     """
     if not isinstance(obj, dict) or obj.get("format") != FORMAT:
         raise PlayError(f"not a {FORMAT} play")
-    for key in ("name", "template", "role", "steps"):
+    for key in ("name", "role", "steps"):
         if key not in obj:
             raise PlayError(f"missing {key!r}")
     mode = obj.get("mode", "lockstep")
@@ -333,7 +332,7 @@ def parse_play(obj: object) -> Play:
         raise PlayError("expect must be a list of {id, check, ...}")
     return Play(
         name=str(obj["name"]),
-        template=str(obj["template"]),
+        template=str(obj.get("template") or str(obj["name"]).split("/")[0]),
         rules=tuple(obj.get("rules", [])),
         role=str(obj["role"]),
         args=tuple(str(a) for a in obj.get("args", [])),

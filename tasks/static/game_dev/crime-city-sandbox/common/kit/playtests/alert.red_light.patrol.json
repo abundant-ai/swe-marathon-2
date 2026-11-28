@@ -1,7 +1,6 @@
 {
  "format": "qa-play/1",
  "name": "alert.red_light/patrol",
- "template": "alert.red_light",
  "about": "Morning, traffic and people set to none. The player drives south on the arterial into j_34 against its red light, with a police officer standing on the corner beside the stop line; then drives on 120 m and stops. Police respond to level 1.",
  "rules": ["AL-2", "AL-6", "AL-7"],
  "role": "solo",

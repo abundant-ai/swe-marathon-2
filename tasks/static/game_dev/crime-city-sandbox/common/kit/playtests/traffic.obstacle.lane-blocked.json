@@ -1,7 +1,6 @@
 {
  "format": "qa-play/1",
  "name": "traffic.obstacle/lane-blocked",
- "template": "traffic.obstacle",
  "about": "Traffic and people set to none. Three cars driven by commuters each meet something standing in their lane: a barrier across the eastbound arterial's right lane 62 m ahead, a person standing in the westbound right lane, and a van parked in the southbound right lane. Each car stops before it and never touches it.",
  "rules": ["TR-12", "TR-16"],
  "role": "solo",

@@ -1,7 +1,6 @@
 {
  "format": "qa-play/1",
  "name": "alert.escape/hide",
- "template": "alert.escape",
  "about": "On the plaza with traffic and people set to none and no police about. The player punches a tourist with only a shopper watching; once the shopper's call raises the level to 1, the player is put indoors far away and waits. After a world reset the same again, but before hiding the player stands 5 s on a sidewalk with a police officer watching from 20 m, then is put indoors far from there.",
  "rules": ["AL-11"],
  "role": "solo",

@@ -1,7 +1,6 @@
 {
  "format": "qa-play/1",
  "name": "people.vehicle_entry/sedan",
- "template": "people.vehicle_entry",
  "about": "A sedan parked on the north-south arterial, traffic and people set to none. The player stands 2.4 m to the right of its centre line, level with the front seats, presses interact, sits in the seat whose door is nearest, then presses interact to get out. Then the same 2.4 m to the left, and this time drives 3 s and stops before getting out. QA reads the seat points (seat, door and wheel, in world space) every tick: the walk passes within 1.0 m of the door, the player is seated 1.0-4.0 s after interact, the hips stay within 0.35 m of the seat point and a driver's hands within 0.30 m of the wheel point, getting out takes 1.0-3.0 s and ends within 2.5 m of the door (horizontally), and while driving the camera keeps 5.0-10.0 m from the sedan with the hips in the middle of the view.",
  "rules": ["FT-10", "AC-6", "CM-1", "IN-2"],
  "role": "solo",

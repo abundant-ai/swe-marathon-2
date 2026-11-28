@@ -1,7 +1,6 @@
 {
  "format": "qa-play/1",
  "name": "vehicle.crash/barrier",
- "template": "vehicle.crash",
  "about": "Damage. A sedan already at damage 0.15 coasts from 45 km/h into a wall across the east-west arterial: the damage rises by 0.004 * (dv - 8) within 25% and, the impact being 25 km/h or more with the damage at 0.25 or above, a part comes off within 0.5 s. A sedan at damage 0.78 gets at most 10 km/h from full throttle. A sedan put on the plaza at damage 0.85 burns and explodes 8-12 s later, leaving a wreck at 1.0: a man 2 m from it dies, the player 4.5 m away loses 50 health and goes limp, and a parked sedan 5 m away is pushed at least 0.3 m off and takes 0.30 damage. Last, the player drives a sedan at 30 km/h into a man standing in the lane 35 m ahead: he goes limp within 0.2 s and, if he lives, gets up. Traffic and people are set to none.",
  "rules": ["VH-3", "VH-4", "VH-5", "VH-6", "FT-9", "AC-10"],
  "role": "solo",

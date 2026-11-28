@@ -1,7 +1,6 @@
 {
  "format": "qa-play/1",
  "name": "traffic.panic_horn/sidewalk-and-horn",
- "template": "traffic.panic_horn",
  "about": "Traffic and people set to none. The player drives a sedan along a sidewalk at 30 km/h towards two people standing on it, 40 m and 52 m ahead: each steps out of its path before it comes, and the car never touches them. Then the player waits in an arterial lane with a person standing in it 15 m ahead and sounds the horn: the person is out of the lane within 3 s. Last, standing on the plaza block's south sidewalk with people along it 6-24 m either side, the player fires a pistol round towards the street: they run.",
  "rules": ["TR-13", "TR-14"],
  "role": "solo",

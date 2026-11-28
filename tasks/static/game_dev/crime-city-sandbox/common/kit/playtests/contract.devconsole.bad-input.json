@@ -1,7 +1,6 @@
 {
  "format": "qa-play/1",
  "name": "contract.devconsole/bad-input",
- "template": "contract.devconsole",
  "about": "Commands with mistakes in them: an unknown command, wrong types, values out of range. Every answer keeps the contract's form, nothing changes, and the game goes on.",
  "rules": ["AC-2", "EC-4"],
  "role": "solo",

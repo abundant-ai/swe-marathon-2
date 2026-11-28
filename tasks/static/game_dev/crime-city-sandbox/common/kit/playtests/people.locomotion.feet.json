@@ -1,7 +1,6 @@
 {
  "format": "qa-play/1",
  "name": "people.locomotion/feet",
- "template": "people.locomotion",
  "about": "Walking, running and sprinting on the plaza, the feet are planted: steps alternate between the feet, and a planted toe barely slides. A stance is a run of samples with the toe within 0.04 m of its lowest height; slide is measured over its middle 60%.",
  "rules": ["FT-2"],
  "role": "solo",

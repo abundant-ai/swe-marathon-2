@@ -1,7 +1,6 @@
 {
  "format": "qa-play/1",
  "name": "combat.cover_firefight/low-wall",
- "template": "combat.cover_firefight",
  "about": "On the plaza with traffic and people set to none. Two armed hostile people stand 20 m beyond a low wall (2.0 x 1.1 x 0.5 m); the player stands 1.4 m behind it. The game is played twice from that start: first the player stays standing in the open for 15 s, then (the game started again) the player takes cover behind the wall and stays there for the same 15 s, health and armour topped up every 3 s both times. In cover the player leans out and fires, wounds one attacker below 30 health and shoots the other dead. Then, after a world reset, a person behind a wall and one behind a parked van are shot at.",
  "rules": ["FT-12", "CB-6", "CB-7", "CB-8", "CB-9", "FT-9"],
  "role": "solo",

@@ -1,7 +1,6 @@
 {
  "format": "qa-play/1",
  "name": "contract.devconsole/new-game",
- "template": "contract.devconsole",
  "about": "--role=solo starts a new game: lead_1 at the Downtown safehouse at 08:00 in clear weather, with $500, fists only, 100 health, no armour, and D1 the only mission offered.",
  "rules": ["AC-1", "EC-1", "CA-3", "MS-12", "UI-6"],
  "role": "solo",

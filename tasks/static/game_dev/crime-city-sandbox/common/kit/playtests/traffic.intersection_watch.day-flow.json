@@ -1,7 +1,6 @@
 {
  "format": "qa-play/1",
  "name": "traffic.intersection_watch/day-flow",
- "template": "traffic.intersection_watch",
  "about": "Three minutes of a weekday morning at Downtown's busiest signalised junction (j_34, four arterials), after a minute for the streets to settle. The player stands on the corner of approach 0 and watches. QA counts the moving vehicles and the people on foot within 150 m once a second, watches every stop line, lane, crosswalk and sidewalk within 75 m of the junction, and reads every vehicle's collision boxes and the hips of the drivers nearest the player.",
  "rules": ["TR-1", "TR-5", "TR-7", "TR-9", "TR-10", "TR-11", "TR-12", "TR-15", "TR-16"],
  "role": "solo",

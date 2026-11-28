@@ -1,7 +1,6 @@
 {
  "format": "qa-play/1",
  "name": "alert.arrest/standing",
- "template": "alert.arrest",
  "about": "On the plaza with traffic and people set to none. The player, holding a pistol and $1,200, punches a tourist with a police officer watching from 3.0 m (level 1) and stands still for 6 s; then the player is put 1.0 m from the officer and stands still.",
  "rules": ["AL-9", "CB-10"],
  "role": "solo",

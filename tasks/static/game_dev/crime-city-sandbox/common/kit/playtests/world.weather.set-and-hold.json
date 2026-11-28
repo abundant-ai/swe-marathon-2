@@ -1,7 +1,6 @@
 {
  "format": "qa-play/1",
  "name": "world.weather/set-and-hold",
- "template": "world.weather",
  "about": "Weather changes only when set, and the state report says which it is.",
  "rules": ["WD-14"],
  "role": "solo",

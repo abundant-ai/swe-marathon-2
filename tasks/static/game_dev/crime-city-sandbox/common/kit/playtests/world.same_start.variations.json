@@ -1,7 +1,6 @@
 {
  "format": "qa-play/1",
  "name": "world.same_start/variations",
- "template": "world.same_start",
  "about": "The same variation gives the same starting population and another variation another one; --variation=7 starts the population world.reset builds for 7.",
  "rules": ["AC-16", "AC-1"],
  "role": "solo",

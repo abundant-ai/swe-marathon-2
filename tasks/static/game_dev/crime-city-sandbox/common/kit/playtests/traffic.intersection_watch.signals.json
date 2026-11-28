@@ -1,7 +1,6 @@
 {
  "format": "qa-play/1",
  "name": "traffic.intersection_watch/signals",
- "template": "traffic.intersection_watch",
  "about": "Downtown's signals after a world reset: every signalised approach and every crosswalk with walk signals has its signal entity, and for 77 s (a full cycle of the longest program) every signal shows its plan program's state within one tick.",
  "rules": ["TR-4", "AC-7"],
  "role": "solo",

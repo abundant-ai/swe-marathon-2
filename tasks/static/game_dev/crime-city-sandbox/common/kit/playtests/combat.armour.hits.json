@@ -1,7 +1,6 @@
 {
  "format": "qa-play/1",
  "name": "combat.armour/hits",
- "template": "combat.armour",
  "about": "On the plaza with traffic and people set to none. The player stands with 40 armour and 100 health; an armed hostile person 12 m away fires at the player until the player falls. Every hit's split between armour and health is read from its damaged event.",
  "rules": ["CB-5", "CB-9"],
  "role": "solo",

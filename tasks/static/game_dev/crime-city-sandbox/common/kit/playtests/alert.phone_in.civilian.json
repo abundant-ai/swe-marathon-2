@@ -1,7 +1,6 @@
 {
  "format": "qa-play/1",
  "name": "alert.phone_in/civilian",
- "template": "alert.phone_in",
  "about": "On the plaza with traffic and people set to none and no police about. The player punches a tourist while a shopper watches from 12 m: the shopper phones it in. After a world reset, the player punches another tourist with a second shopper watching, then shoots both dead within 10 s: nobody is left to phone it in.",
  "rules": ["AL-1", "AL-2"],
  "role": "solo",

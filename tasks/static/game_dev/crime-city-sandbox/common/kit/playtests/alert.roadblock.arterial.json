@@ -1,7 +1,6 @@
 {
  "format": "qa-play/1",
  "name": "alert.roadblock/arterial",
- "template": "alert.roadblock",
  "about": "Morning, traffic and people set to none. At the west end of the long east-west arterial, the player shoots a police officer standing 10 m away (level 3), is put in a sedan on the arterial's eastbound lane 10 s later and drives east at 15 km/h for 100 s.",
  "rules": ["AL-8", "CB-10"],
  "role": "solo",

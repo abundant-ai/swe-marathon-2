@@ -1,7 +1,6 @@
 {
  "format": "qa-play/1",
  "name": "alert.crime_table/on-foot",
- "template": "alert.crime_table",
  "about": "On the plaza with traffic and people set to none, a police officer stands 14 m ahead of the player, watching. The player punches a tourist standing in front of them (assault), then shoots a second tourist 10 m away dead with the pistol (a burst of shots fired, an assault and a murder).",
  "rules": ["AL-1", "AL-2", "AL-4"],
  "role": "solo",

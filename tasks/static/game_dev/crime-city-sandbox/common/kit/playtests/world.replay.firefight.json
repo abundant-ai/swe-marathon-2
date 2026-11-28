@@ -1,7 +1,6 @@
 {
  "format": "qa-play/1",
  "name": "world.replay/firefight",
- "template": "world.replay",
  "about": "One input timeline played twice, the second time with a pause between ticks: on the plaza, traffic and people set to none, the player with a pistol and full armour trades fire for 10 s with two hostile enforcers 20 m away, each beside a low wall. The game does the same thing tick for tick, every shot, hit and miss included.",
  "rules": ["AC-17", "CB-9"],
  "role": "solo",

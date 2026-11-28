@@ -1,7 +1,6 @@
 {
  "format": "qa-play/1",
  "name": "people.locomotion/camera",
- "template": "people.locomotion",
  "about": "On foot on the plaza: the camera's distance from the head and where the hips sit in the view while the player stands, turns the camera, tilts it up and down, and walks; how fast look_right turns it; and that move_forward follows the camera.",
  "rules": ["CM-1", "CM-2", "CM-3"],
  "role": "solo",

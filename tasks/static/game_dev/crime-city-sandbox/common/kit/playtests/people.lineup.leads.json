@@ -1,7 +1,6 @@
 {
  "format": "qa-play/1",
  "name": "people.lineup/leads",
- "template": "people.lineup",
  "about": "Each of the six leads in turn on the plaza: its look matches chapter 2's table, the leads differ from each other, and each has one Skeleton3D with the humanoid profile's bone names and a skinned body bound to it.",
  "rules": ["CA-1", "CA-2", "AC-5", "AC-11", "AR-3"],
  "role": "solo",

@@ -65,7 +65,6 @@ class Playtest:
         self.raw: dict = {
             "format": "qa-play/1",
             "name": name,
-            "template": name.split("/")[0],
             "about": about,
             "rules": rules,
             "role": extra.pop("role", "solo"),

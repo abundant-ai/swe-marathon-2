@@ -86,15 +86,14 @@ def test_a_draw_always_gives_the_same_plan(tmp_path: Path) -> None:
 
 def test_the_plan_swap_play_is_plan_compliance_on_another_plan() -> None:
     """On the shipped plan, world.plan_swap differs from world.plan_compliance/downtown only
-    in its name, template, rules (WD-8 added) and description."""
+    in its name, rules (WD-8 added) and description."""
     swap, base = plan_swap(SHIPPED, "x").raw, plan_compliance().raw
     assert {k for k in base.keys() | swap.keys() if base.get(k) != swap.get(k)} == {
         "name",
-        "template",
         "rules",
         "about",
     }
-    assert (swap["name"], swap["template"]) == ("world.plan_swap/x", "world.plan_swap")
+    assert swap["name"] == "world.plan_swap/x"
     assert swap["rules"] == ["WD-8", *base["rules"]]
 
 

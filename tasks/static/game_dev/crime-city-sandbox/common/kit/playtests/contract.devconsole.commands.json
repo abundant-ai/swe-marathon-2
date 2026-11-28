@@ -1,7 +1,6 @@
 {
  "format": "qa-play/1",
  "name": "contract.devconsole/commands",
- "template": "contract.devconsole",
  "about": "Each DevConsole command does what chapter 17 says, at once, with the events it causes.",
  "rules": ["AC-3", "AC-13", "AC-14", "EC-4", "MS-12"],
  "role": "solo",

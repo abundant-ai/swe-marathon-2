@@ -1,7 +1,6 @@
 {
  "format": "qa-play/1",
  "name": "people.locomotion/paces",
- "template": "people.locomotion",
  "about": "On the level plaza the player walks, runs and sprints: QA presses move_forward at different strengths (and sprint), lets each gait settle for 1.5 s, and measures the horizontal speed of the hips over the next second.",
  "rules": ["FT-1", "IN-2"],
  "role": "solo",

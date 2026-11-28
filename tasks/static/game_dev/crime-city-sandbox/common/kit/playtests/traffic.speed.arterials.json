@@ -1,7 +1,6 @@
 {
  "format": "qa-play/1",
  "name": "traffic.speed/arterials",
- "template": "traffic.speed",
  "about": "Two minutes of morning traffic around j_34, with four more cars sent from the start of the long arterial lanes nearby. Every NPC vehicle on the lanes within 130 m keeps to its lane's limit plus 10% (50 km/h on the arterials, 40 km/h on the streets): its speed over every 6 ticks stays at or under 55 and 44 km/h.",
  "rules": ["TR-8"],
  "role": "solo",

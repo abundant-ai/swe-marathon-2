@@ -1,7 +1,6 @@
 {
  "format": "qa-play/1",
  "name": "combat.crew_hostility/turf",
- "template": "combat.crew_hostility",
  "about": "On the parking lot inside turf_crew_a, with traffic and people set to none. Two crew_a lookouts and four enforcers stand guard 20-28 m in front of the player, a low wall (2.0 x 1.1 x 0.5 m) 4-5 m behind each enforcer. The player raises a pistol and keeps aiming: after 5 s the crew turns hostile, the lookouts run off and the enforcers take cover and fire. After a world reset the same crew stands again, and the player punches a lookout: the whole crew turns hostile.",
  "rules": ["CB-9", "AC-5"],
  "role": "solo",

@@ -85,7 +85,7 @@ def manifest(work: Path) -> Path:
     instances, counts = [], {}
     for path in sorted(PLAYTESTS.glob("*.json")):
         play = json.loads(path.read_text())
-        fam = FAMILY[play["template"]]
+        fam = FAMILY[play.get("template") or play["name"].split("/")[0]]
         shutil.copy2(path, folder / "plays" / path.name)
         instances.append({"file": f"plays/{path.name}", "family": fam})
         counts[fam] = counts.get(fam, 0) + 1

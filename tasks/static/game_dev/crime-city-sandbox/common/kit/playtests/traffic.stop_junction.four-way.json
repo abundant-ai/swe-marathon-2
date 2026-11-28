@@ -1,7 +1,6 @@
 {
  "format": "qa-play/1",
  "name": "traffic.stop_junction/four-way",
- "template": "traffic.stop_junction",
  "about": "Three minutes at the all-way stop j_45 (four streets, downtown_core, morning), with the city's traffic and people about. QA also sends cars at it, each driven by a commuter from 30 m before a stop line: four at once, then two on neighbouring approaches at once, then two 3 s apart, then four 1 s apart. Every NPC vehicle stops within 4 m before its line, goes in order of arrival (the one on the right first when two arrive within 1.0 s), no two on crossing paths are in the box at once, none waits over 30 s, and people start across a crosswalk only with no vehicle within 15 m coming towards it.",
  "rules": ["TR-6", "TR-10", "TR-16"],
  "role": "solo",

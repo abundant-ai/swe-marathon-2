@@ -1,7 +1,6 @@
 {
  "format": "qa-play/1",
  "name": "world.plan_compliance/downtown",
- "template": "world.plan_compliance",
  "about": "QA casts rays over the whole of Downtown: along every lane and sidewalk, across every crosswalk, over every parcel, through every door and room, and down onto every point of interest. What they hit has the plan's heights and the surface tags of chapter 17.",
  "rules": ["WD-1", "WD-2", "WD-3", "WD-4", "WD-5", "AC-8"],
  "role": "solo",
