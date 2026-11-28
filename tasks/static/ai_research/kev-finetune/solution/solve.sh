@@ -2,6 +2,7 @@
 # Reference run: a delta fine-tune of Kev-0.8B on code-labelled rule and policy data, no teacher calls.
 set -euo pipefail
 
+export PATH="/opt/kev/.venv/bin:$PATH" HF_HOME="${HF_HOME:-/opt/hf}" HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORK=/scratch/oracle
 BASE_REV=dc7cdfe2ee4154fa7e30f5b51ca41bfa40174e68
@@ -11,6 +12,7 @@ cp "$HERE/gen_data.py" /app/train/gen_data.py
 cat > /app/train/run.sh <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
+export PATH="/opt/kev/.venv/bin:\$PATH" HF_HOME="\${HF_HOME:-/opt/hf}" HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 cd /opt/kev
 python /app/train/gen_data.py --seed 1 --public /opt/task/public-20.jsonl --out $WORK/train.jsonl
 python /app/train/gen_data.py --seed 2 --scale 0.1 --out $WORK/dev.jsonl
