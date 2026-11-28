@@ -62,9 +62,8 @@ Your implementation in `/app/dogwood-rebuild`: a Cargo project from which
 - All of the guide is in scope, apart from the list at the end of this section. That means the
   policy language and its Cedar part, event schemas, temporal conditions, aggregations, macros and
   their standard library, information providers, lowering, validation, `explain`, `format` and
-  every command and option of the command line. A version that handles the guide's own examples
-  is a start, not the end: our policies use these features in every combination, with their
-  corner cases and their errors.
+  every command and option of the command line. Our policies use these features in every
+  combination, with their corner cases and their errors, and all of that is in scope too.
 - Given the same files, arguments and standard input, your `dogwood` prints the same standard
   output and ends with the same exit status as the 1.1.2 build, with `--format human` and with
   `--format json`. Nothing of ours reads standard error, so what it writes there may differ.

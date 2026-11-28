@@ -51,7 +51,7 @@ prints:
   `cargo` is already set up to use. The registry holds the Cedar crates at 4.14.0, the Cedar
   release that 1.2.0 uses, and the other libraries our team has approved. No Dogwood crate is
   available. We maintain this tool in Rust next to the rest of our authorization code, so write it
-  in Rust. Python 3 is installed as well, for any scripts of your own.
+  in Rust. Python 3 is installed as well.
 
 ## What to deliver
 
@@ -64,8 +64,8 @@ Your implementation in `/app/dogwood-rebuild`: a Cargo project from which
   - lowering, validation, `explain` and `format`;
   - every command and option of the command line.
 
-  A version that handles the guide's own examples is a start, not the end: our policies use these
-  features in every combination, with their corner cases and their errors.
+  Our policies use these features in every combination, with their corner cases and their
+  errors, and all of that is in scope too.
 - Our tools read standard output, with `--format human` and with `--format json`, and the exit
   status. Nothing of ours reads standard error, so what yours writes there is up to you.
 - In `--format json` output, layout and the order of keys inside an object do not matter. The
@@ -87,7 +87,7 @@ Your implementation in `/app/dogwood-rebuild`: a Cargo project from which
     cores and 8 GB of memory, and give the build 20 minutes;
   - everything the build needs, apart from the toolchain and the registry, must be inside the
     directory. The built `dogwood` is then installed on its own, so it must not read anything from
-    the project when it runs: build what it needs into it.
+    the project when it runs.
 - Your `dogwood` must not call the 1.2.0 build. It replaces it, and will run where that build is
   not installed.
 - Our CI starts every `dogwood` the same way:

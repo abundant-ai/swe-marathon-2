@@ -384,6 +384,11 @@ re-sizes the difficulty (the twelfth), and applies the lever the panel then chos
 
   Each template cites the guide sentences that decide it, and the release build agrees on all
   306 bundles.
+- **Requirements, not steps (owner rule, before QA round 2):** the brief and the docs were
+  checked for implementation guidance. Three phrases of the brief were advice and are gone: a
+  "start, not the end" remark about the guide's examples (now a plain scope sentence), "build
+  what it needs into it", and "for any scripts of your own". Every graded rule is still stated.
+  The guide edits add only statements of what the build does, and no step or tip.
 - **Should-fixes:** a slower recording with a digest; a provenance reason in the brief; a static
   release build; root-only kills and `lchown`; opaque case names and per-case files; the horizon
   stated; non-UTF-8 inputs; every grading through a copy of the delivery path.
