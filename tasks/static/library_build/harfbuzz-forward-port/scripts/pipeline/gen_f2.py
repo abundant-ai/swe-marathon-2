@@ -157,7 +157,10 @@ def _u12_font(
     for g in (alt_bt, alt_la, lig):
         glyphs.append((g, 0, "below"))
         marks.append(g)
-    m = lambda cp: f"m{cp:04X}"
+
+    def m(cp: int) -> str:
+        return f"m{cp:04X}"
+
     fea = f"languagesystem DFLT dflt;\nlanguagesystem {script} dflt;\n"
     fea += _gdef(bases, [], marks)
     fea += f"@F_BT = [{m(a_bt)} {m(b_bt)}];\n@F_LA = [{m(a_la)} {m(b_la)}];\n@F_LG = [{m(a_lg)} {m(b_lg)}];\n"
