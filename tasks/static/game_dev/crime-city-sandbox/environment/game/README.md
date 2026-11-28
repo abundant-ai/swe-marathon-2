@@ -21,12 +21,9 @@ world plans are in `/app/design` (`GDD.md`, `plan/`). Our QA kit and its playtes
 
 ## The art library
 
-Every asset's `.import` file sets its import options explicitly. Textures are VRAM-compressed
-with mipmaps and never wait for the editor's "detect 3D" step, which headless imports skip.
-`humanoid_bone_map.tres` maps the library's bone names to Godot's humanoid profile, and the
-bodies, the hair and both animation files import through it. So the body scenes come with a
-`Skeleton3D` that uses the profile's bone names (design document, AC-5), and the clips target
-the same names. Keep these files, or replace them with your own.
+Every asset's `.import` file sets its import options explicitly. The bodies, the hair and both
+animation files import with the humanoid profile's bone names (`humanoid_bone_map.tres`; design
+document, AC-5). Keep these files, or replace them with your own.
 
 Release builds take the vendor library as we ship it: only the `.import` and `.tres` files under
 `assets/vendor/` carry over from your project. Put the meshes, materials and scenes you make under

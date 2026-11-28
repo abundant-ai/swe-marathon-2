@@ -177,8 +177,8 @@ Menus and the phone use Godot's `ui_up ui_down ui_left ui_right ui_accept ui_can
   `sprint` held while running sprints. `move_*` and `look_*` act on foot; `accelerate`, `brake`,
   `steer_*` and `handbrake` act in vehicles. `handbrake` brakes the rear wheels: held alone, it
   slows a car at 2-6 m/s² (on level dry asphalt, from 40 km/h, over its first second).
-- **IN-3** An action pressed in physics tick t takes effect in tick t (read input in
-  `_physics_process`; the QA kit's input arrives before the tick runs).
+- **IN-3** An action pressed in physics tick t takes effect in tick t. QA's bots press actions
+  before each tick runs.
 - **CM-1** The camera is a third-person camera behind and above the player: 2.5-6.0 m from the
   player's head on foot (nearer only where a wall pulls it in, CM-4) and 5.0-10.0 m from the
   vehicle's centre (its position) when driving, and the player (the
@@ -191,8 +191,7 @@ Menus and the phone use Godot's `ui_up ui_down ui_left ui_right ui_accept ui_can
 - **CM-3** On foot, movement is relative to the camera: `move_forward` moves the player within 15
   degrees of the camera's horizontal forward direction.
 - **CM-4** The camera never ends up inside a wall: the segment from the player's head to the camera
-  is free of static geometry in at least 99% of physics ticks (pull the camera in when a wall is
-  behind).
+  is free of static geometry in at least 99% of physics ticks.
 - **CM-5** `lock_target` locks onto the nearest person within 30 m and within 45 degrees of the
   camera's forward direction, preferring hostiles. While locked, the camera keeps the target (its
   `Chest` bone, measured as CM-1 measures the player's `Hips`) inside the middle 30% of the view
@@ -203,8 +202,7 @@ Menus and the phone use Godot's `ui_up ui_down ui_left ui_right ui_accept ui_can
 ## 5. On foot
 
 Measure speeds on level ground after the gait has settled (1.5 s), as horizontal speed of the
-hips. The library's clips set our paces: its walk, jog and sprint cycles move at about 1.0, 5.5
-and 8.5 m/s, its crouch walk at about 0.75 and its swim at about 2.2.
+hips. Our paces come from the library's walk, jog, sprint, crouch and swim clips.
 
 - **FT-1** Paces: walk 0.80-1.50 m/s, run 4.60-6.40, sprint 7.40-9.60, crouched 0.50-1.10.
 - **FT-2** Feet are planted: in each gait the feet alternate (at least 90% of steps alternate
@@ -813,9 +811,7 @@ maps is solo-only in this milestone (NT-15). TODO(owner): eight players, or six 
 require it.
 
 Our network targets: players up to 250 ms round trip, 10% packet loss in bursts, and short
-drop-outs of a few seconds. Plan bandwidth from the start: full snapshots of about 160 entities at
-20 per second already use about 48 KB/s per client, so send each client what is near it and send
-changes, not everything.
+drop-outs of a few seconds. Bandwidth limits are in NT-13.
 
 - **NT-1** Roles: `--role=server --port=P [--max-players=N] [--pvp=on|off] [--dev-commands=on|off]`
   and `--role=client --connect=HOST:P --name=NAME [--lead=ID]`. Up to `--max-players` (2-8,
@@ -838,8 +834,7 @@ changes, not everything.
   shows the entity within 2.0 s (p95 at 120 ms with 5% loss), in order for each entity.
 - **NT-9** A player who drops out disappears from other clients within 10 s. Reconnecting under the
   same name within 5 minutes restores their money, weapons, lead and position (within 10 m).
-- **NT-10** A client cut off for 3 s stays in the session (set the ENet peer timeouts so a few
-  seconds of silence never disconnects), shows `hud_net_warning`, and converges again (NT-6)
+- **NT-10** A client cut off for 3 s stays in the session, shows `hud_net_warning`, and converges again (NT-6)
   within 3 s after the connection returns, with no duplicate or ghost entities and no back-and-forth
   correction larger than 2 m.
 - **NT-11** With `--pvp=on` players can damage each other: the victim's health drops on the server
@@ -863,8 +858,7 @@ changes, not everything.
   physics on the main thread, the Compatibility renderer.
 - **PF-3** A clean import (no `.godot` folder; the vendor library's import cache is supplied)
   finishes within 10 minutes, and the import cache of the project's own files stays under 1 GB.
-  Headless imports never run the editor's "detect 3D" step, so keep texture compression explicit in
-  the `.import` files of anything you add (the vendor files already are).
+  Our build machines import headless.
 - **PF-4** Boot: from process start to a playable world (solo: the player is registered and `state`
   answers; server: listening, world built) takes at most 60 s.
 - **PF-5** `world.reset` takes at most 3 s.
@@ -950,11 +944,9 @@ archetype), `reckless` drives that way, and `idle` holds the vehicle still.
   physics, FT-9), and `vehicle` and `seat` (the id of the vehicle they sit in and the seat's index
   while seated, FT-10, otherwise `null`; for the player, what `player.vehicle` and `player.seat`
   report). Nothing outside the registry has a `Skeleton3D`, a `CharacterBody3D` or a
-  `VehicleBody3D`. The library bodies and clips use their own bone names;
-  import them through a `BoneMap` with Godot's `SkeletonProfileHumanoid` so the skeleton gets the
-  profile's names (it works headless, from the `.import` files alone). The project as handed over
-  already does this: `assets/vendor/humanoid_bone_map.tres`, referenced from the `.import` files
-  of the bodies, the hair and the animation library. Keep them or replace them.
+  `VehicleBody3D`. The art library already imports with the profile's bone names
+  (`assets/vendor/humanoid_bone_map.tres`, referenced from the `.import` files of the bodies, the
+  hair and the animation library); keep it or replace it.
 - **AC-6** Vehicles have a physics body at their root on the vehicles layer, metadata `model`,
   `damage`, `burning` and `colour`, and one `Marker3D` per seat in group `seat` with metadata `index`
   (0 is the driver: a car's front left seat, as traffic drives on the right; the motorbike's
@@ -1013,7 +1005,7 @@ archetype), `reckless` drives that way, and `idle` holds the vehicle still.
 
 ### Timing and randomness
 
-- **AC-15** Game logic runs in `_physics_process` at 60 Hz and never reads the wall clock.
+- **AC-15** Game logic advances only with physics ticks at 60 Hz and never reads the wall clock.
 - **AC-16** All randomness comes from the variation number: the same variation gives the same
   starting population (every entity's kind, archetype and position, in creation order, at the first
   tick after `world.reset`), and a different variation a different one.
