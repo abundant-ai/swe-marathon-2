@@ -1,0 +1,40 @@
+# Verifier image: the candidate's environment without KiCad, the recorded tests and the
+# verifier. Build context: this folder.
+
+# The tests, at a fixed revision of the dataset.
+FROM python:3.13-slim AS tests
+ARG DATASET=AdnanElAssadi/kicad-rebuild-tests
+ARG DATASET_REVISION=eded262ffbebc99060bb05d97cec401e932ee277
+RUN pip install --no-cache-dir huggingface_hub==2.4.0 hf_xet==1.8.0 \
+    && python -c "from huggingface_hub import snapshot_download; \
+snapshot_download('$DATASET', repo_type='dataset', revision='$DATASET_REVISION', local_dir='/dl')" \
+    && mkdir -p /data && cat /dl/dataset.tar.[0-9]* | tar xf - -C /data \
+    && mv /data/dataset /data/kicad-tests && rm -rf /dl
+
+# Same base and packages as environment/Dockerfile, so compile.sh builds the same way and the
+# same system libraries and fonts are present; KiCad's own files are removed.
+FROM kicad/kicad@sha256:3f4a01786dfbe803a65f345c3342b765db9add913f5e9448f8356793714ddc34
+USER root
+ENV DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 LANG=C.UTF-8
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential cmake ninja-build pkg-config python3 python3-dev python3-venv python3-numpy \
+        python3-pil golang-go rustc cargo zlib1g-dev libfreetype-dev libfontconfig-dev \
+        poppler-utils librsvg2-bin ghostscript \
+        git ripgrep jq less procps file unzip xz-utils bzip2 ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && rm -rf /usr/bin/kicad /usr/bin/kicad-cli /usr/bin/eeschema /usr/bin/pcbnew /usr/bin/gerbview \
+              /usr/bin/pl_editor /usr/bin/pcb_calculator /usr/bin/bitmap2component /usr/bin/_*.kiface \
+              /usr/lib/x86_64-linux-gnu/libkicommon.so* /usr/lib/x86_64-linux-gnu/libkigal.so* \
+              /usr/lib/x86_64-linux-gnu/libkiapi.so* /usr/lib/x86_64-linux-gnu/libkicad_3dsg.so* \
+              /usr/lib/x86_64-linux-gnu/kicad /usr/share/kicad \
+              /usr/lib/python3/dist-packages/pcbnew.py /usr/lib/python3/dist-packages/_pcbnew.so \
+              /home/kicad/.config/kicad /root/.config/kicad \
+    && ldconfig \
+    && (gpasswd -d kicad sudo || true) \
+    && useradd --uid 10001 --create-home dev \
+    && mkdir -p /app/rebuild
+COPY --from=tests /data/ /data/
+COPY test.sh verify.py unstable_checks.json /tests/
+COPY verifier/ /tests/verifier/
+RUN chmod -R go-rwx /tests /data && chmod 700 /tests/test.sh
+WORKDIR /app

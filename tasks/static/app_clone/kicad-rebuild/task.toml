@@ -1,0 +1,62 @@
+schema_version = "1.4"
+artifacts = ["/app/rebuild"]
+
+[task]
+name = "abundant/swe-m2_software-engineering_kicad-rebuild"
+description = "Rebuild KiCad 10.0.8's command-line tool, kicad-cli, clean-room (schematic, symbol, board, footprint and jobset commands), matching the installed one's files, output and exit codes on recorded runs."
+authors = [{ name = "Adnan El Assadi", email = "adnanelassadi@cmail.carleton.ca" }]
+
+[metadata]
+reward_type = "continuous"
+
+[metadata.task_rating]
+schema_version = 1
+status = "rated"
+scale_max = 5
+stage = "implementation"
+rated_at = "2026-11-27T05:38:48Z"
+source_ref = "task version 6; dataset revision 65a07bcc; file digest c708721442b288e6b6c9e9de016e0334eba8ca5572d1e4f1bf509859fbfc5082"
+harbor_report = "review/check-result.json"
+rubric_sha256 = "8bab3bf5ac37c5130c5bc50067b96d7340cf2604f2880811f237bc8c8c646df5"
+
+[metadata.task_rating.scores]
+novelty = 3
+verifiability = 4
+realism = 3
+difficulty = 3
+initial_feasibility = 3
+
+[metadata.task_rating.confidence]
+novelty = "medium"
+verifiability = "high"
+realism = "medium"
+difficulty = "medium"
+initial_feasibility = "medium"
+
+[agent]
+timeout_sec = 43200
+user = "dev"
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 3600
+cpus = 16
+memory_mb = 32768
+storage_mb = 102400
+gpus = 0
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 14400
+user = "root"
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 3600
+cpus = 16
+memory_mb = 32768
+storage_mb = 102400
+gpus = 0
+workdir = "/app"

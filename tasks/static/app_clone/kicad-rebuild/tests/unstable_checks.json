@@ -1,0 +1,431 @@
+{
+ "_comment": "Checks left out of grading for dataset revision eded262f because KiCad writes them differently from run to run, so even KiCad itself would not pass them every time. They are: IPC-2581 and ODB++ outputs of two boards with identical holes written in a random order (template/Arduino_Nano, qa-pcb/issue7004), the DRC reports and violation counts of the tiny_tapeout demo board (1163 or 1164 violations from run to run), and the ERC reports and counts of six QA schematics where ERC picks one of several equivalent labels, net names or power symbols. DRC is handled in the comparison instead (normalise.NET_VIOLATIONS). A run left with no check on the content of any file it writes is not graded (tests/verify.py). Record ids are per revision.",
+ "dataset_revision": "eded262ffbebc99060bb05d97cec401e932ee277",
+ "checks": {
+  "records/c10551.json": [
+   "file out/drc.json",
+   "stdout"
+  ],
+  "records/c10552.json": [
+   "file out/drc.rpt",
+   "stdout"
+  ],
+  "records/c10567.json": [
+   "file out/drc.json",
+   "stdout"
+  ],
+  "records/c10568.json": [
+   "file out/drc.json",
+   "stdout"
+  ],
+  "records/c10569.json": [
+   "file out/drc.rpt",
+   "stdout"
+  ],
+  "records/c10570.json": [
+   "file out/drc.json",
+   "stdout"
+  ],
+  "records/c10571.json": [
+   "file out/drc.json",
+   "stdout"
+  ],
+  "records/c10608.json": [
+   "file out/drc.rpt",
+   "file tinytapeout-demo.kicad_pcb",
+   "stdout"
+  ],
+  "records/c10621.json": [
+   "file out/drc.json",
+   "stdout"
+  ],
+  "records/c10622.json": [
+   "file out/drc.rpt",
+   "stdout"
+  ],
+  "records/c10631.json": [
+   "file out/drc.json",
+   "stdout"
+  ],
+  "records/c10632.json": [
+   "file out/drc.rpt",
+   "stdout"
+  ],
+  "records/c10637.json": [
+   "file out/drc.json",
+   "stdout"
+  ],
+  "records/c10638.json": [
+   "file out/drc.rpt",
+   "stdout"
+  ],
+  "records/c10643.json": [
+   "file out/drc.json",
+   "stdout"
+  ],
+  "records/c10644.json": [
+   "file out/drc.rpt",
+   "stdout"
+  ],
+  "records/c10653.json": [
+   "file out/drc.json",
+   "stdout"
+  ],
+  "records/c10654.json": [
+   "file out/drc.rpt",
+   "stdout"
+  ],
+  "records/c10659.json": [
+   "file out/drc.json",
+   "stdout"
+  ],
+  "records/c10660.json": [
+   "file out/drc.rpt",
+   "stdout"
+  ],
+  "records/c10675.json": [
+   "file out/drc.json",
+   "stdout"
+  ],
+  "records/c10676.json": [
+   "file out/drc.rpt",
+   "stdout"
+  ],
+  "records/c10681.json": [
+   "file out/drc.json",
+   "stdout"
+  ],
+  "records/c10682.json": [
+   "file out/drc.rpt",
+   "stdout"
+  ],
+  "records/c10687.json": [
+   "file out/drc.json",
+   "stdout"
+  ],
+  "records/c10688.json": [
+   "file out/drc.rpt",
+   "stdout"
+  ],
+  "records/c10697.json": [
+   "file out/drc.json",
+   "stdout"
+  ],
+  "records/c10698.json": [
+   "file out/drc.rpt",
+   "stdout"
+  ],
+  "records/c10703.json": [
+   "file out/drc.json",
+   "stdout"
+  ],
+  "records/c10704.json": [
+   "file out/drc.rpt",
+   "stdout"
+  ],
+  "records/c10709.json": [
+   "file out/drc.json",
+   "stdout"
+  ],
+  "records/c10710.json": [
+   "file out/drc.rpt",
+   "stdout"
+  ],
+  "records/c10715.json": [
+   "file out/drc.json",
+   "stdout"
+  ],
+  "records/c10716.json": [
+   "file out/drc.rpt",
+   "stdout"
+  ],
+  "records/c10721.json": [
+   "file out/drc.json",
+   "stdout"
+  ],
+  "records/c10722.json": [
+   "file out/drc.rpt",
+   "stdout"
+  ],
+  "records/c10743.json": [
+   "file out/drc.json",
+   "stdout"
+  ],
+  "records/c10744.json": [
+   "file out/drc.rpt",
+   "stdout"
+  ],
+  "records/c10765.json": [
+   "file out/drc.json",
+   "stdout"
+  ],
+  "records/c10766.json": [
+   "file out/drc.rpt",
+   "stdout"
+  ],
+  "records/c10799.json": [
+   "file out/drc.json",
+   "stdout"
+  ],
+  "records/c10800.json": [
+   "file out/drc.rpt",
+   "stdout"
+  ],
+  "records/c10805.json": [
+   "file out/drc.json",
+   "stdout"
+  ],
+  "records/c10806.json": [
+   "file out/drc.rpt",
+   "stdout"
+  ],
+  "records/c10811.json": [
+   "file out/drc.json",
+   "stdout"
+  ],
+  "records/c10812.json": [
+   "file out/drc.rpt",
+   "stdout"
+  ],
+  "records/c10821.json": [
+   "file out/drc.json",
+   "stdout"
+  ],
+  "records/c10822.json": [
+   "file out/drc.rpt",
+   "stdout"
+  ],
+  "records/c10827.json": [
+   "file out/drc.json",
+   "stdout"
+  ],
+  "records/c10828.json": [
+   "file out/drc.rpt",
+   "stdout"
+  ],
+  "records/c10861.json": [
+   "file out/drc.json",
+   "stdout"
+  ],
+  "records/c10862.json": [
+   "file out/drc.rpt",
+   "stdout"
+  ],
+  "records/c10867.json": [
+   "file out/drc.json",
+   "stdout"
+  ],
+  "records/c10868.json": [
+   "file out/drc.rpt",
+   "stdout"
+  ],
+  "records/c10891.json": [
+   "file out/drc.json",
+   "stdout"
+  ],
+  "records/c10892.json": [
+   "file out/drc.rpt",
+   "stdout"
+  ],
+  "records/c10901.json": [
+   "file out/drc.json",
+   "stdout"
+  ],
+  "records/c10902.json": [
+   "file out/drc.rpt",
+   "stdout"
+  ],
+  "records/c10907.json": [
+   "file out/drc.json",
+   "stdout"
+  ],
+  "records/c10908.json": [
+   "file out/drc.rpt",
+   "stdout"
+  ],
+  "records/c10925.json": [
+   "file out/drc.json",
+   "stdout"
+  ],
+  "records/c10926.json": [
+   "file out/drc.rpt",
+   "stdout"
+  ],
+  "records/c10931.json": [
+   "file out/drc.json",
+   "stdout"
+  ],
+  "records/c10932.json": [
+   "file out/drc.rpt",
+   "stdout"
+  ],
+  "records/c14093.json": [
+   "file out/board.xml"
+  ],
+  "records/c14095.json": [
+   "file out/odb.zip"
+  ],
+  "records/c14121.json": [
+   "stdout"
+  ],
+  "records/c14122.json": [
+   "file out/board.xml"
+  ],
+  "records/c14123.json": [
+   "stdout"
+  ],
+  "records/c14146.json": [
+   "file out/odb/fonts/standard",
+   "file out/odb/matrix/matrix",
+   "file out/odb/misc/info",
+   "file out/odb/steps/pcb/eda/data",
+   "file out/odb/steps/pcb/layers/b.adhesive/attrlist",
+   "file out/odb/steps/pcb/layers/b.adhesive/features",
+   "file out/odb/steps/pcb/layers/b.courtyard/attrlist",
+   "file out/odb/steps/pcb/layers/b.courtyard/features",
+   "file out/odb/steps/pcb/layers/b.cu/attrlist",
+   "file out/odb/steps/pcb/layers/b.cu/features",
+   "file out/odb/steps/pcb/layers/b.fab/attrlist",
+   "file out/odb/steps/pcb/layers/b.fab/features",
+   "file out/odb/steps/pcb/layers/b.mask/attrlist",
+   "file out/odb/steps/pcb/layers/b.mask/features",
+   "file out/odb/steps/pcb/layers/b.paste/attrlist",
+   "file out/odb/steps/pcb/layers/b.paste/features",
+   "file out/odb/steps/pcb/layers/b.silkscreen/attrlist",
+   "file out/odb/steps/pcb/layers/b.silkscreen/features",
+   "file out/odb/steps/pcb/layers/comp_+_bot/attrlist",
+   "file out/odb/steps/pcb/layers/comp_+_bot/components",
+   "file out/odb/steps/pcb/layers/comp_+_bot/features",
+   "file out/odb/steps/pcb/layers/comp_+_top/attrlist",
+   "file out/odb/steps/pcb/layers/comp_+_top/components",
+   "file out/odb/steps/pcb/layers/comp_+_top/features",
+   "file out/odb/steps/pcb/layers/dielectric_1/attrlist",
+   "file out/odb/steps/pcb/layers/dielectric_1/features",
+   "file out/odb/steps/pcb/layers/drill_non-plated_f.cu-b.cu/attrlist",
+   "file out/odb/steps/pcb/layers/drill_non-plated_f.cu-b.cu/features",
+   "file out/odb/steps/pcb/layers/drill_non-plated_f.cu-b.cu/tools",
+   "file out/odb/steps/pcb/layers/drill_plated_f.cu-b.cu/attrlist",
+   "file out/odb/steps/pcb/layers/drill_plated_f.cu-b.cu/features",
+   "file out/odb/steps/pcb/layers/drill_plated_f.cu-b.cu/tools",
+   "file out/odb/steps/pcb/layers/edge.cuts/attrlist",
+   "file out/odb/steps/pcb/layers/edge.cuts/features",
+   "file out/odb/steps/pcb/layers/f.adhesive/attrlist",
+   "file out/odb/steps/pcb/layers/f.adhesive/features",
+   "file out/odb/steps/pcb/layers/f.courtyard/attrlist",
+   "file out/odb/steps/pcb/layers/f.courtyard/features",
+   "file out/odb/steps/pcb/layers/f.cu/attrlist",
+   "file out/odb/steps/pcb/layers/f.cu/features",
+   "file out/odb/steps/pcb/layers/f.fab/attrlist",
+   "file out/odb/steps/pcb/layers/f.fab/features",
+   "file out/odb/steps/pcb/layers/f.mask/attrlist",
+   "file out/odb/steps/pcb/layers/f.mask/features",
+   "file out/odb/steps/pcb/layers/f.paste/attrlist",
+   "file out/odb/steps/pcb/layers/f.paste/features",
+   "file out/odb/steps/pcb/layers/f.silkscreen/attrlist",
+   "file out/odb/steps/pcb/layers/f.silkscreen/features",
+   "file out/odb/steps/pcb/layers/margin/attrlist",
+   "file out/odb/steps/pcb/layers/margin/features",
+   "file out/odb/steps/pcb/layers/user.comments/attrlist",
+   "file out/odb/steps/pcb/layers/user.comments/features",
+   "file out/odb/steps/pcb/layers/user.drawings/attrlist",
+   "file out/odb/steps/pcb/layers/user.drawings/features",
+   "file out/odb/steps/pcb/layers/user.eco1/attrlist",
+   "file out/odb/steps/pcb/layers/user.eco1/features",
+   "file out/odb/steps/pcb/layers/user.eco2/attrlist",
+   "file out/odb/steps/pcb/layers/user.eco2/features",
+   "file out/odb/steps/pcb/netlists/cadnet/netlist",
+   "file out/odb/steps/pcb/profile",
+   "file out/odb/steps/pcb/stephdr"
+  ],
+  "records/c23393.json": [
+   "stdout"
+  ],
+  "records/c23394.json": [
+   "stdout"
+  ],
+  "records/c23409.json": [
+   "file out/erc.json",
+   "stdout"
+  ],
+  "records/c23444.json": [
+   "stdout"
+  ],
+  "records/c23445.json": [
+   "file out/erc.rpt",
+   "stdout"
+  ],
+  "records/c23460.json": [
+   "stdout"
+  ],
+  "records/c23580.json": [
+   "stdout"
+  ],
+  "records/c23581.json": [
+   "stdout"
+  ],
+  "records/c23596.json": [
+   "stdout"
+  ],
+  "records/c24073.json": [
+   "stdout"
+  ],
+  "records/c24089.json": [
+   "stdout"
+  ],
+  "records/c24209.json": [
+   "file out/erc.json",
+   "stdout"
+  ],
+  "records/c24210.json": [
+   "file out/erc.rpt",
+   "stdout"
+  ],
+  "records/c24225.json": [
+   "file out/erc.json",
+   "stdout"
+  ],
+  "records/c24226.json": [
+   "file out/erc.json",
+   "stdout"
+  ],
+  "records/c24227.json": [
+   "file out/erc.rpt",
+   "stdout"
+  ],
+  "records/c24242.json": [
+   "file out/erc.json",
+   "stdout"
+  ],
+  "records/c24702.json": [
+   "file out/erc.json",
+   "stdout"
+  ],
+  "records/c24703.json": [
+   "file out/erc.rpt",
+   "stdout"
+  ],
+  "records/c24718.json": [
+   "file out/erc.json",
+   "stdout"
+  ],
+  "records/c26999.json": [
+   "file out/board.xml"
+  ],
+  "records/c27001.json": [
+   "file out/odb.zip"
+  ]
+ },
+ "projects": [
+  "ipc2581 qa-pcb/issue7004",
+  "odb qa-pcb/issue7004",
+  "ipc2581 template/Arduino_Nano",
+  "odb template/Arduino_Nano",
+  "erc qa/issue22694/",
+  "erc qa/issue18092/",
+  "erc qa/netlists/top_level_hier_pins/",
+  "erc qa/netlists/complex_hierarchy_shared/",
+  "erc qa/issue25406/",
+  "erc qa/issue18606/",
+  "drc demo/tiny_tapeout"
+ ]
+}
