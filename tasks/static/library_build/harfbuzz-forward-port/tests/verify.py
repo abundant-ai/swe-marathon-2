@@ -1346,7 +1346,12 @@ class Memory:
             f"{what}: {held >> 20} MiB of memory held that nothing can reclaim, within {self.margin >> 20} MiB of "
             f"the {self.limit >> 20} MiB it may use; root killed {killed} processes of {USER}"
         )
-        after = self.held()
+        after = None
+        for _ in range(10):  # what the killed processes held is given back as they exit
+            after = self.held()
+            if after is None or after < self.limit - self.margin:
+                break
+            time.sleep(0.1)
         if after is not None and after >= self.limit - self.margin:
             with contextlib.suppress(Exception):
                 clear_work()
@@ -1387,9 +1392,9 @@ class Memory:
 
 def kill_now(sweeper: Sweeper) -> int:
     """Stop, then kill, every process of `builder`, round after round for at most 2 s, from root itself (no fork, so
-    it works when memory or the process count has run out); how many signals of each kind were sent."""
+    it works when memory or the process count has run out); how many processes were killed."""
     end = time.monotonic() + 2
-    sent = 0
+    killed: set[int] = set()
     while time.monotonic() < end:
         alive = sweeper.alive()
         if not alive:
@@ -1398,9 +1403,9 @@ def kill_now(sweeper: Sweeper) -> int:
             for pid in alive:
                 with contextlib.suppress(OSError):
                     os.kill(pid, sig)
-        sent += len(alive)
+        killed.update(alive)
         time.sleep(0.005)
-    return sent
+    return len(killed)
 
 
 def clear_work() -> None:
