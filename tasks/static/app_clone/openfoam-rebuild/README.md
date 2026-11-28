@@ -206,3 +206,9 @@ of all recorded output for printed run times found two more of the same kind, `r
 `TotalTime = ... s` and its `Timings:` block of step times; two of those step times read 0 in
 both recordings, so the dataset had not masked them. The comparison now ignores all three.
 Rerunning the normalisation over every record changes only those lines.
+
+Version 21 (experiment `e00e72e4`): oracle 1.0, no-op 0.0. Oddish's pre-trial QA still reports
+the deliberate choices listed above (the oracle is OpenFOAM itself, admitted by the reference
+key; checks a do-nothing program passes are dropped, as in ProgramBench; PROGRESS.md and
+modularity are asked for but not graded; the copy check sees only files left in
+`/app/rebuild`), with tiers that vary between QA runs.
