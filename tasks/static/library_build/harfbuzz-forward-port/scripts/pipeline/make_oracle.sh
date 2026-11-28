@@ -26,6 +26,28 @@ if grep -n "benchmark" "$W/b/meson.build"; then
   exit 1
 fi
 
+# What the instruction leaves out stays as 14.3.0 has it: the work limits (every limit 14.3.0 defines keeps 14.3.0's
+# value; the limits only 15.2.0's code uses are kept, since that code needs them) and the 24-bit glyph tables
+# (HB_NO_BEYOND_64K defined by default, as in 14.3.0). Cubic `glyf` outlines cannot be left out this way: 15.2.0's
+# glyf code no longer has the switch, and no case reaches them.
+awk 'NR == FNR { if ($1 == "#define" && $2 ~ /^HB_/) line[$2] = $0; next }
+     $1 == "#define" && ($2 in line) { print line[$2]; next } { print }' \
+  "$W/a/src/hb-limits.hh" "$W/b/src/hb-limits.hh" > "$W/limits.hh"
+mv "$W/limits.hh" "$W/b/src/hb-limits.hh"
+for name in HB_BUFFER_MAX_LEN_FACTOR HB_BUFFER_MAX_OPS_FACTOR HB_BUFFER_MAX_OPS_MIN; do
+  if ! grep -q "^$(grep "^#define $name " "$W/a/src/hb-limits.hh")\$" "$W/b/src/hb-limits.hh"; then
+    echo "make_oracle: $name was not kept at 14.3.0's value" >&2
+    exit 1
+  fi
+done
+if ! grep -q "^#define HB_NO_BEYOND_64K\$" "$W/b/src/hb-config.hh"; then
+  sed -i "s/^#ifndef HB_EXPERIMENTAL_API\$/#ifndef HB_EXPERIMENTAL_API\n#define HB_NO_BEYOND_64K/" "$W/b/src/hb-config.hh"
+fi
+if [ "$(sed -n '/^#ifndef HB_EXPERIMENTAL_API$/{n;p;q}' "$W/b/src/hb-config.hh")" != "#define HB_NO_BEYOND_64K" ]; then
+  echo "make_oracle: HB_NO_BEYOND_64K is not defined by default" >&2
+  exit 1
+fi
+
 # The tree's own version: the project() call's version line, and src/hb-version.h as shipped.
 ours=$(sed -n "3s/^  version: '\([0-9][0-9.]*\)',\$/\1/p" "$W/a/meson.build")
 theirs=$(sed -n "3s/^  version: '\([0-9][0-9.]*\)',\$/\1/p" "$W/b/meson.build")
