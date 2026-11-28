@@ -29,4 +29,41 @@ session length and the verifier's 2,400 s timeout.
 | R3-S21 | Tell the owner (11) | The README's difficulty row and the owner flags: four of four sibling predictions of 0.6 or less were beaten, by +0.14 to +0.51, so expect about 0.70 (0.60-0.80), and a result above 0.70 is roughly a coin flip; the horizon led with 25-40 working days for a strong engineer new to HarfBuzz (10-16 for one who knows it) | | 5ef532b1 |
 | R3-S22 | Register the failure split (11) | Registered per tier: not landed, landed wrong, untouched units, the session's end; `digsplit.py` kept in `private/fix3/failure-split/`; each unit's upstream files frozen in `scripts/pipeline/unit_files.tsv` | | 9855d764 |
 
+## Over-specification trims (the audit's section 6, R3-S25, R3-S16)
+
+Every trim was checked against the affected units' graded cases (case-level evidence in `private/fix3/over-spec/`);
+none leaves a case undetermined by its note, the specification notes and the 14.3.0 code.
+
+| Where | Trim | Why it is safe |
+| --- | --- | --- |
+| instruction.md:21-22 | "`util/` builds `hb-shape` ... when you configure a build of your own with `-Dglib=enabled -Dutilities=enabled`" became "`util/` holds `hb-shape` and the other command-line tools" | no case depends on it |
+| :25-26 | dropped "(`src/update-unicode-tables.make` lists them)" | the file is in the tree |
+| :31-33 | dropped the fontTools and "build whatever you need" test strategy | no case depends on it |
+| :71, notes.md | added "Some notes also carry sentences of our own, added where upstream's wording left open what our product needs." | requester clause |
+| unit 29 | the mechanism clause is cut; "a Hangul syllable" became "a precomposed Hangul syllable" | all 90 cases checked: the 60 changed cases have an archaic trailing jamo right after a precomposed LV syllable at level 1 or 2; "precomposed" keeps the 7 `b:jamo-sequence` neighbours outside |
+| unit 6 | rewritten as behaviour: the inserted circle "is now shaped as a base, as one typed in the text is, in fonts without `GDEF` and in fonts whose `GDEF` classes it as a base: it keeps its advance, it is not shifted as zeroed marks are, and a zero-width tone mark after it is placed on it" | all 90 cases checked mechanically: every changed case is in a font without `GDEF` and changes only as stated; every neighbour stays consistent |
+| delivery paragraph | "as it is when your work ends: programs still running then are stopped, and changes made after that are undone" became "as it stands when you finish; anything still running then is stopped, and changes made after that do not go with it" | same facts |
+| specs/aat/Chap6kern.md (H1) | the initial-state note follows Apple's own sentence; the detection recipe is gone | 14.3.0's `hb-aat-layout-common.hh` already admits states before the state array; 25c stays determined by its note and the code |
+| Chap6kern.md (H2) | the reset value as the worked example gives it, not our decoding | unit 20's fonts use only -0x8000; "to the baseline" kept, since 20 needs it |
+| Chap6kern.md (H3) | the accumulation inference deleted | unit 27's derivation rests on 14.3.0's chaining, and its fonts have no reset value |
+| Chap6kerx.md:151-152 | the push, apply and reset order remark deleted | no 25a case depends on it |
+| Chap6kerx.md:182-183 (H4) | the `kern` format 2 contrast deleted | the `b:kern-format2` neighbours follow Chap6kern.md |
+| otvarcommonformats.md (H5) | reworded to the page's own note | Microsoft states it |
+| scripts/khmer.md:64-65 (H6) | the derived list of two-subscript sequences deleted | unit 4's note states the bound; khmer.md:191-192 is Microsoft's own wording and stays |
+| opentype/stat.md (H7) | the "Applying the rules (summary)" procedure deleted | 40c is determined by its note and the source's flag text |
+| aat/Chap6trak.md (H8) | "which matches the sign rule above" cut | the page's own sign rule stays |
+| opentype/gsub.md (H9) | the `& 0xFFFF` tip deleted | no unit-45 font wraps |
+| aat/Chap6morx.md:64-65 | "the order of the caller's request list does not matter" cut | it contradicted unit 24 |
+| opentype/kern.md:120-126 | our own format 2 pseudo-code deleted | it read format 2 from the wrong origin; Microsoft's prose stays |
+| specs/NOTICE.md | a section for Microsoft's USE override files (MIT, the COPYING now beside them) | R3-06 #5 |
+
+**The audit's top lever (ship the public spec pages whole and verbatim): weighed, not adopted.** The cache holds only
+the 51 pages the owner approved for download (SPIKE.md, PHASE-B-REPORT.md), which are exactly the restated ones, so
+shipping them verbatim would keep the unit-shaped selection the lever is meant to remove. The Microsoft repository's
+licence file and Unicode's terms were never downloaded, Apple's pages (where most tier-C hints sat) must stay
+restated, the 51 pages as text (1.75 MB against 0.93 MB shipped) hold 43 cue-word hits, and the fairness gain (the
+region text 31 needs, Apple's state-table sentence 25c needs) is already in the restatements. Doing it properly needs
+the owner's OK for new downloads: MicrosoftDocs/typography at a pinned commit (about 30 more OpenType and 13 script
+pages, about 1.5 MB), Unicode's copyright page, and Apple's remaining chapter 6 pages.
+
 ⟨REST⟩
