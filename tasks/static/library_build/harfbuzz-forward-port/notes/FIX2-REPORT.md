@@ -197,3 +197,15 @@ moved), with D lost only on tier C (panel 2026-11-28, item 3). W 0.6948 (D 0.982
   accept needs his word.
 - Horizon: about 10-16 working days for an engineer who knows HarfBuzz, several weeks otherwise, above the 2-7 day
   target. No scope cut, since cutting tier C raises the frontier.
+
+## Errata (found by QA round 3, 2026-11-28)
+
+- **R2-M1:** unit 35's candidates hold 50 distinct reverse inputs; the c4 draw grades 12 of them (with 48 forward),
+  not 50 (R3-01, R3-26).
+- **R2-M6:** a wait polls for at most 2 s and then kills and reaps, so one wait can take up to 2 s plus 2 s, not 2 s
+  (R3-03).
+- **R2-S24, as the round brief put it:** "every synthetic font was regenerated" is not so; 171 of the 220 shared font
+  files were byte-identical, and the generators stamped the wall clock into the rest (R3-09 F1 and F6; fixed in fix
+  round 3).
+- **The fork bomb under `--pids-limit=96`** scored 1.0 but never reached the branch it was for, root's fork failing
+  (R3-03 N4); fix round 3 adds a tree that does.
