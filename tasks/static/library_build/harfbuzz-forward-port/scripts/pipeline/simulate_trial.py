@@ -370,6 +370,22 @@ def run_trial(
         )  # fmt: skip
         log = here / "setup.log"
         codes = {}
+        if (
+            net == "drop"
+        ):  # the hosts, in the agent's own /etc/hosts too, whether or not it shares the sidecar's
+            lines = "".join(
+                f"{addrs[0]} {host}\\n" for host, addrs in hosts.items() if addrs
+            )
+            exec_in(
+                "root",
+                [
+                    "sh",
+                    "-c",
+                    f"grep -q github.com /etc/hosts || printf '{lines}' >> /etc/hosts",
+                ],
+                log,
+                60,
+            )
         if hooks == "fsmaint":
             codes["setup_begin"] = exec_in("root", [f"{LIB}/fsmaint-reserve"], log, 120)
         if tree is not None:
