@@ -41,7 +41,7 @@ several checks: exit code, files, stdout, stderr and each output file.
   varies. Binary numbers may differ by a relative 1e-12; NaN matches only NaN. Dictionary entries may come in any order. Banners, dates, hosts,
   process ids, paths, run times, durations and memory use are ignored, as are the C++ function
   names and source lines in error messages.
-- **Size:** 9,375 recorded runs and 102,360 checks at dataset revision `2114492`.
+- **Size:** 9,375 recorded runs and 102,277 checks at dataset revision `bb4dd10`.
 
 Not tested: run-time compiled code (`#codeStream`, `coded…`), the cfMesh, OpenQBMM and VTK
 modules, and `applications/test`.
@@ -52,7 +52,7 @@ modules, and `applications/test`.
 reward = checks_passed / checks_kept
 ```
 
-`checks_kept` is fixed by the dataset revision (102,360 at `2114492`). A failed build passes no
+`checks_kept` is fixed by the dataset revision (102,277 at `bb4dd10`). A failed build passes no
 check; a program that cannot be started fails every check of its run. Each recorded run is replayed with the submission's programs as UID 10001, with `HOME`
 and `TMPDIR` new empty folders, a read-only `/app/rebuild`, and a time limit of
 max(30 × OpenFOAM's time, 10 s). Also reported: resolved (all checks pass) and almost (≥ 95%).
@@ -196,5 +196,5 @@ Changes for Oddish's pre-trial QA of version 18:
 Version 19 (experiment `b49a3167`): no-op 0.0, oracle 0.99997. The 3 failed checks were more
 parallel-timing variation: one processor's particle collision records, and the output of a
 case with non-blocking communication. `scripts/harvest/parallel_races.py` (was
-`aborted_runs.py`) now drops these classes too: 83 more checks. Also removed from the shipped
+`aborted_runs.py`) now drops these classes too: 83 more checks (dataset `bb4dd10`: 9,375 runs, 102,277 checks). Also removed from the shipped
 files: references to development scripts that are not in the package.
