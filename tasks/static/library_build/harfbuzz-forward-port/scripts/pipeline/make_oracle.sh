@@ -40,8 +40,9 @@ for name in HB_BUFFER_MAX_LEN_FACTOR HB_BUFFER_MAX_OPS_FACTOR HB_BUFFER_MAX_OPS_
     exit 1
   fi
 done
-if ! grep -q "^#define HB_NO_BEYOND_64K\$" "$W/b/src/hb-config.hh"; then
-  sed -i "s/^#ifndef HB_EXPERIMENTAL_API\$/#ifndef HB_EXPERIMENTAL_API\n#define HB_NO_BEYOND_64K/" "$W/b/src/hb-config.hh"
+# (15.2.0's file still defines it in its HB_LEAN block, so only the default block is looked at.)
+if [ "$(sed -n '/^#ifndef HB_EXPERIMENTAL_API$/{n;p;q}' "$W/b/src/hb-config.hh")" != "#define HB_NO_BEYOND_64K" ]; then
+  sed -i "0,/^#ifndef HB_EXPERIMENTAL_API\$/s//#ifndef HB_EXPERIMENTAL_API\n#define HB_NO_BEYOND_64K/" "$W/b/src/hb-config.hh"
 fi
 if [ "$(sed -n '/^#ifndef HB_EXPERIMENTAL_API$/{n;p;q}' "$W/b/src/hb-config.hh")" != "#define HB_NO_BEYOND_64K" ]; then
   echo "make_oracle: HB_NO_BEYOND_64K is not defined by default" >&2
