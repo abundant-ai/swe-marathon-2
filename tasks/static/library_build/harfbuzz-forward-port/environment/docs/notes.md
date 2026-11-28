@@ -5,7 +5,8 @@ The changes our product needs, by release, as in the work order.
 These are the parts of upstream's release notes that concern what our product uses. We left out the rest: subsetting,
 the raster, vector and GPU libraries, the platform and third-party integrations, the 24-bit glyph tables and the other
 new table formats (color bitmap format 19 among them), the work limits, speed work, and two fixes that change nothing
-our product can observe.
+our product can observe. Some notes also carry sentences of our own, added where upstream's wording left open what our
+product needs.
 
 **14.3.1**
 
@@ -139,14 +140,13 @@ our product can observe.
   syllable.
 - A Hangul tone mark at the start of the text now gets only one dotted circle, set as it is when the beginning-of-text
   flag is not set.
-- An archaic trailing jamo after a Hangul syllable that has no final consonant now gets the unsafe-to-break flag at
-  the character cluster levels (`HB_BUFFER_CLUSTER_LEVEL_MONOTONE_CHARACTERS` and
-  `HB_BUFFER_CLUSTER_LEVEL_CHARACTERS`): the shaper splits such a syllable into its jamo to set the trailing jamo with
-  them, so a break before that jamo changes the syllable.
+- An archaic trailing jamo after a precomposed Hangul syllable that has no final consonant now gets the
+  unsafe-to-break flag at the character cluster levels (`HB_BUFFER_CLUSTER_LEVEL_MONOTONE_CHARACTERS` and
+  `HB_BUFFER_CLUSTER_LEVEL_CHARACTERS`).
 - Dotted circles for Hangul tone marks and prohibited vowel sequences now keep their advance in fonts without `GDEF`.
-  A dotted circle the shaper inserts now has the properties of a U+25CC typed in the text, and no longer those of the
-  mark it stands for: where that makes it a base (in fonts without `GDEF`, or whose `GDEF` classes it as a base), it
-  keeps its advance, it is not shifted as zeroed marks are, and a zero-width tone mark after it is placed on it.
+  A dotted circle the shaper inserts is now shaped as a base, as one typed in the text is, in fonts without `GDEF`
+  and in fonts whose `GDEF` classes it as a base: it keeps its advance, it is not shifted as zeroed marks are, and a
+  zero-width tone mark after it is placed on it.
 - Prohibited vowel sequences now get a dotted circle also when a default ignorable, such as ZWJ, is between the
   vowels. The dotted circle goes right before the second vowel, after the default ignorables.
 - The Hebrew shaper now composes presentation forms in fonts that have `mark` only under the `DFLT` script.
