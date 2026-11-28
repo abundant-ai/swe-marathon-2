@@ -550,7 +550,8 @@ last hit before the `died` event.
   By day and by night follow the clock (day from 06:00 to 20:00).
 - **AL-6** Response: the first police unit gets within 25 m of the player within the table's time
   after the level is reached; within 90 s the number of police vehicles moving towards the player
-  or within 100 m of them reaches the table's count, and never exceeds it by more than 2. A police
+  or within 100 m of them reaches the table's count (its police cars and tactical vans together),
+  and never exceeds it by more than 2. A police
   unit is a police vehicle (`police` or `tactical_van`; not a wreck, nor one carrying the player)
   or a police officer on foot; the first unit within 25 m may be either, the counts are of vehicles.
   A unit moves towards the player when its horizontal distance to them has fallen by 2 m or more over
