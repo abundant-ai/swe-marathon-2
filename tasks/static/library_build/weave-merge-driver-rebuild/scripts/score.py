@@ -149,6 +149,17 @@ def main() -> None:
         summary["oracle"] = {"mismatches": len(mism), "examples": mism[:10]}
         for cid in mism:
             kept.pop(cid)
+    # An equivalence mutant changes only a detail the specification leaves unstated and no user
+    # can observe (a hash, an internal budget or name). A case whose output moves under one
+    # hinges on that detail, so it is not graded.
+    eq_drops = {}
+    for path in sorted(Path(runs).glob("mut-eq_*.json")):
+        r = load(runs, path.stem)
+        moved = [cid for cid in kept if r.get(cid) != ref[cid]]
+        eq_drops[path.stem] = len(moved)
+        for cid in moved:
+            kept.pop(cid)
+    summary["equivalence_drops"] = eq_drops
     summary["gate_roles"] = dict(roles)
     by_fam = collections.Counter(kept.values())
     by_feat = collections.Counter(cases[c]["feature"] for c in kept)
@@ -175,7 +186,11 @@ def main() -> None:
         "s_f": {f: round(v, 4) for f, v in net.items()},
     }
     drivers = {"reference": ref}
-    mutants = sorted(p.stem for p in Path(runs).glob("mut-*.json"))
+    mutants = sorted(
+        p.stem
+        for p in Path(runs).glob("mut-*.json")
+        if not p.stem.startswith("mut-eq_")
+    )
     for name in [*mutants, "oracle", "amd64"]:
         r = load(runs, name)
         if r is not None:

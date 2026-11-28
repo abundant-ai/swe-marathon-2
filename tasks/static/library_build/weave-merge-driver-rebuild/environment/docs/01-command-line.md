@@ -12,8 +12,7 @@ Rules carry bracketed identifiers that later chapters cite.
 - **[CLI-2]** `-o OUT` names the file the driver creates or replaces.
 - **[CLI-3]** `-l 7` selects standard conflict markers, seven characters wide (chapter 14).
 - **[CLI-4]** `-p PATH` is the file's path in the repository: its extension decides how the file is
-  read (section 1.3), and `PATH` appears in the hint of [BOX-7] and decides which files are test
-  files ([ELEM-9]).
+  read (section 1.3), and `PATH` appears in the hint of [BOX-7].
 - **[CLI-5]** Every argument other than a flag (`-o`, `-l`, `-p`) and the value after `-o` or `-l` is
   positional, and the value after `-p` is appended to the positional arguments too. The first
   three positional arguments are BASE, OURS and THEIRS. `PATH` is the fifth positional argument if

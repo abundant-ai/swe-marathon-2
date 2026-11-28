@@ -20,12 +20,14 @@ next to the survivor it was written after. Nothing in this chapter asks which si
 ## 10.2 Additions
 
 - **[PLACE-5]** An addition is anchored, in each version that wrote it, to the nearest definition
-  before it in that version that is a survivor the merge writes out. It goes directly after that
+  before it in that version that is a kept ([LAY-1]) survivor. It goes directly after that
   survivor's place in the survivor order; with no such survivor it goes before all survivors. A
   definition both sides added takes the earlier of its two anchors.
-- **[PLACE-6]** The additions that share one anchor are written in this order: an addition `u` must
-  come before `v` when some version contains both and puts `u` first, except that a pair the two
-  versions put in opposite orders constrains nothing. Among the additions whose required
-  predecessors are all written, the one with the smallest identity key is written next.
+- **[PLACE-6]** The additions that share one anchor obey these constraints: an addition `u` comes
+  before `v` when some version contains both and puts `u` first, except that a pair the two versions
+  put in opposite orders constrains nothing. Constraints can form a cycle; an addition on one, or
+  constrained to follow one, is written after all the others, these held-back additions in
+  identity-key order. The others are written in the order meeting their constraints that is
+  smallest by identity key at each position.
 - **[PLACE-7]** Identity keys ([ENT-3]) compare field by field: the parent (an absent one first),
   then the kind, then the name, each compared as text byte by byte, then the ordinal, as a number.

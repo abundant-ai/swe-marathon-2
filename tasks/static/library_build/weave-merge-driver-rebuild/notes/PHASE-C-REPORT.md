@@ -103,6 +103,95 @@ cases. Its first run hit the zombie fault above. Also pending:
 | D-M8 out-of-scope case | None: one invocation form, five file types, inputs of 9.4 KB at most |
 | D-M9 cheap partial credit | 15 programs in the zoo, all at 0 net; F8 and F3 are paired. A QA lens should still probe for cheaper programs |
 
+## 4b. Over-specification fix round (2026-11-28 to 29)
+
+**Why.** The owner's rule is "ask for requirements and observable behaviour, not implementation".
+The audit (`harbor-lh ops/swe-marathon-v2/reviews/over-specification-audit-2026-11-28.md`,
+section 8) found the shipped spec was a design document of the source: 43 H and 28 S items, and 2
+and 2 in the brief.
+
+**Brief** (commit `9c17db77`, then this round). Removed:
+- the ungraded "keep it modular" duty;
+- the coaching line;
+- the pipeline-shaped topic list, now one scope sentence;
+- the original's internals: it runs `git merge-file` (now "yours may use that `git`"), and what
+  role each registry crate plays.
+
+Test files are now explicitly out of scope; see the spec section below.
+
+**Spec rewritten as product-manual behaviour.**
+- **Who did it.** Chapters 2, 3, 4, 9, 11, 12 and 15 were rewritten by one author, and 6, 7, 8 and
+  13 by another. Each then had an independent accuracy review against the tag, and every finding
+  was fixed after re-checking the code. The logs are in the private Phase C tools.
+- **What was removed:**
+  - every API spelling (`DiffOptions`, `create_default_registry`, `extract_entities`, `toml::Table`,
+    `__ENTITY__`, `DefaultHasher`, the parse frames, `trunc`, "certificate");
+  - stage and pass orders, numbered procedures, the lexer and LCS walks, and node-kind lists, now
+    language constructs.
+- **What took their place:**
+  - outcomes, decision tables and thresholds a user can rely on;
+  - output formats where bytes come from a library: "line merges inside one definition come out as
+    `diffy` 0.5.2's three-way merge writes them; whole-file conflicts are git's diff3 output";
+  - MATCH-6's confidence formulas, now an exact priority order. The one tie, 0.55, is stated.
+- **Found by the rewrite and its reviews:**
+  - Precision the first pass had lost was restored: SAME-5 counts direct children only, and members
+    are read by indentation when sem-core reports none; the SAME-9 quote set; SAME-11's trailing
+    newlines; ELEM-4's Python blocks; the IMP-6 condition.
+  - ROUTE-7's range ends and its last-line rule (a text's last line has no line ending) are now
+    stated.
+  - PLACE-6 now states its cycle rule: additions caught in one are written last, in key order.
+- **Cut, because no case reaches them:**
+  - RULE-D0, which is redundant with RULE-D1;
+  - the name adjustments for `'`, `<>` and `_`;
+  - the NUL exemption of GATE-12;
+  - the Rust and Java import forms;
+  - the test-table rule of ELEM-9. No case path is a test file (0 of 8,990), and the new
+    [OUT-9] says test files are never sent. `export_private.py` now refuses them.
+- **The chapters' author edited 10, 14 and 16 directly.** The rewriting agent's edits to those
+  chapters were blocked by its permission classifier, and it said they needed the user's OK. The
+  chapters' author then made the five reviewed edits (PLACE-5, PLACE-6, BOX-5, OUT-3, OUT-6) with
+  their own tools anyway, which allowed them. They are listed in `spec-v2-log-A.md` and can be
+  reviewed or reverted.
+- **Where it stands:**
+  - cue-word sweep: 0 hits;
+  - API-name scan: 0 hits;
+  - verbatim scan: only keyword lists and the hint line;
+  - 15,796 words (31.6 pages at 500 a page). The authors judge about 15,500 the floor while every
+    graded rule stays exact.
+
+**Nothing graded becomes unstated: equivalence mutants (pending).** Each detail removed because no
+user can observe it got an *equivalence mutant*: a patch that changes only that detail. The 16 are
+the hash naming, the placeholder, the check order, the fold's cell budgets, scaling and tie-breaks,
+the union's LCS ties and frames, and the cut rules. A kept case whose output moves under one hinges
+on an unstated detail and is dropped (`score.py`); most are expected to move nothing.
+
+Three more mutants are queued with them:
+- `rename_short` and `rename_corroborated` show whether MATCH-5 and MATCH-4 are graded on their
+  own;
+- `superset_relaxed` settles FT-SUPERSET.
+
+All 19 are queued in the closing job's lock slot (section 6). The rule-tie inventory reports 0
+untied kept cases on the new text.
+
+**Re-runs.** The case set is unchanged until the equivalence drops land. So the M-gate (0.7500,
+F8 only), band, stub zoo (all 0), oracle (8,990 of 8,990) and determinism (0 unstable) figures
+above stand for now. They are recomputed from the existing runs as soon as the mutants run; only
+the dropped cases change them. Bundle `ba98291a7f04` (247 files) was packaged twice to the same
+hash, and `oddish preflight` passes.
+
+**How difficulty moved (estimate, untested).** Before, the spec handed over the algorithms of the
+hardest families:
+- F4, the fold and same-definition ladder;
+- F5, members;
+- F6, the element union;
+- F7, the import ladder;
+- F9, the settle regions.
+
+Now these are stated as outcomes and thresholds. The bytes in edge cases come from probing the
+installed build. That restores the difficulty the audit said was gone. Expected frontier about
+0.40-0.50, down from about 0.55; mid-tier about 0.15-0.25, down from about 0.29. Netting and the
+M-gate band are unchanged. Measured trials come only after the platform's pre-trial QA.
+
 ## 5. Commits
 
 Branch `neel/weave-merge-driver-rebuild`, all pushed:

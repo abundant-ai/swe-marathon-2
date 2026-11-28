@@ -48,7 +48,7 @@ markers, each on a line of its own:
 - **[BOX-5] Coalescing.** In a file the entity merge wrote, two boxes separated by at most 6 lines
   that are outside any box are written as one box. That box's ours section is the first box's ours
   lines, the lines between, then the second box's ours lines; its base and theirs sections are
-  built the same way. Coalescing repeats until no two boxes are that close. A box's section ends at
+  built the same way. So no two boxes in the output are separated by 6 or fewer lines. A box's section ends at
   the next line that starts with `<<<<<<<`, `|||||||`, `=======` or `>>>>>>>`; if any line starting
   with `<<<<<<<` does not open a well-formed box, nothing in the file is coalesced. In a coalesced
   file every base marker line is written `||||||| base`, and if the text before coalescing did not

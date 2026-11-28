@@ -16,6 +16,19 @@ from pathlib import Path
 MAX_INPUT_BYTES = 100_000
 
 
+def is_test_path(path: str) -> bool:
+    """A path chapter 16 [OUT-9] says is never sent: the original treats it as a test file."""
+    p = path.lower()
+    name, dirs = p.rsplit("/", 1)[-1], p.split("/")[:-1]
+    return (
+        name.endswith(("_test.go", "_test.py"))
+        or (name.startswith("test_") and name.endswith(".py"))
+        or ".test." in name
+        or ".spec." in name
+        or any(d in ("test", "tests", "__tests__", "testdata") for d in dirs)
+    )
+
+
 def main() -> None:
     """Export the three private files."""
     cases_path, analysis_path, ref_path, out_dir = sys.argv[1:5]
@@ -33,6 +46,10 @@ def main() -> None:
             len(c[k].encode("utf-8", "surrogateescape"))
             for k in ("base", "ours", "theirs")
         )
+        if is_test_path(c["path"]):
+            raise SystemExit(
+                f"{cid}: {c['path']} is a test file, which the specification excludes"
+            )
         if size > MAX_INPUT_BYTES:
             raise SystemExit(
                 f"{cid}: an input of {size} bytes is above the documented limit"

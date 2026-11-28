@@ -128,7 +128,6 @@ SETTLE_RULES = [
     "RULE-D1X",
     "RULE-DATA",
     "RULE-REGIONS",
-    "RULE-D0",
     "RULE-D1",
     "RULE-D3",
     "RULE-DATA-UNION",
@@ -858,6 +857,39 @@ MUTANTS["superset_relaxed"] = {
             MERGE,
             ") -> bool {\n    if [base, superset, subsumed]",
             ") -> bool {\n    if true {\n        return true;\n    }\n    if [base, superset, subsumed]",
+        ),
+    ],
+}
+
+
+# Narrow rename mutants, to show whether the short-body and corroborated rules are graded on
+# their own (the `rename` mutant switches every rename rule off at once).
+MUTANTS["rename_short"] = {
+    "feature": "FT-RENAME",
+    "rules": ["MATCH-5"],
+    "family": "F3",
+    "why": "Short bodies are never paired by shared words.",
+    "patches": [
+        (
+            MATCH,
+            "    base_names: &HashSet<&str>,\n) -> Vec<Candidate> {\n    let short = ",
+            (
+                "    base_names: &HashSet<&str>,\n) -> Vec<Candidate> {\n    if true {\n"
+                "        return Vec::new();\n    }\n    let short = "
+            ),
+        ),
+    ],
+}
+MUTANTS["rename_corroborated"] = {
+    "feature": "FT-RENAME",
+    "rules": ["MATCH-4"],
+    "family": "F3",
+    "why": "Moved call sites never corroborate a rename.",
+    "patches": [
+        (
+            MATCH,
+            "    if moves.is_empty() {\n        return Vec::new();\n    }",
+            "    if true || moves.is_empty() {\n        return Vec::new();\n    }",
         ),
     ],
 }

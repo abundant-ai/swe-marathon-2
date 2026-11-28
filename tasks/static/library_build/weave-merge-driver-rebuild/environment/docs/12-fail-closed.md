@@ -9,25 +9,22 @@ inputs.
   and of routes [ROUTE-6] and [ROUTE-10]; every clean answer of the fallback in section 12.2; every
   text a rule of chapter 13 settles. Not checked: one side's own file ([ROUTE-1], [ROUTE-3], and
   [ROUTE-4] apart from rule [GATE-DATA-1]).
-- **[GATE-2]** The checks run in this order, and the first that fails decides: markers (12.3),
-  lines (12.4), data (12.5), declarations (12.6: parse, keys, bindings, dangling uses, revived
-  imports), then `iota` (12.7).
+- **[GATE-2]** A result fails when any one check of sections 12.3 to 12.7 fails; which one fails
+  makes no difference to what is written.
 
 ## 12.2 What is written when a check fails
 
-- **[GATE-3]** The driver runs the line route on the three inputs ([ROUTE-9]). If git's answer is
-  clean and passes every check of this chapter, it is the result, clean (status 0).
-- **[GATE-4]** If git's answer has conflicts, git's conflicted text is the result. Like every
-  conflicted result it is then offered to chapter 13 ([GATE-6]); unless a rule there settles it,
-  the status is 1.
+- **[GATE-3]** The line route ([ROUTE-9]) answers instead. If git's answer is clean and passes
+  every check of this chapter, without [GATE-LINES-4], it is the result, clean (status 0).
+- **[GATE-4]** If git's answer has conflicts, git's conflicted text is the result ([GATE-6]).
 - **[GATE-5]** If git's answer is clean but fails a check, the result is one conflict box over the
-  whole file: OURS, BASE and THEIRS in full, cut and refined as chapter 14 describes. It too is
-  offered to chapter 13; unless a rule there settles it, the status is 1. The whole-file box is
+  whole file ([GATE-6]): OURS, BASE and THEIRS in full, cut and refined as chapter 14 describes,
   built from the inputs as given (before the normalisation of [LAY-5]): lines are split at `\n`, a
   `\r` before the `\n` is dropped, a byte-order mark stays part of the first line, and the box
   always ends with `\n`.
 - **[GATE-6]** Every conflicted result is offered to the rules of chapter 13, with the exceptions of
-  [RULE-ENTRY]; a text a rule settles is checked, and dropped if it fails, as [RULE-NEVER] says.
+  [RULE-ENTRY]; unless a rule settles it, the status is 1. A text a rule settles is checked,
+  without [GATE-LINES-4], and dropped if it fails, as [RULE-NEVER] says.
 
 ## 12.3 Markers
 
@@ -67,13 +64,13 @@ number of times BASE, OURS, THEIRS and the result state it.
 
 ## 12.6 Declarations
 
-[GATE-PARSE], [GATE-KEYS], [GATE-DANGLING] and [GATE-REVIVED] read a syntax tree, so they apply to
-Python, TypeScript and Go only. [GATE-BIND] applies to all five types: for JSON and TOML it counts
+[GATE-PARSE], [GATE-KEYS], [GATE-DANGLING] and [GATE-REVIVED] apply to Python, TypeScript and Go
+only. [GATE-BIND] applies to all five types: for JSON and TOML it counts
 the definitions `sem-core` extracts (chapter 3).
 
 - **[GATE-PARSE]** If OURS and THEIRS both parse without errors, the result must parse without
   errors.
-- **[GATE-KEYS]** Keyed elements are read from the parse tree:
+- **[GATE-KEYS]** Keyed elements are:
   - Go: each expression of a `case` (so `case a, b:` is two keys), the types of a type-switch case,
     `default`; each keyed element of a composite literal (map keys, struct fields);
   - TypeScript: each `case` value of a `switch`, `default`; each non-computed key of an object
@@ -84,9 +81,10 @@ the definitions `sem-core` extracts (chapter 3).
   A key is compared with its whitespace collapsed. In Python and TypeScript, a dict or object key
   and a TypeScript `case` value that start and end with a quote character (`'`, `"` or backquote)
   are compared without those two characters; Python `case` patterns and every Go key are compared
-  as written, so `case "a":` and `case 'a':` are different Python keys. For each kind (case, key) and key, take the most
-  times any single container of OURS states it, and the same for THEIRS. A container of the result
-  may not state that key twice or more when that is more than both of those numbers.
+  as written, so `case "a":` and `case 'a':` are different Python keys. For each kind (case, key)
+  and key, take the most times any single container of OURS states it, and the same for THEIRS. A
+  container of the result may not state that key twice or more when that is more than both of
+  those numbers.
 - **[GATE-BIND]** Names are counted per version:
   - imports: Python `import a.b` binds `a` and `import a.b as c` binds `c`; `from m import x, y as
     z` binds `x` and `z`; TypeScript default, named (`as` gives the local name) and namespace
@@ -98,9 +96,9 @@ the definitions `sem-core` extracts (chapter 3).
     with an import of that name; a nested definition counts as `Parent::kind name`, and in
     TypeScript also with its parameter list (read from the first three lines of the definition,
     from the first `(` to its matching `)`, whitespace removed);
-  - kinds that declare no name are not counted: `impl`, `extension`, `instance`, `module`,
-    `internal_module`, `namespace`, `interface`, `test`, `test_suite`, `export`, `import`,
-    `package`, `use`, `chunk`.
+  - these sem-core kinds declare no name and are not counted: `impl`, `extension`, `instance`,
+    `module`, `internal_module`, `namespace`, `interface`, `test`, `test_suite`, `export`,
+    `import`, `package`, `use`, `chunk`.
 
   The result may not count a name more often than the side that counts it most.
 - **[GATE-DANGLING]** A name of at least 3 characters that some input binds at file scope (an
@@ -121,7 +119,6 @@ the definitions `sem-core` extracts (chapter 3).
 
 ## 12.8 The key backstop
 
-- **[GATE-12]** Every clean result that differs from both OURS and THEIRS, whichever route
-  wrote it, is also checked by [GATE-KEYS]. It runs after chapter 13, so a failure is final: one
-  whole-file box ([GATE-5]), status 1. It is skipped when one of the four texts has a NUL byte
-  among its first 8,192 bytes.
+- **[GATE-12]** Every clean result that differs from both OURS and THEIRS, whichever route wrote it
+  and including texts chapter 13 settles, is also checked by [GATE-KEYS]. A failure is final: one
+  whole-file box ([GATE-5]), status 1.

@@ -32,6 +32,8 @@ Every kept case is tied, through its recipe, to at least one stated rule: yes.
 | FT-PLACEMENT | `place_survivors` | F2 | 183 | F1 52, F2 131 |
 | FT-REHOME | `rehome` | F3 | 240 | F3 240 |
 | FT-RENAME | `rename` | F3 | 362 | F3 302, F9 60 |
+| FT-RENAME | `rename_corroborated` | F3 | not run |  |
+| FT-RENAME | `rename_short` | F3 | not run |  |
 | FT-SAMEDEF | `samedef` | F4 | 183 | F4 143, F8 40 |
 | FT-SETTLE | `settle` | F9 | 560 | F10 80, F7 40, F8 120, F9 320 |
 | FT-SUPERSET | `superset` | F1 | 0 |  |
@@ -153,8 +155,8 @@ Features below 3: FT-SUPERSET.
 | MATCH-10 | 04 | 120 | `names` |
 | MATCH-2 | 04 | 0 | `rename` |
 | MATCH-3 | 04 | 240 | `rename` |
-| MATCH-4 | 04 | 0 | `rename` |
-| MATCH-5 | 04 | 0 | `rename` |
+| MATCH-4 | 04 | 0 | `rename`, `rename_corroborated` |
+| MATCH-5 | 04 | 0 | `rename`, `rename_short` |
 | MATCH-6 | 04 | 0 | `rename` |
 | MATCH-7 | 04 | 120 | `names` |
 | MATCH-8 | 04 | 300 | `rehome` |
@@ -167,6 +169,7 @@ Features below 3: FT-SUPERSET.
 | OUT-6 | 16 | 0 |  |
 | OUT-7 | 16 | 0 |  |
 | OUT-8 | 16 | 0 |  |
+| OUT-9 | 16 | 0 |  |
 | PLACE-1 | 10 | 251 | `place_survivors` |
 | PLACE-2 | 10 | 251 | `place_survivors` |
 | PLACE-3 | 10 | 240 |  |
@@ -185,7 +188,6 @@ Features below 3: FT-SUPERSET.
 | ROUTE-8 | 02 | 120 | `superset`, `superset_relaxed` |
 | ROUTE-9 | 02 | 120 |  |
 | RULE-ANSWER | 13 | 0 | `settle` |
-| RULE-D0 | 13 | 0 | `settle` |
 | RULE-D1 | 13 | 288 | `settle` |
 | RULE-D1X | 13 | 0 | `settle` |
 | RULE-D3 | 13 | 68 | `settle` |
@@ -211,7 +213,7 @@ Features below 3: FT-SUPERSET.
 | SAME-8 | 06 | 687 | `container` |
 | SAME-9 | 06 | 60 | `fold` |
 
-Rules with neither a targeting recipe nor a mutant: 49.
+Rules with neither a targeting recipe nor a mutant: 50.
 
 | Why | Rules | Coverage |
 | --- | --- | --- |
@@ -221,7 +223,7 @@ Rules with neither a targeting recipe nor a mutant: 49.
 | fast paths a trivial program reproduces | ROUTE-1 ROUTE-3 | identical sides and one side unchanged give one input back; every such candidate is reproduced by taking one side, so none is kept |
 | not behaviour | ROUTE-5 OUT-1 OUT-2 OUT-3 OUT-4 OUT-5 OUT-6 OUT-7 OUT-8 | a stub kept for numbering, and the chapter 16 list of what the replacement need not do |
 
-Unclassified: none.
+Unclassified: OUT-9.
 
 ## Stated restrictions
 

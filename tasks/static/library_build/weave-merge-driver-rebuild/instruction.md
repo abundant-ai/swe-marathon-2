@@ -39,7 +39,8 @@ and three things downstream depend on what it writes and how it exits:
 - The driver has features our setup never uses: the positional form git uses by default and the
   annotated conflict markers it writes in that form, the `weave-set` attribute, the `WEAVE_`
   environment variables, and the audit, findings and statistics files. The replacement does not
-  need them, and it does not need to handle files of other types or files larger than 100 KB.
+  need them, and it does not need to handle files of other types, test files or files larger than
+  100 KB.
 - The merge queue runs each merge in a scratch directory outside any repository, with `git` (the
   version installed here) on `PATH`, no git configuration (no user or system file) and none of
   the driver's environment variables set. Yours may use that `git`.
