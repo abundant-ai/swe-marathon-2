@@ -69,7 +69,7 @@ Done for items 1 and 2 (`c886e106`, `ef14b6a0`, `e6ebe643`; private `790ea95`):
        AC-3 (`load` restores the player at once), WD-1 to WD-3 (read from above, so street furniture
        stands beside those lines), AL-2 (10 to 11 s), AL-9 (the event within 0.5 s), AL-11 (within
        3 s after the cooling-off), and in the sight paragraph: nobody outside a building sees a
-       player inside it, even through the doorway (the reference is being given that rule);
+       player inside it, even through the doorway (the reference has it from `3f2f675`);
      - QA: falls walk until the player drops off (any FT-1 walking pace), and a fatal fall is judged
        by its `died` event since the player comes back with 100 health (AL-10) before the health is
        read (template too); the lock-on burst 3 s; the armour fight 60 s; the phone-in bot has 6 s
