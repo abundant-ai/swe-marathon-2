@@ -27,6 +27,10 @@ sed -i "/^if not get_option('benchmark').disabled()$/,/^endif$/d" meson.build
 sed -i "/'Benchmark': get_option('benchmark').enabled(),/d" meson.build
 sed -i "s/exclude_suites: \['google-benchmark'\],//" meson.build
 sed -i '/^\/benchmark-\*$/d' subprojects/.gitignore
-if grep -r -I -i -l "benchmark" --exclude=NEWS . ; then
-  echo "prune_tree: benchmark still mentioned outside NEWS" >&2
+# Upstream's own words outside NEWS: a command-line option of the tools and one documentation page. Anything else
+# stops the image build.
+left=$(grep -r -I -i -l "benchmark" --exclude=NEWS . | sort | tr '\n' ' ')
+if [ "$left" != "./docs/subset-preprocessing.md ./util/gpu-output.hh ./util/shape-output.hh " ]; then
+  echo "prune_tree: benchmark mentioned in unexpected files: $left" >&2
+  exit 1
 fi

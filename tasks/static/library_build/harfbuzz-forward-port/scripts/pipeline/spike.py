@@ -542,7 +542,7 @@ licence statement in name ID 13:
   Noto Sans Myanmar                             Copyright 2022 The Noto Project Authors (https://github.com/notofonts/myanmar)
   Noto Sans Syriac                              Copyright 2022 The Noto Project Authors (https://github.com/notofonts/syriac)
   Noto Sans Tai Tham                            Copyright 2022 The Noto Project Authors (https://github.com/notofonts/tai-tham)
-  Noto Sans KR                                  (c) 2014-2021 Adobe (http://www.adobe.com/)
+  Noto Sans KR                                  © 2014-2021 Adobe (http://www.adobe.com/).
 
 Sources: https://github.com/notofonts/notofonts.github.io and https://github.com/notofonts/noto-cjk at the commits
 pinned in the fetch script. The fonts in ../synth/ are our own.
@@ -575,7 +575,9 @@ def stage_verifier(selection_path: Path, recorded: Path | None = None) -> int:
         DL / "fonts" / "LICENSE-noto-cjk-Sans",
         tests / "inputs" / "fonts" / "noto" / "OFL.txt",
     )
-    (tests / "inputs" / "fonts" / "noto" / "NOTICE.txt").write_text(FONT_NOTICE)
+    (tests / "inputs" / "fonts" / "noto" / "NOTICE.txt").write_text(
+        FONT_NOTICE, encoding="utf-8"
+    )
     for font in sorted(named):
         kind, name = font.split("/", 1)
         src = (DL / "fonts" / name) if kind == "noto" else (WORK / "fonts" / name)

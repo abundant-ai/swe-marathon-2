@@ -64,6 +64,7 @@ RUN curl -fsSL -o /tmp/harfbuzz-14.3.0.tar.xz \
     && tar -xJf /tmp/harfbuzz-14.3.0.tar.xz -C /app/harfbuzz --strip-components=1 \
     && rm /tmp/harfbuzz-14.3.0.tar.xz \
     && sh /opt/setup/prune_tree.sh /app/harfbuzz \
+    && cp /app/harfbuzz/src/ms-use/COPYING /app/docs/unicode/ms-use/COPYING \
     && rm /opt/setup/prune_tree.sh && rmdir /opt/setup \
     && useradd --create-home --shell /bin/bash dev \
     && git -C /app/harfbuzz init -q -b main \

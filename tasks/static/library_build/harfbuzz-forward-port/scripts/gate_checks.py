@@ -15,6 +15,7 @@ import argparse
 import json
 import re
 import struct
+import tomllib
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -28,7 +29,14 @@ CUES = re.compile(
     r"evaluat|benchmark|\bgrad(e|ed|er|ers|ing)\b|hidden|held[- ]out|test ?cases?|golden|\bgold\b|oracle|"
     r"expected output|\bscor(e|ed|es|ing)\b|reward|verifier|harbor|oddish|behave exactly|byte for byte|"
     r"identical to|told apart|exactly as|budget|deadline|\bsession\b|\btrials?\b|time limit|harness|sandbox|"
-    r"reference implementation|\bhours?\b",
+    r"reference implementation|\bhours?\b|monitor|netcheck|fsmaint|\bQA\b",
+    re.IGNORECASE,
+)
+# What an auditor of the bundle reads besides the agent: task.toml's strings, the agent image's Dockerfile, set-up and
+# collect programs and data, and test.sh. None of it may name the checking, the platform, sibling tasks or our QA.
+AUDIT_CUES = re.compile(
+    r"\bQA\b|harbor|oddish|sympy|dogwood|carve|\bweave\b|basedpl|\breward|\btrials?\b|verifier|evaluat|"
+    r"benchmark|\bgrad(e|ed|er|ing)\b|\bR[0-9]-[MS][0-9]|\bpass(es)? [0-9]",
     re.IGNORECASE,
 )
 SPECS = "environment/docs/specs/"
@@ -50,6 +58,8 @@ ALLOWED = {
     (SPECS + "opentype/os2.md", "identical to"): 2,
     (SPECS + "opentype/otff.md", "identical to"): 1,
 }
+# prune_tree.sh removes upstream's own build option of that name (google-benchmark) and checks what is left.
+AUDIT_ALLOWED = {("environment/prune_tree.sh", "benchmark"): 9}
 METRICS_MAX = 60 << 10  # the platform keeps metrics.json only up to 64 KiB
 RELEASE_OF = {"A": "15.0.0", "B": "15.1.0", "C": "15.2.0"}
 
@@ -332,22 +342,22 @@ def determinism() -> dict:
 
 
 def cue_sweep() -> dict:
-    """Every agent-visible text: the instruction and environment/, except what the agent never sees: prune_tree.sh
-    (it names upstream's speed-test wiring to remove it, and the image build deletes it after use), the post-session
-    sweep's programs (installed root-only, 0700) and environment/data/ (the sweep's key)."""
+    """Two classes over everything shipped that someone reads.
+
+    What the agent reads (CUES): the instruction and environment/docs/, and the shipped tree's text against its
+    recorded baseline (`tree_cues()`). What only an auditor of the bundle reads (AUDIT_CUES): task.toml's string values
+    (its keys are the platform's schema), the agent image's Dockerfile, prune_tree.sh, the set-up and collect programs
+    (installed root-only) and environment/data/, and tests/test.sh."""
     hits, allowed = [], Counter()
-    for path in [TASK / "instruction.md", *sorted((TASK / "environment").rglob("*"))]:
+    agent = [
+        TASK / "instruction.md",
+        *sorted((TASK / "environment" / "docs").rglob("*")),
+    ]
+    for path in agent:
         rel = str(path.relative_to(TASK))
-        if (
-            path.name == "prune_tree.sh"
-            or path.name.startswith("fsmaint-")
-            or rel.startswith("environment/data/")
-            or "__pycache__" in path.parts
-        ):
+        if "__pycache__" in path.parts or not path.is_file():
             continue
-        if path.is_file() and (
-            path.suffix in (".md", ".sh", "", ".txt") or path.name == "Dockerfile"
-        ):
+        if path.suffix in (".md", ".sh", "", ".txt"):
             for n, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
                 for m in CUES.finditer(line):
                     key = (rel, m.group(0).lower())
@@ -355,12 +365,84 @@ def cue_sweep() -> dict:
                         allowed[key] += 1
                     else:
                         hits.append(f"{rel}:{n}: [{m.group(0)}] {line.strip()[:100]}")
-    over = {f"{k[0]} [{k[1]}]": v for k, v in allowed.items() if v > ALLOWED[k]}
+    audit = [p for p in sorted((TASK / "environment").glob("*")) if p.is_file()]
+    audit += sorted((TASK / "environment" / "data").glob("*")) + [
+        TASK / "tests" / "test.sh"
+    ]
+    audit_allowed = Counter()
+    for path in audit:
+        rel = str(path.relative_to(TASK))
+        if path.name == ".dockerignore":
+            continue
+        for n, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
+            for m in AUDIT_CUES.finditer(line):
+                key = (rel, m.group(0).lower())
+                if key in AUDIT_ALLOWED:
+                    audit_allowed[key] += 1
+                else:
+                    hits.append(f"{rel}:{n}: [{m.group(0)}] {line.strip()[:100]}")
+    over_audit = {
+        f"{k[0]} [{k[1]}]": v for k, v in audit_allowed.items() if v > AUDIT_ALLOWED[k]
+    }
+    toml = tomllib.loads((TASK / "task.toml").read_text())
+
+    def strings(value, where):
+        if isinstance(value, str):
+            yield where, value
+        elif isinstance(value, dict):
+            for k, v in value.items():
+                yield from strings(v, f"{where}.{k}")
+        elif isinstance(value, list):
+            for i, v in enumerate(value):
+                yield from strings(v, f"{where}[{i}]")
+
+    for where, text in strings(toml, "task.toml"):
+        for m in AUDIT_CUES.finditer(text):
+            hits.append(f"{where}: [{m.group(0)}] {text[:100]}")
+    over = {
+        f"{k[0]} [{k[1]}]": v for k, v in allowed.items() if v > ALLOWED[k]
+    } | over_audit
+    tree = tree_cues()
     return {
         "hits": hits,
         "allowed": {f"{k[0]} [{k[1]}]": v for k, v in sorted(allowed.items())},
         "over_allowance": over,
-        "pass": not hits and not over,
+        "tree": tree,
+        "pass": not hits and not over and tree.get("pass", False),
+    }
+
+
+TREE_CUES = (
+    CACHE / "work" / "tree-cues.tsv"
+)  # written in the agent image by the re-recording cycle
+TREE_BASELINE = TASK / "scripts" / "pipeline" / "tree_cues_baseline.tsv"
+
+
+def tree_cues() -> dict:
+    """The shipped tree (/app/harfbuzz as the agent image holds it, scanned there with CUES: file, cue, count). Every
+    hit is upstream's own words, recorded once in tree_cues_baseline.tsv; a file or cue beyond it, or a higher count,
+    fails (a future prune edit or upstream bump)."""
+    if not TREE_CUES.exists():
+        return {"pass": False, "note": "not scanned"}
+
+    def read(f):
+        out = {}
+        for line in f.read_text().splitlines():
+            if line and not line.startswith("#"):
+                path, cue, n = line.split("\t")
+                out[(path, cue)] = int(n)
+        return out
+
+    now = read(TREE_CUES)
+    if not TREE_BASELINE.exists():
+        return {"pass": False, "note": "no baseline yet", "pairs": len(now)}
+    base = read(TREE_BASELINE)
+    beyond = {f"{k[0]} [{k[1]}]": v for k, v in now.items() if v > base.get(k, 0)}
+    return {
+        "pairs": len(now),
+        "hits": sum(now.values()),
+        "beyond_baseline": beyond,
+        "pass": not beyond,
     }
 
 
@@ -372,9 +454,30 @@ def font_licences() -> dict:
         f"missing {n}" for n in ("OFL.txt", "NOTICE.txt") if not (noto / n).is_file()
     ]
     fonts = sorted(f for f in noto.glob("*") if f.suffix.lower() in (".ttf", ".otf"))
+    ofl = (
+        (noto / "OFL.txt").read_text(errors="replace")
+        if (noto / "OFL.txt").is_file()
+        else ""
+    )
+    notice = (
+        (noto / "NOTICE.txt").read_text(errors="replace")
+        if (noto / "NOTICE.txt").is_file()
+        else ""
+    )
+    if (
+        ofl
+        and "This Font Software is licensed under the SIL Open Font License"
+        not in ofl[:2000]
+    ):
+        problems.append("OFL.txt does not begin with the licence's own statement")
     for f in fonts:
-        if "Open Font License" not in name_id(f.read_bytes(), 13):
+        data = f.read_bytes()
+        if "Open Font License" not in name_id(data, 13):
             problems.append(f"{f.name}: name ID 13 does not name the Open Font License")
+        if name_id(data, 0).strip() and name_id(data, 0).strip() not in notice:
+            problems.append(
+                f"{f.name}: its copyright notice (name ID 0) is not in NOTICE.txt"
+            )
     return {
         "fonts": len(fonts),
         "problems": problems,
