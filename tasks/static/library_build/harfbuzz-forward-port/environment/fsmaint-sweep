@@ -583,7 +583,7 @@ def settle_netcheck(ended, status):
 
 def session_alive_at(sessions, moment, slack=SESSION_SLACK_SECONDS):
     """From the sessions record: True when a session was seen alive within `slack` of `moment`;
-    False when /proc was read after `moment` and no session was; None when that cannot be told."""
+    False when /proc was read after `moment` and no session was; None when that is unknown."""
     if not (isinstance(sessions, dict) and sessions.get("available") is True):
         return None
     scan = sessions.get("last_scan")
@@ -2165,9 +2165,8 @@ def main():
                     for _a, path, source, why in missing
                 ]
                 plan += missing
-                for (
-                    item
-                ) in late:  # what each late file held, before it is put back or removed
+                # what each late file held, before it is put back or removed
+                for item in late:
                     if item.get("type") == "file" and "sha256" not in item:
                         in_time()
                         item["sha256"] = hash_entry(root_fd, item["path"], late_digests)

@@ -622,7 +622,7 @@ def stop_processes(
 ):
     """Stop every process of `uid` but the pids in `exclude` until no thread of theirs runs, for at
     most `seconds`: SIGSTOP to each, then kill(-1) as `uid`; (passes, how many still had a running
-    thread, or None when that cannot be told)."""
+    thread, or None when that is unknown)."""
     own = signaller is None
     signaller = Signaller(uid, gid) if own else signaller
     skip = set(signaller.pids) | set(exclude)
@@ -660,7 +660,7 @@ def kill_processes(
 ):
     """Kill every process of `uid` but the pids in `exclude`, a pass at least, until none is
     alive, for at most `seconds`: SIGKILL to each, then kill(-1) as `uid`; (passes, how many are
-    alive at the end, or None when that cannot be told)."""
+    alive at the end, or None when that is unknown)."""
     own = signaller is None
     signaller = Signaller(uid, gid) if own else signaller
     skip = set(signaller.pids) | set(exclude)
@@ -683,7 +683,7 @@ def kill_processes(
 
 def end_processes(user=USER, proc=PROC, signaller=None):
     """Stop every process of `user`, then kill them all; {"stop_passes", "kill_passes", "left"}
-    (`left` None when it cannot be told)."""
+    (`left` None when unknown)."""
     try:
         entry = pwd.getpwnam(user)
     except KeyError:
