@@ -1,15 +1,16 @@
 """Build the delivered `dogwood` project, run every private case, write the reward and metrics.
 
 Candidate failures (no project, a failed build, wrong output, a hang) are results, and so is a
-delivery that holds Dogwood's own source files or its 1.2.0 build, which scores 0. A failure of
-the evaluation itself (a delivery that did not arrive as the working machine's hand-off listed
-it, a process of the submission that cannot be ended) exits non-zero and leaves no reward file.
+submission that holds Dogwood's own source files or its 1.2.0 build, which scores 0. A failure of
+the evaluation itself (a submission that did not arrive as the working machine's sweep listed it, a
+process of the submission that cannot be ended) exits non-zero and leaves no reward file.
 
 The output folder may be writable by every user, the build's and the runs' included, and a
-reward file there is read as the result. So, before anything of the submission runs, the grader
+reward file there is read as the result. So, before anything of the submission runs, the check
 opens the folder once without following links, makes it root's and closes it to everyone else
 for good, and closes every other place the submission's users could leave something that root
-later runs or reads: the directories on root's PATH, the delivered tree and the hand-off record.
+later runs or reads: the directories on root's PATH, the delivered tree, the sweep's record and
+the publish folder /logs/artifacts, which it empties first.
 Before it writes, it ends every process of both users (a process whose first thread has exited
 included), checks that none is left, removes whatever stands under its output names, and creates
 each output fresh, writing the reward last.
@@ -32,11 +33,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from verifier import handoff, integrity, listing, procs
+from verifier import collected, integrity, listing, procs
 from verifier.build import BUILDER, build
 from verifier.contracts import (
     Case,
     EvaluationError,
+    Limits,
     VerificationContext,
     VerificationResult,
 )
@@ -46,8 +48,13 @@ from verifier.scoring import WEIGHTS, family_pass_rates, reward
 REWARD_FILES = ("reward.txt", "reward.json")
 OUTPUTS = (*REWARD_FILES, "metrics.json", "evaluation-error.txt")
 LOGS = Path("/logs/verifier")
+ARTIFACTS = Path("/logs/artifacts")
 SUBMISSION = Path("/app/dogwood-rebuild")
 PRIVATE = Path("/tests/private")
+ROOM = Path(
+    "/var/lib/dw-check/room"
+)  # set aside at start, given back before the outputs
+ROOM_BYTES = 64 << 20
 ROOT_PATH = (
     "/usr/local/cargo/bin",
     "/usr/local/sbin",
@@ -144,8 +151,8 @@ def _seal(path: bytes) -> bool:
 
 
 def close_root_path() -> list[str]:
-    """Root runs programs by name from these directories (Harbor packs this folder with `tar`
-    after the grader), so none of them, nothing in them and none of their parents may be
+    """Root runs programs by name from these directories (and runs `tar` on the output folder
+    after the check), so none of them, nothing in them and none of their parents may be
     writable by another user. The image is built that way; this makes sure. Returns what had to
     be closed."""
     fixed: list[str] = []
@@ -184,6 +191,64 @@ def close_tree(root: Path) -> int:
     return count
 
 
+def empty_artifacts() -> dict:
+    """The publish folder arrives with whatever was left in it on the working machine (where the
+    sweep empties it): list it, empty it and make it root's alone before anything of the
+    submission runs, so neither the build nor a run reads from it."""
+    found: dict = {"present": ARTIFACTS.is_dir() and not ARTIFACTS.is_symlink()}
+    if not found["present"]:
+        return found
+    top = os.fsencode(ARTIFACTS)
+    found.update(entries=0, files=0, bytes=0, shown=[])
+    for item in listing.walk(top, 1 << 30, 1 << 30):
+        found["entries"] += 1
+        if stat.S_ISREG(item.st.st_mode):
+            found["files"] += 1
+            found["bytes"] += item.st.st_size
+        if len(found["shown"]) < 50:
+            found["shown"].append(
+                [item.rel[:300], stat.filemode(item.st.st_mode), item.st.st_size]
+            )
+        if found["entries"] >= 1_000_000:
+            found["cut"] = True
+            break
+    try:
+        os.lchown(top, 0, 0)
+        os.chmod(top, 0o700)
+        names = os.listdir(top)
+    except OSError:
+        names = []
+    for start in range(0, len(names), 500):
+        procs.remove_tree(*(top + b"/" + n for n in names[start : start + 500]))
+    try:
+        found["emptied"] = not os.listdir(top)
+    except OSError:
+        found["emptied"] = False
+    return found
+
+
+def reserve_room() -> bool:
+    """Set aside room on the machine's disk, so the outputs can be written however full the build
+    or the runs leave it."""
+    try:
+        ROOM.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd = os.open(ROOM, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            os.posix_fallocate(fd, 0, ROOM_BYTES)
+        finally:
+            os.close(fd)
+        return True
+    except OSError:
+        return False
+
+
+def give_back_room() -> None:
+    try:
+        ROOM.unlink()
+    except OSError:
+        pass
+
+
 def stray_files() -> list[str]:
     """Anything the build's or the runs' users own anywhere on this machine's own filesystem
     once they are gone, their home directories apart (none is expected: every place they could
@@ -205,7 +270,7 @@ def stray_files() -> list[str]:
                 "-print0",
             ],
             capture_output=True,
-            timeout=300,
+            timeout=max(1.0, min(300.0, (procs.DEADLINE or 1e18) - time.monotonic())),
             check=False,
         ).stdout
     except (OSError, subprocess.SubprocessError):
@@ -221,20 +286,21 @@ def stray_files() -> list[str]:
 
 def settle(outputs: Outputs) -> dict:
     """End every process of the build user and the run user, check that none is left, remove
-    what they left, then whatever stands under the output names, so only what the grader writes
+    what they left, then whatever stands under the output names, so only what the check writes
     next is there."""
     procs.clear_user(
         BUILDER, (*procs.SHARED_DIRS, str(Path("~" + BUILDER).expanduser()))
     )
     procs.clear_user(RUNNER)
     strays = stray_files()
+    give_back_room()
     for user in (BUILDER, RUNNER):
         uid, _ = procs.uid_gid(user)
         if procs.live_tasks(uid):
             raise EvaluationError(f"a process of {user} is still alive")
     if not outputs.same():
         raise EvaluationError(
-            f"{outputs.path} is no longer the folder the grader opened"
+            f"{outputs.path} is no longer the folder the check opened"
         )
     outputs.remove(OUTPUTS)
     return {"stray_files_removed": strays}
@@ -289,7 +355,7 @@ def delivered_kinds(root: Path) -> dict[str, int]:
 
 
 def refused(reason: str, metrics: dict) -> VerificationResult:
-    """A delivery scored 0 without a build: every family at 0."""
+    """A submission scored 0 without a build: every family at 0."""
     detail = {
         f: {"weight": w, "present": 1.0, "pass": 0.0, "g": 0.0}
         for f, w in WEIGHTS.items()
@@ -301,18 +367,14 @@ def refused(reason: str, metrics: dict) -> VerificationResult:
 
 
 def verify(
-    context: VerificationContext, handed: handoff.Handoff, began: float
+    context: VerificationContext, handed: collected.Collected, began: float
 ) -> VerificationResult:
     cases, gold_meta = load_cases(context.private)
-    baselines_path = context.private / "baselines.json"
-    baselines = (
-        json.loads(baselines_path.read_text()) if baselines_path.is_file() else {}
-    )
     started = time.monotonic()
     metrics: dict = {
         "cases": len(cases),
         "gold": gold_meta,
-        "handoff": dict(
+        "sweep": dict(
             handed.summary,
             state=handed.state,
             reason=handed.reason,
@@ -328,18 +390,24 @@ def verify(
         integrity.findings(context.submission) if context.submission.is_dir() else []
     )
     metrics["dogwood_source_files"] = copied
+    metrics["upstream_line_overlap"] = (
+        integrity.overlap(context.submission) if context.submission.is_dir() else {}
+    )
     if copied:
         return refused(
-            f"the delivery holds {len(copied)} of Dogwood's own files (its source or its "
+            f"the submission holds {len(copied)} of Dogwood's own files (its source or its "
             "1.2.0 build), which the brief rules out",
             metrics,
         )
     built = build(context.submission, context.work, context.limits)
+    procs.remove_tree(
+        os.fsencode(context.work)
+    )  # the build's folder; the program is copied out
     limits = context.limits
     until = began + limits.verifier_sec - limits.settle_sec
     results = run_all(built.binary, cases, context.private / "bundles", limits, until)
     rates = family_pass_rates(results)
-    score, detail = reward(rates, baselines)
+    score, detail = reward(rates, {})
     passed = sum(1 for r in results if r.passed)
     metrics.update(
         {
@@ -365,16 +433,19 @@ def verify(
 
 def main() -> int:
     began = time.monotonic()
+    procs.DEADLINE = began + Limits().verifier_sec - 60
     protected = procs.protect_self()
     adopts_orphans = procs.become_subreaper()
+    room = reserve_room()
     logs_closed = _close_quietly(str(LOGS.parent))
     outputs = Outputs(LOGS)
     outputs.remove(OUTPUTS)
     try:
         path_fixed = close_root_path()
+        artifacts = empty_artifacts()
         tree_fixed = close_tree(SUBMISSION)
-        handoff.close(handoff.RECORDS)
-        handed = handoff.check(SUBMISSION)
+        collected.close(collected.RECORDS)
+        handed = collected.check(SUBMISSION)
         context = VerificationContext(
             submission=SUBMISSION,
             private=PRIVATE,
@@ -385,6 +456,7 @@ def main() -> int:
         settled = settle(outputs)
     except Exception:  # noqa: BLE001 - any failure here is the evaluation's, never the candidate's
         error = traceback.format_exc()
+        give_back_room()
         try:
             settle(outputs)
         except Exception:  # noqa: BLE001
@@ -401,6 +473,11 @@ def main() -> int:
         output_folder_closed=outputs.closed and logs_closed,
         root_path_closed_here=path_fixed,
         delivered_entries_closed=tree_fixed,
+        artifacts=artifacts,
+        room_reserved=room,
+        sysv_denied=procs.sysv_denied(),
+        memory_watch=procs.MEMORY is not None,
+        removals_timed_out=procs.REMOVALS_TIMED_OUT[:20],
     )
     outputs.write("metrics.json", json.dumps(metrics, indent=1, sort_keys=True))
     # Last: the reward exists only once everything else is done.

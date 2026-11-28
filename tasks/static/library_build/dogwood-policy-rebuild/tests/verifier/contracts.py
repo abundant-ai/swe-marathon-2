@@ -21,7 +21,7 @@ class Limits:
     max_files: int = 100_000
     max_bytes: int = 1 << 30
     max_depth: int = 32  # directories below the project root
-    verifier_sec: float = 7800.0  # task.toml's verifier timeout_sec
+    verifier_sec: float = 6000.0  # the check's own time limit
     settle_sec: float = (
         600.0  # kept back for ending the submission and writing the outputs
     )

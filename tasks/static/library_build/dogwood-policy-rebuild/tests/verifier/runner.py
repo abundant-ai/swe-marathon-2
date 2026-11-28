@@ -23,13 +23,16 @@ from . import listing
 from .contracts import Case, CaseResult, EvaluationError, Limits
 from .normalise import normalise
 from .procs import (
+    Helper,
     capture,
     clear_user,
+    deny_sysv_ipc,
     drop_to,
     end_group,
     end_user,
     expendable,
     remove_tree,
+    uid_gid,
 )
 
 RUNNER = "nobody"
@@ -52,7 +55,10 @@ def _limits(limits: Limits):
         resource.setrlimit(resource.RLIMIT_NPROC, (512, 512))
         resource.setrlimit(resource.RLIMIT_FSIZE, (256 << 20, 256 << 20))
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-        drop_to(RUNNER)  # last: the score and the limits are set while still root
+        deny_sysv_ipc()
+        drop_to(
+            RUNNER
+        )  # last: the score, the limits and the filter are set while still root
 
     return apply
 
@@ -97,19 +103,28 @@ def run_case(
     With `sweep` (one run at a time), every process of the runner is ended and whatever it left
     in the shared writable directories removed once the run is over, so runs share nothing."""
     root = Path(tempfile.mkdtemp(prefix="case-"))
+    helper = Helper(*uid_gid(RUNNER)) if sweep else None
     try:
-        result = _run(binary, case, bundles, limits, sweep, root)
+        result = _run(binary, case, bundles, limits, sweep, root, helper)
     finally:
+        if helper is not None:
+            helper.close()
         if sweep:
             clear_user(RUNNER)
         cleaned = remove_tree(os.fsencode(root))
     if not cleaned:
-        return "left files the grader could not remove", b""
+        return "left files the check could not remove", b""
     return result
 
 
 def _run(
-    binary: Path, case: Case, bundles: Path, limits: Limits, sweep: bool, root: Path
+    binary: Path,
+    case: Case,
+    bundles: Path,
+    limits: Limits,
+    sweep: bool,
+    root: Path,
+    helper: Helper | None = None,
 ) -> tuple[object, bytes]:
     # The run's folder stays root's (readable, not writable), so the run cannot move or replace
     # it, or the three directories inside, which are the run's own.
@@ -137,7 +152,7 @@ def _run(
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
-            preexec_fn=_limits(limits),  # noqa: PLW1509 - the grader runs one case at a time, single-threaded
+            preexec_fn=_limits(limits),  # noqa: PLW1509 - the check runs one case at a time, single-threaded
         )
     except OSError as exc:
         # The delivered program cannot be started (not a program this machine runs, a missing
@@ -153,13 +168,19 @@ def _run(
         if feed is not None:
             os.close(feed)
     try:
-        out, timed_out, overflow = capture(
-            proc, limits.case_timeout_sec, limits.case_stdout_bytes
+        out, timed_out, overflow, cut = capture(
+            proc,
+            limits.case_timeout_sec,
+            limits.case_stdout_bytes,
+            uid=uid_gid(RUNNER)[0] if sweep else None,
+            watch="run",
         )
     finally:
         end_group(proc)
         if sweep:  # a process that left its group, too
-            end_user(RUNNER)
+            end_user(RUNNER, helper)
+    if cut:
+        return cut, b""
     if overflow:
         return "overflow", b""
     if timed_out:
@@ -179,7 +200,7 @@ def run_all(
     The denominator never changes: a missing binary, a timeout or the deadline fails cases,
     it does not remove them. The deadline leaves every case its full time limit, so it binds
     only a run that overruns, and it never passes `until` (a time.monotonic() value: the time
-    the grader keeps for itself before its own limit); cases run in a fixed order mixed across
+    the check keeps for itself before its own limit); cases run in a fixed order mixed across
     families (by a hash of their ids), so what a deadline cuts is spread over them.
     """
     results: list[CaseResult] = []
@@ -190,6 +211,7 @@ def run_all(
     )
     if until is not None:
         deadline = min(deadline, until)
+    no_room: str | None = None
     for case in cases:
         if binary is None:
             results.append(
@@ -201,7 +223,21 @@ def run_all(
                 CaseResult(case.case_id, case.family, case.pair, False, "deadline")
             )
             continue
-        status, out = run_case(binary, case, bundles, limits)
+        if no_room is not None:
+            results.append(
+                CaseResult(case.case_id, case.family, case.pair, False, no_room)
+            )
+            continue
+        try:
+            status, out = run_case(binary, case, bundles, limits)
+        except OSError as exc:
+            # No room left for a run's folder or its files: the machine is full (the build or an
+            # earlier run filled it), so this case and the rest fail.
+            no_room = f"no room for the run ({exc.__class__.__name__})"
+            results.append(
+                CaseResult(case.case_id, case.family, case.pair, False, no_room)
+            )
+            continue
         if not isinstance(status, int):
             results.append(
                 CaseResult(case.case_id, case.family, case.pair, False, str(status))

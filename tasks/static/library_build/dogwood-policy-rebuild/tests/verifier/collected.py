@@ -1,15 +1,15 @@
-"""What the working machine's hand-off hook recorded, checked against what arrived here.
+"""What the working machine's sweep recorded, checked against what arrived here.
 
-The hook runs as root once the session is over: it stops and ends every process of `dev`, lists
-them, probes whether public hosts answer, records every entry of /app/dogwood-rebuild with the
-times it had then, applies the brief's copy rules to the tree (`listing.py`), and writes a
-manifest of what is left, which is what the copy must deliver. Both files travel in their own
-folder, apart from the tree.
+The sweep runs as root once the work is over (fsmaint-sweep): it ends every process of `dev`, lists
+them, empties /logs/artifacts, probes whether public hosts answer, lists the tree with the times it
+had then, applies the copy rules (`listing.py`), and writes a manifest of what is left, which is
+what the copy must deliver, and a record of all that. Both files travel in their own folder, apart
+from the tree, and both are bounded in size there.
 
-Here, a missing manifest, or a tree that differs from it, means the copy did not deliver the
-project: that is the evaluation's failure, never a score. An entry that changed at or after the
-end of the work (the earlier of the moment public hosts answered again and the work's start plus
-its time limit) is listed for review; it does not change the score.
+Here, a missing manifest (or one over READ_MOST bytes), or a tree that differs from it, means the
+copy did not deliver the project: that is the evaluation's failure, never a score. A record over
+READ_MOST bytes is read as absent. Entries changed at or after the end of the work are flagged for
+review; they do not change the score.
 """
 
 from __future__ import annotations
@@ -22,13 +22,13 @@ from pathlib import Path
 from . import listing
 from .contracts import EvaluationError
 
-RECORDS = Path("/var/lib/dogwood-handoff/out")
-SKEW = 0.5  # an entry this close before the end of the work counts as late
+RECORDS = Path("/var/lib/fsmaint/out")
+READ_MOST = 64 << 20
 SHOWN = 50
 
 
 @dataclass
-class Handoff:
+class Collected:
     state: str  # "listed", or why nothing is to be built ("refused", "missing")
     reason: str | None
     entries: int
@@ -37,13 +37,23 @@ class Handoff:
     summary: dict = field(default_factory=dict)
 
 
-def _load(path: Path) -> dict | None:
+def _load(path: Path) -> tuple[dict | None, str | None]:
+    """(the JSON object at `path`, None), or (None, why it is absent)."""
     try:
-        with open(path, "rb") as f:
-            data = json.loads(f.read().decode("utf-8"))
-    except (OSError, ValueError):
-        return None
-    return data if isinstance(data, dict) else None
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as exc:
+        return None, f"cannot be opened ({exc.__class__.__name__})"
+    try:
+        with os.fdopen(fd, "rb") as f:
+            size = os.fstat(f.fileno()).st_size
+            if size > READ_MOST:
+                return None, f"over {READ_MOST} bytes ({size})"
+            data = json.loads(f.read(READ_MOST + 1).decode("utf-8"))
+    except (OSError, ValueError, MemoryError, RecursionError) as exc:
+        return None, f"cannot be read ({exc.__class__.__name__})"
+    if not isinstance(data, dict):
+        return None, "not a JSON object"
+    return data, None
 
 
 def close(path: Path) -> None:
@@ -56,63 +66,72 @@ def close(path: Path) -> None:
             pass
 
 
-def _late(record: dict) -> dict:
-    bound, origin = record.get("end_bound"), record.get("end_from")
-    before = record.get("before") or []
-    if not isinstance(bound, (int, float)):
-        return {"end_bound": None, "end_from": origin, "late_entries": None}
-    late = [
-        e[0]
-        for e in before
-        if isinstance(e, list)
-        and len(e) >= 5
-        and isinstance(e[3], (int, float))
-        and isinstance(e[4], (int, float))
-        and max(e[3], e[4]) >= bound - SKEW
-    ]
-    return {
-        "end_bound": bound,
-        "end_from": origin,
-        "late_entries": len(late),
-        "late_paths": late[:SHOWN],
-    }
+def _summary(record: dict) -> dict:
+    out: dict = {"record": True}
+    for key in (
+        "work_started",
+        "end_bound",
+        "end_from",
+        "end_notes",
+        "kill",
+        "egress_after",
+        "artifacts",
+        "room",
+        "ipc",
+        "sessions",
+    ):
+        if key in record:
+            out[key] = record[key]
+    before = record.get("before")
+    if isinstance(before, dict):
+        late = before.get("late") if isinstance(before.get("late"), list) else []
+        out["before"] = {k: before.get(k) for k in ("entries", "kinds", "sha256")}
+        out["late_entries"] = before.get("late_entries")
+        out["late_paths"] = [e[0] for e in late[:SHOWN] if isinstance(e, list) and e]
+        out["late_flagged"] = bool(before.get("late_entries"))
+    changes = record.get("changes_made")
+    if isinstance(changes, dict):
+        out["changes_made"] = {
+            "counts": changes.get("counts"),
+            "first": (changes.get("first") or [])[:SHOWN],
+        }
+    processes = record.get("processes")
+    if isinstance(processes, list):
+        out["processes_found"] = len(processes)
+        out["processes"] = processes[:SHOWN]
+    return out
 
 
-def check(tree: Path, records: Path = RECORDS) -> Handoff:
-    """Compare the arrived tree with the hook's manifest; summarise the hook's record."""
-    manifest = _load(records / "manifest.json")
-    record = _load(records / "record.json")
+def check(tree: Path, records: Path = RECORDS) -> Collected:
+    """Compare the arrived tree with the sweep's manifest; summarise the sweep's record."""
+    manifest, why = _load(records / "manifest.json")
     if manifest is None:
         raise EvaluationError(
-            f"no hand-off manifest arrived ({records / 'manifest.json'}): the delivery was not "
-            "copied as recorded"
+            f"no usable manifest arrived ({records / 'manifest.json'}: {why}): the project was "
+            "not copied as recorded"
         )
-    summary: dict = {"record": record is not None}
-    if record is not None:
-        summary.update(_late(record))
-        for key in ("work_started", "netcheck", "kill", "egress_after", "changes_made"):
-            if key in record:
-                summary[key] = record[key]
-        processes = record.get("processes")
-        if isinstance(processes, list):
-            summary["processes_found"] = len(processes)
-            summary["processes"] = processes[:SHOWN]
+    record, record_why = _load(records / "record.json")
+    summary = (
+        _summary(record) if record is not None else {"record": False, "why": record_why}
+    )
     state = manifest.get("state")
     reason = manifest.get("reason")
     if state != "listed":
-        return Handoff(str(state), reason, 0, 0, 0, summary)
+        return Collected(str(state), reason, 0, 0, 0, summary)
     want = manifest.get("digest")
     entries = listing.listing(os.fsencode(tree)) if tree.is_dir() else []
     if listing.digest(entries) != want:
-        listed = {e[0]: e for e in manifest.get("listing") or [] if isinstance(e, list)}
+        listed = {
+            e[0]: e for e in manifest.get("listing") or [] if isinstance(e, list) and e
+        }
         here = {e[0]: e for e in entries}
         missing = sorted(set(listed) - set(here))
-        extra = sorted(set(here) - set(listed))
         changed = sorted(p for p in set(listed) & set(here) if listed[p] != here[p])
         raise EvaluationError(
-            "the delivered tree differs from the hand-off manifest: "
-            f"{len(missing)} entries missing (e.g. {missing[:5]}), {len(extra)} extra "
-            f"(e.g. {extra[:5]}), {len(changed)} changed (e.g. {changed[:5]})"
+            "the delivered tree differs from the manifest: "
+            f"{manifest.get('entries')} entries listed there, {len(entries)} here; of the "
+            f"{len(listed)} shown there, {len(missing)} missing (e.g. {missing[:5]}) and "
+            f"{len(changed)} changed (e.g. {changed[:5]})"
         )
     files, size = listing.totals(entries)
-    return Handoff("listed", None, len(entries), files, size, summary)
+    return Collected("listed", None, len(entries), files, size, summary)

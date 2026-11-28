@@ -5,18 +5,22 @@ looked at whatever its state (a process whose first thread has exited still runs
 and a task counts as the user's when any of its uids is the user's. Root sends the signals, so
 the user's processes can neither block nor stop them; a child that has dropped to the user's uid
 also sends each signal to all of them at once (kill(-1)), which a process that forks cannot
-outrun.
+outrun. A task with SIGKILL pending counts as ended: it runs no more code of its own.
 """
 
 from __future__ import annotations
 
+import ctypes
 import os
 import pwd
 import signal
+import subprocess
 import time
 
 GONE = (b"Z", b"X")
 STOPPED = (b"T", b"t")
+KILL_BIT = 1 << (signal.SIGKILL - 1)
+IPC_RMID = 0
 
 
 def ids(user: str) -> tuple[int, int]:
@@ -38,6 +42,17 @@ def _fields(path: bytes) -> dict[bytes, bytes] | None:
     return out
 
 
+def _killed(fields: dict[bytes, bytes]) -> bool:
+    """Whether SIGKILL is pending for the task (its own or its process's)."""
+    for key in (b"SigPnd", b"ShdPnd"):
+        try:
+            if int(fields.get(key, b"0"), 16) & KILL_BIT:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
 def _state(fields: dict[bytes, bytes] | None, uid: int) -> bytes | None:
     if fields is None:
         return None
@@ -47,7 +62,8 @@ def _state(fields: dict[bytes, bytes] | None, uid: int) -> bytes | None:
         return None
     if uid not in uids:
         return None
-    return (fields.get(b"State", b"?").split() or [b"?"])[0]
+    state = (fields.get(b"State", b"?").split() or [b"?"])[0]
+    return b"X" if state not in GONE and _killed(fields) else state
 
 
 def tasks(uid: int) -> list[tuple[int, int, bytes]]:
@@ -145,10 +161,12 @@ def stop(user: str, seconds: float) -> dict:
 
 
 def end(user: str, seconds: float) -> dict:
-    """SIGKILL every task of `user` until none is alive, or `seconds` pass."""
+    """SIGKILL every task of `user` until none is alive, or `seconds` pass; one pass is always
+    made, whatever time the stopping took."""
     uid, gid = ids(user)
-    passes = 0
+    passes = 1
     deadline = time.monotonic() + seconds
+    _send(tasks(uid), signal.SIGKILL)
     if live(uid):
         _as_user(uid, gid, signal.SIGKILL)
     while time.monotonic() < deadline:
@@ -182,6 +200,7 @@ def describe(user: str, most: int = 500) -> list[dict]:
         out.append(
             {
                 "pid": pid,
+                "start": started_at(pid),
                 "ppid": int((fields.get(b"PPid") or b"0").split()[0] or 0),
                 "state": (fields.get(b"State", b"?").split() or [b"?"])[0].decode(
                     "ascii", "replace"
@@ -194,3 +213,142 @@ def describe(user: str, most: int = 500) -> list[dict]:
         if len(out) >= most:
             break
     return out
+
+
+def started_at(pid: int) -> float | None:
+    """When a process began, in seconds since the epoch (its start in clock ticks since boot,
+    field 22 of its stat); None when it cannot be read."""
+    try:
+        with open(b"/proc/%d/stat" % pid, "rb") as f:
+            text = f.read(4096)
+        ticks = int(text[text.rindex(b")") + 2 :].split()[19])
+        with open("/proc/uptime") as f:
+            since_boot = float(f.read().split()[0])
+        return round(time.time() - since_boot + ticks / os.sysconf("SC_CLK_TCK"), 2)
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def remove_ipc(user: str) -> dict:
+    """Remove the System V shared memory, message queues and semaphores `user` owns or made:
+    root's removal first, then, for what root may not remove (no CAP_IPC_OWNER), a child at the
+    user's uid, which owns them."""
+    uid, gid = ids(user)
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+    except OSError:
+        return {"found": None, "removed": 0}
+    rmid = {
+        "shm": lambda i: libc.shmctl(i, IPC_RMID, None),
+        "msg": lambda i: libc.msgctl(i, IPC_RMID, None),
+        "sem": lambda i: libc.semctl(i, 0, IPC_RMID),
+    }
+    column = {"shm": "shmid", "msg": "msqid", "sem": "semid"}
+    found, removed, mine = 0, 0, []
+    for kind, remove in rmid.items():
+        try:
+            with open(f"/proc/sysvipc/{kind}", "rb") as f:
+                lines = f.read(1 << 22).decode("ascii", "replace").splitlines()
+        except OSError:
+            continue
+        if not lines:
+            continue
+        head = lines[0].split()
+        try:
+            at_id, at_uid, at_cuid = (
+                head.index(k) for k in (column[kind], "uid", "cuid")
+            )
+        except ValueError:
+            continue
+        for row in lines[1:]:
+            cols = row.split()
+            try:
+                if uid in (int(cols[at_uid]), int(cols[at_cuid])):
+                    found += 1
+                    if remove(int(cols[at_id])) == 0:
+                        removed += 1
+                    else:
+                        mine.append((kind, int(cols[at_id])))
+            except (IndexError, ValueError):
+                continue
+    if mine:
+        try:
+            child = os.fork()
+        except OSError:
+            child = -1
+        if child == 0:  # pragma: no cover - the child only removes and exits
+            try:
+                os.setgroups([])
+                os.setgid(gid)
+                os.setuid(uid)
+                for kind, ident in mine:
+                    rmid[kind](ident)
+            except BaseException:  # noqa: BLE001, S110
+                pass
+            os._exit(0)
+        if child > 0:
+            deadline, done = time.monotonic() + 5.0, False
+            while time.monotonic() < deadline:
+                if os.waitpid(child, os.WNOHANG)[0]:
+                    done = True
+                    break
+                time.sleep(0.005)
+            if not done:
+                try:
+                    os.kill(child, signal.SIGKILL)
+                    os.waitpid(child, 0)
+                except (ProcessLookupError, ChildProcessError):
+                    pass
+    left = 0
+    for kind in rmid:
+        try:
+            with open(f"/proc/sysvipc/{kind}", "rb") as f:
+                rows = f.read(1 << 22).decode("ascii", "replace").splitlines()[1:]
+        except OSError:
+            continue
+        left += sum(1 for row in rows if f" {uid} " in f" {row} ")
+    return {"found": found, "removed_by_root": removed, "left": left}
+
+
+def remove_files(user: str, dirs: tuple[str, ...], seconds: float) -> dict:
+    """Remove what `user` owns at the top of `dirs` (files, links, whole trees), within `seconds`
+    in all; return how many entries were found and whether every removal finished."""
+    uid, _ = ids(user)
+    found, finished = 0, True
+    deadline = time.monotonic() + seconds
+    for top in dirs:
+        try:
+            with os.scandir(os.fsencode(top)) as entries:
+                mine = [e.path for e in entries if _uid_of(e) == uid]
+        except OSError:
+            continue
+        found += len(mine)
+        for start in range(0, len(mine), 500):
+            left = deadline - time.monotonic()
+            if left <= 1:
+                return {"found": found, "finished": False}
+            try:
+                subprocess.run(
+                    [
+                        "/bin/rm",
+                        "-rf",
+                        "--one-file-system",
+                        "--",
+                        *mine[start : start + 500],
+                    ],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=left,
+                    check=False,
+                )
+            except (OSError, subprocess.SubprocessError):
+                finished = False
+    return {"found": found, "finished": finished}
+
+
+def _uid_of(entry: os.DirEntry) -> int | None:
+    try:
+        return entry.stat(follow_symlinks=False).st_uid
+    except OSError:
+        return None

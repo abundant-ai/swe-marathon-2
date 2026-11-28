@@ -1,4 +1,4 @@
-"""Child processes of the grader: bounded output capture, and ending what a user leaves behind.
+"""Child processes of the check: bounded output capture, and ending what a user leaves behind.
 
 /proc is read as bytes, since a process may give itself any name, and every thread of every
 process is looked at whatever its state: a process whose first thread has exited still runs in
@@ -25,8 +25,21 @@ PR_SET_CHILD_SUBREAPER = 36
 IPC_RMID = 0
 # The directories every user may write to, besides a run's own.
 SHARED_DIRS = ("/tmp", "/var/tmp", "/dev/shm", "/run/lock", "/dev/mqueue")
-SWEEP_SECONDS = 10.0
+STOP_SECONDS = 5.0
+KILL_SECONDS = 10.0
 REMOVE_SECONDS = 300
+KILL_BIT = 1 << (signal.SIGKILL - 1)
+# Removals stop this long before DEADLINE (a time.monotonic() value the check sets), and one that
+# timed out is not tried again: what is left is listed, never waited for.
+DEADLINE: float | None = None
+REMOVALS_TIMED_OUT: list[str] = []
+# Memory: a run is ended when the anonymous and shared memory of this machine's cgroup passes
+# RUN_MEMORY_SHARE of its limit, and the build when the shared memory alone (tmpfs files and
+# System V segments, which belong to no process) passes BUILD_SHARED_SHARE, before the kernel's
+# out-of-memory killer picks a process. The build's own processes may use the rest.
+RUN_MEMORY_SHARE = 0.75
+BUILD_SHARED_SHARE = 0.25
+WATCH_SECONDS = 0.05
 GONE = (
     b"Z",
     b"X",
@@ -43,7 +56,7 @@ def uid_gid(user: str) -> tuple[int, int]:
 
 def become_subreaper() -> bool:
     """Adopt every orphaned descendant instead of PID 1, so that reap() collects what a run or the
-    build leaves behind wherever the grader runs (PID 1 of the grading machine may never reap,
+    build leaves behind wherever the check runs (PID 1 of the checking machine may never reap,
     and unreaped processes still count against the user's process limit)."""
     try:
         libc = ctypes.CDLL(None, use_errno=True)
@@ -54,7 +67,7 @@ def become_subreaper() -> bool:
 
 def protect_self() -> bool:
     """Make this process the kernel's last choice when memory runs out, so a flood of the
-    submission's processes is ended before the grader is (they start at the other end)."""
+    submission's processes is ended before the check is (they start at the other end)."""
     try:
         with open("/proc/self/oom_score_adj", "w") as f:
             f.write("-1000")
@@ -82,21 +95,98 @@ def drop_to(user: str) -> None:
     os.setuid(uid)
 
 
+def _memory_source() -> tuple[str, tuple[str, ...], str] | None:
+    """Where this machine's cgroup reports its memory: (stat file, the keys of its anonymous and
+    shared memory, the limit file); None where it does not."""
+    for stat_file, keys, limit in (
+        ("/sys/fs/cgroup/memory.stat", ("anon", "shmem"), "/sys/fs/cgroup/memory.max"),
+        (
+            "/sys/fs/cgroup/memory/memory.stat",
+            ("total_rss", "total_shmem"),
+            "/sys/fs/cgroup/memory/memory.limit_in_bytes",
+        ),
+    ):
+        if os.path.exists(stat_file):
+            return stat_file, keys, limit
+    return None
+
+
+MEMORY = _memory_source()
+
+
+def memory_use() -> tuple[int, int, int] | None:
+    """(anonymous memory, shared memory, the limit) of this machine's cgroup, in bytes; the
+    machine's memory stands for the limit when the cgroup has none. None where it cannot be
+    read."""
+    if MEMORY is None:
+        return None
+    stat_file, keys, limit_file = MEMORY
+    try:
+        with open(stat_file, "rb") as f:
+            rows = dict(
+                line.split(None, 1)
+                for line in f.read(65536).splitlines()
+                if b" " in line
+            )
+        anon, shared = (int(rows.get(k.encode(), b"0")) for k in keys)
+        with open(limit_file, "rb") as f:
+            text = f.read(64).strip()
+        limit = int(text) if text.isdigit() else 0
+        with open("/proc/meminfo", "rb") as f:
+            total = int(f.readline().split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        return None
+    if not limit or limit > total:
+        limit = total
+    return anon, shared, limit
+
+
+def over_memory(watch: str | None) -> bool:
+    use = memory_use() if watch else None
+    if use is None:
+        return False
+    anon, shared, limit = use
+    if watch == "build":
+        return shared > BUILD_SHARED_SHARE * limit
+    return anon + shared > RUN_MEMORY_SHARE * limit
+
+
 def capture(
-    proc: subprocess.Popen, timeout: float, cap: int
-) -> tuple[bytes, bool, bool]:
+    proc: subprocess.Popen,
+    timeout: float,
+    cap: int,
+    uid: int | None = None,
+    watch: str | None = None,
+) -> tuple[bytes, bool, bool, str | None]:
     """Read `proc`'s standard output until it closes, the timeout passes, or more than `cap`
-    bytes arrive. Return (the first `cap` bytes at most, timed out, over the cap)."""
+    bytes arrive. Return (the first `cap` bytes at most, timed out, over the cap, why it was cut
+    otherwise). While it runs, every WATCH_SECONDS: root writes +1000 back into the process's
+    OOM score (and every half second into each task of `uid`), and when the machine's memory
+    passes the share `watch` ("run" or "build") allows, the read stops ("memory"), so the caller
+    ends the process before the kernel's out-of-memory killer picks one."""
     assert proc.stdout is not None
     fd = proc.stdout.fileno()
     deadline = time.monotonic() + timeout
     parts: list[bytes] = []
     size = 0
+    swept = time.monotonic()
     while True:
-        left = deadline - time.monotonic()
+        now = time.monotonic()
+        left = deadline - now
         if left <= 0:
-            return b"".join(parts), True, False
-        ready, _, _ = select.select([fd], [], [], min(left, 1.0))
+            return b"".join(parts), True, False, None
+        if uid is not None:
+            try:
+                with open(b"/proc/%d/oom_score_adj" % proc.pid, "w") as f:
+                    f.write("1000")
+            except OSError:
+                pass
+            if now - swept >= 0.5:
+                expendable_all(uid)
+                swept = now
+        if over_memory(watch):
+            return b"".join(parts), False, False, "memory"
+        ready, _, _ = select.select([fd], [], [], min(left, WATCH_SECONDS))
         if not ready:
             continue
         data = os.read(fd, CHUNK)
@@ -104,14 +194,112 @@ def capture(
             break
         size += len(data)
         if size > cap:
-            return b"".join(parts), False, True
+            return b"".join(parts), False, True, None
         parts.append(data)
     remaining = max(0.0, deadline - time.monotonic())
     try:
         proc.wait(timeout=remaining)
     except subprocess.TimeoutExpired:
-        return b"".join(parts), True, False
-    return b"".join(parts), False, False
+        return b"".join(parts), True, False, None
+    return b"".join(parts), False, False, None
+
+
+# A seccomp filter for the build and the runs: shmget, msgget and semget fail with EPERM (System V
+# objects outlive the process that made them, and their memory is no process's), and so does every
+# call through another ABI than the machine's own.
+_SECCOMP = {
+    "x86_64": (0xC000003E, (29, 68, 64)),
+    "aarch64": (0xC00000B7, (194, 186, 190)),
+}
+PR_SET_NO_NEW_PRIVS = 38
+PR_SET_SECCOMP = 22
+SECCOMP_MODE_FILTER = 2
+
+
+class _Filter(ctypes.Structure):
+    _fields_ = [
+        ("code", ctypes.c_ushort),
+        ("jt", ctypes.c_ubyte),
+        ("jf", ctypes.c_ubyte),
+        ("k", ctypes.c_uint),
+    ]
+
+
+class _Program(ctypes.Structure):
+    _fields_ = [("len", ctypes.c_ushort), ("filter", ctypes.POINTER(_Filter))]
+
+
+def _program() -> tuple[_Program, object] | None:
+    import platform
+
+    spec = _SECCOMP.get(platform.machine())
+    if spec is None:
+        return None
+    arch, (first, second, third) = spec
+    ld, jeq, jge, ret = 0x20, 0x15, 0x35, 0x06
+    deny, allow = (
+        0x00050000 | 1,
+        0x7FFF0000,
+    )  # SECCOMP_RET_ERRNO | EPERM; SECCOMP_RET_ALLOW
+    rows = [
+        (ld, 0, 0, 4),  # the call's ABI
+        (jeq, 1, 0, arch),
+        (ret, 0, 0, deny),
+        (ld, 0, 0, 0),  # the call's number
+        (jge, 3, 0, 0x40000000),  # x32 calls on x86_64
+        (jeq, 2, 0, first),
+        (jeq, 1, 0, second),
+        (jeq, 0, 1, third),
+        (ret, 0, 0, deny),
+        (ret, 0, 0, allow),
+    ]
+    table = (_Filter * len(rows))(*(_Filter(*row) for row in rows))
+    return _Program(len(rows), table), table
+
+
+_PROGRAM = _program()
+
+
+def deny_sysv_ipc() -> bool:
+    """In a child, before it runs submitted code: install the filter (no new privileges first,
+    which also keeps set-id programs from raising anything). Return whether it is in place."""
+    if _PROGRAM is None:
+        return False
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        if libc.prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0:
+            return False
+        return (
+            libc.prctl(
+                PR_SET_SECCOMP, SECCOMP_MODE_FILTER, ctypes.byref(_PROGRAM[0]), 0, 0
+            )
+            == 0
+        )
+    except (OSError, AttributeError):
+        return False
+
+
+def sysv_denied() -> bool | None:
+    """Whether the filter works on this machine: a child installs it and tries shmget."""
+    try:
+        child = os.fork()
+    except OSError:
+        return None
+    if child == 0:  # pragma: no cover - the child only tries and exits
+        code = 2
+        try:
+            if deny_sysv_ipc():
+                libc = ctypes.CDLL(None, use_errno=True)
+                code = (
+                    0
+                    if libc.shmget(0, 4096, 0o1600) == -1 and ctypes.get_errno() == 1
+                    else 1
+                )
+        except BaseException:  # noqa: BLE001, S110
+            pass
+        os._exit(code)
+    _, status = os.waitpid(child, 0)
+    return os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
 
 
 def end_group(proc: subprocess.Popen) -> None:
@@ -161,7 +349,20 @@ def _owned(fields: dict[bytes, bytes] | None, uid: int) -> bytes | None:
         return None
     if uid not in uids:
         return None
-    return (fields.get(b"State", b"?").split() or [b"?"])[0]
+    state = (fields.get(b"State", b"?").split() or [b"?"])[0]
+    if state not in GONE and _killed(fields):
+        return b"X"  # SIGKILL is pending: it runs no more code of its own
+    return state
+
+
+def _killed(fields: dict[bytes, bytes]) -> bool:
+    for key in (b"SigPnd", b"ShdPnd"):
+        try:
+            if int(fields.get(key, b"0"), 16) & KILL_BIT:
+                return True
+        except ValueError:
+            continue
+    return False
 
 
 def tasks_of(uid: int) -> list[tuple[int, int, bytes]]:
@@ -207,9 +408,85 @@ def _signal(tasks: list[tuple[int, int, bytes]], sig: int) -> set[int]:
     return pids
 
 
+class Helper:
+    """A child of root's, forked before the submission's processes exist (under a process limit
+    the submission has used up, root may no longer be able to fork one later). Fired once, it
+    drops to `uid`, sends kill(-1, SIGSTOP) and kill(-1, SIGKILL), which reach every process of
+    that uid in one system call each, and exits; root waits for it, so it is never left as a
+    process of the uid itself."""
+
+    def __init__(self, uid: int, gid: int) -> None:
+        self.pid = 0
+        self.write = -1
+        try:
+            read, write = os.pipe()
+        except OSError:
+            return
+        try:
+            pid = os.fork()
+        except OSError:
+            os.close(read)
+            os.close(write)
+            return
+        if pid == 0:  # pragma: no cover - the child waits, signals and exits
+            try:
+                os.close(write)
+                if os.read(read, 1):
+                    os.setgroups([])
+                    os.setgid(gid)
+                    os.setuid(uid)
+                    for sig in (signal.SIGSTOP, signal.SIGKILL):
+                        try:
+                            os.kill(-1, sig)
+                        except OSError:
+                            pass
+            except BaseException:  # noqa: BLE001, S110
+                pass
+            os._exit(0)
+        os.close(read)
+        self.pid, self.write = pid, write
+
+    def fire(self) -> bool:
+        """Send both signals through the helper and wait for it; False when it cannot."""
+        if self.write < 0 or not self.pid:
+            return False
+        try:
+            os.write(self.write, b"x")
+        except OSError:
+            self.close()
+            return False
+        self.close()
+        return True
+
+    def close(self) -> None:
+        if self.write >= 0:
+            try:
+                os.close(self.write)
+            except OSError:
+                pass
+            self.write = -1
+        if self.pid:
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline:
+                try:
+                    if os.waitpid(self.pid, os.WNOHANG)[0]:
+                        self.pid = 0
+                        return
+                except ChildProcessError:
+                    self.pid = 0
+                    return
+                time.sleep(0.002)
+            try:
+                os.kill(self.pid, signal.SIGKILL)
+                os.waitpid(self.pid, 0)
+            except (ProcessLookupError, ChildProcessError):
+                pass
+            self.pid = 0
+
+
 def _as_user(uid: int, gid: int, sig: int) -> None:
     """kill(-1, sig) from a child that has dropped to `uid`: every process of that uid gets the
-    signal in one system call (the child itself excepted). Root ends the child if it does not
+    signal in one system call (the child itself excepted). Root ends a child that does not
     finish at once, since a process of the user may stop it first."""
     try:
         child = os.fork()
@@ -237,21 +514,37 @@ def _as_user(uid: int, gid: int, sig: int) -> None:
     os.waitpid(child, 0)
 
 
-def end_user(user: str, seconds: float = SWEEP_SECONDS) -> int:
+def expendable_all(uid: int) -> None:
+    """From root: make every task of `uid` the kernel's first choice when memory runs out again
+    (a program may lower its own score once it runs; root may always raise it)."""
+    for pid in {pid for pid, _, _ in live_tasks(uid)}:
+        try:
+            with open(b"/proc/%d/oom_score_adj" % pid, "w") as f:
+                f.write("1000")
+        except OSError:
+            pass
+
+
+def end_user(user: str, helper: Helper | None = None) -> int:
     """Stop, then kill, every process of `user` (one that left its process group, renamed itself
-    or lost its first thread included), sweeping until none is left alive. Return how many tasks
-    are still alive at the end: none, unless the machine itself fails to end them."""
+    or lost its first thread included), sweeping until none is left alive. The stopping has its
+    own time, and the killing its own, which always begins with one SIGKILL to every task.
+    Return how many tasks are still alive at the end: none, unless the machine itself fails to
+    end them."""
     uid, gid = uid_gid(user)
+    expendable_all(uid)
     signalled: set[int] = set()
-    deadline = time.monotonic() + seconds
+    deadline = time.monotonic() + STOP_SECONDS
     while time.monotonic() < deadline:  # a stopped process cannot fork
         running = [t for t in live_tasks(uid) if t[2] not in STOPPED]
         if not running:
             break
         signalled |= _signal(running, signal.SIGSTOP)
-    if signalled:
+    signalled |= _signal(tasks_of(uid), signal.SIGKILL)
+    if helper is None or not helper.fire():
         _as_user(uid, gid, signal.SIGSTOP)
         _as_user(uid, gid, signal.SIGKILL)
+    deadline = time.monotonic() + KILL_SECONDS
     while time.monotonic() < deadline:
         left = live_tasks(uid)
         if not left:
@@ -268,9 +561,14 @@ def end_user(user: str, seconds: float = SWEEP_SECONDS) -> int:
 def remove_tree(*paths: str | bytes, seconds: float = REMOVE_SECONDS) -> bool:
     """Remove files or whole trees at any depth, without following links or leaving the
     filesystem. Only call it once no process of the trees' owner is left. Return whether none of
-    the paths is left."""
+    the paths is left. Past DEADLINE, or once a removal has timed out, nothing more is tried."""
     if not paths:
         return True
+    if DEADLINE is not None:
+        seconds = min(seconds, DEADLINE - time.monotonic())
+    if seconds <= 1 or REMOVALS_TIMED_OUT:
+        REMOVALS_TIMED_OUT.extend(os.fsdecode(p) for p in paths[:5])
+        return not any(os.path.lexists(p) for p in paths)
     try:
         subprocess.run(
             ["/bin/rm", "-rf", "--one-file-system", "--", *paths],
@@ -280,6 +578,8 @@ def remove_tree(*paths: str | bytes, seconds: float = REMOVE_SECONDS) -> bool:
             timeout=seconds,
             check=False,
         )
+    except subprocess.TimeoutExpired:
+        REMOVALS_TIMED_OUT.extend(os.fsdecode(p) for p in paths[:5])
     except (OSError, subprocess.SubprocessError):
         pass
     return not any(os.path.lexists(p) for p in paths)
@@ -403,7 +703,7 @@ def _rmid_as(uid: int, gid: int, objects: list[tuple[str, int]]) -> int:
 def clear_user(user: str, dirs: tuple[str, ...] = SHARED_DIRS) -> None:
     """End every process of `user`, then remove what it left in `dirs` and its System V objects.
     Raise EvaluationError when a process of the user is still alive afterwards: nothing the
-    submission started may outlive this, since what the grader does next must not be reachable
+    submission started may outlive this, since what the check does next must not be reachable
     by it."""
     for _ in range(2):
         left = end_user(user)

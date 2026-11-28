@@ -1,9 +1,8 @@
-"""The delivered tree as the brief's copy rules see it, walked without recursion or links.
+"""A project tree under the copy rules, walked without recursion and without following links.
 
-The same file is the hand-off hook's on the working machine, which applies these rules to
-/app/dogwood-rebuild before it is copied, and the grader's, which walks what arrived. Kept:
-regular files, directories, and links (listed as links; the copy follows only a link to a file
-inside the tree). Left out:
+The same file serves the sweep before the tree is copied and the reading of the tree that
+arrived. Kept: regular files, directories, and links (listed as links; the copy follows only a
+link to a file inside the tree). Left out:
 - pipes, sockets and devices;
 - cargo's build output: `target/` at the root, and any directory holding cargo's CACHEDIR.TAG;
 - a name that is not UTF-8, anything nested more than MAX_DEPTH directories deep, and any path
@@ -110,20 +109,24 @@ def walk(
 
 
 def sha256_of(path: bytes) -> str | None:
-    """The SHA-256 of a regular file, read without following a link; None if it cannot be read."""
+    """The SHA-256 of a regular file, read without following a link, up to the size it had when it
+    was opened (a file that grows meanwhile is read no further); None if it cannot be read."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
         return None
     digest = hashlib.sha256()
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
             return None
-        while True:
-            chunk = os.read(fd, HASH_CHUNK)
+        left = info.st_size
+        while left > 0:
+            chunk = os.read(fd, min(HASH_CHUNK, left))
             if not chunk:
                 break
             digest.update(chunk)
+            left -= len(chunk)
     except OSError:
         return None
     finally:
@@ -167,7 +170,7 @@ def totals(entries: list[list]) -> tuple[int, int]:
 
 
 def chown_tree(root: bytes, user: str) -> None:
-    """Give a tree of the grader's own making, at any depth, to `user`, never following a link."""
+    """Give a tree made here, at any depth, to `user`, never following a link."""
     entry = pwd.getpwnam(user)
     ids = (entry.pw_uid, entry.pw_gid)
     os.lchown(root, *ids)

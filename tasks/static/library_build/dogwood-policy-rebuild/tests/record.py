@@ -1,7 +1,7 @@
 """Record the expected result of every private case from the 1.2.0 release build.
 
 Runs at verifier image build time, in a stage that holds the release binary; only the recorded
-results reach the final image. Each case runs three times the way the grader runs it (same user,
+results reach the final image. Each case runs three times the way the check runs it (same user,
 environment and limits), except that a run may take 10 seconds instead of 1: the recording needs
 the build's answer, and a slow or busy build machine must not stop the image. A case whose
 normalised output or exit status differs between runs stops the build: the case set must only

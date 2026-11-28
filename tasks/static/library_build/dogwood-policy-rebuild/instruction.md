@@ -10,12 +10,12 @@ and incident tools all work through Dogwood's command-line tool, `dogwood`, and 
 build of it.
 
 Dogwood's own interpreter is published to explain the language, not to run in production, and our
-security review lets only code we wrote ourselves into the path that authorizes our agents' calls.
-Our security reviewers have also asked for it to be written clean-room, so that we can show where
-every line came from: the people who write it work only from the published guide and from running
-the 1.2.0 build, and never read Dogwood's source code. Write that implementation. It takes over
-from the 1.2.0 build everywhere we use `dogwood`, and everything that uses it depends on what it
-prints:
+security review lets only code we wrote ourselves, apart from the libraries our team has approved,
+into the path that authorizes our agents' calls. Our security reviewers have also asked for it to
+be written clean-room, so that we can show where every line came from: the people who write it work
+only from the published guide and from running the 1.2.0 build, and never read Dogwood's source
+code. Write that implementation. It takes over from the 1.2.0 build everywhere we use `dogwood`,
+and everything that uses it depends on what it prints:
 
 - Every change to a policy goes through `dogwood validate --format json` in our CI. The exit status
   decides whether the change can merge, and the review page shows each finding's message at its
@@ -81,8 +81,8 @@ Your implementation in `/app/dogwood-rebuild`: a Cargo project from which
     that file. It leaves out `target/` and any other directory of cargo's build output, links to
     directories, links that lead out of the directory or nowhere, pipes, sockets and devices,
     names that are not UTF-8, and anything nested more than 32 directories deep or with a path in
-    the directory longer than 1,000 bytes. What it takes may hold at most 100,000 files and 1 GB;
-    nothing of a larger project is copied;
+    the directory longer than 1,000 bytes. What it takes may hold at most 100,000 entries (files,
+    directories and links) and 1 GB; nothing of a larger project is copied;
   - the release machines use the same Rust toolchain and registry, without network access, on 4
     cores and 8 GB of memory, and give the build 20 minutes;
   - everything the build needs, apart from the toolchain and the registry, must be inside the
