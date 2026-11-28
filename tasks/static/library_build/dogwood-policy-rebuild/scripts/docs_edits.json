@@ -2052,7 +2052,7 @@
   "op": "replace",
   "file": "guide/08-formal-specification.md",
   "old": "(a condition false for every request its scope admits), which is an error\n(**V-Cedar-Impossible**).",
-  "new": "(a condition false for every request its scope admits), which is an error\n(**V-Cedar-Impossible**). The augmented schema must also be well-formed as the\nformal specification defines it: every ancestor of an entity type is a\nstandard entity type. Cedar 4.14 accepts an enumerated ancestor; Dogwood does\nnot, and reports each enumerated entity type that is an ancestor as an error\nwith the code `schema` and no position in the policy source\n(**V-Schema-Ancestors**)."
+  "new": "(a condition false for every request its scope admits), which is an error\n(**V-Cedar-Impossible**). The augmented schema must also be well-formed as the\nformal specification defines it: every ancestor of an entity type is a\nstandard entity type. Cedar 4.14 accepts an enumerated ancestor; Dogwood does\nnot, and reports each enumerated entity type that is an ancestor as an error\n(**V-Schema-Ancestors**). In `--format json` its `code` is `extension`, as for\nDogwood's other checks, and it has one zero-length label, at offset 0 of the\npolicy."
  },
  {
   "op": "replace",
@@ -2149,5 +2149,53 @@
   "file": "guide/12-cli.md",
   "old": "an attribute its action's context requires. History-only events (a non-decision\nevent kind)",
   "new": "an attribute its action's context requires. A rule whose Cedar part cannot be\nevaluated for a request (an integer overflow, say) is skipped, as in Cedar: the\nother rules decide, and the decision's line, `ALLOW` or `DENY`, is followed by\nan `    error: error while evaluating policy …` line for it. History-only events (a non-decision\nevent kind)"
+ },
+ {
+  "op": "replace",
+  "file": "guide/08-formal-specification.md",
+  "old": "with the code `context` (**V-Cedar-ContextRead**)",
+  "new": "with the code `extension` (**V-Cedar-ContextRead**)"
+ },
+ {
+  "op": "replace",
+  "file": "guide/08-formal-specification.md",
+  "old": "`⇓_d` makes its checks in this order, each a **fail-closed** short-circuit,\nthen decides. A fail-closed `Response` is always\n`(Deny, reason = [], errors = [msg])`.",
+  "new": "`⇓_d` makes its checks in this order, each a **fail-closed** short-circuit,\nthen decides. A fail-closed `Response` is `(Deny, reason = [], errors = [msg])`,\nwith one exception: a decision event with no principal in scope is still checked\nagainst the event schema (check 2), and when it fails that check too, its\n`errors` hold both messages, check 1's first."
+ },
+ {
+  "op": "replace",
+  "file": "guide/02-policy-language.md",
+  "old": "      && context.system.now <  datetime(\"2026-01-01T00:00:00Z\")\n  };\n  ```\n",
+  "new": "      && context.system.now <  datetime(\"2026-01-01T00:00:00Z\")\n  };\n  ```\n\n- **Duration** supports the full ordered set too:\n  `when { context.input.elapsed > duration(\"1h\") };`.\n"
+ },
+ {
+  "op": "replace",
+  "file": "guide/12-cli.md",
+  "old": "(`verdict` is `allow` or `deny`, `errors`\n  the messages of a decision that failed closed)",
+  "new": "(`verdict` is `allow` or `deny`, `errors`\n  the messages of a decision that failed closed, and that of any rule skipped\n  because its Cedar part could not be evaluated, on an `allow` too)"
+ },
+ {
+  "op": "replace",
+  "file": "guide/12-cli.md",
+  "old": "on success\n`validate` prints `OK: validation passed …` and exits 0;",
+  "new": "on success\n`validate` prints `OK: validation passed …` (after any `warning: …` lines) and\nexits 0;"
+ },
+ {
+  "op": "replace",
+  "file": "guide/12-cli.md",
+  "old": "- **`@id(\"…\")`** opens each rule on its own line; a rule without an `@id`\n  reads `Rule N`.",
+  "new": "- **`@id(\"…\")`** opens each rule on its own line; a rule without an `@id`\n  reads `Rule N`, where N is the rule's position in the policy set, counting\n  from 1."
+ },
+ {
+  "op": "replace",
+  "file": "guide/12-cli.md",
+  "old": "instead of rendered snippets",
+  "new": "in place of the `error:` and `warning:` lines"
+ },
+ {
+  "op": "replace",
+  "file": "guide/12-cli.md",
+  "old": "- `2` is a usage error (an unknown flag or subcommand, or a missing\n  argument), input that the command cannot process (for example, a policy,\n  schema, or trace that does not parse), or a `validate` run that\n  finds errors.\n",
+  "new": "- `2` is a usage error (an unknown flag or subcommand, or a missing\n  argument), input that the command cannot process (for example, a policy,\n  schema, or trace that does not parse), or a `validate` run that\n  finds errors.\n\nWith `--format human` (the default), a usage or I/O error prints its message on\nstderr, and nothing on stdout.\n"
  }
 ]

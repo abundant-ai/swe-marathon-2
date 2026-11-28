@@ -784,13 +784,14 @@ warnings pass through verbatim (**V-Cedar-Warnings**), except an impossible poli
 formal specification defines it: every ancestor of an entity type is a
 standard entity type. Cedar 4.14 accepts an enumerated ancestor; Dogwood does
 not, and reports each enumerated entity type that is an ancestor as an error
-with the code `schema` and no position in the policy source
-(**V-Schema-Ancestors**). The Cedar part of a
+(**V-Schema-Ancestors**). In `--format json` its `code` is `extension`, as for
+Dogwood's other checks, and it has one zero-length label, at offset 0 of the
+policy. The Cedar part of a
 rule reads the request context only through attributes lowering does not hoist:
 a read of the whole `context` (when the policy set has a temporal or provider
 leaf, since lowering then adds the leaves' values to it), or of an attribute
 named like a hoisted leaf (`<rule>__temporal_<n>`, `providers`), is an error
-with the code `context` (**V-Cedar-ContextRead**). Those names are lowering's
+with the code `extension` (**V-Cedar-ContextRead**). Those names are lowering's
 own: an action schema whose `context` declares an attribute with one of them
 cannot be augmented, and lowering fails. Crucially, this pass is
 where several things are *deliberately delegated* rather than re-checked
@@ -1314,8 +1315,10 @@ timestamps.
 ### 6.2 The decision pipeline (fail-closed)
 
 `⇓_d` makes its checks in this order, each a **fail-closed** short-circuit,
-then decides. A fail-closed `Response` is always
-`(Deny, reason = [], errors = [msg])`.
+then decides. A fail-closed `Response` is `(Deny, reason = [], errors = [msg])`,
+with one exception: a decision event with no principal in scope is still checked
+against the event schema (check 2), and when it fails that check too, its
+`errors` hold both messages, check 1's first.
 
 | # | Check | Fails closed with |
 |---|---|---|

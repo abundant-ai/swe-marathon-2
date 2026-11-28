@@ -31,7 +31,6 @@
     "feat:12:format-stdin": "feat:12:positional-policy",
     "feat:12:never-aborts": "feat:00:fail-closed",
     "feat:12:replay-history-no-line": "feat:12:replay-lines",
-    "feat:12:submitted-twice": "feat:08:no-event-ids",
     "oos:from-json-file": "oos:rust-api",
     "oos:library-embedding": "oos:rust-api",
     "oos:mirror-rule-options": "oos:rust-api",

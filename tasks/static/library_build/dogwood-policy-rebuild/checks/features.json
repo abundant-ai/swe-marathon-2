@@ -464,6 +464,13 @@
           "message_substring": "expected `",
           "source": "the 1.2.0 build"
         }
+      },
+      {
+        "error": {
+          "command": "schema",
+          "message_regex": "^(?:expected\\ `[^`]*`\\ or\\ `[^`]*`|unexpected\\ end\\ of\\ input;\\ expected\\ `[^`]*`\\ to\\ end\\ the\\ policy,\\ or\\ `[^`]*`/`[^`]*`\\ to\\ add\\ a\\ condition|unexpected\\ token\\ `[^`]*`,\\ expected\\ `[^`]*`,\\ `[^`]*`|unexpected\\ token\\ `[^`]*`,\\ expected\\ `[^`]*`,\\ `[^`]*`,\\ or\\ a\\ macro\\ definition|unexpected\\ token\\ `[^`]*`,\\ expected\\ `[^`]*`,\\ temporal\\ block)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
+        }
       }
     ],
     "nearmiss": null,
@@ -655,6 +662,13 @@
           "message_substring": "unexpected",
           "source": "dogwood-language/src/parser/mod.rs:528"
         }
+      },
+      {
+        "error": {
+          "command": "check-parse",
+          "message_regex": "^(?:in\\ `[^`]*`\\ body:\\ unexpected\\ end\\ of\\ input,\\ expected\\ arithmetic\\ operator,\\ comparison\\ operator|in\\ `[^`]*`\\ body:\\ unexpected\\ token\\ `[^`]*`|in\\ `[^`]*`\\ body:\\ unexpected\\ token\\ `[^`]*`,\\ expected\\ 'within'\\ clause,\\ arithmetic\\ operator,\\ comparison\\ operator|unexpected\\ end\\ of\\ input,\\ expected\\ identifier|unexpected\\ token\\ `[^`]*`|unexpected\\ token\\ `[^`]*`,\\ expected\\ 'cedar'|unexpected\\ token\\ `[^`]*`,\\ expected\\ 'in',\\ 'is'|unexpected\\ token\\ `[^`]*`,\\ expected\\ 'within'\\ clause,\\ arithmetic\\ operator,\\ comparison\\ operator|unexpected\\ token\\ `[^`]*`,\\ expected\\ annotation,\\ identifier|unexpected\\ token\\ `[^`]*`,\\ expected\\ arithmetic\\ operator,\\ comparison\\ operator|unexpected\\ token\\ `[^`]*`,\\ expected\\ arithmetic\\ operator,\\ comparison\\ operator,\\ end\\ of\\ input|unexpected\\ token\\ `[^`]*`,\\ expected\\ binder\\ reference,\\ parameter\\ reference|unexpected\\ token\\ `[^`]*`,\\ expected\\ end\\ of\\ input,\\ field\\ injection\\ block|unexpected\\ token\\ `[^`]*`,\\ expected\\ expression|unexpected\\ token\\ `[^`]*`,\\ expected\\ identifier|unexpected\\ token\\ `[^`]*`,\\ expected\\ temporal\\ condition|unexpected\\ token\\ `[^`]*`,\\ expected\\ time\\ unit\\ \\('s',\\ 'm',\\ 'h',\\ or\\ 'd'\\))$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
+        }
       }
     ],
     "nearmiss": null,
@@ -830,6 +844,13 @@
           "command": "check-parse",
           "message_substring": "duplicate `",
           "source": "dogwood-language/src/parser/mod.rs:1115"
+        }
+      },
+      {
+        "error": {
+          "command": "check-parse",
+          "message_regex": "^(?:duplicate\\ `[^`]*`\\ in\\ scope)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
         }
       }
     ],
@@ -1281,6 +1302,13 @@
           "message_substring": "did you mean `==`?",
           "source": "dogwood-language/src/parser/mod.rs:1225"
         }
+      },
+      {
+        "error": {
+          "command": "check-parse",
+          "message_regex": "^(?:`[^`]*`\\ is\\ not\\ a\\ valid\\ operator\\ in\\ this\\ scope;\\ did\\ you\\ mean\\ `[^`]*`\\?)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
+        }
       }
     ],
     "nearmiss": null,
@@ -1584,6 +1612,13 @@
           "message_substring": "are not compatible",
           "source": "cedar-policy-core/src/validator/diagnostics/validation_errors.rs:263"
         }
+      },
+      {
+        "error": {
+          "command": "validate",
+          "message_regex": "^(?:the\\ types\\ Long\\ and\\ String\\ are\\ not\\ compatible|the\\ types\\ \\{\\}\\ and\\ \\{__drupe:\\ \\{session_id:\\ String,\\},input:\\ \\{amount:\\ Long,level:\\ Long,meta:\\ \\{id:\\ String,region:\\ String,\\},score:\\ decimal,tier:\\ Shop::Tier,user:\\ String,\\},policy_2__temporal_0:\\ Bool,\\}\\ are\\ not\\ compatible|the\\ types\\ \\{\\}\\ and\\ \\{input:\\ \\{score:\\ decimal,server:\\ String,user:\\ String,\\},\\}\\ are\\ not\\ compatible)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
+        }
       }
     ],
     "nearmiss": null,
@@ -1752,6 +1787,13 @@
           "command": "validate",
           "message_substring": "unexpected type",
           "source": "cedar-policy-core/src/validator/diagnostics/validation_errors.rs:169"
+        }
+      },
+      {
+        "error": {
+          "command": "validate",
+          "message_regex": "^(?:for\\ policy\\ `[^`]*`,\\ unexpected\\ type:\\ expected\\ Long\\ but\\ saw\\ String|for\\ policy\\ `[^`]*`,\\ unexpected\\ type:\\ expected\\ Long\\ but\\ saw\\ decimal|for\\ policy\\ `[^`]*`,\\ unexpected\\ type:\\ expected\\ __cedar::internal::AnyEntity,\\ or\\ __cedar::internal::OpenRecord\\{\\}\\ but\\ saw\\ String)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
         }
       }
     ],
@@ -2252,6 +2294,13 @@
           "message_substring": "takes exactly one argument",
           "source": "dogwood-language/src/parser/mod.rs:2064"
         }
+      },
+      {
+        "error": {
+          "command": "check-parse",
+          "message_regex": "^(?:`[^`]*`\\ takes\\ no\\ arguments,\\ got\\ \\d+)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
+        }
       }
     ],
     "nearmiss": null,
@@ -2280,6 +2329,13 @@
           "command": "lower",
           "message_substring": "unknown method",
           "source": "dogwood-language/src/cedarify/to_ast.rs:201"
+        }
+      },
+      {
+        "error": {
+          "command": "lower",
+          "message_regex": "^(?:unknown\\ method\\ `[^`]*`)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
         }
       }
     ],
@@ -2399,6 +2455,13 @@
           "command": "check-parse",
           "message_substring": "is out of range",
           "source": "dogwood-language/src/parser/mod.rs:2193"
+        }
+      },
+      {
+        "error": {
+          "command": "check-parse",
+          "message_regex": "^(?:integer\\ literal\\ `[^`]*`\\ is\\ out\\ of\\ range)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
         }
       }
     ],
@@ -2716,6 +2779,13 @@
           "message_substring": "cannot be spread",
           "source": "dogwood-language/src/event_schema/derive.rs:377"
         }
+      },
+      {
+        "error": {
+          "command": "lower",
+          "message_regex": "^(?:event\\ schema\\ error:\\ selector\\ `[^`]*`\\ cannot\\ be\\ spread\\ \\(it\\ yields\\ entity\\ types,\\ not\\ a\\ field\\ record\\);\\ use\\ it\\ as\\ a\\ field\\ type\\ instead)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
+        }
       }
     ],
     "nearmiss": "spread_principal",
@@ -2771,6 +2841,13 @@
           "command": "lower",
           "message_substring": "collides with",
           "source": "dogwood-language/src/event_schema/derive.rs:391"
+        }
+      },
+      {
+        "error": {
+          "command": "lower",
+          "message_regex": "^(?:event\\ schema\\ error:\\ event\\-schema\\ field\\ `[^`]*`\\ \\(injected\\ on\\ `[^`]*`\\)\\ collides\\ with\\ the\\ `[^`]*`\\ field\\ group\\ produced\\ by\\ a\\ spread;\\ a\\ named\\ field\\ may\\ not\\ shadow\\ a\\ spread\\ group)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
         }
       }
     ],
@@ -3073,6 +3150,13 @@
           "message_substring": "is not marked",
           "source": "dogwood-language/src/event_schema/parse.rs:241"
         }
+      },
+      {
+        "error": {
+          "command": "schema",
+          "message_regex": "^(?:event\\ schema\\ error:\\ field\\ `[^`]*`\\ has\\ a\\ `[^`]*`\\ value\\ but\\ is\\ not\\ marked\\ `[^`]*`;\\ write\\ `[^`]*`)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
+        }
       }
     ],
     "nearmiss": "value_no_pin",
@@ -3107,6 +3191,13 @@
           "command": "schema",
           "message_substring": "cannot be pinned",
           "source": "dogwood-language/src/event_schema/parse.rs:251"
+        }
+      },
+      {
+        "error": {
+          "command": "schema",
+          "message_regex": "^(?:event\\ schema\\ error:\\ field\\ `[^`]*`\\ is\\ a\\ record\\ group\\ and\\ cannot\\ be\\ pinned;\\ pin\\ a\\ leaf\\ field\\ inside\\ it\\ instead)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
         }
       }
     ],
@@ -3227,6 +3318,13 @@
           "message_substring": "but the request's",
           "source": "dogwood-language/src/conformance.rs:555"
         }
+      },
+      {
+        "error": {
+          "command": "replay",
+          "message_regex": "^(?:nonconforming\\ event:\\ `[^`]*`\\ logs\\ `[^`]*`\\ as\\ `[^`]*`,\\ but\\ the\\ request's\\ `[^`]*`\\ is\\ `[^`]*`|nonconforming\\ event:\\ `[^`]*`\\ logs\\ `[^`]*`\\ as\\ `[^`]*`,\\ but\\ the\\ request's\\ principal\\ is\\ `[^`]*`)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
+        }
       }
     ],
     "nearmiss": null,
@@ -3296,6 +3394,13 @@
           "command": "replay",
           "message_substring": "is not logged",
           "source": "dogwood-language/src/conformance.rs:519"
+        }
+      },
+      {
+        "error": {
+          "command": "replay",
+          "message_regex": "^(?:nonconforming\\ event:\\ `[^`]*`:\\ the\\ pinned\\ field\\ `[^`]*`\\ is\\ not\\ logged)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
         }
       }
     ],
@@ -4036,6 +4141,13 @@
           "command": "validate",
           "message_substring": "max_horizon",
           "source": "dogwood-language/src/extension/temporal/validate.rs:1563"
+        }
+      },
+      {
+        "error": {
+          "command": "validate",
+          "message_regex": "^(?:temporal\\ condition\\ looks\\ back\\ up\\ to\\ `[^`]*`\\ \\(the\\ largest\\ sum\\ of\\ the\\ `[^`]*`\\ windows\\ along\\ one\\ chain\\ of\\ nested\\ `[^`]*`,\\ `[^`]*`\\ and\\ `[^`]*`\\ operators\\),\\ which\\ exceeds\\ the\\ event\\ schema's\\ `[^`]*`\\ of\\ `[^`]*`;\\ shorten\\ or\\ un\\-nest\\ its\\ windows,\\ or\\ raise\\ `[^`]*`\\ in\\ the\\ event\\ schema\\ \\(events\\ older\\ than\\ `[^`]*`\\ are\\ never\\ consulted\\))$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
         }
       }
     ],
@@ -6151,6 +6263,13 @@
           "message_substring": "unknown entity type",
           "source": "dogwood-language/src/extension/temporal/validate.rs:1750"
         }
+      },
+      {
+        "error": {
+          "command": "validate",
+          "message_regex": "^(?:unknown\\ entity\\ type\\ `[^`]*`;\\ known\\ entity\\ types:\\ Repo::Gateway,\\ Repo::Service)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
+        }
       }
     ],
     "nearmiss": "entity_undeclared_type",
@@ -6188,6 +6307,13 @@
           "message_substring": "record has no field",
           "source": "the 1.2.0 build"
         }
+      },
+      {
+        "error": {
+          "command": "validate",
+          "message_regex": "^(?:record\\ has\\ no\\ field\\ `[^`]*`\\ in\\ `[^`]*`\\ path)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
+        }
       }
     ],
     "nearmiss": "ctx_path_undeclared",
@@ -6220,6 +6346,13 @@
           "command": "validate",
           "message_substring": "expects",
           "source": "dogwood-language/src/extension/temporal/validate.rs:656"
+        }
+      },
+      {
+        "error": {
+          "command": "validate",
+          "message_regex": "^(?:argument\\ `[^`]*`\\ of\\ `[^`]*`\\ expects\\ `[^`]*`\\ but\\ got\\ `[^`]*`)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
         }
       }
     ],
@@ -6845,6 +6978,13 @@
           "command": "replay",
           "message_substring": "is not a member of",
           "source": "dogwood-language/src/extension/provider/eval.rs:441"
+        }
+      },
+      {
+        "error": {
+          "command": "replay",
+          "message_regex": "^(?:provider\\ `[^`]*`\\.level:\\ `[^`]*`\\ is\\ not\\ a\\ member\\ of\\ `[^`]*`)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
         }
       }
     ],
@@ -7507,6 +7647,13 @@
           "message_substring": "is a value macro",
           "source": "dogwood-language/src/macros/mod.rs:1431"
         }
+      },
+      {
+        "error": {
+          "command": "check-parse",
+          "message_regex": "^(?:macro\\ `[^`]*`\\ is\\ a\\ value\\ macro\\ \\(an\\ aggregation\\ or\\ arithmetic\\ over\\ aggregations\\);\\ it\\ must\\ appear\\ as\\ a\\ comparison\\ operand\\ \\(e\\.g\\.\\ `[^`]*`\\),\\ not\\ as\\ a\\ standalone\\ condition)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
+        }
       }
     ],
     "nearmiss": null,
@@ -7751,6 +7898,13 @@
           "message_substring": "plain identifier",
           "source": "dogwood-language/src/macros/mod.rs:541"
         }
+      },
+      {
+        "error": {
+          "command": "check-parse",
+          "message_regex": "^(?:in\\ `[^`]*`\\ body:\\ plain\\ identifier\\ `[^`]*`\\ is\\ not\\ allowed,\\ because\\ expansion\\ does\\ not\\ rename\\ it\\ and\\ it\\ can\\ capture\\ or\\ bind\\ a\\ call\\-site\\ variable;\\ write\\ `[^`]*`\\ for\\ a\\ variable\\ the\\ macro\\ binds\\ itself,\\ or\\ declare\\ a\\ `[^`]*`\\ parameter\\ for\\ a\\ variable\\ the\\ caller\\ names)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
+        }
       }
     ],
     "nearmiss": null,
@@ -7819,6 +7973,13 @@
           "message_substring": "lift",
           "source": "dogwood-language/src/macros/mod.rs:322"
         }
+      },
+      {
+        "error": {
+          "command": "check-parse",
+          "message_regex": "^(?:in\\ `[^`]*`\\ body:\\ a\\ `[^`]*`\\ block\\ is\\ not\\ allowed\\ inside\\ a\\ cedar\\ macro\\ \\(cedar\\ macro\\ bodies\\ must\\ be\\ pure\\ cedar\\ expressions;\\ lift\\ the\\ block\\ to\\ the\\ call\\ site\\ instead\\))$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
+        }
       }
     ],
     "nearmiss": null,
@@ -7852,6 +8013,13 @@
           "command": "check-parse",
           "message_substring": "stray macro",
           "source": "dogwood-language/src/macros/mod.rs:700"
+        }
+      },
+      {
+        "error": {
+          "command": "check-parse",
+          "message_regex": "^(?:stray\\ macro\\ parameter\\ reference\\ `[^`]*`\\ in\\ a\\ comparison\\-operand\\ position\\ outside\\ a\\ macro\\ body|stray\\ macro\\ parameter\\ reference\\ `[^`]*`\\ outside\\ a\\ macro\\ body)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
         }
       }
     ],
@@ -7920,6 +8088,13 @@
           "command": "check-parse",
           "message_substring": "unknown macro",
           "source": "dogwood-language/src/macros/mod.rs:1413"
+        }
+      },
+      {
+        "error": {
+          "command": "check-parse",
+          "message_regex": "^(?:unknown\\ macro\\ `[^`]*`\\ \\(no\\ declared\\ `[^`]*`\\))$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
         }
       }
     ],
@@ -8197,6 +8372,13 @@
           "message_substring": "trace parse",
           "source": "dogwood-language/src/api.rs:745"
         }
+      },
+      {
+        "error": {
+          "command": "replay",
+          "message_regex": "^(?:trace\\ parse:\\ line\\ \\d+:\\ duplicate\\ field\\ `[^`]*`)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
+        }
       }
     ],
     "nearmiss": null,
@@ -8392,6 +8574,13 @@
         "error": {
           "command": "check-parse",
           "message_substring": "macro and cannot be called in a"
+        }
+      },
+      {
+        "error": {
+          "command": "check-parse",
+          "message_regex": "^(?:macro\\ `[^`]*`\\ expects\\ \\d+\\ argument\\(s\\),\\ got\\ \\d+)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
         }
       }
     ],
@@ -8783,6 +8972,9 @@
     "detect": [
       {
         "args_regex": "^lower\\b"
+      },
+      {
+        "policy_regex": "\\bwhen\\s*\\{"
       }
     ],
     "nearmiss": null,
@@ -9448,6 +9640,13 @@
           "message_substring": "binds `",
           "source": "dogwood-language/src/extension/temporal/validate.rs:534"
         }
+      },
+      {
+        "error": {
+          "command": "validate",
+          "message_regex": "^(?:`[^`]*`\\ binds\\ `[^`]*`\\ to\\ the\\ current\\ timepoint,\\ but\\ `[^`]*`\\ is\\ declared\\ `[^`]*`;\\ a\\ `[^`]*`\\ variable\\ must\\ be\\ declared\\ `[^`]*`)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
+        }
       }
     ],
     "nearmiss": "tp_long",
@@ -9477,6 +9676,13 @@
           "command": "validate",
           "message_substring": "cannot sum",
           "source": "dogwood-language/src/extension/temporal/validate.rs:865"
+        }
+      },
+      {
+        "error": {
+          "command": "validate",
+          "message_regex": "^(?:cannot\\ sum\\ `[^`]*`:\\ sum\\ requires\\ a\\ `[^`]*`\\ summand,\\ but\\ `[^`]*`\\ is\\ `[^`]*`\\.)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
         }
       }
     ],
@@ -9604,6 +9810,13 @@
           "command": "validate",
           "message_substring": "more than once",
           "source": "dogwood-language/src/extension/temporal/validity.rs:482"
+        }
+      },
+      {
+        "error": {
+          "command": "validate",
+          "message_regex": "^(?:providers\\.json:\\ entityTypes:\\ enum\\ `[^`]*`\\ lists\\ `[^`]*`\\ more\\ than\\ once|the\\ `[^`]*`\\ list\\ of\\ this\\ aggregation\\ binds\\ `[^`]*`\\ more\\ than\\ once;\\ give\\ each\\ `[^`]*`\\ variable\\ a\\ name\\ of\\ its\\ own,\\ since\\ the\\ rows\\ are\\ projected\\ onto\\ one\\ column\\ per\\ name)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
         }
       }
     ],
@@ -9823,7 +10036,7 @@
     "doc": {
       "file": "guide/08-formal-specification.md",
       "heading": "6.2 The decision pipeline (fail-closed)",
-      "quote": "then decides. A fail-closed `Response` is always"
+      "quote": "A fail-closed `Response` is `(Deny, reason = [], errors = [msg])`,"
     },
     "summary": "A fail-closed decision is DENY with no determining rules and its error lines [A-Decide-Ok].",
     "family": "R",
@@ -9864,6 +10077,13 @@
           "command": "replay",
           "message_substring": "entity conformance",
           "source": "dogwood-language/src/api.rs:2164"
+        }
+      },
+      {
+        "error": {
+          "command": "replay",
+          "message_regex": "^(?:entity\\ conformance:\\ entity\\ does\\ not\\ conform\\ to\\ the\\ schema)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
         }
       }
     ],
@@ -9979,6 +10199,13 @@
           "message_substring": "was not declared",
           "source": "dogwood-language/src/api.rs:2515"
         }
+      },
+      {
+        "error": {
+          "command": "replay",
+          "message_regex": "^(?:provider\\ `[^`]*`\\ was\\ not\\ declared\\ \\(no\\ entry\\ in\\ the\\ providers\\ declarations\\),\\ so\\ it\\ has\\ no\\ implementation\\ to\\ evaluate)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
+        }
       }
     ],
     "nearmiss": null,
@@ -10059,9 +10286,6 @@
       "replay"
     ],
     "detect": [
-      {
-        "args_regex": "^replay\\b"
-      },
       {
         "trace_regex": "(?m)^@-?\\d+\\s+(.+)$[\\s\\S]*?^@-?\\d+\\s+\\1$"
       }
@@ -10189,6 +10413,13 @@
           "command": "schema",
           "message_substring": "providers.json",
           "source": "dogwood-language/src/extension/provider/declarations.rs:142"
+        }
+      },
+      {
+        "error": {
+          "command": "schema",
+          "message_regex": "^(?:providers\\.json:\\ entityTypes:\\ enum\\ `[^`]*`\\ has\\ no\\ values|providers\\.json:\\ unknown\\ variant\\ `[^`]*`,\\ expected\\ `[^`]*`\\ at\\ line\\ \\d+\\ column\\ \\d+)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
         }
       }
     ],
@@ -10511,6 +10742,13 @@
           "message_substring": "provider entity types",
           "source": "dogwood-language/src/cedarify/mod.rs:555"
         }
+      },
+      {
+        "error": {
+          "command": "schema",
+          "message_regex": "^(?:providers\\.json:\\ entityTypes:\\ `[^`]*`,\\ `[^`]*`\\ are\\ all\\ exported\\ as\\ `[^`]*`;\\ rename\\ all\\ but\\ one)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
+        }
       }
     ],
     "nearmiss": "export_clash",
@@ -10620,6 +10858,13 @@
           "message_substring": "argument(s) but got",
           "source": "dogwood-language/src/extension/provider/validate.rs:134"
         }
+      },
+      {
+        "error": {
+          "command": "validate",
+          "message_regex": "^(?:provider\\ `[^`]*`\\ expects\\ \\d+\\ argument\\(s\\)\\ but\\ got\\ \\d+)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
+        }
       }
     ],
     "nearmiss": "provider_arity",
@@ -10649,6 +10894,13 @@
           "command": "validate",
           "message_substring": "does not match the",
           "source": "dogwood-language/src/extension/provider/validate.rs:150"
+        }
+      },
+      {
+        "error": {
+          "command": "validate",
+          "message_regex": "^(?:provider\\ `[^`]*`:\\ argument\\ of\\ type\\ `[^`]*`\\ does\\ not\\ match\\ the\\ declared\\ `[^`]*`)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
         }
       }
     ],
@@ -10763,6 +11015,13 @@
           "command": "validate",
           "message_substring": "has a different type on each",
           "source": "dogwood-language/src/extension/provider/validate.rs:769"
+        }
+      },
+      {
+        "error": {
+          "command": "validate",
+          "message_regex": "^(?:provider\\ `[^`]*`:\\ argument\\ `[^`]*`\\ has\\ type\\ `[^`]*`\\ on\\ action\\ `[^`]*`\\ but\\ the\\ provider\\ declares\\ argument\\ type\\ `[^`]*`|provider\\ `[^`]*`:\\ argument\\ `[^`]*`\\ has\\ type\\ `[^`]*`\\ on\\ action\\ `[^`]*`\\ when\\ the\\ principal\\ is\\ a\\ `[^`]*`\\ but\\ the\\ provider\\ declares\\ argument\\ type\\ `[^`]*`)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
         }
       }
     ],
@@ -11400,7 +11659,9 @@
       "function": "format_policies",
       "idea": "separate statements with one newline instead of a blank line"
     },
-    "unchecked": false
+    "unchecked": false,
+    "decides_command": true,
+    "decides_command_why": "`format` re-lays out its input by the layout rules this section states; no other rule decides its answer"
   },
   {
     "id": "feat:12:format-comments",
@@ -12271,8 +12532,8 @@
     "kind": "feature",
     "doc": {
       "file": "guide/02-policy-language.md",
-      "heading": "Extension functions: `decimal`, `datetime`, `duration`, `ip`",
-      "quote": "| `duration(\"…\")` | duration | duration literal |"
+      "heading": "Operators and types",
+      "quote": "**Duration** supports the full ordered set too:"
     },
     "summary": "duration(\"…\") literals compared with durations; duration values in traces.",
     "family": "R",
@@ -12756,6 +13017,13 @@
           "message_substring": "is an ancestor of",
           "source": "the 1.2.0 build"
         }
+      },
+      {
+        "error": {
+          "command": "validate",
+          "message_regex": "^(?:the\\ enumerated\\ entity\\ type\\ `[^`]*`\\ is\\ an\\ ancestor\\ of\\ `[^`]*`,\\ `[^`]*`;\\ Dogwood\\ requires\\ every\\ ancestor\\ of\\ an\\ entity\\ type\\ to\\ be\\ a\\ standard\\ entity\\ type,\\ as\\ the\\ formal\\ specification's\\ schema\\ well\\-formedness\\ does,\\ though\\ Cedar\\ allows\\ an\\ enumerated\\ one|the\\ enumerated\\ entity\\ type\\ `[^`]*`\\ is\\ an\\ ancestor\\ of\\ `[^`]*`;\\ Dogwood\\ requires\\ every\\ ancestor\\ of\\ an\\ entity\\ type\\ to\\ be\\ a\\ standard\\ entity\\ type,\\ as\\ the\\ formal\\ specification's\\ schema\\ well\\-formedness\\ does,\\ though\\ Cedar\\ allows\\ an\\ enumerated\\ one)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
+        }
       }
     ],
     "nearmiss": null,
@@ -12785,6 +13053,13 @@
           "command": "validate",
           "message_substring": "expects `any value`",
           "source": "the 1.2.0 build"
+        }
+      },
+      {
+        "error": {
+          "command": "validate",
+          "message_regex": "^(?:argument\\ `[^`]*`\\ of\\ `[^`]*`\\ expects\\ `[^`]*`\\ but\\ got\\ `[^`]*`)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
         }
       }
     ],
@@ -12918,6 +13193,13 @@
           "message_substring": "unknown paramType",
           "source": "the 1.2.0 build"
         }
+      },
+      {
+        "error": {
+          "command": "validate",
+          "message_regex": "^(?:providers\\.json:\\ provider\\ `[^`]*`\\ outputType:\\ unknown\\ paramType\\ `[^`]*`)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
+        }
       }
     ],
     "nearmiss": null,
@@ -12997,6 +13279,13 @@
           "message_substring": "shadows a builtin Cedar name",
           "source": "the 1.2.0 build"
         }
+      },
+      {
+        "error": {
+          "command": "validate",
+          "message_regex": "^(?:for\\ policy\\ `[^`]*`,\\ attribute\\ `[^`]*`\\ in\\ context\\ for\\ Action::\"Revoke\"\\ not\\ found|for\\ policy\\ `[^`]*`,\\ attribute\\ `[^`]*`\\ in\\ context\\ for\\ Action::\"Write\"\\ not\\ found|for\\ policy\\ `[^`]*`,\\ attribute\\ `[^`]*`\\ in\\ context\\ for\\ Drupe::Action::\"Read\"\\ not\\ found)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
+        }
       }
     ],
     "nearmiss": null,
@@ -13053,6 +13342,13 @@
           "command": "validate",
           "message_substring": "must be positive",
           "source": "the 1.2.0 build"
+        }
+      },
+      {
+        "error": {
+          "command": "validate",
+          "message_regex": "^(?:temporal\\ window\\ `[^`]*`\\ must\\ be\\ positive;\\ a\\ zero\\ or\\ negative\\ window\\ matches\\ no\\ events,\\ silently\\ disabling\\ this\\ guard)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
         }
       }
     ],
@@ -13141,6 +13437,13 @@
           "command": "replay",
           "message_substring": "does not log the field",
           "source": "the 1.2.0 build"
+        }
+      },
+      {
+        "error": {
+          "command": "replay",
+          "message_regex": "^(?:nonconforming\\ event:\\ `[^`]*`\\ logs\\ the\\ field\\ `[^`]*`,\\ which\\ is\\ a\\ Long,\\ but\\ its\\ declared\\ type\\ is\\ `[^`]*`)$",
+          "source": "the 1.2.0 build (fix round 2: the shapes this id's short substring named)"
         }
       }
     ],
@@ -13371,30 +13674,273 @@
     "unchecked": false
   },
   {
-    "id": "feat:12:stdin-file-options",
+    "id": "feat:12:format-unparsed-as-is",
     "kind": "feature",
     "doc": {
       "file": "guide/12-cli.md",
       "heading": "Commands",
-      "quote": "`schema` command) may be `-` too; stdin is read once, so it can stand for one of"
+      "quote": "Except in `format`, which prints a policy set it cannot parse as it is,"
     },
-    "summary": "`--policy-schema -`, `--trace -` and `schema <part> -` read standard input.",
+    "summary": "`format` prints a policy set it cannot parse as it is, and exits 0 (fix round 2, R2-M9).",
+    "family": "F",
+    "routes": [
+      "format"
+    ],
+    "detect": [
+      {
+        "args_regex": "^format\\s+(?:unparsed|typo)\\.dw$"
+      }
+    ],
+    "nearmiss": null,
+    "semantic": false,
+    "mutant": null,
+    "unchecked": false
+  },
+  {
+    "id": "restr:12:io-directory",
+    "kind": "restriction",
+    "doc": {
+      "file": "guide/12-cli.md",
+      "heading": "Commands",
+      "quote": "cannot be read (it is missing, is a directory, or is not UTF-8)"
+    },
+    "summary": "An input that is a directory exits 1 (fix round 2, R2-M9; split from restr:12:io-error).",
+    "family": "F",
+    "routes": [
+      "format",
+      "check-parse"
+    ],
+    "detect": [
+      {
+        "args_regex": "\\bfolder\\b"
+      }
+    ],
+    "nearmiss": null,
+    "semantic": false,
+    "mutant": null,
+    "unchecked": false
+  },
+  {
+    "id": "feat:12:stdin-event-schema",
+    "kind": "feature",
+    "doc": {
+      "file": "guide/12-cli.md",
+      "heading": "Commands",
+      "quote": "`--event-schema`, `--providers`, `--macros`, `--trace`, and the file of a"
+    },
+    "summary": "`--event-schema -` reads the event schema from standard input (R2-M9).",
     "family": "F",
     "routes": [
       "validate",
       "replay",
-      "schema"
+      "lower",
+      "explain"
     ],
     "detect": [
       {
-        "args_regex": "--(?:policy-schema|trace)\\s+-(?:\\s|$)"
-      },
+        "args_regex": "--event-schema\\s+-(?:\\s|$)"
+      }
+    ],
+    "nearmiss": null,
+    "semantic": false,
+    "mutant": null,
+    "unchecked": false
+  },
+  {
+    "id": "feat:12:stdin-providers",
+    "kind": "feature",
+    "doc": {
+      "file": "guide/12-cli.md",
+      "heading": "Commands",
+      "quote": "`--event-schema`, `--providers`, `--macros`, `--trace`, and the file of a"
+    },
+    "summary": "`--providers -` reads the providers file from standard input (R2-M9).",
+    "family": "F",
+    "routes": [
+      "validate",
+      "replay",
+      "lower",
+      "explain"
+    ],
+    "detect": [
+      {
+        "args_regex": "--providers\\s+-(?:\\s|$)"
+      }
+    ],
+    "nearmiss": null,
+    "semantic": false,
+    "mutant": null,
+    "unchecked": false
+  },
+  {
+    "id": "feat:12:stdin-macros",
+    "kind": "feature",
+    "doc": {
+      "file": "guide/12-cli.md",
+      "heading": "Commands",
+      "quote": "`--event-schema`, `--providers`, `--macros`, `--trace`, and the file of a"
+    },
+    "summary": "`--macros -` reads the macro library from standard input (R2-M9).",
+    "family": "F",
+    "routes": [
+      "validate",
+      "replay",
+      "lower",
+      "explain",
+      "check-parse"
+    ],
+    "detect": [
+      {
+        "args_regex": "--macros\\s+-(?:\\s|$)"
+      }
+    ],
+    "nearmiss": null,
+    "semantic": false,
+    "mutant": null,
+    "unchecked": false
+  },
+  {
+    "id": "feat:12:stdin-policy-schema",
+    "kind": "feature",
+    "doc": {
+      "file": "guide/12-cli.md",
+      "heading": "Commands",
+      "quote": "Every other file a command reads (`--policy-schema`,"
+    },
+    "summary": "`--policy-schema -` reads the action schema from standard input (split from feat:12:stdin-file-options).",
+    "family": "F",
+    "routes": [
+      "validate",
+      "replay",
+      "lower",
+      "explain"
+    ],
+    "detect": [
+      {
+        "args_regex": "--policy-schema\\s+-(?:\\s|$)"
+      }
+    ],
+    "nearmiss": null,
+    "semantic": false,
+    "mutant": null,
+    "unchecked": false
+  },
+  {
+    "id": "feat:12:stdin-trace",
+    "kind": "feature",
+    "doc": {
+      "file": "guide/12-cli.md",
+      "heading": "Commands",
+      "quote": "`--event-schema`, `--providers`, `--macros`, `--trace`, and the file of a"
+    },
+    "summary": "`--trace -` reads the trace from standard input (split from feat:12:stdin-file-options).",
+    "family": "F",
+    "routes": [
+      "replay"
+    ],
+    "detect": [
+      {
+        "args_regex": "--trace\\s+-(?:\\s|$)"
+      }
+    ],
+    "nearmiss": null,
+    "semantic": false,
+    "mutant": null,
+    "unchecked": false
+  },
+  {
+    "id": "feat:12:stdin-schema-part",
+    "kind": "feature",
+    "doc": {
+      "file": "guide/12-cli.md",
+      "heading": "Commands",
+      "quote": "`schema` command) may be `-` too; stdin is read once, so it can stand"
+    },
+    "summary": "`schema <part> -` reads the schema from standard input (split from feat:12:stdin-file-options).",
+    "family": "F",
+    "routes": [
+      "schema"
+    ],
+    "detect": [
       {
         "args_regex": "^schema\\s+\\w+\\s+-(?:\\s|$)"
       }
     ],
     "nearmiss": null,
     "semantic": false,
+    "mutant": null,
+    "unchecked": false
+  },
+  {
+    "id": "feat:12:format-default-human",
+    "kind": "feature",
+    "doc": {
+      "file": "guide/12-cli.md",
+      "heading": "Commands",
+      "quote": "(human is the default; JSON is the stable machine shape,"
+    },
+    "summary": "Without `--format` a command prints its human form (R2-M9).",
+    "family": "F",
+    "routes": [
+      "check-parse",
+      "validate",
+      "lower",
+      "replay",
+      "explain"
+    ],
+    "detect": [
+      {
+        "args_regex": "^(?:check-parse|validate|lower|replay|explain)\\b(?!.*(?:--format|--help)\\b)"
+      }
+    ],
+    "nearmiss": null,
+    "semantic": false,
+    "mutant": null,
+    "unchecked": false
+  },
+  {
+    "id": "restr:12:check-parse-no-policy-schema",
+    "kind": "restriction",
+    "doc": {
+      "file": "guide/12-cli.md",
+      "heading": "Commands",
+      "quote": "`check-parse` takes no `--policy-schema`,"
+    },
+    "summary": "`check-parse` given `--policy-schema` is a usage error, exit 2 (R2-M9).",
+    "family": "F",
+    "routes": [
+      "check-parse"
+    ],
+    "detect": [
+      {
+        "args_regex": "^check-parse\\b.*--policy-schema\\b"
+      }
+    ],
+    "nearmiss": null,
+    "semantic": false,
+    "mutant": null,
+    "unchecked": false
+  },
+  {
+    "id": "feat:12:submitted-twice",
+    "kind": "feature",
+    "doc": {
+      "file": "guide/12-cli.md",
+      "heading": "Retries and event ids",
+      "quote": "an event that a trace submits twice is ingested twice"
+    },
+    "summary": "Without event ids, an event a trace submits twice is ingested twice: a count sees both (R2-M9; restored from its merge into feat:08:no-event-ids).",
+    "family": "R",
+    "routes": [
+      "replay"
+    ],
+    "detect": [
+      {
+        "trace_regex": "(?m)^@-?\\d+\\s+(.+)$[\\s\\S]*?^@-?\\d+\\s+\\1$"
+      }
+    ],
+    "nearmiss": null,
+    "semantic": true,
     "mutant": null,
     "unchecked": false
   }

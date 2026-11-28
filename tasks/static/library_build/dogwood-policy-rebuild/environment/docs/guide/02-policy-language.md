@@ -574,6 +574,9 @@ downstream (not by the parser). The rules of thumb:
   };
   ```
 
+- **Duration** supports the full ordered set too:
+  `when { context.input.elapsed > duration("1h") };`.
+
 ### Arithmetic and unary operators
 
 Dogwood supports integer addition and subtraction (`+`, `-`) and multiplication (`*`):

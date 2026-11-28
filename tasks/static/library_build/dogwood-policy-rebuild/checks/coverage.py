@@ -24,18 +24,61 @@ the catch-all ones, its generator tag, the template it was built from, or a mess
 its answer), so a graded behaviour no agent-visible text states is a bug; every error, warning
 and fail-closed message in a graded answer must hold the message of a stated id (the rule that
 gives it); and every key of every graded JSON answer must be named in the guide.
+
+Fix round 2 (QA round 2, R2-S11 and R2-M8) tightened what those zeros prove:
+- an id's args-only detectors that together match a whole command (at least WHOLE_SHARE of
+  the cases of a command they match, and WHOLE_MIN cases or more) claim nothing, as the
+  catch-alls do, unless the id's statement decides every answer of that command
+  (`decides_command`, with `decides_command_why`: `format`'s layout rules);
+- a message is named only by a substring of at least NAMING_MIN characters, or by an anchored
+  `message_regex` (one that starts with `^` and ends with `$`) that matches it whole;
+- every code the guide states for a finding (`code` beside a backticked value) must be one the
+  recorded JSON answers use, and each finding in STATED_CODES must carry its code (and labels)
+  in every graded answer that holds it;
+- the report holds a seeded sample of ids, each with its quote and one graded answer it counts,
+  for a reader to check that the quote decides the answer (`decides_review`; not a gate).
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import random
 import re
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
 CHECKS = Path(__file__).resolve().parent
+WHOLE_SHARE = 0.9
+WHOLE_MIN = 20
+NAMING_MIN = 20
+REVIEW_SAMPLE = 60
+REVIEW_SEED = 20261128
+# Codes the guide states for findings, each with the quote that states it and the message of the
+# finding it is stated for; `labels`, when given, is the finding's whole label list, start and len.
+STATED_CODES = (
+    {
+        "quote": "In `--format json` its `code` is `extension`, as for",
+        "code": "extension",
+        "message_substring": "is an ancestor of",
+        "labels": [(0, 0)],
+    },
+    {
+        "quote": "with the code `extension` (**V-Cedar-ContextRead**)",
+        "code": "extension",
+        "message_substring": "reads the request context whole",
+    },
+    {
+        "quote": "with the code `extension` (**V-Cedar-ContextRead**)",
+        "code": "extension",
+        "message_substring": "a name lowering",
+    },
+)
+# `code`, `"code"` or the word code, then a backticked value: a code stated for a finding.
+CODE_STATED = re.compile(
+    r'(?:\bcode\b|`code`|`"code"`)\W{0,6}(?:is\s+)?\(?`([a-z][a-z_-]*)`'
+)
 FILE_FLAGS = {
     "--policy-schema": "schema",
     "--event-schema": "schema",
@@ -135,6 +178,64 @@ def catch_all(alt: dict) -> bool:
     """An alternative that matches every case (`args_regex: "."`), which claims nothing."""
     keys = [k for k, _ in KEYS if alt.get(k)]
     return keys == ["args_regex"] and alt["args_regex"] in (".", "^", ".*", "")
+
+
+def whole_command(alts: list[dict], cases: list[dict]) -> bool:
+    """Whether an id's args-only alternatives, taken together, match a whole command: at least
+    WHOLE_SHARE of the cases of some command they match, and WHOLE_MIN of them or more. Like a
+    catch-all they then tie no case to the rule that decides it (`--format json|human` alone
+    would claim almost every case)."""
+    rx = [
+        a["args_regex"]
+        for a in alts
+        if [k for k, _ in KEYS if a.get(k)] == ["args_regex"] and not a.get("gen_tag")
+    ]
+    if not rx:
+        return False
+    total: Counter = Counter(route(c["args"]) for c in cases)
+    hit: Counter = Counter(
+        route(c["args"])
+        for c in cases
+        if any(re.search(x, " ".join(c["args"]), flags=re.MULTILINE) for x in rx)
+    )
+    return any(n >= WHOLE_MIN and n >= WHOLE_SHARE * total[r] for r, n in hit.items())
+
+
+def args_only(alt: dict) -> bool:
+    return [k for k, _ in KEYS if alt.get(k)] == ["args_regex"] and not alt.get(
+        "gen_tag"
+    )
+
+
+def names_message(alt: dict, message: str) -> bool:
+    """Whether an `error` alternative names `message`: its substring of at least NAMING_MIN
+    characters stands in it, or its anchored `message_regex` matches it whole."""
+    err = alt.get("error") or {}
+    sub_ = err.get("message_substring") or ""
+    if len(sub_) >= NAMING_MIN and sub_ in message:
+        return True
+    rx = err.get("message_regex") or ""
+    return bool(
+        rx.startswith("^") and rx.endswith("$") and re.fullmatch(rx, message, re.DOTALL)
+    )
+
+
+def findings(text: str) -> list[dict]:
+    """The findings of one JSON answer: every object with a `code` and a `message`."""
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return []
+    out, stack = [], [value]
+    while stack:
+        v = stack.pop()
+        if isinstance(v, dict):
+            if isinstance(v.get("code"), str) and isinstance(v.get("message"), str):
+                out.append(v)
+            stack.extend(v.values())
+        elif isinstance(v, list):
+            stack.extend(v)
+    return out
 
 
 def json_keys(text: str) -> set[str]:
@@ -259,6 +360,7 @@ def main() -> int:
                 for i in ids:
                     killed[i] |= changed
     by_id: dict[str, dict] = {}
+    evidence_cases: dict[str, list[str]] = {}
     inp_cache = {c["id"]: inputs(a.private, c) for c in cases}
     guide = {
         p.name: squash(p.read_text(encoding="utf-8"))
@@ -271,10 +373,28 @@ def main() -> int:
         else {}
     )
     claimed: dict[str, set[str]] = defaultdict(set)  # case id -> ids that claim it
+    whole: dict[
+        str, list[str]
+    ] = {}  # id -> its args-only alternatives that match a whole command
     for f in features:
         fid, kind = f["id"], f["kind"]
         routes = set(f.get("routes") or [])
         detect = alternatives(f)
+        # An id whose statement decides every answer of its command (`decides_command`, with
+        # its reason) may claim the whole command; no other may.
+        broad = not f.get("decides_command") and whole_command(
+            [a for a in detect if not catch_all(a)], cases
+        )
+        claiming = [
+            alt
+            for alt in detect
+            if not catch_all(alt) and not (broad and args_only(alt))
+        ]
+        whole[fid] = (
+            [a["args_regex"] for a in detect if args_only(a) and not catch_all(a)]
+            if broad
+            else []
+        )
         errs = [alt["error"] for alt in detect if alt.get("error")]
         has_shape = any(k != "error" for alt in detect for k in alt)
         use, errors = set(), set()
@@ -304,7 +424,7 @@ def main() -> int:
                 or (
                     has_shape
                     and matches(
-                        [alt for alt in detect if not catch_all(alt)],
+                        claiming,
                         inp_cache[c["id"]],
                         tags.get(c["bundle"], {}).get("tags", []),
                     )
@@ -327,6 +447,7 @@ def main() -> int:
                     errors.add(c["id"])
             elif (hit and g[0] == 0) or msg:
                 use.add(c["id"])
+        evidence_cases[fid] = sorted(errors | use)
         mutated = killed.get(fid, set())
         if kind == "restriction":
             n, need = len(errors | mutated), 1
@@ -384,12 +505,12 @@ def main() -> int:
     undocumented_keys = sorted(
         k for k in keys if f'"{k}"' not in raw_guide and f"`{k}`" not in raw_guide
     )
-    substrings = [
-        alt["error"]["message_substring"]
+    naming = [
+        alt
         for f in features
         if f["id"] in stated_ids
         for alt in alternatives(f)
-        if (alt.get("error") or {}).get("message_substring")
+        if alt.get("error")
     ]
     unnamed: Counter = Counter()
     for c in cases:
@@ -397,9 +518,66 @@ def main() -> int:
         if g is None:
             continue
         for m in messages(g[1], c["fmt"]):
-            if not any(s in m for s in substrings):
+            if not any(names_message(alt, m) for alt in naming):
                 unnamed[template(m)] += 1
+    # Codes stated for findings against the codes graded answers carry (R2-M8).
+    used_codes: Counter = Counter()
+    code_mismatches: list[str] = []
+    for c in cases:
+        g = answer(gold, c["id"])
+        if g is None or c["fmt"] != "json":
+            continue
+        for fnd in findings(g[1]):
+            used_codes[fnd["code"]] += 1
+            for sc in STATED_CODES:
+                if sc["message_substring"] not in fnd["message"]:
+                    continue
+                if fnd["code"] != sc["code"]:
+                    code_mismatches.append(
+                        f"{c['id']}: code {fnd['code']!r}, stated {sc['code']!r}"
+                    )
+                labels = [
+                    (x.get("start"), x.get("len"))
+                    for x in fnd.get("labels") or []
+                    if isinstance(x, dict)
+                ]
+                if "labels" in sc and labels != list(sc["labels"]):
+                    code_mismatches.append(
+                        f"{c['id']}: labels {labels}, stated {list(sc['labels'])}"
+                    )
+    raw_squashed = squash(raw_guide)
+    for sc in STATED_CODES:
+        if squash(sc["quote"]) not in raw_squashed:
+            code_mismatches.append(f"no longer stated: {sc['quote']!r}")
+    stated_codes = sorted(set(CODE_STATED.findall(raw_guide)))
+    for code in stated_codes:
+        if code not in used_codes:
+            code_mismatches.append(
+                f"the guide states the code `{code}`, which no graded answer has"
+            )
+    # A seeded sample of ids with their quote and one graded answer they count (R2-S11).
+    pick = random.Random(REVIEW_SEED)
+    reviewable = sorted(fid for fid in stated_ids if evidence_cases.get(fid))
+    review = []
+    for fid in sorted(pick.sample(reviewable, min(REVIEW_SAMPLE, len(reviewable)))):
+        cid = pick.choice(evidence_cases[fid])
+        g = answer(gold, cid)
+        f = next(x for x in features if x["id"] == fid)
+        review.append(
+            {
+                "id": fid,
+                "quote": (f.get("doc") or {}).get("quote"),
+                "case": cid,
+                "rc": g[0],
+                "answer": g[1][:400],
+            }
+        )
     report = {
+        "code_mismatches": code_mismatches,
+        "codes_used": dict(used_codes),
+        "codes_stated": stated_codes,
+        "whole_command_detectors": {k: v for k, v in whole.items() if v},
+        "decides_review": review,
         "unnamed_messages": dict(unnamed.most_common()),
         "unclaimed_cases": len(unclaimed),
         "unclaimed_examples": unclaimed[:40],
@@ -436,6 +614,7 @@ def main() -> int:
                 "unclaimed_cases": len(unclaimed),
                 "undocumented_json_keys": undocumented_keys,
                 "unnamed_messages": len(unnamed),
+                "code_mismatches": len(code_mismatches),
             }
         )
     )
@@ -450,7 +629,16 @@ def main() -> int:
         print(
             f"GAP {g}: {r['count']} of {r['need']} (mutant {r['mutant_kills']}, error {r['error_cases']}, use {r['use_cases']})"
         )
-    failed = gaps or report["not_stated"] or unclaimed or undocumented_keys or unnamed
+    for m in code_mismatches[:40]:
+        print(f"CODE {m}")
+    failed = (
+        gaps
+        or report["not_stated"]
+        or unclaimed
+        or undocumented_keys
+        or unnamed
+        or code_mismatches
+    )
     return 1 if failed else 0
 
 

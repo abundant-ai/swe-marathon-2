@@ -52,6 +52,9 @@ Every command uses the same exit codes.
   schema, or trace that does not parse), or a `validate` run that
   finds errors.
 
+With `--format human` (the default), a usage or I/O error prints its message on
+stderr, and nothing on stdout.
+
 Except in `format`, which prints a policy set it cannot parse as it is, an
 input that cannot be parsed, macro-expanded or lowered (a policy set, a macro
 library, an action or event schema, a providers file or a trace) stops the
@@ -106,7 +109,8 @@ classes (syntax/macro/lowering failures, and schema-aware type errors) are both
 covered, so a clean `validate` means the policy is fully accepted. A syntax,
 macro or lowering failure is reported as every command reports one (see
 [Commands](#commands)). A policy set that lowers is type-checked: on success
-`validate` prints `OK: validation passed …` and exits 0; when the checks find
+`validate` prints `OK: validation passed …` (after any `warning: …` lines) and
+exits 0; when the checks find
 errors it prints each finding on a line of its own (`error: …`, then any
 `warning: …`), then `FAILED: <n> error(s), <m> warning(s).`, and exits 2.
 
@@ -117,7 +121,7 @@ OK: validation passed with no errors or warnings.
 ```
 
 Add `--format json` for findings as structured data (each with a `message` and a
-byte-offset `labels` span) instead of rendered snippets — the form a CI job
+byte-offset `labels` span) in place of the `error:` and `warning:` lines — the form a CI job
 wants.
 
 **`--providers` and `scriptFile`: inline your Rhai for CLI use.** A
@@ -254,7 +258,8 @@ of the outermost node it covers. A few things to notice when reading the
 output:
 
 - **`@id("…")`** opens each rule on its own line; a rule without an `@id`
-  reads `Rule N`.
+  reads `Rule N`, where N is the rule's position in the policy set, counting
+  from 1.
 - **The first line** (`Only past events from this request's principal
   count.`) is not in the policy text: it states the *event schema's*
   pins, which silently restrict every look-back match, because they change
@@ -360,7 +365,8 @@ and `"related"` (further diagnostics of the same shape). Otherwise:
 - `replay`: `{ "verdicts" }`, and `"rejected"` when the trace has rejected
   events. Each verdict is `{ "index", "timestamp", "verdict",
   "determining_rules", "errors" }` (`verdict` is `allow` or `deny`, `errors`
-  the messages of a decision that failed closed); each rejected event is
+  the messages of a decision that failed closed, and that of any rule skipped
+  because its Cedar part could not be evaluated, on an `allow` too); each rejected event is
   `{ "position", "timestamp", "reason" }`.
 - `schema action|event|providers`: `{ "kind", "ok" }`, with `"warnings"` when
   there are any.
