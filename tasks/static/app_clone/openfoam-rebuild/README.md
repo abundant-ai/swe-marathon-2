@@ -196,5 +196,13 @@ Changes for Oddish's pre-trial QA of version 18:
 Version 19 (experiment `b49a3167`): no-op 0.0, oracle 0.99997. The 3 failed checks were more
 parallel-timing variation: one processor's particle collision records, and the output of a
 case with non-blocking communication. `scripts/harvest/parallel_races.py` (was
-`aborted_runs.py`) now drops these classes too: 83 more checks (dataset `bb4dd10`: 9,375 runs, 102,277 checks). Also removed from the shipped
-files: references to development scripts that are not in the package.
+`aborted_runs.py`) now drops these classes too: 83 more checks (dataset `bb4dd10`: 9,375 runs, 102,277 checks).
+Also removed from the shipped files: references to development scripts that are not in the
+package.
+
+Version 20 (experiment `9c1ddf42`): no-op 0.0, oracle 0.99999. The 1 failed check was another
+printed duration, `createViewFactors`' `Time taken: 0 s` (0.01 s on the oracle's run). A search
+of all recorded output for printed run times found two more of the same kind, `renumberMesh`'s
+`TotalTime = ... s` and its `Timings:` block of step times; two of those step times read 0 in
+both recordings, so the dataset had not masked them. The comparison now ignores all three.
+Rerunning the normalisation over every record changes only those lines.

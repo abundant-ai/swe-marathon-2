@@ -107,4 +107,15 @@ def test_durations_are_replaced():
     assert N.normalise("Execution time for mesh.update() = 0.01 s") == [
         "Execution time for mesh.update() = <time>"
     ]
+    assert N.normalise("    Time taken: 0.01 s") == N.normalise("    Time taken: 0 s")
+    assert N.normalise("TotalTime = 0.0448302 s") == ["TotalTime = <time>"]
     assert N.normalise("deltaT = 0.005 s") == ["deltaT = 0.005 s"]
+
+
+def test_renumber_timings_are_ignored():
+    block = "Timings:\n    read mesh   : {}\n    decompose   : {}\nTotalTime = {} s\n\nEnd\n"
+    assert N.normalise(block.format("0.0082", "0", "0.04")) == N.normalise(
+        block.format("0.0123", "0.001", "0.05")
+    )
+    # only the lines straight after "Timings:"
+    assert N.normalise("Timings:\n\n    nCells : 400") == ["Timings:", "", "    nCells : 400"]
