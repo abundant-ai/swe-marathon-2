@@ -145,6 +145,15 @@ page's address.
 - `unicode/tr29.md`: UAX #29: Unicode Text Segmentation
   https://www.unicode.org/reports/tr29/tr29-49.html
 
+## Microsoft's Universal Shaping Engine override data
+
+`/app/docs/unicode/ms-use/` holds `IndicSyllabicCategory-Additional.txt` and
+`IndicPositionalCategory-Additional.txt`: Microsoft's override values for the Universal
+Shaping Engine, for Unicode 18, as upstream HarfBuzz carries them in its `src/ms-use` folder
+at commit cdbe72ca. They are data files, shipped unchanged. They are (c) Microsoft
+Corporation under the MIT License, whose text is in the `COPYING` file beside them, taken from
+the same folder of the 14.3.0 tree.
+
 ## Unicode material and the Unicode License
 
 `unicode/tr29.md` restates Unicode Standard Annex #29, Unicode Text Segmentation, revision 49

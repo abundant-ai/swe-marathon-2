@@ -124,9 +124,7 @@ more flexible.
 
 - The replacement glyph is computed, not stored:
   `substitute = (inputGlyphID + deltaGlyphID) modulo 65536`.
-  A negative sum is made valid by adding 65536, and a sum above 65535 has 65536 taken off;
-  computed in integers this is `(inputGlyphID + deltaGlyphID) & 0xFFFF` with deltaGlyphID
-  sign-extended.
+  If the sum is below zero, adding 65536 gives a valid glyph ID.
 - The Coverage index is not used by this format.
 - The covered glyphs need not form a continuous ID range, but all of them shift by the same
   delta.

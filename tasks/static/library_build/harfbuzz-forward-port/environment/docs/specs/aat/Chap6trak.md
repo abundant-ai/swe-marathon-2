@@ -17,9 +17,8 @@ plays no part (that is the difference from kerning).
   FUnits = 10/2048 em.)
 - A font should provide at least tracks -1, 0 and +1, each at two or more
   point sizes; more sizes are allowed. Track numbers are otherwise arbitrary.
-  The page's prose pairs -1 / 0 / +1 with loose / normal / tight, but its
-  worked example uses -1 = tight and +1 = loose, which matches the sign rule
-  above.
+  The page's prose pairs -1 / 0 / +1 with loose / normal / tight; its worked
+  example has tight at -1 and loose at +1.
 - Each track can carry a descriptive name ("tight", "normal", ...) stored in
   the 'name' table; the track entry holds that name ID.
 

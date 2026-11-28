@@ -61,9 +61,9 @@ Entry (12 bytes):
         (an entry that was not requested changes nothing)
     -> flags is the chain's sub-feature flag set for this request
 
-- The order of the caller's request list does not matter; the order of the
-  feature table does: a later entry overrides an earlier one, which lets the
-  font designer encode how features interact.
+- The order of the feature table matters: an entry later in the table takes
+  precedence over an earlier one, which lets the font designer encode how
+  features interact.
 - defaultFlags therefore describe what happens for every feature the user
   leaves alone.
 - Every feature table must end with the entry for the glyph-effects-off

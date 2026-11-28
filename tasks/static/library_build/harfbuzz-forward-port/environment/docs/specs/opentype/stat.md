@@ -264,17 +264,6 @@ Several tables with the same axisIndex should occur only when one of these holds
 - the font is variable and that axis is a variation axis in 'fvar';
 - one of the tables has OLDER_SIBLING_FONT_ATTRIBUTE set.
 
-## Applying the rules (summary)
-
-The source gives the rules above but no single algorithm. Taken together, composing a style name for a font or a named instance goes like this:
-
-1. Find the axis value tables that describe the style's coordinates. Format 1 and format 3 tables match on value; a format 2 table matches when the coordinate lies in its inclusive range, with the tie rules above at touching ends; a format 4 table matches on its combination, and a more specific (more values matched) format 4 table beats a less specific one and beats single-axis tables.
-2. Tables flagged OLDER_SIBLING_FONT_ATTRIBUTE describe sibling fonts, not the containing font, and are ignored once newer versions of those siblings carrying their own data are present.
-3. Order the labels by the axisOrdering of their axes; a format 4 table takes the lowest ordering among its axes.
-4. Labels from tables flagged ELIDABLE_AXIS_VALUE_NAME may be dropped.
-5. If nothing is left, use the string of elidedFallbackNameID (version 1.1 and later), or keep the weight label.
-6. For a legacy family model, move every label that the model cannot express from the subfamily name into the family name, starting from the typographic family name (name ID 16).
-
 ## Examples in the source
 
 The source ends with six example data sets (a weight-only static family, weight plus italic, a family later extended with width variants, a weight/width variable font, a non-italic plus italic variable font pair, and a variable font with format 4 names "Florid" and "Jagged"). They only illustrate the rules above and are not repeated here.

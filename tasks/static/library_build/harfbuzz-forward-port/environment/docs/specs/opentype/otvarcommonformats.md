@@ -116,8 +116,8 @@ Rules:
 - Every tuple variation table has a peak: an embedded Tuple, or (in 'gvar' only) the shared
   tuple selected by TUPLE_INDEX_MASK. Shared tuples live outside the store, in the 'gvar'
   header area (gvar.md); 'cvar' neither needs nor supports them.
-- Start and end tuples of an intermediate region are always embedded. INTERMEDIATE_REGION is
-  independent of how the peak is given.
+- Start and end tuples of an intermediate region are always embedded. The page notes that
+  INTERMEDIATE_REGION is independent of EMBEDDED_PEAK_TUPLE and of the shared tuple index.
 - PRIVATE_POINT_NUMBERS is independent of SHARED_POINT_NUMBERS. A table with private numbers
   uses them and ignores the shared list; a table without private numbers uses the shared
   list. This page gives no rule for a table that has neither.

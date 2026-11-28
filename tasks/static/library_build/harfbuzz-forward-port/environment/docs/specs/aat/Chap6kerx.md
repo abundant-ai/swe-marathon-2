@@ -148,8 +148,6 @@ Operation:
 - tupleCount 0: each value is one FUnit kerning value.
 - tupleCount >= 1: each value is a tupleCount-long vector of FUnit values,
   applied to the popped glyph; the list still ends with a single 0xFFFF word.
-- The page does not fix the order in which push, value application and reset
-  are carried out inside one entry.
 
 ## Format 2: offset-based class array
 
@@ -179,8 +177,7 @@ Class lookups:
 - To read a pair's value, look up the left-hand (or top) glyph and the
   right-hand (or bottom) glyph and add the two values: the sum is a byte
   offset from the start of the kerning array, and the pair's value is the
-  one at that offset. (The 'kern' format 2 text measures its sum from the
-  start of the subtable instead.)
+  one at that offset.
 
 Values: tupleCount 0 gives FUnit values (positive apart, negative together);
 tupleCount >= 1 gives offsets from the start of the subtable to

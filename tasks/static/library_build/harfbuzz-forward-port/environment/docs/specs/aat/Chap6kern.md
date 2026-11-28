@@ -158,17 +158,16 @@ Entry (two 16-bit words):
   0x0001 means "kern by 0, end of list" and 683 is described as a
   cross-stream step of 682 FUnits that also ends the list, which shows that
   the low bit is not part of the amount.
-- Cross-stream reset value: in a cross-stream subtable a value whose
-  remaining bits equal 0x8000 (stored as 0x8001 when it ends the list) does
-  not move the glyph by an amount; it returns the cross-stream position to
-  the baseline.
+- Cross-stream reset: the worked example describes its list value 0x8001 as
+  0x8000, which resets cross-stream kerning, with the low bit ending the
+  list; there a space resets the cross-stream position to the baseline.
 
 ### Initial state quirk
 
-The stateArray offset is redundant (the rows can be located without it), so
-some fonts use it to name a start state other than "start of text". To detect
-this, compute where the state array would normally start; if the stored
-offset differs, use the state it points to as the initial state.
+The page notes that the stateArray offset is, strictly speaking, redundant,
+so some 'kern' tables use it to record an initial state that is not start of
+text. To detect this, calculate what the offset should be; if the stored
+offset differs, the row it points to is the initial state.
 
 ### Worked example (condensed)
 
@@ -192,9 +191,8 @@ drops back to the baseline at a space.
 | 4 | 2 (in word) | push, values [683] | letter shifted by 682 across the stream |
 | 5 | 0 (start of text) | push, values [0x8001] | space resets cross-stream kerning to the baseline |
 
-The example implies that cross-stream shifts accumulate along the run until a
-reset value is applied. (Some offset arithmetic in the page's byte-by-byte
-listing is inconsistent; the structure above is what the listing encodes.)
+Some offset arithmetic in the page's byte-by-byte listing is inconsistent; the
+structure above is what the listing encodes.
 
 ## Format 2: simple n x m array with class tables
 

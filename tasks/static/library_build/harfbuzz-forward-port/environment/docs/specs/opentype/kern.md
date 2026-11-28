@@ -117,13 +117,5 @@ on. Glyphs that do not kern must map to row or column 0.
 The kerning array holds FWORD values for (number of left classes) x (number of right
 classes) cells, stored row by row.
 
-Looking up a pair (own pseudo-code):
-
-```
-lv = left class value of the left glyph   (0 if outside firstGlyph .. firstGlyph+nGlyphs-1)
-rv = right class value of the right glyph (0 if outside its range)
-value = FWORD stored at (start of kerning array) + lv + rv
-```
-
 This format is the fastest to look up, at the cost of size: the array has a cell for every
 combination of left and right class, kerning or not.

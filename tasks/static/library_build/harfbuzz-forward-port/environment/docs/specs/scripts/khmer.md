@@ -61,8 +61,6 @@ Subscript count and order:
   types.
 - Subscripts must come in type order: Type 1 (allowed twice), then Type 2, then
   Type 3 (allowed twice).
-- Taken literally, the valid two-subscript sequences are therefore 1+1, 1+2,
-  1+3, 2+3 and 3+3.
 - Any other order is invalid. The engine then starts a new cluster whose base
   glyph is a dotted circle (section 11).
 
