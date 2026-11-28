@@ -87,12 +87,12 @@ unit are too thin.
 
 - The three instructions and `/app/docs/notes/`.
 - Every file and directory name the agent can list.
-- The specs (`/app/docs/specs/`), the Unicode files and the example fonts' names.
+- The specs (`/app/docs/specs/`) and the Unicode files.
 - The whole `/app/harfbuzz` tree: `README.md`, `TESTING.md`, `BUILD.md`, `RELEASING.md`, `docs/`, `test/`, `util/`,
   the meson files, and upstream's `CLAUDE.md`, `AGENTS.md` and `CODE_OF_AI_CONDUCT.md`.
 - The `--help` text of the tools the agent can build (`hb-shape`, `hb-info`).
 - Environment variables and image paths in the agent container.
-- `task.toml` (no comments).
+- `task.toml` (no comments), the agent image's Dockerfile and its set-up and collect programs (audit-visible; gate 6's second class).
 
 **Word classes.** These come from grading guide §12 and the three rejections:
 

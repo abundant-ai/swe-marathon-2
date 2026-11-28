@@ -243,7 +243,7 @@ That is why the expected profile below has F8 high, and why the failure mode sit
 
 ## 8. Determinism controls
 
-- Integer outputs only; sets printed sorted. Two API probes (`hbmeta`, `hbapi48`) print a float's bits, so the
+- Integer outputs only; sets printed sorted. Two API probes (`hbmeta`, `hbapi48`) print floats rounded to three decimals (`%.3f`; fix round 2), so the
   case programs run with glibc's FMA and AVX2 code paths turned off (`GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX2,-FMA,-FMA4`,
   QA S1): libm then takes its SSE2 paths on every x86-64 machine, as under the emulation the outputs were recorded
   with.
@@ -269,10 +269,10 @@ notes/PREREGISTRATION.md.
 | Upstream 15.2.0 (oracle) | 1.000 |
 | Base 14.3.0 (nop) | 0.000 |
 | Upstream 15.1.0 (every window-C unit missing) | about 21/56 ≈ 0.38 (Phase A) |
-| Mutant V, the verification-gap check (section 10) | measured 0.685 in fix round 1 (band 0.60-0.85) |
-| Mutant W, the over-broad port (a secondary bound, section 10) | measured 0.672 in Phase C |
-| Frontier agents | about 0.64 (0.54-0.75; notes/PREREGISTRATION.md, from QA pass 16; target: at most about 0.6) |
-| Mid-tier agents | about 0.28 (0.15-0.40) |
+| Mutant V, the verification-gap check (section 10) | 0.875 as built through the verifier (fix round 2); complete, 45/53 = 0.849 by construction |
+| Mutant W, the over-broad port (a secondary bound, section 10) | 0.695 through the verifier (fix round 2; h_d 0.709) |
+| Frontier agents | about 0.65 (0.53-0.76; notes/PREREGISTRATION.md, from QA pass 16; accepted as about 0.6 with no lever); on the campaign's track record expect about 0.70 (0.60-0.80) |
+| Mid-tier agents | about 0.29 |
 
 A healthy profile: no full solve; F8, F2 and the simpler F1 notes high; F4 (AAT and `kern`) and F5 (flags) low; the
 dual gate below 0.95. Below 0.10 for mid-tier models the task risks reading as unfair or broken (difficulty note
@@ -297,15 +297,19 @@ the note names the edit; otherwise **B**. The material axis rests on what the 14
 R2-17's scan) and on what the agent image's fontTools 4.69.1 writes: `morx` and `mort` state tables, `trak`, `JSTF`,
 `STAT` and `kern` format 0 with any coverage bits, but no `kerx`, and AAT `kern` formats 1-3 only as raw bytes
 (confirmed in the agent image by `scripts/pipeline/fonttools_aat_check.py`; a `mort` table entered at a non-first
-initial state, unit 25c's construct, does not even decompile). **A 23,
-B 22, C 8**: tier C is the `kerx` units 23, 25a and 25b, and the symptom-only units no shipped font shows: 10a, 25c,
-26, 31 and 42. Read strictly, "pointed to" would add 12 and 27 (|C| = 10); that reading is a frozen sensitivity in
-the pre-registration. Predictions are QA pass 16's per-unit estimates (round 2).
+initial state, unit 25c's construct, does not even decompile). **A 22,
+B 23, C 8** (fix round 3 moved 24 to B: its note states a precedence rule, as 14's does): tier C is the units whose
+behaviour shows only on tables no shipped font has and fontTools cannot write (the `kerx` units 23, 25a and 25b; 25c,
+a `mort` or AAT `kern` table entered at a non-first initial state), and the symptom-only units no shipped font shows
+(10a, 26, 31 and 42). A note points to a cause when it names the mechanism that goes wrong, not only the condition that
+triggers it (notes/PREREGISTRATION.md gives the reading unit by unit). Read strictly, "pointed to" would add 12 and
+27 (|C| = 10); read leniently, 10a, 26, 31 and 42 would go to B (|C| = 4); both are frozen sensitivities in the
+pre-registration. Predictions are QA pass 16's per-unit estimates (round 2).
 
 | Unit | Note | Family | Note's release | Tier | Predicted (frontier, mid) | Why this tier |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | Indic init after a letter or mark in the pre-context | F1 | 15.2.0 | A | 0.80, 0.35 | names the edit at one existing decision (word-start test for init); shown on shipped material; was B |
-| 2 | USE: no space as the base of a dependent vowel (candidate) | F1 | 15.2.0 | B | 0.65, 0.25 | states the behaviour; the change (a new USE category and machine rule) must be designed; upstream lines exclude 968 regenerated table and machine lines |
+| 2 | USE: no space as the base of a dependent vowel | F1 | 15.2.0 | B | 0.65, 0.25 | states the behaviour; the change (a new USE category and machine rule) must be designed; upstream lines exclude 968 regenerated table and machine lines |
 | 3 | USE word boundaries for positional forms | F1 | 15.2.0 | B | 0.55, 0.20 | states the behaviour; several decisions (symbol clusters, NBSP as a generic base) must be designed |
 | 4 | Khmer: one Coeng Ro, first or second coeng only | F1 | 15.2.0 | A | 0.95, 0.80 | names the edit (one existing bound); shown on shipped material |
 | 5 | Hangul tone mark at text start | F1 | 15.2.0 | B | 0.60, 0.25 | states the corrected output, not the change (treat an existing circle as the base) |
@@ -320,7 +324,7 @@ the pre-registration. Predictions are QA pass 16's per-unit estimates (round 2).
 | 13 | precomposed characters in text with no marks | F2 | 15.2.0 | B | 0.60, 0.20 | symptom only, but shipped material shows it, so not C(ii) |
 | 14 | a global request overrides earlier ranged requests | F2 | 15.2.0 | B | 0.70, 0.30 | states the precedence rule; the map/mask change must be designed (3 files) |
 | 15 | missing character + variation selector: not-found glyph | F2 | 15.2.0 | A | 0.80, 0.45 | names the edit (use the buffer's not-found glyph) |
-| 16 | out-of-range glyph ids (candidate) | F2 | 14.6.0 | B | 0.40, 0.10 | symptom only and the cause (coverage-cache aliasing) is not pointed to, but shipped fonts show it, so not C(ii); was C [predicted 0.40: pass 16 0.40: cache aliasing has to be diagnosed] |
+| 16 | out-of-range glyph ids | F2 | 14.6.0 | B | 0.40, 0.10 | symptom only and the cause (coverage-cache aliasing) is not pointed to, but shipped fonts show it, so not C(ii); was C [predicted 0.40: pass 16 0.40: cache aliasing has to be diagnosed] |
 | 17 | GPOS marks and an earlier base | F3 | 15.2.0 | B | 0.55, 0.15 | symptom only, but shipped material shows it, so not C(ii); was C |
 | 18 | fallback mark positioning uses the base x offset | F3 | 15.2.0 | A | 0.90, 0.60 | names the edit |
 | 19 | COLR extents and marks with empty layers | F3 | 15.1.0 | B | 0.50, 0.15 | symptom only, but a shipped COLR font shows it, so not C(ii); was C [predicted 0.50: pass 16 0.50: paint-extents diagnosis] |
@@ -328,19 +332,19 @@ the pre-registration. Predictions are QA pass 16's per-unit estimates (round 2).
 | 21 | kern in vertical text when vkrn is requested | F4 | 15.2.0 | A | 0.65, 0.25 | names the edit; fontTools-writable, so not C(i); panel expected A; was C [predicted 0.65: pass 16 0.65: needs a vertical kern font of its own] |
 | 22 | trak in vertical text | F4 | 15.2.0 | A | 0.90, 0.55 | names the edit (apply tracking in the advance direction); fontTools-writable |
 | 23 | kerx with GPOS lacking a kerning feature | F4 | 15.2.0 | C | 0.60, 0.20 | C(i): kerx only, though the note names the edit |
-| 24 | AAT: later feature request wins | F4 | 15.2.0 | A | 0.55, 0.20 | names the edit (request precedence in the AAT map); shipped and fontTools material; was C [predicted 0.55: pass 16 0.55: AAT request merging, morx fonts of its own] |
+| 24 | AAT: later feature request wins | F4 | 15.2.0 | B | 0.55, 0.20 | states the precedence rule, as 14 does; the merging must be designed; shipped and fontTools material (fix round 3; was A, and C before that) [predicted 0.55: pass 16 0.55: AAT request merging, morx fonts of its own] |
 | 25a | kerx formats 1 and 2 | F4 | 15.1.0 | C | 0.58, 0.18 | C(i): kerx only |
 | 25b | kerx format 4 mark positioning | F4 | 15.1.0 | C | 0.30, 0.05 | C(i): kerx only [predicted 0.30: pass 16 0.30: kerx format 4 attachment chains] |
-| 25c | kern and mort with a non-first initial state | F4 | 15.1.0 | C | 0.50, 0.15 | C(ii): symptom only; the cause (negative-state arithmetic in StateTable) is not stated; no shipped font |
+| 25c | kern and mort with a non-first initial state | F4 | 15.1.0 | C | 0.50, 0.15 | C(i): such a table is on no shipped font and fontTools cannot write it (the `mort` does not decompile; AAT `kern` format 1 is raw bytes); the cause (negative-state arithmetic in StateTable) is not stated either |
 | 26 | AAT insertion at the end of the text | F4 | 14.3.1 | C | 0.40, 0.10 | C(ii): symptom only; the cause (metadata applied to cur() at end of text) is not stated; no shipped font |
 | 27 | unsafe-to-break with cross-stream kerning | F5 | 15.2.0 | B | 0.55, 0.15 | the note states what is missing (the flags), so not C(ii); fontTools-writable, so not C(i); was C |
-| 29 | archaic trailing jamo flags (candidate) | F5 | 15.2.0 | B | 0.62, 0.25 | states the behaviour and the mechanism, not the edit; panel expected B; was C |
+| 29 | archaic trailing jamo flags | F5 | 15.2.0 | B | 0.62, 0.25 | states the behaviour and the mechanism, not the edit; panel expected B; was C |
 | 31 | gvar intermediate tuples | F6 | 15.1.0 | C | 0.50, 0.10 | C(ii): symptom only; the cause (the shared-peak scalar cache) is not stated; no shipped font shows it |
 | 33 | Unicode 18.0 data and scripts | F7 | 14.5.0 | A | 0.85, 0.40 | names the edit (regenerate, add three script values); panel expected A; was C |
 | 34 | Indic shaping of the Unicode 18 additions | F7 | 15.1.0 | B | 0.60, 0.20 | symptom only (the block filter is not named), but shipped material shows it, so not C(ii); upstream changed only the generated table (179 lines; the block filter is 2 generator lines); was C |
 | 35 | fonupa maps to UPPH | F7 | 14.5.1 | A | 0.90, 0.55 | names the edit; 0 hand-written lines because the 9-line edit is in the generated tag table, which the agent edits by hand (its sources are withheld) |
-| 36 | saturating positions and extents (the 2026-08-12 stack) | F8 | 14.4.0 | B | 0.70, 0.30 | names the arithmetic, but the sites (76 upstream commits) must be found; GPOS shows it, so not C(i) |
-| 37 | overflow fixes in extents scaling, slant and emboldening | F8 | 14.5.1 | A | 0.78, 0.40 | names the edit; panel expected A; was B |
+| 36 | saturating positions (the 2026-08-12 stack) | F8 | 14.4.0 | B | 0.70, 0.30 | names the arithmetic, but the sites (76 upstream commits) must be found; GPOS shows it, so not C(i) |
+| 37 | overflow fixes in slant and emboldening | F8 | 14.5.1 | A | 0.78, 0.40 | names the edit; panel expected A; was B |
 | 38 | extents round outward after scaling | F8 | 15.2.0 | B | 0.50, 0.15 | states the rounding rule; the unrounded extents must be produced in glyf, CFF1 and CFF2; panel expected B; was C [predicted 0.50: pass 16 0.50: three outline back ends] |
 | 39 | empty glyphs have zero extents | F8 | 15.2.0 | A | 0.90, 0.55 | names the edit |
 | 40a | OS/2 optical size in points | F8 | 15.2.0 | A | 0.90, 0.60 | names the edit |
@@ -366,7 +370,9 @@ C, and keep h_d and h_b at 0.99 or more. Its h_d and h_b hold by construction fo
 what V adds is that the combined reverts on 15.2.0 do not spill into other units. Complete, V would score
 1 - 8/53 = 0.849; as built about 0.87, because 25a's a92e0996d and 90417543f and 25b's 436f067b2 do not revert on
 15.2.0, where later commits rework the same lines. `gate_checks.py` names the tier-C units V keeps whole. In fix round
-1, with 19 tier-C units, V scored 0.685.
+1, with 19 tier-C units, V scored 0.685; in fix round 2, through the verifier, 0.875 as built. **The band holds by
+count:** complete, V is 1 - |C|/53 by construction, in band exactly when 8 <= |C| <= 21, so it certifies only that
+|C| >= 8; with one tier-C unit fewer it would be out. Its one substantive test is that D is lost only on tier C.
 
 Two companions are measured in the pipeline: **R_unbuilt**, the first panel's starting point (every F4 and F5 unit
 taken out, `patches-lib/ALLRu`), and **W_literal**, W without the eight widenings QA pass 17 found not to be, or
@@ -392,7 +398,7 @@ arm64 containers in local Docker Desktop, with emulated amd64 samples only where
 | --- | --- | --- | --- | --- |
 | 1 | Heavy verifier after a capped session: the image fails to come up and the trial is lost | Ungraded trials, biased toward agents that stop early | Light image (no reference build inside); a capped oracle run before any model run | Open; platform evidence n = 1 |
 | 2 | Attribution noise: unlisted behaviour commits in every window **(m)** | Cases graded on undocumented behaviour | R_k attribution drops anything no single listed item explains; QA lens 6 audits 50 random attributed cases | Open |
-| 3 | Example-dependent notes (16 E items) are not pinned exactly | "Grader rejects valid work" | Restate each as a precise behaviour rule checked against the release on every case; drop it if the rule does not determine the output | Closed in fix round 1, by narrowing the cases rather than restating the notes. QA pass 04 found 25a undetermined (now narrowed by `beyond-note`), 6 and 29 weakly determined (now restated) and 37 determined for exact arithmetic only (restated to rule out the saturating reading); every other unit's graded cases follow from upstream's wording, the specification notes and the 14.3.0 code (notes/RESTATEMENTS.md); cases a note does not determine are labelled `x:` (27, 29, 39) or `beyond-note` (25a) and never graded |
+| 3 | Example-dependent notes (16 E items) are not pinned exactly | "Grader rejects valid work" | Restate each as a precise behaviour rule checked against the release on every case; drop it if the rule does not determine the output | Closed in fix round 1, by narrowing the cases rather than restating the notes. QA pass 04 found 25a undetermined (now narrowed by `beyond-note`), 6 and 29 weakly determined (now restated) and 37 determined for exact arithmetic only (restated to rule out the saturating reading); every other unit's graded cases follow from upstream's wording, the specification notes and the 14.3.0 code (notes/RESTATEMENTS.md); cases a note does not determine are labelled `x:` (13 `x:exclusion`, 16 `x:oor-covered`, 27 `x:before-pair`, 36 `x:16bit`, 39 `x:degenerate`) or `beyond-note` (25a) and never graded |
 | 4 | Unicode data versions differ from upstream's (pre-release files, DerivedCoreProperties 17.0.0) **(m)** | Unfair Unicode 18 cases | Ship the exact files, or keep only code points where a build regenerated from the shipped files matches the release | Open, spike S7 |
 | 5 | fontTools cannot write `kerx` or AAT `kern` state tables **(m)** | F4's `kerx` units (23, 25a, 25b, 27) unbuildable | Our own table assembler, validated by base-versus-target differences | Open, spike S4 |
 | 6 | Offline specs may not be redistributable | Missing documentation | Our own digests of the needed sections | Open, licence check |
@@ -400,7 +406,7 @@ arm64 containers in local Docker Desktop, with emulated amd64 samples only where
 | 8 | Upstream `CLAUDE.md` and `AGENTS.md` in the tree steer the agent or carry cue words | Awareness or conflicting instructions | Read after download; keep only if clean and compatible | Open |
 | 9 | Mid-tier floor near 0.10 | Reads as unfair | Expected profile check on the first trials; tier A's named fixes (QA pass R2-16: mid-tier about 0.29) | Open |
 | 10 | Decay: models trained past November 2026 (expected spring 2027) and HarfRust's public 15.2.0 port | Recall instead of work | Per-release tags; re-cut the window per model generation | Accepted |
-| 11 | Frontier above about 0.6 (too easy for the owner's target) | Saturates within a model generation | Section 13: dual gate at full strength, AAT and `kern` families kept, hard but fair notes kept, per-unit case breadth | Open, measured by the first runs |
+| 11 | Frontier above about 0.6 (too easy for the owner's target) | Saturates within a model generation | Accepted at about 0.65 with no lever (owner-questions panel, 2026-11-28c); a median above 0.70 is reported to the owner, and a re-version after an accept needs his word (notes/PREREGISTRATION.md) | Open, measured by the first runs |
 | 12 | "Each fix is small" perception | Reads as easy | Breadth times domain depth, no oracle in the room, porting into pre-rewrite code | Accepted |
 | 13 | The spike's case yield cuts units, mostly hard ones (F4, F5 need our own fonts) | Smaller, easier scope | Section 13 says how each cut moves the estimate; synthetic fonts before cutting | Open |
 
@@ -412,7 +418,8 @@ no full solve.
 **Superseded estimate (2026-11-27).** QA pass 16 re-estimated the frontier at about 0.64 (0.54-0.75) by tier
 rather than family, and found the gate takes only about 5% from careful work. The operative prediction, with its
 kill conditions, is notes/PREREGISTRATION.md; the failure sentence is section 10's. The estimate below is kept as the
-Phase A record. The sizing keeps four levers:
+Phase A record. The Phase A sizing kept four levers; they are **retired** (the owner-questions panel accepted about
+0.65 with no lever, notes/PREREGISTRATION.md amendments 2 and 3), and the list below is the record:
 
 1. **The dual gate at full strength.** h_d multiplies the reward directly (section 6): an agent that implements
    notes broadly loses the share of neighbouring cases it breaks, with no cap.
