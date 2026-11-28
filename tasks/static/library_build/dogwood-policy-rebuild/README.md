@@ -106,23 +106,35 @@ agent.
   panel had QA 17's F2 and F5 applied before the first run:
   - more documented combinations per B rule and K shape;
   - R units at window edges, the `since` boundary and `previous`.
-- **Re-size** (QA 17's model; `notes/DESIGN.md` section 3a, `notes/FIX1-REPORT.md` section 4): the
+- **Re-size** (QA 17's model; `notes/DESIGN.md` section 3a, `notes/FIX1-REPORT.md` section 5): the
   frontier at a median of about 0.58 (0.40-0.73), a strong session at about 0.71, mid-tier at
-  about 0.24.
+  about 0.24. The model reads about 0.03 high on F5 (its F5 units do not need the core
+  machinery; QA R2-11 N1). Beside it, QA R2-11's sibling-weighted figure: Opus about 0.61
+  (0.42-0.78), P(> 0.6) about 0.5, P(> 0.7) about 0.25-0.30, mid-tier about 0.22.
 - **Pre-registered response** (DESIGN section 6), on the median of the first three accepted
-  Opus-class sessions:
+  Opus-class sessions (Opus-class: Opus 5.5, and Fable 5.2 if it runs; Astra is reported beside
+  it, never pooled):
   - 0.60 or less: accept;
   - 0.60-0.70: report to the owner;
   - above 0.70: report to the owner, and re-version only with his word (an accepted version is
     frozen);
   - below 0.30: check fairness.
 
-  A first session at 0.80 or more triggers at once.
+  A first session at 0.80 or more triggers at once. With one session per model (the campaign
+  runs `n_trials: 1`), it reads that session: 0.60 or less, accept; above 0.60, report to the owner
+  with the predicted band (about 0.42-0.78) and the per-family rates, saying that one run cannot
+  tell 0.6 from 0.7; 0.80 or more, report at once. A second or third Opus session runs only on the
+  owner's word.
 - **Horizon:** a strong engineer new to Dogwood needs about 39-50 working days to a solid core and
   65-95 to byte-exact output (QA 14). That is above the owner's 2-7 day target. The 2026-11-28
-  owner-questions panel kept the scope, with the horizon stated here. An agent needs about 7-12 hours and 2,000-4,500 steps, so
-  the 9.6-hour session may bind (QA 15): a run that ends at the cap with a project that does not
-  build is a harness loss. The evaluator (R, B, K, P, M: 0.67 of the weight) is the critical path;
+  owner-questions panel kept the scope, with the horizon stated here. An agent needs about 7-12 hours and 2,000-4,500 steps for
+  the work (QA 15), but frontier sessions on the accepted siblings ended by their own turn in 26-68
+  minutes, so the cap is expected to bind mainly for mid-tier runs (QA R2-11 N2). A delivered
+  project that does not build (`build.ok` false), at the cap or earlier, is its own class: the
+  platform's 0 is reported with the build error and left out of the difficulty median. "Harness
+  loss" is kept for unscorable runs (no reward, an evaluation error, or a checking image that fails
+  to build). "Capped" is read from `end_bound − work_started` or the platform's timeout, not from
+  `end_from`. The evaluator (R, B, K, P, M: 0.67 of the weight) is the critical path;
   validation, lowering and the command surface can be farmed out once the parser exists (QA 16).
 
 **Initial feasibility.**

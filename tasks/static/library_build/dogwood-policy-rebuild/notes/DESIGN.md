@@ -28,8 +28,8 @@ Author notes, never shipped.
 | `/opt/cargo-registry` with `~/.cargo/config.toml` | The vendored crates of the published lock, without the four `dogwood-*` crates. `cargo` uses it offline |
 | `/app/dogwood-rebuild/` | Empty, owned by the agent user `dev` |
 | Python 3.11 | Debian's, for the agent's own scripts (the brief says so) |
-| `/usr/local/lib/dogwood-handoff/` | Root-only (0700): `reserve` (both setup hooks), `wait-uplink` (the root uplink watch it starts) and `handoff` (the collect hook), with their modules. Section 2 describes them |
-| `/usr/local/cargo`, `/usr/local/rustup` | The toolchain, root-owned and closed to other users (the Rust image leaves both writable by everyone); `dev` builds with its own `CARGO_HOME` |
+| `/usr/local/lib/fsmaint/` | Root-only (0700): `fsmaint-reserve` (both setup hooks), `fsmaint-session` (the root observer of `dev`'s sessions that the second starts), `fsmaint-sweep` (the collect hook), their modules and a copy of the CA bundle. Section 2 describes them (fix round 2; they were `dogwood-handoff`'s `reserve`, `wait-uplink` and `handoff`) |
+| `/usr/local/cargo`, `/usr/local/rustup` | The toolchain. The Rust image leaves both writable by everyone. In the working image, `/usr/local/cargo`, its `bin` directory and the `rustup` program are closed (root's PATH); `/usr/local/rustup` stays as shipped, since root runs nothing there and `dev` owns the machine anyway. In the checking image the whole toolchain is closed (fix round 2, R2-M6), and the image build fails if anything but `/tmp`, `/var/tmp` and `/run/lock` is writable by every user. `dev` builds with its own `CARGO_HOME` |
 
 The agent runs as `dev`, with no network and no `sudo`.
 
@@ -37,7 +37,7 @@ The agent runs as `dev`, with no network and no `sudo`.
 - `/app/dogwood-rebuild`, a Cargo project whose `cargo build --release --offline` builds a binary
   named `dogwood`.
 - `task.toml` declares it as the root-level artifact.
-- `task.toml` also declares `/var/lib/dogwood-handoff/out`, the hand-off's record and manifest.
+- `task.toml` also declares `/var/lib/fsmaint/out`, the sweep's record and manifest.
 - The hand-off applies the brief's copy rules before Harbor's transfer; the grader checks the
   arrived tree against the manifest, copies it under the same rules, and builds it as an
   unprivileged user with the same toolchain and registry. The built program is installed on its
@@ -111,22 +111,58 @@ near copies (word 5-grams, Jaccard 0.9 or more), are counted.
   (`O_EXCL`, `O_NOFOLLOW`, relative to the folder's descriptor), writes the reward last, and
   gives the folder its mode back; an evaluation error clears the reward files too;
 - nothing a submission prints, builds or leaves running raises: output comparison falls back to
-  the printed text, a link loop is left out of the copy, and an unstartable program fails its
-  own cases;
-- a delivery holding a `.rs`/`.pest` file that is a copy of Dogwood's own source (by digests
-  made in the release stage, as written and with whitespace removed), or a file that is the
-  release build itself, scores 0, and the metrics list the files. The oracle is upstream's own
-  source with one comment line added to each source file, so it never matches.
+  the printed text, links are resolved by the kernel (a loop or a 2,000-link chain is ELOOP) and
+  never by `realpath`, an unstartable program fails its own cases, and a full disk fails the
+  remaining cases while room set aside at the start keeps the outputs writable;
+- a delivery holding any regular file of 4 MB or less that is a copy of Dogwood's own source (by
+  digests made in the release stage, as written and with whitespace removed), or a file that is
+  the release build itself, scores 0, and the metrics list the files. The oracle is upstream's
+  own source with one comment line added to each source file, so it never matches. For review
+  only, `upstream_line_overlap` reports the share of the delivery's comment-stripped code lines
+  of 30 or more characters that occur in Dogwood's sources, and holds a trial for review above
+  10% (or 2,000 distinct lines);
+- once copied, the delivered project is closed to everyone but root (0700), and the publish
+  folder `/logs/artifacts` is emptied and closed before anything runs, so neither the build nor
+  a run reads anything but the build's own copy (fix round 2, R2-M7, R2-M2);
+- the build and the runs carry a seccomp filter that denies `shmget`, `msgget` and `semget`; a
+  memory watch ends a run past 75% of the machine's anonymous and shared memory, and the build
+  past 25% shared memory; root writes the +1000 OOM score back while a run lasts.
 
-**After the session (fix round 1).** The platform restores public egress when the agent's turn
-ends, before collection (harbor-lh `PLATFORM_EGRESS_WINDOW.md`), and Harbor runs commands as
-root after the turn and after grading. The task's answer, ported from Carve and Goose:
+**After the session (fix round 2, R2-M1 shape (a)).** The environment's `network_mode` is
+`no-network`, as the accepted SymPy, BasedPL, back office and Carve v7 have it, so no egress
+window opens after the turn. Round 1's uplink watch (below, struck) could not arm on the platform
+(Modal filters at TLS, so a bare TCP connect always succeeds) and was visible to `dev`; it is
+gone. Root still runs commands after the turn and after grading. What the hooks do now:
+- **Setup hooks** (`fsmaint-reserve`, root): room and inodes set aside for the sweep's records;
+  with `--begin`, the work's start time, and `fsmaint-session`, a root observer ported from
+  SymPy's: every 0.25 s it notes `dev`'s exec sessions (processes whose parent is outside the
+  container or a root `su`/`runuser`) and the first confirmed process of `dev`. It signals and
+  limits nothing.
+- **The collect hook** (`fsmaint-sweep`, root): gives back the room first; takes the observer's
+  last look and stops it; stops, lists (command lines and start times) and ends `dev`'s
+  processes, refusing the tree (a valid 0) if one survives; removes `dev`'s System V objects and
+  its files in `/dev/shm` and `/dev/mqueue`; lists and empties `/logs/artifacts`; probes egress
+  over TLS with checked certificates and a content marker (record only); works out the end of
+  the work (the last exec session's end, else the first process or the work's start, whichever
+  is later, plus 34,560 s for a turn that ran to its limit, else its own start); lists the tree
+  with a digest and counts, keeping at most 1,000 entries whose ctime is at or after that end,
+  which are flagged; applies the copy rules without `realpath`, moving folders aside by one
+  rename and bounding every removal and walk by its clock; counts files, directories and links
+  toward the 100,000-entry limit; checks a compressed estimate of the copy against the disk's
+  room (removing `dev`'s cargo output and temporary files outside the tree first, and writing no
+  manifest if room is still short); and writes `manifest.json` (digest, counts, 200 entries),
+  then `record.json`, both bounded.
+- **The check** reads both under a 64 MiB cap and checks the arrived tree against the manifest:
+  a missing or oversized manifest or a mismatch is a lost run, never a 0. Late entries are
+  flagged (`sweep.late_flagged`) for the per-trial audit and do not change the score.
+
+Round 1's design, for the record:
 - **Setup hooks** (`reserve`, root): room and inodes set aside for the hand-off's records; with
   `--watch`, the work's start time, and `wait-uplink`, a root process that arms once no public
   host has answered for about 105 s and, on the first poll after that in which one answers (the
   turn is over), records `first_open_at` and `end_bound` and then stops and ends every process
   of `dev` from root.
-- **The collect hook** (`handoff`, root, first and only): stops, lists (command lines) and ends
+- ~~**The collect hook** (`handoff`, root, first and only)~~, replaced as above: stops, lists (command lines) and ends
   `dev`'s processes from root; probes public egress; works out the end of the work (the uplink
   record, else the work's start plus 34,560 s for a turn that ran to its limit, else its own
   start); records every entry of the tree with its times before touching it; applies the brief's
@@ -158,13 +194,15 @@ root after the turn and after grading. The task's answer, ported from Carve and 
 - Standard error is never read.
 
 **Scoring:**
-- `S = Σ w_f g_f`, with `g_f = max(0, (pass_f − b_f)/(1 − b_f))`, where `b_f` is the best stub's
-  pass fraction in that family.
+- `S = Σ w_f g_f`, with `g_f` the family's pass fraction. (A netting of each family's best stub
+  baseline, `g_f = max(0, (pass_f − b_f)/(1 − b_f))`, was designed but is not used: selection
+  keeps no unit any trivial program passes, so every `b_f` is 0, and fix round 2 removed the
+  unused `baselines.json` reading.)
 - A paired case counts only if both members pass.
 - A submission that calls `dogwood` finds no build in the grading image, and the grader's files
-  are out of reach of the build (`builder`) and the runs (`nobody`). Delivered files that are
-  copies of Dogwood's own source are listed in the metrics (`dogwood_source_files`) for the
-  clean-room review; that list does not change the score.
+  are out of reach of the build (`builder`) and the runs (`nobody`). A delivery holding a copy of
+  Dogwood's own source or of its build scores 0 (`dogwood_source_files` lists them);
+  `upstream_line_overlap` is for review only.
 - An evaluation error writes no reward. Nothing a submission prints, builds or leaves running can
   cause one: those fail its own cases (section 4's probes check it).
 
@@ -270,8 +308,12 @@ The weights stay as section 3 lists them. Per family, as unit pass rates:
 - **What would move it:** the first trials' per-family rates. If the frontier tops 0.6, the fair
   levers are the weights inside the stated rules (section 3a's table), never hidden rules.
 
-**Re-sized in fix round 1 (2026-11-28; `notes/FIX1-REPORT.md` section 4).** The table above was
-too low: QA 17 put the frontier at a median of about 0.61.
+**Re-sized in fix round 1 (2026-11-28; `notes/FIX1-REPORT.md` section 5).** The table above was
+too low: QA 17 put the frontier at a median of about 0.61. (QA R2-11 N1: the re-size's F5 units
+pass at their rule's chance alone, so the model reads about 0.03 high, and its before-and-after
+comparison of F2 and F5 is an artifact: F5 needs the core machinery too. Beside the model's figure
+stands the sibling-weighted one: Opus about 0.61, 0.42-0.78, P(> 0.6) about 0.5. N5: M-scope moves
+80 of the 88 B-scope units; the other 8, `bare_past`, hold `formerly`, which M-scope leaves alone.)
 
 **The lever the panel chose** (`harbor-lh` `ops/swe-marathon-v2/decisions/2026-11-28-dogwood-difficulty-DECISION.md`,
 2 to 1): apply QA 17's F2 and F5 before the first run, within stated rules.
@@ -400,8 +442,11 @@ The Phase C estimate (frontier about 0.47) was too low (QA 17).
 
 **Pre-registered response** (the 2026-11-28 panel's DECISION; its > 0.70 row as amended by the
 owner-questions DECISION, `decisions/2026-11-28c-owner-questions-DECISION.md`). It reads the median of the first
-three accepted Opus-class sessions, harness losses excluded. A first session at 0.80 or more
-triggers at once.
+three accepted Opus-class sessions (Opus 5.5, and Fable 5.2 if it runs; Astra reported beside it,
+never pooled), harness losses and projects that do not build excluded. A first session at 0.80 or
+more triggers at once. With one session per model: 0.60 or less, accept; above 0.60, report to the
+owner with the predicted band (about 0.42-0.78) and the per-family rates (one run cannot tell 0.6
+from 0.7); 0.80 or more, report at once; more Opus sessions only on the owner's word.
 
 | Median | Response |
 | --- | --- |
@@ -416,8 +461,10 @@ Also report the spread between Opus runs, per template.
 - no full solve;
 - for a model that skims the guide, B-dedup or K's slicing shapes lowest; for one that reads it,
   the build's message text and spans lowest (V, V-msg, R's error lines, K-mirror);
-- the score still rising at the cap, and a capped run with a project that does not build read as
-  a harness loss.
+- the agent stopped with work left (its own checks still failing, or the session closed under its
+  helpers), not with nothing left to do; a delivered project that does not build is its own class
+  (reported with the build error, left out of the difficulty median), and "harness loss" is kept
+  for unscorable runs.
 
 The failure sentence, in two clauses: agents that skim the guide count repeated values and read
 `previous` over the whole trace; agents that read it lose most on the exact text and spans of

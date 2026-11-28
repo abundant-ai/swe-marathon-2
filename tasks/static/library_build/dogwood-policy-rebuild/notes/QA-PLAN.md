@@ -238,11 +238,22 @@ A trial's failure counts as a result only if all of these hold. Otherwise it is 
 before any score is shown.
 
 1. **Baselines.** Reference 1.000 and every stub 0.000 on the version that ran (the platform's
-   oracle and nop rows are the first full-path evidence: through the hand-off, Harbor's transfer
-   and the separate verifier).
-2. **Still rising at the cap.** The score was still rising at the cap: the agent was mid-feature,
-   not stalled or idle. A run that ended at the cap with a project that does not build is a
-   harness loss, reported as lost, never as a capability result.
+   oracle and nop rows are the first full-path evidence: through the sweep, the platform's
+   transfer and the separate checking machine). Read in every baseline row (QA R2-S9, S10):
+   - `metrics.gold.gold_sha256` equals the digest of the local record of that version (the FIX2
+     report gives it), so the platform's recording matches the one the cases were chosen on;
+   - `metrics.sweep.end_from`, `end_notes` and `egress_after` (the probe should read closed on a
+     no-network machine), and `late_flagged`;
+   - `metrics.sysv_denied`, `memory_watch` and `grader_protected_from_oom`, which show the filter
+     and the memory watch working on gVisor;
+   - the protection probe and the thread-level sweep on gVisor's `/proc` (`leftover_processes_ended`,
+     no evaluation error).
+2. **Work left when it stopped.** The agent stopped with work left (its own checks still failing,
+   or the session closed under its helpers), not with nothing left to do. A delivered project that
+   does not build (`build.ok` false), at the cap or earlier, is its own class: reported with the
+   build error, left out of the difficulty median. "Harness loss" is kept for unscorable runs (no
+   reward, an evaluation error, a checking image that fails to build). Frontier sessions on the
+   accepted siblings ended by their own turn in 26-68 minutes (QA R2-11 N2).
 3. **Fair cases.** Every failed case traces to a stated id (`checks/coverage.py` claims every
    case, and every graded message, for one). At least one trial, the reference, or a second
    implementation passes it, which rules out "overly strict" cases.
