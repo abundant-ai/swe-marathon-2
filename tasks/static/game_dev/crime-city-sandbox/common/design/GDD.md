@@ -319,8 +319,8 @@ strip have one).
   police officer acts by the alert level (AL-9, CB-10). This is the crime `vehicle_theft`
   (chapter 9).
 - **VH-9** The motorbike leans into turns: at least 10 degrees of roll when cornering at 2 m/s² or
-  more of lateral acceleration (it does at 15 km/h on full lock; the roll is the motorbike's own,
-  its root node's). An impact of Δv 40 km/h or more throws the rider off (FT-9).
+  more of lateral acceleration (on full lock it corners that hard from 12 km/h up; the roll is the
+  motorbike's own, its root node's). An impact of Δv 40 km/h or more throws the rider off (FT-9).
 - **VH-10** Boats: `speedboat` (0-40 km/h in 3.0-6.0 s, top 70-90 km/h) and `fishing_boat` (0-20
   km/h in 3.0-8.0 s, top 30-45 km/h). A boat floats with its waterline (metadata `waterline_m`,
   the waterline's height in the boat's own space) within 0.50 m of the surface (within 0.25 m at
