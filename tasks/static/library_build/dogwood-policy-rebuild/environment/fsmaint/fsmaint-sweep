@@ -7,14 +7,15 @@ In this order, each step bounded in time, everything but the last writes within 
 3. Stop every process of `dev`, list them (with their command lines and starts), and end them,
    all from root. If one cannot be ended, the tree is refused.
 4. Remove the System V objects of `dev`, and what it left in /dev/shm and /dev/mqueue.
-5. List what /logs/artifacts holds (each entry, and whether it is the installed `dogwood`), then
-   empty it.
-6. Probe a few public hosts over TLS, with their certificates checked and a known reply read.
-7. Work out the end of the work: when the user's last exec session ended, as fsmaint-session saw
+5. Work out the end of the work: when the user's last exec session ended, as fsmaint-session saw
    it; else, for work that ran to its limit, the start of the user's first process (or the
    work's start, if later) plus that limit; else this sweep's own start.
-8. List every entry of the tree with its times, before anything here changes it, keeping the
-   entries changed at or after the end of the work (by ctime), which are flagged.
+6. List every entry of the tree with its times, before anything here changes it (or changes a
+   file the tree shares by a hard link), keeping the entries changed after the end of the work
+   (by ctime, on this machine's own clock), which are flagged.
+7. List what /logs/artifacts holds (each entry, and whether it is the installed `dogwood`), then
+   empty it.
+8. Probe a few public hosts over TLS, with their certificates checked and a known reply read.
 9. Apply the copy rules (`listing.py`): remove pipes, sockets, devices, cargo's build output,
    names that are not UTF-8, entries nested too deep and paths too long, links to directories,
    out of the tree or to nothing, and any file that is the installed `dogwood`; a link to a file
@@ -61,7 +62,6 @@ PACK_DIR = "/tmp"
 PACK_MARGIN = 16 << 20
 PACK_INODES = 64
 SESSION_WINDOW = 900  # the last session must have begun this soon after the work's start
-SKEW = 0.5
 KEEP = 1000  # entries kept in each list of the record
 SHOWN = 200  # entries of the listing kept in the manifest
 PATH_CHARS = 1000
@@ -346,7 +346,7 @@ def artifacts(sweep, installed):
 
 def before(sweep, bound):
     """Every entry with its times, before anything here changes the tree: the counts, the digest
-    of the whole list, and the entries changed at or after the end of the work (by ctime)."""
+    of the whole list, and the entries changed after the end of the work (by ctime)."""
     digest = hashlib.sha256()
     kinds = {}
     late = []
@@ -367,7 +367,7 @@ def before(sweep, bound):
         kinds[kind] = kinds.get(kind, 0) + 1
         row = [shown(item.rel), kind, st.st_size, round(st.st_mtime, 3), round(st.st_ctime, 3)]
         digest.update(json.dumps(row, ensure_ascii=True).encode() + b"\n")
-        if st.st_ctime >= bound - SKEW:
+        if st.st_ctime > bound:
             late_count += 1
             if len(late) < KEEP:
                 late.append(row)
@@ -555,12 +555,8 @@ def refuse(sweep, reason):
     return {"state": "refused", "reason": reason}
 
 
-def settle(sweep, sessions, processes):
-    """Steps 7 to 10: the manifest to write, or None when there is too little room to pack."""
-    bound, origin, notes = end_bound(sweep, sessions, processes)
-    sweep.record.update(end_bound=bound, end_from=origin, end_notes=notes)
-    problem = make_tree()
-    sweep.record["before"] = before(sweep, bound)
+def settle(sweep, problem):
+    """Steps 9 and 10: the manifest to write, or None when there is too little room to pack."""
     left_alive = (sweep.record.get("kill") or {}).get("left_alive")
     if problem == "missing":
         return {"state": "missing", "reason": "no project was delivered"}
@@ -622,6 +618,10 @@ def main():
     sweep.record["shared_files"] = guarded(
         sessionprocs.remove_files, USER, ("/dev/shm", "/dev/mqueue"), 30
     )
+    bound, origin, notes = end_bound(sweep, sessions, processes)
+    sweep.record.update(end_bound=bound, end_from=origin, end_notes=notes)
+    problem = make_tree()
+    sweep.record["before"] = before(sweep, bound)
     try:
         st = os.stat(INSTALLED)
         installed = (st.st_dev, st.st_ino)
@@ -636,7 +636,7 @@ def main():
                       "user_processes_most", "alive")
         }
         sweep.record["sessions"]["last"] = (sessions.get("sessions") or [])[-8:]
-    manifest = settle(sweep, sessions, processes)
+    manifest = settle(sweep, problem)
     if manifest is not None:
         if manifest["state"] == "listed":
             entries = listing.listing(os.fsencode(TREE))
