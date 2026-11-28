@@ -22,14 +22,15 @@ RUN mkdir -p /app/rebuild \
 # No directory on PATH, no file in one and no directory above one is writable by anyone but root;
 # nor is anything in or above the directories python3 imports from.
 ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-RUN found=$(for dir in $(echo "$PATH" | tr ':' ' ') $(python3 -I -c 'import sys; print(" ".join(sys.path))'); do \
+RUN imports=$(python3 -I -c 'import sys; print(" ".join(sys.path))'); \
+    found=$(for dir in $(echo "$PATH" | tr ':' ' ') $imports; do \
             [ -d "$dir" ] || continue; \
             find -L "$dir" -maxdepth 1 \( -perm /022 -o ! -user root \) -print; \
-            case "$dir" in *python*) find "$dir" ! -type l \( -perm /022 -o ! -user root \) -print ;; esac; \
             up=$(readlink -f "$dir"); \
             while [ "$up" != / ]; do \
                 find "$up" -maxdepth 0 \( -perm /022 -o ! -user root \) -print; up=$(dirname "$up"); \
             done; \
-        done); \
+        done; \
+        for dir in $imports; do [ -d "$dir" ] && find "$dir" ! -type l \( -perm /022 -o ! -user root \) -print; done); \
     if [ -n "$found" ]; then echo "writable by others than root, on PATH or above it: $found" >&2; exit 1; fi
 WORKDIR /app

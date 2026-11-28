@@ -3088,9 +3088,9 @@ def test_both_images_keep_roots_path_unwritable_and_make_every_artifacts_parent(
         assert "-perm /022 -o ! -user root" in last and "readlink -f" in last, (
             dockerfile
         )
-        assert "python3 -I -c 'import sys; print(\" \".join(sys.path))'" in last, (
-            "the directories root's python3 imports from are checked too"
-        )
+        assert (
+            "imports=$(python3 -I -c 'import sys; print(\" \".join(sys.path))')" in last
+        ), "the directories root's python3 imports from are checked too"
         gate = last.index("ENV PATH=")
         assert all(
             last.rindex(step) < gate
