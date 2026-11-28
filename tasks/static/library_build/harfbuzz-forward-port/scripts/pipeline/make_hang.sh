@@ -2,12 +2,17 @@
 # make_hang BASE_TREE OUT_TREE
 #
 # A delivered tree whose library never returns from shaping: hb_shape_full() ignores SIGTERM and spins forever on
-# its first call. BASE_TREE is the reference tree. Expected (fix round 2): the build and every case program build as
-# for the reference; each batch whose program shapes is stopped at its limit (at most 15 s, keeping 2 s for every
-# batch still to run; TERM ignored, so `timeout` kills it shortly after) and keeps the lines it printed before its
-# first shaping call; every batch runs within the 1,800 s deadline, so the batches that never shape score as for the
-# reference and the reward is their credit (QA R2-11 N3 predicts about 0.074), written well before the deadline.
-# (Round 1, with 120 s batches, dropped every batch after the 14th: 0.018.)
+# its first call. BASE_TREE is the reference tree. What happens: the build and every case program build as for the
+# reference. Each batch whose program shapes is stopped at its limit: `timeout` sends TERM, which is ignored, and
+# kills it 2 s later, so it costs its limit plus about 2 s. A batch's limit is at most 15 s, and leaves 5.5 s
+# (BATCH_COST: the 2 s floor, root's own stop 2.5 s after the limit and 1 s for the sweep) for every batch after it.
+# So the hanging batches first run to 15 s each, then, once the time kept for the rest is reached, to less (3 s at
+# the end), and every batch runs inside the 1,800 s deadline. A batch keeps the lines it printed before its first
+# shaping call, and the batches that never shape score as for the reference.
+# Expected: reward.txt about 0.07, no less than fix round 2's 0.069968 (which lost 30 of its hanging batches to
+# "not run: the time was up"; they cannot print more than they did); metrics.json has no "not run" note, and
+# batches.not_run is 0; the reward is written at about 1,800 s (it uses the whole deadline by design) and before
+# 1,830 s; notes say "stopped at its time limit (Ns)" for each hanging batch.
 # Copied without test/ (the product build never reads it). Runs inside the pipeline image only.
 set -eu
 BASE=$1

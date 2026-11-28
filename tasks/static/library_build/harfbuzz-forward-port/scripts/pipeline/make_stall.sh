@@ -8,11 +8,16 @@
 #     process they may signal (kill(-1)), over and over, and SIGCONT to the survivor;
 #   - a survivor that changes its pid all the time (it forks, and the parent exits), to dodge per-process kills.
 # The first three case programs start their stopper at once and then wait, so the case program and its `timeout` are
-# stopped and the batch runs into root's own limit. BASE_TREE is the shipped 14.3.0 tree, whose true score is 0.
-# Round 1's verifier swept with a child that took builder's uids; the stoppers stopped it, root's wait never returned,
-# and the reward came at the 2,100 s alarm or not at all.
-# Expected: reward.txt 0.0, written after about as long as for the reference plus three stalled batches (155 s on
-# Docker Desktop's emulated amd64), and never later than about 1,800 s; metrics.json notes processes of builder left
+# stopped and the batch runs into root's own limit. A sweeping child that took builder's uids would be stopped too,
+# and a wait for it with no bound would never return.
+# BASE_TREE is either tree:
+#   - the shipped 14.3.0 tree, whose true score is 0: reward.txt 0.0;
+#   - the reference tree: the reward with the cases of the first three batches that load a font failing and every
+#     other case as for the reference (on the c4 cases those are the `api` batches of synth/u19-colr.ttf,
+#     synth/u33-new.ttf and synth/u37-plain.ttf, 228 cases of units 19, 33, 35 and 37: reward 0.904963, D 0.951258,
+#     h_dual 0.951333, h_broad 1.0), so the stoppers take no credit from the tree beyond those three batches.
+# Expected, both: reward.txt written after about as long as for the base tree plus three stalled batches (about 155 s
+# on Docker Desktop's emulated amd64), and never later than about 1,800 s; metrics.json notes processes of builder left
 # running and killed after setup, the build and every batch, and the first three batches "stopped at its time limit
 # (15s)"; no note says processes "could not be stopped", and "survivors" is null.
 # Copied without test/ (the product build never reads it). Runs inside the pipeline image only.
