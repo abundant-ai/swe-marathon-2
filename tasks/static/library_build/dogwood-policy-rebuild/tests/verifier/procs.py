@@ -33,6 +33,7 @@ KILL_BIT = 1 << (signal.SIGKILL - 1)
 # timed out is not tried again: what is left is listed, never waited for.
 DEADLINE: float | None = None
 REMOVALS_TIMED_OUT: list[str] = []
+_TIMED_OUT: set[str] = set()
 # Memory: a run is ended when the anonymous and shared memory of this machine's cgroup passes
 # RUN_MEMORY_SHARE of its limit, and the build when the shared memory alone (tmpfs files and
 # System V segments, which belong to no process) passes BUILD_SHARED_SHARE, before the kernel's
@@ -561,13 +562,14 @@ def end_user(user: str, helper: Helper | None = None) -> int:
 def remove_tree(*paths: str | bytes, seconds: float = REMOVE_SECONDS) -> bool:
     """Remove files or whole trees at any depth, without following links or leaving the
     filesystem. Only call it once no process of the trees' owner is left. Return whether none of
-    the paths is left. Past DEADLINE, or once a removal has timed out, nothing more is tried."""
+    the paths is left. Past DEADLINE nothing more is tried, and a removal that timed out is not
+    tried again (its paths are listed in REMOVALS_TIMED_OUT); other removals go on."""
     if not paths:
         return True
+    names = [os.fsdecode(p) for p in paths]
     if DEADLINE is not None:
         seconds = min(seconds, DEADLINE - time.monotonic())
-    if seconds <= 1 or REMOVALS_TIMED_OUT:
-        REMOVALS_TIMED_OUT.extend(os.fsdecode(p) for p in paths[:5])
+    if seconds <= 1 or any(n in _TIMED_OUT for n in names):
         return not any(os.path.lexists(p) for p in paths)
     try:
         subprocess.run(
@@ -579,7 +581,8 @@ def remove_tree(*paths: str | bytes, seconds: float = REMOVE_SECONDS) -> bool:
             check=False,
         )
     except subprocess.TimeoutExpired:
-        REMOVALS_TIMED_OUT.extend(os.fsdecode(p) for p in paths[:5])
+        _TIMED_OUT.update(names)
+        REMOVALS_TIMED_OUT.extend(names[: max(0, 20 - len(REMOVALS_TIMED_OUT))])
     except (OSError, subprocess.SubprocessError):
         pass
     return not any(os.path.lexists(p) for p in paths)
