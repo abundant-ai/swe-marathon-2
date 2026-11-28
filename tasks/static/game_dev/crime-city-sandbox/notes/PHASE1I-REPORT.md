@@ -6,7 +6,7 @@ in the README). Branch `neel/game-phase1` (worktree `swe-m2-pr-game-phase1`). ma
 downloads, no Docker, no Linux VM, no Oddish. Every Godot run takes the shared heavy lock (30% free)
 and the task's `scripts/heavy.py`.
 
-This report is being written as the phase goes; sections marked (open) are not done yet.
+This report is being written as the phase goes; items marked (open) are not done yet.
 
 ## 1. Done so far
 
@@ -46,14 +46,61 @@ Done (`8eaa76d`), none removing a rule or a number a check reads:
 - the starter README's import recipe cut to the facts; the kit README's "after its skeleton
   modifiers (IK, look-at, ragdoll)" now "after everything that poses them".
 
-Planned once the two helpers finish (both build on the shipped playtests now) (open):
-1. **No `template` in shipped playtests.** The kit derives a play's family from its name; the field
-   stays only in the private templates. The grader's families come from the private manifest.
-2. **One or two shipped playtests per GDD chapter, not a twin of every hidden template.** Most
-   templates move to release-only (no shipped twin), drawn on stated rules; the shipped ones keep
-   each chapter's measurements visible. Every row moving from P to R is audited against its GDD text
-   ("measured how" complete), and the choice of which playtests stay is put to a three-judge panel.
-3. **Lower:** the kit README's leniencies that the GDD does not state (audit S-4) are moved into the
-   GDD or dropped; plan geometry precomputed into playtests (S-5) waits for the alternative plans
-   (25-30% of instances on hidden plans, audit lever 2) and wider hidden draws (lever 3); shipping
-   the kit without source (lever 4) is the owner's call.
+Done for items 1 and 2 (`c886e106`, `ef14b6a0`, `e6ebe643`; private `790ea95`):
+1. **No `template` in shipped playtests** (`c886e106`). The kit takes a play's group from its name
+   (`template` is optional and stays only in the private templates); the grader's families come from
+   the private manifest. 0 hits for "template" in what the developer sees.
+2. **19 shipped playtests, 26 hidden-only.** Panel `decisions/2026-11-28-game-shipped-playtests-*`
+   (opus, sonnet, haiku): Q1 A, Q2 P as written, Q3 A, Q4 A. Shipped: bad_input, commands,
+   state_report, server_role, replay, clock_rate, kill_after_save, realtime, paces, camera, lineup,
+   jump_climb_vault, handling_cars, intersection_flow, stop_junction, weapons_range,
+   cover_firefight, crime_table, red_light. The other 26 builders moved to
+   `tests/private/tools/hidden_playtests.py` (it writes `tests/private/plays/`, byte-identical to the
+   old shipped files before the fixes below). Coverage: rows whose playtest left the kit are R
+   (release-only); 177 rules, P 108, R 55, G 7, I 7, 0 problems.
+   - **Fairness read before the move** (Q4; `reviews/game-hidden-move-fairness-read-2026-11-28.md`):
+     of the 171 moving expectations, 117 STATED, 23 LENIENT, 31 GAP (18 causes; three were
+     preconditions that zero a whole playtest). Each GAP now has GDD text in the requester's voice or
+     a QA-side fix:
+     - GDD: AC-16 (booting with a variation equals `world.reset` of it), AC-17 (replay is exact; the
+       open TODO closed), IN-3 (a move pressed from standing moves the player in that tick), VH-9
+       (full lock corners at 2 m/s² from 12 km/h up; the lean is the root node's), TR-12 (stand
+       within 40 m, no honking it away), SV-5 (a slot's files are its own, written in the tick),
+       AC-3 (`load` restores the player at once), WD-1 to WD-3 (read from above, so street furniture
+       stands beside those lines), AL-2 (10 to 11 s), AL-9 (the event within 0.5 s), AL-11 (within
+       3 s after the cooling-off), and in the sight paragraph: nobody outside a building sees a
+       player inside it, even through the doorway (the reference is being given that rule);
+     - QA: falls walk until the player drops off (any FT-1 walking pace), and a fatal fall is judged
+       by its `died` event since the player comes back with 100 health (AL-10) before the health is
+       read (template too); the lock-on burst 3 s; the armour fight 60 s; the phone-in bot has 6 s
+       for the fleeing witness; the roadblock run tops health and armour up; escape hides in the
+       corner on the door's own wall (AL-12 back-out template too); the crash sedan is held at 45
+       km/h into the wall; the explosion is timed from the spawn command's tick (new `since` arg,
+       unit test; crash template too); the firefight replay fires 20 s.
+   - Templates that inherit these (armour, lock_on, crash, falls, ignore_at_zero) are rebuilt and
+     self-checked (20 expansions each, 0 problems); their instances are re-expanded and re-proved
+     on the reference by the combat helper, who also owns the manifest update (the 26 hidden plays
+     as fixed instances, `hidden_playtests.py --manifest`).
+3. **Lower (open):** the kit README's leniencies that the GDD does not state (audit S-4) are moved
+   into the GDD or dropped (the fairness read's LENIENT list is the starting point: arrest and escape
+   are now stated); plan geometry precomputed into playtests (S-5) waits for the alternative plans
+   (25-30% of instances on hidden plans, audit lever 2) and wider hidden draws (lever 3); shipping the
+   kit without source (lever 4) is the owner's call.
+
+## 3. Private templates for the release-only alert checks (item 3)
+
+Private `2a22f53` (`tools/build_alert_templates.py`): `alert.unwitnessed.alone` (AL-3),
+`alert.sight_range.edges` (AL-5, in clear cases 3 m either side of the range),
+`alert.response_levels.level-2` to `level-5` (AL-6 counts and first arrival per level),
+`alert.ignore_at_zero.back-out` (AL-12 after an escape), `combat.police_force.by-level` (CB-10).
+They join the manifest once proven on the reference with module 7 (open). Ten hidden-only
+playtests still have no template: those are drawn before release (open).
+
+## 4. Still to do (open)
+
+- Every alert playtest (2 shipped, 5 hidden) and the earlier set holding on the reference at its
+  final head, including the re-runs of the plays changed above (reference helper).
+- The combat helper's public files (`check_disjoint.py`, `test_disjoint.py`) committed when it reports.
+- The alert templates proven and in the manifest; templates for the ten template-less hidden plays.
+- Final acceptance with `scripts/phase1i_acceptance.py` (qa, grade, private, replay10 x3), the band
+  sweep, bundles, the activity log, scratch cleanup.

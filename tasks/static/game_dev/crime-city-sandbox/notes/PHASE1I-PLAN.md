@@ -16,9 +16,13 @@ recheck.py (re-run expectations on a kept trace).
 - [~] reference module 7 (alert + police) -- helper B (opus), brief helper-reference-police-BRIEF.md
 - [x] kit: qakit/alert.py 16 checks + checks/test_alert.py (8fa8bad, 7fe9fca); README rows TODO
 - [x] playtests (P) 7 alert.* (7fe9fca), coverage rows updated; NOT YET RUN on a reference with module 7
-- [ ] R (release-only, private templates): alert.unwitnessed, alert.sight_range,
-      alert.response_levels, alert.ignore_at_zero, combat.police_force; inv.alert_honest (invariant)
+- [~] R (release-only, private templates): alert.unwitnessed, alert.sight_range,
+      alert.response_levels, alert.ignore_at_zero, combat.police_force drafted (private 2a22f53);
+      not in the manifest until proven on the reference; inv.alert_honest (invariant)
 - [x] firefight replay playtest (50a083e): holds on 8e959f0 (same hash both runs, 608 frames; enforcers hit 1 and 5 times); replay10 in the final acceptance
 - [ ] acceptance (qa, grade, private, replay10 x3), sweep, report PHASE1I-REPORT.md, bundles, log
 
-- [x] over-specification: GDD/README hints trimmed (8eaa76d); planned after helpers: drop `template` from shipped playtests; 1-2 shipped playtests per chapter (panel picks); report section 2 (0744e3e)
+- [x] over-specification: GDD/README hints trimmed (8eaa76d); `template` dropped from shipped playtests (c886e106); panel picked 19 shipped, 26 moved hidden-only (ef14b6a0; private 790ea95) after a fairness read (31 GAPs, each now GDD text or a QA fix; e6ebe643); report section 2
+- [ ] re-runs on the reference of the changed hidden plays (escape, roadblock, falls, lock_on, armour, crash, replay.firefight, phone_in) after the reference takes the interior sight rule (helper B)
+- [ ] re-expanded instances of armour, lock_on, crash, falls + manifest update with the 26 hidden plays (helper A owns instances.json)
+- [ ] templates for the ten hidden-only plays without one (before release)
