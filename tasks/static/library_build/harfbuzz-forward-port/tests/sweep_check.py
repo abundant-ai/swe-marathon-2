@@ -1,23 +1,24 @@
-"""What the agent side's sweep says about the tree that arrived, read in the verifier image.
+"""What the sweep (environment/fsmaint-sweep) says about the tree that arrived.
 
-The sweep (environment/fsmaint-sweep, the agent image's collect hook) ends the session's processes,
-puts back what changed after the end of the work, makes the tree copyable, and leaves in
-/var/lib/fsmaint/out, which is copied out beside the tree: `progress` (where it got to), `mark`
-(its first line `listed <entries> <bytes> <sha256 of the sorted listing>` or `refused`, its notes,
-and a last line with the record's sha256 and an HMAC-SHA256 over the other lines and that digest)
-and `record.json` (everything it found and did).
+The sweep leaves in /var/lib/fsmaint/out, copied beside the tree: `progress` (where it got to),
+`mark` (its first line `listed <entries> <bytes> <sha256 of the sorted listing>` or `refused`, its
+notes, and a last line with the record's sha256 and an HMAC-SHA256 over the other lines and that
+digest) and `record.json` (what it found and did; at most RECORD_LIMIT bytes, above the sweep's own
+bound of 48,000,000).
 
 check(tree, out, key) reads them and the tree that arrived, and returns
 {"fault": str or None, "refused": bool, "notes": [str], "record": {...}}:
-- `fault`: the check itself cannot score: the sweep's folder or its progress did not arrive, the
-  sweep began and did not finish, its mark is missing, unreadable or not signed with the key, its
-  record did not arrive whole, or the tree that arrived is not the one the mark lists (cut short in
-  the copy, or changed). The trial then ends without a reward instead of with a 0.
-- `refused`: the sweep refused the tree (over the limits, no room to pack it, the end of the work
-  kept from the net check, or nothing usable under the tree's name); it scores 0.
-- `notes`: the mark's notes and what the record shows, for metrics.json.
-- `record`: a bounded summary of the record: the end of the work, the late entries and what became
-  of them, egress after the session, the processes found, and the changes that made it copyable.
+- `fault`: the tree cannot be scored: the sweep's folder or its progress did not arrive, the sweep
+  began and did not finish, its mark is missing, unreadable or not signed with the key, its record
+  did not arrive whole, the tree that arrived is not the one the mark lists, no end of the work
+  could be told, or processes of the session were left alive (or could not be counted). The check
+  then stops with no score instead of a 0.
+- `refused`: the sweep refused the tree (over the limits, no room to pack it, the end kept from the
+  net check, or nothing usable under the tree's name); it scores 0.
+- `notes`: the mark's notes and what the record shows.
+- `record`: a bounded summary of the record: the end, the late entries and what became of them,
+  egress after the session and during the work, the processes found, and the changes that made it
+  copyable.
 
 Pure functions over the standard library; nothing here follows a link or reads more than a bound.
 Run by root before any process of the tree's own code exists:
@@ -40,12 +41,13 @@ OUT = Path("/var/lib/fsmaint/out")
 KEY = Path("/tests/private/fsmaint.key")
 MARK, RECORD, PROGRESS = "mark", "record.json", "progress"
 MARK_LIMIT = 1 << 16
-RECORD_LIMIT = 64 << 20
+RECORD_LIMIT = 64 << 20  # the sweep never writes more than 48,000,000 bytes
 PROGRESS_LIMIT = 8192
 KEY_LIMIT = 4096
 # The sweep's own limits (environment/fsmaint-sweep): a mark that lists more is not read.
 LIMIT_ENTRIES = 200_000
 LIMIT_BYTES = 1 << 30
+LIMIT_DEPTH = 64
 MARK_NOTES_KEPT = 20
 LATE_SHOWN = 20
 PROCESSES_SHOWN = 10
@@ -121,8 +123,11 @@ def listing_of(
     lines: list[bytes] = []
     total = 0
 
-    def visit(fd: int, rel: bytes) -> bool:
+    def visit(fd: int, rel: bytes, depth: int = 0) -> bool:
         nonlocal total
+        if depth > LIMIT_DEPTH:
+            lines.append(b"")
+            return False
         with os.scandir(fd) as listing:
             names = sorted(os.fsencode(item.name) for item in listing)
         for name in names:
@@ -137,7 +142,7 @@ def listing_of(
                     name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd
                 )
                 try:
-                    if not visit(child, path):
+                    if not visit(child, path, depth + 1):
                         return False
                 finally:
                     os.close(child)
@@ -178,20 +183,30 @@ def short(value: object) -> object:
     return value
 
 
+def late_count(record: dict) -> int:
+    """How many entries the sweep found late: its count, or the length of its (capped) list."""
+    count = record.get("late_count")
+    if isinstance(count, int) and not isinstance(count, bool):
+        return count
+    return len(record.get("late") or [])
+
+
 def summary(record: dict) -> dict:
-    """The record, bounded: what metrics.json keeps of it."""
+    """The record, bounded."""
     late = [item for item in record.get("late") or [] if isinstance(item, dict)]
-    actions: dict[str, int] = {}
-    for item in late:
-        action = str(item.get("action") or "")
-        kind = (
-            "removed"
-            if action.startswith("removed")
-            else f"put back ({item.get('from')})"
-            if action.startswith("put back")
-            else "other"
-        )
-        actions[kind] = actions.get(kind, 0) + 1
+    actions = record.get("late_by_action")
+    if not isinstance(actions, dict):
+        actions = {}
+        for item in late:
+            action = str(item.get("action") or "")
+            kind = (
+                "removed"
+                if action.startswith("removed")
+                else f"put back ({item.get('from')})"
+                if action.startswith("put back")
+                else "other"
+            )
+            actions[kind] = actions.get(kind, 0) + 1
     opened = (
         record.get("netcheck_open")
         if isinstance(record.get("netcheck_open"), dict)
@@ -212,8 +227,9 @@ def summary(record: dict) -> dict:
         "work_started": record.get("work_started"),
         "sweep_started_at": record.get("sweep_started_at"),
         "late": {
-            "count": len(late),
-            "by_action": actions,
+            "count": late_count(record),
+            "by_action": {str(k)[:TEXT]: v for k, v in list(actions.items())[:20]},
+            "sha256": short(record.get("late_sha256")),
             "first": [
                 {key: short(item.get(key)) for key in ("path", "type", "action")}
                 for item in late[:LATE_SHOWN]
@@ -228,10 +244,12 @@ def summary(record: dict) -> dict:
             "ended_at": opened.get("ended_at"),
             "processes_left_then": opened.get("processes_left"),
             "open_at_sweep": probe.get("any_open"),
+            "during_work": record.get("egress_during_work"),
         },
         "processes": {
             "count": record.get("process_count"),
             "left": record.get("processes_left"),
+            "left_after_links": record.get("processes_left_after_links"),
             "stop_passes": record.get("stop_passes"),
             "kill_passes": record.get("kill_passes"),
             "sessions_alive_at_start": record.get("sessions_alive_at_start"),
@@ -252,6 +270,8 @@ def summary(record: dict) -> dict:
             key: len(value) for key, value in links.items() if isinstance(value, list)
         },
         "build_folders": len(record.get("build_folders") or []),
+        "content_unchecked": record.get("content_unchecked"),
+        "netcheck_running": record.get("netcheck_running"),
         "tree_watch": {
             key: watch.get(key)
             for key in (
@@ -268,24 +288,43 @@ def summary(record: dict) -> dict:
 
 
 def flags(record: dict) -> list[str]:
-    """What the audit of a trial should look at, from the record."""
+    """What a reader of the result should look at, from the record."""
     found = []
-    late = record.get("late") or []
-    if late:
+    count = late_count(record)
+    if count:
         found.append(
-            f"sweep: {len(late)} entries changed after the end of the work were put back as they "
+            f"sweep: {count} entries changed after the end of the work were put back as they "
             "were at the end, or removed"
         )
-    if record.get("processes_left"):
+    actions = record.get("late_by_action")
+    actions = actions if isinstance(actions, dict) else {}
+    if actions.get("kept_times"):
         found.append(
-            f"sweep: {record['processes_left']} processes of the session survived its end"
+            f"sweep: {actions['kept_times']} files changed after the end with their times kept"
         )
-    if record.get("end_from") is None and not record.get("refused"):
+    if actions.get("stale"):
         found.append(
-            "sweep: no end of the work could be told, so nothing was taken out as late"
+            f"sweep: {actions['stale']} entries were put back from a copy older than their last "
+            "change before the end"
+        )
+    egress = record.get("egress_during_work")
+    if isinstance(egress, dict) and egress.get("polls"):
+        found.append(
+            f"sweep: public hosts answered during the work ({egress.get('polls')} polls in "
+            f"{egress.get('runs')} runs)"
+        )
+    if record.get("netcheck_running") is False and record.get("end_from"):
+        found.append(
+            "sweep: the net check had stopped before the sweep; the end came from "
+            f"{short(record.get('end_from'))}"
         )
     if record.get("end_from") == "limit":
         found.append("sweep: the work ran to its time limit")
+    unchecked = record.get("content_unchecked")
+    if isinstance(unchecked, int) and unchecked > 0:
+        found.append(
+            f"sweep: {unchecked} files had no copy at their present times to check against"
+        )
     copied = (record.get("links") or {}).get("copied") or []
     if copied:
         found.append(f"sweep: {len(copied)} links out of the tree became copies")
@@ -354,9 +393,22 @@ def check(tree: Path = TREE, out: Path = OUT, key_path: Path = KEY) -> dict:
     result["record"] = summary(record)
     result["notes"] = [f"sweep: {line}" for line in lines[1 : 1 + MARK_NOTES_KEPT]]
     result["notes"] += flags(record)
+    left, after = record.get("processes_left"), record.get("processes_left_after_links")
+    if left != 0 or after not in (None, 0):
+        result["fault"] = (
+            "processes of the session were left alive after the sweep "
+            f"({short(left)}, then {short(after)})"
+        )
+        return result
     head = lines[0].split(" ")
     if head == ["refused"]:
         result["refused"] = True
+        return result
+    if record.get("end_from") is None:
+        result["fault"] = (
+            "no end of the work could be told: "
+            f"{short(record.get('end_note')) or 'no reason recorded'}"
+        )
         return result
     if (
         len(head) != 4

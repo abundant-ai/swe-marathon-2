@@ -1,12 +1,10 @@
 #!/bin/sh
-# Runs as root before the user's work begins. It sets aside room and spare inodes under the state
-# directory, so that however full the disk is later, fsmaint-sweep can still put files back and write
-# its record and mark (the sweep gives both back first). It also makes, whole in advance, the file in
-# which fsmaint-sweep says how far it got (out/progress, copied beside the tree), so that the sweep
-# can write it in place without new room. With --netcheck (the second run, just before the work
-# begins) it records when the work began, to the fraction of a second, and starts fsmaint-netcheck
-# in a session of its own.
-# Root resolves no command through the PATH it was started with (QA, Dogwood pass 07 F1).
+# Runs as root. Sets aside ROOM_BYTES and 64 spare inodes under STATE, which fsmaint-sweep frees
+# before it writes, and makes STATE/out/progress whole in advance (4,096 bytes), so the sweep can
+# write it in place without new room. With --netcheck it also records the time in
+# STATE/work-started (once) and starts fsmaint-netcheck in a session of its own, its source on
+# standard input and a clean environment, so its command line is `/usr/bin/python3 -I -`.
+# Commands are found through a fixed PATH only.
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 LIB=/usr/local/lib/fsmaint
@@ -22,7 +20,8 @@ for spare in $(seq 1 64); do [ -e "$STATE/inodes/$spare" ] || : > "$STATE/inodes
 if [ "$1" = "--netcheck" ]; then
     [ -e "$STATE/work-started" ] || /usr/bin/python3 -I -c 'import time; print(repr(time.time()))' > "$STATE/work-started"
     if [ ! -e "$STATE/netcheck.json" ]; then
-        setsid nohup /usr/bin/python3 -I "$LIB/fsmaint-netcheck" > "$STATE/netcheck.log" 2>&1 < /dev/null &
+        setsid nohup /usr/bin/env -i PATH="$PATH" LC_ALL=C.UTF-8 /usr/bin/python3 -I - \
+            < "$LIB/fsmaint-netcheck" > "$STATE/netcheck.log" 2>&1 &
     fi
 fi
 exit 0

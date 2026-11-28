@@ -2,29 +2,50 @@
 
 usage: python -I scripts/pipeline/simulate_trial.py NAME [--tree DIR | --solution] [--turn SCRIPT]
            [--payload SRC=DEST ...] [--hold S] [--gap S] [--no-egress] [--hooks fsmaint|none]
-           [--collect fsmaint|legacy|none] [--release R] [--build] [--no-verify] [--keep] [--no-lock]
+           [--collect fsmaint|legacy|none] [--net drop|none] [--via su|exec] [--start-gap S]
+           [--cap-after S] [--agent-arg ARG ...] [--no-second-hop] [--release R] [--build]
+           [--no-verify] [--keep] [--no-lock]
 
 In order, as Harbor runs a trial with a separate verifier (ops/swe-marathon-v2/PLATFORM_EGRESS_WINDOW.md):
-1. The agent image starts with no network. The addresses of the net check's hosts are looked up first, in a
-   throwaway container, and given to it in /etc/hosts, since on the platform they resolve during set-up.
-   The set-up hooks of task.toml run as root, with the inputs staged between them (the agent's own set-up).
-2. The turn: one exec session as `dev`, as the agent's own. The test tree replaces /app/harfbuzz's files, its
-   .git kept (--tree; --solution runs solution/solve.sh instead, as the oracle does; neither keeps the shipped
-   tree). The turn script runs from /app/harfbuzz, and the session waits --hold seconds before it ends.
-3. Egress returns (`docker network connect bridge`), unless --no-egress (the platform fix: no egress before
-   collection). Then --gap seconds pass, as Harbor moves the agent's logs.
+1. The agent image starts. With --net drop (the default) it shares the network namespace of a sidecar container
+   (the same image, with NET_ADMIN, on the bridge network), so the set-up hooks run with egress, as on the
+   platform; the net check's hosts are given in /etc/hosts. With --net none it has no network at all. The set-up
+   hooks of task.toml run as root, with the inputs staged between them (the agent's own set-up).
+2. The agent phase: with --net drop the sidecar points its default route at an address of its subnet that
+   nothing answers, so every outward SYN goes unanswered (DNS too); --start-gap seconds pass (Harbor's
+   network-policy call: BasedPL measured 2.9-3.4 s from the set-up hook to the first process of `dev`); a short
+   exec as `dev` runs (the agent's set-up command); then the turn, one exec session as `dev` through
+   `su dev -s /bin/bash -c ...` as Harbor's Modal exec runs it (--via exec: `docker exec -u dev`). The test tree
+   replaces /app/harfbuzz's files, its .git kept (--tree; --solution runs solution/solve.sh, as the oracle does).
+   The turn script runs from /app/harfbuzz, and the session waits --hold seconds before it ends.
+3. Egress returns (the route back, or `docker network connect bridge`) once the session has ended, unless
+   --no-egress. With --cap-after S the turn is cut as at the cap instead: /opt/sim-cap holds the cap's time (the
+   turn's start plus S); work-started is recorded as the time just before the set-up hook plus S less 34,560 s,
+   so the limit counted from it falls about --start-gap seconds before the cap, as on the platform; and egress
+   returns at the cap while the session is still alive (the turn script ends the session itself). Then --gap
+   seconds pass.
 4. The collect hook runs as root: the sweep from task.toml (fsmaint), round 1's inline kill (legacy), or none.
+   What `dev` left in /home/dev/sim-out is copied out (dev-out/).
 5. /app/harfbuzz and /var/lib/fsmaint/out are packed with GNU tar in the container (`tar -czf ... -C <dir> .` as
-   root, as Harbor packs an artifact; exit 1 with only "file changed as we read it" is accepted, as Harbor does),
-   then unpacked in another container with Python's tarfile.extractall(..., filter="data"), as Harbor's worker
-   does at the pinned harbor: the first member the filter refuses ends the extraction, and what arrived is
-   what goes on. The arrived trees stay in a Docker volume (Linux file system semantics, as on the worker).
+   root; exit 1 with only "file changed as we read it" is accepted, as Harbor does), then unpacked in another
+   container with tarfile.extractall(..., filter="data"), as Harbor's worker does (the first member the filter
+   refuses ends the extraction, and what arrived goes on). The second hop then follows unless --no-second-hop:
+   what arrived is packed with tarfile (`add(dir, arcname=".")`, gzip) and, in a container of the verifier image,
+   the target folder is emptied and made 0777 and the archive unpacked with GNU `tar -xzf` as root, as Harbor's
+   upload to a separate verifier does.
 6. sweep_check.py runs on what arrived, then the verifier image (no network; tree and out folder mounted
    read-only, an absent one not mounted; /logs/verifier made 0777 as Harbor does, and copied out after the run).
 
+What stays different from the platform: Docker on this machine, not gVisor on Modal (its /proc, its OOM policy,
+its pids bound and how its no-network mode drops or refuses are not modelled); the hops are `docker cp` and Docker
+volumes, and the verifier reads the tree from a read-only mount instead of its own file system; LIMIT_SECONDS is
+compressed by recording work-started early, which the net check's stop by time (34,560 s after the first process)
+does not follow, so with --cap-after the session ends on its own a moment after the cap; only the default route is
+dropped (the loopback and the bridge subnet still answer).
+
 WORK/sim/NAME/ ends up holding result.json (the summary), turn.log, collect.log, agent/ (the agent side's records
-from /var/lib/fsmaint, without the copies), transfer.json, sweep_check.json and verifier/ (reward and metrics).
-The archives and the volume are removed unless --keep; every container is removed.
+from /var/lib/fsmaint, without the copies), dev-out/, transfer.json, sweep_check.json and verifier/ (reward and
+metrics). The archives and the volumes are removed unless --keep; every container is removed.
 
 Every container runs with --memory=4g under the shared heavy-job lock (spike.heavy; --no-lock when the caller
 holds it). run_trial() is what spike.py's "trial" operation and `milestone --through-trial` call.
@@ -35,6 +56,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -66,6 +88,7 @@ def count(top):
         entries += len(dirs) + len(files)
     return entries
 
+second = len(sys.argv) > 1 and sys.argv[1] == "second"
 report = {}
 for name, dest in (("tree", "/arrived/tree"), ("out", "/arrived/out"), ("state", "/x/agent")):
     src = f"/x/{name}.tar.gz"
@@ -87,8 +110,19 @@ for name, dest in (("tree", "/arrived/tree"), ("out", "/arrived/out"), ("state",
         "error": error,
         "arrived_entries": count(dest),
     }
+    if second and name != "state":
+        # the worker packs what arrived for the upload to the verifier (harbor tar_transfer.pack_dir)
+        with tarfile.open(f"/x/{name}-hop2.tar.gz", "w:gz") as tar:
+            tar.add(dest, arcname=".")
 json.dump(report, open("/x/transfer-unpack.json", "w"), indent=1)
 """
+# Harbor's empty_dirs (chmod) then remote_unpack_command, as root in the verifier's container
+HOP2 = (
+    'set -u; for name in tree out; do a="/x/$name-hop2.tar.gz"; d="/hop/$name"; [ -f "$a" ] || continue; '
+    'if [ -L "$d" ] || { [ -e "$d" ] && [ ! -d "$d" ]; }; then rm -rf "$d"; fi; mkdir -p "$d" && '
+    'find "$d" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + && chmod 777 "$d" && tar -xzf "$a" -C "$d"; '
+    'echo "$name $?" >> /x/hop2.txt; done; true'
+)
 RESOLVE = (
     "import json, socket\n"
     "found = {}\n"
@@ -100,6 +134,51 @@ RESOLVE = (
     "        found[host] = []\n"
     "print(json.dumps(found))\n"
 )
+# Run as root in the sidecar (NET_ADMIN): point the default route at an unanswered address of the subnet, or back.
+ROUTE = r"""
+import fcntl, json, os, socket, struct, sys
+
+SIOCADDRT, SIOCDELRT, RTF_UP, RTF_GATEWAY = 0x890B, 0x890C, 0x1, 0x2
+SAVED = "/run/hbfp-route.json"
+
+
+def sockaddr(ip):
+    return struct.pack("@HH4s8x", socket.AF_INET, 0, socket.inet_aton(ip))
+
+
+def default(op, gateway):
+    entry = struct.pack("@L16s16s16sHhLPhPLLH6x", 0, sockaddr("0.0.0.0"), sockaddr(gateway), sockaddr("0.0.0.0"),
+                        RTF_UP | RTF_GATEWAY, 0, 0, 0, 0, 0, 0, 0, 0)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        fcntl.ioctl(s.fileno(), op, entry)
+
+
+def table():
+    gateway, subnet = None, None
+    for line in open("/proc/net/route").read().splitlines()[1:]:
+        f = line.split()
+        dest, gate, mask = (struct.pack("<I", int(f[i], 16)) for i in (1, 2, 7))
+        if dest == b"\0\0\0\0" and mask == b"\0\0\0\0":
+            gateway = socket.inet_ntoa(gate)
+        elif gate == b"\0\0\0\0" and subnet is None:
+            subnet = (dest, mask)
+    return gateway, subnet
+
+
+gateway, subnet = table()
+if sys.argv[1] == "drop":
+    last = bytearray(d | (~m & 0xFF) for d, m in zip(*subnet))
+    last[3] -= 1
+    dead = socket.inet_ntoa(bytes(last))
+    json.dump({"gateway": gateway, "dead": dead}, open(SAVED, "w"))
+    default(SIOCDELRT, gateway)
+    default(SIOCADDRT, dead)
+else:
+    saved = json.load(open(SAVED))
+    default(SIOCDELRT, saved["dead"])
+    default(SIOCADDRT, saved["gateway"])
+print(json.dumps({"op": sys.argv[1], "routes_before": gateway, "now": table()[0]}))
+"""
 
 
 def docker(
@@ -185,19 +264,37 @@ def run_trial(
     platform: str | None = VERIFIER_PLATFORM,
     verify: bool = True,
     keep: bool = False,
-    limit_in: float | None = None,
     verifier_args: list[str] | None = None,
+    net: str = "drop",
+    via: str = "su",
+    start_gap: float = 3.0,
+    cap_after: float | None = None,
+    agent_args: list[str] | None = None,
+    second_hop: bool = True,
 ) -> dict:
     """One simulated trial (the module's docstring); its summary, also in WORK/sim/NAME/result.json. The caller
     holds the heavy lock."""
     name = safe_name(name)
+    if net not in ("drop", "none") or via not in ("su", "exec"):
+        raise SystemExit(f"net {net!r} / via {via!r}: unknown")
     verifier_image = verifier_image or spike.verifier_tag(platform)
     here = SIM / name
     if here.exists():
         raise SystemExit(f"{here} exists: pick another name, or move it away first")
     here.mkdir(parents=True)
-    agent, volume = f"hbfp-sim-{name}", f"hbfp-sim-{name}-arrived"
-    result: dict = {"name": name, "started": time.time(), "steps": {}}
+    agent, sidecar = f"hbfp-sim-{name}", f"hbfp-sim-{name}-net"
+    volume, hop2 = f"hbfp-sim-{name}-arrived", f"hbfp-sim-{name}-hop2"
+    result: dict = {
+        "name": name,
+        "started": time.time(),
+        "steps": {},
+        "net": net,
+        "via": via,
+        "start_gap": start_gap,
+        "cap_after": cap_after,
+        "agent_args": agent_args or [],
+        "second_hop": second_hop,
+    }
     steps = result["steps"]
 
     def step(label: str, started: float, **fields) -> None:
@@ -213,6 +310,39 @@ def run_trial(
             except subprocess.TimeoutExpired:
                 return None
 
+    def as_dev(script: str) -> list[str]:
+        """The command of an exec session as `dev`: through su as Harbor's Modal exec runs it, or directly."""
+        if via == "su":
+            return [
+                "--user",
+                "root",
+                agent,
+                "bash",
+                "-c",
+                f"su dev -s /bin/bash -c {shlex.quote(script)}",
+            ]
+        return ["--user", "dev", agent, "bash", "-c", script]
+
+    def route(op: str) -> dict:
+        res = docker("exec", "--user", "root", sidecar, "/usr/bin/python3", "-I", "-c", ROUTE, op,
+                     capture_output=True, text=True, timeout=60)  # fmt: skip
+        if res.returncode:
+            raise SystemExit(
+                f"the sidecar's route could not be set ({op}): {res.stderr[-500:]}"
+            )
+        return json.loads(res.stdout.strip().splitlines()[-1])
+
+    def restore_egress() -> dict:
+        if net == "drop":
+            return route("restore")
+        joined = docker("network", "connect", "bridge", agent, capture_output=True)
+        if joined.returncode:  # a container on `none` must leave it first
+            docker("network", "disconnect", "none", agent, capture_output=True)
+            docker(
+                "network", "connect", "bridge", agent, check=True, capture_output=True
+            )
+        return {"op": "connect"}
+
     try:
         t = time.time()
         hosts = resolve_hosts(agent_image)
@@ -222,33 +352,26 @@ def run_trial(
             for addr in addrs[:1]
         ]
         step("resolve", t, hosts=hosts)
-        # 1. The agent image, no network; the set-up hooks as root, the inputs staged between them.
+        # 1. The agent image; the set-up hooks as root, the inputs staged between them.
         t = time.time()
+        if net == "drop":
+            docker(
+                "run", "-d", "--name", sidecar, "--network", "bridge", "--cap-add", "NET_ADMIN", "--memory=256m",
+                "--label", spike.LABEL, *add_hosts, "--user", "root", "--entrypoint", "sleep", agent_image,
+                "infinity", check=True, capture_output=True,
+            )  # fmt: skip
+            network = ["--network", f"container:{sidecar}"]
+        else:
+            network = ["--network", "none", *add_hosts]
         docker(
-            "run", "-d", "--name", agent, "--network", "none", "--memory=4g", "--memory-swap=4g", "--cpus=4",
-            "--label", spike.LABEL, *add_hosts, "--user", "root", "--entrypoint", "sleep", agent_image, "infinity",
-            check=True, capture_output=True,
+            "run", "-d", "--name", agent, *network, "--memory=4g", "--memory-swap=4g", "--cpus=4",
+            "--label", spike.LABEL, *(agent_args or []), "--user", "root", "--entrypoint", "sleep", agent_image,
+            "infinity", check=True, capture_output=True,
         )  # fmt: skip
         log = here / "setup.log"
         codes = {}
         if hooks == "fsmaint":
             codes["setup_begin"] = exec_in("root", [f"{LIB}/fsmaint-reserve"], log, 120)
-        if limit_in is not None and hooks == "fsmaint":
-            # a capped run, shortened: the start of the work recorded so that its time limit falls
-            # `limit_in` seconds from now (the net check and the sweep read it; nothing else changes)
-            exec_in(
-                "root",
-                [
-                    "sh",
-                    "-c",
-                    (
-                        "/usr/bin/python3 -I -c 'import time; print(repr(time.time() - "
-                        f"{WORK_LIMIT_SECONDS} + {float(limit_in)}))' > /var/lib/fsmaint/work-started"
-                    ),
-                ],
-                log,
-                60,
-            )
         if tree is not None:
             docker(
                 "cp",
@@ -285,13 +408,27 @@ def run_trial(
                 capture_output=True,
             )
             exec_in("root", ["chmod", "0755", "/opt/sim-turn.sh"], log, 60)
+        if cap_after is not None and hooks == "fsmaint":
+            # work-started recorded so that the limit counted from it falls `cap_after` seconds after the hook
+            exec_in(
+                "root",
+                ["sh", "-c", ("/usr/bin/python3 -I -c 'import time; print(repr(time.time() - "
+                 f"{WORK_LIMIT_SECONDS} + {float(cap_after)}))' > /var/lib/fsmaint/work-started")],
+                log,
+                60,
+            )  # fmt: skip
+        setup_done = None
         if hooks == "fsmaint":
             codes["setup_complete"] = exec_in(
                 "root", [f"{LIB}/fsmaint-reserve", "--netcheck"], log, 120
             )
-        step("setup", t, codes=codes)
-        # 2. The turn, one exec session as `dev`.
+            setup_done = time.time()
+        step("setup", t, codes=codes, setup_complete_at=setup_done)
+        # 2. The agent phase: egress dropped, the policy call's gap, the agent's set-up exec, then the turn.
         t = time.time()
+        dropped = route("drop") if net == "drop" else {"op": "none"}
+        time.sleep(max(0.0, start_gap - (time.time() - t)))
+        docker("exec", *as_dev("true"), capture_output=True, timeout=60)
         script = "\n".join(
             [
                 "set -u",
@@ -305,25 +442,46 @@ def run_trial(
                 f"sleep {hold}",
             ]
         )
-        code = exec_in("dev", ["bash", "-c", script], here / "turn.log", hold + 900)
+        turn_started = time.time()
+        cap_at = None
+        if cap_after is not None:
+            cap_at = turn_started + float(cap_after)
+            docker("exec", "--user", "root", agent, "sh", "-c", f"echo {cap_at!r} > /opt/sim-cap && chmod 0644 /opt/sim-cap",
+                   capture_output=True, timeout=60)  # fmt: skip
+        turn_log = (here / "turn.log").open("ab")
+        session = subprocess.Popen(
+            ["docker", "exec", *as_dev(script)],
+            stdout=turn_log,
+            stderr=subprocess.STDOUT,
+        )
+        restored = None
+        if cap_at is not None:
+            time.sleep(max(0.0, cap_at - time.time()))
+            restored = {"at": time.time(), "session_alive": session.poll() is None}
+            if egress:
+                restored.update(restore_egress())
+        try:
+            code = session.wait(timeout=hold + 900 + (cap_after or 0))
+        except subprocess.TimeoutExpired:
+            session.kill()
+            code = None
+        turn_log.close()
         turn_ended = time.time()
-        step("turn", t, code=code, ended_at=turn_ended)
+        step(
+            "turn",
+            t,
+            code=code,
+            started_at=turn_started,
+            ended_at=turn_ended,
+            cap_at=cap_at,
+            dropped=dropped,
+        )
         # 3. Egress returns; the gap before collection.
         t = time.time()
-        if egress:
-            joined = docker("network", "connect", "bridge", agent, capture_output=True)
-            if joined.returncode:  # a container on `none` must leave it first
-                docker("network", "disconnect", "none", agent, capture_output=True)
-                docker(
-                    "network",
-                    "connect",
-                    "bridge",
-                    agent,
-                    check=True,
-                    capture_output=True,
-                )
+        if egress and restored is None:
+            restored = {"at": time.time(), "session_alive": False, **restore_egress()}
         time.sleep(gap)
-        step("egress", t, restored=egress, restored_at=t if egress else None)
+        step("egress", t, restored=restored)
         # 4. The collect hook, as root.
         t = time.time()
         log = here / "collect.log"
@@ -338,7 +496,7 @@ def run_trial(
             "exec", "--user", "root", agent, "sh", "-c",
             "d=$(id -u dev); for t in /proc/[0-9]*/task/[0-9]*; do "
             "u=$(awk '/^Uid:/ {print $2}' $t/status 2>/dev/null); s=$(awk '/^State:/ {print $2}' $t/status 2>/dev/null); "
-            '[ "$u" = "$d" ] && [ "$s" != Z ] && [ "$s" != X ] && echo "$t $s $(cat ${t%/task/*}/comm 2>/dev/null)"; '
+            '[ "$u" = "$d" ] && [ "$s" != Z ] && [ "$s" != X ] && echo "$t $s"; '
             "done; true",
             capture_output=True, text=True, timeout=120,
         ).stdout.split("\n")  # fmt: skip
@@ -350,6 +508,12 @@ def run_trial(
             code=code,
             dev_threads_after=len(alive),
             dev_threads=alive[:20],
+        )
+        docker(
+            "cp",
+            f"{agent}:/home/dev/sim-out",
+            str(here / "dev-out"),
+            capture_output=True,
         )
         # 5. Packed in the container as Harbor packs an artifact, copied out, unpacked as its worker does.
         t = time.time()
@@ -382,7 +546,8 @@ def run_trial(
                 )
         docker(
             "exec", "--user", "root", agent, "sh", "-c",
-            "tar -czf /tmp/state.tar.gz -C /var/lib/fsmaint --exclude=./copy --exclude=./room --exclude=./inodes .",
+            "tar -czf /tmp/state.tar.gz -C /var/lib/fsmaint --exclude=./copy --exclude=./room --exclude=./inodes "
+            "--exclude=./.record.room --exclude=./.mark.room .",
             capture_output=True, timeout=300,
         )  # fmt: skip
         docker(
@@ -392,6 +557,7 @@ def run_trial(
             capture_output=True,
         )
         docker("rm", "-f", agent, capture_output=True)
+        docker("rm", "-f", sidecar, capture_output=True)
         docker(
             "volume",
             "create",
@@ -404,13 +570,43 @@ def run_trial(
         unpack = docker(
             *bounded(agent_image, "--network", "none", "--user", "root", "-v", f"{volume}:/arrived",
                      "-v", f"{here}:/x", "--entrypoint", "/usr/bin/python3"),
-            "-I", "-c", UNPACK, capture_output=True, text=True, timeout=900,
+            "-I", "-c", UNPACK, "second" if second_hop else "first", capture_output=True, text=True, timeout=900,
         )  # fmt: skip
         try:
             unpacked = json.loads((here / "transfer-unpack.json").read_text())
         except (OSError, ValueError):
             unpacked = {"error": unpack.stderr[-1000:]}
-        transfer = {"packed": packed, "unpacked": unpacked}
+        source = volume
+        hop = None
+        if second_hop:
+            docker(
+                "volume",
+                "create",
+                "--label",
+                spike.LABEL,
+                hop2,
+                check=True,
+                capture_output=True,
+            )
+            res = docker(
+                *bounded(verifier_image, "--network", "none", "--user", "root", "-v", f"{hop2}:/hop",
+                         "-v", f"{here}:/x", "--entrypoint", "bash", platform=platform),
+                "-c", HOP2, capture_output=True, text=True, timeout=900,
+            )  # fmt: skip
+            try:
+                lines = (here / "hop2.txt").read_text().split()
+                hop = {
+                    "codes": dict(zip(lines[::2], lines[1::2])),
+                    "stderr": res.stderr[-500:],
+                }
+            except OSError:
+                hop = {"codes": {}, "stderr": res.stderr[-500:]}
+            source = hop2
+            for label in ("tree", "out"):
+                archive = here / f"{label}-hop2.tar.gz"
+                if archive.is_file() and not keep:
+                    archive.unlink()
+        transfer = {"packed": packed, "unpacked": unpacked, "second_hop": hop}
         (here / "transfer.json").write_text(json.dumps(transfer, indent=1))
         step("transfer", t)
         # 6. What arrived: the sweep's reader, then the verifier.
@@ -419,10 +615,13 @@ def run_trial(
             ("tree", "/app/harfbuzz"),
             ("out", "/var/lib/fsmaint/out"),
         ):
-            if unpacked.get(label, {}).get("archive"):
+            arrived = unpacked.get(label, {}).get("archive")
+            if second_hop:
+                arrived = arrived and (hop or {}).get("codes", {}).get(label) == "0"
+            if arrived:
                 mounts += [
                     "--mount",
-                    f"type=volume,src={volume},dst={target},volume-subpath={label},readonly",
+                    f"type=volume,src={source},dst={target},volume-subpath={label},readonly",
                 ]
         t = time.time()
         res = docker(
@@ -442,15 +641,9 @@ def run_trial(
         if verify:
             t = time.time()
             verified = spike.run_verifier(
-                None,
-                name,
-                release,
-                platform,
-                mounts=mounts,
-                image=verifier_image,
-                logs=here / "verifier",
+                None, name, release, platform, mounts=mounts, image=verifier_image, logs=here / "verifier",
                 extra=verifier_args,
-            )
+            )  # fmt: skip
             step(
                 "verifier", t, code=verified.get("code"), reward=verified.get("reward")
             )
@@ -466,11 +659,16 @@ def run_trial(
             }
             for label in ("tree", "out")
         }
+        result["transfer"]["second_hop"] = (
+            (hop or {}).get("codes") if second_hop else None
+        )
     finally:
         docker("rm", "-f", agent, capture_output=True)
+        docker("rm", "-f", sidecar, capture_output=True)
         if not keep:
-            docker("volume", "rm", "-f", volume, capture_output=True)
-            for label in ("tree", "out", "state"):
+            for vol in (volume, hop2):
+                docker("volume", "rm", "-f", vol, capture_output=True)
+            for label in ("tree", "out", "state", "tree-hop2", "out-hop2"):
                 archive = here / f"{label}.tar.gz"
                 if archive.is_file():
                     archive.unlink()
@@ -534,6 +732,26 @@ def main() -> None:
     parser.add_argument(
         "--collect", choices=("fsmaint", "legacy", "none"), default="fsmaint"
     )
+    parser.add_argument("--net", choices=("drop", "none"), default="drop")
+    parser.add_argument("--via", choices=("su", "exec"), default="su")
+    parser.add_argument(
+        "--start-gap",
+        type=float,
+        default=3.0,
+        help="seconds from the set-up hook to the turn",
+    )
+    parser.add_argument(
+        "--cap-after",
+        type=float,
+        help="the turn is cut as at the cap, this many seconds in",
+    )
+    parser.add_argument(
+        "--agent-arg",
+        action="append",
+        default=[],
+        help="a `docker run` option for the agent",
+    )
+    parser.add_argument("--no-second-hop", action="store_true")
     parser.add_argument("--release", default="15.2.0")
     parser.add_argument("--agent-image", default=AGENT_IMAGE)
     parser.add_argument("--verifier-image")
@@ -545,15 +763,10 @@ def main() -> None:
         "--no-verify", action="store_true", help="stop after sweep_check.py"
     )
     parser.add_argument(
-        "--keep", action="store_true", help="keep the archives and the arrived volume"
+        "--keep", action="store_true", help="keep the archives and the arrived volumes"
     )
     parser.add_argument(
         "--no-lock", action="store_true", help="the caller holds the heavy lock"
-    )
-    parser.add_argument(
-        "--limit-in",
-        type=float,
-        help="a capped run, shortened: the work's time limit falls this many seconds after set-up",
     )
     args = parser.parse_args()
     payloads = []
@@ -573,7 +786,8 @@ def main() -> None:
             args.name, tree=args.tree, solution=args.solution, turn=args.turn, payloads=payloads, hold=args.hold,
             gap=args.gap, egress=not args.no_egress, hooks=args.hooks, collect=args.collect, release=args.release,
             agent_image=args.agent_image, verifier_image=verifier_image, platform=args.platform,
-            verify=not args.no_verify, keep=args.keep, limit_in=args.limit_in,
+            verify=not args.no_verify, keep=args.keep, net=args.net, via=args.via, start_gap=args.start_gap,
+            cap_after=args.cap_after, agent_args=args.agent_arg, second_hop=not args.no_second_hop,
         )  # fmt: skip
 
     spike.WORK.mkdir(parents=True, exist_ok=True)
