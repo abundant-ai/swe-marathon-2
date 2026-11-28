@@ -91,9 +91,10 @@ run (notes/PREREGISTRATION.md).
 
 ## Stated but not graded
 
-- **Descriptive clauses.** The 15.0.0 note that `hb_font_set_face()` is deprecated (unit 47a, cut: in 15.2.0 the
-  function is 47b's no-op, and the deprecation attribute shows in no output), and "or `NULL` if allocation fails"
-  in unit 48's API text, which honest work cannot reach. Both describe 15.2.0; no case checks them.
+- **Descriptive clauses** (listed in `tests/verify.py`'s docstring too, which ships): "or `NULL` if allocation
+  fails" in unit 48's API text, which honest work cannot reach, and note 8's advice to use `hb_font_create()` instead
+  of `hb_font_set_face()`. The 15.0.0 deprecation itself is now checked (fix round 3): `hb_font_set_face()` must be
+  declared deprecated in `hb-font.h` or `hb-deprecated.h`, as 15.2.0 declares it, or unit 47b's changed cases fail.
 - **Strata a literal reading fails.** Unit 26's `b:mid-before` duals keep 14.3.0's mid-text insertion behaviour,
   which every release keeps, so a port that also changes it loses them. Read them before calling a failed dual
   over-breadth (QA pass R2-05).

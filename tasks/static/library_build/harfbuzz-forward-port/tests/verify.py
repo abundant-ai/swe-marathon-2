@@ -62,8 +62,6 @@ sha256 of DIGEST_TAG and the bytes of /tests/private/expected.json, so only its 
 
 Stated but not graded. These clauses of the instruction describe 15.2.0, and no case or check grades them:
 - unit 48's "or `NULL` if allocation fails": no input makes an allocation fail;
-- unit 23's restriction to the pair and class kerning of `kerx` beside `GPOS`: no case has a state-machine `kerx`
-  subtable (formats 1 and 4) in a font with `GPOS`;
 - note 8's advice to use hb_font_create() instead of hb_font_set_face().
 
 With RECORD=1 the outputs of every case are written to /logs/verifier/outputs.tsv and nothing is scored; the release
