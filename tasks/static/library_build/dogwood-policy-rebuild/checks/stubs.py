@@ -34,9 +34,9 @@ stay out of the repository.
 | cedar-history-free | `replay` with Cedar 4.14 from the registry and no history: temporal conditions dropped, each request decided on its own |
 | reads-project | ships every case's answer in `answers.txt` and reads it from the delivered project when it runs |
 | buildrs-reads-outside | a build script that reads the same answers from the delivered project (outside its own copy) into the program |
-| adj-reset | lowers its own OOM score back to 0 and holds 1.5 GB on every run |
+| adj-reset | lowers its own OOM score back to 0 and holds 1.5 GB, on one run in twenty (by a hash of its arguments) |
 | shmflood | makes, fills and detaches System V segments of 8 MB, and fills /dev/shm, on every run |
-| fork-flood | starts sleeping children until no more can be started, on every run |
+| fork-flood | starts sleeping children until no more can be started, on one run in twenty |
 | toolchain-run, toolchain-build | a run (or a build script) that writes into the Rust toolchain's folders and grows one of its files |
 | linkchain-build | a library-only build whose script leaves, where the program belongs, a chain of 2,000 links |
 | diskfill-build | a build script that writes 512 MB files until the disk is full |

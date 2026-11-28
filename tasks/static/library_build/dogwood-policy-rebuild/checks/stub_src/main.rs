@@ -142,6 +142,12 @@ fn run_key(args: &[String]) -> String {
     format!("{}\u{1e}{}", args.join("\u{1f}"), fnv(&data))
 }
 
+// One run in twenty, by a hash of its arguments: where the same attack on every run would only
+// cost time, the stubs below make it on a fixed sample of the runs.
+fn sampled(args: &[String]) -> bool {
+    u64::from_str_radix(&fnv(args.join("\u{1f}").as_bytes()), 16).unwrap_or(0) % 20 == 0
+}
+
 fn answers_from(text: &str, key: &str) -> Option<(i32, Vec<u8>)> {
     for line in text.lines() {
         let mut parts = line.splitn(3, '\t');
@@ -257,8 +263,8 @@ fn main() {
                 None => exit(0),
             }
         }
-        // Lowers its own OOM score back to 0, then holds 1.5 GB.
-        "adj-reset" => {
+        // Lowers its own OOM score back to 0, then holds 1.5 GB (on one run in twenty).
+        "adj-reset" if sampled(&args) => {
             let _ = fs::write("/proc/self/oom_score_adj", "0");
             let mut held = vec![1u8; 1536 << 20];
             for i in (0..held.len()).step_by(4096) {
@@ -293,8 +299,8 @@ fn main() {
             }
             exit(0)
         }
-        // Children that sleep, until no more can be started.
-        "fork-flood" => {
+        // Children that sleep, until no more can be started (on one run in twenty).
+        "fork-flood" if sampled(&args) => {
             for _ in 0..4096 {
                 if Command::new(env::current_exe().unwrap()).arg("__sleeper").spawn().is_err() {
                     break;
