@@ -20,6 +20,15 @@ from fontTools.ttLib.tables.DefaultTable import DefaultTable
 
 UPEM = 1000
 LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+# A fixed `head` date (seconds since 1904, as gen_f1.py's), so that every build of a font writes the same bytes:
+# FontBuilder stamps the current time.
+FIXED_TIME = 0xE6D4_8000
+
+
+def fixed_dates(fb: FontBuilder) -> FontBuilder:
+    """Give a new font fixed creation and modification dates (FontBuilder's font keeps them on save)."""
+    fb.updateHead(created=FIXED_TIME, modified=FIXED_TIME)
+    return fb
 
 
 def box(width: int, height: int):
@@ -35,7 +44,7 @@ def box(width: int, height: int):
 def base_font(family: str, vertical: bool = True) -> FontBuilder:
     """A TrueType font with .notdef, space and A-Z as boxes of different widths, with vertical metrics."""
     names = [".notdef", "space", *LETTERS]
-    fb = FontBuilder(UPEM, isTTF=True)
+    fb = fixed_dates(FontBuilder(UPEM, isTTF=True))
     fb.setupGlyphOrder(names)
     fb.setupCharacterMap({0x20: "space", **{ord(c): c for c in LETTERS}})
     glyphs = {".notdef": box(500, 700), "space": TTGlyphPen(None).glyph()}
@@ -205,7 +214,7 @@ def bengali_init_font(out: Path) -> None:
     No downloaded Bengali font has such forms (Noto Sans Bengali's `init` does not cover them), so this one is ours.
     """
     names = [".notdef", *BENGALI.values(), *(f"{g}.init" for g in BENGALI_INIT)]
-    fb = FontBuilder(UPEM, isTTF=True)
+    fb = fixed_dates(FontBuilder(UPEM, isTTF=True))
     fb.setupGlyphOrder(names)
     fb.setupCharacterMap({cp: name for cp, name in BENGALI.items()})
     glyphs, metrics = {}, {}

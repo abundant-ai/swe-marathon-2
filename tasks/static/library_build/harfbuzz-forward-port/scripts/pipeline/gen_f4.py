@@ -1368,10 +1368,57 @@ U23_F6_FONTS = {
 }
 
 
+# Fix round 3 (R3-S14): the note applies only "the pair and class kerning" beside `GPOS`, and 15.2.0 skips every
+# other subtable there (format 1, contextual kerning; format 4, attachment; KerxTable::apply's is_machine_kern()).
+# A format 1 or 4 subtable after the pairs (changed: the pairs apply, the machine does not), and the same subtable
+# alone (a neighbour: nothing applies, as before), all beside `GSUB` and a `GPOS` without a kerning feature.
+U23_MACHINE_FONTS = {
+    "u23-kerx01-gsub-gpos-nokern": ("in:f0-f1", True, 1),
+    "u23-kerx04-gsub-gpos-nokern": ("in:f0-f4", True, 4),
+    "u23-kerx1-gsub-gpos-nokern": ("b:f1-alone", False, 1),
+    "u23-kerx4-gsub-gpos-nokern": ("b:f4-alone", False, 4),
+}
+
+
+def _u23_format1(gl: Glyphs) -> bytes:
+    """Contextual kerning (format 1): A, T, L and W are pushed; a V, O or Y after one of them is pushed too and kerns
+    the glyphs on the stack by the list at value index 0, which the value-index and the byte-offset readings of unit
+    25a find alike. Classes 4 (A T L W) and 5 (V O Y); states 0 start of text, 1 start of line, 2 after a push."""
+    classes = {gl.g(c): 4 for c in "ATLW"}
+    classes.update({gl.g(c): 5 for c in "VOY"})
+    entries = [(0, 0, NO_ACTION), (2, PUSH, NO_ACTION), (0, PUSH, 0)]
+    start = [0, 0, 0, 0, 1, 0]
+    rows = [start, start, [0, 0, 0, 0, 1, 2]]
+    values = [
+        -50,
+        -30,
+        END,
+        *([0] * 8),
+    ]  # room for the stack-depth check of the byte-offset reading
+    ent = [struct.pack(">HHH", *e) for e in entries]
+    tail = struct.pack(f">{len(values)}h", *values)
+    return _stx(6, classes, rows, ent, lambda off: struct.pack(">I", off), tail)
+
+
+def _u23_format4(gl: Glyphs) -> bytes:
+    """Attachment (format 4, control point coordinates): A, T, L and W are marked; a V, O or Y after one of them is
+    placed 300 units above the marked glyph's point. Classes and states as in _u23_format1."""
+    classes = {gl.g(c): 4 for c in "ATLW"}
+    classes.update({gl.g(c): 5 for c in "VOY"})
+    entries = [(0, 0, NO_ACTION), (2, MARK_GLYPH, NO_ACTION), (0, 0, 0)]
+    start = [0, 0, 0, 0, 1, 0]
+    rows = [start, start, [0, 0, 0, 0, 1, 2]]
+    data = struct.pack(">hhhh", 0, 300, 0, 0)
+    ent = [struct.pack(">HHH", *e) for e in entries]
+    return _stx(
+        6, classes, rows, ent, lambda off: struct.pack(">I", (2 << 30) | off), data
+    )
+
+
 def u23_fonts(out: Path) -> None:
     """Unit 23 with class kerning: a `kerx` format 6 subtable (16-bit values) beside `GSUB` and a `GPOS` without a
     kerning feature, its neighbours as for format 0 (synth_fonts.kerx_fonts), and a font with a format 0 subtable
-    followed by a format 6 one."""
+    followed by a format 6 one; and the fonts of U23_MACHINE_FONTS (format 1 or 4 after the pairs, or alone)."""
     gl = Glyphs()
     left = {gl.g(c): r for c, r in U23_LEFT.items()}
     right = {gl.g(c): k for c, k in U23_RIGHT.items()}
@@ -1381,6 +1428,10 @@ def u23_fonts(out: Path) -> None:
     )
     for name, (_, fea, with_f0) in U23_F6_FONTS.items():
         _save(out, name, gl, {"kerx": _kerx([f0, f6] if with_f0 else [f6])}, fea)
+    machine = {1: _kerx_sub(1, _u23_format1(gl)), 4: _kerx_sub(4, _u23_format4(gl))}
+    for name, (_, with_f0, fmt) in U23_MACHINE_FONTS.items():
+        subtables = [f0, machine[fmt]] if with_f0 else [machine[fmt]]
+        _save(out, name, gl, {"kerx": _kerx(subtables)}, U23_GSUB + U23_NOKERN)
 
 
 def _word_and_range(rng: random.Random) -> tuple[list[int], int, int]:
@@ -1476,7 +1527,7 @@ def gen_23(
     A cross-stream `kerx` subtable beside `GPOS` is left out: 15.2.0 keeps it off, and whether the note's "pair
     kerning" covers it is not clear. So is format 2, whose class values 15.1.0 reads as byte offsets (unit 25a): a
     port of this note alone would get its kerning wrong. The format 6 candidates follow the format 0 ones, so those
-    are as before.
+    are as before; the strata of formats 1 and 4 come from gen_23_late.
     """
     kinds = ("in", "in", "in", "b:gpos-kern", "b:gpos-kern", "b:no-gsub", "b:no-gpos")
     fonts = {
@@ -1518,6 +1569,29 @@ def gen_23(
         yield case("23", "cand", font, word, nb=kind, **opts)
 
 
+def gen_23_late(
+    rng: random.Random, noto: dict[str, Font], synth: Path, n: int
+) -> Iterator[dict]:
+    """Unit 23's restriction to "the pair and class kerning" (fix round 3, R3-S14), in the fonts of
+    U23_MACHINE_FONTS: `in:f0-f1` and `in:f0-f4`, the pairs followed by a format 1 or a format 4 subtable (15.2.0
+    applies the pairs and skips the subtable, so a port that runs every subtable beside `GPOS` fails), and the
+    neighbours `b:f1-alone` and `b:f4-alone`, the subtable alone (no release applies anything). cases.py generates
+    these after every other unit (LATE_UNITS), so every earlier candidate keeps its id and its unit's draw. Words,
+    directions, cluster levels and scales as for format 6."""
+    words = AAT_WORDS + ["VALLEY", "OTTAWA", "LAYOVER", "YAWL", "TAO"]
+    font_of = {label: name for name, (label, _, _) in U23_MACHINE_FONTS.items()}
+    kinds = ("in:f0-f1",) * 60 + ("in:f0-f4",) * 60
+    kinds += ("b:f1-alone",) * 40 + ("b:f4-alone",) * 40
+    for kind in kinds:
+        word = [ord(c) for c in rng.choice(words)]
+        opts: dict[str, object] = {"dir": rng.choice(("ltr", "ltr", "rtl"))}
+        if rng.random() < 0.3:
+            opts["cl"] = rng.choice((1, 2))
+        if rng.random() < 0.3:
+            opts["scale"] = rng.choice((2000, 500, 1500))
+        yield case("23", "cand", synth / f"{font_of[kind]}.ttf", word, nb=kind, **opts)
+
+
 # --------------------------------------------------------------------------------------------------------------
 
 
@@ -1543,6 +1617,9 @@ UNITS = {
     "25c": gen_25c,
     "26": gen_26,
 }
+
+# Generated after every unit of UNITS (cases.py), with ids after theirs.
+LATE_UNITS = {"23": gen_23_late}
 
 PER_UNIT = {
     "20": 900,

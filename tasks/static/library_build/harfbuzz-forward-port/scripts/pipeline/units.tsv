@@ -2,15 +2,15 @@ unit	window	release	family	commits	note
 26	A	15.0.0	F4	c14ad7c6c	AAT insertion at the end of the text
 11	A	15.0.0	F1	03c3e45df	Arabic Windows-1256 fallback on all platforms
 30	A	15.0.0	F6	efdb61f41	avar maps that repeat boundary entries
-36	A	15.0.0	F8	@stack36	saturating positions and extents (the 2026-08-12 stack)
+36	A	15.0.0	F8	@stack36	saturating glyph positions (the 2026-08-12 stack)
 33	A	15.0.0	F7	cdbe72ca8 bf93d8671	Unicode 18.0 data and scripts
 35	A	15.0.0	F7	d84e253c0	fonupa maps to UPPH
-37	A	15.0.0	F8	873dbc1e3 3c8a65ed9	overflow fixes in extents scaling, slant and emboldening
-16	A	15.0.0	F2	2994c4d0a	out-of-range glyph ids (candidate)
+37	A	15.0.0	F8	873dbc1e3 3c8a65ed9	overflow fixes in synthetic slant and emboldening of extents
+16	A	15.0.0	F2	2994c4d0a	out-of-range glyph ids
 47a	A	15.0.0	F8	ef64f7ea8 5365d272d	hb_font_set_face() resets font funcs, deprecated
 19	B	15.1.0	F3	e8a7f183f	COLR extents and marks with empty layers
 10a	B	15.1.0	F1	d0b38a793	Arabic fallback: ligatures with a missing component
-10b	B	15.1.0	F1	31e892188	Arabic fallback: marks in legacy fonts (candidate)
+10b	B	15.1.0	F1	31e892188	Arabic fallback: marks in legacy fonts
 25a	B	15.1.0	F4	88e5077a8 a92e0996d 90417543f	kerx formats 1 and 2
 25b	B	15.1.0	F4	436f067b2	kerx format 4 mark positioning
 25c	B	15.1.0	F4	ec4a38c4a	kern and mort with a non-first initial state
@@ -22,7 +22,7 @@ unit	window	release	family	commits	note
 46	B	15.1.0	F8	bd306afed	hb_face_create_or_fail() named-instance bits
 51	B	15.1.0	F8	2db1b3ab9	deserialize2 functions
 1	C	15.2.0	F1	5795f8699	Indic init after a letter or mark in the pre-context
-2	C	15.2.0	F1	0ff5835ba	USE: no space as the base of a dependent vowel (candidate)
+2	C	15.2.0	F1	0ff5835ba	USE: no space other than U+00A0 as the base of a dependent vowel
 3	C	15.2.0	F1	20b05e0df	USE word boundaries for positional forms
 4	C	15.2.0	F1	e84513664	Khmer: one Coeng Ro, first or second coeng only
 5	C	15.2.0	F1	59fa8f0c2	Hangul tone mark at text start
@@ -43,7 +43,7 @@ unit	window	release	family	commits	note
 24	C	15.2.0	F4	f346ea17a	AAT: later feature request wins
 27	C	15.2.0	F5	e079f0563	unsafe-to-break with cross-stream kerning
 28	C	15.2.0	F5	7f0fe3561	unsafe-to-break at the graphemes level (candidate)
-29	C	15.2.0	F5	8e6c16eef	archaic trailing jamo flags (candidate)
+29	C	15.2.0	F5	8e6c16eef	archaic trailing jamo flags after a syllable without a final consonant
 38	C	15.2.0	F8	f5e925cd2 ec4f0d9dd	extents round outward after scaling
 39	C	15.2.0	F8	46ab0d095	empty glyphs have zero extents
 40a	C	15.2.0	F8	b14a94e52	OS/2 optical size in points

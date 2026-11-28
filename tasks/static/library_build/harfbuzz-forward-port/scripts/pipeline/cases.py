@@ -1,4 +1,4 @@
-"""Generate candidate cases per unit for the sweep (step 3, window C first families).
+"""Generate candidate cases per unit for the sweep: the spike's generators below and the family modules (gen_*.py).
 
 Runs inside the pipeline image: `/opt/py/bin/python -I /pipe/cases.py OUT_DIR SEED [PER_UNIT]`. It reads the
 downloaded fonts with fontTools, which is why it never runs on the host. Each candidate is only a candidate:
@@ -448,26 +448,35 @@ def _call_module_gen(
     return gen(rng, noto, SYNTH, n)
 
 
+Generators = dict[str, Callable[[random.Random, int], Iterator[dict]]]
+
+
 def module_units(
     noto: dict[str, Font],
-) -> tuple[dict[str, Callable[[random.Random, int], Iterator[dict]]], dict[str, int]]:
-    """Generators from the family modules (`gen_*.py` beside this file), and their per-unit candidate counts."""
-    units: dict[str, Callable[[random.Random, int], Iterator[dict]]] = {}
+) -> tuple[Generators, dict[str, int], Generators]:
+    """Generators from the family modules (`gen_*.py` beside this file), their per-unit candidate counts, and the
+    late generators (LATE_UNITS: candidates added after a sweep, generated after every other unit)."""
+    units: Generators = {}
+    late: Generators = {}
     counts: dict[str, int] = {}
     here = Path(__file__).resolve().parent
     for path in sorted(here.glob("gen_*.py")):
         mod = importlib.import_module(path.stem)
         for unit, gen in getattr(mod, "UNITS", {}).items():
             units[unit] = functools.partial(_call_module_gen, gen, noto)
+        for unit, gen in getattr(mod, "LATE_UNITS", {}).items():
+            late[unit] = functools.partial(_call_module_gen, gen, noto)
         counts.update(getattr(mod, "PER_UNIT", {}))
-    return units, counts
+    return units, counts, late
 
 
 def main() -> None:
     """cases.py OUT_DIR SEED [PER_UNIT] [UNIT,UNIT,...]
 
     Each unit draws from its own random stream (seed and unit id), so changing one generator leaves every other
-    unit's candidates as they were. Shaping candidates go to cases.tsv, API candidates to <driver>.tsv.
+    unit's candidates as they were. The late generators (LATE_UNITS) run after all of them, each from a stream of its
+    own (seed, unit, "late"), so the candidates they add take ids after every earlier one and move no earlier id.
+    Shaping candidates go to cases.tsv, API candidates to <driver>.tsv.
     """
     out = Path(sys.argv[1])
     seed = int(sys.argv[2])
@@ -476,16 +485,20 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
     noto = {p.stem: Font(p) for p in sorted(NOTO.glob("*.[ot]tf"))}
     gens = builtin_units(noto)
-    extra, counts = module_units(noto)
+    extra, counts, late = module_units(noto)
     gens.update(extra)
+    streams = [(unit, gen, f"{seed}:{unit}") for unit, gen in sorted(gens.items())]
+    streams += [
+        (unit, gen, f"{seed}:{unit}:late") for unit, gen in sorted(late.items())
+    ]
     n = 0
     files: dict[str, object] = {}
     per_unit_count: dict[str, int] = {}
     with (out / "meta.jsonl").open("w") as meta:
-        for unit, gen in sorted(gens.items()):
+        for unit, gen, stream in streams:
             if only and unit not in only:
                 continue
-            rng = random.Random(f"{seed}:{unit}")
+            rng = random.Random(stream)
             for c in gen(rng, counts.get(unit, per_unit)):
                 n += 1
                 c["id"] = f"c{n:06d}"

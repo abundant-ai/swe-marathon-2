@@ -29,6 +29,7 @@ from fontTools.ttLib.tables import _k_e_r_n
 from fontTools.ttLib.tables._g_l_y_f import Glyph, GlyphComponent
 from fontTools.ttLib.tables.DefaultTable import DefaultTable
 from fontTools.ttLib.tables.TupleVariation import TupleVariation
+from synth_fonts import fixed_dates
 
 I32_MAX = 2**31 - 1
 I32_MIN = -(2**31)
@@ -82,7 +83,7 @@ def ttf(
     desc: int = -224,
 ) -> FontBuilder:
     """A TrueType font. `metrics` maps glyph name to (advance, left side bearing)."""
-    fb = FontBuilder(upem, isTTF=True)
+    fb = fixed_dates(FontBuilder(upem, isTTF=True))
     fb.setupGlyphOrder(order)
     fb.setupCharacterMap(cmap)
     fb.setupGlyf(glyphs)
@@ -144,7 +145,7 @@ def png(width: int, height: int, seed: int) -> bytes:
 
 
 # --------------------------------------------------------------------------------------------------------------
-# Unit 36: positions and extents saturate
+# Unit 36: glyph positions saturate
 # --------------------------------------------------------------------------------------------------------------
 
 U36_LETTERS = "ABCDEFGHIJKLMN"
@@ -372,7 +373,7 @@ def u36_classify(sums: list[list[int]]) -> str:
 def gen_36(
     rng: random.Random, noto: dict[str, Font], synth: Path, n: int
 ) -> Iterator[dict]:
-    """Unit 36: glyph positions and extents saturate instead of overflowing.
+    """Unit 36: glyph positions saturate instead of overflowing (the note names positions only).
 
     Inside: a position whose 14.3.0 sum overflows 32 bits (GPOS single and pair adjustments added to the advance,
     a mark offset minus the base advance, two placements on one glyph, `kern` and `kerx` pairs), every scaled term
@@ -693,7 +694,7 @@ def u38_fonts(out: Path) -> None:
     fb.save(str(out / "u38-var.ttf"))
 
     cff_names = [".notdef", "space", *U38_BOXES]
-    fbc = FontBuilder(1024, isTTF=False)
+    fbc = fixed_dates(FontBuilder(1024, isTTF=False))
     fbc.setupGlyphOrder(cff_names)
     fbc.setupCharacterMap(cmap)
     charstrings = {}
@@ -872,7 +873,7 @@ def u39_fonts(out: Path) -> None:
     fb = ttf("u39-empty", names, cmap, glyphs, metrics)
     fb.save(str(out / "u39-empty.ttf"))
 
-    fbc = FontBuilder(1024, isTTF=False)
+    fbc = fixed_dates(FontBuilder(1024, isTTF=False))
     cnames = [".notdef", "space", "nothing", "boxA", "boxB", "hline"]
     fbc.setupGlyphOrder(cnames)
     fbc.setupCharacterMap(
@@ -1733,9 +1734,10 @@ def gen_33(
     new right-to-left letters (guessed direction, `in:rtl`), and U+221D in right-to-left text with a font that has
     U+1DB10 (`in:mirror`). Boundaries: `b:old` (code points assigned before 18.0 next to new ones; shaping with old
     marks and old right-to-left letters), `b:unassigned` (still unassigned next to new ones),
-    `b:reserved-in-new-block` (unassigned code points inside blocks new in 18.0). New characters of the Indic and
-    USE scripts are left out of shaping (unit 34 changes their shaping in 15.1.0), and so are variation selectors
-    (unit 15).
+    `b:reserved-in-new-block` (unassigned code points inside blocks new in 18.0). This generator leaves new
+    characters of the Indic and USE scripts out of shaping (unit 34 changes their shaping in 15.1.0), and variation
+    selectors (unit 15); a candidate of another unit's generator can still be attributed to 33 when only the
+    regenerated tables explain its change (unit 34's U+11DF0 after a Bengali syllable, whose Indic category is new).
 
     After the main loop (so its candidates are as before):
     - `in:ucd-pcun`: `ucd` on Proto-Cuneiform code points, often with the new Cuneiform numerals around them
@@ -1744,13 +1746,19 @@ def gen_33(
     - `in:consts` (probe hbapi33, drv "api33"): the constants HB_SCRIPT_JURCHEN, HB_SCRIPT_PROTO_CUNEIFORM and
       HB_SCRIPT_SEAL against hb_script_from_string() of script names. A tree without the constants cannot compile
       the probe and fails these cases only.
-    - `in:use`: text in one of the three scripts (script set, or guessed from the text) in u33-use, which has `pres`
-      under their tags: they now go through the Universal Shaping Engine, which applies `pres`. Neighbours:
-      `b:use-dflt-font`, the same in u33-use-dflt (a font designed for DFLT keeps the default shaper);
-      `b:use-old-script`, Cuneiform (its old signs and its numerals new in 18.0) and Tangut in u33-use, which keep
-      the default shaper.
+    - `in:use-jurc`, `in:use-pcun`, `in:use-seal` (one label per script since fix round 3; c4's candidates carry
+      `in:use` for all three, and classify.label() names their script): text in one of the three scripts (script
+      set, or guessed from the text) in u33-use, which has `pres` under their tags: they now go through the
+      Universal Shaping Engine, which applies `pres`. Neighbours: `b:use-dflt-font-<script>`, the same in
+      u33-use-dflt (a font designed for DFLT keeps the default shaper); `b:use-old-script`, Cuneiform (its old signs
+      and its numerals new in 18.0) and Tangut in u33-use, which keep the default shaper.
     - `in:baseline` (hbmeta `scriptbase`): the dominant horizontal baseline of lists of scripts holding Jurchen or
-      Seal, now ideographic (`icfb`). Neighbour `b:baseline-other`: lists of Proto-Cuneiform and old scripts only.
+      Seal (exactly one of them), now the ideographic one the tree gives Han and Tangut (`icfb`). Neighbour
+      `b:baseline-other`: lists of Proto-Cuneiform and old scripts only.
+
+    classify.py draws unit 33 evenly over the strata its note names (note_strata.py): the script values of the three
+    scripts, the new marks, right-to-left letters and mirroring pair, the routing of each script, the baseline of
+    each of Jurchen and Seal, and the constants.
     """
     sets = u33_sets()
     font = synth / "u33-new.ttf"
@@ -1859,7 +1867,7 @@ def gen_33(
             "cand",
             dflt if kind == "b:use-dflt-font" else use,
             text,
-            nb=kind,
+            nb=kind if kind == "b:use-old-script" else f"{kind}-{script.lower()}",
             **opts,
         )
     # The dominant baseline.

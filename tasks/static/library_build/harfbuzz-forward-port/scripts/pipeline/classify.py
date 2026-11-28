@@ -25,7 +25,8 @@ A candidate is
 
 The selection takes each input once (exact repeats, same driver, font, face, options and text, would weigh one
 behaviour twice), and draws each unit's changed cases and duals from a random stream of their own, so a change to
-one unit's candidates leaves every other unit's draw as it was.
+one unit's candidates leaves every other unit's draw as it was. The units in EVEN draw their changed cases evenly
+over the strata their note names (note_strata.py); the others keep the draw that made c4.
 """
 
 from __future__ import annotations
@@ -34,8 +35,13 @@ import argparse
 import hashlib
 import json
 import random
+import sys
 from collections import Counter, defaultdict
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import note_strata
 
 RELEASES = ("14.3.0", "15.0.0", "15.1.0", "15.2.0")
 WINDOW_INDEX = {"A": 1, "B": 2, "C": 3}
@@ -45,8 +51,15 @@ ADDERS = {"33": "fwd-33"}  # units attributed by adding their change to the base
 # format 1 history (an eight-slot ring that lists walk without popping, reset ignored), which neither the 15.1.0
 # note nor the shipped `kerx` digest describes.
 PARTIALS = {"25a-hist": "25a"}
-# The fewest changed cases a named part of a unit's condition (`in:<part>`) gets in the selection.
+# The fewest changed cases a named part of a unit's condition (`in:<part>`) gets in the selection (units not in EVEN).
 MIN_PART = 3
+# Units whose changed cases are drawn evenly over the strata their note names (note_strata.STRATA): round robin over
+# the strata in the note's order, and inside a stratum over its generator labels, then the rest of the unit's draw
+# if the strata run out. Fix round 3 (R3-M5, R3-S14) put here every unit where a named stratum had fewer than half
+# of an even share of c4's draw: 13 (Khmer 3 of 60), 33 (Seal's routing 0), 23 (pairs and classes 9 of 60),
+# 3 (spaces 7), 19 (extents 7), 35 (the reverse mapping 12), 37 (slant 12) and 40b (STAT 10). The named strata of
+# 49 (the NULL pointers the declaration allows) are clauses, not a split of its cases, and stay as drawn.
+EVEN = {"3", "13", "19", "23", "33", "35", "37", "40b"}
 # Labels of the spike's generators that mean "inside the stated condition" (newer generators use "in", or
 # "in:<stratum>" where the generator knows which part of the condition a candidate exercises).
 LEGACY_INSIDE = {
@@ -69,6 +82,44 @@ def inside(c: dict) -> bool:
 def left_out(c: dict) -> bool:
     """Candidates a generator marks `x:...`: swept for the record, never graded either way."""
     return c.get("nb", "").startswith("x:")
+
+
+def label(c: dict) -> str:
+    """The candidate's label, with unit 33's routing labels named per script (`in:use-seal`, `b:use-dflt-font-jurc`).
+
+    gen_f8a.py writes the script into those labels since fix round 3; candidates swept before (c4) carry one label for
+    the three scripts, and get the script of their `script=` option or text here."""
+    nb = c.get("nb", "")
+    if c["unit"] == "33" and nb in ("in:use", "b:use-dflt-font"):
+        script = note_strata.script_of_33(c)
+        return f"{nb}-{script}" if script else nb
+    return nb
+
+
+def even_draw(unit: str, items: list[dict], total: int) -> list[dict]:
+    """At most `total` of the unit's shuffled changed cases, evenly over its note's strata (round robin in the note's
+    order, and inside a stratum over its labels), then the rest in their order when the strata run out."""
+    names = note_strata.NOTE_STRATA[unit]
+    pools: dict[str, dict[str, list[dict]]] = {s: defaultdict(list) for s in names}
+    for c in items:
+        s = note_strata.stratum(unit, c) if c["unit"] == unit else None
+        if s in pools:
+            pools[s][label(c)].append(c)
+    turn = {s: sorted(labels) for s, labels in pools.items()}
+    nxt = dict.fromkeys(names, 0)
+    chosen: list[dict] = []
+    while len(chosen) < total and any(turn.values()):
+        for s in names:
+            if len(chosen) >= total or not turn[s]:
+                continue
+            lab = turn[s][nxt[s] % len(turn[s])]
+            chosen.append(pools[s][lab].pop(0))
+            if not pools[s][lab]:
+                turn[s].remove(lab)
+            else:
+                nxt[s] += 1
+    taken = {id(c) for c in chosen}
+    return chosen + [c for c in items if id(c) not in taken][: total - len(chosen)]
 
 
 def relative_fonts(text: str) -> str:
@@ -265,10 +316,11 @@ def select(
 
     Each input counts once: exact repeats are dropped before the draw (the first candidate of an input stays), for
     the changed cases and the duals of every unit and for the broad cases. Every unit draws from random streams of
-    its own (the seed and the unit), so one unit's candidates do not move another unit's draw. Each part of a unit's
-    condition that a generator names (`in:<part>`) gets at least MIN_PART changed cases, when it has that many;
-    the rest are drawn at random from the whole unit. Units with fewer than `floor` distinct changed cases are not
-    graded; they are returned with the reason.
+    its own (the seed and the unit), so one unit's candidates do not move another unit's draw. A unit in EVEN takes
+    its changed cases evenly over the strata its note names (even_draw). In the others, each part of the unit's
+    condition that a generator names (`in:<part>`) gets at least MIN_PART changed cases, when it has that many, and
+    the rest are drawn at random from the whole unit. Duals are spread over the unit's boundary labels (label()).
+    Units with fewer than `floor` distinct changed cases are not graded; they are returned with the reason.
     """
     changed: dict[str, list[dict]] = defaultdict(list)
     held_rows: dict[str, list[dict]] = defaultdict(list)
@@ -287,7 +339,7 @@ def select(
     for u, items in held_rows.items():
         strata: dict[str, list[dict]] = defaultdict(list)
         for c in distinct(items):
-            strata[c["nb"]].append(c)
+            strata[label(c)].append(c)
         held[u] = strata
     cut = {
         u: f"{len(changed.get(u, []))} attributable changed cases inside the stated condition"
@@ -300,6 +352,9 @@ def select(
         if u in cut:
             continue
         random.Random(f"{seed}:{u}:changed").shuffle(items)
+        if u in EVEN:
+            chosen += [("changed", c) for c in even_draw(u, items, per_unit)]
+            continue
         parts: dict[str, list[dict]] = defaultdict(list)
         for c in items:
             if c["unit"] == u and c.get("nb", "").startswith("in:"):
@@ -335,7 +390,7 @@ def select(
                 "opts": relative_fonts(c["opts"]),
                 "text": ",".join(f"{v:X}" for v in c["text"]),
                 "gold": c["gold"],
-                "nb": c.get("nb", ""),
+                "nb": label(c),
             }
         )
     return out, cut
@@ -361,9 +416,18 @@ def main() -> None:
     p.add_argument(
         "--cut-to", type=Path, help="write the units not graded, with reasons, here"
     )
+    p.add_argument(
+        "--rows-from",
+        type=Path,
+        help="draw from these classified rows (an earlier --rows-to) instead of classifying RUNS and META again",
+    )
     args = p.parse_args()
     units = load_units(args.units)
-    rows, stats = classify(args.runs, args.meta, units, args.reverts)
+    if args.rows_from:
+        rows = [json.loads(x) for x in args.rows_from.read_text().splitlines() if x]
+        stats = Counter(c["class"] for c in rows)
+    else:
+        rows, stats = classify(args.runs, args.meta, units, args.reverts)
     report = {"classes": dict(stats), "yield": yields(rows)}
     print(json.dumps(report, indent=1))
     if args.rows_to:

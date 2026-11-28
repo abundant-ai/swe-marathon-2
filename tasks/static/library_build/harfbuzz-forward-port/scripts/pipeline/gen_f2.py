@@ -30,7 +30,7 @@ from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont, newTable
 from fontTools.ttLib.tables import _k_e_r_n
 from fontTools.ttLib.tables.TupleVariation import TupleVariation
-from synth_fonts import add_raw_table, kerx_format0
+from synth_fonts import add_raw_table, fixed_dates, kerx_format0
 
 UPEM = 1000
 LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -67,7 +67,7 @@ def _builder(
     vertical: bool = False,
 ) -> FontBuilder:
     """A TrueType font from (name, advance, shape) triples in glyph order; shape "empty" has no outline."""
-    fb = FontBuilder(UPEM, isTTF=True)
+    fb = fixed_dates(FontBuilder(UPEM, isTTF=True))
     fb.setupGlyphOrder([g[0] for g in glyphs])
     fb.setupCharacterMap(cmap)
     fb.setupGlyf({name: _outline(shape, adv) for name, adv, shape in glyphs})
