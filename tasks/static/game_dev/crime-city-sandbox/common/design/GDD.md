@@ -177,8 +177,8 @@ Menus and the phone use Godot's `ui_up ui_down ui_left ui_right ui_accept ui_can
   `sprint` held while running sprints. `move_*` and `look_*` act on foot; `accelerate`, `brake`,
   `steer_*` and `handbrake` act in vehicles. `handbrake` brakes the rear wheels: held alone, it
   slows a car at 2-6 m/s² (on level dry asphalt, from 40 km/h, over its first second).
-- **IN-3** An action pressed in physics tick t takes effect in tick t. QA's bots press actions
-  before each tick runs.
+- **IN-3** An action pressed in physics tick t takes effect in tick t (a move pressed from standing
+  moves the player at least 1 mm in that tick). QA's bots press actions before each tick runs.
 - **CM-1** The camera is a third-person camera behind and above the player: 2.5-6.0 m from the
   player's head on foot (nearer only where a wall pulls it in, CM-4) and 5.0-10.0 m from the
   vehicle's centre (its position) when driving, and the player (the
@@ -319,7 +319,8 @@ strip have one).
   police officer acts by the alert level (AL-9, CB-10). This is the crime `vehicle_theft`
   (chapter 9).
 - **VH-9** The motorbike leans into turns: at least 10 degrees of roll when cornering at 2 m/s² or
-  more of lateral acceleration. An impact of Δv 40 km/h or more throws the rider off (FT-9).
+  more of lateral acceleration (it does at 15 km/h on full lock; the roll is the motorbike's own,
+  its root node's). An impact of Δv 40 km/h or more throws the rider off (FT-9).
 - **VH-10** Boats: `speedboat` (0-40 km/h in 3.0-6.0 s, top 70-90 km/h) and `fishing_boat` (0-20
   km/h in 3.0-8.0 s, top 30-45 km/h). A boat floats with its waterline (metadata `waterline_m`,
   the waterline's height in the boat's own space) within 0.50 m of the surface (within 0.25 m at
@@ -394,7 +395,9 @@ shapes, each taken as the box its shape fills (in the shape's own axes).
   travel entering the band within 15 m).
 - **TR-11** Drivers yield to people on crosswalks: no NPC vehicle hits a person on a crosswalk (its
   body comes within 0.3 m of the person's position).
-- **TR-12** NPC vehicles stop for anything in their lane (a stopped vehicle, a person, an object):
+- **TR-12** NPC vehicles stop for anything in their lane (a stopped vehicle, a person, an object),
+  coming to a stand behind it within 40 m of it and waiting there while it stays (NPC drivers do
+  not honk it out of the way):
   no NPC vehicle hits a stationary obstacle, and NPC vehicles collide with each other at most 0.02
   times per vehicle per minute. Two vehicles collide when their bodies start touching, at any
   speed; each such contact counts once for each of the two, the same two count again only after
@@ -506,7 +509,8 @@ its head bone to any part of the player (or the player's vehicle) within its sig
 moment. Gunshots are also heard: anyone within 40 m witnesses `shots_fired` without a clear line.
 Sight is blocked by the static world (buildings, walls, terrain, props) and by vehicles, not by
 people; distances are from the witness's `Head` bone to the nearest point of the player's body or
-of the vehicle the player is in.
+of the vehicle the player is in. Nobody outside a building sees a player inside it (in one of its
+rooms), not even through the open doorway.
 
 What one crime is: `shots_fired` is one crime per burst (rounds fired less than 3 s apart);
 `assault` and `assault_police` are one crime per victim while the player's hits on that victim come
@@ -538,7 +542,7 @@ last hit before the `died` event.
 - **AL-1** Every crime in the table emits a `crime` event with its type and the ids of its
   witnesses, witnessed or not (an empty list when nobody witnessed it).
 - **AL-2** A crime seen by a police officer raises the alert level within 1.0 s. A crime seen only
-  by other witnesses is phoned in: the level rises 10 s (within 1 s) after the crime if at least one
+  by other witnesses is phoned in: the level rises 10 to 11 s after the crime if at least one
   of those witnesses is still alive then (no `died` event for it by then).
 - **AL-3** A crime nobody witnesses never raises the level.
 - **AL-4** A witnessed crime sets the level to the higher of the current level and the crime's
@@ -572,7 +576,8 @@ last hit before the `died` event.
   directions, are what covers the carriageway; "ahead" is by road from the player's lane in the
   direction it faces.
 - **AL-9** Arrest: while the level is 1 or 2, a player on foot or in a vehicle stopped below 1 km/h
-  with a police officer within 2.0 m for 3.0 s is arrested (event `arrested`). The player comes back
+  with a police officer within 2.0 m for 3.0 s is arrested (event `arrested`, within 0.5 s after
+  those 3.0 s). The player comes back
   at the nearest police station's respawn point within 10 s, at level 0, having lost every weapon
   except fists and paid a $500 fine (or all their money if they have less). Distances are
   horizontal, from the officer's position to the player's. Coming back is a `teleport` and a
@@ -584,7 +589,8 @@ last hit before the `died` event.
   player within 2 m of its respawn point.
 - **AL-11** Escape: the search zone is centred where a unit last saw the player, or where the crime
   happened if no unit has seen the player yet. The level drops to 0 only once the player has stayed
-  outside the zone and out of every unit's sight for the cooling-off time; being seen re-centres the
+  outside the zone and out of every unit's sight for the cooling-off time (and within 3 s after
+  it); being seen re-centres the
   zone and restarts the time. The level never drops in any other way except arrest and death.
 - **AL-12** At level 0 police leave the player alone: no police unit keeps moving towards the
   player for more than 10 s, and no officer stays within 5 m of the player for more than 5 s. This
@@ -704,7 +710,11 @@ a `surface` tag (chapter 17) so QA can tell what a probe hits.
 - **WD-3** Buildings: every parcel zoned commercial, residential, civic or industrial has one
   building (tagged `building`) whose roof is at `base_m + height_m` within 0.5 m over at least 95%
   of its footprint, and no building surface lies outside its parcel. Plazas, parks and parking lots
-  are open ground at `base_m` within 0.05 m (tagged `plaza`, `park`, `parking`).
+  are open ground at `base_m` within 0.05 m (tagged `plaza`, `park`, `parking`). These heights and
+  tags (WD-1 to WD-3) are read from above: straight down onto a lane centre, a sidewalk ring's centre
+  line, a crosswalk band, or a plaza, park or parking lot, the first thing of the static world met is
+  that surface. So lamp posts, signal poles, trees and street furniture stand beside those lines, not
+  on them, or have no collider on the static world's layer.
 - **WD-4** Interiors: each door is an opening at least as wide and high as the plan says; rooms are
   empty from the floor (at `floor_m` within 0.10 m, tagged `interior`) to at least 0.10 m under
   `ceiling_m`; connected rooms have openings at least 1.2 m wide (1.0 m above the floor).
@@ -801,7 +811,8 @@ find items by that text.
   that slot loadable with that state; a kill during a save leaves the slot's previous save loadable.
 - **SV-5** A damaged save file does not crash the game: loading it shows "Slot n is damaged" (the
   `load` command answers `{"ok": false, "error": "Slot n is damaged"}`), the game stays
-  responsive, and other slots still load.
+  responsive, and other slots still load. Each slot keeps its own files: a save writes nothing
+  another slot needs, and writes it in the tick it is asked for.
 - **SV-6** `--save-dir=DIR` keeps saves in DIR (default `user://saves`).
 
 ## 15. Online play
@@ -927,7 +938,8 @@ archetype), `reckless` drives that way, and `idle` holds the vehicle still.
   unknown commands or bad arguments. Arguments arrive from JSON, so numbers may be floats: accept
   `12.0` wherever an id or an integer is expected.
 - **AC-3** Every command does what the table says, immediately (within the same tick, except that
-  `world.reset` and `load` may take up to 3 s). `player.spawn`, `vehicle.spawn`, `npc.spawn` and
+  `world.reset` and `load` may take up to 3 s; `load` restores the player's state at once, only
+  the world around it may take longer). `player.spawn`, `vehicle.spawn`, `npc.spawn` and
   `prop.spawn` answer with the entity's id: `{"ok": true, "id": 42}`.
 
 ### Entities
@@ -1009,10 +1021,14 @@ archetype), `reckless` drives that way, and `idle` holds the vehicle still.
 - **AC-15** Game logic advances only with physics ticks at 60 Hz and never reads the wall clock.
 - **AC-16** All randomness comes from the variation number: the same variation gives the same
   starting population (every entity's kind, archetype and position, in creation order, at the first
-  tick after `world.reset`), and a different variation a different one.
+  tick after `world.reset`), and a different variation a different one. Starting with
+  `--variation=N` is the same as a `world.reset` with variation N: one tick after the game first
+  answers, every entity, the player included, has the kind, archetype, position and creation order
+  it has in the tick a `world.reset` of N runs in.
 - **AC-17** Runs replay: with the same plan files, variation and input timeline, the game does the
   same thing tick for tick, however fast or slow the engine is driven (`--fixed-fps 60` with the
-  QA kit pacing it). TODO(panel): exact replay, or replay within a small position tolerance.
+  QA kit pacing it). Replay is exact: every position, bone and metadata value the game exposes,
+  and every event with its tick, is identical in each run.
 
 ### The QA kit's telemetry
 

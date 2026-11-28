@@ -5,7 +5,8 @@ and coverage map of notes/PHASE1-PLAN.md, and fails when:
 - a GDD rule has no coverage row, or more than one;
 - a coverage row names a rule the GDD does not have;
 - a row names no assertion, or an assertion of a template missing from the catalog;
-- a row's kind (P, R, G, I) is not the kind of one of the templates it names;
+- a row's kind (P, R, G, I) is not the kind of one of the templates it names (an R row may
+  name a template that also has shipped playtests);
 - a catalog template is named by no row.
 
 Usage: python scripts/check_coverage.py [--gdd PATH] [--plan PATH]
@@ -66,7 +67,8 @@ def problems(rules, catalog, rows):
                 continue
             used.add(template)
             kinds.add(catalog[template])
-        if row["kind"] not in kinds:
+        # a template with shipped playtests may also have hidden-only ones (R)
+        if row["kind"] not in kinds and not (row["kind"] == "R" and "P" in kinds):
             out.append(
                 f"{rule}: kind {row['kind']} but its templates are {sorted(kinds)}"
             )

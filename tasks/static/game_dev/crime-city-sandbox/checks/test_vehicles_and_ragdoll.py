@@ -457,6 +457,11 @@ def test_explosion_timing_and_blast() -> None:
     assert good.ok is True and good.measured["seconds"] == 10.0
     assert outcome(framed(burning(180)), "explosion", args).ok is False
     assert outcome(framed(burning(600, wreck=0.9)), "explosion", args).ok is False
+    # timed from the tick of the command that set it burning, not from the first marked frame
+    late = record(burning(480), {"a": 2, "b": 899})
+    assert outcome(late, "explosion", args).ok is False
+    since = outcome(late, "explosion", {**args, "since": {"step": 0, "index": 0}})
+    assert since.ok is True and since.measured["seconds"] == 8.0
     harm = {"from": "a", "to": "b", **IDF, "what": "harm", "tol": 0.1}
     o = outcome(framed(burning(600)), "blast", harm)
     assert o.ok is True and o.measured["expected_loss"] == 50.0

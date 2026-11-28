@@ -85,39 +85,39 @@ instances drawn from it; **R** a release-only template (tests a stated rule; no 
 | `people.locomotion` | A | P | walk, run, sprint, crouch, turns, camera |
 | `people.jump_climb_vault` | A | P | walls 1.0-2.4 m, barriers 0.5-1.0 m, a wall behind the camera |
 | `people.swim` | A | P | water edge, swim, ladder and beach exits |
-| `people.fall_ragdoll` | A | P | tower drops, get-up |
-| `people.vehicle_entry` | A | P | driver and passenger seats, driving camera |
+| `people.fall_ragdoll` | A | R | tower drops, get-up |
+| `people.vehicle_entry` | A | R | driver and passenger seats, driving camera |
 | `people.census` | A | P | district and hour sweeps around the player |
 | `people.switch_lead` | A | P | safehouse menu, switch |
 | `vehicle.handling` | B | P | proving runs per model, dry and wet |
-| `vehicle.crash` | B | P | barrier rams, fire, explosion |
+| `vehicle.crash` | B | R | barrier rams, fire, explosion |
 | `vehicle.carjack` | B | P | NPC-driven car, interact at the door |
 | `vehicle.motorbike` | B | P | cornering and a crash |
 | `vehicle.boats` | B | P | water runs and a beaching |
 | `vehicle.ferry` | B | P | timetable, boarding, crossing |
 | `traffic.intersection_watch` | C | P | three minutes at a signalised junction |
 | `traffic.stop_junction` | C | P | three minutes at an all-way stop |
-| `traffic.obstacle` | C | P | an object placed in a lane |
-| `traffic.speed` | C | P | NPC speeds on long edges |
-| `traffic.panic_horn` | C | P | gunfire, sidewalk driving, the horn |
+| `traffic.obstacle` | C | R | an object placed in a lane |
+| `traffic.speed` | C | R | NPC speeds on long edges |
+| `traffic.panic_horn` | C | R | gunfire, sidewalk driving, the horn |
 | `traffic.steady` | C | R | five minutes of steady conditions |
 | `traffic.density_profile` | C | R | districts x hours x clear/rain |
 | `combat.weapons` | D | P | firing range per weapon |
-| `combat.lock_on` | D | P | targets at 15 m |
+| `combat.lock_on` | D | R | targets at 15 m |
 | `combat.cover_firefight` | D | P | open phase, cover phase, fight, wall shots |
-| `combat.armour` | D | P | hits with and without armour |
-| `combat.crew_hostility` | D | P | aiming inside a turf, attacking a member |
+| `combat.armour` | D | R | hits with and without armour |
+| `combat.crew_hostility` | D | R | aiming inside a turf, attacking a member |
 | `combat.police_force` | D | R | police at levels 1-2 and 3+ |
 | `alert.red_light` | E | P | witnessed red light (6 of 8 hidden draws) |
 | `alert.unwitnessed` | E | R | the same crimes with no witness |
-| `alert.phone_in` | E | P | civilian-only witness, witness killed |
+| `alert.phone_in` | E | R | civilian-only witness, witness killed |
 | `alert.crime_table` | E | P | each crime type, escalation |
 | `alert.sight_range` | E | R | crimes just inside and outside the range, by weather and hour |
 | `alert.response_levels` | E | R | levels 2-5 reached by crimes |
-| `alert.roadblock` | E | P | level 3 and a drive |
-| `alert.arrest` | E | P | level 1, standing still near an officer |
-| `alert.death` | E | P | death during an alert |
-| `alert.escape` | E | P | breaking sight, leaving the zone |
+| `alert.roadblock` | E | R | level 3 and a drive |
+| `alert.arrest` | E | R | level 1, standing still near an officer |
+| `alert.death` | E | R | death during an alert |
+| `alert.escape` | E | R | breaking sight, leaving the zone |
 | `alert.ignore_at_zero` | E | R | officers near a player at level 0 |
 | `mission.delivery` | F | P | D1 pass and timeout; D2 and destroyed cargo hidden |
 | `mission.chase` | F | P | C1; C2 hidden |
@@ -127,13 +127,13 @@ instances drawn from it; **R** a release-only template (tests a stated rule; no 
 | `economy.shops` | G | P | buy, refuse, notices |
 | `economy.outfits` | G | P | buy and wear |
 | `economy.garage` | G | P | store, retrieve, capacity, repair |
-| `world.plan_compliance` | H | P | ray probes over every plan element |
+| `world.plan_compliance` | H | R | ray probes over every plan element |
 | `world.plan_swap` | H | R | the alternative Downtown plan |
-| `world.same_start` | H | P | resets with equal and different variations |
+| `world.same_start` | H | R | resets with equal and different variations |
 | `world.replay` | H | P | one input timeline at two paces |
 | `world.links` | H | P | highway portals and the ferry's map change |
 | `world.clock_lights` | I | P | clock rate, lamps, sun |
-| `world.weather` | I | P | the four weathers |
+| `world.weather` | I | R | the four weathers |
 | `ui.hud` | J | P | HUD widgets against state |
 | `ui.minimap` | J | P | icons, route, search zone |
 | `ui.phone` | J | P | apps through `ui_*` |
@@ -171,62 +171,62 @@ row, a row names no assertion, or an assertion's template is not in the catalog.
 | AR-5 | who is armed | `people.census: armed` | P | unarmed enforcer or armed civilian |
 | IN-1 | the 28 actions with bindings | `gate.static: inputmap` | G | an action or binding missing |
 | IN-2 | strength gaits, mode actions, handbrake | `people.locomotion: gait_select`, `people.vehicle_entry: drive_actions`, `vehicle.handling: handbrake` | P | half strength runs, vehicles ignore their actions, handbrake outside 2-6 m/s² |
-| IN-3 | input acts in its tick | `people.locomotion: same_tick` | P | movement starts a tick late |
+| IN-3 | input acts in its tick | `people.locomotion: same_tick` | R | movement starts a tick late |
 | CM-1 | camera distance and framing | `people.locomotion: camera_frame`, `people.vehicle_entry: camera_vehicle` | P | camera too near or far, player off centre |
 | CM-2 | look rates and tilt | `people.locomotion: look_rates` | P | rate or tilt out of band |
 | CM-3 | camera-relative movement | `people.locomotion: camera_relative` | P | movement not along the camera |
 | CM-4 | camera never in walls | `people.jump_climb_vault: camera_clear` | P | head-to-camera segment hits static geometry |
-| CM-5 | lock-on | `combat.lock_on: lock_nearest`, `combat.lock_on: lock_hostile` | P | no lock, the wrong person, target off centre, aim off the Chest |
+| CM-5 | lock-on | `combat.lock_on: lock_nearest`, `combat.lock_on: lock_hostile` | R | no lock, the wrong person, target off centre, aim off the Chest |
 | FT-1 | paces | `people.locomotion: paces` | P | a pace out of band |
-| FT-2 | planted feet | `people.locomotion: alternation`, `people.locomotion: foot_slide` | P | sliding or non-alternating feet |
+| FT-2 | planted feet | `people.locomotion: alternation`, `people.locomotion: foot_slide` | R | sliding or non-alternating feet |
 | FT-3 | jump | `people.jump_climb_vault: jump` | P | rise or air time out of band |
 | FT-4 | climbing | `people.jump_climb_vault: climb_low`, `people.jump_climb_vault: climb_high` | P | not on top in time, hand far, penetration |
 | FT-5 | vaulting | `people.jump_climb_vault: vault` | P | too slow, too low, penetration |
-| FT-6 | crouch | `people.locomotion: crouch_pose` | P | hips above 75% |
+| FT-6 | crouch | `people.locomotion: crouch_pose` | R | hips above 75% |
 | FT-7 | swimming | `people.swim: swim_pose`, `people.swim: swim_pace`, `people.swim: exits` | P | head under, pitch, pace, no exit |
-| FT-8 | fall damage | `people.fall_ragdoll: fall_damage` | P | health loss off the formula |
-| FT-9 | ragdoll and getting up | `people.fall_ragdoll: ragdoll`, `people.fall_ragdoll: get_up`, `people.fall_ragdoll: free_fall`, `vehicle.crash: blast_ragdoll`, `vehicle.crash: run_into` | P | no `limp` flag, scripted fall, bone below ground, no get-up |
-| FT-10 | getting in and out | `people.vehicle_entry: get_in`, `people.vehicle_entry: seated`, `people.vehicle_entry: get_out`, `traffic.intersection_watch: drivers` | P | path misses the door, hips out of the seat (the player's or a city driver's) |
+| FT-8 | fall damage | `people.fall_ragdoll: fall_damage` | R | health loss off the formula |
+| FT-9 | ragdoll and getting up | `people.fall_ragdoll: ragdoll`, `people.fall_ragdoll: get_up`, `people.fall_ragdoll: free_fall`, `vehicle.crash: blast_ragdoll`, `vehicle.crash: run_into` | R | no `limp` flag, scripted fall, bone below ground, no get-up |
+| FT-10 | getting in and out | `people.vehicle_entry: get_in`, `people.vehicle_entry: seated`, `people.vehicle_entry: get_out`, `traffic.intersection_watch: drivers` | R | path misses the door, hips out of the seat (the player's or a city driver's) |
 | FT-11 | aim pose | `combat.weapons: aim_pose_rifle`, `combat.weapons: aim_pose_pistol` | P | hand or forearm off, no aim point |
 | FT-12 | cover | `combat.cover_firefight: cover_enter`, `combat.cover_firefight: cover_hold`, `combat.cover_firefight: cover_leave` | P | not in cover within 1 s, hips high, `cover` state wrong, cover kept moving away |
 | VH-1 | handling, mass, library models | `vehicle.handling: accel`, `vehicle.handling: top_speed`, `vehicle.handling: brake_dry`, `vehicle.handling: turn_circle`, `vehicle.handling: mass`, `vehicle.handling: model_mesh` | P | any value out of band, body not from its library model |
 | VH-2 | wet braking | `vehicle.handling: brake_wet`, `world.weather: rain_braking` | P | ratio under 1.15 or over 1.60 |
-| VH-3 | damage from impacts | `vehicle.crash: impact_damage`, `inv.damage_honest: impacts_only` | P | no damage, or damage without an impact |
-| VH-4 | parts come off | `vehicle.crash: part_off` | P | no debris entity |
-| VH-5 | engine failure | `vehicle.crash: disabled` | P | above 10 km/h at full throttle |
-| VH-6 | fire and explosion | `vehicle.crash: burning`, `vehicle.crash: explosion`, `vehicle.crash: blast` | P | no explosion, no push, no harm |
+| VH-3 | damage from impacts | `vehicle.crash: impact_damage`, `inv.damage_honest: impacts_only` | R | no damage, or damage without an impact |
+| VH-4 | parts come off | `vehicle.crash: part_off` | R | no debris entity |
+| VH-5 | engine failure | `vehicle.crash: disabled` | R | above 10 km/h at full throttle |
+| VH-6 | fire and explosion | `vehicle.crash: burning`, `vehicle.crash: explosion`, `vehicle.crash: blast` | R | no explosion, no push, no harm |
 | VH-7 | repair | `economy.garage: repair` | P | damage unchanged or price wrong |
 | VH-8 | taking a car | `vehicle.carjack: pull_out`, `vehicle.carjack: driver_after`, `vehicle.carjack: crime` | P | no pull-out, no crime event |
-| VH-9 | motorbike | `vehicle.motorbike: lean`, `vehicle.motorbike: thrown` | P | under 10 degrees, rider stays on |
+| VH-9 | motorbike | `vehicle.motorbike: lean`, `vehicle.motorbike: thrown` | R | under 10 degrees, rider stays on |
 | VH-10 | boats | `vehicle.boats: float`, `vehicle.boats: speeds`, `vehicle.boats: beach` | P | sinks, out of band, drives on land |
 | VH-11 | ferry timetable and capacity | `vehicle.ferry: timetable`, `vehicle.ferry: crossing_time`, `vehicle.ferry: capacity` | P | late, crossing out of band, a seventh vehicle boards |
 | VH-12 | riding the ferry | `vehicle.ferry: deck_drift`, `vehicle.ferry: arrival` | P | drift over 1 m, left behind |
 | TR-1 | densities | `traffic.intersection_watch: density`, `traffic.density_profile: table` | P | counts outside the table |
 | TR-2 | rain thins pedestrians | `traffic.density_profile: rain_ratio` | R | ratio outside 40-80% |
 | TR-3 | steady density | `traffic.steady: drift` | R | a later minute off by more than 30% |
-| TR-4 | signal programs | `traffic.intersection_watch: program`, `traffic.intersection_watch: greens_compatible`, `traffic.intersection_watch: walk_in_green` | P | states off schedule, conflicting greens, walk out of its phase |
+| TR-4 | signal programs | `traffic.intersection_watch: program`, `traffic.intersection_watch: greens_compatible`, `traffic.intersection_watch: walk_in_green` | R | states off schedule, conflicting greens, walk out of its phase |
 | TR-5 | obeying signals | `traffic.intersection_watch: no_red_entry`, `traffic.intersection_watch: green_flow` | P | entries on red, or no flow |
 | TR-6 | all-way stops | `traffic.stop_junction: full_stop`, `traffic.stop_junction: order`, `traffic.stop_junction: box_clear`, `traffic.stop_junction: no_deadlock` | P | rolling stops, two in the box, waits over 30 s |
 | TR-7 | lane keeping | `traffic.intersection_watch: lane_keeping` | P | offset p95 over 1 m, heading off, wrong way |
-| TR-8 | speed limits | `traffic.speed: limit` | P | NPC over the limit plus 10% |
+| TR-8 | speed limits | `traffic.speed: limit` | R | NPC over the limit plus 10% |
 | TR-9 | walkable ground | `traffic.intersection_watch: walkable` | P | under 95% on walkable ground |
 | TR-10 | crossing at crosswalks | `traffic.intersection_watch: crosswalks`, `traffic.stop_junction: ped_gap` | P | jaywalking, crossing on don't walk |
 | TR-11 | yielding to pedestrians | `traffic.intersection_watch: no_ped_hits` | P | a person hit on a crosswalk |
 | TR-12 | obstacles, crash rate | `traffic.obstacle: stop_short`, `traffic.intersection_watch: crash_rate` | P | NPC hits the object, rate over 0.02 |
-| TR-13 | panic | `traffic.panic_horn: flee`, `traffic.panic_horn: dodge` | P | no flight (with module 6's firing), no dodge |
-| TR-14 | horn | `traffic.panic_horn: horn_clear` | P | people stay in the lane |
+| TR-13 | panic | `traffic.panic_horn: flee`, `traffic.panic_horn: dodge` | R | no flight (with module 6's firing), no dodge |
+| TR-14 | horn | `traffic.panic_horn: horn_clear` | R | people stay in the lane |
 | TR-15 | no pop-in | `traffic.intersection_watch: no_pop_in` | P | appearing near or in view |
 | TR-16 | drivers | `traffic.intersection_watch: drivers` | P | a moving NPC car without a driver |
 | CB-1 | weapon table | `combat.weapons: pistol_hits`, `combat.weapons: shotgun_hits`, `combat.weapons: fists_hits`, `combat.weapons: smg_rate`, `combat.weapons: bat_rate`, `combat.weapons: rifle_magazine`, `combat.weapons: rifle_reload`, `combat.weapons: shotgun_range`, `combat.weapons: rifle_range`, `combat.weapons: fists_range` (each for every weapon of its kind) | P | any value off the table, damage beyond the range |
 | CB-2 | ammo | `combat.weapons: pistol_ammo`, `combat.weapons: pistol_reload_hand`, `combat.weapons: dry_fire` | P | ammo unchanged, no reload, firing when empty |
 | CB-3 | switching weapons | `combat.weapons: switch_next_0`, `combat.weapons: switch_next_5`, `combat.weapons: switch_prev`, `combat.weapons: fists_owned` | P | wrong order, no wrap, slow, fists missing |
-| CB-4 | lock-on hit rate | `combat.lock_on: hit_rate_pistol`, `combat.lock_on: hit_rate_rifle`, `combat.lock_on: hit_rate_smg` | P | rate under the floor |
-| CB-5 | armour | `combat.armour: absorb` | P | split off 60/40 |
+| CB-4 | lock-on hit rate | `combat.lock_on: hit_rate_pistol`, `combat.lock_on: hit_rate_rifle`, `combat.lock_on: hit_rate_smg` | R | rate under the floor |
+| CB-5 | armour | `combat.armour: absorb` | R | split off 60/40 |
 | CB-6 | no shots through walls | `combat.cover_firefight: through_wall`, `combat.cover_firefight: through_van` | P | damage through a wall or a vehicle |
 | CB-7 | death | `combat.cover_firefight: kill_hits`, `combat.cover_firefight: kill_ragdoll`, `combat.weapons: pistol_kill` | P | no `died` event, death at the wrong hit, or no ragdoll |
 | CB-8 | cover cuts damage, firing from cover | `combat.cover_firefight: cover_cuts`, `combat.cover_firefight: fire_from_cover` | P | ratio over 0.4, cannot fire |
 | CB-9 | crew hostility and tactics | `combat.crew_hostility: turn_hostile_aim`, `combat.crew_hostility: turn_hostile_hit`, `combat.crew_hostility: lookouts_flee`, `combat.crew_hostility: enforcers_cover`, `combat.crew_hostility: enforcers_fire`, `combat.cover_firefight: retreat` | P | no hostility, hostile before 5 s, lookouts stay, under half reach cover, no fire, no retreat |
-| CB-10 | police force by level | `alert.arrest: no_force`, `alert.roadblock: fight_back`, `combat.police_force: by_level` | P | police shooting at level 1, or never at level 3 |
+| CB-10 | police force by level | `alert.arrest: no_force`, `alert.roadblock: fight_back`, `combat.police_force: by_level` | R | police shooting at level 1, or never at level 3 |
 | AL-1 | crime events | `alert.crime_table: assault_event`, `alert.crime_table: burst_event`, `alert.crime_table: murder_event`, `alert.red_light: red_light_event`, `alert.phone_in: witnessed` | P | a crime without its event, a burst as many crimes |
 | AL-2 | reporting delays | `alert.crime_table: police_report`, `alert.red_light: police_report`, `alert.phone_in: phoned_in`, `alert.phone_in: dead_witness` | P | late rise, wrong phone-in time, a dead witness still reports |
 | AL-3 | unwitnessed crimes | `alert.unwitnessed: stays_zero`, `inv.alert_honest: witnessed_only` | R | the level rises without a witness |
@@ -234,10 +234,10 @@ row, a row names no assertion, or an assertion's template is not in the catalog.
 | AL-5 | sight ranges | `alert.sight_range: inside`, `alert.sight_range: outside` | R | seen from outside the range, missed inside it |
 | AL-6 | response time and count | `alert.red_light: arrival`, `alert.response_levels: counts` | P | late, too few or too many units |
 | AL-7 | where police come from | `alert.red_light: origin`, `alert.red_light: kinematics` | P | appears near or in view, too fast, through walls |
-| AL-8 | roadblocks | `alert.roadblock: roadblock`, `mission.heist: roadblock` | P | no roadblock within 90 s |
-| AL-9 | arrest | `alert.arrest: no_arrest_at_3m`, `alert.arrest: arrested`, `alert.arrest: came_back` | P | no arrest, an arrest from afar, wrong fine, weapons or place |
-| AL-10 | death and respawn | `alert.death: came_back` | P | wrong place, fee, health, armour or level |
-| AL-11 | escape | `alert.escape: escape_from_crime`, `alert.escape: escape_from_sighting`, `inv.alert_honest: drops_only_on_escape` | P | drops early, never drops, no re-centring |
+| AL-8 | roadblocks | `alert.roadblock: roadblock`, `mission.heist: roadblock` | R | no roadblock within 90 s |
+| AL-9 | arrest | `alert.arrest: no_arrest_at_3m`, `alert.arrest: arrested`, `alert.arrest: came_back` | R | no arrest, an arrest from afar, wrong fine, weapons or place |
+| AL-10 | death and respawn | `alert.death: came_back` | R | wrong place, fee, health, armour or level |
+| AL-11 | escape | `alert.escape: escape_from_crime`, `alert.escape: escape_from_sighting`, `inv.alert_honest: drops_only_on_escape` | R | drops early, never drops, no re-centring |
 | AL-12 | ignored at level 0 | `alert.ignore_at_zero: no_pursuit` | R | police approach at level 0 |
 | MS-1 | contacts offer missions | `mission.delivery: accepted`, `mission.unlocks: locked_not_offered` | P | no start, a locked mission offered |
 | MS-2 | markers | `mission.delivery: markers` | P | marker far from its point, next shown early |
@@ -251,36 +251,36 @@ row, a row names no assertion, or an assertion's template is not in the catalog.
 | MS-10 | chase targets | `mission.chase: target_flees`, `mission.chase: stopped`, `mission.chase: runner` | P | target static, teleporting or uncatchable |
 | MS-11 | heist vault and crew cut | `mission.heist: vault_level`, `mission.heist: take_and_cut` | P | no level 3, money events wrong |
 | MS-12 | mission states | `mission.delivery: states` | P | state missing or wrong |
-| EC-1 | new game start | `ui.menus: new_game`, `freeplay.new_game: start_state` | P | wrong money, weapons or health |
+| EC-1 | new game start | `ui.menus: new_game`, `freeplay.new_game: start_state` | R | wrong money, weapons or health |
 | EC-2 | prices, effects, refusals | `economy.shops: prices`, `economy.shops: effects`, `economy.shops: refusals` | P | any price or effect off |
 | EC-3 | unaffordable purchases | `economy.shops: refused_funds` | P | money taken, no notice |
 | EC-4 | money only through events | `inv.money: conserved` | I | an unexplained change |
 | EC-5 | outfits | `economy.outfits: buy`, `economy.outfits: wear` | P | look unchanged |
 | EC-6 | garages | `economy.garage: store`, `economy.garage: retrieve`, `economy.garage: capacity`, `economy.garage: refused_kinds` | P | vehicle stays, a third accepted |
 | EC-7 | storage persists | `economy.garage: persists`, `persistence.round_trip: garages` | P | lost after leaving or loading |
-| WD-1 | roads | `world.plan_compliance: roads` | P | rays miss the road or wrong height |
-| WD-2 | sidewalks and crosswalks | `world.plan_compliance: sidewalks`, `world.plan_compliance: crosswalk_tags` | P | wrong height or tag |
-| WD-3 | buildings and open parcels | `world.plan_compliance: buildings`, `world.plan_compliance: open_parcels` | P | roof off, building outside its parcel |
-| WD-4 | interiors | `world.plan_compliance: interiors` | P | door blocked, room filled |
-| WD-5 | points of interest on surfaces | `world.plan_compliance: pois` | P | nothing under a point |
-| WD-6 | water | `world.plan_compliance: water` | P | no water area or wrong level |
-| WD-7 | terrain | `world.plan_compliance: terrain` | P | ground off the heightmap |
+| WD-1 | roads | `world.plan_compliance: roads` | R | rays miss the road or wrong height |
+| WD-2 | sidewalks and crosswalks | `world.plan_compliance: sidewalks`, `world.plan_compliance: crosswalk_tags` | R | wrong height or tag |
+| WD-3 | buildings and open parcels | `world.plan_compliance: buildings`, `world.plan_compliance: open_parcels` | R | roof off, building outside its parcel |
+| WD-4 | interiors | `world.plan_compliance: interiors` | R | door blocked, room filled |
+| WD-5 | points of interest on surfaces | `world.plan_compliance: pois` | R | nothing under a point |
+| WD-6 | water | `world.plan_compliance: water` | R | no water area or wrong level |
+| WD-7 | terrain | `world.plan_compliance: terrain` | R | ground off the heightmap |
 | WD-8 | plan changes | `world.plan_swap: rebuilt`, `world.plan_swap: missions` | R | the world ignores the other plan |
 | WD-9 | highway links | `world.links: portal` | P | no transition, new vehicle id, damage lost |
 | WD-10 | ferry map change | `world.links: ferry`, `vehicle.ferry: arrival` | P | the deck's load left behind |
 | WD-11 | clock | `world.clock_lights: rate`, `world.clock_lights: set` | P | rate off |
 | WD-12 | street lights | `world.clock_lights: spacing`, `world.clock_lights: on_off` | P | missing lamps, lamps on by day |
 | WD-13 | sun | `world.clock_lights: sun` | P | elevation off |
-| WD-14 | weather set and held | `world.weather: set_and_hold` | P | changes by itself, wrong report |
-| WD-15 | rain effects | `world.weather: rain_fx` | P | no emitting rain node |
-| WD-16 | fog | `world.weather: fog_env` | P | fog off |
-| WD-17 | overcast light | `world.weather: overcast_light` | P | sun too bright |
+| WD-14 | weather set and held | `world.weather: set_and_hold` | R | changes by itself, wrong report |
+| WD-15 | rain effects | `world.weather: rain_fx` | R | no emitting rain node |
+| WD-16 | fog | `world.weather: fog_env` | R | fog off |
+| WD-17 | overcast light | `world.weather: overcast_light` | R | sun too bright |
 | UI-1 | HUD | `ui.hud: health`, `ui.hud: armour`, `ui.hud: money`, `ui.hud: weapon`, `ui.hud: alert_badges` | P | a widget disagrees with state |
 | UI-2 | minimap icons | `ui.minimap: icons_fit`, `ui.minimap: icon_set` | P | residual over 3 px, icons missing |
 | UI-3 | route | `ui.minimap: route_on_roads`, `ui.minimap: route_length` | P | off the roads, too long |
 | UI-4 | search zone | `ui.minimap: search_zone`, `alert.escape: zone_shown` | P | zone missing or off |
 | UI-5 | phone | `ui.phone: open`, `ui.phone: apps`, `ui.phone: gps` | P | apps missing, not navigable with `ui_*` |
-| UI-6 | main menu | `ui.menus: main_menu`, `ui.menus: new_game`, `ui.menus: load`, `ui.menus: host`, `ui.menus: join` | P | buttons missing, host or join fails |
+| UI-6 | main menu | `ui.menus: main_menu`, `ui.menus: new_game`, `ui.menus: load`, `ui.menus: host`, `ui.menus: join` | R | buttons missing, host or join fails |
 | UI-7 | pause | `ui.menus: pause` | P | the world moves while paused |
 | UI-8 | timer and notices | `mission.delivery: timer_hud`, `economy.shops: notice` | P | timer or notice missing |
 | UI-9 | place menus | `economy.shops: menu`, `economy.garage: menu`, `people.switch_lead: menu` | P | entries missing |
@@ -290,8 +290,8 @@ row, a row names no assertion, or an assertion's template is not in the catalog.
 | SV-2 | refusals | `persistence.rules: refused_alert`, `persistence.rules: refused_mission` | P | saves during an alert |
 | SV-3 | contents and placement | `persistence.round_trip: restored` | P | a field lost |
 | SV-4 | atomic saves | `persistence.round_trip: sigkill` | P | slot unreadable after SIGKILL |
-| SV-5 | damaged slot | `persistence.round_trip: corrupt` | P | crash, or another slot fails |
-| SV-6 | `--save-dir` | `persistence.round_trip: save_dir` | P | saves elsewhere |
+| SV-5 | damaged slot | `persistence.round_trip: corrupt` | R | crash, or another slot fails |
+| SV-6 | `--save-dir` | `persistence.round_trip: save_dir` | R | saves elsewhere |
 | NT-1 | roles, flags, player cap | `gate.boot: server_client`, `online.session_b: max_players` | R | flags ignored, a ninth player admitted |
 | NT-2 | server authority | `online.session_a: teleport_rejected` | P | an injected move reaches the server |
 | NT-3 | client dev commands refused | `online.session_a: console_refused` | P | a client changes its money |
@@ -321,9 +321,9 @@ row, a row names no assertion, or an assertion's template is not in the catalog.
 | AC-3 | commands do what they say | `contract.devconsole: commands` | P | a command missing or without effect |
 | AC-4 | entity registry | `inv.registry: ids` | I | reused id, missing metadata |
 | AC-5 | people's skeletons, weapon, hostility, limp, vehicle and seat | `people.lineup: skeleton`, `inv.registry: unregistered`, `combat.crew_hostility: hostile_meta`, `people.fall_ragdoll: ragdoll`, `traffic.intersection_watch: drivers` | P | wrong bone names, unbound mesh, unregistered actor, `weapon`, `hostile`, `limp`, `vehicle` or `seat` wrong |
-| AC-6 | vehicles' metadata and seats | `people.vehicle_entry: seats`, `vehicle.crash: metadata` | P | seats, doors or wheel point missing |
-| AC-7 | signal entities | `traffic.intersection_watch: signal_entities` | P | an approach without its signal |
-| AC-8 | layers, surface tags, water areas | `world.plan_compliance: tags`, `people.swim: water_area` | P | tags or layers wrong |
+| AC-6 | vehicles' metadata and seats | `people.vehicle_entry: seats`, `vehicle.crash: metadata` | R | seats, doors or wheel point missing |
+| AC-7 | signal entities | `traffic.intersection_watch: signal_entities` | R | an approach without its signal |
+| AC-8 | layers, surface tags, water areas | `world.plan_compliance: tags`, `people.swim: water_area` | R | tags or layers wrong |
 | AC-9 | groups | `world.clock_lights: groups`, `world.weather: groups` | P | group missing |
 | AC-10 | marker and debris metadata | `mission.delivery: marker_meta`, `vehicle.crash: debris_meta` | P | metadata missing |
 | AC-11 | looks | `people.lineup: look_params` | P | parameters disagree with `look` |
@@ -331,7 +331,7 @@ row, a row names no assertion, or an assertion's template is not in the catalog.
 | AC-13 | events | `inv.events: schema` | I | an event without its fields or tick |
 | AC-14 | announced teleports | `inv.teleport: announced` | I | an unannounced jump |
 | AC-15 | no wall clock | `world.replay: pace` | P | the trace changes with the pace |
-| AC-16 | variations | `world.same_start: same`, `world.same_start: different` | P | populations differ, or never vary |
+| AC-16 | variations | `world.same_start: same`, `world.same_start: different` | R | populations differ, or never vary |
 | AC-17 | replays | `world.replay: replay_hash` | P | traces differ |
 | AC-18 | telemetry left alone | `inv.telemetry: heartbeat` | I | heartbeat lost |
 

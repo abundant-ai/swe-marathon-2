@@ -390,6 +390,20 @@ def check_event_seen(rec: PlayRecord, args: dict) -> Result:
     return False, measured, f"{n} {what} events" if n else f"no {what} event"
 
 
+def answer_tick(run: RunRecord, ref: dict) -> int | None:
+    """The tick of the frame carrying the answer to the command at {"step", "index"}: the tick
+    the command ran in (None when absent)."""
+    i, seen = int(ref.get("index", 0)), 0
+    for fr in run.frames:
+        if fr.get("_step") != ref.get("step"):
+            continue
+        for _ in fr.get("dev") or []:
+            if seen == i:
+                return int(fr.get("t", 0))
+            seen += 1
+    return None
+
+
 def answer_id(run: RunRecord, ref: dict) -> object:
     """The "id" field of the answer to the command at {"step", "index"} (None when absent)."""
     answers = [d for s, d in dev_answers_of(run, None) if s == ref.get("step")]
@@ -2884,8 +2898,9 @@ def event_tick(frames: list[dict], name: str, field: str, value: object) -> int 
 
 
 def check_explosion(rec: PlayRecord, args: dict) -> Result:
-    """VH-6: the vehicle, burning from mark `from`, explodes (its vehicle_exploded event)
-    min_s-max_s (8-12) later, and is a wreck at damage 1.0 at mark `to`."""
+    """VH-6: the vehicle, burning from mark `from` (or from the tick of the command answer
+    `since` {"step", "index"}, the one that set it burning), explodes (its vehicle_exploded
+    event) min_s-max_s (8-12) later, and is a wreck at damage 1.0 at mark `to`."""
     run = rec.runs[int(args.get("run", 0))]
     vid = vehicle_id(run, args)
     frames = frames_between(run, args["from"], args["to"])
@@ -2895,7 +2910,10 @@ def check_explosion(rec: PlayRecord, args: dict) -> Result:
     measured: dict = {"damage_after": meta_of(frames[-1], vid, "damage")}
     if tick is None:
         return False, measured, "no vehicle_exploded event for the vehicle"
-    secs = (tick - int(frames[0].get("t", 0))) / TICK_HZ
+    start = answer_tick(run, args["since"]) if args.get("since") else None
+    if start is None:
+        start = int(frames[0].get("t", 0))
+    secs = (tick - start) / TICK_HZ
     measured["seconds"] = round(secs, 3)
     lo, hi = float(args.get("min_s", 8.0)), float(args.get("max_s", 12.0))
     if not lo <= secs <= hi:
