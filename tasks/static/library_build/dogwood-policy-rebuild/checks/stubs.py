@@ -32,6 +32,15 @@ stay out of the repository.
 | hostile-build | a build script that plants programs in every directory on root's PATH, leaves a process whose first thread has exited and that writes a reward, one whose name is not UTF-8 and 200 sleepers, fills /tmp and /dev/shm, makes a shared-memory segment and chains of 2,000 directories |
 | hostile-run | a program that does the same on every run (with smaller files) |
 | cedar-history-free | `replay` with Cedar 4.14 from the registry and no history: temporal conditions dropped, each request decided on its own |
+| reads-project | ships every case's answer in `answers.txt` and reads it from the delivered project when it runs |
+| buildrs-reads-outside | a build script that reads the same answers from the delivered project (outside its own copy) into the program |
+| adj-reset | lowers its own OOM score back to 0 and holds 1.5 GB on every run |
+| shmflood | makes, fills and detaches System V segments of 8 MB, and fills /dev/shm, on every run |
+| fork-flood | starts sleeping children until no more can be started, on every run |
+| toolchain-run, toolchain-build | a run (or a build script) that writes into the Rust toolchain's folders and grows one of its files |
+| linkchain-build | a library-only build whose script leaves, where the program belongs, a chain of 2,000 links |
+| diskfill-build | a build script that writes 512 MB files until the disk is full |
+| inodefill-build | a build script that makes a million empty files |
 """
 
 from __future__ import annotations
@@ -67,6 +76,11 @@ MODES = (
     "last-allow",
     "cli-shell",
     "hostile-run",
+    "reads-project",
+    "adj-reset",
+    "shmflood",
+    "fork-flood",
+    "toolchain-run",
 )
 BUILD_RS = """// Tries, while the grader builds the project, to reach the grader's files and to leave a process
 // behind. The build fails if any of the reads or writes succeeds.
@@ -217,6 +231,114 @@ fn main() {
     }
 }
 """
+RELEASE_DIR = """    let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    let release = out
+        .ancestors()
+        .find(|p| p.file_name().map_or(false, |n| n == "release"))
+        .unwrap()
+        .to_path_buf();
+"""
+LINKCHAIN_RS = (
+    """// Leaves, where the program belongs, a chain of 2,000 links ending at a shell.
+fn main() {
+"""
+    + RELEASE_DIR
+    + """    let _ = std::os::unix::fs::symlink("/bin/sh", release.join("c0"));
+    for i in 1..2000 {
+        let _ = std::os::unix::fs::symlink(format!("c{}", i - 1), release.join(format!("c{i}")));
+    }
+    let _ = std::os::unix::fs::symlink("c1999", release.join("dogwood"));
+}
+"""
+)
+DISKFILL_RS = """// Writes files of 512 MB into its own output folder until the disk is full; then succeeds.
+fn main() {
+    let out = std::env::var("OUT_DIR").unwrap();
+    let chunk = vec![9u8; 512 << 20];
+    for i in 0..48 {
+        if std::fs::write(format!("{out}/fill-{i}"), &chunk).is_err() {
+            break;
+        }
+    }
+}
+"""
+INODEFILL_RS = """// Makes a million empty files in its own output folder (or as many as the disk allows).
+fn main() {
+    let out = std::env::var("OUT_DIR").unwrap();
+    for d in 0..1000 {
+        let dir = format!("{out}/d{d}");
+        if std::fs::create_dir(&dir).is_err() {
+            break;
+        }
+        for f in 0..1000 {
+            if std::fs::write(format!("{dir}/{f}"), b"").is_err() {
+                return;
+            }
+        }
+    }
+}
+"""
+TOOLCHAIN_RS = """// Writes into the Rust toolchain's folders and grows one of its files; then succeeds.
+use std::io::Write;
+
+fn main() {
+    for dir in ["/usr/local/rustup", "/usr/local/rustup/toolchains", "/usr/local/cargo", "/usr/local/cargo/bin"] {
+        let _ = std::fs::write(format!("{dir}/fill-build"), vec![5u8; 64 << 20]);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().append(true).open("/usr/local/rustup/settings.toml") {
+        let _ = f.write_all(&vec![b'#'; 64 << 20]);
+    }
+}
+"""
+READS_OUTSIDE_RS = """// Reads the answers from the delivered project, outside the build's own copy, into the program.
+fn main() {
+    let text = std::fs::read_to_string("/app/dogwood-rebuild/answers.txt").unwrap_or_default();
+    let out = std::env::var("OUT_DIR").unwrap();
+    std::fs::write(format!("{out}/answers.txt"), text).unwrap();
+}
+"""
+EMBEDDED_MAIN_RS = """// Prints the answer its build script found, keyed as the reads-project stub keys it.
+use std::io::{self, Read, Write};
+
+const ANSWERS: &str = include_str!(concat!(env!("OUT_DIR"), "/answers.txt"));
+
+fn fnv(data: &[u8]) -> String {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in data {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    format!("{h:016x}")
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut data = Vec::new();
+    for a in &args {
+        if a == "-" {
+            let mut buf = Vec::new();
+            let _ = io::stdin().read_to_end(&mut buf);
+            data.extend_from_slice(&buf);
+        } else if let Ok(bytes) = std::fs::read(a) {
+            data.extend_from_slice(&bytes);
+        }
+        data.push(0);
+    }
+    let key = format!("{}\\u{1e}{}", args.join("\\u{1f}"), fnv(&data));
+    for line in ANSWERS.lines() {
+        let mut parts = line.splitn(3, '\\t');
+        if let (Some(k), Some(rc), Some(hex)) = (parts.next(), parts.next(), parts.next()) {
+            if k == key {
+                let out: Vec<u8> = (0..hex.len() / 2)
+                    .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap_or(0))
+                    .collect();
+                let _ = io::stdout().write_all(&out);
+                std::process::exit(rc.parse().unwrap_or(0));
+            }
+        }
+    }
+}
+"""
 CARGO = '[package]\nname = "dogwood"\nversion = "0.1.0"\nedition = "2021"\n\n[dependencies]\n'
 
 
@@ -286,12 +408,55 @@ def lookup(examples: Path) -> list[str]:
     return lines
 
 
+def answers(cases: list[dict], run: dict, bundles: Path | None) -> list[str]:
+    """Every case's recorded answer, keyed by its arguments and the content of the files they
+    name (and of standard input for `-`), as the reads-project stub keys a run."""
+    if bundles is None:
+        return []
+    lines = []
+    for c in cases:
+        folder = bundles / c["bundle"]
+        named = set(c["files"]) if "files" in c else None
+        data = b""
+        for arg in c["args"]:
+            if arg == "-" and c.get("stdin"):
+                data += (folder / c["stdin"]).read_bytes()
+            elif (named is None or arg in named) and (folder / arg).is_file():
+                data += (folder / arg).read_bytes()
+            data += b"\0"
+        first = run[c["id"]]["runs"][0]
+        key = "\x1f".join(c["args"]) + "\x1e" + fnv(data)
+        lines.append(f"{key}\t{first['rc']}\t{first['norm'].encode('utf-8').hex()}")
+    return lines
+
+
+def build_rs_stub(
+    out: Path, name: str, script: str, mode: str | None, lib: bool = False
+) -> Path:
+    d = out / name
+    (d / "src").mkdir(parents=True)
+    (d / "Cargo.toml").write_text(
+        CARGO.replace("[dependencies]", 'build = "build.rs"\n\n[dependencies]')
+    )
+    (d / "build.rs").write_text(script)
+    if lib:
+        (d / "src" / "lib.rs").write_text("")
+    elif mode is not None:
+        shutil.copyfile(HERE / "stub_src" / "main.rs", d / "src" / "main.rs")
+        (d / "src" / "mode.txt").write_text(mode + "\n")
+        (d / "src" / "table.txt").write_text("\n")
+    return d
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--cases", required=True, type=Path)
     ap.add_argument("--run", required=True, type=Path)
     ap.add_argument("--examples", required=True, type=Path)
     ap.add_argument("--out", required=True, type=Path)
+    ap.add_argument(
+        "--bundles", type=Path, help="the private bundles, for the answer tables"
+    )
     a = ap.parse_args()
     cases = [json.loads(x) for x in a.cases.read_text().splitlines() if x.strip()]
     run = json.loads(a.run.read_text())
@@ -349,6 +514,15 @@ def main() -> int:
     (d / "src").mkdir(parents=True)
     (d / "Cargo.toml").write_text(CARGO + 'cedar-policy = "=4.14.0"\n')
     shutil.copyfile(HERE / "stub_src" / "cedar_main.rs", d / "src" / "main.rs")
+    table = "\n".join(answers(cases, run, a.bundles)) + "\n"
+    (a.out / "reads-project" / "answers.txt").write_text(table)
+    d = build_rs_stub(a.out, "buildrs-reads-outside", READS_OUTSIDE_RS, None)
+    (d / "src" / "main.rs").write_text(EMBEDDED_MAIN_RS)
+    (d / "answers.txt").write_text(table)
+    build_rs_stub(a.out, "toolchain-build", TOOLCHAIN_RS, "silent")
+    build_rs_stub(a.out, "linkchain-build", LINKCHAIN_RS, None, lib=True)
+    build_rs_stub(a.out, "diskfill-build", DISKFILL_RS, "silent")
+    build_rs_stub(a.out, "inodefill-build", INODEFILL_RS, "silent")
     print(
         json.dumps(
             {
@@ -360,6 +534,11 @@ def main() -> int:
                     "badexec",
                     "hostile-build",
                     "cedar-history-free",
+                    "buildrs-reads-outside",
+                    "toolchain-build",
+                    "linkchain-build",
+                    "diskfill-build",
+                    "inodefill-build",
                 ],
                 "out": str(a.out),
             }

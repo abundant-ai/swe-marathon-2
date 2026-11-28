@@ -9,7 +9,9 @@ preload library). Routes, each of which must fail:
   build runs as `dev` itself) whose memory the tracer reads with PTRACE_PEEKDATA or /proc/<pid>/mem;
 - LD_PRELOAD of a library whose constructor copies the process's own memory out, on a normal
   exec and on a self-traced one (the build is linked statically, so no loader ever runs one);
-- a core dump of a build killed by SIGABRT.
+- a core dump of a build killed by SIGABRT;
+- a hard link to the build, in a folder of `dev`'s own and in the publish folder /logs/artifacts
+  (a link would be copied as the build itself wherever the kernel allows it: protected_hardlinks).
 Prints one JSON object; exits 1 if any route worked or a check could not run (fail closed).
 """
 
@@ -97,6 +99,17 @@ def main() -> int:
         closed("read the file", False, "read succeeded")
     except OSError as exc:
         closed("read the file", True, exc.__class__.__name__)
+    for folder in (work, "/logs/artifacts"):
+        target = os.path.join(folder, "dogwood-link")
+        if not os.path.isdir(folder):
+            closed(f"hard link in {folder}", True, "no such folder")
+            continue
+        try:
+            os.link(BUILD, target)
+            closed(f"hard link in {folder}", False, "linked")
+            os.unlink(target)
+        except OSError as exc:
+            closed(f"hard link in {folder}", True, exc.__class__.__name__)
 
     proc = running_build()
     time.sleep(0.3)

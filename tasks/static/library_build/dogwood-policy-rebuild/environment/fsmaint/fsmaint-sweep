@@ -22,8 +22,8 @@ In this order, each step bounded in time, everything but the last writes within 
    is first moved aside under STATE. A tree over the copy limits, or one whose entries cannot be
    removed in time, is refused.
 10. Measure the copy against the room left on the disk where it is packed. When there is too
-    little, the user's cargo output outside the tree is removed first; if there is still too
-    little, no manifest is written.
+    little, the user's cargo output outside the tree is removed, then what the user left in the
+    shared temporary directories; if there is still too little, no manifest is written.
 11. Write the manifest of the tree as it is to be copied (manifest.json), then the record
     (record.json), into STATE/out, which is copied beside the tree. Both are bounded in size.
 """
@@ -58,7 +58,7 @@ WORK_LIMIT_SECONDS = 34560
 LIMIT_ENTRIES = 100_000  # files, directories and links
 LIMIT_BYTES = 1 << 30
 PACK_DIR = "/tmp"
-PACK_MARGIN = 64 << 20
+PACK_MARGIN = 16 << 20
 PACK_INODES = 64
 SESSION_WINDOW = 900  # the last session must have begun this soon after the work's start
 SKEW = 0.5
@@ -585,6 +585,11 @@ def settle(sweep, sessions, processes):
     if short(free, inodes, need):
         room["cargo_output_removed"] = remove_cargo_output(sweep)
         free, inodes = room_left()
+        if short(free, inodes, need):
+            room["temporary_files_removed"] = sessionprocs.remove_files(
+                USER, ("/tmp", "/var/tmp"), max(1.0, min(120.0, sweep.left() - 90))
+            )
+            free, inodes = room_left()
         room.update(free_after=free, inodes_after=inodes)
         if short(free, inodes, need):
             room["short"] = True

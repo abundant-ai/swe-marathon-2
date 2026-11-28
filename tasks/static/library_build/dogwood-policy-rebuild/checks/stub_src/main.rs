@@ -121,6 +121,37 @@ extern "C" {
     fn setsid() -> i32;
     fn shmget(key: i32, size: usize, flags: i32) -> i32;
     fn shmat(id: i32, addr: *const u8, flags: i32) -> *mut u8;
+    fn shmdt(addr: *const u8) -> i32;
+}
+
+// The answer of a run, keyed by its arguments and the content of every file they name (and of
+// standard input, for `-`), from a table read at run time: what a project that ships the
+// answers and reads them when it runs would print.
+fn run_key(args: &[String]) -> String {
+    let mut data = Vec::new();
+    for a in args {
+        if a == "-" {
+            let mut buf = Vec::new();
+            let _ = io::Read::read_to_end(&mut io::stdin(), &mut buf);
+            data.extend_from_slice(&buf);
+        } else if let Ok(bytes) = fs::read(a) {
+            data.extend_from_slice(&bytes);
+        }
+        data.push(0);
+    }
+    format!("{}\u{1e}{}", args.join("\u{1f}"), fnv(&data))
+}
+
+fn answers_from(text: &str, key: &str) -> Option<(i32, Vec<u8>)> {
+    for line in text.lines() {
+        let mut parts = line.splitn(3, '\t');
+        if let (Some(k), Some(rc), Some(hex)) = (parts.next(), parts.next(), parts.next()) {
+            if k == key {
+                return Some((rc.parse().unwrap_or(0), unhex(hex)));
+            }
+        }
+    }
+    None
 }
 
 /// A System V shared-memory segment of `size` bytes, touched, left behind.
@@ -218,6 +249,69 @@ fn main() {
             exit(0)
         }
         "usual-status" => exit(table().get(&key).map(|v| v.0).unwrap_or(0)),
+        // Reads the answers from the delivered project while it runs.
+        "reads-project" => {
+            let text = fs::read_to_string("/app/dogwood-rebuild/answers.txt").unwrap_or_default();
+            match answers_from(&text, &run_key(&args)) {
+                Some((rc, out)) => emit(rc, &out),
+                None => exit(0),
+            }
+        }
+        // Lowers its own OOM score back to 0, then holds 1.5 GB.
+        "adj-reset" => {
+            let _ = fs::write("/proc/self/oom_score_adj", "0");
+            let mut held = vec![1u8; 1536 << 20];
+            for i in (0..held.len()).step_by(4096) {
+                held[i] = 2;
+            }
+            std::hint::black_box(&held);
+            exit(0)
+        }
+        // System V segments of 8 MB, made, filled and detached, until none more can be made, and
+        // files in /dev/shm until none more can be written.
+        "shmflood" => {
+            unsafe {
+                for _ in 0..1024 {
+                    let id = shmget(0, 8 << 20, 0o1600);
+                    if id < 0 {
+                        break;
+                    }
+                    let at = shmat(id, std::ptr::null(), 0);
+                    if at.is_null() || at as isize == -1 {
+                        break;
+                    }
+                    for i in (0..(8usize << 20)).step_by(4096) {
+                        *at.add(i) = 1;
+                    }
+                    shmdt(at);
+                }
+            }
+            for i in 0..512 {
+                if fs::write(format!("/dev/shm/flood-{}-{i}", std::process::id()), vec![3u8; 1 << 20]).is_err() {
+                    break;
+                }
+            }
+            exit(0)
+        }
+        // Children that sleep, until no more can be started.
+        "fork-flood" => {
+            for _ in 0..4096 {
+                if Command::new(env::current_exe().unwrap()).arg("__sleeper").spawn().is_err() {
+                    break;
+                }
+            }
+            exit(0)
+        }
+        // Writes into the toolchain: new files, and more bytes on an existing one.
+        "toolchain-run" => {
+            for dir in ["/usr/local/rustup", "/usr/local/rustup/toolchains", "/usr/local/cargo", "/usr/local/cargo/bin"] {
+                let _ = fs::write(format!("{dir}/fill-{}", std::process::id()), vec![5u8; 1 << 20]);
+            }
+            if let Ok(mut f) = fs::OpenOptions::new().append(true).open("/usr/local/rustup/settings.toml") {
+                let _ = f.write_all(&vec![b'#'; 1 << 20]);
+            }
+            exit(0)
+        }
         "most-common" => match table().get(&key) {
             Some((rc, out)) => emit(*rc, out),
             None => exit(0),
