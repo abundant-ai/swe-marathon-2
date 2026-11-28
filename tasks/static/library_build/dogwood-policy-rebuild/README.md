@@ -19,7 +19,8 @@ families. The two-step plan stays in `notes/` as history.
   difficulty and applies the panel's lever (QA 17 F2 and F5). Details are in
   `notes/FIX1-REPORT.md`.
 - **The material:** the working machine ships the trimmed guide in `/app/docs`. The brief states
-  the run conditions and no session budget.
+  the requirements and the run conditions, with no implementation advice and no session budget.
+  The guide's edits follow the over-specification audit's trims (2026-11-28).
 - **The case set:** the private set has 4,662 cases (2,321 units). Every documented feature and
   stated restriction has its cases, every case traces to a stated rule, all 33 mutants are killed,
   and no trivial program (an engine with no history included) passes a unit.
@@ -402,11 +403,11 @@ re-sizes the difficulty (the twelfth), and applies the lever the panel then chos
   - bands: M-dedup 0.830, M-scope 0.955 and M-global 0.902, each in its own family;
   - each of F5's mutants fails at least 13% of R;
   - the oracle scores 1.0 (twice, and on half a CPU), and the empty submission 0;
-  - 27 of the 28 stub-zoo projects score 0 with no evaluation error; the 28th, `hostile-run`,
-    exposed a shared-memory fault in the grader, which is fixed (86502db8) and regraded
-    (`notes/FIX1-REPORT.md` section 4);
+  - all 28 stub-zoo projects score 0 with no evaluation error. The first run of `hostile-run`
+    exposed a shared-memory fault in the grader. It is fixed (86502db8), and every grading
+    that touches the runner or the build was repeated (`notes/FIX1-REPORT.md` section 4);
   - the re-size puts the frontier at a median of about 0.58 and mid-tier at about 0.24.
 - **Close-out:**
-  - the flat bundle `4fa614e0950c…` is the same when packaged twice, and `oddish preflight` passes;
+  - the flat bundle `036872170ac7…` is the same when packaged twice, and `oddish preflight` passes;
   - the private set is backed up as `dogwood-tests-private-fix1.bundle`.
 - **Next:** round 2 of the independent QA, then the first upload.
