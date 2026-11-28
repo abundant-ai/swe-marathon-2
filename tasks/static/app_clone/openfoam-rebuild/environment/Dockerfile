@@ -12,7 +12,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 ARG OPENFOAM_TAG=OpenFOAM-v2606
 ARG OPENFOAM_COMMIT=481094fdf34f11ed6d0d603ee59a858a0124236d
 # The clone is shallow, its .git is deleted, and only build products leave this stage.
-# provenance-okay
 RUN git clone --quiet --depth 1 --branch "$OPENFOAM_TAG" https://gitlab.com/openfoam/core/openfoam.git /src \
     && test "$(git -C /src rev-parse HEAD)" = "$OPENFOAM_COMMIT" \
     && rm -rf /src/.git

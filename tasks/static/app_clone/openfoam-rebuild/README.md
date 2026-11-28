@@ -29,10 +29,11 @@ several checks: exit code, files, stdout, stderr and each output file.
   small cases written for features, options and error messages that no tutorial reaches
   (`scripts/generate/cases/`). Line coverage of OpenFOAM by the test set: 60.6%.
 - **Stability:** each run is replayed several times with OpenFOAM. Checks that vary between
-  identical runs are dropped, among them the printed output of parallel runs that abort (Open
-  MPI kills the other processes at no fixed point), and so, as in ProgramBench, are checks that
-  a program printing nothing and exiting with 0 or with 1 passes (`scripts/harvest/merge.py`,
-  `scripts/harvest/unstable_checks.json`, `scripts/harvest/aborted_runs.py`,
+  identical runs are dropped, among them the checks of parallel runs that depend on process
+  timing (output of runs that abort or use non-blocking communication, each processor's
+  particle collision records), and so, as in ProgramBench, are checks that a program printing
+  nothing and exiting with 0 or with 1 passes (`scripts/harvest/merge.py`,
+  `scripts/harvest/unstable_checks.json`, `scripts/harvest/parallel_races.py`,
   `scripts/harvest/second_dummy.py`).
 - **Comparison:** text must match exactly, and integers too. Other numbers may differ by one
   unit in the last digit OpenFOAM printed (in exponent form, or for a number printed as an
@@ -191,3 +192,9 @@ Changes for Oddish's pre-trial QA of version 18:
 - Not changed: an archive unpacked, built and deleted by `compile.sh` passes the copy check (as
   in ProgramBench, no file check can see it); do-nothing stubs score 0 (now stated in
   `tests/verifier/runner.py`).
+
+Version 19 (experiment `b49a3167`): no-op 0.0, oracle 0.99997. The 3 failed checks were more
+parallel-timing variation: one processor's particle collision records, and the output of a
+case with non-blocking communication. `scripts/harvest/parallel_races.py` (was
+`aborted_runs.py`) now drops these classes too: 83 more checks. Also removed from the shipped
+files: references to development scripts that are not in the package.

@@ -19,8 +19,7 @@ def verify(context: VerificationContext) -> VerificationResult:
     resolved (every check passes) and almost (at least 95% pass).
 
     The dataset holds only checks that a program printing nothing, changing nothing and
-    exiting with 0 or with 1 fails (as in ProgramBench; scripts/harvest/replay.py dummy,
-    scripts/harvest/second_dummy.py), so do-nothing stubs for every program score 0."""
+    exiting with 0 or with 1 fails, so do-nothing stubs for every program score 0."""
     results: dict[str, CheckResult] = {}
     for name, function, requires in CHECKS:
         unmet = [r for r in requires if results[r].status != "passed"]
