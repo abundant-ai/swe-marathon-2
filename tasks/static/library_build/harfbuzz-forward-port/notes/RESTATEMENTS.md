@@ -1,17 +1,18 @@
 # Restated notes
 
 Author notes, never shipped. **Decision in fix round 1 (2026-11-27): narrow the cases, not the notes.** QA pass 04
-found that none of the Phase B drafts had reached the instruction, that several were unfaithful, and that every
-unit's graded cases follow from upstream's wording, the specification notes and the 14.3.0 code, except three:
-- **6**: 32 of 60 changed cases need the inserted dotted circle to act as a base;
-- **29**: the note's literal wording covers syllables with a final consonant, which no release flags;
-- **37**: "fix signed integer overflows" leaves open whether intermediate sums saturate (9 slant cases differ), and
-  its clause on scaling glyph extents has no case.
-Only those three notes now carry a stated rule in `instruction.md` and `environment/docs/notes.md` (texts below,
-marked SHIPPED). The others keep upstream's wording: a note that names only a symptom stays a symptom, which is
-part of what tier C measures (DESIGN.md section 10), and their cases were narrowed instead (`x:` labels;
-classify.py's `beyond-note` for 25a). The fuller texts below, written in fix round 1 and checked label by label
-against the generators, are kept unshipped in case a later fairness review needs them.
+found that none of the Phase B drafts had reached the instruction and that several were unfaithful. Its must-fix was
+unit 25a (undetermined; narrowed by classify.py's `beyond-note`); it found units 6 and 29 weakly determined and 37
+determined only for exact arithmetic, and fix round 1 gave those three a stated rule.
+
+**What ships now (fix round 3).** More notes carry sentences of ours than those three: fix round 2 added sentences
+to the notes of units 2, 5, 7, 17, 21, 33, 35, 41 and 46 and dropped 36's "and extents"; fix round 3 cut 29's
+mechanism clause and rewrote 6's sentence as behaviour, and the instruction's introduction to the notes now says
+that some notes carry sentences of our own. The texts marked SHIPPED below are the fix-round-1 versions, kept as the
+record; the shipped wording is `instruction.md`'s (and `environment/docs/notes.md`'s), and the case-level checks of
+6's and 29's current wording are in `private/fix3/over-spec/`. A note that names only a symptom stays a symptom,
+which is part of what tier C measures (DESIGN.md section 10). The fuller texts below are kept unshipped in case a
+later fairness review needs them.
 
 One entry per example-dependent note that QA pass 04 lists (its per-unit table: 3, 6, 9, 10a, 10b, 16, 17, 19,
 25a, 25b, 25c, 26, 27, 29, 37, 44a, 44b; 28 is cut). Format: `unit: current note line -> proposed note text`.
@@ -35,7 +36,7 @@ digits still join, and characters in the context around the text do not end a wo
 Labels: in = symbol or NBSP boundary in the text; b:adjacent, b:digit, b:context, b:no-forms. Ordinary spaces,
 punctuation, ZWNJ and flags stay ungenerated.
 
-SHIPPED. 6: Dotted circles for Hangul tone marks and prohibited vowel sequences now keep their advance in fonts without
+SHIPPED in fix round 1, rewritten in fix round 3 (see the instruction). 6: Dotted circles for Hangul tone marks and prohibited vowel sequences now keep their advance in fonts without
 `GDEF`. ->
 Dotted circles for Hangul tone marks and prohibited vowel sequences now keep their advance in fonts without `GDEF`.
 A dotted circle the shaper inserts now has the properties of U+25CC itself, a base, as one typed in the text has,
@@ -45,14 +46,15 @@ Labels: in (Hangul tone mark after a non-syllable, spacing and zero-width marks;
 non-spacing second vowel; fonts without GDEF); b:gdef, b:gdef-dc-mark, b:mc-second, b:typed-dc, b:nodc-flag,
 b:after-syllable, b:text-start. Covers the 32 Hangul cases pass 04 found undetermined.
 
-SHIPPED. 29: An archaic trailing jamo after a Hangul syllable now gets the unsafe-to-break flag at the character cluster
+SHIPPED in fix round 1, trimmed in fix round 3 (the mechanism clause is cut; "precomposed" added). 29: An archaic trailing jamo after a Hangul syllable now gets the unsafe-to-break flag at the character cluster
 levels. ->
 An archaic trailing jamo after a Hangul syllable that has no final consonant now gets the unsafe-to-break flag at
 the character cluster levels (`HB_BUFFER_CLUSTER_LEVEL_MONOTONE_CHARACTERS` and `HB_BUFFER_CLUSTER_LEVEL_CHARACTERS`):
 the shaper splits such a syllable into its jamo to set the trailing jamo with them, so a break before that jamo
 changes the syllable.
 Labels: in = LV + archaic T at levels 1 and 2; b:grapheme-level, b:modern-trailing, b:jamo-sequence;
-x:after-lvt (M9). Under this text LVT + archaic T is one stated condition away and could come back as a boundary.
+x:after-lvt in fix round 1 (M9); since fix round 2 (c4) it is graded as `b:after-lvt`, under the note's "that has no final
+consonant".
 
 9: The Arabic shaper now centers `stch` tiles on short words and exact fits. ->
 The Arabic shaper now centers `stch` tiles on short words and exact fits: when the fixed tiles plus one copy of
@@ -135,8 +137,8 @@ clause with no case (pass 03 finding 5). If it must stay, keep the old first cla
 Fix shaping failures caused by out-of-range glyph IDs, a regression from 11.4.0: a glyph ID of 65536 or more, such
 as a not-found glyph our layout engine sets on the buffer, no longer makes `GSUB` and `GPOS` lookups treat the glyph
 whose ID has the same low 16 bits as one they do not cover.
-Labels: in (not-found glyph G + k * 65536 before G's pairs); b:in-range-nf, b:no-alias, b:oor-covered (IDs 32 and 33
-are out of the font's range but below 65536, so the stated range keeps them outside; pass 05 finding 3).
+Labels: in (not-found glyph G + k * 65536 before G's pairs); b:in-range-nf, b:no-alias; `x:oor-covered` (IDs 32 and 33
+are out of the font's range but below 65536) is held out since fix round 2 (pass 05 finding 3).
 
 ## 15.2.0: shaping
 
