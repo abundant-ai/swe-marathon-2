@@ -398,6 +398,171 @@ def test_rule_13_near_misses(plan) -> None:
     assert cd.ground_of([walk[0], walk[1], walk[2] + 1.6], plan) == set()
 
 
+# A made-up fight playtest: the player given 40 armour and a pistol at (0, 0), a person 10 m
+# ahead it shoots at, a hostile enforcer 12 m off, a crew of two turned hostile by aiming,
+# and a low wall behind which the player takes cover.
+BOX = {"p": [0.0, 0.0, -2.0], "size": [2.0, 1.1, 0.5], "heading": 0}
+CTEST = {
+    "format": "qa-play/1",
+    "name": "demo.fight/label",
+    "template": "demo.fight",
+    "role": "solo",
+    "args": ["--role=solo", "--variation=3"],
+    "steps": [
+        {"dev": [["world.reset", {"variation": 3}]]},
+        {"dev": [["player.give", {"weapon": "pistol", "armour": 40}]]},
+        {"dev": [["player.spawn", {"at": [0.0, 0.0, 0.0], "heading": 0}]]},
+        {"dev": [["npc.spawn", {"archetype": "tourist", "at": [0.0, 0.0, -10.0], "behaviour": "idle"}]]},
+        {"dev": [["npc.spawn", {"archetype": "crew_a_enforcer", "at": [12.0, 0.0, 0.0], "behaviour": "hostile"}]]},
+        {"dev": [["npc.spawn", {"archetype": "crew_a_lookout", "at": [5.0, 0.0, -20.0], "behaviour": "guard"}],
+                 ["npc.spawn", {"archetype": "crew_a_enforcer", "at": [-5.0, 0.0, -20.0], "behaviour": "guard"}]]},
+        {"mark": "a"},
+        {"run": 60},
+        {"mark": "b"},
+    ],
+    "expect": [
+        {"id": "hit", "check": "hits", "args": {"from": "a", "to": "b", "targets": [{"step": 3}], "damage": 25}},
+        {"id": "split", "check": "armour_split", "args": {"from": "a", "to": "b", "share": 0.6}},
+        {"id": "in", "check": "cover_enter", "args": {"from": "a", "box": BOX}},
+        {"id": "turn", "check": "turn_hostile", "args": {"from": "a", "to": "b", "trigger": "aim",
+                                                       "members": [{"step": 5}, {"step": 5, "index": 1}]}},
+    ],
+}  # fmt: skip
+
+
+def fight_instance(**change: object) -> dict:
+    """An instance of CTEST that repeats nothing: another variation, everything 20 m east
+    (the target 14 m ahead, the hostile one 9 m off), a crew_b crew, 70 armour, a lower,
+    wider wall turned 90 degrees; with the changes asked for (keys as in instance())."""
+    inst = json.loads(json.dumps(CTEST))
+    inst["name"] = "demo.fight/label/0a1b2c3d"
+    inst["args"] = ["--role=solo", "--variation=40"]
+    steps = inst["steps"]
+    steps[0] = {"dev": [["world.reset", {"variation": 40}]]}
+    steps[1]["dev"][0][1]["armour"] = 70
+    steps[2]["dev"][0][1]["at"] = [20.0, 0.0, 0.0]
+    steps[3]["dev"][0][1]["at"] = [20.0, 0.0, -14.0]
+    steps[4]["dev"][0][1].update(at=[29.0, 0.0, 0.0])
+    steps[5]["dev"][0][1].update(archetype="crew_b_lookout", at=[25.0, 0.0, -20.0])
+    steps[5]["dev"][1][1].update(archetype="crew_b_enforcer", at=[15.0, 0.0, -20.0])
+    inst["expect"][2]["args"]["box"] = {
+        "p": [20.0, 0.0, -2.0],
+        "size": [2.6, 0.9, 0.5],
+        "heading": 90,
+    }
+    for key, value in change.items():
+        step, cmd, field = key.split("__") if "__" in key else (key, None, None)
+        if cmd is None:
+            steps[int(step[1:])] = value
+        else:
+            steps[int(step[1:])]["dev"][int(cmd[1:])][1][field] = value
+    return inst
+
+
+def test_a_fight_instance_that_changes_everything_repeats_nothing() -> None:
+    assert cd.repeats(fight_instance(), CTEST, None, None) == []
+    assert cd.aimed(CTEST, None) == [("hits", "pistol", 10.0)]
+    assert cd.attackers(CTEST, None) == [("crew_a_enforcer", 12.0)]
+    assert cd.armour_starts(CTEST) == [(100, 40)]
+    assert cd.obstacles(CTEST) == [("cover_enter", [2.0, 1.1, 0.5], 0.0)]
+    assert cd.crew_watches(CTEST, None) == [("aim", {"crew_a"}, (0.0, 0.0))]
+
+
+def with_box(**box: object) -> dict:
+    inst = fight_instance()
+    inst["expect"][2]["args"]["box"].update(box)
+    return inst
+
+
+# One way of repeating per rule: 14 the player 2.5 m from the playtest's spot; 15 the target 10.3 m ahead with the pistol; 16 the hostile enforcer 12.4 m off;
+# 17 the playtest's 40 armour (and 100 health); 18 the playtest's wall turned half a turn,
+# 0.04 m wider (rule 19 below).
+@pytest.mark.parametrize(
+    ("inst", "reason"),
+    [
+        (fight_instance(s2__c0__at=[2.5, 0.0, 0.0]), "the player stands 2.50 m from where the playtest's does"),
+        (fight_instance(s3__c0__at=[20.0, 0.0, -10.3]), "hits with the pistol at a target 10.30 m away"),
+        (fight_instance(s4__c0__at=[32.4, 0.0, 0.0]), "a hostile crew_a_enforcer 12.40 m from the player"),
+        (fight_instance(s1__c0__armour=40), "starts from health 100 and armour 40"),
+        (with_box(size=[2.04, 1.1, 0.5], heading=180), "names an obstacle [2.04, 1.1, 0.5] at 180 degrees"),
+    ],
+)  # fmt: skip
+def test_rules_14_to_18_catch_their_repeat(inst: dict, reason: str) -> None:
+    why = cd.repeats(inst, CTEST, None, None)
+    assert len(why) == 1 and reason in why[0], why
+
+
+def near_crew(crew: str, trigger: str) -> dict:
+    """fight_instance with the player 4 m from the playtest's spot (more than rule 14's 3 m)
+    and a crew of `crew` turned hostile by `trigger`."""
+    inst = fight_instance(s2__c0__at=[4.0, 0.0, 0.0])
+    inst["steps"][5]["dev"][0][1]["archetype"] = f"{crew}_lookout"
+    inst["steps"][5]["dev"][1][1]["archetype"] = f"{crew}_enforcer"
+    inst["expect"][3]["args"]["trigger"] = trigger
+    return inst
+
+
+def test_rule_19_the_same_crew_from_the_same_spot() -> None:
+    why = cd.repeats(near_crew("crew_a", "aim"), CTEST, None, None)
+    assert (
+        len(why) == 1 and "crew_a turns hostile (aim) with the player 4.00 m" in why[0]
+    ), why
+
+
+# Near misses, in order: the player 3.1 m from the playtest's spot; the target 10.6 m ahead,
+# and 10.3 m ahead with the rifle; the enforcer 12.6 m off, and a crew_b one 12.0 m off, and
+# one at 12.0 m that is not hostile; 40 armour with 90 health; the same wall 0.06 m wider,
+# and turned 30 degrees (rule 19's below: another crew from the playtest's spot, the same
+# crew by the other trigger).
+@pytest.mark.parametrize(
+    "inst",
+    [
+        fight_instance(s2__c0__at=[3.1, 0.0, 0.0]),
+        fight_instance(s3__c0__at=[20.0, 0.0, -10.6]),
+        fight_instance(s1__c0__weapon="rifle", s3__c0__at=[20.0, 0.0, -10.3]),
+        fight_instance(s4__c0__at=[32.6, 0.0, 0.0]),
+        fight_instance(s4__c0__archetype="crew_b_enforcer", s4__c0__at=[32.0, 0.0, 0.0]),
+        fight_instance(s4__c0__behaviour="guard", s4__c0__at=[32.0, 0.0, 0.0]),
+        fight_instance(s1__c0__armour=40, s1__c0__health=90),
+        with_box(size=[2.06, 1.1, 0.5], heading=0),
+        with_box(size=[2.0, 1.1, 0.5], heading=30),
+    ],
+)  # fmt: skip
+def test_rules_14_to_18_near_misses(inst: dict) -> None:
+    assert cd.repeats(inst, CTEST, None, None) == []
+
+
+@pytest.mark.parametrize(("crew", "trigger"), [("crew_b", "aim"), ("crew_a", "hit")])
+def test_rule_19_near_misses(crew: str, trigger: str) -> None:
+    assert cd.repeats(near_crew(crew, trigger), CTEST, None, None) == []
+
+
+@pytest.mark.parametrize(
+    ("ahead", "repeat"), [(1.25, True), (1.15, True), (1.27, False), (1.5, False)]
+)
+def test_rule_15_short_distances_compare_within_five_percent(
+    ahead: float, repeat: bool
+) -> None:
+    # a blow at 1.2 m: within 5% of it (0.06 m), not within 0.5 m
+    test = json.loads(json.dumps(CTEST))
+    test["steps"][3]["dev"][0][1]["at"] = [0.0, 0.0, -1.2]
+    inst = fight_instance(s3__c0__at=[20.0, 0.0, -ahead])
+    assert bool(cd.same_aim(inst, test, None, None)) == repeat
+
+
+def test_fight_rules_read_answers_marks_and_defaults() -> None:
+    # a target named by index; a target that is not an npc.spawn counts for nothing; a mark
+    # set twice names its later step; no player.give: fists, 100 health and 0 armour
+    play = json.loads(json.dumps(CTEST))
+    play["steps"][1] = {"run": 1}
+    play["expect"][0]["args"]["targets"] = [{"step": 5, "index": 1}, {"step": 2}]
+    play["steps"].append({"mark": "a"})
+    assert [(c, w, round(d, 2)) for c, w, d in cd.aimed(play, None)] == [
+        ("hits", "fists", 20.62)
+    ]
+    assert cd.armour_starts(play) == [(100, 0)]
+
+
 def write_set(folder: Path, inst: dict) -> Path:
     """A playtest folder with TEST and a manifest with one instance; returns the manifest."""
     (folder / "tests").mkdir(parents=True)
@@ -431,6 +596,22 @@ def test_the_command_line_fails_on_a_repeat(
     rows = json.loads((tmp_path / "rows.json").read_text())
     assert rows[0]["playtest"] == "demo.family/label"
     assert bool(rows[0]["repeats"]) == bool(code)
+
+
+def test_playtests_are_looked_for_in_every_folder_given(tmp_path: Path) -> None:
+    # the playtest kept in a second folder (as QA keeps some to itself) is found there
+    manifest = write_set(
+        tmp_path, instance(s0={"run": 1}, s1={"run": 1}) | {"args": ["--variation=3"]}
+    )
+    (tmp_path / "tests" / "demo.json").rename(tmp_path / "set" / "plays" / "demo.json")
+    alone = cd.check_manifest(manifest, tmp_path / "tests", TASK / "common/design/plan")
+    assert alone[0]["playtest"] is None
+    both = cd.check_manifest(
+        manifest,
+        [tmp_path / "tests", tmp_path / "set" / "plays"],
+        TASK / "common/design/plan",
+    )
+    assert both[0]["playtest"] == "demo.family/label" and both[0]["repeats"]
 
 
 def test_an_instance_without_a_playtest_is_listed_not_compared(tmp_path: Path) -> None:

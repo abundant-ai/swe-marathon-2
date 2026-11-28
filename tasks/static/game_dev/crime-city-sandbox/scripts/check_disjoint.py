@@ -1,8 +1,10 @@
 """Check that no release instance repeats its playtest's parameters (author tool; never packaged).
 
-A release instance is drawn from a template that has a shipped playtest of the same name: the
-instance's name without its last "/<tag>" (make_instances.py names instances that way). An
-instance REPEATS its playtest when any of these holds:
+A release instance is drawn from a template that has a playtest of the same name: the
+instance's name without its last "/<tag>" (make_instances.py names instances that way). The
+playtest is a shipped one, or one QA keeps to itself (a fixed instance in the private plays
+folder): --playtests takes every folder to look in. An instance REPEATS its playtest when any
+of these holds:
 
 1. variation: a variation the instance uses is one the playtest uses. A play uses the
    variation of its --variation=N argument (1 when it has none, GDD chapter 17) and the
@@ -65,11 +67,44 @@ instance REPEATS its playtest when any of these holds:
     (chapter 7's introduction); on a sidewalk when it is a sidewalk anchor ({"sidewalk":
     id}) or a point within half the sidewalk's width of its ring (plan/FORMAT.md).
 
+Rules 14-19 compare fights (chapter 8). In them a mark is the last step that sets it (as in
+rule 5), "before a mark" means in an earlier step, a place is an "at" read as in rule 2
+(a place that cannot be read counts for nothing), distances are horizontal, and a person
+named {"step": i, "index": k} (k 0 when left out) is the k-th command of step i when that
+command is an npc.spawn.
+
+14. spot: both plays have an expectation of a fight check (COMBAT_CHECKS: the weapon, aim,
+    lock-on, cover, armour and crew checks) and a player.spawn of the instance stands within
+    3.0 m of a player.spawn of the playtest.
+15. weapon and distance: an expectation of the instance and one of the playtest with the
+    same target check (hits, untouched, lock_on) are made with the same weapon at a target
+    the same distance away (within 0.5 m, or 5% of the playtest's distance when that is
+    less: a blow's 1.2 m within 0.06 m). The weapon is the one in hand at the
+    expectation's "from" mark: the "weapon" of the last player.give before the mark that
+    names one (fists when none does). The distance runs from the last player.spawn before
+    the mark to a target named by the args' "targets" or "target". (hit_rate is left out:
+    CB-4 fixes its 15 m.)
+16. attackers: an npc.spawn of the instance with behaviour "hostile" has the archetype of
+    one of the playtest's and stands as far (within 0.5 m) from the last player.spawn
+    before it as that one does from the last player.spawn before it.
+17. armour: both plays have an armour_split expectation and the player starts it with the
+    playtest's health and armour: at its "from" mark, the "health" and the "armour" of the
+    last player.give before the mark that sets each (100 and 0 when none does) are both
+    the playtest's.
+18. obstacle: an expectation of the instance and one of the playtest with the same cover
+    check (cover_enter, cover_hold, cover_leave, reach_cover) name an obstacle ("box", or
+    any of "boxes") of the same size (each of its three dimensions within 0.05 m) at the
+    same heading (within 5 degrees, a half turn counting as the same).
+19. crew: an expectation of the instance and one of the playtest with check turn_hostile
+    and the same "trigger" name members of the same crew (an archetype's crew is the text
+    before its last "_", crew_a for crew_a_lookout) and the instance's player, at the
+    "from" mark (its last player.spawn before it), stands within 5.0 m of the playtest's.
+
 Instances whose name has no shipped playtest (release-only templates, such as the plan
 swap) are listed as such and not compared.
 
 Usage:
-  python scripts/check_disjoint.py --manifest FILE [--playtests DIR] [--plans DIR] [--json FILE]
+  python scripts/check_disjoint.py --manifest FILE [--playtests DIR ...] [--plans DIR] [--json FILE]
 
 It prints one line per instance. Exit code 0 when no instance repeats its playtest, 1 when
 one does, 2 when an input cannot be read.
@@ -107,6 +142,22 @@ DAY_MIN = 24 * 60
 HHMM = re.compile(r"^(\d{1,2}):(\d{2})$")
 LANE_CHECKS = ("stop_short", "lane_speeds", "sidewalk_dodge", "horn_clear")
 LANE_PLACING = ("npc.spawn", "vehicle.spawn", "prop.spawn")
+# rules 14-19: fights (chapter 8)
+COMBAT_CHECKS = (
+    "hits", "fire_rate", "reload", "ammo_flow", "dry_fire", "aim_pose", "lock_on", "hit_rate",
+    "untouched", "cover_enter", "cover_hold", "cover_leave", "lean_out", "cover_cuts",
+    "armour_split", "turn_hostile", "flee_away", "reach_cover", "retreat", "fires_at",
+)  # fmt: skip
+SPOT_M = 3.0
+TARGET_CHECKS = ("hits", "untouched", "lock_on")
+SAME_DIST_M = 0.5
+SAME_DIST_SHARE = 0.05
+COVER_CHECKS = ("cover_enter", "cover_hold", "cover_leave", "reach_cover")
+SAME_SIZE_M = 0.05
+SAME_HEADING_DEG = 5.0
+CREW_SPOT_M = 5.0
+# chapter 8: everyone has 100 health; armour goes from 0 to 100
+NEW_GAME = {"health": 100, "armour": 0}
 
 
 def commands(play: dict) -> list[tuple[int, str, dict]]:
@@ -528,10 +579,276 @@ def same_lanes(
     return None
 
 
+# ---------------------------------------------------------------- rules 14-19: fights
+def mark_step(play: dict, mark: object) -> int | None:
+    """The index of the last step that sets a mark (rules 14-19), or None."""
+    at = None
+    for i, step in enumerate(play.get("steps", [])):
+        if isinstance(step, dict) and step.get("mark") == mark:
+            at = i
+    return at
+
+
+def last_args(play: dict, before: int, cmd: str, key: str | None = None) -> dict | None:
+    """The args of the last `cmd` command in a step before `before` (one that has `key`,
+    when given), or None."""
+    found = None
+    for i, c, args in commands(play):
+        if i >= before:
+            break
+        if c == cmd and (key is None or key in args):
+            found = args
+    return found
+
+
+def person_at(play: dict, ref: object, plan: Plan | None) -> tuple[str, tuple] | None:
+    """(archetype, (x, z)) of the npc.spawn a {"step": i, "index": k} reference names, or
+    None."""
+    if not isinstance(ref, dict) or whole(ref.get("step")) is None:
+        return None
+    steps = play.get("steps", [])
+    i, k = whole(ref["step"]), whole(ref.get("index", 0))
+    if not (0 <= i < len(steps)) or k is None or not isinstance(steps[i], dict):
+        return None
+    cmds = steps[i].get("dev")
+    if not isinstance(cmds, list) or not 0 <= k < len(cmds):
+        return None
+    cmd = cmds[k]
+    if not (
+        isinstance(cmd, list)
+        and len(cmd) == 2
+        and cmd[0] == "npc.spawn"
+        and isinstance(cmd[1], dict)
+    ):
+        return None
+    s = spot(cmd[1].get("at"), plan)
+    return (str(cmd[1].get("archetype")), (s[0], s[1])) if s else None
+
+
+def player_spots(play: dict, plan: Plan | None) -> list[tuple[float, float]]:
+    """(x, z) of every player.spawn (rule 14)."""
+    out = []
+    for _, cmd, args in commands(play):
+        s = spot(args.get("at"), plan) if cmd == "player.spawn" else None
+        if s is not None:
+            out.append((s[0], s[1]))
+    return out
+
+
+def player_at(play: dict, before: int, plan: Plan | None) -> tuple[float, float] | None:
+    """(x, z) of the last player.spawn before a step, or None."""
+    args = last_args(play, before, "player.spawn", "at")
+    s = spot(args["at"], plan) if args else None
+    return (s[0], s[1]) if s else None
+
+
+def same_spot(
+    inst: dict, test: dict, inst_plan: Plan | None, test_plan: Plan | None
+) -> str | None:
+    """Rule 14: the instance's player standing where the playtest's stands, in a fight."""
+    if not (
+        checks_of(inst) & set(COMBAT_CHECKS) and checks_of(test) & set(COMBAT_CHECKS)
+    ):
+        return None
+    theirs = player_spots(test, test_plan)
+    for p in player_spots(inst, inst_plan):
+        near = [math.dist(p, q) for q in theirs]
+        if near and min(near) < SPOT_M:
+            return f"the player stands {min(near):.2f} m from where the playtest's does, in a fight"
+    return None
+
+
+def aimed(play: dict, plan: Plan | None) -> list[tuple[str, str, float]]:
+    """(check, weapon, distance) of every target of the target checks (rule 15)."""
+    out = []
+    for e in play.get("expect", []):
+        if (
+            not isinstance(e, dict)
+            or e.get("check") not in TARGET_CHECKS
+            or not isinstance(e.get("args"), dict)
+        ):
+            continue
+        args = e["args"]
+        at = mark_step(play, args.get("from"))
+        if at is None:
+            continue
+        give = last_args(play, at, "player.give", "weapon")
+        weapon = str(give["weapon"]) if give else "fists"
+        me = player_at(play, at, plan)
+        refs = (
+            args.get("targets")
+            if isinstance(args.get("targets"), list)
+            else [args.get("target")]
+        )
+        for ref in refs:
+            who = person_at(play, ref, plan)
+            if me is not None and who is not None:
+                out.append((str(e["check"]), weapon, math.dist(me, who[1])))
+    return out
+
+
+def same_aim(
+    inst: dict, test: dict, inst_plan: Plan | None, test_plan: Plan | None
+) -> str | None:
+    """Rule 15: the same weapon at a target as far away as one of the playtest's."""
+    theirs = aimed(test, test_plan)
+    for check, weapon, d in aimed(inst, inst_plan):
+        for c2, w2, d2 in theirs:
+            if (
+                check == c2
+                and weapon == w2
+                and abs(d - d2) <= min(SAME_DIST_M, SAME_DIST_SHARE * d2) + 1e-9
+            ):
+                return f"{check} with the {weapon} at a target {d:.2f} m away, as in the playtest ({d2:.2f} m)"
+    return None
+
+
+def attackers(play: dict, plan: Plan | None) -> list[tuple[str, float]]:
+    """(archetype, distance from the player) of every npc.spawn with behaviour hostile (rule 16)."""
+    out, me = [], None
+    for _i, cmd, args in commands(play):
+        s = spot(args.get("at"), plan) if cmd in ("player.spawn", "npc.spawn") else None
+        if cmd == "player.spawn" and s is not None:
+            me = (s[0], s[1])
+        elif (
+            cmd == "npc.spawn"
+            and args.get("behaviour") == "hostile"
+            and s is not None
+            and me is not None
+        ):
+            out.append((str(args.get("archetype")), math.dist(me, (s[0], s[1]))))
+    return out
+
+
+def same_attackers(
+    inst: dict, test: dict, inst_plan: Plan | None, test_plan: Plan | None
+) -> str | None:
+    """Rule 16: a hostile person of the playtest's archetype as far from the player."""
+    theirs = attackers(test, test_plan)
+    for arch, d in attackers(inst, inst_plan):
+        for a2, d2 in theirs:
+            if arch == a2 and abs(d - d2) <= SAME_DIST_M + 1e-9:
+                return f"a hostile {arch} {d:.2f} m from the player, as in the playtest ({d2:.2f} m)"
+    return None
+
+
+def armour_starts(play: dict) -> list[tuple[object, object]]:
+    """(health, armour) at the "from" mark of every armour_split expectation (rule 17)."""
+    out = []
+    for e in play.get("expect", []):
+        if (
+            not isinstance(e, dict)
+            or e.get("check") != "armour_split"
+            or not isinstance(e.get("args"), dict)
+        ):
+            continue
+        at = mark_step(play, e["args"].get("from"))
+        if at is None:
+            continue
+        vals = []
+        for key in ("health", "armour"):
+            give = last_args(play, at, "player.give", key)
+            vals.append(give[key] if give else NEW_GAME[key])
+        out.append(tuple(vals))
+    return out
+
+
+def same_armour(inst: dict, test: dict) -> str | None:
+    """Rule 17: an armour watch starting from the playtest's health and armour."""
+    theirs = armour_starts(test)
+    for start in armour_starts(inst):
+        if start in theirs:
+            return f"armour_split starts from health {start[0]} and armour {start[1]}, as in the playtest"
+    return None
+
+
+def obstacles(play: dict) -> list[tuple[str, list, float]]:
+    """(check, size, heading) of every box a cover check names (rule 18)."""
+    out = []
+    for e in play.get("expect", []):
+        if (
+            not isinstance(e, dict)
+            or e.get("check") not in COVER_CHECKS
+            or not isinstance(e.get("args"), dict)
+        ):
+            continue
+        boxes = [e["args"].get("box")] + list(e["args"].get("boxes") or [])
+        for b in boxes:
+            size = b.get("size") if isinstance(b, dict) else None
+            if (
+                isinstance(size, list)
+                and len(size) == 3
+                and all(number(v) for v in size)
+            ):
+                h = b.get("heading", 0.0)
+                out.append(
+                    (
+                        str(e["check"]),
+                        [float(v) for v in size],
+                        float(h) if number(h) else 0.0,
+                    )
+                )
+    return out
+
+
+def same_obstacle(inst: dict, test: dict) -> str | None:
+    """Rule 18: a cover check's obstacle of the playtest's size at its heading."""
+    theirs = obstacles(test)
+    for check, size, h in obstacles(inst):
+        for c2, s2, h2 in theirs:
+            turn = abs(h - h2) % 180.0
+            if (
+                check == c2
+                and all(
+                    abs(a - b) <= SAME_SIZE_M + 1e-9
+                    for a, b in zip(size, s2, strict=True)
+                )
+                and min(turn, 180.0 - turn) <= SAME_HEADING_DEG
+            ):
+                return f"{check} names an obstacle {size} at {h:g} degrees, as in the playtest"
+    return None
+
+
+def crew_watches(play: dict, plan: Plan | None) -> list[tuple[str, set, tuple]]:
+    """(trigger, crews, the player's (x, z)) of every turn_hostile expectation (rule 19)."""
+    out = []
+    for e in play.get("expect", []):
+        if (
+            not isinstance(e, dict)
+            or e.get("check") != "turn_hostile"
+            or not isinstance(e.get("args"), dict)
+        ):
+            continue
+        args = e["args"]
+        at = mark_step(play, args.get("from"))
+        me = player_at(play, at, plan) if at is not None else None
+        crews = set()
+        for ref in args.get("members") or []:
+            who = person_at(play, ref, plan)
+            if who is not None and "_" in who[0]:
+                crews.add(who[0].rsplit("_", 1)[0])
+        if me is not None and crews:
+            out.append((str(args.get("trigger")), crews, me))
+    return out
+
+
+def same_crew(
+    inst: dict, test: dict, inst_plan: Plan | None, test_plan: Plan | None
+) -> str | None:
+    """Rule 19: the same crew turned on the player from the playtest's spot."""
+    theirs = crew_watches(test, test_plan)
+    for trigger, crews, me in crew_watches(inst, inst_plan):
+        for t2, c2, me2 in theirs:
+            if trigger == t2 and crews & c2 and math.dist(me, me2) < CREW_SPOT_M:
+                return (f"{min(crews & c2)} turns hostile ({trigger}) with the player "
+                        f"{math.dist(me, me2):.2f} m from the playtest's spot")  # fmt: skip
+    return None
+
+
 def repeats(
     inst: dict, test: dict, inst_plan: Plan | None, test_plan: Plan | None
 ) -> list[str]:
-    """Why an instance repeats its playtest (rules 1-13); empty when it does not.
+    """Why an instance repeats its playtest (rules 1-19); empty when it does not.
 
     Args:
         inst: The instance (a qa-play/1 object).
@@ -602,6 +919,12 @@ def repeats(
         same_junction(inst, test),
         same_clock(inst, test),
         same_lanes(inst, test, inst_plan, test_plan),
+        same_spot(inst, test, inst_plan, test_plan),
+        same_aim(inst, test, inst_plan, test_plan),
+        same_attackers(inst, test, inst_plan, test_plan),
+        same_armour(inst, test),
+        same_obstacle(inst, test),
+        same_crew(inst, test, inst_plan, test_plan),
     ):
         if found:
             why.append(found)
@@ -621,20 +944,31 @@ def plan_of(play: dict, folder: Path, cache: dict) -> Plan | None:
     return cache[path]
 
 
-def check_manifest(manifest: Path, playtests: Path, plans: Path) -> list[dict]:
+def check_manifest(
+    manifest: Path, playtests: Path | list[Path], plans: Path
+) -> list[dict]:
     """Compare every instance of a manifest with its playtest.
+
+    Args:
+        manifest: The qa-instances/1 manifest.
+        playtests: The folder, or folders, holding the playtests (every play there is taken
+            by its name; a drawn instance's own name, with its tag, names no instance's
+            playtest).
+        plans: The shipped plan folder.
 
     Returns:
         One {"file", "name", "playtest", "repeats": [reasons]} per instance, in manifest
-        order; "playtest" is None when no shipped playtest has the name.
+        order; "playtest" is None when no playtest has the name.
 
     Raises:
         OSError, ValueError: An unreadable manifest, playtest or instance.
     """
     tests = {}
-    for path in sorted(playtests.glob("*.json")):
-        play = json.loads(path.read_text())
-        tests[play["name"]] = play
+    folders = [playtests] if isinstance(playtests, Path) else list(playtests)
+    for folder in folders:
+        for path in sorted(folder.glob("*.json")):
+            play = json.loads(path.read_text())
+            tests.setdefault(play["name"], play)
     data = json.loads(manifest.read_text())
     cache: dict = {}
     out = []
@@ -662,7 +996,9 @@ def main() -> int:
     """Check a manifest; print one line per instance."""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--manifest", type=Path, required=True)
-    ap.add_argument("--playtests", type=Path, default=TASK / "common/kit/playtests")
+    ap.add_argument(
+        "--playtests", type=Path, nargs="+", default=[TASK / "common/kit/playtests"]
+    )
     ap.add_argument("--plans", type=Path, default=TASK / "common/design/plan")
     ap.add_argument("--json", type=Path, default=None)
     a = ap.parse_args()
