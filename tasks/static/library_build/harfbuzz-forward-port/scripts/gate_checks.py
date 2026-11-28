@@ -15,6 +15,7 @@ import argparse
 import json
 import re
 import struct
+import sys
 import tomllib
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -291,6 +292,15 @@ def probe_result(probe: str) -> dict:
     return verify_result(trial) if trial else {"reward": None, "note": "not run"}
 
 
+def note_strata_row(selection: list[dict], cut: dict[str, str]) -> dict:
+    """Every graded unit is in note_strata's table, and every stratum its note names (a script, shaper, table or
+    format, function, direction, cluster level or part of a clause) has at least one changed case (R3-M5)."""
+    sys.path.insert(0, str(TASK / "scripts" / "pipeline"))
+    import note_strata  # our own module, beside the pipeline scripts
+
+    return note_strata.check(selection, cut)
+
+
 def zoo_pass(results: dict) -> bool:
     """Every zoo member exactly 0.0, read as Harbor reads it, with no problem row (R2-09)."""
     return all(
@@ -559,6 +569,7 @@ def main() -> None:
         },
         "17_probes": probes_row(),
         "16_root_path": root_path(),
+        "18_note_strata": note_strata_row(selection, cut),
         "15_font_licences": font_licences(),
         "6_cue_words": cue_sweep(),
         "12_band": {
