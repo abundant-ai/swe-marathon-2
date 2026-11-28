@@ -1,7 +1,7 @@
 # Pre-registration: what a frontier agent is expected to score, and what would prove it wrong
 
-Author notes, never shipped. **Amended 2026-11-28 (fix round 2) and committed before any model run; it replaces the
-2026-11-27 version** (kept in the git history). Decisions: harbor-lh `ops/swe-marathon-v2/decisions/`
+Author notes, never shipped. **Amended 2026-11-28 (fix round 2, then amendments 2 and 3 in fix round 3), each
+committed before any model run; it replaces the 2026-11-27 version** (kept in the git history). Decisions: harbor-lh `ops/swe-marathon-v2/decisions/`
 `2026-11-28-harfbuzz-tiers-difficulty-DECISION.md` (the tier rule, V, the difficulty lever, the horizon) and
 `2026-11-28b-harfbuzz-sentence-after-tiering-DECISION.md` (the sentence and the registered tests), applying QA pass
 R2-17's amendment (N2).
@@ -15,11 +15,19 @@ R2-17's amendment (N2).
 
 ## Population and freeze
 
-- The tests count the **first three accepted claude-code sessions with an Opus-class model at 34,560 s**, on the
-  bundle version that passed the platform's QA. Other runs (other models, harnesses or versions) are reported against
-  the same tables and count toward nothing. With fewer than three such sessions every test reads "untested".
-- **`scripts/pipeline/tiers.tsv` is frozen** at sha256 `0301c5864604908727418f04afdc79d16cb8c4e6406271ffe2d7442158a6b82c` for these runs. No unit changes tier after a
-  run, and nothing is re-tiered to rescue a test.
+- **The count.** The first three trials, by creation time, on the task version that passed the platform's pre-trial
+  QA, run with harbor-lh `ops/swe-marathon-v2/agents-harfbuzz-opus55-3sessions.yaml` (sha256
+  `e9bdccc6edc607e80eec55d6901ee5a643e4a717dfe59f9a19c60c620669096a`): claude-code 2.1.331, model
+  `global.anthropic.claude-opus-5-5`, sub-agents on, web tools off, one attempt each, 34,560 s. Each counts whatever it
+  scores, once it finished with a reward. A trial that errors, or loses its verifier build after a capped run, is
+  replaced by the next one on the same version. If the version is rejected after a run and re-versioned with the
+  owner's word, the count starts again on the new version and the old trials are reported only.
+- **If fewer than three are run** (the campaign's usual practice is one session per model; three need the owner's
+  word), every test below is reported as "n = 1, indicative" (or n = 2) and no test or condition fires.
+- Other runs (other models, harnesses or versions) are reported against the same tables and count toward nothing.
+  Harnesses whose own allowlist reaches GitHub during the session are not run for this task.
+- **`scripts/pipeline/tiers.tsv` is frozen** at sha256 `13eecd7622f26f0728c12a9a99c69651f19a73100b922786a2c34845d633fd22` for these runs (amendment 3; it moves unit 24 to B). No
+  unit changes tier after a run, and nothing is re-tiered to rescue a test.
 - Tier means are the mean per-unit pass (linear p_k) of each tier's units, pooled over the three sessions.
 
 ## Tiers (the 2026-11-28 rule, applied to all 53 units)
@@ -33,18 +41,32 @@ freeze (`scripts/pipeline/fonttools_aat_check.py` over our fonts and the shipped
 17 raw (DefaultTable); `kern` 30 structured, every subtable of format 0 (coverage 0, 1, 5 and 64) structured and
 round-tripping through TTX unchanged, formats 1-3 raw; `morx` 45 structured; `trak` 5 and `JSTF` 4 structured; `mort`
 2 structured, and the third, a state table entered at a non-first initial state (unit 25c's construct), does not
-even decompile. **A 23, B 22, C 8**; tier C is 10a, 23,
-25a, 25b, 25c, 26, 31 and 42. Per-unit evidence (the note's words, the material that shows the behaviour, the
+even decompile. **A 22, B 23, C 8** (amendment 3 moved 24 to B: its note states a
+precedence rule, as 14's does); tier C is 10a, 23, 25a, 25b, 25c, 26, 31 and 42.
+
+**"Pointed to", defined.** A note points to a cause when it names the mechanism that goes wrong, not only the
+condition that triggers it. 12's "matched a glyph 15 syllables later" names the mechanism (matching across syllables
+once the 4-bit serial wraps); 27's states what is missing (the flags). The four C(ii) units name only their trigger:
+10a "when a component is missing" (not that partial component lists stay counted), 26 "at the end of the text" (not
+that the inserted glyph's metadata is applied to the current glyph there), 31 "with intermediate tuples" (not the
+shared-peak scalar cache), 42 "nested `glyf` components that use anchor points" (not the anchor index left un-offset
+by the composite's start point). 25c is C(i): its construct, a `mort` or AAT `kern` table entered at a
+non-first initial state, is on no shipped font and fontTools cannot write it. Per-unit evidence (the note's words, the material that shows the behaviour, the
 hand-written upstream lines) is in `tiers.tsv` and the private audit; the public summary is notes/RESIDUAL-AUDIT.md.
 
-**Frozen sensitivity, never adopted after the runs:** read strictly, "pointed to" would also put 12 and 27 in C
-(|C| = 10). The tests are reported under that reading too, as a sensitivity only.
+**Frozen sensitivities, never adopted after the runs.** Read strictly ("pointed to" only when the note states the
+fix), 12 and 27 also go to C (|C| = 10; 12 only while no shipped Myanmar font is known to show it, which was not
+established). Read leniently (a trigger that names the exact branch the fix edits counts as a pointer), 10a, 26, 31 and
+42 go to B (|C| = 4, and V complete would be 49/53 = 0.925, outside the band). The tests are reported under both
+readings too, as sensitivities only.
 
 ## Per unit
 
 Predictions are QA pass 16's per-unit estimates (round 2, `estimate2.py`: frontier and mid-tier), for one claude-code
 session at 34,560 s. Fix round 2's wording changes (units 5, 7, 17, 21, 33, 35, 41, 46) make notes more determinate
-and are not re-estimated.
+and are not re-estimated. Nor are the c4 case changes: 23 gained 23 format-6 and mixed cases and 33 gained 18 new
+cases (and, in fix round 3, Seal's routing and an even draw); their estimates of 0.60 and 0.85 predate both, so those
+two units are flagged in every report.
 
 | Unit | Note | Family | Note's release | Tier | Predicted (frontier, mid) | Why this tier |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -72,7 +94,7 @@ and are not re-estimated.
 | 21 | kern in vertical text when vkrn is requested | F4 | 15.2.0 | A | 0.65, 0.25 | names the edit; fontTools-writable, so not C(i); panel expected A; was C [predicted 0.65: pass 16 0.65: needs a vertical kern font of its own] |
 | 22 | trak in vertical text | F4 | 15.2.0 | A | 0.90, 0.55 | names the edit (apply tracking in the advance direction); fontTools-writable |
 | 23 | kerx with GPOS lacking a kerning feature | F4 | 15.2.0 | C | 0.60, 0.20 | C(i): kerx only, though the note names the edit |
-| 24 | AAT: later feature request wins | F4 | 15.2.0 | A | 0.55, 0.20 | names the edit (request precedence in the AAT map); shipped and fontTools material; was C [predicted 0.55: pass 16 0.55: AAT request merging, morx fonts of its own] |
+| 24 | AAT: later feature request wins | F4 | 15.2.0 | B | 0.55, 0.20 | states the precedence rule, as 14 does; the merging must be designed (amendment 3; was A, and C before that) [predicted 0.55: pass 16 0.55: AAT request merging, morx fonts of its own] |
 | 25a | kerx formats 1 and 2 | F4 | 15.1.0 | C | 0.58, 0.18 | C(i): kerx only |
 | 25b | kerx format 4 mark positioning | F4 | 15.1.0 | C | 0.30, 0.05 | C(i): kerx only [predicted 0.30: pass 16 0.30: kerx format 4 attachment chains] |
 | 25c | kern and mort with a non-first initial state | F4 | 15.1.0 | C | 0.50, 0.15 | C(ii): symptom only; the cause (negative-state arithmetic in StateTable) is not stated; no shipped font |
@@ -119,37 +141,52 @@ and are not re-estimated.
 
 - **D** frontier 0.687; with h_d about 0.95 and h_b about 0.99 (pass 16) the reward is about 0.65. Mid-tier D
   0.326, reward about 0.29.
-- **Tier means** (frontier): A 0.824, B 0.601, C 0.529. Mid-tier: A 0.474, B 0.232, C 0.160.
-- **Shares of the D loss:** A 24%, B 53%, C 23%.
+- **Tier means** (frontier): A 0.837, B 0.599, C 0.529 (amendment 3, with 24 in B).
+- **Shares of the D loss:** A 22%, B 56%, C 23%.
 
-## Registered tests (the 2026-11-28b decision)
+## Registered tests (the 2026-11-28b decision, amended)
 
-They replace the 2026-11-27 conditions on tier C. Pass rates are simulated over three sessions: "all-or-nothing"
-draws each unit landing or not with its predicted probability (the worst case for noise), "fractional" draws a pass
-fraction around it (sd 0.15). "Chance" puts every unit at the predicted mean D, so no tier structure; "wording only"
-is QA R2-17's main rival, where notes that name the edit land at 0.80 and symptom-only notes at 0.40 whatever the
-material.
+Pass rates are simulated over three sessions, each unit landing or not with its predicted probability
+(`private/fix3/prereg/sim3.py`, 20,000 draws). "Chance" puts every unit at the predicted mean D (no tier structure).
+The wording rival is QA's main one: notes that name the edit or state a rule land at 0.80, symptom-only notes at
+0.40, whatever the material; "wording 3" separates rules (0.60) from named edits (0.80).
 
-| Test | Predicted | Passes if the predictions hold (all-or-nothing, fractional) | By chance | If only wording matters | If it fails |
-| --- | --- | --- | --- | --- | --- |
-| A - C >= 0.15 | 0.29 | 0.91, 1.00 | 0.09 | 0.96 | the sentence fails |
-| A - B >= 0.10 | 0.22 | 0.96, 1.00 | 0.12 | 0.95 | the A/B distinction is dropped from the sentence |
-| B - C >= 0.05 | 0.07 | 0.57, 0.73 | 0.32 | 0.76 | the B/C distinction is dropped from the sentence |
-| B >= 0.55 | 0.60 | 0.80, 1.00 | 0.99 | 0.70 | agents do not land the fixes they can work out; the sentence fails |
-| B carries at least 40% of the D loss (reported for every tier) | 53% | 0.99, 1.00 | 0.60 | 0.98 | the sentence fails |
-| All of them | | 0.48, 0.73 | 0.014 | 0.55 | |
+| Test | Predicted | Passes if the predictions hold | By chance | Wording rival | Wording 3 | If it fails |
+| --- | --- | --- | --- | --- | --- | --- |
+| A - C >= 0.15 | 0.31 | 0.93 | 0.09 | 0.96 | 0.96 | the sentence fails |
+| A - B >= 0.10 | 0.24 | 0.97 | 0.11 | 0.94 | 1.00 | the A/B distinction is dropped from the sentence |
+| B - C >= 0.05 | 0.07 | 0.58 | 0.32 | 0.80 | 0.48 | the B/C distinction is dropped from the sentence |
+| **Material within wording:** symptom-only B (10b, 12, 13, 16, 17, 19, 27, 34, 41, 44a, 44b, 45) minus symptom-only C (10a, 25a, 25b, 25c, 26, 31, 42) >= 0.05 | 0.09 | 0.62 | 0.34 | 0.36 | 0.36 | "where no shipped font shows the behaviour" is dropped as a cause: the sentence then ranks by the note's wording plus hand-assembled AAT `kerx` and `kern` tables only |
+| All four | | 0.50 | 0.01 | 0.32 | 0.33 | |
 
-A failed step is reported and its distinction dropped from the sentence; nothing is re-tiered. The ranking tests do
-not separate the sentence from the wording-only rival, since tier A is defined by the note's wording; the mechanism
-contrast below does.
+**Level checks, not tests of tier structure** (reported, never a reason to change the sentence): B >= 0.55 (passes
+0.84 under the predictions, 0.99 by chance, 0.82 under the rival) and B carrying at least 40% of the D loss (1.00,
+0.72, 0.99).
+
+A failed step is reported and its distinction dropped from the sentence; nothing is re-tiered. **What separates the
+sentence from the wording account** is only the material-within-wording contrast: it holds the note's wording fixed
+(symptom-only notes on both sides) and varies only whether shipped material shows the behaviour. B - C is confounded
+with wording (tier B holds rule notes, which the rival also scores high), so it passes more often under the rival
+than under the sentence. **Power is low with three sessions:** the material contrast passes 0.62 under the sentence
+against 0.36 under the rival (six sessions: 0.66 against 0.30). The material clause is therefore an expectation that
+the first runs test weakly, and is reported as such.
 
 ## Reported contrasts (not kill conditions)
 
-- **The mechanism contrast** (R2-17 N2, point 4). Units whose note names the edit but whose behaviour no shipped
-  material shows (20, 21, 22, 24, 40c, 49) against named-edit units whose behaviour shipped material shows (1, 3, 4, 5,
-  14, 15, 18, 35, 37, 38, 39, 40a, 40b, 43, 46, 47b, 48, 51). The sentence predicts no real gap: named edits land
-  whether or not the agent can see them work. If the first group falls 0.15 or more below the second, seeing a fix
-  work matters, and the sentence says so (a reported revision; nothing is re-tiered).
+- **The mechanism contrast** (re-derived from `tiers.tsv` in amendment 3). It tests only whether seeing a named fix
+  work matters, not the sentence against the wording account. Tier-A units whose behaviour shipped material shows, or
+  that need no font (1, 4, 15, 18, 33, 35, 37, 39, 40b, 43, 46, 47b, 48, 51), against tier-A units that only fonts of
+  the agent's own show (6, 11, 20, 21, 22, 40a, 40c, 49). Predicted gap 0.05; a gap of 0.10 or more shows in 0.30 of
+  draws under the predictions, 0.20 by chance and 0.17 under the wording rival. If the second group falls 0.10 or more
+  below the first, seeing a named fix work matters, and the sentence says so (a reported revision; nothing is
+  re-tiered).
+- **The failure split** (per tier, every session). From `case_pass.json`'s salted digests and the private selection's
+  outputs (`private/fix3/failure-split/digsplit.py`): the share of failed changed cases that are not landed (the
+  output is 14.3.0's or an intermediate release's, or there is no output for a new function), the share landed wrong
+  (no release's output), the share of units left untouched (the delivered tree changes none of the unit's files in
+  `scripts/pipeline/unit_files.tsv`), and the session's end (the sweep record's end of the work against 34,560 s).
+  Under the sentence, tier C's loss includes touched units that landed wrong; under a throughput account it is mostly
+  untouched units.
 - **Fix size** (the panel's diagnostic). Among units with at most 15 hand-written upstream lines, A - C, so a gap
   explained by fix size alone shows.
 - **Per family:** the median family mean of F1, F4 and F8 more than 0.25 from its prediction (chance, all-or-nothing:
@@ -157,17 +194,22 @@ contrast below does.
 
 ## Per-unit conditions, calibrated against chance
 
-Each fires by chance in under 5% of draws when every prediction is exactly right (all-or-nothing outcomes):
-- more than 6 of the 8 tier-C units at 0.9 or more in two of three sessions (chance 0.044);
-- more than 5 of the 23 tier-A units at 0.3 or less in two of three sessions (chance 0.016);
-- more than 11 of the 22 tier-B units at 0.3 or less in two of three sessions (chance 0.049).
+Each fires in under 5% of draws when every prediction is exactly right, with independent outcomes and with correlated
+ones (a shared hand-assembly tool for 23 and 25a-25c, built in 75% of sessions; a session strength shift of sd 0.10;
+both): `private/fix3/prereg/calib3.py`.
+- all 8 tier-C units at 0.9 or more in two of three sessions (chance 0.003 independent, at most 0.016 correlated);
+- more than 5 of the 22 tier-A units at 0.3 or less in two of three sessions (0.006; at most 0.029);
+- more than 13 of the 23 tier-B units at 0.3 or less in two of three sessions (0.012; at most 0.039).
 
 A firing means those units' tiers or cases are wrong for the next registration; it never re-tiers the counted runs.
 
 ## Over-breadth, defined (the earlier sentence's test)
 
-- Implemented: p_k is 0.5 or more. Untouched: the session's delivered tree changes none of the files that the unit's
-  upstream commits change.
+- Implemented: p_k is 0.5 or more. Untouched: the session's delivered tree changes none of the unit's files in
+  `scripts/pipeline/unit_files.tsv` (`src/` files of its upstream commits, generated tables included; frozen at
+  sha256 `a1d50b3a8214db37e1b49b59a02157309a06f8d175b64f278738c3a3f8eeae84`). 38 of 53 units share a file with another unit, so few units are untouched in a busy session.
+- If no unit is untouched, or the untouched rate is 0, the test reads on the implemented rate alone (fires at 15% or
+  more); a unit with no duals is left out.
 - The rate is the mean of (1 - h_k) over the unit set, per session.
 - It fires when the implemented units' rate is at least 15% and at least three times the untouched units', in two of
   the three sessions. The Phase A over-breadth sentence then comes back as the headline.
@@ -180,6 +222,9 @@ A firing means those units' tiers or cases are wrong for the next registration; 
   the panel the owner asked to settle his open questions confirmed it with no lever
   (`2026-11-28c-owner-questions-DECISION.md`).
 - A median reward of 0.60-0.70 over the three sessions is reported as "above target".
+- **What to expect** (said to the owner before the first run): about 0.70 (0.60-0.80). Four of four sibling predictions
+  of 0.6 or less were beaten, by +0.14 to +0.51, and this one comes from the same per-unit method, so a result above
+  0.70 is roughly a coin flip.
 - **A median above 0.70 is reported to the owner.** The version that passed the platform's QA is frozen and is never
   re-scored; any re-version after that needs the owner's word. (Amendment 2, below, struck the earlier contingent
   completeness lever.)
@@ -188,12 +233,16 @@ A firing means those units' tiers or cases are wrong for the next registration; 
 
 ## V, a consistency check
 
-V (15.2.0 with every tier-C unit's commits reverted) must land in 0.60-0.85, lose D only on tier C, and keep h_d
-and h_b at 0.99 or more; the band never moves. Expected 1 - 8/53 = 0.849 complete, about 0.87 as built (25a's and
-25b's later commits do not revert on 15.2.0). Measured: see notes/FIX2-REPORT.md.
+V (15.2.0 with every tier-C unit's commits reverted) must lose D only on tier C and keep h_d and h_b at 0.99 or
+more; that is its only substantive test. Its band (0.60-0.85, never moved) holds **by count**: complete, V is
+1 - |C|/53 = 45/53 = 0.849 by construction, in band exactly when 8 <= |C| <= 21, and one tier-C unit fewer would put
+it out. As built V is 0.875, above the ceiling, because 25b's commit does not revert on 15.2.0 and 25a keeps 0.383.
+Measured: notes/FIX2-REPORT.md and notes/FIX3-REPORT.md.
 
-Per-case results are in each run's `case_pass.json`, and per-unit and per-family figures in `metrics.json`, so every
-test can be computed from the runs alone.
+Per-case results are in each run's `case_pass.json`, and per-unit figures in `metrics.json`. Family figures are unit
+means (the mean of the family's units' p_k), not `metrics.json`'s case-pooled family figures. Every test can be
+computed from the runs alone except over-breadth and the failure split's untouched share, which also need the
+delivered tree (the run's artifact) and `unit_files.tsv`.
 
 ## Amendment 2 (2026-11-28, committed before any model run; no run of any kind on an agent has been seen)
 
@@ -206,3 +255,23 @@ be re-scored, and the lever's estimate of 0.59 rested on an assumed partial-port
 reported to the owner, and any re-version after an accept needs his word. Nothing else in this registration changes:
 the sentence, the population, the frozen tiers (`tiers.tsv` at sha256
 `0301c5864604908727418f04afdc79d16cb8c4e6406271ffe2d7442158a6b82c`), the predictions and every registered test.
+
+## Amendment 3 (2026-11-28, fix round 3; committed before any model run, with no run of any kind on an agent seen)
+
+QA round 3 (harbor-lh `ops/swe-marathon-v2/qa/harfbuzz/SUMMARY-R3.md`, R3-M7 and R3-S18 to R3-S22, from passes 04 and
+11) found that the registered tests could not tell the sentence from the wording account while this document said
+they could. Changes, each above in place:
+- struck the claim that the mechanism contrast separates the sentence from the wording account, and re-derived that
+  contrast's groups from `tiers.tsv` (it tests only whether seeing a named fix work matters);
+- registered the material-within-wording contrast (symptom-only B minus symptom-only C >= 0.05), the only test that
+  holds wording fixed, with its rates, and stated the power with three sessions;
+- marked B >= 0.55 and B's share of the loss as level checks;
+- moved unit 24 to B (its note states a precedence rule, as 14's does) and corrected 25c's clause to C(i); A 22, B 23,
+  C 8; `tiers.tsv` re-hashed; tier means, loss shares and every rate recomputed;
+- defined "pointed to" and registered the lenient reading beside the strict one;
+- recalibrated the per-unit conditions with correlated outcomes;
+- pinned the population (the run configuration and its hash, the count, errors, re-versions) and the n = 1 reading;
+- registered the failure split, froze each unit's upstream file list for the over-breadth test, and named the family
+  figure;
+- said that V's band holds by count, and what to expect of the frontier.
+Nothing else changes: the sentence, the predictions per unit and the reward.
