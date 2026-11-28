@@ -204,7 +204,8 @@ Round 1's design, for the record:
   Dogwood's own source or of its build scores 0 (`dogwood_source_files` lists them);
   `upstream_line_overlap` is for review only.
 - An evaluation error writes no reward. Nothing a submission prints, builds or leaves running can
-  cause one: those fail its own cases (section 4's probes check it).
+  cause one: those fail its own cases (section 4's probes check it). The exception is a task of
+  `builder` or `nobody` that root cannot end at all, which leaves the outputs unvouched for.
 
 | Family | Weight | What its cases exercise |
 | --- | --- | --- |

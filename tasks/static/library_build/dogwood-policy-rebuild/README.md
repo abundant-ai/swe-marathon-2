@@ -162,7 +162,9 @@ agent.
   list the files (`dogwood_source_files`). The oracle's files carry one added comment line each.
 - A delivery that did not arrive as the sweep listed it is a lost run (an evaluation error, no
   reward), never a 0. Nothing a submission prints, builds or leaves running causes an evaluation
-  error: those fail its own cases (the hostile stubs check it).
+  error: those fail its own cases (the hostile stubs check it). The one exception is a task of
+  the build's or the runs' user that root cannot end at all, which leaves the outputs
+  unvouched for; no stub has made one.
 
 | Family | Weight |
 | --- | --- |
@@ -423,3 +425,30 @@ re-sizes the difficulty (the twelfth), and applies the lever the panel then chos
   - the flat bundle `036872170ac7…` is the same when packaged twice, and `oddish preflight` passes;
   - the private set is backed up as `dogwood-tests-private-fix1.bundle`.
 - **Next:** round 2 of the independent QA, then the first upload.
+
+### 2026-11-28 (fix round 2)
+
+QA round 2 ran 16 passes on the fix-round-1 bundle and returned NO-GO with ten must-fixes
+(harbor-lh `ops/swe-marathon-v2/qa/dogwood/SUMMARY-R2.md`). Details are in `notes/FIX2-REPORT.md`.
+- **The egress window (R2-M1, shape (a)):** the environment is `no-network`, as the accepted
+  siblings' is; the uplink watch is gone; the end of the work comes from `fsmaint-session`, a root
+  observer of `dev`'s sessions ported from SymPy's; late entries are flagged by ctime; the probe
+  is TLS with checked certificates and a content marker.
+- **A second channel and light edits (R2-M2):** `/logs/artifacts` is recorded and emptied on both
+  machines; the detector reads every file of 4 MB or less; `upstream_line_overlap` reports, for
+  review, how much of the code repeats Dogwood's.
+- **Hostile trees (R2-M3 to M5):** no `realpath`; a bounded sweep that gives its room back first,
+  moves folders aside by one rename, refuses what it cannot fix and writes its manifest first;
+  bounded records read under a cap; directories and links count toward the entry limit.
+- **Storage and restrictions (R2-M6, M7):** the checking image closes the whole toolchain and
+  gates what is writable; the check reserves room, bounds its removals, and closes the delivered
+  project once it is copied.
+- **The guide and the cases (R2-M8, M9; fork):** @@M8M9@@
+- **Wording (R2-M10):** neutral names (`fsmaint`), comments that say what the code does, the
+  accepted justification, and `checks/cue_gate.py` (0 hits).
+- **Should-fixes:** the System V filter and the memory watch; a kill helper forked before each
+  run; hard-linked symlinks; a compressed room estimate and the host-triple path; a 12 h lease
+  (verifier 6,000 s); build retries; the provenance clause; the notes (S14's readings, S17).
+- **Results:** @@RESULTS@@
+- **Next:** a short round 3 of the independent QA on the lenses that failed, then the owner ask
+  for the first baselines.
