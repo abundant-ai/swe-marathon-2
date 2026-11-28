@@ -78,9 +78,11 @@ Done for items 1 and 2 (`c886e106`, `ef14b6a0`, `e6ebe643`; private `790ea95`):
        km/h into the wall; the explosion is timed from the spawn command's tick (new `since` arg,
        unit test; crash template too); the firefight replay fires 20 s.
    - Templates that inherit these (armour, lock_on, crash, falls, ignore_at_zero) are rebuilt and
-     self-checked (20 expansions each, 0 problems); their instances are re-expanded and re-proved
-     on the reference by the combat helper, who also owns the manifest update (the 26 hidden plays
-     as fixed instances, `hidden_playtests.py --manifest`).
+     self-checked (20 expansions each, 0 problems); the combat helper redrew the instances with them
+     and listed the 26 hidden plays as fixed instances (private `03474e0`: 85 instances, A 23, B 8,
+     C 16, D 13, E 5, H 9, I 1, K 5, M 3, T 2); `check_disjoint.py` compares against both playtest
+     folders (rules 14-19 for combat; `13953544`): 58 compared, 0 repeat. Their runs on the
+     reference at `3f2f675` are queued (open).
 3. **Lower (open):** the kit README's leniencies that the GDD does not state (audit S-4) are moved
    into the GDD or dropped (the fairness read's LENIENT list is the starting point: arrest and escape
    are now stated); plan geometry precomputed into playtests (S-5) waits for the alternative plans
@@ -100,7 +102,6 @@ playtests still have no template: those are drawn before release (open).
 
 - Every alert playtest (2 shipped, 5 hidden) and the earlier set holding on the reference at its
   final head, including the re-runs of the plays changed above (reference helper).
-- The combat helper's public files (`check_disjoint.py`, `test_disjoint.py`) committed when it reports.
 - The alert templates proven and in the manifest; templates for the ten template-less hidden plays.
 - Final acceptance with `scripts/phase1i_acceptance.py` (qa, grade, private, replay10 x3), the band
   sweep, bundles, the activity log, scratch cleanup.
