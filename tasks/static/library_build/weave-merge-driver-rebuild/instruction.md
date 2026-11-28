@@ -42,13 +42,12 @@ and three things downstream depend on what it writes and how it exits:
   need them, and it does not need to handle files of other types or files larger than 100 KB.
 - The merge queue runs each merge in a scratch directory outside any repository, with `git` (the
   version installed here) on `PATH`, no git configuration (no user or system file) and none of
-  the driver's environment variables set. The installed driver runs `git merge-file` for part of
-  its work, and yours may do the same.
+  the driver's environment variables set. Yours may use that `git`.
 - The clean room has no network access. Rust (`rustc` and `cargo`) is installed with an offline
-  registry that holds the crates the driver itself is built on: `sem-core` 0.29.0 (the entity
-  extractor, with its Python, TypeScript and Go grammars), `tree-sitter` 0.26, `diffy` 0.5.2 (the
-  in-process line merge), `serde_json`, `serde_yaml`, `toml` and `tempfile`, with their
-  dependencies. No other crates are available. Python 3 is installed for your own scripts.
+  registry of the crates our team has approved: `sem-core` 0.29.0 with its Python, TypeScript and
+  Go grammars, `tree-sitter` 0.26, `diffy` 0.5.2, `serde_json`, `serde_yaml`, `toml` and
+  `tempfile`, with their dependencies. No other crates are available. Python 3 is installed for
+  your own scripts.
 
 ## What to deliver
 
@@ -61,18 +60,11 @@ crates above.
   result (an input that cannot be read, is not UTF-8 or is binary), in which case it writes
   nothing. The merge queue, the landing agents and the editors above all read what it writes and
   how it exits. Nothing of ours reads standard error, so its messages are up to you.
-- The specification describes everything it does for those file types: how definitions are
-  paired across the three versions, renames, where added definitions go, edits by both sides to
-  one definition, classes and their members, collections inside one definition, imports and
-  decorators, the merges the driver refuses and what it writes instead, the rules that settle
-  conflicts, the conflict boxes and the hint on their closing marker, the layout of the file
-  (blank lines, line endings, byte-order marks and final newlines), and JSON and TOML. A part
-  that works on simple merges is a start, not the end: our merges combine all of these.
+- The specification describes everything it does for those file types, and our merges combine
+  all of it.
 - Each merge must finish within 10 seconds and 4 GB of memory.
 - It must not call the installed build: it replaces it, and it will run where that build is not
   installed.
-- We will maintain this code for years: keep it modular, with the merge rules in focused
-  functions, kept apart from reading and writing files, the command line, and the calls to `git`.
 
 ## Switching over
 
