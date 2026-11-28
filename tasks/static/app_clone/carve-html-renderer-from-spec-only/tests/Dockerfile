@@ -41,11 +41,13 @@ COPY --from=program /record/probes_expected.json /tests/private/probes_expected.
 COPY --from=program /record/recording.json /tests/private/recording.json
 RUN mkdir -p /app /var/lib/fsmaint /logs/verifier \
     && chown -R root:root /tests && chmod -R go-rwx /tests && chmod 0700 /tests/test.sh
-# No directory on PATH, no file in one and no directory above one is writable by anyone but root.
+# No directory on PATH, no file in one and no directory above one is writable by anyone but root;
+# nor is anything in or above the directories python3 imports from.
 ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-RUN found=$(for dir in $(echo "$PATH" | tr ':' ' '); do \
+RUN found=$(for dir in $(echo "$PATH" | tr ':' ' ') $(python3 -I -c 'import sys; print(" ".join(sys.path))'); do \
             [ -d "$dir" ] || continue; \
             find -L "$dir" -maxdepth 1 \( -perm /022 -o ! -user root \) -print; \
+            case "$dir" in *python*) find "$dir" ! -type l \( -perm /022 -o ! -user root \) -print ;; esac; \
             up=$(readlink -f "$dir"); \
             while [ "$up" != / ]; do \
                 find "$up" -maxdepth 0 \( -perm /022 -o ! -user root \) -print; up=$(dirname "$up"); \

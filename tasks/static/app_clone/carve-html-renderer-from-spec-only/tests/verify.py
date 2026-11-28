@@ -28,6 +28,7 @@ PROGRAM = REBUILD / "carve"
 MARK = ".fsmaint"  # written into /app/rebuild by the sweep (environment/fsmaint-sweep) once the work has ended
 RECORD = ".fsmaint.json"  # the sweep's record: the processes found, every entry; never scored
 RECORD_LIMIT = 64 << 20  # bytes of the record read, at most
+RECORD_ITEMS = 50  # items of each of its lists copied into metrics.json, at most
 MARK_PREFIX = (
     1 << 16
 )  # bytes of the mark read from its start, whatever its size: its first line decides
@@ -756,16 +757,18 @@ def manifest_record(top: Path) -> dict:
                 "end_from",
                 "sweep_started_at",
                 "late_entries",
-                "late_paths",
                 "ending",
                 "logs_artifacts",
             )
         }
         summary |= {
-            "processes": (record.get("processes") or [])[:50],
+            "processes": (record.get("processes") or [])[:RECORD_ITEMS],
             "entries_listed": len(entries),
-            "copies": record.get("copies", []),
-            "refused_copies": record.get("refused_copies", []),
+            "late_paths": (record.get("late_paths") or [])[:RECORD_ITEMS],
+            "copies_count": len(record.get("copies") or []),
+            "copies": (record.get("copies") or [])[:RECORD_ITEMS],
+            "refused_copies_count": len(record.get("refused_copies") or []),
+            "refused_copies": (record.get("refused_copies") or [])[:RECORD_ITEMS],
             "latest_changes": [
                 {
                     key: item.get(key)
