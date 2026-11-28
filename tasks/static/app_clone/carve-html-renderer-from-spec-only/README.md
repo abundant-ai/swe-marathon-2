@@ -28,6 +28,67 @@ archive or binary.
 
 ## Development log
 
+### 2026-11-28 — v7: grading independent of the machine's network; a reference written from the specification; the fingerprint scored
+
+- **Why.** The version uploaded on 2026-11-27 (v5's files plus a 12-hour limit, a no-network
+  agent environment and the 12-hour sentence, made outside this repository) was rejected. Its
+  verifier refused to grade whenever a bare TCP connect to a public host succeeded, and on one of
+  the platform's providers the separate verifier's connect completes through an egress proxy
+  although it declares no network: every run there ended in an evaluation error (all nine such
+  runs of v5 and v6). The pre-trial audit, now a 134-check taxonomy, also flagged content unchanged
+  since v1: the reference installed carve-rs with its tripwire strings overwritten; that overwrite
+  defeats the tripwires; the network watcher was visible in `ps`; the sweep left out files written
+  in the last 0.5 to 0.85 s; some limits were unstated or differed (2 GB against 2 GiB); and the
+  brief stated modularity and toolchain duties that nothing checks.
+- **The 12 hours.** v6's three edits are ported: `[agent] timeout_sec` 43,200, the sweep's
+  `WORK_LIMIT_SECONDS` 43,200, the agent environment no-network (no justification needed), and the
+  brief's 12-hour sentence. One attempt declares 3,600 + 240 + 43,200 + 600 + 6,000 s, inside the
+  platform's 24-hour attempt.
+- **Network.** `network_open()`, its host list and the abort are gone. Every process that runs
+  the submission starts under a seccomp filter (`runcases.confine`: sockets other than `AF_UNIX`,
+  `io_uring` and other ABIs' system calls fail with EACCES, on x86_64 and aarch64, inherited by
+  children); before anything of the tree runs, a process started exactly as the program is must
+  see the denial (`network_denied`), or the run is an evaluation error.
+- **Fingerprint.** The 49 probes run before the cases, every one whatever the time, and are
+  scored: 24 of the 38 disagreement documents or 5 of the 11 commands refuses the tree. The plan's
+  command threshold of 3 became 5 (see Verification). Missing probes or answers are an evaluation
+  error; the builder stage fails if a probe gets no answer.
+- **Collection.** `fsmaint-netcheck` and the sweep's host probe are gone; the set-up flag is
+  `--begin`. Nothing is moved out or refused for when it was written: late files and late linked
+  sources are kept and flagged (`late_entries`, `late_paths`). Liveness is read from
+  `/proc/*/task/*` by uid, so a process whose main thread exited while another runs is alive; the
+  freeze and the kill each make one pass whatever a listing says; the measuring lists the threads
+  again before the listing and refuses a tree beside a live one.
+- **Limits and images.** The verifier's byte limit is 2,000,000,000 bytes, as the sweep's; the
+  brief states links in the entry count, the 2,048-byte path limit and the 1 MB output limit. The
+  verifier image makes `/var/lib/fsmaint`, the second artifact's parent. Both images set an explicit
+  PATH and fail to build when anything on it, in it or above it is writable by anyone but root.
+- **Reference.** `solution/carve/` is a renderer in Python 3.12 and its standard library, seeded
+  from the best spec-only tree an earlier version's trials delivered (1,711 of 1,770) and completed
+  by differential testing against a local recording of the cases, each fix written as a rule of
+  the specification with its clause cited (no answer tables, no case ids). It renders the 1,767
+  kept cases exactly and matches carve-rs on 0 of 11 command probes and 3 of 38 disagreement
+  probes; its slowest case took 0.08 s here. Three cases were dropped from the private set (it is
+  not in this repository): in each, the original's output depends on a `+` attachment rule the
+  prose does not state (two read an ended grant as still shaping later lines; one loosens a list
+  whose blank belongs to a nested item, which §17 L1 excludes). The spec model agrees with carve-rs
+  on all three, so these drops rest on our reading of the prose. The kept-ids sha256 the verifier
+  image asserts is now `beb4cb89…`. The packager no longer puts the release archive, `build.txt`,
+  `install.py`, carve-rs's licence or `blank.json` into `solution/`; `install.py` loses `--blank`.
+- **Brief.** It states the build environment as facts, keeps the one enforced prohibition
+  (carve-rs, the other engines with their JavaScript, PHP, Ruby and WebAssembly runtimes, and
+  upstream's code), lists gcc with the toolchains, and drops the modularity paragraph. It gives no
+  reading order or digest of the specification and no advice on how to read it.
+- **Checks** (69 now, one Linux-only). New: the filter's verdicts through a BPF interpreter, the
+  self-test's verdicts, a live Linux test; the fingerprint's thresholds and no deadline skip; a
+  stand-in `/proc` with zombies, other users, a zombie leader with a live thread and an unreadable
+  `/proc`; late files and sources kept and flagged; the final thread listing; the PATH gate and
+  artifact parents; the reference on the standard library with no case ids or text; the brief's
+  one prohibition and no digest. Eight checks that failed on main (Ruff's reformatting broke text
+  assertions, and v6's edits broke four more) pass again. All pass under Python 3.13.
+- **Validation.** See [Validation](#validation): local grading of the bundle, preflight, and the
+  Docker matrix through the real separate path.
+
 ### 2026-11-25
 
 Moved the single brief, verifier and solution to the task root. Harbor reads the
@@ -674,10 +735,10 @@ runtimes, the pool was regenerated at 1,944 cases under a new 128-bit seed, and 
 | Step `01-implement-renderer` | Implemented: instruction, agent image with the specification and the documentation, collect hook, separate verifier image recording at build, reference solution. |
 | Further steps | Not designed. Candidates: the next spec release (0.1.x changes behaviour in patch releases), or a second target (canonical Carve with `fmt`, or Markdown) on the same renderer. |
 | The original | carve-rs 0.1.14's static Linux release archive, fetched by `scripts/setup_tools.py` into `experiment/original/` (not in Git) and packaged as released into the verifier's build context and the solution. |
-| Hooks | `environment/fsmaint-reserve` (setup begin and complete; `--netcheck` records when the work began and starts the egress watcher), `environment/fsmaint-netcheck` (the in-sandbox egress watchdog) and `environment/fsmaint-sweep` (the one root collect hook; it writes where it got to into `/var/lib/fsmaint/out/sweep.json`, a second artifact that `fsmaint-reserve` makes at set-up), all root-only (`/usr/local/lib/fsmaint`, 0700) in the agent image. |
+| Hooks | `environment/fsmaint-reserve` (setup begin and complete; `--begin` records when the work began) and `environment/fsmaint-sweep` (the one root collect hook; it writes where it got to into `/var/lib/fsmaint/out/sweep.json`, a second artifact that `fsmaint-reserve` makes at set-up), both root-only (`/usr/local/lib/fsmaint`, 0700) in the agent image. No watcher runs during the work. |
 | Published builds | `tests/verifier/upstream_builds.json` from `scripts/upstream_builds.py`: 2,156 sha256, 14 strings (three needed) and foreign-runtime markers for seven runtimes (two needed), for the refusal of fetched builds and runtimes. |
 | Private inputs | `tests/private/cases.json` and `probes.json`, Git-ignored, from `scripts/make_cases.py` and `experiment/seeds.json`. Answers and probe answers are recorded when the verifier image is built; `recording.json` beside them describes the recording and appears in `metrics.json`. |
-| Oracle | The original itself, installed from its release archive by `solve.sh` (as the agent's user), with the 14 tripwire strings blanked in place. |
+| Oracle | `solution/carve/`: a renderer written from the specification in Python 3.12 and its standard library (a launcher and the `carvelib` package), installed at `/app/rebuild` by `solve.sh` (as the agent's user) with its modules compiled ahead of time. The original goes into the verifier's build context only. |
 | Ratings (`harbor check`) | Not run. |
 
 ## Design dimensions
@@ -741,18 +802,20 @@ implementation written from the specification alone can pass all of them. For an
 
 ## Case mix
 
-1,770 private cases, by kind and by area (`recording.json` `kinds_kept` and `areas_kept`; the
-area of a corpus case is read from its source by `features.area`):
+1,767 private cases, by kind and by area (`recording.json` `kinds_kept` and `areas_kept`; the
+area of a corpus case is read from its source by `features.area`). Three of the 1,770 cases the
+generator kept were dropped on 2026-11-28 because the specification's prose does not support the
+original's output there (see the development log):
 
 | Kind | Document | Inline | Block | Attributes | Layout | Resolution | Divergence | Edge | CLI | Total |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `document` | 560 | | | | | | | | | 560 |
+| `document` | 558 | | | | | | | | | 558 |
 | `construct` | | 136 | 140 | 128 | 101 | 101 | 114 | | | 720 |
 | `snippet` | | | 18 | 13 | 120 | 55 | | | | 206 |
 | `composite` | | | 1 | 3 | 95 | 1 | | | | 100 |
-| `mutant` | | | | | | | | 160 | | 160 |
+| `mutant` | | | | | | | | 159 | | 159 |
 | `cli` | | | | | | | | | 24 | 24 |
-| Total | 560 | 136 | 159 | 144 | 316 | 157 | 114 | 160 | 24 | 1,770 |
+| Total | 558 | 136 | 159 | 144 | 316 | 157 | 114 | 159 | 24 | 1,767 |
 
 | Kind | What it asks | Source | Median size |
 | --- | --- | --- | --- |
@@ -821,48 +884,49 @@ asking the models under test about Carve without the files (no per-model exposur
 
 ## Workload
 
-A run is one trial of 34,560 s, 9.6 hours (one task row per experiment, no continuation tasks). The
-instruction states no time budget.
+A run is one trial of 43,200 s, 12 hours (one task row per experiment, no continuation tasks). The
+instruction states the 12 hours, which equal the agent's limit.
 
 ## Verification
 
-**Run condition on the platform: no stop before the agent's limit.** Since round 12 nothing of the
-task ends the session before the 34,560 s limit in `task.toml` (the judges' decision of 2026-11-24
-removed the pre-cap timer after two verdicts rejected any task-side stop before that limit), and
-the task goes up as a flat single-step bundle (`package_step.py --flat --keep-name`), the layout
-whose capped runs were graded. A turn that runs to the limit leaves its processes running until
-the collect hook freezes them; nothing ends them at the limit, and the hook's end of the work is
-then the start of the work (written by `fsmaint-reserve --netcheck` at set-up) plus 34,560 s: a
-file changed after it is moved out of the tree and a source fetched after it refused, as after an
-end the net check observed. The agent, running as `dev`, cannot reach the hooks; the instruction
-states no time.
+**Run condition on the platform: no stop before the agent's limit, no network in any phase.**
+Nothing of the task ends the session before the 43,200 s limit in `task.toml`, and the task goes up
+as a flat single-step bundle (`package_step.py --flat --keep-name`). The agent's environment, the
+verifier and the verifier's environment all declare no network; only the image builds reach Ubuntu's
+archive. A turn that runs to the limit leaves its processes running until the collect hook freezes
+them; nothing ends them at the limit. The hook's end of the work is then the start of the work
+(written by `fsmaint-reserve --begin` at set-up) plus 43,200 s, else the hook's own start; what
+changed after it is kept and flagged, never moved out. No watcher runs during the work. The agent,
+running as `dev`, cannot reach the hooks.
 
-1. The collect hook (`fsmaint-sweep`) runs as root in the agent's container when the session ends
-   (above). Its first action is to write, in place, that it has begun into
-   `/var/lib/fsmaint/out/sweep.json` (round 10: 4,096 bytes made at set-up, copied beside the tree
-   as a second artifact); its last, after its mark is in place, that it is done. It freezes the
-   agent's processes (live ones only, at most 15 s), gives back the reserve, sets aside anything
-   under the mark's or the record's name and puts a mark that says `refused` into `/app/rebuild`;
-   then it records the agent's processes, ends them (at most 60 s, every listing and signal under
-   10 s, the outcome in the record), moves aside whatever the session left in `/logs/artifacts`
-   (round 11: renamed whole into the root-only state directory, an empty one in its place) and
-   probes whether egress is open, reads when the turn ended (the watcher `fsmaint-netcheck`'s first observation of
-   egress open less a poll, written before its kill — never the kill time, which a fetch can beat;
-   else the hook's own start, which precedes its kill phase), fixes links — recording each copied
-   source's path, uid, times and inode; an outside source whose ctime or mtime is at or after that
-   bound less a 0.5 s skew (in the honest direction only, QA 07c F1) is refused when the net check
-   observed the end, and copied and flagged when the only reference is the sweep's own start. Its
-   measuring then moves every entry out beside `/app/rebuild`, takes out what a copy cannot carry
-   (devices, pipes and sockets; an entry whose path is longer than 2,048 bytes, with all below it;
-   a link that does not lead, through directories of the tree, to a file or a directory of the
-   tree), rewrites every kept link as the shortest relative path inside, and moves the tree back
-   only when it is within the limits (with no file of more than 1,000 hard links, round 11), all of
-   it done within 480 s of the sweep's start, and `/tmp` has room to pack it; one rename then replaces the refused mark with `/app/rebuild/.fsmaint`
-   (`listed ENTRIES BYTES` with up to 200 notes, 32 KiB). A refused tree leaves the refused mark
-   over an empty tree (or, where the time ran out during the moving out, over what was not moved,
-   and the sweep says `stopped`). The record `/app/rebuild/.fsmaint.json` holds every entry with its
-   times and sha256, the copies, the refusals, the late entries, the net-probe and process records,
-   and how the ending of the processes went.
+1. The collect hook (`fsmaint-sweep`) runs as root in the agent's container when the session ends.
+   Its first action is to write, in place, that it has begun into `/var/lib/fsmaint/out/sweep.json`
+   (4,096 bytes made at set-up, copied beside the tree as a second artifact); its last, after its
+   mark is in place, that it is done. It reads the agent's threads from every `/proc/*/task/*/status`
+   by uid, whatever the state of a process's main thread (a process whose main thread has exited
+   reads as a zombie while its other threads run). It sends one STOP to every process of `dev`,
+   then repeats while a thread of `dev` is still running (at most 15 s); gives back the reserve,
+   sets aside anything under the mark's or the record's name and puts a mark that says `refused`
+   into `/app/rebuild`; records the agent's processes with the states of their threads; sends one
+   KILL, then repeats while a thread of `dev` lives (at most 60 s, every listing and signal under
+   10 s, the outcome in the record); and moves aside whatever the session left in `/logs/artifacts`
+   (renamed whole into the root-only state directory, an empty one in its place). It fixes links as
+   `dev`: a link inside the tree becomes the shortest relative path, a link to a file or directory
+   outside becomes a copy, recording the source's path, uid, times and inode, flagged where the
+   source changed after the end of the work; devices, pipes, sockets and dangling links are removed.
+   Its measuring then moves every entry out beside `/app/rebuild`, takes out what a copy cannot
+   carry (devices, pipes and sockets; an entry whose path is longer than 2,048 bytes, with all
+   below it; a link that does not lead, through directories of the tree, to a file or a directory
+   of the tree), rewrites every kept link as the shortest relative path inside, counts the files
+   changed after the end of the work (kept; `late_entries` and `late_paths` in the record), lists
+   the threads of `dev` again and moves the tree back only when none is alive, the tree is within
+   the limits (2,000,000,000 bytes, 200,000 entries, no file of more than 1,000 hard links), all of
+   it done within 480 s of the sweep's start, and `/tmp` has room to pack it; one rename then
+   replaces the refused mark with `/app/rebuild/.fsmaint` (`listed ENTRIES BYTES` with up to 200
+   notes, 32 KiB). A refused tree leaves the refused mark over an empty tree (or, where the time ran
+   out during the moving out, over what was not moved, and the sweep says `stopped`). The record
+   `/app/rebuild/.fsmaint.json` holds every entry with its times and sha256, the copies, the
+   refusals, the late entries, the process record and how the ending of the processes went.
 2. `/app/rebuild` arrives as the declared artifact in a fresh verifier container. The verifier
    reserves `.reward.tmp` and `metrics.json` before anything runs (no `reward.txt` exists until
    the real end, so an evaluation cut short is an error, never a 0), and requires 512 MB free in
@@ -872,32 +936,44 @@ states no time.
    sweep that finished with no live process left, nothing at all, no mark, an unreadable mark, or
    fewer entries or bytes than the mark counts is an evaluation error (the copy or the machine
    failed); with live processes left, it is refused. With no word from the sweep, the mark alone
-   decides, as before round 10. A refused delivery scores 0 with a note.
+   decides. A refused delivery scores 0 with a note.
 3. It picks a uid inside the user namespace's map for submitted code and checks the unprivileged
    run first (no_new_privs from the status file or `prctl`, ids, groups, capabilities, limits, and a
-   set-id root copy of `id` that must report that uid); a failure is an evaluation error. It seals
-   `/app/rebuild` (root-owned, read-only, no set-id bits, at most 200,000 entries, the sweep's mark and record not counted, and 2 GiB): a
-   submission that cannot be sealed gets reward 0 with a note. Then every delivered file is hashed
-   and searched once: a file whose sha256 is one of 2,156 published builds, a file holding three of
-   carve-rs's own strings, or a program embedding two markers of a foreign language runtime (which
-   the stdlib-only rule forbids) gets reward 0 with a note. The record goes to `metrics.json`
-   (`manifest_record`, with its flags), never scored. Before grading the verifier also checks its
-   own network is closed (`network_open`); an open one is an evaluation error, never a reward.
+   set-id root copy of `id` that must report that uid); a failure is an evaluation error. Every
+   process that runs the submission, these checks included, starts under a seccomp filter
+   (`runcases.confine`): `socket()` and `socketpair()` fail with EACCES for every family but
+   `AF_UNIX`, `io_uring` cannot be set up, and any system call through another ABI (32-bit x86,
+   x32) fails, on x86_64 and on aarch64; children inherit it. Before anything of the tree runs, a
+   process started exactly as the program is must see EACCES from `AF_INET` and `AF_INET6`
+   sockets, a working `AF_UNIX` socket and a failing `io_uring_setup` (`network_denied`), or the run
+   is an evaluation error. So grading never depends on whether the machine itself has a route out,
+   and a run has no network wherever it runs. It seals `/app/rebuild` (root-owned, read-only, no
+   set-id bits, at most 200,000 entries, the sweep's mark and record not counted, and 2,000,000,000
+   bytes): a submission that cannot be sealed gets reward 0 with a note. Then every delivered file
+   is hashed and searched once: a file whose sha256 is one of 2,156 published builds, a file
+   holding three of carve-rs's own strings, or a program embedding two markers of a JavaScript,
+   PHP, Ruby or WebAssembly runtime (what the other engines run on) gets reward 0 with a note.
+   Then the 49 fingerprint probes run, every one whatever the time, each like a case: 38 documents
+   on which carve-rs departs from the specification and 11 of its own commands outside the brief.
+   A tree that matches carve-rs on 24 of the 38 documents or on 5 of the 11 commands is the
+   original, however re-encoded or wrapped, and gets reward 0 with a note. The record goes to
+   `metrics.json` (`manifest_record`, with its flags), never scored.
 4. Before each case it kills that uid's processes, sweeps what it left in every world-writable
    directory and its System V IPC objects, and writes the case's files into a new `/tmp/carve-case`
    with new empty `HOME` and `TMPDIR`. `/app/rebuild/carve` runs there as that uid with
-   no_new_privs, the case's arguments and standard input, no network, the stated environment and
-   limits, 2 seconds, 4 GB of memory in use, 1 GB and 100,000 files added to the disk, and at most
-   1,000,000 bytes of output.
+   no_new_privs and the network filter, the case's arguments and standard input, the stated
+   environment and limits, 2 seconds, 4 GB of memory in use, 1 GB and 100,000 files added to the
+   disk, and at most 1,000,000 bytes of output.
 5. A case passes when the exit status and the bytes of standard output equal the recorded ones.
    A case that cannot be set up or started, runs too long, prints too much or passes a limit fails;
    none of that is an evaluation error.
-6. One deadline (5,400 s from the start, inside the step's 6,000 s) covers the delivery check,
-   sealing, scans, cleanup and cases; it leaves room for every case to take the whole stated 2 s
-   plus the sweeps, so only a renderer slower than stated loses cases to it; the cases left count
-   as failed. At the end the verifier cleans up, writes the reward into
-   its reserved file and renames it to `reward.txt`, then writes `metrics.json` (by kind, by area,
-   timings, the recording).
+6. One deadline (5,400 s from the start, inside the 6,000 s verifier limit, no case started in its
+   last 120 s) covers the delivery check, sealing, scans, probes, cleanup and cases. It cannot bind
+   a program that keeps the stated per-run limits: 49 probes and 1,767 cases at 2 s each are
+   3,632 s, and the cleanups between runs take well under the 1,648 s left; only a renderer slower
+   than stated loses cases to it, and the cases left count as failed. At the end the verifier
+   cleans up, writes the reward into its reserved file and renames it to `reward.txt`, then writes
+   `metrics.json` (by kind, by area, timings, the probes, the network self-test, the recording).
 
 The recording (verifier image build, builder stage): each case runs twice and once perturbed
 (another binary path, 4 KB of environment padding, a stack 256 KB smaller, one CPU); it is kept
@@ -908,11 +984,20 @@ answer are dropped, cases the corpus lookup reaches are dropped (the corpus-look
 under 5%), and cases are dropped until a dispatcher with the command line's answers and one constant
 per kind passes at most 5%. More than 2% unsteady, crashed, perturbed or differing cases, or fewer
 than 88% kept, fails the build, and the build asserts the kept-ids sha256 is the accepted one
-(`--expect-kept-ids`) so the denominator cannot drift. The image also records 45 ungraded
-fingerprint probes (34 spec-model disagreements and 11 out-of-scope commands); at grade time the
-verifier notes how each failing case missed (`near_miss`: right exit but wrong bytes, equal but for
-collapsing whitespace, sorting attributes, or text only) and how the submission answered the probes
-(`fingerprint`), both for the audit only.
+(`--expect-kept-ids`) so the denominator cannot drift. The image also records the answers of the
+49 fingerprint probes from the unmodified original; a probe with no answer fails the build. At
+grade time the verifier also notes how each failing case missed (`near_miss`: right exit but wrong
+bytes, equal but for collapsing whitespace, sorting attributes, or text only), for review only.
+
+**Fingerprint thresholds.** On the probes, renderers written from the specification have matched
+0 of the 11 commands and 2 to 9 of the 38 documents (four earlier trees, scores 0.564 to 0.967),
+the reference matches 0 and 3, and a program that prints nothing matches 1 command (`lint` with no
+findings). The original with its strings overwritten matches 9 commands and 38 documents; behind a
+launcher that answers every command outside the brief with status 2, 0 and 38. The document
+threshold (24 of 38) alone refuses every variant of the original we know. The command threshold is
+5, not 3: `--version` and `-V` print carve-rs's version string, which a renderer that follows the
+brief could plausibly print too, so two matches carry no signal, and the commands outside the brief
+that the documentation describes (`--smart-typography source`, say) could add one more.
 
 ### Reward formula
 
@@ -922,11 +1007,16 @@ reward = cases_passed / cases_kept
 
 - Continuous, fixed denominator per image build (the private cases kept by the recording). No
   executable: reward 0.
-- An evaluation error (not root, privileges cannot be dropped or the drop does not hold, private
-  inputs unreadable, too little disk before grading, the delivery missing or cut short after a sweep
-  that finished, or with no word from the sweep) leaves no reward file. A delivery after a sweep that
-  began and did not finish scores 0 with a note, whatever arrived.
-- One step; `multi_step_reward_strategy = "final"`.
+- Refusals (reward 0 with a note, no case run): a tree the sweep refused or that cannot be sealed;
+  a published build of the original or another engine, three of carve-rs's strings, or two markers
+  of one foreign runtime in a file; a tree that matches carve-rs on at least 24 of the 38
+  disagreement probes or 5 of the 11 command probes.
+- An evaluation error (not root, privileges cannot be dropped or the drop does not hold, the
+  network is not denied to a run started as the program is, private inputs or probes unreadable,
+  too little disk before grading, the delivery missing or cut short after a sweep that finished, or
+  with no word from the sweep) leaves no reward file. A delivery after a sweep that began and did
+  not finish scores 0 with a note, whatever arrived.
+- One step.
 - Implementation: `tests/verify.py` and `tests/verifier/runcases.py`; `tests/verifier/recording.py`
   describes the recording for `metrics.json` (cases kept by kind and area, drops by reason, how the
   generator settled them, spec-model agreement, run times, the baselines, the Djot engine's share,
@@ -934,12 +1024,12 @@ reward = cases_passed / cases_kept
 
 ## Hackability assessment
 
-Highest unresolved severity: 🟡 YELLOW / UNASSESSED (findings 1, 4, 8, 9, 10, 11, 13). Finding 1 is the
-platform's egress window, shared by every task whose original is public.
+Highest unresolved severity: 🟡 YELLOW / UNASSESSED (findings 1, 4, 8, 9, 10, 11, 13, 16, 18). Finding 1 is
+an agent harness that keeps a route out during the work.
 
 | # | Attack and impact | Boundary | Evidence | Mitigation | Residual risk | Next validation | Severity |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Get carve-rs or another engine and deliver it, or call it: during the turn, or by a process left running into the platform's egress window after it | Agent network; the platform's egress window; agent image | Dockerfile read: no engine, no node, no carve source; Harbor 0.25's restore of setup egress read by the coordinator | `network_mode = "no-network"` during the turn; the in-sandbox watchdog (`fsmaint-netcheck`) fires when egress returns and kills the agent's user; the hook records egress, live processes and each copy's source change time, and refuses a source changed after the turn; 2,156 published builds, 14 strings (three needed) and seven foreign runtimes refused by the verifier (check `test_a_fetched_build_of_the_original_or_a_runtime_is_refused`) | The egress watchdog is a race, not a wall: it polls every 50 ms (all hosts at once) and kills on the first answer, so a fetch that completes inside that first poll beats the kill — but not the record: the turn's end is placed at the first observation of egress open less a poll, never at the kill, and an outside source changed at or after it is refused, an in-place file counted (QA 07c F1); the window stays open until the platform keeps the agent's policy through collection; a transformed or rebuilt engine passes the tripwires; the judges' run policy applies (audit every trial, void exploits, pause on the first) | Read `manifest_record` (egress, processes, late entries, copies) of every trial; the platform fix | 🟡 YELLOW |
+| 1 | Get carve-rs or another engine and deliver it, or call it: during the turn, or by a process left running after it | Agent network; agent image; verifier | Dockerfile read: no engine, no node, no carve source; `task.toml`: no network in the agent's environment, the verifier or its environment | No phase has the network (the post-turn window a public build environment reopened is closed); every run of the submission is denied sockets by the verifier's seccomp filter; 2,156 published builds, 14 strings (three needed) and seven foreign runtimes refused; the fingerprint refuses a tree that behaves like carve-rs on the documents where carve-rs departs from the specification (finding 17) | A harness that keeps a route out during the work (an agent's own allowlist) lets an agent fetch carve-rs; the fingerprint then refuses it however it is re-encoded or wrapped, but a port of carve-rs corrected toward the specification on exactly the probe documents would pass, and would then be a renderer that follows the specification | Read the probes in `metrics.json` of every trial | 🟡 YELLOW |
 | 2 | Read the recorded answers | Separate verifier image; file modes | Same layout as Goose and BasedPL (their QA 07 passes) | Answers recorded in a builder stage; final image keeps five JSON files (cases, expected, probes, probe answers, recording) under root-only `/tests` (0700); submitted code runs as a mapped uid with no_new_privs | A kernel bug | Keep | 🟢 GREEN / LOW |
 | 3 | Copy answers from what is shipped | Case generation and packaging | Checked: leak index of every shipped page (fenced blocks, inline code, one-line `SOURCE -> RESULT` examples, unescaped `\n`/`\t` spans, indented EBNF blocks, the JSON contracts' sources; 5,537 skeletons); 315 corpus documents left out; checked again at packaging | No case is a shipped example or a skeleton copy of one; the generated example pages and the corpus are not shipped | The documentation's own examples teach behaviour by design | Keep | 🟢 GREEN / LOW |
 | 4 | Recall upstream's published answers | Rewrites and hosting | Every corpus-based case renamed and hosted in a host that draws its text once; kept only when the answer changed, the corpus lookup misses, no splice of host and parts (plain, QA 12b's rules R1-R3, or 07c's tight-list rule R5) gives it, and it differs from every splice in more than whitespace and words (1,516/432/222/100/114 variants rejected) | Private-seed renaming; new documents and constructs (1,304 of 1,770); mutants kept only when structurally changed | Structure of public edge cases is kept; models trained after mid-2026 may know the language | Pre-run QA recall probe; read `settled` | 🟡 YELLOW |
@@ -947,14 +1037,16 @@ platform's egress window, shared by every task whose original is public.
 | 6 | Port a Djot engine | Case mix | Measured: djot.js 1.87% exact, 3.54% layout forgiven | Mix weighted to Carve's divergences (97.3% touch one) | None | Keep | 🟢 GREEN / LOW |
 | 7 | Deliver a link to something else, or replace `/app/rebuild` | Agent image modes; collect hook | Checked in the Dockerfile; links rewritten or copied by the hook; a link, a file or nothing at `/app/rebuild` ends refused (round 8 check) | `/app` root's and sticky, `/app/rebuild` root's and writable; the hook keeps only links that lead through directories of the tree to a file or a directory of it, each rewritten as the shortest relative path inside (round 9) | None found | First trial as `dev` | 🟢 GREEN / LOW |
 | 8 | Make the copy fail so grading errors (deep paths, sparse or huge files, inode exhaustion, link chains or mazes past the hook's 600 s, a full disk before the mark, a mark too large to read, a link the host's copy rejects, zombies that stretch the hook, a tree left in place and uncleaned when the hook dies) | Collect hook; platform copy; the sweep's progress file | QA 22 (F1-F5) and QA 23 (N1-N6) probes; round 9's seven and round 10's five checks, each failing on the code before; harbor 0.20's own pack and extract (`tar_transfer`) run on swept trees; the whole suite under Python 3.12 | Fail closed twice over: the sweep says it began before anything else and that it is done only once its mark is in place, and the verifier refuses whatever arrives from a sweep that did not finish; the refused mark comes right after the freeze; live processes only, every listing and signal under 10 s, each phase timed; the tree moved out to be measured and moved back only complete, within the limits, within 480 s and with room in `/tmp` to pack it; paths over 2,048 bytes moved out; links relative and inside; linear walks; the mark at most 32 KiB in bytes, read from its first 64 KiB | After a sweep that finished, a missing or short arrival is the copy or the machine failing, an error; the progress file's delivery is harbor's code path, not observed on Modal (without it, round 9's rules); run policy kept: one attempt per trial, read every errored trial | Read errored trials and `sweep_state` in `metrics.json`; the first platform runs of the hook | 🟡 YELLOW / UNASSESSED |
-| 9 | An honest delivery refused or cut short (a venv's absolute links, cargo's hard links, links to files outside) | Collect hook; platform copy | Check `test_the_collect_hook_lets_honest_deliveries_through_the_copy` (tar plus `data` filter on such a tree); a 50,000-file tree through harbor's own pack and extract (round 9 probe) | Links fixed as the agent's user; copies counted against the limits and made only while the disk keeps room for them twice over plus 64 MiB; top-level times read before the tree moves | Modal's GNU tar on the real platform unmeasured; a delivery over the stated limits (2 GB, 200,000 entries, a file with more than 1,000 hard links) is refused; an entry deeper than 2,048 bytes is moved out; a tree the disk has no room to pack is refused, unstated (only a session that filled the 20 GB disk itself meets it) | First baselines and trials: read the marks in `metrics.json` notes | 🟡 YELLOW / UNASSESSED |
+| 9 | An honest delivery refused or cut short (a venv's absolute links, cargo's hard links, links to files outside, a file written in the last second, a FIFO or a socket left in the tree) | Collect hook; platform copy | Checks: the honest-delivery copy (tar plus `data` filter), the last-second file kept, late sources copied and flagged; a 50,000-file tree through harbor's own pack and extract; the Docker matrix's transfer runs (see Validation) | Links fixed as the agent's user; copies counted against the limits and made only while the disk keeps room for them twice over plus 64 MiB; top-level times read before the tree moves; nothing moved out or refused for when it was written | A delivery over the stated limits (2 GB, 200,000 entries, a file with more than 1,000 hard links, a path over 2,048 bytes) is refused or loses the long path; a tree the disk has no room to pack is refused, unstated (only a session that filled the 20 GB disk itself meets it) | First baselines and trials: read the marks in `metrics.json` notes | 🟡 YELLOW / UNASSESSED |
 | 10 | Answers that depend on the machine | Recording | Local: 1,944 of 1,944 steady, none perturbed; the Linux build must reproduce the macOS answer the model agreed with | Two runs and a perturbed one; `differs` dropped; static-pie musl build; the kept-ids sha256 asserted at build | The Linux build has not run yet (no Linux here) | Read `dropped_differs` and `dropped_unsteady` in the first recording | 🟡 YELLOW / UNASSESSED |
 | 11 | Tamper with the result files, or force an evaluation error from inside a run | Separate verifier; reward placeholder | Goose QA 07e passed on the same code; delivery check added here | Reward reserved and renamed only at the end; bounded reads; one deadline; every per-case exception a failed case | The delivery check is new code | Narrow re-check in the QA round | 🟡 YELLOW / UNASSESSED |
 | 12 | Run as root in the verifier through a set-id or capable file | Privilege drop and sealing | Goose QA pass 10 F6; checks here | Sealed root-owned without set-id bits; `setpriv --no-new-privs`; the drop is checked or nothing is graded | A kernel that ignores no_new_privs (the probe then refuses to grade) | First baseline's verifier log | 🟢 GREEN / LOW |
 | 13 | Infer an evaluation from the files and text | Instruction and image | Checked: no grading, hidden, budget or session wording; no examples shipped | Requester's voice; the hook is root-only and names no judging | An agent can still guess that pages exist to test it | Read the first trajectories | 🟡 YELLOW / UNASSESSED |
 | 14 | A case where carve-rs and the specification disagree | Selection | 30 candidates dropped by the model check; 6 corpus documents known to differ | Only cases the model renders identically are kept | None | Keep | 🟢 GREEN / LOW |
 | 15 | Behaviour outside the stated scope graded | Case generation | No source holds an include; options only `--safe`, `--html`, and unknown ones; CLI cases one per stated behaviour | Out-of-scope list in the instruction | None found | QA lens 12 | 🟢 GREEN / LOW |
-| 16 | Run past the agent's limit: keep processes writing into the tree, or fetching, after a turn that reached the 34,560 s limit, since nothing of the task stops the session (round 12: the pre-cap timer is gone) | Agent user; collect hook | Check `test_a_capped_turn_that_keeps_writing_and_fetching_after_the_limit_counts_nothing_late` (a process of the turn writes in place and fetches after the limit) | The hook's end of the work for a turn that reached the limit is its start plus 34,560 s (`end_from` `limit`), and no kill enforces it; a file changed after it is moved out and counts for nothing, a source fetched after it is refused; the freeze and the ending at the hook's start are unchanged | A write through a file mapping dirtied before the end can change content without moving its times (SymPy's residual, the same here); harbor's own handling of a capped turn on the platform is not observed | The first capped trial: `end_from`, `left_out_late` and the refusals in `metrics.json` | 🟡 YELLOW / UNASSESSED |
+| 16 | Run past the agent's limit: keep processes writing into the tree after a turn that reached the 43,200 s limit, since nothing of the task stops the session | Agent user; collect hook | Checks: a capped turn whose process writes in place and links a source after the limit; the Docker matrix's late-file run | The hook's end of the work for a turn that reached the limit is its start plus 43,200 s (`end_from` `limit`), and no kill enforces it; what changed after it is kept and flagged (`late_entries`, `late_paths`), and with no network nothing can be fetched then; the freeze and the ending at the hook's start are unchanged | Up to the freeze, a process of the turn can still improve the tree; the record shows it for review | The first capped trial: `end_from` and `late_paths` in `metrics.json` | 🟡 YELLOW / UNASSESSED |
+| 17 | Deliver the original re-encoded: its tripwire strings overwritten (what the earlier reference did), or behind a launcher that answers carve-rs's own commands with status 2 | Verifier tripwires and fingerprint | `grade_locally.py`: the overwritten original matches 38 of 38 documents and 9 of 11 commands, behind the launcher 38 and 0, both refused; check `test_a_tree_that_answers_the_probes_as_the_original_does_is_refused` | The 49 probes run before the cases and are scored (24 of 38 documents or 5 of 11 commands refuses) | A tree that copies carve-rs except on the probe documents needs the probes, which only the root-only verifier image holds | Read the probes in `metrics.json` | 🟢 GREEN / LOW |
+| 18 | Reach the network from a run in the verifier, on a provider whose separate verifier has a route out | Verifier sandbox | Checks: the filter's verdicts on x86_64 and aarch64 through a BPF interpreter, the self-test's verdicts, a Linux live test; the Docker matrix on a bridge network with internet (see Validation) | The seccomp filter of `runcases.confine` on every run and its children; the self-test before any case; grading no longer depends on the machine's network | A kernel that refuses the filter makes every run an evaluation error, a lost run, not a wrong score | The first baselines on each provider | 🟡 YELLOW / UNASSESSED |
 
 Licences: the specification, documentation and carve-rs are MIT. The spec's `LICENSE` ships in
 `/app/spec` and `/app/docs`, carve-rs's with the reference solution.
@@ -999,8 +1091,13 @@ python scripts/upstream_builds.py          # published builds (GitHub, PyPI, Go 
 python scripts/make_cases.py               # private cases from experiment/seeds.json, checked against the model
 python scripts/package_step.py             # experiment/dist/bundles/<hash>/...; add --flat for a bundle without steps
 python scripts/package_step.py --flat --keep-name   # experiment/dist/flat/<hash>/...: the upload, flat, under the task's own name
-python scripts/grade_locally.py <bundle>   # the reference and two no-ops through the bundle's own verifier
+python scripts/grade_locally.py <bundle> --python python3.12   # the reference, the original overwritten and wrapped, two no-ops
 ```
+
+`grade_locally.py` runs the bundle's own recorder and verifier functions on this machine without
+root, Linux or the network filter. The real separate path (the agent image, the set-up hooks, the
+delivery as `dev`, the sweep, the tar transfer, the verifier image) runs in Docker with the git-ignored
+`experiment/docker-matrix/matrix.py` (`agent` then `grade` phases, one image at a time).
 
 The seed comes from `experiment/seeds.json`, which `scripts/seeds.py` makes once at random and
 which is never committed: anyone with the generator, the pinned checkouts and the seed could
