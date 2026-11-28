@@ -53,7 +53,8 @@ reward = checks_passed / checks_kept
 ```
 
 `checks_kept` is fixed by the dataset revision (102,277 at `bb4dd10`). A failed build passes no
-check; a program that cannot be started fails every check of its run. Each recorded run is replayed with the submission's programs as UID 10001, with `HOME`
+check; a program that cannot be started, or a run whose exit code or file changes differ from
+OpenFOAM's, fails every check of that run. Each recorded run is replayed with the submission's programs as UID 10001, with `HOME`
 and `TMPDIR` new empty folders, a read-only `/app/rebuild`, and a time limit of
 max(30 × OpenFOAM's time, 10 s). Also reported: resolved (all checks pass) and almost (≥ 95%).
 Evaluation error: no reward file. One step. Implemented in `tests/verifier/runner.py`; tests in
@@ -212,3 +213,14 @@ the deliberate choices listed above (the oracle is OpenFOAM itself, admitted by 
 key; checks a do-nothing program passes are dropped, as in ProgramBench; PROGRESS.md and
 modularity are asked for but not graded; the copy check sees only files left in
 `/app/rebuild`), with tiers that vary between QA runs.
+
+Changes for version 22, after comparing with the tasks Oddish accepted (kicad-rebuild was
+accepted once reviewers set aside its one remaining finding, the opaque reference archive):
+
+- Verifier: every check of a run also requires the run's exit code and file changes to match.
+  ProgramBench drops whole tests that a do-nothing program passes, and a kept test checks
+  everything; dropping single checks had left a run's exit code and stray files unchecked where
+  a do-nothing program happened to match them.
+- Instruction: states the number rules (text and integers exactly, one unit in the last digit
+  printed, binary files to a relative 1e-12); no longer asks for PROGRESS.md or modular code,
+  which were not graded.

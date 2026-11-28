@@ -12,6 +12,7 @@ SLOWDOWN = (
     30  # a run may take thirty times as long as OpenFOAM's (stated in the instruction)
 )
 MIN_SECONDS = 10  # and at least ten seconds
+GATES = ("exit", "files")  # what every check of a run also requires
 
 
 def time_limit(test: Test) -> float:
@@ -47,12 +48,18 @@ def replay(test: Test, dataset: str, app: str, uid: int, gid: int, work: str):
         }
     finally:
         run.close()
-    return {
-        n: (res[n].ok, res[n].mismatches[0] if res[n].mismatches else "")
-        if n in res
-        else (False, "not produced")
-        for n in test.checks
-    }
+    # A check counts only if the run also exits and changes files as OpenFOAM did: the dataset
+    # drops the exit and files checks a do-nothing program passes, not the requirement.
+    gate = next((f"{n}: {res[n].mismatches[0]}" for n in GATES if not res[n].ok), None)
+    out = {}
+    for n in test.checks:
+        if n not in res:
+            out[n] = (False, "not produced")
+        elif gate:
+            out[n] = (False, gate)
+        else:
+            out[n] = (res[n].ok, res[n].mismatches[0] if res[n].mismatches else "")
+    return out
 
 
 def test_recorded_runs(context: VerificationContext) -> CheckResult:

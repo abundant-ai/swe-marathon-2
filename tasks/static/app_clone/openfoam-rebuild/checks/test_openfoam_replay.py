@@ -57,7 +57,7 @@ def program(tmp_path, body):
 GOOD = 'echo "Reading $PWD/system/controlDict"; echo End; printf "value %s\\n" "${V:-1.25}" > out.txt\n'
 
 
-def replay(dataset, body, timeout=10.0):
+def replay(dataset, body, timeout=10.0, checks=CHECKS):
     root, record = dataset
     record = {
         **record,
@@ -65,7 +65,7 @@ def replay(dataset, body, timeout=10.0):
     }
     (root / "records" / "r.json").write_text(json.dumps(record))
     test = Case(
-        "records/r.json", "src", "prog", CHECKS, (), {}, timeout / runs.SLOWDOWN
+        "records/r.json", "src", "prog", checks, (), {}, timeout / runs.SLOWDOWN
     )
     return runs.replay(test, str(root), str(root / "app"), None, None, str(root))
 
@@ -92,22 +92,26 @@ def test_wrong_output_fails_stdout(dataset):
     }
 
 
-def test_wrong_exit_code_fails_exit(dataset):
-    assert failing(replay(dataset, GOOD + "exit 3\n")) == {"exit"}
+# every check of a run also requires its exit code and file changes
+def test_wrong_exit_code_fails_every_check(dataset):
+    assert failing(replay(dataset, GOOD + "exit 3\n")) == set(CHECKS)
 
 
-def test_extra_file_fails_files(dataset):
-    assert failing(replay(dataset, GOOD + "touch extra.txt\n")) == {"files"}
+def test_extra_file_fails_every_check(dataset):
+    assert failing(replay(dataset, GOOD + "touch extra.txt\n")) == set(CHECKS)
 
 
-def test_changed_input_fails_files(dataset):
-    assert failing(replay(dataset, GOOD + "echo x >> system/controlDict\n")) == {
-        "files"
-    }
+def test_changed_input_fails_every_check(dataset):
+    assert failing(replay(dataset, GOOD + "echo x >> system/controlDict\n")) == set(CHECKS)
 
 
-def test_missing_output_fails_file_and_files(dataset):
-    assert failing(replay(dataset, GOOD + "rm out.txt\n")) == {"files", "file out.txt"}
+def test_missing_output_fails_every_check(dataset):
+    assert failing(replay(dataset, GOOD + "rm out.txt\n")) == set(CHECKS)
+
+
+def test_exit_code_counts_where_its_own_check_was_dropped(dataset):
+    assert failing(replay(dataset, GOOD + "exit 3\n", checks=("stdout",))) == {"stdout"}
+    assert failing(replay(dataset, GOOD, checks=("stdout",))) == set()
 
 
 def test_log_files_are_ignored(dataset):

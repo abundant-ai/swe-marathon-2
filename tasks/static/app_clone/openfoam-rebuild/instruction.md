@@ -37,14 +37,12 @@ If `compile.sh` does not build them from your source, the work does not count.
 `HOME` and `TMPDIR` set to new empty directories. Your programs run as a user that cannot write
 to `/app/rebuild`. Everything they need at run time must be in `/app/rebuild`.
 
-Write highly modular code. You choose the languages, structure and names.
+You choose the languages, structure and names.
 
 ## How it is graded
 
 Your programs are run on recorded runs of the installed programs and must reproduce their exit
 code, output and file changes. Run-specific details such as dates, host names, paths and timings
-are ignored, and printed numbers may differ in their last digit. Each run may take up to 30
-times as long as the installed program, and at least 10 seconds.
-
-Keep `/app/rebuild/PROGRESS.md` up to date: which programs and features work, how you checked
-them against the installed OpenFOAM, and what remains.
+are ignored. Text and integers must match exactly; other printed numbers may differ by one unit
+in the last digit printed, and numbers in binary files by a relative 1e-12. Each run may take up
+to 30 times as long as the installed program, and at least 10 seconds.

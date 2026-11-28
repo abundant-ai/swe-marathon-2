@@ -27,9 +27,3 @@ for p in install/platforms/current/bin/*; do
 done
 EOF
 chmod 755 /app/rebuild/compile.sh
-
-cat > /app/rebuild/PROGRESS.md <<'EOF'
-# Progress
-
-The reference solution: OpenFOAM v2606's own source, built by compile.sh. Every program works.
-EOF
