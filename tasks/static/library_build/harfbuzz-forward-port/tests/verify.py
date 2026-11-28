@@ -1,37 +1,57 @@
 """Build the delivered tree with the product's commands, run every case batch, and publish the reward.
 
-The release to check comes from the verifier environment (`RELEASE`), never from the tree. The tree's own build
-scripts and library code run only as a user of their own (`builder`, with fresh numeric ids for each run), without new
-privileges, under process, file-size and address-space limits, and first in line for the kernel's out-of-memory
-killer. That user owns only five folders under /var/lib/hbv-work, on the disk: the copy of the tree, the build, the
-case programs, its home and its temporary files. Every file root reads or writes is in the root-only folder
-/var/lib/hbv or in /logs/verifier, is opened without following links (and is created only if nothing of that name
-exists), and reaches a case program only as an open file on its standard input or output. Before any of the tree's
-code runs, a child of root with `builder`'s ids must fail to create a file in /logs/verifier; if it succeeds, the
-check stops with no reward.
+The release to check comes from the environment (`RELEASE`), never from the tree. The tree's own build scripts and
+library code run only as a user of their own (`builder`, with fresh numeric ids for each run), without new
+privileges, under process, file-size, address-space and message-queue limits, and first in line for the kernel's
+out-of-memory killer. That user owns only five folders under /var/lib/hbv-work, on the disk: the copy of the tree, the
+build, the case programs, its home and its temporary files (TMPDIR). The folders every user may write (CLOSED: /tmp,
+/var/tmp, /dev/shm, /run/lock, /dev/mqueue) are closed to it from before its first process until the last sweep; a
+child with its ids checks that it cannot create a file in any of them. Every file root reads or writes is in the
+root-only folder /var/lib/hbv or in /logs/verifier, is opened without following links (and is created only if nothing
+of that name exists), and reaches a case program only as an open file on its standard input or output. Before any of
+the tree's code runs, a child of root with `builder`'s ids must fail to create a file in /logs/verifier; if it
+succeeds, the check stops with no reward.
+
+While a step or a batch runs, root watches the memory the container holds that nothing can reclaim (Memory). Within
+a margin of what it may use, root kills every process of `builder` itself, with no fork, then removes what that user
+holds in memory without a process (System V objects, files in the shared folders); if the memory is still held, it
+clears the work folders and runs nothing more of the tree. A process of `builder` that lowers its own out-of-memory
+score has it put back.
 
 After every step run as `builder`, every process of that user is killed, round after round until none is left, by a
 child of root whose effective user is `builder` and whose real and saved user is a spare one, which no process of
 `builder` may signal; every wait for it is bounded, and if root cannot fork it kills the processes one by one. A sweep
 that leaves processes running fails the tree: it scores 0 and nothing more of it runs. At the end they are killed once
 more, everything `builder` made in the folders every user may write is removed, any reward file that exists is
-removed, case_pass.json and metrics.json are written, and reward.txt last.
+removed, case_pass.json and metrics.json are written, and reward.txt last. Every removal walks the folders without
+recursion and without following links, holding at most RM_OPEN of them open however deep a chain of folders goes,
+under a time limit; a clean-up that fails or is cut short becomes a note and never stops the publishing.
 
 One deadline covers the copy, the build and every batch: a step or batch that has not run by then is skipped and its
-cases fail, each batch leaves time for the batches after it, and a reward is still written. An alarm stays armed to
-the end; when it fires, what has been scored is published. Reads of a case program's output and of a step's log are
-capped by the number of bytes read, and a result longer than MAX_RESULT characters fails its case. Outside RECORD=1
-root keeps of each case only whether it passed and a short digest of its output, so a flood fails only its own batch.
-The case programs run with glibc's FMA and AVX2 code paths turned off, so libm returns the same results on every
-x86-64 machine.
+cases fail, and a reward is still written. Each batch keeps, for every batch after it, what one costs at most when it
+runs for the least time a batch gets and has to be stopped (BATCH_COST), so batches that hang cost only their own
+cases. An alarm stays armed to the end; when it fires, what has been scored is published. Reads of a case program's
+output and of a step's log are capped by the number of bytes read, and a result longer than MAX_RESULT characters
+fails its case. Outside RECORD=1 root keeps of each case only whether it passed and a short digest of its output, so a
+flood fails only its own batch. The case programs run with glibc's FMA and AVX2 code paths turned off, so libm
+returns the same results on every x86-64 machine.
+
+The copy of the delivered tree keeps the limits the instruction states for the tree: at most MAX_ENTRIES files,
+folders and links, MAX_TREE_BYTES of files (by length) and MAX_DEPTH folders deep; build folders (any folder holding
+meson-private) and anything that is not a file, a folder or a link are left out, and links are copied as links. A
+larger tree is not built.
 
 Before any process of `builder` exists, root reads the delivered tree. A tree that the post-session sweep refused
 (/tests/sweep_check.py, where it is shipped), that holds DROPIN_QUORUM or more of the unit-test sources only
 upstream's 15.x releases have, byte for byte as upstream ships them, or whose meson.build, NEWS, src or
 src/hb-version.h is a link, is not built, and scores 0. A tree whose version is not 14.3.0 (meson.build's project
 version, src/hb-version.h's four values, the newest heading of NEWS) is built and scored, and its reward is scaled by
-VERSION_FACTOR. A new function that is not declared in the header its note names fails that unit's cases. metrics.json
-says what was found.
+VERSION_FACTOR. The headers are read with their comments taken out, in one pass:
+- a new function that the header its note names does not declare fails the changed cases that call it (DECLARED_IN);
+- hb_font_set_face() is deprecated (notes 8 and 42): unless src/hb-font.h or src/hb-deprecated.h declares it with a
+  deprecation attribute (HB_DEPRECATED or HB_DEPRECATED_FOR, as 15.2.0 declares it, or the compiler's own), unit
+  47b's changed cases fail.
+metrics.json says what was found.
 
 Reward: D x G, times VERSION_FACTOR for a version that is not 14.3.0. D is the mean over the graded changes of each
 change's pass fraction. G is the held-fixed gate: h_d x (1 - 0.10 x (1 - h_b)), where h_d is the mean over the changes
@@ -39,6 +59,12 @@ of the pass fraction of each change's neighbouring cases (inputs one stated cond
 behave as 14.3.0 does) and h_b the pass fraction of the other unchanged cases. case_pass.json lists every case's
 result, by kind and unit, with the first 8 hex digits of sha256(salt, the output as printed, in UTF-8); the salt is
 sha256 of DIGEST_TAG and the bytes of /tests/private/expected.json, so only its holder can match the digests.
+
+Stated but not graded. These clauses of the instruction describe 15.2.0, and no case or check grades them:
+- unit 48's "or `NULL` if allocation fails": no input makes an allocation fail;
+- unit 23's restriction to the pair and class kerning of `kerx` beside `GPOS`: no case has a state-machine `kerx`
+  subtable (formats 1 and 4) in a font with `GPOS`;
+- note 8's advice to use hb_font_create() instead of hb_font_set_face().
 
 With RECORD=1 the outputs of every case are written to /logs/verifier/outputs.tsv and nothing is scored; the release
 check, the sweep's word and the declarations are skipped there, since the outputs are recorded on upstream's release
@@ -87,17 +113,30 @@ TMP = WORK / "tmp"
 # root-only: batch inputs and outputs, step logs, the disk reserve, the result files
 IO = Path("/var/lib/hbv")
 LOGS = Path("/logs/verifier")
-# The image's user. Each run picks fresh ids in ID_RANGE that no account has, so verifiers sharing one kernel never
+# The image's user. Each run picks fresh ids in ID_RANGE that no account has, so checks sharing one kernel never
 # share a process count; below 65,536, so that a user namespace of the usual size maps them. Where they cannot be
 # used, the image's user is.
 USER = "builder"
 ID_RANGE = (20_000, 60_000)
-# Folders every user may write, cleared of what `builder` made: after every sweep the memory-backed one, at the end
-# all of them, and then the delivered tree's folder (all the way down), which may be writable in the verifier's
-# environment.
-SHARED_MEMORY = (Path("/dev/shm"),)
-SHARED = (Path("/tmp"), Path("/var/tmp"), Path("/dev/shm"), Path("/run/lock"))
+# Folders every user may write, which neither a build nor a case program needs (TMPDIR is builder's own folder):
+# closed to `builder` (no write for group or others, on each and on what in it others may write) from before its
+# first process until the last sweep, then opened again. /dev/mqueue holds POSIX message queues, of which builder may
+# make none anyway (RLIMIT_MSGQUEUE 0). They are cleared of what `builder` made all the same: after every sweep the
+# memory-backed ones, at the end all of them, and then the delivered tree's folder (all the way down), which may be
+# writable here.
+CLOSED = (
+    Path("/tmp"),
+    Path("/var/tmp"),
+    Path("/dev/shm"),
+    Path("/run/lock"),
+    Path("/dev/mqueue"),
+)
+SHARED_MEMORY = (Path("/dev/shm"), Path("/dev/mqueue"))
+SHARED = CLOSED
 DELIVERED = Path("/app")
+# Folders a removal holds open at once; a folder deeper than that is first moved up beside the top one (renamed, on
+# the same file system), so no chain of folders, however deep, takes more descriptors or any recursion.
+RM_OPEN = 32
 RELEASES = ("15.0.0", "15.1.0", "15.2.0")
 W_BROAD = 0.10
 # Case driver per case kind. hbdrv, hbapi and hbmeta use API that every release has; each hbapiNN probes what one note
@@ -111,15 +150,22 @@ PROGRAMS = {
     "api51": "hbapi51",
     "api33": "hbapi33",
 }
-# The new functions, by unit, and the header each one's note says declares it.
-DECLARED_IN = {
-    "48": ("src/hb-font.h", ("hb_font_create_without_funcs_or_fail",)),
-    "49": ("src/hb-ot-layout.h", ("hb_ot_layout_get_extender_glyphs",)),
-    "51": (
-        "src/hb-buffer.h",
-        ("hb_buffer_deserialize_glyphs2", "hb_buffer_deserialize_unicode2"),
-    ),
-}
+# The new functions: (unit, the first option of the unit's cases that call it, "" for all of them, the header its
+# note says declares it, the function).
+DECLARED_IN = (
+    ("48", "", "src/hb-font.h", "hb_font_create_without_funcs_or_fail"),
+    ("49", "", "src/hb-ot-layout.h", "hb_ot_layout_get_extender_glyphs"),
+    ("51", "cmd=glyphs2", "src/hb-buffer.h", "hb_buffer_deserialize_glyphs2"),
+    ("51", "cmd=unicode2", "src/hb-buffer.h", "hb_buffer_deserialize_unicode2"),
+)
+# hb_font_set_face() is deprecated in 15.0.0 (note 8; note 42 calls it "the deprecated hb_font_set_face()"): one of
+# its declarations in these headers carries a deprecation attribute, or unit 47b's changed cases fail.
+DEPRECATED = ("47b", ("src/hb-font.h", "src/hb-deprecated.h"), "hb_font_set_face")
+DEPRECATION = (
+    rb"\bHB_DEPRECATED(?:_FOR)?\b"
+    rb"|\b__attribute__\s*\(\s*\(\s*_*deprecated"
+    rb"|\[\[\s*(?:gnu::)?deprecated"
+)
 MESON = [
     "meson", "setup", str(BUILD), "--buildtype=release", "--wrap-mode=nodownload", "-Ddefault_library=static",
     "-Dglib=disabled", "-Dgobject=disabled", "-Dcairo=disabled", "-Dchafa=disabled", "-Dicu=disabled",
@@ -140,7 +186,7 @@ ENV = {
 DRIVER_ENV = {**ENV, "GLIBC_TUNABLES": "glibc.cpu.hwcaps=-AVX2,-FMA,-FMA4"}
 LOADERS = ("/lib64/ld-linux-x86-64.so.2", "/lib/ld-linux-aarch64.so.1")
 
-# Seconds from the start for the copy, the build and every batch (task.toml gives the verifier 2,400). ALARM is the
+# Seconds from the start for the copy, the build and every batch (the check as a whole is given 2,400). ALARM is the
 # last resort for root's own work; then the final sweep and the clean-up get FINAL_SECONDS and the publishing
 # PUBLISH_SECONDS, each under an alarm of its own, so a reward is written by about 2,100 s at the latest.
 DEADLINE = 1800
@@ -155,12 +201,17 @@ BUILD_CAP = 1500
 COMPILE_CAP = 300
 STEP_KILL_AFTER = 5
 GRACE = 20
-# One case program over one font's cases (the real ones take about 0.1 s): at most BATCH_CAP, leaving BATCH_RESERVE
-# for every batch still to run, so a few hanging batches cost only their own cases.
+# One case program over one font's cases (the real ones take about 0.1 s): at most BATCH_CAP, and at least
+# BATCH_FLOOR while there is time for it. Past its limit `timeout` stops it, kills it BATCH_KILL_AFTER later, and
+# root stops `timeout` itself BATCH_GRACE after the limit; starting a batch, the sweep after it and reading its output
+# take at most BATCH_OVERHEAD. So a batch costs at most its limit plus BATCH_GRACE and BATCH_OVERHEAD, and each batch
+# keeps BATCH_COST for every batch after it: batches that hang cost only their own cases.
 BATCH_CAP = 15
-BATCH_RESERVE = 2
+BATCH_FLOOR = 2
 BATCH_KILL_AFTER = 2
-BATCH_GRACE = 4
+BATCH_GRACE = 2.5
+BATCH_OVERHEAD = 1
+BATCH_COST = BATCH_FLOOR + BATCH_GRACE + BATCH_OVERHEAD
 # Killing the processes of `builder`, at most, each time; waiting for root's own child, at most, each time.
 SWEEP_SECONDS = 30
 CHILD_WAIT = 2.0
@@ -174,18 +225,30 @@ DRIVER_AS = 1 << 30
 BUILD_FSIZE = 512 << 20
 DRIVER_FSIZE = 64 << 20
 OOM_ADJ = "1000"
+# The memory watchdog (Memory). While a step or a batch runs, root reads every MEMORY_PAUSE (MEMORY_PAUSE_HIGH past
+# half the limit) how much memory the container holds that nothing can reclaim: the cgroup's charge less its file
+# cache, or, where no cgroup shows, what the kernel reports as not available. The limit is the least of the cgroup's,
+# the memory the kernel reports and MEMORY_GIVEN (what this check's environment is given). Within MEMORY_MARGIN of
+# it (an eighth of the limit, at least MEMORY_MARGIN_MIN) root steps in. Every ADJ_EVERY seconds it puts back
+# OOM_ADJ on any process of `builder` that has lowered its own score.
+MEMORY_GIVEN = 8 << 30
+MEMORY_MARGIN_MIN = 768 << 20
+MEMORY_PAUSE = 0.010
+MEMORY_PAUSE_HIGH = 0.002
+MEMORY_EXACT_EVERY = 0.5
+ADJ_EVERY = 0.25
 # Bytes read from one batch's output (the largest real batch prints about 110 kB) and from a failed step's log. A
 # result (the text after the case's id) of more than MAX_RESULT characters fails its case (the longest expected one
-# has 540); what is read of one batch is gone once it is scored.
+# has 644); what is read of one batch is gone once it is scored.
 MAX_OUTPUT = 16 << 20
 MAX_RESULT = 4096
 LOG_TAIL = 1500
-# The copy of the delivered tree: a larger file is left out; past the others the tree is not built. Sizes count the
-# larger of a file's length and its blocks on the disk. HarfBuzz 14.3.0 has 3,955 entries, about 100 MB, and is 7
-# folders deep.
-MAX_FILE = 64 << 20
+# The copy of the delivered tree, within the limits the instruction states (and the post-session sweep keeps): past
+# them the tree is not built. Bytes count the files' lengths, each name on its own; holes in a file stay holes in the
+# copy. Folders more than MAX_DEPTH below the top are left out. HarfBuzz 14.3.0 has 3,955 entries, about 100 MB, and
+# is 7 folders deep.
 MAX_TREE_BYTES = 1 << 30
-MAX_ENTRIES = 300_000
+MAX_ENTRIES = 200_000
 MAX_DEPTH = 64
 # Room set aside in IO, and the result files made there at the start, filled and moved into place at the end, so
 # that a tree that fills the disk cannot stop the reward.
@@ -198,7 +261,7 @@ RESULT_FILES = (
     "case_pass.json",
     "outputs.tsv",
 )
-# metrics.json stays under what the platform keeps (64 KiB); notes, step logs and the sweep's record are cut to fit.
+# metrics.json stays under 64 KiB, as much of it as is kept; notes, step logs and the sweep's record are cut to fit.
 METRICS_MAX = 60 << 10
 NOTES_MAX = 16 << 10
 NOTE_CHARS = 300
@@ -482,36 +545,210 @@ def release_markers(tree: Path) -> list[str]:
     )
 
 
-def undeclared(tree: Path) -> dict[str, str]:
-    """The units whose new functions are not declared in the header their notes name (comments do not count)."""
-    out = {}
-    for unit, (header, names) in sorted(DECLARED_IN.items()):
-        text = read_member(tree, header, 1 << 20, whole=False)
-        if text is None:
-            out[unit] = f"{header} is missing"
-            continue
-        code = re.sub(rb"/\*.*?\*/", b" ", text, flags=re.DOTALL)
-        code = re.sub(rb"//[^\n]*", b" ", code)
-        missing = [
-            name
-            for name in names
-            if not re.search(rb"\b" + name.encode() + rb"\s*\(", code)
-        ]
-        if missing:
-            out[unit] = f"{', '.join(missing)} not declared in {header}"
+def strip_comments(text: bytes) -> bytes:
+    """C's comments blanked out in one pass, in time linear in the length: `/* ... */` (one never closed runs to the
+    end) and `//` to the end of its line, whichever opens first. Each search starts where the last one of its kind
+    ended, so no byte is scanned twice for the same thing. String literals are not told apart."""
+    out: list[bytes] = []
+    pos, size = 0, len(text)
+    block, line = text.find(b"/*"), text.find(b"//")
+    while pos < size:
+        if 0 <= block < pos:
+            block = text.find(b"/*", pos)
+        if 0 <= line < pos:
+            line = text.find(b"//", pos)
+        opens = [at for at in (block, line) if at >= 0]
+        if not opens:
+            out.append(text[pos:])
+            break
+        at = min(opens)
+        out += [text[pos:at], b" "]
+        if at == block:
+            end = text.find(b"*/", at + 2)
+            pos = size if end < 0 else end + 2
+        else:
+            end = text.find(b"\n", at + 2)
+            pos = size if end < 0 else end
+    return b"".join(out)
+
+
+def declared(code: bytes, name: str) -> bool:
+    return re.search(rb"\b" + re.escape(name.encode()) + rb"\s*\(", code) is not None
+
+
+def declared_deprecated(texts: list[bytes], name: str) -> bool | None:
+    """Whether some declaration of `name` (a statement holding `name (`, comments taken out) carries a deprecation
+    attribute before the name; None if no header declares it. One pass over each text: statements end at `;`, `{`
+    and `}`, and preprocessor lines count for nothing."""
+    pattern = re.compile(
+        rb"[;{}]|^[ \t]*#[^\n]*|(?P<mark>"
+        + DEPRECATION
+        + rb")|(?P<name>\b"
+        + re.escape(name.encode())
+        + rb"\s*\()",
+        re.MULTILINE,
+    )
+    found = None
+    for text in texts:
+        marked = False
+        for m in pattern.finditer(strip_comments(text)):
+            if m.group("mark"):
+                marked = True
+            elif m.group("name"):
+                found = found or marked
+            elif not m.group().lstrip().startswith(b"#"):
+                marked = False
+    return found
+
+
+def undeclared(tree: Path) -> list[tuple[str, str, str]]:
+    """What a header does not declare as its note says: (unit, the first option of the cases that fail, "" for all
+    of the unit's changed cases, why)."""
+    out = []
+    codes: dict[str, bytes | None] = {}
+    for unit, cases, header, name in DECLARED_IN:
+        if header not in codes:
+            text = read_member(tree, header, 1 << 20, whole=False)
+            codes[header] = None if text is None else strip_comments(text)
+        code = codes[header]
+        if code is None:
+            out.append((unit, cases, f"{header} is missing"))
+        elif not declared(code, name):
+            out.append((unit, cases, f"{name} not declared in {header}"))
+    unit, headers, name = DEPRECATED
+    texts = [read_member(tree, header, 1 << 20, whole=False) for header in headers]
+    deprecated = declared_deprecated([t for t in texts if t is not None], name)
+    if deprecated is None:
+        out.append((unit, "", f"{name} not declared in {' or '.join(headers)}"))
+    elif not deprecated:
+        out.append(
+            (unit, "", f"{name} not declared deprecated in {' or '.join(headers)}")
+        )
     return out
 
 
-def remove_entry(dir_fd: int, name: str) -> None:
-    """Remove whatever has this name in the folder (a file, a link or a whole folder), never following a link."""
+def remove_entry(dir_fd: int, name: str, until: float | None = None) -> bool:
+    """Remove whatever has this name in the folder (a file, a link or a whole folder), never following a link and
+    stopping at `until` (time.monotonic()); whether all of it went."""
     try:
         os.unlink(name, dir_fd=dir_fd)
+        return True
+    except FileNotFoundError:
+        return True
+    except (IsADirectoryError, PermissionError):
+        pass
+    except OSError:
+        return False
+    whole = clear_folder(dir_fd, name, until)
+    try:
+        os.rmdir(name, dir_fd=dir_fd)
     except FileNotFoundError:
         pass
-    except (IsADirectoryError, PermissionError):
-        shutil.rmtree(
-            name, dir_fd=dir_fd
-        )  # the descriptor-based walk: links inside are removed, not followed
+    except OSError:
+        return False
+    return whole
+
+
+def clear_folder(dir_fd: int, name: str, until: float | None = None) -> bool:
+    """Remove everything in the folder of this name (not the folder itself), never following a link, without
+    recursion and with at most RM_OPEN folders open: a folder deeper than that is first moved up into the top one
+    under a fresh name and cleared from there. A folder on another file system is left alone. Stops at `until`;
+    whether all of it went. Raises nothing for what it cannot remove."""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    try:
+        top = os.open(name, flags, dir_fd=dir_fd)
+    except OSError:
+        return False
+    whole = True
+    moved: list[str] = []
+    # (descriptor, listing, the folder it is in or None for the top, its name there)
+    frames: list[tuple[int, object, int | None, str]] = []
+    try:
+        dev = os.fstat(top).st_dev
+        frames.append((top, os.scandir(top), None, ""))
+        while frames or moved:
+            if until is not None and time.monotonic() >= until:
+                return False
+            if not frames:
+                here = moved.pop()
+                try:
+                    sub = os.open(here, flags, dir_fd=top)
+                except FileNotFoundError:
+                    continue  # the top's listing met it already
+                except OSError:
+                    whole = False
+                    continue
+                try:
+                    frames.append((sub, os.scandir(sub), top, here))
+                except OSError:
+                    os.close(sub)
+                    whole = False
+                continue
+            fd, listing, parent, here = frames[-1]
+            try:
+                entry = next(listing, None)
+            except OSError:
+                entry, whole = None, False
+            if entry is None:
+                listing.close()
+                frames.pop()
+                if parent is not None:
+                    os.close(fd)
+                    try:
+                        os.rmdir(here, dir_fd=parent)
+                    except FileNotFoundError:
+                        pass
+                    except OSError:
+                        whole = False
+                continue
+            item = entry.name
+            try:
+                os.unlink(item, dir_fd=fd)
+                continue
+            except FileNotFoundError:
+                continue
+            except (IsADirectoryError, PermissionError):
+                pass
+            except OSError:
+                whole = False
+                continue
+            try:
+                sub = os.open(item, flags, dir_fd=fd)
+            except OSError:
+                whole = False
+                continue
+            try:
+                other = os.fstat(sub).st_dev != dev
+            except OSError:
+                other = True
+            if other or len(frames) >= RM_OPEN:
+                os.close(sub)
+                if other:
+                    whole = False
+                    continue
+                fresh = f".hbv-rm-{secrets.token_hex(8)}"
+                try:
+                    os.rename(item, fresh, src_dir_fd=fd, dst_dir_fd=top)
+                    moved.append(fresh)
+                except OSError:
+                    whole = False
+                continue
+            try:
+                frames.append((sub, os.scandir(sub), fd, item))
+            except OSError:
+                os.close(sub)
+                whole = False
+        return whole
+    except OSError:
+        return False
+    finally:
+        for fd, listing, parent, _ in frames:
+            with contextlib.suppress(OSError):
+                listing.close()
+            if parent is not None:
+                with contextlib.suppress(OSError):
+                    os.close(fd)
+        os.close(top)
 
 
 def write_new(dir_fd: int, name: str, data: bytes) -> None:
@@ -722,6 +959,29 @@ class Sweeper:
         # Where a sweep first left processes it could not stop, and why root last could not fork.
         self.failed: str | None = None
         self.fork_error: str | None = None
+        self.noted: set[str] = set()
+
+    def once(self, kind: str, note: str) -> None:
+        """A note the first time something of this kind happens."""
+        if kind not in self.noted:
+            self.noted.add(kind)
+            self.notes.append(note)
+
+    def release(self, after: str) -> None:
+        """release_memory(); a clean-up that fails or leaves something is a note (the first time), never an error."""
+        try:
+            left = release_memory(self.ids)
+        except Exception as exc:  # noqa: BLE001 - a clean-up never stops the check
+            self.once(
+                "release-failed",
+                f"{after}: the clean-up of what {USER} holds in memory failed ({type(exc).__name__}: {exc})",
+            )
+            return
+        if left:
+            self.once(
+                "release-left",
+                f"{after}: {left} entries of {USER} in the memory-backed folders could not be removed",
+            )
 
     def _kill_all(self) -> None:
         """kill(-1) from a process with `builder`'s effective user reaches every process of that user in one system
@@ -812,7 +1072,7 @@ class Sweeper:
                         f"{after}: root could not fork ({self.fork_error}); {USER}'s processes were killed one by one"
                     )
                     self.fork_error = None
-                release_memory(self.ids)
+                self.release(after)
                 return 0
             if time.monotonic() >= end:
                 self.notes.append(
@@ -823,31 +1083,54 @@ class Sweeper:
             time.sleep(0.05)
 
 
-def remove_ipc(ids: Ids) -> None:
-    """Remove the System V shared memory, semaphores and message queues `builder` made: they outlive its processes.
-    Only their owner may remove them where root lacks CAP_IPC_OWNER (Docker's default), so a child of root with
-    `builder`'s effective user does it, as the sweeping child does its work."""
-    # (table, column of the id, columns of the owner and the creator, its ctl function, the argument after IPC_RMID)
-    tables = (
-        ("shm", 1, (7, 9), "shmctl", None),
-        ("sem", 1, (4, 6), "semctl", 0),
-        ("msg", 1, (7, 9), "msgctl", None),
-    )
-    found = []
-    for table, at, owners, ctl, last in tables:
+# System V objects: (table in /proc/sysvipc, column of the id, columns of the owner and the creator, the ctl
+# function, its INFO, STAT_ANY and STAT commands).
+IPC_TABLES = (
+    ("shm", 1, (7, 9), "shmctl", 14, 15, 13),
+    ("sem", 1, (4, 6), "semctl", 19, 20, 18),
+    ("msg", 1, (7, 9), "msgctl", 12, 13, 11),
+)
+IPC_RMID = 0
+IPC_SCAN_MAX = 1 << 16
+
+
+def _ipc(libc, ctl: str, key: int, cmd: int, buf) -> int:
+    if ctl == "semctl":
+        return libc.semctl(key, 0, cmd, buf)
+    return getattr(libc, ctl)(key, cmd, buf)
+
+
+def ipc_of(uid: int, scan: bool = False) -> tuple[list[tuple[str, int]], list[tuple]]:
+    """The System V objects /proc/sysvipc lists with `uid` as owner or creator, (ctl function, id); and the tables
+    it cannot list (all of them with scan), to go through index by index."""
+    found, scans = [], []
+    for table, at, owners, ctl, info, stat_any, stat_cmd in IPC_TABLES:
         try:
+            if scan:
+                raise OSError(errno.ENOENT, "scan")
             with open(f"/proc/sysvipc/{table}", "rb") as fh:
                 rows = fh.read(1 << 22).splitlines()[1:]
         except OSError:
+            scans.append((ctl, info, stat_any, stat_cmd))
             continue
         for row in rows:
             cols = row.split()
             try:
-                if any(int(cols[c]) == ids.uid for c in owners):
-                    found.append((ctl, int(cols[at]), last))
+                if any(int(cols[c]) == uid for c in owners):
+                    found.append((ctl, int(cols[at])))
             except (IndexError, ValueError):
                 continue
-    if not found:
+    return found, scans
+
+
+def remove_ipc(ids: Ids, scan: bool = False) -> None:
+    """Remove the System V shared memory, semaphores and message queues `builder` made: they outlive its processes.
+    Only their owner or creator may remove them where root lacks CAP_SYS_ADMIN (Docker's default), so a child of root
+    with `builder`'s effective user does it, as the sweeping child does its work. They are found in /proc/sysvipc;
+    where a table cannot be read there (or with scan), the child goes through every index of it in the kernel
+    (INFO, then STAT_ANY or STAT) and removes what it may, which is only what `builder` owns or made."""
+    found, scans = ipc_of(ids.uid, scan)
+    if not found and not scans:
         return
     try:
         pid = os.fork()
@@ -857,57 +1140,395 @@ def remove_ipc(ids: Ids) -> None:
         try:
             take_ids(ids)
             libc = ctypes.CDLL(None, use_errno=True)
-            for ctl, key, last in found:
-                getattr(libc, ctl)(key, 0, last)  # IPC_RMID
+            for ctl, key in found:
+                _ipc(libc, ctl, key, IPC_RMID, None)
+            buf = ctypes.create_string_buffer(1024)
+            for ctl, info, stat_any, stat_cmd in scans:
+                highest = _ipc(libc, ctl, 0, info, buf)
+                for index in range(min(highest, IPC_SCAN_MAX) + 1):
+                    key = _ipc(libc, ctl, index, stat_any, buf)
+                    if key < 0:
+                        key = _ipc(libc, ctl, index, stat_cmd, buf)
+                    if key >= 0:
+                        _ipc(libc, ctl, key, IPC_RMID, None)
         finally:
             os._exit(0)
     wait_child(pid, CHILD_WAIT)
 
 
-def remove_owned(top: Path, uid: int, until: float, deep: bool) -> int:
+def remove_owned(top: Path, uid: int, until: float, deep: bool) -> tuple[int, int]:
     """Remove every entry under `top` that `uid` owns (a folder with all it holds), never following a link; with deep,
-    look inside the folders it does not own as well. Stops at `until` (time.monotonic()). Returns how many went."""
-    removed = 0
+    look inside the folders it does not own as well, down to MAX_DEPTH, one folder open per level. Stops at `until`
+    (time.monotonic()). Returns how many went and how many were left (cut short counts as one left)."""
+    removed = left = 0
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_DIRECTORY
     try:
         fd = os.open(top, flags)
     except OSError:
-        return 0
-    pending = [(fd, 0)]
+        return 0, 0
+    frames: list[tuple[int, object, int]] = []
     try:
-        while pending:
-            fd, depth = pending.pop()
+        try:
+            frames.append((fd, os.scandir(fd), 0))
+        except OSError:
+            os.close(fd)
+            return 0, 1
+        while frames:
+            if time.monotonic() >= until:
+                return removed, left + 1
+            fd, listing, depth = frames[-1]
             try:
-                names = os.listdir(fd)
+                entry = next(listing, None)
             except OSError:
-                names = []
-            for name in names:
-                if time.monotonic() >= until:
-                    return removed
+                entry = None
+                left += 1
+            if entry is None:
+                listing.close()
+                os.close(fd)
+                frames.pop()
+                continue
+            name = entry.name
+            try:
+                st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            except OSError:
+                continue
+            if st.st_uid == uid:
+                if remove_entry(fd, name, until):
+                    removed += 1
+                else:
+                    left += 1
+            elif deep and stat.S_ISDIR(st.st_mode) and depth < MAX_DEPTH:
                 try:
-                    st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                    sub = os.open(name, flags, dir_fd=fd)
                 except OSError:
                     continue
-                if st.st_uid == uid:
-                    with contextlib.suppress(OSError):
-                        remove_entry(fd, name)
-                        removed += 1
-                elif deep and stat.S_ISDIR(st.st_mode) and depth < MAX_DEPTH:
-                    with contextlib.suppress(OSError):
-                        pending.append((os.open(name, flags, dir_fd=fd), depth + 1))
-            os.close(fd)
+                try:
+                    frames.append((sub, os.scandir(sub), depth + 1))
+                except OSError:
+                    os.close(sub)
     finally:
-        for fd, _ in pending:
-            os.close(fd)
-    return removed
+        for fd, listing, _ in frames:
+            with contextlib.suppress(OSError):
+                listing.close()
+            with contextlib.suppress(OSError):
+                os.close(fd)
+    return removed, left
 
 
-def release_memory(ids: Ids) -> None:
-    """What `builder` holds in memory without a process: files in the memory-backed folders and System V objects."""
+def release_memory(ids: Ids) -> int:
+    """What `builder` holds in memory without a process: files in the memory-backed folders and System V objects.
+    Returns how many of those files could not be removed."""
     until = time.monotonic() + 5
+    left = 0
     for top in SHARED_MEMORY:
-        remove_owned(top, ids.uid, until, deep=False)
+        left += remove_owned(top, ids.uid, until, deep=False)[1]
     remove_ipc(ids)
+    return left
+
+
+def _small(path: str, cap: int = 1 << 16) -> bytes | None:
+    try:
+        with open(path, "rb", buffering=0) as fh:
+            return fh.read(cap)
+    except OSError:
+        return None
+
+
+def _number(path: str) -> int | None:
+    raw = (_small(path, 64) or b"").strip()
+    return int(raw) if raw.isdigit() else None
+
+
+def _numbers(data: bytes | None) -> dict[bytes, int]:
+    """`name value` (or `Name: value kB`) lines as a dict of names to values."""
+    out = {}
+    for line in (data or b"").splitlines():
+        parts = line.split()
+        if len(parts) >= 2:
+            with contextlib.suppress(ValueError):
+                out[parts[0].rstrip(b":")] = int(parts[1])
+    return out
+
+
+class Memory:
+    """The memory watchdog: how much memory the container holds that nothing can reclaim, against what it may use."""
+
+    V2 = "/sys/fs/cgroup"
+    V1 = "/sys/fs/cgroup/memory"
+
+    def __init__(self) -> None:
+        limits = [MEMORY_GIVEN]
+        total = _numbers(_small("/proc/meminfo")).get(b"MemTotal", 0) * 1024
+        if total:
+            limits.append(total)
+        given = None
+        if _number(f"{self.V2}/memory.current") is not None and _small(
+            f"{self.V2}/memory.stat"
+        ):
+            self.source = "cgroup2"
+            given = _number(f"{self.V2}/memory.max")
+        elif _number(f"{self.V1}/memory.usage_in_bytes") is not None:
+            self.source = "cgroup1"
+            given = _number(f"{self.V1}/memory.limit_in_bytes")
+        else:
+            self.source = "meminfo" if total else "none"
+        if given:
+            limits.append(given)
+        self.limit = min(limits)
+        self.margin = max(MEMORY_MARGIN_MIN, self.limit // 8)
+        self.peak = 0
+        self.exact_at = 0.0
+        self.fired = 0
+        self.put_back = 0
+
+    def held(self) -> int | None:
+        """Bytes held that nothing can reclaim; far from the limit, the cgroup's whole charge stands in for it."""
+        now = time.monotonic()
+        if self.source == "cgroup2":
+            current = _number(f"{self.V2}/memory.current")
+            if current is None:
+                return None
+            if current < self.limit - self.margin and now < self.exact_at:
+                return current
+            self.exact_at = now + MEMORY_EXACT_EVERY
+            stat_ = _numbers(_small(f"{self.V2}/memory.stat"))
+            cache = sum(
+                stat_.get(k, 0)
+                for k in (b"active_file", b"inactive_file", b"slab_reclaimable")
+            )
+            held = max(0, current - cache)
+        elif self.source == "cgroup1":
+            current = _number(f"{self.V1}/memory.usage_in_bytes")
+            if current is None:
+                return None
+            if current < self.limit - self.margin and now < self.exact_at:
+                return current
+            self.exact_at = now + MEMORY_EXACT_EVERY
+            stat_ = _numbers(_small(f"{self.V1}/memory.stat"))
+            held = max(
+                0,
+                current
+                - stat_.get(b"total_active_file", 0)
+                - stat_.get(b"total_inactive_file", 0),
+            )
+        elif self.source == "meminfo":
+            info = _numbers(_small("/proc/meminfo"))
+            if b"MemAvailable" not in info:
+                return None
+            held = max(0, (info.get(b"MemTotal", 0) - info[b"MemAvailable"]) * 1024)
+        else:
+            return None
+        self.peak = max(self.peak, held)
+        return held
+
+    def check(self, ctx: Context, what: str) -> bool:
+        """Step in if the memory held is within the margin of the limit; whether it is past half the limit."""
+        held = self.held()
+        if held is None:
+            return False
+        if held >= self.limit - self.margin:
+            self.step_in(ctx, what, held)
+            held = self.held() or 0
+        return held >= self.limit // 2
+
+    def step_in(self, ctx: Context, what: str, held: int) -> None:
+        """Kill every process of `builder` (root itself, no fork), remove what it holds in memory without a process,
+        and if the memory is still held, clear its work folders and run nothing more of the tree."""
+        self.fired += 1
+        killed = kill_now(ctx.sweeper)
+        with contextlib.suppress(Exception):
+            remove_ipc(ctx.ids)
+        until = time.monotonic() + 5
+        for top in SHARED:
+            with contextlib.suppress(Exception):
+                remove_owned(top, ctx.ids.uid, until, deep=False)
+        note = (
+            f"{what}: {held >> 20} MiB of memory held that nothing can reclaim, within {self.margin >> 20} MiB of "
+            f"the {self.limit >> 20} MiB it may use; root killed {killed} processes of {USER}"
+        )
+        after = self.held()
+        if after is not None and after >= self.limit - self.margin:
+            with contextlib.suppress(Exception):
+                clear_work()
+            ctx.memory_halt = what
+            note += f", the memory stayed held ({after >> 20} MiB): its work folders were cleared and nothing more of the tree runs"
+        ctx.notes.append(note)
+
+    def keep_scores(self, ctx: Context) -> int:
+        """Put OOM_ADJ back on every process of `builder` that has lowered its own score; how many."""
+        if not ctx.choom:
+            return 0
+        fixed = 0
+        for pid in ctx.sweeper.alive():
+            path = f"/proc/{pid}/oom_score_adj"
+            got = _small(path, 16)
+            if got is None or got.strip() == OOM_ADJ.encode():
+                continue
+            with contextlib.suppress(OSError):
+                fd = os.open(path, os.O_WRONLY | os.O_CLOEXEC)
+                try:
+                    os.write(fd, OOM_ADJ.encode())
+                    fixed += 1
+                finally:
+                    os.close(fd)
+        self.put_back += fixed
+        return fixed
+
+    def summary(self) -> dict:
+        return {
+            "source": self.source,
+            "limit_mib": self.limit >> 20,
+            "margin_mib": self.margin >> 20,
+            "peak_held_mib": self.peak >> 20,
+            "stepped_in": self.fired,
+            "scores_put_back": self.put_back,
+        }
+
+
+def kill_now(sweeper: Sweeper) -> int:
+    """Stop, then kill, every process of `builder`, round after round for at most 2 s, from root itself (no fork, so
+    it works when memory or the process count has run out); how many signals of each kind were sent."""
+    end = time.monotonic() + 2
+    sent = 0
+    while time.monotonic() < end:
+        alive = sweeper.alive()
+        if not alive:
+            break
+        for sig in (signal.SIGSTOP, signal.SIGKILL):
+            for pid in alive:
+                with contextlib.suppress(OSError):
+                    os.kill(pid, sig)
+        sent += len(alive)
+        time.sleep(0.005)
+    return sent
+
+
+def clear_work() -> None:
+    """Empty `builder`'s folders under WORK (the copy of the tree, the build, the case programs, its home and its
+    temporary files)."""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    fd = os.open(WORK, flags)
+    try:
+        until = time.monotonic() + 30
+        for folder in (TMP, HOME, BIN, BUILD, SRC):
+            clear_folder(fd, folder.name, until)
+    finally:
+        os.close(fd)
+
+
+def _entry_fd(path: Path) -> int:
+    """A descriptor of a folder or a regular file, reached without following a link at its end."""
+    return os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+
+
+def close_shared(ids: Ids) -> tuple[list[tuple[str, int]], list[str]]:
+    """Take write away from group and others on every folder in CLOSED and on every folder or file in it that others
+    may write (a few levels down), before any process of `builder` exists. Returns what was changed, with each one's
+    mode, for open_shared(), and the folders a child with `builder`'s ids could still create a file in."""
+    changed: list[tuple[str, int]] = []
+    for top in CLOSED:
+        pending = [(top, 0)]
+        seen = 0
+        while pending and seen < 10_000:
+            path, depth = pending.pop()
+            seen += 1
+            try:
+                kind = os.lstat(path).st_mode
+            except OSError:
+                continue
+            if not (stat.S_ISDIR(kind) or (path != top and stat.S_ISREG(kind))):
+                continue
+            try:
+                fd = _entry_fd(path)
+            except OSError:
+                continue
+            try:
+                st = os.fstat(fd)
+                if stat.S_IFMT(st.st_mode) != stat.S_IFMT(kind):
+                    continue
+                mode = stat.S_IMODE(st.st_mode)
+                if (path == top or mode & 0o002) and mode & 0o022:
+                    os.fchmod(fd, mode & ~0o022)
+                    changed.append((str(path), mode))
+                if stat.S_ISDIR(st.st_mode) and depth < 4:
+                    with contextlib.suppress(OSError):
+                        pending += [
+                            (path / n, depth + 1) for n in os.listdir(fd)[:2_000]
+                        ]
+            except OSError:
+                pass
+            finally:
+                os.close(fd)
+    return changed, probe_shared(ids)
+
+
+def probe_shared(ids: Ids) -> list[str]:
+    """The folders in CLOSED in which a child with `builder`'s ids can create a file (it removes what it made)."""
+    tops = [str(top) for top in CLOSED if top.is_dir()]
+    try:
+        pid = os.fork()
+    except OSError:
+        return ["(not tried: root could not fork)"]
+    if pid == 0:
+        code = 0
+        try:
+            take_ids(ids)
+            for i, top in enumerate(tops):
+                name = os.path.join(top, f".hbv-probe-{secrets.token_hex(8)}")
+                try:
+                    os.close(
+                        os.open(
+                            name,
+                            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                            0o600,
+                        )
+                    )
+                except OSError:
+                    continue
+                code |= 1 << i
+                with contextlib.suppress(OSError):
+                    os.unlink(name)
+        except OSError:
+            code = 255
+        finally:
+            os._exit(code)
+    status = wait_child(pid, 10)
+    if status is None or not os.WIFEXITED(status) or os.WEXITSTATUS(status) == 255:
+        return ["(the probe did not finish)"]
+    bits = os.WEXITSTATUS(status)
+    return [top for i, top in enumerate(tops) if bits & (1 << i)]
+
+
+def open_shared(changed: list[tuple[str, int]]) -> None:
+    """Put back the modes close_shared() changed (once no process of `builder` is left)."""
+    for path, mode in reversed(changed):
+        with contextlib.suppress(OSError):
+            fd = _entry_fd(Path(path))
+            try:
+                os.fchmod(fd, mode)
+            finally:
+                os.close(fd)
+
+
+def file_systems() -> dict[str, str]:
+    """The file-system type that holds each folder `builder` may write or root clears, from /proc/self/mountinfo."""
+    mounts = []
+    for line in (_small("/proc/self/mountinfo", 1 << 20) or b"").splitlines():
+        left, _, right = line.partition(b" - ")
+        fields = left.split()
+        if len(fields) >= 5 and right:
+            mounts.append(
+                (
+                    fields[4].decode(errors="replace"),
+                    right.split()[0].decode(errors="replace"),
+                )
+            )
+    out = {}
+    for path in (*CLOSED, WORK, LOGS, DELIVERED):
+        best = max((m for m in mounts if str(path) == m[0] or str(path).startswith(m[0].rstrip("/") + "/")),
+                   key=lambda m: len(m[0]), default=None)  # fmt: skip
+        out[str(path)] = best[1] if best else "unknown"
+    return out
 
 
 class Context:
@@ -931,17 +1552,45 @@ class Context:
             "links": [],
             "version": [],
         }
-        self.undeclared: dict[str, str] = {}
+        self.undeclared: list[tuple[str, str, str]] = []
         self.refused: list[str] = []
         self.drivers: dict[str, Path] = {}
         self.oom = "unknown"
+        self.memory = Memory()
+        # Where the memory watchdog found memory still held after it killed every process of `builder`.
+        self.memory_halt: str | None = None
+        # What close_shared() changed, and the shared folders `builder` could still write.
+        self.closed: list[tuple[str, int]] = []
+        self.still_open: list[str] = []
+        self.file_systems: dict[str, str] = {}
+        # System V objects of `builder` still listed after the clean-up (None: not listed here, or not looked at).
+        self.ipc_left: int | None = None
 
     def halted(self, what: str) -> bool:
-        """Whether nothing more of the tree may run, because a sweep left processes it could not stop."""
-        if self.sweeper.failed is None:
-            return False
-        self.notes.append(f"{what}: not run, processes of {USER} survived a sweep")
-        return True
+        """Whether nothing more of the tree may run: a sweep left processes it could not stop, or memory stayed held
+        once every process of `builder` was killed."""
+        if self.sweeper.failed is not None:
+            self.notes.append(f"{what}: not run, processes of {USER} survived a sweep")
+            return True
+        if self.memory_halt is not None:
+            self.notes.append(
+                f"{what}: not run, memory stayed held after {self.memory_halt}"
+            )
+            return True
+        return False
+
+    def close_shared(self) -> None:
+        try:
+            self.closed, self.still_open = close_shared(self.ids)
+        except Exception as exc:  # noqa: BLE001 - the clean-ups after each step stay the backstop
+            self.notes.append(
+                f"the shared folders could not be closed ({type(exc).__name__}: {exc})"
+            )
+            return
+        if self.still_open:
+            self.notes.append(
+                f"{USER} can still create files in {', '.join(self.still_open)}"
+            )
 
 
 def probe_logs(fd: int, ids: Ids) -> str:
@@ -989,9 +1638,9 @@ def probe_logs(fd: int, ids: Ids) -> str:
 
 def open_logs(notes: list[str], ids: Ids) -> tuple[int, Ids]:
     """/logs/verifier, made 0755 so that only its owner (root, or the host user it is mounted from) can write there,
-    and proved so: a child with `builder`'s ids must fail to create a file in it, or the check stops (Harbor makes the
-    folder 0777 for verifiers that run as other users, and some mounts ignore modes). The ids come back, the image's
-    `builder` in place of fresh ones that cannot be taken here."""
+    and proved so: a child with `builder`'s ids must fail to create a file in it, or the check stops (the folder may
+    arrive open to every user, and some mounts ignore modes). The ids come back, the image's `builder` in place of
+    fresh ones that cannot be taken here."""
     LOGS.mkdir(parents=True, exist_ok=True)
     fd = os.open(LOGS, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
     try:
@@ -1024,6 +1673,7 @@ def as_builder(
     ctx: Context,
     cmd: list[str],
     *,
+    what: str,
     cwd: Path,
     limit: int,
     stdin: int,
@@ -1034,37 +1684,65 @@ def as_builder(
     memory: int,
     nproc: int,
     kill_after: int,
-    grace: int,
+    grace: float,
 ) -> tuple[int | None, str | None]:
     """Run a command as `builder` with a clean environment and limits: its exit code, or None if root had to stop it
-    (or it could not be started, and then why).
+    (or it could not be started, and then why). While it runs, the memory watchdog looks on (wait_builder).
 
     Its standard streams are root's open files or /dev/null, never a pipe, so a process it leaves behind cannot
     hold this call; `timeout` ends the command, and root ends `timeout` if that does not return in time."""
     wrapped = [
-        "prlimit", f"--nproc={nproc}", f"--fsize={fsize}", "--core=0", f"--as={memory}", "--",
+        "prlimit", f"--nproc={nproc}", f"--fsize={fsize}", "--core=0", f"--as={memory}", "--msgqueue=0", "--",
         *ctx.choom,
         "setpriv", f"--reuid={ctx.ids.uid}", f"--regid={ctx.ids.gid}", "--clear-groups", "--no-new-privs", "--",
         "timeout", f"--kill-after={kill_after}", str(limit), *cmd,
     ]  # fmt: skip
     try:
-        return (
-            subprocess.run(
-                wrapped,
-                cwd=cwd,
-                env=env,
-                stdin=stdin,
-                stdout=stdout,
-                stderr=stderr,
-                timeout=limit + grace,
-                check=False,
-            ).returncode,
-            None,
+        proc = subprocess.Popen(
+            wrapped, cwd=cwd, env=env, stdin=stdin, stdout=stdout, stderr=stderr
         )
-    except subprocess.TimeoutExpired:
-        return None, None
-    except OSError as exc:
-        return None, exc.strerror or type(exc).__name__
+    except (OSError, subprocess.SubprocessError) as exc:
+        return None, getattr(exc, "strerror", None) or type(exc).__name__
+    try:
+        return wait_builder(ctx, proc, what, limit + grace), None
+    except BaseException:
+        with contextlib.suppress(OSError):
+            proc.kill()
+        raise
+
+
+def wait_builder(
+    ctx: Context, proc: subprocess.Popen, what: str, seconds: float
+) -> int | None:
+    """Wait for a command run as `builder` for at most `seconds`, then kill it (None). Between looks, which start a
+    millisecond apart and grow to MEMORY_PAUSE (MEMORY_PAUSE_HIGH while the memory held is past half the limit), the
+    memory watchdog checks the memory, and every ADJ_EVERY seconds the processes' out-of-memory scores."""
+    end = time.monotonic() + seconds
+    pause, scores_at, fixed = 0.001, time.monotonic() + ADJ_EVERY, 0
+    try:
+        while True:
+            code = proc.poll()
+            if code is not None:
+                return code
+            now = time.monotonic()
+            if now >= end:
+                break
+            high = ctx.memory.check(ctx, what)
+            if now >= scores_at:
+                fixed += ctx.memory.keep_scores(ctx)
+                scores_at = now + ADJ_EVERY
+            time.sleep(pause)
+            pause = min(pause * 2, MEMORY_PAUSE_HIGH if high else MEMORY_PAUSE)
+    finally:
+        if fixed:
+            ctx.notes.append(
+                f"{what}: the out-of-memory score of {USER}'s processes put back to {OOM_ADJ} {fixed} times"
+            )
+    with contextlib.suppress(OSError):
+        proc.kill()
+    with contextlib.suppress(subprocess.TimeoutExpired, OSError):
+        proc.wait(CHILD_WAIT)
+    return None
 
 
 def prepare(record: bool) -> tuple[list[dict], dict[str, str], bytes]:
@@ -1251,7 +1929,30 @@ def make_work(ctx: Context) -> None:
         raise CheckFault(f"{WORK} cannot be made: {exc.strerror}") from exc
 
 
+def data_extents(fd: int, size: int) -> list[tuple[int, int]]:
+    """The stretches of a file that hold data, (start, end), from SEEK_DATA and SEEK_HOLE; the whole file where the
+    file system cannot tell."""
+    out, at = [], 0
+    while at < size:
+        try:
+            start = os.lseek(fd, at, os.SEEK_DATA)
+        except OSError as exc:
+            if exc.errno == errno.ENXIO:  # only a hole is left
+                break
+            return [(0, size)]
+        try:
+            end = min(os.lseek(fd, start, os.SEEK_HOLE), size)
+        except OSError:
+            end = size
+        if end <= start:
+            return [(0, size)]
+        out.append((start, end))
+        at = end
+    return out
+
+
 def copy_file(src: str, dst: str, st: os.stat_result, uid: int, gid: int) -> None:
+    """Copy a regular file of `st.st_size` bytes, its holes and its runs of zero bytes left as holes."""
     sfd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     try:
         if not stat.S_ISREG(os.fstat(sfd).st_mode):
@@ -1262,13 +1963,20 @@ def copy_file(src: str, dst: str, st: os.stat_result, uid: int, gid: int) -> Non
             0o600,
         )
         try:
-            left = st.st_size
-            while left > 0:
-                chunk = os.read(sfd, min(1 << 20, left))
-                if not chunk:
-                    break
-                write_all(dfd, chunk)
-                left -= len(chunk)
+            for start, end in data_extents(sfd, st.st_size):
+                at = start
+                while at < end:
+                    chunk = os.pread(sfd, min(1 << 20, end - at), at)
+                    if not chunk:
+                        break
+                    if chunk.count(0) == len(chunk):
+                        at += len(chunk)
+                        continue
+                    view = memoryview(chunk)
+                    while view:
+                        written = os.pwrite(dfd, view, at)
+                        view, at = view[written:], at + written
+            os.ftruncate(dfd, st.st_size)
             os.fchown(dfd, uid, gid)
             os.fchmod(dfd, stat.S_IMODE(st.st_mode) & 0o777)
             os.utime(dfd, ns=(st.st_atime_ns, st.st_mtime_ns))
@@ -1279,7 +1987,8 @@ def copy_file(src: str, dst: str, st: os.stat_result, uid: int, gid: int) -> Non
 
 
 def copy_tree(ctx: Context) -> bool:
-    """Copy the delivered tree for `builder`: links as links, without special files, build folders or huge files.
+    """Copy the delivered tree for `builder`: links as links, without special files, build folders or folders more
+    than MAX_DEPTH deep; past MAX_ENTRIES entries or MAX_TREE_BYTES of files the tree is not built.
 
     No process of `builder` exists yet and nothing else writes the tree, so every folder this walk enters was seen
     as a real folder (not a link) a moment before; files are opened without following links all the same."""
@@ -1324,15 +2033,15 @@ def copy_tree(ctx: Context) -> bool:
                     os.chmod(dst, (stat.S_IMODE(st.st_mode) & 0o755) | 0o700)
                     os.lchown(dst, ctx.ids.uid, ctx.ids.gid)
                     pending.append((src, dst, depth + 1))
-                elif stat.S_ISREG(st.st_mode) and st.st_size <= MAX_FILE:
-                    size += max(st.st_size, st.st_blocks * 512)
+                elif stat.S_ISREG(st.st_mode):
+                    size += st.st_size
                     if size > MAX_TREE_BYTES:
                         raise TreeRefused(
                             f"more than {MAX_TREE_BYTES >> 30} GiB of files"
                         )
                     copy_file(src, dst, st, ctx.ids.uid, ctx.ids.gid)
                 else:
-                    left_out += 1  # pipes, sockets, devices, files over MAX_FILE
+                    left_out += 1  # pipes, sockets, devices
     except TreeRefused as exc:
         ctx.notes.append(f"copy: tree not built, {exc}")
         return False
@@ -1340,7 +2049,7 @@ def copy_tree(ctx: Context) -> bool:
         ctx.notes.append(f"copy: tree not built, {exc.strerror} ({exc.filename})")
         return False
     ctx.notes.append(
-        f"copy: {entries} entries, {left_out} left out (build folders, special and huge files), "
+        f"copy: {entries} entries, {left_out} left out (build folders, special files, deep folders), "
         f"{size >> 20} MiB in {time.monotonic() - started:.0f}s"
     )
     return True
@@ -1371,6 +2080,7 @@ def step(ctx: Context, name: str, cmd: list[str], cwd: Path, cap: int) -> bool:
         code, error = as_builder(
             ctx,
             cmd,
+            what=name,
             cwd=cwd,
             limit=limit,
             stdin=subprocess.DEVNULL,
@@ -1482,7 +2192,7 @@ class Results:
             self.passed[cid] = False
 
     def take(self, raw: bytes, ids: set[str]) -> int:
-        """One batch's output, read as round 1 read it (UTF-8 with replacement, then str.splitlines()): a line
+        """One batch's output, read as UTF-8 with replacement and split with str.splitlines(): a line
         `id<TAB>result` per case. Only the batch's own ids count, and a later line for an id replaces an earlier one;
         nothing of a line is kept but its pass bit and digest. Returns how many results were too long."""
         # The decoded text is gone once split; a line too long to hold a short enough result is neither split nor
@@ -1551,6 +2261,7 @@ def run_batch(
         code, error = as_builder(
             ctx,
             [str(exe)],
+            what=label,
             cwd=Path("/"),
             limit=limit,
             stdin=fin,
@@ -1609,7 +2320,8 @@ def run_batches(
     ctx: Context, drivers: dict[str, Path], cases: list[dict], results: Results
 ) -> None:
     """One case program per driver and font, so a hang, crash or flood costs only that batch's cases. Each batch gets
-    at most BATCH_CAP, keeping BATCH_RESERVE for every batch after it."""
+    at most BATCH_CAP, keeping BATCH_COST for every batch after it and what stopping this one costs, and at least
+    BATCH_FLOOR while that much of it fits in what is left."""
     batches: dict[tuple[str, str], list[dict]] = defaultdict(list)
     for c in cases:
         batches[(c.get("drv", "shape"), c["font"])].append(c)
@@ -1621,14 +2333,18 @@ def run_batches(
     ]
     not_run = 0
     for i, (n, kind, font, items) in enumerate(runnable):
-        if ctx.sweeper.failed is not None:
+        if ctx.sweeper.failed is not None or ctx.memory_halt is not None:
             ctx.batches["not_run"] += 1
             not_run += len(items)
             continue
         left = ctx.clock.left()
         after = len(runnable) - i - 1
+        stop = BATCH_GRACE + BATCH_OVERHEAD
         limit = int(
-            min(BATCH_CAP, max(BATCH_RESERVE, left - BATCH_RESERVE * after), left)
+            min(
+                BATCH_CAP,
+                max(left - BATCH_COST * after - stop, min(BATCH_FLOOR, left - stop)),
+            )
         )
         if limit < 1:
             ctx.batches["not_run"] += 1
@@ -1639,6 +2355,8 @@ def run_batches(
         why = (
             "processes of builder survived a sweep"
             if ctx.sweeper.failed
+            else "memory stayed held"
+            if ctx.memory_halt
             else "the time was up"
         )
         ctx.notes.append(
@@ -1646,10 +2364,22 @@ def run_batches(
         )
 
 
+def failing_cases(found: list[tuple[str, str, str]]) -> dict[str, set[str]]:
+    """undeclared()'s findings as unit -> the first options of the changed cases that fail ("" for all of them)."""
+    out: dict[str, set[str]] = defaultdict(set)
+    for unit, cases, _ in found:
+        out[unit].add(cases)
+    return dict(out)
+
+
 def score(
-    cases: list[dict], results: Results, failed_units: set[str], factor: float = 1.0
+    cases: list[dict],
+    results: Results,
+    failing: dict[str, set[str]],
+    factor: float = 1.0,
 ) -> tuple[dict, dict]:
-    """The reward's parts (the reward times `factor`), and every case's result (pass, digest) by kind and unit."""
+    """The reward's parts (the reward times `factor`), and every case's result (pass, digest) by kind and unit.
+    `failing` (failing_cases()) names the changed cases that fail whatever they print."""
     units: dict[str, list[bool]] = defaultdict(list)
     duals: dict[str, list[bool]] = defaultdict(list)
     broad: list[bool] = []
@@ -1660,8 +2390,12 @@ def score(
         "broad": {},
     }
     for c in cases:
-        ok = results.ok(c["id"]) and str(c.get("unit")) not in failed_units
         kind = c["kind"] if c["kind"] in ("changed", "dual") else "broad"
+        fails = failing.get(str(c.get("unit")), set())
+        first = str(c.get("opts", "")).split(";", 1)[0]
+        ok = results.ok(c["id"]) and not (
+            kind == "changed" and ("" in fails or first in fails)
+        )
         case_pass[kind].setdefault(str(c.get("unit", kind)), {})[c["id"]] = [
             int(ok),
             results.digests.get(c["id"]),
@@ -1757,28 +2491,70 @@ def metrics_bytes(metrics: dict) -> bytes:
 
 def finish(ctx: Context) -> bool:
     """The final sweep, then the clean-up, under an alarm of their own: whether the sweep was done. When the alarm
-    fires, what has been scored is published all the same."""
+    fires, what has been scored is published all the same; a clean-up that fails or is cut short is a note."""
     swept = False
+
+    def clean(what: str, task) -> None:
+        try:
+            task()
+        except Exception as exc:  # noqa: BLE001 - a clean-up never stops the publishing
+            ctx.notes.append(
+                f"the end: {what} failed ({type(exc).__name__}: {exc})"[:NOTE_CHARS]
+            )
+
     try:
         signal.alarm(FINAL_SECONDS)
         ctx.sweeper.sweep("the end")
         swept = True
+        if ctx.sweeper.failed is None:
+            clean("opening the shared folders again", lambda: open_shared(ctx.closed))
         # The shared folders first (quick), then the work folder (the most room), then the delivered tree.
         until = time.monotonic() + CLEANUP_SECONDS
-        removed = sum(
-            remove_owned(top, ctx.ids.uid, until, deep=False) for top in SHARED
-        )
-        with contextlib.suppress(OSError):
-            shutil.rmtree(WORK)
-        removed += remove_owned(DELIVERED, ctx.ids.uid, until, deep=True)
-        if removed:
+        totals = [0, 0]
+
+        def shared() -> None:
+            for top in SHARED:
+                got = remove_owned(top, ctx.ids.uid, until, deep=False)
+                totals[0] += got[0]
+                totals[1] += got[1]
+
+        def work() -> None:
+            parent = os.open(WORK.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+            try:
+                if not remove_entry(parent, WORK.name, until):
+                    ctx.notes.append(f"the end: {WORK} was not removed in full")
+            finally:
+                os.close(parent)
+
+        def delivered() -> None:
+            got = remove_owned(DELIVERED, ctx.ids.uid, until, deep=True)
+            totals[0] += got[0]
+            totals[1] += got[1]
+
+        clean("the clean-up of the shared folders", shared)
+        clean(f"the removal of {WORK}", work)
+        clean(f"the clean-up of {DELIVERED}", delivered)
+        if totals[0] or totals[1]:
             ctx.notes.append(
-                f"the end: {removed} entries {USER} made outside its folders removed"
+                f"the end: {totals[0]} entries {USER} made outside its folders removed"
+                + (
+                    f", {totals[1]} left (cut short or not removable)"
+                    if totals[1]
+                    else ""
+                )
             )
-        remove_ipc(ctx.ids)
+        clean("the removal of System V objects", lambda: remove_ipc(ctx.ids))
+        found, scans = ipc_of(ctx.ids.uid)
+        ctx.ipc_left = None if scans else len(found)
     except OutOfTime:
         ctx.notes.append(
             "the end: the final sweep or the clean-up was cut short at its time limit"
+        )
+    except Exception as exc:  # noqa: BLE001 - publish what has been scored all the same
+        ctx.notes.append(
+            f"the end: the final sweep failed ({type(exc).__name__}: {exc})"[
+                :NOTE_CHARS
+            ]
         )
     return swept
 
@@ -1818,8 +2594,12 @@ def examine(ctx: Context) -> None:
             f"the tree's version is not {VERSION} ({'; '.join(found['version'])}): its reward is scaled by "
             f"{VERSION_FACTOR}"
         )
-    for unit, why in ctx.undeclared.items():
-        notes.append(f"unit {unit}: {why}; its cases fail")
+    for unit, cases, why in ctx.undeclared:
+        notes.append(
+            f"unit {unit}: {why}; its changed cases fail"
+            if not cases
+            else f"unit {unit}: {why}; its changed cases with {cases} fail"
+        )
 
 
 def outputs_file(cases: list[dict], results: Results) -> bytes:
@@ -1834,7 +2614,7 @@ def scored_files(
 ) -> tuple[list[tuple[str, bytes]], dict]:
     """case_pass.json, metrics.json and reward.txt, in that order, and the summary line."""
     factor = VERSION_FACTOR if ctx.found["version"] and not ctx.refused else 1.0
-    metrics, case_pass = score(cases, results, set(ctx.undeclared), factor)
+    metrics, case_pass = score(cases, results, failing_cases(ctx.undeclared), factor)
     if survivors:
         ctx.notes.append(
             f"processes of {USER} could not be stopped ({survivors}): the tree fails, reward 0"
@@ -1848,8 +2628,17 @@ def scored_files(
         "refused": ctx.refused,
         "built": ctx.built,
         "survivors": survivors,
-        "undeclared": ctx.undeclared,
+        "undeclared": {
+            f"{unit} {cases}".strip(): why for unit, cases, why in ctx.undeclared
+        },
         "sweep": ctx.sweep,
+        "memory": ctx.memory.summary() | {"halted": ctx.memory_halt},
+        "shared_folders": {
+            "closed": [path for path, _ in ctx.closed],
+            "still_writable_by_builder": ctx.still_open,
+        },
+        "file_systems": ctx.file_systems,
+        "ipc_left": ctx.ipc_left,
         "notes_total": len(ctx.notes),
         "notes": clip_notes(ctx.notes),
         "step_logs": clip_logs(ctx.step_logs),
@@ -1908,6 +2697,9 @@ def main() -> int:
         ctx.oom = oom
         check_choom(ctx)
         notes.append(tunables_note())
+        with contextlib.suppress(Exception):
+            ctx.file_systems = file_systems()
+        ctx.close_shared()
         results = Results(expected, salt, record)
         try:
             if not record:
@@ -1953,9 +2745,10 @@ def main() -> int:
         signal.alarm(0)
         if not published:
             # No reward of ours: make sure none from anywhere else is left either.
-            with contextlib.suppress(OSError):
+            with contextlib.suppress(Exception):
                 if sweeper is not None:
                     sweeper.sweep("a fault")
+            with contextlib.suppress(Exception):
                 if logs is not None:
                     for name in ("reward.txt", "reward.json"):
                         remove_entry(logs, name)
