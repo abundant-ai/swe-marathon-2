@@ -6,8 +6,10 @@ The agent trains the released Kev-0.8B (LoRA plus pointer head on `Qwen/Qwen3.5-
 a blended set of decision domains: the task types of Kev's decision-v7 and transfer-v4 suites, described together in
 `environment/resources/domain.md` without saying which is which. It gets 20 public examples (10 from each suite's
 development partition, source names removed), Claude Fable 5.2 for data generation, and six hours on one H100.
-decision-v7's partitions are not shipped. `solution/solve.sh` delivers the released checkpoint unchanged as a baseline
-(reward 0); there is no oracle yet.
+decision-v7's partitions are not shipped. `solution/solve.sh` is a reference run: `solution/gen_data.py` writes about 9,500
+code-labelled rule and policy requests (Kev's contrastive families, its own deadline and refund-authorization pairs
+modelled on the public examples, random rule trees in styles 0, 1, 3, 4, and public-20), then one `kev.train
+--init_from` run, 2 epochs at lr 4e-5. No teacher calls.
 
 Pins: Kev `556167b5`, Kev-0.8B `bf75a6a8` (the release run behind the published 0.648 / 0.697), Qwen base `dc7cdfe2`.
 SciQ in transfer-v4 is CC BY-NC 3.0; check before any release.
@@ -72,3 +74,7 @@ no reward. transfer-v4 development is recorded only.
   no longer describes the measure or mentions held-out data.
 - v10 (from the v9 pre-trial QA): `gcc` and `libc6-dev` in the agent image too; any grader exit other than 0 or 2, or an
   unusable released-model report, writes no reward.
+- v11 (from the v10 verdict): reference solution that trains (above); the instruction says `/app/train` and
+  `/app/REPORT.md` are records and not scored. v10 trials: #38 0.26, #39 0.21, both GOOD_FAILURE. Both trained on
+  every random rule structure: with `HELD_OUT_KEYS` empty, `sample_trees` no longer skips the test structures, and
+  with only about 229 of them any agent can list them anyway.

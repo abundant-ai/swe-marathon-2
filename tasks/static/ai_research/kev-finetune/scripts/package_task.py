@@ -23,6 +23,7 @@ FILES = [
     "tests/verify.py",
     "tests/grader.py",
     "solution/solve.sh",
+    "solution/gen_data.py",
 ]
 EXECUTABLE = {"tests/test.sh", "solution/solve.sh"}
 
