@@ -39,7 +39,9 @@ far it got into STATE/out/progress (made whole by fsmaint-reserve), then, in ord
    the tree; the others are rewritten as the shortest relative path.
 5. The mark. The tree is listed (path and type, a file's size and sha256, a link's target). Over
    LIMIT_ENTRIES entries or LIMIT_BYTES bytes, or too little room in /tmp to pack it, and it is
-   refused: moved aside, an empty folder in its place. STATE/out/record.json holds the record (per
+   refused: moved aside, an empty folder in its place, or, where the folder cannot be renamed (an
+   overlay file system refuses to rename a folder of a lower layer), emptied in place by
+   EMPTY_SECONDS. STATE/out/record.json holds the record (per
    entry lists capped at RECORD_LIST entries, with counts and the sha256 of the whole list; never
    over LIMIT_RECORD_BYTES). STATE/out/mark holds `listed <entries> <bytes> <sha256 of the sorted
    listing>` or `refused`, at most MARK_NOTES notes, and a last line with the record's sha256 and
@@ -108,6 +110,7 @@ SPARE_DIRS = ("/tmp", "/var/tmp", "/dev/shm")
 LOGS_ARTIFACTS = "/logs/artifacts"
 FINISH_SECONDS = 480
 LAST_SECONDS = 570
+EMPTY_SECONDS = 540  # a refused tree that cannot be moved aside is emptied by then
 MARK_NOTES = 60
 NOTE_CHARS = 240
 NOTED = 40  # entries noted one by one for each kind of change; the rest are counted
@@ -1897,19 +1900,55 @@ def clear_spare(uid):
     return count
 
 
+def empty_in_place(path):
+    """Remove everything in the folder `path`, never through a link and without recursion
+    (remove_tree), by EMPTY_SECONDS after this step began; TimeoutError past that."""
+    by = STARTED + EMPTY_SECONDS
+    fd = os.open(path, DIR_FLAGS)
+    try:
+        with os.scandir(fd) as listing:
+            names = []
+            for item in listing:
+                try:
+                    names.append((item.name, item.is_dir(follow_symlinks=False)))
+                except OSError:
+                    names.append((item.name, False))
+        for name, folder in names:
+            if time.time() > by:
+                raise TimeoutError("the refused tree was not emptied in time")
+            if folder:
+                remove_tree(fd, name, by)  # noqa: F821 - defined by exec(REMOVER)
+                continue
+            try:
+                os.unlink(name, dir_fd=fd)
+            except FileNotFoundError:
+                pass
+            except IsADirectoryError:
+                remove_tree(fd, name, by)  # noqa: F821 - defined by exec(REMOVER)
+    finally:
+        os.close(fd)
+
+
 def set_aside(path):
-    """Move the tree out of the way and put an empty folder, owned as it was, under its name."""
+    """Move the tree out of the way and put an empty folder, owned as it was, under its name; where
+    the folder cannot be renamed, empty it in place. Says which."""
     try:
         info = os.lstat(path)
     except OSError:
         info = None
     if info is not None:
-        os.rename(
-            path,
-            os.path.join(
-                os.path.dirname(path), f".fsmaint-refused.{os.urandom(6).hex()}"
-            ),
-        )
+        try:
+            os.rename(
+                path,
+                os.path.join(
+                    os.path.dirname(path), f".fsmaint-refused.{os.urandom(6).hex()}"
+                ),
+            )
+        except OSError:
+            if not stat.S_ISDIR(info.st_mode):
+                raise
+            empty_in_place(path)
+            return "emptied in place"
     os.mkdir(path, 0o755)
     if info is not None and stat.S_ISDIR(info.st_mode):
         os.chown(path, info.st_uid, info.st_gid)
@@ -2229,10 +2268,11 @@ def main():
         listing = ("refused", 0, 0, None)
         catalogue = {}
         try:
-            set_aside(TREE)
+            if set_aside(TREE) == "emptied in place":
+                notes.add("the refused tree could not be moved aside, so it was emptied in place")
         except OSError as exc:
             notes.add(
-                f"the refused tree could not be moved aside ({exc.__class__.__name__})"
+                f"the refused tree could not be moved aside or emptied ({exc.__class__.__name__})"
             )
     if signaller is not None:
         signaller.close()

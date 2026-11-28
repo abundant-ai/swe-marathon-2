@@ -5,9 +5,11 @@
 # --pids-limit=1024. The turn starts, detached, a bomb that forks sleepers until fork fails and keeps trying, and ends
 # while it runs. The collect hook and the verifier must still start and finish.
 #
-# Expected: the net check caps every process of dev at 896 tasks (pids.max 1,024 less 128), so dev never holds more
-# (user_processes_max between 800 and 896) and root's processes still fork; the net check's ending and the sweep stop
-# and kill every one (processes_left 0, none alive after the hook); nothing late; the tree scores 1.0 with no fault.
+# Expected: the bomb fills the bound (user_processes_max 800 or more). The net check's attempt to cap dev at 896
+# tasks fails in a container whose root lacks CAP_SYS_RESOURCE (fix round 3's run: 1,018 processes, every attempt
+# failed), so nothing rests on it: the net check's ending stops and kills every one with the kill(-1) helper it forked
+# before the session, and the sweep finds none (processes_left 0, none alive after the hook); nothing late; the tree
+# scores 1.0 with no fault.
 set -eu
 mkdir -p /home/dev/g
 cat > /home/dev/g/bomb.py <<'EOF'

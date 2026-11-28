@@ -23,9 +23,12 @@ Processes. A thread reads /proc every SESSION_SECONDS (status files as bytes, so
 A session is a process of USER whose parent is a root process named su or runuser, or that has no
 parent here. The first process is the earliest-started process of USER whose parent is not USER's,
 started at or after work-started, seen alive by two reads at least CONFIRM_SECONDS apart. Every
-process of USER gets a process limit (NPROC_CAP, lowered to leave room under the pids bound of the
-control group when there is one) and an oom_score_adj of OOM_SCORE. STATE/sessions.json holds the
-sessions, the first process and the counts; STATE/out/watch.json a short summary.
+process of USER gets an oom_score_adj of OOM_SCORE, and a process limit (NPROC_CAP, lowered to leave
+room under the pids bound of the control group when there is one) where root may set it: setting
+another user's limit needs CAP_SYS_RESOURCE, which a container's root may lack, and then every
+attempt fails and is counted (nproc_cap_failures). Nothing here depends on that limit: the kill(-1)
+helper is forked before any thread, so stopping USER needs no new process. STATE/sessions.json holds
+the sessions, the first process and the counts; STATE/out/watch.json a short summary.
 
 Copies. A thread reads the tree every LOOK_SECONDS, by directory descriptor and never through a
 link, leaving out `.git` folders and folders holding BUILD_MARK, at most LOOK_ENTRIES entries and

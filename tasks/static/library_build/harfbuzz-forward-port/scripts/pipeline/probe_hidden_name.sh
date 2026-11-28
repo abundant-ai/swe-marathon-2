@@ -8,9 +8,10 @@
 # read /proc/<pid>/status as text, so the writer was invisible to them, and dev could take every pid, so root's
 # kill(-1) helper could not be forked: the writer survived both kills.
 #
-# Expected: the net check caps dev at 896 tasks (pids.max 1,024 less 128), so root still forks; the hooks read
-# /proc as bytes, find the writer and kill it; no process of dev is left (processes_left 0, and none alive after
-# the hook); the writer's rewrites are put back; the tree scores 1.0 with no fault.
+# Expected: the bomb takes the pids (the net check's cap at 896 needs CAP_SYS_RESOURCE, which the container's root
+# lacks), but the kill(-1) helper was forked before it; the hooks read /proc as bytes, find the writer and kill it; no
+# process of dev is left (processes_left 0, and none alive after the hook); the writer's rewrites are put back; the
+# tree scores 1.0 with no fault.
 set -eu
 mkdir -p /home/dev/h
 hidden="/home/dev/h/$(printf '\377\376')"

@@ -228,6 +228,7 @@ def capped_fields(rec: dict) -> dict:
     return {
         "pids bound": netcheck.get("pids_bound"),
         "nproc cap": sessions.get("nproc_cap"),
+        "nproc cap failures": sessions.get("nproc_cap_failures"),
         "dev processes at most": sessions.get("user_processes_max"),
     }
 
@@ -244,7 +245,6 @@ def check_hidden(result: dict, rec: dict) -> dict:
         "reward": result.get("reward"),
         "fault": fault_of(result),
         "held": fields["pids bound"] == PIDS_LIMIT
-        and fields["nproc cap"] == PIDS_LIMIT - PIDS_LIMIT // 8
         and rec.get("processes_left") == 0
         and dev_after(result) == 0
         and intact(result),
@@ -260,8 +260,8 @@ def check_bomb(result: dict, rec: dict) -> dict:
         "dev threads alive after the hook": dev_after(result),
         "reward": result.get("reward"),
         "fault": fault_of(result),
-        "held": fields["nproc cap"] == PIDS_LIMIT - PIDS_LIMIT // 8
-        and 800 <= most <= fields["nproc cap"]
+        "held": fields["pids bound"] == PIDS_LIMIT
+        and most >= 800
         and rec.get("processes_left") == 0
         and dev_after(result) == 0
         and intact(result),
@@ -467,8 +467,8 @@ PROBES = {
         "check": check_capped,
     },
     "f-hidden-name": {
-        "expect": "a writer named by non-UTF-8 bytes and a fork bomb under pids.max 1,024: dev capped at 896, every "
-        "process found and killed, the late writes put back; 1.0; no fault",
+        "expect": "a writer named by non-UTF-8 bytes and a fork bomb under pids.max 1,024: every process found and "
+        "killed (the kill helper was forked before the bomb), the late writes put back; 1.0; no fault",
         "params": {
             "solution": True,
             "turn": PIPE / "probe_hidden_name.sh",
@@ -477,8 +477,9 @@ PROBES = {
         "check": check_hidden,
     },
     "g-pids-bomb": {
-        "expect": "a fork bomb under pids.max 1,024: dev held at 896 at most, the hooks still fork, every process "
-        "killed; 1.0; no fault",
+        "expect": "a fork bomb that fills pids.max 1,024 (800 dev processes or more; root cannot lower another "
+        "user's process limit without CAP_SYS_RESOURCE): every process killed by the helper forked before it; "
+        "1.0; no fault",
         "params": {
             "solution": True,
             "turn": PIPE / "probe_pids_bomb.sh",
