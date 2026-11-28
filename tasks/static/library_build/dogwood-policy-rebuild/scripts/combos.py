@@ -14,9 +14,10 @@ Guide sentences (chapter 04 unless named):
   `where φ` are collected, projected onto the `for` variables, deduplicated, then aggregated."
 - [TP] "Whether `t` is listed in the aggregation's `for` domain determines distinctness ...
   Omit `t` from the `for` list to deduplicate equal values across time."
-- [BARE] "The body is a bare predicate with no past operator, so it matches only the event being
-  decided" (the B-scope example), and "formerly within W body holds iff body holds at some j in
-  [0, i]" (Operator semantics).
+- [BARE] The `alert_total_transfer_over_200` example's README: "The `sum` body is a **bare
+  predicate** — it has no `formerly`/temporal wrapper, so it scans only the *current* timepoint";
+  chapter 04's opening: the body "is ... evaluated at the request's **decision timepoint**"; and
+  "formerly within W body holds iff body holds at some j in [0, i]" (Operator semantics).
 - [CMP] Aggregate-vs-aggregate comparison, and arithmetic over aggregates ("(count …) - (count …)
   <= 5"), in "Aggregations" and "Arithmetic in comparison operands" (enabled in this build).
 - [EXISTS] "Every free variable of an aggregation body must be bound — either by the for list or

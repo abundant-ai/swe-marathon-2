@@ -314,7 +314,7 @@ Phase C took the task to QA-ready, in local Docker (arm64). Details and the 12-i
 in `notes/PHASE-C-REPORT.md`.
 
 - **The agent's material:**
-  - The guide ships in `/app/docs`, built from the pinned source by 319 scripted edits.
+  - The guide ships in `/app/docs`, built from the pinned source by 341 scripted edits.
   - Seven statements that contradicted the build were corrected.
   - The help and version flags are now stated in the guide.
   - An independent review judged the material clean.
@@ -388,7 +388,12 @@ re-sizes the difficulty (the twelfth), and applies the lever the panel then chos
   checked for implementation guidance. Three phrases of the brief were advice and are gone: a
   "start, not the end" remark about the guide's examples (now a plain scope sentence), "build
   what it needs into it", and "for any scripts of your own". Every graded rule is still stated.
-  The guide edits add only statements of what the build does, and no step or tip.
+  The guide edits add only statements of what the build does, and no step or tip. The
+  cross-task over-specification audit (2026-11-28, low severity) asked for three trims, now made:
+  - edit #76 lost its worked computation of the `alert_total_transfer_over_200` sum; it keeps only
+    the corpus-id scrub. The rule stays stated in chapter 04 and in that example's README;
+  - `weird: Nope` (#321) became `swatch: Paint`, and `Tier` (#319) became `Membership`. The old
+    names were the private generator's vocabulary, and the new ones appear in no private bundle.
 - **Should-fixes:** a slower recording with a digest; a provenance reason in the brief; a static
   release build; root-only kills and `lchown`; opaque case names and per-case files; the horizon
   stated; non-UTF-8 inputs; every grading through a copy of the delivery path.

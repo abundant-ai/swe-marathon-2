@@ -459,7 +459,7 @@
   "op": "replace",
   "file": "guide/04-temporal-expressions.md",
   "old": "Simple sum of a bound value column — total transferred exceeds 200 (corpus `0063_sum_threshold`; runnable as an `Alert` permit in [`examples/alert_total_transfer_over_200/`](../examples/alert_total_transfer_over_200/)):\n\n```text\nwhen temporal {\n    exists (total: Long). (\n        (sum a for (a: Long). where Drupe::Action::\"Transfer\"::request{ input.amount: a }) == total\n        && total > 200\n    )\n};\n```\n",
-  "new": "Simple sum of a bound value column, over a bare predicate (runnable as an `Alert` permit in [`examples/alert_total_transfer_over_200/`](../examples/alert_total_transfer_over_200/)):\n\n```text\nwhen temporal {\n    exists (total: Long). (\n        (sum a for (a: Long). where Drupe::Action::\"Transfer\"::request{ input.amount: a }) == total\n        && total > 200\n    )\n};\n```\n\nThe body is a bare predicate with no past operator, so it matches only the event being decided: a row exists only when that event is itself a `Transfer` request, and the sum adds the distinct `amount` values of those rows (the `for` list is `a` alone). The rule decides `Alert` requests, so at every decision it governs the relation is empty, the sum is `0`, and `total > 200` does not hold: every verdict the bundle's trace produces is a deny. To sum past transfers, put the body under a past operator, as the next example does.\n"
+  "new": "Simple sum of a bound value column — total transferred exceeds 200 (runnable as an `Alert` permit in [`examples/alert_total_transfer_over_200/`](../examples/alert_total_transfer_over_200/)):\n\n```text\nwhen temporal {\n    exists (total: Long). (\n        (sum a for (a: Long). where Drupe::Action::\"Transfer\"::request{ input.amount: a }) == total\n        && total > 200\n    )\n};\n```\n"
  },
  {
   "op": "replace",
@@ -2022,7 +2022,7 @@
   "op": "replace",
   "file": "guide/02-policy-language.md",
   "old": "- **`entity` declarations** (`OAuthUser`, `Gateway`) are the principal and resource types. They may carry attributes (`= { id: String }`) and, in the fuller template, `tags` (e.g. `entity OAuthUser = { id: String } tags String;`).\n",
-  "new": "- **`entity` declarations** (`OAuthUser`, `Gateway`) are the principal and resource types. They may carry attributes (`= { id: String }`) and, in the fuller template, `tags` (e.g. `entity OAuthUser = { id: String } tags String;`). An entity type may sit in a hierarchy (`entity OAuthUser in [Team];`), and every ancestor in that hierarchy (each type in its `in [...]` list, followed transitively) must be a standard entity type: Cedar 4.14 also accepts an enumerated one (`entity Tier enum [\"basic\", \"premium\"];`), but Dogwood's validator rejects it (see [Validation](08-formal-specification.md#53-the-cedar-side)).\n"
+  "new": "- **`entity` declarations** (`OAuthUser`, `Gateway`) are the principal and resource types. They may carry attributes (`= { id: String }`) and, in the fuller template, `tags` (e.g. `entity OAuthUser = { id: String } tags String;`). An entity type may sit in a hierarchy (`entity OAuthUser in [Team];`), and every ancestor in that hierarchy (each type in its `in [...]` list, followed transitively) must be a standard entity type: Cedar 4.14 also accepts an enumerated one (`entity Membership enum [\"basic\", \"premium\"];`), but Dogwood's validator rejects it (see [Validation](08-formal-specification.md#53-the-cedar-side)).\n"
  },
  {
   "op": "replace",
@@ -2034,7 +2034,7 @@
   "op": "replace",
   "file": "guide/03-event-schema.md",
   "old": "### Nested records and deep hierarchy\n",
-  "new": "A named field's type must name a type: a Cedar primitive, or an entity or common type of the action schema. The event schema itself accepts a field typed with a name the action schema does not declare (`weird: Nope`), but nothing is known about such a field's values, so a predicate can only match it with a wildcard (`_` or `*`): any other argument for it is a validation error.\n\n### Nested records and deep hierarchy\n"
+  "new": "A named field's type must name a type: a Cedar primitive, or an entity or common type of the action schema. The event schema itself accepts a field typed with a name the action schema does not declare (`swatch: Paint`), but nothing is known about such a field's values, so a predicate can only match it with a wildcard (`_` or `*`): any other argument for it is a validation error.\n\n### Nested records and deep hierarchy\n"
  },
  {
   "op": "replace",

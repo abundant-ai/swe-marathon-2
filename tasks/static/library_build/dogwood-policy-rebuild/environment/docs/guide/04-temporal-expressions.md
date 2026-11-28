@@ -427,7 +427,7 @@ when temporal {
 
 ### `sum` examples
 
-Simple sum of a bound value column, over a bare predicate (runnable as an `Alert` permit in [`examples/alert_total_transfer_over_200/`](../examples/alert_total_transfer_over_200/)):
+Simple sum of a bound value column — total transferred exceeds 200 (runnable as an `Alert` permit in [`examples/alert_total_transfer_over_200/`](../examples/alert_total_transfer_over_200/)):
 
 ```text
 when temporal {
@@ -437,8 +437,6 @@ when temporal {
     )
 };
 ```
-
-The body is a bare predicate with no past operator, so it matches only the event being decided: a row exists only when that event is itself a `Transfer` request, and the sum adds the distinct `amount` values of those rows (the `for` list is `a` alone). The rule decides `Alert` requests, so at every decision it governs the relation is empty, the sum is `0`, and `total > 200` does not hold: every verdict the bundle's trace produces is a deny. To sum past transfers, put the body under a past operator, as the next example does.
 
 Sum over a `(value, timepoint)` domain with a filtered temporal body (runnable as a `forbid Read` rule in [`examples/forbid_read_transfers_over_1000/`](../examples/forbid_read_transfers_over_1000/)):
 
