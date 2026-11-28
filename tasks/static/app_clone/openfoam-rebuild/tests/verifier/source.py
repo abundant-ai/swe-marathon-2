@@ -8,7 +8,7 @@ import stat
 from pathlib import Path
 
 _FINGERPRINTS = Path(__file__).with_name("upstream.sha256")
-_CPP = {
+_CPP = {  # the upstream files fingerprinted (scripts/upstream_fingerprints.py)
     ".c",
     ".cc",
     ".cpp",
@@ -25,6 +25,7 @@ _CPP = {
 # The reference solution is OpenFOAM's own source. It carries a key made for each bundle by
 # scripts/package.sh; only the key's digest is here, so a submission cannot claim it.
 _REFERENCE = Path(__file__).with_name("reference.sha256")
+_MAX_SOURCE_BYTES = 16 << 20  # far above any OpenFOAM source file
 _TOKENS = re.compile(
     rb'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[\w]+|[^\s]', re.DOTALL
 )
@@ -103,7 +104,8 @@ def _upstream(root: Path) -> set[str]:
 
 
 def _copied(path: Path, content: bytes | None, upstream: set[str]) -> bool:
-    if not upstream or path.suffix.lower() not in _CPP:
+    """Whether a file, of any name (a copied header may be renamed), is upstream source."""
+    if not upstream or path.stat().st_size > _MAX_SOURCE_BYTES:
         return False
     return fingerprint(path.read_bytes() if content is None else content) in upstream
 

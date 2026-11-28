@@ -67,3 +67,9 @@ def test_upstream_source_written_by_the_build_fails(lists):
     (app / "unpacked").mkdir()
     (app / "unpacked" / "copy.C").write_text(UPSTREAM)  # as compile.sh might unpack it
     assert "upstream" in S.copied_source(app)
+
+
+def test_upstream_source_under_another_name_fails(lists):
+    _, app = lists
+    (app / "copy.inc").write_text(UPSTREAM)
+    assert "upstream" in S.prepare_source(app)

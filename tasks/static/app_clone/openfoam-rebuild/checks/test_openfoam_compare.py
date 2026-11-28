@@ -157,3 +157,27 @@ def test_dictionary_entries_in_any_order(tmp_path):
     assert C.compare_file(a, b).ok
     b.write_text(head + "y 1;\nx 2;\n")
     assert not C.compare_file(a, b).ok
+
+
+def test_more_digits_than_openfoam_printed_pass():
+    assert C.compare_lines(["x 0.333333"], ["x 0.33333333"]).ok
+    assert C.compare_lines(["x 0.5"], ["x 0.5000002"]).ok
+    assert not C.compare_lines(["x 0.333333"], ["x 0.33"]).ok
+
+
+def test_nan_and_infinity_match_only_themselves():
+    import numpy as np
+
+    res = C.Result()
+    g = np.array([1.0, 2.0, np.nan, np.inf])
+    for c in (
+        [np.nan, 2.0, np.nan, np.inf],
+        [1.0, np.inf, np.nan, np.inf],
+        [1.0, 2.0, np.nan, -np.inf],
+    ):
+        res = C.Result()
+        C._numbers("f", g, np.array(c), 1e-12, {}, res, False)
+        assert not res.ok
+    res = C.Result()
+    C._numbers("f", g, g.copy(), 1e-12, {}, res, False)
+    assert res.ok

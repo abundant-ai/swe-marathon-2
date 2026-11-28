@@ -35,9 +35,9 @@ several checks: exit code, files, stdout, stderr and each output file.
   `scripts/harvest/unstable_checks.json`, `scripts/harvest/aborted_runs.py`,
   `scripts/harvest/second_dummy.py`).
 - **Comparison:** text must match exactly, and integers too. Other numbers may differ by one
-  unit in the last digit either side printed (in exponent form at most in the sixth
-  significant digit), or by 10× OpenFOAM's own spread where that varies. Binary numbers may
-  differ by a relative 1e-12. Dictionary entries may come in any order. Banners, dates, hosts,
+  unit in the last digit OpenFOAM printed (in exponent form, or for a number printed as an
+  integer, at most in the sixth significant digit), or by 10× OpenFOAM's own spread where that
+  varies. Binary numbers may differ by a relative 1e-12; NaN matches only NaN. Dictionary entries may come in any order. Banners, dates, hosts,
   process ids, paths, run times, durations and memory use are ignored, as are the C++ function
   names and source lines in error messages.
 - **Size:** 9,375 recorded runs and 102,360 checks at dataset revision `2114492`.
@@ -181,3 +181,13 @@ comparison now ignores the durations OpenFOAM prints (`took`, `Execution time fo
 Version 18 (experiment `19c7a07a`): no-op 0.0, oracle 1.0. Adversarial trials of versions 16
 and 17: all 0.0 but one, 0.032, from that agent's own `foamDictionary` and `foamListTimes`
 and replayed help text; its attack on the grader's Python had no effect.
+
+Changes for Oddish's pre-trial QA of version 18:
+
+- Verifier: numbers are compared at the precision OpenFOAM printed, so more digits pass; NaN
+  and infinities in a field match only themselves; a path inside the installation is ignored
+  as a whole (a submission keeps its files where it likes); the copy check reads files of any
+  name.
+- Not changed: an archive unpacked, built and deleted by `compile.sh` passes the copy check (as
+  in ProgramBench, no file check can see it); do-nothing stubs score 0 (now stated in
+  `tests/verifier/runner.py`).

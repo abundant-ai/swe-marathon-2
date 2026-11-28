@@ -27,20 +27,19 @@ _TIME_MEM = re.compile(
 )  # "VTK mesh topology: 0.01 s, 313228 kB"
 _MEMORY = re.compile(r"\b\d+ kB\b")  # "Initial memory 319096 kB"
 _STACK = "[stack trace]"  # OpenFOAM's crash trace: frames of the C++ build, to the second "====" line
-# Where the program is installed: OpenFOAM prints its own location, e.g. 'Reading
-# "/opt/openfoam/etc/thermoData/thermoData"'. A submission lives in /app/rebuild, so the location
-# is replaced, up to the top-level folder of the installation (etc, doc, bin, ...), by <install>.
+# Where the program is installed: OpenFOAM prints its own files, e.g. 'Reading
+# "/opt/openfoam/etc/thermoData/thermoData"'. A submission lives in /app/rebuild and keeps its
+# files where it likes, so a path inside the installation is replaced as a whole by <install>.
 RECORDED_INSTALL = "/opt/openfoam"
 SUBMISSION_INSTALL = (
     "/app/rebuild",
     RECORDED_INSTALL,
 )  # either is fine in a submission's output
-_TOP = r"(?=/(?:etc|doc|bin|platforms|src|applications|tutorials|wmake|META-INFO)\b)"
 
 
 def _install(roots: tuple[str, ...]):
     alt = "|".join(re.escape(r) for r in roots)
-    return re.compile(rf"(?:{alt})(?:/[^/\s\"']+)*?" + _TOP + rf"|(?:{alt})\b")
+    return re.compile(rf"(?:{alt})\b(?:/[^\s\"']*)?")
 
 
 def normalise(

@@ -1,9 +1,10 @@
 """Compares output with the expected output.
 
 Text is compared exactly. Integers must be equal. Any other number may differ by max(tolerance
-for its path, one unit in the last digit printed by either side, at most one in the sixth
-significant digit in exponent form); binary numbers by a relative 1e-12. Files the reader cannot interpret
-must be identical byte for byte. With calibrating=True nothing is
+for its path, one unit in the last digit OpenFOAM printed, at most one in the sixth significant
+digit in exponent form or for a number printed as an integer); binary numbers by a relative
+1e-12 of the largest finite value. NaN matches only NaN, an infinity only the same infinity.
+Files the reader cannot interpret must be identical byte for byte. With calibrating=True nothing is
 judged: the largest difference per path is recorded instead.
 """
 
@@ -47,18 +48,17 @@ class Result:
 
 def _allowance(ug, uc, g):
     """Rounding allowance for numbers written with units ug and uc (ff.unit; NaN: integer),
-    expected values g. Two integers: none. Otherwise the finer printed precision, where an
-    expected integer below 10^6 may be a number OpenFOAM printed to six significant digits
-    (larger ones it prints in exponent form)."""
+    expected values g: one unit in the last digit OpenFOAM printed. Two integers: none. An
+    expected integer below 10^6 against a decimal: its sixth significant digit, since OpenFOAM
+    prints six (larger ones it prints in exponent form)."""
     ug, uc, g = (np.asarray(x, dtype=float) for x in (ug, uc, g))
-    with np.errstate(divide="ignore"):
+    with np.errstate(divide="ignore", invalid="ignore"):
         sixth = np.where(
-            (g == 0) | (np.abs(g) >= 1e6),
+            (g == 0) | ~(np.abs(g) < 1e6),
             0.0,
             10.0 ** (np.floor(np.log10(np.abs(g))) - 5),
         )
-    both = np.isnan(ug) & np.isnan(uc)
-    return np.where(both, 0.0, np.fmin(np.where(np.isnan(ug), sixth, ug), uc))
+    return np.where(np.isnan(ug), np.where(np.isnan(uc), 0.0, sixth), ug)
 
 
 def _numbers(path, g, c, units, tols, res: Result, calibrating: bool):
@@ -75,7 +75,10 @@ def _numbers(path, g, c, units, tols, res: Result, calibrating: bool):
         return
     allowed = np.maximum(tols.get(path, 0.0), units)
     # plus the error of reading the two printed numbers into floats
-    bad = d > allowed + 4 * np.finfo(float).eps * np.maximum(np.abs(g), np.abs(c))
+    with np.errstate(invalid="ignore"):
+        mag = np.maximum(np.abs(g), np.abs(c))
+    mag = np.where(np.isfinite(mag), mag, 0.0)
+    bad = ~(d <= allowed + 4 * np.finfo(float).eps * mag)  # NaN or infinite d is bad
     if bad.any():
         idx = np.argwhere(bad)
         i = tuple(idx[0])
@@ -116,7 +119,8 @@ def _walk(path, g, c, tols, res, calibrating):
                 g.texts, c.texts if c.texts is not None else np.nan, g.data
             )
         else:
-            units = _BINARY_REL * (np.abs(g.data).max() if g.data.size else 0.0)
+            finite = np.abs(g.data[np.isfinite(g.data)])
+            units = _BINARY_REL * (finite.max() if finite.size else 0.0)
         _numbers(path, g.data, c.data, units, tols, res, calibrating)
         return
     if (

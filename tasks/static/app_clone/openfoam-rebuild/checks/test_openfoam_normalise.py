@@ -84,7 +84,14 @@ def test_case_home_host_and_install_paths_are_replaced():
         install=N.SUBMISSION_INSTALL,
     )
     assert rec == sub
-    assert rec[2] == 'Reading "<install>/etc/controlDict"'
+    assert rec[2] == 'Reading "<install>"'
+    # the submission keeps its own files where it likes
+    assert N.normalise(
+        'Reading "/app/rebuild/data/thermo"', install=N.SUBMISSION_INSTALL
+    ) == N.normalise(
+        'Reading "/opt/openfoam/etc/thermoData/thermoData"',
+        install=(N.RECORDED_INSTALL,),
+    )
 
 
 def test_dates_in_written_files_are_replaced():
