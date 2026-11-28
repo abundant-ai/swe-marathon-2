@@ -504,6 +504,16 @@ def run_ops(ops: list[dict]) -> None:
                 code=code,
                 wall_s=round(time.time() - started, 1),
             )
+        elif op["op"] == "verify":
+            # One plain verifier run (no trial), with extra mounts or docker options: the logs probe.
+            run_verifier(
+                Path(op["tree"]),
+                op["name"],
+                op.get("release", "15.2.0"),
+                op.get("platform"),
+                mounts=op.get("mounts"),
+                extra=op.get("extra"),
+            )
         else:
             raise SystemExit(f"unknown op {op['op']}")
 

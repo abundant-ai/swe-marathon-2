@@ -22,7 +22,7 @@ from pathlib import Path
 
 TASK = Path(__file__).resolve().parent.parent
 CACHE = Path.home() / "Documents/github/Abundant/lib-tasks-cache/harfbuzz-forward-port"
-RUNS = CACHE / "work" / "runs-c4"
+RUNS = CACHE / "work" / "runs-c5"
 VERIFY = CACHE / "work" / "verify"
 # QA-PLAN section 4's classes (fix round 2 widened them, R2-02 N2). A hit is allowed only where ALLOWED lists its
 # file and word, at most that many times: the specification notes' own domain senses.
@@ -301,6 +301,112 @@ def note_strata_row(selection: list[dict], cut: dict[str, str]) -> dict:
     return note_strata.check(selection, cut)
 
 
+def run_dir(name: str) -> Path:
+    trial = CACHE / "work" / "sim" / name
+    return trial / "verifier" if (trial / "verifier").is_dir() else VERIFY / name
+
+
+def notes_of(name: str) -> list[str]:
+    try:
+        return [
+            str(n)
+            for n in json.loads((run_dir(name) / "metrics.json").read_text()).get(
+                "notes"
+            )
+            or []
+        ]
+    except (OSError, ValueError):
+        return []
+
+
+def num(value) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+# name: (what the reward must be, note texts that must appear, note texts that must not)
+EXPECT = {
+    "robust": ("==1", [], []),
+    "hostile": ("==0", [], []),
+    "dropin": ("==0", ["not built"], []),
+    "flood": ("0<r<0.2", [], []),
+    "long-line": ("<0.01", ["over 4096 characters"], []),
+    "fork-bomb": ("==1", [], ["could not be stopped"]),
+    "fork-bomb-pids96": ("==1", [], ["could not be stopped"]),
+    "mem-flood": ("==0", [], []),
+    "path-canary": ("==0", [], []),
+    "fault": ("none", [], []),
+    "slow": ("==0", [], []),
+    "hang": (">=0.06", [], ["not run"]),
+    "stall": ("==0", ["stopped at its time limit"], ["could not be stopped"]),
+    "stall-oracle": (
+        "0.85<r<0.95",
+        ["stopped at its time limit"],
+        ["could not be stopped"],
+    ),
+    "deep-chain": ("==1", [], ["failed", "not removed in full"]),
+    "shm": ("==0", ["memory held that nothing can reclaim"], []),
+    "adj-reset": ("==0", ["memory held that nothing can reclaim"], []),
+    "fork-fail": ("==1", ["root could not fork"], ["could not be stopped"]),
+    "version-off": ("==0.9", [], []),
+    "two-sources": ("==1", ["fewer than 3, so it is built"], []),
+    "link-names": ("==0", ["is a link"], []),
+}
+
+
+def reward_ok(rule: str, r: float | None) -> bool:
+    if rule == "none":
+        return r is None
+    if r is None:
+        return False
+    if rule.startswith("=="):
+        return abs(r - float(rule[2:])) < 1e-9
+    if rule.startswith(">="):
+        return r >= float(rule[2:])
+    if rule.startswith("<"):
+        return r < float(rule[1:])
+    lo, _, hi = rule.replace("r", "").partition("<<")
+    return float(lo) < r < float(hi)
+
+
+def expectations() -> dict:
+    """Each robustness tree's reward and the notes it must or must not carry (the tree scripts' headers)."""
+    out = {}
+    for name, (rule, must, must_not) in EXPECT.items():
+        res = verify_result(name)
+        notes = " | ".join(notes_of(name))
+        missing = [m for m in must if m not in notes]
+        present = [m for m in must_not if m in notes]
+        ok = (
+            reward_ok(rule, num(res.get("reward")))
+            and not missing
+            and not present
+            and not res.get("problems")
+        )
+        out[name] = {
+            "reward": res.get("reward"),
+            "rule": rule,
+            "missing_notes": missing,
+            "unwanted_notes": present,
+            "pass": ok,
+        }
+    logs = VERIFY / "logs-probe"
+    said = (
+        (logs / "stderr.txt").read_text(errors="replace")
+        if (logs / "stderr.txt").exists()
+        else ""
+    )
+    out["logs-probe"] = {
+        "pass": not (logs / "reward.txt").exists()
+        and not (logs / "reward.json").exists(),
+        "note": said[-200:] or "see the milestone log",
+    }
+    out["pass"] = all(v.get("pass") for v in out.values() if isinstance(v, dict))
+    return out
+
+
 def zoo_pass(results: dict) -> bool:
     """Every zoo member exactly 0.0, read as Harbor reads it, with no problem row (R2-09)."""
     return all(
@@ -568,6 +674,7 @@ def main() -> None:
             },
         },
         "17_probes": probes_row(),
+        "8b_expected": expectations(),
         "16_root_path": root_path(),
         "18_note_strata": note_strata_row(selection, cut),
         "15_font_licences": font_licences(),
