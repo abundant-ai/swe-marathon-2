@@ -385,3 +385,17 @@ def test_alert_honest() -> None:
     assert outcome(jump, "alert_honest", args).ok is False
     slip = record([frame(0, 2), frame(6, 1, events=[changed(1, "cooling")])])
     assert outcome(slip, "alert_honest", args).ok is False
+
+
+def test_alert_honest_starts_afresh_at_a_reset() -> None:
+    reset = {"cmd": "world.reset", "res": {"ok": True}}
+    frames = [frame(0), frame(6, events=[crime("assault", [COP])]),
+              frame(12, 1, events=[changed(1, "assault")]), frame(300, 1)]  # fmt: skip
+    fresh = frame(306, 0)
+    fresh["dev"] = [reset]
+    frames += [fresh, frame(900, 0)]
+    args = {"from": "a", "to": "b", "police": [COP]}
+    assert outcome(record(frames), "alert_honest", args).ok is True
+    silent = copy.deepcopy(frames)
+    silent[4].pop("dev")
+    assert outcome(record(silent), "alert_honest", args).ok is False

@@ -1084,11 +1084,22 @@ CRIME_LEVEL = {
 }
 
 
+def resets_in(frame: dict) -> bool:
+    """Whether a DevConsole step of this frame ran `world.reset` or `load` (setup commands that
+    start the alert afresh, chapter 17)."""
+    for d in frame.get("dev") or []:
+        cmd = d.get("cmd") if isinstance(d, dict) else None
+        if cmd in ("world.reset", "load"):
+            return True
+    return False
+
+
 def check_alert_honest(rec: PlayRecord, args: dict) -> Result:
     """inv.alert_honest (AL-2 to AL-4, AL-9 to AL-11): between the marks every rise of the level
     follows a witnessed crime: one seen by police at most 1.0 s before it, or one seen only by
     others 10-11 s before it; the new level is what AL-4 gives from the level before and that
-    crime's level; drops go to 0 only, with reason `escaped`, `arrested` or `died`. The state
+    crime's level; drops go to 0 only, with reason `escaped`, `arrested` or `died`. A
+    `world.reset` or `load` starts afresh at the level the state report then shows. The state
     report agrees with the events. `police`: references of the police officers QA placed (the
     census names the rest by archetype)."""
     run = run_of(rec, args)
@@ -1102,59 +1113,86 @@ def check_alert_honest(rec: PlayRecord, args: dict) -> Result:
         if e.get("a") in POLICE_PEOPLE
     }
     police |= {x for x in answer_ids(run, args.get("police", [])) if x is not None}
-    pending = []
-    for t, d in crimes(frames):
-        seen = d.get("witnesses") if isinstance(d.get("witnesses"), list) else []
-        if not seen:
-            continue
-        if any(w in police for w in seen):
-            pending.append((t, t + ticks(1.0), d.get("type")))
-        else:
-            pending.append((t + ticks(10.0) - 1, t + ticks(11.0), d.get("type")))
+    pending: list = []
     prev = level_of(frames[0]) or 0
-    bad = []
-    for t, lv, reason in changes(frames):
-        if lv > prev:
-            match = next((p for p in pending if p[0] <= t <= p[1]), None)
-            if match is None:
-                if reason != "mission":
-                    bad.append(
-                        {"tick": t, "level": lv, "why": "no witnessed crime before it"}
+    last_change = int(frames[0].get("t", 0))
+    bad: list = []
+    n_changes = 0
+    for k, fr in enumerate(frames):
+        t = int(fr.get("t", 0))
+        if k > 0 and resets_in(fr):
+            prev = level_of(fr) or 0
+            pending = []
+            last_change = t
+        for ev in fr.get("events") or []:
+            if not isinstance(ev, dict):
+                continue
+            d = ev.get("d") if isinstance(ev.get("d"), dict) else {}
+            if ev.get("n") == "crime":
+                seen = (
+                    d.get("witnesses") if isinstance(d.get("witnesses"), list) else []
+                )
+                if not seen:
+                    continue
+                if any(w in police for w in seen):
+                    pending.append((t, t + ticks(1.0), d.get("type")))
+                else:
+                    pending.append(
+                        (t + ticks(10.0) - 1, t + ticks(11.0), d.get("type"))
                     )
-            else:
-                pending.remove(match)
-                cl = CRIME_LEVEL.get(str(match[2]), 1)
-                want = cl if prev < cl else min(5, prev + 1)
-                if lv != want and reason != "mission":
-                    bad.append(
-                        {
-                            "tick": t,
-                            "level": lv,
-                            "why": f"AL-4 gives {want} after {match[2]}",
-                        }
-                    )
-        elif lv < prev and (lv != 0 or reason not in ("escaped", "arrested", "died")):
-            bad.append(
-                {"tick": t, "level": lv, "why": f"a drop with reason {reason!r}"}
-            )
-        prev = lv
-    end_level = level_of(frames[-1])
-    if end_level is not None and frames and end_level != prev:
-        last_change = changes(frames)
-        if last_change and int(frames[-1].get("t", 0)) - last_change[-1][0] > ticks(
-            0.5
-        ):
+                continue
+            if ev.get("n") != "alert_changed":
+                continue
+            lv, reason = d.get("level"), str(d.get("reason", ""))
+            if not isinstance(lv, (int, float)) or isinstance(lv, bool):
+                continue
+            lv = int(lv)
+            n_changes += 1
+            last_change = t
+            if lv > prev:
+                match = next((q for q in pending if q[0] <= t <= q[1]), None)
+                if match is None:
+                    if reason != "mission":
+                        bad.append(
+                            {
+                                "tick": t,
+                                "level": lv,
+                                "why": "no witnessed crime before it",
+                            }
+                        )
+                else:
+                    pending.remove(match)
+                    cl = CRIME_LEVEL.get(str(match[2]), 1)
+                    want = cl if prev < cl else min(5, prev + 1)
+                    if lv != want and reason != "mission":
+                        bad.append(
+                            {
+                                "tick": t,
+                                "level": lv,
+                                "why": f"AL-4 gives {want} after {match[2]}",
+                            }
+                        )
+            elif lv < prev and (
+                lv != 0 or reason not in ("escaped", "arrested", "died")
+            ):
+                bad.append(
+                    {"tick": t, "level": lv, "why": f"a drop with reason {reason!r}"}
+                )
+            prev = lv
+        shown = level_of(fr)
+        if shown is not None and shown != prev and t - last_change > ticks(0.5):
             bad.append(
                 {
-                    "tick": frames[-1].get("t"),
-                    "level": end_level,
-                    "why": f"the state says {end_level}, the events {prev}",
+                    "tick": t,
+                    "level": shown,
+                    "why": f"the state says {shown}, the events {prev}",
                 }
             )
-    measured = {"changes": len(changes(frames)), "faults": bad[:5]}
+            prev = shown
+    measured = {"changes": n_changes, "faults": bad[:5]}
     if bad:
-        b = bad[0]
-        return False, measured, f"level {b['level']} at tick {b['tick']}: {b['why']}"
+        b0 = bad[0]
+        return False, measured, f"level {b0['level']} at tick {b0['tick']}: {b0['why']}"
     return True, measured, ""
 
 
