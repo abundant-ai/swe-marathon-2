@@ -77,7 +77,15 @@ the Unicode 18 items observable. The spike times this build (SPIKE.md S2).
   ships it), makes the tree copyable (build folders, special files and links) and leaves a signed listing of the
   tree beside it; the verifier faults on a tree that differs from that listing (`tests/sweep_check.py`). So nothing
   the agent left running, and nothing fetched once the network comes back, changes the tree that is checked
-  (fix round 2, R2-M3 and R2-M4; the SymPy and Carve tasks' mitigation).
+  (fix round 2, R2-M3 and R2-M4; the SymPy and Carve tasks' mitigation). Fix round 3 (R3-M1 to R3-M4, R3-S1 to
+  R3-S6): the end of the work is the net check's opening when it has a valid one, uncapped, and otherwise a limit
+  counted from the later of the set-up hook and `dev`'s first process, so a capped run keeps its last edits; with no
+  end that can be told, or with any process of `dev` left, the reader faults instead of scoring; lateness is judged
+  entry by entry on ctime, and a file whose content differs from its last copy at the same times (a write that keeps
+  its times) is late too; every removal walks without recursion under a deadline; the record caps its per-entry
+  lists at 200 with counts and digests, so it always fits the reader; late files over 1 GiB refuse the tree before
+  anything is hashed; hosts that answer during the work are flagged. `ps` shows the net check and its poller as
+  `/usr/bin/python3 -I -`.
 - **Verifier container.** Separate (`environment_mode = "separate"`), no network at grade time. Gold and case
   files are owned by root, mode 0700. The delivered tree is built, and the driver runs, as an unprivileged
   `builder` user that cannot read them: the tree's own `meson.build` can run arbitrary commands at configure
