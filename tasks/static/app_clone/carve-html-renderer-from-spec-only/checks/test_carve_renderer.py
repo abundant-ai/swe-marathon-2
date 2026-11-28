@@ -3248,7 +3248,8 @@ def test_the_brief_states_only_what_the_verifier_enforces():
     """The brief's one prohibition is the one the verifier refuses: carve-rs, the other Carve
     engines with the runtimes they run on (the four language families of upstream_builds.json's
     runtime markers), and upstream's code. The toolchains are stated as what is installed, gcc
-    among them; no duty to keep the code modular or to use only certain toolchains is stated."""
+    among them; no duty to keep the code modular or to use only certain toolchains is stated, and
+    the brief gives no reading order or digest of the specification."""
     brief = " ".join((STEP / "instruction.md").read_text().split())
     assert (
         "the other Carve engines (with the JavaScript, PHP, Ruby and WebAssembly runtimes they run on)"
@@ -3260,6 +3261,10 @@ def test_the_brief_states_only_what_the_verifier_enforces():
         "renderer will run, each with its standard library and nothing more"
     ) in brief
     for gone in (
+        "read `README.md` and `00-preamble.ebnf` first",
+        "read it closely",
+        "attribute order, escaping, indentation",
+        "divergence-from-djot.md",
         "modular",
         "separate parts",
         "approved toolchains",

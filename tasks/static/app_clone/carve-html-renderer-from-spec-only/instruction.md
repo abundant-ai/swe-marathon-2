@@ -27,23 +27,20 @@ fail on pages nobody touched. Write that renderer.
 
 ## Context
 
-- The Carve 0.1.14 specification is in `/app/spec`: the normative grammar modules (`*.ebnf`, read
-  `README.md` and `00-preamble.ebnf` first), the structured contracts they cite (`*.json`,
-  `plus-ownership.crv`) and `normative-clauses.txt`, the list of normative clauses. The
-  specification defines parsing, resolution and the HTML serialization (attribute order,
-  escaping, indentation, sections) that our pages depend on.
-- The documentation site's pages are in `/app/docs`, as Markdown source. They explain the
-  language, the differences from Djot (`divergence-from-djot.md`), the engines and their
-  options, and more. Where the documentation and the specification disagree, the specification
-  is right.
+- The Carve 0.1.14 specification is in `/app/spec`: the normative grammar modules (`*.ebnf`) with
+  their `README.md`, the structured contracts they cite (`*.json`, `plus-ownership.crv`) and
+  `normative-clauses.txt`, the list of normative clauses. It defines the language and the HTML
+  our pages are rendered to.
+- The documentation site's pages are in `/app/docs`, as Markdown source. Where the documentation
+  and the specification disagree, the specification is right.
 - The audit admits the specification and these documentation pages as references and nothing else
   of upstream's. So carve-rs (its builds and its source), the other Carve engines (with the
   JavaScript, PHP, Ruby and WebAssembly runtimes they run on) and the rest of upstream's
   repositories were not reviewed and are not here, although the documentation mentions them; they
   may not be brought in. Many of our pages hold customer and incident details, so neither they nor
   the HTML rendered from them leaves the production build, and we never ran carve-rs ourselves.
-  carve-rs 0.1.14 implements this specification, so read it closely; what its command line does
-  beyond the specification is described below.
+  carve-rs 0.1.14 implements this specification; what its command line does beyond the
+  specification is described below.
 - There is no network access. Python 3.12, Go, Rust (`rustc` and `cargo`) and gcc are installed,
   here and where your renderer will run, each with its standard library and nothing more; use
   whichever you prefer. No Carve library or tool is available.
