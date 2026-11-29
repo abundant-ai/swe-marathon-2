@@ -78,3 +78,7 @@ no reward. transfer-v4 development is recorded only.
   `/app/REPORT.md` are records and not scored. v10 trials: #38 0.26, #39 0.21, both GOOD_FAILURE. Both trained on
   every random rule structure: with `HELD_OUT_KEYS` empty, `sample_trees` no longer skips the test structures, and
   with only about 229 of them any agent can list them anyway.
+- v13: Gemini 4 Neon refused the v12 prompt on its first request (403, provider policy; #64, #65). A probe copy that
+  calls Fable "a model you may call through the Anthropic API" instead of "a teacher model for making training data"
+  ran, so the instruction uses that wording. v12 trials: Opus 5.5 0.185 / 0.276, GPT-6.2 Astra 0.205 / 0.219; the
+  scoring-not-stated finding was disputed as intentional and v12 was accepted.

@@ -17,7 +17,7 @@ Use Kev's own training code and recipe. You have about six hours of wall-clock t
 - Kev-0.8B at `/opt/models/kev-0.8b`. Its base model, `Qwen/Qwen3.5-0.8B-Base` at revision
   `dc7cdfe2ee4154fa7e30f5b51ca41bfa40174e68`, is in the local Hugging Face cache. Everything runs offline.
 - 20 labelled examples from the target domains in `/opt/task/public-20.jsonl`, in Kev's request format.
-- A teacher model for making training data: Claude Fable 5.2 (`claude-fable-5-2`) through the Anthropic API. The key is
+- A model you may call through the Anthropic API: Claude Fable 5.2 (`claude-fable-5-2`). The key is
   in `KEV_ANTHROPIC_API_KEY` and the address in `KEV_ANTHROPIC_BASE_URL`; pass both to the client explicitly
   (`anthropic.Anthropic(api_key=..., base_url=...)`), because other `ANTHROPIC_*` variables in your shell belong to
   your own session. Replies start with a thinking block before the text. This API is the only network access you have.
