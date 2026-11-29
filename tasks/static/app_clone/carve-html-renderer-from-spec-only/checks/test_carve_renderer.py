@@ -39,6 +39,9 @@ TESTS = STEP / "tests"
 RUNNER = TESTS / "verifier" / "runcases.py"
 RECORDER = TESTS / "verifier" / "recorder.py"
 HOOK = TASK / "environment" / "fsmaint-sweep"
+HANDOVER = (
+    TASK / "environment" / "handover.md"
+)  # /app/handover.md: every limit the brief points to
 SETUP = TASK / "environment" / "fsmaint-reserve"
 
 
@@ -1223,9 +1226,12 @@ def test_an_oversized_submission_is_not_run(tmp_path):
     """)
     )
     assert "more than 20 entries" in out[0] and "more than 4096 bytes" in out[1]
-    instruction = " ".join((STEP / "instruction.md").read_text().split())
+    instruction = " ".join(HANDOVER.read_text().split())
+    assert "`/app/handover.md` says how our build installs `/app/rebuild`" in " ".join(
+        (STEP / "instruction.md").read_text().split()
+    )
     assert (
-        "keep it under 2 GB (2,000,000,000 bytes) and 200,000 files, directories and links, with no "
+        "Keep it under 2 GB (2,000,000,000 bytes) and 200,000 files, directories and links, with no "
         "file that has more than 1,000 hard links, no path inside it longer than 2,048 bytes and "
         "nothing more than 256 levels below its top"
     ) in instruction
@@ -2922,6 +2928,7 @@ def test_the_verifier_records_in_a_builder_stage_and_keeps_only_the_answers():
     assert re.findall(r"^COPY .*$", agent, re.MULTILINE) == [
         "COPY spec/ /app/spec/",
         "COPY docs/ /app/docs/",
+        "COPY handover.md /app/handover.md",
         "COPY fsmaint-reserve fsmaint-sweep /usr/local/lib/fsmaint/",
         "COPY path_gate.py /tmp/path_gate.py",
     ]
@@ -3359,7 +3366,7 @@ def test_every_run_fits_inside_the_step_verifier_time():
     assert runs + 900 + cleanup <= step_verifier, (
         "what runs before the first case (the tree read once) and after the last fits beside them"
     )
-    instruction = " ".join((STEP / "instruction.md").read_text().split())
+    instruction = " ".join(HANDOVER.read_text().split())
     assert f"Each run finishes within {per_run} seconds" in instruction
     assert (
         "all of those runs together, with the sandbox's setup and cleanup between them, get "
@@ -3385,6 +3392,7 @@ def test_nothing_the_agent_sees_names_grading_or_a_budget():
     seen = {
         "Dockerfile": (TASK / "environment" / "Dockerfile").read_text(),
         "instruction.md": (STEP / "instruction.md").read_text(),
+        "handover.md": HANDOVER.read_text(),
         "task.toml": (TASK / "task.toml").read_text(),
     }
     for name, text in seen.items():
@@ -3493,7 +3501,7 @@ def test_the_brief_states_only_what_the_verifier_enforces():
     assert (
         "the other Carve engines (with the JavaScript, PHP, Ruby and WebAssembly runtimes they run on)"
         in brief
-        and "they may not be brought in" in brief
+        and "may not be brought in" in brief
     )
     assert (
         "Python 3.12, Go, Rust (`rustc` and `cargo`) and gcc are installed, here and where your "
@@ -3884,7 +3892,7 @@ def test_the_probes_run_among_the_cases_and_a_wrapped_original_is_refused(tmp_pa
     )
     instruction = " ".join((STEP / "instruction.md").read_text().split())
     assert (
-        "Where its output and the specification's would differ, the specification governs"
+        "where carve-rs's output and the specification's would differ, the specification governs"
         in instruction
     )
 
@@ -4024,9 +4032,8 @@ def test_a_file_with_more_than_a_thousand_hard_links_is_refused(tmp_path):
                 == "a file in it has more than 1,000 hard links, the most a file in /app/rebuild may have: it was not copied"
             )
             assert manifest_of(top)[1] is True
-    assert (
-        "with no file that has more than 1,000 hard links"
-        in (STEP / "instruction.md").read_text()
+    assert "with no file that has more than 1,000 hard links" in " ".join(
+        HANDOVER.read_text().split()
     )
 
 
@@ -4307,8 +4314,9 @@ def test_a_chain_deeper_than_the_stated_depth_is_moved_out_and_harbor_packs_the_
     assert packed["swept"] == [".fsmaint", ".fsmaint.json", "carve", "d"], packed
     assert tar_transfer.pack_dir_to_file  # the platform's own function, not a copy
     assert manifest_of(top)[1] is False
-    instruction = " ".join((STEP / "instruction.md").read_text().split())
-    assert "nothing more than 256 levels below its top" in instruction
+    assert "nothing more than 256 levels below its top" in " ".join(
+        HANDOVER.read_text().split()
+    )
 
 
 def test_the_sweeps_listings_see_a_thread_whose_name_is_not_utf8(tmp_path):
@@ -4407,3 +4415,110 @@ def test_the_record_stays_within_its_bound_whatever_the_tree_holds(tmp_path):
     assert 'os.environ.get("FSMAINT_RECORD_BYTES", 56 << 20)' in measuring
     assert "ENTRIES_JSON = None" in measuring, "the entries part is built once"
     assert "RECORD_LIMIT = 64 << 20" in (TESTS / "verify.py").read_text()
+
+
+def test_every_graded_behaviour_and_enforced_limit_is_stated_in_the_brief_or_the_handover():
+    """The brief keeps the goal, the deliverable and its interface (about 3 KB); every limit the
+    verifier and the sweep enforce is in the handover file it points to, which the agent's image
+    ships at /app/handover.md. Each stated number is read here from the code that enforces it."""
+    brief = " ".join((STEP / "instruction.md").read_text().split())
+    handover = " ".join(HANDOVER.read_text().split())
+    assert len((STEP / "instruction.md").read_bytes()) <= 3300, "the brief stays short"
+    docker = (TASK / "environment" / "Dockerfile").read_text()
+    assert (
+        "COPY handover.md /app/handover.md" in docker
+        and "chmod 0644 /app/handover.md" in docker
+    )
+    assert (
+        "`/app/handover.md` says how our build installs `/app/rebuild` and runs `carve`, with every limit"
+        in brief
+    )
+    for interface in (
+        "`carve [--safe] [--html] [FILE]` renders FILE, or standard input when FILE is missing or `-`, and exits 0",
+        "options may come before or after FILE",
+        "then one newline (an empty document gives just the newline)",
+        "normalized as PART 0 says",
+        "heading sections and smart typography on",
+        "raw `=html` passed through",
+        "`--safe` escapes raw `=html` and keeps include directives as text",
+        "`--html` is the default",
+        "carve-rs exits 2 with nothing on standard output when FILE cannot be read (missing or a directory)",
+        "when there is more than one FILE",
+        "`--` included",
+        "may not be brought in",
+        "the specification governs",
+        "with all it needs at run time inside `/app/rebuild` but the installed tools",
+    ):
+        assert interface in brief, interface
+    runner = RUNNER.read_text()
+    verify_text = (TESTS / "verify.py").read_text()
+    hook = HOOK.read_text()
+    number = lambda pattern, text: re.search(pattern, text, re.MULTILINE).group(1)
+    assert (
+        number(r"^CASE_SEC = (\d+)$", runner) == "2"
+        and "Each run finishes within 2 seconds" in handover
+    )
+    assert (
+        number(r"^OUTPUT_LIMIT = ([\d_]+)", runner) == "1_000_000"
+        and "writes at most 1 MB (1,000,000 bytes)" in handover
+    )
+    assert (
+        "4 << 30" in runner
+        and "uses at most 4 GiB of memory (pipe buffers and other memory held for it included)"
+        in handover
+    )
+    assert (
+        number(r"^DISK_LIMIT = (.+?)  #", runner) == "1 << 30"
+        and number(r"^FILES_LIMIT = ([\d_]+)", runner) == "100_000"
+    )
+    assert "adds at most 1 GiB and 100,000 files, directories and links" in handover
+    for limit, said in (
+        ("resource.RLIMIT_STACK: 8 << 20", "main thread's stack to 8 MiB"),
+        ("resource.RLIMIT_NPROC: 512", "at most 512 processes and threads"),
+        ("resource.RLIMIT_NOFILE: 1024", "1,024 open files per process"),
+        ("resource.RLIMIT_FSIZE: 256 << 20", "files of at most 256 MiB"),
+        ("resource.RLIMIT_CORE: 0", "no core files"),
+    ):
+        assert limit in runner and said in handover, said
+    assert "It runs 64-bit programs only" in handover and "X32_BIT" in runner
+    for name, value in (
+        ("PATH", "/usr/local/bin:/usr/bin:/bin"),
+        ("LC_ALL", "C.UTF-8"),
+        ("LANG", "C.UTF-8"),
+        ("TERM", "dumb"),
+        ("NO_COLOR", "1"),
+    ):
+        assert f'"{name}": "{value}"' in runner, name
+    assert (
+        "`PATH=/usr/local/bin:/usr/bin:/bin`, `LANG` and `LC_ALL` set to `C.UTF-8`, `TERM=dumb`, `NO_COLOR=1`"
+        in handover
+    )
+    assert (
+        int(number(r"^RUNS_SEC = (\d+)$", verify_text)) == 80 * 60
+        and "get 80 minutes" in handover
+    )
+    assert (
+        "LIMIT_ENTRIES=200000" in hook
+        and "LIMIT_BYTES=2000000000" in hook
+        and "NAMES_LIMIT = 1000" in hook
+    )
+    assert (
+        "DEPTH = 256" in hook and 'os.environ.get("FSMAINT_PATH_BYTES", 2048)' in hook
+    )
+    for said in (
+        "under 2 GB (2,000,000,000 bytes) and 200,000 files, directories and links",
+        "no file that has more than 1,000 hard links",
+        "no path inside it longer than 2,048 bytes",
+        "nothing more than 256 levels below its top",
+        "Every process you started is ended before the install; if one cannot be, nothing is installed",
+        "leaves out devices, pipes and sockets",
+        "rewrites a link to somewhere else inside as a relative one",
+        "replaces a link to a file or directory outside with a copy of it while the disk has room for that twice over",
+        "drops a link that leads nowhere",
+        "The names `.fsmaint` and `.fsmaint.json` at the top of `/app/rebuild` are the install's own",
+        "the disk lacks the room to pack (its size, 4 KB for each entry and about 32 MB besides)",
+        "cannot write to `/app/rebuild`",
+        "its standard error is discarded",
+        "It has no network",
+    ):
+        assert said in handover, said
