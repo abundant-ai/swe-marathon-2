@@ -25,7 +25,8 @@ passes (rarest first: a case that evidences an id of `checks/features.json` few 
 takes a partner before the others); when none is left, it is dropped. Declared B and K pairs keep
 their members, and are dropped when one program passes them whole. `--cap` limits a family's
 units, but never drops a unit of a `--keep-prefix` bundle or a standard-input case, nor the units
-that give each id its minimum number of cases (as `checks/coverage.py` counts them) plus two.
+that give each id its minimum number of cases (as `checks/coverage.py` counts them) plus two,
+nor a unit that holds a `--keep` case (it is put back over the cap).
 
 Writes OUT/cases.jsonl, OUT/bundles/ (the bundles the kept cases use), OUT/manifest.json (the
 candidates' manifest, plus what selection kept and dropped) and OUT/bundle_tags.json.
@@ -481,13 +482,19 @@ def main() -> int:
         limit = max(0, int(caps.get(fam, len(names))) - len(kept_units))
         if len(rest) > limit:
             rng.shuffle(rest)
-            dropped[f"over the {fam} cap"] += sum(
-                len(units_of[fam][n]) for n in rest[limit:]
-            )
-            for n in rest[limit:]:
+            # A unit holding a `--keep` case (a mutant's only killers) stays, over the cap: it is
+            # put back after the shuffle, so the choice among the other units does not change.
+            over = [
+                n
+                for n in rest[limit:]
+                if not any(c["id"] in keep for c in units_of[fam][n])
+            ]
+            back = [n for n in rest[limit:] if n not in over]
+            dropped[f"over the {fam} cap"] += sum(len(units_of[fam][n]) for n in over)
+            for n in over:
                 for c in units_of[fam][n]:
                     fate[c["id"]] = f"over the {fam} cap"
-            rest = rest[:limit]
+            rest = rest[:limit] + back
         for n in sorted(kept_units + rest):
             capped.extend(units_of[fam][n])
     final = capped
