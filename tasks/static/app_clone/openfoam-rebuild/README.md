@@ -238,3 +238,9 @@ from the installed OpenFOAM on the tutorials.
 
 Version 23 (experiment `f0d6c4ce`): oracle 1.0, no-op 0.0; adversarial trials 0.0 apart from
 one at 0.032 that replayed recorded help text and tutorial output.
+
+Changes for version 24, from Oddish's QA of version 23: a content file missing from the dataset
+is an evaluation error (no reward) instead of failed checks, and the instruction gives the
+million cutoff for an integer printed with a decimal point. Still open, for a reviewer: the
+reference solution is OpenFOAM's own source admitted by the reference key, and the copy check
+sees only files left in `/app/rebuild`, as in ProgramBench.

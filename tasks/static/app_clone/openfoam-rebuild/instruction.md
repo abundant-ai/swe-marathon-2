@@ -46,10 +46,10 @@ You choose the languages, structure and names.
 Your programs are run on recorded runs of the installed programs and must reproduce their exit
 code, output and file changes. Run-specific details such as dates, host names, paths and timings
 are ignored, and dictionary entries may come in any order. Other text must match exactly. A
-printed number may differ by one unit in the last digit OpenFOAM printed (in exponent form, by at
-most one unit in its sixth significant digit); an integer must match exactly, or to its sixth
-significant digit if you print it with a decimal point. Numbers in binary files may differ by
-1e-12 times the largest number in their list; other binary files must match byte for byte.
-Printed numbers that vary between identical runs of OpenFOAM are ignored, and numbers in its data
-files that vary may differ by ten times that variation. Each run may take up to 30 times as long
-as the installed program, and at least 10 seconds.
+printed number may differ by one unit in the last digit OpenFOAM printed (in exponent form, by
+at most one unit in its sixth significant digit); an integer must match exactly, or, below a
+million, to its sixth significant digit if you print it with a decimal point. Numbers in binary
+files may differ by 1e-12 times the largest number in their list; other binary files must match
+byte for byte. Printed numbers that vary between identical runs of OpenFOAM are ignored, and
+numbers in its data files that vary may differ by ten times that variation. Each run may take up
+to 30 times as long as the installed program, and at least 10 seconds.

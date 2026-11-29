@@ -6,7 +6,7 @@ import os
 from concurrent.futures import ProcessPoolExecutor
 
 from .. import recorded as R
-from ..contracts import CheckResult, Test, VerificationContext
+from ..contracts import CheckResult, EvaluationError, Test, VerificationContext
 
 SLOWDOWN = (
     30  # a run may take thirty times as long as OpenFOAM's (stated in the instruction)
@@ -24,6 +24,11 @@ def replay(test: Test, dataset: str, app: str, uid: int, gid: int, work: str):
     rec = R.Record.load(
         os.path.join(dataset, test.record), os.path.join(dataset, "files")
     )
+    # a missing content file is the dataset's fault: no reward, rather than failed checks
+    for part in ("input", "output"):
+        for rel, blob in rec.files(part).items():
+            if not os.path.isfile(blob):
+                raise EvaluationError(f"dataset incomplete: {test.record} {part} {rel}")
     env = {
         "PATH": f"{app}/bin:/usr/local/bin:/usr/bin:/bin",
         "LANG": "C.UTF-8",

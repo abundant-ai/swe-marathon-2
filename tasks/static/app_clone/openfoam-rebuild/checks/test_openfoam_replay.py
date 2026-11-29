@@ -178,3 +178,13 @@ def test_folder_link_above_an_output_is_not_followed(tmp_path):
     (tmp_path / "case" / "0.2").mkdir()
     (tmp_path / "case" / "0.2" / "p").write_text("value\n")
     assert R._regular(str(tmp_path / "case"), "0.2/p")
+
+
+def test_missing_dataset_content_is_an_evaluation_error(dataset):
+    from openfoam_verifier.contracts import EvaluationError
+
+    root, record = dataset
+    h = record["output"]["out.txt"]
+    (root / "files" / h[:2] / h).unlink()
+    with pytest.raises(EvaluationError):
+        replay(dataset, GOOD)
