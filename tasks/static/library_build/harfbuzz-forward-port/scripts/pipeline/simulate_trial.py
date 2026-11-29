@@ -96,10 +96,15 @@ for name, dest in (("tree", "/arrived/tree"), ("out", "/arrived/out"), ("state",
         report[name] = {"archive": False}
         continue
     os.makedirs(dest, exist_ok=True)
-    with tarfile.open(src, "r:gz") as tar:
-        members = tar.getmembers()
+    try:
+        with tarfile.open(src, "r:*") as tar:
+            members = tar.getmembers()
+    except Exception as exc:  # an unreadable archive is reported, and the others still unpack
+        report[name] = {"archive": True, "members": None, "error": f"{exc.__class__.__name__}: {exc}",
+                        "arrived_entries": 0}
+        continue
     error = None
-    with tarfile.open(src, "r:gz") as tar:
+    with tarfile.open(src, "r:*") as tar:
         try:
             tar.extractall(dest, filter="data")
         except Exception as exc:  # what Harbor's worker logs and goes on from
@@ -562,7 +567,8 @@ def run_trial(
                 )
         docker(
             "exec", "--user", "root", agent, "sh", "-c",
-            "tar -czf /tmp/state.tar.gz -C /var/lib/fsmaint --exclude=./copy --exclude=./room --exclude=./inodes "
+            # Not compressed: under a pids bound a forked gzip can fail and leave the archive empty
+            "tar -cf /tmp/state.tar.gz -C /var/lib/fsmaint --exclude=./copy --exclude=./room --exclude=./inodes "
             "--exclude=./.record.room --exclude=./.mark.room .",
             capture_output=True, timeout=300,
         )  # fmt: skip
