@@ -19,7 +19,6 @@ an id.
 
 from __future__ import annotations
 
-import itertools
 import math
 
 from .combat import (
@@ -1376,12 +1375,59 @@ def check_alert_honest(rec: PlayRecord, args: dict) -> Result:
 
 
 # ------------------------------------------------------------------ car patrols (AR-4)
+def _still_reason(fr: dict, car: dict, args: dict) -> bool:
+    """Whether chapter 7 has a driver stand where this car stands: giving way inside a
+    junction's box; behind a vehicle or a person ahead in its lane (TR-10, TR-12); or before a
+    stop line it faces whose signal is not green, or that is an all-way stop (TR-5, TR-6)."""
+    x, z = float(car["p"][0]), float(car["p"][2])
+    bz = car.get("bz") or [0.0, 0.0, 1.0]
+    n = math.hypot(float(bz[0]), float(bz[2])) or 1.0
+    fx, fz = -float(bz[0]) / n, -float(bz[2]) / n  # forward
+    for j in args.get("junctions", []):
+        if math.hypot(x - j["p"][0], z - j["p"][1]) <= float(j["r"]) + 2.0:
+            return True
+    for e in fr.get("census") or []:
+        if e.get("id") == car.get("id") or e.get("k") not in (
+            "vehicle",
+            "npc",
+            "player",
+        ):
+            continue
+        if not isinstance(e.get("p"), list):
+            continue
+        rx, rz = float(e["p"][0]) - x, float(e["p"][2]) - z
+        along, side = rx * fx + rz * fz, abs(rx * -fz + rz * fx)
+        if 0.0 < along <= 12.0 and side <= 2.5:
+            return True
+    states = {
+        (e.get("m") or {}).get("approach"): (e.get("m") or {}).get("state")
+        for e in fr.get("census") or []
+        if e.get("k") == "signal"
+    }
+    for sl in args.get("stop_lines", []):
+        tx, tz = sl["toward"]
+        if tx * fx + tz * fz < 0.7:
+            continue
+        (l0x, l0z), (l1x, l1z) = sl["line"]
+        mx, mz = (l0x + l1x) / 2.0, (l0z + l1z) / 2.0
+        ahead = (mx - x) * tx + (mz - z) * tz
+        half = math.hypot(l1x - l0x, l1z - l0z) / 2.0
+        side = abs((mx - x) * -tz + (mz - z) * tx)
+        go = states.get(sl["approach"]) == "green" and sl.get("control") != "stop"
+        if -1.0 <= ahead <= 40.0 and side <= half + 1.0 and not go:
+            return True
+    return False
+
+
 def check_patrol_cars(rec: PlayRecord, args: dict) -> Result:
     """The patrol behaviour (chapter 4, AR-4): between the marks, while the level is 0, the
     district `district` ([x, z] corners; the player's) holds a police car on patrol at every
     frame (gaps of at most `gap_s`, 2, aside): a `police` vehicle inside it with two police
-    officers riding in it (their `vehicle` metadata), not named by a `police_dispatched` event;
-    and in every `window_s` (60) at least one such car covers `min_m` (100)."""
+    officers riding in it (their `vehicle` metadata), named by no `police_dispatched` event, and
+    driving in traffic: it stands still (below 1 km/h) only where chapter 7 has a driver stand
+    (_still_reason: `junctions` [{"p", "r"}], `stop_lines` with their `control`, the signals
+    of the census), or for at most `still_s` (10) in a row anywhere else. A car standing still
+    longer than that elsewhere is parked, not patrolling."""
     run = run_of(rec, args)
     frames = frames_between(run, args["from"], args["to"])
     if not frames:
@@ -1389,36 +1435,23 @@ def check_patrol_cars(rec: PlayRecord, args: dict) -> Result:
     poly = args["district"]
     dispatched = {d.get("unit") for _t, d in events(frames, "police_dispatched")}
     gap = ticks(float(args.get("gap_s", 2.0)))
-    window = ticks(float(args.get("window_s", 60.0)))
-    need = float(args.get("min_m", 100.0))
-    tracks: dict = {}  # car id -> [(tick, x, z)] while on patrol
-    since, worst_gap, judged = (
-        None,
-        0,
-        0,
-    )  # since: the last frame with a car (or the stretch's start)
-    t_first = t_last = None
-    for fr in frames:
-        t = int(fr.get("t", 0))
+    still = ticks(float(args.get("still_s", 10.0)))
+    seen: dict = {}  # car id -> [(frame index, tick, x, z, still for no reason)]
+    calm = []
+    for k, fr in enumerate(frames):
         if (level_of(fr) or 0) != 0:
-            since = None
             continue
-        judged += 1
-        t_first = t if t_first is None else t_first
-        t_last = t
-        if since is None:
-            since = t
+        calm.append(k)
         rows = fr.get("census") or []
         riders: dict = {}
         for e in rows:
+            m = e.get("m") or {}
             if (
                 e.get("a") in POLICE_PEOPLE
-                and (e.get("m") or {}).get("limp") is not True
+                and m.get("limp") is not True
+                and m.get("vehicle") not in (None, "", False)
             ):
-                v = (e.get("m") or {}).get("vehicle")
-                if v not in (None, "", False):
-                    riders[v] = riders.get(v, 0) + 1
-        found = False
+                riders[m["vehicle"]] = riders.get(m["vehicle"], 0) + 1
         for e in rows:
             if (
                 e.get("k") != "vehicle"
@@ -1429,38 +1462,50 @@ def check_patrol_cars(rec: PlayRecord, args: dict) -> Result:
             if riders.get(e.get("id"), 0) < 2 or not isinstance(e.get("p"), list):
                 continue
             x, z = float(e["p"][0]), float(e["p"][2])
-            if point_in(poly, x, z):
-                found = True
-                tracks.setdefault(e.get("id"), []).append((t, x, z))
-        if found:
+            if not point_in(poly, x, z):
+                continue
+            track = seen.setdefault(e.get("id"), [])
+            idle = False
+            if track and track[-1][0] == k - 1:
+                dt = (int(fr.get("t", 0)) - track[-1][1]) / TICK_HZ
+                v = (
+                    math.hypot(x - track[-1][2], z - track[-1][3]) / dt
+                    if dt > 0
+                    else 0.0
+                )
+                idle = v < STILL_MPS and not _still_reason(fr, e, args)
+            track.append((k, int(fr.get("t", 0)), x, z, idle))
+    if not calm:
+        return None, {}, "the level was never 0 between the marks"
+    # frames where a car stood still for no reason beyond still_s: parked there, not patrolling
+    patrolling: dict = {}
+    worst_idle = 0
+    for cid, track in seen.items():
+        run_from = None
+        for k, t, _x, _z, idle in track:
+            if idle:
+                run_from = t if run_from is None else run_from
+                worst_idle = max(worst_idle, t - run_from)
+            else:
+                run_from = None
+            if run_from is None or t - run_from <= still:
+                patrolling.setdefault(k, set()).add(cid)
+    since, worst_gap, prev = None, 0, None
+    for k in calm:
+        t = int(frames[k].get("t", 0))
+        if prev is None or k != prev + 1:  # a new stretch at level 0
+            since = t
+        if patrolling.get(k):
             since = t
         else:
             worst_gap = max(worst_gap, t - since)
-    if not judged:
-        return None, {}, "the level was never 0 between the marks"
-    # the longest stretch of window_s in which no patrol car covered min_m
-    worst_move = math.inf
-    if t_last - t_first >= window:
-        for t0 in range(t_first, t_last - window + 1, ticks(5.0)):
-            best = 0.0
-            for pts in tracks.values():
-                seg = [q for q in pts if t0 <= q[0] <= t0 + window]
-                best = max(
-                    best,
-                    sum(
-                        math.hypot(b[1] - a[1], b[2] - a[2])
-                        for a, b in itertools.pairwise(seg)
-                    ),
-                )
-            worst_move = min(worst_move, best)
+        prev = k
     measured = {
-        "patrol_cars": sorted(tracks)[:6],
+        "patrol_cars": sorted(seen)[:6],
         "longest_gap_s": round(worst_gap / TICK_HZ, 2),
-        "least_metres_in_a_window": None
-        if worst_move is math.inf
-        else round(worst_move, 1),
+        "longest_still_for_no_reason_s": round(worst_idle / TICK_HZ, 2),
     }
-    if not tracks:
+    if not seen:
         return (
             False,
             measured,
@@ -1470,13 +1515,7 @@ def check_patrol_cars(rec: PlayRecord, args: dict) -> Result:
         return (
             False,
             measured,
-            f"no patrol car in the district for {worst_gap / TICK_HZ:.1f} s",
-        )
-    if worst_move is not math.inf and worst_move < need:
-        return (
-            False,
-            measured,
-            f"the patrol cars covered only {worst_move:.0f} m in a minute",
+            f"no police car patrolling the district for {worst_gap / TICK_HZ:.1f} s",
         )
     return True, measured, ""
 

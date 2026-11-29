@@ -168,7 +168,7 @@ row, a row names no assertion, or an assertion's template is not in the catalog.
 | AR-1 | archetypes present by place and hour | `people.census: presence` | P | an archetype absent or under its count |
 | AR-2 | archetype signatures | `people.census: signatures` | P | wrong colours or props |
 | AR-3 | library bodies, heights and scale | `people.lineup: body_mesh`, `people.lineup: heights`, `people.census: heights` | P | body not from a library file, height or scale out of band |
-| AR-4 | behaviours | `people.census: behaviours`, `alert.patrol: patrol_cars` | P | a stand, work, turf or patrol rule broken; no police car on patrol in the player's district |
+| AR-4 | behaviours | `people.census: behaviours`, `alert.patrol: patrol_cars` | P | a stand, work, turf or patrol rule broken; no police car on patrol in the player's district (derivation: a patrol car may stand still for any length where chapter 7 has a driver stand: before a stop line at red or amber (TR-5) or an all-way stop (TR-6), behind a vehicle or person ahead (TR-10, TR-12), giving way in a junction's box; elsewhere 10 s. So no distance or time threshold depends on the signal timings, and a car that obeys the signals passes on any plan; downtown's longest red is 60 s at j_34<e_33_34, cycle 75 s) |
 | AR-5 | who is armed | `people.census: armed` | P | unarmed enforcer or armed civilian |
 | IN-1 | the 28 actions with bindings | `gate.static: inputmap` | G | an action or binding missing |
 | IN-2 | strength gaits, mode actions, handbrake | `people.locomotion: gait_select`, `people.vehicle_entry: drive_actions`, `vehicle.handling: handbrake` | P | half strength runs, vehicles ignore their actions, handbrake outside 2-6 m/s² |

@@ -271,18 +271,31 @@ def test_police_count_stops_at_a_new_level() -> None:
     assert o.ok is not False, o.note
 
 
-DISTRICT = [[-500.0, -500.0], [500.0, -500.0], [500.0, 500.0], [-500.0, 500.0]]
+DISTRICT = [[-1000.0, -1000.0], [1000.0, -1000.0], [1000.0, 1000.0], [-1000.0, 1000.0]]
+LINE = {"intersection": "j_x", "approach": "j_x<e", "control": "signal",
+        "line": [[100.0, 17.0], [100.0, 23.0]], "toward": [1.0, 0.0]}  # fmt: skip
 
 
 def patrol_frames(riders: int = 2, speed: float = 4.0, inside: bool = True, dispatched=False,
-                  missing: tuple | None = None) -> list[dict]:  # fmt: skip
-    """At level 0 for 90 s: a police car on its round (riders aboard, by their vehicle metadata),
-    driving east at `speed` m/s."""
-    out = []
-    for t in range(0, 5401, 30):
-        x = (0.0 if inside else 600.0) + speed * t / 60.0
+                  missing: tuple | None = None, hold: tuple | None = None, red: bool = False,
+                  queue: bool = False) -> list[dict]:  # fmt: skip
+    """At level 0 for 150 s: a police car on its round (riders aboard, by their vehicle metadata),
+    driving east at `speed` m/s; `hold` = (from, to) ticks it stands still at x = 98, 2 m before a
+    stop line, with the signal red (`red`) or a car stopped 6 m ahead of it (`queue`)."""
+    out, x = [], 0.0 if inside else 1100.0
+    for t in range(0, 9001, 30):
+        holding = hold and hold[0] <= t < hold[1]
+        if not holding:
+            x += speed * 0.5
+        if hold and t == hold[0]:
+            x = 98.0 if inside else 1198.0
         car = godot_car(x, 20.0, 90.0, CAR, model="police")
         rows = [car] + [cop(x, 20.0, eid=COP + i, vehicle=CAR) for i in range(riders)]
+        if queue and holding:
+            rows.append(godot_car(x + 6.0, 20.0, 90.0, CAR + 5, model="sedan"))
+        state = "red" if (red and holding) else "green"
+        rows.append({"id": 900, "k": "signal", "a": "signal", "p": [101.0, 0.0, 25.0],
+                     "m": {"intersection": "j_x", "approach": "j_x<e", "state": state}})  # fmt: skip
         if missing and missing[0] <= t < missing[1]:
             rows = []
         evs = (
@@ -296,9 +309,21 @@ def patrol_frames(riders: int = 2, speed: float = 4.0, inside: bool = True, disp
 
 def test_patrol_cars_in_the_district() -> None:
     """The patrol behaviour: at level 0 the player's district always has a police car on patrol,
-    two officers aboard, covering at least 100 m in any minute."""
-    args = {"from": "a", "to": "b", "district": DISTRICT}
-    assert outcome(record(patrol_frames()), "patrol_cars", args).ok is True
-    for bad in (patrol_frames(riders=1), patrol_frames(speed=1.0), patrol_frames(inside=False),
-                patrol_frames(dispatched=True), patrol_frames(missing=(1800, 2400))):  # fmt: skip
-        assert outcome(record(bad), "patrol_cars", args).ok is False
+    two officers aboard, driving in traffic: it may stand at a red for as long as the light stays
+    red, or behind a stopped car, but a car standing still elsewhere is parked, not patrolling."""
+    args = {
+        "from": "a",
+        "to": "b",
+        "district": DISTRICT,
+        "stop_lines": [LINE],
+        "junctions": [],
+    }
+    good = (patrol_frames(), patrol_frames(hold=(600, 4200), red=True),
+            patrol_frames(hold=(600, 4200), queue=True), patrol_frames(speed=1.0))  # fmt: skip
+    for frames in good:
+        o = outcome(record(frames), "patrol_cars", args)
+        assert o.ok is True, o.note
+    bad = (patrol_frames(hold=(600, 4200)), patrol_frames(riders=1), patrol_frames(inside=False),
+           patrol_frames(dispatched=True), patrol_frames(missing=(1800, 2400)))  # fmt: skip
+    for frames in bad:
+        assert outcome(record(frames), "patrol_cars", args).ok is False

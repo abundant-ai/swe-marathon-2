@@ -143,9 +143,12 @@ Behaviours:
 - **patrol**: police walk the sidewalks of their district or drive its roads in police cars, two
   officers per car; both kinds patrol. At alert level 0, with traffic at its density for the hour,
   the district the player is in always has at least one police car on patrol (two officers aboard,
-  answering no alert), driving its roads in traffic (chapter 7): over any minute it covers at least
-  100 m. A patrol on its round keeps to its sidewalks or roads whoever is about; it answers an alert
-  by chapter 9.
+  answering no alert), driving its roads in traffic (chapter 7). It stands still only where
+  chapter 7 has a driver stand (before a stop line at a red or amber light or at an all-way stop,
+  behind a vehicle or a person ahead in its lane, giving way inside a junction's box), and for at
+  most 10 s in a row anywhere else; a car standing still longer elsewhere is parked, not patrolling.
+  A patrol on its round keeps to its sidewalks or roads whoever is about; it answers an alert by
+  chapter 9.
 - **guard turf**: stays inside its crew's turf, unless it is fighting or fleeing.
 - **drive**: drives a vehicle in traffic (chapter 7).
 
