@@ -37,6 +37,7 @@ agent.
 | Document | What it holds |
 | --- | --- |
 | [instruction.md](instruction.md) | The brief |
+| [environment/HANDOVER.md](environment/HANDOVER.md) | The handover file the brief points to, shipped as `/app/HANDOVER.md`: what the requester's tools read, the copy rules and limits, the release machines, the CI environment |
 | [NOTICE](NOTICE) | The Dogwood (and Cedar) material this folder carries, and its licence |
 | [notes/DESIGN.md](notes/DESIGN.md) | What the agent gets and delivers, the hidden reference, grading families and weights, stub filters, determinism, score bands, effort, risks |
 | [notes/CLAIMS.md](notes/CLAIMS.md) | Every claim used to justify the task, re-checked against primary evidence; the failure sentence and its proof plan |
