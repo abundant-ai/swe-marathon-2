@@ -585,7 +585,8 @@ last hit before the `died` event.
   box: lanes start where they leave it), with their middles
   within 8 m of one cross-section of the road; their widths across the road, all its lanes in both
   directions, are what covers the carriageway; "ahead" is by road from the player's lane in the
-  direction it faces.
+  direction it faces. A roadblock's vehicles are part of the response (AL-6) and count towards the
+  level's table count like the rest of it.
 - **AL-9** Arrest: while the level is 1 or 2, a player (on foot or in a vehicle) moving below
   1 km/h with a police officer within 2.0 m for 3.0 s is arrested (event `arrested`, within 0.5 s after
   those 3.0 s). The player comes back

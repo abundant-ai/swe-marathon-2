@@ -189,25 +189,36 @@ playtests still have no template: those are drawn before release (open).
 
 - **AL-6's police count and patrols (`24bf7322`).** Proving the response templates on
   `5392415` put level 4 at 9 vehicles against 7 and level 5 at 12 against 10, exactly at AL-6's
-  "at most 2 over". The reference's patrol cars near the player were counted. Changing the
-  reference alone would have restored the margin but left the GDD open to two readings: a game
-  could dispatch the full table count and also let its patrols respond, reach the table plus 3,
-  and fail a cap the GDD never said covered patrols.
+  "at most 2 over". I first took the extra cars for patrols. The reference helper found they
+  were roadblock cars: those plays set traffic to none, so no patrol cars exist, and the
+  reference had let its 2-3 roadblock cars come on top of the table's count. A stood-down
+  roadblock's parked cars also counted while within 100 m. Patrols and roadblocks raise the same
+  question: whether they are part of the table's count. Changing the reference alone would have
+  restored the margin but left the GDD open to two readings. A game could dispatch the full table
+  count and also let its patrols respond, or set its roadblock on top, reach the table plus 3, and
+  fail a cap the GDD never said covered them.
   - **Reading chosen and stated** in AL-6, AL-12 and the patrol behaviour:
     - the response is the units a `police_dispatched` event names (from a station, or a patrol
       taken off its round), with the officers riding in them;
     - a patrol taken into the response counts towards the table's count like any other vehicle;
     - police not dispatched keep their round, alert or not, and count for nothing in AL-6 or
-      AL-12, wherever they are.
+      AL-12, wherever they are;
+    - a roadblock's vehicles are part of the response and count towards the table's count (AL-8).
   - **Why this reading is the cleaner one.** The event that names the response already exists
     (AC-13; AL-7's patrol origin), so the counts no longer depend on how many patrols happen to
     be near. The other reading, patrols never answering, would make AL-7's "from patrols already
     in the world" dead.
   - **Kit:** `police_arrival`, `police_count` (both bounds) and `left_alone` judge only the
     response. In the tests, three patrol cars beside the player change no count.
-  - **Reference:** it is being made to match (dispatch events for every responder, the station
-    sending only the rest, patrols not dispatched keeping their round). Then the level-2 to
-    level-5 responses rerun (open).
+  - **Reference:** it is being made to match:
+    - every responder is named by a dispatch event, including a foot patrol taken off its
+      sidewalks, as an officer from "patrol";
+    - the vehicles sent for a level total the table's count, the roadblock's among them, and a
+      stood-down roadblock rejoins the chase;
+    - patrol cars are never dispatched and keep their round;
+    - QA's placed officers act where they stand (CB-10) and are not dispatched.
+
+    Then the level-2 to level-5 responses rerun (open).
 - **Template aim fix (private `f8b4255`).** The level-3, level-5 and CB-10 templates fired their
   single decisive round before QA's bot had turned the camera, so it hit the road and only
   `shots_fired` followed. They now aim for 1.5 s first. This is a change of wording only; no
