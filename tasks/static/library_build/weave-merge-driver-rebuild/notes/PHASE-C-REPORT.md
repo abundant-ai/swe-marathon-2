@@ -29,7 +29,8 @@ Weave is QA-ready. The closing image checks (job 2c) and the recheck of this rou
   The upstream solution scores 1.0 directly and through a Harbor-like hand-over.
 - **Preflight:** passes on bundle `ff8aeb6a6097`.
 
-**Next: the blind Fable calibration probe (registered, queued for the lock), then the 20-pass QA.**
+**Stopped before QA: the blind Fable probe saturated the hard tier (section 4e).** By its
+registered kill rule, QA waits for a difficulty decision.
 
 ## 2. The 12-item pre-upload gate (`notes/QA-PLAN.md` section 1)
 
@@ -315,6 +316,46 @@ requires the positional reading.
 - Leak scan: 0 hits in 35 files.
 - Verbatim scan: as before.
 
+## 4e. The blind Fable calibration probe (2026-11-29)
+
+The protocol and the seeded draw were registered and pushed before the run (private material,
+`calib-probe/`). The run:
+- one fresh Fable subagent got only the final brief, `/app/docs` and the execute-only installed
+  build, in a no-network agent container;
+- it stopped itself after 65 minutes;
+- its tree went through the collect hook and a `filter="data"` transfer into the real verifier
+  with the 6,781 shipped cases.
+
+**Reward 0.728** (5,494 of 6,781 cases pass).
+
+| Tier (drawn units) | Pass | Predicted |
+| --- | --- | --- |
+| Hard: boxes, rules, imports, decorators | 1.000 | 0.12 |
+| Mid: data, calls, placement | 0.882 | 0.25 |
+| Easy: nodefs, layout | 0.500 | 0.45 |
+
+By family, F2 and F4-F7, F9 and F10 all pass 1.0. F1 is at 0.90, F3 at 0.51 and F8 at 0.64
+(0.21 netted).
+
+What failed were rules it had not yet written:
+- the no-definitions route;
+- the renames found by corroboration, short bodies and re-homes;
+- the call-site checks;
+- several gate checks.
+
+**Kill rule:** the drawn hard units average about 0.8 or more, so it fired.
+
+**Transcript scan:**
+- no network tool, install, fetch or other agent;
+- no read of the original's source or of the task's folders;
+- outside its folder it read only the container's offline registry and ran the installed build;
+- one Python text-edit script ran on the host over its own sources, which it reported itself.
+
+**Reading.** A behaviour specification this exact, with an installed build to compare against,
+makes every hard family a transcription job of about an hour. A 9.6-hour trial would saturate the
+task. The estimate in section 4b (frontier 0.40-0.50) is wrong, and the task needs a difficulty
+redesign before QA.
+
 ## 5. Commits
 
 Branch `neel/weave-merge-driver-rebuild`, all pushed:
@@ -340,16 +381,10 @@ bundle (6,329 cases) and the Phase C tools.
 logs are in the private Phase C tools (`recheck-2d/`).
 
 **Next:**
-1. The blind Fable calibration probe (the coordinator's request of 2026-11-29). Its protocol and
-   seeded draw were registered first, in the private material (`calib-probe/`):
-   - one fresh Fable subagent gets the real brief, `/app/docs` and the execute-only build, in a
-     no-network agent container, for about 75 minutes;
-   - its tree is handed over through the collect hook and scored by the real verifier;
-   - 9 drawn units are reported (4 hard, 3 mid, 2 easy);
-   - kill rule: if the hard units average about 0.8 or more, stop and report before QA.
-   It is queued at the end of the reserve order.
-2. The 20+ independent QA passes (`notes/QA-PLAN.md` section 5).
-3. Oddish oracle and nop baselines, and pre-trial QA, before any agent trial.
+1. **Done: the blind Fable probe (section 4e). Its kill rule fired.** The hard tier scored 1.00 in
+   65 minutes, against a prediction of 0.12.
+2. **Waiting on a decision:** how to make the task hard enough. Until then, the 20+ QA passes and
+   the Oddish baselines are on hold.
 
 **Open for the owner:**
 - the stated 12-hour budget (one parameter, `[agent] timeout_sec`, still 34,560 with no budget
