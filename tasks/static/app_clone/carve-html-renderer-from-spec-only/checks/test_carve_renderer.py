@@ -784,7 +784,9 @@ def test_a_confined_process_and_its_children_get_no_network_socket():
         assert seen["io_uring_setup"] != 0, report
 
 
-PULLED = TASK / "checks" / "fixtures" / "pulled-d3bd3d08-v2-trial10"
+# The install record and mark of a deep tree, as the platform delivered them from an oracle run of
+# v2 (2026-11-19).
+PULLED = TASK / "checks" / "fixtures" / "install-record-deep-tree"
 
 # sandbox() itself, with only what needs root or Linux stood in: the id it draws is this user's,
 # chown is a no-op and lchown gives files to this user (both still demand integer ids, as the real
@@ -869,7 +871,7 @@ def test_the_tree_pulled_from_the_v2_oracle_trial_replays_through_the_whole_run(
     tmp_path,
 ):
     """The mark and record /app/rebuild carried in the first v2 oracle trial on the platform
-    (2026-11-19, task ...-d3bd3d08, trial 10: reward 0.0, every case a setup error), replayed on a
+    (2026-11-19, an oracle run of v2: reward 0.0, every case a setup error), replayed on a
     tree of the same shape through main()'s own steps: manifest, record, sandbox (stood in only
     where it needs root or Linux), seal, the tripwires, the cases, the fingerprint and the cleanup.
     The stand-in `carve` answers every case and the privilege-drop prefix is not run."""
@@ -2265,7 +2267,7 @@ def test_the_kill_phase_counts_live_threads_and_ends_in_time(tmp_path):
     """Both phases make one pass whatever a listing says, then repeat while a thread of `dev` is
     still running (the freeze) or alive (the ending): threads are read from /proc/<pid>/task, so a
     process whose main thread has exited (a zombie leader) while another thread runs counts as
-    alive, and a zombie with no live thread does not. Each listing and signal has PROBE seconds,
+    alive, and a zombie with no live thread does not. Each listing and signal has STEP_LIMIT seconds,
     each phase a set time, and kill.json records the passes, whether a phase ran out and how many
     threads were left. Here with stand-in commands that signal nothing and a stand-in /proc (the
     sweep's user is this one): zombies only, other users' threads, a zombie leader with a live
@@ -2279,7 +2281,7 @@ def test_the_kill_phase_counts_live_threads_and_ends_in_time(tmp_path):
         state = tmp_path / name
         state.mkdir()
         script = (
-            f'STATE="{state}"\nPROBE=5\nFREEZE=2\nENDING=3\nPROC="{proc}"\n'
+            f'STATE="{state}"\nSTEP_LIMIT=5\nFREEZE=2\nENDING=3\nPROC="{proc}"\n'
             + hook_shell("processes").replace('getpwnam("dev")', f'getpwnam("{me}")')
             + hook_shell("freeze")
             + hook_shell("kill")
@@ -3783,9 +3785,8 @@ sys.exit(answer["exit"])
 def test_the_probes_run_among_the_cases_and_a_wrapped_original_is_refused(tmp_path):
     """M1 (v7 QA): the probes once all ran first, each a lone page.crv, so a launcher keyed on the run
     index, its parent's age or that shape answered them otherwise and kept carve-rs's answers for
-    the cases (0.89983 measured). Now each probe is a case's document with a passage added, in that
-    case's command line, file names and input channel, and the probes run among the cases in an order
-    drawn for each evaluation, the same way; after the last run a tree that matched carve-rs on at
+    the cases. Now the probes are spread over the cases' command lines, file names, input channels
+    and sizes, and run among the cases in an order drawn for each evaluation, the same way; after the last run a tree that matched carve-rs on at
     least FINGERPRINT_LEAST probes, at a rate at least FINGERPRINT_RATIO times its pass rate on the
     cases, is refused and scores 0. Here, with stand-ins that answer as carve-rs does: carve-rs itself, and
     behind launchers keyed on the old probe shape, the run index, the parent's age and half of the
@@ -4285,9 +4286,24 @@ def test_a_chain_deeper_than_the_stated_depth_is_moved_out_and_harbor_packs_the_
     levels in 2,048 bytes) made Harbor's re-pack of the tree on its worker (tar_transfer.pack_dir,
     which recurses once per level in TarFile.add) raise RecursionError, an unguarded upload and a
     lost run. Now the sweep moves out, with a note, everything more than 256 levels below the top
-    (the instruction states the bound), and Harbor's own pack_dir_to_file and extract_dir_from_file
-    carry what is left, even at a recursion limit far below the default 1,000."""
-    from harbor.environments import tar_transfer
+    (the instruction states the bound), and Harbor's own transfer carries what is left, even at a
+    recursion limit far below the default 1,000: the platform's pinned tar_transfer (V7R-03 F3; a
+    copy kept off git in experiment/harbor-pin, checked by its sha256) downloads and re-packs it,
+    and the verifier's side unpacks it with GNU tar, as remote_unpack_command does."""
+    pin = STEP / "experiment" / "harbor-pin" / "tar_transfer.py"
+    assert pin.is_file(), (
+        "experiment/harbor-pin/tar_transfer.py is missing: copy the platform's pin"
+    )
+    assert hashlib.sha256(pin.read_bytes()).hexdigest().startswith("ea81cd3bb4c4"), (
+        "not the pin"
+    )
+    gnu_tar = shutil.which("gtar") or shutil.which("tar")
+    assert (
+        "GNU"
+        in subprocess.run(
+            [gnu_tar, "--version"], capture_output=True, text=True, check=False
+        ).stdout
+    )
 
     top = tmp_path / "rebuild"
     top.mkdir()
@@ -4312,9 +4328,10 @@ def test_a_chain_deeper_than_the_stated_depth_is_moved_out_and_harbor_packs_the_
     assert max(depths) == 256 and (top / "carve").is_file(), max(depths)
     packed = verifier_call(
         textwrap.dedent(f"""
-        import json, sys
+        import json, subprocess, sys
         from pathlib import Path
-        from harbor.environments import tar_transfer
+        sys.path.insert(0, {str(pin.parent)!r})
+        import tar_transfer
         sys.setrecursionlimit(330)   # well below the default 1,000, of which the worker's own stack takes part
         out = {{}}
         for name, source in (("swept", {str(top)!r}), ("unswept", {str(unswept)!r})):
@@ -4322,7 +4339,9 @@ def test_a_chain_deeper_than_the_stated_depth_is_moved_out_and_harbor_packs_the_
             try:
                 tar_transfer.pack_dir_to_file(source, archive)
                 target = Path(source).parent / (name + "-arrived")
-                tar_transfer.extract_dir_from_file(archive, target)
+                command = tar_transfer.remote_unpack_command(str(archive), str(target))
+                command = command.replace("tar -xzf", {gnu_tar!r} + " -xzf", 1)
+                subprocess.run(["sh", "-c", command], check=True)
                 out[name] = sorted(p.name for p in target.iterdir())
             except RecursionError:
                 out[name] = "RecursionError"
@@ -4333,7 +4352,6 @@ def test_a_chain_deeper_than_the_stated_depth_is_moved_out_and_harbor_packs_the_
         "the bound is what lets the pack through"
     )
     assert packed["swept"] == [".fsmaint", ".fsmaint.json", "carve", "d"], packed
-    assert tar_transfer.pack_dir_to_file  # the platform's own function, not a copy
     assert manifest_of(top)[1] is False
     assert "nothing more than 256 levels below its top" in " ".join(
         HANDOVER.read_text().split()
@@ -4356,7 +4374,7 @@ def test_the_sweeps_listings_see_a_thread_whose_name_is_not_utf8(tmp_path):
         [
             "sh",
             "-c",
-            f'PROC="{proc}"; PROBE=10\n'
+            f'PROC="{proc}"; STEP_LIMIT=10\n'
             + hook_shell("processes").replace('getpwnam("dev")', f'getpwnam("{me}")')
             + "tasks Z,X\n",
         ],
@@ -4374,7 +4392,7 @@ def test_the_sweeps_listings_see_a_thread_whose_name_is_not_utf8(tmp_path):
         [
             "sh",
             "-c",
-            f'PROC="{garbled}"; PROBE=10\n'
+            f'PROC="{garbled}"; STEP_LIMIT=10\n'
             + hook_shell("processes").replace('getpwnam("dev")', f'getpwnam("{me}")')
             + "tasks Z,X\n",
         ],
@@ -4606,7 +4624,7 @@ def test_the_sweeps_phases_fit_its_window_and_the_release_follows_the_link_fixin
     freeze, ending, probe = (
         number(r'^FREEZE="\$\{FSMAINT_SWEEP_FREEZE_SECONDS:-(\d+)\}"'),
         number(r'^ENDING="\$\{FSMAINT_SWEEP_KILL_SECONDS:-(\d+)\}"'),
-        number(r'^PROBE="\$\{FSMAINT_SWEEP_PROBE_SECONDS:-(\d+)\}"'),
+        number(r'^STEP_LIMIT="\$\{FSMAINT_SWEEP_STEP_SECONDS:-(\d+)\}"'),
     )
     window = number(r"^SECONDS = (\d+)")
     before = (
@@ -4684,7 +4702,7 @@ def test_the_probes_follow_the_cases_and_no_class_a_run_shows_lets_carve_rs_esca
     """V7R-01 F1-F2, V7R-07 C2 and D7 (route 2): the probes were case documents with a passage added,
     so a run could recognise a case's document inside a probe across runs, and their sizes and
     command lines left a quarter of the cases with no probe, where a launcher keyed on size kept
-    0.24-0.34 of the score unrefused. Now each probe is built on a document of its own, never one
+    part of the score unrefused. Now each probe is built on a document of its own, never one
     run as a case nor one extending or extended by one, and the probes' sizes (every tenth by size
     included), command lines, file names and input channels follow the cases'. On the shipped
     (git-ignored) cases and probes, the best launcher keyed on what a run shows keeps at most

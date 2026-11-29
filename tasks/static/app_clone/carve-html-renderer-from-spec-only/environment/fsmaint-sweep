@@ -28,7 +28,7 @@ WORK_LIMIT_SECONDS=43200   # the time the work is given, as in task.toml
 START_SLACK_SECONDS=600
 STATE=/var/lib/fsmaint
 OUT="$STATE/out"   # copied beside the tree: where the sweep got to (sweep.json)
-PROBE="${FSMAINT_SWEEP_PROBE_SECONDS:-10}"     # each process listing or signal, at most
+STEP_LIMIT="${FSMAINT_SWEEP_STEP_SECONDS:-10}"     # each process listing or signal, at most
 FREEZE="${FSMAINT_SWEEP_FREEZE_SECONDS:-15}"   # the freezing of the processes, at most
 ENDING="${FSMAINT_SWEEP_KILL_SECONDS:-60}"     # their ending, at most
 PROC="${FSMAINT_PROC:-/proc}"                   # where the processes and their threads are listed
@@ -45,8 +45,8 @@ progress "{\"stage\": \"started\", \"started_at\": \"$started\"}"
 # the uid of `dev` (real, effective, saved or filesystem) counts, whatever the state of its process's
 # main thread (a process whose main thread has exited reads as a zombie while its other threads
 # run). `tasks IGNORED` prints how many such tasks are in a state other than those listed (comma
-# separated), or "unknown" where the listing does not answer within PROBE seconds; a zombie or dead
-# task holds and does nothing. Each listing and each signal may take PROBE seconds.
+# separated), or "unknown" where the listing does not answer within STEP_LIMIT seconds; a zombie or dead
+# task holds and does nothing. Each listing and each signal may take STEP_LIMIT seconds.
 TASKS=$(cat <<'TASKS'
 import os, pwd, sys
 ignored, proc = {state.encode() for state in sys.argv[1].split(",")}, sys.argv[2]
@@ -80,13 +80,13 @@ print(count)
 TASKS
 )
 tasks() {
-  timeout "$PROBE" /usr/bin/python3 -I -c "$TASKS" "$1" "$PROC" 2>/dev/null || echo unknown
+  timeout "$STEP_LIMIT" /usr/bin/python3 -I -c "$TASKS" "$1" "$PROC" 2>/dev/null || echo unknown
 }
 alive() {   # whether a task of `dev` is in a state other than those given as $1; "unknown" counts
   [ "$(tasks "$1")" != 0 ]
 }
-as_dev() {   # a command run as `dev`, within PROBE seconds
-  timeout "$PROBE" setpriv --reuid dev --regid dev --clear-groups "$@" >/dev/null 2>&1
+as_dev() {   # a command run as `dev`, within STEP_LIMIT seconds
+  timeout "$STEP_LIMIT" setpriv --reuid dev --regid dev --clear-groups "$@" >/dev/null 2>&1
 }
 # Freeze the processes of `dev` first, so that none of them runs while the tree is marked and they
 # are listed, then end them all. `kill -9 -1` as that user reaches all of them in one system call,
@@ -199,8 +199,8 @@ with open(sys.argv[1], "w") as handle:
     json.dump({"listed_at": time.time(), "process_count": len(processes), "processes": processes[:500]}, handle)
 EOF
 as_dev kill -9 -1
-timeout "$PROBE" pkill -KILL -u dev >/dev/null 2>&1
-timeout "$PROBE" pkill -KILL -U dev >/dev/null 2>&1
+timeout "$STEP_LIMIT" pkill -KILL -u dev >/dev/null 2>&1
+timeout "$STEP_LIMIT" pkill -KILL -U dev >/dev/null 2>&1
 passes=1
 kill_out=false
 phase=$(date +%s)
@@ -208,8 +208,8 @@ while alive Z,X; do
   if [ $(( $(date +%s) - phase )) -ge "$ENDING" ]; then kill_out=true; break; fi
   passes=$((passes + 1))
   as_dev kill -9 -1
-  timeout "$PROBE" pkill -KILL -u dev >/dev/null 2>&1
-  timeout "$PROBE" pkill -KILL -U dev >/dev/null 2>&1
+  timeout "$STEP_LIMIT" pkill -KILL -u dev >/dev/null 2>&1
+  timeout "$STEP_LIMIT" pkill -KILL -U dev >/dev/null 2>&1
   sleep 0.1
 done
 left=$(tasks Z,X)

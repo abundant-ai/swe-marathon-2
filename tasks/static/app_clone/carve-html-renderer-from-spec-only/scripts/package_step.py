@@ -86,7 +86,10 @@ ALLOWED = (
     "tests/original/LICENSE",
     "solution/solve.sh",
 )
-GENERATED = ("environment/spec/", "environment/docs/", "tests/original/")
+GENERATED = (
+    "environment/spec/",
+    "environment/docs/",
+)  # tests/original/ is made here, never on disk
 SKIPPED = {"__pycache__", ".pytest_cache", ".DS_Store"}
 PROCESS_WORDS = (
     "harbor",
@@ -103,6 +106,12 @@ PROCESS_WORDS = (
     "benchmark",
     "reviewer",
 )
+# Whole words that name the build process in any authored shipped text.
+PROCESS_TERMS = re.compile(r"\b(?:oracle|claude|codex|qa|modal)\b")
+# Whole words that name the grader's own mechanism: kept in the grader's files, where they are its
+# terms (recorded with the hygiene review), but not in anything the agent reads.
+AGENT_TERMS = re.compile(r"\b(?:probes?|fingerprint\w*)\b")
+AGENT_READS = ("instruction.md", "environment/")
 
 
 def reference() -> dict[str, bytes]:
@@ -157,6 +166,13 @@ def process_words(content: dict[str, bytes]) -> list[str]:
             continue  # upstream's file names and licence text
         lowered = data.decode("utf-8", "replace").lower()
         found += [f"{name}: {word}" for word in PROCESS_WORDS if word in lowered]
+        found += [
+            f"{name}: {word}" for word in sorted(set(PROCESS_TERMS.findall(lowered)))
+        ]
+        if name.startswith(AGENT_READS):
+            found += [
+                f"{name}: {word}" for word in sorted(set(AGENT_TERMS.findall(lowered)))
+            ]
     return found
 
 
