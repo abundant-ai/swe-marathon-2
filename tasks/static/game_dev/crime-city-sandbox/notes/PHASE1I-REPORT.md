@@ -165,8 +165,12 @@ playtests still have no template: those are drawn before release (open).
          plan. The derivation is in the AR-4 coverage row.
        - The reference's preference for unsignalled lanes, added to pass the old rule, is reverted:
          the GDD says nothing about lane choice, and the check must not need it. The patrol play
-         is run on the reference as committed, and on a variant with a single patrol car riding
-         through signalled junctions, to show the check passes both (open).
+         holds on both runs, with the walker fix in:
+         - the reference as it will be committed (three cars): longest gap 0.0 s, longest
+           standstill with no reason 0.0 s;
+         - a one-car variant (a local flag, never committed): the same 0.0 s and 0.0 s. Its car
+           drove 616 m and passed through two signalled junctions, j_35 and j_24, waiting at
+           their lights.
      - The reference's walker speed cap (no walker moves more than 1.3 times its pace from one
        tick to the next) was a safety net. The cause of the crowd displacements is older than
        module 7: Godot 4 turns physics processing back on when a node enters the tree, so the
