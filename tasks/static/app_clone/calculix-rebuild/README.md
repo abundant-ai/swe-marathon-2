@@ -425,6 +425,15 @@ before). Fixed in v10:
 - The GUI sessions' root tools (xdotool, ImageMagick `import`) run with a new root-only HOME and
   working folder instead of the session's work folder, which the candidate's `cgx` can write.
 
+**v10** (2026-11-29): oracle **pass**, do-nothing **0.0**. QA: 4 findings, all answered as design:
+PROGRESS.md, modularity and the reference key as before. Also 30 `ccx` cases grade only stdout
+message lines: their result files failed the stability filter, every one has gold message lines
+(warnings or `*INFO`), and `package.py` drops cases without them.
+
+**v11** (2026-11-29): the reference solution is one tarball (`solution/rebuild.tar.xz`, 5.9 MB, packed
+in Linux with world-readable modes; it unpacks to the same tree, key included) instead of 3,765
+vendored files, and the agent image installs `xz-utils`. Oracle **pass**, do-nothing **0.0**.
+
 ## Comparator calibration (`scripts/harvest/compare.py`, `calibrate_compare.py`)
 
 Positives: our gold's outputs against upstream's `.dat.ref`/`.frd.ref` (made by CalculiX's author
