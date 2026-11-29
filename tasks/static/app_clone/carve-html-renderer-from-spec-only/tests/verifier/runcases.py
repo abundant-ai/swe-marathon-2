@@ -52,7 +52,8 @@ FILES_LIMIT = 100_000  # files, directories and links of its own, at most
 # no process's resident set shows (pipe buffers, message queues, page tables) is stopped as over the
 # memory limit before it can starve the machine.
 MEMORY_KEPT = 256 << 20
-# Where a run's user can leave files; verify.py adds every world-writable directory it finds.
+# Where a run's user can leave files counted against its disk limit (verify.py also removes what a run
+# leaves in every other world-writable directory it finds, before the next run).
 OWN_ROOTS = ["/tmp", "/var/tmp", "/dev/shm"]
 WATCHED_FILESYSTEMS = (
     "/tmp",

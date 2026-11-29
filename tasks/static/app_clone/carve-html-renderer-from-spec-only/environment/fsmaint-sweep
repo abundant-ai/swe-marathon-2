@@ -222,28 +222,17 @@ if [ "$left" = 0 ]; then
   progress "{\"stage\": \"measuring\", \"started_at\": \"$started\", \"measuring_at\": \"$ended\"}"
 fi
 # Give back the room and the spare inodes fsmaint-reserve set aside (after the kill, so that no
-# process of `dev` can take them), and what `dev` left outside the tree, which nothing copies: its
-# System V IPC objects, and its entries at the top of the directories it could write to, never
-# following a link. However full the session left the disk, the marks, the record and the packing
-# of the tree then have room.
-before=$(df -Pk /tmp 2>/dev/null | awk 'NR == 2 {print $4}')
+# process of `dev` can take them): the link fixing's copies, the marks and the record need room.
 rm -f "$STATE/room"
 rm -rf "$STATE/inodes"
-as_dev ipcrm --all
-for place in /tmp /var/tmp /dev/shm /dev/mqueue; do
-  if [ -d "$place" ] && [ ! -L "$place" ]; then
-    timeout 60 find "$place" -xdev -mindepth 1 -maxdepth 1 -user dev -exec rm -rf -- {} + >/dev/null 2>&1
-  fi
-done
-after=$(df -Pk /tmp 2>/dev/null | awk 'NR == 2 {print $4}')
-printf '{"free_kib_before": "%s", "free_kib_after": "%s"}\n' "$before" "$after" > "$STATE/released.json"
 # What the session left in /logs/artifacts, which is copied beside the tree and which nothing here
 # reads, is moved aside whole, now that no process of `dev` can add to it.
 timeout 60 /usr/bin/python3 -I - /logs/artifacts "$STATE" <<'EOF'
 """Move aside what the session left in /logs/artifacts: the directory is renamed whole into the
 state directory named second, where it stays, and an empty one with its owner and mode takes its
-place; where that rename is refused (a mount point), every entry in it is removed instead, and what
-is still there after that (entries, up to 1,000,000, and how deep the deepest lies) is counted. How
+place; where that rename is refused (a mount point), every entry in it is removed instead (whatever
+lies 200 levels down first, then the rest), and what is still there after that (entries, up to
+1,000,000, and how deep the deepest lies) is counted. How
 many entries it held (counted up to 1,000,000) and what became of them go to logs-artifacts.json in
 the state directory."""
 import json
@@ -273,9 +262,15 @@ if report["entries"]:
         os.rename(TARGET, aside)
         report["moved_to"] = aside
     except OSError:
+        # Deep chains first (a copy that recurses per level could not carry them), then the rest.
+        try:
+            subprocess.run(["find", TARGET, "-xdev", "-mindepth", "200", "-maxdepth", "200", "-exec", "rm", "-rf", "--", "{}",
+                            "+"], capture_output=True, timeout=15, check=False)
+        except (OSError, subprocess.SubprocessError):
+            pass
         try:
             done = subprocess.run(["find", TARGET, "-xdev", "-mindepth", "1", "-maxdepth", "1", "-exec", "rm", "-rf", "--", "{}",
-                                   "+"], capture_output=True, timeout=50, check=False)
+                                   "+"], capture_output=True, timeout=35, check=False)
             report["emptied"] = done.returncode == 0 and not os.listdir(TARGET)
         except (OSError, subprocess.SubprocessError) as exc:
             report["emptied"] = f"it could not be emptied ({exc.__class__.__name__})"
@@ -325,7 +320,7 @@ end_from=${2:-start}
 # and where each copy came from, goes to the record through a notes file in the state directory.
 notes="$STATE/notes"
 rm -f "$notes"
-timeout 120 setpriv --reuid dev --regid dev --clear-groups --no-new-privs /usr/bin/python3 -I - /app/rebuild "$LIMIT_ENTRIES" "$LIMIT_BYTES" "$end_bound" "$end_from" > "$notes" 2>&1 <<'EOF'
+timeout --kill-after=10 120 setpriv --reuid dev --regid dev --clear-groups --no-new-privs /usr/bin/python3 -I - /app/rebuild "$LIMIT_ENTRIES" "$LIMIT_BYTES" "$end_bound" "$end_from" > "$notes" 2>&1 <<'EOF'
 """Make /app/rebuild safe to copy, as the user who wrote it.
 
 The copy keeps relative links that stay inside the directory and refuses everything else. A link
@@ -346,10 +341,17 @@ entry that cannot be fixed is reported once.
 import json
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 
+
+def out_of_time(signum, frame):
+    raise SystemExit("the link fixing ran out of time")
+
+
+signal.signal(signal.SIGTERM, out_of_time)   # a copy cut off is removed before the fixing ends
 if os.path.islink(sys.argv[1]) or not os.path.isdir(sys.argv[1]):
     sys.exit(0)   # nothing to fix: the measuring refuses what is not a directory
 ROOT = os.path.realpath(sys.argv[1])
@@ -452,8 +454,11 @@ def fix_link(path, name):
             shutil.copytree(resolved, path, symlinks=True, ignore=special_files)
         else:
             shutil.copy2(resolved, path)
-    except Exception as exc:
-        subprocess.run(["rm", "-rf", "--", path], capture_output=True, timeout=60, check=False)
+    except BaseException as exc:
+        subprocess.run(["rm", "-rf", "--", path], capture_output=True, timeout=8, check=False)
+        if isinstance(exc, SystemExit):   # out of time: say so, and stop
+            say(note=f"removed {name} -> {target}: its copy did not finish in time")
+            raise
         return {"note": f"removed {name} -> {target}: copying it failed ({exc.__class__.__name__})"}, True
     return {"copy": record}, True
 
@@ -496,6 +501,21 @@ for _ in range(10):
     if not one_pass():
         break
 EOF
+# Then release what `dev` left outside the tree, which nothing copies now that the link fixing has
+# copied whatever a link of the tree led to: its System V IPC objects, and its entries at the top of
+# the directories it could write to, never following a link; 30 s in all. However full the session
+# left the disk, the record and the packing of the tree then have room.
+before=$(df -Pk /tmp 2>/dev/null | awk 'NR == 2 {print $4}')
+release_by=$(( $(date +%s) + 30 ))
+as_dev ipcrm --all
+for place in /tmp /var/tmp /dev/shm /dev/mqueue; do
+  seconds_left=$(( release_by - $(date +%s) ))
+  if [ "$seconds_left" -gt 0 ] && [ -d "$place" ] && [ ! -L "$place" ]; then
+    timeout "$seconds_left" find "$place" -xdev -mindepth 1 -maxdepth 1 -user dev -exec rm -rf -- {} + >/dev/null 2>&1
+  fi
+done
+after=$(df -Pk /tmp 2>/dev/null | awk 'NR == 2 {print $4}')
+printf '{"free_kib_before": "%s", "free_kib_after": "%s"}\n' "$before" "$after" > "$STATE/released.json"
 # Measure, bound, list and mark, as root.
 exec /usr/bin/python3 -I - /app/rebuild "$LIMIT_ENTRIES" "$LIMIT_BYTES" "$notes" "$STATE" "$passes" "$left" "$started" "$ended" "$end_bound" "$end_from" <<'EOF'
 """Measure /app/rebuild out of place, bound it, list it and mark it, as root, once the processes of
@@ -567,7 +587,7 @@ PATH_BYTES = int(os.environ.get("FSMAINT_PATH_BYTES", 2048))   # bytes of a path
 DEPTH = 256   # levels below the top an entry may lie, at most (a/b/c lies three levels below it)
 RECORD_BYTES = int(os.environ.get("FSMAINT_RECORD_BYTES", 56 << 20))   # bytes of the record, at most
 ITEMS = 10_000   # copies and refused copies kept in the record, at most (the rest only counted)
-SECONDS = 480   # everything here but its last writes ends this long after the sweep's start
+SECONDS = 540   # everything here but its last writes ends this long after the sweep's start
 FINISH_BY = STARTED + SECONDS
 LAST_BY = STARTED + 570   # the mark's last rename and the word that the sweep finished, only before this
 OUT = os.path.join(STATE, "out")   # copied beside the tree: where the sweep got to (sweep.json)
@@ -575,7 +595,10 @@ PACK_DIR = "/tmp"   # where the tree is packed before it is copied
 PACK_ROOM = int(os.environ.get("FSMAINT_PACK_ROOM", 32 << 20))   # bytes left free once it is packed, at least
 PACK_INODES = int(os.environ.get("FSMAINT_PACK_INODES", 16))   # inodes free for the packing, at least
 notes, copies, refused, links, catalogue = [], [], [], [], []
-files, kinds = {}, {}   # each file's sha256 by inode; each entry's type by path
+files = {}   # each file's sha256 by inode
+# The tree as the walk lists it, one node per entry, [type, {name: node}]: a link's target is
+# followed through it a component at a time (destination), linear in the target's length.
+TREE = ["directory", {}]
 # Each inode's modification and change times as first seen, before anything of this sweep moved a
 # name of it: a rename moves the change time of the inode, and so of every other name it has.
 inode_times = {}
@@ -641,8 +664,10 @@ class Fault(Exception):
 
 
 def in_time():
+    """Within FINISH_BY, or the tree is refused: what makes the measuring long is the tree and what the
+    session left (every phase before it has a bound of its own), so running out is the tree's."""
     if time.time() > FINISH_BY:
-        raise Fault(f"it was not measured within {SECONDS} seconds")
+        raise Refuse(f"it was not measured within {SECONDS} seconds")
 
 
 def progress(fields):
@@ -834,9 +859,9 @@ def walk(top):
     modification times, leaving out what lies in a copy a link became (its times are this sweep's;
     the copy's source counts instead). Such a file stays in the tree like any other."""
     global entries, size, late_files, moved_out
-    pending = [("", False)]
+    pending = [("", False, TREE)]
     while pending:
-        rel, in_copy = pending.pop()
+        rel, in_copy, node = pending.pop()
         fd = os.open(rel, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=top) if rel else top
         try:
             names = []
@@ -871,11 +896,12 @@ def walk(top):
                         late_paths.append(path)
                 entries += 1
                 catalogue.append(item)
-                kinds[path] = kind
+                child = [kind, {}]
+                node[1][name] = child
                 if kind == "link":
                     links.append(path)
                 elif kind == "directory":
-                    pending.append((path, copied_here))
+                    pending.append((path, copied_here, child))
                 elif (info.st_dev, info.st_ino) in files:   # another name of a file already counted
                     item["sha256"] = files[(info.st_dev, info.st_ino)]
                     links_of[(info.st_dev, info.st_ino)] += 1
@@ -895,23 +921,41 @@ def walk(top):
 def destination(path, target):
     """The path in the tree ("" for its top) of what the link at `path` names, read from where it
     stands in /app/rebuild: through directories of the tree only (outside the tree, by name alone)
-    to a file or a directory of the tree; None where it leads anywhere else."""
+    to a file or a directory of the tree; None where it leads anywhere else. One step per component
+    of the target, through TREE inside the tree and by name outside it."""
+    if not target:
+        return None
     parts = [part for part in target.split("/") if part not in ("", ".")]
-    current = [] if target.startswith("/") else TREE_PARTS + path.split("/")[:-1]
-    depth = len(TREE_PARTS)
+    if target.startswith("/"):
+        outside, inside = [], None   # names from /, or the nodes and names inside the tree
+    else:
+        outside, inside = None, [(TREE, None)]
+        for name in path.split("/")[:-1]:
+            inside.append((inside[-1][0][1][name], name))
     for index, part in enumerate(parts):
-        if part == "..":
-            if current:
-                current.pop()
-            continue
-        current.append(part)
-        if len(current) > depth and current[:depth] == TREE_PARTS:
-            kind = kinds.get("/".join(current[depth:]))
+        if inside is not None:
+            if part == "..":
+                if len(inside) > 1:
+                    inside.pop()
+                else:   # up out of the tree's top
+                    inside, outside = None, list(TREE_PARTS[:-1])
+                continue
+            node = inside[-1][0][1].get(part)
+            kind = node[0] if node is not None else None
             if kind != "directory" and not (kind == "file" and index == len(parts) - 1):
                 return None
-    if not target or current[:depth] != TREE_PARTS:
+            inside.append((node, part))
+        else:
+            if part == "..":
+                if outside:
+                    outside.pop()
+                continue
+            outside.append(part)
+            if len(outside) == len(TREE_PARTS) and outside == TREE_PARTS:   # back into the tree by name
+                inside, outside = [(TREE, None)], None
+    if inside is None:
         return None
-    return "/".join(current[depth:])
+    return "/".join(name for _, name in inside[1:])
 
 
 def fix_links(top):

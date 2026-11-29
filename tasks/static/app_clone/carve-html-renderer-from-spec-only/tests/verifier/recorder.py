@@ -12,9 +12,10 @@ runs differ or take too long is run twice again before it is dropped, so that on
 builder drops nothing. Last, by rule and by id, `select` leaves out the cases whose input holds
 their answer, those beyond PAIR_SHARE with an answer many others share, and, while a dispatcher
 with no renderer in it passes more than FLOOR_SHARE of the cases, one of those. The ids kept must
-hash to the sha256 given (64 hex digits; anything else, or none, stops the build), and what that
-dispatcher passes must hold fewer than a third of verify.py's DISTINCT_OUTPUTS different outputs
-(FREE_DISTINCT). `--keep` writes the cases kept (with only the fields the runs read), `--report`
+hash to the sha256 given (64 hex digits; anything else, or none, stops the build), and no program
+of the stub battery (that dispatcher, and STUBS: an empty line, the input escaped in one paragraph
+or in one paragraph per block, and with headings) may pass cases holding a third of verify.py's
+DISTINCT_OUTPUTS different outputs (FREE_DISTINCT). `--keep` writes the cases kept (with only the fields the runs read), `--report`
 how every run went and why cases were left out.
 """
 
@@ -51,8 +52,8 @@ CRASH_MARKERS = (
 )
 PAIR_SHARE = 0.015  # cases kept with any one (stdout, exit code), the command line aside, at most
 FLOOR_SHARE = 0.05  # cases a dispatcher with no renderer passes (free_cases), at most
-# Different outputs among the cases that dispatcher passes that count (as verify.distinct_outputs
-# counts them), below this: a third of verify.py's DISTINCT_OUTPUTS (60).
+# Different outputs among the kept cases any program of the stub battery passes that count (as
+# verify.distinct_outputs counts them), below this: a third of verify.py's DISTINCT_OUTPUTS (60).
 FREE_DISTINCT = 20
 QUOTE_LEN = 12  # an answer at least this long that the case's own input holds is free
 RETRIES = (
@@ -314,20 +315,104 @@ def timing_only(first: dict, second: dict) -> bool:
     )
 
 
-def free_distinct(kept: list[dict], outputs: dict) -> int:
-    """The different outputs, among the cases a dispatcher with no renderer passes (free_cases),
-    of those that count toward a reward: no command-line case, and neither an empty output nor a
-    lone newline (verify.distinct_outputs)."""
-    free = {i for ids in free_cases(kept, outputs).values() for i in ids}
-    return len(
-        {
-            outputs[case["id"]]["stdout"]
-            for case in kept
-            if case["id"] in free
-            and case.get("kind") != "cli"
-            and outputs[case["id"]]["stdout"] not in ("", "\n")
-        }
+def case_input(case: dict) -> str:
+    """The document a case hands the program: its file's text, or its standard input."""
+    names = [arg for arg in case["argv"] if arg == "-" or not arg.startswith("-")]
+    if names and names[0] != "-":
+        return case["files"].get(names[0], "")
+    return case.get("stdin") or ""
+
+
+def _escape(text: str) -> str:
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _blocks(text: str) -> list[str]:
+    lines, blocks, current = (
+        text.replace("\r\n", "\n").replace("\r", "\n").split("\n"),
+        [],
+        [],
     )
+    for line in lines:
+        if line.strip():
+            current.append(line.strip())
+        elif current:
+            blocks.append(current)
+            current = []
+    if current:
+        blocks.append(current)
+    return ["\n".join(block) for block in blocks]
+
+
+def _headings(block: str) -> str:
+    level = len(block) - len(block.lstrip("#"))
+    if 1 <= level <= 6 and block[level : level + 1] == " " and "\n" not in block:
+        return f"<h{level}>{_escape(block[level + 1 :].strip())}</h{level}>"
+    return f"<p>{_escape(block)}</p>"
+
+
+# What programs that do not render documents print for a document: one empty line; the whole text
+# escaped in one paragraph; each blank-separated block escaped in a paragraph; the same with a line
+# of #s read as a heading. With free_cases (a table of the command line's answers and one constant
+# answer per kind), these are the stub battery the build measures against the recorded answers.
+STUBS = {
+    "empty line": lambda text: "\n",
+    "one paragraph": lambda text: (
+        f"<p>{_escape(text.strip())}</p>\n" if text.strip() else "\n"
+    ),
+    "paragraph per block": lambda text: (
+        ("\n".join(f"<p>{_escape(b)}</p>" for b in _blocks(text)) + "\n")
+        if _blocks(text)
+        else "\n"
+    ),
+    "headings and paragraphs": lambda text: (
+        ("\n".join(_headings(b) for b in _blocks(text)) + "\n")
+        if _blocks(text)
+        else "\n"
+    ),
+}
+
+
+def counting(case: dict, output: dict) -> bool:
+    """Whether a passed case counts toward the reward's distinct outputs (verify.distinct_outputs):
+    not one of the command line's own cases, and neither an empty output nor a lone newline."""
+    return case.get("kind") != "cli" and output["stdout"] not in ("", "\n")
+
+
+def stub_battery(kept: list[dict], outputs: dict) -> dict[str, int]:
+    """For each program of the stub battery, the different recorded outputs among the kept cases it
+    passes that count toward a reward: the dispatcher of free_cases, and each of STUBS (exit 0, the
+    recorded output exactly)."""
+    free = {i for ids in free_cases(kept, outputs).values() for i in ids}
+    found = {
+        "dispatcher": {
+            outputs[c["id"]]["stdout"]
+            for c in kept
+            if c["id"] in free and counting(c, outputs[c["id"]])
+        }
+    }
+    for name, stub in STUBS.items():
+        found[name] = {
+            outputs[c["id"]]["stdout"]
+            for c in kept
+            if counting(c, outputs[c["id"]])
+            and outputs[c["id"]]["exit"] == 0
+            and stub(case_input(c)) == outputs[c["id"]]["stdout"]
+        }
+    return {name: len(values) for name, values in found.items()}
+
+
+def stub_stop(kept: list[dict], outputs: dict) -> str | None:
+    """Why the build stops: a program of the stub battery passes kept cases with FREE_DISTINCT or
+    more different outputs (a third of the reward's floor); None otherwise."""
+    battery = stub_battery(kept, outputs)
+    over = {name: count for name, count in battery.items() if count >= FREE_DISTINCT}
+    if not over:
+        return None
+    return "; ".join(
+        f"{name} passes cases with {count} different outputs"
+        for name, count in over.items()
+    ) + (f", at least {FREE_DISTINCT}")
 
 
 def record_probes(program: str, probes: list[dict]) -> dict:
@@ -398,12 +483,10 @@ def main() -> None:
         raise SystemExit(
             f"kept-ids sha256 {report['kept_ids_sha256']} is not the accepted {wanted}"
         )
-    report["free_distinct"] = free_distinct(kept, outputs)
-    if report["free_distinct"] >= FREE_DISTINCT:
-        raise SystemExit(
-            f"a dispatcher with no renderer passes cases with {report['free_distinct']} different "
-            f"outputs, at least {FREE_DISTINCT}"
-        )
+    report["stub_battery"] = stub_battery(kept, outputs)
+    stop = stub_stop(kept, outputs)
+    if stop:
+        raise SystemExit(f"the stub battery reaches the floor: {stop}")
     Path(expected_path).write_text(json.dumps(outputs, sort_keys=True))
     if option("--keep"):
         Path(option("--keep")).write_text(json.dumps({"cases": kept}, sort_keys=True))

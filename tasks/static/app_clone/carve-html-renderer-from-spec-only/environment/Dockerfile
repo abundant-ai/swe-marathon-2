@@ -1,11 +1,16 @@
 FROM ubuntu:24.04@sha256:73b999393d07f2bf65a40373778a44dc9a6d54ad7718d29247d8ff9413c4d6a8
 ENV DEBIAN_FRONTEND=noninteractive PYTHONDONTWRITEBYTECODE=1 LC_ALL=C.UTF-8 LANG=C.UTF-8
-# Packages from the Ubuntu 24.04 release itself (its updates and security pockets off), the same in
-# every image built from this file and in the other image of this task, whenever either is built.
-RUN sed -i -e 's/^Suites: noble noble-updates noble-backports$/Suites: noble/' \
-        -e 's/^Suites: noble-security$/&\nEnabled: no/' /etc/apt/sources.list.d/ubuntu.sources \
-    && grep -qx 'Suites: noble' /etc/apt/sources.list.d/ubuntu.sources \
-    && grep -qx 'Enabled: no' /etc/apt/sources.list.d/ubuntu.sources \
+# Packages from one dated snapshot of the Ubuntu archive, every pocket, so that every image built
+# from these files gets the same versions whenever it is built: the certificates the snapshot's
+# https needs come first, from the archive the base image names; then both sources move to it.
+ARG APT_SNAPSHOT=20261128T000000Z
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+    && sed -i -E \
+        -e "s#^URIs: http://(archive|security)\.ubuntu\.com/ubuntu/?\$#URIs: https://snapshot.ubuntu.com/ubuntu/${APT_SNAPSHOT}/#" \
+        -e "s#^URIs: http://ports\.ubuntu\.com/ubuntu-ports/?\$#URIs: https://snapshot.ubuntu.com/ubuntu-ports/${APT_SNAPSHOT}/#" \
+        /etc/apt/sources.list.d/ubuntu.sources \
+    && [ "$(grep -c '^URIs: https://snapshot.ubuntu.com/' /etc/apt/sources.list.d/ubuntu.sources)" = 2 ] \
+    && ! grep -q '^URIs: http://' /etc/apt/sources.list.d/ubuntu.sources \
     && apt-get update && apt-get install -y --no-install-recommends \
         python3 python3-venv python-is-python3 golang-go rustc cargo gcc libc6-dev \
         ca-certificates curl git ripgrep jq xz-utils less procps util-linux \

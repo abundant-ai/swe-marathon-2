@@ -1946,7 +1946,7 @@ def test_a_sweep_that_stops_early_leaves_an_empty_tree_marked_refused(tmp_path):
     """QA 22 F3 and F4(a): the mark says `refused` before the links are fixed, and the measuring
     moves the tree out of /app/rebuild before anything slow. A measuring killed after that (here
     while it waits on its notes), or one whose every write fails (as on a disk filled to the last
-    block), leaves /app/rebuild holding that refused mark alone; one past its time (480 s from the
+    block), leaves /app/rebuild holding that refused mark alone; one past its time (540 s from the
     sweep's start, round 10: the moving out included) leaves the tree where it was under a refused
     mark. None of these is the tree's doing (the shell part said the sweep was measuring once the
     session's processes were ended; the measuring either never says more, or says it failed), so
@@ -2002,10 +2002,10 @@ def test_a_sweep_that_stops_early_leaves_an_empty_tree_marked_refused(tmp_path):
         killed / ".fsmaint"
     ).read_text() == "refused\nthe sweep did not finish: it was not copied\n"
     late = tree("late")
-    lines = run_hook(late, started=time.time() - 500)
+    lines = run_hook(late, started=time.time() - 560)
     assert lines[:2] == [
         "refused",
-        "it was not moved out within 480 seconds: it was not copied",
+        "it was not moved out within 540 seconds: it was not copied",
     ], lines
     full = tree("full")
     lines = run_hook(
@@ -2030,7 +2030,7 @@ def test_a_sweep_that_stops_early_leaves_an_empty_tree_marked_refused(tmp_path):
         )
     ), said
     assert said["late"] == (
-        "error: Collection did not finish: the sweep failed: it was not moved out within 480 seconds"
+        "error: Collection did not finish: the sweep failed: it was not moved out within 540 seconds"
     ), said
 
 
@@ -2529,7 +2529,7 @@ def test_whatever_arrives_after_a_sweep_that_did_not_finish_scores_zero(tmp_path
 def test_one_time_limit_covers_the_moving_out_and_the_late_count_is_linear(tmp_path):
     """QA 23 N2 and N5: the moving out had no time limit (a top level of millions of entries took
     minutes), and the count of late entries compared every file with every copy (about 800 s for
-    100,000 copies). Now one limit, 480 s from the sweep's start, covers everything from the moving
+    100,000 copies). Now one limit, 540 s from the sweep's start, covers everything from the moving
     out to the moving back: past it, what was not moved out stays where it was, and the file beside
     the tree says the sweep failed (a refusal the tree did not cause), so whatever arrives earns no
     reward. The late count marks copied subtrees once, on the way down."""
@@ -2537,16 +2537,16 @@ def test_one_time_limit_covers_the_moving_out_and_the_late_count_is_linear(tmp_p
     (top / "sub").mkdir(parents=True)
     (top / "carve").write_text("#!/bin/sh\n")
     os.mkfifo(top / "sub" / "pipe")
-    lines = run_hook(top, started=time.time() - 500)
+    lines = run_hook(top, started=time.time() - 560)
     state = top.parent / ".rebuild-state" / "out" / "sweep.json"
     assert lines[:2] == [
         "refused",
-        "it was not moved out within 480 seconds: it was not copied",
+        "it was not moved out within 540 seconds: it was not copied",
     ], lines
     assert {"carve", "sub"} <= set(os.listdir(top)), os.listdir(top)
     assert json.loads(state.read_text())["stage"] == "failed", state.read_text()[:120]
     assert manifest_given(top, state) == (
-        "error: Collection did not finish: the sweep failed: it was not moved out within 480 seconds"
+        "error: Collection did not finish: the sweep failed: it was not moved out within 540 seconds"
     )
     many = tmp_path / "many" / "rebuild"
     many.mkdir(parents=True)
@@ -2608,7 +2608,7 @@ elif "PANIC" in text:
 elif "SEGV" in text: os.kill(os.getpid(), signal.SIGSEGV)
 elif "PADDING" in text: print("padded" if "CARVE_PERTURBED_PADDING" in os.environ else "plain")
 elif "MISSING" in text: sys.exit(2)
-else: print("<p>" + text.strip() + "</p>")
+else: print("<section><p>" + text.strip() + "</p></section>")
 """
 
 
@@ -2671,7 +2671,9 @@ def doc(i: int, text: str, digest: str | None = None, kind: str = "document") ->
 
 
 def test_the_recorder_keeps_steady_checked_answers_and_drops_the_rest(tmp_path):
-    good = lambda i: hashlib.sha256(f"0\n<p>word{i}</p>\n".encode()).hexdigest()
+    good = lambda i: hashlib.sha256(
+        f"0\n<section><p>word{i}</p></section>\n".encode()
+    ).hexdigest()
     done, _ = record(
         tmp_path, [doc(i, f"word{i}", good(i)) for i in range(10)] + [doc(90, "PANIC")]
     )
@@ -2706,7 +2708,7 @@ def test_the_recorder_keeps_steady_checked_answers_and_drops_the_rest(tmp_path):
     expected = json.loads((out / "expected.json").read_text())
     assert (
         expected["P1005"] == {"exit": 2, "stdout": ""}
-        and expected["P0000"]["stdout"] == "<p>word0</p>\n"
+        and expected["P0000"]["stdout"] == "<section><p>word0</p></section>\n"
     )
 
 
@@ -2914,17 +2916,20 @@ def test_the_verifier_records_in_a_builder_stage_and_keeps_only_the_answers():
     assert '--expect-kept-ids "$(cat /original/kept_ids.txt)"' in verifier, (
         "a missing kept_ids.txt stops the build (the recorder needs 64 hex digits)"
     )
-    # Both images take their packages from the Ubuntu 24.04 release pocket alone, so the
-    # interpreter and libraries the renderer runs on are the same in both, whenever each is built.
-    pocket = re.search(
-        r"RUN sed -i -e 's/\^Suites: noble noble-updates.*?apt-get install",
+    # Both images take their packages from one dated snapshot of every pocket (V7R-05 F1: the release
+    # pocket alone would need a libc6 downgrade), so the interpreter and libraries the renderer runs
+    # on are the same in both, whenever each is built; the step is the same text in all three stages.
+    step = re.search(
+        r"ARG APT_SNAPSHOT=\d{8}T\d{6}Z\nRUN apt-get update .*?&& apt-get update && apt-get install",
         agent,
         re.DOTALL,
     )
-    assert pocket and verifier.count(pocket.group(0)) == 2, (
-        "the same release-pocket apt step"
+    assert step and verifier.count(step.group(0)) == 2, "the same snapshot apt step"
+    assert "https://snapshot.ubuntu.com/ubuntu/${APT_SNAPSHOT}/" in step.group(0)
+    assert "https://snapshot.ubuntu.com/ubuntu-ports/${APT_SNAPSHOT}/" in step.group(0)
+    assert "! grep -q '^URIs: http://'" in step.group(0), (
+        "no source left on the live archive"
     )
-    assert "APT_SNAPSHOT" not in agent + verifier
     assert re.findall(r"^COPY .*$", agent, re.MULTILINE) == [
         "COPY spec/ /app/spec/",
         "COPY docs/ /app/docs/",
@@ -3950,13 +3955,24 @@ def test_a_tree_that_does_not_render_documents_earns_nothing(tmp_path):
     assert result["sixty"] == [60, None] and result["nothing"] == [0, None]
     verify = (TESTS / "verify.py").read_text()
     assert "DISTINCT_OUTPUTS = 60" in verify
-    recorder = RECORDER.read_text()
-    assert (
-        "FREE_DISTINCT = 20" in recorder
-        and 'report["free_distinct"] >= FREE_DISTINCT' in recorder
-    ), (
-        "the build stops when a dispatcher with no renderer comes within a third of the gate"
+    # The build's stub battery (V7R-02 S2): it stops the build when any non-rendering program passes
+    # kept cases holding a third of the floor; here run on a set that trips it and on one that does not.
+    stops = verifier_call(
+        textwrap.dedent("""
+        import json
+        from verifier import recorder
+        para = [{"id": f"P{i}", "kind": "construct", "argv": ["page.crv"], "files": {"page.crv": f"word {i}\\n"}, "stdin": None} for i in range(25)]
+        tripping = {c["id"]: {"exit": 0, "stdout": f"<p>word {i}</p>\\n"} for i, c in enumerate(para)}
+        fine = {c["id"]: {"exit": 0, "stdout": f"<p><em>word</em> {i}</p>\\n"} for i, c in enumerate(para)}
+        print(json.dumps([recorder.stub_battery(para, tripping), recorder.stub_stop(para, tripping), recorder.stub_stop(para, fine)]))
+        """)
     )
+    battery, tripped, fine = stops
+    assert battery["one paragraph"] == 25 and battery["paragraph per block"] == 25, (
+        battery
+    )
+    assert tripped and "at least 20" in tripped and fine is None, stops
+    assert "the stub battery reaches the floor" in RECORDER.read_text()
 
 
 def test_what_the_session_left_in_logs_artifacts_is_moved_aside_whole(tmp_path):
@@ -4428,7 +4444,9 @@ def test_every_graded_behaviour_and_enforced_limit_is_stated_in_the_brief_or_the
     ships at /app/handover.md. Each stated number is read here from the code that enforces it."""
     brief = " ".join((STEP / "instruction.md").read_text().split())
     handover = " ".join(HANDOVER.read_text().split())
-    assert len((STEP / "instruction.md").read_bytes()) <= 3300, "the brief stays short"
+    assert len((STEP / "instruction.md").read_bytes()) <= 3400, (
+        "the brief stays short (about 3 KB)"
+    )
     docker = (TASK / "environment" / "Dockerfile").read_text()
     assert (
         "COPY handover.md /app/handover.md" in docker
@@ -4452,7 +4470,9 @@ def test_every_graded_behaviour_and_enforced_limit_is_stated_in_the_brief_or_the
         "`--` included",
         "may not be brought in",
         "the specification governs",
-        "with all it needs at run time inside `/app/rebuild` but the installed tools",
+        "with all it needs at run time inside `/app/rebuild` apart from those four toolchains",
+        "the specification's HTML where the two would differ",
+        "We move nothing over until it renders 60 pages exactly, each to HTML of its own",
     ):
         assert interface in brief, interface
     runner = RUNNER.read_text()
@@ -4517,11 +4537,15 @@ def test_every_graded_behaviour_and_enforced_limit_is_stated_in_the_brief_or_the
         "nothing more than 256 levels below its top",
         "Every process you started is ended before the install; if one cannot be, nothing is installed",
         "leaves out devices, pipes and sockets",
+        "about 1,800 of them",
         "rewrites a link to somewhere else inside as a relative one",
-        "replaces a link to a file or directory outside with a copy of it while the disk has room for that twice over",
+        "replaces a link to a file or directory outside with a copy of it, made as your user, while the disk has room for twice its size and 64 MiB besides with 64 inodes to spare",
+        "It handles links within two minutes",
+        "with nothing of a half-made copy left behind",
+        "It measures the directory within nine minutes of its start",
         "drops a link that leads nowhere",
         "The names `.fsmaint` and `.fsmaint.json` at the top of `/app/rebuild` are the install's own",
-        "the disk lacks the room to pack (its size, 4 KB for each entry and about 32 MB besides)",
+        "the disk lacks the room to pack: its size, 4 KB for each entry, twice the install's own record of it (at most 56 MiB) and 32 MiB besides, with 16 inodes free",
         "cannot write to `/app/rebuild`",
         "its standard error is discarded",
         "It has no network",
@@ -4561,3 +4585,90 @@ def test_the_package_is_an_allow_list_and_the_reference_stays_out_of_git():
         cwd=TASK,
     ).stdout.split()
     assert [Path(name).name for name in tracked] == ["solve.sh"], tracked
+
+
+def test_the_sweeps_phases_fit_its_window_and_the_release_follows_the_link_fixing():
+    """N2 and V7R-03 F1 (v7 re-check): the release of the user's /tmp-class entries ran before the link
+    fixing, so a link into the user's own /tmp arrived dropped (honest work scored 0); and the phases
+    before the measuring could take more than its window, ending collection in an error. Now the
+    release follows the link fixing (whatever a link led to is copied first), it has 30 s in all,
+    every phase before the measuring has a bound, and their sum leaves the measuring a margin; a
+    measuring that still runs out refuses the tree (its own 0), never an error."""
+    hook = HOOK.read_text()
+    assert (
+        hook.index("timeout --kill-after=10 120 setpriv")
+        < hook.index("as_dev ipcrm --all")
+        < hook.index("-user dev -exec rm -rf -- {} +")
+        < hook.index("exec /usr/bin/python3 -I - /app/rebuild")
+    )
+    assert "release_by=$(( $(date +%s) + 30 ))" in hook
+    number = lambda pattern: int(re.search(pattern, hook, re.MULTILINE).group(1))
+    freeze, ending, probe = (
+        number(r'^FREEZE="\$\{FSMAINT_SWEEP_FREEZE_SECONDS:-(\d+)\}"'),
+        number(r'^ENDING="\$\{FSMAINT_SWEEP_KILL_SECONDS:-(\d+)\}"'),
+        number(r'^PROBE="\$\{FSMAINT_SWEEP_PROBE_SECONDS:-(\d+)\}"'),
+    )
+    window = number(r"^SECONDS = (\d+)")
+    before = (
+        freeze
+        + 3 * probe  # the freeze loop and its last listing
+        + 20  # the process listing
+        + ending
+        + 4 * probe  # the kill loop, its signals and the last count
+        + 60  # /logs/artifacts
+        + 130  # the link fixing and its kill
+        + 30
+        + probe  # the release and ipcrm
+    )
+    assert before + 100 <= window, (before, window)
+    assert number(r"^LAST_BY = STARTED \+ (\d+)") <= 590 and window < 570
+    measuring = hook_programs()["measuring"]
+    assert 'raise Refuse(f"it was not measured within {SECONDS} seconds")' in measuring
+
+
+def test_a_link_into_the_users_own_tmp_arrives_as_a_copy(tmp_path):
+    """N2: a tree whose `carve` links to the user's own build output under /tmp. The link fixing copies
+    it; the release of /tmp then removes the source; the measuring lists the copy, and it arrives."""
+    scratch = tmp_path / "user-tmp" / "build"
+    scratch.mkdir(parents=True)
+    (scratch / "carve-real").write_text("#!/bin/sh\necho ok\n")
+    (scratch / "carve-real").chmod(0o755)
+    top = tmp_path / "rebuild"
+    top.mkdir()
+    (top / "carve").symlink_to(scratch / "carve-real")
+    lines = run_hook(
+        top, measure=False
+    )  # the link fixing, as the sweep runs it before the release
+    shutil.rmtree(tmp_path / "user-tmp")  # the release, after it
+    lines = run_measuring(top)
+    assert lines[0].startswith("listed 1 "), lines[:3]
+    assert (top / "carve").is_file() and not (top / "carve").is_symlink()
+    assert (top / "carve").read_text() == "#!/bin/sh\necho ok\n"
+
+
+def test_an_unreadable_mark_is_the_sessions_doing_only_when_a_survivor_was_counted(
+    tmp_path,
+):
+    """V7R-07 C5: with the sweep's word saying done and a mark that cannot be read, the verifier read
+    an unknown count of surviving processes (None, or the word's "unknown") as a survivor and scored
+    the tree 0; and a seal that failed on a tree the sweep had listed within its limits refused the
+    tree. Now only a counted survivor (a positive count) makes it the session's doing; any other
+    unreadable mark, and any failed seal, is an evaluation error."""
+    results = {}
+    for name, left in (("counted", 2), ("none", None), ("unknown", "unknown")):
+        top = tmp_path / name / "rebuild"
+        top.mkdir(parents=True)
+        (top / "carve").write_text("x")
+        (top / ".fsmaint").write_bytes(b"\xff\xfe not a mark")
+        write_sweep_word(top.parent / "sweep.json", "done", "listed 1 1", left)
+        results[name] = manifest_of(top)
+    assert isinstance(results["counted"], list) and results["counted"][1] is True, (
+        results
+    )
+    assert all(
+        isinstance(results[name], str) and results[name].startswith("error: ")
+        for name in ("none", "unknown")
+    ), results
+    main = (TESTS / "verify.py").read_text()
+    assert 'refused = f"{exc}: not run"' not in main
+    assert "if refused is None:\n            seal(REBUILD)" in main

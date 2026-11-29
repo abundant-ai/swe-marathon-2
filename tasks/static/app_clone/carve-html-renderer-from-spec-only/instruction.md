@@ -2,12 +2,11 @@
 
 ## Goal
 
-Our teams write their pages in Carve, a markup language that started from Djot, and a hosted
-service rendered them with the `carve` command of carve-rs 0.1.14, the Rust implementation of the
-Carve 0.1.14 specification. Our build now runs offline, where no Carve tool from outside runs, so
-we need a renderer of our own, written from the specification and documentation, that turns every
-page, slips and odd nesting included, into exactly the HTML carve-rs 0.1.14 produced: byte for
-byte, since our cache, CDN and archive key each page by the checksum of its HTML. You have up to
+Our pages are written in Carve, a markup language that started from Djot, and were rendered by the
+`carve` command of carve-rs 0.1.14, the Rust implementation of the Carve 0.1.14 specification. Our
+build now runs offline, so we need a renderer of our own, written from the specification and
+documentation, that turns every page, slips and odd nesting included, into exactly the HTML
+carve-rs produced: byte for byte, since our cache and archive key each page by its HTML's checksum. You have up to
 12 hours to build and test the renderer.
 
 ## Context
@@ -23,13 +22,14 @@ byte, since our cache, CDN and archive key each page by the checksum of its HTML
 
 ## What to deliver
 
-An executable `/app/rebuild/carve`, with all it needs at run time inside `/app/rebuild` but the
-installed tools.
+An executable `/app/rebuild/carve`, with all it needs at run time inside `/app/rebuild` apart from
+those four toolchains.
 
 - `carve [--safe] [--html] [FILE]` renders FILE, or standard input when FILE is missing or `-`, and
-  exits 0; options may come before or after FILE. It writes what carve-rs 0.1.14's `carve` writes:
-  the HTML exactly as the specification serializes it, then one newline (an empty document gives
-  just the newline). Input is read as UTF-8 and normalized as PART 0 says.
+  exits 0; options may come before or after FILE. It writes the HTML exactly as the specification
+  serializes it, then one newline (an empty document gives just the newline): what carve-rs
+  0.1.14's `carve` writes, wherever the two agree. Input is read as UTF-8 and normalized as PART 0
+  says.
 - As carve-rs with no options: HTML (not static), heading sections and smart typography on, raw
   `=html` passed through, core language only (no extension, symbol map, mention or tag links).
   `--safe` escapes raw `=html` and keeps include directives as text; `--html` is the default.
@@ -45,5 +45,7 @@ installed tools.
 ## Completion
 
 Done when, for every page we render and each command line above, your `carve` writes exactly what
-carve-rs 0.1.14's `carve` wrote and exits with the same status. Each page rendered exactly is one we
-can move over, so keep `/app/rebuild/carve` runnable at all times.
+carve-rs 0.1.14's `carve` wrote (the specification's HTML where the two would differ) and exits
+with the same status. We move nothing over until it renders 60 pages exactly, each to HTML of its
+own (empty pages aside); after that, each page rendered exactly is one we can move over, so keep
+`/app/rebuild/carve` runnable at all times.

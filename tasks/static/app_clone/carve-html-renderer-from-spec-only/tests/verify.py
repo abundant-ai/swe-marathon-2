@@ -715,7 +715,10 @@ def manifest(top: Path) -> tuple[list[str], bool]:
     try:
         notes, refused = mark_says(top)
     except EvaluationError as exc:
-        if state.get("processes_left") != 0:
+        left = state.get("processes_left")
+        if (
+            isinstance(left, int) and left > 0
+        ):  # a counted survivor; an unknown count is no evidence
             return [
                 (
                     f"sweep: {exc}, and processes of the session were alive when the sweep finished "
@@ -944,8 +947,8 @@ def upstream_builds(path: Path = UPSTREAM_BUILDS) -> dict:
 def fetched_build(top: Path, builds: dict) -> str | None:
     """The first regular file under `top` (links not followed, each inode once) that is a fetched
     engine: one of upstream's builds by its sha256, a file holding `strings_needed` of carve-rs's
-    strings, or a program holding `runtime_needed` markers of one foreign language runtime (which
-    the instruction's stdlib-only rule forbids). Read in chunks that overlap by the longest needle;
+    strings, or a program holding `runtime_needed` markers of one foreign language runtime (the
+    JavaScript, PHP, Ruby and WebAssembly runtimes the brief says may not be brought in). Read in chunks that overlap by the longest needle;
     None where none does. The top-level mark and record are skipped; seal() has bounded the bytes
     (MAX_BYTES)."""
     strings, hashes, needed = (
@@ -1447,13 +1450,10 @@ def main() -> int:
         prefix, ids, limits = sandbox()
         network = network_denied(prefix)
         refused = "the sweep refused the tree: not run" if refused_tree else None
+        # The sweep listed this tree within the limits, so a seal that fails is the copy's or the
+        # machine's doing (an EvaluationError), not the tree's.
         if refused is None:
-            try:
-                seal(REBUILD)
-            except (
-                EvaluationError
-            ) as exc:  # a tree that cannot be made safe to run is not run
-                refused = f"{exc}: not run"
+            seal(REBUILD)
         if (
             refused is None
         ):  # a published build of the original or another engine, or a runtime
