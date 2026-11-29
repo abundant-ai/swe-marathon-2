@@ -322,11 +322,14 @@ The protocol and the seeded draw were registered and pushed before the run (priv
 `calib-probe/`). The run:
 - one fresh Fable subagent got only the final brief, `/app/docs` and the execute-only installed
   build, in a no-network agent container;
-- it stopped itself after 65 minutes;
+- its brief gave it about 75 minutes, with a stop by 90; it stopped at 65 minutes, inside that
+  budget, so 65 minutes is a lower bound on what a session reaches, not a finish;
 - its tree went through the collect hook and a `filter="data"` transfer into the real verifier
   with the 6,781 shipped cases.
 
-**Reward 0.728** (5,494 of 6,781 cases pass).
+**Reward 0.728**, weighted and netted. The raw pass rate is 0.810 (5,494 of 6,781 cases). Most
+of the missing reward is in F8 (weight 0.25, net 0.214: about 0.20) and F3 (weight 0.12, net 0.457:
+about 0.065).
 
 | Tier (drawn units) | Pass | Predicted |
 | --- | --- | --- |
@@ -353,8 +356,9 @@ What failed were rules it had not yet written:
 
 **Reading.** A behaviour specification this exact, with an installed build to compare against,
 makes every hard family a transcription job of about an hour. A 9.6-hour trial would saturate the
-task. The estimate in section 4b (frontier 0.40-0.50) is wrong, and the task needs a difficulty
-redesign before QA.
+task. The estimate in section 4b (frontier 0.40-0.50) is wrong. Section 4b was the first,
+manual-style cut of the specification: it removed algorithms but kept every graded rule exact.
+The task needs a difficulty redesign before QA (section 4f).
 
 ## 5. Commits
 
@@ -382,7 +386,7 @@ logs are in the private Phase C tools (`recheck-2d/`).
 
 **Next:**
 1. **Done: the blind Fable probe (section 4e). Its kill rule fired.** The hard tier scored 1.00 in
-   65 minutes, against a prediction of 0.12.
+   65 minutes of a 75-minute budget, against a prediction of 0.12.
 2. **Waiting on a decision:** how to make the task hard enough. Until then, the 20+ QA passes and
    the Oddish baselines are on hold.
 

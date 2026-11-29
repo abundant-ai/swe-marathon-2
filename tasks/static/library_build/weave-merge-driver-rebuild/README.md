@@ -143,7 +143,7 @@ with the documentation and the solution.
 ## Remaining work
 
 The blind Fable calibration probe ran on 2026-11-29 and its kill rule fired:
-- reward 0.728 in 65 minutes;
+- reward 0.728 netted (raw pass rate 0.810) at 65 minutes of a 75-minute budget;
 - hard tier 1.00, against a prediction of 0.12 (`notes/PHASE-C-REPORT.md` section 4e).
 
 The task needs a difficulty redesign before the 20+ independent QA passes (`notes/QA-PLAN.md`), and Oddish oracle and nop baselines and
@@ -255,5 +255,6 @@ Closing checks and the last Phase C round (`notes/PHASE-C-REPORT.md` section 4c)
 - The blind Fable probe:
   - setup: the final brief, the docs and the execute-only build, no network, scored by the real
     verifier;
-  - result: reward 0.728 in 65 minutes, with every hard family at 1.0;
+  - result: reward 0.728 netted, raw 0.810, at 65 minutes of a 75-minute budget, with every hard
+    family at 1.0;
   - kill rule fired, so QA waits for a difficulty decision.
