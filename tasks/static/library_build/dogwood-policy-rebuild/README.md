@@ -14,24 +14,20 @@ and JSON output.
 the single-step fallback that plan kept: the 1.2.0 rebuild, graded by the same verifier and
 families. The two-step plan stays in `notes/` as history.
 
-**Status (2026-11-28, fix round 1 done: ready for round 2 of the independent QA):**
-- **QA findings:** the fix round fixes the QA's nine must-fixes and eleven should-fixes, re-sizes the
-  difficulty and applies the panel's lever (QA 17 F2 and F5). Details are in
-  `notes/FIX1-REPORT.md`.
+**Status (2026-11-29, fix round 2 done: ready for round 3 of the independent QA):**
+- **QA findings:** round 2 returned NO-GO with ten must-fixes. Fix round 2 fixes all ten
+  (R2-M1 taking shape (a), the accepted siblings' no-network environment) and every should-fix
+  marked "do now", and prepares R2-S7 and S14 for the owner ask. Details are in
+  `notes/FIX2-REPORT.md`; fix round 1's are in `notes/FIX1-REPORT.md`.
 - **The material:** the working machine ships the trimmed guide in `/app/docs`. The brief states
   the requirements and the run conditions, with no implementation advice and no session budget.
-  The guide's edits follow the over-specification audit's trims (2026-11-28).
-- **The case set:** the private set has 4,662 cases (2,321 units). Every documented feature and
-  stated restriction has its cases, every case traces to a stated rule, all 33 mutants are killed,
-  and no trivial program (an engine with no history included) passes a unit.
-- **Locally**, through a copy of the platform's delivery path:
-  - the oracle scores 1.0 twice, and on half a CPU;
-  - the empty submission scores 0 twice;
-  - the hardening runs, the stub zoo and the probes behave as expected;
-  - the determinism, leak and wording checks pass;
-  - the grading image's recorded gold matches the local record.
+- **The case set:** the private set has 4,683 cases (2,327 units over 1,511 bundles). Every
+  documented feature and stated restriction has its cases (469 ids, 0 gaps), every case traces to
+  a stated rule, every stated code matches the graded answers, all 33 mutants are killed, and no
+  trivial program (an engine with no history included) passes a unit.
+- **Locally**, through a copy of the platform's delivery path: @@LOCAL@@
 - **Platform:** no trial has run, and nothing has been uploaded. The platform's oracle and nop runs
-  come with the first upload.
+  come with the first upload, after round 3 and the owner's word.
 
 The rest of this README and the `notes/` folder are author notes. Nothing here is shipped to the
 agent.
@@ -443,7 +439,29 @@ QA round 2 ran 16 passes on the fix-round-1 bundle and returned NO-GO with ten m
 - **Storage and restrictions (R2-M6, M7):** the checking image closes the whole toolchain and
   gates what is writable; the check reserves room, bounds its removals, and closes the delivered
   project once it is copied.
-- **The guide and the cases (R2-M8, M9; fork):** @@M8M9@@
+- **The guide's codes and graded clauses (R2-M8, R2-S12):**
+  - edit #324 gives the enumerated-ancestor finding the code `extension` and one zero-length
+    label at offset 0, and chapter 08 gives the context-read finding the code `extension`, as
+    the build gives in all 18 graded answers;
+  - new clauses state that duration has the full ordered set, that a scope-less decision event
+    carries both messages (check 1's first), and that a JSON verdict's `errors` also holds a
+    skipped rule's error;
+  - they also state that `validate` prints warnings before its OK line, that `Rule N` counts
+    from 1, that JSON findings replace the `error:`/`warning:` lines, and that a usage or I/O
+    error in human form prints nothing on stdout;
+  - 349 scripted edits in all, each stating what the build does and none how to build it.
+- **Coverage proves more (R2-S11):**
+  - args-only detectors that together match a whole command no longer claim cases (except
+    `format`'s layout rules);
+  - a message is named only by a substring of 20 characters or more, or by an anchored template
+    (75 shapes, owned by 43 ids);
+  - every code the guide states for a finding is checked against the graded answers;
+  - lumped ids are split;
+  - the report holds a seeded 60-id "decides" sample.
+- **Six command-line behaviours with cases (R2-M9):** `format` of an unparseable policy set
+  prints it as it is; a folder input exits 1; the event schema, providers and macros are read
+  from `-`; the human default format; `check-parse` with `--policy-schema` is a usage error; an
+  event submitted twice is counted twice. Weak cases join strong units.
 - **Wording (R2-M10):** neutral names (`fsmaint`), comments that say what the code does, the
   accepted justification, and `checks/cue_gate.py` (0 hits).
 - **Should-fixes:** the System V filter and the memory watch; a kill helper forked before each
