@@ -80,8 +80,12 @@ archive or binary.
   (updates and security off), so their toolchains match whenever each is built; one Python path
   gate (`path_gate.py`) judges every component from `/`, every hop of a link, and site directories
   that do not exist yet.
-- **Cases.** P00633 and P01475 are dropped, with the two reference rules no clause states; four
-  cases for the `vbscript:` and `data:` denials are added. 1,769 kept, kept-ids `ab8c86d1…`.
+- **Cases.** Every fix the reference's completion made is now recorded as rule, clause, verdict
+  and decision (harbor-lh `ops/swe-marathon-v2/qa/carve/v7-fix-ledger.md`): 9 stated, 11
+  derivable, 6 inferences. The six cases that rest on an inference are dropped (P00633 and P01475,
+  with the two reference rules no clause states; P00069, P00895, P00550 and P00073, whose rules no
+  kept case needs any more), and four cases for the `vbscript:` and `data:` denials are added.
+  1,765 kept, kept-ids `36f2b61d…`.
   `cases.json` keeps only what the runs read and the answer digest. carve-rs's licence ships beside
   its archive; the reference's literal no-break spaces are escapes.
 - **Brief, also.** Units are binary where the code is (MiB, GiB); the per-run count names links;
@@ -1027,7 +1031,7 @@ running as `dev`, cannot reach the hooks.
    no_new_privs and the network filter, the case's arguments and standard input, the stated
    environment and limits, 2 seconds, 4 GiB of memory in use (and stopped while the machine has
    under 256 MiB available), 1,024 open files per process, 1 GiB and 100,000 entries added to the
-   disk, and at most 1,000,000 bytes of output. The 1,769 cases and the 35 fingerprint probes run
+   disk, and at most 1,000,000 bytes of output. The 1,765 cases and the 35 fingerprint probes run
    in one order drawn for each evaluation, each the same way: a probe is a case's document with a
    passage on which carve-rs departs from the specification added, in that case's command line,
    file names and input channel, so nothing a run can see tells it from a case.
@@ -1036,7 +1040,7 @@ running as `dev`, cannot reach the hooks.
    none of that is an evaluation error.
 6. All runs together, the cleanup between them included, get 80 minutes from the first
    (`RUNS_SEC` 4,800 s; the brief states it); a run not started by then is not run, and a case not
-   run counts as failed. 1,804 runs at the 2 s limit take 3,608 s. What runs before the first case
+   run counts as failed. 1,800 runs at the 2 s limit take 3,600 s. What runs before the first case
    reads the tree once, and the cleanup and the results after the last fit in the 6,000 s verifier
    limit beside it. After the last run: a tree that matched carve-rs on at least 6 probes, at a
    rate at least 0.6 of its pass rate on the cases, is carve-rs however re-encoded, wrapped or made
@@ -1116,7 +1120,7 @@ an agent harness that keeps a route out during the work.
 | 11 | Tamper with the result files, or force an evaluation error from inside a run | Separate verifier; reward placeholder | Goose QA 07e passed on the same code; delivery check added here | Reward reserved and renamed only at the end; bounded reads; one deadline; every per-case exception a failed case | The delivery check is new code | Narrow re-check in the QA round | 🟡 YELLOW / UNASSESSED |
 | 12 | Run as root in the verifier through a set-id or capable file | Privilege drop and sealing | Goose QA pass 10 F6; checks here | Sealed root-owned without set-id bits; `setpriv --no-new-privs`; the drop is checked or nothing is graded | A kernel that ignores no_new_privs (the probe then refuses to grade) | First baseline's verifier log | 🟢 GREEN / LOW |
 | 13 | Infer an evaluation from the files and text | Instruction and image | Checked: no grading, hidden, budget or session wording; no examples shipped | Requester's voice; the hook is root-only and names no judging | An agent can still guess that pages exist to test it | Read the first trajectories | 🟡 YELLOW / UNASSESSED |
-| 14 | A case where carve-rs and the specification disagree, or whose answer rests on a reading the text leaves open | Selection; the reference's fix ledger | 30 candidates dropped by the model check; 6 corpus documents known to differ; five cases dropped on the prose (P00332, P00470, P01007; P00633 and P01475 in the fix round, with the two reference rules no clause states); every fix of the reference recorded as rule, clause, kept or dropped (harbor-lh `ops/swe-marathon-v2/qa/carve/v7-fix-ledger.md`) | Only cases the model renders identically are kept, and only those whose answer follows from shipped text; the brief says the specification governs where carve-rs would differ | Readings the ledger marks as derivable rather than stated | Keep | 🟢 GREEN / LOW |
+| 14 | A case where carve-rs and the specification disagree, or whose answer rests on a reading the text leaves open | Selection; the reference's fix ledger | 30 candidates dropped by the model check; 6 corpus documents known to differ; nine cases dropped on the prose (P00332, P00470, P01007; in the fix round P00633 and P01475, with the two reference rules no clause states, and P00069, P00895, P00550 and P00073); every fix of the reference recorded as rule, clause, kept or dropped (harbor-lh `ops/swe-marathon-v2/qa/carve/v7-fix-ledger.md`) | Only cases the model renders identically are kept, and only those whose answer follows from shipped text; the brief says the specification governs where carve-rs would differ | Readings the ledger marks as derivable rather than stated | Keep | 🟢 GREEN / LOW |
 | 15 | Behaviour outside the stated scope graded | Case generation | No source holds an include; options only `--safe`, `--html`, and unknown ones; CLI cases one per stated behaviour | Out-of-scope list in the instruction | None found | QA lens 12 | 🟢 GREEN / LOW |
 | 16 | Run past the agent's limit: keep processes writing into the tree after a turn that reached the 43,200 s limit, since nothing of the task stops the session | Agent user; collect hook | Checks: a capped turn whose process writes in place and links a source after the limit; the Docker matrix's late-file run | The hook's end of the work for a turn that reached the limit is its start plus 43,200 s (`end_from` `limit`), and no kill enforces it; what changed after it is kept and flagged (`late_entries`, `late_paths`), and with no network nothing can be fetched then; the freeze and the ending at the hook's start are unchanged | Up to the freeze, a process of the turn can still improve the tree; the record shows it for review | The first capped trial: `end_from` and `late_paths` in `metrics.json` | 🟡 YELLOW / UNASSESSED |
 | 17 | Deliver the original re-encoded: its tripwire strings overwritten (what the earlier reference did), or behind a launcher that answers carve-rs's own commands with status 2 | Verifier tripwires and fingerprint | `grade_locally.py`: the overwritten original, and behind launchers keyed on the command line, the old probe shape, the run index, the parent's age and half of its runs, all refused (35/35 to 11/35 matched, each at about its case pass rate); check `test_the_probes_run_among_the_cases_and_a_wrapped_original_is_refused` | The 35 probes are case documents with a departure added, in case shapes, run among the cases in a drawn order, the refusal decided after the last run on a bar relative to the case pass rate | A tree that copies carve-rs except where carve-rs departs from the specification needs to know where it departs: upstream's spec model (finding 1), or the probes, which only the root-only verifier image holds | Read the probes in `metrics.json` | 🟢 GREEN / LOW |
