@@ -83,7 +83,7 @@ Format and scope numbers are stated, but they are not measures:
 | MATCH-8 | 0.6 | re-home coverage of distinctive lines | 0.43 (distance 0.17) and 0.8 (0.2); also 0, 0.17, 0.29, 0.33 and 1.0 | 03 "enough of its distinctive lines" |
 | SAME-5, SAME-9 | two or more lines | lines in each text of a both-changed definition | shortest 3 (not on or one step past 1-2) | not mentioned |
 | SAME-6 | first 20 characters | fallback member name | never used | not mentioned |
-| SAME-11 | the third nesting level; fewer than two statements there | structural depth of a nested statement merge (body = level 1) | at most 2 in fold-decided definitions. Indentation-only depth is higher in re-indent recipes, but re-indenting adds no nesting | not mentioned |
+| SAME-11 | `MAX_DEPTH` 3, the definition body counted as depth 0; fewer than two statements there | the deepest depth the statement merge can reach in any kept definition both sides changed (reviewer's count over all 2,752: levels 0-3 with the body as 1, so depths 0-2) | 2, against 3: relative 0.33, outside 0.15 (40 `r_gate_dup_case` switch and match bodies are the deepest) | not mentioned |
 | IMP-6 | 5 spaces | name-line indentation without an indented second line | a layout rule, never applied: every multi-line import has an indented second line | not mentioned |
 | BIND-4 | at most 12 lines | first lines scanned for bindings | longest span 9 (relative 0.25) | not mentioned |
 | GATE-LINES-1, GATE-LINES-2 | allowance formulas, fragment lists | line checks | exact check conditions, not constants; cut as D9 says | 05 "lose a line", "repeat a line" |
