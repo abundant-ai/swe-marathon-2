@@ -467,6 +467,14 @@ Ghostscript as root. Those tools now run as the candidate's user, in a folder of
 120 s limit and the format named for each file (`png:`, `tga:`, `gif:`). The candidate's processes
 are killed before images are compared. A gold image that cannot be read is a grader error.
 
+**v14** (2026-11-29): oracle **pass**, do-nothing **0.0**. QA: 4 findings, 3 answered as before.
+Fixed in v15: `/logs/verifier` and `/logs/verifier/ux` are now chmod 700 explicitly. A pre-mounted
+log folder kept 0755, so the submission's user could read earlier results and the CUA trajectory.
+
+**v15** (2026-11-29): oracle **1.0**, do-nothing **0.0**. QA: no must-fix findings; the two
+should-fix findings (PROGRESS.md, modularity) are the deliberate, ungraded ones answered before.
+Agent trial: Claude Code with claude-opus-5-5, one 12 h trial, running.
+
 ## What the copy and library screening can and cannot catch
 
 `tests/verifier/source.py` guards against the direct shortcuts, and
