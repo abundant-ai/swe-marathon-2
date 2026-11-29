@@ -1,6 +1,6 @@
 # HarfBuzz forward-port, 14.3.0 → 15.2.0
 
-**Status: QA fix round 3 done; the calibration probe's kill rule fired (2026-11-29).** Single-step (owner, 2026-11-26). 53 of 57 units are graded on 5,245
+**Status: parked (2026-11-29): the calibration probe saturated; decision D1, no QA round 4, upload or runs.** Single-step (owner, 2026-11-26). 53 of 57 units are graded on 5,245
 private cases (four cut, with reasons in notes/DESIGN.md). Every tree below went through a simulated trial: the
 agent image's set-up and collect hooks with the turn through `su` and egress dropped and restored, Harbor's `tar`
 transfer and its second hop, then the amd64 verifier image. The reference solution scores 1.0, the untouched tree
@@ -12,7 +12,7 @@ trees still get their reward at the 1,800 s deadline; a writable `/logs/verifier
 no reward. Two of the probes found real gaps in the agent-side hooks, now fixed (notes/FIX3-REPORT.md); the
 agent images were rebuilt and all 17 probes hold on them. A blind calibration probe (one Fable 5.2 session on ten
 units drawn by tier, scored by the verifier) landed tier A at 1.00, B at 0.87 and C at 1.00 in 22 minutes with no
-neighbour lost, so the task as built likely saturates; the owner decides before QA round 4. Local preflight passes on the flat bundle. Next: the owner's decision, then QA round 4 if the task goes on; no Oddish run before the owner
+neighbour lost, so the task as built likely saturates; the owner decides before QA round 4. Local preflight passes on the flat bundle. Revive conditions and unit 3's miss (fair) are in harbor-lh `ops/swe-marathon-v2/qa/harfbuzz/27-PARKED.md`; no Oddish run before the owner
 says so. Category: Library Reproduction (`tasks/static/library_build/`). Branch `neel/harfbuzz-forward-port`.
 
 A product ships HarfBuzz 14.3.0 and has frozen that build. The agent brings it forward to the shaping, layout,
@@ -296,3 +296,6 @@ Private material (cases, seeds, gold outputs, private fonts, the duals catalogue
 - The blind calibration probe: one Fable 5.2 session, given only what the agent sees for ten units drawn by tier
   (seed 20261129), landed 9 of them fully and unit 3 at 0.48 in 22 minutes, with every neighbour intact: tier A 1.00,
   B 0.87, C 1.00. Its kill rule fired; notes/FIX3-REPORT.md has the units, the scan and what it means.
+- **Parked 2026-11-29: calibration probe saturated.** Decision D1 (3-0): no QA round 4, upload, baselines or runs,
+  and nothing deleted; unit 3's miss is fair (the session kept NBSP and U+00D7 joining). harbor-lh
+  `ops/swe-marathon-v2/qa/harfbuzz/27-PARKED.md` has the result, the contradicted A - C test and the revive conditions.
