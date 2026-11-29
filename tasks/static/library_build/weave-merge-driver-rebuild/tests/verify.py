@@ -263,13 +263,13 @@ def remove_tree(root: Path) -> None:
 
 
 def copy_delivery(
-    src: Path, dst: Path, digests: set[str]
-) -> tuple[list[str], list[str]]:
+    src: Path, dst: Path, digests: dict[str, str]
+) -> tuple[list[str], list[tuple[str, str]]]:
     """Copy the delivery iteratively: directories, regular files and links as links.
 
     Leaves out target/ and .delivery/ at the top, special files, and anything deeper than
-    MAX_DEPTH levels. Returns (notes on what was left out, delivered files whose digest is one
-    of the original's own published files).
+    MAX_DEPTH levels. Returns (notes on what was left out, (path, label) of each delivered file
+    whose digest is one of the original's own published files).
     """
     notes, matches = [], []
     dst.mkdir()
@@ -296,8 +296,10 @@ def copy_delivery(
             elif stat.S_ISREG(st.st_mode):
                 shutil.copyfile(s, d, follow_symlinks=False)
                 os.chmod(d, st.st_mode & 0o755)
-                if st.st_size >= 1024 and digest(s) in digests:
-                    matches.append(str(rel / name))
+                if st.st_size >= 1024:
+                    label = digests.get(digest(s))
+                    if label is not None:
+                        matches.append((str(rel / name), label))
             else:
                 notes.append(
                     f"left out {rel / name}: not a regular file, directory or link"
@@ -329,29 +331,43 @@ def check_path_dirs() -> None:
                 )
 
 
-def load_digests() -> set[str]:
-    """The digests of the original's published files (the tripwire list)."""
+def load_digests() -> dict[str, str]:
+    """Digest -> "build" or "source" for the original's published files (the tripwire list)."""
     try:
         text = DIGESTS.read_text()
     except OSError as exc:
         raise EvaluationError(f"tripwire list unreadable: {exc}") from exc
-    return {
-        ln.strip() for ln in text.splitlines() if ln.strip() and not ln.startswith("#")
-    }
+    out = {}
+    for ln in text.splitlines():
+        if ln.strip() and not ln.startswith("#"):
+            sha, label = ln.split()
+            if label not in ("build", "source"):
+                raise EvaluationError(f"tripwire list: unknown label {label!r}")
+            out[sha] = label
+    return out
 
 
-def build(ctx: VerificationContext) -> tuple[Path | None, str]:
-    """Copy the delivery, drop any prebuilt output, and build it offline as the verifier uid."""
+def build(ctx: VerificationContext) -> tuple[Path | None, str, list[str]]:
+    """Copy the delivery, drop any prebuilt output, and build it offline as the verifier uid.
+
+    Returns (binary or None, note, delivered files identical to the original's published
+    source). A file identical to one of its published builds refuses the delivery; source
+    matches are only recorded, for review.
+    """
     src = ctx.work / "driver"
     if src.exists() or src.is_symlink():
         remove_tree(src)
     if not (ctx.delivery / "Cargo.toml").is_file():
-        return None, "no Cargo.toml in /app/driver"
+        return None, "no Cargo.toml in /app/driver", []
     notes, matches = copy_delivery(ctx.delivery, src, load_digests())
-    if matches:
-        return None, (
-            "the delivery holds files of the original's own published source or builds: "
-            + ", ".join(matches[:20])
+    sources = [path for path, label in matches if label == "source"]
+    builds = [path for path, label in matches if label == "build"]
+    if builds:
+        return (
+            None,
+            "the delivery holds the original's own published build: "
+            + ", ".join(builds[:20]),
+            sources,
         )
     home, cargo_home = ctx.work / "home", ctx.work / "cargo-home"
     for d in (home, cargo_home):
@@ -373,11 +389,15 @@ def build(ctx: VerificationContext) -> tuple[Path | None, str]:
         BUILD_TIMEOUT,
     )
     if status is None:
-        return None, "the build did not finish in time"
+        return None, "the build did not finish in time", sources
     binary = src / "target/release/weave-driver"
     if status != 0 or not binary.is_file():
-        return None, "the build failed: " + tail[-2000:].decode("utf-8", "replace")
-    return binary, "built" + "".join(f"; {n}" for n in notes[:20])
+        return (
+            None,
+            "the build failed: " + tail[-2000:].decode("utf-8", "replace"),
+            sources,
+        )
+    return binary, "built" + "".join(f"; {n}" for n in notes[:20]), sources
 
 
 def run_case(binary: Path, case: dict, root: Path) -> tuple[object, str | None]:
@@ -463,6 +483,7 @@ def verify(ctx: VerificationContext) -> VerificationResult:
             f"the delivery arrived incomplete: {len(manifest['missing'])} files missing, "
             f"{len(manifest['changed'])} changed since the collect step"
         )
+    sources: list[str] = []
     if manifest["late"]:
         binary, note = (
             None,
@@ -472,7 +493,7 @@ def verify(ctx: VerificationContext) -> VerificationResult:
             ),
         )
     else:
-        binary, note = build(ctx)
+        binary, note, sources = build(ctx)
     checks = [CheckResult("build", "passed" if binary else "failed", note, {})]
     passed: dict[str, list[bool]] = {}
     if binary is not None:
@@ -506,6 +527,8 @@ def verify(ctx: VerificationContext) -> VerificationResult:
             "late": len(manifest["late"]),
             "notes": [str(n)[:300] for n in manifest["notes"][:10]],
         },
+        # Files identical to the original's published source, for the trial audit; not scored.
+        "published_source_matches": {"count": len(sources), "first": sources[:50]},
     }
     return VerificationResult(
         passed=reward == 1.0, checks=tuple(checks), metrics=metrics

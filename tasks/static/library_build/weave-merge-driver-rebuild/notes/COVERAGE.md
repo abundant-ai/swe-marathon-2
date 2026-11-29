@@ -32,14 +32,14 @@ Every kept case is tied, through its recipe, to at least one stated rule: yes.
 | FT-PLACEMENT | `place_survivors` | F2 | 183 | F1 52, F2 131 |
 | FT-REHOME | `rehome` | F3 | 240 | F3 240 |
 | FT-RENAME | `rename` | F3 | 362 | F3 302, F9 60 |
-| FT-RENAME | `rename_corroborated` | F3 | not run |  |
-| FT-RENAME | `rename_short` | F3 | not run |  |
+| FT-RENAME | `rename_corroborated` | F3 | 0 |  |
+| FT-RENAME | `rename_short` | F3 | 0 |  |
 | FT-SAMEDEF | `samedef` | F4 | 183 | F4 143, F8 40 |
 | FT-SETTLE | `settle` | F9 | 560 | F10 80, F7 40, F8 120, F9 320 |
 | FT-SUPERSET | `superset` | F1 | 0 |  |
-| FT-SUPERSET | `superset_relaxed` | F1 | not run |  |
+| FT-SUPERSET | `superset_relaxed` | F1 | 214 | F1 193, F3 21 |
 
-Features below 3: FT-SUPERSET.
+Features below 3: none.
 
 ## Rules of the specification
 

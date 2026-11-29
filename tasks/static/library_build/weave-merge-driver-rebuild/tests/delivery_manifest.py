@@ -14,7 +14,8 @@ The result is {"present": bool, "missing": [...], "changed": [...], "late": [...
 
 * missing: manifest files absent from the copy, or no longer regular files;
 * changed: manifest files whose size or sha256 differs;
-* late: the manifest's late_files (ctime after end_bound);
+* late: the manifest's late_files (ctime after end_bound, the end of the work:
+  when the agent's last exec session ended, else its limit, else the hook's start);
 * present: False when there is no manifest, or when it does not parse (a note
   says which).
 
@@ -222,6 +223,9 @@ def _compare(root_fd: int, manifest: dict, result: dict) -> None:
 def _summarise(manifest: dict, notes: list) -> None:
     if manifest.get("format") != FORMAT:
         notes.append(f"unexpected manifest format {manifest.get('format')!r}")
+    origin = manifest.get("end_bound_origin")
+    if isinstance(origin, str):
+        notes.append(f"end of the work from: {origin[:40]}")
     errors = manifest.get("errors")
     if isinstance(errors, list) and errors:
         notes.append(

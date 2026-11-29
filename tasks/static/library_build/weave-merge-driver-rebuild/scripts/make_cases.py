@@ -2755,6 +2755,346 @@ def r_order_deletion_not_reorder(rng, lang):
     ]
 
 
+# ----------------------------------------------------------------------------- renames by evidence
+#
+# Renames only corroboration or short bodies can find. The quantities the rules state (token sets,
+# similarity, shared fraction) are computed here as the specification defines them, and every
+# case keeps a margin from each threshold, so no case sits on a boundary.
+
+DEFINITION_LINE_STARTS = (
+    "def ",
+    "function ",
+    "fn ",
+    "class ",
+    "func ",
+    "interface ",
+    "struct ",
+    "trait ",
+    "impl ",
+    "export ",
+    "public ",
+    "private ",
+    "async ",
+    "pub ",
+)
+REWRITTEN_BODY = {
+    "py": ["    total = sum(range(arg))", "    return total * 3"],
+    "ts": [
+        "  let total = 0;",
+        "  for (let i = 0; i < arg; i++) total += i;",
+        "  return total * 3;",
+    ],
+    "go": [
+        "\ttotal := 0",
+        "\tfor i := 0; i < arg; i++ {",
+        "\t\ttotal += i",
+        "\t}",
+        "\treturn total * 3",
+    ],
+}
+EXTRA_LINE = {
+    "py": "    checked = audit(arg, 7) + trace(arg, 11) * 13",
+    "ts": "  const checked = audit(arg, 7) + trace(arg, 11) * 13;",
+    "go": "\t_ = audit(arg, 7) + trace(arg, 11) * 13",
+}
+SHORT_OPERANDS = {"py": (2, 3), "ts": (2, 2), "go": (1, 1)}
+FLIP = {"*": "+", "+": "-", "-": "*"}
+
+
+def token_set(it: Item) -> set[str]:
+    """The words of a definition's whole text, each once."""
+    return set("\n".join(it.lines).split())
+
+
+def body_token_set(it: Item) -> set[str]:
+    """The words of its text without its definition lines, each once."""
+    kept = [ln for ln in it.lines if not ln.lstrip().startswith(DEFINITION_LINE_STARTS)]
+    return set("\n".join(kept).split())
+
+
+def similarity(a: Item, b: Item) -> float:
+    """Jaccard similarity of two token sets."""
+    x, y = token_set(a), token_set(b)
+    return len(x & y) / len(x | y) if x | y else 0.0
+
+
+def shared_fraction(a: Item, b: Item) -> float:
+    """Shared body tokens over the size of the smaller body token set."""
+    x, y = body_token_set(a), body_token_set(b)
+    small = min(len(x), len(y))
+    return len(x & y) / small if small else 0.0
+
+
+def is_short(it: Item) -> bool:
+    """At most 12 tokens."""
+    return len(token_set(it)) <= 12
+
+
+def short_fn(lang: str, name: str, expr: list[str]) -> Item:
+    """A function of one return statement over `expr` (a list of words), with a short header."""
+    text = " ".join(expr)
+    if lang == "py":
+        return Item("func", name, [f"def {name}(arg):", f"    return {text}"])
+    if lang == "ts":
+        return Item(
+            "func", name, [f"function {name}(arg) {{", f"  return {text};", "}"]
+        )
+    return Item("func", name, [f"func {name}(arg int) int {{", f"\treturn {text}", "}"])
+
+
+def expr_of(it: Item) -> list[str]:
+    """The words of a short function's returned expression."""
+    return it.lines[1].split("return ", 1)[1].rstrip(";").split()
+
+
+def caller_fn(lang: str, name: str, callees: list[str]) -> Item:
+    """A function that calls each of `callees` and returns their sum."""
+    calls = " + ".join(f"{c}(arg)" for c in callees)
+    return fn(lang, name, [say(lang, f"return {calls} + 1")])
+
+
+def short_expr(rng: random.Random, operands: int) -> list[str]:
+    """`arg` combined with `operands` small constants by * + -."""
+    words = ["arg"]
+    for _ in range(operands):
+        words += [rng.choice(["*", "+", "-"]), str(rng.randint(2, 97))]
+    return words
+
+
+def changed(
+    rng: random.Random, words: list[str], at: list[int], lift: int
+) -> list[str]:
+    """`words` with the constants at `at` raised by about `lift` and the operators there flipped."""
+    out = list(words)
+    for i in at:
+        out[i] = (
+            str(int(out[i]) + lift + rng.randint(1, 99))
+            if out[i].isdigit()
+            else FLIP[out[i]]
+        )
+    return out
+
+
+def evidence_module(rng, lang, targets: list[Item], used: set[str]) -> Module:
+    """A module of two or three plain functions with `targets` placed among them. `used` holds
+    every name drawn so far; the plain functions avoid them and add theirs."""
+    used.update(it.name for it in targets)
+    base = module(rng, lang, rng.randint(2, 3), used)
+    for it in targets:
+        base.items.insert(rng.randint(0, len(base.items)), copy.deepcopy(it))
+    return base
+
+
+def renamed_variant(rng, lang, it: Item, new: str, retunes: int) -> Item:
+    """`it` under the name `new`, with `retunes` of its steps' constants changed."""
+    out = copy.deepcopy(it)
+    rename_item(out, new)
+    picks = rng.sample(range(1, len(out.lines) - (1 if lang == "py" else 2)), retunes)
+    for i in picks:
+        head, _, k = out.lines[i].rpartition(", ")
+        num = "".join(ch for ch in k if ch.isdigit())
+        out.lines[i] = f"{head}, {int(num) + rng.randint(41, 59)}{k[len(num) :]}"
+    return out
+
+
+def replaced_by(base: Module, olds: list[str], news: list[Item]) -> Module:
+    """`base` with the definitions named `olds` replaced, in file order, by `news` in order."""
+    o = cp(base)
+    spots = sorted(i for i, it in enumerate(o.items) if it.name in olds)
+    for i, new in zip(spots, news, strict=True):
+        o.items[i] = copy.deepcopy(new)
+    return o
+
+
+def recalled(o: Module, lang: str, caller: str, callees: list[str]) -> Module:
+    """`o` with the function `caller` calling `callees` instead."""
+    out = cp(o)
+    for i, it in enumerate(out.items):
+        if it.name == caller:
+            out.items[i] = caller_fn(lang, caller, callees)
+    return out
+
+
+def with_new_caller(base: Module, lang: str, name: str, expr: str) -> Module:
+    """`base` with a function `name` returning `expr` added at the end."""
+    t = cp(base)
+    t.items.append(fn(lang, name, [say(lang, f"return {expr}")]))
+    return t
+
+
+def r_rename_corroborated(rng, lang):
+    """F3 rename.corroborated / rename.near_miss_no_moved_call / rename.near_miss_too_dissimilar
+    ([MATCH-4], [MATCH-3], [MATCH-9], [CELL-11], [BIND-1], [BIND-2], [CELL-9]). Ours renames f to g
+    and changes some of its constants (similarity 0.36 to 0.64, more than 12 tokens on each side,
+    so neither similar nor short bodies pair them) and updates the one caller c, which both sides
+    keep; theirs adds h, which calls f. Applies: c's moved call corroborates the rename, so h's
+    call is carried to g (clean). Near miss 1: ours leaves c calling f, so there is no move, f is a
+    deletion, and h's call makes it a modify/delete conflict. Near miss 2: g's body is rewritten
+    (similarity below 0.25, and f has more than 12 tokens), so the move alone pairs nothing: the
+    same conflict."""
+    for _ in range(400):
+        used: set[str] = set()
+        f = chain_fn(lang, ident(rng, lang, used), chain(rng, rng.randint(5, 6)))
+        g = renamed_variant(rng, lang, f, ident(rng, lang, used), rng.randint(2, 5))
+        if 0.36 <= similarity(f, g) <= 0.64 and not is_short(f) and not is_short(g):
+            break
+    else:
+        raise SystemExit(f"no corroborated draw for {lang}")
+    far = copy.deepcopy(g)
+    far.lines = [g.lines[0], *REWRITTEN_BODY[lang]] + ([] if lang == "py" else ["}"])
+    if similarity(f, far) >= 0.25:
+        raise SystemExit(f"rewritten body too similar for {lang}")
+    cname, hname = ident(rng, lang, used), ident(rng, lang, used)
+    base = evidence_module(rng, lang, [f, caller_fn(lang, cname, [f.name])], used)
+    t = with_new_caller(base, lang, hname, f"{f.name}(arg) * 3")
+    moved = recalled(replaced_by(base, [f.name], [g]), lang, cname, [g.name])
+    unmoved = replaced_by(base, [f.name], [g])
+    rewritten = recalled(replaced_by(base, [f.name], [far]), lang, cname, [g.name])
+    return [
+        case(base, moved, t, "F3", "rename.corroborated"),
+        case(base, unmoved, t, "F3", "rename.near_miss_no_moved_call"),
+        case(base, rewritten, t, "F3", "rename.near_miss_too_dissimilar"),
+    ]
+
+
+def r_rename_corroborated_ranked(rng, lang):
+    """F3 rename.corroborated_ranked ([MATCH-4], [MATCH-6], [MATCH-9], [CELL-11], [BIND-1]). Ours
+    renames f1 to g1 and f2 to g2, changing constants; f2 runs three of f1's five steps with other
+    constants. One caller c moves both calls, so every
+    pairing of old and new names is a move. The cross pairs are candidates too (similarity at least
+    0.33) but each is less similar than either true pair by at least 0.05, so ranking takes f1-g1
+    and f2-g2. Which of g1 and g2 comes first in ours is drawn, so taking pairs in file order is
+    wrong half the time. Theirs adds h, which calls f1 and f2: both calls are carried to the new
+    names (clean)."""
+    for _ in range(2000):
+        used: set[str] = set()
+        steps = chain(rng, 5)
+        spare = [s for s in STEPS if s not in {step for _, step, _ in steps}]
+        steps2 = [(v, s, k + rng.randint(100, 199)) for v, s, k in steps]
+        for i, s in zip(rng.sample(range(5), 2), rng.sample(spare, 2), strict=True):
+            steps2[i] = (steps2[i][0], s, steps2[i][2])
+        f1 = chain_fn(lang, ident(rng, lang, used), steps)
+        f2 = chain_fn(lang, ident(rng, lang, used), steps2)
+        retunes = rng.randint(4, 5)
+        g1 = renamed_variant(rng, lang, f1, ident(rng, lang, used), retunes)
+        g2 = renamed_variant(rng, lang, f2, ident(rng, lang, used), retunes)
+        true = [similarity(f1, g1), similarity(f2, g2)]
+        cross = [similarity(f1, g2), similarity(f2, g1)]
+        if (
+            all(0.36 <= s <= 0.64 for s in true)
+            and all(0.33 <= s <= min(true) - 0.05 for s in cross)
+            and not any(is_short(it) for it in (f1, f2, g1, g2))
+        ):
+            break
+    else:
+        raise SystemExit(f"no ranked corroborated draw for {lang}")
+    cname, hname = ident(rng, lang, used), ident(rng, lang, used)
+    base = evidence_module(
+        rng, lang, [f1, f2, caller_fn(lang, cname, [f1.name, f2.name])], used
+    )
+    order = [g1, g2] if rng.random() < 0.5 else [g2, g1]
+    o = recalled(
+        replaced_by(base, [f1.name, f2.name], order), lang, cname, [g1.name, g2.name]
+    )
+    t = with_new_caller(base, lang, hname, f"{f1.name}(arg) - {f2.name}(arg)")
+    return [case(base, o, t, "F3", "rename.corroborated_ranked")]
+
+
+def r_rename_short(rng, lang):
+    """F3 rename.short_body / rename.near_miss_short_shares_too_little /
+    rename.near_miss_short_too_long ([MATCH-5], [MATCH-3], [MATCH-9], [CELL-11], [BIND-1], [BIND-2],
+    [CELL-9]). Ours renames a short function f (at most 12 tokens) to g, changing one constant or
+    operator: no caller moves, and the similarity stays at most 0.67, so only short bodies can pair
+    them; theirs adds h, which calls f. Applies: the body token sets share at least 0.75 of the
+    smaller one, so the pair is a rename and h's call is carried to g (clean). Near miss 1: g
+    changes more, sharing at most 0.6: f is a deletion and h's call makes it a modify/delete
+    conflict. Near miss 2: g also gains a line, so it has more than 12 tokens: the same conflict."""
+    lo, hi = SHORT_OPERANDS[lang]
+    for _ in range(2000):
+        used: set[str] = set()
+        expr = short_expr(rng, rng.randint(lo, hi))
+        f = short_fn(lang, ident(rng, lang, used), expr)
+        new = ident(rng, lang, used)
+        g = short_fn(
+            lang, new, changed(rng, expr, rng.sample(range(1, len(expr)), 1), 100)
+        )
+        spots = rng.sample(range(1, len(expr)), min(len(expr) - 1, 3))
+        weak = short_fn(lang, new, changed(rng, expr, spots, 300))
+        long_g = copy.deepcopy(g)
+        long_g.lines.insert(1, EXTRA_LINE[lang])
+        if (
+            is_short(f)
+            and is_short(g)
+            and is_short(weak)
+            and not is_short(long_g)
+            and max(similarity(f, x) for x in (g, weak, long_g)) <= 0.67
+            and shared_fraction(f, g) >= 0.75
+            and shared_fraction(f, long_g) >= 0.75
+            and shared_fraction(f, weak) <= 0.6
+        ):
+            break
+    else:
+        raise SystemExit(f"no short draw for {lang}")
+    hname = ident(rng, lang, used)
+    base = evidence_module(rng, lang, [f], used)
+    t = with_new_caller(base, lang, hname, f"{f.name}(arg) * 3")
+    return [
+        case(base, replaced_by(base, [f.name], [g]), t, "F3", "rename.short_body"),
+        case(
+            base,
+            replaced_by(base, [f.name], [weak]),
+            t,
+            "F3",
+            "rename.near_miss_short_shares_too_little",
+        ),
+        case(
+            base,
+            replaced_by(base, [f.name], [long_g]),
+            t,
+            "F3",
+            "rename.near_miss_short_too_long",
+        ),
+    ]
+
+
+def r_rename_short_ranked(rng, lang):
+    """F3 rename.short_ranked ([MATCH-5], [MATCH-6], [MATCH-9], [CELL-11], [BIND-1]). Ours renames
+    two short functions f1 and f2, which differ in one constant, to g1 and g2, changing their last
+    constant. Every pairing is a short-body candidate (shared fraction above 0.7), but each cross
+    pair shares less than either true pair by at least 0.1, and no pairing has a similarity above
+    0.67, so ranking by shared fraction takes f1-g1 and f2-g2. Which of g1 and g2 comes first in
+    ours is drawn. Theirs adds h, which calls f1 and f2: both calls are carried to the new names
+    (clean). Python and TypeScript only: Go's longer header leaves no such draw."""
+    operands = {"py": 3, "ts": 2}[lang]
+    for _ in range(4000):
+        used: set[str] = set()
+        expr = short_expr(rng, operands)
+        last = len(expr) - 1
+        other = changed(rng, expr, [2], 100)
+        f1 = short_fn(lang, ident(rng, lang, used), expr)
+        f2 = short_fn(lang, ident(rng, lang, used), other)
+        g1 = short_fn(lang, ident(rng, lang, used), changed(rng, expr, [last], 200))
+        g2 = short_fn(lang, ident(rng, lang, used), changed(rng, other, [last], 300))
+        true = [shared_fraction(f1, g1), shared_fraction(f2, g2)]
+        cross = [shared_fraction(f1, g2), shared_fraction(f2, g1)]
+        sims = [similarity(a, b) for a in (f1, f2) for b in (g1, g2)]
+        if (
+            all(is_short(it) for it in (f1, f2, g1, g2))
+            and max(sims) <= 0.67
+            and min(cross) >= 0.71
+            and max(cross) <= min(true) - 0.1
+        ):
+            break
+    else:
+        raise SystemExit(f"no ranked short draw for {lang}")
+    hname = ident(rng, lang, used)
+    base = evidence_module(rng, lang, [f1, f2], used)
+    order = [g1, g2] if rng.random() < 0.5 else [g2, g1]
+    o = replaced_by(base, [f1.name, f2.name], order)
+    t = with_new_caller(base, lang, hname, f"{f1.name}(arg) - {f2.name}(arg)")
+    return [case(base, o, t, "F3", "rename.short_ranked")]
+
+
 ALL3 = ("py", "ts", "go")
 CODE_RECIPES = [
     (r_insert_vs_header_edit, ALL3),
@@ -2865,6 +3205,11 @@ PHASE_C_RECIPES = [
     # F2: the order of survivors
     (r_order_one_side_moves, ALL3),
     (r_order_deletion_not_reorder, ALL3),
+    # F3: renames only corroboration or short bodies find (kept last: earlier ids unchanged)
+    (r_rename_corroborated, ALL3),
+    (r_rename_corroborated_ranked, ALL3),
+    (r_rename_short, ALL3),
+    (r_rename_short_ranked, PY_TS),
 ]
 # Every input of a Phase C case stays below this many bytes (the stated limit is 100,000).
 PHASE_C_MAX_BYTES = 10_000

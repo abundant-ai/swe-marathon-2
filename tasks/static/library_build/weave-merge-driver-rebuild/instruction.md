@@ -71,4 +71,5 @@ crates above.
 
 When your driver does all of the above, we point our merge configuration at
 `/app/driver/target/release/weave-driver` and remove the installed build. Keep `/app/driver`
-building at all times.
+building at all times. We take it as it stands the moment you stop working: a change to its files
+after that voids the handover, so before you finish, stop anything you started that writes there.

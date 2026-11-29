@@ -718,7 +718,13 @@ class MainTests(Base):
             stack.enter_context(
                 mock.patch.object(collect, "container_start", lambda: started - 60)
             )
+            stack.enter_context(
+                mock.patch.object(collect, "STATE", str(self.tmp / "no-state"))
+            )
             out = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            time.sleep(
+                0.05
+            )  # the tree's ctimes come from a coarser clock than time.time()
             code = collect.main()
         return code, out.getvalue()
 
@@ -734,8 +740,10 @@ class MainTests(Base):
         self.assertTrue(out.startswith("weave-collect: files=22 removed=1"), out)
         manifest = json.loads((tree.root / ".delivery" / "manifest.json").read_bytes())
         self.assertEqual(manifest["format"], collect.FORMAT)
+        # No session record and no recorded start: the bound is the hook's own start.
+        self.assertEqual(manifest["end_bound_origin"], "hook start")
         self.assertAlmostEqual(
-            manifest["end_bound"] - manifest["container_start"], 34560, places=2
+            manifest["end_bound"], manifest["hook_time_epoch"], places=2
         )
         self.assertIsNone(manifest["egress"])
         self.assertEqual(
@@ -749,7 +757,16 @@ class MainTests(Base):
         self.assertEqual((manifest["file_count"], manifest["late_files"]), (22, []))
         self.assertEqual(
             set(manifest["timings"]),
-            {"kill", "egress", "container_start", "neutralise"},
+            {
+                "room",
+                "last_look",
+                "kill",
+                "egress",
+                "container_start",
+                "work_started",
+                "end_bound",
+                "neutralise",
+            },
         )
         result = dm.check(tree.root)
         self.assertEqual(
@@ -1054,6 +1071,104 @@ class HookFileTests(unittest.TestCase):
         self.assertTrue(path.stat().st_mode & stat.S_IXUSR)
         self.assertEqual(collect.ROOT, b"/app/driver")
         self.assertEqual((collect.DEPTH_CAP, collect.END_OFFSET), (64, 34560))
+
+
+class EndBoundTests(unittest.TestCase):
+    """end_bound(): where the end of the work comes from."""
+
+    START = 1_000_000.0
+
+    def record(self, sessions, alive=(), first=None, last_look=None):
+        return {
+            "available": True,
+            "looks": 100,
+            "last_look": last_look if last_look is not None else self.START + 50_000,
+            "sessions": sessions,
+            "alive": list(alive),
+            "first_process": first,
+        }
+
+    def test_the_last_session_end_bounds_the_work(self):
+        began = self.START + 5_000
+        rec = self.record(
+            [
+                {
+                    "pid": 7,
+                    "first_seen": self.START + 1,
+                    "last_seen": self.START + 2,
+                    "first_absent": self.START + 2.25,
+                },
+                {
+                    "pid": 9,
+                    "first_seen": self.START + 3,
+                    "last_seen": self.START + 3_600,
+                    "first_absent": self.START + 3_600.25,
+                },
+            ],
+            last_look=began + 0.1,
+        )
+        bound, origin, _ = collect.end_bound(began, rec, self.START)
+        self.assertEqual((bound, origin), (self.START + 3_600.25, "session"))
+
+    def test_a_session_alive_at_the_hook_falls_back_to_the_limit(self):
+        began = self.START + 40_000
+        rec = self.record(
+            [{"pid": 9, "first_seen": self.START + 3, "last_seen": began}],
+            alive=[9],
+            first={"pid": 9, "start": self.START + 3, "name": "bash"},
+            last_look=began + 0.1,
+        )
+        bound, origin, notes = collect.end_bound(began, rec, self.START)
+        self.assertEqual((bound, origin), (self.START + 3 + 34_560, "limit"))
+        self.assertEqual(notes["anchor"], [self.START + 3, "first process"])
+
+    def test_a_late_starting_session_is_not_the_work(self):
+        began = self.START + 5_000
+        rec = self.record(
+            [
+                {
+                    "pid": 9,
+                    "first_seen": self.START + 4_000,
+                    "last_seen": self.START + 4_001,
+                    "first_absent": self.START + 4_001.25,
+                }
+            ],
+            last_look=began + 0.1,
+        )
+        bound, origin, _ = collect.end_bound(began, rec, self.START)
+        self.assertEqual((bound, origin), (began, "hook start"))
+
+    def test_no_record_means_the_hook_start(self):
+        bound, origin, notes = collect.end_bound(self.START, None, None)
+        self.assertEqual((bound, origin), (self.START, "hook start"))
+        self.assertIn("session", notes)
+
+    def test_a_stale_record_is_not_trusted(self):
+        began = self.START + 5_000
+        rec = self.record(
+            [
+                {
+                    "pid": 9,
+                    "first_seen": self.START + 3,
+                    "last_seen": self.START + 10,
+                    "first_absent": self.START + 10.25,
+                }
+            ],
+            last_look=began - 30,
+        )
+        bound, origin, _ = collect.end_bound(began, rec, self.START)
+        self.assertEqual((bound, origin), (began, "hook start"))
+
+    def test_a_file_written_after_the_session_is_late(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "driver"
+            root.mkdir()
+            (root / "early.rs").write_text("fn a() {}\n")
+            bound = time.time()
+            time.sleep(0.05)
+            (root / "late.rs").write_text("fn b() {}\n")
+            scan = collect.scan_files(root, end_bound=bound)
+        self.assertEqual(scan["late_files"], ["late.rs"])
 
 
 if __name__ == "__main__":

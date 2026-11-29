@@ -3,15 +3,23 @@
 
 In order, it:
 
+0. gives back the room the setup hook set aside, takes the session
+   observer's last look (waiting 2 s at most for one made after this hook
+   began) and stops it;
 1. stops every process whose real uid is not 0: SIGKILL by pid, again and
    again until no task of any such process is alive (a task in state Z or X
    counts as dead), for about 10 s at most;
 2. notes whether four public hosts accept a TCP connection (no data is sent);
-3. cleans /app/driver so that tarfile's "data" extraction filter accepts the
+3. works out the end of the work (end_bound()): when the user's last exec
+   session ended, as the observer saw it; else, for work that ran to its
+   limit, the start of the user's first process (or the work's start, if
+   later) plus that limit; else this hook's own start;
+4. cleans /app/driver so that tarfile's "data" extraction filter accepts the
    whole tree when the directory is copied out (see neutralise());
-4. replaces /app/driver/.delivery with a root-owned directory holding
+5. replaces /app/driver/.delivery with a root-owned directory holding
    manifest.json: each regular file outside target/ and .delivery/ with its
-   size, sha256, mtime and ctime, and what steps 1-3 found and did.
+   size, sha256, mtime and ctime, the files whose ctime is after the end of
+   the work, and what the other steps found and did.
 
 It always exits 0.  Standard library only.  /proc and file names are handled
 as bytes, every walk is iterative, and no symbolic link is ever followed.
@@ -38,7 +46,12 @@ FORMAT = "weave-delivery-manifest/1"
 
 DEPTH_CAP = 64  # directory levels kept below the root
 PATH_CAP = 3072  # bytes of relative path kept; the copy lands under a host prefix
-END_OFFSET = 34560  # end_bound = container_start + END_OFFSET
+END_OFFSET = 34560  # the work's limit, [agent] timeout_sec in task.toml
+STATE = "/var/lib/weave-collect"  # the setup hook's and the observer's records
+SESSION_WINDOW = (
+    900  # the last session must have begun this soon after the work's start
+)
+LAST_LOOK_WAIT = 2.0
 KILL_LIMIT = 10.0
 KILL_PAUSE = 0.05
 EGRESS_HOSTS = (
@@ -295,6 +308,114 @@ def kill_step(
         ],
         "protected_processes": [p["pid"] for p in current if p["pid"] in protect],
     }
+
+
+# ------------------------------------------------- step 0: the session record
+
+
+def give_back_room(state: str = STATE) -> dict:
+    """Remove the room and spare inodes the setup hook set aside."""
+    freed = {"room": False, "inodes": 0}
+    with contextlib.suppress(OSError):
+        os.unlink(os.path.join(state, "room"))
+        freed["room"] = True
+    folder = os.path.join(state, "inodes")
+    with contextlib.suppress(OSError):
+        for name in os.listdir(folder):
+            with contextlib.suppress(OSError):
+                os.unlink(os.path.join(folder, name))
+                freed["inodes"] += 1
+        os.rmdir(folder)
+    return freed
+
+
+def _load_json(path: str):
+    try:
+        with open(path, "rb") as fh:
+            return json.loads(fh.read(8 << 20))
+    except (OSError, ValueError, RecursionError):
+        return None
+
+
+def last_look(began: float, state: str = STATE, wait: float = LAST_LOOK_WAIT):
+    """The observer's record once it has looked after `began` (or after `wait`
+    seconds), then the observer stopped.  None when there is no record."""
+    path = os.path.join(state, "sessions.json")
+    until_t = time.monotonic() + wait
+    record = _load_json(path)
+    while time.monotonic() < until_t:
+        if isinstance(record, dict) and (record.get("last_look") or 0) >= began:
+            break
+        time.sleep(0.1)
+        record = _load_json(path)
+    with contextlib.suppress(OSError, ValueError, IndexError):
+        with open(os.path.join(state, "session.pid"), "rb") as fh:
+            pid = int(fh.read(64).split()[0])
+        cmd = _read(b"/proc/%d/cmdline" % pid) or b""
+        if b"weave-collect/procstat" in cmd and os.stat(f"/proc/{pid}").st_uid == 0:
+            os.kill(pid, signal.SIGTERM)
+    return record if isinstance(record, dict) else None
+
+
+def work_started(state: str = STATE):
+    """When the setup hook recorded the work's start, or None."""
+    try:
+        with open(os.path.join(state, "work-started"), "rb") as fh:
+            return float(fh.read(64).split()[0])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def end_bound(
+    began: float, sessions, started, limit: float = END_OFFSET
+) -> tuple[float, str, dict]:
+    """(end of the work, where it comes from, notes), as the module docstring
+    says.  `began` is this hook's start, `sessions` the observer's record and
+    `started` the work's recorded start."""
+    notes: dict = {}
+    known: list[tuple[float, str]] = []
+    if not (isinstance(sessions, dict) and sessions.get("available") is True):
+        notes["session"] = "the sessions could not be watched"
+    elif (sessions.get("last_look") or 0) < began:
+        notes["session"] = "the sessions were not watched until this hook began"
+    elif sessions.get("alive"):
+        notes["session"] = "an exec session was alive when this hook began"
+    else:
+        seen = []
+        for e in sessions.get("sessions") or []:
+            with contextlib.suppress(TypeError, KeyError, ValueError):
+                seen.append(
+                    (
+                        float(e["last_seen"]),
+                        float(e["first_seen"]),
+                        e.get("first_absent"),
+                    )
+                )
+        if not seen:
+            notes["session"] = "no exec session was seen"
+        else:
+            _last_seen, first_seen, first_absent = max(seen)
+            if started is None or first_seen > started + SESSION_WINDOW:
+                notes["session"] = (
+                    "the session that ended last began well after the work's start"
+                )
+            elif not isinstance(first_absent, (int, float)):
+                notes["session"] = "no look after the last session ended"
+            else:
+                known.append((min(began, float(first_absent)), "session"))
+    anchor, anchor_from = started, "work-started"
+    first = sessions.get("first_process") if isinstance(sessions, dict) else None
+    if isinstance(first, dict) and isinstance(first.get("start"), (int, float)):
+        candidate = float(first["start"])
+        if started is not None and started <= candidate <= began:
+            anchor, anchor_from = candidate, "first process"
+    if anchor is not None and anchor + limit <= began:
+        known.append((anchor + limit, "limit"))
+    notes["anchor"] = [anchor, anchor_from]
+    if known:
+        bound, origin = min(known)
+        return bound, origin, notes
+    return began, "hook start", notes
 
 
 # --------------------------------------------------------- step 2: egress
@@ -854,8 +975,13 @@ def main() -> int:
         "hook_time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(began)),
         "hook_time_epoch": round(began, 6),
         "container_start": None,
+        "work_started": None,
         "end_bound": None,
-        "end_bound_offset_sec": END_OFFSET,
+        "end_bound_origin": None,
+        "end_bound_notes": {},
+        "work_limit_sec": END_OFFSET,
+        "room": None,
+        "sessions": None,
         "egress": None,
         "processes_found": None,
         "processes": [],
@@ -878,6 +1004,15 @@ def main() -> int:
         finally:
             timings[name] = round(time.monotonic() - began_step, 3)
 
+    manifest["room"] = step("room", lambda: give_back_room(STATE))
+    sessions = step("last_look", lambda: last_look(began, STATE))
+    if isinstance(sessions, dict):
+        manifest["sessions"] = {
+            k: sessions.get(k)
+            for k in ("available", "looks", "last_look", "first_process", "alive")
+        }
+        manifest["sessions"]["count"] = len(sessions.get("sessions") or [])
+        manifest["sessions"]["last"] = (sessions.get("sessions") or [])[-8:]
     sweep = _sweep_uid if os.geteuid() == 0 else None
     killed = step("kill", lambda: kill_step(sweep=sweep))
     if killed:
@@ -886,7 +1021,17 @@ def main() -> int:
     start = step("container_start", container_start)
     if start is not None:
         manifest["container_start"] = round(start, 3)
-        manifest["end_bound"] = round(start + END_OFFSET, 3)
+    manifest["work_started"] = step("work_started", lambda: work_started(STATE))
+    bound = step(
+        "end_bound", lambda: end_bound(began, sessions, manifest["work_started"])
+    )
+    if bound is None:
+        bound = (began, "hook start", {"error": "end_bound failed"})
+    manifest["end_bound"] = bound[
+        0
+    ]  # exact: a rounded bound could mark earlier files late
+    manifest["end_bound_origin"] = bound[1]
+    manifest["end_bound_notes"] = bound[2]
     report = step("neutralise", lambda: neutralise(ROOT))
     ctime_before = None
     if report:

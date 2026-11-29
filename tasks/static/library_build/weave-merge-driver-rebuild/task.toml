@@ -8,15 +8,25 @@ authors = [{ name = "Neel Harsola", email = "work.neelharsola@gmail.com" }]
 
 [metadata]
 reward_type = "continuous"
-open_internet_justification = "Only the image builds have public egress, to install the toolchain and system packages, to fetch the pinned crates for the offline registry, and to compile the original driver from its pinned public tag. The agent works without network access."
+open_internet_justification = "Only the image builds have public egress, to install the toolchain and system packages, to fetch the pinned crates for the offline registry, and to compile the original driver from its pinned public tag. The work, the hooks around it and the verification have none."
 
 [agent]
 timeout_sec = 34560
 network_mode = "no-network"
 user = "dev"
 
+[[agent.setup_begin]]
+command = "/usr/local/lib/weave-collect/begin"
+user = "root"
+timeout_sec = 120
+
+[[agent.setup_complete]]
+command = "/usr/local/lib/weave-collect/begin --begin"
+user = "root"
+timeout_sec = 120
+
 [environment]
-network_mode = "public"
+network_mode = "no-network"
 build_timeout_sec = 3600
 cpus = 4
 memory_mb = 8192

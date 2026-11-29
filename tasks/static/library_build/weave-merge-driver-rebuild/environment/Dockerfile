@@ -52,10 +52,14 @@ COPY docs/ /app/docs/
 RUN set -e; groupadd --system weaveorig; chown root:weaveorig /usr/local/bin/weave-driver; \
     chmod 2711 /usr/local/bin/weave-driver; useradd --create-home dev; \
     mkdir -p /app/driver; chown dev:dev /app/driver; chmod -R a+rX /app/docs /app/.cargo /opt/cargo-vendor
-# The root collect hook Harbor runs after the work: it stops leftover processes, clears entries a
-# tar transfer cannot carry, and writes a manifest of /app/driver.
-COPY weave-collect/collect /usr/local/lib/weave-collect/collect
-RUN chown -R root:root /usr/local/lib/weave-collect && chmod 0700 /usr/local/lib/weave-collect /usr/local/lib/weave-collect/collect
+# Root hooks. Before the work, `begin` sets room aside and starts `procstat`, which notes when the
+# user's exec sessions begin and end. After the work, `collect` stops leftover processes, works
+# out when the work ended, clears entries a tar transfer cannot carry, and writes a manifest of
+# /app/driver.
+COPY weave-collect/begin weave-collect/procstat weave-collect/collect /usr/local/lib/weave-collect/
+RUN chown -R root:root /usr/local/lib/weave-collect \
+    && chmod 0700 /usr/local/lib/weave-collect /usr/local/lib/weave-collect/begin \
+        /usr/local/lib/weave-collect/procstat /usr/local/lib/weave-collect/collect
 WORKDIR /app
 # Harbor runs tar, gzip and su as root through the image's PATH: nothing on it may be writable by
 # anyone but root.
