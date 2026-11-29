@@ -245,7 +245,8 @@ Closing checks and the last Phase C round (`notes/PHASE-C-REPORT.md` section 4c)
   (setup hooks, a `dev` session, the hook, the transfer). A writer left behind scores 0. The junk
   tree scores 1.0 and the hog 0.999099. The new candidates are stable across 3+1 runs; no stub
   reproduces any of them and no equivalence mutant moves them.
-- Preflight passes on bundle `95e1e5eec965`, and on `3e24601b858e` after the shorter brief.
+- Preflight passes on bundle `95e1e5eec965`, and on `ff8aeb6a6097` after the shorter brief and
+  the PLACE-6 wording fix from the D5 review of the chapter 10, 14 and 16 edits (all passed).
 - Team-lead feedback: the brief went from 5,025 to 2,559 bytes. Every enforced limit and every
   collection or late rule moved to `/app/docs/HANDOVER.md`, which the brief names. The gates were
   re-run (`notes/PHASE-C-REPORT.md` section 4d).

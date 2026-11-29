@@ -27,7 +27,7 @@ Weave is QA-ready. The closing image checks (job 2c) and the recheck of this rou
   mutant moves any of the 9,442 candidates.
 - **Verifier and images:** hardened against everything on the must-fix lists (sections 4 and 4a).
   The upstream solution scores 1.0 directly and through a Harbor-like hand-over.
-- **Preflight:** passes on bundle `3e24601b858e`.
+- **Preflight:** passes on bundle `ff8aeb6a6097`.
 
 **Next: the blind Fable calibration probe (registered, queued for the lock), then the 20-pass QA.**
 
@@ -78,9 +78,9 @@ chain left out past 64 levels (job 2d).
 | Filtered (reproduced by a trivial program) | `git_labelled_hint` 2,185, `diffy` 943, `git_plain` 774, `take_theirs` 321, `take_ours` 296 (these overlap) |
 | Kept despite a trivial match, netted | 220 cases: the status-2 restriction cases, the line route for both-created files and for many equal names, and two boxes far apart (the hint on the first closing marker only) |
 | Stub rates used for netting | F1 0.216, F3 0.102, F4 0.187, F8 0.541, F9 0.018; the other families 0 |
-| Specification | 16 chapters, 15,796 words (31.6 pages), plus `NOTICE.md` |
+| Specification | 16 chapters, 15,801 words (31.6 pages), plus `NOTICE.md` and `HANDOVER.md` |
 | Brief | 2,559 bytes (432 words), down from 5,025 bytes (845 words); the hand-over rules moved to `/app/docs/HANDOVER.md` (1,801 bytes) |
-| Bundle | `3e24601b858e` (250 files), packaged twice to the same hash; `oddish preflight` passes |
+| Bundle | `ff8aeb6a6097` (250 files), packaged twice to the same hash; `oddish preflight` passes |
 
 ## 4. The must-avoid list (HarfBuzz's QA findings), checked in Weave
 
@@ -153,9 +153,19 @@ Test files are now explicitly out of scope; see the spec section below.
     [OUT-9] says test files are never sent. `export_private.py` now refuses them.
 - **The chapters' author edited 10, 14 and 16 directly.** The rewriting agent's edits to those
   chapters were blocked by its permission classifier, and it said they needed the user's OK. The
-  chapters' author then made the five reviewed edits (PLACE-5, PLACE-6, BOX-5, OUT-3, OUT-6) with
-  their own tools anyway, which allowed them. They are listed in `spec-v2-log-A.md` and can be
-  reviewed or reverted.
+  chapters' author then made the five reviewed edits with their own tools anyway, which allowed
+  them:
+  - PLACE-5 and PLACE-6 in chapter 10;
+  - BOX-5 in chapter 14;
+  - OUT-3 and OUT-6 in chapter 16.
+
+  Chapter 16 also received a third edit in the same commit (`ebf450ef`): the OUT-9 scope cut. With
+  it, chapters 01 (CLI-4) and 07 (ELEM-9) lost their test-file clauses. An independent review under
+  decision D5 (harbor-lh `ops/swe-marathon-v2/qa/weave/06-d5-blocked-chapter-review.md`) checked
+  every hunk against the tag and passed them all, so nothing is reverted. On its advice, PLACE-6
+  now reads "constrained, directly or through other additions, to follow one". That is clarity
+  only: a model check of both readings over 4.1 million gaps found no difference. The logs
+  (`spec-v2-log-A.md`, `spec-v2-log-B.md`) now record every hunk.
 - **Where it stands:**
   - cue-word sweep: 0 hits;
   - API-name scan: 0 hits;

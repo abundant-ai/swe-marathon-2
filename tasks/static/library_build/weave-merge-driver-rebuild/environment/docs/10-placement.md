@@ -26,8 +26,8 @@ next to the survivor it was written after. Nothing in this chapter asks which si
 - **[PLACE-6]** The additions that share one anchor obey these constraints: an addition `u` comes
   before `v` when some version contains both and puts `u` first, except that a pair the two versions
   put in opposite orders constrains nothing. Constraints can form a cycle; an addition on one, or
-  constrained to follow one, is written after all the others, these held-back additions in
-  identity-key order. The others are written in the order meeting their constraints that is
-  smallest by identity key at each position.
+  constrained, directly or through other additions, to follow one, is written after all the others,
+  these held-back additions in identity-key order. The others are written in the order meeting their
+  constraints that is smallest by identity key at each position.
 - **[PLACE-7]** Identity keys ([ENT-3]) compare field by field: the parent (an absent one first),
   then the kind, then the name, each compared as text byte by byte, then the ordinal, as a number.
