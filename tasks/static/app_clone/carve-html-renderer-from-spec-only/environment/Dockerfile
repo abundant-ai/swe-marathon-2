@@ -20,12 +20,17 @@ RUN mkdir -p /app/rebuild \
     && chmod 1777 /app && chmod 0777 /app/rebuild \
     && chown -R root:root /usr/local/lib/fsmaint && chmod 0700 /usr/local/lib/fsmaint /usr/local/lib/fsmaint/*
 # No directory on PATH, no file in one and no directory above one is writable by anyone but root;
-# nor is anything in or above the directories python3 imports from.
+# nor is anything in or above the directories python3 imports from. A link that leads nowhere is
+# judged by the nearest existing directory above where it leads, where its target could be made.
 ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 RUN imports=$(python3 -I -c 'import sys; print(" ".join(sys.path))'); \
     found=$(for dir in $(echo "$PATH" | tr ':' ' ') $imports; do \
             [ -d "$dir" ] || continue; \
-            find -L "$dir" -maxdepth 1 \( -perm /022 -o ! -user root \) -print; \
+            find -L "$dir" -maxdepth 1 ! -xtype l \( -perm /022 -o ! -user root \) -print; \
+            for link in $(find -L "$dir" -maxdepth 1 -xtype l); do \
+                up=$(readlink -m "$link"); while [ ! -e "$up" ]; do up=$(dirname "$up"); done; \
+                find "$up" -maxdepth 0 \( -perm /022 -o ! -user root \) -print; \
+            done; \
             up=$(readlink -f "$dir"); \
             while [ "$up" != / ]; do \
                 find "$up" -maxdepth 0 \( -perm /022 -o ! -user root \) -print; up=$(dirname "$up"); \
