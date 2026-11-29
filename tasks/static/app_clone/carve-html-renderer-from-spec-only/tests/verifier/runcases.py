@@ -2,9 +2,10 @@
 
 Each case is written into the same fixed directory, so that paths in an output are the same for every
 run, and each run gets new empty directories as its HOME and TMPDIR, a fixed set of environment
-variables, and the same resource limits: an 8 MB stack, bounds on processes, file size and data, at
-most MEMORY_LIMIT bytes of memory in use, and at most DISK_LIMIT bytes and FILES_LIMIT files and
-directories of its own on disk.
+variables, and the same resource limits: an 8 MB stack for the main thread, bounds on processes,
+open files, file size and data, at most MEMORY_LIMIT bytes of memory in use (and, whatever it holds,
+MEMORY_KEPT bytes left available to the machine), and at most DISK_LIMIT bytes and FILES_LIMIT files,
+directories and links of its own on disk.
 
 The disk and file limits count only what the run itself holds: the files, directories and links its
 user owns under OWN_ROOTS (the directories it can write to), and the files its processes still
@@ -47,6 +48,10 @@ MEMORY_LIMIT = (
 )  # bytes of memory in use (resident, and shared memory) by a run's processes at most
 DISK_LIMIT = 1 << 30  # bytes of files of its own a run holds on disk, at most
 FILES_LIMIT = 100_000  # files, directories and links of its own, at most
+# Memory the machine must keep available (MemAvailable) while a run goes on: a run that holds memory
+# no process's resident set shows (pipe buffers, message queues, page tables) is stopped as over the
+# memory limit before it can starve the machine.
+MEMORY_KEPT = 256 << 20
 # Where a run's user can leave files; verify.py adds every world-writable directory it finds.
 OWN_ROOTS = ["/tmp", "/var/tmp", "/dev/shm"]
 WATCHED_FILESYSTEMS = (
@@ -61,6 +66,7 @@ LIMITS = {
     # space they never touch; memory in use is bounded by MEMORY_LIMIT instead.
     resource.RLIMIT_DATA: 256 << 30,
     resource.RLIMIT_CORE: 0,
+    resource.RLIMIT_NOFILE: 1024,  # open files of each process, which bounds what pipes can hold
 }
 ENV = {
     "PATH": "/usr/local/bin:/usr/bin:/bin",
@@ -331,7 +337,7 @@ def own_use(
     if uid is not None:
         for pid in (name for name in _listdir("/proc") if name.isdigit()):
             try:
-                if os.stat(f"/proc/{pid}").st_uid != uid:
+                if not runs_as(pid, uid):
                     continue
                 for fd in _listdir(f"/proc/{pid}/fd"):
                     info = os.stat(
@@ -349,6 +355,43 @@ def own_use(
     return used, entries
 
 
+def runs_as(pid: str, uid: int, proc: str = "/proc") -> bool:
+    """Whether the process `pid` runs as `uid` (its real, effective, saved or filesystem user id),
+    by the Uid: line of its status, read as bytes; for a leader that has exited (a zombie whose
+    other threads may run), by its threads' too. A process that made itself non-dumpable has a /proc
+    entry that root owns, but its status still names its ids. False where it is gone."""
+    wanted = str(uid).encode()
+
+    def fields(path: str) -> dict[bytes, bytes]:
+        with open(path, "rb") as handle:
+            return dict(
+                line.split(b":", 1)
+                for line in handle.read().splitlines()
+                if b":" in line
+            )
+
+    try:
+        status = fields(f"{proc}/{pid}/status")
+        if wanted in status.get(b"Uid", b"").split():
+            return True
+        if (status.get(b"State", b"").split() or [b"?"])[0] not in (b"Z", b"X"):
+            return False
+        for task in _listdir(f"{proc}/{pid}/task"):
+            try:
+                if (
+                    wanted
+                    in fields(f"{proc}/{pid}/task/{task}/status")
+                    .get(b"Uid", b"")
+                    .split()
+                ):
+                    return True
+            except OSError:
+                continue
+    except OSError:
+        return False
+    return False
+
+
 def _listdir(path: str) -> list[str]:
     """The names in a directory, or none where it cannot be read."""
     try:
@@ -364,7 +407,7 @@ def over_limit(
     counting the run's own files (own_use) only when a watched filesystem's free bytes or files have
     dropped by more than a limit since `baseline`; when the run's own files are within the limits,
     others wrote the difference, and `baseline` (changed in place) starts from the figures now."""
-    if memory_in_use(group, uid) > MEMORY_LIMIT:
+    if memory_in_use(group, uid) > MEMORY_LIMIT or memory_short():
         return "memory limit"
     now = disk_baseline()
     dropped = any(
@@ -387,6 +430,25 @@ def over_limit(
         return "file limit"
     baseline.update(now)
     return None
+
+
+def memory_available(meminfo: str = "/proc/meminfo") -> int | None:
+    """The bytes of memory the machine says are available (MemAvailable), or None where it does not
+    say."""
+    try:
+        with open(meminfo, "rb") as handle:
+            for line in handle.read(1 << 16).splitlines():
+                if line.startswith(b"MemAvailable:"):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def memory_short() -> bool:
+    """Whether the machine has less than MEMORY_KEPT bytes available (memory_available)."""
+    available = memory_available()
+    return available is not None and available < MEMORY_KEPT
 
 
 def memory_in_use(group: int, uid: int | None) -> int:
@@ -414,11 +476,7 @@ def memory_in_use(group: int, uid: int | None) -> int:
     for pid in entries:
         try:
             fields = Path(f"/proc/{pid}/stat").read_bytes().rsplit(b")", 1)[1].split()
-            if (
-                (os.stat(f"/proc/{pid}").st_uid != uid)
-                if uid is not None
-                else int(fields[2]) != group
-            ):
+            if not runs_as(pid, uid) if uid is not None else int(fields[2]) != group:
                 continue
             total += int(fields[21]) * PAGE
         except (OSError, IndexError, ValueError):

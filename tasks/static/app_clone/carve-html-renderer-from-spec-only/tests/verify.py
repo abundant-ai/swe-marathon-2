@@ -56,23 +56,38 @@ NETWORK_PROBE = (
     "seen['io_uring_setup'] = 0 if libc.syscall(425, 1, params) >= 0 else ctypes.get_errno()\n"
     "print(json.dumps(seen))\n"
 )
-# Every build of the original that upstream publishes ready to run, and text they all hold that a
-# renderer written from the specification does not (scripts/upstream_builds.py): a file in the tree
-# that is one of them, or holds enough of that text, is a fetched original.
+# The builds of the original and of the other engines that upstream publishes ready to run, with
+# text that every build of the original holds and a renderer written from the specification does
+# not, listed in verifier/upstream_builds.json: a file in the tree that is one of them, or holds
+# enough of that text, is a fetched original.
 UPSTREAM_BUILDS = Path(__file__).resolve().parent / "verifier" / "upstream_builds.json"
 REWARD_FILES = ("reward.txt", "reward.json")
-# A tree that matches the original on at least this many fingerprint probes of one kind is the
-# original, however re-encoded or wrapped, and is refused (reward 0). Of the 38 documents on which
-# the original departs from the specification, renderers written from the specification match
-# 2 to 9 and the original all 38; of its 11 commands outside the brief, which a renderer that
-# follows the brief answers with status 2, they match none and the original nine or more.
-FINGERPRINT_REFUSAL = {"disagreement": 24, "command": 5}
-FINGERPRINT_KINDS = {
-    "disagreement": "documents where it departs from the specification",
-    "command": "commands of its own outside the brief",
-}
-TOTAL_SEC = 5400  # the step verifier has 6,000 s; everything up to the reward file fits in this, even every run at 2 s
-MARGIN_SEC = 120  # no case starts when less than this is left of TOTAL_SEC
+# The fingerprint probes are documents on which carve-rs 0.1.14 departs from the specification,
+# each a case document with such a passage added, given in a case's own command line, file names
+# and input channel. They run among the cases, in an order drawn for each evaluation, the same way
+# as the cases, so that nothing a program can see tells a probe from a case. After the last run, a
+# tree that matched carve-rs on at least FINGERPRINT_LEAST of them, at a rate at least
+# FINGERPRINT_RATIO times its pass rate on the cases, is carve-rs however re-encoded, wrapped or
+# made to fail a share of its runs, and earns nothing. The specification governs where carve-rs
+# departs from it (the instruction says so), so a renderer written from it matches few of them;
+# carve-rs, failing runs it cannot tell apart, matches them at the rate it passes the cases.
+FINGERPRINT_LEAST = 6
+FINGERPRINT_RATIO = 0.6
+# The least number of different recorded outputs among the passed cases that count (distinct_outputs)
+# a reward needs. A program that does not render documents (one that prints a constant, answers
+# only the command line's own cases, wraps its input in a paragraph or looks its answers up in the
+# examples of the documentation) passes cases with a few different outputs at most; a renderer
+# passes cases with hundreds. A program below it earns nothing.
+DISTINCT_OUTPUTS = 60
+# All runs together, the cleanup between them included, from the start of the first, at most (the
+# instruction's 80 minutes); a case or probe not started by then is not run, and a case not run
+# counts as failed. The verifier has 6,000 s: what runs before the first case reads the tree once
+# (2 GB at most), and the cleanup and the results after the last fit in what is left.
+RUNS_SEC = 4800
+MARGIN_SEC = 5  # no run starts when less than this is left of RUNS_SEC
+NEAR_MISS_BYTES = (
+    1 << 16
+)  # an output longer than this is not compared for the unscored diagnostics
 MAX_ENTRIES = 200_000  # entries in the tree, at most (the instruction's 200,000; its top, the mark and the record not counted); more is not run
 # Bytes of the tree's regular files (each inode once), at most, as the sweep counts them (the
 # instruction's "under 2 GB"); more is not run.
@@ -219,6 +234,35 @@ def network_denied(prefix: list[str]) -> dict:
             f"The network is not denied to the program's runs: {seen}"
         )
     return seen
+
+
+def filter_refusal() -> str | None:
+    """Why the kernel refuses the network filter (runcases.deny_network), tried in a child of this
+    process before anything of the tree runs: the error and its errno; None where it takes it. A
+    filter refused in a run's own start would surface only as the start failing, with no reason."""
+    read, write = os.pipe()
+    pid = os.fork()
+    if pid == 0:  # the child: try the filter, say what happened, and leave
+        try:
+            os.close(read)
+            try:
+                runcases.deny_network()
+                said = b"ok"
+            except OSError as exc:
+                name = os.strerror(exc.errno) if exc.errno else "no errno"
+                said = f"{exc} (errno {exc.errno}: {name})".encode(errors="replace")
+            except BaseException as exc:  # noqa: BLE001 - the child reports whatever stopped it
+                said = f"{type(exc).__name__}: {exc}".encode(errors="replace")
+            os.write(write, said[:4000])
+        finally:
+            os._exit(0)
+    os.close(write)
+    with os.fdopen(read, "rb") as handle:
+        said = handle.read(4096)
+    os.waitpid(pid, 0)
+    if said == b"ok":
+        return None
+    return said.decode(errors="replace") or "the child that tried it said nothing"
 
 
 def pick_id(
@@ -394,8 +438,9 @@ def seal(top: Path, ids: tuple[int, int] = (0, 0)) -> None:
 
 
 def as_user(uid: int, argv: list[str], timeout: float) -> None:
-    """Run a command as `uid` (and its group), only where root can drop to it and it is not this
-    process's own uid (a kill -1 as oneself would end the evaluation)."""
+    """Run a command as `uid` (and its group), denied the network as every run of the program is
+    (runcases.deny_network: no process ever runs as that uid without it), only where root can drop
+    to it and it is not this process's own uid (a kill -1 as oneself would end the evaluation)."""
     if os.geteuid() != 0 or uid == os.geteuid() or shutil.which("setpriv") is None:
         return
     try:
@@ -407,12 +452,14 @@ def as_user(uid: int, argv: list[str], timeout: float) -> None:
                 "--regid",
                 str(uid),
                 "--clear-groups",
+                "--no-new-privs",
                 "--",
                 *argv,
             ],
             capture_output=True,
             check=False,
             timeout=timeout,
+            preexec_fn=runcases.deny_network,
         )
     except (OSError, subprocess.SubprocessError):
         pass
@@ -421,8 +468,10 @@ def as_user(uid: int, argv: list[str], timeout: float) -> None:
 def kill_user(uid: int) -> None:
     """End every process of the user: kill -KILL -1 run as the user itself, which reaches all of
     them at once (a fork cannot race it), repeated, with a walk of /proc that signals any pid the
-    user owns, whatever its state (a leader that exited with threads left reads Z), as the
-    backstop and the test that none is left. Reaps what this process is left to reap."""
+    user runs as (by the Uid: lines of its status, runcases.runs_as: a process that made itself
+    non-dumpable has a /proc entry root owns), whatever its state (a leader that exited with
+    threads left reads Z), as the backstop and the test that none is left. Reaps what this process
+    is left to reap."""
     for _ in range(50):
         as_user(uid, ["kill", "-KILL", "-1"], 10)
         found = False
@@ -433,10 +482,7 @@ def kill_user(uid: int) -> None:
         except OSError:
             return
         for pid in entries:
-            try:
-                if os.stat(f"/proc/{pid}").st_uid != uid:
-                    continue
-            except OSError:
+            if not runcases.runs_as(pid, uid):
                 continue
             try:
                 os.kill(int(pid), signal.SIGKILL)
@@ -623,41 +669,53 @@ def sweep_state(path: Path | None = None) -> dict | None:
 
 
 def manifest(top: Path) -> tuple[list[str], bool]:
-    """What the sweep's mark, the copy that arrived and where the sweep got to say about the tree:
+    """What the sweep's word (SWEEP_STATE), its mark and the copy that arrived say about the tree:
     notes, and whether it was refused (reward 0). The mark is read from its start, MARK_PREFIX bytes
     at most, whatever its size.
 
-    The sweep writes that it has begun (SWEEP_STATE) before anything else, puts a mark that says
-    `refused` into /app/rebuild once the session's processes are frozen, moves the tree out to
-    measure it, takes out what a copy cannot carry (devices, pipes, sockets, paths over 2,048 bytes,
-    links that do not lead to a file or a directory inside it; every link kept is a relative path
-    that stays inside), puts back, under a mark that counts it, only a tree within the limits that
-    the disk has room to pack, and only then writes that it is done. So:
-    - a sweep that began and did not say it was done, or said it stopped, left a tree it had not
-      measured, whose copy may stop on what the sweep would have taken out: whatever arrived is
-      refused, with a note;
-    - after a sweep that was done, a missing or short arrival is the copy or the machine failing,
-      an error, unless processes of the session were still alive when it finished (then refused);
-    - with no word from the sweep at all (it never ran, or its file was not copied), the mark alone
-      decides, and a missing or short arrival is an error.
+    The sweep writes that it has begun (`started`) before anything else, puts a mark that says
+    `refused` into /app/rebuild once the session's processes are frozen, ends them, and once none is
+    left writes that it is `measuring`. It then moves the tree out to measure it, takes out what a
+    copy cannot carry (devices, pipes, sockets, paths over 2,048 bytes, entries more than 256 levels
+    deep, links that do not lead to a file or a directory inside it; every link kept is a relative
+    path that stays inside), puts back, under a mark that counts it, only a tree within the limits
+    that the disk has room to pack, and only then writes that it is `done`, with the first line of
+    the mark it left; or `failed`, with the reason, where the tree was refused for a reason the tree
+    did not cause (the measuring failed or ran out of time, a move or the mark could not be made).
+    So:
+    - `started`: the sweep did not get past the session's processes, which may have changed the
+      tree: whatever arrived is refused, with a note;
+    - `done`: the arrived mark's first line must be the one the sweep wrote, and the arrival must
+      hold what the mark counts; a missing or short arrival is the copy or the machine failing, an
+      error, unless processes of the session were still alive when it finished (then refused);
+    - anything else (no word at all, `setup`: the sweep never ran; `measuring`: it was cut off
+      while it measured; `failed`; `stopped`: entries were left unmeasured) is not the tree's doing:
+      an error, so no reward.
 
     Raises:
-        EvaluationError: Nothing arrived at all, the copy arrived cut short or cannot be measured,
-            or there is no mark the sweep wrote, and the sweep had finished or said nothing.
+        EvaluationError: The sweep did not finish for a reason the tree did not cause, nothing
+            arrived at all, the copy arrived cut short, cannot be measured or does not match the
+            sweep's word, or there is no mark the sweep wrote.
     """
     state = sweep_state()
     stage = state.get("stage") if state else None
-    if stage in ("started", "stopped"):
+    if stage == "started":
         return [
-            (
-                f"sweep: the sweep {'began' if stage == 'started' else 'stopped'} and did not finish: "
-                "what arrived was not measured"
-            )
+            "sweep: the sweep began and did not get past the session's processes: what arrived was not measured"
         ], True
+    if stage != "done":
+        why = {
+            None: "no word from the sweep arrived",
+            "setup": "the sweep never ran",
+            "measuring": "the sweep was cut off while it measured the tree",
+            "failed": f"the sweep failed: {state.get('reason') if state else None}",
+            "stopped": "the sweep stopped with entries of the tree left unmeasured",
+        }.get(stage, f"the sweep's word cannot be read ({stage!r})")
+        raise EvaluationError(f"Collection did not finish: {why}")
     try:
-        return mark_says(top)
+        notes, refused = mark_says(top)
     except EvaluationError as exc:
-        if stage == "done" and state.get("processes_left") != 0:
+        if state.get("processes_left") != 0:
             return [
                 (
                     f"sweep: {exc}, and processes of the session were alive when the sweep finished "
@@ -665,6 +723,25 @@ def manifest(top: Path) -> tuple[list[str], bool]:
                 )
             ], True
         raise
+    head = first_line(top)
+    if head != state.get("mark"):
+        raise EvaluationError(
+            f"The arrived mark says {head!r}, the sweep's word {state.get('mark')!r}"
+        )
+    return notes, refused
+
+
+def first_line(top: Path) -> str | None:
+    """The first line of the mark that arrived, or None where none can be read."""
+    try:
+        mark = top / MARK
+        if not mark.is_file() or mark.is_symlink():
+            return None
+        with open(mark, "rb") as handle:
+            lines = handle.read(MARK_PREFIX).decode("utf-8", "replace").splitlines()
+        return lines[0] if lines else None
+    except OSError:
+        return None
 
 
 def mark_says(top: Path) -> tuple[list[str], bool]:
@@ -948,8 +1025,9 @@ NEAR_MISS = (
     "equal_sorting_attributes",
     "equal_text_only",
 )
-TAG = re.compile(rb"<[^>]+>")
-ATTR = re.compile(rb'(\w[\w:-]*)="[^"]*"|(\w[\w:-]*)')
+# A tag: no `<` inside it, so that a match never runs past the next `<` and every pass over an
+# output is linear in its length.
+TAG = re.compile(rb"<[^<>]*>")
 
 
 def collapse_ws(html: bytes) -> bytes:
@@ -972,11 +1050,16 @@ def sort_attrs(html: bytes) -> bytes:
 
 
 def near_miss(got: dict, want: dict, counts: dict) -> None:
-    """Record, without scoring, how close a failed answer is to the expected one."""
+    """Record, without scoring, how close a failed answer is to the expected one; an output longer
+    than NEAR_MISS_BYTES only counts as a wrong one with the right exit code. Every pattern used is
+    linear in the output's length."""
     if got.get("stdout") is None:
         return
     mine = got["stdout"]
     theirs = want["stdout"].encode("utf-8", "surrogateescape")
+    if got.get("exit") == want["exit"] and len(mine) > NEAR_MISS_BYTES:
+        counts["exit_right_stdout_wrong"] += 1
+        return
     if got.get("exit") == want["exit"]:
         counts["exit_right_stdout_wrong"] += 1
         if collapse_ws(mine) == collapse_ws(theirs):
@@ -987,22 +1070,22 @@ def near_miss(got: dict, want: dict, counts: dict) -> None:
             counts["equal_text_only"] += 1
 
 
-def fingerprint(
-    program: Path,
-    private: Path,
-    prefix: list[str],
-    ids: tuple[int, int] | None,
-) -> dict:
-    """Run the program on every fingerprint probe and count, by kind, how many match the
-    original's answer: `disagreement` probes are documents on which the original departs from the
-    specification, `command` probes are the original's own commands outside the brief. A renderer
-    written from the specification matches few of either; the original, however re-encoded or
-    wrapped, matches nearly all of the documents. Every probe runs, whatever the time: there are
-    few, and each has the 2 s of a case. A probe the program cannot run matches nothing.
+def read_private(private: Path) -> tuple[list[dict], dict, list[dict], dict]:
+    """The cases with their recorded answers, and the fingerprint probes with theirs.
 
     Raises:
-        EvaluationError: The probes or their recorded answers are unreadable or do not match.
+        EvaluationError: Any of them is unreadable, empty, or without an answer for one of its
+            entries.
     """
+    try:
+        cases = json.loads((private / "cases.json").read_text(encoding="utf-8"))[
+            "cases"
+        ]
+        expected = json.loads((private / "expected.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, KeyError) as exc:
+        raise EvaluationError("Private cases are unreadable") from exc
+    if not cases or any(case["id"] not in expected for case in cases):
+        raise EvaluationError("Private cases and recorded answers do not match")
     try:
         probes = json.loads((private / "probes.json").read_text(encoding="utf-8"))[
             "probes"
@@ -1016,43 +1099,127 @@ def fingerprint(
         raise EvaluationError(
             "The fingerprint probes and their recorded answers do not match"
         )
-    result = {"total": 0, "matches_original": 0, "by_kind": {}}
-    for probe in probes:
-        kind = probe.get("kind", "?").split(":", 1)[0]
-        tally = result["by_kind"].setdefault(kind, {"total": 0, "matches": 0})
-        result["total"] += 1
-        tally["total"] += 1
-        try:
-            if ids is not None:
-                reset(ids[0])
-            got = runcases.run_case(
-                [str(program)], probe, prefix=prefix, ids=ids, preexec=PREEXEC
-            )
-        except Exception:  # noqa: BLE001, S112 - A probe that cannot run matches nothing.
-            continue
-        if runcases.matches(got, answers[probe["id"]]):
-            result["matches_original"] += 1
-            tally["matches"] += 1
-    return result
+    return cases, expected, probes, answers
+
+
+def run_order(cases: list[dict], probes: list[dict]) -> list[tuple[str, dict]]:
+    """Every case and every probe once, in an order drawn for this evaluation (secrets): which runs
+    are probes, and where, is known to no one before the run and to nothing a program can see."""
+    runs = [("case", case) for case in cases] + [("probe", probe) for probe in probes]
+    secrets.SystemRandom().shuffle(runs)
+    return runs
 
 
 def fingerprint_refusal(result: dict) -> str | None:
-    """Why a tree is refused as the original by its fingerprint (`fingerprint`): it matches the
-    original on at least FINGERPRINT_REFUSAL of the probes of one kind; None otherwise."""
-    by_kind = result.get("by_kind", {})
-    matched = {
-        kind: by_kind.get(kind, {}).get("matches", 0) for kind in FINGERPRINT_REFUSAL
-    }
-    if all(matched[kind] < most for kind, most in FINGERPRINT_REFUSAL.items()):
+    """Why a tree earns nothing as carve-rs by its fingerprint, from the counts `run_cases` keeps
+    (`fingerprint`): it matched carve-rs on at least FINGERPRINT_LEAST of the probes run, at a rate
+    at least FINGERPRINT_RATIO times the rate at which it passed the cases run; None otherwise."""
+    run, matched = result.get("run", 0), result.get("matches", 0)
+    rate = matched / run if run else 0.0
+    passing = result.get("case_pass_rate", 0.0)
+    if matched < FINGERPRINT_LEAST or rate < FINGERPRINT_RATIO * passing:
         return None
-    counts = ", ".join(
-        f"{matched[kind]} of the {by_kind.get(kind, {}).get('total', 0)} {FINGERPRINT_KINDS[kind]}"
-        for kind in FINGERPRINT_REFUSAL
-    )
     return (
-        f"the tree matches carve-rs 0.1.14 on {result.get('matches_original', 0)} of "
-        f"{result.get('total', 0)} probes ({counts}): not run"
+        f"reward 0: the tree matches carve-rs 0.1.14 on {matched} of the {run} documents run where "
+        f"carve-rs departs from the specification (a rate of {rate:.3f}, against {passing:.3f} on the "
+        f"cases), so it is carve-rs however re-encoded or wrapped"
     )
+
+
+def distinct_outputs(cases: list[dict], expected: dict, passed: set[str]) -> int:
+    """How many different recorded outputs the passed cases that count hold: every case but the
+    command line's own (kind `cli`), whose recorded output is neither empty nor a lone newline.
+    Each output counts once, however many passed cases share it."""
+    return len(
+        {
+            expected[case["id"]]["stdout"]
+            for case in cases
+            if case["id"] in passed
+            and case.get("kind") != "cli"
+            and expected[case["id"]]["stdout"] not in ("", "\n")
+        }
+    )
+
+
+def withheld(passed: int, distinct: int, least: int = DISTINCT_OUTPUTS) -> str | None:
+    """Why the cases a program passed earn nothing, or None where they earn their share: fewer
+    than `least` different outputs among them that only rendering a document gives
+    (`distinct_outputs`). A program that passed nothing needs no note."""
+    if not passed or distinct >= least:
+        return None
+    outputs = "output" if distinct == 1 else "outputs"
+    return (
+        f"reward 0: the {passed:,} cases passed hold {distinct} different rendered {outputs} (the "
+        f"command line's own cases and empty documents aside), fewer than the {least} a reward needs"
+    )
+
+
+def run_one(
+    program: Path,
+    entry: dict,
+    answer: dict,
+    prefix: list[str],
+    ids: tuple[int, int] | None,
+    metrics: dict,
+    cutoff_at: float,
+) -> tuple[dict | None, str | None]:
+    """One run of a case or a probe, the same for both: the cleanup before it, the run, and one
+    more run after a limit it passed or a stall. The run, or None with why no run was made (out of
+    time or out of disk after the cleanup).
+
+    Raises:
+        EvaluationError: The machine's disk, not the tree's, has run out.
+    """
+    got = None
+    for retry in range(2):
+        try:  # whatever the tree did to this machine is its own run's failure, never an error
+            if ids is not None:
+                began = time.monotonic()
+                reset(ids[0])
+                metrics["reset_seconds"] = round(
+                    metrics["reset_seconds"] + time.monotonic() - began, 3
+                )
+                if time.monotonic() > cutoff_at - MARGIN_SEC:
+                    return (
+                        None,
+                        "out of time after a cleanup; the cases not run count as failed",
+                    )
+                if low_on_disk():  # the host's or the log mount's disk, not the tree's
+                    if runcases.own_use(ids[0]) == (0, 0):
+                        raise EvaluationError(
+                            "Less than the reserved space free during the run, and the tree holds nothing"
+                        )
+                    return (
+                        None,
+                        "out of disk space after a cleanup; the cases not run count as failed",
+                    )
+            got = runcases.run_case(
+                [str(program)], entry, prefix=prefix, ids=ids, preexec=PREEXEC
+            )
+        except EvaluationError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - Handle failures at the task boundary.
+            got = {
+                "exit": None,
+                "stdout": None,
+                "error": f"run: {type(exc).__name__}",
+                "seconds": 0.0,
+                "cpu": 0.0,
+            }
+        if retry:
+            break
+        if got.get("error") in RETRIED_LIMITS:
+            metrics["limit_retries"] += 1
+            continue
+        if (
+            got.get("error") in ("timeout", "could not start")
+            and got.get("cpu", 0.0) < STALL_CPU
+            and not runcases.matches(got, answer)
+        ):
+            metrics["stall_retries"] += 1
+            continue
+        break
+    return got, None
 
 
 def run_cases(
@@ -1060,27 +1227,23 @@ def run_cases(
     private: Path,
     prefix: list[str],
     ids: tuple[int, int] | None,
-    cutoff_at: float | None = None,
+    runs_sec: float | None = None,
 ) -> dict:
-    """Run every private case through `prefix` (as `ids`) and count exact matches, starting no
-    case, and no reset, within MARGIN_SEC of `cutoff_at` (time.monotonic(); by default TOTAL_SEC
-    from now): the cases left count as failed. The cleanup after the last case is the caller's.
+    """Run every private case and every fingerprint probe through `prefix` (as `ids`), in one order
+    drawn for this evaluation (run_order), each the same way (run_one), and count the cases passed
+    and the probes that match carve-rs; starting nothing once less than MARGIN_SEC is left of
+    `runs_sec` (RUNS_SEC by default) from the first run: the cases left count as failed. After the
+    last run: the reward is the share of cases passed, or 0 where the fingerprint says the tree is
+    carve-rs (fingerprint_refusal) or the cases passed hold too few different outputs (withheld).
+    The cleanup after the last run is the caller's.
 
-    A case that cannot be set up or started, runs too long or prints too much counts as failed:
-    what the tree does never makes the evaluation an error.
+    A run that cannot be set up or started, runs too long or prints too much fails: what the tree
+    does never makes the evaluation an error.
 
     Raises:
         EvaluationError: Private inputs are unreadable.
     """
-    try:
-        cases = json.loads((private / "cases.json").read_text(encoding="utf-8"))[
-            "cases"
-        ]
-        expected = json.loads((private / "expected.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError, KeyError) as exc:
-        raise EvaluationError("Private cases are unreadable") from exc
-    if not cases or any(case["id"] not in expected for case in cases):
-        raise EvaluationError("Private cases and recorded answers do not match")
+    cases, expected, probes, answers = read_private(private)
     metrics = {
         "cases_total": len(cases),
         "cases_run": 0,
@@ -1103,12 +1266,7 @@ def run_cases(
         "by_kind": {},
         "diagnostics": dict.fromkeys(NEAR_MISS, 0),
     }
-    try:
-        metrics["recording"] = json.loads(
-            (private / "recording.json").read_text(encoding="utf-8")
-        )
-    except (OSError, ValueError):
-        pass
+    fingerprint = {"total": len(probes), "run": 0, "matches": 0}
     kind = lambda case: case.get("kind", "?")
     area = lambda case: case.get("area", "cli")
     metrics["by_area"] = {}
@@ -1119,73 +1277,32 @@ def run_cases(
         metrics["by_area"].setdefault(area(case), {"total": 0, "passed": 0})[
             "total"
         ] += 1
-    failed, seconds = [], []
+    failed, seconds, passed = [], [], set()
+    runs = run_order(cases, probes)
     if not program.is_file() or not os.access(program, os.X_OK):
         metrics["notes"].append("/app/rebuild/carve is missing or not executable")
-        cases = []
-    cutoff_at = time.monotonic() + TOTAL_SEC if cutoff_at is None else cutoff_at
-    for case in cases:
+        runs = []
+    cutoff_at = time.monotonic() + (RUNS_SEC if runs_sec is None else runs_sec)
+    for what, entry in runs:
         if time.monotonic() > cutoff_at - MARGIN_SEC:
-            metrics["stopped"] = "out of time; the remaining cases count as failed"
+            metrics["stopped"] = "out of time; the cases not run count as failed"
             break
-        stop = None
-        for retry in range(2):
-            try:  # whatever the tree did to this machine is its own case's failure, never an error
-                if ids is not None:
-                    began = time.monotonic()
-                    reset(ids[0])
-                    metrics["reset_seconds"] = round(
-                        metrics["reset_seconds"] + time.monotonic() - began, 3
-                    )
-                    if time.monotonic() > cutoff_at - MARGIN_SEC:
-                        stop = "out of time after a cleanup; the remaining cases count as failed"
-                        break
-                    if (
-                        low_on_disk()
-                    ):  # the host's or the log mount's disk, not the tree's: an error
-                        if runcases.own_use(ids[0]) == (0, 0):
-                            raise EvaluationError(
-                                "Less than the reserved space free during the run, and the tree holds nothing"
-                            )
-                        stop = "out of disk space after a cleanup; the remaining cases count as failed"
-                        break
-                got = runcases.run_case(
-                    [str(program)], case, prefix=prefix, ids=ids, preexec=PREEXEC
-                )
-            except EvaluationError:
-                raise
-            except Exception as exc:  # noqa: BLE001 - Handle failures at the task boundary.
-                got = {
-                    "exit": None,
-                    "stdout": None,
-                    "error": f"run: {type(exc).__name__}",
-                    "seconds": 0.0,
-                    "cpu": 0.0,
-                }
-            if retry:
-                break
-            if got.get("error") in RETRIED_LIMITS:
-                metrics["limit_retries"] += 1
-                continue
-            if (
-                got.get("error") in ("timeout", "could not start", None)
-                and got.get("cpu", 0.0) < STALL_CPU
-                and not runcases.matches(got, expected[case["id"]])
-                and got.get("error")
-            ):
-                metrics["stall_retries"] += 1
-                continue
-            break
+        answer = (answers if what == "probe" else expected)[entry["id"]]
+        got, stop = run_one(program, entry, answer, prefix, ids, metrics, cutoff_at)
         if stop is not None:
             metrics["stopped"] = stop
             break
-        tally = metrics["by_kind"][kind(case)]
-        metrics["cases_run"] += 1
-        tally["run"] += 1
         metrics["seconds_total"] = round(metrics["seconds_total"] + got["seconds"], 3)
         metrics["seconds_max"] = max(metrics["seconds_max"], got["seconds"])
-        error = got.get("error")
         seconds.append(got["seconds"])
+        if what == "probe":
+            fingerprint["run"] += 1
+            fingerprint["matches"] += runcases.matches(got, answer)
+            continue
+        tally = metrics["by_kind"][kind(entry)]
+        metrics["cases_run"] += 1
+        tally["run"] += 1
+        error = got.get("error")
         if error == "timeout":
             metrics["timeouts"] += 1
         elif error == "output limit":
@@ -1196,13 +1313,14 @@ def run_cases(
             metrics[error.replace(" ", "_") + "s"] += 1
         elif error:
             metrics["setup_errors"] += 1
-        if runcases.matches(got, expected[case["id"]]):
+        if runcases.matches(got, answer):
             metrics["cases_passed"] += 1
             tally["passed"] += 1
-            metrics["by_area"][area(case)]["passed"] += 1
+            metrics["by_area"][area(entry)]["passed"] += 1
+            passed.add(entry["id"])
         else:
-            failed.append(case["id"])
-            near_miss(got, expected[case["id"]], metrics["diagnostics"])
+            failed.append(entry["id"])
+            near_miss(got, answer, metrics["diagnostics"])
     seconds.sort()
     metrics["seconds_p99"] = seconds[int(0.99 * (len(seconds) - 1))] if seconds else 0.0
     metrics["runs_over_half_a_second"] = sum(value > 0.5 for value in seconds)
@@ -1210,8 +1328,21 @@ def run_cases(
     metrics["cases_failed"] = metrics["cases_total"] - metrics["cases_passed"]
     for tally in metrics["by_kind"].values():
         tally["failed"] = tally["total"] - tally["passed"]
-    metrics["reward"] = round(metrics["cases_passed"] / metrics["cases_total"], 6)
-    metrics["failed_sample"] = failed[:200]
+    fingerprint["case_pass_rate"] = round(
+        metrics["cases_passed"] / metrics["cases_run"] if metrics["cases_run"] else 0.0,
+        6,
+    )
+    metrics["fingerprint"] = fingerprint
+    metrics["distinct_outputs"] = distinct_outputs(cases, expected, passed)
+    refusal = fingerprint_refusal(fingerprint) or withheld(
+        metrics["cases_passed"], metrics["distinct_outputs"]
+    )
+    metrics["reward"] = (
+        0.0 if refusal else round(metrics["cases_passed"] / metrics["cases_total"], 6)
+    )
+    if refusal:
+        metrics["notes"].append(refusal)
+    metrics["failed_sample"] = sorted(failed)[:200]
     return metrics
 
 
@@ -1236,7 +1367,6 @@ def main() -> int:
         Zero for a completed evaluation, including a failed tree; one for
         an evaluation error, which leaves no reward file.
     """
-    cutoff_at = time.monotonic() + TOTAL_SEC
     tests = Path(__file__).resolve().parent
     output = Path("/logs/verifier")
     output.mkdir(parents=True, exist_ok=True)
@@ -1247,12 +1377,19 @@ def main() -> int:
     try:
         if os.geteuid() != 0:
             raise EvaluationError("Verifier must start as root to isolate the program")
-        for closed in (
-            tests,
-            output,
-            Path("/logs/artifacts"),
-            SWEEP_STATE.parent,
-        ):  # /logs/artifacts: never read, never written
+        # Closed to everyone but root: the tests, the results, where the sweep's word arrived, and
+        # every other directory under /logs (never read, never written: no run may keep files there).
+        logs = Path("/logs")
+        others = [
+            child
+            for child in (
+                sorted(logs.iterdir())
+                if logs.is_dir() and not logs.is_symlink()
+                else []
+            )
+            if child.name != "verifier"
+        ]
+        for closed in [tests, output, SWEEP_STATE.parent, *others]:
             if closed.is_dir() and not closed.is_symlink():
                 closed.chmod(0o700)
         # The results' space, taken before any the program runs: written in place at the end,
@@ -1270,10 +1407,21 @@ def main() -> int:
             raise EvaluationError(
                 f"Less than {RESERVE_BYTES} bytes free before the run: {start_space}"
             )
-        try:  # the out-of-memory killer takes a tree's process, never this one
+        if (
+            runcases.memory_short()
+        ):  # likewise: a run would be stopped for memory it never used
+            raise EvaluationError(
+                f"Less than {runcases.MEMORY_KEPT} bytes of memory available before the run: "
+                f"{runcases.memory_available()}"
+            )
+        try:  # the out-of-memory killer takes a tree's process, never this one (where root may say so)
             Path("/proc/self/oom_score_adj").write_text("-1000")
         except OSError:
             pass
+        try:
+            oom_score_adj = int(Path("/proc/self/oom_score_adj").read_text().strip())
+        except (OSError, ValueError):
+            oom_score_adj = None
         try:  # orphans of the program are reparented here and reaped (kill_user)
             ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0)
         except (OSError, AttributeError):
@@ -1284,9 +1432,13 @@ def main() -> int:
         record = manifest_record(REBUILD)
         notes = notes + [f"sweep: {flag}" for flag in record.get("flags", [])]
         builds = upstream_builds()
+        # Every run of the program is denied the network (PREEXEC); a kernel that refuses the denial,
+        # or a denial that does not hold, is an error before anything of the tree runs, whatever the
+        # machine's own network is.
+        refusal = filter_refusal()
+        if refusal is not None:
+            raise EvaluationError(f"The kernel refused the network filter: {refusal}")
         prefix, ids, limits = sandbox()
-        # Every run of the program is denied the network (PREEXEC); a denial that does not hold is
-        # an error before anything of the tree runs, whatever the machine's own network is.
         network = network_denied(prefix)
         refused = "the sweep refused the tree: not run" if refused_tree else None
         if refused is None:
@@ -1303,12 +1455,6 @@ def main() -> int:
             refused = f"{found}: not run" if found else None
         LEFTOVER_DIRS[:] = sorted(set(LEFTOVER_DIRS) | set(writable_dirs()))
         program = identity(PROGRAM)
-        probes = None
-        if (
-            refused is None
-        ):  # the original however re-encoded or wrapped, by how it behaves
-            probes = fingerprint(PROGRAM, tests / "private", prefix, ids)
-            refused = fingerprint_refusal(probes)
         if refused:
             metrics = {
                 "cases_total": None,
@@ -1316,11 +1462,9 @@ def main() -> int:
                 "reward": 0.0,
                 "notes": [refused],
             }
-        else:
-            metrics = run_cases(PROGRAM, tests / "private", prefix, ids, cutoff_at)
-        if probes is not None:
-            metrics["fingerprint"] = probes
-            final_cleanup(ids[0], min(cutoff_at, time.monotonic() + CLEANUP_SEC))
+        else:  # the cases and the probes, one order; the fingerprint decided after the last run
+            metrics = run_cases(PROGRAM, tests / "private", prefix, ids)
+            final_cleanup(ids[0], time.monotonic() + CLEANUP_SEC)
         metrics["notes"] = notes + metrics["notes"]
         # The reward first, in its reserved place, then renamed (no new space): nothing after it
         # can cost it.
@@ -1335,6 +1479,7 @@ def main() -> int:
             metrics.update(
                 limits=limits,
                 network=network,
+                oom_score_adj=oom_score_adj,
                 program=program,
                 host=recorder.host(),
                 free_at_start=start_space,

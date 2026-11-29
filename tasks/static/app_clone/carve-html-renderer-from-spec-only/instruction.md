@@ -39,8 +39,9 @@ fail on pages nobody touched. Write that renderer.
   repositories were not reviewed and are not here, although the documentation mentions them; they
   may not be brought in. Many of our pages hold customer and incident details, so neither they nor
   the HTML rendered from them leaves the production build, and we never ran carve-rs ourselves.
-  carve-rs 0.1.14 implements this specification; what its command line does beyond the
-  specification is described below.
+  carve-rs 0.1.14 implements this specification. Where its output and the specification's would
+  differ, the specification governs; what its command line does beyond the specification is
+  described below.
 - There is no network access. Python 3.12, Go, Rust (`rustc` and `cargo`) and gcc are installed,
   here and where your renderer will run, each with its standard library and nothing more; use
   whichever you prefer. No Carve library or tool is available.
@@ -49,8 +50,16 @@ fail on pages nobody touched. Write that renderer.
 
 Your implementation in `/app/rebuild`, with an executable `/app/rebuild/carve`. We install
 `/app/rebuild` on the build machines as one directory, so keep it under 2 GB (2,000,000,000 bytes)
-and 200,000 files, directories and links, with no file that has more than 1,000 hard links and no
-path inside it longer than 2,048 bytes.
+and 200,000 files, directories and links, with no file that has more than 1,000 hard links, no
+path inside it longer than 2,048 bytes and nothing more than 256 levels below its top. Every
+process you started is ended before the install; if one cannot be, nothing is installed. The
+install carries files, directories and links that stay inside the directory: it leaves out
+devices, pipes and sockets and whatever is past the path or depth limit, rewrites a link to
+somewhere else inside as a relative one, replaces a link to a file or directory outside with a copy
+of it while the disk has room for that twice over (and drops it otherwise), drops a link that leads
+nowhere, and keeps the names `.fsmaint` and `.fsmaint.json` at the top for itself. It installs
+nothing that is over these limits, or that the disk lacks the room to pack (its size, 4 KB for each
+entry and about 32 MB besides).
 
 - `carve [--safe] [--html] [FILE]` renders the Carve document FILE, or standard input when FILE
   is missing or `-`, to HTML on standard output and exits 0. The options may come before or
@@ -88,11 +97,14 @@ path inside it longer than 2,048 bytes.
   is still there for the next. Its environment holds only `PATH=/usr/local/bin:/usr/bin:/bin`,
   `LANG` and `LC_ALL` set to `C.UTF-8`, `TERM=dumb`, `NO_COLOR=1`, `HOME` and `TMPDIR`; its
   standard input and output are pipes, never a terminal, and its standard error is discarded. The
-  sandbox allows an 8 MB stack, at most 512 processes and threads, files of at most 256 MB and no
-  core files.
+  sandbox limits the main thread's stack to 8 MiB and allows at most 512 processes and threads,
+  1,024 open files per process, files of at most 256 MiB and no core files.
 - Each run finishes within 2 seconds, which is what our build gives one page, writes at most 1 MB
-  (1,000,000 bytes) to standard output, uses at most 4 GB of memory, and adds at most 1 GB and
-  100,000 files and directories to the disk; carve-rs took a few milliseconds per page.
+  (1,000,000 bytes) to standard output, uses at most 4 GiB of memory (pipe buffers and other
+  memory held for it included), and adds at most 1 GiB and 100,000 files, directories and links
+  to the disk; carve-rs took a few milliseconds per page. Our build renders its pages one after
+  another, and all of those runs together, with the sandbox's setup and cleanup between them, get
+  80 minutes: a page still waiting when they are up is not rendered.
 
 ## Completion
 

@@ -1,16 +1,21 @@
 """Record what the original, carve-rs 0.1.14, prints for each private case, and keep the steady cases.
 
-usage: python3 recorder.py record <program> <cases.json> <expected.json> [--keep <kept.json>] [--report <report.json>]
+usage: python3 recorder.py record <program> <cases.json> <expected.json> --expect-kept-ids <sha256>
+       [--keep <kept.json>] [--report <report.json>] [--probes <probes.json> --probes-out <answers.json>]
 
 Each case is run twice and a third time perturbed (another binary path, 4 KB of environment
 padding, a stack 256 KB smaller and one CPU), and kept if all three print the same and end the
 way a rendering ends (`crashed`), the first two used at most KEEP_CPU seconds of CPU and
 KEEP_SEC of wall time each, and the answer hashes to the digest the case carries
-(`answer_sha256`): a case this build answers otherwise is dropped (`differs`). Last, by rule and by
-id, `select` leaves out the cases whose input holds their answer, those beyond PAIR_SHARE with an
-answer many others share, and, while a dispatcher with no renderer in it passes more than
-FLOOR_SHARE of the cases, one of those. `--keep` writes the cases kept (with only the fields the
-runs read), `--report` how every run went and why cases were left out.
+(`answer_sha256`): a case this build answers otherwise is dropped (`differs`). A case whose two
+runs differ or take too long is run twice again before it is dropped, so that one stall of a busy
+builder drops nothing. Last, by rule and by id, `select` leaves out the cases whose input holds
+their answer, those beyond PAIR_SHARE with an answer many others share, and, while a dispatcher
+with no renderer in it passes more than FLOOR_SHARE of the cases, one of those. The ids kept must
+hash to the sha256 given (64 hex digits; anything else, or none, stops the build), and what that
+dispatcher passes must hold fewer than a third of verify.py's DISTINCT_OUTPUTS different outputs
+(FREE_DISTINCT). `--keep` writes the cases kept (with only the fields the runs read), `--report`
+how every run went and why cases were left out.
 """
 
 from __future__ import annotations
@@ -18,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import resource
 import shutil
 import sys
@@ -45,26 +51,21 @@ CRASH_MARKERS = (
 )
 PAIR_SHARE = 0.015  # cases kept with any one (stdout, exit code), the command line aside, at most
 FLOOR_SHARE = 0.05  # cases a dispatcher with no renderer passes (free_cases), at most
-LOOKUP_SHARE = (
-    0.05  # cases a program with the public corpus and no renderer passes, at most
-)
+# Different outputs among the cases that dispatcher passes that count (as verify.distinct_outputs
+# counts them), below this: a third of verify.py's DISTINCT_OUTPUTS (60).
+FREE_DISTINCT = 20
 QUOTE_LEN = 12  # an answer at least this long that the case's own input holds is free
-PERTURBED_ENV = {"CARVE_PERTURBED_PADDING": "p" * 4096}
-KEPT_FIELDS = (
-    "id",
-    "kind",
-    "area",
-    "argv",
-    "files",
-    "stdin",
-    "features",
-    "djot_exact",
-    "djot_normalized",
+RETRIES = (
+    2  # more pairs of runs for a case whose runs differed or took too long, at most
 )
+PERTURBED_ENV = {"CARVE_PERTURBED_PADDING": "p" * 4096}
+KEPT_FIELDS = ("id", "kind", "area", "argv", "files", "stdin")
+SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
 def digest(exit_code: int, stdout: bytes) -> str:
-    """The answer digest make_cases.answer_sha256 stores: the exit status, a newline, stdout's bytes."""
+    """The answer digest each case carries (`answer_sha256`): the exit status, a newline, then
+    the bytes of standard output."""
     return hashlib.sha256(f"{exit_code}\n".encode() + stdout).hexdigest()
 
 
@@ -223,7 +224,7 @@ def record(program: str, cases: list[dict]) -> tuple[list[dict], dict, dict]:
         "unsteady": [],
         "crashed": [],
         "differs": [],
-        "lookup": [],
+        "retried": [],
         "output_limit": [],
         "memory_limit": [],
         "disk_limit": [],
@@ -233,7 +234,13 @@ def record(program: str, cases: list[dict]) -> tuple[list[dict], dict, dict]:
     }
     elsewhere = relocated(program)
     for case in cases:
-        first, second = (run_case([program], case, keep_stderr=True) for _ in range(2))
+        for _ in range(1 + RETRIES):
+            first, second = (
+                run_case([program], case, keep_stderr=True) for _ in range(2)
+            )
+            if not timing_only(first, second):
+                break
+            report["retried"].append(case["id"])
         report["seconds"][case["id"]] = [first["seconds"], second["seconds"]]
         report["cpu"][case["id"]] = [first["cpu"], second["cpu"]]
         errors = {first.get("error"), second.get("error")} - {None}
@@ -258,25 +265,23 @@ def record(program: str, cases: list[dict]) -> tuple[list[dict], dict, dict]:
             and digest(first["exit"], first["stdout"]) != case["answer_sha256"]
         ):
             report["differs"].append(case["id"])
-        elif digest(first["exit"], first["stdout"]) in set(
-            case.get("lookup_sha256", [])
-        ):
-            report["lookup"].append(
-                case["id"]
-            )  # the corpus-lookup program would give this answer
         elif (
             max(first["seconds"], second["seconds"]) > KEEP_SEC
             or max(first["cpu"], second["cpu"]) > KEEP_CPU
         ):
             report["slow"].append(case["id"])
         else:
-            third = run_case(
-                [elsewhere],
-                case,
-                keep_stderr=True,
-                env=PERTURBED_ENV,
-                preexec=perturbed_limits,
-            )
+            for _ in range(1 + RETRIES):  # a stalled perturbed run is run again
+                third = run_case(
+                    [elsewhere],
+                    case,
+                    keep_stderr=True,
+                    env=PERTURBED_ENV,
+                    preexec=perturbed_limits,
+                )
+                if third.get("error") != "timeout":
+                    break
+                report["retried"].append(case["id"])
             if (third["exit"], third["stdout"]) != (first["exit"], first["stdout"]):
                 report["perturbed"].append(case["id"])
                 continue
@@ -296,10 +301,39 @@ def record(program: str, cases: list[dict]) -> tuple[list[dict], dict, dict]:
     return kept_fields, {case["id"]: outputs[case["id"]] for case in kept}, report
 
 
+def timing_only(first: dict, second: dict) -> bool:
+    """Whether a pair of runs of the same case would be dropped for its timing alone: a timeout, two
+    answers that differ, or more than KEEP_SEC of wall time or KEEP_CPU of CPU."""
+    if "timeout" in (first.get("error"), second.get("error")):
+        return True
+    if first.get("error") or second.get("error"):
+        return False
+    return (first["exit"], first["stdout"]) != (second["exit"], second["stdout"]) or (
+        max(first["seconds"], second["seconds"]) > KEEP_SEC
+        or max(first["cpu"], second["cpu"]) > KEEP_CPU
+    )
+
+
+def free_distinct(kept: list[dict], outputs: dict) -> int:
+    """The different outputs, among the cases a dispatcher with no renderer passes (free_cases),
+    of those that count toward a reward: no command-line case, and neither an empty output nor a
+    lone newline (verify.distinct_outputs)."""
+    free = {i for ids in free_cases(kept, outputs).values() for i in ids}
+    return len(
+        {
+            outputs[case["id"]]["stdout"]
+            for case in kept
+            if case["id"] in free
+            and case.get("kind") != "cli"
+            and outputs[case["id"]]["stdout"] not in ("", "\n")
+        }
+    )
+
+
 def record_probes(program: str, probes: list[dict]) -> dict:
-    """What the original prints for each fingerprint probe, run once (documents on which it departs
-    from the specification, and commands of its own outside the brief; a tree that matches enough
-    of them is refused as the original).
+    """What the original prints for each fingerprint probe, run once: documents on which it departs
+    from the specification (verify.py runs them among the cases; a tree that matches enough of
+    them, as often as it passes the cases, earns nothing).
 
     Raises:
         SystemExit: A probe got no answer: the image must not be built without all of them.
@@ -342,26 +376,33 @@ def main() -> None:
     report["kept_ids_sha256"] = hashlib.sha256(
         "\n".join(case["id"] for case in kept).encode()
     ).hexdigest()
-    lookup_share = len(report["lookup"]) / (len(kept) + len(report["lookup"]) or 1)
     if (
         len(report["unsteady"]) > 0.02 * len(cases)
         or len(report["crashed"]) > 0.02 * len(cases)
         or len(report["perturbed"]) > 0.02 * len(cases)
         or len(report["differs"]) > 0.02 * len(cases)
-        or lookup_share > LOOKUP_SHARE
         or len(kept) < 0.88 * len(cases)
     ):
         raise SystemExit(
             f"kept {len(kept)} of {len(cases)} cases: {len(report['unsteady'])} did not finish the same "
             f"way twice, {len(report['crashed'])} crashed, {len(report['perturbed'])} changed when "
             f"perturbed, {len(report['differs'])} answered otherwise than the checked answer, "
-            f"{len(report['lookup'])} ({lookup_share:.1%}) the corpus lookup gives, {len(report['slow'])} were slow"
+            f"{len(report['slow'])} were slow"
         )
-    if option("--expect-kept-ids") and report["kept_ids_sha256"] != option(
-        "--expect-kept-ids"
-    ):
+    wanted = (option("--expect-kept-ids") or "").strip()
+    if not SHA256.fullmatch(wanted):
         raise SystemExit(
-            f"kept-ids sha256 {report['kept_ids_sha256']} is not the accepted {option('--expect-kept-ids')}"
+            f"--expect-kept-ids must be the accepted sha256 of the kept ids, not {wanted!r}"
+        )
+    if report["kept_ids_sha256"] != wanted:
+        raise SystemExit(
+            f"kept-ids sha256 {report['kept_ids_sha256']} is not the accepted {wanted}"
+        )
+    report["free_distinct"] = free_distinct(kept, outputs)
+    if report["free_distinct"] >= FREE_DISTINCT:
+        raise SystemExit(
+            f"a dispatcher with no renderer passes cases with {report['free_distinct']} different "
+            f"outputs, at least {FREE_DISTINCT}"
         )
     Path(expected_path).write_text(json.dumps(outputs, sort_keys=True))
     if option("--keep"):
@@ -369,7 +410,8 @@ def main() -> None:
     if option("--report"):
         Path(option("--report")).write_text(json.dumps(report, sort_keys=True))
     print(
-        f"recorded {len(kept)} of {len(cases)} cases in {report['wall_seconds']} s ({len(report['slow'])} slow, "
+        f"recorded {len(kept)} of {len(cases)} cases on {report['host'].get('machine')} in "
+        f"{report['wall_seconds']} s ({len(report['retried'])} runs retried, {len(report['slow'])} slow, "
         f"{len(report['unsteady'])} unsteady, {len(report['crashed'])} crashed, {len(report['differs'])} differ, "
         f"{len(report['perturbed'])} perturbed, "
         + ", ".join(f"{len(ids)} {why}" for why, ids in report["dropped"].items())

@@ -2,10 +2,14 @@
 # Runs as root once the user's work has ended, before /app/rebuild is copied elsewhere. First it
 # writes, into a file of its own that is copied beside the tree, that the sweep has begun. Then it
 # stops every process of the user `dev`, puts a mark into /app/rebuild that says the tree is refused,
-# records and ends those processes; makes the tree copyable (links); moves the tree out of
-# /app/rebuild, measures and bounds it there, and moves it back under a mark that lists it only when
-# it is within the limits, no thread of `dev` is left alive and the disk has room to pack it. Only
-# once that mark is in place does the file beside the tree say the sweep finished. From the move out
+# records and ends those processes; once none is left, says in that file that it is measuring, and
+# gives back the room set aside at set-up and what `dev` left outside the tree (its files at the top
+# of /tmp, /var/tmp, /dev/shm and /dev/mqueue, and its System V IPC objects); makes the tree copyable
+# (links); moves the tree out of /app/rebuild, measures and bounds it there, and moves it back under
+# a mark that lists it only when it is within the limits, no thread of `dev` is left alive and the
+# disk has room to pack it. Only once a mark is in place does the file beside the tree say the sweep
+# finished; a refusal the tree did not cause (the measuring failing, a move or a mark that could not
+# be made) says the sweep failed instead. From the move out
 # until then /app/rebuild holds the refused mark and nothing unmeasured, unless the moving out is
 # cut off by its time limit (what was not moved then stays, and the sweep says it stopped); before
 # the move out it holds the tree under the refused mark, as the session left it but for what the
@@ -18,6 +22,10 @@
 LIMIT_ENTRIES=200000
 LIMIT_BYTES=2000000000
 WORK_LIMIT_SECONDS=43200   # the time the work is given, as in task.toml
+# Seconds between the start of the work as set-up stamps it and the agent's own start, at most: the
+# end bound of a turn that ran to its limit is the stamp plus the limit plus this, never before the
+# agent's own start plus its limit.
+START_SLACK_SECONDS=600
 STATE=/var/lib/fsmaint
 OUT="$STATE/out"   # copied beside the tree: where the sweep got to (sweep.json)
 PROBE="${FSMAINT_SWEEP_PROBE_SECONDS:-10}"     # each process listing or signal, at most
@@ -41,9 +49,9 @@ progress "{\"stage\": \"started\", \"started_at\": \"$started\"}"
 # task holds and does nothing. Each listing and each signal may take PROBE seconds.
 TASKS=$(cat <<'TASKS'
 import os, pwd, sys
-ignored, proc = set(sys.argv[1].split(",")), sys.argv[2]
+ignored, proc = {state.encode() for state in sys.argv[1].split(",")}, sys.argv[2]
 try:
-    uid = str(pwd.getpwnam("dev").pw_uid)
+    uid = str(pwd.getpwnam("dev").pw_uid).encode()
 except KeyError:
     print(0)
     raise SystemExit
@@ -57,12 +65,16 @@ for pid in os.listdir(proc):
         continue
     for tid in threads:
         try:
-            with open(f"{proc}/{pid}/task/{tid}/status") as handle:
-                fields = dict(line.split(":", 1) for line in handle.read().splitlines() if ":" in line)
-        except (OSError, ValueError):
+            with open(f"{proc}/{pid}/task/{tid}/status", "rb") as handle:
+                lines = handle.read().splitlines()
+        except OSError:
+            continue   # gone
+        fields = dict(line.split(b":", 1) for line in lines if b":" in line)
+        if b"Uid" not in fields:
+            count += 1   # a status that cannot be read as one counts as alive
             continue
-        state = (fields.get("State", "").split() or ["?"])[0]
-        if uid in fields.get("Uid", "").split() and state not in ignored:
+        state = (fields.get(b"State", b"").split() or [b"?"])[0]
+        if uid in fields[b"Uid"].split() and state not in ignored:
             count += 1
 print(count)
 TASKS
@@ -91,22 +103,19 @@ while alive T,t,Z,X; do
   as_dev kill -STOP -1
   sleep 0.05
 done
-# Give back the room and the spare inodes fsmaint-reserve set aside (after the freeze, so that the
-# processes of `dev` cannot take them), so however full the disk was left, the marks, the record and
-# a refusal can be written.
-rm -f "$STATE/room"
-rm -rf "$STATE/inodes"
-# Whatever was left under the mark's or the record's name is moved aside, or removed where it
-# cannot be moved, never followed.
+# Whatever was left under the mark's or the record's name (the install's own two names) is moved
+# aside, or removed where it cannot be moved, never followed; the measuring notes it.
 if [ -d /app/rebuild ] && [ ! -L /app/rebuild ]; then
   for name in .fsmaint .fsmaint.json; do
     if [ -e "/app/rebuild/$name" ] || [ -L "/app/rebuild/$name" ]; then
       aside=$(mktemp -d /app/.aside.XXXXXX) && mv -f "/app/rebuild/$name" "$aside/" || rm -rf -- "/app/rebuild/$name"
+      echo "$name" >> "$STATE/reserved"
     fi
   done
 fi
 # Before anything of the tree changes, the mark says it is refused; the measuring replaces that mark
-# only once the tree is measured and back in place.
+# only once the tree is measured and back in place. On a disk the session filled this may fail: the
+# file beside the tree then still says the sweep began, which refuses the tree all the same.
 /usr/bin/python3 -I - /app/rebuild "$STATE" <<'EOF'
 """Put a mark into /app/rebuild that says the tree is refused, before anything of the tree changes;
 the measuring replaces it. A /app/rebuild that is missing, a link or anything but a directory is
@@ -154,8 +163,11 @@ except KeyError:
 
 
 def status_of(path):
-    with open(path) as handle:
-        return dict(line.split(":", 1) for line in handle.read().splitlines() if ":" in line)
+    """A status file's fields, read as bytes and decoded field by field (a name need not be UTF-8)."""
+    with open(path, "rb") as handle:
+        lines = handle.read().splitlines()
+    return {key.decode(errors="backslashreplace"): value.decode(errors="backslashreplace")
+            for key, value in (line.split(b":", 1) for line in lines if b":" in line)}
 
 
 processes = []
@@ -202,8 +214,28 @@ while alive Z,X; do
 done
 left=$(tasks Z,X)
 ended=$(date +%s.%N)
-printf '{"freeze_passes": %s, "freeze_ran_out": %s, "kill_passes": %s, "kill_ran_out": %s, "processes_left": "%s"}\n' \
-  "$froze" "$freeze_out" "$passes" "$kill_out" "$left" > "$STATE/kill.json"
+# Once no process of `dev` is left, the sweep is measuring: from here on, a sweep cut off before it
+# says it finished is the machine's failure, not the session's.
+if [ "$left" = 0 ]; then
+  progress "{\"stage\": \"measuring\", \"started_at\": \"$started\", \"measuring_at\": \"$ended\"}"
+fi
+# Give back the room and the spare inodes fsmaint-reserve set aside (after the kill, so that no
+# process of `dev` can take them), and what `dev` left outside the tree, which nothing copies: its
+# System V IPC objects, and its entries at the top of the directories it could write to, never
+# following a link. However full the session left the disk, the marks, the record and the packing
+# of the tree then have room.
+before=$(df -Pk /tmp 2>/dev/null | awk 'NR == 2 {print $4}')
+rm -f "$STATE/room"
+rm -rf "$STATE/inodes"
+as_dev ipcrm --all
+for place in /tmp /var/tmp /dev/shm /dev/mqueue; do
+  if [ -d "$place" ] && [ ! -L "$place" ]; then
+    timeout 60 find "$place" -xdev -mindepth 1 -maxdepth 1 -user dev -exec rm -rf -- {} + >/dev/null 2>&1
+  fi
+done
+after=$(df -Pk /tmp 2>/dev/null | awk 'NR == 2 {print $4}')
+printf '{"freeze_passes": %s, "freeze_ran_out": %s, "kill_passes": %s, "kill_ran_out": %s, "processes_left": "%s", "free_kib_before_release": "%s", "free_kib_after_release": "%s"}\n' \
+  "$froze" "$freeze_out" "$passes" "$kill_out" "$left" "$before" "$after" > "$STATE/kill.json"
 # What the session left in /logs/artifacts, which is copied beside the tree and which nothing here
 # reads, is moved aside whole, now that no process of `dev` can add to it.
 timeout 60 /usr/bin/python3 -I - /logs/artifacts "$STATE" <<'EOF'
@@ -257,18 +289,19 @@ EOF
 # The end of the work, against which the link fixing and the measuring below flag what changed
 # later: for a turn that ran to its limit, the start of the work plus that limit; else this sweep's
 # own start.
-set -- $(/usr/bin/python3 -I - "$started" "$STATE/work-started" "$WORK_LIMIT_SECONDS" <<'EOF'
+set -- $(/usr/bin/python3 -I - "$started" "$STATE/work-started" "$WORK_LIMIT_SECONDS" "$START_SLACK_SECONDS" <<'EOF'
 import sys
 # The end bound:
-# - `limit`: the start of the work (written at set-up) plus the time the work is given, when this
-#   sweep began after it: the turn ran to its limit, and what its processes did after it, until they
-#   were stopped here, came after the end; nothing ends them at the limit itself;
+# - `limit`: the start of the work (written at set-up, just before the agent starts) plus the time
+#   the work is given plus the slack between that stamp and the agent's own start, when this sweep
+#   began after it: the turn ran to its limit, and what its processes did after it, until they were
+#   stopped here, came after the end; nothing ends them at the limit itself;
 # - else `start`: the start of this sweep, which precedes its own freeze.
 started = float(sys.argv[1])
 bound, origin = started, "start"
 try:
     with open(sys.argv[2]) as handle:
-        limit = float(handle.read().split()[0]) + float(sys.argv[3])
+        limit = float(handle.read().split()[0]) + float(sys.argv[3]) + float(sys.argv[4])
     if limit < started:
         bound, origin = limit, "limit"
 except (OSError, ValueError, IndexError):
@@ -462,7 +495,8 @@ exec /usr/bin/python3 -I - /app/rebuild "$LIMIT_ENTRIES" "$LIMIT_BYTES" "$notes"
 a new directory beside it, so that from then on /app/rebuild holds that mark and nothing unmeasured.
 The moved tree is walked by directory descriptor, never following a link. Whatever a copy would
 refuse or could not carry is taken out: a device, a pipe or a socket is removed; an entry whose path
-in the tree is longer than 2,048 bytes is moved out with everything below it; a link is removed
+in the tree is longer than 2,048 bytes, or that lies more than 256 levels below the top (a chain that
+deep could not be packed again by a recursive copy), is moved out with everything below it; a link is removed
 unless, read from where it stands in /app/rebuild, it leads through directories of the tree only
 (outside the tree, by name alone) to a file or a directory of the tree, and then it is rewritten as
 the shortest relative path to that, which resolves the same wherever the tree is unpacked. A file
@@ -476,21 +510,23 @@ in place of the refused one. The mark's first line is `listed` with the number o
 directories and links) and of bytes in its files (each file once, however many names it has), or
 `refused` with the reason on the next line; then up to 200 of the changes made, 32 KiB of them at
 most (the link fixing's first, read as JSON lines from the file named fourth on the command line,
-which is then removed), and how many more there are. A tree that cannot be moved out or back, or
-whose mark cannot be written, is refused too. The record (.fsmaint.json; for a refused tree, without
-the entries or left out where the disk has too little room) holds the changes (up to 4,000,000 bytes
-of them), this sweep's start and the end of its kill stage, how the freezing and the ending went
+which is then removed), and how many more there are. A tree that cannot be moved out or back, that
+the measuring fails on or does not finish in time, or whose mark cannot be written, is refused too,
+and since the tree did not cause it, the file beside the tree then says the sweep failed. The record
+(.fsmaint.json; for a refused tree, without the entries or left out where the disk has too little
+room; RECORD_BYTES at most, whatever the tree holds) holds the changes (up to 4,000,000 bytes of them), this sweep's start and the end of its kill stage, how the freezing and the ending went
 (kill.json in the state directory named fifth), the end bound and where it came from, the
 processes found frozen with their threads, how many passes of ending it took and how many threads
 were left alive, every copy a link became and every link refused, with where it came from and when
 that changed, every entry changed after the end bound, and every entry: its path, type, size,
 modification and change times (as its inode had them before this sweep moved any name of it), and a file's
 sha256 (within a byte limit). Last, the file beside the tree (out/sweep.json in the state directory)
-says where the sweep got to: `done` once /app/rebuild holds its mark, the record and a measured tree
-or none, `stopped` otherwise (entries left in /app/rebuild unmeasured because the moving out did not
-end or an entry could be neither moved nor removed, or its own mark not put in place); written in
+says where the sweep got to: `done` once /app/rebuild holds a mark (its own, or the refused one put
+in before), the record and a measured tree or none; `failed`, with the reason, for a refusal the
+tree did not cause; `stopped` otherwise (entries left in /app/rebuild unmeasured because the moving
+out did not end or an entry could be neither moved nor removed, or no mark in place); written in
 place, before 570 seconds have passed since the sweep's start, or not at all (it then still says the
-sweep began).
+sweep was measuring).
 """
 import hashlib
 import json
@@ -518,6 +554,9 @@ HASH_LIMIT = 2_000_000_000   # bytes hashed for the record, at most
 NOTE_BYTES = 4_000_000       # bytes of notes kept, at most
 MARK_NOTES, MARK_BYTES = 200, 32_768   # notes in the mark, at most, and their bytes
 PATH_BYTES = int(os.environ.get("FSMAINT_PATH_BYTES", 2048))   # bytes of a path in the tree, at most
+DEPTH = 256   # levels below the top an entry may lie, at most (a/b/c lies three levels below it)
+RECORD_BYTES = 56 << 20   # bytes of the record, at most: what the verifier reads (64 MiB) with room
+ITEMS = 10_000   # copies and refused copies kept in the record, at most (the rest only counted)
 SECONDS = 480   # everything here but its last writes ends this long after the sweep's start
 FINISH_BY = STARTED + SECONDS
 LAST_BY = STARTED + 570   # the mark's last rename and the word that the sweep finished, only before this
@@ -587,9 +626,13 @@ def set_aside(path):
         remove(path)
 
 
+class Fault(Exception):
+    """A refusal the tree did not cause: the sweep failed."""
+
+
 def in_time():
     if time.time() > FINISH_BY:
-        raise Refuse(f"it was not measured within {SECONDS} seconds")
+        raise Fault(f"it was not measured within {SECONDS} seconds")
 
 
 def progress(fields):
@@ -805,6 +848,10 @@ def walk(top):
                     move_out(name, fd, path, f"its path in /app/rebuild is longer than {PATH_BYTES:,} bytes")
                     moved_out += 1
                     continue
+                if path.count("/") + 1 > DEPTH:
+                    move_out(name, fd, path, f"it lies more than {DEPTH} levels below the top of /app/rebuild")
+                    moved_out += 1
+                    continue
                 kind = "link" if stat.S_ISLNK(info.st_mode) else "directory" if stat.S_ISDIR(info.st_mode) else "file"
                 item = {"path": path, "type": kind, "size": info.st_size, "mtime": round(mtime, 3), "ctime": round(ctime, 3)}
                 copied_here = in_copy or path in copied_paths
@@ -887,6 +934,12 @@ def fix_links(top):
         catalogue[:] = [item for item in catalogue if item["path"] not in removed]
 
 
+try:
+    with open(os.path.join(STATE, "reserved")) as handle:
+        for name in sorted(set(handle.read(4096).split())):
+            note(f"set aside {name}: the name is the install's own")
+except OSError:
+    pass
 copied_paths = {copy["path"] for copy in copies if isinstance(copy, dict) and isinstance(copy.get("path"), str)}
 try:
     with open(os.path.join(STATE, "work-started")) as handle:
@@ -895,6 +948,7 @@ except (OSError, ValueError, IndexError):
     work_started = None
 late_files = 0
 reason = REPLACED or unmoved
+fault = unmoved   # a refusal the tree did not cause: the sweep failed
 top = None
 try:
     if reason is None:
@@ -903,8 +957,10 @@ try:
         fix_links(top)
 except Refuse as refusal:
     reason = str(refusal)
+except Fault as failure:
+    reason = fault = str(failure)
 except Exception as exc:
-    reason = f"it could not be measured ({exc.__class__.__name__}: {exc})"
+    reason = fault = f"it could not be measured ({exc.__class__.__name__}: {exc})"
 finally:
     for descriptor in (top, aside_fd):
         if descriptor is not None:
@@ -913,14 +969,16 @@ processes, ending, logs_artifacts = (read_json(name) for name in ("procs.json", 
 
 
 def live_threads():
-    """How many threads of `dev` are alive (in any state but zombie or dead), as the shell's
-    listing counts them; None where /proc cannot be read."""
+    """The threads of `dev` alive (in any state but zombie or dead), as the shell's listing counts
+    them, status files read as bytes (a status that cannot be read as one counts as alive): how
+    many, and up to 50 of them with their process's command line; (None, []) where /proc cannot be
+    read."""
     try:
-        uid = str(pwd.getpwnam("dev").pw_uid)
+        uid = str(pwd.getpwnam("dev").pw_uid).encode()
         pids = [name for name in os.listdir(PROC) if name.isdigit()]
     except (KeyError, OSError):
-        return None
-    count = 0
+        return None, []
+    count, named = 0, []
     for pid in pids:
         try:
             threads = os.listdir(f"{PROC}/{pid}/task")
@@ -928,13 +986,25 @@ def live_threads():
             continue
         for tid in threads:
             try:
-                with open(f"{PROC}/{pid}/task/{tid}/status") as handle:
-                    fields = dict(line.split(":", 1) for line in handle.read().splitlines() if ":" in line)
-            except (OSError, ValueError):
+                with open(f"{PROC}/{pid}/task/{tid}/status", "rb") as handle:
+                    lines = handle.read().splitlines()
+            except OSError:
                 continue
-            if uid in fields.get("Uid", "").split() and (fields.get("State", "").split() or ["?"])[0] not in ("Z", "X"):
-                count += 1
-    return count
+            fields = dict(line.split(b":", 1) for line in lines if b":" in line)
+            state = (fields.get(b"State", b"").split() or [b"?"])[0]
+            if b"Uid" in fields and (uid not in fields[b"Uid"].split() or state in (b"Z", b"X")):
+                continue
+            count += 1
+            if len(named) < 50:
+                try:
+                    with open(f"{PROC}/{pid}/cmdline", "rb") as handle:
+                        command = handle.read(1000).replace(b"\0", b" ").strip()
+                except OSError:
+                    command = b""
+                named.append({"pid": int(pid), "tid": int(tid), "state": state.decode(errors="backslashreplace"),
+                              "name": fields.get(b"Name", b"").strip().decode(errors="backslashreplace"),
+                              "command": command.decode(errors="backslashreplace")})
+    return count, named
 
 
 # Entries changed after the end bound: the files the walk counted (outside the copies) and a copied
@@ -943,7 +1013,7 @@ def live_threads():
 late_entries = late_files + sum(1 for copy in copies if (copy.get("latest_ctime") or 0) > END_BOUND)
 # The threads of `dev`, listed again just before the tree is listed: one left alive could change it
 # while it is packed, so such a tree is refused.
-threads_left = live_threads() if reason is None else None
+threads_left, threads_named = live_threads() if reason is None else (None, [])
 if threads_left:
     reason = f"{threads_left} threads of the session were still alive after they were ended"
 
@@ -979,19 +1049,46 @@ def mark_text(lines):
     return ("\n".join(lines + shown + tail) + "\n").encode(errors="backslashreplace")
 
 
+ENTRIES_JSON = None   # the entries' part of the record, built once (entries_part)
+
+
+def entries_part(room):
+    """The entries as one JSON array of bytes, built once, of at most `room` bytes: as many entries
+    as fit, in the walk's order, and how many were left out."""
+    global ENTRIES_JSON
+    if ENTRIES_JSON is None:
+        parts, used, kept = [], 2, 0
+        for item in catalogue:
+            data = json.dumps(item, separators=(",", ":")).encode(errors="backslashreplace")
+            if used + len(data) + 1 > room:
+                break
+            parts.append(data)
+            used += len(data) + 1
+            kept += 1
+        ENTRIES_JSON = (b"[" + b",".join(parts) + b"]", len(catalogue) - kept)
+    return ENTRIES_JSON
+
+
 def record_of(lines, whole=True):
-    """The record as JSON bytes; without the entries and with only the mark's changes where `whole`
-    is false."""
-    return json.dumps(dict(
+    """The record as JSON bytes, at most RECORD_BYTES of them: everything but the entries first, then
+    as many entries as the bytes left allow (entries_part); without the entries and with only the
+    mark's changes where `whole` is false."""
+    head = json.dumps(dict(
         sweep_started_at=STARTED, kill_ended_at=ENDED, end_bound=END_BOUND, end_from=END_FROM,
         process_count=(processes or {}).get("process_count"), processes=(processes or {}).get("processes", []),
-        kill_passes=PASSES, processes_left=LEFT, threads_left=threads_left, ending=ending,
-        logs_artifacts=logs_artifacts, listed=lines[0], listing_complete=lines[0] != "refused" and hashed <= HASH_LIMIT,
-        copies=copies, refused_copies=refused, late_entries=late_entries, late_paths=late_paths,
+        kill_passes=PASSES, processes_left=LEFT, threads_left=threads_left, threads_named=threads_named,
+        ending=ending, logs_artifacts=logs_artifacts, listed=lines[0],
+        listing_complete=lines[0] != "refused" and hashed <= HASH_LIMIT,
+        copies=copies[:ITEMS], copies_count=len(copies), refused_copies=refused[:ITEMS],
+        refused_copies_count=len(refused), late_entries=late_entries, late_paths=late_paths,
         moved_out_long=moved_out, work_started=work_started,
         notes=notes if whole else notes[:MARK_NOTES], notes_left_out=notes_left_out,
-        free_bytes=free, free_inodes=inodes, pack_needs=need, entries=catalogue[:LIMIT_ENTRIES] if whole else [],
-        entries_left_out=0 if whole else len(catalogue)), separators=(",", ":")).encode(errors="backslashreplace")
+        free_bytes=free, free_inodes=inodes, pack_needs=need), separators=(",", ":")).encode(errors="backslashreplace")
+    if whole:
+        entries, left_out = entries_part(RECORD_BYTES - len(head) - 64)
+    else:
+        entries, left_out = b"[]", len(catalogue)
+    return head[:-1] + b',"entries":' + entries + b',"entries_left_out":' + str(left_out).encode() + b"}"
 
 
 lines = [f"listed {entries} {size}"] if reason is None else ["refused", f"{reason}: it was not copied"]
@@ -1002,7 +1099,6 @@ if reason is None:
     # copied: room for the bytes, a header and a long name per entry, the record twice (once on disk,
     # once in the tar) and the mark, then PACK_ROOM and PACK_INODES besides.
     need = size + 4096 * (entries + 2) + 2 * len(record) + 2 * MARK_BYTES
-    record = record_of(lines)
     if not room_for(need):
         reason = (f"the disk had {free} bytes and {inodes} inodes free, too few to pack it into {PACK_DIR} (about "
                   f"{need + PACK_ROOM:,} bytes and {PACK_INODES} inodes)")
@@ -1015,7 +1111,7 @@ if reason is None:
         write_new(NEXT, mark_text(lines))
         ready = True
     except OSError as exc:
-        reason = f"its mark could not be written ({exc.__class__.__name__})"
+        reason = fault = f"its mark could not be written ({exc.__class__.__name__})"
 if reason is None:
     try:   # back into /app/rebuild, under the refused mark until the last step
         stuck, cut = move_all(STAGED, TOP)
@@ -1025,7 +1121,7 @@ if reason is None:
             raise OSError("an entry stayed out")
         os.rmdir(STAGED)
     except OSError as exc:
-        reason = f"it could not be moved back ({exc})"
+        reason = fault = f"it could not be moved back ({exc})"
 if reason is not None:
     lines = ["refused", f"{reason}: it was not copied"]
     record = record_of(lines)
@@ -1058,10 +1154,16 @@ if ready and time.time() <= LAST_BY:
     except OSError as exc:
         print(f"the mark could not be put in place ({exc.__class__.__name__})", flush=True)
 if time.time() <= LAST_BY:
+    if fault is not None:
+        stage = "failed"
+    elif clean and (placed_mark or (lines[0] == "refused" and placed())):
+        stage = "done"
+    else:
+        stage = "stopped"
     try:
-        progress({"stage": "done" if clean and (placed_mark or lines[0] == "refused") else "stopped",
-                  "mark": lines[0], "processes_left": LEFT, "threads_left": threads_left, "ending": ending,
-                  "finished_at": time.time()})
+        progress({"stage": stage, "mark": lines[0] if placed_mark else ("refused" if placed() else None),
+                  "reason": (fault or reason or "")[:500] or None, "processes_left": LEFT, "threads_left": threads_left,
+                  "ending": ending, "finished_at": time.time()})
     except (OSError, ValueError) as exc:
         print(f"where the sweep got to could not be written ({exc.__class__.__name__})", flush=True)
 for line in lines[1:] + notes[:50]:
