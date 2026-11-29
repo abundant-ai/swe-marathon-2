@@ -139,6 +139,7 @@ def main() -> int:
     a = ap.parse_args()
     hits: list[dict] = []
     scan_text("instruction.md", (TASK / "instruction.md").read_text(), hits)
+    scan_text("HANDOVER.md", (TASK / "environment" / "HANDOVER.md").read_text(), hits)
     docs = TASK / "environment" / "docs"
     for path in sorted(docs.rglob("*")):
         rel = path.relative_to(TASK / "environment")

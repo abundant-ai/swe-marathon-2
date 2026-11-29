@@ -64,10 +64,12 @@ RUN groupadd --system dogwood-run \
 COPY cargo-config.toml /home/dev/.cargo/config.toml
 COPY --from=release --chown=root:dogwood-run --chmod=2711 /opt/dogwood-release /usr/local/bin/dogwood
 COPY docs/ /app/docs/
+COPY HANDOVER.md /app/HANDOVER.md
 COPY fsmaint/ /usr/local/lib/fsmaint/
 RUN chown -R dev:dev /home/dev /app/dogwood-rebuild \
     && cp /etc/ssl/certs/ca-certificates.crt /usr/local/lib/fsmaint/ca.pem \
-    && chown -R root:root /app/docs /usr/local/lib/fsmaint && chmod -R a+rX,go-w /app/docs \
+    && chown -R root:root /app/docs /app/HANDOVER.md /usr/local/lib/fsmaint && chmod -R a+rX,go-w /app/docs \
+    && chmod 0644 /app/HANDOVER.md \
     && chmod 0700 /usr/local/lib/fsmaint /usr/local/lib/fsmaint/* \
     && bad=$(for d in $(echo "$PATH" | tr : ' '); do \
            find -L "$d" -maxdepth 1 \( ! -user root -o -perm -o+w -o \( -perm -g+w ! -group root \) \) -print; \

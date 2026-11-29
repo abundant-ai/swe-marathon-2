@@ -31,6 +31,7 @@ def files() -> list[Path]:
     out = [
         TASK / "task.toml",
         TASK / "instruction.md",
+        TASK / "environment" / "HANDOVER.md",
         TASK / "environment" / "Dockerfile",
         TASK / "tests" / "Dockerfile",
         TASK / "tests" / "test.sh",
