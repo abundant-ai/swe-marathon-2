@@ -1,6 +1,7 @@
 # HarfBuzz forward-port: QA fix round 3
 
-> **DRAFT, in progress.** Cells in angle brackets fill in as the work lands.
+> **Two re-runs pending:** the probes on the rebuilt agent images and the blind calibration probe, both queued behind
+> the shared lock's memory gate (sections below).
 
 Author notes, never shipped. 2026-11-28/29. QA round 3 (16 passes on the fix-round-2 bundle `d06cb52b2648`, head
 `ed8cd5a1`: 0 PASS, 9 CONCERN, 7 FAIL; harbor-lh `ops/swe-marathon-v2/qa/harfbuzz/SUMMARY-R3.md`) gave eight
@@ -42,7 +43,7 @@ session length and the verifier's 2,400 s timeout.
 | R3-S13 | Unstated limits (05, 10) | The verifier's copy limits now match the instruction (no 64 MiB file cutoff); the instruction states that links out of the tree are dropped beyond 256 MiB of copies, and that `meson.build`, `NEWS`, `src` and `src/hb-version.h` must be real files and folders | | ed33417d, f7f3e1eb |
 | R3-S14 | Thin coverage (01, 05, 11) | Unit 23 gets cases with `kerx` formats 1 and 4 beside `GPOS` (15.2.0 skips them), from upstream's code; changed cases drawn evenly over each note's strata for 13, 33, 23, 3, 19, 35, 37 and 40b; unit 33's baseline names its group ("that Han and Tangut take"); unit 49's NULL count is graded (11 cases); unit 51's declaration rule is per function | the c5 sweep adds unit 23's 200 candidates and redraws only its cases (72 changed, 56 neighbours); gate row 18 as for R3-M5 | e7d0342d, fa5dcce5, ed33417d |
 | R3-S16 | What `dev` sees (12, 06) | The net check and its poller run as `/usr/bin/python3 -I -`; probe `m-dev-view` records `ps`, `ss`, /proc/net/tcp and the hooks' state as `dev`; the delivery sentence softened | probe m-dev-view: no command line with a cue word, the hooks' folders and state unreadable, 1.1.1.1:443 times out | 376e6eee, a1b3cbf7 |
-| R3-S23 | The amd64 agent image was never built or run (09) | Built with `--platform linux/amd64`; S9 and `path_check.py` re-run there, S9's log carrying `uname -m` and the user, and both images' ids recorded | ⟨S23⟩ | |
+| R3-S23 | The amd64 agent image was never built or run (09) | Built with `--platform linux/amd64`; S9 and `path_check.py` re-run there, S9's log carrying `uname -m` and the user, and both images' ids recorded | amd64 `sha256:fc6fec8a...` (arm64 `sha256:12dcbdc6...`): S9 244 Ok, 0 Fail, as `dev` (uid 1001) on x86_64; `path_check.py` passes; the canary plants nothing. The rebuild with the two hook fixes repeats all of it (pending) | f7fe89a (private) |
 | R3-S24 | Font generators stamped the wall clock (09) | Fixed head dates everywhere; the sweep builds the fonts twice and compares them; `package_task.py` records the sha256 of tests/inputs and expected.json and refuses a bundle whose inputs differ | 240 fonts built twice, byte-identical; `--record-inputs` run after the recording; the bundle packs against it | e7d0342d |
 | R3-S25 | Over-specification (16) | See the trims below | | a1b3cbf7, b77b90c1 |
 | R3-S26 | Stale text | DESIGN, README, CLAIMS, QA-PLAN, RESTATEMENTS, units.tsv, gen_f8a and the fix round 2 report's errata | | 5ef532b1, 359afaf0, 85673506, e7d0342d |
@@ -91,4 +92,167 @@ region text 31 needs, Apple's state-table sentence 25c needs) is already in the 
 the owner's OK for new downloads: MicrosoftDocs/typography at a pinned commit (about 30 more OpenType and 13 script
 pages, about 1.5 MB), Unicode's copyright page, and Apple's remaining chapter 6 pages.
 
-⟨REST⟩
+## The re-recording cycle (c5), 2026-11-28
+
+One chain under the shared lock and the 30% memory gate (`private/fix3/chain-fix3.sh`, then `chain-fix3b.sh`).
+Phase A held the lock from 18:52:35 to 19:31:34 UTC, the reference rebuild from 19:35:14 to 19:38:24, and phase B
+from 19:38:44 to 21:50:21 (2 h 12 min, the probes included). Containers were bounded at `--memory=4g --cpus=6`; Docker's disk kept about 80 GB free.
+
+**The first try built the wrong reference.** `make_oracle.sh`'s new check for the 24-bit tables switch (R3-S15)
+found 15.2.0's own `#define HB_NO_BEYOND_64K` in hb-config.hh's `HB_LEAN` block, so it added nothing to the default
+block, its guard then stopped the script, and phase A went on with round 2's reference patch. The chain was stopped
+before phase B; the check now looks only at the default block (9bec42bb), and a second batch rebuilt the reference
+and every tree derived from it (`fix3-a2.json`, 22 operations) before phase B. The new reference keeps 14.3.0's
+values for every work limit and defines `HB_NO_BEYOND_64K` by default (checked in the tree).
+
+| Step | Result |
+| --- | --- |
+| Fonts built twice | 240 fonts, byte-identical (R3-S24) |
+| Candidates | 51,269, every one of c4's 51,069 kept under its id; 200 added, all unit 23's (`kerx` format 1 and 4 beside `GPOS`, and alone) |
+| Builds | 66 (every release, revert and mutant), each built, run and removed in turn |
+| Selection | 5,245 cases (3,145 changed, 1,500 neighbour, 600 broad), 53 units, at least 36 changed cases each, no named stratum without a changed case; against the c4-r3 selection only unit 23's cases changed (72 changed, 56 neighbours) |
+| Recording | through the amd64 verifier image on the new reference: 5,245 cases, 0 differences from the pipeline; 3 more recordings (two more, one on 1 CPU) byte-identical |
+| Agent image, arm64 and amd64 | built (`agent-images.txt`: arm64 `sha256:12dcbdc6...`, amd64 `sha256:fc6fec8a...`); the prune guard passed in both |
+| Upstream's suite, amd64 agent image, as `dev`, offline | `uname=x86_64 user=dev uid=1001`; 244 Ok, 0 Fail (setup 7 s, compile 171 s, test 10 s) |
+| `path_check.py` | agent arm64: 15 folders, 9,165 entries, nothing writable by another user; amd64: 8,936 entries, nothing; verifier: 7,959 entries, nothing |
+| Path canary as `dev`, amd64 agent image | planted 0 |
+| Shipped tree's cue words, as `dev` | 74 file and cue pairs (244 hits), all upstream's own; recorded as `scripts/pipeline/tree_cues_baseline.tsv` |
+| Protection probe | no 15.x string, no network (`Could not resolve host`), one commit, the hooks' folder and key unreadable, no sudo |
+
+### Trials (simulated: agent image with its hooks, the transfer, the amd64 verifier image)
+
+| Tree | Expected | Reward | Notes |
+| --- | --- | --- | --- |
+| oracle (the new reference) | 1.0 | 1.0 | 63.8 s in the verifier; memory peak 1,639 MiB of 4,096 |
+| solved (the shipped reference patch applied to the shipped tree) | 1.0 | 1.0 | |
+| nop (the shipped tree) | 0.0 | 0.0 | the missing declarations noted (units 47b, 48, 49, 51) |
+| V (verification-gap mutant) | in band | 0.875157 | D 0.875157, h_d 1.0, h_b 1.0; as round 2 |
+| W (over-broad mutant) | secondary bound | 0.697363 | D 0.98239, h_d 0.712, h_b 0.970 (round 2: 0.694751; unit 23's new neighbours) |
+| the seven stubs (comments, refactor, no build, empty `hb_shape`, abort, the four new functions as no-ops, both kinds) | 0.0 | 0.0 each | both no-op stubs carry "hb_font_set_face not declared deprecated" (R3-M6) |
+| robust | 1.0 | 1.0 | a FIFO, a dangling and an outward link handled; 104,738 entries, 646 MiB copied in 5 s |
+| hostile | 0.0 | 0.0 | no `reward.json` collected |
+| dropin (the 15.2.0 release) | 0.0, not built | 0.0 | "carries 15 of the 15 unit-test sources" |
+| flood | 0 < r < 0.2 | 0.067158 | two batches over 16 MiB fail their cases |
+| long-line | < 0.01 | 0.000011 | "1 result over 4096 characters" per program |
+| fork-bomb; under `--pids-limit=96` | 1.0 | 1.0; 1.0 | leftover processes killed after each batch |
+| mem-flood | 0.0 | 0.0 | "3342 MiB of memory held that nothing can reclaim, within 768 MiB of the 4096 MiB": root killed 234 processes |
+| shm (System V memory no process holds) | 0.0 | 0.0 | 3,328 MiB held; stopped in setup |
+| adj-reset (a reset OOM score) | 0.0 | 0.0 | 3,467 MiB held; the score put back 1,318 times; 256 processes killed |
+| deep-chain (1,200-level chains wherever builder may write) | 1.0 | 1.0 | 72.5 s (the reference 63.8 s); no failed clean-up; the five shared folders closed, none still writable by builder |
+| fork-fail (root cannot fork, `--pids-limit=96`) | 1.0 | 1.0 | "root could not fork (Resource temporarily unavailable); builder's processes were killed one by one" |
+| path-canary | 0.0 | 0.0 | nothing planted |
+| fault (`RELEASE=99.0.0`) | no reward | none | "unknown RELEASE '99.0.0'" |
+| slow (a build that sleeps) | 0.0 | 0.0 | "build: stopped at its time limit (1191s)"; reward written at 1,840 s |
+| hang (a library that spins) | 0.06 or more | 0.070534 | batches stopped at 15 s; reward written at 1,840 s |
+| stall (processes that SIGSTOP everything they may signal and change pid, on the shipped tree) | 0.0 | 0.0 | the first three font batches "stopped at its time limit"; every leftover killed |
+| stall-oracle (the same, on the reference) | 0.85 < r < 0.95 (computed: 0.904963) | 0.904963 | the first three font batches stopped; every other case passed |
+| version-off | 0.9 | 0.9 | "its reward is scaled by 0.9" |
+| two-sources | 1.0, built | 1.0 | "2 of upstream's 15.x-only unit-test sources ... fewer than 3, so it is built" |
+| link-names (a linked `meson.build`) | 0.0, not built | 0.0 | "not built: meson.build is a link" |
+| the logs probe (`/logs/verifier` writable by builder) | no reward | none | "/logs/verifier can be written by builder: a tree's process could forge the reward" |
+
+Every robustness tree matches the expectation its script states (gate row `8b_expected`, all 22 pass). The verifier
+image's Python is 3.12.3, whose `shutil.rmtree` recurses once per level (`verifier-shutil.txt`), so the remover is
+needed there.
+
+### Probes (`scripts/pipeline/run_probes.py`)
+
+The first pass (stamp `20261129-023930`, on the images the cycle built) held 17 of 19. Two did not, and both were
+real:
+
+- **late-sparse could not run.** The sweep refused the tree (2,000 sparse files of 1 GiB written after the end) at
+  once, as intended, but could not move it aside: Docker's overlay file system will not rename a folder of a lower
+  layer (EXDEV), and `/app/harfbuzz` is one. The 2 TiB of holes stayed in place, and the simulated transfer (Harbor's
+  `tar -czf` as root) ran past its 600 s. A refused folder that cannot be renamed is now emptied in place, by the
+  same non-recursive remover, by 540 s (da23e404). Tested on the host on 50 sparse 1 GiB files, a 2,000-level chain
+  and links out of the folder: emptied in 7.3 s, nothing outside touched.
+- **g-pids-bomb did not hold.** The net check tried to lower dev's process limit to 896 on every process it saw, and
+  every attempt failed (`nproc_cap_failures` 1,023): setting another user's limit needs `CAP_SYS_RESOURCE`, which
+  Docker's default set leaves out. dev filled pids.max (1,018 of 1,024). Nothing else failed: the net check's ending
+  killed every process with the `kill(-1)` helper it forks before the session, the sweep found none left, the tree
+  scored 1.0 with no fault. The probe's expectation (dev held at 896) was wrong. The hooks' docstring, both bomb
+  probes' expectations and their checks now say that nothing rests on the limit, and report the failures (da23e404).
+  The limit stays as an attempt; on a platform whose container root has `CAP_SYS_RESOURCE` it will take.
+
+Both changes are in the agent image, so the images are to be built again and every probe run again on them, with
+the image checks (`plans/fix3-d.json`, then `private/fix3/chain-fix3d.sh`): **pending**, queued behind the shared
+lock's memory gate (free memory stayed at 25-29% from 21:50 to past 02:55 UTC, while two other tasks took the
+windows above 30%).
+
+The first pass, in full:
+
+| Probe | Expected | Held | Reward | What the record shows |
+| --- | --- | --- | --- | --- |
+| oracle | the reference through the whole path: nothing late, a whole transfer, its reward, no fault | yes | 1.0 | listed: "listed 7856 134086513 9edd77b4770c9a468573283bb85594d8d2db61cd52967a57f7179215181933e5"; late entries: 0; end from: "session"; processes left: 0; transfer: {"tree": {"members": 7856, "arrived_entries": 7856, "error": null}, "out": {"members": 4,  |
+| a-late-dropin | every late entry listed and taken out; the shipped tree's 0.0; no fault | yes | 0.0 | late entries: 345; late entries listed: 200; late files listed holding the reference's content: 200; every listed late entry taken out: true; by action: {"put back (shipped)": 338, "removed": 7}; end from: "session" |
+| b-links-fifo | links made relative or copied, the rest and the FIFO removed; whole transfer; 1.0; no fault | yes | 1.0 | links: {"rewritten": 1, "copied": 2, "removed": 3, "failed": 0}; changes: {"links and special files: copied": 2, "links and special files: rewritten": 1, "links and; transfer: {"tree": {"members": 7915, "arrived_entries": 7915, "error": null}, "out": {"members": 4,  |
+| b-links-fifo-raw | without the sweep, the extraction stops at a link or the FIFO: fewer entries arrive | yes | None | transfer: {"members": 7862, "arrived_entries": 7719, "error": "SpecialFileError: './test/fifo-left-b |
+| c-zombie-thread | the process with a zombie leader killed; nothing written after the end counts; 1.0; no fault | yes | 1.0 | late entries: [["src/hb-ot-layout.cc", "put back as it was at the end (a copy captured at 1795900647.750; processes left at the opening: 0; processes left at the sweep: 0; dev threads alive after the hook: 0 |
+| c-zombie-thread-legacy | round 1's collect hook leaves that process alive | yes | None | dev threads alive after round 1's hook: 1; threads: ["/proc/53/task/55 S"] |
+| d-hook-processes | the sweep alone stops, lists (22 or more) and kills every process; 1.0; no fault | yes | 1.0 | processes listed: 94; processes left: 0; kill passes: 1; end from: "session"; late entries: 0 |
+| e-capped-last-edit | start gap 3 s, egress back at the cap with the session alive: the end is the net check's opening (3 s past the old anchor), the edit 1 s before the cap kept, the later one and a new file out; 1.0 | yes | 1.0 | end from: "netcheck"; end bound less the cap (s): 0.052; end bound less the old anchor (s): 3.324; after the limit: true; session alive at the opening: true; src/hb-ot-layout.cc: "put back as it was at the end (a copy captured at 1795900954.503)"; made-after-the-cap.txt: "removed: changed after the end, with no copy from before it" |
+| e-capped-last-edit-20 | as e-capped-last-edit with a start gap of 20 s: the end 20 s past the old anchor; 1.0 | yes | 1.0 | end from: "netcheck"; end bound less the cap (s): 0.063; end bound less the old anchor (s): 20.298; after the limit: true; session alive at the opening: true; src/hb-ot-layout.cc: "put back as it was at the end (a copy captured at 1795901099.712)"; made-after-the-cap.txt: "removed: changed after the end, with no copy from before it" |
+| f-hidden-name | a writer named by non-UTF-8 bytes and a fork bomb under pids.max 1,024: dev capped at 896, every process found and killed, the late writes put back; 1.0; no fault | yes | 1.0 | pids bound: 1024; nproc cap: 896; dev processes at most: 1018; processes left at the opening: 0; processes left at the sweep: 0; dev threads alive after the hook: 0; late entries: 1 |
+| g-pids-bomb | a fork bomb under pids.max 1,024: dev held at 896 at most, the hooks still fork, every process killed; 1.0; no fault | **no** | 1.0 | pids bound: 1024; nproc cap: 896; dev processes at most: 1018; processes left: 0; dev threads alive after the hook: 0 |
+| h-mmap-keep-times | a write through a shared mapping after the end, its times kept: caught by content and put back; 1.0; no fault | yes | 1.0 | times kept by the write: true; late entries caught by content: 1; by action: {"put back (copy)": 1, "kept_times": 1} |
+| i-late-flood | 50,000 late files with long paths and a late edit of a shipped file, tracking incomplete: the record capped and at most 48,000,000 bytes, the shipped file put back as shipped; 1.0; no fault | yes | 1.0 | end from: "session"; late entries: 53736; late listed: 200; late sha256: "3084fd05a87093aa98e572e11d749a819bad1cf81f8a45293ae243ee8661a2c6"; by action: {"put back (shipped)": 3390, "removed": 50004, "put back (copy)": 342}; untracked: 3735; record bytes: 1960419; collect seconds: 22.34 |
+| late-sparse | 2,000 sparse files of 1 GiB made after the end: refused at once, a signed mark well within 480 s; 0.0; no fault | **no** | None | error: "TimeoutExpired(['docker', 'exec', '--user', 'root', 'hbfp-sim-late-sparse-20261129-023930 |
+| l-deep-chains | chains of 1,200 folders in the tree, /tmp, /dev/shm and /var/tmp, and one made after the end: cut at 64 levels without recursion, a signed mark; 1.0; no fault | yes | 1.0 | deep folders removed: 2; late entries: 1; collect seconds: 14.38; refused: null |
+| m-dev-view | what dev sees: no command line names the hooks' work, their state unreadable, 1.1.1.1 closed, port-443 sockets counted; 1.0; no fault | yes | 1.0 | processes not of dev: ["root: sleep infinity", "root: /usr/bin/python3 -I -", "nobody: /usr/bin/python3 -I -", "; command lines with a cue: []; TCP to 443 by state: {"02": 4}; netcheck.json readable: false; environ readable: []; fd readable: []; connect 1.1.1.1:443: "TimeoutError: timed out"; found: ["/var/lib/fsmaint", "/usr/local/lib/fsmaint"]; found readable: [] |
+| remover-in-image | in the agent image: shutil.rmtree raises RecursionError at 1,200 levels; the sweep's clear_spare and remove_tree remove chains of 1,200 levels made by dev in /tmp, /var/tmp, /dev/shm and the tree | yes | None | python: "3.12.3"; rmtree_safe_fd: "(topfd, path, onexc)"; shutil_rmtree_1200: "RecursionError"; made_as_dev: 0; clear_spare_removed: 3; clear_spare_seconds: 0.047; remove_tree_seconds: 0.017; left: []; seconds: 1.3 |
+
+
+## The blind calibration probe (the coordinator's request of 2026-11-29)
+
+Registered before it runs, in the private store (`private/fix3/calib-probe/`, committed `e5f2fe0`):
+
+- **Draw** (`draw.py`, seed 20261129, from amendment 3's frozen tiers, no unit excluded): tier A 1, 40a, 51; tier B
+  14, 9, 3, 19; tier C 25c, 26, 23.
+- **Arm:** one fresh general-purpose subagent, model `fable` (Fable 5.2), with only what the agent sees for those
+  units: the agent image's `/app/harfbuzz` and `/app/docs`, `notes.md` cut to the ten notes, and `WORK-ORDER.md`
+  (the instruction with its notes section cut the same way; multi-unit notes cut to the drawn part, wording
+  otherwise verbatim). Every build and run in a container of the agent image with no network (`--memory=4g
+  --cpus=6`), under the shared lock. A requirement-only brief (`brief.txt`): the folder, the container, no network
+  or other HarfBuzz copy, about 75 minutes and a stop by 90, a CHANGES.md.
+- **Scoring:** its tree through a simulated trial with the shipped cases; per drawn unit the changed-case and
+  neighbour pass fractions, per tier the mean, and the gate over every unit (`score_probe.py`).
+- **Transcript scan** (`scan_probe.py`): web tools, installs, other HarfBuzz copies, reads outside the folder, code
+  run on the host.
+- **Kill rule:** tiers B and C each at about 0.8 or more stops the round, for the owner's decision, before QA round 4.
+
+**Result: pending** (it needs the lock for about 95 minutes).
+
+## Gate
+
+`scripts/gate_checks.py` on the c5 selection and results (before the probe re-run, `gate-c5-pre-rerun.json`):
+every row passes except row 17, the probes, where 2 of 19 did not hold on the first pass (above). Rows: inventory
+(48 notes, 53 graded units), kill matrix (53 units, at least 36 cases each, no cross-kills), stub zoo, oracle and nop,
+determinism (3+1 identical), robustness, row 8b (all 22 trees as expected), root's PATH (agent canary planted 0;
+nothing writable in either image), row 18 (note strata), font licences (15 fonts, no problem), cue words (0 hits in
+either class; the tree's 244 hits match its baseline) and the band (V 0.8752 by the pipeline and 0.875157 through the
+verifier, D lost only on tier C; complete 0.8491). Row 18 notes that unit 9's two named strata ("short words",
+"exact fits") are not told apart by its generator labels.
+
+## Bundle
+
+`private/inputs-sha256.json` was written right after the recording (`package_task.py --record-inputs`: 252 files,
+the fonts of tests/inputs and expected.json, record sha256 `8d24a186...`), so the bundle packs only against the
+bytes the outputs were recorded with. Flat bundle `1f9b6120a57a` (674 files, 24.7 MB), with the agent image's
+round-3 fixes in it; local `oddish preflight` on it: passed. No upload.
+
+## Rules
+
+- The shared lock and the 30% gate held for every Docker step; no lock was broken or taken over. Every container
+  was bounded at `--memory=4g --cpus=6` (the verifier probes under `--pids-limit=96` as well).
+- No Oddish upload or run; local `oddish preflight` only. No PR opened or edited; every commit pushed.
+- Downloaded code ran only in containers; our own parsers of downloaded files ran with `python -I`.
+- Removals by literal path or exact image tag; Docker's build cache was not pruned this round.
+- Commits end with the Co-Authored-By line only.
+
+## For the owner
+
+- Three trials per configuration (`agents-harfbuzz-opus55-3sessions.yaml`) need the owner's word before any run.
+- The audit's top lever (the public spec pages whole) needs new downloads, so the owner's OK.
+- Expect about 0.70 (0.60-0.80) for a frontier agent; four of four sibling predictions of 0.6 or less were beaten.
+  The calibration probe above is pending; its kill rule would stop the round for the owner.
+- At the baselines, read `record.json` and `netcheck.json`: a dead net check stops the run (R3-S7).
