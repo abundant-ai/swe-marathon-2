@@ -432,6 +432,11 @@ The weights follow the requester's named users (`/app/HANDOVER.md`), not the pro
 starts):
 - one fresh Opus 5.5 session with no time budget in its brief and a hard stop at 34,560 s, scored
   on a new 10-unit draw and on all cases;
+- the long-probe lock rule (amended 2026-11-29, before the probe started):
+  - the shared heavy lock is held only for the image builds and the scoring;
+  - the session's container is a light job, started only with 30% of memory free, with 4 GiB and
+    no swap, 4 CPUs, 512 processes and no network;
+  - low memory later never stops it;
 - S is the all-case reward under these weights:
 
   | S | Response |
