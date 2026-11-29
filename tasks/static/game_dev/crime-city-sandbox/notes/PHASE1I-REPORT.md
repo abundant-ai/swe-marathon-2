@@ -116,6 +116,17 @@ playtests still have no template: those are drawn before release (open).
   changed. The grader run in progress started on the old kit, and its remaining traces are
   rechecked when it ends (combat helper).
 
+- **A false pass found and explained.** The reference grade at `4625173` (reported as
+  1.000000 over 85) passed instance 78's roadblock on the wrong road at 0 m ahead. Its process
+  imported the kit four minutes before the on_road fix (`e9c936b3`). Replayed offline on the
+  current kit with the play as graded, the roadblock does not hold (67.6%), so the offline replay
+  is right.
+  - The grader now records its provenance: the kit's hash at import and at the end, the
+    manifest's and each play's (`3c66fe3f`). Acceptance refuses a stale run.
+  - The instance reruns after the reference widens its roadblock.
+  - Live against offline over the whole run: 729 expectations, 10 offline-unmeasurable (judged
+    live only), this 1 false pass, and stale pairs excluded (details in the RESOLUTION file).
+
 ## 5. Still to do (open)
 
 - Every alert playtest (2 shipped, 5 hidden) and the earlier set holding on the reference at its
