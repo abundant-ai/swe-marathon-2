@@ -1,0 +1,16 @@
+pnt p1 0 0 0
+pnt p2 1 0 0
+pnt p3 1.05 0 0
+pnt p4 2 0 0
+line l1 p1 p2 2
+line l2 p3 p4 2
+line l3 p2 p3 1
+gtol
+merg p all 0.01
+prnt se all
+merg p all 0.1
+prnt se all
+merg p all 0.1 nolock
+prnt se all
+length all
+quit

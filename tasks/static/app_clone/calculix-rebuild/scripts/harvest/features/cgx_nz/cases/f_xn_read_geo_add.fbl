@@ -1,0 +1,7 @@
+read blk.fbd
+read blk.fbd add
+prnt in
+prnt se all
+prnt p p1
+prnt p P001
+quit

@@ -1,0 +1,7 @@
+read plate.fbd
+prnt se all
+send all fbd
+break
+pnt never 9 9 9
+send all abq
+quit

@@ -1,0 +1,33 @@
+read plate.fbd
+pnt q0 0 0 0
+pnt qx 1 0 0
+seta mv p p3
+move mv tra 1 2 3
+prnt p p3
+move mv scal 2
+prnt p p3
+move mv scal 1 2 3 q0
+prnt p p3
+move mv rot x 90
+prnt p p3
+move mv rot q0 qx 90
+prnt p p3
+move mv rot q0 y 45
+prnt p p3
+move mv mir x
+prnt p p3
+move mv mir q0 qx
+prnt p p3
+move mv rad x 1
+prnt p p3
+move mv rad pq0 1
+prnt p p3
+move mv rad q0 qx 0.5
+prnt p p3
+move mv rot x 10 0 30 4
+prnt p p3
+move mv rad x 1. 0. 2. 4.
+prnt p p3
+length all
+send all fbd
+quit

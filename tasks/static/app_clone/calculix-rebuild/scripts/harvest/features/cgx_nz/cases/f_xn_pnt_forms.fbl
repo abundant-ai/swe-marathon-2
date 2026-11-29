@@ -1,0 +1,17 @@
+pnt p1 0 0 0
+pnt p2 4 0 0
+pnt ! 1 2 3
+line l1 p1 p2 4
+pnt ! l1 0.25 3
+pnt ! p1 p2 0.2 4
+pnt p2 4 1 0
+node 1 0 0 0
+node 2 1 1 1
+node 3 2 0 1
+seta ns n 1 2 3
+pnt ! ns
+prnt p p1
+prnt p p2
+prnt se all
+send all fbd
+quit

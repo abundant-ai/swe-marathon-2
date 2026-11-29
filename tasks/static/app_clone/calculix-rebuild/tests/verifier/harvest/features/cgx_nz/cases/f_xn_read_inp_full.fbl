@@ -1,0 +1,8 @@
+read deck.inp inp
+prnt se
+prnt amp
+prnt amp A*
+prnt mat
+ds
+send all frd ds
+quit

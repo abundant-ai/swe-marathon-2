@@ -1,0 +1,6 @@
+read blk.fbd
+elty all
+elty TOP tr6
+mesh TOP
+send all vtk
+quit

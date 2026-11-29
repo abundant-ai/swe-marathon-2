@@ -1,0 +1,42 @@
+read blk.fbd
+elty all he8
+mesh all
+comp X0 d
+seta NX0 n X0
+comp NX0 f
+comp X2 d
+seta NX2 n X2
+comp NX2 f
+comp TOP d
+seta NTOP n TOP
+comp NTOP f
+comp BOT d
+seta NBOT n BOT
+comp NBOT f
+comp Y0 d
+seta NY0 n Y0
+comp NY0 f
+comp Y1 d
+seta NY1 n Y1
+comp NY1 f
+
+valu vv 3
+test v \vv
+test v \nonexist
+test n 5
+test e 99
+test p p1
+test l l12
+test s sx0
+test b b1
+test se NTOP
+test se nosuchset
+test file blk.fbd
+test file blk.fbd "body"
+test file blk.fbd "nosuchstring"
+test file missing.txt
+node 1000 0.6 0.3 0.4
+node 1001 5 0.5 0.5
+seta probe n 1000 1001
+test i probe all
+quit

@@ -1,0 +1,18 @@
+read blk.fbd
+asgn n 1001
+asgn e 501
+seta top s s2
+elty top qu4
+mesh top
+prnt info
+prnt se all range
+elty all
+seta bb b b1
+elty bb he8
+asgn n 5001
+asgn e 9001
+mesh all
+prnt info
+prnt se all range
+send all abq
+quit

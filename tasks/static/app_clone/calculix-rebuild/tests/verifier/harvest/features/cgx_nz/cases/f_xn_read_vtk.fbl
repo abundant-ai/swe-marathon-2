@@ -1,0 +1,6 @@
+read all.vtk vtk
+prnt in
+prnt e 1
+prnt se all range
+send all abq
+quit

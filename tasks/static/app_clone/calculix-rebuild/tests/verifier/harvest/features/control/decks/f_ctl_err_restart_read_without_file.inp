@@ -1,0 +1,5 @@
+*RESTART,READ,STEP=1
+** no .rin file is provided for this job
+*STEP
+*STATIC
+*END STEP

@@ -1,0 +1,65 @@
+read blk.fbd
+elty all he8
+mesh all
+comp X0 d
+seta NX0 n X0
+comp NX0 f
+comp X2 d
+seta NX2 n X2
+comp NX2 f
+comp TOP d
+seta NTOP n TOP
+comp NTOP f
+comp BOT d
+seta NBOT n BOT
+comp NBOT f
+comp Y0 d
+seta NY0 n Y0
+comp NY0 f
+comp Y1 d
+seta NY1 n Y1
+comp NY1 f
+
+stack on
+volu all
+prnt st
+prnt st si
+valu vz pop
+valu vy pop
+valu vx pop
+valu vol pop
+prnt v \vol
+prnt v \vx
+valu dbl * vol 2
+valu sq sqr vol
+valu mx max vx vy
+valu sn sin 1.
+valu ex exp 0.5
+valu lg log10 100
+valu in int 3.7
+valu fl float 3
+valu ab abs -4.5
+valu df - vx vy
+valu qt / vol 3
+valu pw pow 2 10
+valu cs cos 0
+valu at atan 1
+valu cat & vx _x
+prnt v \dbl
+prnt v \sq
+prnt v \mx
+prnt v \sn
+prnt v \ex
+prnt v \lg
+prnt v \in
+prnt v \fl
+prnt v \ab
+prnt v \df
+prnt v \qt
+prnt v \pw
+prnt v \cs
+prnt v \at
+prnt v \cat
+stack free
+prnt st si
+quit

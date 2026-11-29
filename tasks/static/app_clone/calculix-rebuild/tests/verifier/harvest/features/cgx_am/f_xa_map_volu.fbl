@@ -1,0 +1,31 @@
+read cant.frd
+seto master
+seta master se all
+setc
+asgn n 1001
+asgn e 1001
+pnt q1 0.1 0.1 0.5
+pnt q2 0.9 0.1 0.5
+pnt q3 0.9 0.9 0.5
+pnt q4 0.1 0.9 0.5
+line m1 q1 q2 2
+line m2 q2 q3 2
+line m3 q3 q4 2
+line m4 q4 q1 2
+gsur sm + BLEND + m1 + m2 + m3 + m4
+seta sl s sm
+comp sl do
+swep sl sl2 tra 0 0 7 7
+seto slave
+seta slave b all
+comp slave do
+setc
+elty slave he8
+mesh slave
+seta sn n slave
+map sn master volu ds1
+ds 1 e 2
+send sn frd ds1
+map sn master volu ds2
+send sn frd ds2
+quit

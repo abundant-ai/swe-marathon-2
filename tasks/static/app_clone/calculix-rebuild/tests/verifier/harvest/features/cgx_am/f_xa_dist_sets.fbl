@@ -1,0 +1,22 @@
+read blk.fbd
+stack on
+dist all
+seta a p p1
+seta b p p7
+dist a b
+seta c p p2 p3 p6 p7
+dist a c
+elty all qu4
+mesh all
+seta top s s2
+comp top do
+seta tn n top
+pnt r0 0 0 -2
+pnt rz 0 0 5
+seta bot s s1
+comp bot do
+dist tn bot tra 0 0 -1 0
+dist tn bot tra 0 0 -1 0.25
+dist tn bot rad r0 rz 0
+prnt st
+quit

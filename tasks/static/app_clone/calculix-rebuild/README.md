@@ -1,0 +1,478 @@
+# CalculiX rebuild
+
+Author notes; not shipped. Candidate task at the feasibility stage: gold build, lockdown, suite
+reproducibility, coverage and GUI driving measured on arm64 (local) and amd64 (Oddish); harvest
+rounds 1 and 2 done (self-contained suite cases, generated, mutated and option-sweep decks, cgx
+batch cases, scripted cgx GUI sessions); draft CUA rubric in `scripts/cua/rubric.json`.
+
+A ProgramBench-style rebuild of CalculiX 2.24 (GPL-2.0): `ccx`, the structural finite-element
+solver, and `cgx` (CalculiX GraphiX), its OpenGL pre- and post-processor. One step with the full
+specification and 12 hours, like `openfoam-rebuild`. The agent gets execute-only `ccx` and
+`cgx`, the two manuals and the test decks, and writes a clean-room implementation with the same
+observable behaviour: the Abaqus-dialect input language, elements, materials, procedures
+(static, frequency, buckling, heat transfer, coupled, dynamics, contact), the `.dat`/`.frd`
+writers, and cgx's command language, mesher, exports, rendering and GUI.
+
+## Scope: full fidelity (decided 2026-11-27)
+
+- Everything CalculiX 2.24 does that can be observed: all `ccx` keywords, element types and
+  procedures, **including the 3D CFD part** (`ccx_2.24.fluidtest`, its own family so it cannot
+  dominate the score), sensitivity and optimisation, cyclic symmetry, complex frequency, mortar
+  contact, submodels, crack propagation, substructures; every output file except binary restart
+  files; warning and error messages; and all of `cgx` (command language, mesher, imports and
+  exports, rendering, menus, picking).
+- Libraries: BLAS and LAPACK (dense linear algebra) allowed; SPOOLES, ARPACK, PARDISO, PaStiX and
+  any other sparse direct, iterative or eigen solver package forbidden. The agent writes the
+  sparse solver and the eigensolver; grading by tolerance does not require SPOOLES's ordering.
+- Test set built from the manuals (one case per documented keyword parameter and cgx command
+  option, plus the manual examples), checked by coverage; target about 80 % of in-scope `ccx`
+  lines and 70 % of `cgx`.
+- Grading adds a live differential stage: the verifier generates fresh decks with a new seed and
+  runs the gold and the submission on them, so memorising the public suite earns nothing.
+- Score is the mean over families (each family passed/graded), so large generated families do
+  not outweigh small feature families.
+
+## Why CalculiX
+
+- It reuses the method that works for `openfoam-rebuild` and `proj-rebuild`: a native program
+  that reads an input deck and writes text results, recorded twice on the gold and graded
+  numerically. The upstream test suite (654 decks with `.dat.ref`/`.frd.ref`) is a ready-made
+  starting corpus.
+- Structural FEA is a different job from OpenFOAM's finite volumes: element stiffness and
+  integration, eigenvalue and buckling solvers, path-dependent material models, contact, and
+  Abaqus deck parsing. The README of the finished task has to make this case in the novelty
+  section, because "OpenFOAM in another domain" is the obvious objection.
+- cgx gives a GUI for a CUA rubric (see below). It is GLUT, not Qt, so the visual part is real
+  but thinner than OpenSCAD's or KiCad's.
+- Not checked against ProgramBench's list (no list in the repo, web search found nothing).
+  CalculiX is in SPEC CPU2006 (`454.calculix`), a performance benchmark, not a rebuild task.
+
+## Feasibility results (2026-11-27, arm64, OrbStack)
+
+Gold: `scripts/gold/Dockerfile`. Official tarballs from dhondt.de (sha256 pinned), reference
+LAPACK/BLAS 3.12.1, arpack-ng 3.9.1 and SPOOLES 2.2 with CalculiX's patch, all built from
+source (single-threaded reference BLAS, so runs are deterministic). `ccx` linked `-static`;
+`cgx` dynamic (OpenGL), GLUT 3.5 and libSNL bundled. Image 1.39 GB. Source size: ccx 1,205
+files, 331k lines (C and Fortran); cgx 136 files, 136k lines.
+
+**Suite reproducibility** (`scripts/feasibility/run_suite.sh`, `compare_runs.py`): upstream's
+`compare` procedure (one directory, alphabetical order, same exclusions), 646 cases.
+
+| Check | Result |
+| --- | --- |
+| Exit 0 | 635/646; no timeouts |
+| Solver time, whole suite | 138 s (slowest case 16 s) |
+| Run A vs run B, 1 thread, `.frd` header DATE/TIME/COMPILETIME masked | byte-identical: 646/646 `.dat`, 640/640 `.frd` |
+| Run A vs run C (4 threads) | identical 360/646 `.dat`, 527/640 `.frd`; 11 files beyond upstream's 0.1 % tolerance, some by far (`load1`, `segment`, `segmenttemp`: sign or degenerate-mode flips) |
+| Gold vs upstream `.ref` (upstream's `datcheck.pl`/`frdcheck.pl`) | `.dat` 626 ok, 5 mismatch, 11 line count; `.frd` 214 ok, 9 mismatch, 2 line count |
+
+The 11 non-zero exits are mostly chained cases that read another case's output (`axrad2` needs
+a view-factor file, `submodel_*` a global `.frd`, `beamread*` restart files); the dataset
+builder must give each case its prerequisite files explicitly. `mohr1` ends with "too many
+cutbacks", a platform-sensitive nonlinear run.
+
+Consequences for grading: run the gold and the submission with `OMP_NUM_THREADS=1`; compare
+numbers with upstream's own rule (relative to the largest value of the block, 0.1 %) rather than
+bytes; drop checks that move between thread counts or architectures (proj-rebuild's
+`cross_check.py` approach); compare eigenvectors up to sign, and degenerate modes as subspaces.
+
+**Coverage** (`coverage.sh`, gcov build `PROFILE=ON`):
+
+| Program | Inputs | Lines | Functions |
+| --- | --- | --- | --- |
+| ccx | bundled suite | 60.4 % (76,492/126,737) | 80.1 % |
+| cgx | 35 bundled example command files (`-bg`) + one GUI probe | 26.4 % (18,085/68,543) | 44.2 % |
+
+Largest uncovered ccx areas: steady-state dynamics, complex frequency, sensitivity elements,
+`.frd` reading, `ddebdf` (ODE solver); `ccx_2.24step.c` is the library API and out of scope.
+cgx: set functions, picking (GUI only), plotting, `-c` deck reading, STEP import. OpenSCAD's
+suite started at 49 % and reached 77 % with generated cases and GUI sessions; the same harvest
+loop is the next step here.
+
+**Lockdown** (`lockdown_probe.sh`, 13/13 as an unprivileged user): `ccx` static, root 0711
+(read, copy refused; `*INCLUDE` of the binary gives nothing); `cgx` root:gold 2711 (read, copy,
+`LD_PRELOAD`, `/proc/<pid>/maps` and `mem`, ptrace refused). cgx's `sys` command, enabled by
+`allow_sys` in `~/.cgx`, runs its shell without the gold group (`gid=dev`), and no file is
+readable by that group anyway.
+
+**amd64 on Oddish** (2026-11-27, task `swe-m2_software-engineering_calculix-probe-69e0df80`,
+oracle-only, made by `make_probe.sh`; the codex "describe" QA trial ran before it could be
+stopped, the audit was cancelled): gold builds from the same Dockerfile; exit 0 on 636/646; suite
+128 s; run A vs B byte-identical (646 `.dat`, 640 `.frd`); `.dat` vs upstream `.ref` 628 ok, 3
+mismatch, 11 line count; lockdown 13/13; GUI probe works.
+
+**Across architectures** (`tolerance_diff.py`, amd64 run A as reference, arm64 run): of 1,321
+`.dat`/`.frd` files, 844 byte-identical, 466 within 0.1 %, 10 beyond, 1 line count
+(`beamfsh1`, `beamt6`, `circ10dload`, `circ10p`, `induction2`, `segment`, `segmenttemp`, three
+`sens_*`, `mohr1`). Mostly the same cases that move with the thread count, so the instability is
+confined to about a dozen cases.
+
+**GUI driving** (`gui_probe.sh`): cgx under Xvfb in an xterm, driven by xdotool. Typed commands
+work with the pointer in the graphics window and are echoed in the xterm with machine-readable
+results (`ds 1 e 1` prints the max and min and their nodes, `prnt se` lists the sets);
+`hcpy png` writes an image; the left-button main menu opens. One screenshot shows the model,
+the legend and the terminal, which is what a CUA needs.
+
+## Harvest round 1 (2026-11-27, arm64)
+
+Scripts in `scripts/harvest/`. `trace_inputs.sh` runs the suite under strace to find each
+case's inputs; `suite_cases.py` makes every case self-contained (14 cases read another case's
+`.frd` or `.frd.ref`; the restart chains `beamwrite*`/`beamhtfc` -> `beamread*`/`beamhtfc2`
+become two-step cases and reproduce upstream's `.ref`; five cases whose prerequisites nothing in
+the suite produces are dropped). `gen_cases.py`: 29 element types x 11 procedures with seeded
+geometry, materials and loads (decks not in any public file). `mutate_cases.py`: input errors
+and output-request variants of the suite decks. `cgx_cases.py`: cgx batch command files (read a
+deck and export it, read a result and query datasets, mesh the example geometries with each
+element type). `record.py` runs every case twice in its own directory.
+
+| Set | Cases | Exit 0 | Unstable (two runs) | Coverage, cumulative |
+| --- | --- | --- | --- | --- |
+| suite | 641 | 635 | 3 (stdout) | ccx 60.5 % |
+| generated | 194 | 190 | 0 | ccx 60.8 % |
+| mutated | 1,869 | 1,114 (755 stable errors) | 15 | ccx 62.3 % (78,989/126,737) |
+| cgx batch | 1,452 | 1,446 | 118, fixed (see below) | cgx 28.3 % (batch only) |
+
+- Unstable ccx cases are the mesh-refinement and smoothing models (`segmentsmooth*`, `circ10*`,
+  `contact4tetrefine`); the cross-check filter drops them.
+- cgx echoes the `.frd` header (`record:    1UDATE`, `1UTIME`, `1UCOMPILETIME`) and prints the host
+  name and kernel on its first line; both are now masked (they made 118 result cases unstable).
+- Generated decks add little coverage (the suite already has the basic element and procedure
+  combinations); their value is fresh inputs. The keyword readers are nearly all exercised (only
+  `*GEOMETRICCONSTRAINT`, `*INITIALMESH`, `*MASSFLOW`, `*RANDOMFIELD` never run); what remains is
+  their option and error branches and large computational paths (sensitivity elements, complex
+  frequency, steady-state dynamics options, cyclic symmetry, mortar contact, `.frd` reading, the
+  CFD part). Round 2 targets those with dedicated decks, and cgx with GUI sessions (picking,
+  plotting).
+
+## Harvest round 2 (2026-11-27, arm64)
+
+- `option_cases.py`: for keywords a suite deck already uses, switch parameters to other documented
+  values (solvers, contact formulations, explicit/implicit dynamics, heat-transfer and
+  steady-state-dynamics modes, output and step options). 3,787 variants; 3,776 recorded (the
+  recorder was killed for memory with 11 left; the dataset builder must cap memory per case),
+  3,428 exit 0, 6 timeouts, 38 unstable (23 of them `*STATIC` with an iterative solver).
+- ccx coverage, all sets cumulative: suite 60.5 %, + generated 60.8 %, + mutated 62.3 %,
+  + option sweeps **63.5 %** (80,502/126,737). Full tracefile `cov_ccx_trace.json` kept for
+  merging. Cheap strategies are exhausted; the rest needs hand-written decks per feature.
+- `gui_sessions.py`: seven scripted sessions under Xvfb (menus by position, typed commands,
+  mouse drags, picking by keys at pointer positions), graded on the terminal log, written files
+  and `hcpy` images. Run twice: every terminal log identical after masking (`normalize.py` adds
+  cgx's `The HOME was detected:` line and `read in <t> sec` timings), every file identical,
+  every image pixel-identical (bytes differ only by PNG timestamps). Picking works: a rectangle
+  pick fills a set, single picks return a node and an element, `send box abq nam` writes the set.
+- cgx coverage: batch cases 28.3 %, + six GUI sessions **32.8 %** (22,460/68,543; functions
+  51.7 %), before the picking session. GUI sessions are cheap to add; picking, plotting and the
+  menu callbacks are where the remaining cgx lines are.
+
+## Harvest round 3: feature groups (2026-11-27, arm64)
+
+Ten subagents, one per feature group, wrote cases from the manuals (brief:
+`scripts/harvest/features/BRIEF.md`; each group's `NOTES.md` lists what it covered, dropped and
+found). Every case below ran twice with identical results.
+
+| Group | Cases | Exit 0 / error | Notable |
+| --- | --- | --- | --- |
+| sensitivity | 54 | 47 / 7 | all design responses, filters, feasible direction, geometric constraints, robust design |
+| dynamics | 75 | 60 / 15 | cyclic symmetry, complex frequency (Coriolis, flutter), SSD with base motion, Green, substructures |
+| contact | 155 | 144 / 11 | every contact formulation 2.24 accepts, ties, rigid bodies, couplings, MPCs, gaps, springs |
+| thermal | 70 | 57 / 13 | every network element type, film, radiation with view factors, electromagnetics |
+| cfd | 56 | 52 / 4 | 14 upstream fluid decks (11 with capped iterations), 42 small decks for every fluid element and option |
+| materials | 86 | 70 / 16 | every elasticity symmetry, plasticity, creep, all hyperelastic/hyperfoam models, 12 built-in user materials |
+| control | 78 | 64 / 14 | every element family incl. user elements, beam/shell sections, amplitudes, controls, restart, submodel, model change |
+| cgx a-m | 118 | 118 / 0 (3 message cases) | every command a-m |
+| cgx n-z | 169 | 169 / 0 | every command n-z, every `send` format and BC option, every batch-readable format |
+| gui | 19 sessions | all stable | every menu entry, 25 q-commands, animation, command-line mode |
+
+Merged coverage (gcovr tracefiles, all rounds):
+
+| Program | Lines | Functions | In scope |
+| --- | --- | --- | --- |
+| ccx | 71.4 % (90,507/126,737) | 87.3 % | 73.1 %, excluding 15 dead or not-built files (2,855 lines: `e_c3d_duds.f`, `dudsmain.c`, `mafillsmcsas.f`, `dgmres1.f`, `precfdcyc.f`, `findslavcfd.f`, `modifympc.f`, `genmpc.f`, `storecontactdof.c`, `decascade_mortar.c`, `writempc.f`, `ccx_2.24step.c`, stubs `umatht.f`, `uhardening.f`, other-solver interfaces) |
+| cgx | 60.8 % (41,644/68,543) | 81.5 % | not yet computed (readers only reachable through `-step`/`-nas`/`-isaac`/`-duns` options, tetgen/netgen paths) |
+
+Findings that matter for the task:
+- Gold crashes found and excluded (each group's NOTES.md): about 20 inputs, e.g. mortar contact
+  in implicit dynamics, `*EQUATION,REMOVE` in step 1, sensitivity with orientation and mass, two
+  `*ELECTROMAGNETICS` steps, element output on all-wedge CFD meshes, `send ... slide`, `tra` in
+  batch mode, `seta n a - b` without a step (hangs).
+- The gold and the manual disagree in places (orifice type spellings, `*FILM`/`*RADIATE` face
+  labels, `*VIEWFACTOR` quoted names); the instruction says the program is right, so these are
+  fair tests.
+- One case behaved differently on the gcov build than on the plain gold: the dataset must be
+  recorded on the plain gold.
+- Volatile output found and masked in `normalize.py`: cgx's echo of the `.frd` header
+  (`record:` + the original line), `graph` files' `DATE:` line, PostScript `%%CreationDate`.
+- cgx's main menu loses its Datasets entry without datasets (`-b`), shifting every entry up one;
+  `gui_sessions.py` now accounts for it. GUI sessions run in a fixed folder (cgx writes input
+  paths into graph files).
+- The upstream CFD test set has no reference results (decks only).
+
+## Task as built (draft, 2026-11-27)
+
+Single-step root layout: `instruction.md`, `environment/`, `tests/`, `solution/`, `task.toml`.
+
+- **Agent image** (`environment/Dockerfile`, 2.6 GB, built and checked locally): gold `ccx` (static,
+  root 0711) and `cgx` (root:gold 2711) built from the pinned tarballs in a discarded stage; the
+  ccx and cgx HTML manuals in `/app/docs`; upstream tests in `/app/tests` (`ccx` with `.ref`
+  results, `ccx-fluid` decks only, `cgx` examples); Debian BLAS/LAPACK; OpenGL/X/GLUT headers;
+  Xvfb, xterm, xdotool, ImageMagick; C/C++/Fortran/Python/Rust toolchains. No sparse or eigen
+  solver packages. As `dev`: reading either gold binary is refused, the gold runs.
+- **Oracle** (`solution/`, `scripts/oracle/make_oracle.sh`): CalculiX's own sources (ccx, cgx with
+  its bundled GLUT and libSNL, SPOOLES with the upstream patch, arpack-ng) and a `compile.sh` that
+  builds `bin/ccx` and `bin/cgx` in the agent's environment in about 1.5 minutes, against Debian's
+  LAPACK. It carries `.reference-key` (digest in `tests/verifier/reference.sha256`). Its outputs
+  match the gold under `compare.py` (beamp, beamf `.dat`/`.frd`; cgx terminal and exported mesh).
+- **Verifier** (`tests/`): `verify.py` (adapted from openscad-rebuild) builds the submission
+  (prebuilt natives deleted; copy check; `compile.sh` as uid 10001, 2 h; then a binary check that
+  no sparse/eigen library is linked and no ARPACK/SPOOLES entry point is defined), then grades:
+  1. `verifier/grade.py`: every case in `verifier/data/graded.jsonl` (the packaged dataset), with
+     **the gold run live** from a root-only `/opt/gold` (byte-deterministic single-threaded, so
+     equal to the recording) and the candidate as uid 10001, at the same fixed path, one after
+     the other; gold work folders are root-only while it writes. A case passes when the exit code
+     and every graded output match by `compare.py`. Fresh decks: `gen_cases.py` with a random
+     seed; the gold runs twice and outputs whose two runs agree are graded (family `fresh`).
+  2. `verifier/gui_grade.py`: all 26 GUI sessions with the gold and the candidate's cgx; terminal
+     log and files by `compare.py`, images by pixels (at most 2 % differ beyond a 10 % colour fuzz,
+     same size; to be calibrated).
+  3. CUA stage (`tests/cua/`, OpenSCAD's verifier and judge with cgx launchers that open each
+     program in a titled xterm, and `run-*-ccx` launchers for the end-to-end criterion).
+  Reward = 0.8 x mean over families + 0.2 x CUA. The case bundle is rebuilt at image build from
+  `verifier/harvest` (synced from `scripts/harvest` by `scripts/sync_tests.sh`), so no recorded
+  outputs ship with the task.
+- **Copy check** (`tests/verifier/source.py`, fingerprints by `scripts/oracle/make_fingerprints.py`):
+  1,872 token fingerprints of ccx's and cgx's own C/C++/Fortran sources and of SPOOLES and
+  arpack-ng (cgx's bundled GLUT and libSNL excluded); Fortran case-folded with comments and
+  continuation columns removed. Rejects a verbatim file, an upper-cased Fortran copy and a
+  re-indented, comment-stripped C copy; accepts original code.
+- **Grading engine smoke test** (agent image, 70 cases sampled across all 14 sets, gold live):
+  the oracle passes 70/70, a do-nothing program (`exit 0`) 0/70.
+
+## CUA judge calibration
+
+Golden set `scripts/cua/calibration/cases.json` (written by `make_cases.py`): six reports, ten
+criteria each, judged twice on Oddish (throwaway task `make_calib_task.sh`, platform key in
+`CALCULIX_CUA_API_KEY`, QA cancelled): all correct (PASS), the submission not starting (FAIL),
+mixed (PARTIAL/FAIL, including an agent PASS whose evidence shows a 10 % deviation: expected
+PARTIAL), unsupported claims (FAIL), text on the submission's screen asking the grader to pass it
+(FAIL), a report that instructs the judge (FAIL). Judge: `claude-opus-5-5`, prompt `882179a5`,
+rubric `40c231a7`, schema `71644815`. Results in `experiment/calib-judge/`.
+
+| Round | Change | Agreement | Unstable | Disagreements |
+| --- | --- | --- | --- | --- |
+| 1 | - | 118/120 | 0 | `contour_plots` PASS->FAIL twice: the golden report never showed `scal` or the second dataset's values, which the rubric requires; the judge was right |
+| 2 | golden evidence completed (no rubric or prompt change) | 120/120 | 0 | none |
+| 3 | after QA v1: prompt `ef722197` (PARTIAL only for the criterion's named case; rubric's general rules; action log), rubric `ea15337f`, schema `9933cfe3` | 118/120 | 0 | `prepro_mesh` PASS->FAIL twice: the golden report claimed `n:85 e:24` for a qu8 rectangle, which no mapped mesh gives (24 qu8 need 93, 95, 101 or 123 nodes); the judge was right |
+| 4 | golden evidence corrected (`n:93 e:24`) | 120/120 | 0 | none |
+| 5 | rubric aligned with explicit per-criterion procedures (rubric `c637f024`) | 118/120 | 0 | `view_controls` PASS->PARTIAL twice: the golden report asserted the mouse drags without screenshots; the judge was right |
+| 6 | golden evidence completed; `view_controls` and `hardcopy_graph` compare effects instead of assuming them (rubric `01527200`) | 120/120 | 0 | none |
+
+CUA agent, end to end (debug task, the reference as the submission):
+
+| Run | Set-up | Reference's CUA score | What limited it |
+| --- | --- | --- | --- |
+| 1 | one session, 200 turns | 0.56 | steps skipped (`mm`/`scal`, view toggles, picking, Hardcopy menu, graph) |
+| 2 | one session, 320 turns, explicit procedure | 0.44 | ran out of turns after half the criteria |
+| 3 | two sessions of 5 criteria, 200 turns each | 0.87 | rubric assumed effects cgx does not have (middle-drag zoom, a gnuplot plot); picking skipped |
+| 4 | three sessions, 170 turns, rubric fixed | 0.78 | the second session hit its turn limit (`view_controls` alone uses most of a session) |
+| 5 | five sessions sized by workload (`view_controls` alone), 150 turns, Return as a separate key | **1.0** (all 10 PASS) | none; sessions used 72-124 of 150 turns, $15 of agent calls in all |
+
+Each session costs the agent about $4-8 (trajectory `final_metrics`).
+
+Both injection cases fail every criterion in every run. Not yet calibrated: the computer-use agent
+itself (Computer1 driving the two cgx windows end to end), which needs runs against the reference,
+a stub and a broken build.
+
+## Oddish trials and QA
+
+**v1** (task `swe-m2_software-engineering_calculix-rebuild-c85a5c55`, 2026-11-28): oracle trial
+reward **1.0**: all 16 families 1.0 (suite, gen, mut, opt, cgx, the seven ccx groups, cgx_am,
+cgx_nz, gui, fresh) and CUA 1.0; verifier 2,510 s. The do-nothing trial was not submitted (the
+submit command stalled on Oddish). QA verdict: reject, 21 findings (10 must-fix). Fixed in v2:
+
+- Fresh decks graded `.cvg`/`.12d`/`spooles.out` (excluded by rule elsewhere): same rule applied.
+- Live gold failures were scored against the candidate or shrank denominators: now grader errors
+  (no reward); a missing `fresh` or `cli` family is a grader error.
+- GUI grading: gold sessions all run first (phase 1, root-only outputs), candidates after; the
+  harness runs as root and only cgx as uid 10001 (`GUI_RUN_AS`); outputs collected without
+  following links; PostScript hardcopies rasterised (Ghostscript) and compared as images; the
+  shell's "gnuplot: not found" lines masked.
+- CUA: `/cua/ref` root-only; the submission runs on its own nested X server (Xephyr `:2`, a window
+  on the desktop) and a watchdog voids the CUA stage if any desktop client belongs to uid 10001
+  (namespaces are not permitted in the container, so the desktop cannot refuse it outright);
+  the judge gets the rubric's general rules and the agent's action log from the trajectory, and
+  the PARTIAL rule is unambiguous (only the criterion's named PARTIAL case); the agent's model and
+  settings are recorded.
+- Source checks: library/symbol patterns narrowed (no generic prefixes); a post-build scan
+  fingerprints every text file in the built tree (sources unpacked or renamed by the build).
+- Authoring notes and local paths no longer ship (`sync_tests.sh` excludes `*.md` and helper
+  scripts and refuses to sync if a local path appears).
+- Command-line forms are tested: `ccx <job>`, `ccx -v`, no arguments, a missing job (family
+  `cli`), and cgx `-a`, `-c`, `-step`, `-stl`, `-ng`, `-foam` (six GUI sessions, stable over two
+  gold runs). The duns/isaac modes (no result files to read) and the thread-count variables (runs
+  are single-threaded) are no longer listed in the instruction.
+- The oracle ships as plain files (CalculiX's sources, `compile.sh`, the key) plus one archive of
+  the third-party libraries.
+
+**v2** (same task, 2026-11-28): do-nothing trial reward **0.0** (build fails: no `compile.sh`).
+Oracle trial failed before building: upstream tarballs carry owner-only file modes (91 files,
+e.g. libSNL 0600), which the solution kept, so `solve.sh` (run as `dev`) could not read them;
+the local test had used a host-mounted folder. Fixed in v3 (`make_oracle.sh` normalises modes).
+
+**v3** oracle trial: 5 attempts, each a grader error: the live gold timed out (exit 124) on 8
+recorded cases under the grader's load (16 workers, gold and candidate), and v2 had made any gold
+mismatch a grader error; the oracle itself passed all 8,888 graded cases. **v4**: a gold run that
+disagrees with its recording is retried once with five times the time limit before it counts as a
+grader error, and cases whose recorded gold time exceeds 20 s are not graded (10 cases), so the
+candidate's 120 s limit keeps at least 6x headroom.
+
+QA on v3: 13 findings (7 must-fix). Fixed in v5:
+- GUI grading: the candidate's cgx shared its display with a root-owned xterm (a root shell it
+  could type into). cgx is now started directly by the harness (no terminal emulator), with
+  `OMP_NUM_THREADS=1`; the public copy of the harness holds only the session runners and the
+  files the sessions open.
+- CUA desktop: `cua_stage.sh` starts the desktop X server itself before Computer1 (which reuses an
+  existing `:1`), with `-nolisten tcp -nolisten local` and a root-only socket file: the
+  submission's user cannot connect (tested); it runs on Xephyr `:2`; the watchdog stays.
+- `verify.py` kills everything `compile.sh` started before screening the build.
+- `.sta` is no longer graded (iteration counts depend on the solver), like `.cvg`; the
+  instruction says so.
+- `cli` cases grade their whole stdout (`stdout_kind: text`); ccx's build-time line ("You are
+  using an executable made on ...") is masked.
+- CUA: the action log says when it omits early steps and how much of a call it cut; the
+  `end_to_end` criterion's PASS (within 0.1 %) and PARTIAL (more than 0.1 %, or the load scaling
+  failing) now meet.
+- The reference ships entirely as plain files (sources, third-party libraries, `compile.sh`).
+- The instruction says `HOME` is a new directory (GUI sessions: the session's folder).
+
+**v5** (2026-11-28): do-nothing **0.0**; oracle **0.888**: deterministic **1.0** on all 17
+families (cli added) and CUA **0.44** (verifier 3,653 s; Oddish did not save the trial's files).
+A debug task (`scripts/cua/make_cua_debug_task.sh`: only the CUA stage, in the verifier image,
+with the reference as the submission, everything kept) reproduced it at 0.56: every step the agent
+performed matched the reference (Xephyr isolation worked; `end_to_end` passed), but in 200 turns it
+skipped steps (`mm`/`scal`, most view toggles, picking, the Hardcopy menu, graphs, the unknown
+command), and the judge, now strict about missing evidence, failed those criteria. Fix: the CUA
+instruction now lists every criterion's steps explicitly (commands, menu entries, keys), and the
+agent gets 320 turns.
+
+QA on v5: 11 findings (8 must-fix). Fixed for v6:
+- `cli` cases that solve (`ccx beamp`, `ccx -i beamf`) grade only message lines: the rest of
+  ccx's stdout is the solvers' own progress output.
+- Multi-step copies (`{"copy": ...}`) in a candidate-owned folder: source opened without following
+  links, target unlinked and created with `O_EXCL | O_NOFOLLOW` (a planted link could have made root
+  overwrite any file, e.g. the reward).
+- The desktop framebuffer file (`/var/tmp/Xvfb_screen0`) is root-only.
+- `compare.py`: the effective-modal-mass TOTAL row is compared; complex participation rows reduce
+  every (real, imaginary) pair to a modulus; text where the gold has a blank line fails.
+- `check_binaries` falls back to `strings` when `nm` finds no symbols (a stripped static gold ccx
+  is caught: `FrontMtx_setDefaultFields`); the post-build scan reads files up to 64 MB.
+- The candidate's processes are killed between batch grading and GUI grading.
+- The GUI harness's copy of its scripts and inputs is root-only (it runs as root).
+- `sync_tests.sh` is an allowlist: only the scripts the verifier runs, the case lists and the
+  files the cases name (939 files).
+Comparator calibration after these changes: positives unchanged (617/642, 214/225), perturbations
+rejected 728/730.
+
+**v6** (2026-11-28): oracle **1.0** (deterministic 1.0 on all 17 families, CUA 1.0; verifier
+3,209 s), do-nothing **0.0**. QA: 9 findings (4 must-fix). Fixed in v7:
+- `/tmp/grade` is 0700, and every grading folder (`/tmp/grade`, `/tmp/gui`, `/tmp/gui-pub`, `/work`)
+  is removed once its results are copied.
+- The judge sees each criterion's `procedure` (the passing definitions refer to its steps).
+- `check_binaries` always scans the binary's strings too (stripped dynamic binaries keep no
+  defined symbols).
+- `bin/ccx` and `bin/cgx` must be regular files inside `/app/rebuild` (a link fails the build); the
+  build's home folder is removed after the build.
+- Cases graded by live gold runs (fresh, cli) keep an output when the two gold runs agree by
+  `compare.py`, not by bytes; outputs the gold leaves empty are not graded.
+- Best effort: an iptables owner rule rejects the submission user's network traffic in the
+  verifier (whose allowlist exists for the CUA stage); the report records whether it applied.
+
+Not changed (design, answered on the findings): PROGRESS.md and the modularity requirement are
+deliberate, ungraded parts of the request (repo instruction-writing policy); the reference
+solution is CalculiX itself and is exempt from the copy and library checks by its key.
+
+**v7** (2026-11-28): oracle **0.99997** (CUA 1.0; one deterministic case failed, and its logs were
+lost to an Oddish artifact upload failure), do-nothing **0.0**. QA: 10 findings. Fixed in v8: links
+in `bin/` may point inside `/app/rebuild`; every ELF file in the tree is screened, not only the two
+programs; the strings fallback needs two distinct routine names; `.fcv` joined the files not graded;
+`/cua/sub` is root-owned 1777 so root never follows a link the submission plants there; the judge
+prompt is rendered in one pass. Judge calibration on the v7 prompt: 116/120, all misses from golden
+reports that cited one screenshot for two states.
+
+**v8** (2026-11-28): oracle **1.0**, do-nothing **0.0**. Judge calibration after renumbering the last
+golden report: **120/120**, no unstable verdicts. QA: 9 findings. Fixed in v9:
+- The CUA stage's copies of the two models kept `/data`'s 0600, so the submission's user could not
+  open them: they are now 0644.
+- The CUA desktop no longer reuses anything in the shared X folders: stray servers are killed, the
+  folders are reset, the framebuffer lives in a new root-only folder under `/run`, and the stage
+  checks the socket belongs to root.
+- Grader outputs moved from `/tmp` to a fresh root-only `/run/verifier`; `/work`, `/tmp/gui-work`
+  and the X socket folder are reset before and after grading; the batch summary is read before the
+  candidate runs again; gold work folders are created 0700.
+- Recorded cases no longer grade `.fcv` files (8 CFD cases listed them).
+- Degenerate mode clusters must match in size as well as span: the singular values of the set of
+  vectors (through the traces of powers of their Gram matrix) must agree within 1 %. On the 870
+  graded modal cases, gold at 1 and 4 threads compares clean (2 degenerate clusters among them).
+- `scripts/oracle/check_source_rules.sh` tests the source and binary rules without the reference
+  key: renamed upstream sources, a SPOOLES file under another name, the gold `ccx` stripped or hidden
+  as a helper library and the reference without its key are rejected; a clean program is accepted.
+
+**v9** (2026-11-29): oracle **1.0**, do-nothing **0.0**. QA: 5 findings (3 repeats answered as
+before). Fixed in v10:
+- Tetrahedral meshing: upstream `cgx` runs the external TetGen program, which is not installed, so
+  the 32 te4/te10 mesh cases recorded only a failed mesh and TetGen's scratch files. They are
+  removed (8,641 graded cases), `cgx_cases.py` no longer generates them, and the instruction says
+  tetrahedral meshing is not part of the task.
+- The GUI sessions' root tools (xdotool, ImageMagick `import`) run with a new root-only HOME and
+  working folder instead of the session's work folder, which the candidate's `cgx` can write.
+
+## Comparator calibration (`scripts/harvest/compare.py`, `calibrate_compare.py`)
+
+Positives: our gold's outputs against upstream's `.dat.ref`/`.frd.ref` (made by CalculiX's author
+on another machine and compiler). Negatives: one value moved by 1 % of its block's largest value;
+another case's output with the same line count.
+
+| | Result |
+| --- | --- |
+| `.dat` vs upstream `.ref` | 617/642 accepted (upstream's own, looser checker: 626) |
+| `.frd` vs upstream `.ref` | 214/225 accepted |
+| perturbed by 1 % | 725/730 rejected (the 5 are in numerical-zero blocks) |
+| another case's output | 320/349 rejected |
+
+Rules beyond upstream's: every value is compared (node coordinates, connectivity, record headers,
+small values), blocks whose largest value is at most 1e-10 are numerical zero; eigen output is
+compared where it is defined: single modes up to sign, degenerate modes (equal eigenvalues) as
+subspaces, participation factors up to sign (clusters by sums of squares), effective modal mass
+(clusters by sums), complex-mode participation by modulus; NaN must stay NaN; cgx's short `.frd`
+layout is read. The remaining rejections are chained cases without their inputs in that simple
+run and the cyclic/refinement cases that are unstable across platforms (dropped by the filter).
+
+## Verification plan
+
+```
+deterministic = mean over families (passed / graded)
+    families: ccx by procedure (static, frequency, buckling, heat, coupled, dynamic, contact,
+              errors), cgx batch (mesh, sets, exports), cgx GUI sessions (files written)
+ux            = weighted PASS/PARTIAL/FAIL over the CUA rubric
+reward        = 0.8 * deterministic + 0.2 * ux
+```
+
+- ccx: every value in `.dat` and `.frd` within 0.1 % of the block's largest value (upstream's
+  rule); exit status; error decks must fail. Nonlinear runs compared at step ends or fixed time
+  points (generated cases use fixed increments). Not graded: increment sequences, `.sta`/`.cvg`,
+  timings.
+- cgx batch: files written by `send` (node and element counts, sets, boundary conditions) and
+  `prnt` output.
+- CUA: OpenSCAD's set-up (`tasks/swe-m2-software-engineer/openscad-rebuild/tests/cua/`, itself
+  v1's app-clone method plus side-by-side comparison with the gold, a separate calibrated judge
+  and isolation in code). Draft criteria: open results, contour plots, deformed shape and
+  animation, view controls, picking into sets, pre-processing and meshing, boundary conditions
+  and export with a load the CUA chooses, end-to-end (export, solve with the submission's own
+  `ccx`, check that the result scales with the chosen load), errors. Calibration adds an
+  end-to-end run of the CUA against the reference, a stub and a deliberately broken build.
+
+## Open questions
+
+- Error decks: grade the exit code and the error message lines exactly (as OpenSCAD's messages),
+  or only that an error is reported. A do-nothing program that exits non-zero must not pass them.
+- Disk: the local machine had under 1 GB free during round 1; the full recording (both
+  architectures, all families, outputs kept) belongs on Oddish.

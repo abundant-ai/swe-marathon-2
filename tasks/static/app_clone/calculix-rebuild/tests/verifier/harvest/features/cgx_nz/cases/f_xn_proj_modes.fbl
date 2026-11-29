@@ -1,0 +1,24 @@
+read blk.fbd
+pnt q1 0.5 0.5 3
+pnt q2 1.5 0.5 3
+pnt q3 3 0.5 0.5
+pnt q4 1 3 0.5
+pnt q5 1 0.5 -2
+pnt ax0 0 0 0
+pnt ax1 0 0 1
+seta mv1 p q1 q2
+seta mv2 p q3
+seta mv3 p q4
+seta mv4 p q5
+seta tgt s stop sx2 sy1 sbot
+proj mv1 tgt tra 0 0 -1 0.1
+prnt p q1
+prnt p q2
+proj mv2 tgt rot ax0 ax1
+prnt p q3
+proj mv3 tgt rad z
+prnt p q4
+proj mv4 tgt nor 0. 10.
+prnt p q5
+prnt se -NOPRJ
+quit

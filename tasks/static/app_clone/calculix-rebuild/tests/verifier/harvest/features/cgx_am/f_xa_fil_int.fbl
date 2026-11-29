@@ -1,0 +1,20 @@
+pnt p1 0 0 0
+pnt p2 4 0 0
+pnt p3 4 3 0
+line l1 p1 p2 4
+line l2 p2 p3 4
+fil l1 l2 1.0
+prnt se all
+length all
+pnt q1 1 -1 0
+pnt q2 1 2 0
+pnt q3 -1 1 0
+pnt q4 3 1 0
+line m1 q1 q2 4
+line m2 q3 q4 4
+int m1 m2
+prnt se all
+seta lm l m1
+length lm
+send all fbd
+quit

@@ -1,0 +1,11 @@
+read cant.frd
+ds 99 e 1
+ds 1 e 9
+ds 1 + 99
+ds g
+area nosuchset
+length nosuchset
+graph nosuchset nr
+enq nosuch x rec 0 0 0 0.1 a
+map a b volu ds1
+quit

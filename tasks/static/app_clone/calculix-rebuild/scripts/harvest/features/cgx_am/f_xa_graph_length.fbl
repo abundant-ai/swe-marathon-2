@@ -1,0 +1,15 @@
+read cant.frd
+asgn graph off
+ds 1 e 2
+seta edge n 1 2 9 10 11 12 13 14
+graph edge length
+graph edge length -
+graph edge length +c
+prnt se Nedge
+pnt pa 0 0 0
+pnt pb 0 0 8
+line la pa pb 8
+seta ls l la
+graph ls length +
+graph ls length -
+quit

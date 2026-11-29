@@ -1,0 +1,7 @@
+read beamp.inp
+read beamhtfc.inp nom
+prnt in
+prnt se
+read beamp.inp ext
+prnt in
+quit

@@ -1,0 +1,7 @@
+read blk.fbd
+elty all he8
+mesh all
+mids all gen
+prnt info
+send all abq
+quit

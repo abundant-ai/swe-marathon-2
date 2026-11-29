@@ -1,0 +1,10 @@
+read blk.fbd
+prnt p p1
+prnt l l12
+prnt s sx0
+prnt b b1
+prnt p p8
+prnt l l48
+prnt s stop
+prnt se all
+quit

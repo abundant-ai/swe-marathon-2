@@ -1,0 +1,5 @@
+read plate.fbd
+elty all qu4
+mesh all
+exit
+quit

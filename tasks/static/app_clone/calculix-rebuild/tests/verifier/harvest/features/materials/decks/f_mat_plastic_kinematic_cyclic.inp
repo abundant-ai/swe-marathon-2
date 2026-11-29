@@ -1,0 +1,69 @@
+**
+** materials feature case: kinematic hardening under a tension-compression cycle given by an amplitude
+**
+*HEADING
+kinematic hardening under a tension-compression cycle given by an amplitude
+*NODE, NSET=NALL
+1,0,0,0
+2,5,0,0
+3,10,0,0
+4,0,5,0
+5,5,5,0
+6,10,5,0
+7,0,0,5
+8,5,0,5
+9,10,0,5
+10,0,5,5
+11,5,5,5
+12,10,5,5
+*ELEMENT, TYPE=C3D8, ELSET=EALL
+1,1,2,5,4,7,8,11,10
+2,2,3,6,5,8,9,12,11
+*NSET, NSET=X0
+1,4,7,10,
+*NSET, NSET=XL
+3,6,9,12,
+*NSET, NSET=Y0
+1,2,3,7,8,9,
+*NSET, NSET=YL
+4,5,6,10,11,12,
+*NSET, NSET=Z0
+1,2,3,4,5,6,
+*NSET, NSET=ZL
+7,8,9,10,11,12,
+*NSET, NSET=N000
+1,
+*NSET, NSET=NL00
+3,
+*NSET, NSET=NLLL
+12,
+*ELSET, ELSET=E1
+1,
+*MATERIAL,NAME=KIN
+*ELASTIC
+200000.,.3
+*PLASTIC,HARDENING=KINEMATIC
+300.,0.
+400.,0.05
+450.,0.2
+*SOLID SECTION,ELSET=EALL,MATERIAL=KIN
+*BOUNDARY
+X0,1,1
+Y0,2,2
+Z0,3,3
+*AMPLITUDE,NAME=CYC
+0.,0.,1.,1.,2.,-1.,3.,1.
+*STEP,INC=200
+*STATIC
+0.1,3.,,0.1
+*BOUNDARY,AMPLITUDE=CYC
+XL,1,1,0.12
+*NODE PRINT,NSET=NLLL
+U,RF
+*EL PRINT,ELSET=EALL
+S,E,PE,PEEQ
+*NODE FILE
+U
+*EL FILE
+S,PE
+*END STEP

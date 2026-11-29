@@ -1,0 +1,8 @@
+read missing.frd
+read missing.inp inp
+read missing.stl
+read missing.vtk vtk
+read missing.vol ng
+read missing.fbd
+prnt in
+quit

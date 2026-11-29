@@ -1,0 +1,4 @@
+menu mises ds 2 e 7
+menu rotate rot -x
+subm views frontview rot y
+subm views topview rot -z

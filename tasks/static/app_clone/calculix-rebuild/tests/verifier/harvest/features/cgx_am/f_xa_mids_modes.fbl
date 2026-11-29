@@ -1,0 +1,14 @@
+read sphere_vol.fbd
+elty all he20
+mesh all
+seta ele e all
+mids ele lin
+send all abq
+mids ele force
+send all abq
+mids ele
+mids ele rem
+prnt se
+prnt info
+send all abq
+quit

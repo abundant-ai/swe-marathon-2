@@ -1,0 +1,26 @@
+read blk.fbd
+div
+div 6
+line ln p1 p7
+prnt l ln
+div l1 8
+prnt l l1
+seta ls l l2 l3
+div ls 5
+prnt l l2
+div all mult 2
+prnt l l3
+div all div 2
+prnt l l3
+div ls mult 3 2
+prnt l l2
+div all auto
+prnt l l1
+prnt l l9
+div all auto 0.3 10. 0.5
+prnt l l1
+prnt l l9
+elty all he8
+mesh all
+prnt info
+quit

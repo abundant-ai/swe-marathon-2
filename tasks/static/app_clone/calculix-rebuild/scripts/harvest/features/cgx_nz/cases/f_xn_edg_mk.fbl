@@ -1,0 +1,5 @@
+read blk.fbd
+elty all be2
+mesh all
+send all stl
+quit

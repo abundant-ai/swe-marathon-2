@@ -1,0 +1,5 @@
+read mesh.ned edg
+prnt in
+prnt e 1
+send all abq
+quit

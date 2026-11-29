@@ -1,0 +1,16 @@
+*RESTART,READ,STEP=2
+** restart reading part: continue from step 2, unload
+*STEP,INC=100
+*STATIC
+0.5,1.
+*BOUNDARY
+TIP,1,1,0.
+*NODE PRINT,NSET=TIPC
+U,RF
+*EL PRINT,ELSET=EALL
+PEEQ
+*NODE FILE
+U
+*EL FILE
+S,PEEQ
+*END STEP

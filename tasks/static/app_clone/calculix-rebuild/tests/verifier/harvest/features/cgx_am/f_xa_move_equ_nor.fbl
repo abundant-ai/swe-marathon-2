@@ -1,0 +1,16 @@
+read plate.fbd
+pnt t1 2.004 0.003 0
+pnt t2 0.002 1.001 0
+seta trg p t1 t2
+seta src p p2 p4
+move src equ trg 0.01
+prnt p p2
+prnt p p4
+elty all qu4
+mesh all
+seta nn n all
+move nn nor 0.25
+prnt n 1
+prnt n 5
+send all abq
+quit

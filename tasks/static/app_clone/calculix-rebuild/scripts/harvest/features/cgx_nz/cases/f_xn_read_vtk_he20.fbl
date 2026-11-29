@@ -1,0 +1,4 @@
+read all.vtk vtk
+prnt in
+prnt e 1
+quit

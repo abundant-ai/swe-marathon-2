@@ -1,0 +1,7 @@
+read plate.fbd
+elty all qu4
+mesh all
+seta nn n 1 - 5 1
+csysa 2 nn
+send all nas
+quit

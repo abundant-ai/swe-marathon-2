@@ -1,0 +1,25 @@
+read plate.fbd
+elty all qu4
+mesh all
+ds g VELOCITY 3 0.5 vtext 1 7 myanalysis
+ds e VX 1 2 1
+ds e VY 2 2 2
+ds e VZ 3 2 3
+node 1 v 1. 2. 3.
+node 2 v 4. 5. 6.
+node 7 v -1. 0.5 2.
+ds f
+ds 1 e 1
+ds 1 e 2
+ds g TEMP
+ds g TEMP 0 1e4 renamed
+ds 1
+send all frd ds1
+ds g PRESS 1
+ds e P
+node 3 v 7.5
+node 4 vs 8.5
+ds f
+ds 2 e 1
+send all frd ds2
+quit

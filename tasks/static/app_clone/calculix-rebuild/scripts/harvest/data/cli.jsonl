@@ -1,0 +1,5 @@
+{"id": "cli_ccx_no_i", "family": "cli", "set": "suite", "inputs": ["beamp.inp"], "steps": [{"ccx": ["beamp"]}]}
+{"id": "cli_ccx_version", "family": "cli", "set": "suite", "inputs": [], "steps": [{"ccx": ["-v"]}], "stdout_kind": "text"}
+{"id": "cli_ccx_no_args", "family": "cli", "set": "suite", "inputs": [], "steps": [{"ccx": []}], "stdout_kind": "text"}
+{"id": "cli_ccx_missing_job", "family": "cli", "set": "suite", "inputs": [], "steps": [{"ccx": ["-i", "nosuchjob"]}], "stdout_kind": "text"}
+{"id": "cli_ccx_i_frequency", "family": "cli", "set": "suite", "inputs": ["beamf.inp"], "steps": [{"ccx": ["-i", "beamf"]}]}

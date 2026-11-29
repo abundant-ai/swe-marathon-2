@@ -1,0 +1,43 @@
+valu a 3.
+valu b 4.
+valu c * a b
+valu d / a b
+valu e - a b
+valu f + a b
+valu g pow a 2
+valu h sqr b
+valu i abs e
+valu j max a b
+valu k min a b
+valu l2 log b
+valu m log10 b
+valu n2 sin 0.5
+valu o cos 0.5
+valu p2 tan 0.5
+valu q asin 0.5
+valu r acos 0.5
+valu s atan 0.5
+valu t exp 1
+valu u int f
+valu v float d
+valu w & a b
+prnt v
+stack on
+valu str a.b.c
+valu str push .
+prnt st
+valu x1 pop
+valu x2 pop 2
+prnt v x1
+prnt v x2
+valu text one_two
+valu text push _
+prnt st si
+valu y1 pop
+prnt v y1
+stack free
+prnt st
+stack off
+valu !hidden 7
+send all fbd
+quit

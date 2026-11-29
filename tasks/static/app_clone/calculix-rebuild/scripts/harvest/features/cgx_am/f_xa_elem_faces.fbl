@@ -1,0 +1,13 @@
+read blk.fbd
+elty all he8
+mesh all
+seta fc f all
+prnt info
+elem ! fc
+prnt info
+seta sh e 18 - 57 1
+prnt e 18
+prnt e 57
+prnt se sh
+send sh abq
+quit

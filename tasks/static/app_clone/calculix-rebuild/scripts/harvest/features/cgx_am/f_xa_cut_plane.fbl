@@ -1,0 +1,22 @@
+read cant.frd
+ds 2 e 7
+cut 1 2 6
+prnt se -qcut
+comp -qcut do
+area -qcut
+ucut
+pnt c1 0 0 4.1
+pnt c2 1 0 4.1
+pnt c3 0 1 4.1
+cut c1 c2 c3
+prnt se -qcut
+comp -qcut do
+area -qcut
+ucut
+seta cs n 1 2 6
+cut cs
+prnt se -qcut
+ds 1 e 1 2 3
+cut 120
+prnt se -qcut
+quit

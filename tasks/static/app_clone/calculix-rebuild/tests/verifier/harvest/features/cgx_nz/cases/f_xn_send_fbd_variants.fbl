@@ -1,0 +1,10 @@
+read blk.fbd
+seta part s stop
+send part fbd
+send part fbd c
+send all fbd f
+elty all he8
+mesh all
+send all fbd e
+send init
+quit

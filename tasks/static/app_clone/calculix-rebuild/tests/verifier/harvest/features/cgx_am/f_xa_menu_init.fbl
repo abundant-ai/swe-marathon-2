@@ -1,0 +1,5 @@
+menu myread read plate.fbd
+init 1 1 0.5 0.5 1 1
+read plate.fbd
+prnt se
+quit

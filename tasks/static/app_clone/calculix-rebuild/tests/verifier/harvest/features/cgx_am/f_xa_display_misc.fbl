@@ -1,0 +1,30 @@
+read cant.frd
+ds 2 e 7
+cmap classic
+cmap gray
+cmap inferno
+cmap jet
+cmap coolwarm
+cmap turbo
+cmap viridis
+col dg 3 89 26 155
+col lb 0.5 0.7 1.0
+prnt col
+seta tipn n 5 6 7 8
+cntr tipn
+cntr p0
+pnt p0 0.5 0.5 0
+cntr p0
+cntr nosuch
+aver tipn
+ds 1 e 2
+aver tipn
+hcpy ps
+hcpy ps named
+hcpy tga
+hcpy gif
+hcpy make
+hcpy make ls
+hcpy clean
+cont
+quit

@@ -1,0 +1,17 @@
+read cant.frd
+ds 1 s 2
+ds 1 e 2
+ds 1 o 100.
+ds 1 e 2
+ds 2 s 0.5 1
+ds 2 e 1
+ds 2 o 10. 3
+ds 2 e 3
+ds 5 p 2 2
+ds 5 e 2
+ds 5 p 0.5 4
+ds 5 e 4
+send all frd ds1
+send all frd ds2
+send all frd ds5
+quit

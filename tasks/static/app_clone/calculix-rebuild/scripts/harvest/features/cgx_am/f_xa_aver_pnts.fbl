@@ -1,0 +1,11 @@
+read plate.fbd
+seta av p p1 p3
+aver av
+prnt p p1
+prnt p p3
+elty all qu4
+mesh all
+seta an n 1 2 3
+aver an
+prnt n 1
+quit

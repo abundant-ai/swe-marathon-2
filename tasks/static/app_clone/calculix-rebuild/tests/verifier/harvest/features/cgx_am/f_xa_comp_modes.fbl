@@ -1,0 +1,30 @@
+read blk.fbd
+seta a l l1
+comp a do
+prnt se a
+seta b l l1
+comp b up
+prnt se b
+seta c l l1
+comp c p
+prnt se c
+lcmb cx + l1 + l2
+seta d l l2
+comp d c
+prnt se d
+elty all he8
+mesh all
+seta nds n 1 - 9 1
+comp nds e
+prnt se nds
+seta nf n all
+comp nf f
+prnt se nf
+seta Eone b b1
+seta Etwo s s1
+comp E* do
+prnt se E*
+seta g s s2
+comp g do
+prnt se g
+quit

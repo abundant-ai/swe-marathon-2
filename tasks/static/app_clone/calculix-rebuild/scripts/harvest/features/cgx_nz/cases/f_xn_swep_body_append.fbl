@@ -1,0 +1,13 @@
+pnt p0 0 0 0
+pnt p1 1 0 0
+line l0 p0 p1 2
+seta base l l0
+seta keep l l0
+swep base s1 tra 0 1 0 2 a
+swep all s2 tra 0 0 1 3
+elty all he20
+mesh all
+prnt se
+prnt in
+send all abq
+quit

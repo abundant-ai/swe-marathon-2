@@ -1,0 +1,14 @@
+read plate.fbd
+elty all qu4
+mesh all
+seta pl s s1
+comp pl do
+seta sub p p1
+copy pl c1 tra 0 0 2 a
+prnt se
+copy pl c2 rot z 90 a
+copy pl c3 nor 0.5
+prnt se
+prnt info
+send all abq
+quit

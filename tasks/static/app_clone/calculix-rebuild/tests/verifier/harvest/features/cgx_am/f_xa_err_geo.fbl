@@ -1,0 +1,17 @@
+read plate.fbd
+line bad p1 p1 4
+body bb s1
+gsur sx + BLEND + l1 + l2
+lcmb cc + l1 + lnone
+copy noset x tra 1 0 0
+move noset tra 1 0 0
+merg p noset
+div noset 3
+bia noset 2
+elty noset he8
+mesh noset
+del p nopnt
+comp noset do
+flip noset
+prnt se
+quit

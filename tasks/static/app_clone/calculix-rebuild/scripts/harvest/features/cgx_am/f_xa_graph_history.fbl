@@ -1,0 +1,13 @@
+read cant.frd
+seta tip n 5 6
+asgn graph off
+ds 1 eh 2
+graph tip nr
+graph tip time
+graph tip descr
+graph tip time DISP D2
+graph tip time DISP D2 5 20
+graph tip nr STRESS SZZ
+asgn graph 11
+graph tip time DISP ALL
+quit

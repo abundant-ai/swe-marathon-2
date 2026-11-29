@@ -1,0 +1,35 @@
+asgn p U
+asgn l V
+asgn c W
+asgn s X
+asgn b Y
+asgn se Z
+asgn sh K
+pnt ! 0 0 0
+pnt ! 1 0 0
+pnt ! 1 1 0
+pnt ! 0 1 0
+pnt ! 0 0 1
+prnt se all
+seta ! all
+prnt se
+asgn alpha 0.3
+asgn beta 0.3
+asgn nadapt 3
+asgn thrds 1
+asgn mem free
+asgn mem keep
+asgn usr MYKEY my message
+asgn tetgen
+asgn netgen
+asgn rbe 0.5e-6
+asgn rbe mpc
+asgn bg on
+asgn bg off
+asgn graph on
+asgn graph off
+asgn viewformat png
+asgn viewer xview
+prnt info
+send all fbd
+quit

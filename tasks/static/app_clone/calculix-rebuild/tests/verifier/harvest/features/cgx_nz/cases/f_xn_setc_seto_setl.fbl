@@ -1,0 +1,20 @@
+pnt a 0 0 0
+seta grp p a
+seto grp
+pnt b 1 0 0
+pnt c 2 0 0
+setc grp
+pnt d 3 0 0
+seto
+prnt se grp
+seta lk p a
+setl lk
+seto lk
+pnt e 4 0 0
+setc
+prnt se lk
+setl lk u
+seta lk p d
+prnt se lk
+setc
+quit

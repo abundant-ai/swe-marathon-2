@@ -1,0 +1,14 @@
+# 30 degree segment around the z axis; SA is the cut face at angle 0 (plane y=0)
+pnt p0 0 0 0
+pnt pz 0 0 1
+pnt a1 1 0 0
+pnt a2 2 0 0
+pnt a3 2 0 1
+pnt a4 1 0 1
+line k1 a1 a2 2
+line k2 a2 a3 2
+line k3 a3 a4 2
+line k4 a4 a1 2
+surf SA blend k1 k2 k3 k4
+seta CUT0 s SA
+swep CUT0 CUT1 rot p0 pz 30 3

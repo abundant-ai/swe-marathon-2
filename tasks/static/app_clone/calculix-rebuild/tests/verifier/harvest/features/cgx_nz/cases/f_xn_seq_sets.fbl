@@ -1,0 +1,35 @@
+read blk.fbd
+elty all he8
+mesh all
+comp X0 d
+seta NX0 n X0
+comp NX0 f
+comp X2 d
+seta NX2 n X2
+comp NX2 f
+comp TOP d
+seta NTOP n TOP
+comp NTOP f
+comp BOT d
+seta NBOT n BOT
+comp NBOT f
+comp Y0 d
+seta NY0 n Y0
+comp NY0 f
+comp Y1 d
+seta NY1 n Y1
+comp NY1 f
+
+seqa sq1 nod 1 5 9 13
+seqa sq2 pnt p1 p2 p3
+prnt sq
+prnt sq sq1
+seqa sq1 afte 5 nod 21 22
+prnt sq sq1
+seqa sq1 befo 1 nod 30
+seqa sq1 end nod 40 41
+prnt sq sq1
+seqc sq1
+prnt sq sq1
+send sq1 seq
+quit

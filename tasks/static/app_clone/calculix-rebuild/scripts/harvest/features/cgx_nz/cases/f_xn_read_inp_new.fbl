@@ -1,0 +1,8 @@
+read blk.fbd
+prnt in
+read beamhtfc.inp new
+prnt in
+prnt se
+prnt mat
+send all abq
+quit

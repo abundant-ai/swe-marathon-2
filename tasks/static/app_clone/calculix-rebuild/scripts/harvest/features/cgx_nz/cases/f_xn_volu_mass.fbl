@@ -1,0 +1,7 @@
+read beamp.inp
+volu all
+volu Eall
+read deck.inp add
+volu all
+volu EALL
+quit

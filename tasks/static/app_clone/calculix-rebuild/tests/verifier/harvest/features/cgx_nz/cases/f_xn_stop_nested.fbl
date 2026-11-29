@@ -1,0 +1,6 @@
+pnt a 0 0 0
+read sub.fbl
+prnt se all
+pnt c 2 0 0
+prnt p c
+quit

@@ -1,0 +1,15 @@
+read matamp.inp inp
+ds g DUMMY 1
+ds f
+asgn graph off
+prnt amp
+prnt amp RAMP
+prnt amp R*
+prnt mat
+prnt mat STEEL
+prnt mat A*
+graph RAMP amp
+graph R* amp
+graph STEEL mat
+graph * mat
+quit

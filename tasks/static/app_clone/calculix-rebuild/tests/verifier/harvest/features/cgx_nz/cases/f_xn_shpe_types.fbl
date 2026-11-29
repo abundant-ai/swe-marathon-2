@@ -1,0 +1,18 @@
+pnt p1 0 0 0
+pnt p2 1 0 0
+pnt p3 0 1 0
+pnt p4 0 0 2
+shpe H1 pln p1 p2 p3
+shpe H2 cyl p1 p4 1.5
+shpe H3 con p1 p4 1.5 0.5
+shpe H4 tor p1 2.0 p4 0.3
+shpe H5 sph p1 3.
+shpe ! pln p1 p3 p4
+prnt sh H1
+prnt sh H2
+prnt sh H3
+prnt sh H4
+prnt sh H5
+prnt se all
+send all fbd
+quit

@@ -1,0 +1,10 @@
+read blkr.frd
+prnt in
+read blkr.frd add
+prnt in
+read blkr.frd ext
+prnt in
+read blkr.frd new
+prnt in
+send all frd ds1
+quit

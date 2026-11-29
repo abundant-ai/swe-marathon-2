@@ -1,0 +1,28 @@
+read cant.frd
+seta mf f all
+seta mff f all
+comp mff do
+asgn n 2001
+asgn e 2001
+pnt q1 0 0 1.25
+pnt q2 1 0 1.25
+pnt q3 1 0 6.75
+pnt q4 0 0 6.75
+line m1 q1 q2 3
+line m2 q2 q3 9
+line m3 q3 q4 3
+line m4 q4 q1 9
+gsur sm + BLEND + m1 + m2 + m3 + m4
+seta sl s sm
+comp sl do
+elty sl qu4
+mesh sl
+seta sn n sl
+seta se e sl
+comp sn do
+map sn mff surf ds1
+map sn mff surf ds
+ds 1 e 2
+send sn frd ds1
+send sn frd ds5
+quit

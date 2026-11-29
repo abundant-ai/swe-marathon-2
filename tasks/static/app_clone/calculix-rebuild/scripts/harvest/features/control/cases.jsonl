@@ -1,0 +1,78 @@
+{"id": "f_ctl_c3d10t_static_freq", "family": "control", "inputs": ["decks/f_ctl_c3d10t_static_freq.inp"]}
+{"id": "f_ctl_cps_family_cantilever", "family": "control", "inputs": ["decks/f_ctl_cps_family_cantilever.inp"]}
+{"id": "f_ctl_cpe_family_thermal", "family": "control", "inputs": ["decks/f_ctl_cpe_family_thermal.inp"]}
+{"id": "f_ctl_cax_linear_pressure", "family": "control", "inputs": ["decks/f_ctl_cax_linear_pressure.inp"]}
+{"id": "f_ctl_cax_quadratic_centrif", "family": "control", "inputs": ["decks/f_ctl_cax_quadratic_centrif.inp"]}
+{"id": "f_ctl_membrane_family_tension", "family": "control", "inputs": ["decks/f_ctl_membrane_family_tension.inp"]}
+{"id": "f_ctl_shell_family_pressure", "family": "control", "inputs": ["decks/f_ctl_shell_family_pressure.inp"]}
+{"id": "f_ctl_shell_composite_s8r_s6", "family": "control", "inputs": ["decks/f_ctl_shell_composite_s8r_s6.inp"]}
+{"id": "f_ctl_shell_offset_nodal_thickness_normal", "family": "control", "inputs": ["decks/f_ctl_shell_offset_nodal_thickness_normal.inp"]}
+{"id": "f_ctl_shell_edge_load_ednor", "family": "control", "inputs": ["decks/f_ctl_shell_edge_load_ednor.inp"]}
+{"id": "f_ctl_beam_rect_circ_offsets", "family": "control", "inputs": ["decks/f_ctl_beam_rect_circ_offsets.inp"]}
+{"id": "f_ctl_beam_pipe_box_general", "family": "control", "inputs": ["decks/f_ctl_beam_pipe_box_general.inp"]}
+{"id": "f_ctl_beam_b21_frame", "family": "control", "inputs": ["decks/f_ctl_beam_b21_frame.inp"]}
+{"id": "f_ctl_u1_beam_general_static_freq", "family": "control", "inputs": ["decks/f_ctl_u1_beam_general_static_freq.inp"]}
+{"id": "f_ctl_us45_user_shell_plate", "family": "control", "inputs": ["decks/f_ctl_us45_user_shell_plate.inp"]}
+{"id": "f_ctl_spring1_mass_frequency", "family": "control", "inputs": ["decks/f_ctl_spring1_mass_frequency.inp"]}
+{"id": "f_ctl_springa_nonlinear_temperature", "family": "control", "inputs": ["decks/f_ctl_springa_nonlinear_temperature.inp"]}
+{"id": "f_ctl_spring2_dof_coupling", "family": "control", "inputs": ["decks/f_ctl_spring2_dof_coupling.inp"]}
+{"id": "f_ctl_dashpot_mass_oscillator", "family": "control", "inputs": ["decks/f_ctl_dashpot_mass_oscillator.inp"]}
+{"id": "f_ctl_gapuni_closing", "family": "control", "inputs": ["decks/f_ctl_gapuni_closing.inp"]}
+{"id": "f_ctl_amplitude_total_time_shift_delay", "family": "control", "inputs": ["decks/f_ctl_amplitude_total_time_shift_delay.inp"]}
+{"id": "f_ctl_amplitude_user_quadratic", "family": "control", "inputs": ["decks/f_ctl_amplitude_user_quadratic.inp"]}
+{"id": "f_ctl_time_points_generate_total", "family": "control", "inputs": ["decks/f_ctl_time_points_generate_total.inp"]}
+{"id": "f_ctl_controls_time_incrementation_field_reset", "family": "control", "inputs": ["decks/f_ctl_controls_time_incrementation_field_reset.inp"]}
+{"id": "f_ctl_controls_contact_linesearch_misc", "family": "control", "inputs": ["decks/f_ctl_controls_contact_linesearch_misc.inp"]}
+{"id": "f_ctl_step_amplitude_step_perturbation", "family": "control", "inputs": ["decks/f_ctl_step_amplitude_step_perturbation.inp"]}
+{"id": "f_ctl_static_direct_time_reset_total_time", "family": "control", "inputs": ["decks/f_ctl_static_direct_time_reset_total_time.inp"]}
+{"id": "f_ctl_solver_iterative_scaling", "family": "control", "inputs": ["decks/f_ctl_solver_iterative_scaling.inp"]}
+{"id": "f_ctl_solver_iterative_cholesky", "family": "control", "inputs": ["decks/f_ctl_solver_iterative_cholesky.inp"]}
+{"id": "f_ctl_solver_unavailable_pardiso", "family": "control", "inputs": ["decks/f_ctl_solver_unavailable_pardiso.inp"]}
+{"id": "f_ctl_restart_write_read_step", "family": "control", "inputs": ["decks/f_ctl_restart_w.inp", "decks/f_ctl_restart_write_read_step.inp"], "steps": [{"job": "f_ctl_restart_w"}, {"copy": ["f_ctl_restart_w.rout", "f_ctl_restart_write_read_step.rin"]}, {"job": "f_ctl_restart_write_read_step"}]}
+{"id": "f_ctl_restart_overlay_frequency2", "family": "control", "inputs": ["decks/f_ctl_restart_ow.inp", "decks/f_ctl_restart_overlay_frequency2.inp"], "steps": [{"job": "f_ctl_restart_ow"}, {"copy": ["f_ctl_restart_ow.rout", "f_ctl_restart_overlay_frequency2.rin"]}, {"job": "f_ctl_restart_overlay_frequency2"}]}
+{"id": "f_ctl_submodel_node_displacements", "family": "control", "inputs": ["decks/f_ctl_subn_global.inp", "decks/f_ctl_submodel_node_displacements.inp"], "steps": [{"job": "f_ctl_subn_global"}, {"job": "f_ctl_submodel_node_displacements"}]}
+{"id": "f_ctl_submodel_surface_stresses", "family": "control", "inputs": ["decks/f_ctl_subs_global.inp", "decks/f_ctl_submodel_surface_stresses.inp"], "steps": [{"job": "f_ctl_subs_global"}, {"job": "f_ctl_submodel_surface_stresses"}]}
+{"id": "f_ctl_submodel_temperature_mapping", "family": "control", "inputs": ["decks/f_ctl_subt_global.inp", "decks/f_ctl_submodel_temperature_mapping.inp"], "steps": [{"job": "f_ctl_subt_global"}, {"job": "f_ctl_submodel_temperature_mapping"}]}
+{"id": "f_ctl_change_solid_section_steps", "family": "control", "inputs": ["decks/f_ctl_change_solid_section_steps.inp"]}
+{"id": "f_ctl_model_change_remove_add", "family": "control", "inputs": ["decks/f_ctl_model_change_remove_add.inp"]}
+{"id": "f_ctl_output_whole_element_vars", "family": "control", "inputs": ["decks/f_ctl_output_whole_element_vars.inp"]}
+{"id": "f_ctl_output_frd_nset_global_transform", "family": "control", "inputs": ["decks/f_ctl_output_frd_nset_global_transform.inp"]}
+{"id": "f_ctl_section_print_sof_som", "family": "control", "inputs": ["decks/f_ctl_section_print_sof_som.inp"]}
+{"id": "f_ctl_include_heading_split_deck", "family": "control", "inputs": ["decks/f_ctl_include_heading_split_deck.inp", "decks/ctl_inc_nodes.msh", "decks/ctl_inc_elems.msh", "decks/ctl_inc_sets.nam", "decks/ctl_inc_load.inc"]}
+{"id": "f_ctl_dload_face_labels_body", "family": "control", "inputs": ["decks/f_ctl_dload_face_labels_body.inp"]}
+{"id": "f_ctl_op_new_loads_amplitudes", "family": "control", "inputs": ["decks/f_ctl_op_new_loads_amplitudes.inp"]}
+{"id": "f_ctl_temperature_amplitude_initial", "family": "control", "inputs": ["decks/f_ctl_temperature_amplitude_initial.inp"]}
+{"id": "f_ctl_distribution_orientation_aniso", "family": "control", "inputs": ["decks/f_ctl_distribution_orientation_aniso.inp"]}
+{"id": "f_ctl_surface_node_tie_and_transform_rect", "family": "control", "inputs": ["decks/f_ctl_surface_node_tie_and_transform_rect.inp"]}
+{"id": "f_ctl_generated_sets_springs_mass_gap", "family": "control", "inputs": ["decks/f_ctl_generated_sets_springs_mass_gap.inp"]}
+{"id": "f_ctl_generated_sets_section_keywords", "family": "control", "inputs": ["decks/f_ctl_generated_sets_section_keywords.inp"]}
+{"id": "f_ctl_submodel_binary_float_global", "family": "control", "inputs": ["decks/f_ctl_subbf_global.inp", "decks/f_ctl_submodel_binary_float_global.inp"], "steps": [{"job": "f_ctl_subbf_global"}, {"job": "f_ctl_submodel_binary_float_global"}]}
+{"id": "f_ctl_submodel_binary_double_surface", "family": "control", "inputs": ["decks/f_ctl_subbd_global.inp", "decks/f_ctl_submodel_binary_double_surface.inp"], "steps": [{"job": "f_ctl_subbd_global"}, {"job": "f_ctl_submodel_binary_double_surface"}]}
+{"id": "f_ctl_refine_mesh_strain_elset", "family": "control", "inputs": ["decks/f_ctl_refine_mesh_strain_elset.inp"]}
+{"id": "f_ctl_refine_mesh_c3d4_energy", "family": "control", "inputs": ["decks/f_ctl_refine_mesh_c3d4_energy.inp"]}
+{"id": "f_ctl_refine_mesh_smoothing_only", "family": "control", "inputs": ["decks/f_ctl_refine_mesh_smoothing_only.inp"]}
+{"id": "f_ctl_crack_propagation_embedded_square", "family": "control", "inputs": ["decks/f_ctl_crack_global.inp", "decks/f_ctl_crack_propagation_embedded_square.inp"], "steps": [{"job": "f_ctl_crack_global"}, {"job": "f_ctl_crack_propagation_embedded_square"}]}
+{"id": "f_ctl_step_inc_limit_exceeded", "family": "control", "inputs": ["decks/f_ctl_step_inc_limit_exceeded.inp"]}
+{"id": "f_ctl_wedge_c3d6_c3d15_static_freq", "family": "control", "inputs": ["decks/f_ctl_wedge_c3d6_c3d15_static_freq.inp"]}
+{"id": "f_ctl_binary_output_plane_family", "family": "control", "inputs": ["decks/f_ctl_binary_output_plane_family.inp"]}
+{"id": "f_ctl_binary_output_shells_2d", "family": "control", "inputs": ["decks/f_ctl_binary_output_shells_2d.inp"]}
+{"id": "f_ctl_binary_output_beams_wedges_tets", "family": "control", "inputs": ["decks/f_ctl_binary_output_beams_wedges_tets.inp"]}
+{"id": "f_ctl_binary_output_wedges", "family": "control", "inputs": ["decks/f_ctl_binary_output_wedges.inp"]}
+{"id": "f_ctl_binary_output_tets_axi", "family": "control", "inputs": ["decks/f_ctl_binary_output_tets_axi.inp"]}
+{"id": "f_ctl_binary_output_axisymmetric", "family": "control", "inputs": ["decks/f_ctl_binary_output_axisymmetric.inp"]}
+{"id": "f_ctl_composite_output_3d_layers", "family": "control", "inputs": ["decks/f_ctl_composite_output_3d_layers.inp"]}
+{"id": "f_ctl_step_misc_parameters_heat", "family": "control", "inputs": ["decks/f_ctl_step_misc_parameters_heat.inp"]}
+{"id": "f_ctl_contact_output_last_iterations", "family": "control", "inputs": ["decks/f_ctl_contact_output_last_iterations.inp"]}
+{"id": "f_ctl_err_beam_linear_circular", "family": "control", "inputs": ["decks/f_ctl_err_beam_linear_circular.inp"]}
+{"id": "f_ctl_err_nset_generate_malformed", "family": "control", "inputs": ["decks/f_ctl_err_nset_generate_malformed.inp"]}
+{"id": "f_ctl_err_elset_generate_reversed", "family": "control", "inputs": ["decks/f_ctl_err_elset_generate_reversed.inp"]}
+{"id": "f_ctl_err_unknown_generation_keywords", "family": "control", "inputs": ["decks/f_ctl_err_unknown_generation_keywords.inp"]}
+{"id": "f_ctl_err_include_missing_file", "family": "control", "inputs": ["decks/f_ctl_err_include_missing_file.inp"]}
+{"id": "f_ctl_err_amplitude_and_time_points_names", "family": "control", "inputs": ["decks/f_ctl_err_amplitude_and_time_points_names.inp"]}
+{"id": "f_ctl_err_model_change_add_and_remove", "family": "control", "inputs": ["decks/f_ctl_err_model_change_add_and_remove.inp"]}
+{"id": "f_ctl_err_change_solid_section_bad", "family": "control", "inputs": ["decks/f_ctl_err_change_solid_section_bad.inp"]}
+{"id": "f_ctl_err_controls_contact_out_of_range", "family": "control", "inputs": ["decks/f_ctl_err_controls_contact_out_of_range.inp"]}
+{"id": "f_ctl_err_restart_read_without_file", "family": "control", "inputs": ["decks/f_ctl_err_restart_read_without_file.inp"]}
+{"id": "f_ctl_err_submodel_missing_global", "family": "control", "inputs": ["decks/f_ctl_err_submodel_missing_global.inp"]}
+{"id": "f_ctl_err_section_and_mass_definitions", "family": "control", "inputs": ["decks/f_ctl_err_section_and_mass_definitions.inp"]}
+{"id": "f_ctl_err_dload_newton_without_constant", "family": "control", "inputs": ["decks/f_ctl_err_dload_newton_without_constant.inp"]}

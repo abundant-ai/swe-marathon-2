@@ -1,0 +1,90 @@
+read blk.fbd
+elty all he8
+mesh all
+comp X0 d
+seta NX0 n X0
+comp NX0 f
+comp X2 d
+seta NX2 n X2
+comp NX2 f
+comp TOP d
+seta NTOP n TOP
+comp NTOP f
+comp BOT d
+seta NBOT n BOT
+comp NBOT f
+comp Y0 d
+seta NY0 n Y0
+comp NY0 f
+comp Y1 d
+seta NY1 n Y1
+comp NY1 f
+read blkr.frd nom
+
+ds 4 e 7
+plot e all
+plus n NTOP r
+plus f NX0 b
+minus n NTOP
+plot fv all
+plus ev NTOP
+plot la all
+plot lp all
+plot lc all
+plot pa all
+plot sa all
+plot ba all
+plot nt all
+plot eq all
+plot fb all t 33
+prnt ve
+rot u 10
+rot d 10
+rot r 20
+rot l 5
+rot c 15
+rot x
+rot -y
+rot z
+rot n 5
+zoom 2
+zoom 0. 0. 0.5 0.5
+scal s 0.5
+scal v 5.
+scal d 2.
+scal
+view fill
+view line
+view point 2
+view edge 3
+view edge off
+view elem
+view elem off
+view surf
+view volu
+view front
+view back
+view vec
+view vec off
+view disp
+view disp off
+view bg w
+view bg k
+view sh
+view sh off
+view ill
+view ill off
+view rul mm
+view rul off
+wpos 10 10
+wsize 400 300
+steps 11
+ulin my underline
+prnt ulin
+rep all
+ucut
+ori all
+proc ddiv 4
+subm mysub item1 prnt in
+prnt in
+quit

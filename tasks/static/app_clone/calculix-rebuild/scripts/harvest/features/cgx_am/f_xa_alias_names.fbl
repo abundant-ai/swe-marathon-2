@@ -1,0 +1,20 @@
+pnt !P1 0 0 0
+pnt !P2 3 0 0
+pnt !P3 3 2 0
+pnt !P4 0 2 0
+line !L1 %P1 %P2 6
+line !L2 %P2 %P3 4
+line !L3 %P3 %P4 6
+line !L4 %P4 %P1 4
+gsur !S1 + BLEND + %L1 + %L2 + %L3 + %L4
+prnt l ?L1
+prnt p ?P3
+prnt s ?S1
+prnt se all
+seta !SA s %S1
+elty all qu4
+mesh all
+prnt info
+length all
+send all fbd
+quit

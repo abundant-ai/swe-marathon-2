@@ -1,0 +1,31 @@
+read blk.fbd
+valu vx 3.5
+valu !vy 4
+prnt v
+del v \vx
+prnt v
+seta empty1 p p1
+setr empty1 p p1
+seta e2 l l1
+del se0
+prnt se
+del p p8
+prnt se all
+del l l1
+prnt se all
+del s s2
+prnt se all
+pnt p9 0 0 0
+line lz p1 p9 2
+seta lz l lz
+del l0 lz
+prnt se lz
+elty all qu4
+mesh all
+prnt info
+del mesh
+prnt info
+del se e2
+del pic
+prnt se
+quit

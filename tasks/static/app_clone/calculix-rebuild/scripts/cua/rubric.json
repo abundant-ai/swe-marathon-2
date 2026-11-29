@@ -1,0 +1,76 @@
+{
+  "task": "calculix-rebuild/gui",
+  "description": "Comparative GUI rubric for the CalculiX rebuild. The CUA starts the SUBMISSION's cgx (through /cua/bin/run-submission) and the REFERENCE's cgx (/cua/bin/run-reference, run by the verifier only), each inside its own xterm (cgx's command line is its parent terminal), performs the same actions in both, and judges whether the submission behaves like the reference. Commands are typed with the pointer inside the graphics window; menus are pop-ups on the left button. Every PASS needs a screenshot of the submission taken after the action, and for comparisons a screenshot of the reference in the same state. Exact pixels, fonts and window decorations do not matter; layout, content, numbers, behaviour and written files do.",
+  "criteria": [
+    {
+      "id": "open_results",
+      "label": "Opens a result file with the same model, legend and dataset list",
+      "weight": 1.0,
+      "passing_definition": "PASS requires ALL, after the steps: (1) a window with the model, a colour legend area, the file name under the drawing area and a scale ruler; (2) the terminal prints the same element, node and dataset counts as the reference; (3) the main menu shows the same entries as the reference (Datasets, Viewing, Animate, Frame, Zoom, Center, Enquire, Cut, Graph, Orientation, Hardcopy, Help, Toggle CommandLine, QUIT) and Datasets lists the same datasets (number, type, value). PARTIAL if the model opens but the counts, the menu or the dataset list differ. FAIL if no window opens.",
+      "procedure": "start both on `result.frd`; read the element, node and dataset counts in each terminal; open the main menu and then its Datasets submenu in each; screenshot both."
+    },
+    {
+      "id": "contour_plots",
+      "label": "Selecting a dataset entity draws the same contour plot and legend",
+      "weight": 1.0,
+      "passing_definition": "PASS requires: for both datasets the submission draws a fringe plot whose colour distribution matches the reference's, with the same number of legend bands, the same legend min/max (to the printed precision) and the same extreme values and node numbers in the terminal; and `min 0`, `max 20`, `mm` and `scal s 0.5` each change the legend like the reference. PARTIAL if fringe plots appear but legend values, extreme nodes or the legend commands differ. FAIL if no fringe plot appears.",
+      "procedure": "Datasets menu > 3 L 103 > D1; then type `ds 7 e 2`; for each, read the legend's min/max and the terminal's extreme values and nodes; then type `min 0`, `max 20`, `mm` and `scal s 0.5`, with a screenshot after each."
+    },
+    {
+      "id": "deformed_shape",
+      "label": "Deformed shape, displacement scaling and animation",
+      "weight": 0.75,
+      "passing_definition": "PASS requires: Toggle Add-Displacement shows the deformed model like the reference; `scal d <value>` changes the deformation like the reference; `ds 1 a` animates the mode (the two screenshots differ) and `ds 1 e 1` stops it, as in the reference. PARTIAL if the deformed shape is right but scaling or the animation is not. FAIL if no deformed shape is shown.",
+      "procedure": "Viewing > Toggle Add-Displacement; `scal d <your value>`; `ds 1 a` and two screenshots a moment apart; then `ds 1 e 1` to stop the animation."
+    },
+    {
+      "id": "view_controls",
+      "label": "Viewing toggles, orientation and mouse control the view like the reference",
+      "weight": 0.75,
+      "passing_definition": "PASS requires: each of the listed Viewing entries changes the picture like the reference; Orientation > +x, `rot y` and `rot u 30` give the same viewpoints; each of the three drags and Frame has the same effect on the view as in the reference (whatever that effect is). PARTIAL if at least half of these behave like the reference. FAIL otherwise.",
+      "procedure": "Viewing > FILL, LINES, DOTS, Toggle Element Edges, Toggle Transparency, Toggle Background Color and Toggle Culling Back/Front, with a screenshot after each; Orientation > +x; type `rot y` and `rot u 30`; a left-drag, a middle-drag and a right-drag in the drawing area; Frame; a screenshot after each drag and after Frame."
+    },
+    {
+      "id": "sets_and_picking",
+      "label": "Sets from commands and from mouse picking",
+      "weight": 1.0,
+      "passing_definition": "PASS requires: `prnt se` lists the same sets with the same counts as the reference; `seta` makes the set; the rectangle pick puts nodes into `box` and `prnt se box` lists a non-empty set consistent with the same pick in the reference; `send box abq nam` writes the set file like the reference's. PARTIAL if the command-made sets work but the pick does not. FAIL if `prnt se` or `seta` does not work.",
+      "procedure": "type `prnt se`; `seta s1 n 1 2 3` and `prnt se s1`; `qadd box`, then with the pointer in the drawing area press `a`, press `r` at one corner and `r` at the opposite corner of a region of the model, press `n`, then `q`; `prnt se box`; `send box abq nam` and `cat` the file."
+    },
+    {
+      "id": "prepro_mesh",
+      "label": "Builds geometry, meshes it and shows the mesh",
+      "weight": 1.0,
+      "passing_definition": "PASS requires: the meshed body is shown and `prnt se` gives the same node and element counts as the reference; and the rectangle built from the typed commands meshes to the same counts as the reference. PARTIAL if exactly one of the two meshes matches. FAIL if neither does.",
+      "procedure": "start both with `-b geometry.fbd`; type `elty all he20`, `mesh all`, `plus ea all`, `prnt se`; then start both with `-b` alone and type `pnt p1 0 0 0`, `pnt p2 10 0 0`, `pnt p3 10 5 0`, `pnt p4 0 5 0`, `line l1 p1 p2 6`, `line l2 p2 p3 4`, `line l3 p3 p4 6`, `line l4 p4 p1 4`, `gsur s1 + BLEND + l1 + l2 + l3 + l4`, `elty all qu8`, `mesh all`, `prnt se`."
+    },
+    {
+      "id": "bc_export",
+      "label": "Writes mesh, sets and boundary conditions for the solver",
+      "weight": 1.0,
+      "passing_definition": "PASS requires: the mesh, the fixed-support file and the force file written by the submission have the same structure and numbers as the reference's (the diffs show no difference, or differences only in the order of equivalent lines). PARTIAL if the mesh matches but a boundary-condition file differs. FAIL if the mesh file is missing or differs.",
+      "procedure": "after meshing geometry.fbd, type `send all abq`; `seta fix n <a few node numbers at one end>` and `send fix abq spc 123 0`; `seta tip n <a few at the other end>` and `send tip abq force 0 0 <your value>` (a 4-5 digit number not in this rubric); `diff` the submission's and the reference's files with bash."
+    },
+    {
+      "id": "end_to_end",
+      "label": "Exported model solves with the submission's ccx and post-processes",
+      "weight": 1.0,
+      "passing_definition": "PASS requires: both chains complete; the legend maxima of the displacement magnitude agree within 0.1 %; and doubling the load doubles the submission's maximum. PARTIAL if the submission's ccx and cgx complete the chain but the maxima differ by more than 0.1 % or doubling the load does not double the maximum. FAIL if the submission's ccx or cgx cannot complete the chain.",
+      "procedure": "write a short ccx deck with bash that *INCLUDEs the files from bc_export and adds a material, a solid section and a *STATIC step with a *NODE FILE request for U; run it with `/cua/bin/run-submission-ccx` and `/cua/bin/run-reference-ccx`; open each .frd in its own cgx, `ds 1 e 4`, read the legend maximum; double the load, rerun with the submission's ccx and read the maximum again."
+    },
+    {
+      "id": "hardcopy_graph",
+      "label": "Hardcopies and graphs",
+      "weight": 0.5,
+      "passing_definition": "PASS requires: `hcpy png v1` writes v1.png showing the current view; the Hardcopy menu entry writes its file; `graph` along the node sequence prints the same and writes the same graph data files as the reference. PARTIAL if the hardcopies work but `graph` differs. FAIL if no hardcopy is written.",
+      "procedure": "type `hcpy png v1` and check v1.png with `ls -l`; Hardcopy > Png-Hardcopy and `ls -l`; `seqa s2 n <4 node numbers along an edge>` and `graph s2 length 1 e 1`, then compare what each program printed and the graph files each wrote (`ls -l`, `head`). cgx draws graphs with gnuplot, which is not installed: compare what the programs print and write, not a plot window."
+    },
+    {
+      "id": "errors",
+      "label": "Bad commands and files are reported like the reference",
+      "weight": 0.5,
+      "passing_definition": "PASS requires: each of the four gives a message in the terminal comparable to the reference's and the program keeps running. PARTIAL if all four leave the program running but some messages differ. FAIL if the program exits or hangs on any of them.",
+      "procedure": "type `foo`, `read nofile.frd`, `plus n empty` and `ds 99`; screenshot both terminals after each."
+    }
+  ]
+}

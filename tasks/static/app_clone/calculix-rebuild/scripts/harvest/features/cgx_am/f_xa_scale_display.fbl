@@ -1,0 +1,45 @@
+read cant.frd
+ds 2 e 7
+max 300 i
+min 0 i
+max 250 f l
+min 5 e l
+ds 6 e 7
+max 300 f u
+min 0 f u
+mm 200 e
+mm 150 i l
+mm 100 f u
+maxr 180 f
+minr 10 f
+maxc 170 e
+minc 20 e
+asgn maxc m
+asgn minc k
+asgn max
+asgn maxr
+max 1000 l
+flpc
+flpc
+anim tune 3
+anim steps 12
+anim time 2
+anim real on
+anim model on
+anim elem off
+anim real off
+frame
+cntr 5
+cntr 0.5 0.5 4
+capt cantilever result
+prnt capt
+gonly on
+gonly off
+msg on
+ds 1 e 2
+msg off
+plot e all
+plus n all
+minus n all
+hcpy png cantpic
+quit

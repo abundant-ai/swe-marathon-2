@@ -1,0 +1,16 @@
+read blk.fbd
+seta s1s s s1
+elty s1s tr3u
+mesh s1s
+prnt se all
+prnt info
+del mesh
+del S N001
+del b b1
+prnt se all
+del s s1
+del sh H001
+prnt se all
+del s A001
+prnt se all
+quit

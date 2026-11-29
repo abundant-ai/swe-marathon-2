@@ -1,0 +1,14 @@
+pnt p1 0 0 0
+pnt p2 1 0 0
+pnt p3 1 1 0
+lnor n1 p1 p2 p3 2.5
+prnt l n1
+seta pp p p3 p1 p2
+lnor ! pp 1.5
+seqa sq pnt p2 p3 p1
+lnor n3 sq 1.
+prnt se all
+prnt p *
+length all
+send all fbd
+quit
