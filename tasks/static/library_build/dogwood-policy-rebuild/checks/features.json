@@ -10098,7 +10098,7 @@
     "doc": {
       "file": "guide/08-formal-specification.md",
       "heading": "6.2 The decision pipeline (fail-closed)",
-      "quote": "| 7 | the temporal engine values the leaves: it does not fail, and it returns a value for exactly the hoisted leaves | `temporal evaluation: …` (**FailClosed-Temporal**) |"
+      "quote": "| 7 | the temporal engine values the leaves: it does not fail, and it returns a value for exactly the hoisted leaves (the built-in engine always does) | `temporal evaluation: …` (**FailClosed-Temporal**) |"
     },
     "summary": "A temporal engine failure denies (`temporal evaluation:`); not reachable with the built-in engine [FailClosed-Temporal, FailClosed-Event, FailClosed-Request, FailClosed-Scope].",
     "family": "R",

@@ -39,6 +39,9 @@ Guide sentences (chapter 04 unless named):
   and a decision event fails closed"; "a history event with no principal is rejected".
 - [DECIDE] Chapter 03: only `request` is a decision kind in the default schema, so every request
   line has a verdict and a `response` or `error` line has none.
+- [TWICE] Chapter 12, "Retries and event ids": "every event of the trace is a new submission, and
+  an event that a trace submits twice is ingested twice" (fix round 2, R2-M9); with [TP] ("Include
+  `t` in the `for` list to keep one row per timepoint") a count sees both submissions.
 """
 
 from __future__ import annotations
@@ -312,7 +315,9 @@ def dedup_exists_corr(r, idx, out):
 
 
 def dedup_entity_domain(r, idx, out):
-    """An entity-typed `for` variable: distinct gateways (one, gw1) against transfers (several)."""
+    """An entity-typed `for` variable: distinct gateways (one, gw1) against transfers (several).
+    The rows are projected onto the `for` variables and deduplicated [AGG], and with no `t` in
+    the `for` list equal values count once across time [TP]."""
     me, window = r.choice(pairs.PEOPLE), r.choice(list(WINDOWS))
     k = r.randint(2, 4)
     events = [
@@ -925,6 +930,74 @@ F5_TEMPLATES = {
 # boundary bundles carry an event schema with no pin: the global reading the guide states
 # ("The semantics below are stated over the whole trace"), which one principal's trace shares.
 UNPINNED = {"feat:04:since"}
+
+
+def submitted_twice(r):
+    """An event that a trace submits twice is ingested twice [TWICE]: one principal's Login, an
+    Alert, the very same Login line again (the same requestId and content, a later timestamp),
+    another Alert. A count of the Logins' timepoints in the window [TP] is 1 at the first Alert
+    and 2 at the second; once both Logins have left the window it is 0 again [WIN]."""
+    w_name = r.choice(["30m", "1h", "2h"])
+    me, user = r.choice(pairs.PEOPLE), r.choice(pairs.USERS)
+    lines, expect = [], []
+    c = pairs.Clock(r)
+    login = ("Login", [("server", "s1"), ("user", user)])
+    first, rid = c.tick()
+    lines.append(pairs.line(first, *login, rid, scope=me))
+    expect.append("DENY")
+    ts, other = c.tick()
+    lines.append(pairs.line(ts, *ALERT_EV, other, scope=me))
+    expect.append("DENY")  # one Login so far
+    again, _ = c.tick()
+    lines.append(
+        pairs.line(again, *login, rid, scope=me)
+    )  # the same event, submitted again
+    expect.append("DENY")
+    ts, other = c.tick()
+    lines.append(pairs.line(ts, *ALERT_EV, other, scope=me))
+    expect.append("ALLOW")  # both submissions count
+    late = again + WINDOWS[w_name] + r.randint(1, 600)
+    lines.append(pairs.line(late, *ALERT_EV, "r99", scope=me))
+    expect.append("DENY")  # both have left the window
+    cond = (
+        f"(count for (t: Timepoint). where formerly within {w_name} "
+        f"({pairs.LOGIN_ANCHOR} && tp(t))) > 1"
+    )
+    return cond, lines, expect
+
+
+SUBMITTED_TWICE = "feat:12:submitted-twice"
+
+
+def write_submitted_twice(seed, out, idx, copies=2):
+    """Write the [TWICE] bundles as feature bundles from index `idx`, with a random stream of
+    their own (fix round 2), after every other bundle; return the next index."""
+    from restrictions import fill
+
+    r = random.Random(seed)
+    for _ in range(copies):
+        cond, lines, expect = submitted_twice(r)
+        d = os.path.join(out, f"fx{idx:03d}")
+        os.makedirs(d, exist_ok=True)
+        texts = {
+            "policy.dw": fill(alert_rule(cond), r, idx),
+            "schema.cedarschema": pairs.SCHEMA,
+            "trace.log": "\n".join(lines) + "\n",
+        }
+        for name, text in texts.items():
+            with open(os.path.join(d, name), "w") as f:
+                f.write(text)
+        meta = {
+            "family": "features",
+            "kind": SUBMITTED_TWICE,
+            "cmds": ["replay"],
+            "replay_family": "R",
+            "expect": {"trace.log": expect},
+        }
+        with open(os.path.join(d, "meta.json"), "w") as f:
+            json.dump(meta, f, indent=1)
+        idx += 1
+    return idx
 
 
 def alert_rule(cond):

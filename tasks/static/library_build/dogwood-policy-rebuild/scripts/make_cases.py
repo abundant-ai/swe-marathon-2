@@ -485,6 +485,66 @@ def restriction_cases(name, bundle, meta, base, fl) -> list[dict]:
     return out
 
 
+GEN_BUNDLE = re.compile(r"g\d{4}_([a-z]+)")
+STDIN_OPTIONS = (
+    ("event-schema", "--event-schema", EVENT_SCHEMAS),
+    ("providers", "--providers", ("providers.json",)),
+    ("macros", "--macros", ("macros.dw",)),
+)
+# The generator bundles whose service file is read from `-`: three each, chosen once from fix
+# round 1's recorded answers, among those whose `validate` passes and is stable, so that a passing
+# answer shows the file was read whole (a bundle built to break its file would show nothing of the
+# read). The names come from the generator's seed only through its order, as every case id does.
+STDIN_BUNDLES = {
+    "event-schema": ("g0498_traces", "g0502_traces", "g0503_traces"),
+    "providers": ("g0350_providers", "g0351_providers", "g0352_providers"),
+    "macros": ("g0029_macros", "g0032_macros", "g0042_macros"),
+}
+
+
+def extra_cases(bundles: Path) -> list[dict]:
+    """Stated command-line behaviours that had no case (fix round 2, QA round 2's R2-M9), on
+    generator bundles chosen by name, with no randomness, so every earlier case is unchanged:
+    `format` of a policy set it cannot parse, the service files read from `-`, and the default
+    format (no `--format`) with output that depends on the bundle."""
+    names = sorted(
+        p.name for p in bundles.iterdir() if p.is_dir() and GEN_BUNDLE.fullmatch(p.name)
+    )
+    family = {n: GEN_BUNDLE.fullmatch(n).group(1) for n in names}
+    schema = ["--policy-schema", "schema.cedarschema"]
+    out: list[dict] = []
+    typo = [n for n in names if (bundles / n / "typo.dw").is_file()][:2]
+    for n in typo:
+        out.append(case(n, "format-typo/human", "F", ["format", "typo.dw"], "human"))
+    for key, option, files in STDIN_OPTIONS:
+        chosen = [
+            n
+            for n in STDIN_BUNDLES[key]
+            if n in family and any((bundles / n / f).is_file() for f in files)
+        ]
+        for n in chosen:
+            fl = flags(bundles / n)
+            i = fl.index(option)
+            source = fl[i + 1]
+            fl[i + 1] = "-"
+            args = ["validate", "policy.dw", *schema, *fl, "--format", "json"]
+            out.append(
+                case(n, f"validate-{key}-stdin/json", "F", args, "json", stdin=source)
+            )
+    temporal = [n for n in names if family[n] == "temporal"][:2]
+    for n in temporal:
+        args = ["explain", "policy.dw", *schema, *flags(bundles / n)]
+        out.append(case(n, "explain-default/human", "X", args, "human"))
+    for n in temporal[:1]:
+        args = ["check-parse", "policy.dw", *flags(bundles / n)]
+        out.append(case(n, "check-parse-default/human", "F", args, "human"))
+    nearmiss = [n for n in names if family[n] == "nearmiss"][:1]
+    for n in nearmiss:
+        args = ["validate", "policy.dw", *schema, *flags(bundles / n)]
+        out.append(case(n, "validate-default/human", "V", args, "human"))
+    return out
+
+
 def cli_cases(bundles: Path) -> list[dict]:
     """The command line itself, on a bundle of its own: help and version text, usage errors and
     I/O errors."""
@@ -495,6 +555,8 @@ def cli_cases(bundles: Path) -> list[dict]:
     (d / "schema.cedarschema").write_text(pairs.SCHEMA)
     (d / "folder").mkdir()
     (d / "folder" / "keep.txt").write_text("\n")
+    # A policy set that does not parse (a comma left out of its scope): `format` prints it as it is.
+    (d / "unparsed.dw").write_text(CLI_POLICY.replace("principal,", "principal", 1))
     # Files that cannot be read as UTF-8: each command that reads one exits 1.
     (d / "latin1.dw").write_bytes(
         CLI_POLICY.replace("open_reads", "caf\u00e9").encode("latin-1")
@@ -588,6 +650,16 @@ def cli_cases(bundles: Path) -> list[dict]:
         runs.append((f"help-{cmd}", [cmd, "--help"]))
     for sub in ("action", "event", "providers"):
         runs.append((f"help-schema-{sub}", ["schema", sub, "--help"]))
+    # Fix round 2 (R2-M9): `format` of a policy set it cannot parse, a folder read by another
+    # command, and `check-parse` given `--policy-schema`, which it does not take.
+    runs += [
+        ("format-unparsed", ["format", "unparsed.dw"]),
+        ("directory-check-parse", ["check-parse", "folder"]),
+        (
+            "check-parse-policy-schema",
+            ["check-parse", "policy.dw", "--policy-schema", "schema.cedarschema"],
+        ),
+    ]
     return [case(name, f"{cid}/human", "F", args, "human") for cid, args in runs]
 
 
@@ -656,7 +728,9 @@ def main() -> int:
     # More documented combinations (fix round 1, QA 17 F2), with a stream of their own.
     combos.write_combos(a.seed + 500, raw, a.pairs, sum(key.values()))
     restrictions.write_restrictions(a.seed + 300, raw)
-    restrictions.write_features(a.seed + 400, raw)
+    after = restrictions.write_features(a.seed + 400, raw)
+    # A trace that submits one event twice (fix round 2, R2-M9), with a stream of its own.
+    combos.write_submitted_twice(a.seed + 600, raw, after)
 
     r = random.Random(a.seed + 200)
     bundles.mkdir(parents=True)
@@ -688,6 +762,7 @@ def main() -> int:
         if meta.get("expect"):  # the answer the guide gives (`scripts/combos.py`)
             tags[name]["expect"] = meta["expect"]
         cases.extend(cases_for(name, dst, meta, r))
+    cases.extend(extra_cases(bundles))
     cases.extend(cli_cases(bundles))
     for c in cases:
         c["files"] = files_of(bundles / c["bundle"], c)
