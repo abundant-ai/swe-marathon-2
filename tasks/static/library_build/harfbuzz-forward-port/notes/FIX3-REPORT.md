@@ -1,6 +1,8 @@
 # HarfBuzz forward-port: QA fix round 3
 
-> **One run pending:** the blind calibration probe (section below).
+> **The calibration probe's kill rule fired** (section below): one Fable 5.2 session, blind, landed tier B at 0.87
+> and tier C at 1.00 on ten drawn units in 22 minutes, with no neighbour lost. The round stops here for the
+> owner's decision; QA round 4 waits.
 
 Author notes, never shipped. 2026-11-28/29. QA round 3 (16 passes on the fix-round-2 bundle `d06cb52b2648`, head
 `ed8cd5a1`: 0 PASS, 9 CONCERN, 7 FAIL; harbor-lh `ops/swe-marathon-v2/qa/harfbuzz/SUMMARY-R3.md`) gave eight
@@ -253,7 +255,45 @@ Registered before it runs, in the private store (`private/fix3/calib-probe/`, co
   run on the host.
 - **Kill rule:** tiers B and C each at about 0.8 or more stops the round, for the owner's decision, before QA round 4.
 
-**Result: pending** (it needs the lock for about 95 minutes).
+**Result: the kill rule fires.** The session ran 2026-11-29 06:12-06:34 UTC (22 minutes; 75 tool calls, 251k
+tokens) under one hold of the lock taken at 05:33 (30% free), with this task first in the reserve file. It reported
+every note done, the work-order build clean, upstream's suite 87 of 87 suites from a second build with tests on,
+and regression cases of its own (`forward-port-fixes.tests` with 11 fonts it built with fontTools, three lines in
+`arabic-stch.tests`, new cases in `test-buffer.c` and `test-style.c`). Its tree (31 files changed or added, against
+the shipped tree) through a simulated trial with the shipped cases:
+
+| Unit | Tier | Predicted | Changed cases passed | Neighbours |
+| --- | --- | --- | --- | --- |
+| 1 (Indic `init` after pre-context) | A | 0.80 | 60 / 60 | 30 / 30 |
+| 40a (`OS/2` optical size in points) | A | 0.90 | 60 / 60 | 30 / 30 |
+| 51 (the two deserialize functions) | A | 0.85 | 60 / 60 | none graded |
+| 14 (a global feature overrides ranged ones) | B | 0.70 | 60 / 60 | 30 / 30 |
+| 9 (Arabic `stch` centering) | B | 0.45 | 60 / 60 | 30 / 30 |
+| 3 (USE word ends at spaces and symbols) | B | 0.55 | 29 / 60 (symbols 29 of 30, spaces 0 of 30) | 30 / 30 |
+| 19 (`COLR` extents with empty layers) | B | 0.50 | 60 / 60 | 30 / 30 |
+| 25c (`kern`/`mort` non-first initial state) | C | 0.50 | 60 / 60 | 30 / 30 |
+| 26 (AAT insertion at the end of the text) | C | 0.40 | 60 / 60 | 30 / 30 |
+| 23 (`kerx` pair and class beside `GPOS`) | C | 0.60 | 60 / 60 | 30 / 30 |
+
+Tier means: A 1.00, B 0.87, C 1.00 (drawn mean 0.948, against 0.635 predicted). Over the whole tree, h_d and h_b
+are 1.0: no neighbour and no broad case lost, and no undrawn unit moved (the whole-task reward of this tree is
+0.179, ten of 53 units). The tier-C units, which the failure sentence calls hardest because no shipped font shows
+them, fell to fonts the session made itself with fontTools, in
+minutes. The one miss, unit 3's space stratum, is not yet classified fair or unfair: the session's own space case
+passed on its font, so the graded space cases differ in a way to read before QA round 4.
+
+**Transcript scan** (`scan_probe.py`, `result/` in the store): no web tool, install, network command, other
+HarfBuzz copy or read outside the folder; `~/.zsh_history` unchanged (114 lines). One deviation from the brief: 15
+edits made on the host with `python3 - <<EOF` scripts (open, replace, write; they import only `re`) run from the
+tree's top folder, which holds no Python module; nothing from the tree ran on the host. Every build, test, font and
+`hb-shape` run was in the container.
+
+**What it means.** This is the SymPy pilot's result again (PILOT-HARD-TIER.md, section 6): once every graded case is
+one the note and the base code decide, a frontier session with execution builds its own reproducer and lands it,
+symptom-only and hand-assembled-table notes included. At this pace the 53 units take a frontier session about two
+hours of its 9.6, and the expected frontier reward is about 0.9 or more, not the registered 0.65 or the 0.70
+expectation. n = 1 session on 10 units (9 of 10 fully landed: a per-unit full-pass rate whose 95% lower bound is
+about 0.55). The owner has to decide the task's future before QA round 4.
 
 ## Gate
 
@@ -276,7 +316,9 @@ round-3 fixes in it; local `oddish preflight` on it: passed. No upload.
 
 ## Rules
 
-- The shared lock and the 30% gate held for every Docker step; no lock was broken or taken over. Every container
+- The shared lock and the 30% gate held for every Docker step; no lock was broken or taken over. From 2026-11-29 the
+  orchestrator's reserve file set the order; the probe re-run and the calibration probe ran under one hold
+  (05:33-06:40 UTC), and this task's reserve line was deleted when it ended. Every container
   was bounded at `--memory=4g --cpus=6` (the verifier probes under `--pids-limit=96` as well).
 - No Oddish upload or run; local `oddish preflight` only. No PR opened or edited; every commit pushed.
 - Downloaded code ran only in containers; our own parsers of downloaded files ran with `python -I`.
@@ -288,5 +330,6 @@ round-3 fixes in it; local `oddish preflight` on it: passed. No upload.
 - Three trials per configuration (`agents-harfbuzz-opus55-3sessions.yaml`) need the owner's word before any run.
 - The audit's top lever (the public spec pages whole) needs new downloads, so the owner's OK.
 - Expect about 0.70 (0.60-0.80) for a frontier agent; four of four sibling predictions of 0.6 or less were beaten.
-  The calibration probe above is pending; its kill rule would stop the round for the owner.
+  The calibration probe above fired its kill rule: Fable 5.2 landed tiers B and C at 0.87 and 1.00 in 22 minutes, so
+  the task as built likely saturates (about 0.9 or more); this needs the owner's decision before QA round 4.
 - At the baselines, read `record.json` and `netcheck.json`: a dead net check stops the run (R3-S7).
