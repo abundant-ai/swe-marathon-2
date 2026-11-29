@@ -269,3 +269,36 @@ def test_police_count_stops_at_a_new_level() -> None:
         record(frames), "police_count", {"from": "a", "to": "b", "count": 2, "level": 2}
     )
     assert o.ok is not False, o.note
+
+
+DISTRICT = [[-500.0, -500.0], [500.0, -500.0], [500.0, 500.0], [-500.0, 500.0]]
+
+
+def patrol_frames(riders: int = 2, speed: float = 4.0, inside: bool = True, dispatched=False,
+                  missing: tuple | None = None) -> list[dict]:  # fmt: skip
+    """At level 0 for 90 s: a police car on its round (riders aboard, by their vehicle metadata),
+    driving east at `speed` m/s."""
+    out = []
+    for t in range(0, 5401, 30):
+        x = (0.0 if inside else 600.0) + speed * t / 60.0
+        car = godot_car(x, 20.0, 90.0, CAR, model="police")
+        rows = [car] + [cop(x, 20.0, eid=COP + i, vehicle=CAR) for i in range(riders)]
+        if missing and missing[0] <= t < missing[1]:
+            rows = []
+        evs = (
+            [{"n": "police_dispatched", "d": {"unit": CAR, "from": "patrol"}}]
+            if dispatched and t == 30
+            else []
+        )
+        out.append(frame(t, 0, census=rows, events=evs))
+    return out
+
+
+def test_patrol_cars_in_the_district() -> None:
+    """The patrol behaviour: at level 0 the player's district always has a police car on patrol,
+    two officers aboard, covering at least 100 m in any minute."""
+    args = {"from": "a", "to": "b", "district": DISTRICT}
+    assert outcome(record(patrol_frames()), "patrol_cars", args).ok is True
+    for bad in (patrol_frames(riders=1), patrol_frames(speed=1.0), patrol_frames(inside=False),
+                patrol_frames(dispatched=True), patrol_frames(missing=(1800, 2400))):  # fmt: skip
+        assert outcome(record(bad), "patrol_cars", args).ok is False

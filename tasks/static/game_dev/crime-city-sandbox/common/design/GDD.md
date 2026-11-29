@@ -141,8 +141,11 @@ Behaviours:
 - **stand (r)**: stays within r metres of its spot (for contacts, their point of interest).
 - **work**: moves about its district on foot.
 - **patrol**: police walk the sidewalks of their district or drive its roads in police cars, two
-  officers per car. A patrol on its round keeps to its sidewalks or roads whoever is about; it
-  answers an alert by chapter 9.
+  officers per car; both kinds patrol. At alert level 0, with traffic at its density for the hour,
+  the district the player is in always has at least one police car on patrol (two officers aboard,
+  answering no alert), driving its roads in traffic (chapter 7): over any minute it covers at least
+  100 m. A patrol on its round keeps to its sidewalks or roads whoever is about; it answers an alert
+  by chapter 9.
 - **guard turf**: stays inside its crew's turf, unless it is fighting or fleeing.
 - **drive**: drives a vehicle in traffic (chapter 7).
 
@@ -486,7 +489,8 @@ guns in the right hand (FT-11).
 - **CB-10** Police fight only at alert level 3 or more; at levels 1 and 2 they try to arrest
   (AL-9). Below level 3 (and from 2 s after the level drops below 3) no police officer damages the
   player or is `hostile`; from level 3 a police officer within 40 m of the player with a clear line to
-  them fires and lands at least one hit within 15 s, as CB-9's enforcers do.
+  them fires and lands at least one hit within 15 s, as CB-9's enforcers do. This binds on officers
+  on foot; officers riding in a vehicle may hold their fire until they get out.
 
 ## 9. Crime and the alert level
 

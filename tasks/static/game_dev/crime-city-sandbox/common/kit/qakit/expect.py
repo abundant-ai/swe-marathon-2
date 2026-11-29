@@ -2942,7 +2942,8 @@ def check_blast(rec: PlayRecord, args: dict) -> Result:
     at distance d from it (positions in the last frame before) is affected as the rule says.
     what "harm": a person loses all its health within 3 m and 100 * (6 - d) / 3 from 3 to 6 m
     (within tol, a share), read from the state report for the player; for anyone else within
-    3 m, its died event. what "push": a vehicle within 8 m is at least push_m further away
+    3 m, its died event, and from 3 to 6 m the amounts of its damaged events within after_s
+    (within tol, and it lives). what "push": a vehicle within 8 m is at least push_m further away
     after_s (1.0) later, and within 6 m its damage has risen by 0.30 (within 0.02)."""
     run = rec.runs[int(args.get("run", 0))]
     vid = vehicle_id(run, args)
@@ -2985,7 +2986,32 @@ def check_blast(rec: PlayRecord, args: dict) -> Result:
         if want >= 100.0:
             ok = died is not None and died - tick <= 12
             return ok, measured, "" if ok else f"a person {d:.2f} m away did not die"
-        return None, measured, "only deaths are read for people other than the player"
+        # anyone else 3-6 m off: the health its damaged events take within after_s of the blast
+        span = int(float(args.get("after_s", 1.0)) * TICK_HZ)
+        loss = 0.0
+        for fr in frames:
+            for ev in fr.get("events") or []:
+                dd = ev.get("d") if isinstance(ev, dict) else None
+                if not (
+                    ev.get("n") == "damaged"
+                    and isinstance(dd, dict)
+                    and dd.get("entity") == oid
+                ):
+                    continue
+                te = (
+                    ev.get("t")
+                    if isinstance(ev.get("t"), int)
+                    else dd.get("tick", fr.get("t", 0))
+                )
+                if tick - 1 <= int(te) <= tick + span and _is_num(dd.get("amount")):
+                    loss += float(dd["amount"])
+        measured["loss"] = loss
+        tol = float(args.get("tol", 0.1))
+        ok = abs(loss - want) <= max(tol * want, 1.0) and died is None
+        note = f"{loss:g} health lost {d:.2f} m away, expected {want:.1f}" + (
+            " (and it died)" if died is not None else ""
+        )
+        return ok, measured, "" if ok else note
     ca, ea = census_row(after, vid), census_row(after, oid)
     if not ca or not ea:
         return None, measured, "the vehicles were not observed after the explosion"

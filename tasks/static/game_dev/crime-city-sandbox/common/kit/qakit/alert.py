@@ -19,6 +19,7 @@ an id.
 
 from __future__ import annotations
 
+import itertools
 import math
 
 from .combat import (
@@ -1374,6 +1375,112 @@ def check_alert_honest(rec: PlayRecord, args: dict) -> Result:
     return True, measured, ""
 
 
+# ------------------------------------------------------------------ car patrols (AR-4)
+def check_patrol_cars(rec: PlayRecord, args: dict) -> Result:
+    """The patrol behaviour (chapter 4, AR-4): between the marks, while the level is 0, the
+    district `district` ([x, z] corners; the player's) holds a police car on patrol at every
+    frame (gaps of at most `gap_s`, 2, aside): a `police` vehicle inside it with two police
+    officers riding in it (their `vehicle` metadata), not named by a `police_dispatched` event;
+    and in every `window_s` (60) at least one such car covers `min_m` (100)."""
+    run = run_of(rec, args)
+    frames = frames_between(run, args["from"], args["to"])
+    if not frames:
+        return None, {}, "the marks were not reached"
+    poly = args["district"]
+    dispatched = {d.get("unit") for _t, d in events(frames, "police_dispatched")}
+    gap = ticks(float(args.get("gap_s", 2.0)))
+    window = ticks(float(args.get("window_s", 60.0)))
+    need = float(args.get("min_m", 100.0))
+    tracks: dict = {}  # car id -> [(tick, x, z)] while on patrol
+    since, worst_gap, judged = (
+        None,
+        0,
+        0,
+    )  # since: the last frame with a car (or the stretch's start)
+    t_first = t_last = None
+    for fr in frames:
+        t = int(fr.get("t", 0))
+        if (level_of(fr) or 0) != 0:
+            since = None
+            continue
+        judged += 1
+        t_first = t if t_first is None else t_first
+        t_last = t
+        if since is None:
+            since = t
+        rows = fr.get("census") or []
+        riders: dict = {}
+        for e in rows:
+            if (
+                e.get("a") in POLICE_PEOPLE
+                and (e.get("m") or {}).get("limp") is not True
+            ):
+                v = (e.get("m") or {}).get("vehicle")
+                if v not in (None, "", False):
+                    riders[v] = riders.get(v, 0) + 1
+        found = False
+        for e in rows:
+            if (
+                e.get("k") != "vehicle"
+                or e.get("a") != "police"
+                or e.get("id") in dispatched
+            ):
+                continue
+            if riders.get(e.get("id"), 0) < 2 or not isinstance(e.get("p"), list):
+                continue
+            x, z = float(e["p"][0]), float(e["p"][2])
+            if point_in(poly, x, z):
+                found = True
+                tracks.setdefault(e.get("id"), []).append((t, x, z))
+        if found:
+            since = t
+        else:
+            worst_gap = max(worst_gap, t - since)
+    if not judged:
+        return None, {}, "the level was never 0 between the marks"
+    # the longest stretch of window_s in which no patrol car covered min_m
+    worst_move = math.inf
+    if t_last - t_first >= window:
+        for t0 in range(t_first, t_last - window + 1, ticks(5.0)):
+            best = 0.0
+            for pts in tracks.values():
+                seg = [q for q in pts if t0 <= q[0] <= t0 + window]
+                best = max(
+                    best,
+                    sum(
+                        math.hypot(b[1] - a[1], b[2] - a[2])
+                        for a, b in itertools.pairwise(seg)
+                    ),
+                )
+            worst_move = min(worst_move, best)
+    measured = {
+        "patrol_cars": sorted(tracks)[:6],
+        "longest_gap_s": round(worst_gap / TICK_HZ, 2),
+        "least_metres_in_a_window": None
+        if worst_move is math.inf
+        else round(worst_move, 1),
+    }
+    if not tracks:
+        return (
+            False,
+            measured,
+            "no police car on patrol with two officers aboard in the district",
+        )
+    if worst_gap > gap:
+        return (
+            False,
+            measured,
+            f"no patrol car in the district for {worst_gap / TICK_HZ:.1f} s",
+        )
+    if worst_move is not math.inf and worst_move < need:
+        return (
+            False,
+            measured,
+            f"the patrol cars covered only {worst_move:.0f} m in a minute",
+        )
+    return True, measured, ""
+
+
 CHECKS = {
     "crime_event": check_crime_event,
     "alert_rise": check_alert_rise,
@@ -1391,6 +1498,7 @@ CHECKS = {
     "police_force": check_police_force,
     "left_alone": check_left_alone,
     "alert_honest": check_alert_honest,
+    "patrol_cars": check_patrol_cars,
 }
 
 __all__ = ["CHECKS", "state_of"]

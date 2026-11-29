@@ -519,3 +519,34 @@ def test_registry_with_a_census_of_some_kinds() -> None:
     )  # unfiltered: the signal left, then came back
     rec2 = framed([full, gone, again])
     assert expect.standing_registry(rec2).ok is False
+
+
+def test_blast_hurts_a_person_3_to_6_m_away() -> None:
+    """VH-6: the explosion takes 100 * (6 - d) / 3 health from people at d = 3-6 m, NPCs as well
+    as the player: a person 4.5 m off loses 50 (its damaged event), and lives."""
+
+    def frames(amount: float | None) -> list[dict]:
+        out = burning(600)
+        for f in out:
+            f["census"].append({"id": 9, "k": "npc", "a": "office_worker", "f": "civilian",
+                                "p": [0.0, 0.15, 4.5]})  # fmt: skip
+        if amount is not None:
+            out[600]["events"].append(
+                {"n": "damaged", "t": 600, "d": {"entity": 9, "source": VID, "amount": amount,
+                                                  "health": 100 - amount, "armour": 0, "tick": 600}}
+            )  # fmt: skip
+        return out
+
+    rec = framed(frames(50.0))
+    rec.runs[0].frames[0]["dev"].append(
+        {"cmd": "npc.spawn", "res": {"ok": True, "id": 9}}
+    )
+    harm = {"from": "a", "to": "b", **IDF, "what": "harm", "tol": 0.1,
+            "of": {"id_from": {"step": 0, "index": 1}}}  # fmt: skip
+    o = outcome(rec, "blast", harm)
+    assert o.ok is True and o.measured["expected_loss"] == 50.0, o.note
+    unhurt = framed(frames(None))
+    unhurt.runs[0].frames[0]["dev"].append(
+        {"cmd": "npc.spawn", "res": {"ok": True, "id": 9}}
+    )
+    assert outcome(unhurt, "blast", harm).ok is False

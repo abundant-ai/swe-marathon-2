@@ -119,6 +119,7 @@ instances drawn from it; **R** a release-only template (tests a stated rule; no 
 | `alert.death` | E | R | death during an alert |
 | `alert.escape` | E | R | breaking sight, leaving the zone |
 | `alert.ignore_at_zero` | E | R | officers near a player at level 0 |
+| `alert.patrol` | E | R | police cars on patrol in the player's district at level 0, no crime |
 | `mission.delivery` | F | P | D1 pass and timeout; D2 and destroyed cargo hidden |
 | `mission.chase` | F | P | C1; C2 hidden |
 | `mission.race` | F | P | R1 pass and a skipped checkpoint; R2 hidden |
@@ -167,7 +168,7 @@ row, a row names no assertion, or an assertion's template is not in the catalog.
 | AR-1 | archetypes present by place and hour | `people.census: presence` | P | an archetype absent or under its count |
 | AR-2 | archetype signatures | `people.census: signatures` | P | wrong colours or props |
 | AR-3 | library bodies, heights and scale | `people.lineup: body_mesh`, `people.lineup: heights`, `people.census: heights` | P | body not from a library file, height or scale out of band |
-| AR-4 | behaviours | `people.census: behaviours` | P | a stand, work, turf or patrol rule broken |
+| AR-4 | behaviours | `people.census: behaviours`, `alert.patrol: patrol_cars` | P | a stand, work, turf or patrol rule broken; no police car on patrol in the player's district |
 | AR-5 | who is armed | `people.census: armed` | P | unarmed enforcer or armed civilian |
 | IN-1 | the 28 actions with bindings | `gate.static: inputmap` | G | an action or binding missing |
 | IN-2 | strength gaits, mode actions, handbrake | `people.locomotion: gait_select`, `people.vehicle_entry: drive_actions`, `vehicle.handling: handbrake` | P | half strength runs, vehicles ignore their actions, handbrake outside 2-6 m/s² |
@@ -194,7 +195,7 @@ row, a row names no assertion, or an assertion's template is not in the catalog.
 | VH-3 | damage from impacts | `vehicle.crash: impact_damage`, `inv.damage_honest: impacts_only` | R | no damage, or damage without an impact |
 | VH-4 | parts come off | `vehicle.crash: part_off` | R | no debris entity |
 | VH-5 | engine failure | `vehicle.crash: disabled` | R | above 10 km/h at full throttle |
-| VH-6 | fire and explosion | `vehicle.crash: burning`, `vehicle.crash: explosion`, `vehicle.crash: blast` | R | no explosion, no push, no harm |
+| VH-6 | fire and explosion | `vehicle.crash: burning`, `vehicle.crash: explosion`, `vehicle.crash: blast` | R | no explosion, no push, no harm (to the player or anyone else 3-6 m off) |
 | VH-7 | repair | `economy.garage: repair` | P | damage unchanged or price wrong |
 | VH-8 | taking a car | `vehicle.carjack: pull_out`, `vehicle.carjack: driver_after`, `vehicle.carjack: crime` | P | no pull-out, no crime event |
 | VH-9 | motorbike | `vehicle.motorbike: lean`, `vehicle.motorbike: thrown` | R | under 10 degrees, rider stays on |
