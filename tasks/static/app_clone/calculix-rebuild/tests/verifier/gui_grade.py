@@ -104,27 +104,50 @@ def read(p: Path):
         return f.read()
 
 
+CODER = {".png": "png", ".tga": "tga", ".gif": "gif"}   # ImageMagick reads each file only as its own format
+IMAGE_UID = None   # set by main(): the candidate's user, who runs the image tools (never root)
+
+
+def _tool(args, cwd):
+    """Run an image tool on the candidate's files as the candidate's user, with a time limit: its
+    images and PostScript are untrusted input for ImageMagick and Ghostscript."""
+    who = dict(user=IMAGE_UID, group=IMAGE_UID, extra_groups=[]) if IMAGE_UID is not None and os.geteuid() == 0 else {}
+    try:
+        return subprocess.run(args, cwd=cwd, capture_output=True, text=True, errors="replace", timeout=120,
+                              env={"PATH": "/usr/bin:/bin", "HOME": cwd, "LC_ALL": "C"}, **who)
+    except subprocess.TimeoutExpired:
+        return None
+
+
 def image_ok(gold: bytes, cand: bytes, suffix: str):
     """Compare two images (PostScript rasterised first) by pixels."""
     with tempfile.TemporaryDirectory() as d:
+        if IMAGE_UID is not None and os.geteuid() == 0:
+            os.chown(d, IMAGE_UID, IMAGE_UID)
+        os.chmod(d, 0o700)
         a, b = Path(d) / f"g{suffix}", Path(d) / f"c{suffix}"
         a.write_bytes(gold); b.write_bytes(cand)
+        for x in (a, b):
+            os.chmod(x, 0o644)
+        coder = CODER.get(suffix, "png")
         if suffix == ".ps":
             for x in (a, b):
-                subprocess.run(["gs", "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=png16m", "-r72",
-                                f"-sOutputFile={x}.png", str(x)], capture_output=True, timeout=120)
+                _tool(["gs", "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=png16m", "-r72",
+                       f"-sOutputFile={x}.png", str(x)], d)
             a, b = Path(f"{a}.png"), Path(f"{b}.png")
             if not b.exists():
                 return False, "PostScript does not render"
-        ia = subprocess.run(["identify", "-format", "%w %h", str(a)], capture_output=True, text=True).stdout
-        ib = subprocess.run(["identify", "-format", "%w %h", str(b)], capture_output=True, text=True).stdout
+        ra = _tool(["identify", "-format", "%w %h", f"{coder}:{a}"], d)
+        rb = _tool(["identify", "-format", "%w %h", f"{coder}:{b}"], d)
+        ia, ib = (ra.stdout if ra else ""), (rb.stdout if rb else "")
+        if not ia:
+            raise RuntimeError(f"gold image unreadable ({a.name})")
         if not ib or ia != ib:
             return False, f"image size {ib or '?'} != gold {ia}"
-        r = subprocess.run(["compare", "-metric", "AE", "-fuzz", "10%", str(a), str(b), "null:"],
-                           capture_output=True, text=True)
+        r = _tool(["compare", "-metric", "AE", "-fuzz", "10%", f"{coder}:{a}", f"{coder}:{b}", "null:"], d)
         try:
             n = float(r.stderr.split()[0])
-        except (ValueError, IndexError):
+        except (AttributeError, ValueError, IndexError):
             return False, "image unreadable"
         w, h = map(int, ia.split())
         frac = n / (w * h)
@@ -219,6 +242,10 @@ def main():
         if no_display(n):
             print(f"GRADER ERROR: the X server for session {n} did not start", file=sys.stderr)
             sys.exit(2)
+    # nothing of the candidate's may run while its images are inspected under its user
+    subprocess.run(["pkill", "-KILL", "-u", str(a.uid)], capture_output=True)
+    global IMAGE_UID
+    IMAGE_UID = a.uid
     results = [judge(n, gold[(k, n)], cand[(k, n)]) for k, n in items]
     passed = sum(1 for r in results if r["pass"])
     (a.out / "results.json").write_text(json.dumps(results, indent=1))

@@ -461,6 +461,12 @@ Fixed in v13:
 - `check_source_rules.sh` adds a NUL-prefixed upstream file and a stripped dynamic program with
   SPOOLES names (10/10).
 
+**v13** (2026-11-29): oracle **pass**, do-nothing **0.0**. QA: 4 findings, 3 answered as before.
+Fixed in v14: the GUI grader parsed the candidate's images and PostScript with ImageMagick and
+Ghostscript as root. Those tools now run as the candidate's user, in a folder of their own, with a
+120 s limit and the format named for each file (`png:`, `tga:`, `gif:`). The candidate's processes
+are killed before images are compared. A gold image that cannot be read is a grader error.
+
 ## What the copy and library screening can and cannot catch
 
 `tests/verifier/source.py` guards against the direct shortcuts, and
