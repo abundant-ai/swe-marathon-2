@@ -219,6 +219,22 @@ playtests still have no template: those are drawn before release (open).
     - QA's placed officers act where they stand (CB-10) and are not dispatched.
 
     Then the level-2 to level-5 responses rerun (open).
+  - **Further reference defects the reruns found** (all fixed in the reference):
+    - a swap could replace the tactical van and so send one vehicle too many;
+    - chasers waited for good behind a fallen officer or an officer standing on the lane;
+    - responders deadlocked in a junction;
+    - a stood-down roadblock car stayed across the road;
+    - police passed through the player's car;
+    - a released chaser near the player kept counting.
+  - **What the reference now does about obstacles.** Responding police pass through people who
+    are down, officers on foot and other police vehicles crossing their way, and meet the
+    player's vehicle physically. AL-7 forbids passing only through buildings and static geometry,
+    so this is a reference choice that the GDD allows, not a requirement on an agent's build.
+  - **Template fix (private `34ed5e5`).** The response templates' drive at 12 km/h crossed a
+    signal about 270 m east on a red. At level 4 that raised the level to 5 at 82.6 s and left
+    AL-6's upper bound unjudged. They now drive at 7 km/h, on rows whose first signal lies beyond
+    the drive's end plus 30 m. This changes wording only; no assertion changed. Their eight
+    instances are redrawn.
 - **Template aim fix (private `f8b4255`).** The level-3, level-5 and CB-10 templates fired their
   single decisive round before QA's bot had turned the camera, so it hit the road and only
   `shots_fired` followed. They now aim for 1.5 s first. This is a change of wording only; no
