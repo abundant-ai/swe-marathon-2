@@ -23,8 +23,9 @@ Learn what OpenFOAM does only from running its programs through their normal int
   detected and score 0.
 - Do not decompile, disassemble or trace the installed programs or libraries (`objdump`, `gdb`,
   `strace`, `ltrace`, `perf` and the like). Any tool is fine on programs you build yourself.
-- Do not wrap, copy, re-link or call the installed programs or libraries, or replay output
-  recorded from them: your programs compute what they print and write.
+- Do not wrap, copy, re-link or call the installed programs or libraries, or store their results
+  on particular cases to play back: your programs compute what they print and write. Fixed
+  text, such as help and messages, is yours to write into them.
 
 ## What to deliver
 
