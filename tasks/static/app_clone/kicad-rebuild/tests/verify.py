@@ -1,5 +1,6 @@
 """Harbor entry point: builds the submission, replays every recorded kicad-cli run with it and
 writes the report and reward to /logs/verifier."""
+
 from __future__ import annotations
 
 import json
@@ -8,7 +9,7 @@ import shutil
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))   # run with python -I
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # run with python -I
 
 from verifier.contracts import EvaluationError, Test, VerificationContext
 from verifier.runner import verify
@@ -25,7 +26,7 @@ def processors() -> int:
     """Processors this container may use (cgroup v2 quota, else affinity)."""
     n = len(os.sched_getaffinity(0))
     try:
-        quota, period = open("/sys/fs/cgroup/cpu.max").read().split()
+        quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()
         if quota != "max":
             n = min(n, max(1, int(quota) // int(period)))
     except (OSError, ValueError):
@@ -40,14 +41,14 @@ def load_tests(dataset: Path) -> tuple[Test, ...]:
     """The tests of tests.jsonl, without the checks listed in unstable_checks.json. A run that
     writes files is graded only if the content of at least one of them is still checked; one
     whose outputs are all unstable is left out rather than passed on exit code alone."""
-    unstable = json.load(open(UNSTABLE))["checks"] if UNSTABLE.is_file() else {}
+    unstable = json.loads(UNSTABLE.read_text())["checks"] if UNSTABLE.is_file() else {}
     tests = []
-    for line in open(dataset / "tests.jsonl"):
+    for line in (dataset / "tests.jsonl").read_text().splitlines():
         t = json.loads(line)
         if not (dataset / t["record"]).is_file():
             raise EvaluationError(f"dataset incomplete: {t['record']} missing")
         checks = tuple(c for c in t["checks"] if c not in unstable.get(t["record"], ()))
-        writes = json.load(open(dataset / t["record"])).get("output") or {}
+        writes = json.loads((dataset / t["record"]).read_text()).get("output") or {}
         if writes and not any(c.startswith("file ") for c in checks):
             continue
         if checks:
@@ -60,38 +61,60 @@ def load_tests(dataset: Path) -> tuple[Test, ...]:
 def write_report(output: Path, context, result, error):
     report = {"error": error}
     if result is not None:
-        report |= {"metrics": dict(result.metrics),
-                   "checks": [{"requirement": c.requirement, "status": c.status,
-                               "explanation": c.explanation, "metrics": dict(c.metrics)}
-                              for c in result.checks],
-                   "tests": {r: {n: {"passed": ok, "mismatch": m} for n, (ok, m) in out.items()}
-                             for r, out in context.outcomes.items()}}
+        report |= {
+            "metrics": dict(result.metrics),
+            "checks": [
+                {
+                    "requirement": c.requirement,
+                    "status": c.status,
+                    "explanation": c.explanation,
+                    "metrics": dict(c.metrics),
+                }
+                for c in result.checks
+            ],
+            "tests": {
+                r: {n: {"passed": ok, "mismatch": m} for n, (ok, m) in out.items()}
+                for r, out in context.outcomes.items()
+            },
+        }
     (output / "report.json").write_text(json.dumps(report, indent=1))
     if result is not None and error is None:
-        (output / "reward.json").write_text(json.dumps({"reward": result.metrics["reward"]}) + "\n")
+        (output / "reward.json").write_text(
+            json.dumps({"reward": result.metrics["reward"]}) + "\n"
+        )
 
 
 def main() -> int:
     OUTPUT.mkdir(parents=True, exist_ok=True, mode=0o700)
-    os.chmod(OUTPUT, 0o700)   # also when it was already there
+    os.chmod(OUTPUT, 0o700)  # also when it was already there
     for name in ("reward.json", "reward.txt"):
         (OUTPUT / name).unlink(missing_ok=True)
     context = None
     try:
         if os.geteuid() != 0:
-            raise EvaluationError("the verifier must start as root to run the submission as another user")
+            raise EvaluationError(
+                "the verifier must start as root to run the submission as another user"
+            )
         if not APP.is_dir():
             raise EvaluationError(f"{APP} was not delivered")
         shutil.rmtree(WORK, ignore_errors=True)
         WORK.mkdir(mode=0o711)
-        context = VerificationContext(app=APP, dataset=DATASET, tests=load_tests(DATASET), output=OUTPUT,
-                                      uid=UID, gid=GID, workers=processors(),
-                                      build_timeout=BUILD_TIMEOUT, work=WORK)
+        context = VerificationContext(
+            app=APP,
+            dataset=DATASET,
+            tests=load_tests(DATASET),
+            output=OUTPUT,
+            uid=UID,
+            gid=GID,
+            workers=processors(),
+            build_timeout=BUILD_TIMEOUT,
+            work=WORK,
+        )
         result = verify(context)
         write_report(OUTPUT, context, result, None)
         print(json.dumps(dict(result.metrics)))
         return 0
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - any failure is reported, with no reward
         write_report(OUTPUT, context, None, f"{type(e).__name__}: {e}")
         print(f"evaluation error: {type(e).__name__}: {e}", file=sys.stderr)
         return 1

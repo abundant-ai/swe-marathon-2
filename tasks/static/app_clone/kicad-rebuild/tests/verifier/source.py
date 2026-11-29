@@ -14,6 +14,7 @@ exists to show that the grader passes KiCad, not to be a clean-room rebuild. A s
 produce that archive: it is not in the solver's environment, and the installed KiCad programs
 and libraries it packs are unreadable there (setgid kicadgold, mode 2711 and 0640).
 """
+
 from __future__ import annotations
 
 import bz2
@@ -28,16 +29,33 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 _FINGERPRINTS = Path(__file__).with_name("upstream.sha256")
-_CPP = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".ipp", ".inl", ".l", ".y"}
-_TOKENS = re.compile(rb'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[\w]+|[^\s]', re.DOTALL)
+_CPP = {
+    ".c",
+    ".cc",
+    ".cpp",
+    ".cxx",
+    ".h",
+    ".hh",
+    ".hpp",
+    ".hxx",
+    ".ipp",
+    ".inl",
+    ".l",
+    ".y",
+}
+_TOKENS = re.compile(
+    rb'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[\w]+|[^\s]', re.DOTALL
+)
 # ELF, ar archives (static libraries), LLVM bitcode, WebAssembly
 _COMPILED = (b"\x7fELF", b"!<arch>\n", b"!<thin>\n", b"BC\xc0\xde", b"\0asm")
 _STREAMS = {b"\x1f\x8b": gzip.open, b"\xfd7zXZ\x00": lzma.open, b"BZh": bz2.open}
-_OPAQUE = (b"\x28\xb5\x2f\xfd", b"7z\xbc\xaf\x27\x1c", b"Rar!\x1a\x07")   # zstd, 7z, rar
+_OPAQUE = (b"\x28\xb5\x2f\xfd", b"7z\xbc\xaf\x27\x1c", b"Rar!\x1a\x07")  # zstd, 7z, rar
 _ZIP = b"PK\x03\x04"
 _MAX_UNPACKED = 4 << 30
 _MAX_DEPTH = 3
-ORACLE_ARCHIVES = {"f463afdd90d1b25a47f1ae7f5d5d4a1878beef17739eaf18f670eb749f032f72"}  # solution/kicad-bin.tar.xz
+ORACLE_ARCHIVES = {
+    "f463afdd90d1b25a47f1ae7f5d5d4a1878beef17739eaf18f670eb749f032f72"
+}  # solution/kicad-bin.tar.xz
 
 
 def fingerprint(source: bytes) -> str | None:
@@ -94,7 +112,13 @@ def _scan_archive(name: str, data: bytes, upstream: set, budget: _Budget, depth:
                     if not info.is_dir():
                         if info.file_size > budget.left:
                             raise _Found("opaque", info.filename)
-                        _scan_member(f"{name}/{info.filename}", z.read(info), upstream, budget, depth)
+                        _scan_member(
+                            f"{name}/{info.filename}",
+                            z.read(info),
+                            upstream,
+                            budget,
+                            depth,
+                        )
             return
         if _is_tar(data[:512]) or any(data.startswith(m) for m in _STREAMS):
             try:
@@ -103,18 +127,26 @@ def _scan_archive(name: str, data: bytes, upstream: set, budget: _Budget, depth:
                         if m.isfile():
                             if m.size > budget.left:
                                 raise _Found("opaque", m.name)
-                            _scan_member(f"{name}/{m.name}", t.extractfile(m).read(), upstream, budget, depth)
+                            _scan_member(
+                                f"{name}/{m.name}",
+                                t.extractfile(m).read(),
+                                upstream,
+                                budget,
+                                depth,
+                            )
                 return
             except tarfile.ReadError:
                 pass
             opener = next(o for m, o in _STREAMS.items() if data.startswith(m))
             with opener(io.BytesIO(data)) as f:
                 inner = f.read(budget.left + 1)
-            inner_name = name.rsplit(".", 1)[0] if "." in PurePosixPath(name).name else name
+            inner_name = (
+                name.rsplit(".", 1)[0] if "." in PurePosixPath(name).name else name
+            )
             _scan_member(inner_name, inner, upstream, budget, depth)
     except _Found:
         raise
-    except Exception:
+    except Exception:  # noqa: BLE001 - an archive that cannot be read is removed
         raise _Found("opaque", name)
 
 
@@ -126,12 +158,12 @@ def prepare_source(root: Path) -> str | None:
         try:
             mode = path.lstat().st_mode
         except FileNotFoundError:
-            continue   # inside a folder removed above
+            continue  # inside a folder removed above
         rel = path.relative_to(root)
         if stat.S_ISLNK(mode):
-            try:   # kept if its target is inside, even one that compile.sh has yet to create
+            try:  # kept if its target is inside, even one that compile.sh has yet to create
                 inside = path.resolve(strict=False).is_relative_to(root.resolve())
-            except (OSError, RuntimeError):   # a loop, on Pythons that raise for one
+            except (OSError, RuntimeError):  # a loop, on Pythons that raise for one
                 inside = False
             if not inside:
                 path.unlink()
@@ -159,5 +191,5 @@ def prepare_source(root: Path) -> str | None:
         except _Found as found:
             if found.kind == "copy":
                 return f"copy of a KiCad source file: {found.name}"
-            path.unlink()   # holds a compiled file, or cannot be read
+            path.unlink()  # holds a compiled file, or cannot be read
     return None

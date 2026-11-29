@@ -1,5 +1,6 @@
 """Rasterises plot outputs (SVG, PDF, PostScript) and compares the images, so that a plot matches
 when it draws the same picture, whatever the order and grouping of its drawing commands."""
+
 from __future__ import annotations
 
 import io
@@ -11,10 +12,14 @@ import numpy as np
 from PIL import Image
 
 DPI = 100
-INK = 64            # levels (0-255) any colour channel of two pixels may differ by and still match
-MAX_MISMATCH = 0.01 # share of the drawn pixels allowed to differ
-BLOCK = 8           # pixels (2 mm at 100 dpi): a block this size with ...
-MAX_IN_BLOCK = 6    # ... this many differing pixels is a local difference (a missing or wrong label)
+INK = (
+    64  # levels (0-255) any colour channel of two pixels may differ by and still match
+)
+MAX_MISMATCH = 0.01  # share of the drawn pixels allowed to differ
+BLOCK = 8  # pixels (2 mm at 100 dpi): a block this size with ...
+MAX_IN_BLOCK = (
+    6  # ... this many differing pixels is a local difference (a missing or wrong label)
+)
 
 
 def pages(path: str, kind: str) -> list[np.ndarray]:
@@ -23,19 +28,53 @@ def pages(path: str, kind: str) -> list[np.ndarray]:
     with tempfile.TemporaryDirectory() as d:
         if kind == "svg":
             out = os.path.join(d, "p-1.png")
-            subprocess.run(["rsvg-convert", "--dpi-x", str(DPI), "--dpi-y", str(DPI), "-b", "white",
-                            "-o", out, path], check=True, capture_output=True, timeout=120)
+            subprocess.run(
+                [
+                    "rsvg-convert",
+                    "--dpi-x",
+                    str(DPI),
+                    "--dpi-y",
+                    str(DPI),
+                    "-b",
+                    "white",
+                    "-o",
+                    out,
+                    path,
+                ],
+                check=True,
+                capture_output=True,
+                timeout=120,
+            )
         elif kind == "pdf":
-            subprocess.run(["pdftoppm", "-r", str(DPI), "-png", path, os.path.join(d, "p")],
-                           check=True, capture_output=True, timeout=120)
+            subprocess.run(
+                ["pdftoppm", "-r", str(DPI), "-png", path, os.path.join(d, "p")],
+                check=True,
+                capture_output=True,
+                timeout=120,
+            )
         elif kind == "ps":
-            subprocess.run(["gs", "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=png16m",
-                            f"-r{DPI}", f"-sOutputFile={d}/p-%d.png", path],
-                           check=True, capture_output=True, timeout=120)
+            subprocess.run(
+                [
+                    "gs",
+                    "-q",
+                    "-dSAFER",
+                    "-dBATCH",
+                    "-dNOPAUSE",
+                    "-sDEVICE=png16m",
+                    f"-r{DPI}",
+                    f"-sOutputFile={d}/p-%d.png",
+                    path,
+                ],
+                check=True,
+                capture_output=True,
+                timeout=120,
+            )
         else:
             raise ValueError(kind)
-        files = sorted((f for f in os.listdir(d) if f.endswith(".png")),
-                       key=lambda f: int(f.rsplit("-", 1)[1].split(".")[0]))
+        files = sorted(
+            (f for f in os.listdir(d) if f.endswith(".png")),
+            key=lambda f: int(f.rsplit("-", 1)[1].split(".")[0]),
+        )
         return [_rgb(Image.open(os.path.join(d, f))) for f in files]
 
 
@@ -57,7 +96,9 @@ def _nearest(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     """For each pixel of a, the smallest difference to b's pixels within one pixel of it."""
     p = np.pad(b, ((1, 1), (1, 1), (0, 0)), mode="edge")
     h, w = a.shape[:2]
-    return np.min([_diff(a, p[i:i + h, j:j + w]) for i in range(3) for j in range(3)], axis=0)
+    return np.min(
+        [_diff(a, p[i : i + h, j : j + w]) for i in range(3) for j in range(3)], axis=0
+    )
 
 
 def mismatch_map(a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, int]:
@@ -88,13 +129,23 @@ def worst_block(bad: np.ndarray) -> int:
             m = bad[oy:, ox:]
             h, w = m.shape[0] // BLOCK * BLOCK, m.shape[1] // BLOCK * BLOCK
             if h and w:
-                best = max(best, int(m[:h, :w].reshape(h // BLOCK, BLOCK, w // BLOCK, BLOCK).sum(axis=(1, 3)).max()))
+                best = max(
+                    best,
+                    int(
+                        m[:h, :w]
+                        .reshape(h // BLOCK, BLOCK, w // BLOCK, BLOCK)
+                        .sum(axis=(1, 3))
+                        .max()
+                    ),
+                )
     return best
 
 
 def to_png(page: np.ndarray) -> bytes:
     buf = io.BytesIO()
-    Image.fromarray(page.clip(0, 255).astype(np.uint8), mode="RGB").save(buf, "PNG", optimize=True)
+    Image.fromarray(page.clip(0, 255).astype(np.uint8), mode="RGB").save(
+        buf, "PNG", optimize=True
+    )
     return buf.getvalue()
 
 
@@ -109,13 +160,15 @@ def compare_pages(e: list[np.ndarray], got: str, kind: str) -> str | None:
     """None if the plot file `got` renders to the expected pages `e`, else the first difference."""
     try:
         g = pages(got, kind)
-    except Exception as x:
+    except Exception as x:  # noqa: BLE001 - a submitted plot that cannot be rendered fails
         return f"plot could not be rendered ({type(x).__name__})"
     if len(e) != len(g):
         return f"{len(e)} pages expected, got {len(g)}"
     for i, (a, b) in enumerate(zip(e, g), 1):
-        if a.shape != b.shape:
+        if abs(a.shape[0] - b.shape[0]) > 1 or abs(a.shape[1] - b.shape[1]) > 1:
             return f"page {i}: size {a.shape[1]}x{a.shape[0]} px expected, got {b.shape[1]}x{b.shape[0]}"
+        h, w = min(a.shape[0], b.shape[0]), min(a.shape[1], b.shape[1])
+        a, b = a[:h, :w], b[:h, :w]  # a page size may round to one pixel more or less
         bad, n = mismatch_map(a, b)
         share = float(bad.sum()) / n if n else 0.0
         if share > MAX_MISMATCH:

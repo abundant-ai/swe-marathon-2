@@ -15,6 +15,7 @@ weak if a program that knows only the usual result of each command could pass it
 
     python3 select_tests.py DATASET [--tests TESTS_DIR] [--dry-run]
 """
+
 from __future__ import annotations
 
 import argparse
@@ -22,6 +23,7 @@ import collections
 import json
 import os
 import sys
+from pathlib import Path
 
 KEEP_PER_RESULT = 3
 MIN_USUAL = 3
@@ -44,16 +46,29 @@ def expected(r: dict, check: str, normalise) -> object:
 
 
 def select(dataset: str, normalise) -> tuple[list[dict], collections.Counter]:
-    tests = [json.loads(l) for l in open(os.path.join(dataset, "tests.jsonl"))]
-    recs = {t["record"]: json.load(open(os.path.join(dataset, t["record"]))) for t in tests}
-    exp = {t["record"]: {c: expected(recs[t["record"]], c, normalise) for c in t["checks"]} for t in tests}
+    tests = [
+        json.loads(l) for l in Path(dataset, "tests.jsonl").read_text().splitlines()
+    ]
+    recs = {
+        t["record"]: json.loads(Path(dataset, t["record"]).read_text()) for t in tests
+    }
+    exp = {
+        t["record"]: {c: expected(recs[t["record"]], c, normalise) for c in t["checks"]}
+        for t in tests
+    }
     # The usual value of each check per command shape; files by their name without the folder.
-    usual: dict[tuple, dict[str, set]] = collections.defaultdict(lambda: collections.defaultdict(set))
-    key = lambda t, c: (shape(recs[t["record"]]["argv"]), c if not c.startswith("file ") else
-                        "file " + os.path.basename(c[5:]))
+    usual: dict[tuple, dict[str, set]] = collections.defaultdict(
+        lambda: collections.defaultdict(set)
+    )
+    key = lambda t, c: (
+        shape(recs[t["record"]]["argv"]),
+        c if not c.startswith("file ") else "file " + os.path.basename(c[5:]),
+    )
     for t in tests:
         for c in t["checks"]:
-            usual[key(t, c)][json.dumps(exp[t["record"]][c], sort_keys=True)].add(recs[t["record"]]["project"])
+            usual[key(t, c)][json.dumps(exp[t["record"]][c], sort_keys=True)].add(
+                recs[t["record"]]["project"]
+            )
 
     def stub_passes(t):
         if recs[t["record"]]["exit"] != 0:
@@ -63,7 +78,9 @@ def select(dataset: str, normalise) -> tuple[list[dict], collections.Counter]:
                 continue
             values = usual[key(t, c)]
             v = max(values, key=lambda x: len(values[x]))
-            if len(values[v]) < MIN_USUAL or v != json.dumps(exp[t["record"]][c], sort_keys=True):
+            if len(values[v]) < MIN_USUAL or v != json.dumps(
+                exp[t["record"]][c], sort_keys=True
+            ):
                 return False
         return True
 
@@ -73,7 +90,9 @@ def select(dataset: str, normalise) -> tuple[list[dict], collections.Counter]:
         if stub_passes(t):
             counts["dropped: a stub passes it"] += 1
             continue
-        sig = json.dumps([t["family"], sorted(exp[t["record"]].items())], sort_keys=True, default=str)
+        sig = json.dumps(
+            [t["family"], sorted(exp[t["record"]].items())], sort_keys=True, default=str
+        )
         groups[sig].append(t)
     kept = []
     for g in groups.values():
@@ -94,12 +113,15 @@ def main():
     a = ap.parse_args()
     sys.path.insert(0, os.path.abspath(a.tests))
     from verifier.normalise import normalise
+
     kept, counts = select(a.dataset, normalise)
     if not a.dry_run:
         with open(os.path.join(a.dataset, "tests.jsonl"), "w") as f:
             f.writelines(json.dumps(t) + "\n" for t in kept)
     fam = collections.Counter(t["family"] for t in kept)
-    print(json.dumps({**counts, "tests_by_family": dict(sorted(fam.items()))}, indent=1))
+    print(
+        json.dumps({**counts, "tests_by_family": dict(sorted(fam.items()))}, indent=1)
+    )
 
 
 if __name__ == "__main__":

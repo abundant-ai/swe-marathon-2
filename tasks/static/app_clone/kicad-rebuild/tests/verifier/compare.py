@@ -1,11 +1,15 @@
 """Compares one output file, or one output stream, with the recorded one."""
+
 from __future__ import annotations
 
 import io
 import json
 import math
+import os
 import re
+import tempfile
 import zipfile
+from pathlib import Path
 
 from . import render
 from .contracts import EvaluationError
@@ -26,12 +30,14 @@ def _tolerance(token: str, fixed_point: bool = True) -> float:
     fixed-point coordinates (Gerber, drill, IPC-D-356), where one unit is rounding, but only in
     fabrication outputs (`fixed_point`); in KiCad's own files and in the output streams every
     integer is exact (format versions, counts)."""
-    if re.fullmatch(r"[-+]?\d{1,4}", token) or (not fixed_point and re.fullmatch(r"[-+]?\d+", token)):
+    if re.fullmatch(r"[-+]?\d{1,4}", token) or (
+        not fixed_point and re.fullmatch(r"[-+]?\d+", token)
+    ):
         return 0.0
     mantissa = re.split(r"[eE]", token)[0]
     places = len(mantissa.split(".")[1]) if "." in mantissa else 0
     scale = 10 ** int(re.split(r"[eE]", token)[1]) if re.search(r"[eE]", token) else 1
-    return 10 ** -places * scale * 1.0000001
+    return 10**-places * scale * 1.0000001
 
 
 def compare_text(expected: str, got: str, fixed_point: bool = True) -> str | None:
@@ -43,7 +49,14 @@ def compare_text(expected: str, got: str, fixed_point: bool = True) -> str | Non
             continue
         ta, tb = NUMBER.split(a), NUMBER.split(b)
         na, nb = NUMBER.findall(a), NUMBER.findall(b)
-        if ta != tb or len(na) != len(nb) or any(abs(float(x) - float(y)) > _tolerance(x, fixed_point) for x, y in zip(na, nb)):
+        if (
+            ta != tb
+            or len(na) != len(nb)
+            or any(
+                abs(float(x) - float(y)) > _tolerance(x, fixed_point)
+                for x, y in zip(na, nb)
+            )
+        ):
             return f"line {i}: expected {a[:120]!r}, got {b[:120]!r}"
     if len(e) != len(g):
         return f"{len(e)} lines expected, got {len(g)}"
@@ -108,7 +121,7 @@ def compare_json(expected: str, got: str) -> str | None:
 
 
 def plot_kind(rel: str) -> str | None:
-    """"svg", "pdf" or "ps" for a plot file, else None."""
+    """ "svg", "pdf" or "ps" for a plot file, else None."""
     return PLOTS.get(_ext(rel))
 
 
@@ -126,8 +139,15 @@ def _text(data: bytes, rel: str, root: str, home: str | None) -> str | None:
     return canonical(rel, normalise(t, root, home))
 
 
-def _compare_bytes(eb: bytes, gb: bytes, rel: str, exp_root: str, got_root: str,
-                   exp_home: str | None, got_home: str | None) -> str | None:
+def _compare_bytes(
+    eb: bytes,
+    gb: bytes,
+    rel: str,
+    exp_root: str,
+    got_root: str,
+    exp_home: str | None,
+    got_home: str | None,
+) -> str | None:
     if eb == gb:
         return None
     et = _text(eb, rel, exp_root, exp_home)
@@ -165,14 +185,19 @@ def _compare_zip(eb: bytes, gb: bytes, roots) -> str | None:
     for name in sorted(e):
         kind = plot_kind(name)
         if kind and e[name] != g[name]:
-            import tempfile, os
             with tempfile.TemporaryDirectory() as d:
-                pe, pg = os.path.join(d, "e" + _ext(name)), os.path.join(d, "g" + _ext(name))
-                open(pe, "wb").write(e[name]); open(pg, "wb").write(g[name])
-                try:   # the recorded plot failing to render is the verifier's fault
+                pe, pg = (
+                    os.path.join(d, "e" + _ext(name)),
+                    os.path.join(d, "g" + _ext(name)),
+                )
+                Path(pe).write_bytes(e[name])
+                Path(pg).write_bytes(g[name])
+                try:  # the recorded plot failing to render is the verifier's fault
                     want = render.pages(pe, kind)
-                except Exception as e:
-                    raise EvaluationError(f"recorded plot {name} could not be rendered") from e
+                except Exception as err:
+                    raise EvaluationError(
+                        f"recorded plot {name} could not be rendered"
+                    ) from err
                 diff = render.compare_pages(want, pg, kind)
         else:
             diff = _compare_bytes(e[name], g[name], name, *roots)
@@ -187,17 +212,27 @@ def canonical_bytes(data: bytes, rel: str, root: str, home: str | None = None) -
     if _ext(rel) == ".zip":
         m = _members(data)
         if m is not None:
-            return b"\0".join(n.encode() + b"\0" + canonical_bytes(m[n], n, root, home) for n in sorted(m))
+            return b"\0".join(
+                n.encode() + b"\0" + canonical_bytes(m[n], n, root, home)
+                for n in sorted(m)
+            )
     t = _text(data, rel, root, home)
     return data if t is None else t.encode()
 
 
-def compare_file(expected: bytes, got: str, rel: str, exp_root: str, got_root: str,
-                 exp_home: str | None = None, got_home: str | None = None) -> str | None:
+def compare_file(
+    expected: bytes,
+    got: str,
+    rel: str,
+    exp_root: str,
+    got_root: str,
+    exp_home: str | None = None,
+    got_home: str | None = None,
+) -> str | None:
     """None if the file at `got` matches the recorded content `expected`, else the first
     difference. Any UTF-8 file is compared as text after normalising paths and dates with each
     side's run folder and HOME; zip archives member by member; other files byte for byte."""
-    gb = open(got, "rb").read()
+    gb = Path(got).read_bytes()
     if expected == gb:
         return None
     if _ext(rel) == ".zip":
@@ -205,7 +240,16 @@ def compare_file(expected: bytes, got: str, rel: str, exp_root: str, got_root: s
     return _compare_bytes(expected, gb, rel, exp_root, got_root, exp_home, got_home)
 
 
-def compare_stream(expected: str, got: str, exp_root: str, got_root: str,
-                   exp_home: str | None = None, got_home: str | None = None) -> str | None:
-    return compare_text(normalise(expected, exp_root, exp_home), normalise(got, got_root, got_home),
-                        fixed_point=False)
+def compare_stream(
+    expected: str,
+    got: str,
+    exp_root: str,
+    got_root: str,
+    exp_home: str | None = None,
+    got_home: str | None = None,
+) -> str | None:
+    return compare_text(
+        normalise(expected, exp_root, exp_home),
+        normalise(got, got_root, got_home),
+        fixed_point=False,
+    )

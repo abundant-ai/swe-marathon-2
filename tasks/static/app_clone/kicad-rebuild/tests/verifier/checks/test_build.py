@@ -1,4 +1,5 @@
 """compile.sh builds bin/kicad-cli from the submitted source."""
+
 from __future__ import annotations
 
 import os
@@ -33,14 +34,29 @@ def test_build(context: VerificationContext) -> CheckResult:
     tmp = tempfile.mkdtemp(dir=context.work)
     for d in (home, tmp):
         os.chown(d, context.uid, context.gid)
-    env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-           "HOME": home, "TMPDIR": tmp, "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"}
+    env = {
+        "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        "HOME": home,
+        "TMPDIR": tmp,
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+    }
     log = context.output / "build.log"
     with open(log, "wb") as f:
         try:
-            p = subprocess.run(["bash", str(script)], cwd=app, env=env, stdin=subprocess.DEVNULL,
-                               stdout=f, stderr=subprocess.STDOUT, timeout=context.build_timeout,
-                               user=context.uid, group=context.gid, extra_groups=[])
+            p = subprocess.run(
+                ["bash", str(script)],
+                cwd=app,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=f,
+                stderr=subprocess.STDOUT,
+                timeout=context.build_timeout,
+                user=context.uid,
+                group=context.gid,
+                extra_groups=[],
+                check=False,
+            )
             rc = p.returncode
         except subprocess.TimeoutExpired:
             rc = None
@@ -50,7 +66,9 @@ def test_build(context: VerificationContext) -> CheckResult:
         for x in [d, *(os.path.join(d, n) for n in dirs + files)]:
             if not os.path.islink(x):
                 mode = os.stat(x).st_mode
-                executable = os.path.isdir(x) or mode & 0o100   # the build user could run it
+                executable = (
+                    os.path.isdir(x) or mode & 0o100
+                )  # the build user could run it
                 # no setuid, setgid or sticky bit survives: the files are root's now
                 os.chmod(x, mode & 0o755 | 0o444 | (0o111 if executable else 0))
     program = app / "bin" / "kicad-cli"
@@ -59,9 +77,15 @@ def test_build(context: VerificationContext) -> CheckResult:
     except (OSError, RuntimeError):
         inside = False
     if rc is None:
-        return CheckResult("build", "failed", f"compile.sh did not finish in {context.build_timeout:.0f} s")
+        return CheckResult(
+            "build",
+            "failed",
+            f"compile.sh did not finish in {context.build_timeout:.0f} s",
+        )
     if rc != 0:
-        return CheckResult("build", "failed", f"compile.sh exited with {rc}; see build.log")
+        return CheckResult(
+            "build", "failed", f"compile.sh exited with {rc}; see build.log"
+        )
     if not (inside and program.is_file() and os.stat(program).st_mode & 0o001):
         return CheckResult("build", "failed", "compile.sh did not build bin/kicad-cli")
     return CheckResult("build", "passed", "bin/kicad-cli built")

@@ -6,6 +6,7 @@ usage: python3 -I upstream_fingerprints.py experiment/upstream/kicad-10.0.8.tar.
        (https://gitlab.com/kicad/code/kicad/-/archive/10.0.8/kicad-10.0.8.tar.gz,
         sha256 0723fedd82522fcd33cb9d8ad53979a35f6e4d3ec627c4e2e2708dfcba360574)
 """
+
 import importlib.util
 import sys
 import tarfile
@@ -15,7 +16,9 @@ TESTS = Path(__file__).resolve().parents[1] / "tests"
 
 
 def main():
-    spec = importlib.util.spec_from_file_location("source", TESTS / "verifier" / "source.py")
+    spec = importlib.util.spec_from_file_location(
+        "source", TESTS / "verifier" / "source.py"
+    )
     source = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(source)
     found = set()
@@ -28,7 +31,9 @@ def main():
                 f = source.fingerprint(t.extractfile(m).read())
                 if f:
                     found.add(f)
-    (TESTS / "verifier" / "upstream.sha256").write_text("".join(f + "\n" for f in sorted(found)))
+    (TESTS / "verifier" / "upstream.sha256").write_text(
+        "".join(f + "\n" for f in sorted(found))
+    )
     print(f"{len(found)} fingerprints")
 
 
