@@ -18,8 +18,8 @@ RUN mkdir -p /app/rebuild \
     && chown -R root:root /app && chmod -R a+rX,go-w /app/spec /app/docs \
     && chmod 1777 /app && chmod 0777 /app/rebuild \
     && chown -R root:root /usr/local/lib/fsmaint && chmod 0700 /usr/local/lib/fsmaint /usr/local/lib/fsmaint/*
+COPY path_gate.py /tmp/path_gate.py
 # Nothing root may run from PATH or import into python3 is writable by anyone but root (path_gate.py).
 ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-COPY path_gate.py /tmp/path_gate.py
 RUN python3 -I /tmp/path_gate.py && rm -f /tmp/path_gate.py
 WORKDIR /app

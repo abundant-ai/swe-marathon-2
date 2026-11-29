@@ -731,12 +731,10 @@ class BlockParser:
         A block a `+` attached sits at its host's marker column, so its frames
         are measured from that column, and a nonblank line the attachment does
         not route is never measured against them from the host's content
-        column.  Under an own-line `+` an item, description or note body is
-        held at its marker column, so such a line misses the host (PART 0 P1,
-        L8); otherwise it reaches the host by the host's own prefix and stops
-        there, and the main walk records that host in `self.unrouted`.  The
-        main walk also records in `self.cols` the written column at which each
-        residual begins."""
+        column: it reaches the host by the host's own prefix and stops there,
+        and the main walk records that host in `self.unrouted`.  The main walk
+        also records in `self.cols` the written column at which each residual
+        begins."""
         res = [line]
         cols = [0]
         cur = line
@@ -764,11 +762,6 @@ class BlockParser:
                 attached = (
                     f.attach is a and not is_blank(cur) and self.attached_above(k)
                 )
-                if attached and a.form == "own" and f.kind in ("item", "dd", "fn"):
-                    # an own-line grant holds its host at the marker column:
-                    # a line the attached block does not take misses the host
-                    # and ends the attachment (PART 0 P1, L8)
-                    break
             kind = f.kind
             if kind == "quote":
                 t = cur.lstrip(" \t")
@@ -953,18 +946,12 @@ class BlockParser:
                 self.close_frames(host)
                 h = stack[host]
                 self.close_leaf(h)
-                if h.kind == "quote":
-                    # a structural line inside its quote is that quote's blank
-                    # line (CARVE-P9-080), so it separates the quote's blocks
-                    # for §17 L1
-                    h.blank_seen = True
-                    h.blank_count += 1
-                else:
-                    # the `+` reaches its host at the marker column, short of
-                    # the content column, so a blank run before it is not the
-                    # host's (PART 0 L6) and cannot loosen it
-                    h.blank_seen = False
-                    h.blank_count = 0
+                # the `+` reaches its host at the marker column, short of the
+                # content column, so a blank run before it is not the host's
+                # (PART 0 L6) and cannot loosen it; nor is the `+` itself a
+                # blank line (CARVE-P9-080: only a truly blank line is)
+                h.blank_seen = False
+                h.blank_count = 0
                 a = Attach(h.marker_col, "own", self.cols[r] + indent_cols(res[r]))
                 h.attach = a
                 return

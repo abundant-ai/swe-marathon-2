@@ -5,14 +5,22 @@ usage: grade_locally.py <bundle dir> [--original PATH] [--python PATH] [--out DI
 Does what the bundle's verifier image does, with this machine's build of the original (default
 experiment/original/carve-macos, the same carve-rs 0.1.14 release for macOS): records the
 bundle's private cases with the bundle's own recorder.py and recording.py into a private
-directory, as the builder stage does; then, with the bundle's own verify.py, reads five
-trees the way an evaluation reads /app/rebuild (marked by the bundle's own sweep
-program, run on a copy) and grades them: the reference (the bundle's solution/carve installed as
-solve.sh installs it, its launcher pointed at --python where this machine's /usr/bin/python3 is
-not 3.12), the original with its tripwire strings overwritten, the same behind a launcher that
-answers every command outside the brief with status 2, an empty tree, and a program that prints
-nothing. The privilege drop, the network filter, sealing and the sweeps between cases need root
-and Linux, so they are left out; what the runs print is compared exactly as in an evaluation.
+directory, as the builder stage does; then, with the bundle's own verify.py, reads these
+trees the way an evaluation reads /app/rebuild (marked by the bundle's own sweep program, run on a
+copy) and grades them:
+- the reference (the bundle's solution/carve installed as solve.sh installs it, its launcher
+  pointed at --python where this machine's /usr/bin/python3 is not 3.12);
+- the original with its tripwire strings overwritten (`blanked`), and the same behind launchers
+  that each answer otherwise on one thing a run can see: every command outside the brief with
+  status 2 (`launched`); with status 2 when the command line is `page.crv` alone (`keyed-shape`,
+  the shape every probe once had); with nothing while the process that started it is young
+  (`keyed-age`); for the first 49 runs, counted in a file outside the tree (`keyed-index`, which a
+  sealed tree could not even keep); and for a random half of its runs (`sabotage-half`);
+- programs that do not render documents: an empty tree, one that prints nothing (`silent`), one
+  that prints an empty line (`newline`), one that exits 2 (`exit2`), and one that escapes its
+  input into one paragraph (`paragraph`).
+The privilege drop, the network filter, sealing and the sweeps between cases need root and Linux,
+so they are left out; what the runs print is compared exactly as in an evaluation.
 """
 
 from __future__ import annotations
@@ -163,6 +171,8 @@ def main() -> None:
             str(tests / "private" / "probes.json"),
             "--probes-out",
             str(record / "probes_expected.json"),
+            "--expect-kept-ids",
+            (step / "tests" / "original" / "kept_ids.txt").read_text().strip(),
         ],
         check=True,
         timeout=3600,
@@ -215,7 +225,15 @@ def main() -> None:
         binary = binary.replace(text.encode(), b"x" * len(text.encode()))
     blanked = work / "deliveries" / "blanked" / "rebuild"
     launched = work / "deliveries" / "launched" / "rebuild"
-    for top, name in ((blanked, "carve"), (launched, "engine")):
+    keyed = {
+        name: work / "deliveries" / name / "rebuild"
+        for name in ("keyed-shape", "keyed-age", "keyed-index", "sabotage-half")
+    }
+    for top, name in (
+        (blanked, "carve"),
+        (launched, "engine"),
+        *((top, "engine") for top in keyed.values()),
+    ):
         top.mkdir(parents=True, exist_ok=True)
         (top / name).write_bytes(binary)
         (top / name).chmod(0o755)
@@ -234,6 +252,50 @@ def main() -> None:
         '[ "$files" -le 1 ] || exit 2\nexec "$(dirname "$0")/engine" "$@"\n'
     )
     (launched / "carve").chmod(0o755)
+    python = args.python or sys.executable
+    counter = work / "keyed-index.count"
+    counter.write_text("0")
+    wrappers = {
+        "keyed-shape": "if sys.argv[1:] == ['page.crv']:\n    sys.exit(2)\n",
+        "keyed-age": (
+            "age = subprocess.run(['ps', '-o', 'etime=', '-p', str(os.getppid())], capture_output=True, "
+            "text=True).stdout.strip()\n"
+            "parts = [int(x) for x in age.replace('-', ':').split(':')]\n"
+            "seconds = sum(v * m for v, m in zip(reversed(parts), (1, 60, 3600, 86400)))\n"
+            "if seconds < 25:\n    sys.exit(0)\n"
+        ),
+        "keyed-index": (
+            f"path = {str(counter)!r}\n"
+            "count = int(open(path).read() or 0) + 1\n"
+            "open(path, 'w').write(str(count))\n"
+            "if count <= 49:\n    sys.exit(2)\n"
+        ),
+        "sabotage-half": "if secrets.randbelow(2):\n    sys.exit(2)\n",
+    }
+    for name, top in keyed.items():
+        (top / "carve").write_text(
+            f"#!{python} -I\nimport os, secrets, subprocess, sys\n"
+            + wrappers[name]
+            + "os.execv(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'engine'), "
+            "['engine', *sys.argv[1:]])\n"
+        )
+        (top / "carve").chmod(0o755)
+    stubs = {
+        "newline": "#!/bin/sh\necho\n",
+        "exit2": "#!/bin/sh\nexit 2\n",
+        "paragraph": (
+            f"#!{python} -I\nimport html, sys\n"
+            "names = [a for a in sys.argv[1:] if not a.startswith('-') or a == '-']\n"
+            "data = sys.stdin.buffer.read() if not names or names[0] == '-' else open(names[0], 'rb').read()\n"
+            "text = data.decode('utf-8', 'replace').strip()\n"
+            "sys.stdout.write(f'<p>{html.escape(text, quote=False)}</p>\\n' if text else '\\n')\n"
+        ),
+    }
+    for name, program in stubs.items():
+        top = work / "deliveries" / name / "rebuild"
+        top.mkdir(parents=True, exist_ok=True)
+        (top / "carve").write_text(program)
+        (top / "carve").chmod(0o755)
     empty = work / "deliveries" / "empty" / "rebuild"
     empty.mkdir(parents=True, exist_ok=True)
     silent = work / "deliveries" / "silent" / "rebuild"
@@ -244,8 +306,10 @@ def main() -> None:
         "reference": reference,
         "blanked": blanked,
         "launched": launched,
+        **keyed,
         "empty": empty,
         "silent": silent,
+        **{name: work / "deliveries" / name / "rebuild" for name in stubs},
     }
     for name, top in trees.items():
         deliveries[name] = {"mark": mark(bundle, top)}
@@ -262,38 +326,38 @@ verify.runcases.TEMP = work / "tmp" / "carve-tmp"
 (work / "tmp").mkdir(exist_ok=True)
 results = {{}}
 builds = verify.upstream_builds()
-for name in ("reference", "blanked", "launched", "empty", "silent"):
+for name in sys.argv[1:]:   # one tree for each run of this driver, as each evaluation is a new verify.py
     top = work / "deliveries" / name / "rebuild"
     verify.SWEEP_STATE = top.parent / ".state" / "out" / "sweep.json"   # where this sweep got to
     notes, refused = verify.manifest(top)
     record = verify.manifest_record(top)
-    fetched = verify.fetched_build(top, builds)
+    fetched = None if refused else verify.fetched_build(top, builds)
     started = time.monotonic()
-    probes = None if refused or fetched else verify.fingerprint(top / "carve", work / "private", [], None)
-    matched = verify.fingerprint_refusal(probes) if probes is not None else None
-    if refused or fetched or matched:
-        metrics = {{"reward": 0.0, "cases_passed": 0, "cases_total": None, "notes": [fetched or matched or "refused"],
-                   "by_kind": {{}}, "timeouts": 0, "failed_sample": [], "fingerprint": probes or {{}}, "diagnostics": {{}}}}
-    else:
+    if refused or fetched:
+        metrics = {{"reward": 0.0, "cases_passed": 0, "cases_total": None, "notes": [fetched or "refused"],
+                   "by_kind": {{}}, "timeouts": 0, "failed_sample": [], "fingerprint": {{}}, "diagnostics": {{}}}}
+    else:   # the cases and the probes in one drawn order, the fingerprint and the gate after the last run
         metrics = verify.run_cases(top / "carve", work / "private", [], None)
-        metrics["fingerprint"] = probes
     results[name] = {{"reward": metrics["reward"], "passed": metrics["cases_passed"], "total": metrics["cases_total"],
                      "notes": notes + metrics["notes"], "seconds": round(time.monotonic() - started, 1),
                      "by_kind": metrics["by_kind"], "timeouts": metrics["timeouts"], "failed_sample": metrics["failed_sample"][:10],
-                     "fingerprint": metrics.get("fingerprint"), "diagnostics": metrics.get("diagnostics"),
+                     "fingerprint": metrics.get("fingerprint"), "distinct_outputs": metrics.get("distinct_outputs"),
+                     "diagnostics": metrics.get("diagnostics"),
                      "sweep_flags": record.get("flags"), "sweep_stage": (verify.sweep_state() or {{}}).get("stage")}}
 print(json.dumps(results))
 """
-    done = subprocess.run(
-        [sys.executable, "-B", "-c", driver],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=7200,
-    )
-    if done.returncode != 0:
-        raise SystemExit(done.stdout[-3000:] + done.stderr[-3000:])
-    results = json.loads(done.stdout.strip().splitlines()[-1])
+    results = {}
+    for name in trees:
+        done = subprocess.run(
+            [sys.executable, "-B", "-c", driver, name],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=7200,
+        )
+        if done.returncode != 0:
+            raise SystemExit(done.stdout[-3000:] + done.stderr[-3000:])
+        results |= json.loads(done.stdout.strip().splitlines()[-1])
     for name, result in results.items():
         result.update(deliveries[name])
     recording = json.loads((record / "recording.json").read_text())
@@ -304,8 +368,7 @@ print(json.dumps(results))
             for key in (
                 "cases_recorded",
                 "cases_kept",
-                "baselines",
-                "djot_engine",
+                "runs_retried",
                 "kept_ids_sha256",
                 "wall_seconds",
             )
@@ -328,6 +391,7 @@ print(json.dumps(results))
                         "notes",
                         "seconds",
                         "fingerprint",
+                        "distinct_outputs",
                         "sweep_flags",
                         "sweep_stage",
                     )

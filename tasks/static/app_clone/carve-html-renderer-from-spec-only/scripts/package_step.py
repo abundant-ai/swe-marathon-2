@@ -133,6 +133,8 @@ def collect() -> dict[str, bytes]:
     content["tests/original/carve.tar.gz"] = original()
     content["tests/original/build.txt"] = build_facts()
     content["tests/original/install.py"] = INSTALLER.read_bytes()
+    # carve-rs's licence (MIT), beside the archive that holds it.
+    content["tests/original/LICENSE"] = (ORIGINAL / "LICENSE").read_bytes()
     # The accepted kept-ids sha256 (the first Linux oracle build's value), which the verifier image
     # build asserts so the denominator cannot drift; empty until that build sets it.
     kept_ids = (

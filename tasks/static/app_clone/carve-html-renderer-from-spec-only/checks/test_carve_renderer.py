@@ -382,10 +382,15 @@ def run_verifier(
     expected: dict,
     case_sec: float = 2,
     output_limit: int | None = None,
+    distinct_outputs: int = 0,
+    in_order: bool = True,
 ) -> dict:
-    """grade() of the real verify.py, in a process of its own, with the workspace under tmp_path and
-    no privilege drop (macOS and CI runners have no setpriv): what the submission can do to its
-    workspace and its output is the same."""
+    """run_cases() of the real verify.py, in a process of its own, with the workspace under tmp_path
+    and no privilege drop (macOS and CI runners have no setpriv): what the submission can do to its
+    workspace and its output is the same. One probe runs among the cases (write_probes); the gate on
+    distinct outputs is off unless `distinct_outputs` is given, since these sets are small; with
+    `in_order` the cases run in their order and the probes after them, for checks of what one run
+    does to the next (the verifier itself draws the order: run_order)."""
     program = tmp_path / "carve"
     program.write_text("#!/bin/sh\n" + script)
     program.chmod(0o755)
@@ -393,11 +398,15 @@ def run_verifier(
     private.mkdir(exist_ok=True)
     (private / "cases.json").write_text(json.dumps({"cases": cases}))
     (private / "expected.json").write_text(json.dumps(expected))
+    write_probes(private)
     driver = textwrap.dedent(f"""
         import json, sys
         from pathlib import Path
         sys.path.insert(0, {str(TESTS)!r})
         import verify
+        verify.DISTINCT_OUTPUTS = {distinct_outputs!r}
+        if {in_order!r}:
+            verify.run_order = lambda cases, probes: [("case", c) for c in cases] + [("probe", p) for p in probes]
         verify.runcases.WORKSPACE = Path({str(tmp_path / "tmp" / "carve-case")!r})
         verify.runcases.HOME = Path({str(tmp_path / "tmp" / "carve-home")!r})
         verify.runcases.TEMP = Path({str(tmp_path / "tmp" / "carve-tmp")!r})
@@ -417,6 +426,26 @@ def run_verifier(
     )
     assert done.returncode == 0, done.stdout[-2000:] + done.stderr[-2000:]
     return json.loads(done.stdout.strip().splitlines()[-1])
+
+
+def write_probes(
+    private: Path, probes: list[dict] | None = None, answers: dict | None = None
+) -> None:
+    """The fingerprint probes beside the cases: by default one document whose recorded answer no
+    stand-in prints."""
+    if probes is None:
+        probes = [
+            {
+                "id": "F001",
+                "argv": ["probe.crv"],
+                "files": {"probe.crv": "# P\n"},
+                "stdin": None,
+                "kind": "disagreement",
+            }
+        ]
+        answers = {"F001": {"exit": 0, "stdout": "<p>no stand-in prints this</p>\n"}}
+    (private / "probes.json").write_text(json.dumps({"probes": probes}))
+    (private / "probes_expected.json").write_text(json.dumps(answers))
 
 
 def plain_cases(
@@ -705,11 +734,28 @@ def test_a_run_that_is_not_denied_the_network_is_an_evaluation_error():
         for gone in ("network_open", "NETWORK_HOSTS", "create_connection")
     )
     assert (
-        main.index("sandbox()")
+        main.index("filter_refusal()")
+        < main.index("sandbox()")
         < main.index("network_denied(prefix)")
         < main.index("seal(REBUILD)")
     )
-    assert verify.count("preexec=PREEXEC") == 2 and "preexec_fn=PREEXEC" in verify
+    # One way to run the program for cases and probes alike; every helper that runs as the
+    # program's uid (kill -1, ipcrm) is denied the network too.
+    assert verify.count("preexec=PREEXEC") == 1 and "preexec_fn=PREEXEC" in verify
+    assert "preexec_fn=runcases.deny_network" in verify[verify.index("def as_user") :]
+    refusals = verifier_call(
+        textwrap.dedent("""
+        import json, verify
+        here = verify.filter_refusal()
+        def refused():
+            raise OSError(22, "prctl(PR_SET_SECCOMP) failed")
+        verify.runcases.deny_network = refused
+        print(json.dumps([here, verify.filter_refusal()]))
+        """)
+    )
+    here, refused = refusals
+    assert here is None if sys.platform == "linux" else "no seccomp filter for" in here
+    assert "prctl(PR_SET_SECCOMP) failed" in refused and "errno 22" in refused, refusals
 
 
 @pytest.mark.skipif(
@@ -865,10 +911,16 @@ def test_the_tree_pulled_from_the_v2_oracle_trial_replays_through_the_whole_run(
     leftovers = tmp_path / "leftovers"
     leftovers.mkdir()
     (tmp_path / "tmp").mkdir()
+    # The sweep's word beside it, as a sweep that finished writes it (the pulled trial predates it).
+    word = write_sweep_word(
+        tmp_path / "sweep.json", "done", (top / ".fsmaint").read_text().splitlines()[0]
+    )
     report = verifier_call(
         SANDBOX_STAND_IN
         + textwrap.dedent(f"""
         import time
+        verify.SWEEP_STATE = Path({str(word)!r})
+        verify.DISTINCT_OUTPUTS = 0   # four cases with one answer: the gate has checks of its own
         verify.REBUILD = Path({str(top)!r})
         verify.PROGRAM = verify.REBUILD / "carve"
         verify.runcases.WORKSPACE = Path({str(tmp_path / "tmp" / "carve-case")!r})
@@ -884,10 +936,8 @@ def test_the_tree_pulled_from_the_v2_oracle_trial_replays_through_the_whole_run(
         network = verify.network_denied(prefix)
         verify.seal(verify.REBUILD, (os.getuid(), os.getgid()))   # main() seals to root, itself; here to this user
         fetched = verify.fetched_build(verify.REBUILD, verify.upstream_builds())
-        cutoff_at = time.monotonic() + 600
         private = Path({str(private)!r})
-        metrics = verify.run_cases(verify.PROGRAM, private, [], ids, cutoff_at)
-        metrics["fingerprint"] = verify.fingerprint(verify.PROGRAM, private, [], ids)
+        metrics = verify.run_cases(verify.PROGRAM, private, [], ids, 600)
         verify.final_cleanup(ids[0], time.monotonic() + 30)
         print(json.dumps([notes, refused, record, list(ids), fetched, metrics]))
     """)
@@ -918,8 +968,9 @@ def test_the_tree_pulled_from_the_v2_oracle_trial_replays_through_the_whole_run(
     ), metrics
     assert metrics["reward"] == 1.0 and metrics["fingerprint"] == {
         "total": 1,
-        "matches_original": 1,
-        "by_kind": {"disagreement": {"total": 1, "matches": 1}},
+        "run": 1,
+        "matches": 1,
+        "case_pass_rate": 1.0,
     }, metrics
 
 
@@ -1007,6 +1058,7 @@ def test_nothing_a_submission_writes_reaches_a_later_case(tmp_path):
     cases, expected = plain_cases([["a"], ["b"], ["c"]])
     (private / "cases.json").write_text(json.dumps({"cases": cases}))
     (private / "expected.json").write_text(json.dumps(expected))
+    write_probes(private)
     ipc = tmp_path / "sysvipc"
     ipc.mkdir()
     (ipc / "shm").write_text(
@@ -1095,6 +1147,7 @@ def test_cleanup_cost_does_not_grow_with_what_a_run_leaves(tmp_path):
     cases, expected = plain_cases([[f"c{i}"] for i in range(50)])
     (private / "cases.json").write_text(json.dumps({"cases": cases}))
     (private / "expected.json").write_text(json.dumps(expected))
+    write_probes(private)
     elapsed, metrics, calls = verifier_call(
         textwrap.dedent(f"""
         import json, os, time
@@ -1111,8 +1164,7 @@ def test_cleanup_cost_does_not_grow_with_what_a_run_leaves(tmp_path):
         calls, real_run = [], verify.subprocess.run
         verify.subprocess.run = lambda argv, **kw: (calls.append(argv[0]), real_run(argv, **kw))[1]
         started = time.monotonic()
-        metrics = verify.run_cases(Path({str(program)!r}), Path({str(private)!r}), [], (os.getuid(), os.getgid()),
-                               time.monotonic() + 8)
+        metrics = verify.run_cases(Path({str(program)!r}), Path({str(private)!r}), [], (os.getuid(), os.getgid()), 8)
         print(json.dumps([time.monotonic() - started, metrics, calls]))
     """)
     )
@@ -1174,9 +1226,11 @@ def test_an_oversized_submission_is_not_run(tmp_path):
     instruction = " ".join((STEP / "instruction.md").read_text().split())
     assert (
         "keep it under 2 GB (2,000,000,000 bytes) and 200,000 files, directories and links, with no "
-        "file that has more than 1,000 hard links and no path inside it longer than 2,048 bytes"
+        "file that has more than 1,000 hard links, no path inside it longer than 2,048 bytes and "
+        "nothing more than 256 levels below its top"
     ) in instruction
-    assert "adds at most 1 GB and 100,000 files and directories" in instruction
+    assert "adds at most 1 GiB and 100,000 files, directories and links" in instruction
+    assert "DEPTH = 256" in (TASK / "environment" / "fsmaint-sweep").read_text()
     assert "writes at most 1 MB (1,000,000 bytes) to standard output" in instruction
     hook = HOOK.read_text()
     assert "LIMIT_ENTRIES=200000" in hook and "LIMIT_BYTES=2000000000" in hook
@@ -1291,7 +1345,11 @@ def test_a_missing_or_replaced_tree_is_refused_never_an_error(tmp_path):
         textwrap.dedent(f"""
         import json, verify
         from pathlib import Path
-        print(json.dumps({{name: list(verify.manifest(Path(top))) for name, top in {json.dumps({k: str(v) for k, v in cases.items()})}.items()}}))
+        out = {{}}
+        for name, top in {json.dumps({k: str(v) for k, v in cases.items()})}.items():
+            verify.SWEEP_STATE = Path(top).parent / ".state" / "out" / "sweep.json"
+            out[name] = list(verify.manifest(Path(top)))
+        print(json.dumps(out))
     """)
     )
     assert all(out[name][1] is True for name in cases), out
@@ -1351,10 +1409,8 @@ def test_no_reward_exists_until_the_real_end_and_the_reward_comes_first(tmp_path
         "network_denied(prefix)",
         "seal(REBUILD)",
         "fetched_build(REBUILD",
-        "probes = fingerprint(PROGRAM",
-        "refused = fingerprint_refusal(probes)",
         "metrics = run_cases(PROGRAM",
-        "final_cleanup(ids[0], min(cutoff_at",
+        "final_cleanup(ids[0], time.monotonic() + CLEANUP_SEC)",
         'write_in_place(output / ".reward.tmp"',
         'os.replace(output / ".reward.tmp", output / "reward.txt")',
         'output / "metrics.json",',
@@ -1499,11 +1555,42 @@ def run_hook(
     return (top / ".fsmaint").read_text().splitlines()
 
 
+def sweep_word_of(top: Path) -> Path | None:
+    """Where the sweep's word about `top` is: beside an arrived copy (sweep.json), or in the state
+    directory run_hook or run_measuring gave the sweep; None where there is none."""
+    for path in (
+        top.parent / "sweep.json",
+        top.parent / f".{top.name}-state" / "out" / "sweep.json",
+        top.parent / ".state" / "out" / "sweep.json",
+    ):
+        if path.is_file():
+            return path
+    return None
+
+
+def write_sweep_word(
+    path: Path, stage: str, mark: str | None, processes_left: int = 0
+) -> Path:
+    """A sweep's word as the sweep writes it (sweep.json): its stage and the first line of its mark."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {"stage": stage, "mark": mark, "processes_left": processes_left}
+        ).ljust(4095)
+        + "\n"
+    )
+    return path
+
+
 def platform_copy(top: Path, dest: Path) -> None:
     """The platform's copy of a delivery: a tar of it as it is (links kept, hard links as links; Python's
     tarfile here, where the platform runs GNU tar, so that macOS's tar adds no AppleDouble files), then
-    Python's tarfile unpacking it with the `data` filter (harbor's tar_transfer.extract_dir)."""
+    Python's tarfile unpacking it with the `data` filter (harbor's tar_transfer.extract_dir); and the
+    sweep's word, copied beside it as its own artifact."""
     dest.parent.mkdir(parents=True, exist_ok=True)
+    word = sweep_word_of(top)
+    if word is not None:
+        shutil.copy2(word, dest.parent / "sweep.json")
     archive = dest.parent / "delivery.tar.gz"
     with tarfile.open(archive, mode="w:gz") as tar:
         tar.add(top, arcname=".")
@@ -1557,6 +1644,7 @@ def test_the_collect_hook_lets_honest_deliveries_through_the_copy(tmp_path):
         import json, verify
         from pathlib import Path
         top = Path({str(copied)!r})
+        verify.SWEEP_STATE = top.parent / "sweep.json"
         print(json.dumps([list(verify.arrived(top)), verify.manifest(top)]))
     """)
     )
@@ -1593,7 +1681,11 @@ def test_the_collect_hook_lets_honest_deliveries_through_the_copy(tmp_path):
 
 
 def test_the_delivery_mark_decides_between_an_error_a_zero_and_grading(tmp_path):
-    def delivered(name: str, mark: str | None, files: dict[str, str]) -> Path:
+    def delivered(
+        name: str, mark: str | None, files: dict[str, str], word: tuple | None = None
+    ) -> Path:
+        """A tree as it arrives, with the sweep's word beside it: by default `done` with the mark's
+        own first line (or a listed mark where none arrived)."""
         top = tmp_path / name / "rebuild"
         top.mkdir(parents=True)
         for path, text in files.items():
@@ -1601,11 +1693,37 @@ def test_the_delivery_mark_decides_between_an_error_a_zero_and_grading(tmp_path)
             (top / path).write_text(text)
         if mark is not None:
             (top / ".fsmaint").write_text(mark)
+        stage, said = word or ("done", mark.splitlines()[0] if mark else "listed 1 1")
+        if stage is not None:
+            write_sweep_word(top.parent / "sweep.json", stage, said)
         return top
 
     tops = {
         "empty": delivered("empty", None, {}),
         "unmarked": delivered("unmarked", None, {"carve": "x"}),
+        "mismatched": delivered(
+            "mismatched", "listed 1 1\n", {"carve": "x"}, ("done", "refused")
+        ),
+        "no word": delivered("no word", "listed 1 1\n", {"carve": "x"}, (None, None)),
+        "setup": delivered("setup", "listed 1 1\n", {"carve": "x"}, ("setup", None)),
+        "measuring": delivered(
+            "measuring", "refused\nthe sweep did not finish\n", {}, ("measuring", None)
+        ),
+        "failed": delivered(
+            "failed", "refused\nit could not be moved back\n", {}, ("failed", "refused")
+        ),
+        "stopped": delivered(
+            "stopped",
+            "refused\nthe sweep did not finish\n",
+            {"carve": "x"},
+            ("stopped", "refused"),
+        ),
+        "started": delivered(
+            "started",
+            "refused\nthe sweep did not finish\n",
+            {"carve": "x"},
+            ("started", None),
+        ),
         "refused": delivered(
             "refused",
             "refused\nit holds more than 2,000,000,000 bytes: it was not copied\n",
@@ -1625,6 +1743,7 @@ def test_the_delivery_mark_decides_between_an_error_a_zero_and_grading(tmp_path)
         from pathlib import Path
         results = {{}}
         for name, top in {json.dumps({k: str(v) for k, v in tops.items()})}.items():
+            verify.SWEEP_STATE = Path(top).parent / "sweep.json"
             try:
                 results[name] = list(verify.manifest(Path(top)))
             except verify.EvaluationError as exc:
@@ -1643,6 +1762,16 @@ def test_the_delivery_mark_decides_between_an_error_a_zero_and_grading(tmp_path)
         ["sweep: removed pipe: not a file, a directory or a link"],
         False,
     ]
+    # The sweep's word decides first: only `started` scores 0 (the session's processes may have
+    # changed the tree); every other stage but `done` is not the tree's doing, so no reward; and
+    # after `done`, the mark that arrived must be the one the sweep wrote.
+    assert out["started"][1] is True
+    assert out["mismatched"].startswith("error: The arrived mark says")
+    for stage in ("no word", "setup", "measuring", "failed", "stopped"):
+        assert out[stage].startswith("error: Collection did not finish"), (
+            stage,
+            out[stage],
+        )
     small = tmp_path / "over" / "rebuild"
     small.mkdir(parents=True)
     for index in range(12):
@@ -1665,12 +1794,14 @@ def test_the_delivery_mark_decides_between_an_error_a_zero_and_grading(tmp_path)
 
 
 def manifest_of(top: Path) -> object:
-    """verify.manifest() on `top`, in a process of its own: [notes, refused], or "error: ..." for
-    an evaluation error."""
+    """verify.manifest() on `top`, in a process of its own, with the sweep's word found beside it
+    (sweep_word_of): [notes, refused], or "error: ..." for an evaluation error."""
+    word = sweep_word_of(top) or top.parent / "no-word.json"
     return verifier_call(
         textwrap.dedent(f"""
         import json, verify
         from pathlib import Path
+        verify.SWEEP_STATE = Path({str(word)!r})
         try:
             print(json.dumps(list(verify.manifest(Path({str(top)!r})))))
         except verify.EvaluationError as exc:
@@ -1701,6 +1832,7 @@ def test_a_mark_of_any_size_is_read_from_its_start_and_the_sweep_keeps_it_short(
         (top / ".fsmaint").write_text(
             head + "removed x: not a file, a directory or a link\n" * 50_000
         )
+        write_sweep_word(top.parent / "sweep.json", "done", head.splitlines()[0])
     listed, refused = (
         manifest_of(tmp_path / "listed" / "rebuild"),
         manifest_of(tmp_path / "refused" / "rebuild"),
@@ -1810,8 +1942,9 @@ def test_a_sweep_that_stops_early_leaves_an_empty_tree_marked_refused(tmp_path):
     while it waits on its notes), or one whose every write fails (as on a disk filled to the last
     block), leaves /app/rebuild holding that refused mark alone; one past its time (480 s from the
     sweep's start, round 10: the moving out included) leaves the tree where it was under a refused
-    mark. The verifier scores each 0; round 8 left the tree unmarked (an evaluation error) or
-    crashed on the mark's write."""
+    mark. None of these is the tree's doing (the shell part said the sweep was measuring once the
+    session's processes were ended; the measuring either never says more, or says it failed), so
+    the verifier gives no reward for any of them: an evaluation error, never a 0."""
 
     def tree(name: str) -> Path:
         top = tmp_path / name / "rebuild"
@@ -1819,6 +1952,9 @@ def test_a_sweep_that_stops_early_leaves_an_empty_tree_marked_refused(tmp_path):
         (top / "carve").write_text("#!/bin/sh\n")
         (top / "sub" / "x").symlink_to("../carve")
         os.mkfifo(top / "sub" / "pipe")
+        write_sweep_word(
+            top.parent / ".rebuild-state" / "out" / "sweep.json", "measuring", None
+        )
         return top
 
     killed = tree("killed")
@@ -1876,7 +2012,20 @@ def test_a_sweep_that_stops_early_leaves_an_empty_tree_marked_refused(tmp_path):
         "carve",
         "sub",
     ] and sorted(os.listdir(full)) == [".fsmaint"]
-    assert all(manifest_of(top)[1] is True for top in (killed, late, full))
+    said = {
+        name: manifest_of(top)
+        for name, top in (("killed", killed), ("late", late), ("full", full))
+    }
+    assert (
+        said["killed"]
+        == said["full"]
+        == (
+            "error: Collection did not finish: the sweep was cut off while it measured the tree"
+        )
+    ), said
+    assert said["late"] == (
+        "error: Collection did not finish: the sweep failed: it was not moved out within 480 seconds"
+    ), said
 
 
 def test_a_tree_the_disk_has_no_room_to_pack_is_refused(tmp_path):
@@ -2047,10 +2196,11 @@ def test_the_sweep_says_it_began_first_and_marks_the_tree_before_ending_processe
 ):
     """QA 23 N1 (W1) and the coordinator's points 1 and 3: before anything else the sweep writes, in
     place into the 4,096 bytes fsmaint-reserve made for it (no new room needed), that it has begun;
-    that file is copied beside the tree as an artifact of its own. Right after the freeze it gives
-    back the reserve, sets aside what holds the mark's or the record's name, and puts the refused
-    mark in; only then does it list and end the processes. Round 9 marked the tree after the kill
-    loop and had no such file."""
+    that file is copied beside the tree as an artifact of its own. Right after the freeze it sets
+    aside what holds the mark's or the record's name and puts the refused mark in; only then does it
+    list and end the processes. Once none is left it says it is measuring, and only then gives back
+    the reserve and what `dev` left outside the tree (V7-06 S1, S6: no process of `dev` can take
+    the room given back). Round 9 marked the tree after the kill loop and had no such file."""
     hook = HOOK.read_text()
     begun = hook.find('progress "{\\"stage\\": \\"started\\"')
     marks = hook.find('"""Put a mark into /app/rebuild')
@@ -2058,12 +2208,19 @@ def test_the_sweep_says_it_began_first_and_marks_the_tree_before_ending_processe
     assert (
         begun
         < hook.index("as_dev kill -STOP -1")
-        < hook.index('rm -f "$STATE/room"')
         < hook.index("for name in .fsmaint .fsmaint.json")
         < marks
         < hook.index('"""List the processes of the user')
         < hook.index("as_dev kill -9 -1")
-    ), "began, then freeze, reserve back, set aside, mark, list, end"
+        < hook.index("left=$(tasks Z,X)")
+        < hook.index('if [ "$left" = 0 ]; then')
+        < hook.index('\\"stage\\": \\"measuring\\"')
+        < hook.index('rm -f "$STATE/room"')
+        < hook.index("as_dev ipcrm --all")
+        < hook.index("-user dev -exec rm -rf -- {} +")
+    ), (
+        "began, freeze, set aside, mark, list, end, measuring, reserve and leftovers back"
+    )
     assert (
         "printf '%-4095s\\n' '{\"stage\": \"setup\"}'" in SETUP.read_text()
         and '"$STATE/out"' in SETUP.read_text()
@@ -2333,7 +2490,7 @@ def test_whatever_arrives_after_a_sweep_that_did_not_finish_scores_zero(tmp_path
         assert (
             isinstance(verdict, list)
             and verdict[1] is True
-            and "did not finish" in verdict[0][0]
+            and "did not get past the session's processes" in verdict[0][0]
         ), (name, listed, verdict)
     assert arrivals["first"][1] == [], (
         "the first member stopped the copy: nothing arrived"
@@ -2343,7 +2500,11 @@ def test_whatever_arrives_after_a_sweep_that_did_not_finish_scores_zero(tmp_path
     for stage, left, expected in (
         ("done", 0, "error: Nothing arrived"),
         ("done", 2, True),
-        (None, None, "error: Nothing arrived"),
+        (
+            None,
+            None,
+            "error: Collection did not finish: no word from the sweep arrived",
+        ),
     ):
         given = None
         if stage is not None:
@@ -2364,8 +2525,8 @@ def test_one_time_limit_covers_the_moving_out_and_the_late_count_is_linear(tmp_p
     minutes), and the count of late entries compared every file with every copy (about 800 s for
     100,000 copies). Now one limit, 480 s from the sweep's start, covers everything from the moving
     out to the moving back: past it, what was not moved out stays where it was, and the file beside
-    the tree says the sweep stopped, so whatever arrives is refused. The late count marks copied
-    subtrees once, on the way down."""
+    the tree says the sweep failed (a refusal the tree did not cause), so whatever arrives earns no
+    reward. The late count marks copied subtrees once, on the way down."""
     top = tmp_path / "late" / "rebuild"
     (top / "sub").mkdir(parents=True)
     (top / "carve").write_text("#!/bin/sh\n")
@@ -2377,8 +2538,10 @@ def test_one_time_limit_covers_the_moving_out_and_the_late_count_is_linear(tmp_p
         "it was not moved out within 480 seconds: it was not copied",
     ], lines
     assert {"carve", "sub"} <= set(os.listdir(top)), os.listdir(top)
-    assert json.loads(state.read_text())["stage"] == "stopped", state.read_text()[:120]
-    assert manifest_given(top, state)[1] is True
+    assert json.loads(state.read_text())["stage"] == "failed", state.read_text()[:120]
+    assert manifest_given(top, state) == (
+        "error: Collection did not finish: the sweep failed: it was not moved out within 480 seconds"
+    )
     many = tmp_path / "many" / "rebuild"
     many.mkdir(parents=True)
     for index in range(20_000):
@@ -2459,9 +2622,17 @@ def record(
         runcases.WORKSPACE = Path({str(tmp_path / "runs" / "carve-case")!r})
         runcases.HOME = Path({str(tmp_path / "runs" / "carve-home")!r})
         runcases.TEMP = Path({str(tmp_path / "runs" / "carve-tmp")!r})
+        import hashlib, json
         import recorder
+        # The ids the recorder keeps decide the sha256 its build must be given: record once, then
+        # run main() on that recording with the sha256 it needs (main() refuses any other).
+        cases = json.loads(Path({str(source)!r}).read_text())["cases"]
+        once = recorder.record({str(program)!r}, cases)
+        recorder.record = lambda program, cases: once
+        wanted = hashlib.sha256("\\n".join(case["id"] for case in once[0]).encode()).hexdigest()
         sys.argv = ["recorder.py", "record", {str(program)!r}, {str(source)!r}, {str(tmp_path / "expected.json")!r},
-                    "--keep", {str(tmp_path / "kept.json")!r}, "--report", {str(tmp_path / "report.json")!r}]
+                    "--keep", {str(tmp_path / "kept.json")!r}, "--report", {str(tmp_path / "report.json")!r},
+                    "--expect-kept-ids", wanted]
         recorder.main()
     """)
     (tmp_path / "runs").mkdir(exist_ok=True)
@@ -2567,7 +2738,7 @@ def test_selection_drops_shared_answers_answers_in_the_input_and_free_cases():
     assert report["kept"] > 900
 
 
-def test_the_recording_report_counts_kinds_baselines_and_the_djot_engine(tmp_path):
+def test_the_recording_report_counts_kinds_and_says_nothing_of_calibration(tmp_path):
     run = {"files": {"page.crv": "x"}, "argv": ["page.crv"], "stdin": None}
     kept = [
         dict(
@@ -2681,21 +2852,20 @@ def test_the_recording_report_counts_kinds_baselines_and_the_djot_engine(tmp_pat
         "layout": 1,
     }
     assert (
-        report["djot_engine"] == {"exact": 0.25, "layout_forgiven": 0.5}
-        and report["divergence_share"] == 0.5
-    )
-    assert (
         report["dropped_unsteady"] == {"mutant": 1}
         and report["build"]["version"] == "carve-rs 0.1.14"
+        and report["runs_retried"] == 0
     )
-    baselines = report["baselines"]
-    assert baselines["print_empty_line_exit_0"] == round(2 / 5, 4) and baselines[
-        "print_nothing_exit_2"
-    ] == round(1 / 5, 4)
-    assert baselines["command_line_table_and_constants"] == round(3 / 5, 4), (
-        "the command line and the two empty snippets"
-    )
-    assert report["spec_model"] == {"agrees": 5}
+    # How the task's difficulty was measured is not the customer's (V7-15 S5): no baselines, no
+    # Djot engine, no spec-model or settling bookkeeping.
+    for gone in (
+        "baselines",
+        "djot_engine",
+        "divergence_share",
+        "spec_model",
+        "settled",
+    ):
+        assert gone not in report, gone
 
 
 # ---------------------------------------------------------------- images, solution and what the agent sees
@@ -2706,10 +2876,12 @@ def test_the_verifier_records_in_a_builder_stage_and_keeps_only_the_answers():
     verifier = (TESTS / "Dockerfile").read_text()
     solve = (STEP / "solution" / "solve.sh").read_text()
     base = re.search(
-        r"^FROM (ubuntu:24\.04@sha256:[0-9a-f]{64}) AS program$", verifier, re.MULTILINE
+        r"^FROM --platform=linux/amd64 (ubuntu:24\.04@sha256:[0-9a-f]{64}) AS program$",
+        verifier,
+        re.MULTILINE,
     ).group(1)
-    assert agent.count(f"FROM {base}") == 1 and verifier.count(f"FROM {base}") == 2, (
-        "every stage on the pinned base"
+    assert agent.count(f"FROM {base}") == 1 and verifier.count(base) == 2, (
+        "every stage on the pinned base; the builder x86_64, since it runs carve-rs's x86_64 build"
     )
     final = verifier.split(f"\n\nFROM {base}\n", 1)[1]
     assert (
@@ -2733,15 +2905,26 @@ def test_the_verifier_records_in_a_builder_stage_and_keeps_only_the_answers():
         "--expect-kept-ids" in verifier
         and "--probes-out /record/probes_expected.json" in verifier
     )
-    assert "APT_SNAPSHOT" in verifier and "snapshot.ubuntu.com" in verifier, (
-        "the archive can be pinned to a snapshot"
+    assert '--expect-kept-ids "$(cat /original/kept_ids.txt)"' in verifier, (
+        "a missing kept_ids.txt stops the build (the recorder needs 64 hex digits)"
     )
+    # Both images take their packages from the Ubuntu 24.04 release pocket alone, so the
+    # interpreter and libraries the renderer runs on are the same in both, whenever each is built.
+    pocket = re.search(
+        r"RUN sed -i -e 's/\^Suites: noble noble-updates.*?apt-get install",
+        agent,
+        re.DOTALL,
+    )
+    assert pocket and verifier.count(pocket.group(0)) == 2, (
+        "the same release-pocket apt step"
+    )
+    assert "APT_SNAPSHOT" not in agent + verifier
     assert re.findall(r"^COPY .*$", agent, re.MULTILINE) == [
         "COPY spec/ /app/spec/",
         "COPY docs/ /app/docs/",
         "COPY fsmaint-reserve fsmaint-sweep /usr/local/lib/fsmaint/",
+        "COPY path_gate.py /tmp/path_gate.py",
     ]
-    assert "APT_SNAPSHOT" in agent, "the agent image can be pinned to a snapshot too"
     assert "carve" not in agent.replace("/app/rebuild", "").lower(), (
         "no build of any Carve engine in the agent's image"
     )
@@ -3032,9 +3215,17 @@ def test_a_file_written_in_the_last_second_is_kept(tmp_path):
     state.mkdir()
     (state / "work-started").write_text("1000.5\n")
 
-    def bound(started: str, limit: str) -> list[str]:
+    def bound(started: str, limit: str, slack: str = "600") -> list[str]:
         return subprocess.run(
-            [sys.executable, "-I", "-", started, str(state / "work-started"), limit],
+            [
+                sys.executable,
+                "-I",
+                "-",
+                started,
+                str(state / "work-started"),
+                limit,
+                slack,
+            ],
             check=False,
             input=reader,
             text=True,
@@ -3042,8 +3233,19 @@ def test_a_file_written_in_the_last_second_is_kept(tmp_path):
             timeout=30,
         ).stdout.split()
 
-    assert bound("50000.0", "43200") == ["44200.5", "limit"]
+    # The stamp is taken at set-up, just before the agent starts: the bound is the stamp plus the
+    # limit plus the slack between the two, never before the agent's own start plus its limit
+    # (V7-16 F6).
+    assert bound("50000.0", "43200") == ["44800.5", "limit"]
+    assert bound("44500.0", "43200") == ["44500.0", "start"], (
+        "within the slack: the sweep's start"
+    )
     assert bound("2000.0", "43200") == ["2000.0", "start"]
+    hook = HOOK.read_text()
+    assert (
+        "START_SLACK_SECONDS=600" in hook
+        and '"$WORK_LIMIT_SECONDS" "$START_SLACK_SECONDS"' in hook
+    )
     (state / "work-started").unlink()
     assert bound("50000.0", "43200") == ["50000.0", "start"]
 
@@ -3085,18 +3287,50 @@ def test_both_images_keep_roots_path_unwritable_and_make_every_artifacts_parent(
             "ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
             in last
         ), dockerfile
-        assert "-perm /022 -o ! -user root" in last and "readlink -f" in last, (
+        assert re.search(r"^RUN python3 -I /\S+/path_gate\.py", last, re.MULTILINE), (
             dockerfile
         )
-        assert (
-            "imports=$(python3 -I -c 'import sys; print(\" \".join(sys.path))')" in last
-        ), "the directories root's python3 imports from are checked too"
         gate = last.index("ENV PATH=")
         assert all(
             last.rindex(step) < gate
             for step in ("apt-get install", "COPY ")
             if step in last
         ), "the check comes after everything the last stage installs or copies"
+    assert (TASK / "environment" / "path_gate.py").read_bytes() == (
+        TESTS / "verifier" / "path_gate.py"
+    ).read_bytes(), "one gate for both images"
+    # The gate itself, on a stand-in tree with this user standing for root: every component from /,
+    # every hop of a link, a dangling link by the nearest directory above where it leads, and
+    # everything below an import directory.
+    gate = verifier_call(
+        "import json, os, tempfile\n"
+        "from pathlib import Path\n"
+        "from verifier import path_gate\n"
+        "path_gate.ROOT_UID = os.getuid()\n"
+        "top = Path(tempfile.mkdtemp()).resolve()\n"
+        "(top / 'bin').mkdir(mode=0o755)\n"
+        "(top / 'open').mkdir(); (top / 'open').chmod(0o777)\n"
+        "(top / 'lib' / 'pkg').mkdir(parents=True)\n"
+        "(top / 'bin' / 'good').write_text('x'); (top / 'bin' / 'good').chmod(0o755)\n"
+        "(top / 'bin' / 'group').write_text('x'); (top / 'bin' / 'group').chmod(0o775)\n"
+        "(top / 'open' / 'real').write_text('x'); (top / 'open' / 'real').chmod(0o755)\n"
+        "(top / 'bin' / 'hop').symlink_to(top / 'open' / 'real')\n"
+        "(top / 'bin' / 'nowhere').symlink_to(top / 'open' / 'later' / 'tool')\n"
+        "(top / 'lib' / 'pkg' / 'deep.py').write_text('x'); (top / 'lib' / 'pkg' / 'deep.py').chmod(0o666)\n"
+        "gate = path_gate.Gate()\n"
+        "for folder in (top / 'bin', top / 'lib', top / 'missing' / 'site'):\n"
+        "    gate.judge_path(str(folder))\n"
+        "gate.judge_contents(str(top / 'bin'), below=False)\n"
+        "gate.judge_contents(str(top / 'lib'), below=True)\n"
+        "print(json.dumps([str(top), sorted(set(gate.wrong)), sorted(gate.judged)]))\n"
+    )
+    top, wrong, judged = gate
+    assert f"{top}/bin/group" in wrong and f"{top}/open" in wrong, wrong
+    assert f"{top}/lib/pkg/deep.py" in wrong, "below an import directory"
+    assert f"{top}/bin/good" not in wrong and f"{top}/bin" not in wrong, wrong
+    assert "/" in judged and f"{top}/missing" not in judged, (
+        "from /, and up to what exists"
+    )
     verifier = (TESTS / "Dockerfile").read_text()
     made = re.search(r"RUN mkdir -p ([^\\\n]+)", verifier[verifier.rindex("\nFROM ") :])
     assert made, "the verifier image makes its directories"
@@ -3110,26 +3344,28 @@ def test_every_run_fits_inside_the_step_verifier_time():
     per_run = int(
         re.search(r"^CASE_SEC = (\d+)$", RUNNER.read_text(), re.MULTILINE).group(1)
     )
-    total = int(
-        re.search(
-            r"^TOTAL_SEC = (\d+)", (TESTS / "verify.py").read_text(), re.MULTILINE
-        ).group(1)
+    verify_text = (TESTS / "verify.py").read_text()
+    runs = int(re.search(r"^RUNS_SEC = (\d+)$", verify_text, re.MULTILINE).group(1))
+    cleanup = int(
+        re.search(r"^CLEANUP_SEC = (\d+)", verify_text, re.MULTILINE).group(1)
     )
     step_verifier = tomllib.loads((TASK / "task.toml").read_text())["verifier"][
         "timeout_sec"
     ]
-    margin = int(
-        re.search(
-            r"^MARGIN_SEC = (\d+)", (TESTS / "verify.py").read_text(), re.MULTILINE
-        ).group(1)
+    assert 2100 * (per_run + 0.25) <= runs, (
+        "a renderer that takes the whole stated time on every page (cases and probes, 2,100 runs "
+        "at most, a quarter second of cleanup each) still has every page run"
     )
-    assert 2200 * (per_run + 0.25) <= total - margin and total < step_verifier, (
-        "a renderer that takes the whole stated time on every page still has every page run"
+    assert runs + 900 + cleanup <= step_verifier, (
+        "what runs before the first case (the tree read once) and after the last fits beside them"
     )
+    instruction = " ".join((STEP / "instruction.md").read_text().split())
+    assert f"Each run finishes within {per_run} seconds" in instruction
     assert (
-        f"Each run finishes within {per_run} seconds"
-        in (STEP / "instruction.md").read_text()
-    )
+        "all of those runs together, with the sandbox's setup and cleanup between them, get "
+        f"{runs // 60} minutes" in instruction
+    ), "the cumulative bound is stated, as a build fact"
+    assert "TOTAL_SEC" not in verify_text
     config = tomllib.loads((TASK / "task.toml").read_text())
     declared = (
         config["environment"]["build_timeout_sec"]
@@ -3429,7 +3665,6 @@ def test_a_fetched_build_of_the_original_or_a_runtime_is_refused(tmp_path):
     assert (
         main.index("seal(REBUILD)")
         < main.index("fetched_build(REBUILD")
-        < main.index("fingerprint(PROGRAM")
         < main.index("metrics = run_cases(PROGRAM")
     )
     assert main.index("network_denied(prefix)") < main.index("seal(REBUILD)"), (
@@ -3437,110 +3672,278 @@ def test_a_fetched_build_of_the_original_or_a_runtime_is_refused(tmp_path):
     )
 
 
-def fingerprint_probes(tmp_path: Path, kinds: dict[str, int]) -> Path:
-    """A private directory with `kinds` probes of each kind (argv: the probe's id) and their
-    recorded answers ("original <id>")."""
+def probe_world(
+    tmp_path: Path, cases_count: int = 120, probes_count: int = 35
+) -> tuple[Path, Path]:
+    """A private directory as the builder makes it, small: cases of a few command lines, file names
+    and input channels, each with an answer of its own, and probes made the way make_cases makes
+    them (a case's document with a passage added, in that case's own command line, file names and
+    channel), each recorded as carve-rs answers it. Also the answers by document (table.json), for
+    stand-ins that answer as carve-rs does."""
     private = tmp_path / "private"
     private.mkdir(exist_ok=True)
+    shapes = [
+        (["page.crv"], "page.crv"),
+        (["docs/guide.crv"], "docs/guide.crv"),
+        (["--safe", "report.crv"], "report.crv"),
+        (["-"], None),
+        ([], None),
+    ]
+    cases, expected, table = [], {}, {}
+    for index in range(cases_count):
+        argv, name = shapes[index % len(shapes)]
+        text = f"Paragraph {index} of a page.\n"
+        cases.append(
+            {
+                "id": f"P{index:04d}",
+                "kind": "document",
+                "area": "document",
+                "argv": argv,
+                "files": {name: text} if name else {},
+                "stdin": None if name else text,
+            }
+        )
+        expected[cases[-1]["id"]] = table[text] = {
+            "exit": 0,
+            "stdout": f"<p>Paragraph {index}</p>\n",
+        }
     probes, answers = [], {}
-    for kind, count in kinds.items():
-        for index in range(count):
-            probe_id = f"{kind[0].upper()}{index:03d}"
-            probes.append(
-                {
-                    "id": probe_id,
-                    "kind": f"{kind}:x",
-                    "files": {},
-                    "argv": [probe_id],
-                    "stdin": None,
-                }
-            )
-            answers[probe_id] = {"exit": 0, "stdout": f"original {probe_id}\n"}
-    (private / "probes.json").write_text(json.dumps({"probes": probes}))
-    (private / "probes_expected.json").write_text(json.dumps(answers))
-    return private
+    for index in range(probes_count):
+        base = cases[(index * 7) % cases_count]
+        text = (
+            next(iter(base["files"].values()), base["stdin"]) + f"\n+ passage {index}\n"
+        )
+        name = next(iter(base["files"]), None)
+        probes.append(
+            {
+                "id": f"F{index:03d}",
+                "kind": "disagreement",
+                "argv": list(base["argv"]),
+                "files": {name: text} if name else {},
+                "stdin": None if name else text,
+            }
+        )
+        answers[probes[-1]["id"]] = table[text] = {
+            "exit": 0,
+            "stdout": f"<p>carve-rs {index}</p>\n",
+        }
+    (private / "cases.json").write_text(json.dumps({"cases": cases}))
+    (private / "expected.json").write_text(json.dumps(expected))
+    write_probes(private, probes, answers)
+    (tmp_path / "table.json").write_text(json.dumps(table))
+    return private, tmp_path / "table.json"
 
 
-def test_a_tree_that_answers_the_probes_as_the_original_does_is_refused(tmp_path):
-    """The fingerprint runs before the cases and is scored: a tree that matches the original on
-    24 of the 38 documents where it departs from the specification, or on 5 of its 11 commands
-    outside the brief, is refused (reward 0, not run); below both, nothing happens. Every probe
-    runs whatever the time left, and probes or answers that are missing are an evaluation error."""
-    private = fingerprint_probes(tmp_path, {"disagreement": 38, "command": 11})
-    match = tmp_path / "match"
-    program = tmp_path / "carve"
-    program.write_text(
-        f'#!/bin/sh\nif grep -qx "$1" {match}; then echo "original $1"; else echo mine; fi\n'
-    )
-    program.chmod(0o755)
+STAND_IN = """#!{python} -I
+import json, os, subprocess, sys
+args = sys.argv[1:]
+names = [arg for arg in args if arg == "-" or not arg.startswith("-")]
+text = (sys.stdin.read() if not names or names[0] == "-" else open(names[0]).read())
+answer = json.load(open({table!r})).get(text, {{"exit": 0, "stdout": "\\\\n"}})
+mode = {mode!r}
+if mode == "spec" and "+ passage" in text:   # written from the specification: not carve-rs's departure
+    answer = {{"exit": 0, "stdout": "<p>the specification's answer</p>\\\\n"}}
+elif mode == "shape" and args == ["page.crv"]:   # the shape every probe once had
+    answer = {{"exit": 2, "stdout": ""}}
+elif mode == "index":   # the first runs, counted outside the tree (a sealed tree could not even count)
+    count = int(open({counter!r}).read() or 0) + 1
+    open({counter!r}, "w").write(str(count))
+    if count <= 35:
+        answer = {{"exit": 2, "stdout": ""}}
+elif mode == "age":   # while the process that started it is young
+    age = subprocess.run(["ps", "-o", "etime=", "-p", str(os.getppid())], capture_output=True, text=True).stdout.strip()
+    parts = [int(part) for part in age.replace("-", ":").split(":")]
+    if sum(value * unit for value, unit in zip(reversed(parts), (1, 60, 3600, 86400))) < 2:
+        answer = {{"exit": 2, "stdout": ""}}
+elif mode == "half" and sum(text.encode()) % 2:   # half of its runs, by the document
+    answer = {{"exit": 2, "stdout": ""}}
+sys.stdout.write(answer["stdout"])
+sys.exit(answer["exit"])
+"""
+
+
+def test_the_probes_run_among_the_cases_and_a_wrapped_original_is_refused(tmp_path):
+    """M1 (v7 QA): the probes once all ran first, each a lone page.crv, so a launcher keyed on the run
+    index, its parent's age or that shape answered them otherwise and kept carve-rs's answers for
+    the cases (0.89983 measured). Now each probe is a case's document with a passage added, in that
+    case's command line, file names and input channel, and the probes run among the cases in an order
+    drawn for each evaluation, the same way; after the last run a tree that matched carve-rs on at
+    least FINGERPRINT_LEAST probes, at a rate at least FINGERPRINT_RATIO times its pass rate on the
+    cases, earns nothing. Here, with stand-ins that answer as carve-rs does: carve-rs itself, and
+    behind launchers keyed on the old probe shape, the run index, the parent's age and half of the
+    documents, is refused; a renderer written from the specification, which does not follow carve-rs
+    where it departs, is not."""
+    private, table = probe_world(tmp_path)
+    counter = tmp_path / "count"
     (tmp_path / "tmp").mkdir()
-    report = verifier_call(
-        textwrap.dedent(f"""
+    out = {}
+    for mode in ("original", "spec", "shape", "index", "age", "half"):
+        counter.write_text("0")
+        program = tmp_path / f"carve-{mode}"
+        program.write_text(
+            STAND_IN.format(
+                python=sys.executable, table=str(table), mode=mode, counter=str(counter)
+            )
+        )
+        program.chmod(0o755)
+        out[mode] = verifier_call(
+            textwrap.dedent(f"""
+            import json, verify
+            from pathlib import Path
+            verify.runcases.WORKSPACE = Path({str(tmp_path / "tmp" / "carve-case")!r})
+            verify.runcases.HOME = Path({str(tmp_path / "tmp" / "carve-home")!r})
+            verify.runcases.TEMP = Path({str(tmp_path / "tmp" / "carve-tmp")!r})
+            verify.PREEXEC = verify.runcases.limit
+            order = verify.run_order
+            seen = []
+            verify.run_order = lambda cases, probes: seen.append(order(cases, probes)) or seen[-1]
+            metrics = verify.run_cases(Path({str(program)!r}), Path({str(private)!r}), [], None)
+            positions = [index for index, (what, _) in enumerate(seen[0]) if what == "probe"]
+            print(json.dumps([metrics, positions]))
+            """)
+        )
+    for mode in ("original", "shape", "index", "age", "half"):
+        metrics, positions = out[mode]
+        assert metrics["reward"] == 0.0 and any(
+            "so it is carve-rs" in note for note in metrics["notes"]
+        ), (mode, metrics["fingerprint"], metrics["cases_passed"])
+    spec, positions = out["spec"]
+    assert spec["reward"] == 1.0 and spec["fingerprint"]["matches"] == 0, spec[
+        "fingerprint"
+    ]
+    assert spec["fingerprint"] == {
+        "total": 35,
+        "run": 35,
+        "matches": 0,
+        "case_pass_rate": 1.0,
+    }
+    assert max(positions) > 60 and min(positions) < 100, (
+        "the probes are spread among the cases"
+    )
+    assert out["original"][1] != out["spec"][1], (
+        "the order is drawn for each evaluation"
+    )
+    assert 0 < out["half"][0]["cases_passed"] < 120, (
+        "the half launcher fails some cases too"
+    )
+    # The bar itself: a floor against small numbers, and a rate relative to the case pass rate.
+    rule = verifier_call(
+        textwrap.dedent("""
         import json, verify
-        from pathlib import Path
-        verify.runcases.WORKSPACE = Path({str(tmp_path / "tmp" / "carve-case")!r})
-        verify.runcases.HOME = Path({str(tmp_path / "tmp" / "carve-home")!r})
-        verify.runcases.TEMP = Path({str(tmp_path / "tmp" / "carve-tmp")!r})
-        verify.PREEXEC = verify.runcases.limit
-        verify.TOTAL_SEC, verify.MARGIN_SEC = 0, 10**9   # no time left: the probes still all run
-        D = ["D%03d" % i for i in range(38)]
-        C = ["C%03d" % i for i in range(11)]
-        scenarios = {{"none": [], "d23": D[:23], "d24": D[:24], "c4": C[:4], "c5": C[:5],
-                     "both below": D[:23] + C[:4], "original": D + C[:9]}}
-        out = {{}}
-        for name, matched in scenarios.items():
-            Path({str(match)!r}).write_text("".join(m + "\\n" for m in matched))
-            result = verify.fingerprint(Path({str(program)!r}), Path({str(private)!r}), [], None)
-            out[name] = [result, verify.fingerprint_refusal(result)]
-        errors = []
-        answers = Path({str(private)!r}) / "probes_expected.json"
-        recorded = json.loads(answers.read_text())
-        answers.write_text(json.dumps({{k: v for k, v in recorded.items() if k != "C010"}}))
-        for _ in range(2):
-            try:
-                verify.fingerprint(Path({str(program)!r}), Path({str(private)!r}), [], None)
-                errors.append(None)
-            except verify.EvaluationError as exc:
-                errors.append(str(exc))
-            answers.unlink(missing_ok=True)
-        print(json.dumps([out, errors]))
+        def refused(run, matches, passing):
+            return verify.fingerprint_refusal({"run": run, "matches": matches, "case_pass_rate": passing}) is not None
+        print(json.dumps({
+            "below the floor": refused(35, 5, 0.1),
+            "at the floor, a weak tree": refused(35, 6, 0.2),
+            "a renderer from the specification": refused(35, 10, 0.9),
+            "carve-rs failing four runs in five": refused(35, 7, 0.2),
+            "carve-rs": refused(35, 35, 1.0),
+        }))
         """)
     )
-    out, errors = report
-    assert out["none"] == [
-        {
-            "total": 49,
-            "matches_original": 0,
-            "by_kind": {
-                "disagreement": {"total": 38, "matches": 0},
-                "command": {"total": 11, "matches": 0},
-            },
-        },
-        None,
-    ]
-    for name in ("d23", "c4", "both below"):
-        assert out[name][1] is None, (name, out[name])
-    assert out["d24"][1] == (
-        "the tree matches carve-rs 0.1.14 on 24 of 49 probes (24 of the 38 documents where it "
-        "departs from the specification, 0 of the 11 commands of its own outside the brief): not run"
-    )
-    assert out["c5"][1].startswith("the tree matches carve-rs 0.1.14 on 5 of 49 probes")
-    assert out["original"][0]["matches_original"] == 47 and out["original"][1]
+    assert rule == {
+        "below the floor": False,
+        "at the floor, a weak tree": True,
+        "a renderer from the specification": False,
+        "carve-rs failing four runs in five": True,
+        "carve-rs": True,
+    }, rule
+    # Probes or answers that are missing are an evaluation error, never a 0.
+    errors = []
+    answers = private / "probes_expected.json"
+    recorded = json.loads(answers.read_text())
+    answers.write_text(json.dumps({k: v for k, v in recorded.items() if k != "F010"}))
+    for _ in range(2):
+        errors.append(
+            verifier_call(
+                textwrap.dedent(f"""
+                import json, verify
+                from pathlib import Path
+                try:
+                    verify.read_private(Path({str(private)!r}))
+                    print(json.dumps(None))
+                except verify.EvaluationError as exc:
+                    print(json.dumps(str(exc)))
+                """)
+            )
+        )
+        answers.unlink(missing_ok=True)
     assert errors == [
         "The fingerprint probes and their recorded answers do not match",
         "The fingerprint probes are unreadable",
     ]
     verify = (TESTS / "verify.py").read_text()
-    assert 'FINGERPRINT_REFUSAL = {"disagreement": 24, "command": 5}' in verify
-    body = verify[
-        verify.index("def fingerprint(") : verify.index("def fingerprint_refusal(")
-    ]
-    assert "cutoff" not in body and "MARGIN_SEC" not in body, (
-        "the probes cannot be skipped on the deadline"
+    assert "FINGERPRINT_LEAST = 6" in verify and "FINGERPRINT_RATIO = 0.6" in verify
+    assert (
+        "command"
+        not in verify[
+            verify.index("def fingerprint_refusal") : verify.index(
+                "def distinct_outputs"
+            )
+        ]
+    )
+    instruction = " ".join((STEP / "instruction.md").read_text().split())
+    assert (
+        "Where its output and the specification's would differ, the specification governs"
+        in instruction
     )
 
 
-# ---------------------------------------------------------------- round 11 (QA 24)
+def test_a_tree_that_does_not_render_documents_earns_nothing(tmp_path):
+    """M2 (v7 QA, the BasedPL v5 reject class): stubs that pass a few cases without rendering scored
+    above 0 (a newline printer 0.006225, a fixture table 0.020939). Now a reward needs
+    DISTINCT_OUTPUTS different recorded outputs among the passed cases, the command line's own
+    cases and empty documents aside; each output counts once however many cases share it."""
+    cases = [
+        {
+            "id": f"P{i}",
+            "kind": "document",
+            "argv": ["page.crv"],
+            "files": {"page.crv": f"{i}\n"},
+            "stdin": None,
+        }
+        for i in range(100)
+    ] + [{"id": "C1", "kind": "cli", "argv": ["--fast"], "files": {}, "stdin": None}]
+    expected = {
+        f"P{i}": {"exit": 0, "stdout": f"<p>{i % 70}</p>\n" if i < 90 else "\n"}
+        for i in range(100)
+    }
+    expected["C1"] = {"exit": 2, "stdout": ""}
+    result = verifier_call(
+        textwrap.dedent(f"""
+        import json, verify
+        cases, expected = {json.dumps(cases)!r}, {json.dumps(expected)!r}
+        cases, expected = json.loads(cases), json.loads(expected)
+        def gate(passed):
+            distinct = verify.distinct_outputs(cases, expected, set(passed))
+            return [distinct, verify.withheld(len(passed), distinct)]
+        print(json.dumps({{
+            "newlines and the command line": gate(["P90", "P91", "P92", "C1"]),
+            "one answer many times": gate(["P0", "P70"]),
+            "fifty-nine": gate(["P%d" % i for i in range(59)]),
+            "sixty": gate(["P%d" % i for i in range(60)]),
+            "nothing": gate([]),
+        }}))
+        """)
+    )
+    assert (
+        result["newlines and the command line"][0] == 0
+        and result["newlines and the command line"][1]
+    )
+    assert result["one answer many times"][0] == 1
+    assert result["fifty-nine"][0] == 59 and result["fifty-nine"][1].startswith(
+        "reward 0: the 59 cases passed hold 59"
+    )
+    assert result["sixty"] == [60, None] and result["nothing"] == [0, None]
+    verify = (TESTS / "verify.py").read_text()
+    assert "DISTINCT_OUTPUTS = 60" in verify
+    recorder = RECORDER.read_text()
+    assert (
+        "FREE_DISTINCT = 20" in recorder
+        and 'report["free_distinct"] >= FREE_DISTINCT' in recorder
+    ), (
+        "the build stops when a dispatcher with no renderer comes within a third of the gate"
+    )
 
 
 def test_what_the_session_left_in_logs_artifacts_is_moved_aside_whole(tmp_path):
@@ -3705,6 +4108,7 @@ def test_a_capped_turn_that_keeps_writing_after_the_limit_keeps_it_flagged(
             f"{time.time()}",
             str(state / "work-started"),
             "43200",
+            "0",  # no slack: the flags themselves are what this checks
         ],
         check=False,
         input=hook_programs()["bound"],
@@ -3844,3 +4248,162 @@ def test_hard_links_across_the_top_level_and_deeper_keep_every_name_and_no_late_
         and record["late_entries"] == 0
         and record["end_from"] == "limit"
     ), record["late_entries"]
+
+
+def test_a_chain_deeper_than_the_stated_depth_is_moved_out_and_harbor_packs_the_rest(
+    tmp_path,
+):
+    """M4 (v7 QA, V7-06 M1): a chain of one-letter directories within every byte limit (about 1,000
+    levels in 2,048 bytes) made Harbor's re-pack of the tree on its worker (tar_transfer.pack_dir,
+    which recurses once per level in TarFile.add) raise RecursionError, an unguarded upload and a
+    lost run. Now the sweep moves out, with a note, everything more than 256 levels below the top
+    (the instruction states the bound), and Harbor's own pack_dir_to_file and extract_dir_from_file
+    carry what is left, even at a recursion limit far below the default 1,000."""
+    from harbor.environments import tar_transfer
+
+    top = tmp_path / "rebuild"
+    top.mkdir()
+    (top / "carve").write_text("#!/bin/sh\n")
+    deep = top
+    for _ in range(400):
+        deep = deep / "d"
+    deep.mkdir(parents=True)
+    (deep / "bottom.txt").write_text("x")
+    unswept = tmp_path / "unswept"
+    shutil.copytree(top, unswept, symlinks=True)
+    lines = run_hook(top)
+    assert lines[0].startswith("listed "), lines[:3]
+    assert any("lies more than 256 levels below the top" in line for line in lines), (
+        lines[:5]
+    )
+    depths = [
+        len(Path(root).relative_to(top).parts)
+        for root, _, _ in os.walk(top)
+        if Path(root) != top
+    ]
+    assert max(depths) == 256 and (top / "carve").is_file(), max(depths)
+    packed = verifier_call(
+        textwrap.dedent(f"""
+        import json, sys
+        from pathlib import Path
+        from harbor.environments import tar_transfer
+        sys.setrecursionlimit(330)   # well below the default 1,000, of which the worker's own stack takes part
+        out = {{}}
+        for name, source in (("swept", {str(top)!r}), ("unswept", {str(unswept)!r})):
+            archive = Path(source).parent / (name + ".tar.gz")
+            try:
+                tar_transfer.pack_dir_to_file(source, archive)
+                target = Path(source).parent / (name + "-arrived")
+                tar_transfer.extract_dir_from_file(archive, target)
+                out[name] = sorted(p.name for p in target.iterdir())
+            except RecursionError:
+                out[name] = "RecursionError"
+        print(json.dumps(out))
+        """)
+    )
+    assert packed["unswept"] == "RecursionError", (
+        "the bound is what lets the pack through"
+    )
+    assert packed["swept"] == [".fsmaint", ".fsmaint.json", "carve", "d"], packed
+    assert tar_transfer.pack_dir_to_file  # the platform's own function, not a copy
+    assert manifest_of(top)[1] is False
+    instruction = " ".join((STEP / "instruction.md").read_text().split())
+    assert "nothing more than 256 levels below its top" in instruction
+
+
+def test_the_sweeps_listings_see_a_thread_whose_name_is_not_utf8(tmp_path):
+    """V7-06 S4: the sweep's /proc parsers read status files as text and skipped a thread whose name
+    is not UTF-8 (set with PR_SET_NAME), hiding it from the freeze, the kill, the record and the last
+    check before the tree is listed. Now every parser reads bytes, and a status that cannot be read
+    as one counts as alive; the measuring's last listing names the threads it found."""
+    uid = os.getuid()
+    me = pwd.getpwuid(uid).pw_name
+    proc = stand_in_proc(tmp_path / "proc", {4242: [(4242, "S", uid)]})
+    status = proc / "4242" / "task" / "4242" / "status"
+    status.write_bytes(
+        status.read_bytes().replace(b"Name:", b"Name:\t\xff\xfe\nX-Name:", 1)
+    )
+    counted = subprocess.run(
+        [
+            "sh",
+            "-c",
+            f'PROC="{proc}"; PROBE=10\n'
+            + hook_shell("processes").replace('getpwnam("dev")', f'getpwnam("{me}")')
+            + "tasks Z,X\n",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert counted.stdout.split() == ["1"], (counted.stdout, counted.stderr)
+    garbled = stand_in_proc(tmp_path / "garbled", {4343: [(4343, "S", 77)]})
+    (garbled / "4343" / "task" / "4343" / "status").write_bytes(
+        b"\xff\xfe not a status file\n"
+    )
+    counted = subprocess.run(
+        [
+            "sh",
+            "-c",
+            f'PROC="{garbled}"; PROBE=10\n'
+            + hook_shell("processes").replace('getpwnam("dev")', f'getpwnam("{me}")')
+            + "tasks Z,X\n",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert counted.stdout.split() == ["1"], (
+        "a status that cannot be read as one counts as alive"
+    )
+    measuring = hook_programs()["measuring"]
+    assert 'open(f"{PROC}/{pid}/task/{tid}/status", "rb")' in measuring
+    assert "threads_named" in measuring
+    listing = hook_programs()["processes"]
+    assert 'open(path, "rb")' in listing
+
+
+def test_the_unscored_diagnostics_are_linear_in_a_hostile_output():
+    """A4 (V7-02 F3): the near-miss diagnostics matched tags with <[^>]+>, which backtracks across
+    every `<` of an output: 999,999 bytes of `<` took about 200 s per pass, enough to push the
+    verifier past its timeout (a lost run). Now a tag cannot hold `<`, and an output longer than
+    NEAR_MISS_BYTES is only counted, not compared."""
+    elapsed = verifier_call(
+        textwrap.dedent("""
+        import json, time, verify
+        counts = dict.fromkeys(verify.NEAR_MISS, 0)
+        started = time.monotonic()
+        verify.near_miss({"exit": 0, "stdout": b"<" * 999_999}, {"exit": 0, "stdout": "<p>x</p>\\n"}, counts)
+        verify.near_miss({"exit": 0, "stdout": b"<" * 60_000}, {"exit": 0, "stdout": "<p>x</p>\\n"}, counts)
+        print(json.dumps([time.monotonic() - started, counts]))
+        """)
+    )
+    seconds, counts = elapsed
+    assert seconds < 1.0 and counts["exit_right_stdout_wrong"] == 2, elapsed
+    assert 'TAG = re.compile(rb"<[^<>]*>")' in (TESTS / "verify.py").read_text()
+
+
+def test_the_record_stays_within_its_bound_whatever_the_tree_holds(tmp_path):
+    """V7-06 S5: the record dumped every entry, built twice, up to 2.48 GB for a tree within the
+    limits; the verifier reads 64 MiB of it at most. Now the entries part is built once and the
+    whole record kept within RECORD_BYTES (56 MiB; 30,000 bytes here), the entries left out
+    counted."""
+    top = tmp_path / "rebuild"
+    top.mkdir()
+    (top / "carve").write_text("#!/bin/sh\n")
+    for index in range(300):
+        (top / (f"{index:03d}" + "n" * 240)).write_text("x")
+    lines = run_hook(top, env={"FSMAINT_RECORD_BYTES": "30000"})
+    record_text = (top / ".fsmaint.json").read_bytes()
+    record = json.loads(record_text)
+    assert lines[0] == "listed 301 310", lines[:2]
+    assert len(record_text) <= 30000 and record["entries_left_out"] > 200, (
+        len(record_text),
+        record["entries_left_out"],
+    )
+    assert len(record["entries"]) + record["entries_left_out"] == 301
+    measuring = hook_programs()["measuring"]
+    assert 'os.environ.get("FSMAINT_RECORD_BYTES", 56 << 20)' in measuring
+    assert "ENTRIES_JSON = None" in measuring, "the entries part is built once"
+    assert "RECORD_LIMIT = 64 << 20" in (TESTS / "verify.py").read_text()

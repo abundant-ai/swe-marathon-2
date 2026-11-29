@@ -22,9 +22,9 @@
 LIMIT_ENTRIES=200000
 LIMIT_BYTES=2000000000
 WORK_LIMIT_SECONDS=43200   # the time the work is given, as in task.toml
-# Seconds between the start of the work as set-up stamps it and the agent's own start, at most: the
-# end bound of a turn that ran to its limit is the stamp plus the limit plus this, never before the
-# agent's own start plus its limit.
+# Seconds between the start of the work as set-up stamps it and the moment the work itself starts,
+# at most: the end bound of a turn that ran to its limit is the stamp plus the limit plus this,
+# never before the work's own start plus its limit.
 START_SLACK_SECONDS=600
 STATE=/var/lib/fsmaint
 OUT="$STATE/out"   # copied beside the tree: where the sweep got to (sweep.json)
@@ -214,6 +214,8 @@ while alive Z,X; do
 done
 left=$(tasks Z,X)
 ended=$(date +%s.%N)
+printf '{"freeze_passes": %s, "freeze_ran_out": %s, "kill_passes": %s, "kill_ran_out": %s, "processes_left": "%s"}\n' \
+  "$froze" "$freeze_out" "$passes" "$kill_out" "$left" > "$STATE/kill.json"
 # Once no process of `dev` is left, the sweep is measuring: from here on, a sweep cut off before it
 # says it finished is the machine's failure, not the session's.
 if [ "$left" = 0 ]; then
@@ -234,8 +236,7 @@ for place in /tmp /var/tmp /dev/shm /dev/mqueue; do
   fi
 done
 after=$(df -Pk /tmp 2>/dev/null | awk 'NR == 2 {print $4}')
-printf '{"freeze_passes": %s, "freeze_ran_out": %s, "kill_passes": %s, "kill_ran_out": %s, "processes_left": "%s", "free_kib_before_release": "%s", "free_kib_after_release": "%s"}\n' \
-  "$froze" "$freeze_out" "$passes" "$kill_out" "$left" "$before" "$after" > "$STATE/kill.json"
+printf '{"free_kib_before": "%s", "free_kib_after": "%s"}\n' "$before" "$after" > "$STATE/released.json"
 # What the session left in /logs/artifacts, which is copied beside the tree and which nothing here
 # reads, is moved aside whole, now that no process of `dev` can add to it.
 timeout 60 /usr/bin/python3 -I - /logs/artifacts "$STATE" <<'EOF'
@@ -292,8 +293,8 @@ EOF
 set -- $(/usr/bin/python3 -I - "$started" "$STATE/work-started" "$WORK_LIMIT_SECONDS" "$START_SLACK_SECONDS" <<'EOF'
 import sys
 # The end bound:
-# - `limit`: the start of the work (written at set-up, just before the agent starts) plus the time
-#   the work is given plus the slack between that stamp and the agent's own start, when this sweep
+# - `limit`: the start of the work (written at set-up, just before the work starts) plus the time
+#   the work is given plus the slack between that stamp and the work's own start, when this sweep
 #   began after it: the turn ran to its limit, and what its processes did after it, until they were
 #   stopped here, came after the end; nothing ends them at the limit itself;
 # - else `start`: the start of this sweep, which precedes its own freeze.
@@ -555,7 +556,7 @@ NOTE_BYTES = 4_000_000       # bytes of notes kept, at most
 MARK_NOTES, MARK_BYTES = 200, 32_768   # notes in the mark, at most, and their bytes
 PATH_BYTES = int(os.environ.get("FSMAINT_PATH_BYTES", 2048))   # bytes of a path in the tree, at most
 DEPTH = 256   # levels below the top an entry may lie, at most (a/b/c lies three levels below it)
-RECORD_BYTES = 56 << 20   # bytes of the record, at most: what the verifier reads (64 MiB) with room
+RECORD_BYTES = int(os.environ.get("FSMAINT_RECORD_BYTES", 56 << 20))   # bytes of the record, at most
 ITEMS = 10_000   # copies and refused copies kept in the record, at most (the rest only counted)
 SECONDS = 480   # everything here but its last writes ends this long after the sweep's start
 FINISH_BY = STARTED + SECONDS
@@ -965,7 +966,8 @@ finally:
     for descriptor in (top, aside_fd):
         if descriptor is not None:
             os.close(descriptor)
-processes, ending, logs_artifacts = (read_json(name) for name in ("procs.json", "kill.json", "logs-artifacts.json"))
+processes, ending, logs_artifacts, released = (
+    read_json(name) for name in ("procs.json", "kill.json", "logs-artifacts.json", "released.json"))
 
 
 def live_threads():
@@ -1077,7 +1079,7 @@ def record_of(lines, whole=True):
         sweep_started_at=STARTED, kill_ended_at=ENDED, end_bound=END_BOUND, end_from=END_FROM,
         process_count=(processes or {}).get("process_count"), processes=(processes or {}).get("processes", []),
         kill_passes=PASSES, processes_left=LEFT, threads_left=threads_left, threads_named=threads_named,
-        ending=ending, logs_artifacts=logs_artifacts, listed=lines[0],
+        ending=ending, logs_artifacts=logs_artifacts, released=released, listed=lines[0],
         listing_complete=lines[0] != "refused" and hashed <= HASH_LIMIT,
         copies=copies[:ITEMS], copies_count=len(copies), refused_copies=refused[:ITEMS],
         refused_copies_count=len(refused), late_entries=late_entries, late_paths=late_paths,

@@ -210,7 +210,7 @@ def _next_of(siblings, k):
         if isinstance(nd, (SoftBreak, HardBreak)):
             return "\n"
         if isinstance(nd, NBSP):
-            return " "
+            return "\u00a0"
         if isinstance(nd, Esc):
             return "\\"
         return "x"  # any other construct starts with a non-space source char
@@ -227,7 +227,7 @@ def _walk(nodes, st, start_kind):
             st.prev = nd.ch
             st.prev_ws_like = False
         elif isinstance(nd, NBSP):
-            st.prev = " "
+            st.prev = "\u00a0"
             st.prev_ws_like = True
         elif isinstance(nd, (SoftBreak, HardBreak)):
             st.prev = "\n"

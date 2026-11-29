@@ -1141,10 +1141,11 @@ def distinct_outputs(cases: list[dict], expected: dict, passed: set[str]) -> int
     )
 
 
-def withheld(passed: int, distinct: int, least: int = DISTINCT_OUTPUTS) -> str | None:
+def withheld(passed: int, distinct: int, least: int | None = None) -> str | None:
     """Why the cases a program passed earn nothing, or None where they earn their share: fewer
-    than `least` different outputs among them that only rendering a document gives
-    (`distinct_outputs`). A program that passed nothing needs no note."""
+    than `least` (DISTINCT_OUTPUTS by default) different outputs among them that only rendering a
+    document gives (`distinct_outputs`). A program that passed nothing needs no note."""
+    least = DISTINCT_OUTPUTS if least is None else least
     if not passed or distinct >= least:
         return None
     outputs = "output" if distinct == 1 else "outputs"

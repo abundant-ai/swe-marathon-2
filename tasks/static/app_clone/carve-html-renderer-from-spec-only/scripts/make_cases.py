@@ -1,6 +1,7 @@
 """Generate the private cases of the Carve renderer task.
 
 usage: make_cases.py [--seed N] [--scale F] [--out PATH] [--probes PATH] [--report PATH]
+       make_cases.py --disguise <kept cases.json> [--seed N] [--probes PATH] [--drop ID,...]
 
 Every case is a Carve document handed to `carve` as a file or on standard input, sometimes with
 `--safe` or `--html`, plus a few cases of the command line's own answers. Its answer (standard
@@ -312,45 +313,126 @@ def cli_cases() -> list[dict]:
 
 
 def probe_cases(disagreements: list[str]) -> list[dict]:
-    """The verifier's fingerprint probes: documents the original renders otherwise than the spec
-    model, and the original's own commands, which an implementation written from the specification
-    has no reason to answer the same way. Recorded from the original at the image build and never
-    graded; the share a submission matches goes to metrics.json."""
-    doc = "# Fingerprint\n\nA /short/ page with *marks*.\n\n- one\n- two\n"
-    probes = [
+    """The passages the verifier's fingerprint probes are made of: documents the original renders
+    otherwise than the spec model, which an implementation written from the specification has no
+    reason to render the same way. `disguise_probes` turns each into a probe once the cases are
+    kept."""
+    return [
         {
             "id": f"F{number:03d}",
             "argv": ["page.crv"],
             "files": {"page.crv": source},
             "stdin": None,
-            "kind": "disagreement",
+            "kind": "passage",
         }
         for number, source in enumerate(disagreements, 1)
     ]
-    commands = [
-        ("--version", ["--version"]),
-        ("-V", ["-V"]),
-        ("-h", ["-h"]),
-        ("--help", ["--help"]),
-        ("lint", ["lint", "page.crv"]),
-        ("fmt", ["fmt", "page.crv"]),
-        ("profile", ["--profile", "minimal", "page.crv"]),
-        ("typography", ["--smart-typography", "source", "page.crv"]),
-        ("no-sections", ["--no-sections", "page.crv"]),
-        ("plain", ["--plain", "page.crv"]),
-        ("json", ["--json", "page.crv"]),
+
+
+def probe_shape(case: dict) -> tuple:
+    """A case's command line with its file named FILE, and whether its input is standard input."""
+    return tuple("FILE" if arg in case["files"] else arg for arg in case["argv"]) + (
+        ("stdin",) if not case["files"] else ()
+    )
+
+
+def probe_name(case: dict) -> str:
+    return next(iter(case["files"]), "<stdin>")
+
+
+def disguised(base: dict, passage: str, probe_id: str) -> dict:
+    """A probe made of a kept case: its command line, file name and input channel, with the
+    passage added after its document, a blank line between."""
+    text = (
+        next(iter(base["files"].values()))
+        if base["files"]
+        else (base.get("stdin") or "")
+    )
+    document = (
+        (text if text.endswith("\n") or not text else text + "\n") + "\n" + passage
+    )
+    return {
+        "id": probe_id,
+        "argv": list(base["argv"]),
+        "files": {probe_name(base): document} if base["files"] else {},
+        "stdin": None if base["files"] else document,
+        "kind": "disagreement",
+    }
+
+
+def disguise_probes(
+    passages: list[dict], kept: list[dict], rng: random.Random, tries: int = 14
+) -> list[dict]:
+    """The fingerprint probes: each passage added to the document of a kept case (`disguised`), so
+    that a probe has a case's own command line, file names, input channel and size, and nothing a
+    program can see tells it from one; kept where the original and the spec model still differ on
+    the whole document. For each passage `tries` kept cases are tried, and of those that keep the
+    difference, each probe takes the one that keeps the probes' command lines and file names
+    closest to their shares among the cases; no case is used twice."""
+    bases = [
+        case for case in kept if case.get("kind") != "cli" and len(case["files"]) <= 1
     ]
-    for number, (name, argv) in enumerate(commands, len(probes) + 1):
-        probes.append(
-            {
-                "id": f"F{number:03d}",
-                "argv": argv,
-                "files": {"page.crv": doc},
-                "stdin": None,
-                "kind": f"command:{name}",
-            }
+    binary = engines.local_binary()
+    shapes, names, total = (
+        Counter(map(probe_shape, bases)),
+        Counter(map(probe_name, bases)),
+        len(bases),
+    )
+    candidates = {}
+    for passage in passages:
+        pool = rng.sample(bases, min(tries, len(bases)))
+        made = [
+            disguised(base, passage["files"]["page.crv"], passage["id"])
+            for base in pool
+        ]
+        model = engines.node_batch(
+            [
+                {
+                    "id": str(index),
+                    "source": probe["stdin"]
+                    if probe["stdin"] is not None
+                    else next(iter(probe["files"].values())),
+                    "safe": "--safe" in probe["argv"],
+                }
+                for index, probe in enumerate(made)
+            ]
         )
-    return probes
+        candidates[passage["id"]] = [
+            (base, probe)
+            for index, (base, probe) in enumerate(zip(pool, made))
+            if (got := engines.run_case(binary, probe)).get("exit") == 0
+            and got["stdout"].strip() != model[str(index)]["html"].strip()
+        ]
+    wanted = sum(1 for found in candidates.values() if found)
+    used, by_shape, by_name, probes = set(), Counter(), Counter(), []
+    for probe_id in sorted(candidates, key=lambda key: len(candidates[key])):
+        over = lambda base: (
+            max(
+                by_shape[probe_shape(base)]
+                + 1
+                - wanted * shapes[probe_shape(base)] / total,
+                0,
+            )
+            + max(
+                by_name[probe_name(base)]
+                + 1
+                - wanted * names[probe_name(base)] / total,
+                0,
+            )
+        )
+        free = [
+            (base, probe)
+            for base, probe in candidates[probe_id]
+            if base["id"] not in used
+        ]
+        if not free:
+            continue
+        base, probe = min(free, key=lambda pair: over(pair[0]))
+        used.add(base["id"])
+        by_shape[probe_shape(base)] += 1
+        by_name[probe_name(base)] += 1
+        probes.append(probe)
+    return sorted(probes, key=lambda probe: probe["id"])
 
 
 def weighted_sample(
@@ -897,11 +979,33 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=OUT)
     parser.add_argument("--probes", type=Path, default=PROBES)
     parser.add_argument("--report", type=Path, default=REPORT)
+    parser.add_argument(
+        "--disguise",
+        type=Path,
+        help="the recorder's kept cases: turn the passages in --probes into the probes, in place",
+    )
+    parser.add_argument(
+        "--drop",
+        default="",
+        help="passage ids to leave out with --disguise, comma separated",
+    )
     args = parser.parse_args()
     if args.seed is None:
         import seeds
 
         args.seed = seeds.value("cases")
+    if args.disguise is not None:
+        passages = [
+            probe
+            for probe in json.loads(args.probes.read_text(encoding="utf-8"))["probes"]
+            if probe.get("kind") in ("passage", "disagreement")
+            and probe["id"] not in set(filter(None, args.drop.split(",")))
+        ]
+        kept = json.loads(args.disguise.read_text(encoding="utf-8"))["cases"]
+        probes = disguise_probes(passages, kept, random.Random(args.seed))
+        args.probes.write_text(json.dumps({"probes": probes}, sort_keys=True))
+        print(f"{len(probes)} probes from {len(passages)} passages")
+        return
     cases, probes, report = generate(args.seed, args.scale)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps({"cases": cases}, sort_keys=True))

@@ -17,6 +17,7 @@ import stat
 import sys
 
 HOPS = 40  # links followed for one path, at most
+ROOT_UID = 0  # the owner everything judged must have
 
 
 def components(path: str) -> list[str]:
@@ -36,7 +37,7 @@ class Gate:
         info = os.lstat(path)
         if stat.S_ISLNK(info.st_mode):
             return
-        if info.st_uid != 0 or info.st_mode & 0o022:
+        if info.st_uid != ROOT_UID or info.st_mode & 0o022:
             self.wrong.append(path)
 
     def judge_path(self, path: str, hops: int = 0) -> None:
