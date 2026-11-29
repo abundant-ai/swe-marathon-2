@@ -27,7 +27,14 @@ families. The two-step plan stays in `notes/` as history.
   documented feature and stated restriction has its cases (469 ids, 0 gaps), every case traces to
   a stated rule, every stated code matches the graded answers, all 33 mutants are killed, and no
   trivial program (an engine with no history included) passes a unit.
-- **Locally**, through a copy of the platform's delivery path: @@LOCAL@@
+- **Locally**, through a copy of the platform's delivery path: the final run on the 4,683 cases:
+  - the oracle scores 1.0 twice and at half the CPUs, and the empty submission 0.0 twice;
+  - every sweep probe behaves as designed;
+  - all 38 stubs score 0.0 (the most any gets right is 538 cases);
+  - the image's gold equals the local record;
+  - the protection probe closes 12 of 12 routes.
+  A blind calibration probe (one fresh Fable session, about 90 minutes, requirement-only brief,
+  no network) scored 0.663 overall (3,097 of 4,683 cases) in 52 minutes. On the registered draw, tier A scored 0.67, tier B 0.75 and tier C 0.00, so the kill rule (tiers B and C each about 0.8) did not fire. B-dedup, B-scope and K saturate within the hour, which puts the predicted frontier of about 0.6 in question (`notes/FIX2-REPORT.md` section 5).
 - **Platform:** no trial has run, and nothing has been uploaded. The platform's oracle and nop runs
   come with the first upload, after round 3 and the owner's word.
 
@@ -473,6 +480,13 @@ QA round 2 ran 16 passes on the fix-round-1 bundle and returned NO-GO with ten m
 - **Should-fixes:** the System V filter and the memory watch; a kill helper forked before each
   run; hard-linked symlinks; a compressed room estimate and the host-triple path; a 12 h lease
   (verifier 6,000 s); build retries; the provenance clause; the notes (S14's readings, S17).
-- **Results:** @@RESULTS@@
+- **Results:** the final run (4,683 cases, `3ae1d542`):
+  - the oracle 1.0 ×2 and 1.0 at half the CPUs; the empty submission 0.0 ×2;
+  - the sweep's probes as designed, with late entries flagged and kept;
+  - all 38 stubs 0.0;
+  - gold `fb462e6c…` in the image equal to the local record;
+  - the bundle packaged twice, identical, and `oddish preflight` passed.
+  The zoo's last 14 stubs ran under decision D4's limits for the shared Mac: memory-gated, 256
+  processes, a cap sized to each stub. The blind Fable probe: 0.663 overall (3,097 of 4,683 cases) in 52 minutes. On the registered draw, tier A scored 0.67, tier B 0.75 and tier C 0.00, so the kill rule (tiers B and C each about 0.8) did not fire. B-dedup, B-scope and K saturate within the hour, which puts the predicted frontier of about 0.6 in question (`notes/FIX2-REPORT.md` section 5).
 - **Next:** a short round 3 of the independent QA on the lenses that failed, then the owner ask
   for the first baselines.
