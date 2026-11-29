@@ -127,6 +127,34 @@ playtests still have no template: those are drawn before release (open).
   - Live against offline over the whole run: 729 expectations, 10 offline-unmeasurable (judged
     live only), this 1 false pass, and stale pairs excluded (details in the RESOLUTION file).
 
+- **The reference's three remaining gaps, decided against the GDD (`8fc4ef2b`; private
+  `d260e17`).** The rule: the reference implements everything the GDD requires, not only what
+  the grader checks.
+  1. *Officers firing from moving cars.* **Not required.** CB-10 was ambiguous, and now says it
+     binds on officers on foot ("officers riding in a vehicle may hold their fire until they get
+     out"). The kit already judges only officers on foot (alert review S-4). No case relies on fire
+     from a vehicle: the fight expectations (`alert.roadblock: fight_back`,
+     `combat.police_force.by-level: high_levels`) start their clock on an officer on foot with a
+     clear line.
+  2. *People 3-6 m from a blast losing no health.* **Required** by VH-6 ("takes `100 * (6 - d) / 3`
+     health from people at d = 3-6 m"). Until now only the player's loss in that band was checked.
+     - The blast check now judges anyone else in the band by the amounts of their `damaged` events
+       (within 10%, and they live).
+     - `vehicle.crash/barrier` gains a shopper about 4.1 m off; its template gains a person at
+       3.6-5.4 m.
+     - With the player as the cause, harming a non-police person is `assault` by the crime table.
+       No case relies on that yet, because every playtest explosion is set up by QA.
+     - The reference fixes this, and the crash play is rerun on it.
+  3. *No police patrol cars.* **Required**: the archetype table gives police_officer "patrol (foot
+     and car)", and the behaviour "drive its roads in police cars, two officers per car".
+     - The behaviour now states it in a form that can be checked: at level 0 the player's district
+       always has a police car on patrol, two officers aboard and answering no alert, covering at
+       least 100 m in any minute.
+     - New check `patrol_cars` and hidden playtest `alert.patrol/district` (AR-4's coverage row,
+       catalog row `alert.patrol`, R).
+     - The reference adds car patrols and runs the play; its release-only template is drawn
+       with the other template-less ones (open).
+
 ## 5. Still to do (open)
 
 - Every alert playtest (2 shipped, 5 hidden) and the earlier set holding on the reference at its
