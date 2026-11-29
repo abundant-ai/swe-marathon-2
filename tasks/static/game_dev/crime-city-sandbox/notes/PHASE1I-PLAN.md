@@ -21,6 +21,7 @@ recheck.py (re-run expectations on a kept trace).
       not in the manifest until proven on the reference; inv.alert_honest (invariant)
 - [x] firefight replay playtest (50a083e): holds on 8e959f0 (same hash both runs, 608 frames; enforcers hit 1 and 5 times); replay10 in the final acceptance
 - [ ] acceptance (qa, grade, private, replay10 x3), sweep, report PHASE1I-REPORT.md, bundles, log
+- Lock order (orchestrator, 2026-11-29): heavy jobs also wait until scratchpad/heavy-docker.reserve is empty or names crime-city-game first (both helpers' queues check it); when the game's queue closes after final acceptance, delete the crime-city-game line
 
 - [x] over-specification: GDD/README hints trimmed (8eaa76d); `template` dropped from shipped playtests (c886e106); panel picked 19 shipped, 26 moved hidden-only (ef14b6a0; private 790ea95) after a fairness read (31 GAPs, each now GDD text or a QA fix; e6ebe643); report section 2
 - [ ] re-runs on the reference of the changed hidden plays (escape, roadblock, falls, lock_on, armour, crash, replay.firefight, phone_in) after the reference takes the interior sight rule (helper B)
