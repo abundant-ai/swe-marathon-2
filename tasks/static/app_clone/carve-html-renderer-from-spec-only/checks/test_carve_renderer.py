@@ -3005,7 +3005,12 @@ SOLUTION = STEP / "solution" / "carve"
 def test_the_reference_is_a_readable_renderer_on_the_standard_library():
     """The reference solution is the renderer itself, in source: a launcher and a package of
     modules, Python 3.12 and its standard library only, no binary, nothing of carve-rs. It holds no
-    case or probe ids and, where the private cases are present here, none of their text."""
+    case or probe ids and, where the private cases are present here, none of their text. It is
+    git-ignored, as tests/private/ is: without it this check fails and says so, never passing on
+    an empty folder."""
+    assert SOLUTION.is_dir() and any(SOLUTION.iterdir()), (
+        "solution/carve/ is missing: it is git-ignored; restore it from its off-git copy"
+    )
     files = sorted(
         path
         for path in SOLUTION.rglob("*")
@@ -4522,3 +4527,37 @@ def test_every_graded_behaviour_and_enforced_limit_is_stated_in_the_brief_or_the
         "It has no network",
     ):
         assert said in handover, said
+
+
+def test_the_package_is_an_allow_list_and_the_reference_stays_out_of_git():
+    """C3c (panel D2): the packager ships an allow-list, stops on any other file under
+    environment/, tests/ or solution/ and on an allowed file that is missing, checks the git-ignored
+    reference against its recorded digest, and searches authored shipped text for words of the build
+    process (not the upstream pages or the private cases)."""
+    package = (SCRIPTS / "package_step.py").read_text()
+    for needle in (
+        '"environment/handover.md"',
+        '"solution/solve.sh"',
+        "not on the allow-list, so not shipped",
+        "on the allow-list but missing",
+        "solution/carve/ is missing: it is git-ignored",
+        "is not the recorded",
+        "shipped text names the build process",
+    ):
+        assert needle in package, needle
+    assert re.fullmatch(
+        r"[0-9a-f]{64}\n", (SCRIPTS / "reference-digest.txt").read_text()
+    )
+    ignore = (TASK.parents[3] / ".gitignore").read_text()
+    assert (
+        "/tasks/static/app_clone/carve-html-renderer-from-spec-only/solution/carve/"
+        in ignore
+    )
+    tracked = subprocess.run(
+        ["git", "ls-files", "--", str(STEP / "solution")],
+        capture_output=True,
+        text=True,
+        check=True,
+        cwd=TASK,
+    ).stdout.split()
+    assert [Path(name).name for name in tracked] == ["solve.sh"], tracked

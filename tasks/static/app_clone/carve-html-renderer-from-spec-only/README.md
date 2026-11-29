@@ -90,6 +90,18 @@ archive or binary.
   its archive; the reference's literal no-break spaces are escapes.
 - **Brief, also.** Units are binary where the code is (MiB, GiB); the per-run count names links;
   the stack limit is the main thread's; the sandbox runs 64-bit programs only.
+- **Reference out of git.** `solution/carve/` is git-ignored now, as `tests/private/` is, and is
+  kept off git beside it. `solve.sh` stays tracked. The packager stages the reference at package
+  time and stops if it is missing or its digest is not the one in `scripts/reference-digest.txt`.
+  The check that reads it fails with a named reason when it is absent.
+- **Allow-list packager.** `package_step.py` ships only `ALLOWED` plus the generated spec and docs
+  pages and the reference, and stops on any other file under `environment/`, `tests/` or
+  `solution/`, and on an allowed file that is missing. It also stops on build-process words in
+  authored shipped text (not the upstream pages or the private cases). It reproduces the same
+  155-file bundle.
+- **Schema.** `task.toml` stays the slim schema 1.4 that the accepted siblings use, with authors'
+  names and emails. It leaves `[metadata.task_rating.scores]` out on purpose, as every static task
+  on main does.
 - **A short brief and a handover file** (team lead: v1's library and rewrite briefs were 1.5-8.3 KB,
   median about 2.8 KB). `instruction.md` went from 8,647 to 3,194 bytes. It keeps the goal, the
   deliverable and its interface (the command line, the defaults, `--safe`, the exits, the scope),
@@ -861,7 +873,14 @@ captions, tables with spans, alignment and continuation rows, definition lists, 
 blocks, comments, raw passthrough and safe mode, input normalization, and PART 10's serialization
 down to indentation. The in-scope specification is several hundred KB of dense normative prose;
 carve-rs spends about 80,000 lines on it. Upstream's own engines still disagree with the model on
-5 of 4,631 corpus documents. Not yet measured with a model; QA passes give estimates.
+5 of 4,631 corpus documents.
+
+**Recorded as a high-frontier task** (panel decision, 2026-11-29). Trees that frontier agents
+delivered on earlier versions score 0.93 to 0.97 on v7, and mid-tier trees 0.55 to 0.9. That is
+above the owner's bar (frontier about 0.6 at most). No lever inside v7 reaches both bands without
+losing realism or the gradient; a harder Carve would be a sibling with its own id, starting with a
+blind probe. The reading of v7's model runs is pre-registered (harbor-lh
+`ops/swe-marathon-v2/qa/carve/v7-preregistered-reading.md`) before the first one.
 
 Floors without an implementation (measured on the private cases, `recording.json` `baselines`):
 the command line's answers plus one constant answer per kind 1.81%; the largest share of any one
@@ -1197,6 +1216,10 @@ python scripts/package_step.py             # experiment/dist/bundles/<hash>/...;
 python scripts/package_step.py --flat --keep-name   # experiment/dist/flat/<hash>/...: the upload, flat, under the task's own name
 python scripts/grade_locally.py <bundle> --python python3.12   # the reference, the original overwritten and wrapped, two no-ops
 ```
+
+`solution/carve/` (the reference) and `tests/private/` are git-ignored: restore both from their
+off-git copy before packaging; the packager checks the reference against
+`scripts/reference-digest.txt`.
 
 `grade_locally.py` runs the bundle's own recorder and verifier functions on this machine without
 root, Linux or the network filter. The real separate path (the agent image, the set-up hooks, the

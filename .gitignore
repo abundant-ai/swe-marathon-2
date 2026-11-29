@@ -16,6 +16,8 @@
 /tasks/**/steps/**/tests/private/
 /tasks/usersim/*/tests/private/
 /tasks/static/*/*/tests/private/
+# Carve's reference renderer: kept off git like tests/private/, staged at package time.
+/tasks/static/app_clone/carve-html-renderer-from-spec-only/solution/carve/
 /tasks/usersim/*/tests/gpu-runtime/data/
 /tasks/usersim/*/tests/gpu-runtime/resources/corpus/
 /tasks/**/artifacts/
