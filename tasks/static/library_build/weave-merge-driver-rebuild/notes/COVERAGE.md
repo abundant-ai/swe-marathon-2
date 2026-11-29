@@ -10,7 +10,7 @@ Every kept case is tied, through its recipe, to at least one stated rule: yes.
 | FT-BOXES | `boxes_coalesce` | F4 | 168 | F3 40, F4 120, F9 8 |
 | FT-BOXES | `boxes_frame` | F3 | 860 | F3 180, F5 40, F8 600, F9 40 |
 | FT-BOXES | `boxes_refine` | F8 | 80 | F3 80 |
-| FT-CALLSITES | `callsites` | F3 | 220 | F3 220 |
+| FT-CALLSITES | `callsites` | F3 | 672 | F3 672 |
 | FT-CLI | `cli_hint` | F1 | 60 | F4 60 |
 | FT-CLI | `cli_nowrite` | F1 | 60 | F1 60 |
 | FT-CONTAINER | `container` | F5 | 444 | F5 444 |
@@ -21,7 +21,7 @@ Every kept case is tied, through its recipe, to at least one stated rule: yes.
 | FT-ENCODING | `encoding` | F1 | 32 | F1 32 |
 | FT-ENDING | `ending` | F1 | 44 | F1 44 |
 | FT-FOLD | `fold` | F4 | 160 | F4 160 |
-| FT-GAPS | `gaps` | F2 | 1088 | F1 191, F2 277, F3 529, F4 37, F8 54 |
+| FT-GAPS | `gaps` | F2 | 1134 | F1 191, F2 277, F3 575, F4 37, F8 54 |
 | FT-GATE | `gate` | F8 | 600 | F8 600 |
 | FT-IMPORTS | `imports` | F7 | 112 | F7 41, F8 71 |
 | FT-MARKERS | `markers` | F1 | 330 | F1 330 |
@@ -29,11 +29,11 @@ Every kept case is tied, through its recipe, to at least one stated rule: yes.
 | FT-NODEFS | `nodefs` | F1 | 120 | F1 120 |
 | FT-NODEFS | `nodefs_route` | F1 | 160 | F1 160 |
 | FT-PLACEMENT | `place` | F2 | 260 | F1 23, F2 142, F3 70, F4 25 |
-| FT-PLACEMENT | `place_survivors` | F2 | 183 | F1 52, F2 131 |
+| FT-PLACEMENT | `place_survivors` | F2 | 276 | F1 52, F2 131, F3 93 |
 | FT-REHOME | `rehome` | F3 | 240 | F3 240 |
-| FT-RENAME | `rename` | F3 | 362 | F3 302, F9 60 |
-| FT-RENAME | `rename_corroborated` | F3 | 0 |  |
-| FT-RENAME | `rename_short` | F3 | 0 |  |
+| FT-RENAME | `rename` | F3 | 646 | F3 586, F9 60 |
+| FT-RENAME | `rename_corroborated` | F3 | 162 | F3 162 |
+| FT-RENAME | `rename_short` | F3 | 122 | F3 122 |
 | FT-SAMEDEF | `samedef` | F4 | 183 | F4 143, F8 40 |
 | FT-SETTLE | `settle` | F9 | 560 | F10 80, F7 40, F8 120, F9 320 |
 | FT-SUPERSET | `superset` | F1 | 0 |  |
@@ -45,8 +45,8 @@ Features below 3: none.
 
 | Rule | Chapter | Kept cases of recipes naming it | Mutants listing it |
 | --- | --- | --- | --- |
-| BIND-1 | 09 | 60 | `callsites` |
-| BIND-2 | 09 | 120 | `callsites` |
+| BIND-1 | 09 | 512 | `callsites` |
+| BIND-2 | 09 | 372 | `callsites` |
 | BIND-3 | 09 | 120 | `callsites` |
 | BIND-4 | 09 | 40 | `callsites` |
 | BIND-5 | 09 | 120 | `rehome` |
@@ -61,7 +61,7 @@ Features below 3: none.
 | BOX-7 | 14 | 270 | `cli_hint` |
 | CELL-1 | 05 | 0 |  |
 | CELL-10 | 05 | 120 |  |
-| CELL-11 | 05 | 240 |  |
+| CELL-11 | 05 | 692 |  |
 | CELL-12 | 05 | 240 |  |
 | CELL-13 | 05 | 0 |  |
 | CELL-14 | 05 | 0 |  |
@@ -76,7 +76,7 @@ Features below 3: none.
 | CELL-6 | 05 | 0 |  |
 | CELL-7 | 05 | 180 | `names` |
 | CELL-8 | 05 | 240 | `names` |
-| CELL-9 | 05 | 321 |  |
+| CELL-9 | 05 | 573 |  |
 | CLI-1 | 01 | 0 |  |
 | CLI-10 | 01 | 120 | `cli_hint` |
 | CLI-2 | 01 | 0 |  |
@@ -154,13 +154,13 @@ Features below 3: none.
 | MATCH-1 | 04 | 0 |  |
 | MATCH-10 | 04 | 120 | `names` |
 | MATCH-2 | 04 | 0 | `rename` |
-| MATCH-3 | 04 | 240 | `rename` |
-| MATCH-4 | 04 | 0 | `rename`, `rename_corroborated` |
-| MATCH-5 | 04 | 0 | `rename`, `rename_short` |
-| MATCH-6 | 04 | 0 | `rename` |
+| MATCH-3 | 04 | 492 | `rename` |
+| MATCH-4 | 04 | 246 | `rename`, `rename_corroborated` |
+| MATCH-5 | 04 | 206 | `rename`, `rename_short` |
+| MATCH-6 | 04 | 200 | `rename` |
 | MATCH-7 | 04 | 120 | `names` |
 | MATCH-8 | 04 | 300 | `rehome` |
-| MATCH-9 | 04 | 240 | `rename` |
+| MATCH-9 | 04 | 692 | `rename` |
 | OUT-1 | 16 | 0 |  |
 | OUT-2 | 16 | 0 |  |
 | OUT-3 | 16 | 0 |  |

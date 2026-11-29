@@ -15,35 +15,37 @@ The session stays at 34,560 s, with no budget stated anywhere. No upload or Oddi
 
 ## 1. Result
 
-Weave is QA-ready, apart from the closing image checks, which wait for the shared lock (section 6).
+Weave is QA-ready. The closing image checks (job 2c) and the recheck of this round's fixes
+(job 2d) both ran in the real images (sections 4c and 6).
 
-- **Determinism:** 3+1 runs on 8,990 candidates, 0 unstable.
-- **Kept cases:** 6,329, each tied to at least one stated rule.
+- **Determinism:** 3+1 runs on 9,442 candidates, 0 unstable.
+- **Kept cases:** 6,781, each tied to at least one stated rule.
 - **Stubs:** all 15 trivial programs, and the no-op, copy-ours and wrapper crates through the
   verifier, score 0.
 - **M-gate:** 0.7500, with only F8 moving.
-- **Mutants:** 22 of 23 features have a mutant that moves at least 3 kept cases. FT-SUPERSET waits
-  for its relaxed mutant: switching the route off changes no output.
+- **Mutants:** all 23 features have a mutant that moves at least 3 kept cases. No equivalence
+  mutant moves any of the 9,442 candidates.
 - **Verifier and images:** hardened against everything on the must-fix lists (sections 4 and 4a).
-- **Preflight:** passes on bundle `2751bdd4b638`.
+  The upstream solution scores 1.0 directly and through a Harbor-like hand-over.
+- **Preflight:** passes on bundle `95e1e5eec965`.
 
-**Ready for the 20-pass QA once the closing job lands.**
+**Next: the blind Fable calibration probe (registered, queued for the lock), then the 20-pass QA.**
 
 ## 2. The 12-item pre-upload gate (`notes/QA-PLAN.md` section 1)
 
 | # | Gate | Result | Evidence |
 | --- | --- | --- | --- |
 | 1 | Inventory | pass | `notes/COVERAGE.md`: all 23 instruction-level features, all 167 rule ids (read from the specification's own markers, so nothing is unlisted), and 10 stated restrictions. Each of the 50 rules no recipe or mutant targets is classified: 22 pass through every case, 9 through every conflict or check, 8 through every rename or data case, 2 are fast paths a trivial program reproduces, and 9 are not behaviour. |
-| 2 | Kill matrix | 22 of 23 pass; FT-SUPERSET **pending** (closing job, section 6) | 30 feature-removal mutants (44 patches); 29 built and run on 8,990 candidates, `superset_relaxed` pending. Kept cases moved per feature: `notes/COVERAGE.md`. |
+| 2 | Kill matrix | pass | 32 feature-removal mutants, all built and run on the 9,442 candidates. Every feature moves at least 3 kept cases: FT-SUPERSET through `superset_relaxed` (214), FT-RENAME's corroboration and short bodies through `rename_corroborated` (162) and `rename_short` (122). Kept cases moved per feature: `notes/COVERAGE.md`. |
 | 3 | Stub zoo | pass | All 15 programs score 0.0000 net: take ours/theirs/base, git plain and labelled, git with the hint, diffy with the CLI checks, one whole-file box, always 2, routing only, git always clean, git without the hint, no-op, empty and clean, ours as a conflict, ours with the hint. Through the verifier, the no-op crate, copy-ours and a wrapper around the installed build each score 0.0 (Phase C job 2). |
-| 4 | Oracle and nop | pass | The oracle matches the reference on 8,990 of 8,990 candidates. In the verifier: the upstream solution 1.0 twice (88 s and 93 s for 6,329 cases), the empty delivery 0.0 twice. The re-run on the final verifier is **pending** (closing job, section 6). |
-| 5 | Determinism | pass | Three runs plus one perturbed run on 8,990 candidates: 0 unstable, 0 invalid statuses. The agent and verifier images both report git 2.43.0. The amd64 sample (Phase B) was 200 of 200. Neither weave nor sem-core uses a libm or fused multiply-add function, so no output depends on CPU features. |
-| 6 | Cue-word sweep | pass | `scripts/checks/cue_words.py`: 0 hits on `instruction.md` and the 17 files in `/app/docs`. The installed build's `--help` and the collect hook: 0 hits. The re-sweep of the shipped image's file names as `dev` is **pending** (closing job, section 6); the one hit in job 2 came from my own copy of the upstream source. |
-| 7 | Protection probe | pass | Phase B: read, copy, `/proc/pid/mem`, `/proc/pid/exe`, gdb attach and core dump all refused; `LD_PRELOAD` ignored. Phase C, real agent image as `dev`: the same result. PATH writability as `dev` is **pending** (closing job, section 6). |
-| 8 | Verifier robustness | pass, with the re-run **pending** (closing job, section 6) | See note 8 below the table. |
-| 9 | Isolation | **pending** (closing job, section 6) | See note 9 below the table. |
-| 10 | No early stops | pass | No task-side timer, kill or deadline exists before `timeout_sec`. The only time limits are the verifier's own: 10 s per case, the build limit, and the image-build limits. |
-| 11 | Leak scan | pass | `scripts/checks/leak_scan.py`: no private line, run of lines or seed in the instruction, the docs, the README, the notes or `task.toml` (33 files, 6,329 cases). Agent image (job 2): no private or recorded file and no weave source readable. |
+| 4 | Oracle and nop | pass | The oracle matches the reference on 9,442 of 9,442 candidates. In the final verifier (job 2d), the upstream solution scores 1.0 directly (113 s) and through the hand-over (setup hooks, a `dev` session, the collect hook, a `filter="data"` transfer; 104 s). Its 160 files identical to the tag's published source are listed, not scored. The no-op crate scores 0.0 (job 2c). |
+| 5 | Determinism | pass | Three runs plus one perturbed run on 9,442 candidates: 0 unstable, 0 invalid statuses. The agent and verifier images both report git 2.43.0. The amd64 sample (Phase B) was 200 of 200. Neither weave nor sem-core uses a libm or fused multiply-add function, so no output depends on CPU features. |
+| 6 | Cue-word sweep | pass | `scripts/checks/cue_words.py`: 0 hits on `instruction.md` and the 17 files in `/app/docs`. The installed build's `--help`: 0 hits. The shipped image's file names as `dev` (job 2c): 0 hits. The root processes `dev` can list are `sleep infinity` and `python3 -I /usr/local/lib/weave-collect/procstat` (job 2d): 0 hits. The observer was renamed from `session` because that word is on the list. The hooks' files are root's 0700 and unreadable to `dev`. |
+| 7 | Protection probe | pass | Phase B: read, copy, `/proc/pid/mem`, `/proc/pid/exe`, gdb attach and core dump all refused; `LD_PRELOAD` ignored. Phase C, real agent image as `dev` (job 2c): the same result, and no PATH entry is writable. Job 2d, as `dev`: killing `procstat`, listing its state folder and reading its source are all refused. |
+| 8 | Verifier robustness | pass | See note 8 below the table. |
+| 9 | Isolation | pass | See note 9 below the table. |
+| 10 | No early stops | pass | No task-side timer, kill or deadline exists before `timeout_sec`. `procstat` only observes; the collect hook runs after the work. The only time limits are the verifier's own: 10 s per case, the build limit, and the image-build limits. |
+| 11 | Leak scan | pass | `scripts/checks/leak_scan.py`: no private line, run of lines or seed in the instruction, the docs, the README, the notes or `task.toml` (34 files, 6,781 cases). Agent image (jobs 2 and 2c): no private or recorded file and no weave source readable. |
 | 12 | Band check | pass | M-gate scores **0.7500** (1 - w(F8)) and moves only F8. The other mutants mostly move their own family; some features run through several families by nature, and each signature is in the kill matrix. |
 
 **Note 8 (Verifier robustness).** Image builds took 113 s (agent) and 15 s (verifier). The oracle's verification took 88-93 s
@@ -57,35 +59,37 @@ left the forger's `reward.json`, `reward.txt` and a link under `metrics.json` be
 - any entry under them is removed;
 - `/logs/verifier` is made root's 0755.
 
-The forger re-run is **pending** (closing job, section 6).
+The forger re-run (job 2c) scores 0.0 and leaves only root's `reward.txt` and `metrics.json`.
+In the final verifier (job 2d), the image builds in 14 s, and the oracle's verification takes
+104-113 s for 6,781 cases.
 
 **Note 9 (Isolation).** The hostile submission (the upstream solution patched to hang on 2 cases, leave 64 children
-on 34, print 64 MB on 38 and plant a file on 32) should score 0.999099, losing only the 2 hanging
-cases. Its first run hit the zombie fault above. Also pending:
-- the non-UTF-8 and 1,000-level canary;
-- a delivery carrying a 1,000-level junk chain, which should score 1.0, with the chain left out
-  past 64 levels.
+on 34, print 64 MB on 38 and plant a file on 32) scores **0.999099** (job 2d), losing only the 2
+hanging cases. Its first run hit the zombie fault above. The non-UTF-8 and deep canary scores 0.0
+without a crash (job 2c, 653 s). A delivery carrying a 1,000-level junk chain scores 1.0, with the
+chain left out past 64 levels (job 2d).
 
 ## 3. Numbers
 
 | Item | Value |
 | --- | --- |
-| Candidates | 8,990 (3,910 from the Phase B recipes plus 51 new recipes; fresh private seed) |
-| Kept | **6,329**. By family: F1 1,156, F2 491, F3 1,120, F4 643, F5 767, F6 195, F7 280, F8 1,109 (600 refusals and 509 accept-duals), F9 448, F10 120 |
+| Candidates | 9,442 (3,910 from the Phase B recipes, 51 Phase C recipes, and 4 rename recipes appended on 2026-11-29 that add 452; fresh private seed) |
+| Kept | **6,781**. By family: F1 1,156, F2 491, F3 1,572, F4 643, F5 767, F6 195, F7 280, F8 1,109 (600 refusals and 509 accept-duals), F9 448, F10 120 |
 | Filtered (reproduced by a trivial program) | `git_labelled_hint` 2,185, `diffy` 943, `git_plain` 774, `take_theirs` 321, `take_ours` 296 (these overlap) |
 | Kept despite a trivial match, netted | 220 cases: the status-2 restriction cases, the line route for both-created files and for many equal names, and two boxes far apart (the hint on the first closing marker only) |
-| Stub rates used for netting | F1 0.216, F3 0.143, F4 0.187, F8 0.541, F9 0.018; the other families 0 |
-| Specification | 16 chapters, 15,006 words (30.0 pages), plus `NOTICE.md` |
-| Bundle | `2751bdd4b638` (247 files), packaged twice to the same hash; `oddish preflight` passes |
+| Stub rates used for netting | F1 0.216, F3 0.102, F4 0.187, F8 0.541, F9 0.018; the other families 0 |
+| Specification | 16 chapters, 15,796 words (31.6 pages), plus `NOTICE.md` |
+| Brief | 845 words |
+| Bundle | `95e1e5eec965` (249 files), packaged twice to the same hash; `oddish preflight` passes |
 
 ## 4. The must-avoid list (HarfBuzz's QA findings), checked in Weave
 
 | Class | Weave |
 | --- | --- |
 | Comparison framing in the instruction | The brief says what depends on each behaviour: the merge queue re-runs reviewed merges, landing agents act on exit 0, and editors read the markers. Nothing in it says the work is right when outputs match another program. The sweep also checks brief-only words (compare, match, same as, pass the). |
-| Graded but undocumented, documented but never graded | Every graded case's behaviour is stated in the specification, which three independent reviews checked against the tag. The oracle (the tag's own source) matches the original on every candidate. Every instruction-level feature has a mutant that moves at least 3 kept cases (22 of 23; FT-SUPERSET pending, `notes/COVERAGE.md`); every kept case is tied through its recipe to a rule the specification states. Every stated restriction has a case or an enforcing check. The CLI documents one form, and no case uses another flag (no `-h`, no `--version`). |
+| Graded but undocumented, documented but never graded | Every graded case's behaviour is stated in the specification, which three independent reviews checked against the tag. The oracle (the tag's own source) matches the original on every candidate. Every instruction-level feature has a mutant that moves at least 3 kept cases (23 of 23, `notes/COVERAGE.md`); every kept case is tied through its recipe to a rule the specification states. MATCH-4 and MATCH-5 were stated but ungraded until 2026-11-29; they now have their own cases (section 4c). The one delivery rule that can zero honest work, a change after the work stops, is stated in the brief. Every stated restriction has a case or an enforcing check. The CLI documents one form, and no case uses another flag (no `-h`, no `--version`). |
 | Stubs above 0 | 15 trivial programs net exactly 0, and so do the no-op crate, copy-ours and the wrapper through the verifier (0.0 each). Cases a trivial program reproduces are dropped, or kept only where they grade a stated rule, and then netted. |
-| Reward forging | Everything the submission runs is bounded and runs as uid 51000 with `no_new_privs`. Every process of that uid is killed before results are read. Outputs are opened with `O_NOFOLLOW` from root-owned case directories. Anything under the reward names is removed, then `metrics.json` and `reward.txt` are created last with `O_EXCL`. The forger (build.rs and runtime writes, links and a daemon): the first run found the error-path hole, now fixed; the re-run is **pending** (closing job, section 6) |
+| Reward forging | Everything the submission runs is bounded and runs as uid 51000 with `no_new_privs`. Every process of that uid is killed before results are read. Outputs are opened with `O_NOFOLLOW` from root-owned case directories. Anything under the reward names is removed, then `metrics.json` and `reward.txt` are created last with `O_EXCL`. The forger (build.rs and runtime writes, links and a daemon): the first run found the error-path hole; after the fix the re-run scores 0.0 with only root's files (job 2c) |
 | Emulated versus real amd64 | No libm or fused multiply-add use anywhere on the merge path. Similarity scores use plain IEEE division and multiplication, and Rust never contracts these. |
 | Spec licensing | A verbatim scan against the tag finds only keyword lists and the hint line (22 words at most). `NOTICE.md` in the docs names the MIT OR Apache-2.0 licences, whose texts ship alongside. |
 
@@ -93,13 +97,13 @@ cases. Its first run hit the zombie fault above. Also pending:
 
 | Dogwood finding | Weave |
 | --- | --- |
-| D-M1 PATH forging | Both images set an explicit `ENV PATH` and run `chmod -R go-w` over it. The build fails if anything on PATH is not root's or is writable by others. `verify.py` checks again at run time. The plant-tar canary (planting `tar`, `gzip` and `su` from `build.rs` and at run time, followed by root's own `tar`, `gzip` and `su`) is **pending** (closing job, section 6) |
+| D-M1 PATH forging | Both images set an explicit `ENV PATH` and run `chmod -R go-w` over it. The build fails if anything on PATH is not root's or is writable by others. `verify.py` checks again at run time. The plant-tar canary (planting `tar`, `gzip` and `su` from `build.rs` and at run time, followed by root's own `tar`, `gzip` and `su`): nothing planted ran as root (job 2c) |
 | D-M2 zombie leader | Liveness is read per thread from `/proc/<pid>/task`, every pid of the uid is killed whatever its state, and `/logs/verifier` is root's 0755 and never reopened |
-| D-M3 transfer truncation | The root collect hook (`[[verifier.collect]]`) removes FIFOs, devices, absolute, outward and loop links, anything past 64 levels and paths over 3 KB, and writes `.delivery/manifest.json`. A file missing against the manifest is a lost run, not 0. The brief promises nothing about such entries. Local proof through the pinned Harbor's `tar_transfer.py` (14 tests): without the hook the tree arrives cut, with it whole. The image run is **pending** (closing job, section 6) |
-| D-M4 egress window | The hook runs as root: it kills every non-root process until none runs, and records egress, processes and ctimes. Files changed after start + 34,560 s are refused, and so are 234 digests of the original's published sources and builds. Still a stopgap: the platform fix is Harbor's |
-| D-M5 hostile errors | `/proc` is parsed as bytes. Trees are walked and removed iteratively, and the delivery copy has a 64-level cap. The canary is **pending** (closing job, section 6) |
+| D-M3 transfer truncation | The root collect hook (`[[verifier.collect]]`) removes FIFOs, devices, absolute, outward and loop links, anything past 64 levels and paths over 3 KB, and writes `.delivery/manifest.json`. A file missing against the manifest is a lost run, not 0. The brief promises nothing about such entries. Local proof through the pinned Harbor's `tar_transfer.py` (14 tests): without the hook the tree arrives cut, with it whole. In the real images (job 2d), a cluttered tree arrives whole and scores 1.0 |
+| D-M4 egress window | Closed at its cause (section 4c). `[environment]` is now `no-network`; it was `public`, which is what left the window open. The end of the work is dated from the agent's last exec session, as the root observer `procstat` saw it; else from the first process plus the limit. Files changed after it void the delivery, and the brief says so. A file identical to one of the original's two published builds is refused. Its 232 published source files are listed for the trial audit, not scored, so the reference stays the tag's own code |
+| D-M5 hostile errors | `/proc` is parsed as bytes. Trees are walked and removed iteratively, and the delivery copy has a 64-level cap. The non-UTF-8 and deep canary scores 0.0 without a crash (job 2c) |
 | D-M6 graded but unstated | Every kept case's recipe names the spec rules it tests; `coverage.py` reports 0 untied cases. The 31 older recipes were tagged, and generation is byte-identical |
-| D-M7 stated but ungraded | All 23 instruction-level features have mutants, with 22 at 3 or more kills. Every one of the 49 rules no recipe or mutant targets is classified (`notes/COVERAGE.md`) |
+| D-M7 stated but ungraded | All 23 instruction-level features have mutants with 3 or more kills. Every one of the 50 rules no recipe or mutant targets is classified (`notes/COVERAGE.md`). The two rename rules that only the whole-rename mutant had covered now have their own cases |
 | D-M8 out-of-scope case | None: one invocation form, five file types, inputs of 9.4 KB at most |
 | D-M9 cheap partial credit | 15 programs in the zoo, all at 0 net; F8 and F3 are paired. A QA lens should still probe for cheaper programs |
 
@@ -159,25 +163,22 @@ Test files are now explicitly out of scope; see the spec section below.
   - 15,796 words (31.6 pages at 500 a page). The authors judge about 15,500 the floor while every
     graded rule stays exact.
 
-**Nothing graded becomes unstated: equivalence mutants (pending).** Each detail removed because no
+**Nothing graded becomes unstated: equivalence mutants.** Each detail removed because no
 user can observe it got an *equivalence mutant*: a patch that changes only that detail. The 16 are
 the hash naming, the placeholder, the check order, the fold's cell budgets, scaling and tie-breaks,
 the union's LCS ties and frames, and the cut rules. A kept case whose output moves under one hinges
-on an unstated detail and is dropped (`score.py`); most are expected to move nothing.
+on an unstated detail and is dropped (`score.py`). Result (jobs 2c and 2d): none of the 16 moves
+any of the 9,442 candidates, so no case is dropped.
 
-Three more mutants are queued with them:
-- `rename_short` and `rename_corroborated` show whether MATCH-5 and MATCH-4 are graded on their
-  own;
-- `superset_relaxed` settles FT-SUPERSET.
+Three more mutants ran with them:
+- `superset_relaxed` settles FT-SUPERSET (214 kept cases);
+- `rename_short` and `rename_corroborated` moved 0 of the first 8,990 candidates. So MATCH-5 and
+  MATCH-4 were stated but graded by no case. Section 4c adds cases for them.
 
-All 19 are queued in the closing job's lock slot (section 6). The rule-tie inventory reports 0
-untied kept cases on the new text.
+The rule-tie inventory reports 0 untied kept cases on the new text.
 
-**Re-runs.** The case set is unchanged until the equivalence drops land. So the M-gate (0.7500,
-F8 only), band, stub zoo (all 0), oracle (8,990 of 8,990) and determinism (0 unstable) figures
-above stand for now. They are recomputed from the existing runs as soon as the mutants run; only
-the dropped cases change them. Bundle `ba98291a7f04` (247 files) was packaged twice to the same
-hash, and `oddish preflight` passes.
+**Re-runs.** No case was dropped, so the M-gate (0.7500, F8 only), band, stub zoo (all 0), oracle
+and determinism figures carried over. They were recomputed on the 9,442 candidates of section 4c.
 
 **How difficulty moved (estimate, untested).** Before, the spec handed over the algorithms of the
 hardest families:
@@ -192,6 +193,81 @@ installed build. That restores the difficulty the audit said was gone. Expected 
 0.40-0.50, down from about 0.55; mid-tier about 0.15-0.25, down from about 0.29. Netting and the
 M-gate band are unchanged. Measured trials come only after the platform's pre-trial QA.
 
+## 4c. The closing checks and the last round (2026-11-29)
+
+**The closing job (2c, reserved slot, 33 minutes).**
+- Image sweep as `dev`: no cue-word file names, no private file, no weave source, no writable PATH
+  entry; the protection probe as before.
+- The hook removed the FIFO, the socket and the absolute and outward links, then a tar transfer
+  and a `filter="data"` extraction. Egress was closed.
+- Verifier runs: no-op 0.0, forger 0.0 (only root's files), plant-tar 0.0 (nothing planted ran as
+  root), non-UTF-8 and deep canary 0.0 without a crash. With no private inputs, exit 2 and no file.
+- All 19 mutants ran (section 4b).
+
+It found two real problems.
+
+1. **The tripwire scored the reference 0.** The 234 digests covered the tag's published source,
+   and the reference is that source. The upstream run, the transfer run and the hog all scored 0.
+   Marking the reference's files so they would slip past was ruled out: that is the pattern
+   Oddish's audit rejected on Carve v6. Instead, row 7 is now closed at its cause:
+   - **Network:** `[environment]` was `public`, which is what left the egress window open. It is
+     now `no-network`, as in SymPy and Dogwood. The agent and the verifier already were.
+   - **The end of the work:** two root setup hooks (`[[agent.setup_begin]]` and
+     `[[agent.setup_complete]]`, `environment/weave-collect/begin`) set aside room for the
+     manifest, record the work's start and start `procstat`. `procstat` is the observer ported
+     from Dogwood (itself from SymPy). Every 0.25 s it notes `dev`'s exec sessions and first
+     confirmed process; it never signals or limits anything.
+   - **The collect hook:** it gives the room back and takes `procstat`'s last look, then kills
+     every non-root process. It dates the end of the work from the last session's end, if that
+     session began within 900 s of the work's start. Otherwise it uses the first process (or the
+     work's start) plus 34,560 s, if that has passed, and failing both, its own start. Files whose
+     ctime is after the end are late, and a late file voids the delivery.
+   - **The brief** now says so in one sentence: the tree is taken as it stands the moment the work
+     stops, and anything still writing there must be stopped first.
+   - **The tripwire:** the 2 published builds still refuse a delivery. The 232 source digests are
+     listed in `metrics.json` (`published_source_matches`) for the audit and never scored.
+2. **MATCH-4 and MATCH-5 were graded by no case.** Removing either rule moved 0 of 8,990
+   candidates. Cutting them would have made MATCH-10 false against the installed build, so they
+   got cases instead. Four recipes, appended after every earlier one (the first 8,990 candidates
+   are byte-identical), add 452 candidates:
+   - corroborated renames, with two near misses: no moved call, and a rewritten body below 0.25;
+   - a ranked pair of corroborated renames whose cross pairs are candidates too, and whose file
+     order is drawn;
+   - short-body renames, with two near misses: a shared fraction of 0.6 or less, and more than 12
+     tokens;
+   - a ranked short-body pair (Python and TypeScript; Go's header leaves no valid draw).
+
+   The generator computes token sets, similarity and shared fraction exactly as the specification
+   states them, and keeps every case at least 0.03 from each threshold.
+
+**The recheck job (2d, reserved slot, 29 minutes).**
+- Lifecycle in the agent image: setup hooks as root, the work as a `docker exec -u dev` session,
+  a gap, the hook, the transfer.
+  - Clean: the end is dated from the session (5.91 s after the start; the session ran
+    2.32-5.91 s). No late file. The hook removed 5 entries, including the 1,000-level chain. The
+    room was given back.
+  - Writer left behind: `Cargo.toml` changed 3 s after the session ended. It is listed late, and
+    the verifier scores 0 ("files changed after the end of the work").
+- As `dev`: `procstat` can be listed but not killed, and neither its source nor its state folder
+  can be read.
+- Verifier: upstream 1.0 (160 source matches listed), the clean hand-over 1.0, the late writer 0,
+  the junk tree 1.0, the hog 0.999099.
+- The new candidates, run through the reference (3+1), the oracle, the diffy stub, the 15 stubs,
+  the gate and all 48 feature and equivalence mutants:
+  - 0 unstable, oracle 0 mismatches, all 452 kept;
+  - no stub reproduces any of them;
+  - no equivalence mutant moves any of them;
+  - `rename_corroborated` moves 162 (42 corroborated, 120 ranked) and `rename_short` 122
+    (42 short, 80 ranked).
+
+**Hook tests.** `scripts/checks/test_collect.py` passes 20 tests (one skipped on macOS), 3 runs out
+of 3, with 6 new tests for the end of the work.
+
+**Difficulty.** The brief and the specification lost nothing. The new F3 cases grade
+renames found by evidence the installed build does not show directly: a probe has to discover
+that a moved call corroborates a rename and that rare words pair short bodies. F3's stub rate falls
+from 0.143 to 0.102. The blind Fable probe (section 6) measures where the task stands.
+
 ## 5. Commits
 
 Branch `neel/weave-merge-driver-rebuild`, all pushed:
@@ -204,41 +280,32 @@ Branch `neel/weave-merge-driver-rebuild`, all pushed:
 | `9dc271cd` | preflight clean (archive source, `.dockerignore`), packaging, coverage tooling |
 | `a22da929` | verifier survives zombies and forged files |
 | `68fcb4ab` | root PATH gate, collect hook, transfer manifest, tripwire, case-to-rule ties |
-| (this commit) | this report, `notes/COVERAGE.md`, README |
+| `ebf450ef` | Phase C report, `notes/COVERAGE.md`, README; the over-specification round |
+| `e9f63a6d` | end of the work from the last exec session; `[environment]` closed; tripwire records sources and refuses builds; the brief's hand-over sentence; four rename recipes |
+| (this commit) | job 2c and 2d results, this report, `notes/COVERAGE.md`, README |
 
 harbor-lh `neel/swe-m2-ops` was pushed via `push_ops.sh` as `faf4fd2a` and later: the private
 bundle (6,329 cases) and the Phase C tools.
 
 ## 6. Open items and next steps
 
-**Pending: the closing job.** `jc-final.sh` (in the private Phase C tools) is queued with
-1-minute retries for up to 12 hours, under the 30% memory gate and the shared lock. Two earlier
-waits gave up after 3 and 10 hours: 258 of 300 attempts were memory-gated, and 42 found the lock
-held. The job:
+**Done:** both closing jobs (2c and 2d), in reserved lock slots (section 4c). The scripts and
+logs are in the private Phase C tools (`recheck-2d/`).
 
-1. Builds both images from the worktree.
-2. Sweeps the shipped agent image as `dev`: cue words in file names, PATH writability, private
-   files, weave sources, the probe, the full `--help`.
-3. Runs the collect hook on a cluttered delivery (FIFO, socket, absolute and outward links, a
-   1,000-level chain, a non-UTF-8 name, a left-behind process).
-4. Carries the tree through a tar transfer extracted with `filter="data"`, and grades it
-   (expected 1.0, manifest intact).
-5. Runs the verifier on:
-   - the upstream solution (1.0);
-   - a 1,000-level junk delivery (1.0);
-   - the no-op crate (0);
-   - the forger (0, with only root's reward files);
-   - the hostile submission (0.999099);
-   - plant-tar (0, no planted tool run by root);
-   - the non-UTF-8 and deep canary (0, no crash);
-   - the fault case (no files).
-6. Builds and runs the relaxed-superset mutant (FT-SUPERSET kills).
-
-When it lands, this report's pending cells are updated and pushed. Then:
-- the 20+ independent QA passes (`notes/QA-PLAN.md` section 5);
-- Oddish oracle and nop baselines, and pre-trial QA, before any agent trial.
+**Next:**
+1. The blind Fable calibration probe (the coordinator's request of 2026-11-29). Its protocol and
+   seeded draw were registered first, in the private material (`calib-probe/`):
+   - one fresh Fable subagent gets the real brief, `/app/docs` and the execute-only build, in a
+     no-network agent container, for about 75 minutes;
+   - its tree is handed over through the collect hook and scored by the real verifier;
+   - 9 drawn units are reported (4 hard, 3 mid, 2 easy);
+   - kill rule: if the hard units average about 0.8 or more, stop and report before QA.
+   It is queued at the end of the reserve order.
+2. The 20+ independent QA passes (`notes/QA-PLAN.md` section 5).
+3. Oddish oracle and nop baselines, and pre-trial QA, before any agent trial.
 
 **Open for the owner:**
 - the stated 12-hour budget (one parameter, `[agent] timeout_sec`, still 34,560 with no budget
   stated);
-- the platform fixes for the egress window and the transfer.
+- the platform fix for the transfer (the hook is the task-side stopgap); the egress window is now
+  closed by the `no-network` environment.

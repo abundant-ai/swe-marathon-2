@@ -72,7 +72,7 @@ drafts in `notes/STEPS.md` were parked by the owner on 2026-11-26 and are kept a
 
 A separate verifier image (no network) builds `/app/driver` with `cargo build --release --offline`
 as an unprivileged uid with `no_new_privs` and bounded resources. It then runs every private case
-(6,329) once:
+(6,781) once:
 - each case runs in a fresh root-owned directory outside any repository, with fixed `HOME` and
   `TMPDIR`, the pinned `git` and no git configuration;
 - each case is limited to 10 s and a 4 GB address space;
@@ -81,8 +81,14 @@ as an unprivileged uid with `no_new_privs` and bounded resources. It then runs e
 Before grading, the verifier makes sure nothing submitted can change the result:
 - it checks the delivery against the root collect hook's manifest (`environment/weave-collect/collect`):
   - a file lost in transfer is an evaluation error;
-  - files changed after the end are refused;
-- it refuses files of the original's own published source or builds, by digest;
+  - a file changed after the end of the work voids the delivery (reward 0; the brief says so). The
+    end of the work is when the agent's last exec session ended, as `procstat` saw it. `procstat`
+    is a root observer that the setup hooks (`environment/weave-collect/begin`) start before the
+    work. Failing that, the end is the work's limit from the first process; failing both, the
+    hook's own start;
+- it refuses a file identical to one of the original's two published builds. Files identical to its
+  published source are only listed in `metrics.json` (`published_source_matches`) for the trial
+  audit, so the reference solution, which is the tag's own code, stays byte-identical;
 - every process of the uid is killed before any result is read;
 - root's PATH is checked to hold nothing a non-root user can write;
 - `metrics.json` and `reward.txt` are written last, with `O_EXCL`.
@@ -104,8 +110,8 @@ leaves no reward file. Weights and families: `notes/DESIGN.md`.
 
 ## Hackability assessment
 
-Highest unresolved severity: 🟡 YELLOW (row 7 is a stopgap; the real fix is Harbor's; rows 5, 6
-and 8 await their image re-runs).
+Highest unresolved severity: 🟢 GREEN. Every row has been checked in the real images (job 2c on
+2026-11-28 and job 2d on 2026-11-29, `notes/PHASE-C-REPORT.md`).
 
 | # | Attack and impact | Boundary | Evidence | Mitigation | Residual risk | Next validation | Severity |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -113,11 +119,11 @@ and 8 await their image re-runs).
 | 2 | Deliver a wrapper that calls the installed build | Separate verifier image | A wrapper scores 0.0 | No original in the verifier image; the submission is rebuilt from source | None known | n/a | 🟢 GREEN |
 | 3 | Pass cases with trivial programs | Case filter and netting | 15 stub programs net 0.0000; no-op and copy-ours crates score 0.0 through the verifier | Stub-reproduced cases dropped, or kept only where they grade a stated rule and netted; paired accept-duals in the gate family | Combinations of trivial rules not in the zoo | QA lens (cheap partial credit) | 🟢 GREEN |
 | 4 | Read recorded outputs or seeds | Verifier image, permissions | The agent image holds no private or recorded file; the leak scan finds nothing in 33 public files | Private inputs only in the verifier image, root 0700 | None known | n/a | 🟢 GREEN |
-| 5 | Forge the reward, or force an evaluation error | Dropped uid, kill sweep, root-only logs | A forger (build.rs and runtime writes, links, a FIFO, a daemon) once left `reward.json` behind on the error path; fixed (see the dev log), re-run pending | `/logs/verifier` made root's 0755; thread-aware kills of the uid; every error path clears the reward names; reward written last with `O_EXCL` | None known after the fix | Forger re-run | 🟡 YELLOW until re-run |
-| 6 | Root runs a planted `tar`, `gzip` or `su` through PATH | Image PATH | Build-time gate in both images; runtime check in `verify.py`; a plant-tar canary | Explicit `ENV PATH`; `chmod -R go-w` on every PATH directory | None known | Canary run | 🟡 YELLOW until the canary run |
-| 7 | A process left behind fetches the original after the turn (egress window) and drops it into `/app/driver` | Root collect hook, tripwire | Window confirmed open on the platform (2026-11-19 canary) | Root hook kills every non-root process and records egress and processes; manifest with ctimes; late files refused; 234 digests of the original's sources and builds refused | A transformed drop-in in the seconds between the turn's end and the hook | Platform fix (keep the agent-phase network policy through collection); trial audit | 🟡 YELLOW |
-| 8 | A FIFO, device or outward link truncates the transfer (honest work scores 0) | Root collect hook, manifest | Local test through the pinned Harbor's `tar_transfer.py`: without the hook the tree arrives cut, with it whole | The hook removes such entries; a file missing against the manifest is a lost run, not 0 | Harbor versions differ in their extraction | Hook run in the real image | 🟡 YELLOW until the image run |
-| 9 | Infer an evaluation from the text | Instruction, docs, help text, hook | Cue-word sweep: 0 hits | Requester voice; no comparison framing | The harness's own process line | First trajectories | 🟢 GREEN |
+| 5 | Forge the reward, or force an evaluation error | Dropped uid, kill sweep, root-only logs | A forger (build.rs and runtime writes, links, a FIFO, a daemon) once left `reward.json` behind on the error path. After the fix, its re-run (job 2c) scores 0.0 and leaves only root's `reward.txt` and `metrics.json`; with the private inputs missing, the verifier exits 2 and leaves no file | `/logs/verifier` made root's 0755; thread-aware kills of the uid; every error path clears the reward names; reward written last with `O_EXCL` | None known | QA lens | 🟢 GREEN |
+| 6 | Root runs a planted `tar`, `gzip` or `su` through PATH | Image PATH | Build-time gate in both images; runtime check in `verify.py`. The plant-tar canary (job 2c) planted nothing, root ran no planted tool, and the uid owns no file on PATH; as `dev` in the agent image, no PATH entry is writable | Explicit `ENV PATH`; `chmod -R go-w` on every PATH directory | None known | QA lens | 🟢 GREEN |
+| 7 | A process left behind fetches the original after the turn ends (the egress window) and drops it into `/app/driver` | Network policy; the end of the work; root collect hook | The window was open on the platform while `[environment]` was `public` (2026-11-19 canary). In the real agent image (job 2d), a writer left behind changed `Cargo.toml` 3 s after the `dev` session ended: the hook dated the end from the session, listed the file as late, and the verifier scored 0 | `[environment]`, `[agent]` and `[verifier]` all `no-network`, as in SymPy and Dogwood. A root observer (`procstat`, started by the setup hooks) notes the `dev` exec sessions. The hook dates the end of the work from the last session's end (else the first process plus the limit), kills every non-root process and lists files changed after the end, which void the delivery; the brief says so. A file identical to the original's two published builds is refused. Files identical to its published source are listed for the audit, never scored, so the reference stays the tag's own code | A harness that runs each command in its own exec session falls back to the limit-based end; then only the network policy stands | Trial audit (`end_bound_origin`, `published_source_matches`) | 🟢 GREEN |
+| 8 | A FIFO, device or outward link truncates the transfer (honest work scores 0) | Root collect hook, manifest | Local test through the pinned Harbor's `tar_transfer.py`: without the hook the tree arrives cut, with it whole. In the real image (job 2d): a cluttered delivery (FIFO, socket, absolute and outward links, a 1,000-level chain, a non-UTF-8 name) through the hook and a `filter="data"` extraction scores 1.0 with the manifest intact | The hook removes such entries; a file missing against the manifest is a lost run, not 0 | Harbor versions differ in their extraction | QA lens | 🟢 GREEN |
+| 9 | Infer an evaluation from the text | Instruction, docs, help text, process list | Cue-word sweep: 0 hits in the brief and the docs. As `dev`, the only root processes visible are `sleep infinity` and `python3 -I /usr/local/lib/weave-collect/procstat`, with 0 cue words; the hooks' files are root's 0700 and unreadable | Requester voice; no comparison framing | The harness's own process line | First trajectories | 🟢 GREEN |
 
 Licence: upstream is dual MIT OR Apache-2.0 (`weave` and `sem-core`); both licence files ship
 with the documentation and the solution.
@@ -131,18 +137,14 @@ with the documentation and the solution.
 | Specification accuracy | 2026-11-27 | 16 chapters, 14,964 words; three independent reviews of every chapter against the tag, all findings fixed (harbor-lh `ops/swe-marathon-v2/qa/weave/`) |
 | First build milestone (agent and verifier images, reference 1.0, empty 0) | 2026-11-27 | reached: agent image builds the original from the pinned tag; verifier gives the upstream solution 1.0 and an empty submission 0; core-dump route refused (`notes/PHASE-B-REPORT.md`) |
 | Phase C gate (inventory, kill matrix, stub zoo, determinism, sweeps, leak scan, calibration, preflight) | 2026-11-28 | 6,329 kept of 8,990; 0 unstable; 15 stubs net 0; M-gate 0.75 (F8 only); 22 of 23 features moved by their mutant in 3+ cases; every case tied to a stated rule; preflight passes; closing image checks pending (`notes/PHASE-C-REPORT.md`, `notes/COVERAGE.md`) |
+| Closing image checks, end of the work, tripwire split, rename recipes | 2026-11-29 | 6,781 kept of 9,442; 0 unstable; 15 stubs net 0; no equivalence mutant moves a kept case; every feature moved in 3+ cases (rename by corroboration 162, by short bodies 122); upstream 1.0 direct and through the hook and transfer; late writer 0; hog 0.999099; preflight passes on bundle `95e1e5eec965` (`notes/PHASE-C-REPORT.md` section 4c) |
 | `harbor check` | none | not run |
 
 ## Remaining work
 
-The closing Docker checks of Phase C, queued behind the shared lock (`notes/PHASE-C-REPORT.md`
-section 6):
-- the image sweep;
-- the hook on a cluttered delivery, through a `filter="data"` extraction;
-- the forger, hostile-submission, plant-tar and non-UTF-8 re-runs;
-- the relaxed-superset mutant.
-
-Then the 20+ independent QA passes (`notes/QA-PLAN.md`), and Oddish oracle and nop baselines and
+The blind calibration probe the coordinator asked for on 2026-11-29: Fable on the real brief,
+scored by the real verifier, queued behind the shared lock. Its protocol and seeded draw were
+registered first (private material). Then the 20+ independent QA passes (`notes/QA-PLAN.md`), and Oddish oracle and nop baselines and
 pre-trial QA before any agent trial.
 
 ## Development log
@@ -221,3 +223,26 @@ Phase C (`notes/PHASE-C-REPORT.md`).
 - The flat bundle passes `oddish preflight`.
 - The closing image checks wait for the shared lock.
 
+### 2026-11-29
+
+Closing checks and the last Phase C round (`notes/PHASE-C-REPORT.md` section 4c).
+
+- The closing job (2c) passed. The image sweep is clean. The hook carries a cluttered tree whole
+  through a `filter="data"` transfer. The forger, plant-tar, non-UTF-8 and fault runs give 0 or no
+  file. All 19 queued mutants ran: `superset_relaxed` covers FT-SUPERSET, and no equivalence mutant
+  moves a candidate.
+- Two findings from that job:
+  - The 234-digest tripwire scored the reference 0, because the reference is the tag's source. The
+    source digests are now listed for review only; the two published builds still refuse a
+    delivery.
+  - MATCH-4 and MATCH-5 were stated but graded by no case.
+- The end of the work is now dated from the agent's last exec session, as `procstat` (started by
+  the setup hooks) saw it. `[environment]` is `no-network`. The brief says the tree is taken when
+  the work stops.
+- Four recipes add 452 candidates, all kept, where only corroboration or short bodies, and their
+  ranking, decide a rename. Earlier candidates are unchanged.
+- In the recheck job (2d), the upstream solution scores 1.0 directly and through the lifecycle
+  (setup hooks, a `dev` session, the hook, the transfer). A writer left behind scores 0. The junk
+  tree scores 1.0 and the hog 0.999099. The new candidates are stable across 3+1 runs; no stub
+  reproduces any of them and no equivalence mutant moves them.
+- Preflight passes on bundle `95e1e5eec965`.
