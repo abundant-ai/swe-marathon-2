@@ -550,3 +550,43 @@ def test_blast_hurts_a_person_3_to_6_m_away() -> None:
         {"cmd": "npc.spawn", "res": {"ok": True, "id": 9}}
     )
     assert outcome(unhurt, "blast", harm).ok is False
+
+
+def test_run_into_counts_from_contact_whatever_the_cars_length() -> None:
+    """The run-into trigger is the hit itself: the car's body within 0.3 m of the person
+    (TR-12), from the census's collision boxes, so a short car and a long one are judged alike
+    (the old trigger, the car's centre within 2.5 m, assumed a sedan's front)."""
+
+    def frames(length: float) -> list[dict]:
+        out = []
+        for t in range(240):
+            cx = -20.0 + 8.0 * t / 60.0  # 8 m/s towards the person at x = 0
+            box = [
+                cx,
+                0.75,
+                0.0,
+                length / 2.0,
+                0.0,
+                0.0,
+                0.0,
+                0.75,
+                0.0,
+                0.0,
+                0.0,
+                0.95,
+            ]
+            out.append({"t": t, "_step": 0 if t == 0 else 1,
+                        "dev": [{"cmd": "vehicle.spawn", "res": {"ok": True, "id": VID}}] if t == 0 else [],
+                        "census": [{"id": VID, "k": "vehicle", "a": "sedan", "p": [cx, 0.0, 0.0], "sh": [box]},
+                                   {"id": 9, "k": "npc", "a": "tourist", "p": [0.0, 0.15, 0.0]}]})  # fmt: skip
+        return out
+
+    trig = {"touch_from": {"step": 0, "index": 0}, "touch_m": 0.3}
+    for length in (2.6, 4.4, 6.2):
+        fr = frames(length)
+        run = play.RunRecord(index=0, pace_ms=0, frames=fr)
+        tick = expect.trigger_tick(run, fr, 9, trig)
+        front = (
+            -20.0 + 8.0 * tick / 60.0 + length / 2.0
+        )  # where the car's front was then
+        assert -0.3 - 8.0 / 60.0 <= front <= -0.3 + 1e-9 + 8.0 / 60.0, (length, front)

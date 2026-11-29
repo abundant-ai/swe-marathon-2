@@ -2458,9 +2458,11 @@ def trigger_tick(
 ) -> int | None:
     """The tick a ragdoll is due from: an event naming the entity in `field` (default
     "entity"; with "any", the first such event at all), the first frame its position comes
-    within near_m of landing_y (a landing), or the first frame it is within near_m of the
-    entity a command answered with (near_id_from: {"step", "index"}), horizontally (run
-    into)."""
+    within near_m of landing_y (a landing), the first frame it is within near_m of the
+    entity a command answered with (near_id_from: {"step", "index"}), horizontally, or the
+    first frame a collision box of that entity (touch_from, the census's shapes) comes within
+    touch_m (0.3: TR-12's "a body comes within 0.3 m of the person's position") of its
+    position (run into, whatever the vehicle's size)."""
     if trig.get("event"):
         field = trig.get("field", "entity")
         for fr in frames:
@@ -2483,6 +2485,18 @@ def trigger_tick(
                 <= float(trig["landing_y"]) + float(trig.get("near_m", 0.25))
             ):
                 return int(fr.get("t", 0))
+    if "touch_from" in trig:
+        from .streets import point_gap, shapes_of
+
+        other = answer_id(run, trig["touch_from"])
+        for fr in frames:
+            a, b = census_row(fr, eid), census_row(fr, other)
+            if a and b and isinstance(a.get("p"), list):
+                boxes = shapes_of(b)
+                x, z = float(a["p"][0]), float(a["p"][2])
+                if boxes and point_gap(boxes, x, z) <= float(trig.get("touch_m", 0.3)):
+                    return int(fr.get("t", 0))
+        return None
     if "near_id_from" in trig:
         other = answer_id(run, trig["near_id_from"])
         for fr in frames:
