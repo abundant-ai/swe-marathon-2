@@ -100,6 +100,16 @@ command is an npc.spawn.
     before its last "_", crew_a for crew_a_lookout) and the instance's player, at the
     "from" mark (its last player.spawn before it), stands within 5.0 m of the playtest's.
 
+Rules 20 and 21 compare a play's weather and its rays.
+
+20. weathers: the playtest checks the state report's weather (a state_value expectation of
+    path "weather") and sets weathers after its last world.reset (weather.set "kind"s, in
+    order), and the instance sets the same weathers in the same order after its last
+    world.reset (a play with no world.reset: all its weather.set commands).
+21. samples: both plays query rays straight down (queries of type "down") and a down query of
+    the instance has the very points of the playtest's down query of the same id (a sampling
+    of the same surfaces at the same places).
+
 Instances whose name has no shipped playtest (release-only templates, such as the plan
 swap) are listed as such and not compared.
 
@@ -845,10 +855,61 @@ def same_crew(
     return None
 
 
+def weathers_set(play: dict) -> list[object]:
+    """The weathers a play sets after its last world.reset, in order (rule 20)."""
+    cmds = commands(play)
+    last = max(
+        (i for i, (_s, c, _a) in enumerate(cmds) if c == "world.reset"), default=-1
+    )
+    return [a.get("kind") for _s, c, a in cmds[last + 1 :] if c == "weather.set"]
+
+
+def checks_weather(play: dict) -> bool:
+    """Whether a play checks the state report's weather (rule 20)."""
+    return any(
+        isinstance(e, dict)
+        and e.get("check") == "state_value"
+        and isinstance(e.get("args"), dict)
+        and e["args"].get("path") == "weather"
+        for e in play.get("expect", [])
+    )
+
+
+def same_weathers(inst: dict, test: dict) -> str | None:
+    """Rule 20: the playtest's weathers set again in its order."""
+    theirs = weathers_set(test)
+    if checks_weather(test) and theirs and weathers_set(inst) == theirs:
+        return f"the weathers {', '.join(map(str, theirs))} set in the playtest's order"
+    return None
+
+
+def down_points(play: dict) -> dict[str, list]:
+    """id -> points of every query of type "down" in a play's query steps (rule 21)."""
+    out = {}
+    for step in play.get("steps", []):
+        for q in step.get("query", []) if isinstance(step, dict) else []:
+            if (
+                isinstance(q, dict)
+                and q.get("type") == "down"
+                and isinstance(q.get("points"), list)
+            ):
+                out.setdefault(str(q.get("id")), q["points"])
+    return out
+
+
+def same_samples(inst: dict, test: dict) -> str | None:
+    """Rule 21: a down query at the playtest's very points."""
+    theirs = down_points(test)
+    for qid, pts in down_points(inst).items():
+        if pts and theirs.get(qid) == pts:
+            return f"the rays of {qid} go down at the playtest's {len(pts)} points"
+    return None
+
+
 def repeats(
     inst: dict, test: dict, inst_plan: Plan | None, test_plan: Plan | None
 ) -> list[str]:
-    """Why an instance repeats its playtest (rules 1-19); empty when it does not.
+    """Why an instance repeats its playtest (rules 1-21); empty when it does not.
 
     Args:
         inst: The instance (a qa-play/1 object).
@@ -925,6 +986,8 @@ def repeats(
         same_armour(inst, test),
         same_obstacle(inst, test),
         same_crew(inst, test, inst_plan, test_plan),
+        same_weathers(inst, test),
+        same_samples(inst, test),
     ):
         if found:
             why.append(found)

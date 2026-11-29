@@ -620,6 +620,130 @@ def test_an_instance_without_a_playtest_is_listed_not_compared(tmp_path: Path) -
     assert rows[0]["playtest"] is None and rows[0]["repeats"] == []
 
 
+# ---------------------------------------------------------------- rules 20 and 21 (weather, rays)
+# A made-up weather playtest: rain then overcast after the reset, the state report read.
+WEATHER_TEST = {
+    "format": "qa-play/1",
+    "name": "demo.weather/hold",
+    "role": "solo",
+    "args": ["--role=solo", "--variation=1"],
+    "steps": [
+        {"dev": [["weather.set", {"kind": "fog"}]]},
+        {"dev": [["world.reset", {"variation": 1}]]},
+        {"dev": [["weather.set", {"kind": "rain"}]]},
+        {"run": 60},
+        {"dev": [["weather.set", {"kind": "overcast"}], ["time.set", {"hhmm": "23:45"}]]},
+        {"mark": "a"},
+    ],
+    "expect": [{"id": "w", "check": "state_value", "args": {"mark": "a", "path": "weather", "equals": "overcast"}}],
+}  # fmt: skip
+
+
+def weather_instance(*kinds: str, before: tuple = (), reset: bool = True) -> dict:
+    """An instance of WEATHER_TEST setting `before`, resetting, then setting `kinds`."""
+    inst = json.loads(json.dumps(WEATHER_TEST))
+    inst["name"] = "demo.weather/hold/0a1b2c3d"
+    inst["args"] = ["--role=solo", "--variation=40"]
+    steps = [{"dev": [["weather.set", {"kind": k}]]} for k in before]
+    if reset:
+        steps.append({"dev": [["world.reset", {"variation": 40}]]})
+    steps += [{"dev": [["weather.set", {"kind": k}]]} for k in kinds]
+    inst["steps"] = [*steps, {"run": 90}, {"mark": "a"}]
+    return inst
+
+
+@pytest.mark.parametrize(
+    "inst",
+    [
+        weather_instance("rain", "overcast", before=("overcast",)),
+        weather_instance("rain", "overcast", reset=False),
+    ],
+)
+def test_rule_20_the_playtests_weathers_in_its_order(inst: dict) -> None:
+    why = cd.repeats(inst, WEATHER_TEST, None, None)
+    assert any("the weathers rain, overcast" in w for w in why), why
+
+
+@pytest.mark.parametrize(
+    ("kinds", "before"),
+    [
+        (("overcast", "rain"), ()),
+        (("rain", "fog"), ()),
+        (("fog",), ("rain", "overcast")),
+        (("rain", "overcast", "clear"), ()),
+        (("fog", "rain", "overcast"), ()),
+    ],
+)
+def test_rule_20_near_misses(kinds: tuple, before: tuple) -> None:
+    assert (
+        cd.repeats(weather_instance(*kinds, before=before), WEATHER_TEST, None, None)
+        == []
+    )
+
+
+def test_rule_20_holds_only_for_a_playtest_that_reads_the_weather() -> None:
+    quiet = dict(WEATHER_TEST, expect=[])
+    assert cd.same_weathers(weather_instance("rain", "overcast"), quiet) is None
+    assert cd.weathers_set(WEATHER_TEST) == ["rain", "overcast"]
+
+
+# A made-up ray playtest: lane points straight down and one slanted ray.
+RAYS_TEST = {
+    "format": "qa-play/1",
+    "name": "demo.rays/plan",
+    "role": "solo",
+    "args": ["--role=solo", "--variation=1"],
+    "steps": [
+        {"run": 30},
+        {"query": [{"id": "lanes", "type": "down", "points": [[0.0, 0.0], [10.0, 0.0]], "y0": 100, "y1": -20},
+                   {"id": "roofs", "type": "down", "points": [[5.0, 5.0]], "y0": 100, "y1": -20},
+                   {"id": "poi.0", "type": "ray", "from": [1.0, 1.0, 1.0], "to": [1.0, -1.0, 1.0]}]},
+    ],
+    "expect": [{"id": "r", "check": "rays", "args": {"query": "lanes", "step": 1}}],
+}  # fmt: skip
+
+
+def rays_instance(lanes: list, roofs: list, lane_id: str = "lanes") -> dict:
+    inst = json.loads(json.dumps(RAYS_TEST))
+    inst["name"] = "demo.rays/plan/0a1b2c3d"
+    inst["args"] = ["--role=solo", "--variation=40"]
+    q = inst["steps"][1]["query"]
+    q[0].update(id=lane_id, points=lanes)
+    q[1]["points"] = roofs
+    inst["steps"][0] = {"run": 45}
+    return inst
+
+
+def test_rule_21_a_down_query_at_the_playtests_points() -> None:
+    why = cd.repeats(
+        rays_instance([[0.0, 0.0], [10.0, 0.0]], [[5.4, 5.6]]), RAYS_TEST, None, None
+    )
+    assert any(
+        "the rays of lanes go down at the playtest's 2 points" in w for w in why
+    ), why
+    why = cd.repeats(rays_instance([[3.0, 0.0]], [[5.0, 5.0]]), RAYS_TEST, None, None)
+    assert any("roofs" in w for w in why), why
+
+
+@pytest.mark.parametrize(
+    "inst",
+    [
+        rays_instance(
+            [[3.0, 0.0], [13.0, 0.0]], [[5.4, 5.6]]
+        ),  # every sample elsewhere
+        rays_instance(
+            [[0.0, 0.0]], [[5.4, 5.6]]
+        ),  # some of the playtest's points, not all of them
+        rays_instance(
+            [[0.0, 0.0], [10.0, 0.0]], [[5.4, 5.6]], lane_id="kerbs"
+        ),  # another query
+    ],
+)
+def test_rule_21_near_misses(inst: dict) -> None:
+    # the slanted ray (poi.0) is the playtest's in every one of them: only rays down count
+    assert cd.repeats(inst, RAYS_TEST, None, None) == []
+
+
 # ---------------------------------------------------------------- make_instances.py "expr"
 def test_expr_is_arithmetic_over_parameters() -> None:
     values = {"a": 2, "b": 0.5, "o.f": -1.0}
