@@ -2928,7 +2928,18 @@ def test_the_verifier_records_in_a_builder_stage_and_keeps_only_the_answers():
     )
     assert step and verifier.count(step.group(0)) == 2, "the same snapshot apt step"
     assert "https://snapshot.ubuntu.com/ubuntu/${APT_SNAPSHOT}/" in step.group(0)
-    assert "https://snapshot.ubuntu.com/ubuntu-ports/${APT_SNAPSHOT}/" in step.group(0)
+    # The ports archive (arm64) has no public snapshot (it answers 401): an arm64 build keeps its two
+    # live ports sources and checks there are exactly those; an x86-64 build moves both sources to
+    # the snapshot and checks none is left on the live archive.
+    assert "snapshot.ubuntu.com/ubuntu-ports" not in agent + verifier
+    assert (
+        "if grep -q '^URIs: http://ports\\.ubuntu\\.com/' /etc/apt/sources.list.d/ubuntu.sources; then"
+        in step.group(0)
+    )
+    assert (
+        "grep -c '^URIs: https://snapshot.ubuntu.com/ubuntu/' /etc/apt/sources.list.d/ubuntu.sources)\" = 2 ]"
+        in step.group(0)
+    )
     assert "! grep -q '^URIs: http://'" in step.group(0), (
         "no source left on the live archive"
     )

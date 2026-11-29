@@ -24,6 +24,11 @@ We install `/app/rebuild` on the build machines as one directory.
   pack: its size, 4 KB for each entry, twice the install's own record of it (at most 56 MiB) and
   32 MiB besides, with 16 inodes free.
 
+## The machines
+
+Our build machines are 64-bit x86. They and this machine take their packages from one dated
+snapshot of the Ubuntu archive, so the toolchains here are the ones the pages are rendered with.
+
 ## Each run
 
 Our build renders each page in a sandbox of its own.
