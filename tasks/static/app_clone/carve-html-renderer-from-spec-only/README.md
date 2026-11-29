@@ -90,6 +90,21 @@ archive or binary.
   its archive; the reference's literal no-break spaces are escapes.
 - **Brief, also.** Units are binary where the code is (MiB, GiB); the per-run count names links;
   the stack limit is the main thread's; the sandbox runs 64-bit programs only.
+- **A short brief and a handover file** (team lead: v1's library and rewrite briefs were 1.5-8.3 KB,
+  median about 2.8 KB). `instruction.md` went from 8,647 to 3,194 bytes. It keeps the goal, the
+  deliverable and its interface (the command line, the defaults, `--safe`, the exits, the scope),
+  the one prohibition, the precedence rules, the toolchains, and a pointer to `/app/handover.md`.
+  `environment/handover.md` (2,551 bytes) is shipped there, read-only. It holds every limit the
+  verifier and the sweep enforce:
+  - the install's limits and conditions: size, entries, hard links, path bytes, depth, ended
+    processes, links, special files, the reserved names and the room to pack;
+  - the sandbox: user, working directory, environment, pipes, stack, processes, open files, file
+    size, 64-bit only and no network;
+  - the per-run limits;
+  - the 80-minute bound.
+
+  Cut as discoverable from the specification: the details of PART 0's normalization. The coverage
+  check reads each stated number from the code that enforces it.
 
 ### 2026-11-28 — v7: grading independent of the machine's network; a reference written from the specification; the fingerprint scored
 
@@ -1133,6 +1148,7 @@ Licences: the specification, documentation and carve-rs are MIT. The spec's `LIC
 
 | Check | Revision | Result |
 | --- | --- | --- |
+| Brief restructure: checks, packaging, preflight | `f309e3d4` | 74 passed, 1 skipped; bundle `daa17957564a00085cf1bcf55337399ea600eb627976a71775a6a9efd886b4b8` (155 files, 11,230,257 bytes, the same twice); against `e06418c63428` only `instruction.md`, `environment/Dockerfile` and the new `environment/handover.md` differ, so the verifier side and its local grading are unchanged; preflight pass; content hash `06d642f6a1a0244a1ee9cb279f1d3cd036ea20fb2e3071aa13e0b6ef31b62f05` |
 | `checks/` (74, one Linux-only) under Python 3.13; Ruff | fix round, `7bc6a6b1` | 73 passed, 1 skipped (the live seccomp test); Ruff clean. New: probes among the cases and keyed launchers refused; the distinct-outputs gate; the sweep's word between an error, a 0 and grading; depth with Harbor's own pack and extract; non-UTF-8 thread names; linear diagnostics; the bounded record; the Python path gate |
 | Packaging twice, preflight, content hash, fix round | `scripts/package_step.py --flat --keep-name` at `7bc6a6b1` | `e06418c63428a51d28ef8b15f14cbd40404074d0706d2dff2f311e97fc55beb3`, 154 files, 11,233,094 bytes, the same both times; `oddish preflight` pass; content hash `87188e6199eba82af8dde69c24295c24307510b60e8b758742d1f9b07c175194` |
 | Local grading, fix round (`grade_locally.py`, the macOS original's recording, runs not sandboxed, each tree in a fresh driver) | bundle `e06418c63428` | recording 1,765 of 1,765, none retried, a free dispatcher's distinct outputs 0. Reference 1.0 (probes 0/35, 1,733 distinct outputs). Refused: the original overwritten (35/35 at a case rate of 1.0), behind the command launcher (35/35), keyed on `page.crv` alone (33/35 at 0.951), on its parent's age (25/35 at 0.491), on the run index (33/35 at 0.973), failing half its runs (19/35 at 0.499). Withheld or 0: newline printer (11 passed, 0 distinct), exit 2 (6, 0), paragraph wrapper (6, 1), empty, silent |
