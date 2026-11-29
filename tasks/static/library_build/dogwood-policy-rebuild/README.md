@@ -19,8 +19,10 @@ families. The two-step plan stays in `notes/` as history.
   (R2-M1 taking shape (a), the accepted siblings' no-network environment) and every should-fix
   marked "do now", and prepares R2-S7 and S14 for the owner ask. Details are in
   `notes/FIX2-REPORT.md`; fix round 1's are in `notes/FIX1-REPORT.md`.
-- **The material:** the working machine ships the trimmed guide in `/app/docs`. The brief states
-  the requirements and the run conditions, with no implementation advice and no session budget.
+- **The material:** the working machine ships the trimmed guide in `/app/docs` and the handover
+  file `/app/HANDOVER.md`, which states what our tools read, the copy rules and limits, and how CI
+  runs `dogwood`. The brief (2,325 bytes, down from 7,749) states the goal and the deliverable,
+  with no implementation advice and no session budget.
 - **The case set:** the private set has 4,683 cases (2,327 units over 1,511 bundles). Every
   documented feature and stated restriction has its cases (469 ids, 0 gaps), every case traces to
   a stated rule, every stated code matches the graded answers, all 33 mutants are killed, and no
@@ -464,6 +466,9 @@ QA round 2 ran 16 passes on the fix-round-1 bundle and returned NO-GO with ten m
   event submitted twice is counted twice. Weak cases join strong units.
 - **Wording (R2-M10):** neutral names (`fsmaint`), comments that say what the code does, the
   accepted justification, and `checks/cue_gate.py` (0 hits).
+- **A short brief (team-lead feedback):** `instruction.md` is 2,325 bytes (from 7,749): the goal
+  and the deliverable. Every limit and every "what counts" rule moved word for word into
+  `/app/HANDOVER.md` (4,534 bytes). The cue gate, the wording sweep and coverage pass after it.
 - **Should-fixes:** the System V filter and the memory watch; a kill helper forked before each
   run; hard-linked symlinks; a compressed room estimate and the host-triple path; a 12 h lease
   (verifier 6,000 s); build retries; the provenance clause; the notes (S14's readings, S17).

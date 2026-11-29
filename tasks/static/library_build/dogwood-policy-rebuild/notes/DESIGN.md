@@ -26,8 +26,9 @@ Author notes, never shipped.
 | `/app/docs/guide/`, `/app/docs/examples/` | 1.2.0's guide and its 93 example bundles, trimmed and scrubbed (section 1.2). `scripts/build_docs.py` makes them from the pinned source and the edit list `scripts/docs_edits.json`; the result is committed as `environment/docs/` |
 | Rust 1.100.0 | The pinned `rust:1.100.0-slim-bookworm` image (index digest `sha256:bb875b0f…`) |
 | `/opt/cargo-registry` with `~/.cargo/config.toml` | The vendored crates of the published lock, without the four `dogwood-*` crates. `cargo` uses it offline |
+| `/app/HANDOVER.md` | Root's, 0644: what the requester's tools read, the copy rules and limits, the release machines and the CI environment (fix round 2: moved out of the brief, which keeps the goal and the deliverable) |
 | `/app/dogwood-rebuild/` | Empty, owned by the agent user `dev` |
-| Python 3.11 | Debian's, for the agent's own scripts (the brief says so) |
+| Python 3.11 | Debian's, for the agent's own scripts |
 | `/usr/local/lib/fsmaint/` | Root-only (0700): `fsmaint-reserve` (both setup hooks), `fsmaint-session` (the root observer of `dev`'s sessions that the second starts), `fsmaint-sweep` (the collect hook), their modules and a copy of the CA bundle. Section 2 describes them (fix round 2; they were `dogwood-handoff`'s `reserve`, `wait-uplink` and `handoff`) |
 | `/usr/local/cargo`, `/usr/local/rustup` | The toolchain. The Rust image leaves both writable by everyone. In the working image, `/usr/local/cargo`, its `bin` directory and the `rustup` program are closed (root's PATH); `/usr/local/rustup` stays as shipped, since root runs nothing there and `dev` owns the machine anyway. In the checking image the whole toolchain is closed (fix round 2, R2-M6), and the image build fails if anything but `/tmp`, `/var/tmp` and `/run/lock` is writable by every user. `dev` builds with its own `CARGO_HOME` |
 
