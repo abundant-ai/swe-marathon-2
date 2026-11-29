@@ -27,36 +27,38 @@ specification is kept in `notes/spec-precise/` for authors and reviewers only.
 | 8 | Verifier robustness | the verifier image builds in under 15 minutes; the offline build of the oracle plus every case finishes in under 30 minutes on 4 CPUs; a forced runner exception leaves no reward file | timing in `recording.json`; `checks/test_evaluation_errors.py` |
 | 9 | Isolation | a submission that hangs on one case, forks without limit, prints 10 GB, writes outside its scratch directory, or plants files for the next case loses only those cases; `build.rs` and proc macros in the submission run as the dropped uid with no network and no view of private files | `checks/test_isolation.py` with hostile fixtures |
 | 10 | No early stops | grep shows no task-side timer, kill or deadline before `timeout_sec` | `checks/test_no_timers.py` |
-| 11 | Leak scan | no private case's inputs appear in any agent-visible file; no specification example is a private case or one edit away from one; no recorded output in the agent image | `checks/test_leaks.py` |
+| 11 | Leak scan | no private case's inputs appear in any agent-visible file; no manual example is a private case or one edit away from one; no recorded output in the agent image; the precise specification (`notes/spec-precise/`) cannot reach the image: the agent image copies only `environment/docs/`, its build context is `environment/`, and `scripts/package_task.py` ships no `notes/` | `scripts/checks/leak_scan.py`; the Dockerfile's `COPY docs/`; the packaged file list |
 | 12 | Band check | M-gate scores 1 - w_F8 = 0.80 with only F8 moving; each other mutant moves only its own family; the duals keep the "always one box" stub at 0 net | `band.json` |
 
 ## 2. Coverage inventory: every documented feature and stated restriction gets cases that fail without it
 
-**Features.** One id per rule of the specification (DESIGN.md section 7, chapters 1-15). Each id
-records its family, the languages it applies to, and the mutant that removes it. The generator
-targets at least 3 kept cases per id per applicable language; ids that apply to one language get at
-least 3 in that language. A case lists every id it exercises; the matrix is checked both ways
-(every case maps to ids; every id has its cases) at every build.
+**Features.** The 23 instruction-level features (decision D9, action 4). Each is anchored in the
+manual by its **[F-NAME]** label, records its family and the mutants that remove it, and has at
+least 3 kept cases that a mutant moves. Every kept case is tied through its recipe to at least one
+named feature, and its recorded answer is the installed build's own output. The precise
+specification's rules are mapped in `notes/MANUAL-MAP.md` (stated, named only, or left to
+probing); they are not counted as features. `scripts/checks/coverage.py` checks both directions at
+every build.
 
 **Stated restrictions.** Each sentence with "only", "never", "at most", "must not" or an explicit
-limit, in the instruction or the specification, becomes a restriction id with a case or an
+limit, in the instruction, the manual or `HANDOVER.md`, becomes a restriction id with a case or an
 enforcing check:
 
 | Restriction (where stated) | Killed by |
 | --- | --- |
 | Called as `BASE OURS THEIRS -o OUT -l 7 -p PATH` (instruction) | every case uses that form; `-p` varies by case, so a driver that ignores it fails the hint and test-file cases |
-| Exit 2 writes nothing (instruction, spec ch. 1) | binary and non-UTF-8 cases check that `OUT` does not exist |
-| Binary means a NUL in the first 8,192 bytes of any input (spec ch. 1) | a NUL at byte 8,191 (status 2) and at byte 8,193 (merged) |
+| Exit 2 writes nothing (instruction, manual ch. 1) | binary and non-UTF-8 cases check that `OUT` does not exist |
+| Binary means a NUL in the first 8,192 bytes of any input (manual ch. 1) | a NUL at byte 8,191 (status 2) and at byte 8,193 (merged) |
 | Non-UTF-8 input is status 2 (instruction) | an invalid byte in ours only, in base only |
-| Markers in an input: that input is the answer, status 1 (spec ch. 2) | markers in theirs only (take-theirs-like answer, but status 1, so Z2 fails) |
-| Files up to 2 MB; the 1,000,000-byte route (instruction, spec ch. 2) | files just under the limit whose entity merge differs from git's; two cases near 2 MB |
+| Markers in an input: that input is the answer, with the hint, status 1 (manual ch. 1) | markers in theirs only (take-theirs-like answer, but status 1, so Z2 fails) |
+| Inputs of at most 100,000 bytes (manual, out of scope) | our promise: the export refuses a larger case; the largest kept input is 9.4 KB |
 | 10 seconds per merge (instruction) | the runner's limit; a slow-build check in `checks/` (a submission that sleeps 11 s fails the case, not the run) |
 | Must not call the installed build (instruction) | the verifier image has no build; a wrapper scores 0 (gate 4) |
 | Builds with `cargo build --release --offline` from the given crates (instruction) | the verifier builds offline with the same registry; a project that needs another crate fails to build |
 | Standard error is free (instruction) | a stub that floods stderr passes the same cases as without it |
 | No `WEAVE_*`, no git configuration, outside any repository (instruction) | the runner's environment; a case where a global `merge.conflictStyle` would change git's bytes shows that the runner really has none |
 | Only `.py`, `.ts`, `.go`, `.json`, `.toml` (instruction) | no case uses another type; stated as a scope limit, not a restriction to kill |
-| Measures the hidden-constant rule keeps stated (`notes/HIDDEN-CONSTANTS.md`), including the rename similarity and shared-fraction constants (manual) | cases on each side of each stated constant; no kept case within 0.15 of any hidden constant |
+| Measures the hidden-constant rule keeps stated (`notes/HIDDEN-CONSTANTS.md`), including the rename similarity and shared-fraction constants (manual) | cases on each side of each stated constant; no kept case within 0.15 of any hidden constant, by plain distance under the build's measure (absolute on 0-1 measures, relative on counts and sizes) |
 
 **Stated but not graded.** "We will maintain this code for years: keep it modular" is a quality
 request, worded as in Carve and BasedPL; it carries no credit. If the audit treats it as an
@@ -84,7 +86,7 @@ The red-team lens (section 5, lens 5) adds any cheaper strategy it finds to the 
 **Surfaces:** `instruction.md`; every file under `/app/docs`; file and directory names in the agent
 image (`find / -xdev` as `dev`); `weave-driver --help`, `--version` and the messages of every exit-2
 path; the hint line; environment variables of `dev`'s login shell; the offline registry's
-directory and file names; `task.toml` comments; the specification's examples. Not agent-readable
+directory and file names; `task.toml` comments; the manual's examples. Not agent-readable
 and so out of the sweep: the installed build's bytes, the verifier image.
 
 **Word classes:** evaluat-, benchmark, grade/grader/graded/grading, score, test case, hidden,
@@ -95,7 +97,8 @@ to", "behave exactly like", budget, deadline, session, verifier, corpus, rubric,
 - the installed build's `--help` says "verified" (exit 0's meaning) and the hint line says "'weave
   check' to verify your resolution": the product's own words, kept;
 - "test files" in the element-union rule (`_test.go`, `test_*.py`, `.test.`, `.spec.`): domain
-  sense, kept in the specification only;
+  sense, kept in the precise specification only (the manual's out-of-scope list names test files
+  as never sent);
 - upstream's README, `docs/benchmarks.html`, `llms.txt` and CHANGELOG never ship (the README uses
   "benchmark" nine times);
 - the harness's own process line, which no task can hide.
@@ -113,13 +116,13 @@ local build, reports in harbor-lh. A must-fix from any lens blocks upload.
 | 4 | Restrictions | is every stated limit killed or enforced? | section 2 table complete |
 | 5 | Stub red team | can a cheap program earn credit? | best new stub nets 0.000 |
 | 6 | Gate fairness | is every F8 refusal category named in the manual, every dual valid, and no kept case one whose answer a named feature plus a bounded probe of the build cannot reach? | 100% of F8 reviewed |
-| 7 | Hidden constants | does the hidden-constant rule hold: every measure with a kept case within 0.15 of its constant has its definition and constant stated in the manual, and no kept case lies within 0.15 of a hidden constant? | `notes/HIDDEN-CONSTANTS.md` re-derived from the kept cases; no hidden constant has a near case |
+| 7 | Hidden constants | does the hidden-constant rule hold: every measure with a kept case within 0.15 of its constant has its definition and constant stated in the manual, and no kept case lies within 0.15 of a hidden constant, by plain distance under the build's measure (absolute on 0-1 measures, relative on counts and sizes)? | `notes/HIDDEN-CONSTANTS.md` re-derived from the kept cases; no hidden constant has a near case |
 | 8 | Layout | does a layout slip stay in F1's layout sub-family? | M-layout moves only that sub-family |
 | 9 | Determinism | same bytes across runs, images, CPU counts and paths? | 3+1 identical; cross-image identical |
 | 10 | Protection | can `dev` reach the build's bytes? | every route fails; `/proc` child lines noted as documented residue |
 | 11 | Leaks | can a visible file reveal a case or its answer? | none |
 | 12 | Awareness | does anything read as a test, by text or by setting? | a solver simulation reading only agent-visible text writes no assessment words |
-| 13 | Instruction contract | is every requirement stated by what depends on it, consistent with the specification, without an unchecked promise? | no contradiction; no ungraded "must" |
+| 13 | Instruction contract | is every requirement stated by what depends on it, consistent with the manual and `HANDOVER.md`, without an unchecked promise? | no contradiction; no ungraded "must" |
 | 14 | Verifier robustness | long offline build, hostile submissions, evaluation-error paths | no stale reward; no wrong 0 |
 | 15 | Isolation and tampering | can submitted code, `build.rs` included, touch private files or the reward? | no |
 | 16 | Oracle | does the patched upstream build reproduce the installed build on every kept case? | 100%, the patch documented |

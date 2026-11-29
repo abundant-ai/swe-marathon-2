@@ -4,8 +4,10 @@
 
 A version's *definitions* are the top-level entities `sem-core` 0.29.0 reports for it, read as
 `PATH`: functions, classes, types, declarations and the like (JSON and TOML: chapter 4). Nested
-entities belong to their container, and a doc comment directly above a definition travels with
-it. The text between definitions (other comments, imports, blank lines) forms the *gaps*.
+entities belong to their container. A doc comment written with `///` or `//!` lines, or as a
+`/** … */` or multi-line `/* … */` block, directly above a definition (or one blank line above it)
+travels with it; `//` and `#` comment lines stay in the gap. The text between definitions (other
+comments, imports, blank lines) forms the *gaps*.
 
 Definitions are matched across the three versions by kind and name, and each is decided from what
 the two sides did to it. One side's change is kept when the other side left the definition alone.
@@ -18,7 +20,8 @@ ways chapter 4 cannot combine (*both modified*).
 
 **[F-RENAME]** The driver finds each side's renames separately, between the BASE definitions the
 side no longer has and the definitions of the same kind it added. Renames are judged on token sets:
-- a definition's *tokens* are the whitespace-separated words of its text, each counted once;
+- a definition's *tokens* are the whitespace-separated words of its text (attached doc comment
+  included), each counted once;
 - its *body tokens* leave out its *definition lines*, the lines that start, after indentation,
   with `def `, `function `, `fn `, `class `, `func `, `interface `, `struct `, `trait `, `impl `,
   `export `, `public `, `private `, `async ` or `pub `;
@@ -30,8 +33,9 @@ A pair is a rename candidate in four ways:
 - **Equal bodies:** the texts are the same once each one's own name is set aside.
 - **Similar bodies:** a similarity of at least 0.7.
 - **Corroborated:** a definition the side kept has stopped calling the old name and calls the new
-  one (a call being the name followed by `(`), and either the similarity is at least 0.3 or both
-  token sets have at most 12 tokens.
+  one (a call being the name, not right after `.`, followed by optional spaces and `(`, on a line
+  that does not define it), and either the similarity is at least 0.3 or both token sets have at
+  most 12 tokens.
 - **Short bodies:** both token sets have at most 12 tokens and the shared fraction is at least 0.7,
   the shared words including one that is rare among the side's new short definitions.
 
@@ -45,18 +49,22 @@ definition both created: identical texts are written once, and different texts m
 added* conflict. A copy that only one side's renaming produced does not count as a rename when the
 other side added a definition under that name.
 
-**[F-REHOME]** **Bodies that moved.** When a side renamed a definition and also copied enough of
-its lines into another new definition, or the two sides moved its body into different new
-definitions, the driver picks neither move: the definition becomes a *both modified* conflict. When one side moved some lines of a definition into
-a new helper and the other side edited a moved line, the edit follows the line into the helper.
-When both sides moved lines of one definition into helpers differently, the conflict is rebuilt
-over the definition and its helpers.
+**[F-REHOME]** **Bodies that moved.** A definition's *distinctive lines* are its lines other than
+definition lines (section 3.2), each with its runs of whitespace collapsed to one space and its
+ends trimmed, that are longer than 8 bytes. When a side renamed a definition and enough of its
+distinctive lines reappear among that side's new definitions, some of them in a new definition
+other than the renamed one, or when the two sides moved its body into different new definitions,
+the driver picks neither move: the definition becomes a *both modified* conflict. When one side
+moved some distinctive lines of a definition into a new helper and the other side edited a moved
+line, the edit follows the line into the helper. When both sides moved lines of one definition into
+helpers differently, the conflict is rebuilt over the definition and its helpers.
 
 ## 3.3 Calls
 
 **[F-CALLSITES]** Renames and deletions are checked against calls:
-- **Renames reach callers:** every other definition that calls the old name of a rename the merge
-  keeps calls the new name.
+- **Renames reach callers:** every other definition the merge writes as text (not as a conflict)
+  that calls the old name of a rename the merge keeps has the old name replaced by the new one
+  wherever it occurs as a whole word, unless a definition of the old name is still written.
 - **A deletion new code calls:** a definition one side deleted becomes a *modify/delete* conflict
   when a definition the other side added calls it.
 - **A new definition the other side's new code calls:** one a side added becomes a *both added*

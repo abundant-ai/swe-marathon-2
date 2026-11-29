@@ -18,6 +18,8 @@ pass the data checks of chapter 5.
 **[F-NODEFS]** **Files the definition model does not fit** are answered by git first (chapter 1):
 files without top-level definitions, files both sides created, and files in which one name is used
 by 10 or more top-level definitions. Git's clean answer is checked like any merged result (chapter
-5). When git conflicts on a file without definitions, the driver instead unites the file's
-top-level statements where the two sides changed different statements; otherwise git's conflict
-stands, and the settling rules of chapter 5 may still settle it.
+5). When git conflicts on a file without definitions, the driver can instead unite the file's
+top-level statements, but only when the three versions have the same top-level statements, kind
+for kind and position for position, and the two sides changed different ones in place. Otherwise (a
+statement inserted, removed or moved, or one both changed) git's conflict stands, and the settling
+rules of chapter 5 may still settle it.

@@ -360,6 +360,73 @@ task. The estimate in section 4b (frontier 0.40-0.50) is wrong. Section 4b was t
 manual-style cut of the specification: it removed algorithms but kept every graded rule exact.
 The task needs a difficulty redesign before QA (section 4f).
 
+## 4f. Decision D9: a user-level manual, behind three registered probes (2026-11-29)
+
+**The decision.** harbor-lh `ops/swe-marathon-v2/decisions/2026-11-29-D9-DECISION.md`: a 3-0
+vote for option (a) as the adversary amended it. Park is the registered outcome of any kill.
+- This is the second and last dose of the manual lever. Section 4b was the first: it removed
+  algorithms but kept every graded rule exact.
+- Under any outcome there is no widening, no re-weighting and no second docs cut.
+
+**The manual (commits `efb42844` and the review fixes after it).**
+- `/app/docs` is now a manual in six chapters, 3,876 words, written by a separate author agent in
+  three passes (5,090, 3,343, then 3,878 words after the review's fixes).
+- **What it keeps:**
+  - the CLI and exit contract, and the five file types;
+  - all 23 features, each with its user-visible guarantee and an **[F-NAME]** anchor;
+  - every refusal category;
+  - the out-of-scope list (`06-out-of-scope.md`);
+  - the external outputs it reproduces: git's diff3, diffy 0.5.2, git merge-file's plain merge
+    inside containers, `toml` 0.8.23 and `serde_json`.
+- **What it cuts:**
+  - thresholds and constants, priority orders, the cell table, tie-breaks;
+  - placement order, byte layout and exact check conditions;
+  - except where the hidden-constant rule keeps a constant (below).
+- **The hidden-constant rule.** A measure and its constant stay stated when a kept case lies within
+  0.15 of the constant, by plain distance under the build's measure. `notes/HIDDEN-CONSTANTS.md`
+  lists 15 kept and 17 hidden. Kept are:
+  - the binary limit and the equal-names limit;
+  - the rename similarity and shared-fraction measures and their constants;
+  - IMP-3's "more than half";
+  - the 3-line repeated block and its significance cutoff;
+  - the 8-byte distinctive lines;
+  - BOX-4's 8 lines and BOX-5's 6 lines;
+  - the statement similarity of 0.4;
+  - the formats and the scope.
+- **Other changes:**
+  - The precise specification is kept unchanged in `notes/spec-precise/`. It cannot reach the image.
+  - `notes/MANUAL-MAP.md` maps every rule.
+  - The brief's sentence about the specification is now true. The manual describes the features,
+    and the installed build decides the exact bytes and refusals.
+- **The gates, rebased in the same commit.** The QA plan's fairness basis, gate 1, gate 11, the
+  restriction rows, lenses 1-3, 6 and 7, and post-run check 5 now rest on "named in the manual,
+  observable on the build". `coverage.py` reports:
+  - 23 of 23 features named;
+  - 0 kept cases untied;
+  - every feature at 3 or more kills.
+
+**The independent review (action 5).** harbor-lh `ops/swe-marathon-v2/qa/weave/07-d9-manual-review.md`
+was written by a fresh reviewer.
+- **Part A failed first.** It found six false statements that kept cases depend on, eleven loose
+  ones, one source-only fact that had been cut (git merge-file inside containers), three hidden
+  constants with kept cases within 0.15, and stale gate text.
+- **Everything was fixed in the docs, never the cases.** On re-check every item passes: the scans
+  are clean, the hygiene is clean, and the byte identity holds.
+- **Part B, the blind derivation** of the 42 cases nearest the hidden constants plus random ones,
+  runs in the probe's lock slot, by a fresh agent, before registration.
+
+**Byte identity.** Every shipped file outside `environment/docs/` and `instruction.md` (231 files:
+the cases, the verifier, the hooks, the images' other content) is hash-identical to the first
+probe. Oracle 1.0, nop 0, the stub zoo, the kill matrix and determinism therefore carry over.
+
+**The probes (registered before stage 1; results appended as they land).**
+
+| Stage | Who | Rule |
+| --- | --- | --- |
+| 1 | Fable 5.2, 75-90 minutes | park if the drawn H mean is 0.35 or more or the reward 0.40 or more; it never accepts |
+| 2 | Opus 5.5, no budget, hard stop at 34,560 s | park if S > 0.65 or H ≥ 0.80; 0.60-0.65 go on flagged at the line; 0.30-0.60 go on; below 0.30 fairness check |
+| 3 | a Sonnet-class run under stage 2's protocol | 0.10-0.45 go to the 20-pass QA; above 0.45 park; below 0.10 fairness check |
+
 ## 5. Commits
 
 Branch `neel/weave-merge-driver-rebuild`, all pushed:
