@@ -514,22 +514,25 @@ def check_police_kinematics(rec: PlayRecord, args: dict) -> Result:
 
 
 # ------------------------------------------------------------------ roadblocks (AL-8)
-def box_of(shape: dict) -> tuple[float, float, float, float, float] | None:
-    """(x, z, long axis heading in degrees, length, width) of a census collision box."""
-    if not isinstance(shape, dict) or shape.get("type") not in (None, "box"):
+def box_of(shape: list) -> tuple[float, float, float, float, float] | None:
+    """(x, z, long axis heading in degrees, length, width) of a census collision box: its
+    centre and three half-axis vectors as 12 numbers, as the census gives `sh` (seen from above:
+    the x and z half-axes, the y one taken as vertical)."""
+    if not isinstance(shape, list) or len(shape) != 12:
         return None
-    p, size, bz = shape.get("p"), shape.get("size"), shape.get("bz")
-    if not (isinstance(p, list) and isinstance(size, list) and isinstance(bz, list)):
+    try:
+        v = [float(c) for c in shape]
+    except (TypeError, ValueError):
         return None
-    w, d = float(size[0]), float(size[2])
-    back = math.degrees(math.atan2(float(bz[0]), float(bz[2])))
-    if w >= d:
-        return float(p[0]), float(p[2]), back + 90.0, w, d
-    return float(p[0]), float(p[2]), back, d, w
+    ax, az = (v[3], v[5]), (v[9], v[11])
+    la, lz = 2.0 * math.hypot(*ax), 2.0 * math.hypot(*az)
+    if la >= lz:
+        return v[0], v[2], math.degrees(math.atan2(ax[0], ax[1])), la, lz
+    return v[0], v[2], math.degrees(math.atan2(az[0], az[1])), lz, la
 
 
 def vehicle_box(row: dict) -> tuple[float, float, float, float, float] | None:
-    for sh in row.get("sh") or row.get("shapes") or []:
+    for sh in row.get("sh") or []:
         b = box_of(sh)
         if b is not None:
             return b

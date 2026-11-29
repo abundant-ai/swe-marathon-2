@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import copy
 
-from qakit import expect, play
+from qakit import alert, expect, play, streets
 
 BASE = {"format": "qa-play/1", "name": "x/y", "template": "x", "role": "solo"}
 ME = 1
@@ -56,12 +56,21 @@ def cop(
             "m": {"vehicle": vehicle, "hostile": hostile}}  # fmt: skip
 
 
+def census_box(centre: list, size: list, bz: list) -> list:
+    """A collision box as the census sends it (kit README, `shapes`): its centre and its x, y and
+    z half-axis vectors in world space, 12 numbers; the box's back axis is bz, upright."""
+    hx = [bz[2] * size[0] / 2.0, 0.0, -bz[0] * size[0] / 2.0]
+    hy = [0.0, size[1] / 2.0, 0.0]
+    hz = [bz[0] * size[2] / 2.0, 0.0, bz[2] * size[2] / 2.0]
+    return [*centre, *hx, *hy, *hz]
+
+
 def police_car(
     x: float, z: float, eid: int = CAR, iv=False, heading_axis_x=False
 ) -> dict:
     bz = [1.0, 0.0, 0.0] if heading_axis_x else [0.0, 0.0, 1.0]
     return {"id": eid, "k": "vehicle", "a": "police", "p": [x, 0.0, z], "iv": iv, "bz": [0.0, 0.0, 1.0],
-            "sh": [{"type": "box", "p": [x, 0.5, z], "size": [1.9, 1.5, 4.8], "bz": bz}]}  # fmt: skip
+            "sh": [census_box([x, 0.5, z], [1.9, 1.5, 4.8], bz)]}  # fmt: skip
 
 
 def crime(kind: str, witnesses: list) -> dict:
@@ -399,3 +408,21 @@ def test_alert_honest_starts_afresh_at_a_reset() -> None:
     silent = copy.deepcopy(frames)
     silent[4].pop("dev")
     assert outcome(record(silent), "alert_honest", args).ok is False
+
+
+def test_box_of_reads_the_census_shape() -> None:
+    """The roadblock check reads a car's box from the census's 12 numbers, the way the rest of
+    the kit does (streets.box_footprint): a 4.8 m car across the z axis is 4.8 m long, heading 90."""
+    sh = census_box([3.0, 0.5, -2.0], [1.9, 1.5, 4.8], [1.0, 0.0, 0.0])
+    x, z, axis, length, width = alert.box_of(sh)
+    assert (round(x, 6), round(z, 6), round(length, 6), round(width, 6)) == (
+        3.0,
+        -2.0,
+        4.8,
+        1.9,
+    )
+    assert round(axis % 180.0, 6) == 90.0
+    outline, _lo, _hi = streets.box_footprint(sh)
+    xs = [p[0] for p in outline]
+    assert round(max(xs) - min(xs), 6) == 4.8
+    assert alert.box_of({"p": [0, 0, 0], "size": [1, 1, 1], "bz": [0, 0, 1]}) is None
