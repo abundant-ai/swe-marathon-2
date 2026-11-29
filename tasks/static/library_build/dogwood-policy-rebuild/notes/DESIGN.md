@@ -359,6 +359,87 @@ expected them to lower the frontier a little and its spread a lot. That expectat
 agents missing a rule in some combinations and not others, which this model does not represent.
 The first sessions decide, by the response below.
 
+**Re-weighted in fix round 3 (D6, registered 2026-11-29 before any probe; harbor-lh
+`ops/swe-marathon-v2/decisions/2026-11-29-D6-DECISION.md`, 3-0 for (a), as the adversary amended
+it).** The blind Fable probe (`notes/FIX2-REPORT.md` section 5) scored 0.663 within its own
+75-minute budget, not a 12-hour one. The task's agent limit is `timeout_sec` 34,560 s. In that
+time B-dedup, B-scope and K reached 1.0 and R 0.76, which carry 0.57 of the old weight.
+
+The weights follow the requester's named users (`/app/HANDOVER.md`), not the probe's gaps:
+
+| Family | Old | New | The user it serves, and why |
+| --- | --- | --- | --- |
+| R | 0.20 | 0.13 | The replay job and incident tools read each decision. R, B, K, P and M together still hold the most, 0.48 (from 0.62): decisions are the authorizer's own job |
+| B-dedup | 0.17 | 0.16 | Same users; kept at 0.15 or more so M-dedup stays in QA-PLAN row 12's band |
+| B-scope | 0.05 | 0.02 | Same users |
+| K | 0.15 | 0.09 | Same users |
+| V | 0.13 | 0.13 | CI's merge gate; not raised, since it is all message units |
+| V-msg | 0.05 | 0.05 | The review page's findings at their spans; not raised |
+| L | 0.10 | 0.18 | The policy store files every lowered policy and schema by checksum, so one differing byte is a new version of every policy it touches |
+| M | 0.05 | 0.04 | Replay over macro-using policies; 20 units, held at 0.05 or less |
+| P | 0.05 | 0.04 | Replay with providers; 16 units, held at 0.05 or less |
+| X | 0.03 | 0.12 | Reviewers read `explain` beside every policy change, and the review page links its JSON phrase tree to the policy. Moderate, by check e below |
+| F | 0.02 | 0.04 | The editors' `format` on every save, the schema repository's checks, the authors' `check-parse` |
+
+**The checks D6 binds (a-f), on the final set (`3ae1d542`):**
+- **a. Message share:** 0.347, against 0.395 today on the same set (QA 17's 0.41 was the older
+  set). A unit counts when any of its cases' recorded answers holds an `error`, `warning` or
+  `help` line, clap's `Usage:`, or a JSON `message`, `help` or string in `errors`/`warnings`.
+  The fractions, in units with a message:
+
+  | R | B-dedup | B-scope | K | V | V-msg | L | M | P | X | F |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | 47/92 | 0/88 | 0/88 | 54/156 | 179/179 | 353/353 | 26/450 | 8/20 | 8/16 | 15/352 | 232/533 |
+
+- **b.** V and V-msg are unchanged.
+- **c.** P and M are 0.04 each.
+- **d. M-dedup:** it fails every B-dedup unit, so it scores 1 − 0.16 = 0.84, inside row 12's
+  0.70-0.85. M-scope moves 80 of 88 B-scope units: 1 − 0.02 × 0.909 = 0.982. M-global moves
+  K to 0.346: 1 − 0.09 × 0.654 = 0.941.
+- **e. Fairness of L and X:**
+  - `checks/coverage.py` leaves no case unclaimed. Every L case is claimed by 28 lowering ids
+    from chapters 00, 02, 05, 08, 10 and 12. Four of them are proved by their own mutants:
+    augmentation, the balanced fold, the binary desugaring and the field-ordinal reset. Every X
+    case is claimed by chapter 12's nine `explain` ids, three of them proved by mutants: the pins
+    line (223 cases), the `exists` fold (94) and the `since` order (73).
+  - X's wording, measured phrase by phrase on the JSON phrase trees: 80% of phrase occurrences
+    (144 of 468 distinct phrases) have literal wording found in the shipped examples' `explain.out`
+    or in chapters 04 and 12. But 86% of X units hold at least one phrase seen only by running the
+    build (a singular unit, the `error` kind, "for some timepoint").
+  - X is therefore not mostly copied wording, but it is not message-free either. It takes a
+    moderate 0.12, not the 0.16 of D6's illustration. Only 4% of X units carry a diagnostic message.
+- **f. Re-size** (`difficulty_resize.py` with these weights, 20,000 draws):
+
+  | Profile | Old weights: median (80% band), P(> 0.6) | New weights |
+  | --- | --- | --- |
+  | Frontier, central | 0.58 (0.40-0.73), 0.43 | **0.56** (0.39-0.70), 0.37 |
+  | Frontier, strong session | 0.71 (0.52-0.83), 0.77 | 0.70 (0.52-0.81), 0.76 |
+  | Mid-tier | 0.23 (0.00-0.40) | **0.22** (0.00-0.38) |
+
+  The frontier is at most 0.65 and mid-tier at least 0.10, as required.
+
+**Re-scored with the new weights** (from the recorded per-family results; nothing re-run):
+- the oracle 1.0, the empty submission 0 and all 38 stubs 0, since every family is 1.0 or 0
+  for them;
+- the 52-minute Fable tree 0.570. That is fitted data, not evidence: the weights were checked
+  against it.
+
+**The second probe and its read-out** (registered in the cache's `fix3/calib/draw.py` before it
+starts):
+- one fresh Opus 5.5 session with no time budget in its brief and a hard stop at 34,560 s, scored
+  on a new 10-unit draw and on all cases;
+- S is the all-case reward under these weights:
+
+  | S | Response |
+  | --- | --- |
+  | ≥ 0.75, or tiers B and C each about 0.8 or more on the draw | Kill: recommend (e) park, and report to a panel with the per-family rates |
+  | 0.65-0.75 | No second re-weight. Apply (c): R, B and K corners the guide states unambiguously, under the 2026-11-28 guards, then one more registered probe. If the guide decides fewer than five new combinations per B family, ship as (d), reported above target |
+  | 0.60-0.65 | Accept, reported to the owner as at the line, with the per-family rates |
+  | 0.30-0.60 (mid-tier re-size at least 0.10) | Accept; go to QA round 3 |
+  | < 0.30 | Stop and check fairness |
+
+- After acceptance on the platform, section 6's pre-registered response still governs.
+
 ## 4. Stub filters
 
 **Selection makes every stub score 0 by construction** (`scripts/select_cases.py`, from the
