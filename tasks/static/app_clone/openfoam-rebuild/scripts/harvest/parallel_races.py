@@ -1,8 +1,9 @@
 """Drops from a dataset's tests.jsonl the checks of parallel runs that depend on the timing of
 the processes, so vary between identical runs:
 
-- the printed output of runs that abort: when one process calls MPI_ABORT, Open MPI kills the
-  others at no fixed point ("You may or may not see output from other processes");
+- the printed output of runs in which a process fails (exits non-zero or calls MPI_ABORT):
+  Open MPI stops the others at no fixed point ("You may or may not see output from other
+  processes"), so which of their lines and "[0]" prefixes appear varies;
 - the printed output of runs of cases with non-blocking communication (`*-nonblocking`), whose
   messages come in the order the transfers complete;
 - the collision records of particles on each processor (`processor*/.../collisionRecords*`),
@@ -30,7 +31,8 @@ def racy(t, dataset):
     with open(os.path.join(dataset, t["record"])) as f:
         rec = json.load(f)
     if (
-        ABORT in rec["stderr"]
+        rec["exit"] != 0
+        or ABORT in rec["stderr"]
         or ABORT in rec["stdout"]
         or "-nonblocking/" in t["record"]
     ):

@@ -30,7 +30,7 @@ several checks: exit code, files, stdout, stderr and each output file.
   (`scripts/generate/cases/`). Line coverage of OpenFOAM by the test set: 60.6%.
 - **Stability:** each run is replayed several times with OpenFOAM. Checks that vary between
   identical runs are dropped, among them the checks of parallel runs that depend on process
-  timing (output of runs that abort or use non-blocking communication, each processor's
+  timing (output of runs in which a process fails or that use non-blocking communication, each processor's
   particle collision records), and so, as in ProgramBench, are checks that a program printing
   nothing and exiting with 0 or with 1 passes (`scripts/harvest/merge.py`,
   `scripts/harvest/unstable_checks.json`, `scripts/harvest/parallel_races.py`,
@@ -41,7 +41,7 @@ several checks: exit code, files, stdout, stderr and each output file.
   varies. Binary numbers may differ by a relative 1e-12; NaN matches only NaN. Dictionary entries may come in any order. Banners, dates, hosts,
   process ids, paths, run times, durations and memory use are ignored, as are the C++ function
   names and source lines in error messages.
-- **Size:** 9,375 recorded runs and 102,277 checks at dataset revision `bb4dd10`.
+- **Size:** 9,358 recorded runs and 102,243 checks at dataset revision `d964394`.
 
 Not tested: run-time compiled code (`#codeStream`, `coded…`), the cfMesh, OpenQBMM and VTK
 modules, and `applications/test`.
@@ -52,7 +52,7 @@ modules, and `applications/test`.
 reward = checks_passed / checks_kept
 ```
 
-`checks_kept` is fixed by the dataset revision (102,277 at `bb4dd10`). A failed build passes no
+`checks_kept` is fixed by the dataset revision (102,243 at `d964394`). A failed build passes no
 check; a program that cannot be started, or a run whose exit code or file changes differ from
 OpenFOAM's, fails every check of that run. Each recorded run is replayed with the submission's programs as UID 10001, with `HOME`
 and `TMPDIR` new empty folders, a read-only `/app/rebuild`, and a time limit of
@@ -224,3 +224,14 @@ accepted once reviewers set aside its one remaining finding, the opaque referenc
 - Instruction: states the number rules (text and integers exactly, one unit in the last digit
   printed, binary files to a relative 1e-12); no longer asks for PROGRESS.md or modular code,
   which were not graded.
+
+Version 22 (experiment `81f94e64`): no-op 0.0, oracle 0.99998. The 2 failed checks were the
+printed output of a parallel run in which a process exits with an error: Open MPI stops the
+other process at no fixed point, so whether its lines carry the `[0]` prefix varies.
+`parallel_races.py` now drops the printed output of every parallel run in which a process fails,
+not only those that call MPI_ABORT: 17 runs, 34 checks (dataset `d964394`: 9,358 runs, 102,243
+checks). Also from Oddish's QA of version 22: the verifier follows no link in the folders above
+an output file (it read only the file's own name before), a compressed output must be compressed
+and an uncompressed one must not, and the instruction states the comparison rules as the
+verifier applies them. An adversarial agent scored 0.058 by replaying output it had recorded
+from the installed OpenFOAM on the tutorials.

@@ -167,3 +167,14 @@ def test_time_limit_and_processes():
     assert runs.time_limit(Case("r", "s", "p", (), (), {}, 2.0)) == 2.0 * runs.SLOWDOWN
     assert R.processes("mpirun", ["-np", "4", "simpleFoam", "-parallel"]) == 4
     assert R.processes("simpleFoam", ["-np", "4"]) == 1
+
+
+def test_folder_link_above_an_output_is_not_followed(tmp_path):
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "elsewhere" / "p").write_text("secret\n")
+    (tmp_path / "case").mkdir()
+    (tmp_path / "case" / "0.1").symlink_to(tmp_path / "elsewhere")
+    assert not R._regular(str(tmp_path / "case"), "0.1/p")
+    (tmp_path / "case" / "0.2").mkdir()
+    (tmp_path / "case" / "0.2" / "p").write_text("value\n")
+    assert R._regular(str(tmp_path / "case"), "0.2/p")

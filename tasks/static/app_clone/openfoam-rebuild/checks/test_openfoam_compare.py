@@ -181,3 +181,16 @@ def test_nan_and_infinity_match_only_themselves():
     res = C.Result()
     C._numbers("f", g, g.copy(), 1e-12, {}, res, False)
     assert res.ok
+
+
+def test_compressed_output_must_stay_compressed(tmp_path):
+    import gzip
+
+    text = FIELD.format(values="1.5 2.25 3", wall="zeroGradient").encode()
+    packed = tmp_path / "p.gz"
+    packed.write_bytes(gzip.compress(text))
+    plain = tmp_path / "plain"
+    plain.write_bytes(text)
+    assert C.compare_file(packed, packed).ok
+    assert not C.compare_file(packed, plain).ok
+    assert not C.compare_file(plain, packed).ok

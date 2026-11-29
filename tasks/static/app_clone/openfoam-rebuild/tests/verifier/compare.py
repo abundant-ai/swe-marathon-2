@@ -253,9 +253,12 @@ def _first_diff(a, b):
 # ---- files and case folders ----
 
 
+_GZIP = b"\x1f\x8b"
+
+
 def _is_foam(data: bytes) -> bool:
     head = data[:4096]
-    if head[:2] == b"\x1f\x8b":
+    if head[:2] == _GZIP:
         return True
     return b"FoamFile" in head
 
@@ -270,6 +273,9 @@ def compare_file(
     with open(cand_path, "rb") as f:
         cd = f.read()
     if _is_foam(gd):
+        if (gd[:2] == _GZIP) != (cd[:2] == _GZIP):
+            res.fail(prefix, "expected compressed" if gd[:2] == _GZIP else "expected uncompressed")
+            return res
         try:
             g = ff.parse(gd)
         except ff.ParseError:
