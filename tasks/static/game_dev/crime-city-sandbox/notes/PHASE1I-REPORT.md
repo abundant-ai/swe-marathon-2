@@ -168,8 +168,20 @@ playtests still have no template: those are drawn before release (open).
          is run on the reference as committed, and on a variant with a single patrol car riding
          through signalled junctions, to show the check passes both (open).
      - The reference's walker speed cap (no walker moves more than 1.3 times its pace from one
-       tick to the next) fixes crowd displacements that predate module 7. Everything it touches
-       is rerun.
+       tick to the next) was a safety net. The cause of the crowd displacements is older than
+       module 7: Godot 4 turns physics processing back on when a node enters the tree, so the
+       reference's `set_physics_process(false)` before `add_child` never held for city people.
+       Every walker then ran `move_and_slide`, and walkers who overlapped on a crossing were
+       pushed apart by up to 1 m in a frame. The reference now turns it off again once the node
+       is ready. Everything the change touches is rerun.
+     - **Is the pattern in anything shipped? No.** I searched the starter (`environment/game`:
+       `dev_console.gd`, `main.tscn`, `project.godot`, and the vendor art, which holds no scripts
+       or scenes), `common/kit` and `common/design` for `set_physics_process`, `_physics_process`,
+       `move_and_slide` and `set_process(`. Nothing shipped sets up NPCs or toggles processing.
+       The only hits are the GDD's and the kit's registry rule naming `CharacterBody3D`, and the
+       probe's own telemetry node, which ships as a built binary. The pattern was in the private
+       reference only, so a build that pushes walkers apart and then fails the speed and
+       collision checks is graded fairly.
 
 ## 5. Still to do (open)
 
