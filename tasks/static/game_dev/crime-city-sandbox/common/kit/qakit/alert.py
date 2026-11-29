@@ -541,19 +541,27 @@ def vehicle_box(row: dict) -> tuple[float, float, float, float, float] | None:
 
 def on_road(roads: list, x: float, z: float) -> tuple[dict, float, float, tuple] | None:
     """The road (`roads`: {"id", "pts": centreline [[x, z], ...] from end a to end b, "width":
-    the carriageway's}) whose carriageway the point is on: (road, along from a, across, (ux, uz))."""
+    the carriageway's}) whose carriageway the point is on: (road, along from a, across, (ux, uz)).
+    The distance is to the nearest point of the centreline itself, not of its line, and a point
+    more than 0.5 m past either end of a road (into a junction's box) is on none."""
     best = None
     for road in roads:
         pts, run_ = road["pts"], 0.0
+        last = len(pts) - 2
         for i in range(len(pts) - 1):
             (ax, az), (bx, bz) = pts[i], pts[i + 1]
             seg = math.hypot(bx - ax, bz - az)
             if seg < 1e-6:
                 continue
             ux, uz = (bx - ax) / seg, (bz - az) / seg
-            s = max(0.0, min(seg, (x - ax) * ux + (z - az) * uz))
-            across = (x - ax) * -uz + (z - az) * ux
-            off = abs(across)
+            raw = (x - ax) * ux + (z - az) * uz
+            if (i == 0 and raw < -0.5) or (i == last and raw > seg + 0.5):
+                run_ += seg
+                continue
+            s = max(0.0, min(seg, raw))
+            cx, cz = ax + ux * s, az + uz * s
+            off = math.hypot(x - cx, z - cz)
+            across = math.copysign(off, (x - ax) * -uz + (z - az) * ux)
             if off <= float(road["width"]) / 2.0 + 0.5 and (
                 best is None or off < best[0]
             ):

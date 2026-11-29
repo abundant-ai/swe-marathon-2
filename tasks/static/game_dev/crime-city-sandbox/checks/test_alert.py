@@ -269,6 +269,19 @@ def test_roadblock_across_and_ahead() -> None:
     assert outcome(record(roadblock(True, 3.6)), "roadblock", far).ok is False
 
 
+def test_on_road_picks_the_section_the_point_is_beside() -> None:
+    """Two sections on one straight line: a point beside the second is on the second (measured
+    to the section, not its line), and a point past both ends, in a junction's box, is on none."""
+    first = {"id": "r1", "pts": [[0.0, 0.0], [0.0, 75.0]], "width": 14.0}
+    second = {"id": "r2", "pts": [[0.0, 90.0], [0.0, 165.0]], "width": 14.0}
+    road, along, across, _u = alert.on_road([first, second], 3.0, 120.0)
+    assert road["id"] == "r2" and round(along, 6) == 30.0 and round(across, 6) == -3.0
+    assert (
+        alert.on_road([first, second], 3.0, 82.5) is None
+    )  # between the two, in the box
+    assert alert.on_road([first, second], 9.0, 30.0) is None  # beside the carriageway
+
+
 # ------------------------------------------------------------------ AL-9, AL-10
 def arrest_frames(at_t: int, officer_m: float = 1.0) -> list[dict]:
     out = [frame(0, 1)]
