@@ -24,6 +24,7 @@ whatever the game does.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import os
 import random
@@ -35,6 +36,7 @@ import traceback
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+import qakit
 from qakit import expect
 from qakit.play import Play, PlayError, limits_of, load_play, run_play
 from qakit.prepare import prepare, verify_telemetry
@@ -43,6 +45,17 @@ from qakit.session import SessionOptions
 
 from . import gates, scoring
 from .hostenv import describe, memory_gate
+
+
+def kit_fingerprint() -> str:
+    """sha256 over the QA kit's Python sources as they are on disk now."""
+    h = hashlib.sha256()
+    for path in sorted(Path(qakit.__file__).resolve().parent.glob("*.py")):
+        h.update(path.name.encode() + b"\0" + path.read_bytes())
+    return h.hexdigest()
+
+
+KIT_AT_IMPORT = kit_fingerprint()  # the source this process runs (imported now)
 from .sandbox import CgroupLimits, Sandbox
 from .selftest import run_selftest
 
@@ -114,6 +127,9 @@ class Grading:
     results: list = field(default_factory=list)
     selftest: dict = field(default_factory=dict)
     notes: list = field(default_factory=list)
+    plays: dict = field(
+        default_factory=dict
+    )  # instance file -> sha256 of the play as read
     expired: bool = False
     finished: bool = False
 
@@ -238,6 +254,7 @@ def grade_instance(
     t0 = time.monotonic()
     path = cfg.instances.parent / entry["file"]
     try:
+        g.plays[entry["file"]] = hashlib.sha256(path.read_bytes()).hexdigest()
         play = load_play(path)
     except (PlayError, OSError) as exc:
         raise EvaluationError(
@@ -358,10 +375,27 @@ def finalize(g: Grading, status: str = "graded") -> float:
         "notes": g.notes,
         "elapsed_s": round(time.monotonic() - g.t0, 1),
         "host": describe(),
+        "provenance": provenance(g),
     }
     write_atomic(g.cfg.out / REWARD, f"{reward:.6f}\n")
     write_atomic(g.cfg.out / REPORT, json.dumps(report, indent=1, default=str))
     return reward
+
+
+def provenance(g: Grading) -> dict:
+    """What this run graded with: the kit's source at import and at the end (they differ when
+    the source changed during the run, and the verdicts are then the imported source's), the
+    manifest's sha256 and each play's as it was read."""
+    end = kit_fingerprint()
+    try:
+        manifest = hashlib.sha256(g.cfg.instances.read_bytes()).hexdigest()
+    except OSError:
+        manifest = None
+    out = {"kit_at_import": KIT_AT_IMPORT, "kit_at_end": end, "manifest": manifest,
+           "plays": dict(g.plays)}  # fmt: skip
+    if end != KIT_AT_IMPORT:
+        out["kit_changed_during_run"] = True
+    return out
 
 
 def start_deadline(g: Grading) -> threading.Timer:

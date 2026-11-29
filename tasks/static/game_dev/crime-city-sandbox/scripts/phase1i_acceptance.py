@@ -148,6 +148,46 @@ def replay10(project: Path, work: Path, name: str) -> dict:
     }
 
 
+def graded(work: Path, name: str, summary: dict) -> dict:
+    """A grade's summary with its provenance checked: the run counts only if it graded with the
+    kit as it is now and did not see it change, and with the plays as they are now (a run that
+    started before a kit or play commit is stale, whatever it scored)."""
+    import hashlib
+
+    sys.path.insert(0, str(TASK / "tests"))
+    from verifier.grade import kit_fingerprint
+
+    rep_path = work / name / "out" / "report.json"
+    prov = (
+        json.loads(rep_path.read_text()).get("provenance", {})
+        if rep_path.exists()
+        else {}
+    )
+    now = kit_fingerprint()
+    stale_plays = []
+    for file, sha in (prov.get("plays") or {}).items():
+        path = (
+            (TASK / "tests/private" / file)
+            if not Path(file).is_absolute()
+            else Path(file)
+        )
+        for cand in (path, TASK / "common/kit/playtests" / Path(file).name):
+            if cand.exists():
+                if hashlib.sha256(cand.read_bytes()).hexdigest() != sha:
+                    stale_plays.append(file)
+                break
+    ok = (
+        bool(prov)
+        and prov.get("kit_at_import") == now
+        and not prov.get("kit_changed_during_run")
+        and not stale_plays
+    )
+    summary["provenance"] = {"ok": ok, "kit_now": now, "kit_at_import": prov.get("kit_at_import"),
+                             "kit_changed_during_run": bool(prov.get("kit_changed_during_run")),
+                             "stale_plays": stale_plays[:10]}  # fmt: skip
+    return summary
+
+
 def main() -> int:
     """Run one part and write its results."""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -185,30 +225,18 @@ def main() -> int:
         elif a.part == "grade":
             m = manifest(work)
             result = {
-                "reference_playtests": base.run_grade(a.reference.resolve(), work, m, "ref-playtests", *dl),
-                "starter_playtests": base.run_grade(
-                    a.starter.resolve(), work, m, "starter-playtests", "--skip-selftest", *dl
-                ),
+                "reference_playtests": graded(work, "ref-playtests", base.run_grade(
+                    a.reference.resolve(), work, m, "ref-playtests", *dl)),
+                "starter_playtests": graded(work, "starter-playtests", base.run_grade(
+                    a.starter.resolve(), work, m, "starter-playtests", "--skip-selftest", *dl)),
             }  # fmt: skip
         elif a.part == "private":
             result = {
-                "reference_private": base.run_grade(
-                    a.reference.resolve(),
-                    work,
-                    private,
-                    "ref-private",
-                    "--skip-selftest",
-                    *dl,
-                ),
-                "starter_private": base.run_grade(
-                    a.starter.resolve(),
-                    work,
-                    private,
-                    "starter-private",
-                    "--skip-selftest",
-                    *dl,
-                ),
-            }
+                "reference_private": graded(work, "ref-private", base.run_grade(
+                    a.reference.resolve(), work, private, "ref-private", "--skip-selftest", *dl)),
+                "starter_private": graded(work, "starter-private", base.run_grade(
+                    a.starter.resolve(), work, private, "starter-private", "--skip-selftest", *dl)),
+            }  # fmt: skip
         else:
             slug = a.play.replace("/", ".")
             result = replay10(a.reference.resolve(), work / f"replay10-{slug}", a.play)

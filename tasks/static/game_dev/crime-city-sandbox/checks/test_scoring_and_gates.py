@@ -164,3 +164,27 @@ def test_project_settings_parser_keeps_multiline_values() -> None:
     text = '[a]\n\nx=1\ny={\n"k": [1,\n2]\n}\nz="s"\n'
     s = gates.project_settings(text)
     assert s["a/x"] == "1" and s["a/z"] == '"s"' and s["a/y"].count("\n") == 3
+
+
+def test_report_provenance_flags_a_kit_change_during_the_run(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A grade records the kit it imported and the plays it read; a kit that changed during the
+    run is flagged, since the verdicts are then the imported kit's (a roadblock false pass,
+    2026-11-29, came from a run that imported the kit four minutes before a fix)."""
+    from verifier import grade
+
+    manifest = tmp_path / "instances.json"
+    manifest.write_text("{}")
+    cfg = grade.GradeConfig(project=tmp_path, out=tmp_path, work=tmp_path, godot="godot",
+                            library=tmp_path, instances=manifest, selftest_dir=tmp_path)  # fmt: skip
+    g = grade.Grading(cfg=cfg, t0=0.0)
+    g.plays["plays/x.json"] = "ab" * 32
+    prov = grade.provenance(g)
+    assert (
+        prov["kit_at_import"] == prov["kit_at_end"]
+        and "kit_changed_during_run" not in prov
+    )
+    assert prov["plays"] == {"plays/x.json": "ab" * 32} and len(prov["manifest"]) == 64
+    monkeypatch.setattr(grade, "KIT_AT_IMPORT", "0" * 64)
+    assert grade.provenance(g)["kit_changed_during_run"] is True
