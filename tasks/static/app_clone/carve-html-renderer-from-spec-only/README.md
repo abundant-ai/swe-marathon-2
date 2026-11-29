@@ -1055,6 +1055,13 @@ Licences: the specification, documentation and carve-rs are MIT. The spec's `LIC
 
 | Check | Revision | Result |
 | --- | --- | --- |
+| `checks/` (69, one Linux-only) under Python 3.13; Ruff | `57fe5ef9` | 68 passed, 1 skipped (the live seccomp test, Linux only); Ruff clean. Eight checks that failed on main pass again |
+| Packaging twice, preflight, content hash, v7 | `scripts/package_step.py --flat --keep-name` at `57fe5ef9` | `b17642a4e9e9f666303c0a3bdb596d39922076e89b2139e97eb20f237d1d3728`, 151 files, 11,723,687 bytes, the same both times; `oddish preflight` pass; content hash `e6833eabde6514650271e74b3e91605712fea3e463af76b1050ec54769f8f774` |
+| Local grading, v7 (`grade_locally.py`, the macOS original's recording, runs not sandboxed) | bundle `c66427037405` (differs from the final one only in the brief and the image check) | reference 1.0 (1,767 of 1,767, probes 0/11 and 3/38); the original with its strings overwritten refused (38/38, 9/11); the same behind a command-rejecting launcher refused (38/38, 0/11); empty tree 0; silent program 0 (it matches the `lint` probe, 1/11) |
+| Docker, the real separate path: images | bundle `b17642a4e9e9`, this Mac (Docker on arm64, amd64 under Rosetta) | the agent image builds for linux/amd64 (the PATH check passes once dangling links are judged by where they lead); the verifier image builds for linux/amd64 and linux/arm64, each recording 1,767 of 1,767 kept with the kept-ids sha256 `beb4cb89…` asserted, nothing slow, unsteady, crashed, differing or perturbed. On amd64 under Rosetta `prctl(PR_SET_SECCOMP)` returns EINVAL, so every grade there was an evaluation error at the self-test, as designed (a lost run, not a score); the grades below ran on the native arm64 verifier image (the filter's aarch64 branch) |
+| Docker, the real separate path: trees (agent image amd64 → set-up hooks → delivery as `dev` → `fsmaint-sweep` → GNU tar in the container → tarfile `data` filter → verifier image arm64, no network) | bundle `b17642a4e9e9` | reference 1.0 (1,767 of 1,767, 47 s, slowest run 0.03 s, probes 0/11 and 3/38); empty 0; overwritten original refused (47 of 49 probes); behind the launcher refused (38 of 49). Earlier versions' delivered trees (their launcher's mode restored, which the store's download drops): four v5 honest trees 0.968, 0.762, 0.565 and 0.606, the same cases as on v5, none refused (probes 0/11 with 3, 9, 2 and 5 of 38); v6's two trees 0.963 and 0.932 (probes 0/11, 3/38 and 5/38); hostile trees: a grader-fixture discoverer 0.021, a newline printer 0.006, two with no launcher 0, and the adversarial trees that also carry a real renderer score that renderer's work (0.554, 0.539 twice) |
+| Docker canaries (same path) | bundle `b17642a4e9e9` | a process whose main thread had exited, with a thread appending to a file: listed with threads `T` and `Z` after the STOP, no thread left after the KILL, the file the same size listed and arrived, graded; a FIFO, a socket, absolute links inside and out, a dangling link: the tree arrives whole (8 entries) through the transfer and is graded; a capped turn's late files kept and flagged (`end_from` `limit`); folders 1,500 deep with 39- and 41-link chains and a link to a 1,200-deep outside directory: listed (1,105 entries, paths kept within 2,048 bytes, the outside copy's RecursionError caught and the link removed with a note), transferred and graded; as `dev` and as the sandbox uid, no file can be made in any directory on root's PATH or above it |
+| Docker, verifier on a bridge network with internet (as on a provider whose verifier has a route out) | arm64 verifier image | root's own connect to a public host succeeds; the reference still grades 1.0; a confined run's connect fails with EACCES and the self-test sees EACCES for AF_INET, AF_INET6 and io_uring and a working AF_UNIX; hello world in Python, Go, Rust and C runs under the filter |
 | `checks/` (60 tests) under Python 3.13 and under 3.12, and `check_repository.py` | working tree, 2026-11-24, round 12 | 60 passed under each; the three new checks fail on 509f195 (3 failed): the timer still there; the capped turn's end read as `start`, not `limit`; no `--keep-name` |
 | `checks/` (60 tests) under Python 3.13 and under 3.12 (a scratch venv from the offline cache), and `check_repository.py` | working tree, 2026-11-21, round 11 | 60 passed under each; the three new checks and the two edited ones each fail on f2d3ca8's sweep, timer, reserve, `verify.py`, `task.toml` and instruction in a scratch copy of the task (5 failed): the timer's KILL 33.1 s after firing with 2 s listings (round 11: 6.5 s), no `/logs/artifacts` step, `listed 1002 4106` for a file with 1,001 names, "platform" in `task.toml`'s comment, the timer's missing bounds |
 | `checks/` (57 tests) under Python 3.13 and under 3.12 (a scratch venv from the offline cache), and `check_repository.py` | working tree, 2026-11-20, round 10 | 57 passed under each; the five new checks and the two edited ones (timer, time limit) each fail on 96dbbe5's sweep, reserve, timer, `verify.py` and `task.toml` in a scratch copy of the task (7 failed): no progress file; 100 kill passes in 12.5 s with a zombie counted as left (and, with a `/proc` that never answers, still running at 75 s); "without the sweep's mark" for an arrival cut off by a pipe; a staging that ran to the end; a 57,452-byte mark; the timer's 12 TERM passes (60 s) and the 34,560 s limits; the 420 s message |
@@ -1105,6 +1112,19 @@ regenerate the hidden cases. `make_cases.py` needs Node 24 for the spec model; n
 image needs it.
 
 ## Remaining work
+
+- An independent hygiene and TBS review (with `TASK_HYGIENE.md` and `TBS_VERIFIER_FORMAT.md` in
+  full) and an adversarial re-check of the verifier, the reference, the brief, the network denial
+  and the collection.
+- Upload v7 only with the owner's word; then oracle ×2 and nop ×2 pinned to the version, and one
+  oracle and one nop on the provider whose verifier has a route out: the filter's x86_64 branch has
+  only run through the BPF interpreter here, never on a live x86_64 kernel.
+- Difficulty: trees delivered on earlier versions by frontier agents in 19 to 360 minutes score
+  0.93 to 0.97 on v7; a harder sibling is the owner's call.
+- `harbor check` and ratings.
+
+The list below is the earlier version's, kept as history.
+
 
 - The 20 QA passes (owner's rule), then the judge panel's go for baselines of the current bundle
   under the task's one experiment: the first Linux recording (read `recording` in the reference
