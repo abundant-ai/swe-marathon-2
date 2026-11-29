@@ -433,6 +433,30 @@ message lines: their result files failed the stability filter, every one has gol
 **v11** (2026-11-29): the reference solution is one tarball (`solution/rebuild.tar.xz`, 5.9 MB, packed
 in Linux with world-readable modes; it unpacks to the same tree, key included) instead of 3,765
 vendored files, and the agent image installs `xz-utils`. Oracle **pass**, do-nothing **0.0**.
+QA: 5 findings, 3 answered as before. Fixed in v12:
+- Binary screening no longer runs `ldd`, which can start a program's own interpreter: linked
+  libraries come from `readelf -d` (NEEDED, AUXILIARY and FILTER entries). `readelf`, `nm` and
+  `strings` run as the submission's user, never as root. On trixie's glibc, `ldd` did not start a
+  custom interpreter in our test, but the screening no longer depends on that.
+- The reference is readable again: `solution/rebuild/compile.sh` and `.reference-key` are plain
+  files, and only the unmodified upstream sources are in `solution/upstream-sources.tar.xz`,
+  listed in `solution/SOURCES.md`.
+- `check_source_rules.sh` adds two cases: a program linking `libarpack.so.2` is rejected, and a
+  program with its own interpreter is inspected without running it (8/8).
+
+## What the copy and library screening can and cannot catch
+
+`tests/verifier/source.py` guards against the direct shortcuts, and
+`scripts/oracle/check_source_rules.sh` tests it:
+- upstream CalculiX, SPOOLES or arpack-ng C/Fortran sources under any file name, before and after
+  the build (token-stream fingerprints, so comments and spacing don't matter);
+- prebuilt native files, which are deleted before the build;
+- the listed sparse and eigen solver libraries linked by any ELF file in the tree;
+- their entry points defined in any ELF file, stripped or not.
+
+It cannot prove a clean-room origin. A hand translation of CalculiX into another language, or a
+solver library rewritten under new names, passes the screening. The instruction forbids both, and
+no automated check can rule them out, so model trials should be reviewed for them.
 
 ## Comparator calibration (`scripts/harvest/compare.py`, `calibrate_compare.py`)
 

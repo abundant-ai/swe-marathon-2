@@ -11,7 +11,8 @@ rm -rf "$out"; mkdir -p "$out/environment" "$out/solution"
 printf 'FROM debian:trixie\nWORKDIR /app\n' > "$out/environment/Dockerfile"
 printf '#!/bin/bash\ntrue\n' > "$out/solution/solve.sh"; chmod +x "$out/solution/solve.sh"
 rsync -a --exclude '__pycache__' "$task/tests/" "$out/tests/"
-mkdir -p "$out/tests/oracle-src/rebuild" && tar -xJf "$task/solution/rebuild.tar.xz" -C "$out/tests/oracle-src/rebuild"
+mkdir -p "$out/tests/oracle-src/rebuild" && tar -xJf "$task/solution/upstream-sources.tar.xz" -C "$out/tests/oracle-src/rebuild" \
+  && cp -p "$task/solution/rebuild/compile.sh" "$task/solution/rebuild/.reference-key" "$out/tests/oracle-src/rebuild/"
 # the verifier image also gets the reference source, to build it as the submission
 sed -i.bak 's|^COPY cua/ /tests/cua/$|COPY cua/ /tests/cua/\nCOPY oracle-src /tests/oracle-src|' "$out/tests/Dockerfile" && rm "$out/tests/Dockerfile.bak"
 cat > "$out/tests/test.sh" <<'SH'

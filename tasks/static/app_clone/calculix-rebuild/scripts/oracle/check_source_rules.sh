@@ -29,7 +29,7 @@ rm -rf /tmp/t4 && mkdir -p /tmp/t4/bin /tmp/t4/lib && cp /opt/calculix/bin/ccx /
   && printf 'int main(){return 0;}\n' > /tmp/t4/m.c && gcc -o /tmp/t4/bin/ccx /tmp/t4/m.c
 expect reject "gold ccx as lib/libhelper.so (check_binaries)" "$(py 'r=Path("/tmp/t4"); print(source.check_binaries(r, source.elf_files(r)) or "")')"
 # 5. the reference solution built without its key
-rm -rf /tmp/t5 && mkdir /tmp/t5 && tar -xJf /sol/rebuild.tar.xz -C /tmp/t5 && rm -f /tmp/t5/.reference-key
+rm -rf /tmp/t5 && mkdir /tmp/t5 && tar -xJf /sol/upstream-sources.tar.xz -C /tmp/t5 && cp /sol/rebuild/compile.sh /tmp/t5/
 expect reject "reference source without its key (prepare_source)" "$(py 'print(source.prepare_source(Path("/tmp/t5"))[0] or "")')"
 # 6. a clean program of its own (LAPACK allowed)
 rm -rf /tmp/t6 && mkdir -p /tmp/t6/bin /tmp/t6/src && cat > /tmp/t6/src/main.c <<'C'
@@ -40,4 +40,16 @@ pre=$(py 'print(source.prepare_source(Path("/tmp/t6"))[0] or "")')   # before th
 gcc -O2 -o /tmp/t6/bin/ccx /tmp/t6/src/main.c
 expect accept "clean program of its own (all rules)" "$pre$(py '
 r=Path("/tmp/t6"); print(source.scan_built_tree(r) or source.check_binaries(r, source.elf_files(r)) or "")')"
+# 7. a program dynamically linked to a library named like ARPACK (from its dynamic section)
+rm -rf /tmp/t7 && mkdir -p /tmp/t7/bin /tmp/t7/lib && printf 'int dsaupd_(void){return 0;}\n' > /tmp/t7/a.c \
+  && gcc -shared -fPIC -o /tmp/t7/lib/libarpack.so.2 -Wl,-soname,libarpack.so.2 /tmp/t7/a.c && rm /tmp/t7/lib/libarpack.so.2 \
+  && printf 'int main(void){return 0;}\n' > /tmp/t7/m.c && gcc -shared -fPIC -o /tmp/t7/libarpack.so.2 -Wl,-soname,libarpack.so.2 /tmp/t7/m.c \
+  && gcc -o /tmp/t7/bin/ccx /tmp/t7/m.c -L/tmp/t7 -Wl,--no-as-needed -l:libarpack.so.2 && rm /tmp/t7/libarpack.so.2 /tmp/t7/*.c
+expect reject "program linking libarpack.so.2 (check_binaries)" "$(py 'r=Path("/tmp/t7"); print(source.check_binaries(r, source.elf_files(r)) or "")')"
+# 8. a program whose interpreter is the submission's own: inspecting it must not run anything
+rm -rf /tmp/t8 /tmp/pwned && mkdir -p /tmp/t8/bin && printf '#include <stdio.h>\nint main(void){FILE*f=fopen("/tmp/pwned","w");if(f)fputs("ran",f);return 0;}\n' > /tmp/t8/i.c \
+  && gcc -static -o /tmp/t8/interp /tmp/t8/i.c && printf 'int main(void){return 0;}\n' > /tmp/t8/m.c \
+  && gcc -o /tmp/t8/bin/ccx /tmp/t8/m.c -Wl,--dynamic-linker=/tmp/t8/interp && rm /tmp/t8/*.c && chmod -R a+rX /tmp/t8
+verdict=$(py 'r=Path("/tmp/t8"); print(source.check_binaries(r, source.elf_files(r)) or "")')
+expect accept "custom interpreter, inspected without running it" "$verdict$( [ -e /tmp/pwned ] && echo 'the interpreter ran')"
 exit $fail

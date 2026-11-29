@@ -1,5 +1,6 @@
 #!/bin/bash
-# Builds solution/rebuild.tar.xz: CalculiX 2.24's own sources (ccx, cgx with its bundled GLUT
+# Builds the reference solution (solution/rebuild/compile.sh, .reference-key and
+# solution/upstream-sources.tar.xz): CalculiX 2.24's own sources (ccx, cgx with its bundled GLUT
 # 3.5 and libSNL), SPOOLES 2.2 with CalculiX's patch and arpack-ng 3.9.1, plus compile.sh, which
 # builds /app/rebuild/bin/ccx and /app/rebuild/bin/cgx in the agent's environment (system
 # BLAS/LAPACK). The reference solution may use SPOOLES and ARPACK; the agent may not. The tarball
@@ -42,20 +43,13 @@ chmod +x "$R/compile.sh"
 head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$R/.reference-key"
 mkdir -p "$task/solution" "$task/tests/verifier"
 sha256sum "$R/.reference-key" | cut -d' ' -f1 > "$task/tests/verifier/reference.sha256"
-# One tarball, packed in Linux (no macOS metadata) with world-readable modes and fixed owner and
-# times: the oracle unpacks it as the agent's user.
-rm -rf "$task/solution/rebuild" "$task/solution/calculix-src.tar.xz" "$task/solution/rebuild-deps.tar.xz"
+# compile.sh and the key as plain files; the upstream sources in one archive, packed in Linux (no
+# macOS metadata) with world-readable modes and fixed owner and times (the oracle unpacks it as the
+# agent's user). solution/solve.sh and solution/SOURCES.md are kept as written.
+rm -rf "$task/solution/rebuild" "$task/solution/rebuild.tar.xz" "$task/solution/upstream-sources.tar.xz"
+mkdir -p "$task/solution/rebuild" && cp -p "$R/compile.sh" "$R/.reference-key" "$task/solution/rebuild/"
+rm "$R/compile.sh" "$R/.reference-key"
 docker run --rm -v "$R":/r:ro -v "$task/solution":/s calculix-gold:2.24 bash -c \
   'tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="2026-11-27 00:00Z" \
-     --mode="u+rwX,go+rX,go-w" --exclude="._*" -C /r -cf - . | xz -9e -T0 > /s/rebuild.tar.xz'
-cat > "$task/solution/solve.sh" <<'SH'
-#!/bin/bash
-# Oracle: CalculiX 2.24's own sources and the third-party libraries it builds on (SPOOLES 2.2,
-# arpack-ng 3.9.1), packed in rebuild.tar.xz (world-readable modes, made by
-# scripts/oracle/make_oracle.sh) and built by compile.sh like any submission.
-set -euo pipefail
-here=$(cd "$(dirname "$0")" && pwd)
-tar -xJf "$here/rebuild.tar.xz" -C /app/rebuild --no-same-owner
-SH
-chmod +x "$task/solution/solve.sh"
+     --mode="u+rwX,go+rX,go-w" --exclude="._*" -C /r -cf - . | xz -9e -T0 > /s/upstream-sources.tar.xz'
 ls -la "$task/solution"; rm -rf "$W"

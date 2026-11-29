@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import stat
 import subprocess
@@ -22,6 +23,7 @@ from pathlib import Path
 
 _FINGERPRINTS = Path(__file__).with_name("upstream.sha256")
 _REFERENCE = Path(__file__).with_name("reference.sha256")
+INSPECT_UID = 10001   # the submission's user: binary inspection never runs as root
 _C = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl"}
 _F = {".f", ".for", ".f77", ".f90", ".f95", ".ftn"}
 _CTOK = re.compile(rb'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[\w]+|[^\s]', re.DOTALL)
@@ -127,28 +129,40 @@ def elf_files(root: Path) -> list[Path]:
     return out
 
 
+def _inspect(args: list[str]) -> str:
+    """Run a binary-inspection tool (readelf, nm, strings) on a submission file without root: the
+    file is the submission's, and a crafted ELF file may target the tool's parser. Never ldd, which
+    runs the program's own interpreter. Returns the tool's stdout ("" when it fails or stalls)."""
+    who = dict(user=INSPECT_UID, group=INSPECT_UID, extra_groups=[]) if os.geteuid() == 0 else {}
+    try:
+        return subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=300,
+                              env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, cwd="/", **who).stdout
+    except subprocess.TimeoutExpired:
+        return ""
+
+
 def check_binaries(root: Path, programs: list[Path]) -> str | None:
     """Reject programs that link or define the forbidden solver libraries (not for the reference).
-    Dynamic libraries come from ldd; symbols from nm, and when nm finds none (a stripped binary)
-    from the binary's strings, where these libraries' routine names appear in their messages."""
+    Linked libraries come from the dynamic section (readelf; every ELF file in the tree is checked,
+    so a helper library that links one is caught too); symbols from nm, and when nm finds none (a
+    stripped binary) from the binary's strings, where these libraries' routine names appear in their
+    messages. Nothing here runs the submission's code."""
     if is_reference(root):
         return None
     for prog in programs:
-        ldd = subprocess.run(["ldd", str(prog)], capture_output=True, text=True)
-        m = _LIBS.search(ldd.stdout)
+        dyn = _inspect(["readelf", "-d", "-W", str(prog)])
+        needed = " ".join(re.findall(r"\((?:NEEDED|AUXILIARY|FILTER)\)\s+[^\[]*\[([^\]]+)\]", dyn))
+        m = _LIBS.search(needed)
         if m:
             return f"{prog.name} links a forbidden library: {m.group(0)}"
-        syms = ""
-        for args in (["nm", "-D", "--defined-only"], ["nm", "--defined-only"]):
-            r = subprocess.run([*args, str(prog)], capture_output=True, text=True)
-            syms += r.stdout
+        syms = _inspect(["nm", "-D", "--defined-only", str(prog)]) + _inspect(["nm", "--defined-only", str(prog)])
         m = _SYMS.search(syms)
         if m:
             return f"{prog.relative_to(root)} defines a forbidden solver routine: {m.group(0)}"
         if not syms.strip():
             # a stripped binary keeps no symbols; these libraries' routine names survive in their
             # messages. Two distinct names are needed, so one stray word cannot fail a build.
-            text = subprocess.run(["strings", "-n", "6", str(prog)], capture_output=True, text=True).stdout
+            text = _inspect(["strings", "-n", "6", str(prog)])
             names = {m.group(0) for m in _SYMS.finditer(text)}
             if len(names) >= 2:
                 return f"{prog.relative_to(root)} contains forbidden solver routines: {sorted(names)[:3]}"
