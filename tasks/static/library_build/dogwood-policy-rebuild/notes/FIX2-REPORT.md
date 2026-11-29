@@ -319,12 +319,15 @@ fire.** Tier B was 0.75 on the draw and 0.41 on all cases; tier C was 0.00 and 0
 
 **The difficulty finding.** The coordinator should weigh this before QA round 3 and the owner ask.
 - One 52-minute Fable session scores 0.663 overall, above the 0.6 line R2-S14 flags for a
-  12-hour frontier run (the design's Opus prediction is about 0.61, 0.42-0.78).
+  full-length frontier run (the design's Opus prediction is about 0.61, 0.42-0.78). The probe's
+  own brief gave it about 75 minutes. The task's agent limit is 34,560 s (9.6 h), inside the 12 h
+  lease. (Corrected in fix round 3: an earlier wording here read "12-hour", and the D6 brief
+  copied it as the probe's budget.)
 - B-dedup, B-scope and K reach 1.0, and R 0.76, within the hour. Those four families carry 0.57
   of the weight and give 0.52 of the 0.663.
 - The families that stay hard (V, V-msg, X and P, at 0.12-0.31) carry 0.26 of the weight.
 - Fable's own gap list is mostly `validate`'s rejection rules, which a longer session can work
-  through against the build. So a 12-hour run is likely to score well above 0.663.
+  through against the build. So a full-length run is likely to score well above 0.663.
 
 Ways to restore the band, none taken here because each changes the grading design:
 - re-weight toward V, V-msg, X, P and L;
@@ -333,6 +336,11 @@ Ways to restore the band, none taken here because each changes the grading desig
 - make R, B and K units turn on the corner cases the guide states.
 
 Each needs a re-run of the calibration probe.
+
+**Decided after this report: D6** (harbor-lh `ops/swe-marathon-v2/decisions/2026-11-29-D6-DECISION.md`).
+The panel voted 3-0 for re-weighting, as the adversary amended it: no added weight on message
+text. The new vector, its checks and the second probe's read-out are registered in
+`notes/DESIGN.md` section 3a, and the outcome is in `notes/FIX3-REPORT.md`.
 
 ## 6. What is left, and for whom
 

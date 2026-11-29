@@ -15,17 +15,17 @@ from collections.abc import Mapping
 from .contracts import CaseResult
 
 WEIGHTS: Mapping[str, float] = {
-    "R": 0.20,
-    "B-dedup": 0.17,
-    "B-scope": 0.05,
-    "K": 0.15,
+    "R": 0.13,
+    "B-dedup": 0.16,
+    "B-scope": 0.02,
+    "K": 0.09,
     "V": 0.13,
     "V-msg": 0.05,
-    "L": 0.10,
-    "M": 0.05,
-    "P": 0.05,
-    "X": 0.03,
-    "F": 0.02,
+    "L": 0.18,
+    "M": 0.04,
+    "P": 0.04,
+    "X": 0.12,
+    "F": 0.04,
 }
 
 

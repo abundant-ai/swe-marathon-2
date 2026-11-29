@@ -208,19 +208,21 @@ Round 1's design, for the record:
   cause one: those fail its own cases (section 4's probes check it). The exception is a task of
   `builder` or `nobody` that root cannot end at all, which leaves the outputs unvouched for.
 
+Weights as fix round 3 set them (D6, section 3a; the earlier vector is in 3a's table):
+
 | Family | Weight | What its cases exercise |
 | --- | --- | --- |
-| R core replay | 0.20 | `formerly`, `previous`, `since` on single-principal traces; windows and units; `exists`; `tp`; `&&`/`!`; comparisons and the `==` binder; arithmetic; fail-closed decisions; Cedar conditions next to temporal ones |
-| B-dedup aggregation, deduplication | 0.17 | `count`/`sum` over the deduplicated projection onto the `for` domain: repeated equal values, `for` lists without the timepoint (dual pairs) |
-| B-scope aggregation, decision point | 0.05 | Aggregates whose body has no past operator read only the decision event (dual pairs) |
-| K key-local slicing | 0.15 | Dual pairs in eight shapes (`scripts/pairs.py`): `previous` is the key's previous event; the positive left of `since` ranges over the key's positions, and the key's own non-matching event still breaks it; a pin on some kinds only keeps global semantics; a universal pin to `context.session` keys on the session; the mirror rule rejects a history event that logs a caller it does not carry, fails a decision event that does, and rejects a history event with no principal under the default pin. Traces interleave principals |
+| R core replay | 0.13 | `formerly`, `previous`, `since` on single-principal traces; windows and units; `exists`; `tp`; `&&`/`!`; comparisons and the `==` binder; arithmetic; fail-closed decisions; Cedar conditions next to temporal ones |
+| B-dedup aggregation, deduplication | 0.16 | `count`/`sum` over the deduplicated projection onto the `for` domain: repeated equal values, `for` lists without the timepoint (dual pairs) |
+| B-scope aggregation, decision point | 0.02 | Aggregates whose body has no past operator read only the decision event (dual pairs) |
+| K key-local slicing | 0.09 | Dual pairs in eight shapes (`scripts/pairs.py`): `previous` is the key's previous event; the positive left of `since` ranges over the key's positions, and the key's own non-matching event still breaks it; a pin on some kinds only keeps global semantics; a universal pin to `context.session` keys on the session; the mirror rule rejects a history event that logs a caller it does not carry, fails a decision event that does, and rejects a history event with no principal under the default pin. Traces interleave principals |
 | V validate report | 0.13 | `validate` in human form, exit status and every finding line: the generator's near misses (64 kinds, each breaking one stated rule) and accepted bundles; an accepted bundle counts only paired with a rejected one. 173 of Phase C's 175 units hold a rejection whose finding lines are compared exactly |
 | V-msg validate text | 0.05 | The same in `--format json` (message, severity, byte spans), paired the same way |
-| L lowering | 0.10 | `lower` with `--emit both` (human and JSON), `cedar-policies`, `cedar-schema` and `cedar-json`: hoisted names, the balanced `&&` fold, desugaring, schema augmentation; `lower` on near misses, which it does not validate |
-| M macros | 0.05 | `def cedar` / `def temporal`, sigils, hygiene, the standard library, `--macros`, the rejection classes |
-| P providers | 0.05 | Rhai providers, `paramType` variants, enums, methods, fail-closed outputs, `scriptFile` over the CLI |
-| X `explain` | 0.03 | Text and JSON phrase trees, with and without `--policy-schema`; the four rewrites; the pins line |
-| F `format`, `check-parse`, `schema`, the command line | 0.02 | `format` on a copy of each policy with its layout disturbed; `check-parse` (human and JSON) on each policy and on a copy with one token broken; `schema action`, `schema event`, `schema providers`; `--help`, `--version`, usage and I/O errors |
+| L lowering | 0.18 | `lower` with `--emit both` (human and JSON), `cedar-policies`, `cedar-schema` and `cedar-json`: hoisted names, the balanced `&&` fold, desugaring, schema augmentation; `lower` on near misses, which it does not validate |
+| M macros | 0.04 | `def cedar` / `def temporal`, sigils, hygiene, the standard library, `--macros`, the rejection classes |
+| P providers | 0.04 | Rhai providers, `paramType` variants, enums, methods, fail-closed outputs, `scriptFile` over the CLI |
+| X `explain` | 0.12 | Text and JSON phrase trees, with and without `--policy-schema`; the four rewrites; the pins line |
+| F `format`, `check-parse`, `schema`, the command line | 0.04 | `format` on a copy of each policy with its layout disturbed; `check-parse` (human and JSON) on each policy and on a copy with one token broken; `schema action`, `schema event`, `schema providers`; `--help`, `--version`, usage and I/O errors |
 
 ### 3a. Difficulty sizing and the levers chosen (2026-11-27)
 
@@ -261,7 +263,9 @@ Where 1.2.0's guide states it, so the trim must keep it:
 The mutant is M-global: upstream's relativisation pass is skipped, so predicates stay pinned but
 `previous` and `since` read the global trace.
 
-**Mutant proofs after the reweighting** (all in the 0.60-0.85 band or below the top family drop):
+**Mutant proofs after the reweighting** (all in the 0.60-0.85 band or below the top family drop;
+the Phase B weights. Under fix round 3's D6 weights, on the final set: M-dedup 0.84, M-scope
+0.982, M-global 0.941, and all 33 mutants still killed; `fix3/bands.json` in the cache):
 
 | Mutant | Family drop | Predicted | Measured, Phase B first case set |
 | --- | --- | --- | --- |
@@ -516,12 +520,15 @@ spike's 3+1 and 10-repeat recordings are in the Phase B report.
 
 ## 6. Expected score bands (estimates)
 
-| Who | Single step (1.2.0), fix round 1 re-size after F2 and F5 (section 3a) |
+| Who | Single step (1.2.0), fix round 3 re-size with D6's weights (section 3a) |
 | --- | --- |
-| Frontier (Opus 5.5 / Fable 5.2 / GPT-6 Astra class) | about 0.58 (0.40-0.73); a strong session about 0.71 (0.52-0.83) |
-| Mid-tier (DeepSeek v4.1 Flash, GLM 5.3) | about 0.24 (0.00-0.41) |
+| Frontier (Opus 5.5 / Fable 5.2 / GPT-6 Astra class) | about 0.56 (0.39-0.70); a strong session about 0.70 (0.52-0.81) |
+| Mid-tier (DeepSeek v4.1 Flash, GLM 5.3) | about 0.22 (0.00-0.38) |
 
-The Phase C estimate (frontier about 0.47) was too low (QA 17).
+The Phase C estimate (frontier about 0.47) was too low (QA 17). Fix round 1's re-size with the old
+weights read 0.58 (0.40-0.73), 0.71 and 0.24. The blind Fable probe of fix round 2 (52 minutes)
+read 0.663 under the old weights and 0.570 under the new ones; that is the data the weights were
+checked against, so only the second, registered probe counts as evidence.
 
 **Pre-registered response** (the 2026-11-28 panel's DECISION; its > 0.70 row as amended by the
 owner-questions DECISION, `decisions/2026-11-28c-owner-questions-DECISION.md`). It reads the median of the first
@@ -550,8 +557,12 @@ Also report the spread between Opus runs, per template.
   for unscorable runs.
 
 The failure sentence, in two clauses: agents that skim the guide count repeated values and read
-`previous` over the whole trace; agents that read it lose most on the exact text and spans of
-the build's messages, which they must copy rule by rule from its output.
+`previous` over the whole trace; agents that read it get the decisions right but lose most on
+what the policy store and the reviewers take byte for byte (the lowered Cedar, `explain`'s
+phrase trees) and on `validate`'s rejection rules and the exact text of the build's messages,
+which they must work out rule by rule against its output. (Fix round 3: the second clause now
+names the families D6 weights up; the Fable probe's losses sat there, at L 0.57, X 0.15, V 0.13
+and V-msg 0.12.)
 
 ## 7. Effort (person-days)
 

@@ -55,7 +55,7 @@ fails.
 | 9 | Isolation and timeouts | A submission that hangs on one case, forks a bomb, prints 10 GB, or has a `build.rs` that loops or reads the grader's files loses only those cases or fails its build. The other cases' scores are unchanged. The submission builds as `builder` and runs as `nobody`; neither can read gold | `checks/test_isolation.py` |
 | 10 | No early stops | No timer, kill or deadline of ours ends an agent phase before its `timeout_sec`. The only deadlines are the verifier's own global deadline and the per-case 5 s limit, which the brief states | `checks/test_no_timers.py` (grep plus `task.toml` arithmetic) |
 | 11 | Leak scan | No hidden input contains its answer. No agent-visible file contains a hidden case or a near-copy of one. Hidden cases never equal or near-copy a shipped example or a public upstream corpus case (578 temporal, 155 macros, 262 expected-failure, 80 probes, 93 bundles; by normalised AST of the policy and the trace's event sequence). Steps use disjoint seeds | `checks/test_leaks.py` |
-| 12 | Band check | M-dedup scores 0.70-0.85 (about 0.82) with only B-dedup moving; M-scope moves only B-scope; no other mutant shares either signature; M-global's K drop is recorded for the difficulty ordering | `checks/test_band.py` |
+| 12 | Band check | M-dedup scores 0.70-0.85 (0.84 under fix round 3's D6 weights) with only B-dedup moving; M-scope moves only B-scope; no other mutant shares either signature; M-global's K drop is recorded for the difficulty ordering | `checks/test_band.py` |
 
 ## 2. Coverage inventory: every documented feature and stated restriction gets cases that fail without it
 
@@ -259,8 +259,9 @@ before any score is shown.
    implementation passes it, which rules out "overly strict" cases.
 4. **Named families.** Failures cluster in named families. Pre-registered expectation: a model
    that skims the guide loses most on B-dedup and K's slicing shapes; one that reads it loses most
-   on the build's exact message text and spans (V, V-msg, R's error lines, K's three mirror shapes,
-   which the analysis labels `K-mirror` apart from the five slicing shapes). If neither holds, re-run
+   on what the policy store and the reviewers take byte for byte (L, X) and on the build's exact
+   message text and spans (V, V-msg, R's error lines, K's three mirror shapes, which the analysis
+   labels `K-mirror` apart from the five slicing shapes). Fix round 3 (D6) added L and X. If neither holds, re-run
    the solvability derivation for the family that dominates before touching difficulty.
 5. **Clean run.** No infrastructure error, no stop forced by the task, no evaluation error (a lost
    run is reported as lost, never as 0), and no evaluation-awareness finding in any trajectory.

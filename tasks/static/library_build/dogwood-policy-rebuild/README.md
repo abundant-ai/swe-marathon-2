@@ -112,9 +112,15 @@ agent.
   panel had QA 17's F2 and F5 applied before the first run:
   - more documented combinations per B rule and K shape;
   - R units at window edges, the `since` boundary and `previous`.
-- **Re-size** (QA 17's model; `notes/DESIGN.md` section 3a, `notes/FIX1-REPORT.md` section 5): the
-  frontier at a median of about 0.58 (0.40-0.73), a strong session at about 0.71, mid-tier at
-  about 0.24. The model reads about 0.03 high on F5 (its F5 units do not need the core
+- **Re-weighted in fix round 3** (decision D6, 3-0, as the adversary amended it): a blind Fable
+  probe scored 0.663 in 52 minutes, with B-dedup, B-scope and K at 1.0. Weight moved from R, B and
+  K to L and X, by the requester's named users:
+  - the message-bearing share falls from 0.395 to 0.347;
+  - V and V-msg are unchanged, and P and M are at 0.04;
+  - M-dedup scores 0.84.
+- **Re-size** (QA 17's model; `notes/DESIGN.md` section 3a): with D6's weights the frontier is at
+  a median of about 0.56 (0.39-0.70), a strong session about 0.70, and mid-tier about 0.22.
+  Fix round 1's figures with the old weights were about 0.58 (0.40-0.73), 0.71 and 0.24. The model reads about 0.03 high on F5 (its F5 units do not need the core
   machinery; QA R2-11 N1). Beside it, QA R2-11's sibling-weighted figure: Opus about 0.61
   (0.42-0.78), P(> 0.6) about 0.5, P(> 0.7) about 0.25-0.30, mid-tier about 0.22.
 - **Pre-registered response** (DESIGN section 6), on the median of the first three accepted
@@ -140,7 +146,7 @@ agent.
   platform's 0 is reported with the build error and left out of the difficulty median. "Harness
   loss" is kept for unscorable runs (no reward, an evaluation error, or a checking image that fails
   to build). "Capped" is read from `end_bound − work_started` or the platform's timeout, not from
-  `end_from`. The evaluator (R, B, K, P, M: 0.67 of the weight) is the critical path;
+  `end_from`. The evaluator (R, B, K, P, M: 0.48 of the weight, 0.67 before D6) is the critical path;
   validation, lowering and the command surface can be farmed out once the parser exists (QA 16).
 
 **Initial feasibility.**
@@ -172,19 +178,22 @@ agent.
   the build's or the runs' user that root cannot end at all, which leaves the outputs
   unvouched for; no stub has made one.
 
+Weights as fix round 3 set them (decision D6, `notes/DESIGN.md` section 3a), by the requester's
+named users in `/app/HANDOVER.md`:
+
 | Family | Weight |
 | --- | --- |
-| R core replay | 0.20 |
-| B-dedup aggregation, deduplication | 0.17 |
-| B-scope aggregation, decision point | 0.05 |
-| K key-local slicing, pins, mirror rule | 0.15 |
+| R core replay | 0.13 |
+| B-dedup aggregation, deduplication | 0.16 |
+| B-scope aggregation, decision point | 0.02 |
+| K key-local slicing, pins, mirror rule | 0.09 |
 | V validate report: exit status and every finding line | 0.13 |
 | V-msg validate finding text (JSON) | 0.05 |
-| L lowered Cedar and augmented schema | 0.10 |
-| M macros | 0.05 |
-| P providers | 0.05 |
-| X `explain` | 0.03 |
-| F `format`, `check-parse`, `schema` | 0.02 |
+| L lowered Cedar and augmented schema | 0.18 |
+| M macros | 0.04 |
+| P providers | 0.04 |
+| X `explain` | 0.12 |
+| F `format`, `check-parse`, `schema` | 0.04 |
 
 ## Verification coverage
 
