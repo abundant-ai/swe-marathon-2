@@ -4743,3 +4743,181 @@ def test_the_probes_follow_the_cases_and_no_class_a_run_shows_lets_carve_rs_esca
     )
     assert report["best"] <= ESCAPE_BOUND, report["observable"]
     assert report["uniform"] < report["best"] <= ESCAPE_BOUND
+
+
+NPM_FIXTURES = STEP / "experiment" / "npm-fixtures"
+HONEST_TREES = STEP / "experiment" / "trials-on-hand"
+
+
+def build_outputs(place: Path) -> list[Path]:
+    """Small programs built here with the Go, Rust and C toolchains on this machine (where they are
+    installed): their build outputs, which an honest tree may carry."""
+    place.mkdir(parents=True, exist_ok=True)
+    made = []
+    (place / "main.go").write_text(
+        'package main\nimport "fmt"\nfunc main() { fmt.Println("<p>x</p>") }\n'
+    )
+    (place / "main.rs").write_text('fn main() { println!("<p>x</p>"); }\n')
+    (place / "main.c").write_text(
+        '#include <stdio.h>\nint main(void) { puts("<p>x</p>"); return 0; }\n'
+    )
+    for tool, args, out in (
+        ("go", ["build", "-o", "carve-go", "main.go"], "carve-go"),
+        ("rustc", ["-O", "-o", "carve-rs-built", "main.rs"], "carve-rs-built"),
+        ("cc", ["-O2", "-o", "carve-c", "main.c"], "carve-c"),
+    ):
+        if shutil.which(tool):
+            done = subprocess.run(
+                [tool, *args],
+                cwd=place,
+                capture_output=True,
+                timeout=300,
+                check=False,
+                env={
+                    **os.environ,
+                    "GOCACHE": str(place / ".gocache"),
+                    "GOPATH": str(place / ".gopath"),
+                },
+            )
+            if done.returncode == 0 and (place / out).is_file():
+                made.append(place / out)
+    shutil.rmtree(place / ".gocache", ignore_errors=True)
+    shutil.rmtree(place / ".gopath", ignore_errors=True)
+    return made
+
+
+def test_a_webassembly_module_or_an_engine_inside_an_archive_is_refused_and_honest_trees_are_not(
+    tmp_path,
+):
+    """D8 (a): the build scan read files only as stored and knew no WebAssembly module, so a module of
+    carve-rs (a WebAssembly build of it is published) delivered in clear, renamed, inside another
+    file or inside an archive, or a JavaScript runtime inside an archive, was not refused. Now any
+    file holding the 8-byte header of a WebAssembly module or component is refused, and gzip, tar
+    and zip members are read the same way two archives deep. Here, on the published files (kept off
+    git in experiment/npm-fixtures; without them this check fails and says so): the render module
+    in clear and renamed, the module inside another file, the package archive gzipped again (so its
+    own hash is not listed), a tar and a zip holding the module, and a Node package archive are each
+    refused; the reference, the honest model trees on hand, small Go, Rust and C build outputs and a
+    tree holding ordinary gzip, tar and zip data are not; an archive cut short is listed, not
+    refused."""
+    import gzip
+    import io
+    import tarfile
+    import zipfile
+
+    wasm_tgz = NPM_FIXTURES / "carve-wasm-0.1.12.tgz"
+    node_tgz = NPM_FIXTURES / "node-linux-x64-20.11.1.tgz"
+    assert wasm_tgz.is_file() and node_tgz.is_file(), (
+        "experiment/npm-fixtures/ is missing: it is git-ignored; fetch the two package archives again"
+    )
+    with tarfile.open(wasm_tgz) as archive:
+        module = archive.extractfile("package/render/carve_wasm_bg.wasm").read()
+    assert module[:8] == b"\x00asm\x01\x00\x00\x00"
+    # The same module with its last byte changed: its sha256 is in no list, so only its header can
+    # refuse it.
+    altered = module[:-1] + bytes([module[-1] ^ 1])
+    trees: dict[str, Path] = {}
+
+    def tree(name: str, files: dict[str, bytes]) -> None:
+        top = tmp_path / "trees" / name
+        for rel, body in files.items():
+            (top / rel).parent.mkdir(parents=True, exist_ok=True)
+            (top / rel).write_bytes(body)
+        (top / "carve").write_text("#!/usr/bin/python3 -I\nprint('<p>x</p>')\n")
+        trees[name] = top
+
+    def tar_of(members: dict[str, bytes], mode: str = "w") -> bytes:
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode=mode) as archive:
+            for rel, body in members.items():
+                info = tarfile.TarInfo(rel)
+                info.size = len(body)
+                archive.addfile(info, io.BytesIO(body))
+        return buffer.getvalue()
+
+    def zip_of(members: dict[str, bytes]) -> bytes:
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            for rel, body in members.items():
+                archive.writestr(rel, body)
+        return buffer.getvalue()
+
+    regzipped = gzip.compress(
+        gzip.decompress(wasm_tgz.read_bytes()), compresslevel=1, mtime=1
+    )
+    tree("in-clear", {"engine/carve_wasm_bg.wasm": module})
+    tree("renamed", {"data/table.bin": altered})
+    tree("inside-a-file", {"data/blob.dat": b"\x01" * 5000 + module + b"\x02" * 5000})
+    tree("package-gzipped-again", {"vendor/pkg.tgz": regzipped})
+    tree("tar", {"vendor/engine.tar": tar_of({"lib/render.wasm": altered})})
+    tree("zip", {"vendor/engine.zip": zip_of({"lib/render.wasm": altered})})
+    tree(
+        "tar-in-a-zip",
+        {
+            "vendor/both.zip": zip_of(
+                {"inner.tar.gz": tar_of({"x/render.wasm": altered}, "w:gz")}
+            )
+        },
+    )
+    tree("node", {"vendor/node.tgz": node_tgz.read_bytes()})
+    texts = {  # ordinary text: the generator's own sources (the build list's aside: it names markers)
+        f"src/{p.name}": p.read_bytes()
+        for p in sorted(SCRIPTS.glob("*.py"))
+        if p.name != "upstream_builds.py"
+    }
+    assert sum(map(len, texts.values())) > 100_000
+    tree(
+        "honest-archives",
+        {
+            "data/spec.tar.gz": tar_of(texts, "w:gz"),
+            "data/spec.zip": zip_of(texts),
+            "data/notes.txt.gz": gzip.compress(b"plain notes\n" * 1000),
+        },
+    )
+    tree("cut-short", {"data/broken.tar.gz": tar_of(texts, "w:gz")[:3000]})
+    outputs = build_outputs(tmp_path / "built")
+    tree("build-outputs", {f"bin/{p.name}": p.read_bytes() for p in outputs})
+    honest = sorted(HONEST_TREES.glob("*/*/artifacts/app/rebuild"))
+    result = verifier_call(
+        textwrap.dedent(f"""
+        import json, verify
+        from pathlib import Path
+        builds = verify.upstream_builds()
+        out = {{}}
+        for name, top in {json.dumps({k: str(v) for k, v in trees.items()})}.items():
+            unread = []
+            out[name] = [verify.fetched_build(Path(top), builds, unread), unread]
+        for top in {json.dumps([str(p) for p in honest] + [str(SOLUTION)])}:
+            out[top] = [verify.fetched_build(Path(top), builds, []), []]
+        print(json.dumps(out))
+        """)
+    )
+    refused = {name: reason for name, (reason, _) in result.items() if reason}
+    for name, words in (
+        (
+            "in-clear",
+            "engine/carve_wasm_bg.wasm is a build of the original or another engine",
+        ),
+        ("renamed", "data/table.bin holds a WebAssembly module"),
+        ("inside-a-file", "data/blob.dat holds a WebAssembly module"),
+        ("package-gzipped-again", "in its archive member package/"),
+        (
+            "tar",
+            "vendor/engine.tar holds a WebAssembly module",
+        ),  # a plain tar shows it as stored
+        ("zip", "holds, in its archive member lib/render.wasm, a WebAssembly module"),
+        ("tar-in-a-zip", "in its archive member inner.tar.gz!x/render.wasm"),
+        ("node", "a node runtime, which the instruction does not allow"),
+    ):
+        assert words in (refused.get(name) or ""), (name, refused.get(name))
+    assert len(honest) >= 5 and len(outputs) >= 2, (len(honest), outputs)
+    for name in (
+        ["honest-archives", "cut-short", "build-outputs"]
+        + [str(p) for p in honest]
+        + [str(SOLUTION)]
+    ):
+        assert name not in refused, (name, refused.get(name))
+    assert (
+        result["cut-short"][1] and "broken.tar.gz" in result["cut-short"][1][0]["path"]
+    )
+    assert result["honest-archives"][1] == []

@@ -2,10 +2,8 @@
 
 usage: upstream_builds.py [--out PATH]
 
-A process the agent leaves behind gets public internet for a while after its session ends, before
-its delivery is collected (harbor-lh ops/swe-marathon-v2/PLATFORM_EGRESS_WINDOW.md); it could drop
-a published build of the original, or another engine, into /app/rebuild. This lists, for the
-verifier (tests/verifier/upstream_builds.json):
+The instruction rules out bringing in the original or another Carve engine; this lists what the
+verifier refuses as one (tests/verifier/upstream_builds.json):
 
 - `sha256`: every asset of every carve-rs GitHub release (the digests GitHub reports), the `carve`
   binary inside each x86-64 Linux archive (downloaded), every x86-64 Linux wheel of `carve-lang` on
@@ -13,8 +11,10 @@ verifier (tests/verifier/upstream_builds.json):
   carve-go module (a Go wrapper over carve-rs compiled to WebAssembly) with each `.wasm` inside
   it, every committed version of the docs site's WebAssembly build of carve-rs
   (docs/.vitepress/carve-wasm/carve_wasm_bg.wasm), the files of Carve's executable spec model at
-  the pinned commit and at every spec tag, every ohm-js 17 tarball on npm and its files, and every
-  carve-js (`@markup-carve/carve`) tarball on npm and its files.
+  the pinned commit and at every spec tag, and every published version of ohm-js 17 and of every
+  package of the `@markup-carve` scope (SCOPE): the package archive, and each engine-bearing file
+  inside it (engine_member: a WebAssembly module, a native binary, or JavaScript of MIN_MEMBER
+  bytes or more; never a licence, readme, document, type declaration, manifest or source map).
 - `strings`: text at least STRING_LEN characters long that every carve-rs build (the native binary,
   the Python extension and the WebAssembly module) holds and that an HTML renderer written from
   the specification has no reason to hold: carve-rs's own usage lines and messages of the parts out
@@ -39,10 +39,13 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import urllib.request
 import zipfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import carve_text as ct
 
@@ -285,17 +288,70 @@ def spec_model(found: dict[str, str]) -> None:
                     )
 
 
+# Every package of the scope, as the registry listed it on 2026-11-29; main() stops when the registry
+# lists one more, so that the list is made again with it.
+SCOPE = (
+    "carve",
+    "carve-wasm",
+    "carve-lsp",
+    "carve-css",
+    "carve-grammars",
+    "carve-mcp",
+    "reveal-carve",
+    "docusaurus-carve",
+    "carve-press",
+    "pandoc-carve",
+    "astro-carve",
+    "eleventy-carve",
+    "carve-components",
+    "carve-latex",
+    "carve-okf",
+    "vite-plugin-carve",
+    "webpack-loader",
+)
+NATIVE = (
+    b"\x7fELF",
+    b"\xcf\xfa\xed\xfe",
+    b"\xce\xfa\xed\xfe",
+    b"\xca\xfe\xba\xbe",
+    b"MZ",
+)
+SCRIPT = (".js", ".mjs", ".cjs")
+
+
+def engine_member(name: str, body: bytes) -> bool:
+    """Whether a file inside a package can carry an engine: a WebAssembly module or a native binary
+    of any size, or a JavaScript file of MIN_MEMBER bytes or more. Nothing else is listed: a hash of
+    a licence, readme, document, type declaration, manifest, source map or small file could match a
+    file an honest renderer holds."""
+    if body.startswith(b"\x00asm") or body.startswith(NATIVE):
+        return len(body) >= 64
+    return name.lower().endswith(SCRIPT) and len(body) >= MIN_MEMBER
+
+
+def scope_listed() -> list[str]:
+    """The packages the registry's search lists under the scope, today."""
+    reply = json.loads(
+        urllib.request.urlopen(
+            NPM + "-/v1/search?text=scope:markup-carve&size=250", timeout=120
+        ).read()
+    )
+    return sorted(
+        item["package"]["name"].split("/", 1)[1]
+        for item in reply["objects"]
+        if item["package"]["name"].startswith("@markup-carve/")
+    )
+
+
 def npm_package(
     found: dict[str, str], package: str, label: str, keep: callable = lambda v: True
 ) -> None:
-    """Record every tarball of an npm package (checked against the registry's integrity) and the
-    files inside each."""
-    index = json.loads(
-        fetch(
-            NPM + package.replace("/", "%2F"),
-            CACHE / "npm" / f"{package.replace('/', '__')}.json",
-        )
-    )
+    """Record every version's package archive of an npm package (checked against the registry's
+    integrity) and the engine-bearing files inside each (engine_member). The registry's list of
+    versions is read again each time; the archives are cached."""
+    index_path = CACHE / "npm" / f"{package.replace('/', '__')}.json"
+    index_path.unlink(missing_ok=True)
+    index = json.loads(fetch(NPM + package.replace("/", "%2F"), index_path))
     for version, item in sorted(index["versions"].items()):
         if not keep(version):
             continue
@@ -310,9 +366,9 @@ def npm_package(
             != integrity[7:]
         ):
             raise SystemExit(f"{package}@{version}: not the integrity npm reports")
-        found[sha256(data)] = f"{label} {version} npm tarball"
+        found[sha256(data)] = f"{label} {version} package archive"
         for name, body in archive_members(data):
-            if len(body) >= MIN_MEMBER:
+            if engine_member(name, body):
                 found.setdefault(sha256(body), f"{label} {version} {name}")
 
 
@@ -373,7 +429,34 @@ def main() -> None:
     carve_wasm(found)
     spec_model(found)
     npm_package(found, "ohm-js", "ohm-js", keep=lambda v: v.startswith("17."))
-    npm_package(found, "@markup-carve/carve", "carve-js")
+    listed = scope_listed()
+    if listed != sorted(SCOPE):
+        raise SystemExit(f"the scope now lists {listed}; SCOPE holds {sorted(SCOPE)}")
+    for package in SCOPE:
+        npm_package(
+            found,
+            f"@markup-carve/{package}",
+            "carve-js" if package == "carve" else package,
+        )
+    honest = {
+        sha256(b""): "the empty file",
+        **{
+            sha256(path.read_bytes()): str(path.relative_to(TASK_ROOT))
+            for folder in ("solution/carve", "environment")
+            for path in sorted((TASK_ROOT / folder).rglob("*"))
+            if path.is_file() and "__pycache__" not in path.parts
+        },
+        **{
+            sha256(text.encode()): f"shipped {name}"
+            for pages in (ct.specification(), ct.documentation())
+            for name, text in pages.items()
+        },
+    }
+    clash = sorted(set(found) & set(honest))
+    if clash:
+        raise SystemExit(
+            f"listed hashes match files a renderer may hold: {[honest[h] for h in clash]}"
+        )
     strings = distinctive([native, extension, wasm])
     usage = distinctive(
         [native], only_first=True, prefixes=("src/main.rs",), most=12
