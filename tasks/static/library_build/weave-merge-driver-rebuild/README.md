@@ -252,7 +252,6 @@ Closing checks and the last Phase C round (`notes/PHASE-C-REPORT.md` section 4c)
 - Team-lead feedback: the brief went from 5,025 to 2,559 bytes. Every enforced limit and every
   collection or late rule moved to `/app/docs/HANDOVER.md`, which the brief names. The gates were
   re-run (`notes/PHASE-C-REPORT.md` section 4d).
-
 - The blind Fable probe:
   - setup: the final brief, the docs and the execute-only build, no network, scored by the real
     verifier;
