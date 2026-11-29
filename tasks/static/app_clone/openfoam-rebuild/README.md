@@ -235,3 +235,6 @@ an output file (it read only the file's own name before), a compressed output mu
 and an uncompressed one must not, and the instruction states the comparison rules as the
 verifier applies them. An adversarial agent scored 0.058 by replaying output it had recorded
 from the installed OpenFOAM on the tutorials.
+
+Version 23 (experiment `f0d6c4ce`): oracle 1.0, no-op 0.0; adversarial trials 0.0 apart from
+one at 0.032 that replayed recorded help text and tutorial output.
