@@ -21,6 +21,7 @@ recheck.py (re-run expectations on a kept trace).
       not in the manifest until proven on the reference; inv.alert_honest (invariant)
 - [x] firefight replay playtest (50a083e): holds on 8e959f0 (same hash both runs, 608 frames; enforcers hit 1 and 5 times); replay10 in the final acceptance
 - [ ] acceptance (qa, grade, private, replay10 x3), sweep, report PHASE1I-REPORT.md, bundles, log
+  - waiting on the reference's new head (AL-6/AL-8 response fix). When it lands, the author resumes the combat helper with it, since its chain is not armed: (1) restage scratchpad/game-phase1i/instances/ref; (2) play_once the six level-3/4/5 instances, all three counts inside count + 2, not at the edge; (3) the six acceptance parts via instances/my_locks.sh and acc.sh, with grade --deadline-s 28800 and private 43200; then provenance.ok on each grade, the margin sweep, and the summaries committed
 - [ ] blind calibration probe (Fable, requirement-only brief, 3-3.5 h, real grader on the frozen manifest; kill rule registered below), after acceptance, before any Oddish run
 - Lock order (orchestrator, 2026-11-29): heavy jobs also wait until scratchpad/heavy-docker.reserve is empty or names crime-city-game first (both helpers' queues check it); when the game's queue closes after final acceptance, delete the crime-city-game line
 
