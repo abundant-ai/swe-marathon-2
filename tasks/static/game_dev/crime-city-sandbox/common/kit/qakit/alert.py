@@ -105,6 +105,18 @@ def units(frame: dict | None, wrecked: set) -> dict:
     return out
 
 
+def responders(frames: list[dict]) -> set:
+    """The response (AL-6): every unit a `police_dispatched` event names, and the officers seen
+    riding in a dispatched vehicle. Patrols not dispatched keep their round and are not in it."""
+    out = {d.get("unit") for _t, d in events(frames, "police_dispatched")}
+    for fr in frames:
+        for e in fr.get("census") or []:
+            if e.get("a") in POLICE_PEOPLE and (e.get("m") or {}).get("vehicle") in out:
+                out.add(e.get("id"))
+    out.discard(None)
+    return out
+
+
 def horizontal(a: list, b: list) -> float:
     return math.hypot(float(a[0]) - float(b[0]), float(a[2]) - float(b[2]))
 
@@ -303,9 +315,10 @@ def check_alert_levels(rec: PlayRecord, args: dict) -> Result:
 
 # ------------------------------------------------------------------ the response (AL-6, AL-7)
 def check_police_arrival(rec: PlayRecord, args: dict) -> Result:
-    """AL-6: the first police unit gets within `reach_m` of the player within `within_s` of the
-    level's first rise between the marks (to `level` if given). No unit may be within
-    `clear_m` of the player when the level rises (the setup clears the scene)."""
+    """AL-6: the first unit of the response (responders: dispatched, or riding in a dispatched
+    vehicle) gets within `reach_m` of the player within `within_s` of the level's first rise
+    between the marks (to `level` if given). No unit of the response may be within `clear_m`
+    of the player when the level rises (the setup clears the scene)."""
     run = run_of(rec, args)
     frames = frames_between(run, args["from"], args["to"])
     if not frames:
@@ -314,13 +327,14 @@ def check_police_arrival(rec: PlayRecord, args: dict) -> Result:
     if rise is None:
         return None, {}, "the level did not rise"
     wrecked = wrecks(frames) | placed(run, args)
+    team = responders(frames)
     k0 = frame_at(frames, rise[0])
     reach, clear = float(args.get("reach_m", 25.0)), float(args.get("clear_m", 100.0))
     pl0 = player_pos(frames[k0])
     near0 = [
         eid
         for eid, e in units(frames[k0], wrecked).items()
-        if pl0 and horizontal(e["p"], pl0) < clear
+        if eid in team and pl0 and horizontal(e["p"], pl0) < clear
     ]
     if near0:
         return (
@@ -333,7 +347,7 @@ def check_police_arrival(rec: PlayRecord, args: dict) -> Result:
         if pl is None:
             continue
         for eid, e in units(fr, wrecked).items():
-            if horizontal(e["p"], pl) <= reach:
+            if eid in team and horizontal(e["p"], pl) <= reach:
                 dt = round((int(fr.get("t", 0)) - rise[0]) / TICK_HZ, 3)
                 measured = {
                     "after_s": dt,
@@ -352,10 +366,10 @@ def check_police_arrival(rec: PlayRecord, args: dict) -> Result:
 
 
 def check_police_count(rec: PlayRecord, args: dict) -> Result:
-    """AL-6: within `by_s` of the level's first rise between the marks, the police vehicles
-    moving towards the player or within 100 m number at least `count`; from `by_s` on, those
-    within 100 m and those named by `police_dispatched` that move towards the player number at
-    most `count` + `over` (2)."""
+    """AL-6: the response's police vehicles (named by `police_dispatched`; patrols not
+    dispatched are not in it, wherever they are) moving towards the player or within 100 m:
+    within `by_s` of the level's first rise between the marks they number at least `count`, and
+    from `by_s` on at most `count` + `over` (2)."""
     run = run_of(rec, args)
     frames = frames_between(run, args["from"], args["to"])
     if not frames:
@@ -384,7 +398,9 @@ def check_police_count(rec: PlayRecord, args: dict) -> Result:
         if pl is None:
             continue
         vehicles = {
-            eid: e for eid, e in units(fr, wrecked).items() if e.get("k") == "vehicle"
+            eid: e
+            for eid, e in units(fr, wrecked).items()
+            if e.get("k") == "vehicle" and eid in dispatched
         }
         near = {eid for eid, e in vehicles.items() if horizontal(e["p"], pl) <= 100.0}
         coming = {eid for eid in vehicles if towards(frames, k, eid, wrecked)}
@@ -394,7 +410,7 @@ def check_police_count(rec: PlayRecord, args: dict) -> Result:
             if n >= want and reached_at is None:
                 reached_at = round((t - rise[0]) / TICK_HZ, 2)
         elif moved is None or t < moved[0]:
-            worst = max(worst, len(near | (coming & dispatched)))
+            worst = max(worst, n)
     measured = {
         "most_by_then": best,
         "reached_after_s": reached_at,
@@ -1154,25 +1170,18 @@ def check_police_force(rec: PlayRecord, args: dict) -> Result:
 
 
 def check_left_alone(rec: PlayRecord, args: dict) -> Result:
-    """AL-12: from 10 s after the level returns to 0 between the marks, no unit that responded
-    (named by `police_dispatched`, or within 100 m of the player during the alert) keeps
-    moving towards the player for more than 10 s in a row, and no police officer on foot
-    stays within 5 m of the player for more than 5 s (officers within `exempt_m` of the points
-    in `exempt`, the station's exit and the respawn points, aside)."""
+    """AL-12: from 10 s after the level returns to 0 between the marks, no unit of the response
+    (responders: dispatched, or riding in a dispatched vehicle) keeps moving towards the player
+    for more than 10 s in a row, and no police officer on foot stays within 5 m of the player
+    for more than 5 s (officers within `exempt_m` of the points in `exempt`, the station's exit
+    and the respawn points, aside)."""
     run = run_of(rec, args)
     frames = frames_between(run, args["from"], args["to"])
     if not frames:
         return None, {}, "the marks were not reached"
     wrecked = wrecks(frames) | placed(run, args)
     drop = None
-    responded = {d.get("unit") for _t, d in events(frames, "police_dispatched")}
-    for fr in frames:
-        lv = level_of(fr) or 0
-        pl = player_pos(fr)
-        if lv > 0 and pl is not None:
-            for eid, e in units(fr, wrecked).items():
-                if horizontal(e["p"], pl) <= 100.0:
-                    responded.add(eid)
+    responded = responders(frames)
     for t, lv, _r in changes(frames):
         if lv == 0:
             drop = t

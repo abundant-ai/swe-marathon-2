@@ -258,7 +258,19 @@ def test_police_count_stops_at_a_new_level() -> None:
     """S-2: the level-2 count is judged at level 2; a witnessed crime raising level 3 at 30 s
     brings six more cars, which the level-2 bound does not count."""
     frames = [frame(0, 0, events=[])]
-    frames.append(frame(6, 2, events=[changed(2, "shots_fired")]))
+    frames.append(
+        frame(
+            6,
+            2,
+            events=[
+                changed(2, "shots_fired"),
+                *[
+                    {"n": "police_dispatched", "d": {"unit": CAR + i, "from": "s"}}
+                    for i in range(8)
+                ],
+            ],
+        )
+    )
     for t in range(12, 6000, 30):
         lv = 3 if t >= 1800 else 2
         evs = [changed(3, "assault_police")] if t == 1812 else []

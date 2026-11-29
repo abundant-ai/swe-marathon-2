@@ -77,6 +77,14 @@ def crime(kind: str, witnesses: list) -> dict:
     return {"n": "crime", "d": {"type": kind, "witnesses": witnesses, "pos": [0, 0, 0]}}
 
 
+def dispatched(*units: int) -> list[dict]:
+    """The police_dispatched events that put units into the response (AL-6)."""
+    return [
+        {"n": "police_dispatched", "d": {"unit": u, "from": "police_station_x"}}
+        for u in units
+    ]
+
+
 def changed(level: int, reason: str) -> dict:
     return {"n": "alert_changed", "d": {"level": level, "reason": reason}}
 
@@ -165,7 +173,7 @@ def test_alert_steady_and_sequence() -> None:
 
 # ------------------------------------------------------------------ AL-6, AL-7
 def arrival(arrive_t: int) -> list[dict]:
-    frames = [frame(0), frame(6, 1, events=[changed(1, "red_light")])]
+    frames = [frame(0), frame(6, 1, events=[changed(1, "red_light"), *dispatched(CAR)])]
     for t in range(60, arrive_t + 61, 60):
         x = 300.0 - 280.0 * min(1.0, t / arrive_t)
         frames.append(frame(t, 1, census=[police_car(x, 0.0)]))
@@ -176,6 +184,10 @@ def test_police_arrival_in_time() -> None:
     args = {"from": "a", "to": "b", "within_s": 60.0}
     assert outcome(record(arrival(1800)), "police_arrival", args).ok is True
     assert outcome(record(arrival(4800)), "police_arrival", args).ok is False
+    # a patrol car on its round, not dispatched, is not the response, however near it comes
+    patrol = arrival(1800)
+    patrol[1]["events"] = [changed(1, "red_light")]
+    assert outcome(record(patrol), "police_arrival", args).ok is False
 
 
 def test_police_origin_far_and_out_of_view() -> None:
@@ -219,23 +231,28 @@ def test_police_kinematics_speed_and_buildings() -> None:
 
 def test_police_count_reaches_and_caps() -> None:
     def frames_with(n: int) -> list[dict]:
-        out = [frame(0), frame(6, 2, events=[changed(2, "shots_fired")])]
+        ids = [CAR + i for i in range(n)]
+        out = [
+            frame(0),
+            frame(6, 2, events=[changed(2, "shots_fired"), *dispatched(*ids)]),
+        ]
         for t in range(60, 6000, 60):
-            out.append(
-                frame(
-                    t,
-                    2,
-                    census=[
-                        police_car(50.0 + 5 * i, 0.0, eid=CAR + i) for i in range(n)
-                    ],
-                )
-            )
+            cars = [police_car(50.0 + 5 * i, 0.0, eid=CAR + i) for i in range(n)]
+            # three patrol cars on their round pass near the player: not the response
+            cars += [
+                police_car(30.0, 10.0 * i, eid=CAR + 20 + i) for i in range(patrols)
+            ]
+            out.append(frame(t, 2, census=cars))
         return out
 
     args = {"from": "a", "to": "b", "count": 2}
+    patrols = 0
     assert outcome(record(frames_with(2)), "police_count", args).ok is True
     assert outcome(record(frames_with(1)), "police_count", args).ok is False
     assert outcome(record(frames_with(5)), "police_count", args).ok is False
+    patrols = 3  # the count does not depend on how many patrols happen to be near
+    assert outcome(record(frames_with(2)), "police_count", args).ok is True
+    assert outcome(record(frames_with(1)), "police_count", args).ok is False
 
 
 # ------------------------------------------------------------------ AL-8
@@ -374,7 +391,7 @@ def test_police_force_by_level() -> None:
 def test_left_alone_at_zero() -> None:
     def frames_for(follow: bool) -> list[dict]:
         out = [
-            frame(0, 1, census=[cop(30.0, 0.0)]),
+            frame(0, 1, census=[cop(30.0, 0.0)], events=dispatched(COP)),
             frame(6, 0, census=[cop(30.0, 0.0)], events=[changed(0, "escaped")]),
         ]
         x = 60.0

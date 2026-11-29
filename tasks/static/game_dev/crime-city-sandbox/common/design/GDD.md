@@ -147,8 +147,8 @@ Behaviours:
   chapter 7 has a driver stand (before a stop line at a red or amber light or at an all-way stop,
   behind a vehicle or a person ahead in its lane, giving way inside a junction's box), and for at
   most 10 s in a row anywhere else; a car standing still longer elsewhere is parked, not patrolling.
-  A patrol on its round keeps to its sidewalks or roads whoever is about; it answers an alert by
-  chapter 9.
+  A patrol on its round keeps to its sidewalks or roads whoever is about, alert or not; it answers an
+  alert only when it is dispatched to it, and is then part of the response (AL-6).
 - **guard turf**: stays inside its crew's turf, unless it is fighting or fleeing.
 - **drive**: drives a vehicle in traffic (chapter 7).
 
@@ -559,15 +559,18 @@ last hit before the `died` event.
 - **AL-5** Sight ranges follow the table: a crime committed just outside every witness's range is
   not seen, and one just inside is (3 m either side of the range; the same for the 40 m hearing).
   By day and by night follow the clock (day from 06:00 to 20:00).
-- **AL-6** Response: the first police unit gets within 25 m of the player within the table's time
-  after the level is reached; within 90 s the number of police vehicles moving towards the player
-  or within 100 m of them reaches the table's count (its police cars and tactical vans together),
-  and never exceeds it by more than 2. A police
-  unit is a police vehicle (`police` or `tactical_van`; not a wreck, nor one carrying the player)
-  or a police officer on foot; the first unit within 25 m may be either, the counts are of vehicles.
-  A unit moves towards the player when its horizontal distance to them has fallen by 2 m or more over
-  the last 2 s. For the upper bound, the vehicles counted are those within 100 m and those dispatched
-  (`police_dispatched`) that are moving towards the player, from 90 s after the level is reached.
+- **AL-6** Response: the response is the police dispatched to the alert, each unit named by a
+  `police_dispatched` event (from a station, or a patrol taken off its round), with the officers
+  riding in those vehicles. The first unit of the response gets within 25 m of the player within
+  the table's time after the level is reached; within 90 s the number of the response's vehicles
+  moving towards the player or within 100 m of them reaches the table's count (its police cars and
+  tactical vans together), and from 90 s on it never exceeds that count by more than 2. A patrol
+  car taken into the response counts towards the table's count like any other vehicle of it.
+  Police not dispatched are not part of the response and count for nothing here, wherever they
+  are. A police unit is a police vehicle (`police` or `tactical_van`; not a wreck, nor one carrying
+  the player) or a police officer on foot; the first unit within 25 m may be either, the counts are
+  of vehicles. A unit moves towards the player when its horizontal distance to them has fallen by
+  2 m or more over the last 2 s.
 - **AL-7** Police come from police stations or from patrols already in the world: a unit new to the
   world first appears at least 100 m from the player and outside the camera's view. Units move
   continuously (never more than 1.1 times their model's top speed), drive on roads, and never pass
@@ -602,9 +605,9 @@ last hit before the `died` event.
   zone and restarts the time. The level never drops in any other way except arrest and death.
 - **AL-12** At level 0 police leave the player alone: no police unit keeps moving towards the
   player for more than 10 s, and no officer stays within 5 m of the player for more than 5 s. This
-  binds from 10 s after the level returns to 0, on the units that responded (dispatched, or within
-  100 m of the player during the alert) and on officers on foot away from the station's exit and the
-  respawn points; a patrol on its own round is not moving towards the player.
+  binds from 10 s after the level returns to 0, on the units of the response (AL-6) and on officers
+  on foot away from the station's exit and the respawn points; a patrol on its own round is not
+  moving towards the player.
 
 ## 10. Missions
 
