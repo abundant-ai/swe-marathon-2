@@ -571,12 +571,13 @@ last hit before the `died` event.
   player: at least two police vehicles stopped across the road (within 30 degrees of square to the
   lanes, covering at least 70% of the carriageway's width) on a lane within 300 m ahead of the
   player, along the lanes the player's vehicle can reach. This binds while the player drives. The
-  vehicles of a roadblock stand below 1 km/h, on a lane (not in a junction's box), with their middles
+  vehicles of a roadblock stand (below 1 km/h for 2 s or more), on a lane (not in a junction's
+  box: lanes start where they leave it), with their middles
   within 8 m of one cross-section of the road; their widths across the road, all its lanes in both
   directions, are what covers the carriageway; "ahead" is by road from the player's lane in the
   direction it faces.
-- **AL-9** Arrest: while the level is 1 or 2, a player on foot or in a vehicle stopped below 1 km/h
-  with a police officer within 2.0 m for 3.0 s is arrested (event `arrested`, within 0.5 s after
+- **AL-9** Arrest: while the level is 1 or 2, a player (on foot or in a vehicle) moving below
+  1 km/h with a police officer within 2.0 m for 3.0 s is arrested (event `arrested`, within 0.5 s after
   those 3.0 s). The player comes back
   at the nearest police station's respawn point within 10 s, at level 0, having lost every weapon
   except fists and paid a $500 fine (or all their money if they have less). Distances are

@@ -2244,9 +2244,10 @@ def buildings() -> list:
     return out
 
 
-def road_sections(trim: float = 7.5) -> list:
-    """Every road as a section between junction boxes: its centreline from end a to end b
-    (trimmed `trim` m at each junction), its carriageway's width."""
+def road_sections() -> list:
+    """Every road as a section between junction boxes: its centreline from end a to end b,
+    trimmed at each end by that leg's box (`box_m`, plan FORMAT.md: lanes start where they leave
+    the box), the trims, and its carriageway's width."""
     out = []
     for eid, e in PLAN.edges.items():
         if e["class"] == "highway":
@@ -2254,15 +2255,17 @@ def road_sections(trim: float = 7.5) -> list:
         pts = [[r2(x), r2(z)] for x, _y, z in PLAN.centreline(e)]
         (ax, az), (bx, bz) = pts[0], pts[-1]
         length = math.hypot(bx - ax, bz - az)
-        if length <= 2 * trim + 5.0:
+        ta = float(PLAN._leg(e["a"], eid)["box_m"])
+        tb = float(PLAN._leg(e["b"], eid)["box_m"])
+        if length <= ta + tb + 5.0:
             continue
         ux, uz = (bx - ax) / length, (bz - az) / length
         pts = [
-            [r2(ax + ux * trim), r2(az + uz * trim)],
-            [r2(bx - ux * trim), r2(bz - uz * trim)],
+            [r2(ax + ux * ta), r2(az + uz * ta)],
+            [r2(bx - ux * tb), r2(bz - uz * tb)],
         ]
         width = float(e["lane_width_m"]) * len(e["lanes"])
-        out.append({"id": eid, "pts": pts, "width": width})
+        out.append({"id": eid, "pts": pts, "width": width, "trim": [ta, tb]})
     return out
 
 

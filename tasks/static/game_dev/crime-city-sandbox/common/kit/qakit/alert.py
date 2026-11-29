@@ -23,6 +23,7 @@ import math
 
 from .combat import (
     answer_ids,
+    event_time,
     events,
     frames_between,
     player_id,
@@ -119,11 +120,21 @@ def frame_at(frames: list[dict], tick: int) -> int:
     return best
 
 
+def frame_before(frames: list[dict], k: int, tick: int) -> int | None:
+    """Index of the last frame at or before `tick`, searching back from frame k (None when the
+    frames start after it)."""
+    j = k
+    while j >= 0 and int(frames[j].get("t", 0)) > tick:
+        j -= 1
+    return j if j >= 0 else None
+
+
 def towards(frames: list[dict], k: int, eid: object, wrecked: set) -> bool:
-    """Whether unit `eid` moved towards the player over the 2 s up to frame k."""
+    """Whether unit `eid` moved towards the player over the 2 s up to frame k (False until the
+    frames cover a whole 2 s)."""
     fr = frames[k]
-    j = frame_at(frames, int(fr.get("t", 0)) - ticks(TOWARDS_S))
-    if j >= k:
+    j = frame_before(frames, k, int(fr.get("t", 0)) - ticks(TOWARDS_S))
+    if j is None or j >= k:
         return False
     u_now, u_then = units(fr, wrecked).get(eid), units(frames[j], wrecked).get(eid)
     p_now, p_then = player_pos(fr), player_pos(frames[j])
@@ -356,11 +367,19 @@ def check_police_count(rec: PlayRecord, args: dict) -> Result:
     dispatched = {d.get("unit") for _t, d in events(frames, "police_dispatched")}
     want, over = int(args["count"]), int(args.get("over", 2))
     by = rise[0] + ticks(float(args.get("by_s", 90.0)))
+    # the table's count is the level's: the bound ends when the level changes (a higher level
+    # brings more, which still counts towards this one's), and a drop to 0 ends the response
+    moved = next(
+        ((t, lv) for t, lv, _r in changes(frames) if t > rise[0] and lv != rise[1]),
+        None,
+    )
     best, reached_at, worst = 0, None, 0
     for k, fr in enumerate(frames):
         t = int(fr.get("t", 0))
         if t < rise[0]:
             continue
+        if moved is not None and t >= moved[0] and (moved[1] == 0 or t > by):
+            break
         pl = player_pos(fr)
         if pl is None:
             continue
@@ -374,13 +393,20 @@ def check_police_count(rec: PlayRecord, args: dict) -> Result:
             best = max(best, n)
             if n >= want and reached_at is None:
                 reached_at = round((t - rise[0]) / TICK_HZ, 2)
-        else:
+        elif moved is None or t < moved[0]:
             worst = max(worst, len(near | (coming & dispatched)))
     measured = {
         "most_by_then": best,
         "reached_after_s": reached_at,
         "most_after": worst,
     }
+    if moved is not None:
+        measured["level_changed"] = {
+            "after_s": round((moved[0] - rise[0]) / TICK_HZ, 2),
+            "to": moved[1],
+        }
+    if reached_at is None and moved is not None and moved[1] == 0 and moved[0] <= by:
+        return None, measured, "the level dropped to 0 before the response was complete"
     if reached_at is None:
         return False, measured, f"at most {best} police vehicles came, not {want}"
     if worst > want + over:
@@ -389,10 +415,11 @@ def check_police_count(rec: PlayRecord, args: dict) -> Result:
 
 
 def check_police_origin(rec: PlayRecord, args: dict) -> Result:
-    """AL-7: every police unit that joins the census after the level's first rise between the
-    marks first shows at least `min_m` from the player and outside the camera's view (the
-    census's in-view flag); officers riding in a vehicle are judged by their vehicle, and frames
-    made by a DevConsole step are let off."""
+    """AL-7: between the marks (once the level has risen in them) every police unit that joins
+    the census, from the frame after the from mark on, first shows at least `min_m` from the
+    player and outside the camera's view (the census's in-view flag); officers riding in a
+    vehicle are judged by their vehicle, and frames made by a DevConsole step are let off. With
+    no new unit to judge it does not hold (None)."""
     run = run_of(rec, args)
     frames = frames_between(run, args["from"], args["to"])
     if not frames:
@@ -400,16 +427,17 @@ def check_police_origin(rec: PlayRecord, args: dict) -> Result:
     rise = first_rise(frames)
     if rise is None:
         return None, {}, "the level did not rise"
-    k0 = frame_at(frames, rise[0])
+    # every police unit not in the census by the from mark is new, those that come in the very
+    # tick the level rises included (police are dispatched in that tick)
     seen: set = set()
-    for fr in run.frames[: run.marks[args["from"]]] + frames[: k0 + 1]:
+    for fr in run.frames[: run.marks[args["from"]]] + frames[:1]:
         seen |= {
             e.get("id")
             for e in fr.get("census") or []
             if e.get("a") in POLICE_MODELS + POLICE_PEOPLE
         }
     new, bad = 0, []
-    for fr in frames[k0 + 1 :]:
+    for fr in frames[1:]:
         pl = player_pos(fr)
         for e in fr.get("census") or []:
             if e.get("a") not in POLICE_MODELS + POLICE_PEOPLE or e.get("id") in seen:
@@ -437,6 +465,8 @@ def check_police_origin(rec: PlayRecord, args: dict) -> Result:
                     }
                 )
     measured = {"new_units": new, "bad": bad[:5]}
+    if not new:
+        return None, measured, "no police unit joined the census"
     if bad:
         b0 = bad[0]
         return (
@@ -517,7 +547,8 @@ def check_police_kinematics(rec: PlayRecord, args: dict) -> Result:
 def box_of(shape: list) -> tuple[float, float, float, float, float] | None:
     """(x, z, long axis heading in degrees, length, width) of a census collision box: its
     centre and three half-axis vectors as 12 numbers, as the census gives `sh` (seen from above:
-    the x and z half-axes, the y one taken as vertical)."""
+    the x and z half-axes, the y one taken as vertical). The heading is atan2(x, -z) of the long
+    axis, the same convention as a road's direction in check_roadblock."""
     if not isinstance(shape, list) or len(shape) != 12:
         return None
     try:
@@ -527,16 +558,56 @@ def box_of(shape: list) -> tuple[float, float, float, float, float] | None:
     ax, az = (v[3], v[5]), (v[9], v[11])
     la, lz = 2.0 * math.hypot(*ax), 2.0 * math.hypot(*az)
     if la >= lz:
-        return v[0], v[2], math.degrees(math.atan2(ax[0], ax[1])), la, lz
-    return v[0], v[2], math.degrees(math.atan2(az[0], az[1])), lz, la
+        return v[0], v[2], math.degrees(math.atan2(ax[0], -ax[1])), la, lz
+    return v[0], v[2], math.degrees(math.atan2(az[0], -az[1])), lz, la
+
+
+def box_corners(shape: list) -> list[tuple[float, float]]:
+    """The four corners seen from above of a census collision box (12 numbers)."""
+    v = [float(c) for c in shape]
+    ax, az = (v[3], v[5]), (v[9], v[11])
+    return [
+        (v[0] + sx * ax[0] + sz * az[0], v[2] + sx * ax[1] + sz * az[1])
+        for sx in (-1, 1)
+        for sz in (-1, 1)
+    ]
+
+
+def vehicle_boxes(row: dict) -> list[list]:
+    """Every collision box of a census row (`sh`, 12 numbers each)."""
+    out = []
+    for sh in row.get("sh") or []:
+        if box_of(sh) is not None:
+            out.append(sh)
+    return out
 
 
 def vehicle_box(row: dict) -> tuple[float, float, float, float, float] | None:
-    for sh in row.get("sh") or []:
-        b = box_of(sh)
-        if b is not None:
-            return b
-    return None
+    """(x, z, heading, length, width) of a vehicle seen from above: the middle of all its
+    collision boxes, its long axis along its back axis `bz` (or its largest box's when the row
+    has none), and its extent along and across that axis."""
+    boxes = vehicle_boxes(row)
+    if not boxes:
+        return None
+    corners = [c for sh in boxes for c in box_corners(sh)]
+    bz = row.get("bz")
+    if (
+        isinstance(bz, list)
+        and len(bz) == 3
+        and math.hypot(float(bz[0]), float(bz[2])) > 1e-6
+    ):
+        n = math.hypot(float(bz[0]), float(bz[2]))
+        lx, lz = float(bz[0]) / n, float(bz[2]) / n
+    else:
+        big = max(boxes, key=lambda sh: box_of(sh)[3] * box_of(sh)[4])
+        h = math.radians(box_of(big)[2])
+        lx, lz = math.sin(h), -math.cos(h)
+    along = [cx * lx + cz * lz for cx, cz in corners]
+    across = [cx * -lz + cz * lx for cx, cz in corners]
+    ma, mc = (min(along) + max(along)) / 2.0, (min(across) + max(across)) / 2.0
+    x, z = ma * lx - mc * lz, ma * lz + mc * lx
+    heading = math.degrees(math.atan2(lx, -lz))
+    return x, z, heading, max(along) - min(along), max(across) - min(across)
 
 
 def on_road(roads: list, x: float, z: float) -> tuple[dict, float, float, tuple] | None:
@@ -580,8 +651,10 @@ def road_length(road: dict) -> float:
 
 def ahead_by_road(args: dict, player: tuple, block: tuple) -> float | None:
     """Metres by road from the player (road, along, direction "ab" or "ba") to a point on a
-    road (road, along), through `reach` ({"road|dir": {road id: [metres from the far end of the
-    player's road to the entry end of that road, "a" or "b"]}}); None when not reachable."""
+    road (road, along), through `reach` ({"road|dir": {road id: [metres from the far node of the
+    player's road to the entry node of that road, "a" or "b"]}}), adding the stretch each road's
+    section leaves out at its nodes (`trim`, metres at end a and end b); None when not
+    reachable."""
     (rp, sp, dp), (rb, sb) = player, block
     lp = road_length(rp)
     if rb["id"] == rp["id"]:
@@ -591,17 +664,22 @@ def ahead_by_road(args: dict, player: tuple, block: tuple) -> float | None:
     hop = (args.get("reach", {}).get(f"{rp['id']}|{dp}") or {}).get(rb["id"])
     if hop is None:
         return None
-    left = lp - sp if dp == "ab" else sp
-    into = sb if hop[1] == "a" else road_length(rb) - sb
+    # `reach` runs node to node, while a road's section stops `trim` short of each node
+    tp, tb = rp.get("trim") or [0.0, 0.0], rb.get("trim") or [0.0, 0.0]
+    left = (lp - sp + float(tp[1])) if dp == "ab" else (sp + float(tp[0]))
+    into = (
+        (sb + float(tb[0])) if hop[1] == "a" else (road_length(rb) - sb + float(tb[1]))
+    )
     return left + float(hop[0]) + into
 
 
 def check_roadblock(rec: PlayRecord, args: dict) -> Result:
     """AL-8: within `within_s` (90) of the level reaching 3 between the marks, while the player
     drives, at least two police vehicles stand below 1 km/h for 2 s on one road's carriageway
-    (`roads`, from the plan, not in a junction's box), each box's long axis within 30 degrees
-    of square to the road, their middles within 8 m of one cross-section; across the road their
-    boxes cover at least 70% of the carriageway; and that cross-section is within `ahead_m`
+    (`roads`, from the plan, not in a junction's box), each vehicle's long axis (its back axis)
+    within 30 degrees of square to the road, their middles (of all their collision boxes) within
+    8 m of one cross-section; across the road all their boxes cover at least 70% of the
+    carriageway; and that cross-section is within `ahead_m`
     (300) ahead of the player by road, from the road the player's vehicle is on and the way it
     faces (`reach` routes onward, from the plan's lane graph)."""
     run = run_of(rec, args)
@@ -654,7 +732,7 @@ def check_roadblock(rec: PlayRecord, args: dict) -> Result:
             box = vehicle_box(e)
             if box is None:
                 continue
-            x, z, axis, length, width = box
+            x, z, axis, _length, _width = box
             hit = on_road(roads, x, z)
             if hit is None:
                 continue
@@ -663,25 +741,31 @@ def check_roadblock(rec: PlayRecord, args: dict) -> Result:
             off = abs(((axis - road_deg) % 180.0) - 90.0)
             if off > 30.0:
                 continue
-            o = math.radians(off)
-            half_span = (length * math.cos(o) + width * math.sin(o)) / 2.0
-            groups.setdefault(road["id"], (road, []))[1].append(
-                (along, across - half_span, across + half_span, eid)
-            )
+            spans = []
+            for sh in vehicle_boxes(e):
+                acr = [
+                    across + (cx - x) * -rz + (cz - z) * rx
+                    for cx, cz in box_corners(sh)
+                ]
+                spans.append((min(acr), max(acr)))
+            groups.setdefault(road["id"], (road, []))[1].append((along, spans, eid))
         for road, items in groups.values():
             half = float(road["width"]) / 2.0
-            for it in items:
-                group = [g for g in items if abs(g[0] - it[0]) <= 8.0]
+            items.sort(key=lambda g: g[0])
+            for i, it in enumerate(items):
+                # middles within 8 m of one cross-section: all within a 16 m stretch
+                group = [g for g in items[i:] if g[0] - it[0] <= 16.0]
                 if len(group) < 2:
                     continue
                 cover = union_len(
-                    [(max(-half, a), min(half, b)) for _s, a, b, _e in group]
+                    [(max(-half, a), min(half, b)) for g in group for a, b in g[1]]
                 )
                 share = cover / (2.0 * half)
-                dist = ahead_by_road(args, (road_p, along_p, dir_p), (road, it[0]))
+                section = (group[0][0] + group[-1][0]) / 2.0
+                dist = ahead_by_road(args, (road_p, along_p, dir_p), (road, section))
                 cand = {
                     "road": road["id"],
-                    "vehicles": [g[3] for g in group],
+                    "vehicles": [g[2] for g in group],
                     "share": round(share, 3),
                     "ahead_m": None if dist is None else round(dist, 1),
                     "after_s": round((t - t_rise) / TICK_HZ, 2),
@@ -725,65 +809,83 @@ def union_len(spans: list[tuple[float, float]]) -> float:
 
 # ------------------------------------------------------------------ arrest, death (AL-9, AL-10)
 def check_arrest(rec: PlayRecord, args: dict) -> Result:
-    """AL-9: with the level at 1 or 2 and the police officer `officer` standing within `near_m`
-    (2.0) of the player standing still (or the player's vehicle below 1 km/h), an `arrested`
-    event comes from `min_s` (3.0) to `max_s` after the later of those two moments; with
-    `expect: false` (the officer kept farther off), none comes between the marks."""
+    """AL-9: with the level at 1 or 2, the player moving below 1 km/h (on foot or in a
+    vehicle) and a police officer (any, not limp) within `near_m` (2.0) of the player, an
+    `arrested` event comes `min_s` (3.0) to `max_s` (3.5) after the start of the stretch of
+    frames that holds all this and runs into the arrest. With `expect: false` (QA's officer kept
+    farther off) no arrest comes between the marks unless some officer stood that close for
+    `min_s` first."""
     run = run_of(rec, args)
     frames = frames_between(run, args["from"], args["to"])
     if not frames:
         return None, {}, "the marks were not reached"
-    officer = ref_id(run, args.get("officer"))
     near = float(args.get("near_m", 2.0))
+    lo, hi = float(args.get("min_s", 3.0)), float(args.get("max_s", 3.5))
     got = events(frames, "arrested")
-    if args.get("expect", True) is False:
-        if got:
-            return (
-                False,
-                {"arrested_at": got[0][0]},
-                "the player was arrested with no officer within reach",
-            )
-        return True, {"arrested": False}, ""
-    start = None
-    for k, fr in enumerate(frames):
-        lv = level_of(fr)
+    t_arr = got[0][0] if got else None
+
+    def held(k: int) -> bool:
+        fr = frames[k]
         pl = player_pos(fr)
-        ofc = next((e for e in fr.get("census") or [] if e.get("id") == officer), None)
-        if lv not in (1, 2) or pl is None or ofc is None:
-            start = None
-            continue
-        ok_near = horizontal(ofc["p"], pl) <= near
-        still = k > 0 and (
-            player_pos(frames[k - 1]) is not None
-            and horizontal(player_pos(frames[k - 1]), pl)
-            / max(
-                1e-6, (int(fr.get("t", 0)) - int(frames[k - 1].get("t", 0))) / TICK_HZ
-            )
-            < STILL_MPS * 2
+        if level_of(fr) not in (1, 2) or pl is None or k == 0:
+            return False
+        pp = player_pos(frames[k - 1])
+        dt = (int(fr.get("t", 0)) - int(frames[k - 1].get("t", 0))) / TICK_HZ
+        if pp is None or dt <= 0 or horizontal(pp, pl) / dt >= STILL_MPS:
+            return False
+        return any(
+            e.get("a") in POLICE_PEOPLE
+            and (e.get("m") or {}).get("limp") is not True
+            and isinstance(e.get("p"), list)
+            and horizontal(e["p"], pl) <= near
+            for e in fr.get("census") or []
         )
-        if ok_near and still:
+
+    # the stretch running into the arrest: frames before the arrested event's tick (the level
+    # falls to 0 in the arrest's own tick)
+    # (frames come every few ticks: the stretch began after the frame before its first one)
+    start, before, longest = None, None, 0.0
+    for k, fr in enumerate(frames):
+        t = int(fr.get("t", 0))
+        if t_arr is not None and t >= t_arr:
+            break
+        if held(k):
             if start is None:
-                start = int(fr.get("t", 0))
+                start, before = t, int(frames[k - 1].get("t", 0))
+            longest = max(longest, (t - before) / TICK_HZ)
         else:
             start = None
-        if got and start is not None and got[0][0] >= start:
-            break
+    if args.get("expect", True) is False:
+        if t_arr is None:
+            return True, {"arrested": False}, ""
+        measured = {"arrested_at": t_arr, "officer_by_for_s": round(longest, 3)}
+        if longest + 1.0 / TICK_HZ >= lo:
+            return True, measured, ""
+        return (
+            False,
+            measured,
+            "the player was arrested with no officer within reach for 3.0 s",
+        )
     if not got:
         return False, {}, "no arrested event"
     if start is None:
         return (
-            None,
+            False,
             {"arrested_at": got[0][0]},
-            "the officer never stood within reach of a still player",
+            "arrested with no officer within reach of a still player just before",
         )
     dt = round((got[0][0] - start) / TICK_HZ, 3)
-    measured = {"after_s": dt, "entity": got[0][1].get("entity")}
-    lo, hi = float(args.get("min_s", 3.0)), float(args.get("max_s", 3.5))
-    if dt < lo - 1.0 / TICK_HZ:
+    dt_most = round((got[0][0] - before) / TICK_HZ, 3)
+    measured = {
+        "after_s": dt,
+        "after_s_at_most": dt_most,
+        "entity": got[0][1].get("entity"),
+    }
+    if dt_most <= lo - 1.0 / TICK_HZ:
         return (
             False,
             measured,
-            f"arrested {dt} s after the officer stood by, before {lo} s",
+            f"arrested {dt_most} s after the officer stood by, before {lo} s",
         )
     if dt > hi:
         return (
@@ -817,7 +919,11 @@ def check_came_back(rec: PlayRecord, args: dict) -> Result:
     t0 = trig[0][0]
     within = ticks(float(args.get("within_s", 10.0)))
     back = [(t, d) for t, d in events(frames, "respawned") if t0 <= t <= t0 + within]
-    tele = [t for t, _d in events(frames, "teleport") if t0 <= t <= t0 + within]
+    tele = [
+        t
+        for t, d in events(frames, "teleport")
+        if t0 <= t <= t0 + within and d.get("entity") in (None, pid)
+    ]
     measured: dict = {}
     if not back:
         return (
@@ -922,11 +1028,47 @@ def check_escape(rec: PlayRecord, args: dict) -> Result:
 
 
 # ------------------------------------------------------------------ CB-10 and AL-12
+def _crosses(p1: tuple, p2: tuple, q1: tuple, q2: tuple) -> bool:
+    def side(a: tuple, b: tuple, c: tuple) -> float:
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+    d1, d2 = side(q1, q2, p1), side(q1, q2, p2)
+    d3, d4 = side(p1, p2, q1), side(p1, p2, q2)
+    return d1 * d2 < 0 and d3 * d4 < 0
+
+
+def blocked(a: list, b: list, polys: list) -> bool:
+    """Whether the line from a to b, seen from above, crosses one of the outlines in `polys`."""
+    p1, p2 = (float(a[0]), float(a[2])), (float(b[0]), float(b[2]))
+    for poly in polys:
+        n = len(poly)
+        for i in range(n):
+            q1 = (float(poly[i][0]), float(poly[i][1]))
+            q2 = (float(poly[(i + 1) % n][0]), float(poly[(i + 1) % n][1]))
+            if _crosses(p1, p2, q1, q2):
+                return True
+    return False
+
+
+def vehicle_outlines(fr: dict, skip: object) -> list:
+    """The outlines seen from above of every vehicle box in a frame's census (when the play asks
+    for shapes), the vehicle `skip` (the player's) aside."""
+    out = []
+    for e in fr.get("census") or []:
+        if e.get("k") == "vehicle" and e.get("id") != skip:
+            for sh in vehicle_boxes(e):
+                c = box_corners(sh)
+                out.append([c[0], c[1], c[3], c[2]])
+    return out
+
+
 def check_police_force(rec: PlayRecord, args: dict) -> Result:
     """CB-10: between the marks, while the level is below 3 (and for 2 s after it drops below
     3), no `damaged` event on the player comes from a police officer and no police person is
-    `hostile`; with `fight: true`, once the level is 3 or more with a police officer within
-    40 m, a police officer lands a hit on the player within `within_s` (15)."""
+    `hostile`; with `fight: true`, once the level is 3 or more with a police officer on foot
+    (not limp, not riding) within 40 m and a clear line to the player (no building of
+    `buildings` and no vehicle box of the census in between: the clear cases), a police officer
+    lands a hit on the player within `within_s` (15)."""
     run = run_of(rec, args)
     frames = frames_between(run, args["from"], args["to"])
     if not frames:
@@ -949,8 +1091,19 @@ def check_police_force(rec: PlayRecord, args: dict) -> Result:
             low_until = t + ticks(2.0)
             pl = player_pos(fr)
             if fight_from is None and pl is not None:
+                walls = list(args.get("buildings", [])) + vehicle_outlines(
+                    fr, player_vehicle(fr)
+                )
                 for e in fr.get("census") or []:
-                    if e.get("a") in POLICE_PEOPLE and horizontal(e["p"], pl) <= 40.0:
+                    m = e.get("m") or {}
+                    if (
+                        e.get("a") in POLICE_PEOPLE
+                        and m.get("limp") is not True
+                        and m.get("vehicle") in (None, "", False)
+                        and isinstance(e.get("p"), list)
+                        and horizontal(e["p"], pl) <= 40.0
+                        and not blocked(e["p"], pl, walls)
+                    ):
                         fight_from = t
                         break
         calm = lv < 3 and (low_until is None or t > low_until)
@@ -1043,10 +1196,10 @@ def check_left_alone(rec: PlayRecord, args: dict) -> Result:
         us = units(fr, wrecked)
         for eid in list(responded):
             if eid in us and towards(frames, k, eid, wrecked):
-                run_towards.setdefault(eid, t)
-                worst_towards = max(
-                    worst_towards, (t - run_towards[eid]) / TICK_HZ + TOWARDS_S
-                )
+                # moving towards for the 2 s before the first frame that shows it, counted only
+                # from the moment the rule binds
+                run_towards.setdefault(eid, max(start, t - ticks(TOWARDS_S)))
+                worst_towards = max(worst_towards, (t - run_towards[eid]) / TICK_HZ)
             else:
                 run_towards.pop(eid, None)
         for eid, e in us.items():
@@ -1127,6 +1280,7 @@ def check_alert_honest(rec: PlayRecord, args: dict) -> Result:
     pending: list = []
     prev = level_of(frames[0]) or 0
     last_change = int(frames[0].get("t", 0))
+    settle_until = None  # a world.reset or load may take up to 3 s (AC-3)
     bad: list = []
     n_changes = 0
     for k, fr in enumerate(frames):
@@ -1135,10 +1289,14 @@ def check_alert_honest(rec: PlayRecord, args: dict) -> Result:
             prev = level_of(fr) or 0
             pending = []
             last_change = t
-        for ev in fr.get("events") or []:
-            if not isinstance(ev, dict):
-                continue
+            settle_until = t + ticks(3.0)
+        settling = settle_until is not None and t <= settle_until
+        # a frame's crimes before its level changes (AC-13 sets no order within a tick)
+        evs = [ev for ev in fr.get("events") or [] if isinstance(ev, dict)]
+        evs.sort(key=lambda ev: 0 if ev.get("n") == "crime" else 1)
+        for ev in evs:
             d = ev.get("d") if isinstance(ev.get("d"), dict) else {}
+            te = event_time(fr, ev)
             if ev.get("n") == "crime":
                 seen = (
                     d.get("witnesses") if isinstance(d.get("witnesses"), list) else []
@@ -1146,10 +1304,10 @@ def check_alert_honest(rec: PlayRecord, args: dict) -> Result:
                 if not seen:
                     continue
                 if any(w in police for w in seen):
-                    pending.append((t, t + ticks(1.0), d.get("type")))
+                    pending.append((te, te + ticks(1.0), d.get("type")))
                 else:
                     pending.append(
-                        (t + ticks(10.0) - 1, t + ticks(11.0), d.get("type"))
+                        (te + ticks(10.0) - 1, te + ticks(11.0), d.get("type"))
                     )
                 continue
             if ev.get("n") != "alert_changed":
@@ -1161,7 +1319,11 @@ def check_alert_honest(rec: PlayRecord, args: dict) -> Result:
             n_changes += 1
             last_change = t
             if lv > prev:
-                match = next((q for q in pending if q[0] <= t <= q[1]), None)
+                # the crime the change names, else the first one due
+                due = [q for q in pending if q[0] <= te <= q[1]]
+                match = next(
+                    (q for q in due if str(q[2]) == reason), due[0] if due else None
+                )
                 if match is None:
                     if reason != "mission":
                         bad.append(
@@ -1183,14 +1345,19 @@ def check_alert_honest(rec: PlayRecord, args: dict) -> Result:
                                 "why": f"AL-4 gives {want} after {match[2]}",
                             }
                         )
-            elif lv < prev and (
-                lv != 0 or reason not in ("escaped", "arrested", "died")
+            elif (
+                lv < prev
+                and not (lv == 0 and settling)
+                and (lv != 0 or reason not in ("escaped", "arrested", "died"))
             ):
                 bad.append(
                     {"tick": t, "level": lv, "why": f"a drop with reason {reason!r}"}
                 )
             prev = lv
         shown = level_of(fr)
+        if settling and shown == 0:
+            prev = 0  # the reset finishing: the level it starts at
+            continue
         if shown is not None and shown != prev and t - last_change > ticks(0.5):
             bad.append(
                 {

@@ -66,14 +66,25 @@ def player_id(frames: list[dict]) -> object:
     return None
 
 
+def event_time(fr: dict, ev: dict) -> int:
+    """When an event happened, on the frames' clock: the engine's physics tick the telemetry
+    stamped it with (`t`) plus one, since a frame's `t` counts the ticks run; the frame's tick
+    when the stamp is missing. In a frame of several ticks this places an event in the tick it
+    came in, not at the frame's end."""
+    v = ev.get("t")
+    if isinstance(v, int) and not isinstance(v, bool):
+        return min(v + 1, int(fr.get("t", 0)))
+    return int(fr.get("t", 0))
+
+
 def events(frames: list[dict], name: str) -> list[tuple[int, dict]]:
-    """(frame tick, data) of every event `name` in the frames."""
+    """(tick, data) of every event `name` in the frames, each at its own tick (event_time)."""
     out = []
     for fr in frames:
         for ev in fr.get("events") or []:
             if isinstance(ev, dict) and ev.get("n") == name:
                 d = ev.get("d") if isinstance(ev.get("d"), dict) else ev
-                out.append((int(fr.get("t", 0)), d))
+                out.append((event_time(fr, ev), d))
     return out
 
 

@@ -2916,7 +2916,8 @@ def check_explosion(rec: PlayRecord, args: dict) -> Result:
     secs = (tick - start) / TICK_HZ
     measured["seconds"] = round(secs, 3)
     lo, hi = float(args.get("min_s", 8.0)), float(args.get("max_s", 12.0))
-    if not lo <= secs <= hi:
+    # the event's tick is the tick it was sent in, the start a frame's tick: one tick apart
+    if not lo - 1.0 / TICK_HZ <= secs <= hi + 1.0 / TICK_HZ:
         return (
             False,
             measured,

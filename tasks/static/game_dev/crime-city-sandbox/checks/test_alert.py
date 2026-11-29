@@ -69,7 +69,7 @@ def police_car(
     x: float, z: float, eid: int = CAR, iv=False, heading_axis_x=False
 ) -> dict:
     bz = [1.0, 0.0, 0.0] if heading_axis_x else [0.0, 0.0, 1.0]
-    return {"id": eid, "k": "vehicle", "a": "police", "p": [x, 0.0, z], "iv": iv, "bz": [0.0, 0.0, 1.0],
+    return {"id": eid, "k": "vehicle", "a": "police", "p": [x, 0.0, z], "iv": iv, "bz": bz,
             "sh": [census_box([x, 0.5, z], [1.9, 1.5, 4.8], bz)]}  # fmt: skip
 
 
