@@ -28,8 +28,13 @@ This report is being written as the phase goes; items marked (open) are not done
 - **Playtests** (`7fe9fca`, `50a083e`): seven alert playtests (the crime table on foot, a phone-in
   and dead witnesses, a red light seen by police with the response, a roadblock at level 3, an
   arrest, a death during an alert, two escapes) and `world.replay/firefight`.
-- **Reference** (a helper, opus): module 7 in progress; `f5f4443` holds the crime-table playtest.
-- **Combat's hidden instances** (a helper, opus): in progress.
+- **Reference** (a helper, opus): module 7 done at `5392415`, with every playtest holding there.
+  Module 7 is crime, witnesses, the alert level and response, roadblocks, arrest, death, escape,
+  patrol cars, and blast harm to everyone. The response fix that follows AL-6 and AL-8's
+  wording is being rerun (section 4).
+- **Combat's hidden instances** (a helper, opus): done. The manifest holds 102 instances
+  (private `aa23253`): A 23, B 8, C 16, D 15, E 20, H 9, I 1, K 5, M 3, T 2. No instance repeats a
+  playtest's parameters.
 
 ## 2. Requirements, not implementation steps (the owner's rule; over-specification audit)
 
@@ -95,8 +100,12 @@ Private `2a22f53` (`tools/build_alert_templates.py`): `alert.unwitnessed.alone` 
 `alert.sight_range.edges` (AL-5, in clear cases 3 m either side of the range),
 `alert.response_levels.level-2` to `level-5` (AL-6 counts and first arrival per level),
 `alert.ignore_at_zero.back-out` (AL-12 after an escape), `combat.police_force.by-level` (CB-10).
-They join the manifest once proven on the reference with module 7 (open). Ten hidden-only
-playtests still have no template: those are drawn before release (open).
+All 16 of their instances hold on `5392415` after the aim fix (`f8b4255`) and are in the manifest.
+The response templates' drive was fixed after that (`34ed5e5`) and their eight instances redrawn
+(`aa23253`); levels 3-5 rerun on the reference's new head. Eleven hidden-only playtests had no
+template, and two helpers are writing them now: the six alert plays, and contract new-game,
+plan compliance, the two replays and weather. They are file work first, proven in the game's
+turn of the heavy queue (open).
 
 ## 4. The alert kit's reviews and fixes (2026-11-29)
 
@@ -243,8 +252,16 @@ playtests still have no template: those are drawn before release (open).
 
 ## 5. Still to do (open)
 
-- Every alert playtest (2 shipped, 5 hidden) and the earlier set holding on the reference at its
-  final head, including the re-runs of the plays changed above (reference helper).
-- The alert templates proven and in the manifest; templates for the ten template-less hidden plays.
-- Final acceptance with `scripts/phase1i_acceptance.py` (qa, grade, private, replay10 x3), the band
-  sweep, bundles, the activity log, scratch cleanup.
+- The reference's response fix holding on its new head: the arterial roadblock, levels 2-5 inside
+  AL-6's allowance rather than at its edge, and new units placed by AL-7. These runs are queued
+  behind Dogwood, Carve and Weave in the heavy reservation.
+- The eleven new release-only templates: built, self-checked, drawn, then proven on the new head
+  and added to the manifest.
+- Final acceptance with `scripts/phase1i_acceptance.py`:
+  - qa;
+  - the grade on the playtests and the private grade, reference and starter, each with
+    provenance ok;
+  - replay10 three times;
+  - then the margin sweep.
+- Then bundles, the activity log, scratch cleanup, the reservation line removed, and the
+  registered calibration probe before any Oddish run.
