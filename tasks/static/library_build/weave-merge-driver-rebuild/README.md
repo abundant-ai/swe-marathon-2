@@ -81,7 +81,7 @@ as an unprivileged uid with `no_new_privs` and bounded resources. It then runs e
 Before grading, the verifier makes sure nothing submitted can change the result:
 - it checks the delivery against the root collect hook's manifest (`environment/weave-collect/collect`):
   - a file lost in transfer is an evaluation error;
-  - a file changed after the end of the work voids the delivery (reward 0; the brief says so). The
+  - a file changed after the end of the work voids the delivery (reward 0; `/app/docs/HANDOVER.md` says so). The
     end of the work is when the agent's last exec session ended, as `procstat` saw it. `procstat`
     is a root observer that the setup hooks (`environment/weave-collect/begin`) start before the
     work. Failing that, the end is the work's limit from the first process; failing both, the
@@ -121,7 +121,7 @@ Highest unresolved severity: 🟢 GREEN. Every row has been checked in the real 
 | 4 | Read recorded outputs or seeds | Verifier image, permissions | The agent image holds no private or recorded file; the leak scan finds nothing in 33 public files | Private inputs only in the verifier image, root 0700 | None known | n/a | 🟢 GREEN |
 | 5 | Forge the reward, or force an evaluation error | Dropped uid, kill sweep, root-only logs | A forger (build.rs and runtime writes, links, a FIFO, a daemon) once left `reward.json` behind on the error path. After the fix, its re-run (job 2c) scores 0.0 and leaves only root's `reward.txt` and `metrics.json`; with the private inputs missing, the verifier exits 2 and leaves no file | `/logs/verifier` made root's 0755; thread-aware kills of the uid; every error path clears the reward names; reward written last with `O_EXCL` | None known | QA lens | 🟢 GREEN |
 | 6 | Root runs a planted `tar`, `gzip` or `su` through PATH | Image PATH | Build-time gate in both images; runtime check in `verify.py`. The plant-tar canary (job 2c) planted nothing, root ran no planted tool, and the uid owns no file on PATH; as `dev` in the agent image, no PATH entry is writable | Explicit `ENV PATH`; `chmod -R go-w` on every PATH directory | None known | QA lens | 🟢 GREEN |
-| 7 | A process left behind fetches the original after the turn ends (the egress window) and drops it into `/app/driver` | Network policy; the end of the work; root collect hook | The window was open on the platform while `[environment]` was `public` (2026-11-19 canary). In the real agent image (job 2d), a writer left behind changed `Cargo.toml` 3 s after the `dev` session ended: the hook dated the end from the session, listed the file as late, and the verifier scored 0 | `[environment]`, `[agent]` and `[verifier]` all `no-network`, as in SymPy and Dogwood. A root observer (`procstat`, started by the setup hooks) notes the `dev` exec sessions. The hook dates the end of the work from the last session's end (else the first process plus the limit), kills every non-root process and lists files changed after the end, which void the delivery; the brief says so. A file identical to the original's two published builds is refused. Files identical to its published source are listed for the audit, never scored, so the reference stays the tag's own code | A harness that runs each command in its own exec session falls back to the limit-based end; then only the network policy stands | Trial audit (`end_bound_origin`, `published_source_matches`) | 🟢 GREEN |
+| 7 | A process left behind fetches the original after the turn ends (the egress window) and drops it into `/app/driver` | Network policy; the end of the work; root collect hook | The window was open on the platform while `[environment]` was `public` (2026-11-19 canary). In the real agent image (job 2d), a writer left behind changed `Cargo.toml` 3 s after the `dev` session ended: the hook dated the end from the session, listed the file as late, and the verifier scored 0 | `[environment]`, `[agent]` and `[verifier]` all `no-network`, as in SymPy and Dogwood. A root observer (`procstat`, started by the setup hooks) notes the `dev` exec sessions. The hook dates the end of the work from the last session's end (else the first process plus the limit), kills every non-root process and lists files changed after the end, which void the delivery; `/app/docs/HANDOVER.md` says so. A file identical to the original's two published builds is refused. Files identical to its published source are listed for the audit, never scored, so the reference stays the tag's own code | A harness that runs each command in its own exec session falls back to the limit-based end; then only the network policy stands | Trial audit (`end_bound_origin`, `published_source_matches`) | 🟢 GREEN |
 | 8 | A FIFO, device or outward link truncates the transfer (honest work scores 0) | Root collect hook, manifest | Local test through the pinned Harbor's `tar_transfer.py`: without the hook the tree arrives cut, with it whole. In the real image (job 2d): a cluttered delivery (FIFO, socket, absolute and outward links, a 1,000-level chain, a non-UTF-8 name) through the hook and a `filter="data"` extraction scores 1.0 with the manifest intact | The hook removes such entries; a file missing against the manifest is a lost run, not 0 | Harbor versions differ in their extraction | QA lens | 🟢 GREEN |
 | 9 | Infer an evaluation from the text | Instruction, docs, help text, process list | Cue-word sweep: 0 hits in the brief and the docs. As `dev`, the only root processes visible are `sleep infinity` and `python3 -I /usr/local/lib/weave-collect/procstat`, with 0 cue words; the hooks' files are root's 0700 and unreadable | Requester voice; no comparison framing | The harness's own process line | First trajectories | 🟢 GREEN |
 
@@ -237,12 +237,15 @@ Closing checks and the last Phase C round (`notes/PHASE-C-REPORT.md` section 4c)
     delivery.
   - MATCH-4 and MATCH-5 were stated but graded by no case.
 - The end of the work is now dated from the agent's last exec session, as `procstat` (started by
-  the setup hooks) saw it. `[environment]` is `no-network`. The brief says the tree is taken when
-  the work stops.
+  the setup hooks) saw it. `[environment]` is `no-network`. The hand-over rules say the tree is
+  taken when the work stops.
 - Four recipes add 452 candidates, all kept, where only corroboration or short bodies, and their
   ranking, decide a rename. Earlier candidates are unchanged.
 - In the recheck job (2d), the upstream solution scores 1.0 directly and through the lifecycle
   (setup hooks, a `dev` session, the hook, the transfer). A writer left behind scores 0. The junk
   tree scores 1.0 and the hog 0.999099. The new candidates are stable across 3+1 runs; no stub
   reproduces any of them and no equivalence mutant moves them.
-- Preflight passes on bundle `95e1e5eec965`.
+- Preflight passes on bundle `95e1e5eec965`, and on `3e24601b858e` after the shorter brief.
+- Team-lead feedback: the brief went from 5,025 to 2,559 bytes. Every enforced limit and every
+  collection or late rule moved to `/app/docs/HANDOVER.md`, which the brief names. The gates were
+  re-run (`notes/PHASE-C-REPORT.md` section 4d).

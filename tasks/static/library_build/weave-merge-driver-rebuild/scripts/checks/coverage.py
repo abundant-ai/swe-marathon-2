@@ -114,12 +114,45 @@ RESTRICTIONS = [
         "the non-UTF-8 cases; mutant `binary`",
     ),
     (
-        "10 seconds and 4 GB per merge",
-        "enforced by the runner (timeout and address-space limit)",
+        "10 seconds, 4 GB of address space and 256 processes per merge (`HANDOVER.md`)",
+        "enforced by the runner (timeout, address-space and process limits)",
+    ),
+    (
+        "An `OUT` larger than 16 MiB counts as no result (`HANDOVER.md`)",
+        "enforced by the runner's output cap",
+    ),
+    (
+        (
+            "Each merge's environment: scratch directory, fresh `HOME` and `TMPDIR`, `PATH`, "
+            "locale, `TZ`, no git configuration, no `WEAVE_` variable (`HANDOVER.md`)"
+        ),
+        "the runner sets exactly that environment for every case",
     ),
     (
         "Build with `cargo build --release --offline` in `/app/driver`",
         "the verifier builds that way, as an unprivileged user, with no network",
+    ),
+    (
+        "The build within 30 minutes, 1,024 processes, files of 2 GiB at most (`HANDOVER.md`)",
+        "enforced by the verifier's build limits",
+    ),
+    (
+        "The tree is taken when the work stops; a later change voids it (`HANDOVER.md`)",
+        (
+            "the collect hook dates the end from the last exec session; the verifier refuses "
+            "late files (a writer left behind scores 0, job 2d)"
+        ),
+    ),
+    (
+        (
+            "What is not copied: `target/`, special files, outward, absolute, looping or chained "
+            "links, more than 64 levels, paths over 3,072 bytes (`HANDOVER.md`)"
+        ),
+        "the collect hook removes them and the verifier's copy skips them (job 2d)",
+    ),
+    (
+        "A copy of the original's published builds is not taken (`HANDOVER.md`)",
+        "the verifier refuses a file with one of their two digests",
     ),
     (
         "Only the toolchain and the offline registry",
