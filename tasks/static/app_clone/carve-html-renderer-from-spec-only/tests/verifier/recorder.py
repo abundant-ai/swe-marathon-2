@@ -418,7 +418,7 @@ def stub_stop(kept: list[dict], outputs: dict) -> str | None:
 def record_probes(program: str, probes: list[dict]) -> dict:
     """What the original prints for each fingerprint probe, run once: documents on which it departs
     from the specification (verify.py runs them among the cases; a tree that matches enough of
-    them, as often as it passes the cases, earns nothing).
+    them, at a rate near the one at which it passes the cases, is refused and scores 0).
 
     Raises:
         SystemExit: A probe got no answer: the image must not be built without all of them.

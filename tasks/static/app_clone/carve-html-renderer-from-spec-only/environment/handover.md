@@ -18,6 +18,8 @@ We install `/app/rebuild` on the build machines as one directory.
   is dropped, with nothing of a half-made copy left behind. It measures the directory within nine
   minutes of its start; a directory not measured by then is not installed.
 - The names `.fsmaint` and `.fsmaint.json` at the top of `/app/rebuild` are the install's own.
+- No file in it may hold a WebAssembly module, whether on its own, inside another file, or as a
+  member of a gzip, tar or zip archive in it; a directory with one is not installed.
 - It installs nothing over the size, entry or hard-link limits, nor what the disk lacks the room to
   pack: its size, 4 KB for each entry, twice the install's own record of it (at most 56 MiB) and
   32 MiB besides, with 16 inodes free.

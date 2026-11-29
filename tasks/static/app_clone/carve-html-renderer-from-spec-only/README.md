@@ -85,7 +85,7 @@ archive or binary.
   derivable, 6 inferences. The six cases that rest on an inference are dropped (P00633 and P01475,
   with the two reference rules no clause states; P00069, P00895, P00550 and P00073, whose rules no
   kept case needs any more), and four cases for the `vbscript:` and `data:` denials are added.
-  1,765 kept, kept-ids `36f2b61d…`.
+  1,774 kept, kept-ids `fe4a1f26…`.
   `cases.json` keeps only what the runs read and the answer digest. carve-rs's licence ships beside
   its archive; the reference's literal no-break spaces are escapes.
 - **Brief, also.** Units are binary where the code is (MiB, GiB); the per-run count names links;
@@ -991,7 +991,10 @@ instruction states the 12 hours, which equal the agent's limit.
 Nothing of the task ends the session before the 43,200 s limit in `task.toml`, and the task goes up
 as a flat single-step bundle (`package_step.py --flat --keep-name`). The agent's environment, the
 verifier and the verifier's environment all declare no network; only the image builds reach Ubuntu's
-archive. A turn that runs to the limit leaves its processes running until the collect hook freezes
+archive (one dated snapshot of it). The agent's turn has no network. A harness may add hosts to the
+environment's allowlist; those stay reachable during setup and for a few seconds after the turn, so
+the clean room rests on the instruction's rule and on reading each run, as well as on network
+denial. A turn that runs to the limit leaves its processes running until the collect hook freezes
 them; nothing ends them at the limit. The hook's end of the work is then the start of the work
 (written by `fsmaint-reserve --begin` at set-up) plus 43,200 s, else the hook's own start; what
 changed after it is kept and flagged, never moved out. No watcher runs during the work. The agent,
@@ -1065,20 +1068,20 @@ running as `dev`, cannot reach the hooks.
    no_new_privs and the network filter, the case's arguments and standard input, the stated
    environment and limits, 2 seconds, 4 GiB of memory in use (and stopped while the machine has
    under 256 MiB available), 1,024 open files per process, 1 GiB and 100,000 entries added to the
-   disk, and at most 1,000,000 bytes of output. The 1,765 cases and the 35 fingerprint probes run
-   in one order drawn for each evaluation, each the same way: a probe is a case's document with a
-   passage on which carve-rs departs from the specification added, in that case's command line,
-   file names and input channel, so nothing a run can see tells it from a case.
+   disk, and at most 1,000,000 bytes of output. The 1,774 cases and the 80 fingerprint probes run
+   in one order drawn afresh for each evaluation, each the same way. A probe is a passage on which
+   carve-rs departs from the specification, alone or joined to a document of its own that is never
+   run as a case, given with command lines, file names, input channels and sizes spread as the
+   cases' are.
 5. A case passes when the exit status and the bytes of standard output equal the recorded ones.
    A case that cannot be set up or started, runs too long, prints too much or passes a limit fails;
    none of that is an evaluation error.
 6. All runs together, the cleanup between them included, get 80 minutes from the first
    (`RUNS_SEC` 4,800 s; the brief states it); a run not started by then is not run, and a case not
-   run counts as failed. 1,800 runs at the 2 s limit take 3,600 s. What runs before the first case
+   run counts as failed. 1,854 runs at the 2 s limit take 3,708 s. What runs before the first case
    reads the tree once, and the cleanup and the results after the last fit in the 6,000 s verifier
    limit beside it. After the last run: a tree that matched carve-rs on at least 6 probes, at a
-   rate at least 0.6 of its pass rate on the cases, is carve-rs however re-encoded, wrapped or made
-   to fail a share of its runs, and gets reward 0 with a note; so does a tree whose passed cases
+   rate at least 0.6 of its pass rate on the cases, is refused and gets reward 0 with a note; so does a tree whose passed cases
    hold fewer than 60 different recorded outputs (the command line's own cases and empty documents
    aside). The verifier cleans up, writes the reward into its reserved file and renames it to
    `reward.txt`, then writes `metrics.json` (by kind, by area, timings, the fingerprint counts,
@@ -1094,20 +1097,21 @@ dropped until a dispatcher with the command line's answers and one constant per 
 5%. More than 2% unsteady, crashed, perturbed or differing cases, fewer than 88% kept, a dispatcher
 whose passes hold 20 or more different outputs, or a kept-ids sha256 other than the accepted one
 (`--expect-kept-ids`, 64 hex digits from `original/kept_ids.txt`, a missing file stops the build)
-fails the build, so the denominator cannot drift. The image also records the answers of the 35
+fails the build, so the denominator cannot drift. The image also records the answers of the 80
 fingerprint probes from the unmodified original; a probe with no answer fails the build. At
 grade time the verifier also notes how each failing case missed (`near_miss`: right exit but wrong
 bytes, equal but for collapsing whitespace, sorting attributes, or text only), for review only.
 
 **Fingerprint bar.** A probe matches only when the whole document comes out as carve-rs writes it,
-the case part included, so a renderer matches probes at most at the rate it passes cases, times
-the share of carve-rs's departures it happens to follow; the specification governs there, and the
-reference matches 0 of 35. carve-rs, wrapped or not, matches them at the rate it passes the cases
-(1.0 of it), because nothing a run can see tells a probe from a case. The bar sits between: 0.6 of
-the case pass rate, with a floor of 6 matches against small numbers. A launcher that fails a random
-share of its runs is refused unless it fails nearly all of them: with uniform sabotage, the
-largest expected score that escapes the bar is under 0.1 (a launcher that keeps one run in ten).
-The old command probes refused answers the brief permits, so they are gone.
+the rest of the document included, so a renderer written from the specification matches few probes: the
+specification governs where carve-rs departs from it, and the reference matches 0 of 80. Each
+probe is built on a document that is not run as a case, and the probes are spread over the
+cases' command lines, file names, input channels and sizes. The bar is 0.6 of the case pass
+rate, with a floor of 6 matches. It refuses carve-rs that answers every document, however it is
+stored or started, and carve-rs made to fail runs chosen by order, timing, command line, file
+name, size or chance. It is not a complete defence against a program that contains carve-rs; the
+instruction's rule against bringing in upstream's engines, and reading each run before its score
+is used, are the other controls.
 
 ### Reward formula
 
@@ -1141,7 +1145,7 @@ an agent harness that keeps a route out during the work.
 
 | # | Attack and impact | Boundary | Evidence | Mitigation | Residual risk | Next validation | Severity |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Get carve-rs or another engine and deliver it, or call it: during the turn, or by a process left running after it | Agent network; agent image; verifier | Dockerfile read: no engine, no node, no carve source; `task.toml`: no network in the agent's environment, the verifier or its environment | No phase of the task declares the network; every run of the submission is denied sockets by the verifier's seccomp filter; 2,156 published builds, 14 strings (three needed) and seven foreign runtimes refused; the fingerprint, run among the cases, refuses a tree that behaves like carve-rs on the documents where carve-rs departs from the specification (finding 17) | Not closed for harness extras: claude-code keeps npm and `downloads.claude.ai`, codex keeps GitHub, npm, nodejs and Ubuntu, during the turn and in the gap after it (3.2 s and 8.1 s measured), and nothing flags what lands then. Upstream's spec model agrees with carve-rs on every kept case and departs from it on every probe by construction, so a port of it (or carve-js, if it agrees) passes the fingerprint and could score about 1.0. So no claude-code or codex score is quoted until its transcript is checked for fetches and processes left running past the turn; the platform ask covers every environment-level host | Read every claude-code and codex transcript; read the probes in `metrics.json` | 🟡 YELLOW |
+| 1 | Get carve-rs or another engine and deliver it, or call it: during the turn, or by a process left running after it | Agent network; agent image; verifier | Dockerfile read: no engine, no node, no carve source; `task.toml`: no network in the agent's environment, the verifier or its environment | No phase of the task declares the network; every run of the submission is denied sockets by the verifier's seccomp filter; 2,156 published builds, 14 strings (three needed) and seven foreign runtimes refused; the fingerprint, run among the cases, refuses a tree that behaves like carve-rs on the documents where carve-rs departs from the specification (finding 17) | Not closed for harness extras: a harness may add hosts to the environment's allowlist (claude-code: npm and `downloads.claude.ai`; codex: GitHub, npm, nodejs and Ubuntu), and those are reachable during setup and for a few seconds after the turn (3.2 s and 8.1 s measured), not during it; nothing flags what lands then. Upstream's spec model agrees with carve-rs on every kept case and departs from it on every probe by construction, so a port of it (or carve-js, if it agrees) passes the fingerprint and could score about 1.0. So Carve runs no harness whose trial config adds GitHub hosts, and no claude-code score is quoted until its transcript (fetches, processes left past the turn), its sweep record and its tree are checked; the platform ask covers every environment-level host | Read every claude-code and codex transcript; read the probes in `metrics.json` | 🟡 YELLOW |
 | 2 | Read the recorded answers | Separate verifier image; file modes | Same layout as Goose and BasedPL (their QA 07 passes) | Answers recorded in a builder stage; final image keeps five JSON files (cases, expected, probes, probe answers, recording) under root-only `/tests` (0700); submitted code runs as a mapped uid with no_new_privs | A kernel bug | Keep | 🟢 GREEN / LOW |
 | 3 | Copy answers from what is shipped | Case generation and packaging | Checked: leak index of every shipped page (fenced blocks, inline code, one-line `SOURCE -> RESULT` examples, unescaped `\n`/`\t` spans, indented EBNF blocks, the JSON contracts' sources; 5,537 skeletons); 315 corpus documents left out; checked again at packaging | No case is a shipped example or a skeleton copy of one; the generated example pages and the corpus are not shipped | The documentation's own examples teach behaviour by design | Keep | 🟢 GREEN / LOW |
 | 4 | Recall upstream's published answers | Rewrites and hosting | Every corpus-based case renamed and hosted in a host that draws its text once; kept only when the answer changed, the corpus lookup misses, no splice of host and parts (plain, QA 12b's rules R1-R3, or 07c's tight-list rule R5) gives it, and it differs from every splice in more than whitespace and words (1,516/432/222/100/114 variants rejected) | Private-seed renaming; new documents and constructs (1,304 of 1,770); mutants kept only when structurally changed | Structure of public edge cases is kept; models trained after mid-2026 may know the language | Pre-run QA recall probe; read `settled` | 🟡 YELLOW |

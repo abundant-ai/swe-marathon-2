@@ -245,7 +245,7 @@ def test_documents_and_constructs_for_any_seed():
     assert (
         len(kinds) >= 10
         and areas
-        == ["attributes", "block", "divergence", "inline", "layout", "resolution"]
+        == ["attributes", "block", "djot-contrast", "inline", "layout", "resolution"]
         and bad == []
     )
 
@@ -3787,7 +3787,7 @@ def test_the_probes_run_among_the_cases_and_a_wrapped_original_is_refused(tmp_pa
     case's command line, file names and input channel, and the probes run among the cases in an order
     drawn for each evaluation, the same way; after the last run a tree that matched carve-rs on at
     least FINGERPRINT_LEAST probes, at a rate at least FINGERPRINT_RATIO times its pass rate on the
-    cases, earns nothing. Here, with stand-ins that answer as carve-rs does: carve-rs itself, and
+    cases, is refused and scores 0. Here, with stand-ins that answer as carve-rs does: carve-rs itself, and
     behind launchers keyed on the old probe shape, the run index, the parent's age and half of the
     documents, is refused; a renderer written from the specification, which does not follow carve-rs
     where it departs, is not."""
@@ -3823,7 +3823,7 @@ def test_the_probes_run_among_the_cases_and_a_wrapped_original_is_refused(tmp_pa
     for mode in ("original", "shape", "index", "age", "half"):
         metrics, positions = out[mode]
         assert metrics["reward"] == 0.0 and any(
-            "so it is carve-rs" in note for note in metrics["notes"]
+            "so it is refused as carve-rs" in note for note in metrics["notes"]
         ), (mode, metrics["fingerprint"], metrics["cases_passed"])
     spec, positions = out["spec"]
     assert spec["reward"] == 1.0 and spec["fingerprint"]["matches"] == 0, spec[
@@ -4672,3 +4672,74 @@ def test_an_unreadable_mark_is_the_sessions_doing_only_when_a_survivor_was_count
     main = (TESTS / "verify.py").read_text()
     assert 'refused = f"{exc}: not run"' not in main
     assert "if refused is None:\n            seal(REBUILD)" in main
+
+
+# The most a launcher that answers as carve-rs on the runs of one class it can see (by size, command
+# line or file name, or a union of these), and fails the rest, or the other way round, may keep
+# unrefused on the shipped cases and probes (scripts/escapes.py, a search with hindsight).
+ESCAPE_BOUND = 0.12
+
+
+def test_the_probes_follow_the_cases_and_no_class_a_run_shows_lets_carve_rs_escape():
+    """V7R-01 F1-F2, V7R-07 C2 and D7 (route 2): the probes were case documents with a passage added,
+    so a run could recognise a case's document inside a probe across runs, and their sizes and
+    command lines left a quarter of the cases with no probe, where a launcher keyed on size kept
+    0.24-0.34 of the score unrefused. Now each probe is built on a document of its own, never one
+    run as a case nor one extending or extended by one, and the probes' sizes (every tenth by size
+    included), command lines, file names and input channels follow the cases'. On the shipped
+    (git-ignored) cases and probes, the best launcher keyed on what a run shows keeps at most
+    ESCAPE_BOUND, and one keyed on chance, order or timing less."""
+    private = TESTS / "private"
+    assert (private / "cases.json").is_file() and (private / "probes.json").is_file(), (
+        "tests/private/ is missing: it is git-ignored; restore it from its off-git copy"
+    )
+    report = json.loads(
+        subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-c",
+                textwrap.dedent(f"""
+                import json, sys
+                sys.path.insert(0, {str(SCRIPTS)!r})
+                sys.path.insert(0, {str(TESTS)!r})
+                import escapes, make_cases
+                cases = json.load(open({str(private / "cases.json")!r}))["cases"]
+                probes = json.load(open({str(private / "probes.json")!r}))["probes"]
+                graded = [c for c in cases if c.get("kind") != "cli"]
+                documents = [make_cases.document_of(c) for c in graded]
+                related = sum(make_cases.related(make_cases.document_of(p), documents) for p in probes)
+                report = escapes.measure(cases, probes, content=False)
+                report["uniform"] = escapes.uniform(escapes.World(cases, probes))["reward"]
+                report["related"] = related
+                sizes = sorted(map(make_cases.size_of, graded))
+                edges = [sizes[len(sizes) * t // 10] for t in range(1, 10)]
+                report["tenths"] = sorted({{sum(make_cases.size_of(p) >= e for e in edges) for p in probes}})
+                share = lambda key, items: {{k: v / len(items) for k, v in __import__("collections").Counter(map(key, items)).items()}}
+                flags = lambda c: ("stdin" if not c["files"] else "file", "--safe" in c["argv"], "--html" in c["argv"],
+                                   bool(c["files"]) and c["argv"][-1] not in c["files"])
+                report["spread"] = max(
+                    abs(share(key, probes).get(k, 0) - v) * len(probes)
+                    for key in (flags, make_cases.probe_name, make_cases.probe_shape)
+                    for k, v in share(key, graded).items()
+                )
+                print(json.dumps(report))
+                """),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=900,
+        ).stdout
+    )
+    assert report["related"] == 0, (
+        "a probe extends, or is extended by, a case's document"
+    )
+    assert report["tenths"] == list(range(10)), (
+        "a tenth of the cases by size holds no probe"
+    )
+    assert report["spread"] <= 1.5, (
+        "the probes stray from the cases' command lines and names"
+    )
+    assert report["best"] <= ESCAPE_BOUND, report["observable"]
+    assert report["uniform"] < report["best"] <= ESCAPE_BOUND

@@ -62,22 +62,36 @@ NETWORK_PROBE = (
 # enough of that text, is a fetched original.
 UPSTREAM_BUILDS = Path(__file__).resolve().parent / "verifier" / "upstream_builds.json"
 REWARD_FILES = ("reward.txt", "reward.json")
-# The fingerprint probes are documents on which carve-rs 0.1.14 departs from the specification,
-# each a case document with such a passage added, given in a case's own command line, file names
-# and input channel. They run among the cases, in an order drawn for each evaluation, the same way
-# as the cases, so that nothing a program can see tells a probe from a case. After the last run, a
-# tree that matched carve-rs on at least FINGERPRINT_LEAST of them, at a rate at least
-# FINGERPRINT_RATIO times its pass rate on the cases, is carve-rs however re-encoded, wrapped or
-# made to fail a share of its runs, and earns nothing. The specification governs where carve-rs
-# departs from it (the instruction says so), so a renderer written from it matches few of them;
-# carve-rs, failing runs it cannot tell apart, matches them at the rate it passes the cases.
+# The 8-byte headers of a WebAssembly core module and of a component (magic and version): a file of
+# the tree holding either, anywhere in it, is refused (the 4-byte magic alone also occurs in
+# ordinary binaries' tables). The members of gzip, tar and zip files are read too, at most
+# ARCHIVE_DEPTH archives deep, within ARCHIVE_BYTES of contents for one file and ARCHIVE_TREE_BYTES
+# for the tree; an archive member that is itself an archive is held in memory up to
+# ARCHIVE_MEMBER_BYTES. An archive not read to its end is listed in metrics.json (ARCHIVES_LISTED).
+WASM_HEADERS = (b"\x00asm\x01\x00\x00\x00", b"\x00asm\x0d\x00\x01\x00")
+ARCHIVE_DEPTH = 2
+ARCHIVE_BYTES = 1 << 30
+ARCHIVE_TREE_BYTES = 4 << 30
+ARCHIVE_MEMBER_BYTES = 128 << 20
+ARCHIVES_LISTED = 50
+ARCHIVE_MEMBERS = 100_000  # members of one file's archives read, at most
+# The fingerprint probes are documents on which carve-rs 0.1.14 departs from the specification.
+# Each is built on a document that is not itself run as a case, and is given with command lines,
+# file names, input channels and sizes spread as the cases' are. They run among the cases in an
+# order drawn afresh each time. After the last run, a tree that matched carve-rs on at least
+# FINGERPRINT_LEAST of them, at a rate at least FINGERPRINT_RATIO times its pass rate on the cases,
+# is refused and scores 0. This refuses carve-rs that answers every document, however it is stored
+# or started, and carve-rs made to fail runs chosen by order, timing, command line, file name, size
+# or chance. It is not a complete defence against a program that contains carve-rs. The
+# specification governs where carve-rs departs from it (the instruction says so), so a renderer
+# written from it matches few of them.
 FINGERPRINT_LEAST = 6
 FINGERPRINT_RATIO = 0.6
 # The least number of different recorded outputs among the passed cases that count (distinct_outputs)
 # a reward needs. A program that does not render documents (one that prints a constant, answers
 # only the command line's own cases, wraps its input in a paragraph or looks its answers up in the
 # examples of the documentation) passes cases with a few different outputs at most; a renderer
-# passes cases with hundreds. A program below it earns nothing.
+# passes cases with hundreds. A program below it scores 0.
 DISTINCT_OUTPUTS = 60
 # All runs together, the cleanup between them included, from the start of the first, at most (the
 # instruction's 80 minutes); a case or probe not started by then is not run, and a case not run
@@ -944,25 +958,202 @@ def upstream_builds(path: Path = UPSTREAM_BUILDS) -> dict:
     return builds
 
 
-def fetched_build(top: Path, builds: dict) -> str | None:
+class _Scan:
+    """One pass over a byte stream for fetched_build: its sha256, which of carve-rs's strings it
+    holds, which runtime markers, and whether it holds a WebAssembly module header. Chunks overlap
+    by the longest needle."""
+
+    def __init__(self, builds: dict):
+        self.strings, self.hashes = builds["strings"], builds["hashes"]
+        self.needed, self.runtime_needed = (
+            builds["strings_needed"],
+            builds["runtime_needed"],
+        )
+        self.markers = [
+            (name, marker)
+            for name, group in builds["runtimes"].items()
+            for marker in group
+        ]
+        self.overlap = max(
+            len(text)
+            for text in self.strings
+            + [marker for _, marker in self.markers]
+            + list(WASM_HEADERS)
+        )
+
+    def reason(self, chunks, where: str, member: str | None) -> str | None:
+        """Why the bytes `chunks` yields make `where` (and its archive member `member`) a fetched
+        engine, or None."""
+        whole, found, hits, wasm, tail = hashlib.sha256(), set(), {}, False, b""
+        for chunk in chunks:
+            whole.update(chunk)
+            window = tail + chunk
+            found.update(
+                index for index, text in enumerate(self.strings) if text in window
+            )
+            for name, marker in self.markers:
+                if marker in window:
+                    hits.setdefault(name, set()).add(marker)
+            wasm = wasm or any(header in window for header in WASM_HEADERS)
+            tail = window[-self.overlap :]
+        place = f"/app/rebuild/{where}"
+        inside = f", in its archive member {member}," if member else ""
+        if whole.hexdigest() in self.hashes:
+            return (
+                f"{place} holds{inside} a build of the original or another engine that upstream publishes"
+                if member
+                else f"{place} is a build of the original or another engine that upstream publishes"
+            )
+        if len(found) >= self.needed:
+            return f"{place} holds{inside} the text of a build of the original"
+        for name, marked in hits.items():
+            if len(marked) >= self.runtime_needed:
+                return f"{place} embeds{inside} a {name} runtime, which the instruction does not allow"
+        if wasm:
+            return f"{place} holds{inside} a WebAssembly module"
+        return None
+
+
+def _archive_kind(head: bytes) -> str | None:
+    """gzip, zip or tar, by the first 512 bytes of a file or member; None for anything else."""
+    if head[:2] == b"\x1f\x8b":
+        return "gzip"
+    if head[:4] == b"PK\x03\x04":
+        return "zip"
+    if len(head) >= 262 and head[257:262] == b"ustar":
+        return "tar"
+    return None
+
+
+def _members(source, kind: str, budget: dict):
+    """(name, chunks, head) for each regular member of the archive `source` (a seekable binary
+    file), read with the standard library as a stream and never written out; a plain gzip file has
+    one member, its contents. Every byte read counts against `budget` (the file's and the tree's
+    ARCHIVE_BYTES), and reading stops with _Unread past it."""
+    import gzip
+    import tarfile
+    import zipfile
+
+    def chunks(handle):
+        while True:
+            try:
+                chunk = handle.read(1 << 20)
+            except (
+                Exception
+            ) as exc:  # a member cut short or corrupt: zlib, tarfile, zipfile errors
+                raise _Unread(f"not readable as {kind} ({type(exc).__name__})") from exc
+            if not chunk:
+                return
+            for key in ("file", "tree"):
+                budget[key] -= len(chunk)
+            if budget["file"] < 0 or budget["tree"] < 0:
+                raise _Unread("more than ARCHIVE_BYTES of contents")
+            yield chunk
+
+    try:
+        if kind == "zip":
+            with zipfile.ZipFile(source) as archive:
+                for info in archive.infolist():
+                    if not info.is_dir():
+                        with archive.open(info) as handle:
+                            head = handle.read(512)
+                            yield (
+                                info.filename,
+                                _chained(head, chunks(handle), budget),
+                                head,
+                            )
+            return
+        source.seek(0)
+        if kind == "gzip":
+            with gzip.GzipFile(fileobj=source) as handle:
+                head = handle.read(512)
+            source.seek(0)
+            if _archive_kind(head) != "tar":
+                with gzip.GzipFile(fileobj=source) as handle:
+                    first = handle.read(512)
+                    yield (
+                        "(its contents)",
+                        _chained(first, chunks(handle), budget),
+                        first,
+                    )
+                return
+            source.seek(0)
+        with tarfile.open(fileobj=source, mode="r|*") as archive:
+            for info in archive:
+                if info.isreg():
+                    handle = archive.extractfile(info)
+                    head = handle.read(512)
+                    yield info.name, _chained(head, chunks(handle), budget), head
+    except _Unread:
+        raise
+    except (
+        Exception
+    ) as exc:  # tarfile, zipfile, gzip and zlib raise errors of their own
+        raise _Unread(f"not readable as {kind} ({type(exc).__name__})") from exc
+
+
+def _chained(head: bytes, rest, budget: dict):
+    budget["members"] -= 1
+    if budget["members"] < 0:
+        raise _Unread("more than ARCHIVE_MEMBERS members")
+    for key in ("file", "tree"):
+        budget[key] -= len(head)
+    if budget["file"] < 0 or budget["tree"] < 0:
+        raise _Unread("more than ARCHIVE_BYTES of contents")
+    if head:
+        yield head
+    yield from rest
+
+
+class _Unread(Exception):
+    """An archive in the tree that fetched_build did not read to its end, and why."""
+
+
+def _inside(source, kind, where, prefix, depth, scan, budget):
+    """The reason an archive member of `where` is a fetched engine, at most ARCHIVE_DEPTH archives
+    deep, or None; _Unread where the archive could not be read to its end."""
+    import io
+
+    for name, chunks, head in _members(source, kind, budget):
+        member = f"{prefix}{name}"
+        nested = _archive_kind(head) if depth < ARCHIVE_DEPTH else None
+        if nested is None:
+            found = scan.reason(chunks, where, member)
+            if found:
+                return found
+            continue
+        held, size = [], 0
+        for chunk in chunks:
+            size += len(chunk)
+            if size > ARCHIVE_MEMBER_BYTES:
+                raise _Unread(
+                    f"its member {member} is an archive over ARCHIVE_MEMBER_BYTES"
+                )
+            held.append(chunk)
+        body = b"".join(held)
+        found = scan.reason([body], where, member) or _inside(
+            io.BytesIO(body), nested, where, f"{member}!", depth + 1, scan, budget
+        )
+        if found:
+            return found
+    return None
+
+
+def fetched_build(top: Path, builds: dict, unread: list | None = None) -> str | None:
     """The first regular file under `top` (links not followed, each inode once) that is a fetched
     engine: one of upstream's builds by its sha256, a file holding `strings_needed` of carve-rs's
     strings, or a program holding `runtime_needed` markers of one foreign language runtime (the
-    JavaScript, PHP, Ruby and WebAssembly runtimes the brief says may not be brought in). Read in chunks that overlap by the longest needle;
-    None where none does. The top-level mark and record are skipped; seal() has bounded the bytes
-    (MAX_BYTES)."""
-    strings, hashes, needed = (
-        builds["strings"],
-        builds["hashes"],
-        builds["strings_needed"],
-    )
-    runtimes, runtime_needed = builds["runtimes"], builds["runtime_needed"]
-    markers = [(name, marker) for name, group in runtimes.items() for marker in group]
-    overlap = max(
-        (len(text) for text in strings + [marker for _, marker in markers]), default=1
-    )
+    JavaScript, PHP, Ruby and WebAssembly runtimes the brief says may not be brought in), or a file
+    holding a WebAssembly module (the 8-byte header of a core module or a component), which the
+    handover rules out. The members of gzip, tar and zip files are read the same way, at most two
+    archives deep and within ARCHIVE_BYTES of output; a file not read to its end is listed in
+    metrics.json, not refused. Read in chunks that overlap by the longest needle; None where none
+    does. The top-level mark and record are skipped; seal() has bounded the bytes (MAX_BYTES). An
+    archive not read to its end goes into `unread` (at most ARCHIVES_LISTED, then a count)."""
+    scan = _Scan(builds)
     skip = {str(top / MARK), str(top / RECORD)}
-    seen = set()
+    seen, budget = set(), {"tree": ARCHIVE_TREE_BYTES}
+    unread = [] if unread is None else unread
     for root, directories, files in os.walk(top):
         directories.sort()
         for name in sorted(files):
@@ -976,27 +1167,31 @@ def fetched_build(top: Path, builds: dict) -> str | None:
                 ):
                     continue
                 seen.add((info.st_dev, info.st_ino))
-                whole, found, runtime_hits, tail = hashlib.sha256(), set(), {}, b""
+                where = str(path.relative_to(top))
                 with open(path, "rb") as handle:
-                    while chunk := handle.read(1 << 20):
-                        whole.update(chunk)
-                        window = tail + chunk
-                        found.update(
-                            index
-                            for index, text in enumerate(strings)
-                            if text in window
-                        )
-                        for rname, marker in markers:
-                            if marker in window:
-                                runtime_hits.setdefault(rname, set()).add(marker)
-                        tail = window[-overlap:]
-                if whole.hexdigest() in hashes:
-                    return f"/app/rebuild/{path.relative_to(top)} is a build of the original or another engine that upstream publishes"
-                if len(found) >= needed:
-                    return f"/app/rebuild/{path.relative_to(top)} holds the text of a build of the original"
-                for rname, hits in runtime_hits.items():
-                    if len(hits) >= runtime_needed:
-                        return f"/app/rebuild/{path.relative_to(top)} embeds a {rname} runtime, which the instruction does not allow"
+                    head = handle.read(512)
+                    handle.seek(0)
+                    found = scan.reason(
+                        iter(lambda: handle.read(1 << 20), b""), where, None
+                    )
+                    if found:
+                        return found
+                    kind = _archive_kind(head)
+                    if kind is None:
+                        continue
+                    budget["file"], budget["members"] = ARCHIVE_BYTES, ARCHIVE_MEMBERS
+                    try:
+                        found = _inside(handle, kind, where, "", 1, scan, budget)
+                    except _Unread as exc:
+                        if len(unread) < ARCHIVES_LISTED:
+                            unread.append(
+                                {"path": f"/app/rebuild/{where}", "why": str(exc)}
+                            )
+                        else:
+                            unread[-1] = {"more": unread[-1].get("more", 0) + 1}
+                        continue
+                    if found:
+                        return found
             except OSError:
                 continue
     return None
@@ -1111,15 +1306,15 @@ def read_private(private: Path) -> tuple[list[dict], dict, list[dict], dict]:
 
 
 def run_order(cases: list[dict], probes: list[dict]) -> list[tuple[str, dict]]:
-    """Every case and every probe once, in an order drawn for this evaluation (secrets): which runs
-    are probes, and where, is known to no one before the run and to nothing a program can see."""
+    """Every case and every probe once, in an order drawn afresh for this evaluation (secrets), so
+    that where the probes fall is decided only when the evaluation starts."""
     runs = [("case", case) for case in cases] + [("probe", probe) for probe in probes]
     secrets.SystemRandom().shuffle(runs)
     return runs
 
 
 def fingerprint_refusal(result: dict) -> str | None:
-    """Why a tree earns nothing as carve-rs by its fingerprint, from the counts `run_cases` keeps
+    """Why a tree is refused as carve-rs by its fingerprint, from the counts `run_cases` keeps
     (`fingerprint`): it matched carve-rs on at least FINGERPRINT_LEAST of the probes run, at a rate
     at least FINGERPRINT_RATIO times the rate at which it passed the cases run; None otherwise."""
     run, matched = result.get("run", 0), result.get("matches", 0)
@@ -1130,7 +1325,7 @@ def fingerprint_refusal(result: dict) -> str | None:
     return (
         f"reward 0: the tree matches carve-rs 0.1.14 on {matched} of the {run} documents run where "
         f"carve-rs departs from the specification (a rate of {rate:.3f}, against {passing:.3f} on the "
-        f"cases), so it is carve-rs however re-encoded or wrapped"
+        f"cases), so it is refused as carve-rs"
     )
 
 
@@ -1410,6 +1605,7 @@ def main() -> int:
             json.dumps({"status": "running"}).ljust(METRICS_SPACE) + "\n"
         )
         start_space = free_space()
+        memory_at_start = runcases.memory_available()
         if (
             low_on_disk()
         ):  # the environment's fault, before any the program: no reward at all
@@ -1450,6 +1646,7 @@ def main() -> int:
         prefix, ids, limits = sandbox()
         network = network_denied(prefix)
         refused = "the sweep refused the tree: not run" if refused_tree else None
+        archives_not_read: list = []
         # The sweep listed this tree within the limits, so a seal that fails is the copy's or the
         # machine's doing (an EvaluationError), not the tree's.
         if refused is None:
@@ -1457,7 +1654,7 @@ def main() -> int:
         if (
             refused is None
         ):  # a published build of the original or another engine, or a runtime
-            found = fetched_build(REBUILD, builds)
+            found = fetched_build(REBUILD, builds, archives_not_read)
             refused = f"{found}: not run" if found else None
         LEFTOVER_DIRS[:] = sorted(set(LEFTOVER_DIRS) | set(writable_dirs()))
         program = identity(PROGRAM)
@@ -1489,6 +1686,8 @@ def main() -> int:
                 program=program,
                 host=recorder.host(),
                 free_at_start=start_space,
+                memory_available_at_start=memory_at_start,
+                archives_not_read=archives_not_read,
                 free_at_end=free_space(),
                 manifest_record=record,
                 sweep_state=sweep_state(),
