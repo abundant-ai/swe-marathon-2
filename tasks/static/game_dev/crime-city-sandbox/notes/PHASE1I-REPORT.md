@@ -154,6 +154,22 @@ playtests still have no template: those are drawn before release (open).
        catalog row `alert.patrol`, R).
      - The reference adds car patrols and runs the play; its release-only template is drawn
        with the other template-less ones (open).
+     - **The first movement rule was mine, not the GDD's, and was wrong (`6d953af7`).** "At least
+       100 m in any minute" failed the reference's patrol cars at 99.1 m because they obeyed long
+       red lights (downtown's longest red is 60 s, at j_34<e_33_34, on a 75 s cycle).
+       - The rule is re-derived from chapter 7's own terms. A patrol car may stand still for any
+         length where chapter 7 has a driver stand: before a stop line at red or amber (TR-5) or
+         at an all-way stop (TR-6), behind a vehicle or person ahead in its lane (TR-10, TR-12),
+         or giving way in a junction's box. Anywhere else it may stand for at most 10 s.
+       - No threshold depends on the signal timings, so a car obeying the signals passes on any
+         plan. The derivation is in the AR-4 coverage row.
+       - The reference's preference for unsignalled lanes, added to pass the old rule, is reverted:
+         the GDD says nothing about lane choice, and the check must not need it. The patrol play
+         is run on the reference as committed, and on a variant with a single patrol car riding
+         through signalled junctions, to show the check passes both (open).
+     - The reference's walker speed cap (no walker moves more than 1.3 times its pace from one
+       tick to the next) fixes crowd displacements that predate module 7. Everything it touches
+       is rerun.
 
 ## 5. Still to do (open)
 
