@@ -168,6 +168,7 @@ def cua() -> float:
 
 def main() -> int:
     OUTPUT.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(OUTPUT, 0o700)  # a pre-mounted /logs/verifier keeps its 0755 otherwise
     for name in ("reward.json", "reward.txt", "metrics.json"):
         (OUTPUT / name).unlink(missing_ok=True)
     RESERVE.write_bytes(b" " * 4096)

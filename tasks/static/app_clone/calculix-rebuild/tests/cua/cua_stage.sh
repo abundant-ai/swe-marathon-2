@@ -13,7 +13,7 @@
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 UX=/logs/verifier/ux
-mkdir -p "$UX"
+mkdir -p "$UX" && chmod 700 "$UX"   # holds the rubric trajectory; root only
 rm -rf /cua && mkdir -p /cua/models /cua/sub /cua/ref /cua/home-sub /cua/home-ref /cua/bin
 cp /data/examples/result.frd /data/examples/geometry.fbd /cua/models/
 cp /cua/models/* /cua/sub/; cp /cua/models/* /cua/ref/
