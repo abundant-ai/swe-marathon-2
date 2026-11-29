@@ -98,7 +98,8 @@ entry and about 32 MB besides).
   `LANG` and `LC_ALL` set to `C.UTF-8`, `TERM=dumb`, `NO_COLOR=1`, `HOME` and `TMPDIR`; its
   standard input and output are pipes, never a terminal, and its standard error is discarded. The
   sandbox limits the main thread's stack to 8 MiB and allows at most 512 processes and threads,
-  1,024 open files per process, files of at most 256 MiB and no core files.
+  1,024 open files per process, files of at most 256 MiB and no core files; it runs 64-bit
+  programs only (a build for 32-bit x86 or x32 can make no system call there).
 - Each run finishes within 2 seconds, which is what our build gives one page, writes at most 1 MB
   (1,000,000 bytes) to standard output, uses at most 4 GiB of memory (pipe buffers and other
   memory held for it included), and adds at most 1 GiB and 100,000 files, directories and links

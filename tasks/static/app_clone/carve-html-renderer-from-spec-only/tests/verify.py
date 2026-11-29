@@ -903,6 +903,11 @@ def manifest_record(top: Path) -> dict:
             flags.append(
                 f"{left_behind.get('entries')} entries in /logs/artifacts were set aside before the copy"
             )
+        if left_behind.get("left"):
+            flags.append(
+                f"{left_behind.get('left')} entries were still in /logs/artifacts after its removal "
+                f"(the deepest {left_behind.get('left_depth')} levels down): the platform copied them"
+            )
         summary["flags"] = flags
         return summary
     except Exception as exc:  # noqa: BLE001 - Handle failures at the task boundary.

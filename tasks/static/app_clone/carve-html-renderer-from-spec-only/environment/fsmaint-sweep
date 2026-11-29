@@ -242,8 +242,10 @@ printf '{"free_kib_before": "%s", "free_kib_after": "%s"}\n' "$before" "$after" 
 timeout 60 /usr/bin/python3 -I - /logs/artifacts "$STATE" <<'EOF'
 """Move aside what the session left in /logs/artifacts: the directory is renamed whole into the
 state directory named second, where it stays, and an empty one with its owner and mode takes its
-place; where that rename is refused, every entry in it is removed instead. How many entries it held
-(counted up to 1,000,000) and what became of them go to logs-artifacts.json in the state directory."""
+place; where that rename is refused (a mount point), every entry in it is removed instead, and what
+is still there after that (entries, up to 1,000,000, and how deep the deepest lies) is counted. How
+many entries it held (counted up to 1,000,000) and what became of them go to logs-artifacts.json in
+the state directory."""
 import json
 import os
 import stat
@@ -251,7 +253,7 @@ import subprocess
 import sys
 
 TARGET, STATE = sys.argv[1], sys.argv[2]
-report = {"path": TARGET, "entries": 0, "moved_to": None, "emptied": None}
+report = {"path": TARGET, "entries": 0, "moved_to": None, "emptied": None, "left": 0, "left_depth": 0}
 try:
     info = os.lstat(TARGET)
 except OSError:
@@ -277,6 +279,13 @@ if report["entries"]:
             report["emptied"] = done.returncode == 0 and not os.listdir(TARGET)
         except (OSError, subprocess.SubprocessError) as exc:
             report["emptied"] = f"it could not be emptied ({exc.__class__.__name__})"
+        if report["emptied"] is not True:
+            for folder, folders, files in os.walk(TARGET):
+                depth = folder[len(TARGET):].count(os.sep)
+                report["left"] += len(folders) + len(files)
+                report["left_depth"] = max(report["left_depth"], depth + 1)
+                if report["left"] >= 1_000_000:
+                    break
     if report["moved_to"]:
         try:
             os.mkdir(TARGET)
