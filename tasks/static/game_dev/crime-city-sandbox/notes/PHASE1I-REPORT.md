@@ -98,7 +98,25 @@ Private `2a22f53` (`tools/build_alert_templates.py`): `alert.unwitnessed.alone` 
 They join the manifest once proven on the reference with module 7 (open). Ten hidden-only
 playtests still have no template: those are drawn before release (open).
 
-## 4. Still to do (open)
+## 4. The alert kit's reviews and fixes (2026-11-29)
+
+- The reference runs found three kit defects:
+  - `alert.box_of` read census boxes in a format the census never sends (`86b3ac2b`); its test
+    shared the mistake;
+  - `alert.on_road` matched against a section's infinite line (`e9c936b3`);
+  - the roadblock playtest observed no bones for its officer (private `ee3a4d2`).
+- An independent review (`harbor-lh/ops/swe-marathon-v2/qa/game/alert-kit-review-2026-11-29.md`)
+  found 9 bugs and 7 suspect spots. All bugs are fixed in the kit (`e85162f5`, `c8acc6f6`). Each
+  suspect is decided against the GDD, either by a kit fix or by GDD wording (AL-8's 2 s dwell and
+  lane start; AL-9's "moving below 1 km/h"), and the reasons are recorded in
+  `alert-kit-review-2026-11-29-RESOLUTION.md` in the same folder. No case's truth changed.
+- Tests: `checks/test_alert_review.py` (19 cases, 17 failing on the old kit) and
+  `checks/test_alert_traces.py` (reduced reference traces, private fixtures); 344 pass.
+- All 63 kept traces were rechecked under the old and new kits: 555 expectations, no verdict
+  changed. The grader run in progress started on the old kit, and its remaining traces are
+  rechecked when it ends (combat helper).
+
+## 5. Still to do (open)
 
 - Every alert playtest (2 shipped, 5 hidden) and the earlier set holding on the reference at its
   final head, including the re-runs of the plays changed above (reference helper).
