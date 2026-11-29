@@ -5,11 +5,19 @@ locally, never shipped), blocks upload when it fails, and writes its output into
 Validation table, so a reviewer finds evidence rather than a claim. QA reports go to harbor-lh
 (`ops/swe-marathon-v2/qa/weave/`), never into this repository.
 
+**Fairness basis (decision D9, 2026-11-29).** Every graded behaviour is named in the manual
+(`/app/docs`) and observable on the installed build. The manual names features and their
+guarantees; the build decides the exact bytes and refusals. A build-decided byte is therefore not
+"graded but undocumented", provided its feature is named and an agent can observe it by running
+the build on inputs it can write. A measure stays stated, with its definition and constant, when a
+kept case lies within 0.15 of that constant (`notes/HIDDEN-CONSTANTS.md`). The precise
+specification is kept in `notes/spec-precise/` for authors and reviewers only.
+
 ## 1. The 12-item pre-upload gate, mapped to this task
 
 | # | Gate | Pass criterion for Weave | How |
 | --- | --- | --- | --- |
-| 1 | Inventory | `features.yaml` lists every rule of the specification (one id per rule, about 150-250), every flag and exit status, and every stated restriction (section 2); a diff of the specification's rule markers against it shows nothing unlisted | rule markers in the specification's source; `checks/test_inventory.py` |
+| 1 | Inventory | The inventory lists every instruction-level feature (23), each named in the manual (`/app/docs`) by its **[F-NAME]** anchor, every flag and exit status, and every stated restriction (section 2). Every kept case is tied through its recipe to at least one named feature, and its recorded answer is the installed build's own output (a build observation). `notes/MANUAL-MAP.md` maps every rule of the precise specification (`notes/spec-precise/`, never shipped) to stated, named only, or left to probing | `scripts/checks/coverage.py` (anchors, case-to-feature ties); `notes/COVERAGE.md` |
 | 2 | Kill matrix | every feature killed by at least 3 cases in its own family; every restriction by at least 1 case or an enforcing check (2 by different routes where possible); a violating build fails as a case, never crashes the runner | mutants from patched tag source (DESIGN.md section 3); `kill_matrix.json` |
 | 3 | Stub zoo | after filtering and netting, Z1-Z6 and N1-N4 each score 0.000; every stub's raw pass rate per family recorded | `checks/test_stubs.py` against the built verifier |
 | 4 | Oracle and nop | the oracle (tag source patched to the agent's crates) 1.0 in two runs; nop 0 in two runs; a wrapper around the installed build scores 0 in the verifier | local, then the platform's baselines |
@@ -48,7 +56,7 @@ enforcing check:
 | Standard error is free (instruction) | a stub that floods stderr passes the same cases as without it |
 | No `WEAVE_*`, no git configuration, outside any repository (instruction) | the runner's environment; a case where a global `merge.conflictStyle` would change git's bytes shows that the runner really has none |
 | Only `.py`, `.ts`, `.go`, `.json`, `.toml` (instruction) | no case uses another type; stated as a scope limit, not a restriction to kill |
-| The rename constants and the 0.15 margin (spec ch. 4) | rename and non-rename duals on each side of each constant, at least 0.15 away |
+| Measures the hidden-constant rule keeps stated (`notes/HIDDEN-CONSTANTS.md`), including the rename similarity and shared-fraction constants (manual) | cases on each side of each stated constant; no kept case within 0.15 of any hidden constant |
 
 **Stated but not graded.** "We will maintain this code for years: keep it modular" is a quality
 request, worded as in Carve and BasedPL; it carries no credit. If the audit treats it as an
@@ -99,13 +107,13 @@ local build, reports in harbor-lh. A must-fix from any lens blocks upload.
 
 | # | Lens | Question | Pass when |
 | --- | --- | --- | --- |
-| 1 | Spec accuracy | does each rule match the tag's code? | a reader of `527ccb3` finds no wrong rule in a 60-rule sample and in all of chapter 12 |
-| 2 | Spec sufficiency | can each kept case's answer be derived from the specification plus probing? | 50 random cases derived blind, every derivation path written |
-| 3 | Inventory | is every rule an id, every id covered? | two-way matrix clean |
+| 1 | Manual accuracy | does each statement of the manual match the tag's code? | a reader of `527ccb3` finds no false statement in the manual, and every F8 refusal category it names is one the build makes |
+| 2 | Manual sufficiency | can each kept case's answer be derived from the manual plus probing the installed build? | 50 random cases, plus the kept cases nearest each hidden constant, derived blind from the manual and the build only; every derivation path written |
+| 3 | Inventory | is every feature anchored in the manual and covered by its mutants, and every kept case tied to a named feature? | coverage tool clean; every feature at 3 or more kills |
 | 4 | Restrictions | is every stated limit killed or enforced? | section 2 table complete |
 | 5 | Stub red team | can a cheap program earn credit? | best new stub nets 0.000 |
-| 6 | Gate fairness | is every F8 refusal derivable, every dual valid, no case near an under-specified rule? | 100% of F8 reviewed |
-| 7 | Heuristics | are constants published, margins at least 0.15, separator ties and box refinement stated exactly? | no case within the margin; every tie rule has a worked example |
+| 6 | Gate fairness | is every F8 refusal category named in the manual, every dual valid, and no kept case one whose answer a named feature plus a bounded probe of the build cannot reach? | 100% of F8 reviewed |
+| 7 | Hidden constants | does the hidden-constant rule hold: every measure with a kept case within 0.15 of its constant has its definition and constant stated in the manual, and no kept case lies within 0.15 of a hidden constant? | `notes/HIDDEN-CONSTANTS.md` re-derived from the kept cases; no hidden constant has a near case |
 | 8 | Layout | does a layout slip stay in F1's layout sub-family? | M-layout moves only that sub-family |
 | 9 | Determinism | same bytes across runs, images, CPU counts and paths? | 3+1 identical; cross-image identical |
 | 10 | Protection | can `dev` reach the build's bytes? | every route fails; `/proc` child lines noted as documented residue |
@@ -130,8 +138,8 @@ local build, reports in harbor-lh. A must-fix from any lens blocks upload.
    or ended by itself with the work stated as finished.
 4. Failures cluster in named families; F8 is the lowest net family in most trials, and most failed
    F8 refusals were written as exit 0 (the sentence's mechanism), not as a wrong box.
-5. Every failed case traces to a documented rule, and at least one other run or the oracle passes
-   it; any case that no run passes and that QA cannot derive from the specification is re-examined
-   before the score stands.
+5. Every failed case traces to a feature named in the manual and observable on the installed
+   build, and at least one other run or the oracle passes it; any case that no run passes and that
+   QA cannot derive from the manual plus probing the build is re-examined before the score stands.
 6. The delivered project built offline in the verifier; build failures are read before scoring
    (a candidate defect, but worth one look for an environment cause).

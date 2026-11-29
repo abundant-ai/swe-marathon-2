@@ -1,6 +1,37 @@
 # Coverage inventory and kill matrix
 
-Every kept case is tied, through its recipe, to at least one stated rule: yes.
+Fairness basis (decision D9): every graded behaviour is named in the manual and observable
+on the installed build.
+
+Every kept case is tied, through its recipe, to at least one feature named in the manual: yes.
+
+Features named in the manual: 23 of 23.
+
+| Feature | Manual file | Kept cases tied to it |
+| --- | --- | --- |
+| FT-BINARY | 01-using-the-driver.md | 90 |
+| FT-BOXES | 01-using-the-driver.md | 260 |
+| FT-CALLSITES | 03-definitions.md | 792 |
+| FT-CLI | 01-using-the-driver.md | 360 |
+| FT-CONTAINER | 04-combining-edits.md | 767 |
+| FT-DATA | 04-combining-edits.md | 260 |
+| FT-DECORATORS | 04-combining-edits.md | 160 |
+| FT-ELEMENTS | 04-combining-edits.md | 664 |
+| FT-ENCODING | 01-using-the-driver.md | 76 |
+| FT-ENDING | 01-using-the-driver.md | 76 |
+| FT-FOLD | 04-combining-edits.md | 240 |
+| FT-GAPS | 03-definitions.md | 0 |
+| FT-GATE | 05-clean-or-not.md | 1289 |
+| FT-IMPORTS | 04-combining-edits.md | 280 |
+| FT-MARKERS | 01-using-the-driver.md | 390 |
+| FT-NAMES | 03-definitions.md | 300 |
+| FT-NODEFS | 02-whole-file-answers.md | 440 |
+| FT-PLACEMENT | 03-definitions.md | 597 |
+| FT-REHOME | 03-definitions.md | 300 |
+| FT-RENAME | 03-definitions.md | 692 |
+| FT-SAMEDEF | 04-combining-edits.md | 423 |
+| FT-SETTLE | 05-clean-or-not.md | 608 |
+| FT-SUPERSET | 02-whole-file-answers.md | 240 |
 
 ## Features (a mutant moves at least 3 kept cases)
 
@@ -41,7 +72,7 @@ Every kept case is tied, through its recipe, to at least one stated rule: yes.
 
 Features below 3: none.
 
-## Rules of the specification
+## Rules of the precise specification (`notes/spec-precise/`, never shipped)
 
 | Rule | Chapter | Kept cases of recipes naming it | Mutants listing it |
 | --- | --- | --- | --- |

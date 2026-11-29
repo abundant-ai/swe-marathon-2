@@ -2,17 +2,18 @@
 
 A clean-room rebuild of `weave-driver` 0.7.1 (Ataraxy Labs, MIT OR Apache-2.0), an entity-level git
 merge driver, for Python, TypeScript, Go, JSON and TOML. The agent gets an execute-only build, our
-written specification and an offline Rust registry with the entity extractor the driver is built
+user-level manual (since decision D9, 2026-11-29; the precise specification it replaced is kept
+in `notes/spec-precise/`, never shipped) and an offline Rust registry with the entity extractor the driver is built
 on (`sem-core` 0.29.0) and `diffy` 0.5.2. It delivers a Rust project whose binary writes the same
 merged file, byte for byte, and exits with the same status. The engine being rebuilt was first
 published between August and October 2026: the v2 matching and placement engine on 2026-08-12,
 and the fail-closed gate, the region rules and the element union in 0.6.0 on 2026-10-19.
 
-**Status: Phase A (design only), on probation.** Nothing has been downloaded, built or run. The task
-becomes the third library-reproduction pick only if a three-day spike passes four checks
-(`notes/SPIKE-PLAN.md`). The first upload will be a single step (flat layout); a two-step chain is
-designed and is adopted only if the spike's measurements meet the judges' conditions
-(`notes/STEPS.md`).
+**Status (2026-11-29): Phase C done; the blind Fable probe saturated the hard tier.** Decision D9
+replaced the specification with a user-level manual and rebased the fairness gates on "named in the
+manual, observable on the build". Three registered probes decide next: Fable 75-90 minutes, which
+can only kill; then Opus with no budget; then a Sonnet-class run. A park is the registered outcome
+of any kill (`notes/PHASE-C-REPORT.md` section 4f). Nothing is uploaded.
 
 ## Where things are
 

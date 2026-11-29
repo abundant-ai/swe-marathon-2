@@ -1,10 +1,16 @@
 """Coverage inventory and kill matrix for the Weave task.
 
-Usage: python3 -I coverage.py ANALYSIS.json CASES.json GENERATOR.py FEATURE_MUTANTS.py SPEC_DIR OUT.md
+Usage: python3 -I coverage.py ANALYSIS.json CASES.json GENERATOR.py FEATURE_MUTANTS.py SPEC_DIR OUT.md MANUAL_DIR
 
-Feature level: each instruction-level feature's mutants and the kept cases they move (pass at 3).
-Rule level: for every rule id defined in the specification, the kept cases of recipes that name
-it, and the mutants that list it.
+Fairness basis (decision D9): every graded behaviour is named in the manual (MANUAL_DIR, shipped as
+/app/docs) and observable on the installed build. So:
+- every instruction-level feature must carry its **[F-NAME]** anchor in the manual;
+- every kept case is tied, through its recipe's rule ids and the feature mutants that list them,
+  to at least one feature, and that feature must be named in the manual; the case's recorded
+  answer is the installed build's own output.
+Feature level: each feature's mutants and the kept cases they move (pass at 3).
+Rule level: for every rule id of the precise specification (SPEC_DIR, kept in notes/ and never
+shipped), the kept cases of recipes that name it, and the mutants that list it.
 """
 
 from __future__ import annotations
@@ -173,6 +179,18 @@ RESTRICTIONS = [
 ]
 
 
+ANCHOR = re.compile(r"\*\*\[F-([A-Z]+)\]\*\*")
+
+
+def manual_anchors(manual_dir: Path) -> dict[str, str]:
+    """Feature id (FT-NAME) -> manual file, for every **[F-NAME]** anchor in the manual."""
+    out = {}
+    for f in sorted(manual_dir.glob("*.md")):
+        for name in ANCHOR.findall(f.read_text(encoding="utf-8")):
+            out.setdefault(f"FT-{name}", f.name)
+    return out
+
+
 def main() -> int:
     """Write the inventory as Markdown and print the totals."""
     analysis = json.loads(Path(sys.argv[1]).read_text())
@@ -186,6 +204,14 @@ def main() -> int:
     rules = spec_rules(Path(sys.argv[5]))
     kept = analysis["kept"]
     kills = analysis["summary"].get("kill_matrix", {})
+    anchors = manual_anchors(Path(sys.argv[7]))
+    features = sorted({m["feature"] for m in fm.MUTANTS.values()})
+    unnamed = [f for f in features if f not in anchors]
+    rule_features = collections.defaultdict(set)
+    for m in fm.MUTANTS.values():
+        for rid in m["rules"]:
+            for tok in expand(rid):
+                rule_features[tok].add(m["feature"])
     # feature level
     feat_rows, feat_kills = [], collections.defaultdict(int)
     for name, m in fm.MUTANTS.items():
@@ -201,6 +227,7 @@ def main() -> int:
         )
     # rule level
     per_rule = collections.Counter()
+    per_feature = collections.Counter()
     untied = collections.Counter()
     for cid in kept:
         recipe = cases[cid].get("recipe", "")
@@ -208,10 +235,13 @@ def main() -> int:
         ids = {r for r in rrules.get(base, ()) if r in rules}
         if variant == "layout":
             ids |= {"LAY-5", "LAY-6"}
-        if not ids:
+        fts = {f for r in ids for f in rule_features.get(r, ())}
+        if not fts or any(f not in anchors for f in fts):
             untied[recipe] += 1
         for rid in ids:
             per_rule[rid] += 1
+        for f in fts:
+            per_feature[f] += 1
     tied = (
         "yes"
         if not untied
@@ -225,7 +255,23 @@ def main() -> int:
     lines = [
         "# Coverage inventory and kill matrix",
         "",
-        f"Every kept case is tied, through its recipe, to at least one stated rule: {tied}.",
+        "Fairness basis (decision D9): every graded behaviour is named in the manual and observable",
+        "on the installed build.",
+        "",
+        (
+            "Every kept case is tied, through its recipe, to at least one feature named in the "
+            f"manual: {tied}."
+        ),
+        "",
+        f"Features named in the manual: {len(features) - len(unnamed)} of {len(features)}"
+        + (f" (missing: {', '.join(unnamed)})." if unnamed else "."),
+        "",
+        "| Feature | Manual file | Kept cases tied to it |",
+        "| --- | --- | --- |",
+        *[
+            f"| {f} | {anchors.get(f, 'MISSING')} | {per_feature.get(f, 0)} |"
+            for f in features
+        ],
         "",
         "## Features (a mutant moves at least 3 kept cases)",
         "",
@@ -240,7 +286,7 @@ def main() -> int:
     short = sorted(f for f, n in feat_kills.items() if n < 3)
     lines += ["", f"Features below 3: {', '.join(short) if short else 'none'}.", ""]
     lines += [
-        "## Rules of the specification",
+        "## Rules of the precise specification (`notes/spec-precise/`, never shipped)",
         "",
         "| Rule | Chapter | Kept cases of recipes naming it | Mutants listing it |",
         "| --- | --- | --- | --- |",
@@ -272,8 +318,9 @@ def main() -> int:
     lines += ["| --- | --- |", *[f"| {a} | {b} |" for a, b in RESTRICTIONS]]
     Path(sys.argv[6]).write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(
-        f"features: {len(feat_kills)} measured, below 3: {short}; rules: {len(rules)}, "
-        f"unexercised: {len(unexercised)}; kept cases not tied to a rule: {sum(untied.values())}"
+        f"features: {len(feat_kills)} measured, below 3: {short}; named in the manual: "
+        f"{len(features) - len(unnamed)} of {len(features)}; rules: {len(rules)}, unexercised: "
+        f"{len(unexercised)}; kept cases not tied to a named feature: {sum(untied.values())}"
     )
     return 0
 

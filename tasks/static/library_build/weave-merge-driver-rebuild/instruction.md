@@ -39,8 +39,9 @@ On a `.py`, `.ts`, `.go`, `.json` or `.toml` path it writes `OUT` and exits:
 - 2 when there is no usable result (an input that cannot be read, is not UTF-8 or is binary), in
   which case it writes nothing.
 
-Nothing of ours reads standard error. The specification describes everything the driver does for
-those files; its chapter 16 lists what ours need not do.
+Nothing of ours reads standard error. Our specification in `/app/docs` is a manual of the
+driver's features for those files, with what ours need not do in `06-out-of-scope.md`; the
+installed build decides the exact bytes and the refusals.
 
 `/app/docs/HANDOVER.md` says how we take `/app/driver` over, build it and run each merge, and
 the limits a merge must keep. Keep `/app/driver` building at all times. When it does all of the
