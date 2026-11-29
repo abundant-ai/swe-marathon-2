@@ -444,6 +444,23 @@ QA: 5 findings, 3 answered as before. Fixed in v12:
 - `check_source_rules.sh` adds two cases: a program linking `libarpack.so.2` is rejected, and a
   program with its own interpreter is inspected without running it (8/8).
 
+**v12** (2026-11-29): oracle **pass**, do-nothing **0.0**. QA: 7 findings, 3 answered as before.
+Fixed in v13:
+- A stripped dynamic program keeps its dynamic symbols, so the `strings` fallback never ran for
+  it. The fallback now runs whenever the static symbol table is empty.
+- Screening fails closed. A `readelf`, `nm` or `strings` error or timeout rejects the build.
+  Fingerprints drop NUL bytes, as compilers do, so a NUL in front of a copied file no longer hides
+  it. The built-tree scan reads every non-native file and rejects files over 1 GiB, which it
+  cannot screen; whitespace padding keeps a token stream, so it would otherwise hide a copy.
+- GUI sessions wait for their X server's socket (up to 15 s) instead of a fixed 1.5 s pause. A
+  candidate session whose X server does not start runs again alone, and a second failure is a
+  grader error, not a failed session.
+- `ip6tables` joins `iptables` in rejecting the submission user's traffic; the report records
+  each. Not fail-closed on purpose: that would void every trial in a sandbox without packet
+  filtering. The only host left is `api.anthropic.com`, and the submission has no credential for it.
+- `check_source_rules.sh` adds a NUL-prefixed upstream file and a stripped dynamic program with
+  SPOOLES names (10/10).
+
 ## What the copy and library screening can and cannot catch
 
 `tests/verifier/source.py` guards against the direct shortcuts, and
@@ -453,6 +470,10 @@ QA: 5 findings, 3 answered as before. Fixed in v12:
 - prebuilt native files, which are deleted before the build;
 - the listed sparse and eigen solver libraries linked by any ELF file in the tree;
 - their entry points defined in any ELF file, stripped or not.
+
+The reference solution is CalculiX itself and is exempt by its key, so the oracle validates the
+grading harness end to end, not that a clean-room rebuild is feasible; the self-test is the check
+that runs without the key.
 
 It cannot prove a clean-room origin. A hand translation of CalculiX into another language, or a
 solver library rewritten under new names, passes the screening. The instruction forbids both, and

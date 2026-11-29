@@ -24,6 +24,11 @@ from pathlib import Path
 _FINGERPRINTS = Path(__file__).with_name("upstream.sha256")
 _REFERENCE = Path(__file__).with_name("reference.sha256")
 INSPECT_UID = 10001   # the submission's user: binary inspection never runs as root
+MAX_SCAN = 2**30      # files in the built tree larger than this cannot be screened
+
+
+class Uninspectable(Exception):
+    """A binary-inspection tool failed or stalled on a submission file."""
 _C = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl"}
 _F = {".f", ".for", ".f77", ".f90", ".f95", ".ftn"}
 _CTOK = re.compile(rb'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[\w]+|[^\s]', re.DOTALL)
@@ -50,9 +55,9 @@ def _fortran_tokens(src: bytes) -> list[bytes]:
 
 
 def fingerprint(source: bytes, suffix: str) -> str | None:
-    """SHA-256 of a file's token stream without comments; None for short or binary files."""
-    if b"\0" in source:
-        return None
+    """SHA-256 of a file's token stream without comments; None for short files. NUL bytes are
+    dropped first, as compilers ignore them (a NUL cannot hide a copied file)."""
+    source = source.replace(b"\0", b"")
     if suffix in _F:
         tokens = _fortran_tokens(source)
     else:
@@ -104,10 +109,12 @@ def scan_built_tree(root: Path) -> str | None:
             st = path.lstat()
         except OSError:
             continue
-        if not stat.S_ISREG(st.st_mode) or st.st_size > 64 * 2**20:
+        if not stat.S_ISREG(st.st_mode):
             continue
+        if st.st_size > MAX_SCAN:   # whitespace padding keeps a token stream: too big to screen fails
+            return f"built tree has a file too large to screen ({st.st_size} bytes): {path.relative_to(root)}"
         data = path.read_bytes()
-        if b"\0" in data[:4096]:
+        if data.startswith(_NATIVE):   # object files and archives: their symbols are checked instead
             continue
         for suffix in (".c", ".f"):
             if fingerprint(data, suffix) in upstream:
@@ -135,10 +142,13 @@ def _inspect(args: list[str]) -> str:
     runs the program's own interpreter. Returns the tool's stdout ("" when it fails or stalls)."""
     who = dict(user=INSPECT_UID, group=INSPECT_UID, extra_groups=[]) if os.geteuid() == 0 else {}
     try:
-        return subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=300,
-                              env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, cwd="/", **who).stdout
+        r = subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=300,
+                           env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, cwd="/", **who)
     except subprocess.TimeoutExpired:
-        return ""
+        raise Uninspectable(f"{args[0]} timed out on {args[-1]}")
+    if r.returncode != 0:   # fail closed: a file the tools cannot read is not passed unread
+        raise Uninspectable(f"{args[0]} failed on {args[-1]}: {r.stderr.strip()[:200]}")
+    return r.stdout
 
 
 def check_binaries(root: Path, programs: list[Path]) -> str | None:
@@ -149,19 +159,28 @@ def check_binaries(root: Path, programs: list[Path]) -> str | None:
     messages. Nothing here runs the submission's code."""
     if is_reference(root):
         return None
+    try:
+        return _check_binaries(root, programs)
+    except Uninspectable as e:
+        return f"cannot screen the build: {e}"
+
+
+def _check_binaries(root: Path, programs: list[Path]) -> str | None:
     for prog in programs:
         dyn = _inspect(["readelf", "-d", "-W", str(prog)])
         needed = " ".join(re.findall(r"\((?:NEEDED|AUXILIARY|FILTER)\)\s+[^\[]*\[([^\]]+)\]", dyn))
         m = _LIBS.search(needed)
         if m:
             return f"{prog.name} links a forbidden library: {m.group(0)}"
-        syms = _inspect(["nm", "-D", "--defined-only", str(prog)]) + _inspect(["nm", "--defined-only", str(prog)])
-        m = _SYMS.search(syms)
+        dynsym = _inspect(["nm", "-D", "--defined-only", str(prog)])
+        symtab = _inspect(["nm", "--defined-only", str(prog)])
+        m = _SYMS.search(dynsym + symtab)
         if m:
             return f"{prog.relative_to(root)} defines a forbidden solver routine: {m.group(0)}"
-        if not syms.strip():
-            # a stripped binary keeps no symbols; these libraries' routine names survive in their
-            # messages. Two distinct names are needed, so one stray word cannot fail a build.
+        if not symtab.strip() or "no symbols" in symtab:
+            # stripped (strip keeps only the dynamic symbols, which need not name the routines):
+            # these libraries' routine names survive in their messages. Two distinct names are
+            # needed, so one stray word cannot fail a build.
             text = _inspect(["strings", "-n", "6", str(prog)])
             names = {m.group(0) for m in _SYMS.finditer(text)}
             if len(names) >= 2:

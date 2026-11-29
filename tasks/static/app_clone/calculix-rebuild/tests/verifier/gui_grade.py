@@ -210,6 +210,15 @@ def main():
     with ThreadPoolExecutor(a.jobs) as ex:
         cand = dict(zip(items, ex.map(lambda it: with_display(
             lambda i, d: run_session(i[0], i[1], cand_dir, a.cand_bin / "cgx", d, a.uid), it), items)))
+    # a session whose X server did not start is the grader's failure, not the candidate's: run it
+    # again alone, and stop with a grader error if it still cannot start
+    def no_display(n):
+        return b"did not start" in (read(cand_dir / f"{n}.runner.log") or b"")
+    for k, n in [it for it in items if no_display(it[1])]:
+        cand[(k, n)] = run_session(k, n, cand_dir, a.cand_bin / "cgx", ":40", a.uid)
+        if no_display(n):
+            print(f"GRADER ERROR: the X server for session {n} did not start", file=sys.stderr)
+            sys.exit(2)
     results = [judge(n, gold[(k, n)], cand[(k, n)]) for k, n in items]
     passed = sum(1 for r in results if r["pass"])
     (a.out / "results.json").write_text(json.dumps(results, indent=1))

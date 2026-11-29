@@ -183,9 +183,15 @@ def main() -> int:
             raise EvaluationError(f"{APP} was not delivered")
         # The verifier may reach the model API (CUA stage); the submission's user may not (best
         # effort: needs packet filtering in the sandbox; the report says whether it was applied).
-        r = subprocess.run(["iptables", "-A", "OUTPUT", "-m", "owner", "--uid-owner", str(UID), "-j", "REJECT"],
-                           capture_output=True, text=True)
-        report["submission_network_blocked"] = r.returncode == 0
+        blocked = {}
+        for tool in ("iptables", "ip6tables"):
+            try:
+                r = subprocess.run([tool, "-A", "OUTPUT", "-m", "owner", "--uid-owner", str(UID), "-j", "REJECT"],
+                                   capture_output=True, text=True)
+                blocked[tool] = r.returncode == 0
+            except FileNotFoundError:
+                blocked[tool] = False
+        report["submission_network_blocked"] = blocked
         built, why = build()
         kill_submission()
         report["build"] = {"ok": built, "detail": why}

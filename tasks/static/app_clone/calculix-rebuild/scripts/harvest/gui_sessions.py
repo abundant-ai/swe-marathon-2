@@ -137,7 +137,15 @@ class Session:
         self.display, self.work = display, work
         self.xvfb = subprocess.Popen(["Xvfb", display, "-screen", "0", "1600x900x24"],
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        time.sleep(1.5)
+        # wait for the display's socket (a busy machine can take longer than a fixed pause)
+        sock = Path(f"/tmp/.X11-unix/X{display.lstrip(':')}")
+        for _ in range(150):
+            if sock.is_socket() or self.xvfb.poll() is not None:
+                break
+            time.sleep(0.1)
+        if not sock.is_socket():
+            raise RuntimeError(f"Xvfb {display} did not start")
+        time.sleep(0.3)
         self.term = None; self.cgx, self.log = cgx, log
         self.has_ds = True
 
