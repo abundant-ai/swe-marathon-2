@@ -418,8 +418,8 @@ def check_police_origin(rec: PlayRecord, args: dict) -> Result:
     """AL-7: between the marks (once the level has risen in them) every police unit that joins
     the census, from the frame after the from mark on, first shows at least `min_m` from the
     player and outside the camera's view (the census's in-view flag); officers riding in a
-    vehicle are judged by their vehicle, and frames made by a DevConsole step are let off. With
-    no new unit to judge it does not hold (None)."""
+    vehicle go by their vehicle, and frames made by a DevConsole step are let off. With no new
+    unit it does not hold (None)."""
     run = run_of(rec, args)
     frames = frames_between(run, args["from"], args["to"])
     if not frames:
