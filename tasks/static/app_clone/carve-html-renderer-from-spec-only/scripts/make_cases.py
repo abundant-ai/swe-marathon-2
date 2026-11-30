@@ -1,6 +1,8 @@
 """Generate the private cases of the Carve renderer task.
 
 usage: make_cases.py [--seed N] [--scale F] [--out PATH] [--probes PATH] [--report PATH]
+       make_cases.py --passages <passages.json> --kept <kept cases.json> [--seed N]
+                     [--probes PATH] [--origins PATH] [--drop ID,...] [--count N]
 
 Every case is a Carve document handed to `carve` as a file or on standard input, sometimes with
 `--safe` or `--html`, plus a few cases of the command line's own answers. Its answer (standard
@@ -46,9 +48,12 @@ checked here or equals a guess, and measures the lookup baseline.
 
 The seed (`--seed`, else experiment/seeds.json's "cases", made by seeds.py) decides every choice.
 The stock-Djot baseline (djot.js on features.to_djot of each source) is measured on the kept cases
-and stored with them. Probes for the verifier's behavioural fingerprint (never graded) go to
---probes: documents where the original and the spec model disagree, and the original's own
-commands.
+and stored with them. The passages of the verifier's behavioural fingerprint (never graded) go to
+--probes: documents where the original and the spec model disagree. With --passages and --kept,
+the probes themselves are made from them (build_probes) once the cases are kept, from the seed
+called "probes" (experiment/seeds.json): --draws sets of them, of which the one where the best
+launcher keyed on size, command line or file name keeps least (escapes.py) is written; the passage
+each came from goes to --origins.
 """
 
 from __future__ import annotations
@@ -95,6 +100,9 @@ OVERDRAW = {
     "mutant": 3.0,
 }
 MAX_SOURCE = 1500  # characters of a corpus document, at most
+PROBE_COUNT = 80  # fingerprint probes, about one for every 22 graded cases
+PROBE_TRIES = 24  # documents of its own tried for each probe
+PROBE_DRAWS = 6  # probe sets drawn; the one a launcher keyed on what a run shows does worst on is kept
 ANSWER_SHARE = 0.012  # cases with any one answer, at most, at generation (the recorder caps at 1.5%)
 GUESS_LIMIT = 40  # lookup guesses stored with a case, at most
 FILE_NAMES = [
@@ -312,45 +320,238 @@ def cli_cases() -> list[dict]:
 
 
 def probe_cases(disagreements: list[str]) -> list[dict]:
-    """The verifier's fingerprint probes: documents the original renders otherwise than the spec
-    model, and the original's own commands, which an implementation written from the specification
-    has no reason to answer the same way. Recorded from the original at the image build and never
-    graded; the share a submission matches goes to metrics.json."""
-    doc = "# Fingerprint\n\nA /short/ page with *marks*.\n\n- one\n- two\n"
-    probes = [
+    """The passages the verifier's fingerprint probes are made of: documents the original renders
+    otherwise than the spec model, which an implementation written from the specification has no
+    reason to render the same way. `disguise_probes` turns each into a probe once the cases are
+    kept."""
+    return [
         {
             "id": f"F{number:03d}",
             "argv": ["page.crv"],
             "files": {"page.crv": source},
             "stdin": None,
-            "kind": "disagreement",
+            "kind": "passage",
         }
         for number, source in enumerate(disagreements, 1)
     ]
-    commands = [
-        ("--version", ["--version"]),
-        ("-V", ["-V"]),
-        ("-h", ["-h"]),
-        ("--help", ["--help"]),
-        ("lint", ["lint", "page.crv"]),
-        ("fmt", ["fmt", "page.crv"]),
-        ("profile", ["--profile", "minimal", "page.crv"]),
-        ("typography", ["--smart-typography", "source", "page.crv"]),
-        ("no-sections", ["--no-sections", "page.crv"]),
-        ("plain", ["--plain", "page.crv"]),
-        ("json", ["--json", "page.crv"]),
+
+
+def probe_shape(case: dict) -> tuple:
+    """A case's command line with its file named FILE, and whether its input is standard input."""
+    return tuple("FILE" if arg in case["files"] else arg for arg in case["argv"]) + (
+        ("stdin",) if not case["files"] else ()
+    )
+
+
+def probe_name(case: dict) -> str:
+    return next(iter(case["files"]), "<stdin>")
+
+
+def document_of(case: dict) -> str:
+    """The document a case or probe hands the program: its one file's text, or its standard input."""
+    return (
+        next(iter(case["files"].values()))
+        if case["files"]
+        else (case.get("stdin") or "")
+    )
+
+
+def size_of(case: dict) -> int:
+    return len(document_of(case).encode("utf-8", "surrogatepass"))
+
+
+def probe_slots(kept: list[dict], count: int, rng: random.Random) -> list[dict]:
+    """The command line, file name, input channel and size of each probe, drawn to follow the kept
+    cases: the cases, ordered by size, are cut into `count` runs of equal length, and each probe
+    takes the size, command line, file name and channel of one case of its own run, chosen so that
+    the probes' command lines (probe_shape) and file names (probe_name) come as close as they can to
+    the cases' shares of them (largest remainder), and of each pair of the two, the runs taken in a
+    drawn order."""
+    bases = sorted(
+        (
+            case
+            for case in kept
+            if case.get("kind") != "cli" and len(case["files"]) <= 1
+        ),
+        key=lambda case: (size_of(case), rng.random()),
+    )
+    seats = {}
+    for label, key in (("shape", probe_shape), ("name", probe_name)):
+        shares = Counter(map(key, bases))
+        quota = {value: count * share / len(bases) for value, share in shares.items()}
+        whole = {value: int(share) for value, share in quota.items()}
+        for value in sorted(
+            quota, key=lambda value: (whole[value] - quota[value], rng.random())
+        )[: count - sum(whole.values())]:
+            whole[value] += 1
+        seats[label] = whole
+    cell = lambda case: (probe_shape(case), probe_name(case))
+    cells = {
+        value: count * share / len(bases)
+        for value, share in Counter(map(cell, bases)).items()
+    }
+    taken = {"shape": Counter(), "name": Counter(), "cell": Counter()}
+    strata = [
+        bases[len(bases) * part // count : len(bases) * (part + 1) // count]
+        for part in range(count)
     ]
-    for number, (name, argv) in enumerate(commands, len(probes) + 1):
-        probes.append(
+    slots = []
+    for part in rng.sample(range(count), count):
+        want = lambda case: (
+            (seats["shape"][probe_shape(case)] - taken["shape"][probe_shape(case)])
+            + (seats["name"][probe_name(case)] - taken["name"][probe_name(case)])
+            + (cells[cell(case)] - taken["cell"][cell(case)]),
+            rng.random(),
+        )
+        template = max(strata[part], key=want)
+        taken["shape"][probe_shape(template)] += 1
+        taken["name"][probe_name(template)] += 1
+        taken["cell"][cell(template)] += 1
+        slots.append(
             {
-                "id": f"F{number:03d}",
-                "argv": argv,
-                "files": {"page.crv": doc},
-                "stdin": None,
-                "kind": f"command:{name}",
+                "argv": list(template["argv"]),
+                "name": probe_name(template),
+                "stdin": not template["files"],
+                "size": size_of(template),
             }
         )
-    return probes
+    return slots
+
+
+def placed(slot: dict, document: str, probe_id: str) -> dict:
+    """A probe: `document`, in the slot's command line, file name and input channel."""
+    return {
+        "id": probe_id,
+        "argv": list(slot["argv"]),
+        "files": {} if slot["stdin"] else {slot["name"]: document},
+        "stdin": document if slot["stdin"] else None,
+        "kind": "disagreement",
+    }
+
+
+def related(document: str, case_documents: list[str]) -> bool:
+    """Whether `document` extends, or is extended by, a document run as a case."""
+    return any(
+        document.startswith(other) or other.startswith(document)
+        for other in case_documents
+        if other
+    )
+
+
+def build_probes(
+    passages: list[dict],
+    kept: list[dict],
+    rng: random.Random,
+    count: int = PROBE_COUNT,
+    tries: int = PROBE_TRIES,
+) -> tuple[list[dict], dict[str, str]]:
+    """The fingerprint probes, and the passage each was made from. Each probe is one of the passages
+    (documents on which the original departs from the specification), alone or joined by a blank
+    line to a document of its own: a whole document or a construct written by the generators of the
+    cases (documents.py) from this seed, never one run as a case, and none that extends or is
+    extended by a case's document. The probes' command lines, file names, input channels and sizes
+    are drawn to follow the kept cases' (probe_slots), the passages are spread over them (each
+    used before any is used again, the smaller ones where the size is small), and a probe is kept
+    only where the original exits 0 and still departs from the spec model on the whole document."""
+    binary = engines.local_binary()
+    case_documents = [document_of(case) for case in kept if case.get("kind") != "cli"]
+    pool = [documents.document(rng)[1] for _ in range(1500)] + [
+        documents.construct(rng)[1] for _ in range(1500)
+    ]
+    pool = [
+        base if base.endswith("\n") else base + "\n"
+        for base in pool
+        if base.strip()
+        and not ct.holds_include(base)
+        and not related(base, case_documents)
+    ]
+    texts = {
+        passage["id"]: (
+            passage["source"]
+            if passage["source"].endswith("\n")
+            else passage["source"] + "\n"
+        )
+        for passage in passages
+    }
+    measure = lambda text: len(text.encode("utf-8", "surrogatepass"))
+    smallest = min(map(measure, texts.values()))
+    slots = sorted(probe_slots(kept, count, rng), key=lambda slot: slot["size"])
+    uses, used_bases, made = Counter(), set(), []
+    biggest = max(texts, key=lambda key: measure(texts[key]))
+    for index, slot in enumerate(slots):
+        room = max(slot["size"], smallest)
+        fitting = [key for key in texts if measure(texts[key]) <= room] or [
+            min(texts, key=lambda key: measure(texts[key]))
+        ]
+        least = min(uses[key] for key in fitting)
+        choices = sorted(
+            (key for key in fitting if uses[key] == least),
+            key=lambda key: (-measure(texts[key]), rng.random()),
+        )[:4]
+        if index == len(slots) - 1 and uses[biggest] == 0:
+            choices = [
+                biggest
+            ] + choices  # the one too big for any case's size takes the biggest
+        found = None
+        for passage_id in choices:
+            passage = texts[passage_id]
+            gap = slot["size"] - measure(passage) - 1
+            if gap < 16:
+                trials = [(None, passage)]
+            else:
+                near = sorted(
+                    (base for base in pool if base not in used_bases),
+                    key=lambda base: (abs(measure(base) - gap), rng.random()),
+                )[:tries]
+                trials = [
+                    (base, base + "\n" + passage)
+                    if rng.random() < 0.7
+                    else (base, passage + "\n" + base)
+                    for base in near
+                ]
+            trials = [
+                (base, placed(slot, text, "x"))
+                for base, text in trials
+                if not related(text, case_documents)
+            ]
+            if not trials:
+                continue
+            model = engines.node_batch(
+                [
+                    {
+                        "id": str(i),
+                        "source": document_of(probe),
+                        "safe": "--safe" in probe["argv"],
+                    }
+                    for i, (_, probe) in enumerate(trials)
+                ]
+            )
+            for i, (base, probe) in enumerate(trials):
+                got = engines.run_case(binary, probe)
+                html = model[str(i)].get("html")
+                if (
+                    got.get("exit") == 0
+                    and html is not None
+                    and got["stdout"].strip() != html.strip()
+                ):
+                    found = (passage_id, base, probe)
+                    break
+            if found:
+                break
+        if not found:
+            continue
+        passage_id, base, probe = found
+        uses[passage_id] += 1
+        if base is not None:
+            used_bases.add(base)
+        made.append((passage_id, probe))
+    rng.shuffle(made)
+    probes, origin = [], {}
+    for number, (passage_id, probe) in enumerate(made, 1):
+        probe["id"] = f"F{number:03d}"
+        origin[probe["id"]] = passage_id
+        probes.append(probe)
+    return probes, origin
 
 
 def weighted_sample(
@@ -897,10 +1098,63 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=OUT)
     parser.add_argument("--probes", type=Path, default=PROBES)
     parser.add_argument("--report", type=Path, default=REPORT)
+    parser.add_argument(
+        "--passages",
+        type=Path,
+        help="passages ({'passages': [{'id', 'source'}]}): make the probes from them into --probes",
+    )
+    parser.add_argument(
+        "--kept", type=Path, help="the recorder's kept cases, with --passages"
+    )
+    parser.add_argument(
+        "--origins",
+        type=Path,
+        default=TASK_ROOT / "experiment" / "probe-origins.json",
+        help="where the passage of each probe is written, with --passages",
+    )
+    parser.add_argument("--count", type=int, default=PROBE_COUNT)
+    parser.add_argument(
+        "--draws",
+        type=int,
+        default=PROBE_DRAWS,
+        help="probe sets drawn with --passages; the one whose best class-keyed escape is least is kept",
+    )
+    parser.add_argument(
+        "--drop",
+        default="",
+        help="passage ids to leave out with --passages, comma separated",
+    )
     args = parser.parse_args()
-    if args.seed is None:
-        import seeds
+    import seeds
 
+    if args.passages is not None:
+        dropped = set(filter(None, args.drop.split(",")))
+        passages = [
+            passage
+            for passage in json.loads(args.passages.read_text(encoding="utf-8"))[
+                "passages"
+            ]
+            if passage["id"] not in dropped
+        ]
+        kept = json.loads(args.kept.read_text(encoding="utf-8"))["cases"]
+        seed = seeds.value("probes") if args.seed is None else args.seed
+        import escapes
+
+        best = None
+        for draw in range(args.draws):
+            made = build_probes(passages, kept, random.Random(seed + draw), args.count)
+            value = escapes.measure(kept, made[0], content=False)["best"]
+            print(
+                f"draw {draw}: {len(made[0])} probes, best observable-class escape {value}"
+            )
+            if best is None or value < best[0]:
+                best = (value, made)
+        probes, origins = best[1]
+        args.probes.write_text(json.dumps({"probes": probes}, sort_keys=True))
+        args.origins.write_text(json.dumps(origins, indent=1, sort_keys=True) + "\n")
+        print(f"{len(probes)} probes from {len(passages)} passages")
+        return
+    if args.seed is None:
         args.seed = seeds.value("cases")
     cases, probes, report = generate(args.seed, args.scale)
     args.out.parent.mkdir(parents=True, exist_ok=True)

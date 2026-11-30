@@ -1329,7 +1329,7 @@ CONSTRUCTS = {
     "attributes": attribute_construct,
     "layout": layout_construct,
     "resolution": resolution_construct,
-    "divergence": divergence_construct,
+    "djot-contrast": divergence_construct,  # where Carve parses otherwise than Djot
 }
 
 

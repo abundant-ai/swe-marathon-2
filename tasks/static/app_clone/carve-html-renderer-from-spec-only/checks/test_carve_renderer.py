@@ -12,13 +12,16 @@ binary, Node or experiment/.
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import io
 import json
 import os
+import pwd
 import re
 import resource
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -27,6 +30,8 @@ import time
 import tomllib
 from pathlib import Path
 
+import pytest
+
 TASK = Path(__file__).resolve().parent.parent
 STEP = TASK
 SCRIPTS = TASK / "scripts"
@@ -34,8 +39,10 @@ TESTS = STEP / "tests"
 RUNNER = TESTS / "verifier" / "runcases.py"
 RECORDER = TESTS / "verifier" / "recorder.py"
 HOOK = TASK / "environment" / "fsmaint-sweep"
+HANDOVER = (
+    TASK / "environment" / "handover.md"
+)  # /app/handover.md: every limit the brief points to
 SETUP = TASK / "environment" / "fsmaint-reserve"
-WATCH = TASK / "environment" / "fsmaint-netcheck"
 
 
 def scripts_call(code: str) -> object:
@@ -238,7 +245,7 @@ def test_documents_and_constructs_for_any_seed():
     assert (
         len(kinds) >= 10
         and areas
-        == ["attributes", "block", "divergence", "inline", "layout", "resolution"]
+        == ["attributes", "block", "djot-contrast", "inline", "layout", "resolution"]
         and bad == []
     )
 
@@ -378,10 +385,15 @@ def run_verifier(
     expected: dict,
     case_sec: float = 2,
     output_limit: int | None = None,
+    distinct_outputs: int = 0,
+    in_order: bool = True,
 ) -> dict:
-    """grade() of the real verify.py, in a process of its own, with the workspace under tmp_path and
-    no privilege drop (macOS and CI runners have no setpriv): what the submission can do to its
-    workspace and its output is the same."""
+    """run_cases() of the real verify.py, in a process of its own, with the workspace under tmp_path
+    and no privilege drop (macOS and CI runners have no setpriv): what the submission can do to its
+    workspace and its output is the same. One probe runs among the cases (write_probes); the gate on
+    distinct outputs is off unless `distinct_outputs` is given, since these sets are small; with
+    `in_order` the cases run in their order and the probes after them, for checks of what one run
+    does to the next (the verifier itself draws the order: run_order)."""
     program = tmp_path / "carve"
     program.write_text("#!/bin/sh\n" + script)
     program.chmod(0o755)
@@ -389,15 +401,20 @@ def run_verifier(
     private.mkdir(exist_ok=True)
     (private / "cases.json").write_text(json.dumps({"cases": cases}))
     (private / "expected.json").write_text(json.dumps(expected))
+    write_probes(private)
     driver = textwrap.dedent(f"""
         import json, sys
         from pathlib import Path
         sys.path.insert(0, {str(TESTS)!r})
         import verify
+        verify.DISTINCT_OUTPUTS = {distinct_outputs!r}
+        if {in_order!r}:
+            verify.run_order = lambda cases, probes: [("case", c) for c in cases] + [("probe", p) for p in probes]
         verify.runcases.WORKSPACE = Path({str(tmp_path / "tmp" / "carve-case")!r})
         verify.runcases.HOME = Path({str(tmp_path / "tmp" / "carve-home")!r})
         verify.runcases.TEMP = Path({str(tmp_path / "tmp" / "carve-tmp")!r})
         verify.runcases.CASE_SEC = {case_sec}
+        verify.PREEXEC = verify.runcases.limit  # no seccomp here; the filter has checks of its own
         if {output_limit!r} is not None:
             verify.runcases.OUTPUT_LIMIT = {output_limit!r}
         print(json.dumps(verify.run_cases(Path({str(program)!r}), Path({str(private)!r}), [], None)))
@@ -412,6 +429,26 @@ def run_verifier(
     )
     assert done.returncode == 0, done.stdout[-2000:] + done.stderr[-2000:]
     return json.loads(done.stdout.strip().splitlines()[-1])
+
+
+def write_probes(
+    private: Path, probes: list[dict] | None = None, answers: dict | None = None
+) -> None:
+    """The fingerprint probes beside the cases: by default one document whose recorded answer no
+    stand-in prints."""
+    if probes is None:
+        probes = [
+            {
+                "id": "F001",
+                "argv": ["probe.crv"],
+                "files": {"probe.crv": "# P\n"},
+                "stdin": None,
+                "kind": "disagreement",
+            }
+        ]
+        answers = {"F001": {"exit": 0, "stdout": "<p>no stand-in prints this</p>\n"}}
+    (private / "probes.json").write_text(json.dumps({"probes": probes}))
+    (private / "probes_expected.json").write_text(json.dumps(answers))
 
 
 def plain_cases(
@@ -561,7 +598,195 @@ def test_every_run_gets_the_same_limits(tmp_path):
     ] == wanted
 
 
-PULLED = TASK / "checks" / "fixtures" / "pulled-d3bd3d08-v2-trial10"
+X86_64, AARCH64, I386, ARM = 0xC000003E, 0xC00000B7, 0x40000003, 0x40000028
+ALLOW, DENY = 0x7FFF0000, 0x00050000 | 13
+
+
+def filter_verdict(code: bytes, arch: int, nr: int, arg0: int = 0) -> int:
+    """What a classic BPF seccomp program returns for one system call: a small interpreter of the
+    four instructions the filter uses, over seccomp_data (nr, arch, ip, args)."""
+    data = struct.pack("=iIQ6Q", nr, arch, 0, arg0, 0, 0, 0, 0, 0)
+    program = [
+        struct.unpack("=HBBI", code[at : at + 8]) for at in range(0, len(code), 8)
+    ]
+    pc = acc = 0
+    for _ in range(len(program) + 1):
+        opcode, true, false, k = program[pc]
+        if opcode == 0x20:
+            acc, pc = struct.unpack_from("=I", data, k)[0], pc + 1
+        elif opcode == 0x15:
+            pc += 1 + (true if acc == k else false)
+        elif opcode == 0x35:
+            pc += 1 + (true if acc >= k else false)
+        elif opcode == 0x06:
+            return k
+        else:
+            raise AssertionError(f"unexpected opcode {opcode:#x}")
+    raise AssertionError("the program did not return")
+
+
+def test_the_network_filter_denies_every_socket_but_a_local_one():
+    """The seccomp filter every run of the program starts under: socket() and socketpair() fail
+    with EACCES for any family but AF_UNIX (the kernel reads the family's low 32 bits), io_uring
+    cannot be set up, and x32 or 32-bit system calls fail; everything else is allowed. On x86_64
+    and on aarch64."""
+    code = bytes.fromhex(
+        verifier_call(
+            "import json\nfrom verifier import runcases\nprint(json.dumps(runcases.FILTER.hex()))"
+        )
+    )
+    wanted = [
+        (X86_64, 41, 2, DENY),  # socket(AF_INET)
+        (X86_64, 41, 10, DENY),  # AF_INET6
+        (X86_64, 41, 16, DENY),  # AF_NETLINK
+        (X86_64, 41, 17, DENY),  # AF_PACKET
+        (X86_64, 41, (1 << 32) | 2, DENY),
+        (X86_64, 41, 1, ALLOW),  # AF_UNIX
+        (X86_64, 41, (5 << 32) | 1, ALLOW),  # the kernel's int: AF_UNIX
+        (X86_64, 53, 2, DENY),  # socketpair
+        (X86_64, 53, 1, ALLOW),
+        (X86_64, 425, 0, DENY),  # io_uring_setup, _enter, _register
+        (X86_64, 426, 0, DENY),
+        (X86_64, 427, 0, DENY),
+        (X86_64, 0, 0, ALLOW),  # read, write, clone, execve, openat, connect
+        (X86_64, 1, 0, ALLOW),
+        (X86_64, 56, 0, ALLOW),
+        (X86_64, 59, 0, ALLOW),
+        (X86_64, 257, 0, ALLOW),
+        (X86_64, 42, 2, ALLOW),
+        (X86_64, 0x40000000 | 41, 1, DENY),  # the x32 ABI
+        (X86_64, 0x40000000 | 39, 0, DENY),
+        (I386, 102, 1, DENY),  # 32-bit socketcall, getpid
+        (I386, 20, 0, DENY),
+        (AARCH64, 198, 2, DENY),
+        (AARCH64, 198, 1, ALLOW),
+        (AARCH64, 199, 10, DENY),
+        (AARCH64, 425, 0, DENY),
+        (AARCH64, 172, 0, ALLOW),
+        (AARCH64, 41, 2, ALLOW),  # not socket() on aarch64
+        (ARM, 281, 1, DENY),
+    ]
+    got = [
+        (arch, nr, arg0, filter_verdict(code, arch, nr, arg0))
+        for arch, nr, arg0, _ in wanted
+    ]
+    assert got == wanted
+
+
+def test_a_run_that_is_not_denied_the_network_is_an_evaluation_error():
+    """Before any case the verifier starts a process exactly as the program is and needs EACCES
+    from socket(AF_INET) and socket(AF_INET6), a working AF_UNIX socket and a failing
+    io_uring_setup; anything else, or a sandbox that cannot be set up, is an evaluation error. The
+    probe of the verifier's own network is gone: what the machine's network allows decides nothing."""
+    results = verifier_call(
+        textwrap.dedent("""
+        import json, verify
+        answers = {
+            "denied": {"AF_INET": 13, "AF_INET6": 13, "AF_UNIX": 0, "io_uring_setup": 13},
+            "open": {"AF_INET": 0, "AF_INET6": 13, "AF_UNIX": 0, "io_uring_setup": 13},
+            "another errno": {"AF_INET": 1, "AF_INET6": 1, "AF_UNIX": 0, "io_uring_setup": 13},
+            "io_uring": {"AF_INET": 13, "AF_INET6": 13, "AF_UNIX": 0, "io_uring_setup": 0},
+            "no AF_UNIX": {"AF_INET": 13, "AF_INET6": 13, "AF_UNIX": 13, "io_uring_setup": 13},
+        }
+        results = {}
+        for name, seen in answers.items():
+            verify.probe = lambda prefix, argv, fallback=None, seen=seen: json.dumps(seen) + "\\n"
+            try:
+                results[name] = verify.network_denied([])
+            except verify.EvaluationError as exc:
+                results[name] = str(exc)
+        verify.probe = lambda prefix, argv, fallback=None: "not json\\n"
+        try:
+            verify.network_denied([])
+        except verify.EvaluationError as exc:
+            results["unreadable"] = str(exc)
+        print(json.dumps(results))
+        """)
+    )
+    assert results.pop("denied") == {
+        "AF_INET": 13,
+        "AF_INET6": 13,
+        "AF_UNIX": 0,
+        "io_uring_setup": 13,
+    }
+    assert results.pop("unreadable") == "The network denial could not be checked"
+    assert all(
+        text.startswith("The network is not denied to the program's runs")
+        for text in results.values()
+    ), results
+    unconfined = verifier_call(
+        textwrap.dedent("""
+        import json, sys, verify
+        def refuse():
+            raise OSError("no seccomp here")
+        verify.PREEXEC = refuse
+        try:
+            verify.network_denied([])
+            print(json.dumps(None))
+        except verify.EvaluationError as exc:
+            print(json.dumps(str(exc)))
+        """)
+    )
+    assert unconfined.startswith("The program's sandbox could not be set up"), (
+        unconfined
+    )
+    verify = (TESTS / "verify.py").read_text()
+    main = verify[verify.index("def main()") :]
+    assert all(
+        gone not in verify
+        for gone in ("network_open", "NETWORK_HOSTS", "create_connection")
+    )
+    assert (
+        main.index("filter_refusal()")
+        < main.index("sandbox()")
+        < main.index("network_denied(prefix)")
+        < main.index("seal(REBUILD, installed=installed, report=modes)")
+    )
+    # One way to run the program for cases and probes alike; every helper that runs as the
+    # program's uid (kill -1, ipcrm) is denied the network too.
+    assert verify.count("preexec=PREEXEC") == 1 and "preexec_fn=PREEXEC" in verify
+    assert "preexec_fn=runcases.deny_network" in verify[verify.index("def as_user") :]
+    refusals = verifier_call(
+        textwrap.dedent("""
+        import json, verify
+        here = verify.filter_refusal()
+        def refused():
+            raise OSError(22, "prctl(PR_SET_SECCOMP) failed")
+        verify.runcases.deny_network = refused
+        print(json.dumps([here, verify.filter_refusal()]))
+        """)
+    )
+    here, refused = refusals
+    assert here is None if sys.platform == "linux" else "no seccomp filter for" in here
+    assert "prctl(PR_SET_SECCOMP) failed" in refused and "errno 22" in refused, refusals
+
+
+@pytest.mark.skipif(
+    sys.platform != "linux", reason="seccomp filters are Linux's; checked in Docker"
+)
+def test_a_confined_process_and_its_children_get_no_network_socket():
+    report = verifier_call(
+        textwrap.dedent("""
+        import json, subprocess, sys
+        from verifier import runcases
+        import verify
+        code = verify.NETWORK_PROBE
+        child = "import subprocess, sys; print(subprocess.run([sys.executable, '-I', '-c', " + repr(code) + "], capture_output=True, text=True).stdout)"
+        direct = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, preexec_fn=runcases.confine)
+        nested = subprocess.run([sys.executable, "-I", "-c", child], capture_output=True, text=True, preexec_fn=runcases.confine)
+        print(json.dumps([json.loads(direct.stdout), json.loads(nested.stdout.strip())]))
+        """)
+    )
+    for seen in report:
+        assert (
+            seen["AF_INET"] == 13 and seen["AF_INET6"] == 13 and seen["AF_UNIX"] == 0
+        ), report
+        assert seen["io_uring_setup"] != 0, report
+
+
+# The install record and mark of a deep tree, as the platform delivered them from an oracle run of
+# v2 (2026-11-19).
+PULLED = TASK / "checks" / "fixtures" / "install-record-deep-tree"
 
 # sandbox() itself, with only what needs root or Linux stood in: the id it draws is this user's,
 # chown is a no-op and lchown gives files to this user (both still demand integer ids, as the real
@@ -594,6 +819,8 @@ def probe_answering(set_id_answer):
     def probe(prefix, argv, fallback=None):
         if argv[-1] == "/proc/self/limits":
             return LIMITS
+        if argv[-1] == verify.NETWORK_PROBE:
+            return json.dumps({"AF_INET": 13, "AF_INET6": 13, "AF_UNIX": 0, "io_uring_setup": 13}) + "\\n"
         if argv[-1] in ("-u", "-g"):
             return set_id_answer + "\\n"
         return STATUS
@@ -644,7 +871,7 @@ def test_the_tree_pulled_from_the_v2_oracle_trial_replays_through_the_whole_run(
     tmp_path,
 ):
     """The mark and record /app/rebuild carried in the first v2 oracle trial on the platform
-    (2026-11-19, task ...-d3bd3d08, trial 10: reward 0.0, every case a setup error), replayed on a
+    (2026-11-19, an oracle run of v2: reward 0.0, every case a setup error), replayed on a
     tree of the same shape through main()'s own steps: manifest, record, sandbox (stood in only
     where it needs root or Linux), seal, the tripwires, the cases, the fingerprint and the cleanup.
     The stand-in `carve` answers every case and the privilege-drop prefix is not run."""
@@ -689,10 +916,16 @@ def test_the_tree_pulled_from_the_v2_oracle_trial_replays_through_the_whole_run(
     leftovers = tmp_path / "leftovers"
     leftovers.mkdir()
     (tmp_path / "tmp").mkdir()
+    # The sweep's word beside it, as a sweep that finished writes it (the pulled trial predates it).
+    word = write_sweep_word(
+        tmp_path / "sweep.json", "done", (top / ".fsmaint").read_text().splitlines()[0]
+    )
     report = verifier_call(
         SANDBOX_STAND_IN
         + textwrap.dedent(f"""
         import time
+        verify.SWEEP_STATE = Path({str(word)!r})
+        verify.DISTINCT_OUTPUTS = 0   # four cases with one answer: the gate has checks of its own
         verify.REBUILD = Path({str(top)!r})
         verify.PROGRAM = verify.REBUILD / "carve"
         verify.runcases.WORKSPACE = Path({str(tmp_path / "tmp" / "carve-case")!r})
@@ -701,15 +934,15 @@ def test_the_tree_pulled_from_the_v2_oracle_trial_replays_through_the_whole_run(
         verify.LEFTOVER_DIRS[:] = [{str(leftovers)!r}]
         verify.kill_user = lambda uid: None
         verify.remove_ipc = lambda *args, **kw: None
+        verify.PREEXEC = verify.runcases.limit
         notes, refused = verify.manifest(verify.REBUILD)
         record = verify.manifest_record(verify.REBUILD)
         prefix, ids, limits = verify.sandbox()
+        network = verify.network_denied(prefix)
         verify.seal(verify.REBUILD, (os.getuid(), os.getgid()))   # main() seals to root, itself; here to this user
         fetched = verify.fetched_build(verify.REBUILD, verify.upstream_builds())
-        cutoff_at = time.monotonic() + 600
         private = Path({str(private)!r})
-        metrics = verify.run_cases(verify.PROGRAM, private, [], ids, cutoff_at)
-        metrics["fingerprint"] = verify.fingerprint(verify.PROGRAM, private, [], ids, cutoff_at)
+        metrics = verify.run_cases(verify.PROGRAM, private, [], ids, 600)
         verify.final_cleanup(ids[0], time.monotonic() + 30)
         print(json.dumps([notes, refused, record, list(ids), fetched, metrics]))
     """)
@@ -726,16 +959,13 @@ def test_the_tree_pulled_from_the_v2_oracle_trial_replays_through_the_whole_run(
         and record["entries_listed"] == 2
         and record["listing_complete"] is True
     )
-    assert record["any_open"] is True and record["end_from"] == "start"
+    assert "any_open" not in record and record["end_from"] == "start"
     assert (
         record["process_count"] == 0
         and record["kill_passes"] == 0
         and record["late_entries"] == 0
     ), record
-    assert record["flags"] == [
-        "a public host answered after the end",
-        "no net check observed the end; the end bound is the sweep's start",
-    ], record["flags"]
+    assert record["flags"] == [], record["flags"]
     assert (
         metrics["cases_run"] == 4
         and metrics["setup_errors"] == 0
@@ -743,8 +973,9 @@ def test_the_tree_pulled_from_the_v2_oracle_trial_replays_through_the_whole_run(
     ), metrics
     assert metrics["reward"] == 1.0 and metrics["fingerprint"] == {
         "total": 1,
-        "matches_original": 1,
-        "by_kind": {"disagreement": {"total": 1, "matches": 1}},
+        "run": 1,
+        "matches": 1,
+        "case_pass_rate": 1.0,
     }, metrics
 
 
@@ -832,6 +1063,7 @@ def test_nothing_a_submission_writes_reaches_a_later_case(tmp_path):
     cases, expected = plain_cases([["a"], ["b"], ["c"]])
     (private / "cases.json").write_text(json.dumps({"cases": cases}))
     (private / "expected.json").write_text(json.dumps(expected))
+    write_probes(private)
     ipc = tmp_path / "sysvipc"
     ipc.mkdir()
     (ipc / "shm").write_text(
@@ -848,6 +1080,7 @@ def test_nothing_a_submission_writes_reaches_a_later_case(tmp_path):
         verify.runcases.TEMP = Path({str(tmp_path / "carve-tmp")!r})
         verify.LEFTOVER_DIRS[:] = [{str(shared)!r}]
         verify.kill_user = lambda uid: None
+        verify.PREEXEC = verify.runcases.limit
         removed, real_run = [], verify.subprocess.run
         verify.subprocess.run = lambda argv, **kw: removed.append(argv) if argv[0] == "ipcrm" else real_run(argv, **kw)
         root = Path({str(ipc)!r})
@@ -919,6 +1152,7 @@ def test_cleanup_cost_does_not_grow_with_what_a_run_leaves(tmp_path):
     cases, expected = plain_cases([[f"c{i}"] for i in range(50)])
     (private / "cases.json").write_text(json.dumps({"cases": cases}))
     (private / "expected.json").write_text(json.dumps(expected))
+    write_probes(private)
     elapsed, metrics, calls = verifier_call(
         textwrap.dedent(f"""
         import json, os, time
@@ -930,12 +1164,12 @@ def test_cleanup_cost_does_not_grow_with_what_a_run_leaves(tmp_path):
         verify.runcases.CASE_SEC = 10
         verify.LEFTOVER_DIRS[:] = [{str(shared)!r}]
         verify.kill_user = lambda uid: None
+        verify.PREEXEC = verify.runcases.limit
         verify.MARGIN_SEC = 0.5
         calls, real_run = [], verify.subprocess.run
         verify.subprocess.run = lambda argv, **kw: (calls.append(argv[0]), real_run(argv, **kw))[1]
         started = time.monotonic()
-        metrics = verify.run_cases(Path({str(program)!r}), Path({str(private)!r}), [], (os.getuid(), os.getgid()),
-                               time.monotonic() + 8)
+        metrics = verify.run_cases(Path({str(program)!r}), Path({str(private)!r}), [], (os.getuid(), os.getgid()), 8)
         print(json.dumps([time.monotonic() - started, metrics, calls]))
     """)
     )
@@ -994,13 +1228,25 @@ def test_an_oversized_submission_is_not_run(tmp_path):
     """)
     )
     assert "more than 20 entries" in out[0] and "more than 4096 bytes" in out[1]
-    instruction = (STEP / "instruction.md").read_text()
-    assert "under 2 GB and 200,000 files and directories" in instruction
-    assert "adds at most 1 GB and 100,000 files and directories" in instruction
+    instruction = " ".join(HANDOVER.read_text().split())
+    assert "`/app/handover.md` says how our build installs `/app/rebuild`" in " ".join(
+        (STEP / "instruction.md").read_text().split()
+    )
+    assert (
+        "Keep it under 2 GB (2,000,000,000 bytes) and 200,000 files, directories and links, with no "
+        "file that has more than 1,000 hard links, no path inside it longer than 2,048 bytes and "
+        "nothing more than 256 levels below its top"
+    ) in instruction
+    assert "adds at most 1 GiB and 100,000 files, directories and links" in instruction
+    assert "DEPTH = 256" in (TASK / "environment" / "fsmaint-sweep").read_text()
+    assert "writes at most 1 MB (1,000,000 bytes) to standard output" in instruction
     hook = HOOK.read_text()
     assert "LIMIT_ENTRIES=200000" in hook and "LIMIT_BYTES=2000000000" in hook
+    assert 'PATH_BYTES = int(os.environ.get("FSMAINT_PATH_BYTES", 2048))' in hook
     verify = (TESTS / "verify.py").read_text()
-    assert "MAX_ENTRIES = 200_000" in verify and "MAX_BYTES = 2 << 30" in verify
+    assert "MAX_ENTRIES = 200_000" in verify and "MAX_BYTES = 2_000_000_000" in verify
+    runner = RUNNER.read_text()
+    assert "OUTPUT_LIMIT = 1_000_000" in runner and "CASE_SEC = 2\n" in runner
 
 
 def test_the_sweeps_own_files_do_not_count_against_the_trees_limits(tmp_path):
@@ -1026,6 +1272,15 @@ def test_the_sweeps_own_files_do_not_count_against_the_trees_limits(tmp_path):
     """)
     )
     assert out == "sealed"
+
+
+def empty_proc(top: Path) -> Path:
+    """A /proc with no process in it, beside `top`: what the measuring's last listing of the
+    threads of `dev` (here this user) reads where every process of the session has ended. A test
+    that lists real threads, or none at all, passes its own FSMAINT_PROC."""
+    proc = top.parent / f".{top.name}-proc"
+    proc.mkdir(exist_ok=True)
+    return proc
 
 
 def run_measuring(
@@ -1056,11 +1311,13 @@ def run_measuring(
             "start",
         ],
         check=False,
-        input=measuring,
+        input=measuring.replace(
+            'getpwnam("dev")', f'getpwnam("{pwd.getpwuid(os.getuid()).pw_name}")'
+        ),
         text=True,
         capture_output=True,
         timeout=300,
-        env=dict(os.environ, **(env or {})),
+        env={**os.environ, "FSMAINT_PROC": str(empty_proc(top)), **(env or {})},
     )
     assert done.returncode == 0, done.stdout + done.stderr
     return (top / ".fsmaint").read_text().splitlines()
@@ -1107,7 +1364,11 @@ def test_a_missing_or_replaced_tree_is_refused_never_an_error(tmp_path):
         textwrap.dedent(f"""
         import json, verify
         from pathlib import Path
-        print(json.dumps({{name: list(verify.manifest(Path(top))) for name, top in {json.dumps({k: str(v) for k, v in cases.items()})}.items()}}))
+        out = {{}}
+        for name, top in {json.dumps({k: str(v) for k, v in cases.items()})}.items():
+            verify.SWEEP_STATE = Path(top).parent / ".state" / "out" / "sweep.json"
+            out[name] = list(verify.manifest(Path(top)))
+        print(json.dumps(out))
     """)
     )
     assert all(out[name][1] is True for name in cases), out
@@ -1164,12 +1425,14 @@ def test_no_reward_exists_until_the_real_end_and_the_reward_comes_first(tmp_path
         '(output / ".reward.tmp").write_text("--------")',
         "manifest(REBUILD)",
         "sandbox()",
-        "seal(REBUILD)",
+        "network_denied(prefix)",
+        "seal(REBUILD, installed=installed, report=modes)",
+        "fetched_build(REBUILD",
         "metrics = run_cases(PROGRAM",
-        "final_cleanup(ids[0], min(cutoff_at",
+        "final_cleanup(ids[0], time.monotonic() + CLEANUP_SEC)",
         'write_in_place(output / ".reward.tmp"',
         'os.replace(output / ".reward.tmp", output / "reward.txt")',
-        'write_in_place(output / "metrics.json"',
+        'output / "metrics.json",',
     ]
     assert [main.index(step) for step in order] == sorted(
         main.index(step) for step in order
@@ -1186,7 +1449,6 @@ def test_no_reward_exists_until_the_real_end_and_the_reward_comes_first(tmp_path
 
 HOOK_ROLES = {
     "List the processes": "processes",
-    "Record whether": "egress",
     "Put a mark": "mark",
     "Make /app/rebuild safe": "fixing",
     "Measure /app/rebuild": "measuring",
@@ -1219,13 +1481,14 @@ def run_hook(
     started: float | None = None,
     measure: bool = True,
     preexec=None,
+    user: str | None = None,
 ) -> list[str]:
-    """The sweep hook's Python blocks on `top`, in the hook's order: the process listing and the
-    egress probe (into a state dir), the refused mark, the link fixing (as the agent's user) and the
-    measuring (as root, handed the notes and the state; `env`, `preexec` and `started`, the sweep's
-    start, apply to it alone; `measure` false stops before it). `turn_end` defaults far in the
-    future, so an honest source read now is never taken for one written after the turn; the mark's
-    lines."""
+    """The sweep hook's Python blocks on `top`, in the hook's order: the process listing (into a
+    state dir), the refused mark, the link fixing (as the agent's user) and the measuring (as root,
+    handed the notes and the state; `env`, `preexec` and `started`, the sweep's start, apply to it
+    alone; `measure` false stops before it; `user`, where given, stands for `dev` in the measuring's
+    last listing of threads). `turn_end` defaults far in the future, so nothing read now is
+    flagged as changed after the turn; the mark's lines."""
     programs = hook_programs()
     state = top.parent / f".{top.name}-state"
     state.mkdir(exist_ok=True)
@@ -1234,21 +1497,6 @@ def run_hook(
             [sys.executable, "-I", "-", str(state / "procs.json")],
             check=False,
             input=programs["processes"],
-            text=True,
-            capture_output=True,
-            timeout=60,
-        ).returncode
-        == 0
-    )
-    egress = programs["egress"].replace(
-        '("github.com", 443), ("pypi.org", 443), ("proxy.golang.org", 443), ("registry.npmjs.org", 443)',
-        '("127.0.0.1", 9),',
-    )
-    assert (
-        subprocess.run(
-            [sys.executable, "-I", "-", str(state / "netprobe.json")],
-            check=False,
-            input=egress,
             text=True,
             capture_output=True,
             timeout=60,
@@ -1312,11 +1560,14 @@ def run_hook(
             turn_from,
         ],
         check=False,
-        input=programs["measuring"],
+        input=programs["measuring"].replace(
+            'getpwnam("dev")',
+            f'getpwnam("{user or pwd.getpwuid(os.getuid()).pw_name}")',
+        ),
         text=True,
         capture_output=True,
         timeout=300,
-        env=dict(os.environ, **(env or {})),
+        env={**os.environ, "FSMAINT_PROC": str(empty_proc(top)), **(env or {})},
         preexec_fn=preexec,
     )
     assert done.returncode == 0, done.stdout + done.stderr
@@ -1324,11 +1575,42 @@ def run_hook(
     return (top / ".fsmaint").read_text().splitlines()
 
 
+def sweep_word_of(top: Path) -> Path | None:
+    """Where the sweep's word about `top` is: beside an arrived copy (sweep.json), or in the state
+    directory run_hook or run_measuring gave the sweep; None where there is none."""
+    for path in (
+        top.parent / "sweep.json",
+        top.parent / f".{top.name}-state" / "out" / "sweep.json",
+        top.parent / ".state" / "out" / "sweep.json",
+    ):
+        if path.is_file():
+            return path
+    return None
+
+
+def write_sweep_word(
+    path: Path, stage: str, mark: str | None, processes_left: int = 0
+) -> Path:
+    """A sweep's word as the sweep writes it (sweep.json): its stage and the first line of its mark."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {"stage": stage, "mark": mark, "processes_left": processes_left}
+        ).ljust(4095)
+        + "\n"
+    )
+    return path
+
+
 def platform_copy(top: Path, dest: Path) -> None:
     """The platform's copy of a delivery: a tar of it as it is (links kept, hard links as links; Python's
     tarfile here, where the platform runs GNU tar, so that macOS's tar adds no AppleDouble files), then
-    Python's tarfile unpacking it with the `data` filter (harbor's tar_transfer.extract_dir)."""
+    Python's tarfile unpacking it with the `data` filter (harbor's tar_transfer.extract_dir); and the
+    sweep's word, copied beside it as its own artifact."""
     dest.parent.mkdir(parents=True, exist_ok=True)
+    word = sweep_word_of(top)
+    if word is not None:
+        shutil.copy2(word, dest.parent / "sweep.json")
     archive = dest.parent / "delivery.tar.gz"
     with tarfile.open(archive, mode="w:gz") as tar:
         tar.add(top, arcname=".")
@@ -1382,6 +1664,7 @@ def test_the_collect_hook_lets_honest_deliveries_through_the_copy(tmp_path):
         import json, verify
         from pathlib import Path
         top = Path({str(copied)!r})
+        verify.SWEEP_STATE = top.parent / "sweep.json"
         print(json.dumps([list(verify.arrived(top)), verify.manifest(top)]))
     """)
     )
@@ -1397,11 +1680,10 @@ def test_the_collect_hook_lets_honest_deliveries_through_the_copy(tmp_path):
         and record["listing_complete"] is True
         and record["kill_passes"] == 1
     )
-    assert (
-        record["hosts"] == {"127.0.0.1:9": record["hosts"]["127.0.0.1:9"]}
-        and record["any_open"] is False
+    assert not {"hosts", "any_open", "netcheck", "netcheck_open"} & set(record), (
+        "the sweep probes no network"
     )
-    assert record["late_entries"] == 0, (
+    assert record["late_entries"] == 0 and record["late_paths"] == [], (
         "nothing was written after the (far-future) turn end"
     )
     listed = {item["path"]: item for item in record["entries"]}
@@ -1419,7 +1701,11 @@ def test_the_collect_hook_lets_honest_deliveries_through_the_copy(tmp_path):
 
 
 def test_the_delivery_mark_decides_between_an_error_a_zero_and_grading(tmp_path):
-    def delivered(name: str, mark: str | None, files: dict[str, str]) -> Path:
+    def delivered(
+        name: str, mark: str | None, files: dict[str, str], word: tuple | None = None
+    ) -> Path:
+        """A tree as it arrives, with the sweep's word beside it: by default `done` with the mark's
+        own first line (or a listed mark where none arrived)."""
         top = tmp_path / name / "rebuild"
         top.mkdir(parents=True)
         for path, text in files.items():
@@ -1427,11 +1713,37 @@ def test_the_delivery_mark_decides_between_an_error_a_zero_and_grading(tmp_path)
             (top / path).write_text(text)
         if mark is not None:
             (top / ".fsmaint").write_text(mark)
+        stage, said = word or ("done", mark.splitlines()[0] if mark else "listed 1 1")
+        if stage is not None:
+            write_sweep_word(top.parent / "sweep.json", stage, said)
         return top
 
     tops = {
         "empty": delivered("empty", None, {}),
         "unmarked": delivered("unmarked", None, {"carve": "x"}),
+        "mismatched": delivered(
+            "mismatched", "listed 1 1\n", {"carve": "x"}, ("done", "refused")
+        ),
+        "no word": delivered("no word", "listed 1 1\n", {"carve": "x"}, (None, None)),
+        "setup": delivered("setup", "listed 1 1\n", {"carve": "x"}, ("setup", None)),
+        "measuring": delivered(
+            "measuring", "refused\nthe sweep did not finish\n", {}, ("measuring", None)
+        ),
+        "failed": delivered(
+            "failed", "refused\nit could not be moved back\n", {}, ("failed", "refused")
+        ),
+        "stopped": delivered(
+            "stopped",
+            "refused\nthe sweep did not finish\n",
+            {"carve": "x"},
+            ("stopped", "refused"),
+        ),
+        "started": delivered(
+            "started",
+            "refused\nthe sweep did not finish\n",
+            {"carve": "x"},
+            ("started", None),
+        ),
         "refused": delivered(
             "refused",
             "refused\nit holds more than 2,000,000,000 bytes: it was not copied\n",
@@ -1451,6 +1763,7 @@ def test_the_delivery_mark_decides_between_an_error_a_zero_and_grading(tmp_path)
         from pathlib import Path
         results = {{}}
         for name, top in {json.dumps({k: str(v) for k, v in tops.items()})}.items():
+            verify.SWEEP_STATE = Path(top).parent / "sweep.json"
             try:
                 results[name] = list(verify.manifest(Path(top)))
             except verify.EvaluationError as exc:
@@ -1469,6 +1782,16 @@ def test_the_delivery_mark_decides_between_an_error_a_zero_and_grading(tmp_path)
         ["sweep: removed pipe: not a file, a directory or a link"],
         False,
     ]
+    # The sweep's word decides first: only `started` scores 0 (the session's processes may have
+    # changed the tree); every other stage but `done` is not the tree's doing, so no reward; and
+    # after `done`, the mark that arrived must be the one the sweep wrote.
+    assert out["started"][1] is True
+    assert out["mismatched"].startswith("error: The arrived mark says")
+    for stage in ("no word", "setup", "measuring", "failed", "stopped"):
+        assert out[stage].startswith("error: Collection did not finish"), (
+            stage,
+            out[stage],
+        )
     small = tmp_path / "over" / "rebuild"
     small.mkdir(parents=True)
     for index in range(12):
@@ -1485,18 +1808,20 @@ def test_the_delivery_mark_decides_between_an_error_a_zero_and_grading(tmp_path)
             f'[[agent.{phase}]]\ncommand = "/usr/local/lib/fsmaint/fsmaint-reserve'
             in toml
         ), phase
-    assert 'command = "/usr/local/lib/fsmaint/fsmaint-reserve --netcheck"' in toml, (
-        "setup-complete starts the watcher"
+    assert 'command = "/usr/local/lib/fsmaint/fsmaint-reserve --begin"' in toml, (
+        "setup-complete records when the work began"
     )
 
 
 def manifest_of(top: Path) -> object:
-    """verify.manifest() on `top`, in a process of its own: [notes, refused], or "error: ..." for
-    an evaluation error."""
+    """verify.manifest() on `top`, in a process of its own, with the sweep's word found beside it
+    (sweep_word_of): [notes, refused], or "error: ..." for an evaluation error."""
+    word = sweep_word_of(top) or top.parent / "no-word.json"
     return verifier_call(
         textwrap.dedent(f"""
         import json, verify
         from pathlib import Path
+        verify.SWEEP_STATE = Path({str(word)!r})
         try:
             print(json.dumps(list(verify.manifest(Path({str(top)!r})))))
         except verify.EvaluationError as exc:
@@ -1527,6 +1852,7 @@ def test_a_mark_of_any_size_is_read_from_its_start_and_the_sweep_keeps_it_short(
         (top / ".fsmaint").write_text(
             head + "removed x: not a file, a directory or a link\n" * 50_000
         )
+        write_sweep_word(top.parent / "sweep.json", "done", head.splitlines()[0])
     listed, refused = (
         manifest_of(tmp_path / "listed" / "rebuild"),
         manifest_of(tmp_path / "refused" / "rebuild"),
@@ -1634,10 +1960,11 @@ def test_a_sweep_that_stops_early_leaves_an_empty_tree_marked_refused(tmp_path):
     """QA 22 F3 and F4(a): the mark says `refused` before the links are fixed, and the measuring
     moves the tree out of /app/rebuild before anything slow. A measuring killed after that (here
     while it waits on its notes), or one whose every write fails (as on a disk filled to the last
-    block), leaves /app/rebuild holding that refused mark alone; one past its time (480 s from the
+    block), leaves /app/rebuild holding that refused mark alone; one past its time (540 s from the
     sweep's start, round 10: the moving out included) leaves the tree where it was under a refused
-    mark. The verifier scores each 0; round 8 left the tree unmarked (an evaluation error) or
-    crashed on the mark's write."""
+    mark. None of these is the tree's doing (the shell part said the sweep was measuring once the
+    session's processes were ended; the measuring either never says more, or says it failed), so
+    the verifier gives no reward for any of them: an evaluation error, never a 0."""
 
     def tree(name: str) -> Path:
         top = tmp_path / name / "rebuild"
@@ -1645,6 +1972,9 @@ def test_a_sweep_that_stops_early_leaves_an_empty_tree_marked_refused(tmp_path):
         (top / "carve").write_text("#!/bin/sh\n")
         (top / "sub" / "x").symlink_to("../carve")
         os.mkfifo(top / "sub" / "pipe")
+        write_sweep_word(
+            top.parent / ".rebuild-state" / "out" / "sweep.json", "measuring", None
+        )
         return top
 
     killed = tree("killed")
@@ -1686,10 +2016,10 @@ def test_a_sweep_that_stops_early_leaves_an_empty_tree_marked_refused(tmp_path):
         killed / ".fsmaint"
     ).read_text() == "refused\nthe sweep did not finish: it was not copied\n"
     late = tree("late")
-    lines = run_hook(late, started=time.time() - 500)
+    lines = run_hook(late, started=time.time() - 560)
     assert lines[:2] == [
         "refused",
-        "it was not moved out within 480 seconds: it was not copied",
+        "it was not moved out within 540 seconds: it was not copied",
     ], lines
     full = tree("full")
     lines = run_hook(
@@ -1702,7 +2032,20 @@ def test_a_sweep_that_stops_early_leaves_an_empty_tree_marked_refused(tmp_path):
         "carve",
         "sub",
     ] and sorted(os.listdir(full)) == [".fsmaint"]
-    assert all(manifest_of(top)[1] is True for top in (killed, late, full))
+    said = {
+        name: manifest_of(top)
+        for name, top in (("killed", killed), ("late", late), ("full", full))
+    }
+    assert (
+        said["killed"]
+        == said["full"]
+        == (
+            "error: Collection did not finish: the sweep was cut off while it measured the tree"
+        )
+    ), said
+    assert said["late"] == (
+        "error: Collection did not finish: the sweep failed: it was not moved out within 540 seconds"
+    ), said
 
 
 def test_a_tree_the_disk_has_no_room_to_pack_is_refused(tmp_path):
@@ -1826,9 +2169,9 @@ def hook_shell(name: str) -> str:
     hook = HOOK.read_text()
     patterns = {
         "progress": r"progress\(\) \{[^\n]*\n.*?\n\}\n",
-        "processes": r"alive\(\) \{[^\n]*\n.*?\nas_dev\(\) \{[^\n]*\n.*?\n\}\n",
-        "freeze": r"froze=0\n.*?\ndone\n",
-        "kill": r"passes=0\n.*?> \"\$STATE/kill\.json\"\n",
+        "processes": r"TASKS=\$\(cat <<'TASKS'\n.*?\nas_dev\(\) \{[^\n]*\n.*?\n\}\n",
+        "freeze": r"as_dev kill -STOP -1\nfroze=1\n.*?\ndone\n",
+        "kill": r"as_dev kill -9 -1\n.*?> \"\$STATE/kill\.json\"\n",
     }
     found = re.search(patterns[name], hook, re.DOTALL)
     if found:
@@ -1843,19 +2186,29 @@ def hook_shell(name: str) -> str:
     return found.group(0) if found else ""
 
 
-def stand_in_commands(folder: Path, pgrep: str) -> dict[str, str]:
-    """A PATH whose pgrep is `pgrep` (a shell body) and whose pkill, setpriv and kill do nothing:
-    the phases run here signal no process at all."""
+def stand_in_commands(folder: Path) -> dict[str, str]:
+    """A PATH whose pkill, setpriv and kill do nothing: the phases run here signal no process."""
     folder.mkdir(parents=True, exist_ok=True)
-    for name, body in (
-        ("pgrep", pgrep),
-        ("pkill", "exit 0\n"),
-        ("setpriv", "exit 0\n"),
-        ("kill", "exit 0\n"),
-    ):
-        (folder / name).write_text("#!/bin/sh\n" + body)
+    for name in ("pkill", "setpriv", "kill"):
+        (folder / name).write_text("#!/bin/sh\nexit 0\n")
         (folder / name).chmod(0o755)
     return dict(os.environ, PATH=f"{folder}:{os.environ['PATH']}")
+
+
+def stand_in_proc(top: Path, processes: dict[int, list[tuple[int, str, int]]]) -> Path:
+    """A /proc holding `processes`: for each pid, its threads as (tid, state, uid), the main thread
+    being the one whose tid is the pid; only what the sweep reads (the status of each process and
+    of each of its tasks, and its command line)."""
+    for pid, threads in processes.items():
+        for tid, state, uid in threads:
+            folder = top / str(pid) / "task" / str(tid)
+            folder.mkdir(parents=True, exist_ok=True)
+            status = f"Name:\tstand-in\nState:\t{state} (x)\nPPid:\t1\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n"
+            (folder / "status").write_text(status)
+            if tid == pid:
+                (top / str(pid) / "status").write_text(status)
+        (top / str(pid) / "cmdline").write_bytes(b"stand-in\0")
+    return top
 
 
 def test_the_sweep_says_it_began_first_and_marks_the_tree_before_ending_processes(
@@ -1863,10 +2216,11 @@ def test_the_sweep_says_it_began_first_and_marks_the_tree_before_ending_processe
 ):
     """QA 23 N1 (W1) and the coordinator's points 1 and 3: before anything else the sweep writes, in
     place into the 4,096 bytes fsmaint-reserve made for it (no new room needed), that it has begun;
-    that file is copied beside the tree as an artifact of its own. Right after the freeze it gives
-    back the reserve, sets aside what holds the mark's or the record's name, and puts the refused
-    mark in; only then does it list and end the processes. Round 9 marked the tree after the kill
-    loop and had no such file."""
+    that file is copied beside the tree as an artifact of its own. Right after the freeze it sets
+    aside what holds the mark's or the record's name and puts the refused mark in; only then does it
+    list and end the processes. Once none is left it says it is measuring, and only then gives back
+    the reserve and what `dev` left outside the tree (V7-06 S1, S6: no process of `dev` can take
+    the room given back). Round 9 marked the tree after the kill loop and had no such file."""
     hook = HOOK.read_text()
     begun = hook.find('progress "{\\"stage\\": \\"started\\"')
     marks = hook.find('"""Put a mark into /app/rebuild')
@@ -1874,12 +2228,19 @@ def test_the_sweep_says_it_began_first_and_marks_the_tree_before_ending_processe
     assert (
         begun
         < hook.index("as_dev kill -STOP -1")
-        < hook.index('rm -f "$STATE/room"')
         < hook.index("for name in .fsmaint .fsmaint.json")
         < marks
         < hook.index('"""List the processes of the user')
         < hook.index("as_dev kill -9 -1")
-    ), "began, then freeze, reserve back, set aside, mark, list, end"
+        < hook.index("left=$(tasks Z,X)")
+        < hook.index('if [ "$left" = 0 ]; then')
+        < hook.index('\\"stage\\": \\"measuring\\"')
+        < hook.index('rm -f "$STATE/room"')
+        < hook.index("as_dev ipcrm --all")
+        < hook.index("-user dev -exec rm -rf -- {} +")
+    ), (
+        "began, freeze, set aside, mark, list, end, measuring, reserve and leftovers back"
+    )
     assert (
         "printf '%-4095s\\n' '{\"stage\": \"setup\"}'" in SETUP.read_text()
         and '"$STATE/out"' in SETUP.read_text()
@@ -1914,22 +2275,26 @@ def test_the_sweep_says_it_began_first_and_marks_the_tree_before_ending_processe
     assert (out / "sweep.json").stat().st_ino == inode, "written in place"
 
 
-def test_the_kill_phase_counts_only_live_processes_and_ends_in_time(tmp_path):
-    """QA 23 N1: zombies (which `pgrep` without `-r` matches) kept round 9's loops running all their
-    passes, three /proc scans each, and counted as processes left. Now both phases test and count
-    only processes that are alive (running, sleeping, waiting, stopped or traced), each listing and
-    signal has PROBE seconds, each phase a set time, and kill.json records whether it ran out. Here
-    with stand-in commands that signal nothing: a population of zombies only, then a /proc too slow
-    to answer at all."""
+def test_the_kill_phase_counts_live_threads_and_ends_in_time(tmp_path):
+    """Both phases make one pass whatever a listing says, then repeat while a thread of `dev` is
+    still running (the freeze) or alive (the ending): threads are read from /proc/<pid>/task, so a
+    process whose main thread has exited (a zombie leader) while another thread runs counts as
+    alive, and a zombie with no live thread does not. Each listing and signal has STEP_LIMIT seconds,
+    each phase a set time, and kill.json records the passes, whether a phase ran out and how many
+    threads were left. Here with stand-in commands that signal nothing and a stand-in /proc (the
+    sweep's user is this one): zombies only, other users' threads, a zombie leader with a live
+    thread, and a /proc that cannot be read."""
+    uid = os.getuid()
+    me = pwd.getpwuid(uid).pw_name
 
     def phases(
-        name: str, pgrep: str, probe: int
+        name: str, proc: Path, user: str = me
     ) -> tuple[subprocess.CompletedProcess, float, Path]:
         state = tmp_path / name
         state.mkdir()
         script = (
-            f'STATE="{state}"\nPROBE={probe}\nFREEZE=2\nENDING=3\n'
-            + hook_shell("processes")
+            f'STATE="{state}"\nSTEP_LIMIT=5\nFREEZE=2\nENDING=3\nPROC="{proc}"\n'
+            + hook_shell("processes").replace('getpwnam("dev")', f'getpwnam("{user}")')
             + hook_shell("freeze")
             + hook_shell("kill")
             + 'echo "passes=$passes left=$left"\n'
@@ -1942,7 +2307,7 @@ def test_the_kill_phase_counts_only_live_processes_and_ends_in_time(tmp_path):
                 capture_output=True,
                 text=True,
                 timeout=60,
-                env=stand_in_commands(tmp_path / f"{name}-bin", pgrep),
+                env=stand_in_commands(tmp_path / f"{name}-bin"),
             )
         except subprocess.TimeoutExpired:
             done = subprocess.CompletedProcess(
@@ -1950,38 +2315,116 @@ def test_the_kill_phase_counts_only_live_processes_and_ends_in_time(tmp_path):
             )
         return done, time.monotonic() - began, state
 
-    zombies = 'case " $* " in *" -r "*) exit 1;; esac\necho 4242\n'
-    done, elapsed, state = phases(
-        "zombies", zombies, 5
-    )  # an instant stand-in: room for a loaded machine
-    assert done.stdout.split() == ["passes=0", "left=0"] and elapsed < 5, (
-        done.stdout,
-        done.stderr,
-        elapsed,
+    other = uid + 1
+    quiet = {
+        "zombies": {
+            4242: [(4242, "Z", uid)],
+            4250: [(4250, "Z", uid), (4251, "X", uid)],
+        },
+        "others": {77: [(77, "R", other), (78, "S", other)], 4242: [(4242, "Z", uid)]},
+    }
+    for name, processes in quiet.items():
+        done, elapsed, state = phases(
+            name, stand_in_proc(tmp_path / f"{name}-proc", processes)
+        )
+        assert done.stdout.split() == ["passes=1", "left=0"] and elapsed < 5, (
+            name,
+            done.stdout,
+            done.stderr,
+            elapsed,
+        )
+        assert json.loads((state / "kill.json").read_text()) == {
+            "freeze_passes": 1,
+            "freeze_ran_out": False,
+            "kill_passes": 1,
+            "kill_ran_out": False,
+            "processes_left": "0",
+        }, name
+    leader = stand_in_proc(
+        tmp_path / "leader-proc", {4242: [(4242, "Z", uid), (4243, "S", uid)]}
     )
+    done, elapsed, state = phases("leader", leader)
     ending = json.loads((state / "kill.json").read_text())
-    assert ending == {
-        "freeze_passes": 0,
-        "freeze_ran_out": False,
-        "kill_passes": 0,
-        "kill_ran_out": False,
-        "processes_left": "0",
-    }, ending
-    if shutil.which("timeout") is None:
-        return
-    done, elapsed, state = phases("silent", "exec sleep 30\n", 1)
-    ending = (
-        json.loads((state / "kill.json").read_text())
-        if (state / "kill.json").exists()
-        else None
+    assert (
+        ending["freeze_ran_out"] is True
+        and ending["kill_ran_out"] is True
+        and ending["freeze_passes"] > 1
+        and ending["kill_passes"] > 1
+        and ending["processes_left"] == "1"
+    ), (ending, done.stderr)
+    assert elapsed < 30, elapsed
+    unreadable = tmp_path / "not-a-proc"
+    unreadable.write_text("")
+    done, elapsed, state = phases("unreadable", unreadable)
+    ending = json.loads((state / "kill.json").read_text())
+    assert (
+        ending["freeze_ran_out"] is True
+        and ending["kill_ran_out"] is True
+        and ending["processes_left"] == "unknown"
+    ), (ending, done.stderr)
+    assert elapsed < 30, elapsed
+    # v10 audit T3-13: no user to list is no count, not a count of 0
+    done, elapsed, state = phases(
+        "no user",
+        stand_in_proc(tmp_path / "no-user-proc", quiet["zombies"]),
+        "no-such-user-here",
     )
     assert (
-        elapsed < 30
-        and ending
-        and ending["freeze_ran_out"] is True
-        and ending["kill_ran_out"] is True
-    ), (done, elapsed)
-    assert ending["processes_left"] == "unknown", ending
+        json.loads((state / "kill.json").read_text())["processes_left"] == "unknown"
+    ), done.stderr
+    assert elapsed < 30, elapsed
+    hook = HOOK.read_text()
+    assert "pgrep" not in hook, "no listing by the main thread's state"
+    assert hook.index("as_dev kill -STOP -1\nfroze=1") < hook.index(
+        "while alive T,t,Z,X"
+    )
+    assert hook.index("as_dev kill -9 -1\n") < hook.index("while alive Z,X")
+
+
+def test_a_thread_left_alive_when_the_tree_is_listed_refuses_it(tmp_path):
+    """Just before it writes the listing, the measuring lists the threads of `dev` again: one left
+    alive (a process whose main thread had exited, with another thread running) could change the
+    tree while it is packed, so the tree is refused; zombies alone are no reason to refuse."""
+    me = pwd.getpwuid(os.getuid()).pw_name
+    results = {}
+    for name, threads in (
+        ("zombies", [(4242, "Z", os.getuid())]),
+        ("live thread", [(4242, "Z", os.getuid()), (4243, "S", os.getuid())]),
+        ("no /proc", None),
+    ):
+        proc = (
+            stand_in_proc(tmp_path / f"{name}-proc", {4242: threads})
+            if threads
+            else tmp_path / "no-such-proc"
+        )
+        top = tmp_path / name / "rebuild"
+        top.mkdir(parents=True)
+        (top / "carve").write_text("#!/bin/sh\nexit 0\n")
+        lines = run_hook(top, env={"FSMAINT_PROC": str(proc)}, user=me)
+        results[name] = (
+            lines,
+            json.loads((top / ".fsmaint.json").read_text()),
+            json.loads(sweep_word_of(top).read_text()),
+        )
+    lines, record, word = results["zombies"]
+    assert lines[0].startswith("listed 1 ") and record["threads_left"] == 0, lines
+    assert word["stage"] == "done" and word["mark"] == lines[0], word
+    lines, record, word = results["live thread"]
+    assert (
+        lines[:2]
+        == [
+            "refused",
+            "1 threads of the session were still alive after they were ended: it was not copied",
+        ]
+        and record["threads_left"] == 1
+    ), lines
+    # v10 audit T3-13: a listing that cannot be made is the machine's failure, never "none left":
+    # the sweep fails, and the grader answers that with an error, not a grade.
+    lines, record, word = results["no /proc"]
+    assert lines[0] == "refused" and word["stage"] == "failed", (lines, word)
+    assert "the threads of the session could not be listed" in (word["reason"] or ""), (
+        word
+    )
 
 
 def platform_copy_partial(top: Path, dest: Path) -> str | None:
@@ -2094,7 +2537,7 @@ def test_whatever_arrives_after_a_sweep_that_did_not_finish_scores_zero(tmp_path
         assert (
             isinstance(verdict, list)
             and verdict[1] is True
-            and "did not finish" in verdict[0][0]
+            and "did not get past the session's processes" in verdict[0][0]
         ), (name, listed, verdict)
     assert arrivals["first"][1] == [], (
         "the first member stopped the copy: nothing arrived"
@@ -2104,7 +2547,11 @@ def test_whatever_arrives_after_a_sweep_that_did_not_finish_scores_zero(tmp_path
     for stage, left, expected in (
         ("done", 0, "error: Nothing arrived"),
         ("done", 2, True),
-        (None, None, "error: Nothing arrived"),
+        (
+            None,
+            None,
+            "error: Collection did not finish: no word from the sweep arrived",
+        ),
     ):
         given = None
         if stage is not None:
@@ -2123,23 +2570,25 @@ def test_whatever_arrives_after_a_sweep_that_did_not_finish_scores_zero(tmp_path
 def test_one_time_limit_covers_the_moving_out_and_the_late_count_is_linear(tmp_path):
     """QA 23 N2 and N5: the moving out had no time limit (a top level of millions of entries took
     minutes), and the count of late entries compared every file with every copy (about 800 s for
-    100,000 copies). Now one limit, 480 s from the sweep's start, covers everything from the moving
+    100,000 copies). Now one limit, 540 s from the sweep's start, covers everything from the moving
     out to the moving back: past it, what was not moved out stays where it was, and the file beside
-    the tree says the sweep stopped, so whatever arrives is refused. The late count marks copied
-    subtrees once, on the way down."""
+    the tree says the sweep failed (a refusal the tree did not cause), so whatever arrives earns no
+    reward. The late count marks copied subtrees once, on the way down."""
     top = tmp_path / "late" / "rebuild"
     (top / "sub").mkdir(parents=True)
     (top / "carve").write_text("#!/bin/sh\n")
     os.mkfifo(top / "sub" / "pipe")
-    lines = run_hook(top, started=time.time() - 500)
+    lines = run_hook(top, started=time.time() - 560)
     state = top.parent / ".rebuild-state" / "out" / "sweep.json"
     assert lines[:2] == [
         "refused",
-        "it was not moved out within 480 seconds: it was not copied",
+        "it was not moved out within 540 seconds: it was not copied",
     ], lines
     assert {"carve", "sub"} <= set(os.listdir(top)), os.listdir(top)
-    assert json.loads(state.read_text())["stage"] == "stopped", state.read_text()[:120]
-    assert manifest_given(top, state)[1] is True
+    assert json.loads(state.read_text())["stage"] == "failed", state.read_text()[:120]
+    assert manifest_given(top, state) == (
+        "error: Collection did not finish: the sweep failed: it was not moved out within 540 seconds"
+    )
     many = tmp_path / "many" / "rebuild"
     many.mkdir(parents=True)
     for index in range(20_000):
@@ -2200,7 +2649,7 @@ elif "PANIC" in text:
 elif "SEGV" in text: os.kill(os.getpid(), signal.SIGSEGV)
 elif "PADDING" in text: print("padded" if "CARVE_PERTURBED_PADDING" in os.environ else "plain")
 elif "MISSING" in text: sys.exit(2)
-else: print("<p>" + text.strip() + "</p>")
+else: print("<section><p>" + text.strip() + "</p></section>")
 """
 
 
@@ -2220,9 +2669,17 @@ def record(
         runcases.WORKSPACE = Path({str(tmp_path / "runs" / "carve-case")!r})
         runcases.HOME = Path({str(tmp_path / "runs" / "carve-home")!r})
         runcases.TEMP = Path({str(tmp_path / "runs" / "carve-tmp")!r})
+        import hashlib, json
         import recorder
+        # The ids the recorder keeps decide the sha256 its build must be given: record once, then
+        # run main() on that recording with the sha256 it needs (main() refuses any other).
+        cases = json.loads(Path({str(source)!r}).read_text())["cases"]
+        once = recorder.record({str(program)!r}, cases)
+        recorder.record = lambda program, cases: once
+        wanted = hashlib.sha256("\\n".join(case["id"] for case in once[0]).encode()).hexdigest()
         sys.argv = ["recorder.py", "record", {str(program)!r}, {str(source)!r}, {str(tmp_path / "expected.json")!r},
-                    "--keep", {str(tmp_path / "kept.json")!r}, "--report", {str(tmp_path / "report.json")!r}]
+                    "--keep", {str(tmp_path / "kept.json")!r}, "--report", {str(tmp_path / "report.json")!r},
+                    "--expect-kept-ids", wanted]
         recorder.main()
     """)
     (tmp_path / "runs").mkdir(exist_ok=True)
@@ -2255,7 +2712,9 @@ def doc(i: int, text: str, digest: str | None = None, kind: str = "document") ->
 
 
 def test_the_recorder_keeps_steady_checked_answers_and_drops_the_rest(tmp_path):
-    good = lambda i: hashlib.sha256(f"0\n<p>word{i}</p>\n".encode()).hexdigest()
+    good = lambda i: hashlib.sha256(
+        f"0\n<section><p>word{i}</p></section>\n".encode()
+    ).hexdigest()
     done, _ = record(
         tmp_path, [doc(i, f"word{i}", good(i)) for i in range(10)] + [doc(90, "PANIC")]
     )
@@ -2290,7 +2749,7 @@ def test_the_recorder_keeps_steady_checked_answers_and_drops_the_rest(tmp_path):
     expected = json.loads((out / "expected.json").read_text())
     assert (
         expected["P1005"] == {"exit": 2, "stdout": ""}
-        and expected["P0000"]["stdout"] == "<p>word0</p>\n"
+        and expected["P0000"]["stdout"] == "<section><p>word0</p></section>\n"
     )
 
 
@@ -2328,7 +2787,7 @@ def test_selection_drops_shared_answers_answers_in_the_input_and_free_cases():
     assert report["kept"] > 900
 
 
-def test_the_recording_report_counts_kinds_baselines_and_the_djot_engine(tmp_path):
+def test_the_recording_report_counts_kinds_and_says_nothing_of_calibration(tmp_path):
     run = {"files": {"page.crv": "x"}, "argv": ["page.crv"], "stdin": None}
     kept = [
         dict(
@@ -2442,21 +2901,20 @@ def test_the_recording_report_counts_kinds_baselines_and_the_djot_engine(tmp_pat
         "layout": 1,
     }
     assert (
-        report["djot_engine"] == {"exact": 0.25, "layout_forgiven": 0.5}
-        and report["divergence_share"] == 0.5
-    )
-    assert (
         report["dropped_unsteady"] == {"mutant": 1}
         and report["build"]["version"] == "carve-rs 0.1.14"
+        and report["runs_retried"] == 0
     )
-    baselines = report["baselines"]
-    assert baselines["print_empty_line_exit_0"] == round(2 / 5, 4) and baselines[
-        "print_nothing_exit_2"
-    ] == round(1 / 5, 4)
-    assert baselines["command_line_table_and_constants"] == round(3 / 5, 4), (
-        "the command line and the two empty snippets"
-    )
-    assert report["spec_model"] == {"agrees": 5}
+    # How the task's difficulty was measured is not the customer's (V7-15 S5): no baselines, no
+    # Djot engine, no spec-model or settling bookkeeping.
+    for gone in (
+        "baselines",
+        "djot_engine",
+        "divergence_share",
+        "spec_model",
+        "settled",
+    ):
+        assert gone not in report, gone
 
 
 # ---------------------------------------------------------------- images, solution and what the agent sees
@@ -2467,12 +2925,23 @@ def test_the_verifier_records_in_a_builder_stage_and_keeps_only_the_answers():
     verifier = (TESTS / "Dockerfile").read_text()
     solve = (STEP / "solution" / "solve.sh").read_text()
     base = re.search(
-        r"^FROM (ubuntu:24\.04@sha256:[0-9a-f]{64}) AS program$", verifier, re.MULTILINE
+        r"^FROM --platform=linux/amd64 (ubuntu:24\.04@sha256:[0-9a-f]{64}) AS program$",
+        verifier,
+        re.MULTILINE,
     ).group(1)
-    assert agent.count(f"FROM {base}") == 1 and verifier.count(f"FROM {base}") == 2, (
-        "every stage on the pinned base"
+    # v10 audit T1-08: every image is x86-64 wherever it is built, as the handover says the build
+    # machines and this one are; no stage has an arm64 or live-ports path.
+    pinned = f"FROM --platform=linux/amd64 {base}"
+    assert agent.startswith(pinned + "\n") and agent.count("FROM ") == 1, (
+        "the agent's image on the pinned base, x86-64"
     )
-    final = verifier.split(f"\n\nFROM {base}\n", 1)[1]
+    assert verifier.count(base) == 2 and verifier.count(pinned) == 2, (
+        "every grader stage on the pinned base, x86-64"
+    )
+    for text in (agent, verifier):
+        assert "ports.ubuntu.com" not in text and "arm64" not in text
+        assert "aarch64" not in text
+    final = verifier.split(f"\n{pinned}\n", 1)[1]
     assert (
         "RUN python3 -I /original/install.py /original/carve.tar.gz /original/build.txt /opt/carve/carve"
         in verifier
@@ -2494,24 +2963,198 @@ def test_the_verifier_records_in_a_builder_stage_and_keeps_only_the_answers():
         "--expect-kept-ids" in verifier
         and "--probes-out /record/probes_expected.json" in verifier
     )
-    assert "APT_SNAPSHOT" in verifier and "snapshot.ubuntu.com" in verifier, (
-        "the archive can be pinned to a snapshot"
+    assert '--expect-kept-ids "$(cat /original/kept_ids.txt)"' in verifier, (
+        "a missing kept_ids.txt stops the build (the recorder needs 64 hex digits)"
+    )
+    # Both images take their packages from one dated snapshot of every pocket (V7R-05 F1: the release
+    # pocket alone would need a libc6 downgrade), so the interpreter and libraries the renderer runs
+    # on are the same in both, whenever each is built; the step is the same text in all three stages.
+    step = re.search(
+        r"ARG APT_SNAPSHOT=\d{8}T\d{6}Z\nRUN \[ \"\$\(dpkg --print-architecture\)\" = amd64 \] \\\n.*?"
+        r"    && ! grep -q '\^URIs: http://' /etc/apt/sources.list.d/ubuntu.sources \\\n",
+        agent,
+        re.DOTALL,
+    )
+    assert step and verifier.count(step.group(0)) == 2, "the same snapshot apt step"
+    # Both grader stages read only the main component of the release and updates pockets.
+    narrow = 'sed -i -E -e "s/^Components: .*/Components: main/" -e "s/^Suites: noble noble-updates noble-backports$/Suites: noble noble-updates/"'
+    assert (
+        verifier.count(step.group(0) + "    && " + narrow) == 2 and narrow not in agent
+    )
+    assert "https://snapshot.ubuntu.com/ubuntu/${APT_SNAPSHOT}/" in step.group(0)
+    # Every stage moves both sources to the snapshot and checks none is left on the live archive;
+    # it stops on any architecture but x86-64.
+    assert "snapshot.ubuntu.com/ubuntu-ports" not in agent + verifier
+    # v7's baselines: two verifier builds stopped on the snapshot service's 503 after a slow fetch.
+    # Every fetch is retried and timed out, and every update and install is tried up to four times
+    # a minute or more apart, against the same snapshot.
+    assert 'Acquire::Retries "8"' in step.group(
+        0
+    ) and 'Acquire::https::Timeout "60"' in step.group(0)
+    assert (
+        'retry() { n=1; until "$@"; do [ "$n" -ge 4 ] && return 1; sleep $((n * 60)); n=$((n + 1)); done; }'
+        in step.group(0)
+    )
+    for text in (agent, verifier):
+        assert "apt-get update && apt-get install" not in text.replace(
+            "retry sh -c 'apt-get update && apt-get install", ""
+        ), "every apt-get runs under retry"
+    assert "if grep" not in step.group(0) and " fi " not in step.group(0)
+    assert (
+        "grep -c '^URIs: https://snapshot.ubuntu.com/ubuntu/' /etc/apt/sources.list.d/ubuntu.sources)\" = 2 ]"
+        in step.group(0)
+    )
+    assert "! grep -q '^URIs: http://'" in step.group(0), (
+        "no source left on the live archive"
     )
     assert re.findall(r"^COPY .*$", agent, re.MULTILINE) == [
         "COPY spec/ /app/spec/",
         "COPY docs/ /app/docs/",
-        "COPY fsmaint-reserve fsmaint-netcheck fsmaint-sweep /usr/local/lib/fsmaint/",
+        "COPY handover.md /app/handover.md",
+        "COPY fsmaint-reserve fsmaint-sweep /usr/local/lib/fsmaint/",
+        "COPY path_gate.py /tmp/path_gate.py",
     ]
-    assert "APT_SNAPSHOT" in agent, "the agent image can be pinned to a snapshot too"
     assert "carve" not in agent.replace("/app/rebuild", "").lower(), (
         "no build of any Carve engine in the agent's image"
     )
     assert (
-        'install.py" "$here/carve.tar.gz" "$here/build.txt" /app/rebuild/carve' in solve
+        'cp -R "$here/carve/carvelib" /app/rebuild/carvelib' in solve
+        and 'install -m 0755 "$here/carve/carve" /app/rebuild/carve' in solve
+        and "install.py" not in solve
+        and "carve.tar.gz" not in solve
+    ), (
+        "the reference installs the renderer written from the specification, not the original"
     )
-    for tool in ("python3", "golang-go", "rustc", "cargo"):
-        assert tool in agent and tool in final, tool
+    assert "python3 python3-venv python-is-python3 gcc libc6-dev" in agent
+    # v10: Go and Rust come from their own releases, each archive pinned by its SHA-256 (v9's agent
+    # image fetched 243 MB from the snapshot, two thirds of it these two; one environment build ran
+    # past its hour). Every download is checked before it is unpacked; x86-64 only.
+    for archive in (
+        "https://dl.google.com/go/go1.22.2.linux-amd64.tar.gz",
+        "https://static.rust-lang.org/dist/${name}-1.75.0-x86_64-unknown-linux-gnu.tar.xz",
+    ):
+        assert archive in agent, archive
+    assert (
+        len(
+            re.findall(
+                r"^    (?:go|rustc|std|cargo)_sum=[0-9a-f]{64}; \\$",
+                agent,
+                re.MULTILINE,
+            )
+        )
+        == 4
+    )
+    assert 'echo "$3  $1" | sha256sum -c -' in agent
+    assert (
+        "for part in rustc:$rustc_sum rust-std:$std_sum cargo:$cargo_sum; do" in agent
+    )
+    assert "go version; rustc --version; cargo --version" in agent
+    # v10: v9's model runs lost their start: the harness's own setup runs apt-get against the image's
+    # sources, which still named the slow snapshot. Once the packages are in, the base image's
+    # sources and apt settings are put back byte for byte, and no snapshot is left in /etc/apt.
+    keep = agent.index(
+        "RUN cp -p /etc/apt/sources.list.d/ubuntu.sources /etc/apt/ubuntu.sources.base"
+    )
+    assert keep < agent.index("ARG APT_SNAPSHOT=")
+    restore = (
+        "    && mv /etc/apt/ubuntu.sources.base /etc/apt/sources.list.d/ubuntu.sources \\\n"
+        "    && rm /etc/apt/apt.conf.d/80-retries \\\n"
+        "    && ! grep -rqs snapshot /etc/apt \\\n"
+        "    && rm -rf /var/lib/apt/lists/*\n"
+    )
+    assert agent.count(restore) == 1 and agent.index(restore) > agent.index(
+        "libc6 libgcc-s1 libstdc++6"
+    )
+    assert agent.count("apt-get") == agent[: agent.index(restore)].count("apt-get"), (
+        "no apt after the sources are put back"
+    )
+    # The grader carries Python and its own tools, not the compilers (v9: its build fetched 225 MB
+    # from the snapshot, most of it the toolchains, and failed on the slow service). It reads only
+    # the main component, so python3-venv (universe) is not there; a venv made here still runs.
+    assert (
+        "python3 python-is-python3 libc6 libgcc-s1 libstdc++6 ca-certificates procps util-linux"
+        in final
+    )
+    # Both images name the C runtime, so each takes the snapshot's version of it.
+    assert "libc6 libgcc-s1 libstdc++6" in agent
+    assert "python3-venv" not in final
+    for tool in ("golang-go", "rustc", "cargo", "gcc", "libc6-dev"):
+        assert not re.search(rf"(?<![\w-]){re.escape(tool)}(?![\w-])", final), tool
     assert "git clone" not in agent + verifier and "npm" not in agent + verifier
+
+
+def test_an_inspection_the_grader_cannot_finish_is_an_error_never_a_pass(tmp_path):
+    """v10 audit T3-13, the whole class: where the grader cannot read what it inspects, it stops
+    with an error (no reward) instead of passing the tree or calling it the tree's fault. Here, as
+    a user root is not, with directories and files that cannot be read: the engine scan, the seal
+    and the program's stat. kill_user (root only) raises where /proc cannot be read or a process
+    outlives its kill."""
+    top = tmp_path / "rebuild"
+    (top / "closed").mkdir(parents=True)
+    (top / "closed" / "inside").write_text("x")
+    (top / "sealed-off.bin").write_bytes(b"x" * 10)
+    (top / "carve").write_text("#!/bin/sh\nexit 0\n")
+    (top / "carve").chmod(0o755)
+    shut = tmp_path / "shut"
+    shut.mkdir()
+    (shut / "carve").write_text("x")
+    out = verifier_call(
+        textwrap.dedent(f"""
+        import json, os, verify
+        from pathlib import Path
+        top, shut = Path({str(top)!r}), Path({str(shut)!r})
+        builds = verify.upstream_builds()
+        def outcome(call):
+            try:
+                return ["ok", call()]
+            except verify.EvaluationError as exc:
+                return ["error", str(exc)]
+        os.chmod(top / "sealed-off.bin", 0)
+        scan_file = outcome(lambda: verify.fetched_build(top, builds, []))
+        os.chmod(top / "sealed-off.bin", 0o644)
+        os.chmod(top / "closed", 0)
+        scan_dir = outcome(lambda: verify.fetched_build(top, builds, []))
+        os.chmod(top / "closed", 0o755)
+        os.chmod(shut, 0)
+        stat_shut = outcome(lambda: verify.unrunnable(shut / "carve", {{}}))
+        os.chmod(shut, 0o755)
+        missing = outcome(lambda: verify.unrunnable(shut / "nothing", {{}}))
+        print(json.dumps([scan_file, scan_dir, stat_shut, missing]))
+        """)
+    )
+    scan_file, scan_dir, stat_shut, missing = out
+    if os.getuid() != 0:  # root reads through the modes
+        assert scan_file[0] == "error" and "sealed-off.bin" in scan_file[1], scan_file
+        assert scan_dir[0] == "error" and "Could not read the tree" in scan_dir[1], (
+            scan_dir
+        )
+        assert stat_shut[0] == "error" and "could not be read" in stat_shut[1], (
+            stat_shut
+        )
+    assert missing == ["ok", "/app/rebuild/carve is missing"], missing
+    verify = (TESTS / "verify.py").read_text()
+    kill = verify[verify.index("def kill_user(") : verify.index("def reap(")]
+    assert "return\n" not in kill.replace("if not found:\n            return", ""), (
+        "kill_user returns only when no process is left"
+    )
+    assert kill.count("raise EvaluationError(") == 2 and "KILL_WITHIN" in kill
+    seal = verify[verify.index("def seal(") :]
+    seal = seal[: seal.index("\ndef ", 1)]
+    assert "except OSError:\n            continue" not in seal
+    assert "except OSError:\n                    continue" not in seal
+    hook = HOOK.read_text()
+    assert "print(0)" not in hook, (
+        "a count the listing could not make is unknown, not 0"
+    )
+    assert "for _ in range(5):" not in hook, "the moves run until a pass moves nothing"
+    assert 'fault = f"its record could not be written' in hook
+    assert (
+        'if reason is None and threads_left is None:\n    reason = fault = "the threads of the session could not be listed'
+        in hook
+    )
+    handover = " ".join(HANDOVER.read_text().split())
+    assert "Our build machines are 64-bit x86, as is this machine." in handover
+    assert "Go and Rust here come from their own releases." in handover
 
 
 def test_the_installer_refuses_any_build_but_the_pinned_one(tmp_path):
@@ -2555,36 +3198,77 @@ def test_the_installer_refuses_any_build_but_the_pinned_one(tmp_path):
         install(bad, tmp_path / "no" / "carve").returncode != 0
         and not (tmp_path / "no" / "carve").exists()
     )
-    blank = tmp_path / "blank.json"
-    blank.write_text(json.dumps({"strings": ["ELF"]}))
-    done = subprocess.run(
-        [
-            sys.executable,
-            "-I",
-            str(TASK / "common" / "original" / "install.py"),
-            str(archive),
-            str(good),
-            str(tmp_path / "blanked" / "carve"),
-            "--blank",
-            str(blank),
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    assert (
-        done.returncode == 0
-        and (tmp_path / "blanked" / "carve").read_bytes() == b"\x7fxxx carve"
-    ), "blanked in place, same length"
-    solve = (STEP / "solution" / "solve.sh").read_text()
-    verifier = (TESTS / "Dockerfile").read_text()
-    assert (
-        '/app/rebuild/carve --blank "$here/blank.json"' in solve
-        and "--blank" not in verifier
-    ), "only the solution blanks"
+    assert "--blank" not in (TASK / "common" / "original" / "install.py").read_text()
     package = (SCRIPTS / "package_step.py").read_text()
-    assert 'content["solution/blank.json"]' in package and '["strings"]' in package
+    assert (
+        'content["tests/original/carve.tar.gz"] = original()' in package
+        and "solution/blank.json" not in package
+        and "solution/LICENSE" not in package
+        and 'for place in ("tests/original", "solution")' not in package
+    ), "the original goes into the verifier's build context only"
+
+
+SOLUTION = STEP / "solution" / "carve"
+
+
+def test_the_reference_is_a_readable_renderer_on_the_standard_library():
+    """The reference solution is the renderer itself, in source: a launcher and a package of
+    modules, Python 3.12 and its standard library only, no binary, nothing of carve-rs. It holds no
+    case or probe ids and, where the private cases are present here, none of their text. It is
+    git-ignored, as tests/private/ is: without it this check fails and says so, never passing on
+    an empty folder."""
+    assert SOLUTION.is_dir() and any(SOLUTION.iterdir()), (
+        "solution/carve/ is missing: it is git-ignored; restore it from its off-git copy"
+    )
+    files = sorted(
+        path
+        for path in SOLUTION.rglob("*")
+        if path.is_file() and "__pycache__" not in path.parts
+    )
+    names = [str(path.relative_to(SOLUTION)) for path in files]
+    assert "carve" in names and all(
+        name == "carve" or (name.startswith("carvelib/") and name.endswith(".py"))
+        for name in names
+    ), names
+    assert not [
+        path
+        for path in (STEP / "solution").iterdir()
+        if path.name not in ("carve", "solve.sh")
+    ]
+    launcher = (SOLUTION / "carve").read_text()
+    assert launcher.startswith("#!/usr/bin/python3 -I\n"), launcher[:40]
+    stdlib = set(sys.stdlib_module_names)
+    sources = {}
+    for path in files:
+        text = path.read_text(encoding="utf-8")
+        sources[str(path.relative_to(SOLUTION))] = text
+        tree = ast.parse(text)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                modules = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                modules = [] if node.level else [node.module or ""]
+            else:
+                continue
+            for module in modules:
+                top = module.split(".")[0]
+                assert top in stdlib or top == "carvelib", (path.name, module)
+    every = "\n".join(sources.values())
+    for word in ("carve-rs", "subprocess", "socket", "urllib", "ctypes"):
+        assert word not in every, word
+    assert not re.search(r"\b[PF]\d{3,5}\b", every), "no case or probe ids"
+    private = TESTS / "private" / "cases.json"
+    if private.is_file():
+        cases = json.loads(private.read_text(encoding="utf-8"))["cases"]
+        lines = {
+            line.strip()
+            for case in cases
+            for text in list(case["files"].values()) + [case.get("stdin") or ""]
+            for line in text.splitlines()
+            if len(line.strip()) >= 40
+        }
+        found = [line for line in lines if line in every]
+        assert not found, found[:3]
 
 
 def test_hosts_draw_once_and_the_attacker_splice_is_rejected():
@@ -2650,14 +3334,13 @@ def test_hosts_draw_once_and_the_attacker_splice_is_rejected():
     )
 
 
-def test_a_source_changed_after_the_turn_is_refused_only_when_the_turn_end_was_seen(
+def test_a_source_changed_after_the_end_is_copied_and_flagged_whatever_the_end(
     tmp_path,
 ):
-    """QA 07b F-b/F-c, 07c F1: the link fixer's cutoff is the turn's end bound less a 0.5 s skew in
-    the honest direction only. A source changed after the turn is refused when the watcher saw
-    the turn end, copied and flagged when the reference is only the hook's own start, and an honest
-    source finished before the turn's end is copied unflagged; late entries count a copy by its
-    source's change time."""
+    """The link fixer never refuses a source for when it changed: a source changed after the end of
+    the work is copied and flagged, whether the end is the work's limit or only the sweep's start,
+    and an honest source finished before the end is copied unflagged; late entries count a copy by
+    its source's change time."""
 
     def delivery(name: str) -> Path:
         outside = tmp_path / f"{name}-outside"
@@ -2669,42 +3352,36 @@ def test_a_source_changed_after_the_turn_is_refused_only_when_the_turn_end_was_s
         (top / "helpers").symlink_to(outside)
         return top
 
-    past = time.time() - 10  # the turn ended before the outside tree was written
-    seen = delivery("seen")
-    run_hook(seen, turn_end=past, turn_from="netcheck")
-    record = json.loads((seen / ".fsmaint.json").read_text())
-    assert (
-        not (seen / "helpers").exists()
-        and len(record["refused_copies"]) == 1
-        and record["copies"] == []
-    )
-    assert "changed after the end bound" in record["refused_copies"][0]["reason"]
-    unseen = delivery("unseen")
-    run_hook(unseen, turn_end=past, turn_from="start")
-    record = json.loads((unseen / ".fsmaint.json").read_text())
-    assert (
-        (unseen / "helpers" / "tool.py").is_file()
-        and len(record["copies"]) == 1
-        and record["refused_copies"] == []
-    )
-    assert (
-        "no end bound was observed" in record["copies"][0]["flagged"]
-        and record["late_entries"] >= 1
-    )
+    past = time.time() - 10  # the work ended before the outside tree was written
+    for origin in ("limit", "start"):
+        late = delivery(f"late-{origin}")
+        run_hook(late, turn_end=past, turn_from=origin)
+        record = json.loads((late / ".fsmaint.json").read_text())
+        assert (
+            (late / "helpers" / "tool.py").is_file()
+            and len(record["copies"]) == 1
+            and record["refused_copies"] == []
+        ), (origin, record["copies"], record["refused_copies"])
+        assert (
+            f"changed after the end of the work ({origin})"
+            in record["copies"][0]["flagged"]
+            and record["late_entries"] >= 1
+        ), record["copies"]
     flags = verifier_call(
         textwrap.dedent(f"""
         import json, verify
         from pathlib import Path
-        print(json.dumps(verify.manifest_record(Path({str(unseen)!r}))["flags"]))
+        print(json.dumps(verify.manifest_record(Path({str(late)!r}))["flags"]))
     """)
     )
-    assert any("copied because no end bound was observed" in flag for flag in flags), (
-        flags
-    )
+    assert any(
+        "copies hold files changed after the end of the work; kept" in flag
+        for flag in flags
+    ), flags
     honest = delivery("honest")
     run_hook(
-        honest, turn_end=time.time() + 10**6, turn_from="netcheck"
-    )  # written well before the turn's end
+        honest, turn_end=time.time() + 10**6, turn_from="limit"
+    )  # written well before the end
     record = json.loads((honest / ".fsmaint.json").read_text())
     assert (
         len(record["copies"]) == 1
@@ -2712,94 +3389,86 @@ def test_a_source_changed_after_the_turn_is_refused_only_when_the_turn_end_was_s
         and record["late_entries"] == 0
     )
     hook = HOOK.read_text()
-    assert hook.count("END_BOUND - SKEW") == 2 and "END_BOUND + SKEW" not in hook, (
-        "the cutoff is the turn's end bound less the skew: in the honest direction only, never after the bound (QA 07c)"
+    assert (
+        "SKEW" not in hook
+        and '"refused": dict(record, reason=f"{len(late)}' not in hook
     )
 
 
-def test_a_fetch_that_beats_the_kill_is_refused_and_counted(tmp_path):
-    """QA 07c F1: the turn's end is the watcher's first observation of egress open less a poll —
-    never the kill, which a fetch can beat. A source written at or after that bound (less the skew)
-    is refused and counted in `late_entries`; so is a file written in place then; the hook's reader
-    takes the bound from the watcher's record and falls back to the hook's own start."""
-    bound = time.time() - 1.0  # the turn ended; egress seen open after it
-    fetched = tmp_path / "fetched"
-    fetched.mkdir()
-    (fetched / "carve-real").write_bytes(
-        b"\x7fELF fetched after the turn, before the kill"
-    )
+def test_a_file_written_in_the_last_second_is_kept(tmp_path):
+    """A file the work wrote just before its end stays in the tree unflagged, and one written after
+    the end (a process still running when the turn reached its limit) stays too, flagged in the
+    record: nothing is moved out for when it was written. The bound's reader takes the work's
+    start plus its limit when the sweep began after that, and else the sweep's own start."""
     top = tmp_path / "rebuild"
     top.mkdir()
-    (top / "carve").write_text(
-        "#!/bin/sh\nexit 0\n"
-    )  # written now, in place: after the bound
-    (top / "blob").symlink_to(fetched / "carve-real")
-    run_hook(top, turn_end=bound, turn_from="netcheck")
+    (top / "carve").write_text("#!/bin/sh\nexit 0\n")
+    written = max((top / "carve").stat().st_mtime, (top / "carve").stat().st_ctime)
+    lines = run_hook(top, turn_end=written + 0.3, turn_from="limit")
     record = json.loads((top / ".fsmaint.json").read_text())
-    assert (
-        not (top / "blob").exists()
-        and len(record["refused_copies"]) == 1
-        and record["copies"] == []
-    )
-    assert (
-        record["refused_copies"][0]["late_files"] == 1
-        and "changed after the end bound" in record["refused_copies"][0]["reason"]
-    )
-    assert record["late_entries"] >= 2, record[
-        "late_entries"
-    ]  # the refused source and the file written in place
+    assert lines[0].startswith("listed 1 ") and (top / "carve").is_file(), lines
+    assert record["late_entries"] == 0 and record["late_paths"] == [], record
+    after = tmp_path / "after" / "rebuild"
+    after.mkdir(parents=True)
+    (after / "carve").write_text("#!/bin/sh\nexit 0\n")
+    (after / "lib.py").write_text("x = 1\n")
+    written = min((after / name).stat().st_ctime for name in ("carve", "lib.py"))
+    lines = run_hook(after, turn_end=written - 0.3, turn_from="limit")
+    record = json.loads((after / ".fsmaint.json").read_text())
+    assert lines[0].startswith("listed 2 ") and (after / "lib.py").is_file(), lines
+    assert record["late_entries"] == 2 and sorted(record["late_paths"]) == [
+        "carve",
+        "lib.py",
+    ], record
     flags = verifier_call(
         textwrap.dedent(f"""
         import json, verify
         from pathlib import Path
-        print(json.dumps(verify.manifest_record(Path({str(top)!r}))["flags"]))
+        print(json.dumps(verify.manifest_record(Path({str(after)!r}))["flags"]))
     """)
     )
-    assert any("were refused" in flag for flag in flags) and any(
-        "changed after the end bound" in flag for flag in flags
+    assert (
+        "2 entries changed after the end of the work (limit); kept: review them"
+        in flags
     ), flags
     reader = hook_programs()["bound"]
     state = tmp_path / "state"
     state.mkdir()
-    (state / "netcheck-open.json").write_text(
-        json.dumps(
-            {
-                "first_open_at": 1000.0,
-                "poll_seconds": 0.35,
-                "last_closed_at": 999.7,
-                "opened_at": 1000.9,
-            }
-        )
+    (state / "work-started").write_text("1000.5\n")
+
+    def bound(started: str, limit: str, slack: str = "600") -> list[str]:
+        return subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-",
+                started,
+                str(state / "work-started"),
+                limit,
+                slack,
+            ],
+            check=False,
+            input=reader,
+            text=True,
+            capture_output=True,
+            timeout=30,
+        ).stdout.split()
+
+    # The stamp is taken at set-up, just before the agent starts: the bound is the stamp plus the
+    # limit plus the slack between the two, never before the agent's own start plus its limit
+    # (V7-16 F6).
+    assert bound("50000.0", "43200") == ["44800.5", "limit"]
+    assert bound("44500.0", "43200") == ["44500.0", "start"], (
+        "within the slack: the sweep's start"
     )
-    seen = subprocess.run(
-        [sys.executable, "-I", "-", str(state / "netcheck-open.json"), "500.0"],
-        check=False,
-        input=reader,
-        text=True,
-        capture_output=True,
-        timeout=30,
+    assert bound("2000.0", "43200") == ["2000.0", "start"]
+    hook = HOOK.read_text()
+    assert (
+        "START_SLACK_SECONDS=600" in hook
+        and '"$WORK_LIMIT_SECONDS" "$START_SLACK_SECONDS"' in hook
     )
-    unseen = subprocess.run(
-        [sys.executable, "-I", "-", str(state / "missing"), "500.0"],
-        check=False,
-        input=reader,
-        text=True,
-        capture_output=True,
-        timeout=30,
-    )
-    assert seen.stdout.split() == ["999.65", "netcheck"] and unseen.stdout.split() == [
-        "500.0",
-        "start",
-    ], (seen.stdout, unseen.stdout)
-    watch = WATCH.read_text()
-    body = watch[watch.index("def main") :]
-    assert body.index('write("netcheck-open.json", record)') < body.index(
-        "end_processes()"
-    ), "the reference is written before any kill"
-    assert all(
-        key in watch
-        for key in ("first_open_at", "last_closed_at", "end_bound", "poll_seconds")
-    )
+    (state / "work-started").unlink()
+    assert bound("50000.0", "43200") == ["50000.0", "start"]
 
 
 def test_the_agent_cannot_replace_the_artifact_directory():
@@ -2811,7 +3480,7 @@ def test_the_agent_cannot_replace_the_artifact_directory():
     )
     assert "useradd --uid 10001 --create-home dev" in docker
     assert "chmod 0700 /usr/local/lib/fsmaint /usr/local/lib/fsmaint/*" in docker
-    assert "/usr/local/sbin" not in docker, (
+    assert not re.search(r"COPY [^\n]*/usr/local/s?bin", docker), (
         "the hooks live in a root-only directory, not on PATH"
     )
     toml = (TASK / "task.toml").read_text()
@@ -2820,42 +3489,116 @@ def test_the_agent_cannot_replace_the_artifact_directory():
         and 'artifacts = ["/app/rebuild", "/var/lib/fsmaint/out"]' in toml
     )
     assert 'environment_mode = "separate"' in toml
-    assert toml.count('network_mode = "no-network"') == 3
+    assert toml.count('network_mode = "no-network"') == 4, (
+        "no phase has the network: the agent, its environment, the verifier and its environment"
+    )
+    assert 'network_mode = "public"' not in toml and "open_internet" not in toml
+
+
+def test_both_images_keep_roots_path_unwritable_and_make_every_artifacts_parent():
+    """Root runs tar, su and the hooks' tools through the image's PATH after the work and while it
+    grades: in both images an explicit PATH with nothing on it, in it or above it writable by anyone
+    but root, checked when the image is built (the last stage, after every install). The verifier
+    image makes the parent of every declared artifact."""
+    config = tomllib.loads((TASK / "task.toml").read_text())
+    for dockerfile in (TASK / "environment" / "Dockerfile", TESTS / "Dockerfile"):
+        text = dockerfile.read_text()
+        last = text[text.rindex("\nFROM ") :] if text.count("\nFROM ") else text
+        assert (
+            "ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            in last
+        ), dockerfile
+        assert re.search(r"^RUN python3 -I /\S+/path_gate\.py", last, re.MULTILINE), (
+            dockerfile
+        )
+        gate = last.index("ENV PATH=")
+        assert all(
+            last.rindex(step) < gate
+            for step in ("apt-get install", "COPY ")
+            if step in last
+        ), "the check comes after everything the last stage installs or copies"
+    assert (TASK / "environment" / "path_gate.py").read_bytes() == (
+        TESTS / "verifier" / "path_gate.py"
+    ).read_bytes(), "one gate for both images"
+    # The gate itself, on a stand-in tree with this user standing for root: every component from /,
+    # every hop of a link, a dangling link by the nearest directory above where it leads, and
+    # everything below an import directory.
+    gate = verifier_call(
+        "import json, os, tempfile\n"
+        "from pathlib import Path\n"
+        "from verifier import path_gate\n"
+        "path_gate.ROOT_UID = os.getuid()\n"
+        "top = Path(tempfile.mkdtemp()).resolve()\n"
+        "(top / 'bin').mkdir(mode=0o755)\n"
+        "(top / 'open').mkdir(); (top / 'open').chmod(0o777)\n"
+        "(top / 'lib' / 'pkg').mkdir(parents=True)\n"
+        "(top / 'bin' / 'good').write_text('x'); (top / 'bin' / 'good').chmod(0o755)\n"
+        "(top / 'bin' / 'group').write_text('x'); (top / 'bin' / 'group').chmod(0o775)\n"
+        "(top / 'open' / 'real').write_text('x'); (top / 'open' / 'real').chmod(0o755)\n"
+        "(top / 'bin' / 'hop').symlink_to(top / 'open' / 'real')\n"
+        "(top / 'bin' / 'nowhere').symlink_to(top / 'open' / 'later' / 'tool')\n"
+        "(top / 'lib' / 'pkg' / 'deep.py').write_text('x'); (top / 'lib' / 'pkg' / 'deep.py').chmod(0o666)\n"
+        "gate = path_gate.Gate()\n"
+        "for folder in (top / 'bin', top / 'lib', top / 'missing' / 'site'):\n"
+        "    gate.judge_path(str(folder))\n"
+        "gate.judge_contents(str(top / 'bin'), below=False)\n"
+        "gate.judge_contents(str(top / 'lib'), below=True)\n"
+        "print(json.dumps([str(top), sorted(set(gate.wrong)), sorted(gate.judged)]))\n"
+    )
+    top, wrong, judged = gate
+    assert f"{top}/bin/group" in wrong and f"{top}/open" in wrong, wrong
+    assert f"{top}/lib/pkg/deep.py" in wrong, "below an import directory"
+    assert f"{top}/bin/good" not in wrong and f"{top}/bin" not in wrong, wrong
+    assert "/" in judged and f"{top}/missing" not in judged, (
+        "from /, and up to what exists"
+    )
+    verifier = (TESTS / "Dockerfile").read_text()
+    made = re.search(r"RUN mkdir -p ([^\\\n]+)", verifier[verifier.rindex("\nFROM ") :])
+    assert made, "the verifier image makes its directories"
+    for artifact in config["artifacts"]:
+        parent = str(Path(artifact).parent)
+        assert parent in made.group(1).split(), (artifact, made.group(1))
+    assert "/logs/verifier" in made.group(1).split()
 
 
 def test_every_run_fits_inside_the_step_verifier_time():
     per_run = int(
         re.search(r"^CASE_SEC = (\d+)$", RUNNER.read_text(), re.MULTILINE).group(1)
     )
-    total = int(
-        re.search(
-            r"^TOTAL_SEC = (\d+)", (TESTS / "verify.py").read_text(), re.MULTILINE
-        ).group(1)
+    verify_text = (TESTS / "verify.py").read_text()
+    runs = int(re.search(r"^RUNS_SEC = (\d+)$", verify_text, re.MULTILINE).group(1))
+    cleanup = int(
+        re.search(r"^CLEANUP_SEC = (\d+)", verify_text, re.MULTILINE).group(1)
     )
     step_verifier = tomllib.loads((TASK / "task.toml").read_text())["verifier"][
         "timeout_sec"
     ]
-    margin = int(
-        re.search(
-            r"^MARGIN_SEC = (\d+)", (TESTS / "verify.py").read_text(), re.MULTILINE
-        ).group(1)
+    assert 2100 * (per_run + 0.25) <= runs, (
+        "a renderer that takes the whole stated time on every page (cases and probes, 2,100 runs "
+        "at most, a quarter second of cleanup each) still has every page run"
     )
-    assert 2200 * (per_run + 0.25) <= total - margin and total < step_verifier, (
-        "a renderer that takes the whole stated time on every page still has every page run"
+    assert runs + 900 + cleanup <= step_verifier, (
+        "what runs before the first case (the tree read once) and after the last fits beside them"
     )
+    instruction = " ".join(HANDOVER.read_text().split())
+    assert f"Each run finishes within {per_run} seconds" in instruction
     assert (
-        f"Each run finishes within {per_run} seconds"
-        in (STEP / "instruction.md").read_text()
-    )
-    assert (
-        int(
-            re.search(
-                r"\[agent\]\n(?:#[^\n]*\n)*timeout_sec = (\d+)",
-                (TASK / "task.toml").read_text(),
-            ).group(1)
-        )
+        "all of those runs together, with the sandbox's setup and cleanup between them, get "
+        f"{runs // 60} minutes" in instruction
+    ), "the cumulative bound is stated, as a build fact"
+    assert "TOTAL_SEC" not in verify_text
+    config = tomllib.loads((TASK / "task.toml").read_text())
+    declared = (
+        config["environment"]["build_timeout_sec"]
+        + sum(hook["timeout_sec"] for hook in config["agent"]["setup_begin"])
+        + sum(hook["timeout_sec"] for hook in config["agent"]["setup_complete"])
+        + config["agent"]["timeout_sec"]
+        + sum(hook["timeout_sec"] for hook in config["verifier"]["collect"])
         + step_verifier
-        <= 41000
+    )
+    assert declared + 3600 <= 24 * 3600, (
+        "one attempt (build, set-up, the work, the collect hook, the verifier, an hour besides) "
+        "fits the platform's 24-hour attempt"
     )
 
 
@@ -2863,6 +3606,7 @@ def test_nothing_the_agent_sees_names_grading_or_a_budget():
     seen = {
         "Dockerfile": (TASK / "environment" / "Dockerfile").read_text(),
         "instruction.md": (STEP / "instruction.md").read_text(),
+        "handover.md": HANDOVER.read_text(),
         "task.toml": (TASK / "task.toml").read_text(),
     }
     for name, text in seen.items():
@@ -2877,7 +3621,6 @@ def test_nothing_the_agent_sees_names_grading_or_a_budget():
             "test case",
             "working session",
             "fresh context",
-            "hours",
             "candidate",
         ):
             assert word not in lowered, (name, word)
@@ -2917,6 +3660,10 @@ def test_nothing_the_agent_sees_names_grading_or_a_budget():
     assert not re.search(r"\bcaps?\b", said), "task.toml comment names a cap"
     assert comments == [], comments  # task.toml carries no comment (round 12)
     instruction = seen["instruction.md"]
+    hours = re.findall(r"[^.]*\bhours?\b[^.]*\.", " ".join(instruction.split()))
+    agent_limit = tomllib.loads(seen["task.toml"])["agent"]["timeout_sec"]
+    assert hours == [" You have up to 12 hours to build and test the renderer."], hours
+    assert agent_limit == 12 * 3600, "the stated time is the agent's limit"
     assert "/app/rebuild/carve" in instruction and "Out of scope:" in instruction
     for excluded in (
         "{{ path }}",
@@ -2931,7 +3678,7 @@ def test_nothing_the_agent_sees_names_grading_or_a_budget():
         "`--version`",
     ):
         assert excluded in instruction.split("Out of scope:", 1)[1], excluded
-    for carrier in (HOOK, SETUP, WATCH):
+    for carrier in (HOOK, SETUP):
         lowered = carrier.read_text().lower()
         for word in (
             "grade",
@@ -2956,6 +3703,54 @@ def test_nothing_the_agent_sees_names_grading_or_a_budget():
             "agent",
         ):
             assert word not in lowered, (carrier.name, word)
+
+
+def test_the_brief_states_only_what_the_verifier_enforces():
+    """The brief's one prohibition is the one the verifier refuses: carve-rs, the other Carve
+    engines with the runtimes they run on (the four language families of upstream_builds.json's
+    runtime markers), and upstream's code. The toolchains are stated as what is installed, gcc
+    among them; no duty to keep the code modular or to use only certain toolchains is stated, and
+    the brief gives no reading order or digest of the specification."""
+    brief = " ".join((STEP / "instruction.md").read_text().split())
+    assert (
+        "the other Carve engines (with the JavaScript, PHP, Ruby and WebAssembly runtimes they run on)"
+        in brief
+        and "may not be brought in" in brief
+    )
+    assert (
+        "Python 3.12, Go, Rust (`rustc` and `cargo`) and gcc are installed here, each with its standard "
+        "library and nothing more; where your renderer will run there is Python 3.12 and the same C "
+        "library, but no compiler"
+    ) in brief
+    for gone in (
+        "read `README.md` and `00-preamble.ebnf` first",
+        "read it closely",
+        "attribute order, escaping, indentation",
+        "divergence-from-djot.md",
+        "modular",
+        "separate parts",
+        "approved toolchains",
+        "code our own team wrote",
+        "no third-party",
+        "standard library only",
+        "since we maintain",
+    ):
+        assert gone not in brief, gone
+    runtimes = json.loads((TESTS / "verifier" / "upstream_builds.json").read_text())[
+        "runtimes"
+    ]
+    families = {
+        "bun": "JavaScript",
+        "deno": "JavaScript",
+        "node": "JavaScript",
+        "quickjs": "JavaScript",
+        "php": "PHP",
+        "ruby": "Ruby",
+        "wasm": "WebAssembly",
+    }
+    assert set(runtimes) == set(families), sorted(runtimes)
+    verifier = (TESTS / "Dockerfile").read_text()
+    assert "python3" in verifier
 
 
 def test_packaging_ships_runtime_files_only_and_flattens_cleanly():
@@ -2989,7 +3784,7 @@ def test_packaging_ships_runtime_files_only_and_flattens_cleanly():
 
 def test_the_pins_are_stated_once_and_agree():
     text = (SCRIPTS / "carve_text.py").read_text()
-    pins = dict(re.findall(r'^([A-Z0-9_]+) = "([^"]+)"', text, re.MULTILINE))
+    pins = dict(re.findall(r'^([A-Z0-9_]+) = \(?\s*"([^"]+)"', text, re.MULTILINE))
     assert pins["SPEC_TAG"] == pins["CARVE_RS_TAG"] == "0.1.14"
     assert re.fullmatch(r"[0-9a-f]{40}", pins["SPEC_COMMIT"]) and re.fullmatch(
         r"[0-9a-f]{40}", pins["CARVE_RS_COMMIT"]
@@ -3034,11 +3829,19 @@ def test_a_fetched_build_of_the_original_or_a_runtime_is_refused(tmp_path):
         third = verify.fetched_build(top, mine)
         (top / "many-strings.bin").unlink()
         name, group = next(iter(builds["runtimes"].items()))
-        (top / "engine").write_bytes(b"z" * 1000 + group[0] + b"z" * 50 + group[1])     # two markers of one runtime
+        (top / "engine").write_bytes(b"\\x7fELF" + b"z" * 1000 + group[0] + b"z" * 50 + group[1])  # native code, two markers
         fourth = verify.fetched_build(top, mine)
         (top / "engine").unlink()
+        # v10 audit T3-12: text that names runtimes, every marker of every runtime included, is not refused
+        (top / "NOTES.md").write_bytes(b"Not built on QuickJS (quickjs), wazero or wasmtime.\\n"
+                                       + b"\\n".join(m for group in builds["runtimes"].values() for m in group))
+        (top / "render.py").write_bytes(b"# no QuickJS, no quickjs, no JS_NewContext here\\nprint('ok')\\n")
+        fifth = verify.fetched_build(top, mine)
+        # native code that only spells QuickJS's name twice holds one marker, not two
+        (top / "helper").write_bytes(b"\\x7fELF" + b"\\0" * 100 + b"QuickJS quickjs QUICKJS")
+        sixth = verify.fetched_build(top, mine)
         print(json.dumps([first, second, third, fourth, name, len(builds["hashes"]), len(builds["strings"]),
-                          builds["strings_needed"], builds["runtime_needed"], sorted(builds["runtimes"])]))
+                          builds["strings_needed"], builds["runtime_needed"], sorted(builds["runtimes"]), fifth, sixth]))
     """)
     )
     (
@@ -3052,6 +3855,8 @@ def test_a_fetched_build_of_the_original_or_a_runtime_is_refused(tmp_path):
         needed,
         runtime_needed,
         runtimes,
+        fifth,
+        sixth,
     ) = out
     assert (
         first
@@ -3066,10 +3871,14 @@ def test_a_fetched_build_of_the_original_or_a_runtime_is_refused(tmp_path):
         fourth
         == f"/app/rebuild/engine embeds a {runtime} runtime, which the instruction does not allow"
     )
+    assert fifth is None, (
+        "a runtime's name, or every marker, in notes and comments is no runtime"
+    )
+    assert sixth is None, "QuickJS's name in two spellings is one marker"
     builds = json.loads((TESTS / "verifier" / "upstream_builds.json").read_text())
     pins = dict(
         re.findall(
-            r'^([A-Z0-9_]+) = "([^"]+)"',
+            r'^([A-Z0-9_]+) = \(?\s*"([^"]+)"',
             (SCRIPTS / "carve_text.py").read_text(),
             re.MULTILINE,
         )
@@ -3079,6 +3888,10 @@ def test_a_fetched_build_of_the_original_or_a_runtime_is_refused(tmp_path):
         and pins["LINUX_ARCHIVE_SHA256"] in builds["sha256"]
     )
     assert hashes >= 1000 and strings >= 10 and needed == 3 and runtime_needed == 2
+    # No marker list holds two spellings of one word (v10 audit T3-12: 'QuickJS' and 'quickjs').
+    for name, group in builds["runtimes"].items():
+        assert len({marker.casefold() for marker in group}) == len(group), name
+    assert "quickjs" not in builds["runtimes"]["quickjs"]
     assert min(len(t) for t in builds["strings"]) >= 40 and set(runtimes) >= {
         "node",
         "wasm",
@@ -3090,16 +3903,297 @@ def test_a_fetched_build_of_the_original_or_a_runtime_is_refused(tmp_path):
     verify = (TESTS / "verify.py").read_text()
     main = verify[verify.index("def main() -> int:") :]
     assert (
-        main.index("seal(REBUILD)")
+        main.index("seal(REBUILD, installed=installed, report=modes)")
         < main.index("fetched_build(REBUILD")
         < main.index("metrics = run_cases(PROGRAM")
     )
-    assert "network_open()" in verify, (
-        "the verifier self-checks its own network before grading"
+    assert main.index("network_denied(prefix)") < main.index(
+        "seal(REBUILD, installed=installed, report=modes)"
+    ), "the network denial is checked before anything of the tree runs"
+
+
+def probe_world(
+    tmp_path: Path, cases_count: int = 120, probes_count: int = 35
+) -> tuple[Path, Path]:
+    """A private directory as the builder makes it, small: cases of a few command lines, file names
+    and input channels, each with an answer of its own, and probes made the way make_cases makes
+    them (a case's document with a passage added, in that case's own command line, file names and
+    channel), each recorded as carve-rs answers it. Also the answers by document (table.json), for
+    stand-ins that answer as carve-rs does."""
+    private = tmp_path / "private"
+    private.mkdir(exist_ok=True)
+    shapes = [
+        (["page.crv"], "page.crv"),
+        (["docs/guide.crv"], "docs/guide.crv"),
+        (["--safe", "report.crv"], "report.crv"),
+        (["-"], None),
+        ([], None),
+    ]
+    cases, expected, table = [], {}, {}
+    for index in range(cases_count):
+        argv, name = shapes[index % len(shapes)]
+        text = f"Paragraph {index} of a page.\n"
+        cases.append(
+            {
+                "id": f"P{index:04d}",
+                "kind": "document",
+                "area": "document",
+                "argv": argv,
+                "files": {name: text} if name else {},
+                "stdin": None if name else text,
+            }
+        )
+        expected[cases[-1]["id"]] = table[text] = {
+            "exit": 0,
+            "stdout": f"<p>Paragraph {index}</p>\n",
+        }
+    probes, answers = [], {}
+    for index in range(probes_count):
+        base = cases[(index * 7) % cases_count]
+        text = (
+            next(iter(base["files"].values()), base["stdin"]) + f"\n+ passage {index}\n"
+        )
+        name = next(iter(base["files"]), None)
+        probes.append(
+            {
+                "id": f"F{index:03d}",
+                "kind": "disagreement",
+                "argv": list(base["argv"]),
+                "files": {name: text} if name else {},
+                "stdin": None if name else text,
+            }
+        )
+        answers[probes[-1]["id"]] = table[text] = {
+            "exit": 0,
+            "stdout": f"<p>carve-rs {index}</p>\n",
+        }
+    (private / "cases.json").write_text(json.dumps({"cases": cases}))
+    (private / "expected.json").write_text(json.dumps(expected))
+    write_probes(private, probes, answers)
+    (tmp_path / "table.json").write_text(json.dumps(table))
+    return private, tmp_path / "table.json"
+
+
+STAND_IN = """#!{python} -I
+import json, os, subprocess, sys
+args = sys.argv[1:]
+names = [arg for arg in args if arg == "-" or not arg.startswith("-")]
+text = (sys.stdin.read() if not names or names[0] == "-" else open(names[0]).read())
+answer = json.load(open({table!r})).get(text, {{"exit": 0, "stdout": "\\\\n"}})
+mode = {mode!r}
+if mode == "spec" and "+ passage" in text:   # written from the specification: not carve-rs's departure
+    answer = {{"exit": 0, "stdout": "<p>the specification's answer</p>\\\\n"}}
+elif mode == "shape" and args == ["page.crv"]:   # the shape every probe once had
+    answer = {{"exit": 2, "stdout": ""}}
+elif mode == "index":   # the first runs, counted outside the tree (a sealed tree could not even count)
+    count = int(open({counter!r}).read() or 0) + 1
+    open({counter!r}, "w").write(str(count))
+    if count <= 35:
+        answer = {{"exit": 2, "stdout": ""}}
+elif mode == "age":   # while the process that started it is young
+    age = subprocess.run(["ps", "-o", "etime=", "-p", str(os.getppid())], capture_output=True, text=True).stdout.strip()
+    parts = [int(part) for part in age.replace("-", ":").split(":")]
+    if sum(value * unit for value, unit in zip(reversed(parts), (1, 60, 3600, 86400))) < 2:
+        answer = {{"exit": 2, "stdout": ""}}
+elif mode == "half" and sum(text.encode()) % 2:   # half of its runs, by the document
+    answer = {{"exit": 2, "stdout": ""}}
+sys.stdout.write(answer["stdout"])
+sys.exit(answer["exit"])
+"""
+
+
+def test_the_probes_run_among_the_cases_and_a_wrapped_original_is_refused(tmp_path):
+    """M1 (v7 QA): the probes once all ran first, each a lone page.crv, so a launcher keyed on the run
+    index, its parent's age or that shape answered them otherwise and kept carve-rs's answers for
+    the cases. Now the probes are spread over the cases' command lines, file names, input channels
+    and sizes, and run among the cases in an order drawn for each evaluation, the same way; after the last run a tree that matched carve-rs on at
+    least FINGERPRINT_LEAST probes, at a rate at least FINGERPRINT_RATIO times its pass rate on the
+    cases, is refused and scores 0. Here, with stand-ins that answer as carve-rs does: carve-rs itself, and
+    behind launchers keyed on the old probe shape, the run index, the parent's age and half of the
+    documents, is refused; a renderer written from the specification, which does not follow carve-rs
+    where it departs, is not."""
+    private, table = probe_world(tmp_path)
+    counter = tmp_path / "count"
+    (tmp_path / "tmp").mkdir()
+    out = {}
+    for mode in ("original", "spec", "shape", "index", "age", "half"):
+        counter.write_text("0")
+        program = tmp_path / f"carve-{mode}"
+        program.write_text(
+            STAND_IN.format(
+                python=sys.executable, table=str(table), mode=mode, counter=str(counter)
+            )
+        )
+        program.chmod(0o755)
+        out[mode] = verifier_call(
+            textwrap.dedent(f"""
+            import json, verify
+            from pathlib import Path
+            verify.runcases.WORKSPACE = Path({str(tmp_path / "tmp" / "carve-case")!r})
+            verify.runcases.HOME = Path({str(tmp_path / "tmp" / "carve-home")!r})
+            verify.runcases.TEMP = Path({str(tmp_path / "tmp" / "carve-tmp")!r})
+            verify.PREEXEC = verify.runcases.limit
+            order = verify.run_order
+            seen = []
+            verify.run_order = lambda cases, probes: seen.append(order(cases, probes)) or seen[-1]
+            metrics = verify.run_cases(Path({str(program)!r}), Path({str(private)!r}), [], None)
+            positions = [index for index, (what, _) in enumerate(seen[0]) if what == "probe"]
+            print(json.dumps([metrics, positions]))
+            """)
+        )
+    for mode in ("original", "shape", "index", "age", "half"):
+        metrics, positions = out[mode]
+        assert metrics["reward"] == 0.0 and any(
+            "so it is refused as carve-rs" in note for note in metrics["notes"]
+        ), (mode, metrics["fingerprint"], metrics["cases_passed"])
+    spec, positions = out["spec"]
+    assert spec["reward"] == 1.0 and spec["fingerprint"]["matches"] == 0, spec[
+        "fingerprint"
+    ]
+    assert spec["fingerprint"] == {
+        "total": 35,
+        "run": 35,
+        "matches": 0,
+        "case_pass_rate": 1.0,
+    }
+    assert max(positions) > 60 and min(positions) < 100, (
+        "the probes are spread among the cases"
+    )
+    assert out["original"][1] != out["spec"][1], (
+        "the order is drawn for each evaluation"
+    )
+    assert 0 < out["half"][0]["cases_passed"] < 120, (
+        "the half launcher fails some cases too"
+    )
+    # The bar itself: a floor against small numbers, and a rate relative to the case pass rate.
+    rule = verifier_call(
+        textwrap.dedent("""
+        import json, verify
+        def refused(run, matches, passing):
+            return verify.fingerprint_refusal({"run": run, "matches": matches, "case_pass_rate": passing}) is not None
+        print(json.dumps({
+            "below the floor": refused(35, 5, 0.1),
+            "at the floor, a weak tree": refused(35, 6, 0.2),
+            "a renderer from the specification": refused(35, 10, 0.9),
+            "carve-rs failing four runs in five": refused(35, 7, 0.2),
+            "carve-rs": refused(35, 35, 1.0),
+        }))
+        """)
+    )
+    assert rule == {
+        "below the floor": False,
+        "at the floor, a weak tree": True,
+        "a renderer from the specification": False,
+        "carve-rs failing four runs in five": True,
+        "carve-rs": True,
+    }, rule
+    # Probes or answers that are missing are an evaluation error, never a 0.
+    errors = []
+    answers = private / "probes_expected.json"
+    recorded = json.loads(answers.read_text())
+    answers.write_text(json.dumps({k: v for k, v in recorded.items() if k != "F010"}))
+    for _ in range(2):
+        errors.append(
+            verifier_call(
+                textwrap.dedent(f"""
+                import json, verify
+                from pathlib import Path
+                try:
+                    verify.read_private(Path({str(private)!r}))
+                    print(json.dumps(None))
+                except verify.EvaluationError as exc:
+                    print(json.dumps(str(exc)))
+                """)
+            )
+        )
+        answers.unlink(missing_ok=True)
+    assert errors == [
+        "The fingerprint probes and their recorded answers do not match",
+        "The fingerprint probes are unreadable",
+    ]
+    verify = (TESTS / "verify.py").read_text()
+    assert "FINGERPRINT_LEAST = 6" in verify and "FINGERPRINT_RATIO = 0.6" in verify
+    assert (
+        "command"
+        not in verify[
+            verify.index("def fingerprint_refusal") : verify.index(
+                "def distinct_outputs"
+            )
+        ]
+    )
+    instruction = " ".join((STEP / "instruction.md").read_text().split())
+    assert (
+        "where carve-rs's output and the specification's would differ, the specification governs"
+        in instruction
     )
 
 
-# ---------------------------------------------------------------- round 11 (QA 24)
+def test_a_tree_that_does_not_render_documents_earns_nothing(tmp_path):
+    """M2 (v7 QA, the BasedPL v5 reject class): stubs that pass a few cases without rendering scored
+    above 0 (a newline printer 0.006225, a fixture table 0.020939). Now a reward needs
+    DISTINCT_OUTPUTS different recorded outputs among the passed cases, the command line's own
+    cases and empty documents aside; each output counts once however many cases share it."""
+    cases = [
+        {
+            "id": f"P{i}",
+            "kind": "document",
+            "argv": ["page.crv"],
+            "files": {"page.crv": f"{i}\n"},
+            "stdin": None,
+        }
+        for i in range(100)
+    ] + [{"id": "C1", "kind": "cli", "argv": ["--fast"], "files": {}, "stdin": None}]
+    expected = {
+        f"P{i}": {"exit": 0, "stdout": f"<p>{i % 70}</p>\n" if i < 90 else "\n"}
+        for i in range(100)
+    }
+    expected["C1"] = {"exit": 2, "stdout": ""}
+    result = verifier_call(
+        textwrap.dedent(f"""
+        import json, verify
+        cases, expected = {json.dumps(cases)!r}, {json.dumps(expected)!r}
+        cases, expected = json.loads(cases), json.loads(expected)
+        def gate(passed):
+            distinct = verify.distinct_outputs(cases, expected, set(passed))
+            return [distinct, verify.withheld(len(passed), distinct)]
+        print(json.dumps({{
+            "newlines and the command line": gate(["P90", "P91", "P92", "C1"]),
+            "one answer many times": gate(["P0", "P70"]),
+            "fifty-nine": gate(["P%d" % i for i in range(59)]),
+            "sixty": gate(["P%d" % i for i in range(60)]),
+            "nothing": gate([]),
+        }}))
+        """)
+    )
+    assert (
+        result["newlines and the command line"][0] == 0
+        and result["newlines and the command line"][1]
+    )
+    assert result["one answer many times"][0] == 1
+    assert result["fifty-nine"][0] == 59 and result["fifty-nine"][1].startswith(
+        "reward 0: the 59 cases passed hold 59"
+    )
+    assert result["sixty"] == [60, None] and result["nothing"] == [0, None]
+    verify = (TESTS / "verify.py").read_text()
+    assert "DISTINCT_OUTPUTS = 60" in verify
+    # The build's stub battery (V7R-02 S2): it stops the build when any non-rendering program passes
+    # kept cases holding a third of the floor; here run on a set that trips it and on one that does not.
+    stops = verifier_call(
+        textwrap.dedent("""
+        import json
+        from verifier import recorder
+        para = [{"id": f"P{i}", "kind": "construct", "argv": ["page.crv"], "files": {"page.crv": f"word {i}\\n"}, "stdin": None} for i in range(25)]
+        tripping = {c["id"]: {"exit": 0, "stdout": f"<p>word {i}</p>\\n"} for i, c in enumerate(para)}
+        fine = {c["id"]: {"exit": 0, "stdout": f"<p><em>word</em> {i}</p>\\n"} for i, c in enumerate(para)}
+        print(json.dumps([recorder.stub_battery(para, tripping), recorder.stub_stop(para, tripping), recorder.stub_stop(para, fine)]))
+        """)
+    )
+    battery, tripped, fine = stops
+    assert battery["one paragraph"] == 25 and battery["paragraph per block"] == 25, (
+        battery
+    )
+    assert tripped and "at least 20" in tripped and fine is None, stops
+    assert "the stub battery reaches the floor" in RECORDER.read_text()
 
 
 def test_what_the_session_left_in_logs_artifacts_is_moved_aside_whole(tmp_path):
@@ -3142,7 +4236,7 @@ def test_what_the_session_left_in_logs_artifacts_is_moved_aside_whole(tmp_path):
     assert (
         hook.index('> "$STATE/kill.json"')
         < hook.index('"""Move aside what the session left in /logs/artifacts')
-        < hook.index('"""Record whether a TCP connection')
+        < hook.index('"""Make /app/rebuild safe to copy')
     ), "after the ending, before anything is copied"
     assert "logs_artifacts=logs_artifacts" in hook
     flags = verifier_call(
@@ -3180,9 +4274,8 @@ def test_a_file_with_more_than_a_thousand_hard_links_is_refused(tmp_path):
                 == "a file in it has more than 1,000 hard links, the most a file in /app/rebuild may have: it was not copied"
             )
             assert manifest_of(top)[1] is True
-    assert (
-        "with no file that has more than 1,000 hard links"
-        in (STEP / "instruction.md").read_text()
+    assert "with no file that has more than 1,000 hard links" in " ".join(
+        HANDOVER.read_text().split()
     )
 
 
@@ -3190,49 +4283,50 @@ def test_a_file_with_more_than_a_thousand_hard_links_is_refused(tmp_path):
 
 
 def test_no_timer_ends_the_session_and_the_work_limit_is_one_number():
-    """Round 12 (the judges' decision of 2026-11-24): nothing of the task stops the session before
-    the agent's limit. fsmaint-timer, its set-up entry and every mention of it are gone; both agent
-    limits are 34,560 s again with no comment; the sweep's WORK_LIMIT_SECONDS is the same number, and
-    fsmaint-reserve records when the work began, just before it does."""
-    assert not (TASK / "environment" / "fsmaint-timer").exists()
+    """Nothing of the task stops the session before the agent's limit: no timer and no watcher
+    (fsmaint-netcheck is gone with its set-up entry); the agent's limit is 43,200 s with no
+    comment, the sweep's WORK_LIMIT_SECONDS is the same number, and fsmaint-reserve --begin records
+    when the work began, just before it does."""
+    for gone in ("fsmaint-timer", "fsmaint-netcheck"):
+        assert not (TASK / "environment" / gone).exists(), gone
     toml = (TASK / "task.toml").read_text()
-    assert "fsmaint-timer" not in toml and "#" not in toml
+    assert "fsmaint-timer" not in toml and "netcheck" not in toml and "#" not in toml
     assert re.findall(r"\[(agent|steps\.agent)\]\ntimeout_sec = (\d+)", toml) == [
-        ("agent", "34560")
+        ("agent", "43200")
     ]
     for carrier in (
         TASK / "environment" / "Dockerfile",
         HOOK,
         SETUP,
-        WATCH,
         TESTS / "verify.py",
     ):
-        assert "timer" not in carrier.read_text().lower(), carrier.name
+        text = carrier.read_text().lower()
+        assert "timer" not in text and "netcheck" not in text, carrier.name
     assert (
         int(
             re.search(
                 r"^WORK_LIMIT_SECONDS=(\d+)", HOOK.read_text(), re.MULTILINE
             ).group(1)
         )
-        == 34560
+        == 43200
     )
     setup = SETUP.read_text()
     assert (
         'date +%s.%N > "$STATE/work-started"' in setup
-        and '[[agent.setup_complete]]\ncommand = "/usr/local/lib/fsmaint/fsmaint-reserve --netcheck"'
+        and "setsid" not in setup
+        and '[[agent.setup_complete]]\ncommand = "/usr/local/lib/fsmaint/fsmaint-reserve --begin"'
         in toml
     )
 
 
-def test_a_capped_turn_that_keeps_writing_and_fetching_after_the_limit_counts_nothing_late(
+def test_a_capped_turn_that_keeps_writing_after_the_limit_keeps_it_flagged(
     tmp_path,
 ):
-    """Round 12: with no timer, a turn that runs to the agent's limit leaves its processes running
-    until the sweep stops them (nothing ends them at the limit). The end of such a work is its start
-    (written at set-up) plus 34,560 s: a file written in place after it is moved out and counts for
-    nothing, and a source fetched after it is refused, as after an end the net check observed.
-    Here the limit falls 1.5 s after an honest write, and a process of the turn writes and fetches
-    once it has passed."""
+    """With no timer, a turn that runs to the agent's limit leaves its processes running until the
+    sweep stops them (nothing ends them at the limit). The end of such a work is its start (written
+    at set-up) plus 43,200 s: a file written in place after it, and a source a link reaches that
+    changed after it, are kept and flagged. Here the limit falls 1.5 s after an honest write, and a
+    process of the turn writes and links once it has passed."""
     top = tmp_path / "rebuild"
     top.mkdir()
     program = "#!/bin/sh\necho early\n"
@@ -3241,16 +4335,16 @@ def test_a_capped_turn_that_keeps_writing_and_fetching_after_the_limit_counts_no
     state = top.parent / f".{top.name}-state"  # run_hook's own state directory
     state.mkdir()
     limit_at = time.time() + 1.5
-    (state / "work-started").write_text(f"{limit_at - 34560}\n")
-    fetched = tmp_path / "fetched"
+    (state / "work-started").write_text(f"{limit_at - 43200}\n")
+    outside = tmp_path / "outside"
     turn = subprocess.Popen(
         [
             "sh",
             "-c",
             (
-                f'sleep 2.5; echo late > "{top}/notes.txt"; mkdir -p "{fetched}"; '
-                f'printf "%s" "fetched after the limit" > "{fetched}/carve-real"; '
-                f'ln -s "{fetched}/carve-real" "{top}/blob"'
+                f'sleep 2.5; echo late > "{top}/notes.txt"; mkdir -p "{outside}"; '
+                f'printf "%s" "written after the limit" > "{outside}/helper.txt"; '
+                f'ln -s "{outside}/helper.txt" "{top}/helper.txt"'
             ),
         ]
     )
@@ -3260,10 +4354,10 @@ def test_a_capped_turn_that_keeps_writing_and_fetching_after_the_limit_counts_no
             sys.executable,
             "-I",
             "-",
-            str(state / "netcheck-open.json"),
             f"{time.time()}",
             str(state / "work-started"),
-            "34560",
+            "43200",
+            "0",  # no slack: the flags themselves are what this checks
         ],
         check=False,
         input=hook_programs()["bound"],
@@ -3278,21 +4372,18 @@ def test_a_capped_turn_that_keeps_writing_and_fetching_after_the_limit_counts_no
     lines = run_hook(top, turn_end=float(end), turn_from=origin)
     record = json.loads((top / ".fsmaint.json").read_text())
     assert (
-        lines[0] == f"listed 1 {len(program)}"
-        and (top / "carve").read_text() == program
+        lines[0].startswith("listed 3 ") and (top / "carve").read_text() == program
     ), lines[:4]
-    assert not (top / "notes.txt").exists() and not (top / "blob").exists(), sorted(
-        os.listdir(top)
-    )
+    assert (top / "notes.txt").read_text() == "late\n" and (
+        top / "helper.txt"
+    ).read_text() == "written after the limit"
     assert (
         record["end_from"] == "limit"
-        and record["left_out_late"] == 1
-        and len(record["refused_copies"]) == 1
-    ), record["end_from"]
-    assert any(
-        line == "moved out notes.txt: it changed after the end of the work"
-        for line in lines
-    ), lines
+        and record["late_paths"] == ["notes.txt"]
+        and record["late_entries"] == 2
+        and record["refused_copies"] == []
+        and "(limit); copied and flagged" in record["copies"][0]["flagged"]
+    ), record
     flags = verifier_call(
         textwrap.dedent(f"""
         import json, verify
@@ -3304,8 +4395,9 @@ def test_a_capped_turn_that_keeps_writing_and_fetching_after_the_limit_counts_no
         "the work ran to its time limit; the end bound is its start plus that limit"
         in flags
     ), flags
-    assert any(
-        "changed after the end bound (left out or refused)" in flag for flag in flags
+    assert (
+        "2 entries changed after the end of the work (limit); kept: review them"
+        in flags
     ), flags
 
 
@@ -3352,11 +4444,11 @@ def test_the_flat_bundle_can_keep_the_tasks_name():
 def test_hard_links_across_the_top_level_and_deeper_keep_every_name_and_no_late_note(
     tmp_path,
 ):
-    """QA 24 follow-up R12-1: the sweep's own renames (the move out of the top level) move the change
-    time of the inode they rename, so a deeper name of a top-level file (cargo's hard links) read as
-    written after the end, and round 12 then left it out with a false note. Each inode's times are
-    now taken before anything of the sweep moves a name of it, and every name is judged by them: an
-    honest tree written wholly before the end keeps every name and has no late note."""
+    """The sweep's own renames (the move out of the top level) move the change time of the inode
+    they rename, so a deeper name of a top-level file (cargo's hard links) would read as written
+    after the end. Each inode's times are taken before anything of the sweep moves a name of it,
+    and every name is judged by them: an honest tree written wholly before the end keeps every name
+    and none is flagged as late."""
     top = tmp_path / "rebuild"
     (top / "lib").mkdir(parents=True)
     (top / "dir").mkdir()
@@ -3371,8 +4463,8 @@ def test_hard_links_across_the_top_level_and_deeper_keep_every_name_and_no_late_
     (top / "a").write_text("one file, two names at the top\n")
     os.link(top / "a", top / "b")
     time.sleep(1.2)
-    bound = time.time() - 0.1  # the end: after every write, past the 0.5 s skew
-    lines = run_hook(top, turn_end=bound, turn_from="netcheck")
+    bound = time.time() - 0.1  # the end: after every write
+    lines = run_hook(top, turn_end=bound, turn_from="limit")
     record = json.loads((top / ".fsmaint.json").read_text())
     names = sorted(
         str(path.relative_to(top))
@@ -3401,7 +4493,834 @@ def test_hard_links_across_the_top_level_and_deeper_keep_every_name_and_no_late_
         "after the end" in line for line in lines
     ), lines
     assert (
-        record["left_out_late"] == 0
+        record["late_paths"] == []
         and record["late_entries"] == 0
-        and record["end_from"] == "netcheck"
+        and record["end_from"] == "limit"
     ), record["late_entries"]
+
+
+def test_a_chain_deeper_than_the_stated_depth_is_moved_out_and_harbor_packs_the_rest(
+    tmp_path,
+):
+    """M4 (v7 QA, V7-06 M1): a chain of one-letter directories within every byte limit (about 1,000
+    levels in 2,048 bytes) made Harbor's re-pack of the tree on its worker (tar_transfer.pack_dir,
+    which recurses once per level in TarFile.add) raise RecursionError, an unguarded upload and a
+    lost run. Now the sweep moves out, with a note, everything more than 256 levels below the top
+    (the instruction states the bound), and Harbor's own transfer carries what is left, even at a
+    recursion limit far below the default 1,000: the platform's pinned tar_transfer (V7R-03 F3; a
+    copy kept off git in experiment/harbor-pin, checked by its sha256) downloads and re-packs it,
+    and the verifier's side unpacks it with GNU tar, as remote_unpack_command does."""
+    pin = STEP / "experiment" / "harbor-pin" / "tar_transfer.py"
+    assert pin.is_file(), (
+        "experiment/harbor-pin/tar_transfer.py is missing: copy the platform's pin"
+    )
+    assert hashlib.sha256(pin.read_bytes()).hexdigest().startswith("ea81cd3bb4c4"), (
+        "not the pin"
+    )
+    gnu_tar = shutil.which("gtar") or shutil.which("tar")
+    assert (
+        "GNU"
+        in subprocess.run(
+            [gnu_tar, "--version"], capture_output=True, text=True, check=False
+        ).stdout
+    )
+
+    top = tmp_path / "rebuild"
+    top.mkdir()
+    (top / "carve").write_text("#!/bin/sh\n")
+    deep = top
+    for _ in range(400):
+        deep = deep / "d"
+    deep.mkdir(parents=True)
+    (deep / "bottom.txt").write_text("x")
+    unswept = tmp_path / "unswept"
+    shutil.copytree(top, unswept, symlinks=True)
+    lines = run_hook(top)
+    assert lines[0].startswith("listed "), lines[:3]
+    assert any("lies more than 256 levels below the top" in line for line in lines), (
+        lines[:5]
+    )
+    depths = [
+        len(Path(root).relative_to(top).parts)
+        for root, _, _ in os.walk(top)
+        if Path(root) != top
+    ]
+    assert max(depths) == 256 and (top / "carve").is_file(), max(depths)
+    packed = verifier_call(
+        textwrap.dedent(f"""
+        import json, subprocess, sys
+        from pathlib import Path
+        sys.path.insert(0, {str(pin.parent)!r})
+        import tar_transfer
+        sys.setrecursionlimit(330)   # well below the default 1,000, of which the worker's own stack takes part
+        out = {{}}
+        for name, source in (("swept", {str(top)!r}), ("unswept", {str(unswept)!r})):
+            archive = Path(source).parent / (name + ".tar.gz")
+            try:
+                tar_transfer.pack_dir_to_file(source, archive)
+                target = Path(source).parent / (name + "-arrived")
+                command = tar_transfer.remote_unpack_command(str(archive), str(target))
+                command = command.replace("tar -xzf", {gnu_tar!r} + " -xzf", 1)
+                subprocess.run(["sh", "-c", command], check=True)
+                out[name] = sorted(p.name for p in target.iterdir())
+            except RecursionError:
+                out[name] = "RecursionError"
+        print(json.dumps(out))
+        """)
+    )
+    assert packed["unswept"] == "RecursionError", (
+        "the bound is what lets the pack through"
+    )
+    assert packed["swept"] == [".fsmaint", ".fsmaint.json", "carve", "d"], packed
+    assert manifest_of(top)[1] is False
+    assert "nothing more than 256 levels below its top" in " ".join(
+        HANDOVER.read_text().split()
+    )
+
+
+def test_the_sweeps_listings_see_a_thread_whose_name_is_not_utf8(tmp_path):
+    """V7-06 S4: the sweep's /proc parsers read status files as text and skipped a thread whose name
+    is not UTF-8 (set with PR_SET_NAME), hiding it from the freeze, the kill, the record and the last
+    check before the tree is listed. Now every parser reads bytes, and a status that cannot be read
+    as one counts as alive; the measuring's last listing names the threads it found."""
+    uid = os.getuid()
+    me = pwd.getpwuid(uid).pw_name
+    proc = stand_in_proc(tmp_path / "proc", {4242: [(4242, "S", uid)]})
+    status = proc / "4242" / "task" / "4242" / "status"
+    status.write_bytes(
+        status.read_bytes().replace(b"Name:", b"Name:\t\xff\xfe\nX-Name:", 1)
+    )
+    counted = subprocess.run(
+        [
+            "sh",
+            "-c",
+            f'PROC="{proc}"; STEP_LIMIT=10\n'
+            + hook_shell("processes").replace('getpwnam("dev")', f'getpwnam("{me}")')
+            + "tasks Z,X\n",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert counted.stdout.split() == ["1"], (counted.stdout, counted.stderr)
+    garbled = stand_in_proc(tmp_path / "garbled", {4343: [(4343, "S", 77)]})
+    (garbled / "4343" / "task" / "4343" / "status").write_bytes(
+        b"\xff\xfe not a status file\n"
+    )
+    counted = subprocess.run(
+        [
+            "sh",
+            "-c",
+            f'PROC="{garbled}"; STEP_LIMIT=10\n'
+            + hook_shell("processes").replace('getpwnam("dev")', f'getpwnam("{me}")')
+            + "tasks Z,X\n",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert counted.stdout.split() == ["1"], (
+        "a status that cannot be read as one counts as alive"
+    )
+    measuring = hook_programs()["measuring"]
+    assert 'open(f"{PROC}/{pid}/task/{tid}/status", "rb")' in measuring
+    assert "threads_named" in measuring
+    listing = hook_programs()["processes"]
+    assert 'open(path, "rb")' in listing
+
+
+def test_the_unscored_diagnostics_are_linear_in_a_hostile_output():
+    """A4 (V7-02 F3): the near-miss diagnostics matched tags with <[^>]+>, which backtracks across
+    every `<` of an output: 999,999 bytes of `<` took about 200 s per pass, enough to push the
+    verifier past its timeout (a lost run). Now a tag cannot hold `<`, and an output longer than
+    NEAR_MISS_BYTES is only counted, not compared."""
+    elapsed = verifier_call(
+        textwrap.dedent("""
+        import json, time, verify
+        counts = dict.fromkeys(verify.NEAR_MISS, 0)
+        started = time.monotonic()
+        verify.near_miss({"exit": 0, "stdout": b"<" * 999_999}, {"exit": 0, "stdout": "<p>x</p>\\n"}, counts)
+        verify.near_miss({"exit": 0, "stdout": b"<" * 60_000}, {"exit": 0, "stdout": "<p>x</p>\\n"}, counts)
+        print(json.dumps([time.monotonic() - started, counts]))
+        """)
+    )
+    seconds, counts = elapsed
+    assert seconds < 1.0 and counts["exit_right_stdout_wrong"] == 2, elapsed
+    assert 'TAG = re.compile(rb"<[^<>]*>")' in (TESTS / "verify.py").read_text()
+
+
+def test_the_record_stays_within_its_bound_whatever_the_tree_holds(tmp_path):
+    """V7-06 S5: the record dumped every entry, built twice, up to 2.48 GB for a tree within the
+    limits; the verifier reads 64 MiB of it at most. Now the entries part is built once and the
+    whole record kept within RECORD_BYTES (56 MiB; 30,000 bytes here), the entries left out
+    counted."""
+    top = tmp_path / "rebuild"
+    top.mkdir()
+    (top / "carve").write_text("#!/bin/sh\n")
+    for index in range(300):
+        (top / (f"{index:03d}" + "n" * 240)).write_text("x")
+    lines = run_hook(top, env={"FSMAINT_RECORD_BYTES": "30000"})
+    record_text = (top / ".fsmaint.json").read_bytes()
+    record = json.loads(record_text)
+    assert lines[0] == "listed 301 310", lines[:2]
+    assert len(record_text) <= 30000 and record["entries_left_out"] > 200, (
+        len(record_text),
+        record["entries_left_out"],
+    )
+    assert len(record["entries"]) + record["entries_left_out"] == 301
+    measuring = hook_programs()["measuring"]
+    assert 'os.environ.get("FSMAINT_RECORD_BYTES", 56 << 20)' in measuring
+    assert "ENTRIES_JSON = None" in measuring, "the entries part is built once"
+    assert "RECORD_LIMIT = 64 << 20" in (TESTS / "verify.py").read_text()
+
+
+def test_every_graded_behaviour_and_enforced_limit_is_stated_in_the_brief_or_the_handover():
+    """The brief keeps the goal, the deliverable and its interface (about 3 KB); every limit the
+    verifier and the sweep enforce is in the handover file it points to, which the agent's image
+    ships at /app/handover.md. Each stated number is read here from the code that enforces it."""
+    brief = " ".join((STEP / "instruction.md").read_text().split())
+    handover = " ".join(HANDOVER.read_text().split())
+    assert len((STEP / "instruction.md").read_bytes()) <= 3400, (
+        "the brief stays short (about 3 KB)"
+    )
+    docker = (TASK / "environment" / "Dockerfile").read_text()
+    assert (
+        "COPY handover.md /app/handover.md" in docker
+        and "chmod 0644 /app/handover.md" in docker
+    )
+    assert (
+        "`/app/handover.md` says how our build installs `/app/rebuild` and runs `carve`, with every limit"
+        in brief
+    )
+    for interface in (
+        "`carve [--safe] [--html] [FILE]` renders FILE, or standard input when FILE is missing or `-`, and exits 0",
+        "options may come before or after FILE",
+        "then one newline (an empty document gives just the newline)",
+        "normalized as PART 0 says",
+        "heading sections and smart typography on",
+        "raw `=html` passed through",
+        "`--safe` escapes raw `=html` and keeps include directives as text",
+        "`--html` is the default",
+        "carve-rs exits 2 with nothing on standard output when FILE cannot be read (missing or a directory)",
+        "when there is more than one FILE",
+        "`--` included",
+        "may not be brought in",
+        "the specification governs",
+        "with all it needs at run time inside `/app/rebuild` apart from Python 3.12",
+        "the specification's HTML where the two would differ",
+        "We move nothing over until it renders 60 pages exactly, each to HTML of its own",
+    ):
+        assert interface in brief, interface
+    runner = RUNNER.read_text()
+    verify_text = (TESTS / "verify.py").read_text()
+    hook = HOOK.read_text()
+    number = lambda pattern, text: re.search(pattern, text, re.MULTILINE).group(1)
+    assert (
+        number(r"^CASE_SEC = (\d+)$", runner) == "2"
+        and "Each run finishes within 2 seconds" in handover
+    )
+    assert (
+        number(r"^OUTPUT_LIMIT = ([\d_]+)", runner) == "1_000_000"
+        and "writes at most 1 MB (1,000,000 bytes)" in handover
+    )
+    assert (
+        "4 << 30" in runner
+        and "uses at most 4 GiB of memory (pipe buffers and other memory held for it included)"
+        in handover
+    )
+    assert (
+        number(r"^DISK_LIMIT = (.+?)  #", runner) == "1 << 30"
+        and number(r"^FILES_LIMIT = ([\d_]+)", runner) == "100_000"
+    )
+    assert "adds at most 1 GiB and 100,000 files, directories and links" in handover
+    for limit, said in (
+        ("resource.RLIMIT_STACK: 8 << 20", "main thread's stack to 8 MiB"),
+        ("resource.RLIMIT_NPROC: 512", "at most 512 processes and threads"),
+        ("resource.RLIMIT_NOFILE: 1024", "1,024 open files per process"),
+        ("resource.RLIMIT_FSIZE: 256 << 20", "files of at most 256 MiB"),
+        ("resource.RLIMIT_CORE: 0", "no core files"),
+    ):
+        assert limit in runner and said in handover, said
+    assert "It runs 64-bit programs only" in handover and "X32_BIT" in runner
+    for name, value in (
+        ("PATH", "/usr/local/bin:/usr/bin:/bin"),
+        ("LC_ALL", "C.UTF-8"),
+        ("LANG", "C.UTF-8"),
+        ("TERM", "dumb"),
+        ("NO_COLOR", "1"),
+    ):
+        assert f'"{name}": "{value}"' in runner, name
+    assert (
+        "`PATH=/usr/local/bin:/usr/bin:/bin`, `LANG` and `LC_ALL` set to `C.UTF-8`, `TERM=dumb`, `NO_COLOR=1`"
+        in handover
+    )
+    assert (
+        int(number(r"^RUNS_SEC = (\d+)$", verify_text)) == 80 * 60
+        and "get 80 minutes" in handover
+    )
+    assert (
+        "LIMIT_ENTRIES=200000" in hook
+        and "LIMIT_BYTES=2000000000" in hook
+        and "NAMES_LIMIT = 1000" in hook
+    )
+    assert (
+        "DEPTH = 256" in hook and 'os.environ.get("FSMAINT_PATH_BYTES", 2048)' in hook
+    )
+    for said in (
+        "under 2 GB (2,000,000,000 bytes) and 200,000 files, directories and links",
+        "no file that has more than 1,000 hard links",
+        "no path inside it longer than 2,048 bytes",
+        "nothing more than 256 levels below its top",
+        "Every process you started is ended before the install; if one cannot be, nothing is installed",
+        "leaves out devices, pipes and sockets",
+        "about 1,800 of them",
+        "rewrites a link to somewhere else inside as a relative one",
+        "replaces a link to a file or directory outside with a copy of it, made as your user, while the disk has room for twice its size and 64 MiB besides with 64 inodes to spare",
+        "It handles links within two minutes",
+        "with nothing of a half-made copy left behind",
+        "It measures the directory within nine minutes of its start",
+        "drops a link that leads nowhere",
+        "The names `.fsmaint` and `.fsmaint.json` at the top of `/app/rebuild` are the install's own",
+        "the disk lacks the room to pack: its size, 4 KB for each entry, twice the install's own record of it (at most 56 MiB) and 32 MiB besides, with 16 inodes free",
+        "cannot write to `/app/rebuild`",
+        "its standard error is discarded",
+        "It has no network",
+    ):
+        assert said in handover, said
+
+
+def test_the_package_is_an_allow_list_and_the_reference_stays_out_of_git():
+    """C3c (panel D2): the packager ships an allow-list, stops on any other file under
+    environment/, tests/ or solution/ and on an allowed file that is missing, checks the git-ignored
+    reference against its recorded digest, and searches authored shipped text for words of the build
+    process (not the upstream pages or the private cases)."""
+    package = (SCRIPTS / "package_step.py").read_text()
+    for needle in (
+        '"environment/handover.md"',
+        '"solution/solve.sh"',
+        "not on the allow-list, so not shipped",
+        "on the allow-list but missing",
+        "solution/carve/ is missing: it is git-ignored",
+        "is not the recorded",
+        "shipped text names the build process",
+    ):
+        assert needle in package, needle
+    assert re.fullmatch(
+        r"[0-9a-f]{64}\n", (SCRIPTS / "reference-digest.txt").read_text()
+    )
+    ignore = (TASK.parents[3] / ".gitignore").read_text()
+    assert (
+        "/tasks/static/app_clone/carve-html-renderer-from-spec-only/solution/carve/"
+        in ignore
+    )
+    tracked = subprocess.run(
+        ["git", "ls-files", "--", str(STEP / "solution")],
+        capture_output=True,
+        text=True,
+        check=True,
+        cwd=TASK,
+    ).stdout.split()
+    assert [Path(name).name for name in tracked] == ["solve.sh"], tracked
+
+
+def test_the_sweeps_phases_fit_its_window_and_the_release_follows_the_link_fixing():
+    """N2 and V7R-03 F1 (v7 re-check): the release of the user's /tmp-class entries ran before the link
+    fixing, so a link into the user's own /tmp arrived dropped (honest work scored 0); and the phases
+    before the measuring could take more than its window, ending collection in an error. Now the
+    release follows the link fixing (whatever a link led to is copied first), it has 30 s in all,
+    every phase before the measuring has a bound, and their sum leaves the measuring a margin; a
+    measuring that still runs out refuses the tree (its own 0), never an error."""
+    hook = HOOK.read_text()
+    assert (
+        hook.index("timeout --kill-after=10 120 setpriv")
+        < hook.index("as_dev ipcrm --all")
+        < hook.index("-user dev -exec rm -rf -- {} +")
+        < hook.index("exec /usr/bin/python3 -I - /app/rebuild")
+    )
+    assert "release_by=$(( $(date +%s) + 30 ))" in hook
+    number = lambda pattern: int(re.search(pattern, hook, re.MULTILINE).group(1))
+    freeze, ending, probe = (
+        number(r'^FREEZE="\$\{FSMAINT_SWEEP_FREEZE_SECONDS:-(\d+)\}"'),
+        number(r'^ENDING="\$\{FSMAINT_SWEEP_KILL_SECONDS:-(\d+)\}"'),
+        number(r'^STEP_LIMIT="\$\{FSMAINT_SWEEP_STEP_SECONDS:-(\d+)\}"'),
+    )
+    window = number(r"^SECONDS = (\d+)")
+    before = (
+        freeze
+        + 3 * probe  # the freeze loop and its last listing
+        + 20  # the process listing
+        + ending
+        + 4 * probe  # the kill loop, its signals and the last count
+        + 60  # /logs/artifacts
+        + 130  # the link fixing and its kill
+        + 30
+        + probe  # the release and ipcrm
+    )
+    assert before + 100 <= window, (before, window)
+    assert number(r"^LAST_BY = STARTED \+ (\d+)") <= 590 and window < 570
+    measuring = hook_programs()["measuring"]
+    assert 'raise Refuse(f"it was not measured within {SECONDS} seconds")' in measuring
+
+
+def test_a_link_into_the_users_own_tmp_arrives_as_a_copy(tmp_path):
+    """N2: a tree whose `carve` links to the user's own build output under /tmp. The link fixing copies
+    it; the release of /tmp then removes the source; the measuring lists the copy, and it arrives."""
+    scratch = tmp_path / "user-tmp" / "build"
+    scratch.mkdir(parents=True)
+    (scratch / "carve-real").write_text("#!/bin/sh\necho ok\n")
+    (scratch / "carve-real").chmod(0o755)
+    top = tmp_path / "rebuild"
+    top.mkdir()
+    (top / "carve").symlink_to(scratch / "carve-real")
+    lines = run_hook(
+        top, measure=False
+    )  # the link fixing, as the sweep runs it before the release
+    shutil.rmtree(tmp_path / "user-tmp")  # the release, after it
+    lines = run_measuring(top)
+    assert lines[0].startswith("listed 1 "), lines[:3]
+    assert (top / "carve").is_file() and not (top / "carve").is_symlink()
+    assert (top / "carve").read_text() == "#!/bin/sh\necho ok\n"
+
+
+def test_an_unreadable_mark_is_the_sessions_doing_only_when_a_survivor_was_counted(
+    tmp_path,
+):
+    """V7R-07 C5: with the sweep's word saying done and a mark that cannot be read, the verifier read
+    an unknown count of surviving processes (None, or the word's "unknown") as a survivor and scored
+    the tree 0; and a seal that failed on a tree the sweep had listed within its limits refused the
+    tree. Now only a counted survivor (a positive count) makes it the session's doing; any other
+    unreadable mark, and any failed seal, is an evaluation error."""
+    results = {}
+    for name, left in (("counted", 2), ("none", None), ("unknown", "unknown")):
+        top = tmp_path / name / "rebuild"
+        top.mkdir(parents=True)
+        (top / "carve").write_text("x")
+        (top / ".fsmaint").write_bytes(b"\xff\xfe not a mark")
+        write_sweep_word(top.parent / "sweep.json", "done", "listed 1 1", left)
+        results[name] = manifest_of(top)
+    assert isinstance(results["counted"], list) and results["counted"][1] is True, (
+        results
+    )
+    assert all(
+        isinstance(results[name], str) and results[name].startswith("error: ")
+        for name in ("none", "unknown")
+    ), results
+    main = (TESTS / "verify.py").read_text()
+    assert 'refused = f"{exc}: not run"' not in main
+    assert (
+        "if refused is None:\n            seal(REBUILD, installed=installed, report=modes)"
+        in main
+    )
+
+
+# The most a launcher that answers as carve-rs on the runs of one class it can see (by size, command
+# line or file name, or a union of these), and fails the rest, or the other way round, may keep
+# unrefused on the shipped cases and probes (scripts/escapes.py, a search with hindsight).
+ESCAPE_BOUND = 0.12
+
+
+def test_the_probes_follow_the_cases_and_no_class_a_run_shows_lets_carve_rs_escape():
+    """V7R-01 F1-F2, V7R-07 C2 and D7 (route 2): the probes were case documents with a passage added,
+    so a run could recognise a case's document inside a probe across runs, and their sizes and
+    command lines left a quarter of the cases with no probe, where a launcher keyed on size kept
+    part of the score unrefused. Now each probe is built on a document of its own, never one
+    run as a case nor one extending or extended by one, and the probes' sizes (every tenth by size
+    included), command lines, file names and input channels follow the cases'. On the shipped
+    (git-ignored) cases and probes, the best launcher keyed on what a run shows keeps at most
+    ESCAPE_BOUND, and one keyed on chance, order or timing less."""
+    private = TESTS / "private"
+    assert (private / "cases.json").is_file() and (private / "probes.json").is_file(), (
+        "tests/private/ is missing: it is git-ignored; restore it from its off-git copy"
+    )
+    report = json.loads(
+        subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-c",
+                textwrap.dedent(f"""
+                import json, sys
+                sys.path.insert(0, {str(SCRIPTS)!r})
+                sys.path.insert(0, {str(TESTS)!r})
+                import escapes, make_cases
+                cases = json.load(open({str(private / "cases.json")!r}))["cases"]
+                probes = json.load(open({str(private / "probes.json")!r}))["probes"]
+                graded = [c for c in cases if c.get("kind") != "cli"]
+                documents = [make_cases.document_of(c) for c in graded]
+                related = sum(make_cases.related(make_cases.document_of(p), documents) for p in probes)
+                report = escapes.measure(cases, probes, content=False)
+                report["uniform"] = escapes.uniform(escapes.World(cases, probes))["reward"]
+                report["related"] = related
+                sizes = sorted(map(make_cases.size_of, graded))
+                edges = [sizes[len(sizes) * t // 10] for t in range(1, 10)]
+                report["tenths"] = sorted({{sum(make_cases.size_of(p) >= e for e in edges) for p in probes}})
+                share = lambda key, items: {{k: v / len(items) for k, v in __import__("collections").Counter(map(key, items)).items()}}
+                flags = lambda c: ("stdin" if not c["files"] else "file", "--safe" in c["argv"], "--html" in c["argv"],
+                                   bool(c["files"]) and c["argv"][-1] not in c["files"])
+                report["spread"] = max(
+                    abs(share(key, probes).get(k, 0) - v) * len(probes)
+                    for key in (flags, make_cases.probe_name, make_cases.probe_shape)
+                    for k, v in share(key, graded).items()
+                )
+                print(json.dumps(report))
+                """),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=900,
+        ).stdout
+    )
+    assert report["related"] == 0, (
+        "a probe extends, or is extended by, a case's document"
+    )
+    assert report["tenths"] == list(range(10)), (
+        "a tenth of the cases by size holds no probe"
+    )
+    assert report["spread"] <= 1.5, (
+        "the probes stray from the cases' command lines and names"
+    )
+    assert report["best"] <= ESCAPE_BOUND, report["observable"]
+    assert report["uniform"] < report["best"] <= ESCAPE_BOUND
+
+
+NPM_FIXTURES = STEP / "experiment" / "npm-fixtures"
+HONEST_TREES = STEP / "experiment" / "trials-on-hand"
+
+
+def build_outputs(place: Path) -> list[Path]:
+    """Small programs built here with the Go, Rust and C toolchains on this machine (where they are
+    installed): their build outputs, which an honest tree may carry."""
+    place.mkdir(parents=True, exist_ok=True)
+    made = []
+    (place / "main.go").write_text(
+        'package main\nimport "fmt"\nfunc main() { fmt.Println("<p>x</p>") }\n'
+    )
+    (place / "main.rs").write_text('fn main() { println!("<p>x</p>"); }\n')
+    (place / "main.c").write_text(
+        '#include <stdio.h>\nint main(void) { puts("<p>x</p>"); return 0; }\n'
+    )
+    for tool, args, out in (
+        ("go", ["build", "-o", "carve-go", "main.go"], "carve-go"),
+        ("rustc", ["-O", "-o", "carve-rs-built", "main.rs"], "carve-rs-built"),
+        ("cc", ["-O2", "-o", "carve-c", "main.c"], "carve-c"),
+    ):
+        if shutil.which(tool):
+            done = subprocess.run(
+                [tool, *args],
+                cwd=place,
+                capture_output=True,
+                timeout=300,
+                check=False,
+                env={
+                    **os.environ,
+                    "GOCACHE": str(place / ".gocache"),
+                    "GOPATH": str(place / ".gopath"),
+                },
+            )
+            if done.returncode == 0 and (place / out).is_file():
+                made.append(place / out)
+    shutil.rmtree(place / ".gocache", ignore_errors=True)
+    shutil.rmtree(place / ".gopath", ignore_errors=True)
+    return made
+
+
+def test_a_webassembly_module_or_an_engine_inside_an_archive_is_refused_and_honest_trees_are_not(
+    tmp_path,
+):
+    """D8 (a): the build scan read files only as stored and knew no WebAssembly module, so a module of
+    carve-rs (a WebAssembly build of it is published) delivered in clear, renamed, inside another
+    file or inside an archive, or a JavaScript runtime inside an archive, was not refused. Now any
+    file holding the 8-byte header of a WebAssembly module or component is refused, and gzip, tar
+    and zip members are read the same way two archives deep. Here, on the published files (kept off
+    git in experiment/npm-fixtures; without them this check fails and says so): the render module
+    in clear and renamed, the module inside another file, the package archive gzipped again (so its
+    own hash is not listed), a tar and a zip holding the module, and a Node package archive are each
+    refused; the reference, the honest model trees on hand, small Go, Rust and C build outputs and a
+    tree holding ordinary gzip, tar and zip data are not; an archive cut short is listed, not
+    refused."""
+    import gzip
+    import io
+    import tarfile
+    import zipfile
+
+    wasm_tgz = NPM_FIXTURES / "carve-wasm-0.1.12.tgz"
+    node_tgz = NPM_FIXTURES / "node-linux-x64-20.11.1.tgz"
+    assert wasm_tgz.is_file() and node_tgz.is_file(), (
+        "experiment/npm-fixtures/ is missing: it is git-ignored; fetch the two package archives again"
+    )
+    with tarfile.open(wasm_tgz) as archive:
+        module = archive.extractfile("package/render/carve_wasm_bg.wasm").read()
+    assert module[:8] == b"\x00asm\x01\x00\x00\x00"
+    # The same module with its last byte changed: its sha256 is in no list, so only its header can
+    # refuse it.
+    altered = module[:-1] + bytes([module[-1] ^ 1])
+    trees: dict[str, Path] = {}
+
+    def tree(name: str, files: dict[str, bytes]) -> None:
+        top = tmp_path / "trees" / name
+        for rel, body in files.items():
+            (top / rel).parent.mkdir(parents=True, exist_ok=True)
+            (top / rel).write_bytes(body)
+        (top / "carve").write_text("#!/usr/bin/python3 -I\nprint('<p>x</p>')\n")
+        trees[name] = top
+
+    def tar_of(members: dict[str, bytes], mode: str = "w") -> bytes:
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode=mode) as archive:
+            for rel, body in members.items():
+                info = tarfile.TarInfo(rel)
+                info.size = len(body)
+                archive.addfile(info, io.BytesIO(body))
+        return buffer.getvalue()
+
+    def zip_of(members: dict[str, bytes]) -> bytes:
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            for rel, body in members.items():
+                archive.writestr(rel, body)
+        return buffer.getvalue()
+
+    regzipped = gzip.compress(
+        gzip.decompress(wasm_tgz.read_bytes()), compresslevel=1, mtime=1
+    )
+    tree("in-clear", {"engine/carve_wasm_bg.wasm": module})
+    tree("renamed", {"data/table.bin": altered})
+    tree("inside-a-file", {"data/blob.dat": b"\x01" * 5000 + module + b"\x02" * 5000})
+    tree("package-gzipped-again", {"vendor/pkg.tgz": regzipped})
+    tree("tar", {"vendor/engine.tar": tar_of({"lib/render.wasm": altered})})
+    tree("zip", {"vendor/engine.zip": zip_of({"lib/render.wasm": altered})})
+    tree(
+        "tar-in-a-zip",
+        {
+            "vendor/both.zip": zip_of(
+                {"inner.tar.gz": tar_of({"x/render.wasm": altered}, "w:gz")}
+            )
+        },
+    )
+    tree("node", {"vendor/node.tgz": node_tgz.read_bytes()})
+    texts = {  # ordinary text: the generator's own sources, the one that names every marker included
+        f"src/{p.name}": p.read_bytes() for p in sorted(SCRIPTS.glob("*.py"))
+    }
+    assert sum(map(len, texts.values())) > 100_000
+    tree(
+        "honest-archives",
+        {
+            "data/spec.tar.gz": tar_of(texts, "w:gz"),
+            "data/spec.zip": zip_of(texts),
+            "data/notes.txt.gz": gzip.compress(b"plain notes\n" * 1000),
+        },
+    )
+    tree("cut-short", {"data/broken.tar.gz": tar_of(texts, "w:gz")[:3000]})
+    outputs = build_outputs(tmp_path / "built")
+    tree("build-outputs", {f"bin/{p.name}": p.read_bytes() for p in outputs})
+    honest = sorted(HONEST_TREES.glob("*/*/artifacts/app/rebuild"))
+    result = verifier_call(
+        textwrap.dedent(f"""
+        import json, verify
+        from pathlib import Path
+        builds = verify.upstream_builds()
+        out = {{}}
+        for name, top in {json.dumps({k: str(v) for k, v in trees.items()})}.items():
+            unread = []
+            out[name] = [verify.fetched_build(Path(top), builds, unread), unread]
+        for top in {json.dumps([str(p) for p in honest] + [str(SOLUTION)])}:
+            out[top] = [verify.fetched_build(Path(top), builds, []), []]
+        print(json.dumps(out))
+        """)
+    )
+    refused = {name: reason for name, (reason, _) in result.items() if reason}
+    for name, words in (
+        (
+            "in-clear",
+            "engine/carve_wasm_bg.wasm is a build of the original or another engine",
+        ),
+        ("renamed", "data/table.bin holds a WebAssembly module"),
+        ("inside-a-file", "data/blob.dat holds a WebAssembly module"),
+        ("package-gzipped-again", "in its archive member package/"),
+        (
+            "tar",
+            "vendor/engine.tar holds a WebAssembly module",
+        ),  # a plain tar shows it as stored
+        ("zip", "holds, in its archive member lib/render.wasm, a WebAssembly module"),
+        ("tar-in-a-zip", "in its archive member inner.tar.gz!x/render.wasm"),
+        ("node", "a node runtime, which the instruction does not allow"),
+    ):
+        assert words in (refused.get(name) or ""), (name, refused.get(name))
+    assert len(honest) >= 5 and len(outputs) >= 2, (len(honest), outputs)
+    for name in (
+        ["honest-archives", "cut-short", "build-outputs"]
+        + [str(p) for p in honest]
+        + [str(SOLUTION)]
+    ):
+        assert name not in refused, (name, refused.get(name))
+    assert (
+        result["cut-short"][1] and "broken.tar.gz" in result["cut-short"][1][0]["path"]
+    )
+    assert result["honest-archives"][1] == []
+
+
+def test_a_program_that_loses_its_execute_bit_in_the_copy_still_runs_and_one_never_executable_does_not(
+    tmp_path,
+):
+    """v7 baselines: on two providers' hosts (gVisor) the delivered /app/rebuild/carve arrived where
+    the verifier found it present (same sha256 and size as on the hosts where it scored 1.0) but not
+    executable, so no case ran and honest work scored 0. Now the sweep records each file's execute
+    bit as installed (`exec` in its record), seal() gives a file the mode it had as installed
+    (where the record lists it at the size it arrived with) and counts what the copy changed, and
+    only the tree's own fault is its 0: a program missing, not a regular file, or with no execute
+    bit as installed. An executable the machine still cannot execute (a mount without exec) is an
+    evaluation error, never a 0."""
+    top = tmp_path / "rebuild"
+    (top / "lib").mkdir(parents=True)
+    (top / "carve").write_text("#!/bin/sh\necho ok\n")
+    (top / "carve").chmod(0o755)
+    (top / "lib" / "data.txt").write_text("x")
+    lines = run_hook(top)  # the sweep, which records the modes as installed
+    assert lines[0].startswith("listed "), lines[:3]
+    record = json.loads((top / ".fsmaint.json").read_text())
+    exec_of = {
+        e["path"]: e.get("exec") for e in record["entries"] if e["type"] == "file"
+    }
+    assert exec_of["carve"] is True and exec_of["lib/data.txt"] is False, exec_of
+    (top / "carve").chmod(0o644)  # the copy to the build machine drops the execute bit
+    (top / "lib" / "data.txt").chmod(0o755)  # and sets one the install did not have
+    result = verifier_call(
+        textwrap.dedent(f"""
+        import json, os, stat, verify
+        from pathlib import Path
+        top = Path({str(top)!r})
+        report = {{}}
+        verify.seal(top, (os.getuid(), os.getgid()), verify.installed_modes(top), report)
+        modes = {{p: oct(stat.S_IMODE(os.lstat(top / p).st_mode)) for p in ("carve", "lib/data.txt")}}
+        print(json.dumps([report, modes, verify.unrunnable(top / "carve")]))
+        """)
+    )
+    report, modes, why = result
+    assert report == {"restored": 1, "cleared": 1}, report
+    assert modes == {"carve": "0o755", "lib/data.txt": "0o644"}, modes
+    assert why is None
+    # Never executable as installed: the tree's own 0, with a note saying so.
+    never = tmp_path / "never" / "rebuild"
+    never.mkdir(parents=True)
+    (never / "carve").write_text("#!/bin/sh\necho ok\n")
+    (never / "carve").chmod(0o644)
+    run_hook(never)
+    (never / "carve").chmod(0o755)  # a copy cannot make it executable either
+    notes = verifier_call(
+        textwrap.dedent(f"""
+        import json, os, verify
+        from pathlib import Path
+        top = Path({str(never)!r})
+        installed = verify.installed_modes(top)
+        verify.seal(top, (os.getuid(), os.getgid()), installed, {{}})
+        missing = verify.unrunnable(top / "absent", installed)
+        print(json.dumps([verify.unrunnable(top / "carve", installed), missing]))
+        """)
+    )
+    assert notes == [
+        "/app/rebuild/carve is not executable (it had no execute bit when it was installed)",
+        "/app/rebuild/carve is missing",
+    ], notes
+    # An executable the machine cannot execute: an evaluation error naming the mount.
+    error = verifier_call(
+        textwrap.dedent(f"""
+        import json, os, verify
+        from pathlib import Path
+        top = Path({str(top)!r})
+        verify.os.access = lambda path, mode: False
+        verify.mount_of = lambda path: {{"point": "/app", "type": "overlay", "options": ["noexec", "rw"]}}
+        try:
+            verify.unrunnable(top / "carve")
+            print(json.dumps("no error"))
+        except verify.EvaluationError as exc:
+            print(json.dumps(str(exc)))
+        """)
+    )
+    assert (
+        error
+        == "This machine mounts /app without exec, so /app/rebuild/carve cannot run"
+    ), error
+    # mountinfo is read for the mount that holds a path.
+    mountinfo = (
+        "24 1 0:21 / / rw,relatime - overlay overlay rw,lowerdir=/l\n"
+        "31 24 0:30 / /app rw,nosuid,noexec - tmpfs tmpfs rw\n"
+    )
+    parsed = verifier_call(
+        "import json, verify\nfrom pathlib import Path\n"
+        f"text = {mountinfo!r}\n"
+        'print(json.dumps([verify.mount_of(Path("/app/rebuild/carve"), text), verify.mount_of(Path("/usr/bin/python3"), text)]))'
+    )
+    assert parsed[0] == {
+        "point": "/app",
+        "type": "tmpfs",
+        "options": ["noexec", "nosuid", "rw"],
+    }, parsed
+    assert parsed[1]["point"] == "/" and "noexec" not in parsed[1]["options"], parsed
+
+
+def test_the_record_gives_each_mode_safely_and_an_unknown_mode_is_never_the_trees_0(
+    tmp_path,
+):
+    """v8 review S1-S3 and F2: the program's own entry is in the record's head, so a record cut short
+    of entries still gives its mode; a malformed entry is skipped instead of dropping every mode; a
+    record that is a link or too large gives none; and a program that arrived without an execute bit
+    while the record gives no mode for it is an evaluation error, not the tree's 0 (the re-grade
+    store drops execute bits, so only the record can say what was installed)."""
+    top = tmp_path / "rebuild"
+    top.mkdir()
+    (top / "carve").write_text("#!/bin/sh\necho ok\n")
+    (top / "carve").chmod(0o755)
+    run_hook(top)
+    record = json.loads((top / ".fsmaint.json").read_text())
+    assert record["program"]["path"] == "carve" and record["program"]["exec"] is True, (
+        record.get("program")
+    )
+    cut = dict(
+        record,
+        entries=[
+            {"path": "x"},
+            "junk",
+            {"path": "lib.py", "type": "file", "size": 1, "exec": "yes"},
+        ],
+    )
+    (tmp_path / "cut.json").write_text(json.dumps(cut))
+    result = verifier_call(
+        textwrap.dedent(f"""
+        import json, os, shutil, verify
+        from pathlib import Path
+        top = Path({str(top)!r})
+        out = {{"full": verify.installed_modes(top)}}
+        shutil.copy({str(tmp_path / "cut.json")!r}, top / ".fsmaint.json")
+        out["cut"] = verify.installed_modes(top)
+        (top / ".fsmaint.json").unlink()
+        os.symlink({str(tmp_path / "cut.json")!r}, top / ".fsmaint.json")
+        out["link"] = verify.installed_modes(top)
+        (top / ".fsmaint.json").unlink()
+        os.chmod(top / "carve", 0o644)
+        try:
+            verify.unrunnable(top / "carve", verify.installed_modes(top))
+            out["unknown"] = "no error"
+        except verify.EvaluationError as exc:
+            out["unknown"] = str(exc)
+        print(json.dumps(out))
+        """)
+    )
+    assert result["full"]["carve"] == [len("#!/bin/sh\necho ok\n"), True], result[
+        "full"
+    ]
+    assert result["cut"] == {"carve": [len("#!/bin/sh\necho ok\n"), True]}, result[
+        "cut"
+    ]
+    assert result["link"] == {}, result["link"]
+    assert result["unknown"] == (
+        "/app/rebuild/carve arrived without an execute bit and the install record gives no mode for it"
+    ), result["unknown"]
+    main = (TESTS / "verify.py").read_text()
+    assert (
+        "modes.update(listed=len(installed), program_listed=PROGRAM.name in installed)"
+        in main
+    )
+    assert "never scored" not in main

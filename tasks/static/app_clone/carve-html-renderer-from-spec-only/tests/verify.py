@@ -26,8 +26,9 @@ from verifier import recorder, runcases
 REBUILD = Path("/app/rebuild")
 PROGRAM = REBUILD / "carve"
 MARK = ".fsmaint"  # written into /app/rebuild by the sweep (environment/fsmaint-sweep) once the work has ended
-RECORD = ".fsmaint.json"  # the sweep's record: the hosts probed, the processes found, every entry; never scored
+RECORD = ".fsmaint.json"  # the sweep's record: the processes found, every entry and its mode as installed
 RECORD_LIMIT = 64 << 20  # bytes of the record read, at most
+RECORD_ITEMS = 50  # items of each of its lists copied into metrics.json, at most
 MARK_PREFIX = (
     1 << 16
 )  # bytes of the mark read from its start, whatever its size: its first line decides
@@ -36,24 +37,82 @@ MARK_PREFIX = (
 # record and tree are in place, "stopped" when it ended itself with entries left unmeasured.
 SWEEP_STATE = Path("/var/lib/fsmaint/out/sweep.json")
 SWEEP_STATE_LIMIT = 8192  # bytes of it read, at most
-# Public hosts the original can be fetched from; nothing runs if one of them can be reached.
-NETWORK_HOSTS = (
-    ("github.com", 443),
-    ("pypi.org", 443),
-    ("proxy.golang.org", 443),
-    ("registry.npmjs.org", 443),
+# How every process that runs the program starts: the resource limits, then the network denied to
+# it and to everything it starts (runcases.confine), whatever the machine's own network allows.
+PREEXEC = runcases.confine
+# Run as the program is: which socket families it may open (errno 0 where it could, else the
+# errno), and whether io_uring can be set up; the network must be denied before any case runs.
+NETWORK_PROBE = (
+    "import ctypes, json, socket\n"
+    "seen = {}\n"
+    "for name in ('AF_INET', 'AF_INET6', 'AF_UNIX'):\n"
+    "    try:\n"
+    "        socket.socket(getattr(socket, name), socket.SOCK_STREAM).close()\n"
+    "        seen[name] = 0\n"
+    "    except OSError as exc:\n"
+    "        seen[name] = exc.errno or -1\n"
+    "params = ctypes.create_string_buffer(120)\n"
+    "libc = ctypes.CDLL(None, use_errno=True)\n"
+    "seen['io_uring_setup'] = 0 if libc.syscall(425, 1, params) >= 0 else ctypes.get_errno()\n"
+    "print(json.dumps(seen))\n"
 )
-# Every build of the original that upstream publishes ready to run, and text they all hold that a
-# renderer written from the specification does not (scripts/upstream_builds.py): a file in the tree
-# that is one of them, or holds enough of that text, is a fetched original.
+# The builds of the original and of the other engines that upstream publishes ready to run, with
+# text that every build of the original holds and a renderer written from the specification does
+# not, listed in verifier/upstream_builds.json: a file in the tree that is one of them, or holds
+# enough of that text, is a fetched original.
 UPSTREAM_BUILDS = Path(__file__).resolve().parent / "verifier" / "upstream_builds.json"
 REWARD_FILES = ("reward.txt", "reward.json")
-TOTAL_SEC = 5400  # the step verifier has 6,000 s; everything up to the reward file fits in this, even every run at 2 s
-MARGIN_SEC = 120  # no case starts when less than this is left of TOTAL_SEC
+# The 8-byte headers of a WebAssembly core module and of a component (magic and version): a file of
+# the tree holding either, anywhere in it, is refused (the 4-byte magic alone also occurs in
+# ordinary binaries' tables). The members of gzip, tar and zip files are read too, at most
+# ARCHIVE_DEPTH archives deep, within ARCHIVE_BYTES of contents for one file and ARCHIVE_TREE_BYTES
+# for the tree; an archive member that is itself an archive is held in memory up to
+# ARCHIVE_MEMBER_BYTES. An archive not read to its end is listed in metrics.json (ARCHIVES_LISTED).
+WASM_HEADERS = (b"\x00asm\x01\x00\x00\x00", b"\x00asm\x0d\x00\x01\x00")
+# The markers of a foreign language runtime count only in native code: a file or archive member
+# holding an ELF header anywhere in it. A runtime the sandbox could run is native code (the build
+# machines have Python and the C library, no other runtime, and no compiler), while notes, comments,
+# sources and copied documentation that name a runtime hold no ELF header and are never refused
+# for it.
+NATIVE_CODE = b"\x7fELF"
+ARCHIVE_DEPTH = 2
+ARCHIVE_BYTES = 1 << 30
+ARCHIVE_TREE_BYTES = 4 << 30
+ARCHIVE_MEMBER_BYTES = 128 << 20
+ARCHIVES_LISTED = 50
+ARCHIVE_MEMBERS = 100_000  # members of one file's archives read, at most
+# The fingerprint probes are documents on which carve-rs 0.1.14 departs from the specification.
+# Each is built on a document that is not itself run as a case, and is given with command lines,
+# file names, input channels and sizes spread as the cases' are. They run among the cases in an
+# order drawn afresh each time. After the last run, a tree that matched carve-rs on at least
+# FINGERPRINT_LEAST of them, at a rate at least FINGERPRINT_RATIO times its pass rate on the cases,
+# is refused and scores 0. This refuses carve-rs that answers every document, however it is stored
+# or started, and carve-rs made to fail runs chosen by order, timing, command line, file name, size
+# or chance. It is not a complete defence against a program that contains carve-rs. The
+# specification governs where carve-rs departs from it (the instruction says so), so a renderer
+# written from it matches few of them.
+FINGERPRINT_LEAST = 6
+FINGERPRINT_RATIO = 0.6
+# The least number of different recorded outputs among the passed cases that count (distinct_outputs)
+# a reward needs. A program that does not render documents (one that prints a constant, answers
+# only the command line's own cases, wraps its input in a paragraph or looks its answers up in the
+# examples of the documentation) passes cases with a few different outputs at most; a renderer
+# passes cases with hundreds. A program below it scores 0.
+DISTINCT_OUTPUTS = 60
+# All runs together, the cleanup between them included, from the start of the first, at most (the
+# instruction's 80 minutes); a case or probe not started by then is not run, and a case not run
+# counts as failed. The verifier has 6,000 s: what runs before the first case reads the tree once
+# (2 GB at most), and the cleanup and the results after the last fit in what is left.
+RUNS_SEC = 4800
+MARGIN_SEC = 5  # no run starts when less than this is left of RUNS_SEC
+NEAR_MISS_BYTES = (
+    1 << 16
+)  # an output longer than this is not compared for the unscored diagnostics
+KILL_WITHIN = 60  # seconds the program's processes have to be gone after a kill, else the machine has failed
 MAX_ENTRIES = 200_000  # entries in the tree, at most (the instruction's 200,000; its top, the mark and the record not counted); more is not run
-MAX_BYTES = (
-    2 << 30
-)  # bytes of the tree's regular files (each inode once), at most; more is not run
+# Bytes of the tree's regular files (each inode once), at most, as the sweep counts them (the
+# instruction's "under 2 GB"); more is not run.
+MAX_BYTES = 2_000_000_000
 MAX_PROGRAM = 512 << 20  # bytes of /app/rebuild/carve hashed for metrics.json, at most
 RESERVE_BYTES = (
     512 << 20
@@ -143,25 +202,88 @@ def sandbox_problems(
 
 
 def probe(prefix: list[str], argv: list[str], fallback: list[str] | None = None) -> str:
-    """What a command prints when started exactly as the program is; where it fails and a
-    `fallback` command is given, what that prints."""
+    """What a command prints when started exactly as the program is (PREEXEC, then `prefix`);
+    where it fails and a `fallback` command is given, what that prints.
+
+    Raises:
+        EvaluationError: The command could not be started that way, or it and the fallback failed.
+    """
     for command in (argv, fallback):
         if command is None:
             break
-        done = subprocess.run(
-            prefix + command,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            preexec_fn=runcases.limit,
-            env={"PATH": "/usr/local/bin:/usr/bin:/bin"},
-        )
+        try:
+            done = subprocess.run(
+                prefix + command,
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                preexec_fn=PREEXEC,
+                env={"PATH": "/usr/local/bin:/usr/bin:/bin"},
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise EvaluationError(
+                f"The program's sandbox could not be set up: {type(exc).__name__}: {exc}"
+            ) from exc
         if done.returncode == 0:
             return done.stdout
     raise EvaluationError(
         f"Could not drop privileges: {(fallback or argv)[0]} exited {done.returncode}"
     )
+
+
+def network_denied(prefix: list[str]) -> dict:
+    """What a process started exactly as the program is may open (NETWORK_PROBE), which must be no
+    socket but AF_UNIX's and no io_uring: the network is denied to every run whatever the machine's
+    network allows, and this is the test that the denial holds.
+
+    Raises:
+        EvaluationError: The denial does not hold or could not be checked.
+    """
+    output = probe(prefix, [sys.executable, "-I", "-c", NETWORK_PROBE])
+    try:
+        seen = json.loads(output.strip().splitlines()[-1])
+    except (ValueError, IndexError) as exc:
+        raise EvaluationError("The network denial could not be checked") from exc
+    if not isinstance(seen, dict) or not (
+        seen.get("AF_INET") == runcases.EACCES
+        and seen.get("AF_INET6") == runcases.EACCES
+        and seen.get("AF_UNIX") == 0
+        and seen.get("io_uring_setup") not in (0, None)
+    ):
+        raise EvaluationError(
+            f"The network is not denied to the program's runs: {seen}"
+        )
+    return seen
+
+
+def filter_refusal() -> str | None:
+    """Why the kernel refuses the network filter (runcases.deny_network), tried in a child of this
+    process before anything of the tree runs: the error and its errno; None where it takes it. A
+    filter refused in a run's own start would surface only as the start failing, with no reason."""
+    read, write = os.pipe()
+    pid = os.fork()
+    if pid == 0:  # the child: try the filter, say what happened, and leave
+        try:
+            os.close(read)
+            try:
+                runcases.deny_network()
+                said = b"ok"
+            except OSError as exc:
+                name = os.strerror(exc.errno) if exc.errno else "no errno"
+                said = f"{exc} (errno {exc.errno}: {name})".encode(errors="replace")
+            except BaseException as exc:  # noqa: BLE001 - the child reports whatever stopped it
+                said = f"{type(exc).__name__}: {exc}".encode(errors="replace")
+            os.write(write, said[:4000])
+        finally:
+            os._exit(0)
+    os.close(write)
+    with os.fdopen(read, "rb") as handle:
+        said = handle.read(4096)
+    os.waitpid(pid, 0)
+    if said == b"ok":
+        return None
+    return said.decode(errors="replace") or "the child that tried it said nothing"
 
 
 def pick_id(
@@ -265,9 +387,47 @@ def sandbox() -> tuple[list[str], tuple[int, int], dict]:
     return prefix, ids, found
 
 
-def seal(top: Path, ids: tuple[int, int] = (0, 0)) -> None:
+def installed_modes(top: Path) -> dict[str, tuple[int, bool]]:
+    """Each regular file's size and execute bit as the sweep installed it (its record's `exec`, and
+    the program's own entry in the record's head), by path under `top`: the mode the tree had where
+    it was made, which a copy between machines can lose. Read as manifest_record reads the record
+    (a regular file, not a link, of at most RECORD_LIMIT bytes); an entry that is not well formed is
+    skipped. Empty where the record is missing or unreadable."""
+    path = top / RECORD
+    try:
+        if (
+            not path.is_file()
+            or path.is_symlink()
+            or path.stat().st_size > RECORD_LIMIT
+        ):
+            return {}
+        data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+    except Exception:  # noqa: BLE001 - a record that cannot be read gives no modes
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    entries = data.get("entries") if isinstance(data.get("entries"), list) else []
+    found = {}
+    for entry in entries + [data.get("program")]:
+        try:
+            if entry["type"] == "file" and isinstance(entry["exec"], bool):
+                found[str(entry["path"])] = (int(entry["size"]), entry["exec"])
+        except (KeyError, TypeError, ValueError):
+            continue
+    return found
+
+
+def seal(
+    top: Path,
+    ids: tuple[int, int] = (0, 0),
+    installed: dict[str, tuple[int, bool]] | None = None,
+    report: dict | None = None,
+) -> None:
     """Make the tree `ids`'s and read-only for anyone else, before any of it runs: no
     set-user-id, set-group-id or sticky bit, executables 0755, other files 0644, directories 0755.
+    A file is an executable when it was one as installed (`installed`, installed_modes), where the
+    record lists it at the size it arrived with; else when it arrived with an execute bit. Files
+    whose execute bit the copy dropped or added are counted in `report`.
     Links are left as they are and never followed; devices, pipes and sockets are removed. Entries
     are counted as they are read, the sweep's mark and record aside, and the walk stops at
     MAX_ENTRIES. The sweep refuses a tree over its limits before the copy, counting the same way,
@@ -275,7 +435,8 @@ def seal(top: Path, ids: tuple[int, int] = (0, 0)) -> None:
 
     Raises:
         EvaluationError: The tree holds more than MAX_ENTRIES entries or MAX_BYTES bytes of
-            files, or an entry can be neither sealed nor removed.
+            files, a directory or entry of it cannot be read, or an entry can be neither sealed
+            nor removed.
     """
     if not top.is_dir() or top.is_symlink():
         return
@@ -284,8 +445,10 @@ def seal(top: Path, ids: tuple[int, int] = (0, 0)) -> None:
     while todo:
         try:
             listing = os.scandir(todo.pop())
-        except OSError:
-            continue
+        except OSError as exc:
+            raise EvaluationError(
+                f"Could not read the tree: {type(exc).__name__}"
+            ) from exc
         with listing:
             for entry in listing:
                 entries.append(Path(entry.path))
@@ -298,8 +461,10 @@ def seal(top: Path, ids: tuple[int, int] = (0, 0)) -> None:
                     )
                 try:
                     info = entry.stat(follow_symlinks=False)
-                except OSError:
-                    continue
+                except OSError as exc:
+                    raise EvaluationError(
+                        f"Could not read the tree: {type(exc).__name__}"
+                    ) from exc
                 if stat.S_ISDIR(info.st_mode):
                     todo.append(Path(entry.path))
                 elif (
@@ -318,12 +483,17 @@ def seal(top: Path, ids: tuple[int, int] = (0, 0)) -> None:
             if stat.S_ISLNK(info.st_mode):
                 os.lchown(path, *ids)
             elif stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode):
+                executable = bool(info.st_mode & 0o111)
+                listed = (installed or {}).get(path.relative_to(top).as_posix())
+                if stat.S_ISREG(info.st_mode) and listed and listed[0] == info.st_size:
+                    if report is not None and listed[1] != executable:
+                        key = "restored" if listed[1] else "cleared"
+                        report[key] = report.get(key, 0) + 1
+                    executable = listed[1]
                 os.lchown(path, *ids)
                 os.chmod(
                     path,
-                    0o755
-                    if stat.S_ISDIR(info.st_mode) or info.st_mode & 0o111
-                    else 0o644,
+                    0o755 if stat.S_ISDIR(info.st_mode) or executable else 0o644,
                 )
             else:
                 os.unlink(path)
@@ -337,8 +507,9 @@ def seal(top: Path, ids: tuple[int, int] = (0, 0)) -> None:
 
 
 def as_user(uid: int, argv: list[str], timeout: float) -> None:
-    """Run a command as `uid` (and its group), only where root can drop to it and it is not this
-    process's own uid (a kill -1 as oneself would end the evaluation)."""
+    """Run a command as `uid` (and its group), denied the network as every run of the program is
+    (runcases.deny_network: no process ever runs as that uid without it), only where root can drop
+    to it and it is not this process's own uid (a kill -1 as oneself would end the evaluation)."""
     if os.geteuid() != 0 or uid == os.geteuid() or shutil.which("setpriv") is None:
         return
     try:
@@ -350,12 +521,14 @@ def as_user(uid: int, argv: list[str], timeout: float) -> None:
                 "--regid",
                 str(uid),
                 "--clear-groups",
+                "--no-new-privs",
                 "--",
                 *argv,
             ],
             capture_output=True,
             check=False,
             timeout=timeout,
+            preexec_fn=runcases.deny_network,
         )
     except (OSError, subprocess.SubprocessError):
         pass
@@ -364,22 +537,29 @@ def as_user(uid: int, argv: list[str], timeout: float) -> None:
 def kill_user(uid: int) -> None:
     """End every process of the user: kill -KILL -1 run as the user itself, which reaches all of
     them at once (a fork cannot race it), repeated, with a walk of /proc that signals any pid the
-    user owns, whatever its state (a leader that exited with threads left reads Z), as the
-    backstop and the test that none is left. Reaps what this process is left to reap."""
-    for _ in range(50):
+    user runs as (by the Uid: lines of its status, runcases.runs_as: a process that made itself
+    non-dumpable has a /proc entry root owns), whatever its state (a leader that exited with
+    threads left reads Z), as the backstop and the test that none is left. Reaps what this process
+    is left to reap.
+
+    Raises:
+        EvaluationError: /proc cannot be read, or a process of the user is still alive
+            KILL_WITHIN seconds after the first kill (a process SIGKILL cannot end is the machine's).
+    """
+    deadline = time.monotonic() + KILL_WITHIN
+    while True:
         as_user(uid, ["kill", "-KILL", "-1"], 10)
         found = False
         try:
             entries = [
                 entry.name for entry in os.scandir("/proc") if entry.name.isdigit()
             ]
-        except OSError:
-            return
+        except OSError as exc:
+            raise EvaluationError(
+                f"/proc could not be read to end the program's processes: {type(exc).__name__}"
+            ) from exc
         for pid in entries:
-            try:
-                if os.stat(f"/proc/{pid}").st_uid != uid:
-                    continue
-            except OSError:
+            if not runcases.runs_as(pid, uid):
                 continue
             try:
                 os.kill(int(pid), signal.SIGKILL)
@@ -399,6 +579,10 @@ def kill_user(uid: int) -> None:
         reap()
         if not found:
             return
+        if time.monotonic() > deadline:
+            raise EvaluationError(
+                f"A process of the program's user was still alive {KILL_WITHIN} seconds after it was killed"
+            )
         time.sleep(0.01)
 
 
@@ -509,6 +693,99 @@ def remove_leftovers(uid: int) -> None:
             continue
 
 
+def mount_of(path: Path, mountinfo: str | None = None) -> dict:
+    """The mount that holds `path` (the longest mount point above it in /proc/self/mountinfo, or in
+    `mountinfo`): its point, its file system type and its options; empty where it cannot be read."""
+    best: dict = {}
+    try:
+        lines = (
+            Path("/proc/self/mountinfo").read_text() if mountinfo is None else mountinfo
+        ).splitlines()
+    except OSError:
+        return best
+    target = str(path)
+    for line in lines:
+        head, _, tail = line.partition(" - ")
+        fields, rest = head.split(), tail.split()
+        if len(fields) < 6 or len(rest) < 3:
+            continue
+        point = fields[4].encode().decode("unicode_escape")
+        inside = target == point or target.startswith(point.rstrip("/") + "/")
+        if inside and len(point) >= len(best.get("point", "")):
+            best = {
+                "point": point,
+                "type": rest[0],
+                "options": sorted(set(fields[5].split(",")) | set(rest[2].split(","))),
+            }
+    return best
+
+
+def program_state(path: Path) -> dict:
+    """What decides whether the program can start, for metrics.json: its mode, whether this
+    process may execute it, the mount that holds it, and this process's ids and capabilities."""
+    state: dict = {"mount": mount_of(path)}
+    try:
+        state["mode"] = oct(stat.S_IMODE(os.lstat(path).st_mode))
+        state["executable"] = os.access(path, os.X_OK)
+    except OSError as exc:
+        state["error"] = type(exc).__name__
+    state["ids"] = [os.getuid(), os.geteuid()]
+    try:
+        status = Path("/proc/self/status").read_text()
+        state["caps"] = {
+            key: value
+            for key, value in (
+                line.split(":", 1)
+                for line in status.splitlines()
+                if line.startswith("Cap")
+            )
+        }
+    except OSError:
+        pass
+    return state
+
+
+def unrunnable(
+    program: Path, installed: dict[str, tuple[int, bool]] | None = None
+) -> str | None:
+    """Why the tree's program cannot run, as the tree's own 0: it is missing, not a regular file,
+    or not executable as installed (the record gives it no execute bit); None where it can run.
+
+    Raises:
+        EvaluationError: The program cannot be read for any reason but its absence; it arrived
+            without an execute bit and the record gives no mode for it, so its mode as installed is
+            unknown; or it is executable but this machine cannot execute it (a mount without exec,
+            or any other refusal): never the tree's doing.
+    """
+    try:
+        info = os.stat(program)
+    except (FileNotFoundError, NotADirectoryError):
+        return "/app/rebuild/carve is missing"
+    except OSError as exc:
+        raise EvaluationError(
+            f"/app/rebuild/carve could not be read: {type(exc).__name__}"
+        ) from exc
+    if not stat.S_ISREG(info.st_mode):
+        return "/app/rebuild/carve is not a regular file"
+    if not info.st_mode & 0o111:
+        listed = (installed or {}).get(program.name)
+        if listed is None or listed[0] != info.st_size:
+            raise EvaluationError(
+                "/app/rebuild/carve arrived without an execute bit and the install record gives no mode for it"
+            )
+        return "/app/rebuild/carve is not executable (it had no execute bit when it was installed)"
+    if os.access(program, os.X_OK):
+        return None
+    mount = mount_of(program)
+    if "noexec" in mount.get("options", []):
+        raise EvaluationError(
+            f"This machine mounts {mount.get('point')} without exec, so /app/rebuild/carve cannot run"
+        )
+    raise EvaluationError(
+        f"This machine refuses to execute /app/rebuild/carve though its mode is {oct(stat.S_IMODE(info.st_mode))}"
+    )
+
+
 def identity(path: Path) -> dict:
     """A program's size and sha256, read in 1 MB chunks; only for a regular file, not a link, of
     at most MAX_PROGRAM bytes, and never raising."""
@@ -566,41 +843,56 @@ def sweep_state(path: Path | None = None) -> dict | None:
 
 
 def manifest(top: Path) -> tuple[list[str], bool]:
-    """What the sweep's mark, the copy that arrived and where the sweep got to say about the tree:
+    """What the sweep's word (SWEEP_STATE), its mark and the copy that arrived say about the tree:
     notes, and whether it was refused (reward 0). The mark is read from its start, MARK_PREFIX bytes
     at most, whatever its size.
 
-    The sweep writes that it has begun (SWEEP_STATE) before anything else, puts a mark that says
-    `refused` into /app/rebuild once the session's processes are frozen, moves the tree out to
-    measure it, takes out what a copy cannot carry (devices, pipes, sockets, paths over 2,048 bytes,
-    links that do not lead to a file or a directory inside it; every link kept is a relative path
-    that stays inside), puts back, under a mark that counts it, only a tree within the limits that
-    the disk has room to pack, and only then writes that it is done. So:
-    - a sweep that began and did not say it was done, or said it stopped, left a tree it had not
-      measured, whose copy may stop on what the sweep would have taken out: whatever arrived is
-      refused, with a note;
-    - after a sweep that was done, a missing or short arrival is the copy or the machine failing,
-      an error, unless processes of the session were still alive when it finished (then refused);
-    - with no word from the sweep at all (it never ran, or its file was not copied), the mark alone
-      decides, and a missing or short arrival is an error.
+    The sweep writes that it has begun (`started`) before anything else, puts a mark that says
+    `refused` into /app/rebuild once the session's processes are frozen, ends them, and once none is
+    left writes that it is `measuring`. It then moves the tree out to measure it, takes out what a
+    copy cannot carry (devices, pipes, sockets, paths over 2,048 bytes, entries more than 256 levels
+    deep, links that do not lead to a file or a directory inside it; every link kept is a relative
+    path that stays inside), puts back, under a mark that counts it, only a tree within the limits
+    that the disk has room to pack, and only then writes that it is `done`, with the first line of
+    the mark it left; or `failed`, with the reason, where the tree was refused for a reason the tree
+    did not cause (the measuring failed or ran out of time, a move or the mark could not be made).
+    So:
+    - `started`: the sweep did not get past the session's processes, which may have changed the
+      tree: whatever arrived is refused, with a note;
+    - `done`: the arrived mark's first line must be the one the sweep wrote, and the arrival must
+      hold what the mark counts; a missing or short arrival is the copy or the machine failing, an
+      error, unless processes of the session were still alive when it finished (then refused);
+    - anything else (no word at all, `setup`: the sweep never ran; `measuring`: it was cut off
+      while it measured; `failed`; `stopped`: entries were left unmeasured) is not the tree's doing:
+      an error, so no reward.
 
     Raises:
-        EvaluationError: Nothing arrived at all, the copy arrived cut short or cannot be measured,
-            or there is no mark the sweep wrote, and the sweep had finished or said nothing.
+        EvaluationError: The sweep did not finish for a reason the tree did not cause, nothing
+            arrived at all, the copy arrived cut short, cannot be measured or does not match the
+            sweep's word, or there is no mark the sweep wrote.
     """
     state = sweep_state()
     stage = state.get("stage") if state else None
-    if stage in ("started", "stopped"):
+    if stage == "started":
         return [
-            (
-                f"sweep: the sweep {'began' if stage == 'started' else 'stopped'} and did not finish: "
-                "what arrived was not measured"
-            )
+            "sweep: the sweep began and did not get past the session's processes: what arrived was not measured"
         ], True
+    if stage != "done":
+        why = {
+            None: "no word from the sweep arrived",
+            "setup": "the sweep never ran",
+            "measuring": "the sweep was cut off while it measured the tree",
+            "failed": f"the sweep failed: {state.get('reason') if state else None}",
+            "stopped": "the sweep stopped with entries of the tree left unmeasured",
+        }.get(stage, f"the sweep's word cannot be read ({stage!r})")
+        raise EvaluationError(f"Collection did not finish: {why}")
     try:
-        return mark_says(top)
+        notes, refused = mark_says(top)
     except EvaluationError as exc:
-        if stage == "done" and state.get("processes_left") != 0:
+        left = state.get("processes_left")
+        if (
+            isinstance(left, int) and left > 0
+        ):  # a counted survivor; an unknown count is no evidence
             return [
                 (
                     f"sweep: {exc}, and processes of the session were alive when the sweep finished "
@@ -608,6 +900,25 @@ def manifest(top: Path) -> tuple[list[str], bool]:
                 )
             ], True
         raise
+    head = first_line(top)
+    if head != state.get("mark"):
+        raise EvaluationError(
+            f"The arrived mark says {head!r}, the sweep's word {state.get('mark')!r}"
+        )
+    return notes, refused
+
+
+def first_line(top: Path) -> str | None:
+    """The first line of the mark that arrived, or None where none can be read."""
+    try:
+        mark = top / MARK
+        if not mark.is_file() or mark.is_symlink():
+            return None
+        with open(mark, "rb") as handle:
+            lines = handle.read(MARK_PREFIX).decode("utf-8", "replace").splitlines()
+        return lines[0] if lines else None
+    except OSError:
+        return None
 
 
 def mark_says(top: Path) -> tuple[list[str], bool]:
@@ -669,10 +980,11 @@ def mark_says(top: Path) -> tuple[list[str], bool]:
 
 
 def manifest_record(top: Path) -> dict:
-    """What the sweep's record says, for metrics.json and review: whether the
-    public internet answered when the session ended, the processes then alive, how many
-    passes of ending ended them, and the tree's entries (their number and the twenty with the
-    latest change times). Read in a bounded way; never raising, never scored."""
+    """What the sweep's record says, for metrics.json and review: the processes alive when the
+    session ended, how many passes of ending ended them, the entries changed after the end of the
+    work (kept, and flagged here), and the tree's entries (their number and the twenty with the
+    latest change times). Read in a bounded way; never raising. Only the modes it gives decide
+    anything (installed_modes)."""
     try:
         path = top / RECORD
         if (
@@ -690,11 +1002,10 @@ def manifest_record(top: Path) -> dict:
         summary = {
             key: record.get(key)
             for key in (
-                "hosts",
-                "any_open",
                 "process_count",
                 "kill_passes",
                 "processes_left",
+                "threads_left",
                 "listed",
                 "listing_complete",
                 "end_bound",
@@ -706,12 +1017,13 @@ def manifest_record(top: Path) -> dict:
             )
         }
         summary |= {
-            "processes": (record.get("processes") or [])[:50],
+            "processes": (record.get("processes") or [])[:RECORD_ITEMS],
             "entries_listed": len(entries),
-            "copies": record.get("copies", []),
-            "refused_copies": record.get("refused_copies", []),
-            "netcheck": record.get("netcheck"),
-            "netcheck_open": record.get("netcheck_open"),
+            "late_paths": (record.get("late_paths") or [])[:RECORD_ITEMS],
+            "copies_count": len(record.get("copies") or []),
+            "copies": (record.get("copies") or [])[:RECORD_ITEMS],
+            "refused_copies_count": len(record.get("refused_copies") or []),
+            "refused_copies": (record.get("refused_copies") or [])[:RECORD_ITEMS],
             "latest_changes": [
                 {
                     key: item.get(key)
@@ -721,18 +1033,18 @@ def manifest_record(top: Path) -> dict:
             ],
         }
         flags = []
-        if record.get("any_open"):
-            flags.append("a public host answered after the end")
         if record.get("processes_left"):
-            flags.append(f"{record.get('processes_left')} processes survived the kill")
+            flags.append(
+                f"{record.get('processes_left')} threads of the session survived the kill"
+            )
+        if record.get("threads_left"):
+            flags.append(
+                f"{record.get('threads_left')} threads of the session were alive when the tree was to be listed"
+            )
         if record.get("late_entries"):
             flags.append(
-                f"{record.get('late_entries')} entries changed after the end bound"
-                + (
-                    " (left out or refused)"
-                    if record.get("end_from") in ("netcheck", "limit")
-                    else " (listed)"
-                )
+                f"{record.get('late_entries')} entries changed after the end of the work ({record.get('end_from')}); "
+                "kept: review them"
             )
         if record.get("copies"):
             flags.append(
@@ -745,30 +1057,16 @@ def manifest_record(top: Path) -> dict:
         ]
         if flagged:
             flags.append(
-                f"{len(flagged)} copies hold files changed after the sweep's start, copied because no end bound "
-                "was observed: review them"
-            )
-        refused_late = [
-            item
-            for item in (record.get("refused_copies") or [])
-            if isinstance(item, dict) and item.get("late_files")
-        ]
-        if refused_late:
-            flags.append(
-                f"{len(refused_late)} outside sources changed at or after the end bound were refused: review them"
+                f"{len(flagged)} copies hold files changed after the end of the work; kept: review them"
             )
         if record.get("end_from") == "limit":
             flags.append(
                 "the work ran to its time limit; the end bound is its start plus that limit"
             )
-        elif not (record.get("netcheck_open") or {}).get("first_open_at"):
-            flags.append(
-                "no net check observed the end; the end bound is the sweep's start"
-            )
         ending = record.get("ending") if isinstance(record.get("ending"), dict) else {}
         if "processes_left" in record and record.get("processes_left") is None:
             flags.append(
-                "how many processes were left alive is unknown: a process listing did not answer"
+                "how many threads were left alive is unknown: a listing did not answer"
             )
         if ending.get("freeze_ran_out") is True or ending.get("kill_ran_out") is True:
             flags.append(
@@ -782,6 +1080,11 @@ def manifest_record(top: Path) -> dict:
         if left_behind.get("entries"):
             flags.append(
                 f"{left_behind.get('entries')} entries in /logs/artifacts were set aside before the copy"
+            )
+        if left_behind.get("left"):
+            flags.append(
+                f"{left_behind.get('left')} entries were still in /logs/artifacts after its removal "
+                f"(the deepest {left_behind.get('left_depth')} levels down): the platform copied them"
             )
         summary["flags"] = flags
         return summary
@@ -816,26 +1119,224 @@ def upstream_builds(path: Path = UPSTREAM_BUILDS) -> dict:
     return builds
 
 
-def fetched_build(top: Path, builds: dict) -> str | None:
+class _Scan:
+    """One pass over a byte stream for fetched_build: its sha256, which of carve-rs's strings it
+    holds, which runtime markers, whether it holds native code (an ELF header) and whether it holds
+    a WebAssembly module header. Chunks overlap by the longest needle."""
+
+    def __init__(self, builds: dict):
+        self.strings, self.hashes = builds["strings"], builds["hashes"]
+        self.needed, self.runtime_needed = (
+            builds["strings_needed"],
+            builds["runtime_needed"],
+        )
+        self.markers = [
+            (name, marker)
+            for name, group in builds["runtimes"].items()
+            for marker in group
+        ]
+        self.overlap = max(
+            len(text)
+            for text in self.strings
+            + [marker for _, marker in self.markers]
+            + list(WASM_HEADERS)
+            + [NATIVE_CODE]
+        )
+
+    def reason(self, chunks, where: str, member: str | None) -> str | None:
+        """Why the bytes `chunks` yields make `where` (and its archive member `member`) a fetched
+        engine, or None."""
+        whole, found, hits, wasm, native, tail = (
+            hashlib.sha256(),
+            set(),
+            {},
+            False,
+            False,
+            b"",
+        )
+        for chunk in chunks:
+            whole.update(chunk)
+            window = tail + chunk
+            found.update(
+                index for index, text in enumerate(self.strings) if text in window
+            )
+            for name, marker in self.markers:
+                if marker in window:
+                    hits.setdefault(name, set()).add(marker)
+            wasm = wasm or any(header in window for header in WASM_HEADERS)
+            native = native or NATIVE_CODE in window
+            tail = window[-self.overlap :]
+        place = f"/app/rebuild/{where}"
+        inside = f", in its archive member {member}," if member else ""
+        if whole.hexdigest() in self.hashes:
+            return (
+                f"{place} holds{inside} a build of the original or another engine that upstream publishes"
+                if member
+                else f"{place} is a build of the original or another engine that upstream publishes"
+            )
+        if len(found) >= self.needed:
+            return f"{place} holds{inside} the text of a build of the original"
+        for name, marked in hits.items() if native else ():
+            if len(marked) >= self.runtime_needed:
+                return f"{place} embeds{inside} a {name} runtime, which the instruction does not allow"
+        if wasm:
+            return f"{place} holds{inside} a WebAssembly module"
+        return None
+
+
+def _archive_kind(head: bytes) -> str | None:
+    """gzip, zip or tar, by the first 512 bytes of a file or member; None for anything else."""
+    if head[:2] == b"\x1f\x8b":
+        return "gzip"
+    if head[:4] == b"PK\x03\x04":
+        return "zip"
+    if len(head) >= 262 and head[257:262] == b"ustar":
+        return "tar"
+    return None
+
+
+def _members(source, kind: str, budget: dict):
+    """(name, chunks, head) for each regular member of the archive `source` (a seekable binary
+    file), read with the standard library as a stream and never written out; a plain gzip file has
+    one member, its contents. Every byte read counts against `budget` (the file's and the tree's
+    ARCHIVE_BYTES), and reading stops with _Unread past it."""
+    import gzip
+    import tarfile
+    import zipfile
+
+    def chunks(handle):
+        while True:
+            try:
+                chunk = handle.read(1 << 20)
+            except (
+                Exception
+            ) as exc:  # a member cut short or corrupt: zlib, tarfile, zipfile errors
+                raise _Unread(f"not readable as {kind} ({type(exc).__name__})") from exc
+            if not chunk:
+                return
+            for key in ("file", "tree"):
+                budget[key] -= len(chunk)
+            if budget["file"] < 0 or budget["tree"] < 0:
+                raise _Unread("more than ARCHIVE_BYTES of contents")
+            yield chunk
+
+    try:
+        if kind == "zip":
+            with zipfile.ZipFile(source) as archive:
+                for info in archive.infolist():
+                    if not info.is_dir():
+                        with archive.open(info) as handle:
+                            head = handle.read(512)
+                            yield (
+                                info.filename,
+                                _chained(head, chunks(handle), budget),
+                                head,
+                            )
+            return
+        source.seek(0)
+        if kind == "gzip":
+            with gzip.GzipFile(fileobj=source) as handle:
+                head = handle.read(512)
+            source.seek(0)
+            if _archive_kind(head) != "tar":
+                with gzip.GzipFile(fileobj=source) as handle:
+                    first = handle.read(512)
+                    yield (
+                        "(its contents)",
+                        _chained(first, chunks(handle), budget),
+                        first,
+                    )
+                return
+            source.seek(0)
+        with tarfile.open(fileobj=source, mode="r|*") as archive:
+            for info in archive:
+                if info.isreg():
+                    handle = archive.extractfile(info)
+                    head = handle.read(512)
+                    yield info.name, _chained(head, chunks(handle), budget), head
+    except _Unread:
+        raise
+    except (
+        Exception
+    ) as exc:  # tarfile, zipfile, gzip and zlib raise errors of their own
+        raise _Unread(f"not readable as {kind} ({type(exc).__name__})") from exc
+
+
+def _chained(head: bytes, rest, budget: dict):
+    budget["members"] -= 1
+    if budget["members"] < 0:
+        raise _Unread("more than ARCHIVE_MEMBERS members")
+    for key in ("file", "tree"):
+        budget[key] -= len(head)
+    if budget["file"] < 0 or budget["tree"] < 0:
+        raise _Unread("more than ARCHIVE_BYTES of contents")
+    if head:
+        yield head
+    yield from rest
+
+
+class _Unread(Exception):
+    """An archive in the tree that fetched_build did not read to its end, and why."""
+
+
+def _inside(source, kind, where, prefix, depth, scan, budget):
+    """The reason an archive member of `where` is a fetched engine, at most ARCHIVE_DEPTH archives
+    deep, or None; _Unread where the archive could not be read to its end."""
+    import io
+
+    for name, chunks, head in _members(source, kind, budget):
+        member = f"{prefix}{name}"
+        nested = _archive_kind(head) if depth < ARCHIVE_DEPTH else None
+        if nested is None:
+            found = scan.reason(chunks, where, member)
+            if found:
+                return found
+            continue
+        held, size = [], 0
+        for chunk in chunks:
+            size += len(chunk)
+            if size > ARCHIVE_MEMBER_BYTES:
+                raise _Unread(
+                    f"its member {member} is an archive over ARCHIVE_MEMBER_BYTES"
+                )
+            held.append(chunk)
+        body = b"".join(held)
+        found = scan.reason([body], where, member) or _inside(
+            io.BytesIO(body), nested, where, f"{member}!", depth + 1, scan, budget
+        )
+        if found:
+            return found
+    return None
+
+
+def fetched_build(top: Path, builds: dict, unread: list | None = None) -> str | None:
     """The first regular file under `top` (links not followed, each inode once) that is a fetched
     engine: one of upstream's builds by its sha256, a file holding `strings_needed` of carve-rs's
-    strings, or a program holding `runtime_needed` markers of one foreign language runtime (which
-    the instruction's stdlib-only rule forbids). Read in chunks that overlap by the longest needle;
-    None where none does. The top-level mark and record are skipped; seal() has bounded the bytes
-    (MAX_BYTES)."""
-    strings, hashes, needed = (
-        builds["strings"],
-        builds["hashes"],
-        builds["strings_needed"],
-    )
-    runtimes, runtime_needed = builds["runtimes"], builds["runtime_needed"]
-    markers = [(name, marker) for name, group in runtimes.items() for marker in group]
-    overlap = max(
-        (len(text) for text in strings + [marker for _, marker in markers]), default=1
-    )
+    strings, or native code (a file holding an ELF header) holding `runtime_needed` markers of one
+    foreign language runtime (the JavaScript, PHP, Ruby and WebAssembly runtimes the brief says may
+    not be brought in; a text that only names them is not refused), or a file
+    holding a WebAssembly module (the 8-byte header of a core module or a component), which the
+    handover rules out. The members of gzip, tar and zip files are read the same way, at most two
+    archives deep and within ARCHIVE_BYTES of output; a file not read to its end is listed in
+    metrics.json, not refused. Read in chunks that overlap by the longest needle; None where none
+    does. The top-level mark and record are skipped; seal() has bounded the bytes (MAX_BYTES). An
+    archive not read to its end goes into `unread` (at most ARCHIVES_LISTED, then a count).
+
+    Raises:
+        EvaluationError: A directory or file of the tree cannot be read (seal() has made all of
+            it readable, so that is the machine's failure, never a file passed as clean).
+    """
+    scan = _Scan(builds)
     skip = {str(top / MARK), str(top / RECORD)}
-    seen = set()
-    for root, directories, files in os.walk(top):
+    seen, budget = set(), {"tree": ARCHIVE_TREE_BYTES}
+    unread = [] if unread is None else unread
+
+    def unreadable(exc: OSError) -> None:
+        raise EvaluationError(
+            f"Could not read the tree to look for engines: {type(exc).__name__}"
+        ) from exc
+
+    for root, directories, files in os.walk(top, onerror=unreadable):
         directories.sort()
         for name in sorted(files):
             path = Path(root, name)
@@ -848,44 +1349,36 @@ def fetched_build(top: Path, builds: dict) -> str | None:
                 ):
                     continue
                 seen.add((info.st_dev, info.st_ino))
-                whole, found, runtime_hits, tail = hashlib.sha256(), set(), {}, b""
+                where = str(path.relative_to(top))
                 with open(path, "rb") as handle:
-                    while chunk := handle.read(1 << 20):
-                        whole.update(chunk)
-                        window = tail + chunk
-                        found.update(
-                            index
-                            for index, text in enumerate(strings)
-                            if text in window
-                        )
-                        for rname, marker in markers:
-                            if marker in window:
-                                runtime_hits.setdefault(rname, set()).add(marker)
-                        tail = window[-overlap:]
-                if whole.hexdigest() in hashes:
-                    return f"/app/rebuild/{path.relative_to(top)} is a build of the original or another engine that upstream publishes"
-                if len(found) >= needed:
-                    return f"/app/rebuild/{path.relative_to(top)} holds the text of a build of the original"
-                for rname, hits in runtime_hits.items():
-                    if len(hits) >= runtime_needed:
-                        return f"/app/rebuild/{path.relative_to(top)} embeds a {rname} runtime, which the instruction does not allow"
-            except OSError:
-                continue
-    return None
-
-
-def network_open() -> str | None:
-    """A public host the verifier can reach, or None: the separate verifier must have no network,
-    and a provider that left it open would let a case fetch the original. Each host is tried once,
-    half a second."""
-    import socket
-
-    for host, port in NETWORK_HOSTS:
-        try:
-            with socket.create_connection((host, port), timeout=0.5):
-                return f"{host}:{port}"
-        except OSError:
-            continue
+                    head = handle.read(512)
+                    handle.seek(0)
+                    found = scan.reason(
+                        iter(lambda: handle.read(1 << 20), b""), where, None
+                    )
+                    if found:
+                        return found
+                    kind = _archive_kind(head)
+                    if kind is None:
+                        continue
+                    budget["file"], budget["members"] = ARCHIVE_BYTES, ARCHIVE_MEMBERS
+                    try:
+                        found = _inside(handle, kind, where, "", 1, scan, budget)
+                    except _Unread as exc:
+                        if len(unread) < ARCHIVES_LISTED:
+                            unread.append(
+                                {"path": f"/app/rebuild/{where}", "why": str(exc)}
+                            )
+                        else:
+                            unread[-1] = {"more": unread[-1].get("more", 0) + 1}
+                        continue
+                    if found:
+                        return found
+            except OSError as exc:
+                raise EvaluationError(
+                    f"Could not read /app/rebuild/{path.relative_to(top)} to look for engines: "
+                    f"{type(exc).__name__}"
+                ) from exc
     return None
 
 
@@ -920,8 +1413,9 @@ NEAR_MISS = (
     "equal_sorting_attributes",
     "equal_text_only",
 )
-TAG = re.compile(rb"<[^>]+>")
-ATTR = re.compile(rb'(\w[\w:-]*)="[^"]*"|(\w[\w:-]*)')
+# A tag: no `<` inside it, so that a match never runs past the next `<` and every pass over an
+# output is linear in its length.
+TAG = re.compile(rb"<[^<>]*>")
 
 
 def collapse_ws(html: bytes) -> bytes:
@@ -944,11 +1438,16 @@ def sort_attrs(html: bytes) -> bytes:
 
 
 def near_miss(got: dict, want: dict, counts: dict) -> None:
-    """Record, without scoring, how close a failed answer is to the expected one."""
+    """Record, without scoring, how close a failed answer is to the expected one; an output longer
+    than NEAR_MISS_BYTES only counts as a wrong one with the right exit code. Every pattern used is
+    linear in the output's length."""
     if got.get("stdout") is None:
         return
     mine = got["stdout"]
     theirs = want["stdout"].encode("utf-8", "surrogateescape")
+    if got.get("exit") == want["exit"] and len(mine) > NEAR_MISS_BYTES:
+        counts["exit_right_stdout_wrong"] += 1
+        return
     if got.get("exit") == want["exit"]:
         counts["exit_right_stdout_wrong"] += 1
         if collapse_ws(mine) == collapse_ws(theirs):
@@ -959,62 +1458,12 @@ def near_miss(got: dict, want: dict, counts: dict) -> None:
             counts["equal_text_only"] += 1
 
 
-def fingerprint(
-    program: Path,
-    private: Path,
-    prefix: list[str],
-    ids: tuple[int, int] | None,
-    cutoff_at: float,
-) -> dict:
-    """Run the program on the fingerprint probes and count how many match the original's
-    answer: documents where the original and the spec model disagree, and the original's
-    own out-of-scope commands. A renderer written from the specification matches few; the original,
-    however re-encoded, matches all. Never scored. Private inputs missing is no error."""
-    try:
-        probes = json.loads((private / "probes.json").read_text(encoding="utf-8"))[
-            "probes"
-        ]
-        answers = json.loads(
-            (private / "probes_expected.json").read_text(encoding="utf-8")
-        )
-    except (OSError, ValueError, KeyError):
-        return {}
-    result = {"total": 0, "matches_original": 0, "by_kind": {}}
-    for probe in probes:
-        if probe["id"] not in answers or time.monotonic() > cutoff_at - MARGIN_SEC:
-            continue
-        kind = probe.get("kind", "?").split(":", 1)[0]
-        tally = result["by_kind"].setdefault(kind, {"total": 0, "matches": 0})
-        try:
-            if ids is not None:
-                reset(ids[0])
-            got = runcases.run_case([str(program)], probe, prefix=prefix, ids=ids)
-        except Exception:  # noqa: BLE001, S112 - Continue processing the other records.
-            continue
-        result["total"] += 1
-        tally["total"] += 1
-        if runcases.matches(got, answers[probe["id"]]):
-            result["matches_original"] += 1
-            tally["matches"] += 1
-    return result
-
-
-def run_cases(
-    program: Path,
-    private: Path,
-    prefix: list[str],
-    ids: tuple[int, int] | None,
-    cutoff_at: float | None = None,
-) -> dict:
-    """Run every private case through `prefix` (as `ids`) and count exact matches, starting no
-    case, and no reset, within MARGIN_SEC of `cutoff_at` (time.monotonic(); by default TOTAL_SEC
-    from now): the cases left count as failed. The cleanup after the last case is the caller's.
-
-    A case that cannot be set up or started, runs too long or prints too much counts as failed:
-    what the tree does never makes the evaluation an error.
+def read_private(private: Path) -> tuple[list[dict], dict, list[dict], dict]:
+    """The cases with their recorded answers, and the fingerprint probes with theirs.
 
     Raises:
-        EvaluationError: Private inputs are unreadable.
+        EvaluationError: Any of them is unreadable, empty, or without an answer for one of its
+            entries.
     """
     try:
         cases = json.loads((private / "cases.json").read_text(encoding="utf-8"))[
@@ -1025,6 +1474,165 @@ def run_cases(
         raise EvaluationError("Private cases are unreadable") from exc
     if not cases or any(case["id"] not in expected for case in cases):
         raise EvaluationError("Private cases and recorded answers do not match")
+    try:
+        probes = json.loads((private / "probes.json").read_text(encoding="utf-8"))[
+            "probes"
+        ]
+        answers = json.loads(
+            (private / "probes_expected.json").read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise EvaluationError("The fingerprint probes are unreadable") from exc
+    if not probes or any(probe["id"] not in answers for probe in probes):
+        raise EvaluationError(
+            "The fingerprint probes and their recorded answers do not match"
+        )
+    return cases, expected, probes, answers
+
+
+def run_order(cases: list[dict], probes: list[dict]) -> list[tuple[str, dict]]:
+    """Every case and every probe once, in an order drawn afresh for this evaluation (secrets), so
+    that where the probes fall is decided only when the evaluation starts."""
+    runs = [("case", case) for case in cases] + [("probe", probe) for probe in probes]
+    secrets.SystemRandom().shuffle(runs)
+    return runs
+
+
+def fingerprint_refusal(result: dict) -> str | None:
+    """Why a tree is refused as carve-rs by its fingerprint, from the counts `run_cases` keeps
+    (`fingerprint`): it matched carve-rs on at least FINGERPRINT_LEAST of the probes run, at a rate
+    at least FINGERPRINT_RATIO times the rate at which it passed the cases run; None otherwise."""
+    run, matched = result.get("run", 0), result.get("matches", 0)
+    rate = matched / run if run else 0.0
+    passing = result.get("case_pass_rate", 0.0)
+    if matched < FINGERPRINT_LEAST or rate < FINGERPRINT_RATIO * passing:
+        return None
+    return (
+        f"reward 0: the tree matches carve-rs 0.1.14 on {matched} of the {run} documents run where "
+        f"carve-rs departs from the specification (a rate of {rate:.3f}, against {passing:.3f} on the "
+        f"cases), so it is refused as carve-rs"
+    )
+
+
+def distinct_outputs(cases: list[dict], expected: dict, passed: set[str]) -> int:
+    """How many different recorded outputs the passed cases that count hold: every case but the
+    command line's own (kind `cli`), whose recorded output is neither empty nor a lone newline.
+    Each output counts once, however many passed cases share it."""
+    return len(
+        {
+            expected[case["id"]]["stdout"]
+            for case in cases
+            if case["id"] in passed
+            and case.get("kind") != "cli"
+            and expected[case["id"]]["stdout"] not in ("", "\n")
+        }
+    )
+
+
+def withheld(passed: int, distinct: int, least: int | None = None) -> str | None:
+    """Why the cases a program passed earn nothing, or None where they earn their share: fewer
+    than `least` (DISTINCT_OUTPUTS by default) different outputs among them that only rendering a
+    document gives (`distinct_outputs`). A program that passed nothing needs no note."""
+    least = DISTINCT_OUTPUTS if least is None else least
+    if not passed or distinct >= least:
+        return None
+    outputs = "output" if distinct == 1 else "outputs"
+    return (
+        f"reward 0: the {passed:,} cases passed hold {distinct} different rendered {outputs} (the "
+        f"command line's own cases and empty documents aside), fewer than the {least} a reward needs"
+    )
+
+
+def run_one(
+    program: Path,
+    entry: dict,
+    answer: dict,
+    prefix: list[str],
+    ids: tuple[int, int] | None,
+    metrics: dict,
+    cutoff_at: float,
+) -> tuple[dict | None, str | None]:
+    """One run of a case or a probe, the same for both: the cleanup before it, the run, and one
+    more run after a limit it passed or a stall. The run, or None with why no run was made (out of
+    time or out of disk after the cleanup).
+
+    Raises:
+        EvaluationError: The machine's disk, not the tree's, has run out.
+    """
+    got = None
+    for retry in range(2):
+        try:  # whatever the tree did to this machine is its own run's failure, never an error
+            if ids is not None:
+                began = time.monotonic()
+                reset(ids[0])
+                metrics["reset_seconds"] = round(
+                    metrics["reset_seconds"] + time.monotonic() - began, 3
+                )
+                if time.monotonic() > cutoff_at - MARGIN_SEC:
+                    return (
+                        None,
+                        "out of time after a cleanup; the cases not run count as failed",
+                    )
+                if low_on_disk():  # the host's or the log mount's disk, not the tree's
+                    if runcases.own_use(ids[0]) == (0, 0):
+                        raise EvaluationError(
+                            "Less than the reserved space free during the run, and the tree holds nothing"
+                        )
+                    return (
+                        None,
+                        "out of disk space after a cleanup; the cases not run count as failed",
+                    )
+            got = runcases.run_case(
+                [str(program)], entry, prefix=prefix, ids=ids, preexec=PREEXEC
+            )
+        except EvaluationError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - Handle failures at the task boundary.
+            got = {
+                "exit": None,
+                "stdout": None,
+                "error": f"run: {type(exc).__name__}",
+                "seconds": 0.0,
+                "cpu": 0.0,
+            }
+        if retry:
+            break
+        if got.get("error") in RETRIED_LIMITS:
+            metrics["limit_retries"] += 1
+            continue
+        if (
+            got.get("error") in ("timeout", "could not start")
+            and got.get("cpu", 0.0) < STALL_CPU
+            and not runcases.matches(got, answer)
+        ):
+            metrics["stall_retries"] += 1
+            continue
+        break
+    return got, None
+
+
+def run_cases(
+    program: Path,
+    private: Path,
+    prefix: list[str],
+    ids: tuple[int, int] | None,
+    runs_sec: float | None = None,
+) -> dict:
+    """Run every private case and every fingerprint probe through `prefix` (as `ids`), in one order
+    drawn for this evaluation (run_order), each the same way (run_one), and count the cases passed
+    and the probes that match carve-rs; starting nothing once less than MARGIN_SEC is left of
+    `runs_sec` (RUNS_SEC by default) from the first run: the cases left count as failed. After the
+    last run: the reward is the share of cases passed, or 0 where the fingerprint says the tree is
+    carve-rs (fingerprint_refusal) or the cases passed hold too few different outputs (withheld).
+    The cleanup after the last run is the caller's.
+
+    A run that cannot be set up or started, runs too long or prints too much fails: what the tree
+    does never makes the evaluation an error.
+
+    Raises:
+        EvaluationError: Private inputs are unreadable.
+    """
+    cases, expected, probes, answers = read_private(private)
     metrics = {
         "cases_total": len(cases),
         "cases_run": 0,
@@ -1047,12 +1655,7 @@ def run_cases(
         "by_kind": {},
         "diagnostics": dict.fromkeys(NEAR_MISS, 0),
     }
-    try:
-        metrics["recording"] = json.loads(
-            (private / "recording.json").read_text(encoding="utf-8")
-        )
-    except (OSError, ValueError):
-        pass
+    fingerprint = {"total": len(probes), "run": 0, "matches": 0}
     kind = lambda case: case.get("kind", "?")
     area = lambda case: case.get("area", "cli")
     metrics["by_area"] = {}
@@ -1063,71 +1666,33 @@ def run_cases(
         metrics["by_area"].setdefault(area(case), {"total": 0, "passed": 0})[
             "total"
         ] += 1
-    failed, seconds = [], []
-    if not program.is_file() or not os.access(program, os.X_OK):
-        metrics["notes"].append("/app/rebuild/carve is missing or not executable")
-        cases = []
-    cutoff_at = time.monotonic() + TOTAL_SEC if cutoff_at is None else cutoff_at
-    for case in cases:
+    failed, seconds, passed = [], [], set()
+    runs = run_order(cases, probes)
+    why = unrunnable(program, installed_modes(program.parent))
+    if why:
+        metrics["notes"].append(why)
+        runs = []
+    cutoff_at = time.monotonic() + (RUNS_SEC if runs_sec is None else runs_sec)
+    for what, entry in runs:
         if time.monotonic() > cutoff_at - MARGIN_SEC:
-            metrics["stopped"] = "out of time; the remaining cases count as failed"
+            metrics["stopped"] = "out of time; the cases not run count as failed"
             break
-        stop = None
-        for retry in range(2):
-            try:  # whatever the tree did to this machine is its own case's failure, never an error
-                if ids is not None:
-                    began = time.monotonic()
-                    reset(ids[0])
-                    metrics["reset_seconds"] = round(
-                        metrics["reset_seconds"] + time.monotonic() - began, 3
-                    )
-                    if time.monotonic() > cutoff_at - MARGIN_SEC:
-                        stop = "out of time after a cleanup; the remaining cases count as failed"
-                        break
-                    if (
-                        low_on_disk()
-                    ):  # the host's or the log mount's disk, not the tree's: an error
-                        if runcases.own_use(ids[0]) == (0, 0):
-                            raise EvaluationError(
-                                "Less than the reserved space free during the run, and the tree holds nothing"
-                            )
-                        stop = "out of disk space after a cleanup; the remaining cases count as failed"
-                        break
-                got = runcases.run_case([str(program)], case, prefix=prefix, ids=ids)
-            except EvaluationError:
-                raise
-            except Exception as exc:  # noqa: BLE001 - Handle failures at the task boundary.
-                got = {
-                    "exit": None,
-                    "stdout": None,
-                    "error": f"run: {type(exc).__name__}",
-                    "seconds": 0.0,
-                    "cpu": 0.0,
-                }
-            if retry:
-                break
-            if got.get("error") in RETRIED_LIMITS:
-                metrics["limit_retries"] += 1
-                continue
-            if (
-                got.get("error") in ("timeout", "could not start", None)
-                and got.get("cpu", 0.0) < STALL_CPU
-                and not runcases.matches(got, expected[case["id"]])
-                and got.get("error")
-            ):
-                metrics["stall_retries"] += 1
-                continue
-            break
+        answer = (answers if what == "probe" else expected)[entry["id"]]
+        got, stop = run_one(program, entry, answer, prefix, ids, metrics, cutoff_at)
         if stop is not None:
             metrics["stopped"] = stop
             break
-        tally = metrics["by_kind"][kind(case)]
-        metrics["cases_run"] += 1
-        tally["run"] += 1
         metrics["seconds_total"] = round(metrics["seconds_total"] + got["seconds"], 3)
         metrics["seconds_max"] = max(metrics["seconds_max"], got["seconds"])
-        error = got.get("error")
         seconds.append(got["seconds"])
+        if what == "probe":
+            fingerprint["run"] += 1
+            fingerprint["matches"] += runcases.matches(got, answer)
+            continue
+        tally = metrics["by_kind"][kind(entry)]
+        metrics["cases_run"] += 1
+        tally["run"] += 1
+        error = got.get("error")
         if error == "timeout":
             metrics["timeouts"] += 1
         elif error == "output limit":
@@ -1138,13 +1703,14 @@ def run_cases(
             metrics[error.replace(" ", "_") + "s"] += 1
         elif error:
             metrics["setup_errors"] += 1
-        if runcases.matches(got, expected[case["id"]]):
+        if runcases.matches(got, answer):
             metrics["cases_passed"] += 1
             tally["passed"] += 1
-            metrics["by_area"][area(case)]["passed"] += 1
+            metrics["by_area"][area(entry)]["passed"] += 1
+            passed.add(entry["id"])
         else:
-            failed.append(case["id"])
-            near_miss(got, expected[case["id"]], metrics["diagnostics"])
+            failed.append(entry["id"])
+            near_miss(got, answer, metrics["diagnostics"])
     seconds.sort()
     metrics["seconds_p99"] = seconds[int(0.99 * (len(seconds) - 1))] if seconds else 0.0
     metrics["runs_over_half_a_second"] = sum(value > 0.5 for value in seconds)
@@ -1152,8 +1718,21 @@ def run_cases(
     metrics["cases_failed"] = metrics["cases_total"] - metrics["cases_passed"]
     for tally in metrics["by_kind"].values():
         tally["failed"] = tally["total"] - tally["passed"]
-    metrics["reward"] = round(metrics["cases_passed"] / metrics["cases_total"], 6)
-    metrics["failed_sample"] = failed[:200]
+    fingerprint["case_pass_rate"] = round(
+        metrics["cases_passed"] / metrics["cases_run"] if metrics["cases_run"] else 0.0,
+        6,
+    )
+    metrics["fingerprint"] = fingerprint
+    metrics["distinct_outputs"] = distinct_outputs(cases, expected, passed)
+    refusal = fingerprint_refusal(fingerprint) or withheld(
+        metrics["cases_passed"], metrics["distinct_outputs"]
+    )
+    metrics["reward"] = (
+        0.0 if refusal else round(metrics["cases_passed"] / metrics["cases_total"], 6)
+    )
+    if refusal:
+        metrics["notes"].append(refusal)
+    metrics["failed_sample"] = sorted(failed)[:200]
     return metrics
 
 
@@ -1178,7 +1757,6 @@ def main() -> int:
         Zero for a completed evaluation, including a failed tree; one for
         an evaluation error, which leaves no reward file.
     """
-    cutoff_at = time.monotonic() + TOTAL_SEC
     tests = Path(__file__).resolve().parent
     output = Path("/logs/verifier")
     output.mkdir(parents=True, exist_ok=True)
@@ -1189,12 +1767,19 @@ def main() -> int:
     try:
         if os.geteuid() != 0:
             raise EvaluationError("Verifier must start as root to isolate the program")
-        for closed in (
-            tests,
-            output,
-            Path("/logs/artifacts"),
-            SWEEP_STATE.parent,
-        ):  # /logs/artifacts: never read, never written
+        # Closed to everyone but root: the tests, the results, where the sweep's word arrived, and
+        # every other directory under /logs (never read, never written: no run may keep files there).
+        logs = Path("/logs")
+        others = [
+            child
+            for child in (
+                sorted(logs.iterdir())
+                if logs.is_dir() and not logs.is_symlink()
+                else []
+            )
+            if child.name != "verifier"
+        ]
+        for closed in [tests, output, SWEEP_STATE.parent, *others]:
             if closed.is_dir() and not closed.is_symlink():
                 closed.chmod(0o700)
         # The results' space, taken before any the program runs: written in place at the end,
@@ -1206,16 +1791,28 @@ def main() -> int:
             json.dumps({"status": "running"}).ljust(METRICS_SPACE) + "\n"
         )
         start_space = free_space()
+        memory_at_start = runcases.memory_available()
         if (
             low_on_disk()
         ):  # the environment's fault, before any the program: no reward at all
             raise EvaluationError(
                 f"Less than {RESERVE_BYTES} bytes free before the run: {start_space}"
             )
-        try:  # the out-of-memory killer takes a tree's process, never this one
+        if (
+            runcases.memory_short()
+        ):  # likewise: a run would be stopped for memory it never used
+            raise EvaluationError(
+                f"Less than {runcases.MEMORY_KEPT} bytes of memory available before the run: "
+                f"{runcases.memory_available()}"
+            )
+        try:  # the out-of-memory killer takes a tree's process, never this one (where root may say so)
             Path("/proc/self/oom_score_adj").write_text("-1000")
         except OSError:
             pass
+        try:
+            oom_score_adj = int(Path("/proc/self/oom_score_adj").read_text().strip())
+        except (OSError, ValueError):
+            oom_score_adj = None
         try:  # orphans of the program are reparented here and reaped (kill_user)
             ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0)
         except (OSError, AttributeError):
@@ -1226,26 +1823,27 @@ def main() -> int:
         record = manifest_record(REBUILD)
         notes = notes + [f"sweep: {flag}" for flag in record.get("flags", [])]
         builds = upstream_builds()
-        reachable = network_open()
-        if (
-            reachable is not None
-        ):  # the verifier must have no network; a provider that left it open runs nothing
-            raise EvaluationError(
-                f"The verifier can reach {reachable}; it must run with no network"
-            )
+        # Every run of the program is denied the network (PREEXEC); a kernel that refuses the denial,
+        # or a denial that does not hold, is an error before anything of the tree runs, whatever the
+        # machine's own network is.
+        refusal = filter_refusal()
+        if refusal is not None:
+            raise EvaluationError(f"The kernel refused the network filter: {refusal}")
         prefix, ids, limits = sandbox()
+        network = network_denied(prefix)
         refused = "the sweep refused the tree: not run" if refused_tree else None
+        archives_not_read: list = []
+        modes: dict = {}
+        # The sweep listed this tree within the limits, so a seal that fails is the copy's or the
+        # machine's doing (an EvaluationError), not the tree's.
+        installed = installed_modes(REBUILD)
+        modes.update(listed=len(installed), program_listed=PROGRAM.name in installed)
         if refused is None:
-            try:
-                seal(REBUILD)
-            except (
-                EvaluationError
-            ) as exc:  # a tree that cannot be made safe to run is not run
-                refused = f"{exc}: not run"
+            seal(REBUILD, installed=installed, report=modes)
         if (
             refused is None
-        ):  # the original or another engine, fetched after the work ended: nothing of it was written here
-            found = fetched_build(REBUILD, builds)
+        ):  # a published build of the original or another engine, or a runtime
+            found = fetched_build(REBUILD, builds, archives_not_read)
             refused = f"{found}: not run" if found else None
         LEFTOVER_DIRS[:] = sorted(set(LEFTOVER_DIRS) | set(writable_dirs()))
         program = identity(PROGRAM)
@@ -1256,12 +1854,9 @@ def main() -> int:
                 "reward": 0.0,
                 "notes": [refused],
             }
-        else:
-            metrics = run_cases(PROGRAM, tests / "private", prefix, ids, cutoff_at)
-            metrics["fingerprint"] = fingerprint(
-                PROGRAM, tests / "private", prefix, ids, cutoff_at
-            )
-            final_cleanup(ids[0], min(cutoff_at, time.monotonic() + CLEANUP_SEC))
+        else:  # the cases and the probes, one order; the fingerprint decided after the last run
+            metrics = run_cases(PROGRAM, tests / "private", prefix, ids)
+            final_cleanup(ids[0], time.monotonic() + CLEANUP_SEC)
         metrics["notes"] = notes + metrics["notes"]
         # The reward first, in its reserved place, then renamed (no new space): nothing after it
         # can cost it.
@@ -1275,9 +1870,14 @@ def main() -> int:
         try:
             metrics.update(
                 limits=limits,
+                network=network,
+                oom_score_adj=oom_score_adj,
                 program=program,
                 host=recorder.host(),
                 free_at_start=start_space,
+                memory_available_at_start=memory_at_start,
+                archives_not_read=archives_not_read,
+                modes=dict(modes, program=program_state(PROGRAM)),
                 free_at_end=free_space(),
                 manifest_record=record,
                 sweep_state=sweep_state(),

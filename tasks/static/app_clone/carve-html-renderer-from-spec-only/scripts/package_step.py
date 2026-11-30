@@ -7,18 +7,27 @@ Use --flat to publish the same files with the existing -single suffix. With
 --keep-name, the upload uses the original task name.
 
 Needs, all made beforehand and none committed:
-- experiment/original/carve-linux.tar.gz and LICENSE: carve-rs 0.1.14's static Linux release
-  archive and its licence (scripts/setup_tools.py). The archive goes, as released, into the
-  verifier's build context (its builder stage records the answers with it, and the final image
-  keeps nothing of it) and into the reference solution, each beside common/original/install.py
-  and a build.txt naming the pinned sha256s.
-- tests/private/cases.json: the private cases (scripts/make_cases.py).
+- experiment/original/carve-linux.tar.gz: carve-rs 0.1.14's static Linux release archive, which
+  holds its licence (scripts/setup_tools.py). The archive goes, as released, into the verifier's
+  build context only (its builder stage records the answers with it, and the final image keeps
+  nothing of it), beside common/original/install.py and a build.txt naming the pinned sha256s.
+- solution/carve/: the reference solution, the renderer written from the specification. It is
+  git-ignored, as tests/private/ is, and kept off git beside it; packaging stops if it is missing
+  or if its digest (the sha256 of the JSON of each file's sha256 by its path) is not the one in
+  scripts/reference-digest.txt.
+- tests/private/cases.json and probes.json: the private cases and probes (scripts/make_cases.py).
 - the spec checkout at the pinned commit (../.cache-src/carve next to this repository), whose
   specification and documentation pages go into the agent's image (carve_text.specification
   and carve_text.documentation).
 
 Packaging stops if a private case is a source the shipped specification or documentation shows,
 or a near-copy of one (make_cases.leaks), or if the archive or its binary is not the pinned build.
+
+What ships is an allow-list (ALLOWED, and the generated spec and docs pages): a file under
+environment/, tests/ or solution/ that is not on it stops packaging, and so does an allowed file
+that is missing. Authored text that ships is searched for words of the build process
+(PROCESS_WORDS); the upstream specification and documentation pages and the private cases are
+not, since those words occur there in their ordinary sense.
 """
 
 from __future__ import annotations
@@ -44,8 +53,127 @@ PROBES = TASK_ROOT / "tests" / "private" / "probes.json"
 KEPT_IDS = TASK_ROOT / "experiment" / "kept_ids.txt"
 ORIGINAL = TASK_ROOT / "experiment" / "original"
 INSTALLER = TASK_ROOT / "common" / "original" / "install.py"
-UPSTREAM_BUILDS = TASK_ROOT / "tests" / "verifier" / "upstream_builds.json"
-EXCLUDED = {"__pycache__", ".pytest_cache", ".DS_Store", "experiment"}
+REFERENCE = TASK_ROOT / "solution" / "carve"
+REFERENCE_DIGEST = TASK_ROOT / "scripts" / "reference-digest.txt"
+# Every authored file the bundle holds, by its path in the bundle (the specification and the
+# documentation pages under environment/spec/ and environment/docs/ are generated from the pinned
+# checkout and added on top; solution/carve/ is checked against its recorded digest).
+ALLOWED = (
+    "task.toml",
+    "instruction.md",
+    "environment/.dockerignore",
+    "environment/Dockerfile",
+    "environment/fsmaint-reserve",
+    "environment/fsmaint-sweep",
+    "environment/handover.md",
+    "environment/path_gate.py",
+    "tests/.dockerignore",
+    "tests/Dockerfile",
+    "tests/test.sh",
+    "tests/verify.py",
+    "tests/verifier/__init__.py",
+    "tests/verifier/path_gate.py",
+    "tests/verifier/recorder.py",
+    "tests/verifier/recording.py",
+    "tests/verifier/runcases.py",
+    "tests/verifier/upstream_builds.json",
+    "tests/private/cases.json",
+    "tests/private/probes.json",
+    "tests/original/carve.tar.gz",
+    "tests/original/build.txt",
+    "tests/original/install.py",
+    "tests/original/kept_ids.txt",
+    "tests/original/LICENSE",
+    "solution/solve.sh",
+)
+GENERATED = (
+    "environment/spec/",
+    "environment/docs/",
+)  # tests/original/ is made here, never on disk
+SKIPPED = {"__pycache__", ".pytest_cache", ".DS_Store"}
+PROCESS_WORDS = (
+    "harbor",
+    "oddish",
+    "calibrat",
+    "must-fix",
+    "should-fix",
+    "coordinator",
+    "qa pass",
+    "qa round",
+    "v7-",
+    "basedpl",
+    "trial",
+    "benchmark",
+    "reviewer",
+)
+# Whole words that name the build process in any authored shipped text.
+PROCESS_TERMS = re.compile(r"\b(?:oracle|claude|codex|qa|modal)\b")
+# Whole words that name the grader's own mechanism: kept in the grader's files, where they are its
+# terms (recorded with the hygiene review), but not in anything the agent reads.
+AGENT_TERMS = re.compile(r"\b(?:probes?|fingerprint\w*)\b")
+AGENT_READS = ("instruction.md", "environment/")
+
+
+def reference() -> dict[str, bytes]:
+    """The reference solution's files by their path in the bundle, after checking them against the
+    recorded digest.
+
+    Raises:
+        ValueError: solution/carve/ is missing, or its digest is not the recorded one.
+    """
+    if not REFERENCE.is_dir():
+        raise ValueError(
+            "solution/carve/ is missing: it is git-ignored; restore it from its off-git copy"
+        )
+    files = {
+        path.relative_to(REFERENCE).as_posix(): path.read_bytes()
+        for path in sorted(REFERENCE.rglob("*"))
+        if path.is_file()
+        and not SKIPPED.intersection(path.relative_to(REFERENCE).parts)
+    }
+    digest = hashlib.sha256(
+        json.dumps(
+            {name: hashlib.sha256(data).hexdigest() for name, data in files.items()},
+            sort_keys=True,
+        ).encode()
+    ).hexdigest()
+    wanted = REFERENCE_DIGEST.read_text(encoding="utf-8").split()[0]
+    if not files or digest != wanted:
+        raise ValueError(
+            f"solution/carve/ has digest {digest}, not the recorded {wanted} "
+            "(scripts/reference-digest.txt)"
+        )
+    return {f"solution/carve/{name}": data for name, data in files.items()}
+
+
+def process_words(content: dict[str, bytes]) -> list[str]:
+    """Authored shipped text that names the build process, as `path: word`."""
+    found = []
+    for name, data in content.items():
+        if name.startswith(
+            ("environment/spec/", "environment/docs/", "tests/private/")
+        ):
+            continue
+        if (
+            name.endswith((".tar.gz", ".json"))
+            and name != "tests/verifier/upstream_builds.json"
+        ):
+            continue
+        if (
+            name == "tests/verifier/upstream_builds.json"
+            or name == "tests/original/LICENSE"
+        ):
+            continue  # upstream's file names and licence text
+        lowered = data.decode("utf-8", "replace").lower()
+        found += [f"{name}: {word}" for word in PROCESS_WORDS if word in lowered]
+        found += [
+            f"{name}: {word}" for word in sorted(set(PROCESS_TERMS.findall(lowered)))
+        ]
+        if name.startswith(AGENT_READS):
+            found += [
+                f"{name}: {word}" for word in sorted(set(AGENT_TERMS.findall(lowered)))
+            ]
+    return found
 
 
 def build_facts() -> bytes:
@@ -62,11 +190,10 @@ def build_facts() -> bytes:
     return ("\n".join(lines) + "\n").encode()
 
 
-def original() -> tuple[bytes, bytes]:
-    """The release archive and the licence, after checking the archive and its binary against the
-    pins."""
-    archive, licence = ORIGINAL / "carve-linux.tar.gz", ORIGINAL / "LICENSE"
-    if not archive.is_file() or not licence.is_file():
+def original() -> bytes:
+    """The release archive, after checking it and its binary against the pins."""
+    archive = ORIGINAL / "carve-linux.tar.gz"
+    if not archive.is_file():
         raise ValueError(
             "Fetch the original first (scripts/setup_tools.py); experiment/original is incomplete"
         )
@@ -86,7 +213,7 @@ def original() -> tuple[bytes, bytes]:
         or hashlib.sha256(binaries[0]).hexdigest() != ct.LINUX_BINARY_SHA256
     ):
         raise ValueError("the archive's carve binary is not the pinned build")
-    return data, licence.read_bytes()
+    return data
 
 
 def collect() -> dict[str, bytes]:
@@ -97,15 +224,24 @@ def collect() -> dict[str, bytes]:
         )
     content: dict[str, bytes] = {"task.toml": (TASK_ROOT / "task.toml").read_bytes()}
     content["instruction.md"] = (TASK_ROOT / "instruction.md").read_bytes()
+    strays = []
     for directory in ("environment", "tests", "solution"):
         for path in (TASK_ROOT / directory).rglob("*"):
             relative = path.relative_to(TASK_ROOT)
-            if (
-                path.is_file()
-                and not EXCLUDED.intersection(relative.parts)
-                and path.suffix != ".pyc"
-            ):
-                content[relative.as_posix()] = path.read_bytes()
+            name = relative.as_posix()
+            if not path.is_file() or SKIPPED.intersection(relative.parts):
+                continue
+            if name.startswith("solution/carve/"):
+                continue  # reference(), checked against its digest
+            if name in ALLOWED:
+                content[name] = path.read_bytes()
+            elif not name.startswith(GENERATED):
+                strays.append(name)
+    if strays:
+        raise ValueError(
+            f"not on the allow-list, so not shipped: {', '.join(sorted(strays))}"
+        )
+    content.update(reference())
     spec, docs = ct.specification(), ct.documentation()
     import make_cases
 
@@ -132,25 +268,27 @@ def collect() -> dict[str, bytes]:
         content[f"environment/spec/{name}"] = text.encode("utf-8")
     for name, text in docs.items():
         content[f"environment/docs/{name}"] = text.encode("utf-8")
-    archive, licence = original()
-    facts, installer = build_facts(), INSTALLER.read_bytes()
-    for place in ("tests/original", "solution"):
-        content[f"{place}/carve.tar.gz"] = archive
-        content[f"{place}/build.txt"] = facts
-        content[f"{place}/install.py"] = installer
-    # The accepted kept-ids sha256 (the first Linux oracle build's value), which the verifier image
-    # build asserts so the denominator cannot drift; empty until that build sets it.
+    content["tests/original/carve.tar.gz"] = original()
+    content["tests/original/build.txt"] = build_facts()
+    content["tests/original/install.py"] = INSTALLER.read_bytes()
+    # carve-rs's licence (MIT), beside the archive that holds it.
+    content["tests/original/LICENSE"] = (ORIGINAL / "LICENSE").read_bytes()
+    # The accepted kept-ids sha256, which the verifier image build asserts so the denominator
+    # cannot drift; packaging stops without one.
     kept_ids = (
         KEPT_IDS.read_text(encoding="utf-8").strip() if KEPT_IDS.is_file() else ""
     )
+    if not re.fullmatch(r"[0-9a-f]{64}", kept_ids):
+        raise ValueError(
+            "experiment/kept_ids.txt must hold the accepted kept-ids sha256 (64 hex digits)"
+        )
     content["tests/original/kept_ids.txt"] = (kept_ids + "\n").encode()
-    content["solution/LICENSE"] = licence
-    # What install.py --blank overwrites in the reference solution's copy: the text the verifier's
-    # refusal of published builds looks for (tests/verifier/upstream_builds.json), and nothing else.
-    strings = json.loads(UPSTREAM_BUILDS.read_text(encoding="utf-8"))["strings"]
-    content["solution/blank.json"] = (
-        json.dumps({"strings": strings}, indent=1) + "\n"
-    ).encode()
+    missing = [name for name in ALLOWED if name not in content]
+    if missing:
+        raise ValueError(f"on the allow-list but missing: {', '.join(missing)}")
+    words = process_words(content)
+    if words:
+        raise ValueError(f"shipped text names the build process: {'; '.join(words)}")
     return dict(sorted(content.items()))
 
 
@@ -207,9 +345,7 @@ def main() -> None:
         target = staging / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
-        if name.endswith(
-            (".sh", "fsmaint-reserve", "fsmaint-netcheck", "fsmaint-sweep")
-        ):
+        if name.endswith((".sh", "fsmaint-reserve", "fsmaint-sweep")):
             target.chmod(0o755)
     size = sum(len(data) for data in content.values())
     print(
