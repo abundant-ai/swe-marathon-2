@@ -1,0 +1,2390 @@
+{
+ "clips/u_a3c77e_door.mp4": {
+  "FocalLengthIn35mmFilm": 24,
+  "FocalLengthPx": 814.57,
+  "ImageSize": [
+   1280,
+   720
+  ],
+  "PrincipalPoint": [
+   640.0,
+   360.0
+  ]
+ },
+ "clips/u_bbe9c6_drawer.mp4": {
+  "FocalLengthIn35mmFilm": 25,
+  "FocalLengthPx": 848.51,
+  "ImageSize": [
+   1280,
+   720
+  ],
+  "PrincipalPoint": [
+   640.0,
+   360.0
+  ]
+ },
+ "clips/u_c7bb69_door.mp4": {
+  "FocalLengthIn35mmFilm": 25,
+  "FocalLengthPx": 848.51,
+  "ImageSize": [
+   1280,
+   720
+  ],
+  "PrincipalPoint": [
+   640.0,
+   360.0
+  ]
+ },
+ "clips/u_e2a214_drawer.mp4": {
+  "FocalLengthIn35mmFilm": 25,
+  "FocalLengthPx": 848.51,
+  "ImageSize": [
+   1280,
+   720
+  ],
+  "PrincipalPoint": [
+   640.0,
+   360.0
+  ]
+ },
+ "clips/u_fcf4c6_flap.mp4": {
+  "FocalLengthIn35mmFilm": 26,
+  "FocalLengthPx": 882.45,
+  "ImageSize": [
+   1280,
+   720
+  ],
+  "PrincipalPoint": [
+   640.0,
+   360.0
+  ]
+ },
+ "earlier_job/IMG_2950.jpg": {
+  "FocalLengthIn35mmFilm": 27,
+  "FocalLengthPx": 1238.73,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   794.96,
+   595.62
+  ]
+ },
+ "earlier_job/IMG_2951.jpg": {
+  "FocalLengthIn35mmFilm": 25,
+  "FocalLengthPx": 1164.78,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   806.97,
+   606.48
+  ]
+ },
+ "kitchen/IMG_4410.jpg": {
+  "FocalLengthIn35mmFilm": 25,
+  "FocalLengthPx": 1137.05,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   791.61,
+   608.41
+  ]
+ },
+ "kitchen/IMG_4413.jpg": {
+  "FocalLengthIn35mmFilm": 25,
+  "FocalLengthPx": 1169.4,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   790.86,
+   593.48
+  ]
+ },
+ "kitchen/IMG_4416.jpg": {
+  "FocalLengthIn35mmFilm": 23,
+  "FocalLengthPx": 1049.23,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   797.1,
+   608.04
+  ]
+ },
+ "kitchen/IMG_4419.jpg": {
+  "FocalLengthIn35mmFilm": 26,
+  "FocalLengthPx": 1192.51,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   801.52,
+   591.14
+  ]
+ },
+ "kitchen/IMG_4422.jpg": {
+  "FocalLengthIn35mmFilm": 27,
+  "FocalLengthPx": 1266.47,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   801.53,
+   603.83
+  ]
+ },
+ "kitchen/IMG_4425.jpg": {
+  "FocalLengthIn35mmFilm": 24,
+  "FocalLengthPx": 1127.8,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   808.16,
+   607.5
+  ]
+ },
+ "kitchen/IMG_4428.jpg": {
+  "FocalLengthIn35mmFilm": 25,
+  "FocalLengthPx": 1160.16,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   802.45,
+   601.86
+  ]
+ },
+ "kitchen/IMG_4431.jpg": {
+  "FocalLengthIn35mmFilm": 27,
+  "FocalLengthPx": 1234.11,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   805.41,
+   597.56
+  ]
+ },
+ "kitchen/IMG_4434.jpg": {
+  "FocalLengthIn35mmFilm": 25,
+  "FocalLengthPx": 1150.91,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   804.87,
+   602.97
+  ]
+ },
+ "kitchen/IMG_4437.jpg": {
+  "FocalLengthIn35mmFilm": 26,
+  "FocalLengthPx": 1206.38,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   806.43,
+   608.93
+  ]
+ },
+ "kitchen/IMG_4440.jpg": {
+  "FocalLengthIn35mmFilm": 28,
+  "FocalLengthPx": 1289.58,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   805.2,
+   605.59
+  ]
+ },
+ "kitchen/IMG_4443.jpg": {
+  "FocalLengthIn35mmFilm": 26,
+  "FocalLengthPx": 1201.76,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   791.15,
+   603.39
+  ]
+ },
+ "kitchen/IMG_4446.jpg": {
+  "FocalLengthIn35mmFilm": 24,
+  "FocalLengthPx": 1132.42,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   794.44,
+   601.95
+  ]
+ },
+ "kitchen/IMG_4449.jpg": {
+  "FocalLengthIn35mmFilm": 24,
+  "FocalLengthPx": 1132.42,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   809.06,
+   595.86
+  ]
+ },
+ "kitchen/IMG_4452.jpg": {
+  "FocalLengthIn35mmFilm": 26,
+  "FocalLengthPx": 1178.65,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   804.97,
+   608.39
+  ]
+ },
+ "kitchen/IMG_4455.jpg": {
+  "FocalLengthIn35mmFilm": 24,
+  "FocalLengthPx": 1109.31,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   804.96,
+   604.48
+  ]
+ },
+ "kitchen/IMG_4458.jpg": {
+  "FocalLengthIn35mmFilm": 24,
+  "FocalLengthPx": 1109.31,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   796.74,
+   601.34
+  ]
+ },
+ "kitchen/IMG_4461.jpg": {
+  "FocalLengthIn35mmFilm": 24,
+  "FocalLengthPx": 1109.31,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   794.81,
+   603.62
+  ]
+ },
+ "kitchen/IMG_4464.jpg": {
+  "FocalLengthIn35mmFilm": 24,
+  "FocalLengthPx": 1109.31,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   790.11,
+   605.02
+  ]
+ },
+ "kitchen/IMG_4467.jpg": {
+  "FocalLengthIn35mmFilm": 24,
+  "FocalLengthPx": 1109.31,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   800.8,
+   606.77
+  ]
+ },
+ "kitchen/IMG_4470.jpg": {
+  "FocalLengthIn35mmFilm": 24,
+  "FocalLengthPx": 1109.31,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   800.27,
+   607.39
+  ]
+ },
+ "kitchen/IMG_4473.jpg": {
+  "FocalLengthIn35mmFilm": 25,
+  "FocalLengthPx": 1155.54,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   790.02,
+   595.99
+  ]
+ },
+ "units/u_03aa38/IMG_3207.jpg": {
+  "FocalLengthIn35mmFilm": 28,
+  "FocalLengthPx": 1288.74,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   805.15,
+   592.03
+  ]
+ },
+ "units/u_03aa38/IMG_3208.jpg": {
+  "FocalLengthIn35mmFilm": 29,
+  "FocalLengthPx": 1347.69,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   809.89,
+   606.02
+  ]
+ },
+ "units/u_03aa38/IMG_3209.jpg": {
+  "FocalLengthIn35mmFilm": 29,
+  "FocalLengthPx": 1358.37,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   797.44,
+   604.39
+  ]
+ },
+ "units/u_03aa38/IMG_3210.jpg": {
+  "FocalLengthIn35mmFilm": 30,
+  "FocalLengthPx": 1404.63,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   807.06,
+   606.98
+  ]
+ },
+ "units/u_03aa38/IMG_3211.jpg": {
+  "FocalLengthIn35mmFilm": 28,
+  "FocalLengthPx": 1314.92,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   805.16,
+   590.64
+  ]
+ },
+ "units/u_03aa38/IMG_3212.jpg": {
+  "FocalLengthIn35mmFilm": 31,
+  "FocalLengthPx": 1442.97,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   799.25,
+   602.96
+  ]
+ },
+ "units/u_0e8e23/IMG_3131.jpg": {
+  "FocalLengthIn35mmFilm": 28,
+  "FocalLengthPx": 1309.12,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   790.23,
+   590.52
+  ]
+ },
+ "units/u_0e8e23/IMG_3132.jpg": {
+  "FocalLengthIn35mmFilm": 29,
+  "FocalLengthPx": 1331.5,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   790.88,
+   595.73
+  ]
+ },
+ "units/u_0e8e23/IMG_3133.jpg": {
+  "FocalLengthIn35mmFilm": 30,
+  "FocalLengthPx": 1397.96,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   807.35,
+   598.3
+  ]
+ },
+ "units/u_0e8e23/IMG_3134.jpg": {
+  "FocalLengthIn35mmFilm": 28,
+  "FocalLengthPx": 1291.34,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   807.74,
+   607.33
+  ]
+ },
+ "units/u_0e8e23/IMG_3135.jpg": {
+  "FocalLengthIn35mmFilm": 30,
+  "FocalLengthPx": 1373.01,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   791.13,
+   600.58
+  ]
+ },
+ "units/u_0e8e23/IMG_3136.jpg": {
+  "FocalLengthIn35mmFilm": 28,
+  "FocalLengthPx": 1287.87,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   792.66,
+   605.27
+  ]
+ },
+ "units/u_186c39/IMG_3315.jpg": {
+  "FocalLengthIn35mmFilm": 25,
+  "FocalLengthPx": 1156.99,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   793.39,
+   592.54
+  ]
+ },
+ "units/u_186c39/IMG_3316.jpg": {
+  "FocalLengthIn35mmFilm": 27,
+  "FocalLengthPx": 1242.79,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   808.22,
+   607.03
+  ]
+ },
+ "units/u_186c39/IMG_3317.jpg": {
+  "FocalLengthIn35mmFilm": 24,
+  "FocalLengthPx": 1115.98,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   803.61,
+   609.54
+  ]
+ },
+ "units/u_186c39/IMG_3318.jpg": {
+  "FocalLengthIn35mmFilm": 28,
+  "FocalLengthPx": 1314.72,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   790.71,
+   592.17
+  ]
+ },
+ "units/u_186c39/IMG_3319.jpg": {
+  "FocalLengthIn35mmFilm": 29,
+  "FocalLengthPx": 1346.25,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   797.74,
+   606.74
+  ]
+ },
+ "units/u_186c39/IMG_3320.jpg": {
+  "FocalLengthIn35mmFilm": 29,
+  "FocalLengthPx": 1361.71,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   792.28,
+   599.92
+  ]
+ },
+ "units/u_1888df/IMG_3293.jpg": {
+  "FocalLengthIn35mmFilm": 28,
+  "FocalLengthPx": 1296.31,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   794.49,
+   605.79
+  ]
+ },
+ "units/u_1888df/IMG_3294.jpg": {
+  "FocalLengthIn35mmFilm": 32,
+  "FocalLengthPx": 1461.46,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   791.77,
+   592.78
+  ]
+ },
+ "units/u_1888df/IMG_3295.jpg": {
+  "FocalLengthIn35mmFilm": 27,
+  "FocalLengthPx": 1252.88,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   806.81,
+   606.34
+  ]
+ },
+ "units/u_1888df/IMG_3296.jpg": {
+  "FocalLengthIn35mmFilm": 29,
+  "FocalLengthPx": 1356.01,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   807.03,
+   607.89
+  ]
+ },
+ "units/u_1888df/IMG_3297.jpg": {
+  "FocalLengthIn35mmFilm": 26,
+  "FocalLengthPx": 1202.15,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   791.42,
+   597.34
+  ]
+ },
+ "units/u_1d5249/IMG_3139.jpg": {
+  "FocalLengthIn35mmFilm": 26,
+  "FocalLengthPx": 1210.45,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   800.13,
+   609.08
+  ]
+ },
+ "units/u_1d5249/IMG_3140.jpg": {
+  "FocalLengthIn35mmFilm": 29,
+  "FocalLengthPx": 1325.49,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   796.74,
+   590.1
+  ]
+ },
+ "units/u_1d5249/IMG_3141.jpg": {
+  "FocalLengthIn35mmFilm": 32,
+  "FocalLengthPx": 1473.65,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   791.89,
+   595.63
+  ]
+ },
+ "units/u_1d5249/IMG_3142.jpg": {
+  "FocalLengthIn35mmFilm": 28,
+  "FocalLengthPx": 1287.32,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   809.48,
+   593.21
+  ]
+ },
+ "units/u_1d5249/IMG_3143.jpg": {
+  "FocalLengthIn35mmFilm": 29,
+  "FocalLengthPx": 1362.32,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   802.06,
+   605.14
+  ]
+ },
+ "units/u_1d5249/IMG_3144.jpg": {
+  "FocalLengthIn35mmFilm": 30,
+  "FocalLengthPx": 1389.78,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   793.62,
+   592.07
+  ]
+ },
+ "units/u_309e60/IMG_3308.jpg": {
+  "FocalLengthIn35mmFilm": 26,
+  "FocalLengthPx": 1196.96,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   792.67,
+   590.27
+  ]
+ },
+ "units/u_309e60/IMG_3309.jpg": {
+  "FocalLengthIn35mmFilm": 29,
+  "FocalLengthPx": 1328.13,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   796.17,
+   596.03
+  ]
+ },
+ "units/u_309e60/IMG_3310.jpg": {
+  "FocalLengthIn35mmFilm": 27,
+  "FocalLengthPx": 1240.73,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   801.84,
+   592.85
+  ]
+ },
+ "units/u_309e60/IMG_3311.jpg": {
+  "FocalLengthIn35mmFilm": 25,
+  "FocalLengthPx": 1142.76,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   808.98,
+   597.46
+  ]
+ },
+ "units/u_309e60/IMG_3312.jpg": {
+  "FocalLengthIn35mmFilm": 29,
+  "FocalLengthPx": 1352.85,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   791.07,
+   593.94
+  ]
+ },
+ "units/u_3b9be0/IMG_3264.jpg": {
+  "FocalLengthIn35mmFilm": 25,
+  "FocalLengthPx": 1139.3,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   807.69,
+   608.05
+  ]
+ },
+ "units/u_3b9be0/IMG_3265.jpg": {
+  "FocalLengthIn35mmFilm": 26,
+  "FocalLengthPx": 1202.55,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   804.75,
+   600.06
+  ]
+ },
+ "units/u_3b9be0/IMG_3266.jpg": {
+  "FocalLengthIn35mmFilm": 28,
+  "FocalLengthPx": 1312.3,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   808.96,
+   592.89
+  ]
+ },
+ "units/u_3b9be0/IMG_3267.jpg": {
+  "FocalLengthIn35mmFilm": 30,
+  "FocalLengthPx": 1377.49,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   793.49,
+   597.79
+  ]
+ },
+ "units/u_3b9be0/IMG_3268.jpg": {
+  "FocalLengthIn35mmFilm": 29,
+  "FocalLengthPx": 1324.36,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   797.08,
+   595.07
+  ]
+ },
+ "units/u_44ab26/IMG_3147.jpg": {
+  "FocalLengthIn35mmFilm": 29,
+  "FocalLengthPx": 1359.16,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   794.44,
+   590.63
+  ]
+ },
+ "units/u_44ab26/IMG_3148.jpg": {
+  "FocalLengthIn35mmFilm": 25,
+  "FocalLengthPx": 1169.72,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   800.9,
+   602.21
+  ]
+ },
+ "units/u_44ab26/IMG_3149.jpg": {
+  "FocalLengthIn35mmFilm": 29,
+  "FocalLengthPx": 1363.06,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   793.52,
+   601.9
+  ]
+ },
+ "units/u_44ab26/IMG_3150.jpg": {
+  "FocalLengthIn35mmFilm": 28,
+  "FocalLengthPx": 1315.33,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   795.27,
+   591.95
+  ]
+ },
+ "units/u_44ab26/IMG_3151.jpg": {
+  "FocalLengthIn35mmFilm": 30,
+  "FocalLengthPx": 1374.84,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   798.33,
+   595.5
+  ]
+ },
+ "units/u_5bd0f5/IMG_3154.jpg": {
+  "FocalLengthIn35mmFilm": 25,
+  "FocalLengthPx": 1171.63,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   790.37,
+   602.34
+  ]
+ },
+ "units/u_5bd0f5/IMG_3155.jpg": {
+  "FocalLengthIn35mmFilm": 31,
+  "FocalLengthPx": 1445.34,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   807.44,
+   599.49
+  ]
+ },
+ "units/u_5bd0f5/IMG_3156.jpg": {
+  "FocalLengthIn35mmFilm": 27,
+  "FocalLengthPx": 1230.1,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   800.37,
+   591.12
+  ]
+ },
+ "units/u_5bd0f5/IMG_3157.jpg": {
+  "FocalLengthIn35mmFilm": 32,
+  "FocalLengthPx": 1476.34,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   807.64,
+   600.98
+  ]
+ },
+ "units/u_5bd0f5/IMG_3158.jpg": {
+  "FocalLengthIn35mmFilm": 30,
+  "FocalLengthPx": 1364.72,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   797.61,
+   600.03
+  ]
+ },
+ "units/u_5bd0f5/IMG_3159.jpg": {
+  "FocalLengthIn35mmFilm": 29,
+  "FocalLengthPx": 1333.78,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   796.14,
+   596.9
+  ]
+ },
+ "units/u_5c22c4/IMG_3255.jpg": {
+  "FocalLengthIn35mmFilm": 27,
+  "FocalLengthPx": 1241.94,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   796.38,
+   591.56
+  ]
+ },
+ "units/u_5c22c4/IMG_3256.jpg": {
+  "FocalLengthIn35mmFilm": 31,
+  "FocalLengthPx": 1429.55,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   797.7,
+   592.3
+  ]
+ },
+ "units/u_5c22c4/IMG_3257.jpg": {
+  "FocalLengthIn35mmFilm": 27,
+  "FocalLengthPx": 1261.57,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   803.93,
+   590.42
+  ]
+ },
+ "units/u_5c22c4/IMG_3258.jpg": {
+  "FocalLengthIn35mmFilm": 26,
+  "FocalLengthPx": 1181.92,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   797.7,
+   605.9
+  ]
+ },
+ "units/u_5c22c4/IMG_3259.jpg": {
+  "FocalLengthIn35mmFilm": 30,
+  "FocalLengthPx": 1366.75,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   808.76,
+   597.16
+  ]
+ },
+ "units/u_5c22c4/IMG_3260.jpg": {
+  "FocalLengthIn35mmFilm": 30,
+  "FocalLengthPx": 1397.44,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   794.33,
+   600.83
+  ]
+ },
+ "units/u_5c22c4/IMG_3261.jpg": {
+  "FocalLengthIn35mmFilm": 26,
+  "FocalLengthPx": 1215.43,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   796.15,
+   596.95
+  ]
+ },
+ "units/u_5c3981/IMG_3285.jpg": {
+  "FocalLengthIn35mmFilm": 31,
+  "FocalLengthPx": 1449.17,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   802.37,
+   606.29
+  ]
+ },
+ "units/u_5c3981/IMG_3286.jpg": {
+  "FocalLengthIn35mmFilm": 28,
+  "FocalLengthPx": 1276.57,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   790.19,
+   593.18
+  ]
+ },
+ "units/u_5c3981/IMG_3287.jpg": {
+  "FocalLengthIn35mmFilm": 30,
+  "FocalLengthPx": 1366.27,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   799.84,
+   607.76
+  ]
+ },
+ "units/u_5c3981/IMG_3288.jpg": {
+  "FocalLengthIn35mmFilm": 31,
+  "FocalLengthPx": 1453.6,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   800.94,
+   590.51
+  ]
+ },
+ "units/u_5c3981/IMG_3289.jpg": {
+  "FocalLengthIn35mmFilm": 28,
+  "FocalLengthPx": 1290.34,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   795.71,
+   602.0
+  ]
+ },
+ "units/u_5c3981/IMG_3290.jpg": {
+  "FocalLengthIn35mmFilm": 26,
+  "FocalLengthPx": 1194.17,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   793.36,
+   608.53
+  ]
+ },
+ "units/u_63e968/IMG_3122.jpg": {
+  "FocalLengthIn35mmFilm": 29,
+  "FocalLengthPx": 1317.96,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   793.77,
+   592.22
+  ]
+ },
+ "units/u_63e968/IMG_3123.jpg": {
+  "FocalLengthIn35mmFilm": 25,
+  "FocalLengthPx": 1142.75,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   804.83,
+   591.19
+  ]
+ },
+ "units/u_63e968/IMG_3124.jpg": {
+  "FocalLengthIn35mmFilm": 31,
+  "FocalLengthPx": 1412.34,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   793.35,
+   597.46
+  ]
+ },
+ "units/u_63e968/IMG_3125.jpg": {
+  "FocalLengthIn35mmFilm": 25,
+  "FocalLengthPx": 1175.95,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   790.2,
+   609.22
+  ]
+ },
+ "units/u_63e968/IMG_3126.jpg": {
+  "FocalLengthIn35mmFilm": 30,
+  "FocalLengthPx": 1374.84,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   791.28,
+   590.14
+  ]
+ },
+ "units/u_63e968/IMG_3127.jpg": {
+  "FocalLengthIn35mmFilm": 30,
+  "FocalLengthPx": 1389.6,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   794.05,
+   593.47
+  ]
+ },
+ "units/u_63e968/IMG_3128.jpg": {
+  "FocalLengthIn35mmFilm": 29,
+  "FocalLengthPx": 1318.52,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   801.43,
+   592.33
+  ]
+ },
+ "units/u_64d474/IMG_3215.jpg": {
+  "FocalLengthIn35mmFilm": 30,
+  "FocalLengthPx": 1368.98,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   795.96,
+   602.38
+  ]
+ },
+ "units/u_64d474/IMG_3216.jpg": {
+  "FocalLengthIn35mmFilm": 26,
+  "FocalLengthPx": 1218.08,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   809.16,
+   592.52
+  ]
+ },
+ "units/u_64d474/IMG_3217.jpg": {
+  "FocalLengthIn35mmFilm": 27,
+  "FocalLengthPx": 1247.67,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   799.69,
+   599.66
+  ]
+ },
+ "units/u_64d474/IMG_3218.jpg": {
+  "FocalLengthIn35mmFilm": 27,
+  "FocalLengthPx": 1255.77,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   799.6,
+   608.01
+  ]
+ },
+ "units/u_64d474/IMG_3219.jpg": {
+  "FocalLengthIn35mmFilm": 28,
+  "FocalLengthPx": 1277.98,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   803.22,
+   604.56
+  ]
+ },
+ "units/u_64d474/IMG_3220.jpg": {
+  "FocalLengthIn35mmFilm": 29,
+  "FocalLengthPx": 1355.04,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   792.36,
+   607.83
+  ]
+ },
+ "units/u_64d474/IMG_3221.jpg": {
+  "FocalLengthIn35mmFilm": 26,
+  "FocalLengthPx": 1206.19,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   796.76,
+   593.48
+  ]
+ },
+ "units/u_75ffc5/IMG_3239.jpg": {
+  "FocalLengthIn35mmFilm": 30,
+  "FocalLengthPx": 1376.97,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   791.82,
+   607.78
+  ]
+ },
+ "units/u_75ffc5/IMG_3240.jpg": {
+  "FocalLengthIn35mmFilm": 32,
+  "FocalLengthPx": 1473.2,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   808.42,
+   596.96
+  ]
+ },
+ "units/u_75ffc5/IMG_3241.jpg": {
+  "FocalLengthIn35mmFilm": 32,
+  "FocalLengthPx": 1460.94,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   793.64,
+   602.69
+  ]
+ },
+ "units/u_75ffc5/IMG_3242.jpg": {
+  "FocalLengthIn35mmFilm": 24,
+  "FocalLengthPx": 1114.32,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   796.08,
+   598.89
+  ]
+ },
+ "units/u_75ffc5/IMG_3243.jpg": {
+  "FocalLengthIn35mmFilm": 28,
+  "FocalLengthPx": 1282.45,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   790.37,
+   594.78
+  ]
+ },
+ "units/u_75ffc5/IMG_3244.jpg": {
+  "FocalLengthIn35mmFilm": 28,
+  "FocalLengthPx": 1311.66,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   795.01,
+   590.85
+  ]
+ },
+ "units/u_7b81e5/IMG_3115.jpg": {
+  "FocalLengthIn35mmFilm": 31,
+  "FocalLengthPx": 1426.22,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   807.06,
+   590.19
+  ]
+ },
+ "units/u_7b81e5/IMG_3116.jpg": {
+  "FocalLengthIn35mmFilm": 27,
+  "FocalLengthPx": 1239.01,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   808.51,
+   606.93
+  ]
+ },
+ "units/u_7b81e5/IMG_3117.jpg": {
+  "FocalLengthIn35mmFilm": 25,
+  "FocalLengthPx": 1160.29,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   801.57,
+   597.07
+  ]
+ },
+ "units/u_7b81e5/IMG_3118.jpg": {
+  "FocalLengthIn35mmFilm": 32,
+  "FocalLengthPx": 1459.46,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   799.25,
+   601.7
+  ]
+ },
+ "units/u_7b81e5/IMG_3119.jpg": {
+  "FocalLengthIn35mmFilm": 26,
+  "FocalLengthPx": 1202.61,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   795.79,
+   591.58
+  ]
+ },
+ "units/u_7ea3ef/IMG_3169.jpg": {
+  "FocalLengthIn35mmFilm": 31,
+  "FocalLengthPx": 1437.23,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   796.06,
+   606.65
+  ]
+ },
+ "units/u_7ea3ef/IMG_3170.jpg": {
+  "FocalLengthIn35mmFilm": 31,
+  "FocalLengthPx": 1451.46,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   800.77,
+   591.03
+  ]
+ },
+ "units/u_7ea3ef/IMG_3171.jpg": {
+  "FocalLengthIn35mmFilm": 30,
+  "FocalLengthPx": 1402.17,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   804.82,
+   598.11
+  ]
+ },
+ "units/u_7ea3ef/IMG_3172.jpg": {
+  "FocalLengthIn35mmFilm": 29,
+  "FocalLengthPx": 1341.84,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   804.48,
+   596.33
+  ]
+ },
+ "units/u_7ea3ef/IMG_3173.jpg": {
+  "FocalLengthIn35mmFilm": 29,
+  "FocalLengthPx": 1341.69,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   800.26,
+   594.44
+  ]
+ },
+ "units/u_8c6560/IMG_3330.jpg": {
+  "FocalLengthIn35mmFilm": 30,
+  "FocalLengthPx": 1402.16,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   801.92,
+   601.98
+  ]
+ },
+ "units/u_8c6560/IMG_3331.jpg": {
+  "FocalLengthIn35mmFilm": 24,
+  "FocalLengthPx": 1115.21,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   794.75,
+   601.13
+  ]
+ },
+ "units/u_8c6560/IMG_3332.jpg": {
+  "FocalLengthIn35mmFilm": 24,
+  "FocalLengthPx": 1125.12,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   791.18,
+   597.05
+  ]
+ },
+ "units/u_8c6560/IMG_3333.jpg": {
+  "FocalLengthIn35mmFilm": 27,
+  "FocalLengthPx": 1228.71,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   796.58,
+   597.27
+  ]
+ },
+ "units/u_8c6560/IMG_3334.jpg": {
+  "FocalLengthIn35mmFilm": 27,
+  "FocalLengthPx": 1250.24,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   809.81,
+   592.26
+  ]
+ },
+ "units/u_99ba69/IMG_3232.jpg": {
+  "FocalLengthIn35mmFilm": 29,
+  "FocalLengthPx": 1335.43,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   791.8,
+   599.7
+  ]
+ },
+ "units/u_99ba69/IMG_3233.jpg": {
+  "FocalLengthIn35mmFilm": 31,
+  "FocalLengthPx": 1449.51,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   790.73,
+   606.22
+  ]
+ },
+ "units/u_99ba69/IMG_3234.jpg": {
+  "FocalLengthIn35mmFilm": 26,
+  "FocalLengthPx": 1217.06,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   806.09,
+   609.51
+  ]
+ },
+ "units/u_99ba69/IMG_3235.jpg": {
+  "FocalLengthIn35mmFilm": 31,
+  "FocalLengthPx": 1433.67,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   799.27,
+   599.03
+  ]
+ },
+ "units/u_99ba69/IMG_3236.jpg": {
+  "FocalLengthIn35mmFilm": 29,
+  "FocalLengthPx": 1356.31,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   794.7,
+   605.87
+  ]
+ },
+ "units/u_a3c77e/IMG_3184.jpg": {
+  "FocalLengthIn35mmFilm": 26,
+  "FocalLengthPx": 1183.18,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   804.52,
+   599.7
+  ]
+ },
+ "units/u_a3c77e/IMG_3185.jpg": {
+  "FocalLengthIn35mmFilm": 27,
+  "FocalLengthPx": 1233.92,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   802.57,
+   597.45
+  ]
+ },
+ "units/u_a3c77e/IMG_3186.jpg": {
+  "FocalLengthIn35mmFilm": 25,
+  "FocalLengthPx": 1134.79,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   790.43,
+   600.28
+  ]
+ },
+ "units/u_a3c77e/IMG_3187.jpg": {
+  "FocalLengthIn35mmFilm": 30,
+  "FocalLengthPx": 1381.65,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   801.67,
+   595.71
+  ]
+ },
+ "units/u_a3c77e/IMG_3188.jpg": {
+  "FocalLengthIn35mmFilm": 30,
+  "FocalLengthPx": 1367.57,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   805.44,
+   595.95
+  ]
+ },
+ "units/u_a3c77e/IMG_3189.jpg": {
+  "FocalLengthIn35mmFilm": 32,
+  "FocalLengthPx": 1462.64,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   803.24,
+   600.17
+  ]
+ },
+ "units/u_a3c77e/IMG_3190.jpg": {
+  "FocalLengthIn35mmFilm": 29,
+  "FocalLengthPx": 1318.41,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   804.79,
+   608.25
+  ]
+ },
+ "units/u_a4e068/IMG_3193.jpg": {
+  "FocalLengthIn35mmFilm": 24,
+  "FocalLengthPx": 1121.53,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   802.04,
+   592.33
+  ]
+ },
+ "units/u_a4e068/IMG_3194.jpg": {
+  "FocalLengthIn35mmFilm": 27,
+  "FocalLengthPx": 1269.9,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   797.54,
+   591.12
+  ]
+ },
+ "units/u_a4e068/IMG_3195.jpg": {
+  "FocalLengthIn35mmFilm": 24,
+  "FocalLengthPx": 1112.28,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   802.27,
+   590.73
+  ]
+ },
+ "units/u_a4e068/IMG_3196.jpg": {
+  "FocalLengthIn35mmFilm": 26,
+  "FocalLengthPx": 1207.58,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   808.14,
+   593.94
+  ]
+ },
+ "units/u_a4e068/IMG_3197.jpg": {
+  "FocalLengthIn35mmFilm": 28,
+  "FocalLengthPx": 1293.22,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   798.07,
+   609.36
+  ]
+ },
+ "units/u_b2609a/IMG_3278.jpg": {
+  "FocalLengthIn35mmFilm": 26,
+  "FocalLengthPx": 1187.71,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   803.28,
+   592.21
+  ]
+ },
+ "units/u_b2609a/IMG_3279.jpg": {
+  "FocalLengthIn35mmFilm": 30,
+  "FocalLengthPx": 1369.5,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   798.81,
+   590.79
+  ]
+ },
+ "units/u_b2609a/IMG_3280.jpg": {
+  "FocalLengthIn35mmFilm": 25,
+  "FocalLengthPx": 1133.83,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   804.16,
+   594.81
+  ]
+ },
+ "units/u_b2609a/IMG_3281.jpg": {
+  "FocalLengthIn35mmFilm": 31,
+  "FocalLengthPx": 1427.02,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   809.71,
+   598.23
+  ]
+ },
+ "units/u_b2609a/IMG_3282.jpg": {
+  "FocalLengthIn35mmFilm": 28,
+  "FocalLengthPx": 1315.05,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   797.04,
+   592.19
+  ]
+ },
+ "units/u_b78d83/IMG_3271.jpg": {
+  "FocalLengthIn35mmFilm": 26,
+  "FocalLengthPx": 1216.06,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   805.52,
+   607.98
+  ]
+ },
+ "units/u_b78d83/IMG_3272.jpg": {
+  "FocalLengthIn35mmFilm": 30,
+  "FocalLengthPx": 1383.76,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   806.76,
+   590.86
+  ]
+ },
+ "units/u_b78d83/IMG_3273.jpg": {
+  "FocalLengthIn35mmFilm": 31,
+  "FocalLengthPx": 1411.51,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   800.03,
+   609.37
+  ]
+ },
+ "units/u_b78d83/IMG_3274.jpg": {
+  "FocalLengthIn35mmFilm": 28,
+  "FocalLengthPx": 1315.03,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   807.86,
+   592.46
+  ]
+ },
+ "units/u_b78d83/IMG_3275.jpg": {
+  "FocalLengthIn35mmFilm": 28,
+  "FocalLengthPx": 1290.72,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   802.7,
+   609.33
+  ]
+ },
+ "units/u_bbe9c6/IMG_3176.jpg": {
+  "FocalLengthIn35mmFilm": 27,
+  "FocalLengthPx": 1256.32,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   796.74,
+   602.08
+  ]
+ },
+ "units/u_bbe9c6/IMG_3177.jpg": {
+  "FocalLengthIn35mmFilm": 27,
+  "FocalLengthPx": 1243.21,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   808.57,
+   606.07
+  ]
+ },
+ "units/u_bbe9c6/IMG_3178.jpg": {
+  "FocalLengthIn35mmFilm": 28,
+  "FocalLengthPx": 1306.51,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   797.88,
+   591.77
+  ]
+ },
+ "units/u_bbe9c6/IMG_3179.jpg": {
+  "FocalLengthIn35mmFilm": 27,
+  "FocalLengthPx": 1253.84,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   809.87,
+   597.8
+  ]
+ },
+ "units/u_bbe9c6/IMG_3180.jpg": {
+  "FocalLengthIn35mmFilm": 26,
+  "FocalLengthPx": 1201.87,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   804.99,
+   603.87
+  ]
+ },
+ "units/u_bbe9c6/IMG_3181.jpg": {
+  "FocalLengthIn35mmFilm": 29,
+  "FocalLengthPx": 1351.41,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   796.68,
+   599.13
+  ]
+ },
+ "units/u_be8476/IMG_3200.jpg": {
+  "FocalLengthIn35mmFilm": 27,
+  "FocalLengthPx": 1252.09,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   799.25,
+   601.61
+  ]
+ },
+ "units/u_be8476/IMG_3201.jpg": {
+  "FocalLengthIn35mmFilm": 26,
+  "FocalLengthPx": 1187.19,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   792.01,
+   608.08
+  ]
+ },
+ "units/u_be8476/IMG_3202.jpg": {
+  "FocalLengthIn35mmFilm": 26,
+  "FocalLengthPx": 1203.29,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   806.33,
+   595.68
+  ]
+ },
+ "units/u_be8476/IMG_3203.jpg": {
+  "FocalLengthIn35mmFilm": 26,
+  "FocalLengthPx": 1199.27,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   792.16,
+   597.3
+  ]
+ },
+ "units/u_be8476/IMG_3204.jpg": {
+  "FocalLengthIn35mmFilm": 26,
+  "FocalLengthPx": 1204.22,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   804.3,
+   594.26
+  ]
+ },
+ "units/u_c7bb69/IMG_3300.jpg": {
+  "FocalLengthIn35mmFilm": 27,
+  "FocalLengthPx": 1232.38,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   795.56,
+   600.93
+  ]
+ },
+ "units/u_c7bb69/IMG_3301.jpg": {
+  "FocalLengthIn35mmFilm": 25,
+  "FocalLengthPx": 1161.8,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   792.82,
+   604.55
+  ]
+ },
+ "units/u_c7bb69/IMG_3302.jpg": {
+  "FocalLengthIn35mmFilm": 32,
+  "FocalLengthPx": 1474.11,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   798.9,
+   592.86
+  ]
+ },
+ "units/u_c7bb69/IMG_3303.jpg": {
+  "FocalLengthIn35mmFilm": 28,
+  "FocalLengthPx": 1291.43,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   807.53,
+   592.1
+  ]
+ },
+ "units/u_c7bb69/IMG_3304.jpg": {
+  "FocalLengthIn35mmFilm": 29,
+  "FocalLengthPx": 1348.92,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   808.53,
+   608.27
+  ]
+ },
+ "units/u_c7bb69/IMG_3305.jpg": {
+  "FocalLengthIn35mmFilm": 32,
+  "FocalLengthPx": 1467.63,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   801.46,
+   608.84
+  ]
+ },
+ "units/u_dd2b75/IMG_3323.jpg": {
+  "FocalLengthIn35mmFilm": 26,
+  "FocalLengthPx": 1185.05,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   792.43,
+   594.37
+  ]
+ },
+ "units/u_dd2b75/IMG_3324.jpg": {
+  "FocalLengthIn35mmFilm": 26,
+  "FocalLengthPx": 1206.69,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   807.83,
+   602.43
+  ]
+ },
+ "units/u_dd2b75/IMG_3325.jpg": {
+  "FocalLengthIn35mmFilm": 31,
+  "FocalLengthPx": 1411.24,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   795.14,
+   591.17
+  ]
+ },
+ "units/u_dd2b75/IMG_3326.jpg": {
+  "FocalLengthIn35mmFilm": 31,
+  "FocalLengthPx": 1427.35,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   802.46,
+   601.01
+  ]
+ },
+ "units/u_dd2b75/IMG_3327.jpg": {
+  "FocalLengthIn35mmFilm": 30,
+  "FocalLengthPx": 1379.48,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   797.54,
+   607.2
+  ]
+ },
+ "units/u_e2a214/IMG_3224.jpg": {
+  "FocalLengthIn35mmFilm": 31,
+  "FocalLengthPx": 1444.77,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   804.99,
+   590.27
+  ]
+ },
+ "units/u_e2a214/IMG_3225.jpg": {
+  "FocalLengthIn35mmFilm": 29,
+  "FocalLengthPx": 1345.14,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   800.24,
+   593.85
+  ]
+ },
+ "units/u_e2a214/IMG_3226.jpg": {
+  "FocalLengthIn35mmFilm": 28,
+  "FocalLengthPx": 1274.58,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   806.3,
+   596.51
+  ]
+ },
+ "units/u_e2a214/IMG_3227.jpg": {
+  "FocalLengthIn35mmFilm": 28,
+  "FocalLengthPx": 1273.8,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   801.33,
+   601.01
+  ]
+ },
+ "units/u_e2a214/IMG_3228.jpg": {
+  "FocalLengthIn35mmFilm": 30,
+  "FocalLengthPx": 1385.92,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   791.6,
+   602.44
+  ]
+ },
+ "units/u_e2a214/IMG_3229.jpg": {
+  "FocalLengthIn35mmFilm": 31,
+  "FocalLengthPx": 1426.66,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   794.73,
+   608.96
+  ]
+ },
+ "units/u_e2e905/IMG_3162.jpg": {
+  "FocalLengthIn35mmFilm": 28,
+  "FocalLengthPx": 1315.79,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   808.33,
+   598.79
+  ]
+ },
+ "units/u_e2e905/IMG_3163.jpg": {
+  "FocalLengthIn35mmFilm": 27,
+  "FocalLengthPx": 1239.27,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   796.25,
+   590.65
+  ]
+ },
+ "units/u_e2e905/IMG_3164.jpg": {
+  "FocalLengthIn35mmFilm": 31,
+  "FocalLengthPx": 1428.59,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   798.67,
+   590.47
+  ]
+ },
+ "units/u_e2e905/IMG_3165.jpg": {
+  "FocalLengthIn35mmFilm": 26,
+  "FocalLengthPx": 1187.23,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   797.0,
+   601.38
+  ]
+ },
+ "units/u_e2e905/IMG_3166.jpg": {
+  "FocalLengthIn35mmFilm": 28,
+  "FocalLengthPx": 1315.26,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   807.8,
+   604.54
+  ]
+ },
+ "units/u_eee38d/IMG_3247.jpg": {
+  "FocalLengthIn35mmFilm": 31,
+  "FocalLengthPx": 1418.86,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   793.89,
+   609.45
+  ]
+ },
+ "units/u_eee38d/IMG_3248.jpg": {
+  "FocalLengthIn35mmFilm": 28,
+  "FocalLengthPx": 1297.19,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   795.38,
+   598.34
+  ]
+ },
+ "units/u_eee38d/IMG_3249.jpg": {
+  "FocalLengthIn35mmFilm": 32,
+  "FocalLengthPx": 1456.87,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   795.17,
+   593.13
+  ]
+ },
+ "units/u_eee38d/IMG_3250.jpg": {
+  "FocalLengthIn35mmFilm": 31,
+  "FocalLengthPx": 1443.1,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   802.99,
+   592.09
+  ]
+ },
+ "units/u_eee38d/IMG_3251.jpg": {
+  "FocalLengthIn35mmFilm": 27,
+  "FocalLengthPx": 1251.71,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   791.95,
+   606.26
+  ]
+ },
+ "units/u_eee38d/IMG_3252.jpg": {
+  "FocalLengthIn35mmFilm": 28,
+  "FocalLengthPx": 1309.33,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   790.66,
+   598.77
+  ]
+ },
+ "units/u_fcf4c6/IMG_3107.jpg": {
+  "FocalLengthIn35mmFilm": 26,
+  "FocalLengthPx": 1206.49,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   803.77,
+   598.7
+  ]
+ },
+ "units/u_fcf4c6/IMG_3108.jpg": {
+  "FocalLengthIn35mmFilm": 31,
+  "FocalLengthPx": 1453.84,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   792.54,
+   602.53
+  ]
+ },
+ "units/u_fcf4c6/IMG_3109.jpg": {
+  "FocalLengthIn35mmFilm": 30,
+  "FocalLengthPx": 1394.01,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   809.06,
+   602.1
+  ]
+ },
+ "units/u_fcf4c6/IMG_3110.jpg": {
+  "FocalLengthIn35mmFilm": 27,
+  "FocalLengthPx": 1255.51,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   801.18,
+   593.87
+  ]
+ },
+ "units/u_fcf4c6/IMG_3111.jpg": {
+  "FocalLengthIn35mmFilm": 29,
+  "FocalLengthPx": 1362.07,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   797.29,
+   592.46
+  ]
+ },
+ "units/u_fcf4c6/IMG_3112.jpg": {
+  "FocalLengthIn35mmFilm": 32,
+  "FocalLengthPx": 1478.98,
+  "ImageSize": [
+   1600,
+   1200
+  ],
+  "PrincipalPoint": [
+   804.06,
+   606.0
+  ]
+ }
+}

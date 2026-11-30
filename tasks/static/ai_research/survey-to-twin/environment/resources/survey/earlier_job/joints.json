@@ -1,0 +1,46 @@
+[
+ {
+  "name": "drawer0_slide",
+  "type": "prismatic",
+  "child": "drawer0_front",
+  "children": [
+   "drawer0_front",
+   "drawer0_knob",
+   "drawer0_box"
+  ],
+  "axis": [
+   0.0,
+   1.0,
+   0.0
+  ],
+  "origin": [
+   0.0,
+   0.38,
+   0.122
+  ],
+  "lower": 0.0,
+  "upper": 0.28
+ },
+ {
+  "name": "drawer1_slide",
+  "type": "prismatic",
+  "child": "drawer1_front",
+  "children": [
+   "drawer1_front",
+   "drawer1_knob",
+   "drawer1_box"
+  ],
+  "axis": [
+   0.0,
+   1.0,
+   0.0
+  ],
+  "origin": [
+   0.0,
+   0.38,
+   0.342
+  ],
+  "lower": 0.0,
+  "upper": 0.28
+ }
+]

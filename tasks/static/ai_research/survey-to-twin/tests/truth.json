@@ -1,0 +1,6396 @@
+{
+ "A": [
+  {
+   "depth": 0.56,
+   "family": "base_cabinet",
+   "id": "A01",
+   "joints": [
+    {
+     "axis": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "front_centre": [
+      0.0,
+      0.546,
+      0.388
+     ],
+     "name": "door0_hinge",
+     "origin": [
+      -0.234,
+      0.532,
+      0.069
+     ],
+     "type": "revolute",
+     "upper": 2.11185
+    },
+    {
+     "axis": [
+      0.0,
+      1.0,
+      0.0
+     ],
+     "front_centre": [
+      0.0,
+      0.546,
+      0.794
+     ],
+     "name": "drawer0_slide",
+     "origin": [
+      0.0,
+      0.532,
+      0.709
+     ],
+     "type": "prismatic",
+     "upper": 0.4816
+    }
+   ],
+   "params": {
+    "depth": 0.56,
+    "height": 0.88,
+    "width": 0.47
+   },
+   "signature": {
+    "back_panel": true,
+    "bar_edge": [
+     0.074,
+     0.0
+    ],
+    "bar_length": 0.252,
+    "bar_position": [
+     {
+      "cls": "top",
+      "offset": 0.088,
+      "orient": "v"
+     },
+     {
+      "cls": "middle",
+      "offset": 0.794,
+      "orient": "h"
+     }
+    ],
+    "bbox": [
+     -0.235,
+     0.0,
+     0.0,
+     0.235,
+     0.595,
+     0.88
+    ],
+    "carcass_boxes": 4,
+    "door_count": 1,
+    "drawer_boxes": true,
+    "drawer_front_count": 1,
+    "drawer_front_h": 0.17,
+    "front_thickness": 0.028,
+    "fronts": [
+     {
+      "bar": {
+       "cls": "top",
+       "edge": 0.074,
+       "offset": 0.088,
+       "orient": "v",
+       "side": 1
+      },
+      "rect": [
+       -0.234,
+       0.234,
+       0.069,
+       0.707
+      ],
+      "thick": 0.028,
+      "type": "door"
+     },
+     {
+      "bar": {
+       "cls": "middle",
+       "edge": 0.0,
+       "offset": 0.794,
+       "orient": "h",
+       "side": 0
+      },
+      "rect": [
+       -0.234,
+       0.234,
+       0.709,
+       0.879
+      ],
+      "thick": 0.028,
+      "type": "drawer_front"
+     }
+    ],
+    "handle_side": [
+     1,
+     0
+    ],
+    "panel_thickness": 0.029,
+    "plinth_height": 0.068,
+    "plinth_setback": 0.123,
+    "shelf_levels": 1
+   }
+  },
+  {
+   "depth": 0.6,
+   "family": "base_cabinet",
+   "id": "A02",
+   "joints": [
+    {
+     "axis": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "front_centre": [
+      -0.23,
+      0.586,
+      0.398
+     ],
+     "name": "door0_hinge",
+     "origin": [
+      -0.459,
+      0.572,
+      0.069
+     ],
+     "type": "revolute",
+     "upper": 2.11185
+    },
+    {
+     "axis": [
+      0.0,
+      0.0,
+      -1.0
+     ],
+     "front_centre": [
+      0.23,
+      0.586,
+      0.398
+     ],
+     "name": "door1_hinge",
+     "origin": [
+      0.459,
+      0.572,
+      0.069
+     ],
+     "type": "revolute",
+     "upper": 2.11185
+    },
+    {
+     "axis": [
+      0.0,
+      1.0,
+      0.0
+     ],
+     "front_centre": [
+      0.0,
+      0.586,
+      0.814
+     ],
+     "name": "drawer0_slide",
+     "origin": [
+      0.0,
+      0.572,
+      0.729
+     ],
+     "type": "prismatic",
+     "upper": 0.516
+    }
+   ],
+   "params": {
+    "depth": 0.6,
+    "height": 0.9,
+    "width": 0.92
+   },
+   "signature": {
+    "back_panel": true,
+    "bar_edge": [
+     0.074,
+     0.074,
+     0.0
+    ],
+    "bar_length": 0.252,
+    "bar_position": [
+     {
+      "cls": "top",
+      "offset": 0.088,
+      "orient": "v"
+     },
+     {
+      "cls": "top",
+      "offset": 0.088,
+      "orient": "v"
+     },
+     {
+      "cls": "middle",
+      "offset": 0.814,
+      "orient": "h"
+     }
+    ],
+    "bbox": [
+     -0.46,
+     0.0,
+     0.0,
+     0.46,
+     0.635,
+     0.9
+    ],
+    "carcass_boxes": 4,
+    "door_count": 2,
+    "drawer_boxes": true,
+    "drawer_front_count": 1,
+    "drawer_front_h": 0.17,
+    "front_thickness": 0.028,
+    "fronts": [
+     {
+      "bar": {
+       "cls": "top",
+       "edge": 0.074,
+       "offset": 0.088,
+       "orient": "v",
+       "side": 1
+      },
+      "rect": [
+       -0.459,
+       -0.001,
+       0.069,
+       0.727
+      ],
+      "thick": 0.028,
+      "type": "door"
+     },
+     {
+      "bar": {
+       "cls": "top",
+       "edge": 0.074,
+       "offset": 0.088,
+       "orient": "v",
+       "side": -1
+      },
+      "rect": [
+       0.001,
+       0.459,
+       0.069,
+       0.727
+      ],
+      "thick": 0.028,
+      "type": "door"
+     },
+     {
+      "bar": {
+       "cls": "middle",
+       "edge": 0.0,
+       "offset": 0.814,
+       "orient": "h",
+       "side": 0
+      },
+      "rect": [
+       -0.459,
+       0.459,
+       0.729,
+       0.899
+      ],
+      "thick": 0.028,
+      "type": "drawer_front"
+     }
+    ],
+    "handle_side": [
+     1,
+     -1,
+     0
+    ],
+    "panel_thickness": 0.029,
+    "plinth_height": 0.068,
+    "plinth_setback": 0.123,
+    "shelf_levels": 1
+   }
+  },
+  {
+   "depth": 0.34,
+   "family": "wall_cabinet",
+   "id": "A03",
+   "joints": [
+    {
+     "axis": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "front_centre": [
+      0.0,
+      0.326,
+      0.33
+     ],
+     "name": "door0_hinge",
+     "origin": [
+      -0.239,
+      0.312,
+      0.001
+     ],
+     "type": "revolute",
+     "upper": 2.58309
+    }
+   ],
+   "params": {
+    "depth": 0.34,
+    "height": 0.66,
+    "width": 0.48
+   },
+   "signature": {
+    "back_panel": true,
+    "bar_edge": [
+     0.074
+    ],
+    "bar_length": 0.252,
+    "bar_position": [
+     {
+      "cls": "bottom",
+      "offset": 0.082,
+      "orient": "v"
+     }
+    ],
+    "bbox": [
+     -0.24,
+     0.0,
+     0.0,
+     0.24,
+     0.375,
+     0.66
+    ],
+    "carcass_boxes": 4,
+    "door_count": 1,
+    "flap": false,
+    "front_thickness": 0.028,
+    "fronts": [
+     {
+      "bar": {
+       "cls": "bottom",
+       "edge": 0.074,
+       "offset": 0.082,
+       "orient": "v",
+       "side": 1
+      },
+      "rect": [
+       -0.239,
+       0.239,
+       0.001,
+       0.659
+      ],
+      "thick": 0.028,
+      "type": "door"
+     }
+    ],
+    "handle_side": [
+     1
+    ],
+    "panel_thickness": 0.029,
+    "shelf_levels": 1
+   }
+  },
+  {
+   "depth": 0.33,
+   "family": "wall_cabinet",
+   "id": "A04",
+   "joints": [
+    {
+     "axis": [
+      -1.0,
+      0.0,
+      0.0
+     ],
+     "front_centre": [
+      0.0,
+      0.316,
+      0.2
+     ],
+     "name": "flap0_hinge",
+     "origin": [
+      0.0,
+      0.302,
+      0.001
+     ],
+     "type": "revolute",
+     "upper": 1.72788
+    }
+   ],
+   "params": {
+    "depth": 0.33,
+    "height": 0.4,
+    "width": 0.76
+   },
+   "signature": {
+    "back_panel": true,
+    "bar_edge": [
+     0.0
+    ],
+    "bar_length": 0.252,
+    "bar_position": [
+     {
+      "cls": "top",
+      "offset": 0.073,
+      "orient": "h"
+     }
+    ],
+    "bbox": [
+     -0.38,
+     0.0,
+     0.0,
+     0.38,
+     0.365,
+     0.4
+    ],
+    "carcass_boxes": 4,
+    "door_count": 0,
+    "flap": true,
+    "front_thickness": 0.028,
+    "fronts": [
+     {
+      "bar": {
+       "cls": "top",
+       "edge": 0.0,
+       "offset": 0.073,
+       "orient": "h",
+       "side": 0
+      },
+      "rect": [
+       -0.379,
+       0.379,
+       0.001,
+       0.399
+      ],
+      "thick": 0.028,
+      "type": "flap"
+     }
+    ],
+    "handle_side": [
+     0
+    ],
+    "panel_thickness": 0.029,
+    "shelf_levels": 1
+   }
+  },
+  {
+   "depth": 0.58,
+   "family": "tall_cabinet",
+   "id": "A05",
+   "joints": [
+    {
+     "axis": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "front_centre": [
+      0.0,
+      0.566,
+      0.8215
+     ],
+     "name": "door0_hinge",
+     "origin": [
+      -0.319,
+      0.552,
+      0.069
+     ],
+     "type": "revolute",
+     "upper": 1.50098
+    },
+    {
+     "axis": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "front_centre": [
+      0.0,
+      0.566,
+      1.9675
+     ],
+     "name": "door1_hinge",
+     "origin": [
+      -0.319,
+      0.552,
+      1.576
+     ],
+     "type": "revolute",
+     "upper": null
+    }
+   ],
+   "params": {
+    "depth": 0.58,
+    "height": 2.36,
+    "width": 0.64
+   },
+   "signature": {
+    "back_panel": true,
+    "bar_edge": [
+     0.074,
+     0.074
+    ],
+    "bar_length": 0.252,
+    "bar_position": [
+     {
+      "cls": "top",
+      "offset": 0.088,
+      "orient": "v"
+     },
+     {
+      "cls": "bottom",
+      "offset": 0.082,
+      "orient": "v"
+     }
+    ],
+    "bbox": [
+     -0.32,
+     0.0,
+     0.0,
+     0.32,
+     0.615,
+     2.36
+    ],
+    "carcass_boxes": 4,
+    "door_count": 2,
+    "doors_across": 1,
+    "front_thickness": 0.028,
+    "fronts": [
+     {
+      "bar": {
+       "cls": "top",
+       "edge": 0.074,
+       "offset": 0.088,
+       "orient": "v",
+       "side": 1
+      },
+      "rect": [
+       -0.319,
+       0.319,
+       0.069,
+       1.574
+      ],
+      "thick": 0.028,
+      "type": "door"
+     },
+     {
+      "bar": {
+       "cls": "bottom",
+       "edge": 0.074,
+       "offset": 0.082,
+       "orient": "v",
+       "side": 1
+      },
+      "rect": [
+       -0.319,
+       0.319,
+       1.576,
+       2.359
+      ],
+      "thick": 0.028,
+      "type": "door"
+     }
+    ],
+    "handle_side": [
+     1,
+     1
+    ],
+    "panel_thickness": 0.029,
+    "plinth_height": 0.068,
+    "plinth_setback": 0.123,
+    "shelf_levels": null,
+    "stacked_rows": 2,
+    "tall_split": 0.783
+   }
+  },
+  {
+   "depth": 0.6,
+   "family": "tall_cabinet",
+   "id": "A06",
+   "joints": [
+    {
+     "axis": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "front_centre": [
+      -0.2,
+      0.586,
+      1.059
+     ],
+     "name": "door0_hinge",
+     "origin": [
+      -0.399,
+      0.572,
+      0.069
+     ],
+     "type": "revolute",
+     "upper": 1.50098
+    },
+    {
+     "axis": [
+      0.0,
+      0.0,
+      -1.0
+     ],
+     "front_centre": [
+      0.2,
+      0.586,
+      1.059
+     ],
+     "name": "door1_hinge",
+     "origin": [
+      0.399,
+      0.572,
+      0.069
+     ],
+     "type": "revolute",
+     "upper": 1.50098
+    }
+   ],
+   "params": {
+    "depth": 0.6,
+    "height": 2.05,
+    "width": 0.8
+   },
+   "signature": {
+    "back_panel": true,
+    "bar_edge": [
+     0.074,
+     0.074
+    ],
+    "bar_length": 0.252,
+    "bar_position": [
+     {
+      "cls": "middle",
+      "offset": 0.935,
+      "orient": "v"
+     },
+     {
+      "cls": "middle",
+      "offset": 0.935,
+      "orient": "v"
+     }
+    ],
+    "bbox": [
+     -0.4,
+     0.0,
+     0.0,
+     0.4,
+     0.635,
+     2.05
+    ],
+    "carcass_boxes": 4,
+    "door_count": 2,
+    "doors_across": 2,
+    "front_thickness": 0.028,
+    "fronts": [
+     {
+      "bar": {
+       "cls": "middle",
+       "edge": 0.074,
+       "offset": 0.935,
+       "orient": "v",
+       "side": 1
+      },
+      "rect": [
+       -0.399,
+       -0.001,
+       0.069,
+       2.049
+      ],
+      "thick": 0.028,
+      "type": "door"
+     },
+     {
+      "bar": {
+       "cls": "middle",
+       "edge": 0.074,
+       "offset": 0.935,
+       "orient": "v",
+       "side": -1
+      },
+      "rect": [
+       0.001,
+       0.399,
+       0.069,
+       2.049
+      ],
+      "thick": 0.028,
+      "type": "door"
+     }
+    ],
+    "handle_side": [
+     1,
+     -1
+    ],
+    "panel_thickness": 0.029,
+    "plinth_height": 0.068,
+    "plinth_setback": 0.123,
+    "shelf_levels": 3,
+    "stacked_rows": 1,
+    "tall_split": null
+   }
+  }
+ ],
+ "F": [
+  {
+   "depth": 0.57,
+   "family": "base_cabinet",
+   "id": "F01",
+   "joints": [
+    {
+     "axis": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "front_centre": [
+      0.0,
+      0.556,
+      0.424
+     ],
+     "name": "door0_hinge",
+     "origin": [
+      -0.3265,
+      0.542,
+      0.069
+     ],
+     "type": "revolute",
+     "upper": 2.11185
+    }
+   ],
+   "params": {
+    "depth": 0.57,
+    "height": 0.78,
+    "width": 0.655
+   },
+   "signature": {
+    "back_panel": true,
+    "bar_edge": [
+     0.074
+    ],
+    "bar_length": 0.252,
+    "bar_position": [
+     {
+      "cls": "top",
+      "offset": 0.088,
+      "orient": "v"
+     }
+    ],
+    "bbox": [
+     -0.3275,
+     0.0,
+     0.0,
+     0.3275,
+     0.605,
+     0.78
+    ],
+    "carcass_boxes": 4,
+    "door_count": 1,
+    "drawer_boxes": null,
+    "drawer_front_count": 0,
+    "drawer_front_h": null,
+    "front_thickness": 0.028,
+    "fronts": [
+     {
+      "bar": {
+       "cls": "top",
+       "edge": 0.074,
+       "offset": 0.088,
+       "orient": "v",
+       "side": 1
+      },
+      "rect": [
+       -0.3265,
+       0.3265,
+       0.069,
+       0.779
+      ],
+      "thick": 0.028,
+      "type": "door"
+     }
+    ],
+    "handle_side": [
+     1
+    ],
+    "panel_thickness": 0.029,
+    "plinth_height": 0.068,
+    "plinth_setback": 0.123,
+    "shelf_levels": 1
+   }
+  },
+  {
+   "depth": 0.6,
+   "family": "base_cabinet",
+   "id": "F02",
+   "joints": [
+    {
+     "axis": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "front_centre": [
+      -0.17925,
+      0.586,
+      0.3705
+     ],
+     "name": "door0_hinge",
+     "origin": [
+      -0.3575,
+      0.572,
+      0.069
+     ],
+     "type": "revolute",
+     "upper": 2.11185
+    },
+    {
+     "axis": [
+      0.0,
+      0.0,
+      -1.0
+     ],
+     "front_centre": [
+      0.17925,
+      0.586,
+      0.3705
+     ],
+     "name": "door1_hinge",
+     "origin": [
+      0.3575,
+      0.572,
+      0.069
+     ],
+     "type": "revolute",
+     "upper": 2.11185
+    },
+    {
+     "axis": [
+      0.0,
+      1.0,
+      0.0
+     ],
+     "front_centre": [
+      0.0,
+      0.586,
+      0.759
+     ],
+     "name": "drawer0_slide",
+     "origin": [
+      0.0,
+      0.572,
+      0.674
+     ],
+     "type": "prismatic",
+     "upper": 0.516
+    }
+   ],
+   "params": {
+    "depth": 0.6,
+    "height": 0.845,
+    "width": 0.717
+   },
+   "signature": {
+    "back_panel": true,
+    "bar_edge": [
+     0.074,
+     0.074,
+     0.0
+    ],
+    "bar_length": 0.252,
+    "bar_position": [
+     {
+      "cls": "top",
+      "offset": 0.088,
+      "orient": "v"
+     },
+     {
+      "cls": "top",
+      "offset": 0.088,
+      "orient": "v"
+     },
+     {
+      "cls": "middle",
+      "offset": 0.759,
+      "orient": "h"
+     }
+    ],
+    "bbox": [
+     -0.3585,
+     0.0,
+     0.0,
+     0.3585,
+     0.635,
+     0.845
+    ],
+    "carcass_boxes": 4,
+    "door_count": 2,
+    "drawer_boxes": true,
+    "drawer_front_count": 1,
+    "drawer_front_h": 0.17,
+    "front_thickness": 0.028,
+    "fronts": [
+     {
+      "bar": {
+       "cls": "top",
+       "edge": 0.074,
+       "offset": 0.088,
+       "orient": "v",
+       "side": 1
+      },
+      "rect": [
+       -0.3575,
+       -0.001,
+       0.069,
+       0.672
+      ],
+      "thick": 0.028,
+      "type": "door"
+     },
+     {
+      "bar": {
+       "cls": "top",
+       "edge": 0.074,
+       "offset": 0.088,
+       "orient": "v",
+       "side": -1
+      },
+      "rect": [
+       0.001,
+       0.3575,
+       0.069,
+       0.672
+      ],
+      "thick": 0.028,
+      "type": "door"
+     },
+     {
+      "bar": {
+       "cls": "middle",
+       "edge": 0.0,
+       "offset": 0.759,
+       "orient": "h",
+       "side": 0
+      },
+      "rect": [
+       -0.3575,
+       0.3575,
+       0.674,
+       0.844
+      ],
+      "thick": 0.028,
+      "type": "drawer_front"
+     }
+    ],
+    "handle_side": [
+     1,
+     -1,
+     0
+    ],
+    "panel_thickness": 0.029,
+    "plinth_height": 0.068,
+    "plinth_setback": 0.123,
+    "shelf_levels": 1
+   }
+  },
+  {
+   "depth": 0.56,
+   "family": "base_cabinet",
+   "id": "F03",
+   "joints": [
+    {
+     "axis": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "front_centre": [
+      -0.2,
+      0.546,
+      0.388
+     ],
+     "name": "door0_hinge",
+     "origin": [
+      -0.399,
+      0.532,
+      0.069
+     ],
+     "type": "revolute",
+     "upper": 2.11185
+    },
+    {
+     "axis": [
+      0.0,
+      0.0,
+      -1.0
+     ],
+     "front_centre": [
+      0.2,
+      0.546,
+      0.388
+     ],
+     "name": "door1_hinge",
+     "origin": [
+      0.399,
+      0.532,
+      0.069
+     ],
+     "type": "revolute",
+     "upper": 2.11185
+    },
+    {
+     "axis": [
+      0.0,
+      1.0,
+      0.0
+     ],
+     "front_centre": [
+      0.0,
+      0.546,
+      0.794
+     ],
+     "name": "drawer0_slide",
+     "origin": [
+      0.0,
+      0.532,
+      0.709
+     ],
+     "type": "prismatic",
+     "upper": 0.4816
+    }
+   ],
+   "params": {
+    "depth": 0.56,
+    "height": 0.88,
+    "width": 0.8
+   },
+   "signature": {
+    "back_panel": true,
+    "bar_edge": [
+     0.074,
+     0.074,
+     0.0
+    ],
+    "bar_length": 0.252,
+    "bar_position": [
+     {
+      "cls": "top",
+      "offset": 0.088,
+      "orient": "v"
+     },
+     {
+      "cls": "top",
+      "offset": 0.088,
+      "orient": "v"
+     },
+     {
+      "cls": "middle",
+      "offset": 0.794,
+      "orient": "h"
+     }
+    ],
+    "bbox": [
+     -0.4,
+     0.0,
+     0.0,
+     0.4,
+     0.595,
+     0.88
+    ],
+    "carcass_boxes": 4,
+    "door_count": 2,
+    "drawer_boxes": true,
+    "drawer_front_count": 1,
+    "drawer_front_h": 0.17,
+    "front_thickness": 0.028,
+    "fronts": [
+     {
+      "bar": {
+       "cls": "top",
+       "edge": 0.074,
+       "offset": 0.088,
+       "orient": "v",
+       "side": 1
+      },
+      "rect": [
+       -0.399,
+       -0.001,
+       0.069,
+       0.707
+      ],
+      "thick": 0.028,
+      "type": "door"
+     },
+     {
+      "bar": {
+       "cls": "top",
+       "edge": 0.074,
+       "offset": 0.088,
+       "orient": "v",
+       "side": -1
+      },
+      "rect": [
+       0.001,
+       0.399,
+       0.069,
+       0.707
+      ],
+      "thick": 0.028,
+      "type": "door"
+     },
+     {
+      "bar": {
+       "cls": "middle",
+       "edge": 0.0,
+       "offset": 0.794,
+       "orient": "h",
+       "side": 0
+      },
+      "rect": [
+       -0.399,
+       0.399,
+       0.709,
+       0.879
+      ],
+      "thick": 0.028,
+      "type": "drawer_front"
+     }
+    ],
+    "handle_side": [
+     1,
+     -1,
+     0
+    ],
+    "panel_thickness": 0.029,
+    "plinth_height": 0.068,
+    "plinth_setback": 0.123,
+    "shelf_levels": 1
+   }
+  },
+  {
+   "depth": 0.5,
+   "family": "base_cabinet",
+   "id": "F04",
+   "joints": [
+    {
+     "axis": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "front_centre": [
+      0.0,
+      0.486,
+      0.394
+     ],
+     "name": "door0_hinge",
+     "origin": [
+      -0.224,
+      0.472,
+      0.069
+     ],
+     "type": "revolute",
+     "upper": 2.11185
+    }
+   ],
+   "params": {
+    "depth": 0.5,
+    "height": 0.72,
+    "width": 0.45
+   },
+   "signature": {
+    "back_panel": true,
+    "bar_edge": [
+     0.074
+    ],
+    "bar_length": 0.252,
+    "bar_position": [
+     {
+      "cls": "top",
+      "offset": 0.088,
+      "orient": "v"
+     }
+    ],
+    "bbox": [
+     -0.225,
+     0.0,
+     0.0,
+     0.225,
+     0.535,
+     0.72
+    ],
+    "carcass_boxes": 4,
+    "door_count": 1,
+    "drawer_boxes": null,
+    "drawer_front_count": 0,
+    "drawer_front_h": null,
+    "front_thickness": 0.028,
+    "fronts": [
+     {
+      "bar": {
+       "cls": "top",
+       "edge": 0.074,
+       "offset": 0.088,
+       "orient": "v",
+       "side": 1
+      },
+      "rect": [
+       -0.224,
+       0.224,
+       0.069,
+       0.719
+      ],
+      "thick": 0.028,
+      "type": "door"
+     }
+    ],
+    "handle_side": [
+     1
+    ],
+    "panel_thickness": 0.029,
+    "plinth_height": 0.068,
+    "plinth_setback": 0.123,
+    "shelf_levels": 1
+   }
+  },
+  {
+   "depth": 0.33,
+   "family": "wall_cabinet",
+   "id": "F05",
+   "joints": [
+    {
+     "axis": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "front_centre": [
+      0.0,
+      0.316,
+      0.2325
+     ],
+     "name": "door0_hinge",
+     "origin": [
+      -0.2575,
+      0.302,
+      0.001
+     ],
+     "type": "revolute",
+     "upper": 2.58309
+    }
+   ],
+   "params": {
+    "depth": 0.33,
+    "height": 0.465,
+    "width": 0.517
+   },
+   "signature": {
+    "back_panel": true,
+    "bar_edge": [
+     0.074
+    ],
+    "bar_length": 0.252,
+    "bar_position": [
+     {
+      "cls": "bottom",
+      "offset": 0.082,
+      "orient": "v"
+     }
+    ],
+    "bbox": [
+     -0.2585,
+     0.0,
+     0.0,
+     0.2585,
+     0.365,
+     0.465
+    ],
+    "carcass_boxes": 4,
+    "door_count": 1,
+    "flap": false,
+    "front_thickness": 0.028,
+    "fronts": [
+     {
+      "bar": {
+       "cls": "bottom",
+       "edge": 0.074,
+       "offset": 0.082,
+       "orient": "v",
+       "side": 1
+      },
+      "rect": [
+       -0.2575,
+       0.2575,
+       0.001,
+       0.464
+      ],
+      "thick": 0.028,
+      "type": "door"
+     }
+    ],
+    "handle_side": [
+     1
+    ],
+    "panel_thickness": 0.029,
+    "shelf_levels": 1
+   }
+  },
+  {
+   "depth": 0.35,
+   "family": "wall_cabinet",
+   "id": "F06",
+   "joints": [
+    {
+     "axis": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "front_centre": [
+      -0.145,
+      0.336,
+      0.35
+     ],
+     "name": "door0_hinge",
+     "origin": [
+      -0.289,
+      0.322,
+      0.001
+     ],
+     "type": "revolute",
+     "upper": 2.58309
+    },
+    {
+     "axis": [
+      0.0,
+      0.0,
+      -1.0
+     ],
+     "front_centre": [
+      0.145,
+      0.336,
+      0.35
+     ],
+     "name": "door1_hinge",
+     "origin": [
+      0.289,
+      0.322,
+      0.001
+     ],
+     "type": "revolute",
+     "upper": 2.58309
+    }
+   ],
+   "params": {
+    "depth": 0.35,
+    "height": 0.7,
+    "width": 0.58
+   },
+   "signature": {
+    "back_panel": true,
+    "bar_edge": [
+     0.074,
+     0.074
+    ],
+    "bar_length": 0.252,
+    "bar_position": [
+     {
+      "cls": "bottom",
+      "offset": 0.082,
+      "orient": "v"
+     },
+     {
+      "cls": "bottom",
+      "offset": 0.082,
+      "orient": "v"
+     }
+    ],
+    "bbox": [
+     -0.29,
+     0.0,
+     0.0,
+     0.29,
+     0.385,
+     0.7
+    ],
+    "carcass_boxes": 4,
+    "door_count": 2,
+    "flap": false,
+    "front_thickness": 0.028,
+    "fronts": [
+     {
+      "bar": {
+       "cls": "bottom",
+       "edge": 0.074,
+       "offset": 0.082,
+       "orient": "v",
+       "side": 1
+      },
+      "rect": [
+       -0.289,
+       -0.001,
+       0.001,
+       0.699
+      ],
+      "thick": 0.028,
+      "type": "door"
+     },
+     {
+      "bar": {
+       "cls": "bottom",
+       "edge": 0.074,
+       "offset": 0.082,
+       "orient": "v",
+       "side": -1
+      },
+      "rect": [
+       0.001,
+       0.289,
+       0.001,
+       0.699
+      ],
+      "thick": 0.028,
+      "type": "door"
+     }
+    ],
+    "handle_side": [
+     1,
+     -1
+    ],
+    "panel_thickness": 0.029,
+    "shelf_levels": 1
+   }
+  },
+  {
+   "depth": 0.32,
+   "family": "wall_cabinet",
+   "id": "F07",
+   "joints": [
+    {
+     "axis": [
+      -1.0,
+      0.0,
+      0.0
+     ],
+     "front_centre": [
+      0.0,
+      0.306,
+      0.2015
+     ],
+     "name": "flap0_hinge",
+     "origin": [
+      0.0,
+      0.292,
+      0.001
+     ],
+     "type": "revolute",
+     "upper": 1.72788
+    }
+   ],
+   "params": {
+    "depth": 0.32,
+    "height": 0.403,
+    "width": 0.42
+   },
+   "signature": {
+    "back_panel": true,
+    "bar_edge": [
+     0.0
+    ],
+    "bar_length": 0.252,
+    "bar_position": [
+     {
+      "cls": "top",
+      "offset": 0.073,
+      "orient": "h"
+     }
+    ],
+    "bbox": [
+     -0.21,
+     0.0,
+     0.0,
+     0.21,
+     0.355,
+     0.403
+    ],
+    "carcass_boxes": 4,
+    "door_count": 0,
+    "flap": true,
+    "front_thickness": 0.028,
+    "fronts": [
+     {
+      "bar": {
+       "cls": "top",
+       "edge": 0.0,
+       "offset": 0.073,
+       "orient": "h",
+       "side": 0
+      },
+      "rect": [
+       -0.209,
+       0.209,
+       0.001,
+       0.402
+      ],
+      "thick": 0.028,
+      "type": "flap"
+     }
+    ],
+    "handle_side": [
+     0
+    ],
+    "panel_thickness": 0.029,
+    "shelf_levels": 1
+   }
+  },
+  {
+   "depth": 0.33,
+   "family": "wall_cabinet",
+   "id": "F08",
+   "joints": [
+    {
+     "axis": [
+      -1.0,
+      0.0,
+      0.0
+     ],
+     "front_centre": [
+      0.0,
+      0.316,
+      0.18
+     ],
+     "name": "flap0_hinge",
+     "origin": [
+      0.0,
+      0.302,
+      0.001
+     ],
+     "type": "revolute",
+     "upper": 1.72788
+    }
+   ],
+   "params": {
+    "depth": 0.33,
+    "height": 0.36,
+    "width": 0.8
+   },
+   "signature": {
+    "back_panel": true,
+    "bar_edge": [
+     0.0
+    ],
+    "bar_length": 0.252,
+    "bar_position": [
+     {
+      "cls": "top",
+      "offset": 0.073,
+      "orient": "h"
+     }
+    ],
+    "bbox": [
+     -0.4,
+     0.0,
+     0.0,
+     0.4,
+     0.365,
+     0.36
+    ],
+    "carcass_boxes": 4,
+    "door_count": 0,
+    "flap": true,
+    "front_thickness": 0.028,
+    "fronts": [
+     {
+      "bar": {
+       "cls": "top",
+       "edge": 0.0,
+       "offset": 0.073,
+       "orient": "h",
+       "side": 0
+      },
+      "rect": [
+       -0.399,
+       0.399,
+       0.001,
+       0.359
+      ],
+      "thick": 0.028,
+      "type": "flap"
+     }
+    ],
+    "handle_side": [
+     0
+    ],
+    "panel_thickness": 0.029,
+    "shelf_levels": 1
+   }
+  },
+  {
+   "depth": 0.58,
+   "family": "tall_cabinet",
+   "id": "F09",
+   "joints": [
+    {
+     "axis": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "front_centre": [
+      0.0,
+      0.566,
+      1.084
+     ],
+     "name": "door0_hinge",
+     "origin": [
+      -0.3395,
+      0.552,
+      0.069
+     ],
+     "type": "revolute",
+     "upper": 1.50098
+    }
+   ],
+   "params": {
+    "depth": 0.58,
+    "height": 2.1,
+    "width": 0.681
+   },
+   "signature": {
+    "back_panel": true,
+    "bar_edge": [
+     0.074
+    ],
+    "bar_length": 0.252,
+    "bar_position": [
+     {
+      "cls": "middle",
+      "offset": 0.935,
+      "orient": "v"
+     }
+    ],
+    "bbox": [
+     -0.3405,
+     0.0,
+     0.0,
+     0.3405,
+     0.615,
+     2.1
+    ],
+    "carcass_boxes": 4,
+    "door_count": 1,
+    "doors_across": 1,
+    "front_thickness": 0.028,
+    "fronts": [
+     {
+      "bar": {
+       "cls": "middle",
+       "edge": 0.074,
+       "offset": 0.935,
+       "orient": "v",
+       "side": 1
+      },
+      "rect": [
+       -0.3395,
+       0.3395,
+       0.069,
+       2.099
+      ],
+      "thick": 0.028,
+      "type": "door"
+     }
+    ],
+    "handle_side": [
+     1
+    ],
+    "panel_thickness": 0.029,
+    "plinth_height": 0.068,
+    "plinth_setback": 0.123,
+    "shelf_levels": 3,
+    "stacked_rows": 1,
+    "tall_split": null
+   }
+  },
+  {
+   "depth": 0.6,
+   "family": "tall_cabinet",
+   "id": "F10",
+   "joints": [
+    {
+     "axis": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "front_centre": [
+      -0.186,
+      0.586,
+      0.788
+     ],
+     "name": "door0_hinge",
+     "origin": [
+      -0.371,
+      0.572,
+      0.069
+     ],
+     "type": "revolute",
+     "upper": 1.50098
+    },
+    {
+     "axis": [
+      0.0,
+      0.0,
+      -1.0
+     ],
+     "front_centre": [
+      0.186,
+      0.586,
+      0.788
+     ],
+     "name": "door1_hinge",
+     "origin": [
+      0.371,
+      0.572,
+      0.069
+     ],
+     "type": "revolute",
+     "upper": 1.50098
+    },
+    {
+     "axis": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "front_centre": [
+      -0.186,
+      0.586,
+      1.9005
+     ],
+     "name": "door2_hinge",
+     "origin": [
+      -0.371,
+      0.572,
+      1.509
+     ],
+     "type": "revolute",
+     "upper": null
+    },
+    {
+     "axis": [
+      0.0,
+      0.0,
+      -1.0
+     ],
+     "front_centre": [
+      0.186,
+      0.586,
+      1.9005
+     ],
+     "name": "door3_hinge",
+     "origin": [
+      0.371,
+      0.572,
+      1.509
+     ],
+     "type": "revolute",
+     "upper": null
+    }
+   ],
+   "params": {
+    "depth": 0.6,
+    "height": 2.293,
+    "width": 0.744
+   },
+   "signature": {
+    "back_panel": true,
+    "bar_edge": [
+     0.074,
+     0.074,
+     0.074,
+     0.074
+    ],
+    "bar_length": 0.252,
+    "bar_position": [
+     {
+      "cls": "top",
+      "offset": 0.088,
+      "orient": "v"
+     },
+     {
+      "cls": "top",
+      "offset": 0.088,
+      "orient": "v"
+     },
+     {
+      "cls": "bottom",
+      "offset": 0.082,
+      "orient": "v"
+     },
+     {
+      "cls": "bottom",
+      "offset": 0.082,
+      "orient": "v"
+     }
+    ],
+    "bbox": [
+     -0.372,
+     0.0,
+     0.0,
+     0.372,
+     0.635,
+     2.293
+    ],
+    "carcass_boxes": 4,
+    "door_count": 4,
+    "doors_across": 2,
+    "front_thickness": 0.028,
+    "fronts": [
+     {
+      "bar": {
+       "cls": "top",
+       "edge": 0.074,
+       "offset": 0.088,
+       "orient": "v",
+       "side": 1
+      },
+      "rect": [
+       -0.371,
+       -0.001,
+       0.069,
+       1.507
+      ],
+      "thick": 0.028,
+      "type": "door"
+     },
+     {
+      "bar": {
+       "cls": "top",
+       "edge": 0.074,
+       "offset": 0.088,
+       "orient": "v",
+       "side": -1
+      },
+      "rect": [
+       0.001,
+       0.371,
+       0.069,
+       1.507
+      ],
+      "thick": 0.028,
+      "type": "door"
+     },
+     {
+      "bar": {
+       "cls": "bottom",
+       "edge": 0.074,
+       "offset": 0.082,
+       "orient": "v",
+       "side": 1
+      },
+      "rect": [
+       -0.371,
+       -0.001,
+       1.509,
+       2.292
+      ],
+      "thick": 0.028,
+      "type": "door"
+     },
+     {
+      "bar": {
+       "cls": "bottom",
+       "edge": 0.074,
+       "offset": 0.082,
+       "orient": "v",
+       "side": -1
+      },
+      "rect": [
+       0.001,
+       0.371,
+       1.509,
+       2.292
+      ],
+      "thick": 0.028,
+      "type": "door"
+     }
+    ],
+    "handle_side": [
+     1,
+     -1,
+     1,
+     -1
+    ],
+    "panel_thickness": 0.029,
+    "plinth_height": 0.068,
+    "plinth_setback": 0.123,
+    "shelf_levels": null,
+    "stacked_rows": 2,
+    "tall_split": 0.783
+   }
+  },
+  {
+   "depth": 0.56,
+   "family": "tall_cabinet",
+   "id": "F11",
+   "joints": [
+    {
+     "axis": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "front_centre": [
+      -0.1925,
+      0.546,
+      0.8665
+     ],
+     "name": "door0_hinge",
+     "origin": [
+      -0.384,
+      0.532,
+      0.069
+     ],
+     "type": "revolute",
+     "upper": 1.50098
+    },
+    {
+     "axis": [
+      0.0,
+      0.0,
+      -1.0
+     ],
+     "front_centre": [
+      0.1925,
+      0.546,
+      0.8665
+     ],
+     "name": "door1_hinge",
+     "origin": [
+      0.384,
+      0.532,
+      0.069
+     ],
+     "type": "revolute",
+     "upper": 1.50098
+    },
+    {
+     "axis": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "front_centre": [
+      -0.1925,
+      0.546,
+      2.0575
+     ],
+     "name": "door2_hinge",
+     "origin": [
+      -0.384,
+      0.532,
+      1.666
+     ],
+     "type": "revolute",
+     "upper": null
+    },
+    {
+     "axis": [
+      0.0,
+      0.0,
+      -1.0
+     ],
+     "front_centre": [
+      0.1925,
+      0.546,
+      2.0575
+     ],
+     "name": "door3_hinge",
+     "origin": [
+      0.384,
+      0.532,
+      1.666
+     ],
+     "type": "revolute",
+     "upper": null
+    }
+   ],
+   "params": {
+    "depth": 0.56,
+    "height": 2.45,
+    "width": 0.77
+   },
+   "signature": {
+    "back_panel": true,
+    "bar_edge": [
+     0.074,
+     0.074,
+     0.074,
+     0.074
+    ],
+    "bar_length": 0.252,
+    "bar_position": [
+     {
+      "cls": "top",
+      "offset": 0.088,
+      "orient": "v"
+     },
+     {
+      "cls": "top",
+      "offset": 0.088,
+      "orient": "v"
+     },
+     {
+      "cls": "bottom",
+      "offset": 0.082,
+      "orient": "v"
+     },
+     {
+      "cls": "bottom",
+      "offset": 0.082,
+      "orient": "v"
+     }
+    ],
+    "bbox": [
+     -0.385,
+     0.0,
+     0.0,
+     0.385,
+     0.595,
+     2.45
+    ],
+    "carcass_boxes": 4,
+    "door_count": 4,
+    "doors_across": 2,
+    "front_thickness": 0.028,
+    "fronts": [
+     {
+      "bar": {
+       "cls": "top",
+       "edge": 0.074,
+       "offset": 0.088,
+       "orient": "v",
+       "side": 1
+      },
+      "rect": [
+       -0.384,
+       -0.001,
+       0.069,
+       1.664
+      ],
+      "thick": 0.028,
+      "type": "door"
+     },
+     {
+      "bar": {
+       "cls": "top",
+       "edge": 0.074,
+       "offset": 0.088,
+       "orient": "v",
+       "side": -1
+      },
+      "rect": [
+       0.001,
+       0.384,
+       0.069,
+       1.664
+      ],
+      "thick": 0.028,
+      "type": "door"
+     },
+     {
+      "bar": {
+       "cls": "bottom",
+       "edge": 0.074,
+       "offset": 0.082,
+       "orient": "v",
+       "side": 1
+      },
+      "rect": [
+       -0.384,
+       -0.001,
+       1.666,
+       2.449
+      ],
+      "thick": 0.028,
+      "type": "door"
+     },
+     {
+      "bar": {
+       "cls": "bottom",
+       "edge": 0.074,
+       "offset": 0.082,
+       "orient": "v",
+       "side": -1
+      },
+      "rect": [
+       0.001,
+       0.384,
+       1.666,
+       2.449
+      ],
+      "thick": 0.028,
+      "type": "door"
+     }
+    ],
+    "handle_side": [
+     1,
+     -1,
+     1,
+     -1
+    ],
+    "panel_thickness": 0.029,
+    "plinth_height": 0.068,
+    "plinth_setback": 0.123,
+    "shelf_levels": null,
+    "stacked_rows": 2,
+    "tall_split": 0.783
+   }
+  },
+  {
+   "depth": 0.58,
+   "family": "tall_cabinet",
+   "id": "F12",
+   "joints": [
+    {
+     "axis": [
+      0.0,
+      0.0,
+      1.0
+     ],
+     "front_centre": [
+      0.0,
+      0.566,
+      1.149
+     ],
+     "name": "door0_hinge",
+     "origin": [
+      -0.274,
+      0.552,
+      0.069
+     ],
+     "type": "revolute",
+     "upper": 1.50098
+    }
+   ],
+   "params": {
+    "depth": 0.58,
+    "height": 2.23,
+    "width": 0.55
+   },
+   "signature": {
+    "back_panel": true,
+    "bar_edge": [
+     0.074
+    ],
+    "bar_length": 0.252,
+    "bar_position": [
+     {
+      "cls": "middle",
+      "offset": 0.935,
+      "orient": "v"
+     }
+    ],
+    "bbox": [
+     -0.275,
+     0.0,
+     0.0,
+     0.275,
+     0.615,
+     2.23
+    ],
+    "carcass_boxes": 4,
+    "door_count": 1,
+    "doors_across": 1,
+    "front_thickness": 0.028,
+    "fronts": [
+     {
+      "bar": {
+       "cls": "middle",
+       "edge": 0.074,
+       "offset": 0.935,
+       "orient": "v",
+       "side": 1
+      },
+      "rect": [
+       -0.274,
+       0.274,
+       0.069,
+       2.229
+      ],
+      "thick": 0.028,
+      "type": "door"
+     }
+    ],
+    "handle_side": [
+     1
+    ],
+    "panel_thickness": 0.029,
+    "plinth_height": 0.068,
+    "plinth_setback": 0.123,
+    "shelf_levels": 3,
+    "stacked_rows": 1,
+    "tall_split": null
+   }
+  },
+  {
+   "family": "worktop",
+   "id": "F13",
+   "params": {
+    "depth": 0.703,
+    "length": 2.788,
+    "thickness": 0.038
+   },
+   "signature": {
+    "bbox": [
+     -1.394,
+     0.0,
+     0.0,
+     1.394,
+     0.703,
+     0.156
+    ],
+    "seam": false,
+    "seam_position": null,
+    "slabs_joined": true,
+    "upstand": true,
+    "upstand_height": 0.118,
+    "upstand_place": [
+     -1.394,
+     1.394,
+     0.0,
+     0.0
+    ],
+    "upstand_t": 0.013
+   }
+  },
+  {
+   "family": "worktop",
+   "id": "F14",
+   "params": {
+    "depth": 0.642,
+    "length": 1.85,
+    "thickness": 0.028
+   },
+   "signature": {
+    "bbox": [
+     -0.925,
+     0.0,
+     0.0,
+     0.925,
+     0.642,
+     0.028
+    ],
+    "seam": false,
+    "seam_position": null,
+    "slabs_joined": true,
+    "upstand": false,
+    "upstand_height": null,
+    "upstand_place": null,
+    "upstand_t": null
+   }
+  },
+  {
+   "family": "worktop",
+   "id": "F15",
+   "params": {
+    "depth": 0.72,
+    "length": 2.85,
+    "thickness": 0.04
+   },
+   "signature": {
+    "bbox": [
+     -1.425,
+     0.0,
+     0.0,
+     1.425,
+     0.72,
+     0.158
+    ],
+    "seam": true,
+    "seam_position": 1.80975,
+    "slabs_joined": true,
+    "upstand": true,
+    "upstand_height": 0.118,
+    "upstand_place": [
+     -1.425,
+     1.425,
+     0.0,
+     0.0
+    ],
+    "upstand_t": 0.013
+   }
+  },
+  {
+   "family": "table",
+   "id": "F16",
+   "params": {
+    "height": 0.74,
+    "length": 1.01,
+    "width": 0.75
+   },
+   "signature": {
+    "base": "legs",
+    "bbox": [
+     -0.505,
+     0.0,
+     0.0,
+     0.505,
+     0.75,
+     0.74
+    ],
+    "leg_count": 4,
+    "leg_inset": 0.096,
+    "pedestal_foot": null,
+    "stretcher_span": null,
+    "stretcher_z": null,
+    "stretchers": false,
+    "support_section": 0.079,
+    "top_thickness": 0.058
+   }
+  },
+  {
+   "family": "table",
+   "id": "F17",
+   "params": {
+    "height": 0.75,
+    "length": 1.487,
+    "width": 0.88
+   },
+   "signature": {
+    "base": "legs",
+    "bbox": [
+     -0.7435,
+     0.0,
+     0.0,
+     0.7435,
+     0.88,
+     0.75
+    ],
+    "leg_count": 4,
+    "leg_inset": 0.096,
+    "pedestal_foot": null,
+    "stretcher_span": true,
+    "stretcher_z": 0.212,
+    "stretchers": true,
+    "support_section": 0.079,
+    "top_thickness": 0.058
+   }
+  },
+  {
+   "family": "table",
+   "id": "F18",
+   "params": {
+    "height": 0.73,
+    "length": 0.946,
+    "width": 0.8
+   },
+   "signature": {
+    "base": "pedestal",
+    "bbox": [
+     -0.473,
+     0.0,
+     0.0,
+     0.473,
+     0.8,
+     0.73
+    ],
+    "leg_count": 0,
+    "leg_inset": null,
+    "pedestal_foot": true,
+    "stretcher_span": null,
+    "stretcher_z": null,
+    "stretchers": false,
+    "support_section": 0.146,
+    "top_thickness": 0.058
+   }
+  },
+  {
+   "family": "chair",
+   "id": "F19",
+   "params": {
+    "back_height": 0.42,
+    "seat_height": 0.475,
+    "seat_width": 0.507
+   },
+   "signature": {
+    "back_post_base": true,
+    "back_post_count": 2,
+    "back_post_top": 0.895,
+    "back_rail_span": [
+     0.587,
+     0.895
+    ],
+    "bbox": [
+     -0.2535,
+     0.0,
+     0.0,
+     0.2535,
+     0.478,
+     0.895
+    ],
+    "chair_stretcher_span": true,
+    "chair_stretcher_z": 0.148,
+    "leg_count": 4,
+    "leg_footprint": [
+     -0.2535,
+     0.2535,
+     0.0,
+     0.478
+    ],
+    "leg_section": 0.033,
+    "seat_depth": 0.478,
+    "slat_count": 3,
+    "slat_width": 0.066,
+    "stretchers": true
+   }
+  },
+  {
+   "family": "chair",
+   "id": "F20",
+   "params": {
+    "back_height": 0.47,
+    "seat_height": 0.412,
+    "seat_width": 0.57
+   },
+   "signature": {
+    "back_post_base": true,
+    "back_post_count": 2,
+    "back_post_top": 0.882,
+    "back_rail_span": [
+     0.524,
+     0.882
+    ],
+    "bbox": [
+     -0.285,
+     0.0,
+     0.0,
+     0.285,
+     0.478,
+     0.882
+    ],
+    "chair_stretcher_span": null,
+    "chair_stretcher_z": null,
+    "leg_count": 4,
+    "leg_footprint": [
+     -0.285,
+     0.285,
+     0.0,
+     0.478
+    ],
+    "leg_section": 0.033,
+    "seat_depth": 0.478,
+    "slat_count": 4,
+    "slat_width": 0.066,
+    "stretchers": false
+   }
+  },
+  {
+   "family": "chair",
+   "id": "F21",
+   "params": {
+    "back_height": 0.4,
+    "seat_height": 0.5,
+    "seat_width": 0.48
+   },
+   "signature": {
+    "back_post_base": true,
+    "back_post_count": 2,
+    "back_post_top": 0.9,
+    "back_rail_span": [
+     0.612,
+     0.9
+    ],
+    "bbox": [
+     -0.24,
+     0.0,
+     0.0,
+     0.24,
+     0.478,
+     0.9
+    ],
+    "chair_stretcher_span": true,
+    "chair_stretcher_z": 0.148,
+    "leg_count": 4,
+    "leg_footprint": [
+     -0.24,
+     0.24,
+     0.0,
+     0.478
+    ],
+    "leg_section": 0.033,
+    "seat_depth": 0.478,
+    "slat_count": 3,
+    "slat_width": 0.066,
+    "stretchers": true
+   }
+  },
+  {
+   "family": "shelf_bookcase",
+   "id": "F22",
+   "params": {
+    "depth": 0.3,
+    "height": 1.45,
+    "width": 1.041
+   },
+   "signature": {
+    "back_panel": true,
+    "bbox": [
+     -0.5205,
+     0.0,
+     0.0,
+     0.5205,
+     0.3,
+     1.45
+    ],
+    "carcass_boxes": 4,
+    "divider": false,
+    "divider_place": null,
+    "panel_thickness": 0.029,
+    "plinth_height": 0.068,
+    "plinth_setback": 0.123,
+    "shelf_count": 3,
+    "shelf_heights": [
+     0.39,
+     0.683,
+     0.976
+    ],
+    "shelf_pitch": 0.293
+   }
+  },
+  {
+   "family": "shelf_bookcase",
+   "id": "F23",
+   "params": {
+    "depth": 0.34,
+    "height": 2.1,
+    "width": 1.104
+   },
+   "signature": {
+    "back_panel": true,
+    "bbox": [
+     -0.552,
+     0.0,
+     0.0,
+     0.552,
+     0.34,
+     2.1
+    ],
+    "carcass_boxes": 4,
+    "divider": true,
+    "divider_place": [
+     0.0,
+     0.097,
+     2.071
+    ],
+    "panel_thickness": 0.029,
+    "plinth_height": 0.068,
+    "plinth_setback": 0.123,
+    "shelf_count": 5,
+    "shelf_heights": [
+     0.39,
+     0.683,
+     0.976,
+     1.269,
+     1.562
+    ],
+    "shelf_pitch": 0.293
+   }
+  },
+  {
+   "family": "shelf_bookcase",
+   "id": "F24",
+   "params": {
+    "depth": 0.28,
+    "height": 1.1,
+    "width": 0.7
+   },
+   "signature": {
+    "back_panel": true,
+    "bbox": [
+     -0.35,
+     0.0,
+     0.0,
+     0.35,
+     0.28,
+     1.1
+    ],
+    "carcass_boxes": 4,
+    "divider": false,
+    "divider_place": null,
+    "panel_thickness": 0.029,
+    "plinth_height": 0.068,
+    "plinth_setback": 0.123,
+    "shelf_count": 2,
+    "shelf_heights": [
+     0.39,
+     0.683
+    ],
+    "shelf_pitch": 0.293
+   }
+  },
+  {
+   "family": "worktop",
+   "id": "F25",
+   "params": {
+    "depth": 0.6,
+    "length": 3.3,
+    "thickness": 0.032
+   },
+   "signature": {
+    "bbox": [
+     -1.65,
+     0.0,
+     0.0,
+     1.65,
+     0.6,
+     0.032
+    ],
+    "seam": true,
+    "seam_position": 2.0955,
+    "slabs_joined": true,
+    "upstand": false,
+    "upstand_height": null,
+    "upstand_place": null,
+    "upstand_t": null
+   }
+  }
+ ],
+ "S": {
+  "items": [
+   {
+    "class": "tall_cabinet",
+    "depth": 0.6,
+    "family": "tall_cabinet",
+    "id": "tall_1",
+    "joints": [
+     {
+      "axis": [
+       0.0,
+       0.0,
+       1.0
+      ],
+      "front_centre": [
+       0.0,
+       0.586,
+       1.134
+      ],
+      "name": "door0_hinge",
+      "origin": [
+       -0.299,
+       0.572,
+       0.069
+      ],
+      "type": "revolute",
+      "upper": 1.50098
+     }
+    ],
+    "params": {
+     "depth": 0.6,
+     "height": 2.2,
+     "width": 0.6
+    },
+    "pose": {
+     "xyz": [
+      -1.048,
+      1.448,
+      0.0
+     ],
+     "yaw": 3.14159
+    },
+    "signature": {
+     "back_panel": true,
+     "bar_edge": [
+      0.074
+     ],
+     "bar_length": 0.252,
+     "bar_position": [
+      {
+       "cls": "middle",
+       "offset": 0.935,
+       "orient": "v"
+      }
+     ],
+     "bbox": [
+      -0.3,
+      0.0,
+      0.0,
+      0.3,
+      0.635,
+      2.2
+     ],
+     "carcass_boxes": 4,
+     "door_count": 1,
+     "doors_across": 1,
+     "front_thickness": 0.028,
+     "fronts": [
+      {
+       "bar": {
+        "cls": "middle",
+        "edge": 0.074,
+        "offset": 0.935,
+        "orient": "v",
+        "side": 1
+       },
+       "rect": [
+        -0.299,
+        0.299,
+        0.069,
+        2.199
+       ],
+       "thick": 0.028,
+       "type": "door"
+      }
+     ],
+     "handle_side": [
+      1
+     ],
+     "panel_thickness": 0.029,
+     "plinth_height": 0.068,
+     "plinth_setback": 0.123,
+     "shelf_levels": 3,
+     "stacked_rows": 1,
+     "tall_split": null
+    },
+    "tol_p": {
+     "depth": 0.008,
+     "height": 0.0089,
+     "width": 0.008
+    }
+   },
+   {
+    "class": "base_cabinet",
+    "depth": 0.6,
+    "family": "base_cabinet",
+    "id": "base_1",
+    "joints": [
+     {
+      "axis": [
+       0.0,
+       0.0,
+       1.0
+      ],
+      "front_centre": [
+       0.0,
+       0.586,
+       0.383
+      ],
+      "name": "door0_hinge",
+      "origin": [
+       -0.3065,
+       0.572,
+       0.069
+      ],
+      "type": "revolute",
+      "upper": 2.11185
+     },
+     {
+      "axis": [
+       0.0,
+       1.0,
+       0.0
+      ],
+      "front_centre": [
+       0.0,
+       0.586,
+       0.784
+      ],
+      "name": "drawer0_slide",
+      "origin": [
+       0.0,
+       0.572,
+       0.699
+      ],
+      "type": "prismatic",
+      "upper": 0.516
+     }
+    ],
+    "params": {
+     "depth": 0.6,
+     "height": 0.87,
+     "width": 0.615
+    },
+    "pose": {
+     "xyz": [
+      -0.4385,
+      1.448,
+      0.0
+     ],
+     "yaw": 3.14159
+    },
+    "signature": {
+     "back_panel": true,
+     "bar_edge": [
+      0.074,
+      0.0
+     ],
+     "bar_length": 0.252,
+     "bar_position": [
+      {
+       "cls": "top",
+       "offset": 0.088,
+       "orient": "v"
+      },
+      {
+       "cls": "middle",
+       "offset": 0.784,
+       "orient": "h"
+      }
+     ],
+     "bbox": [
+      -0.3075,
+      0.0,
+      0.0,
+      0.3075,
+      0.635,
+      0.87
+     ],
+     "carcass_boxes": 4,
+     "door_count": 1,
+     "drawer_boxes": true,
+     "drawer_front_count": 1,
+     "drawer_front_h": 0.17,
+     "front_thickness": 0.028,
+     "fronts": [
+      {
+       "bar": {
+        "cls": "top",
+        "edge": 0.074,
+        "offset": 0.088,
+        "orient": "v",
+        "side": 1
+       },
+       "rect": [
+        -0.3065,
+        0.3065,
+        0.069,
+        0.697
+       ],
+       "thick": 0.028,
+       "type": "door"
+      },
+      {
+       "bar": {
+        "cls": "middle",
+        "edge": 0.0,
+        "offset": 0.784,
+        "orient": "h",
+        "side": 0
+       },
+       "rect": [
+        -0.3065,
+        0.3065,
+        0.699,
+        0.869
+       ],
+       "thick": 0.028,
+       "type": "drawer_front"
+      }
+     ],
+     "handle_side": [
+      1,
+      0
+     ],
+     "panel_thickness": 0.029,
+     "plinth_height": 0.068,
+     "plinth_setback": 0.123,
+     "shelf_levels": 1
+    },
+    "tol_p": {
+     "depth": 0.008,
+     "height": 0.008,
+     "width": 0.008
+    }
+   },
+   {
+    "class": "base_cabinet",
+    "depth": 0.6,
+    "family": "base_cabinet",
+    "id": "base_2",
+    "joints": [
+     {
+      "axis": [
+       0.0,
+       0.0,
+       1.0
+      ],
+      "front_centre": [
+       0.0,
+       0.586,
+       0.383
+      ],
+      "name": "door0_hinge",
+      "origin": [
+       -0.224,
+       0.572,
+       0.069
+      ],
+      "type": "revolute",
+      "upper": 2.11185
+     },
+     {
+      "axis": [
+       0.0,
+       1.0,
+       0.0
+      ],
+      "front_centre": [
+       0.0,
+       0.586,
+       0.784
+      ],
+      "name": "drawer0_slide",
+      "origin": [
+       0.0,
+       0.572,
+       0.699
+      ],
+      "type": "prismatic",
+      "upper": 0.516
+     }
+    ],
+    "params": {
+     "depth": 0.6,
+     "height": 0.87,
+     "width": 0.45
+    },
+    "pose": {
+     "xyz": [
+      0.096,
+      1.448,
+      0.0
+     ],
+     "yaw": 3.14159
+    },
+    "signature": {
+     "back_panel": true,
+     "bar_edge": [
+      0.074,
+      0.0
+     ],
+     "bar_length": 0.252,
+     "bar_position": [
+      {
+       "cls": "top",
+       "offset": 0.088,
+       "orient": "v"
+      },
+      {
+       "cls": "middle",
+       "offset": 0.784,
+       "orient": "h"
+      }
+     ],
+     "bbox": [
+      -0.225,
+      0.0,
+      0.0,
+      0.225,
+      0.635,
+      0.87
+     ],
+     "carcass_boxes": 4,
+     "door_count": 1,
+     "drawer_boxes": true,
+     "drawer_front_count": 1,
+     "drawer_front_h": 0.17,
+     "front_thickness": 0.028,
+     "fronts": [
+      {
+       "bar": {
+        "cls": "top",
+        "edge": 0.074,
+        "offset": 0.088,
+        "orient": "v",
+        "side": 1
+       },
+       "rect": [
+        -0.224,
+        0.224,
+        0.069,
+        0.697
+       ],
+       "thick": 0.028,
+       "type": "door"
+      },
+      {
+       "bar": {
+        "cls": "middle",
+        "edge": 0.0,
+        "offset": 0.784,
+        "orient": "h",
+        "side": 0
+       },
+       "rect": [
+        -0.224,
+        0.224,
+        0.699,
+        0.869
+       ],
+       "thick": 0.028,
+       "type": "drawer_front"
+      }
+     ],
+     "handle_side": [
+      1,
+      0
+     ],
+     "panel_thickness": 0.029,
+     "plinth_height": 0.068,
+     "plinth_setback": 0.123,
+     "shelf_levels": 1
+    },
+    "tol_p": {
+     "depth": 0.008,
+     "height": 0.0093,
+     "width": 0.008
+    }
+   },
+   {
+    "class": "base_cabinet",
+    "depth": 0.6,
+    "family": "base_cabinet",
+    "id": "base_3",
+    "joints": [
+     {
+      "axis": [
+       0.0,
+       0.0,
+       1.0
+      ],
+      "front_centre": [
+       -0.1825,
+       0.586,
+       0.383
+      ],
+      "name": "door0_hinge",
+      "origin": [
+       -0.364,
+       0.572,
+       0.069
+      ],
+      "type": "revolute",
+      "upper": 2.11185
+     },
+     {
+      "axis": [
+       0.0,
+       0.0,
+       -1.0
+      ],
+      "front_centre": [
+       0.1825,
+       0.586,
+       0.383
+      ],
+      "name": "door1_hinge",
+      "origin": [
+       0.364,
+       0.572,
+       0.069
+      ],
+      "type": "revolute",
+      "upper": 2.11185
+     },
+     {
+      "axis": [
+       0.0,
+       1.0,
+       0.0
+      ],
+      "front_centre": [
+       0.0,
+       0.586,
+       0.784
+      ],
+      "name": "drawer0_slide",
+      "origin": [
+       0.0,
+       0.572,
+       0.699
+      ],
+      "type": "prismatic",
+      "upper": 0.516
+     }
+    ],
+    "params": {
+     "depth": 0.6,
+     "height": 0.87,
+     "width": 0.73
+    },
+    "pose": {
+     "xyz": [
+      0.688,
+      1.448,
+      0.0
+     ],
+     "yaw": 3.14159
+    },
+    "signature": {
+     "back_panel": true,
+     "bar_edge": [
+      0.074,
+      0.074,
+      0.0
+     ],
+     "bar_length": 0.252,
+     "bar_position": [
+      {
+       "cls": "top",
+       "offset": 0.088,
+       "orient": "v"
+      },
+      {
+       "cls": "top",
+       "offset": 0.088,
+       "orient": "v"
+      },
+      {
+       "cls": "middle",
+       "offset": 0.784,
+       "orient": "h"
+      }
+     ],
+     "bbox": [
+      -0.365,
+      0.0,
+      0.0,
+      0.365,
+      0.635,
+      0.87
+     ],
+     "carcass_boxes": 4,
+     "door_count": 2,
+     "drawer_boxes": true,
+     "drawer_front_count": 1,
+     "drawer_front_h": 0.17,
+     "front_thickness": 0.028,
+     "fronts": [
+      {
+       "bar": {
+        "cls": "top",
+        "edge": 0.074,
+        "offset": 0.088,
+        "orient": "v",
+        "side": 1
+       },
+       "rect": [
+        -0.364,
+        -0.001,
+        0.069,
+        0.697
+       ],
+       "thick": 0.028,
+       "type": "door"
+      },
+      {
+       "bar": {
+        "cls": "top",
+        "edge": 0.074,
+        "offset": 0.088,
+        "orient": "v",
+        "side": -1
+       },
+       "rect": [
+        0.001,
+        0.364,
+        0.069,
+        0.697
+       ],
+       "thick": 0.028,
+       "type": "door"
+      },
+      {
+       "bar": {
+        "cls": "middle",
+        "edge": 0.0,
+        "offset": 0.784,
+        "orient": "h",
+        "side": 0
+       },
+       "rect": [
+        -0.364,
+        0.364,
+        0.699,
+        0.869
+       ],
+       "thick": 0.028,
+       "type": "drawer_front"
+      }
+     ],
+     "handle_side": [
+      1,
+      -1,
+      0
+     ],
+     "panel_thickness": 0.029,
+     "plinth_height": 0.068,
+     "plinth_setback": 0.123,
+     "shelf_levels": 1
+    },
+    "tol_p": {
+     "depth": 0.008,
+     "height": 0.008,
+     "width": 0.008
+    }
+   },
+   {
+    "class": "base_cabinet",
+    "depth": 0.6,
+    "family": "base_cabinet",
+    "id": "base_4",
+    "joints": [
+     {
+      "axis": [
+       0.0,
+       0.0,
+       1.0
+      ],
+      "front_centre": [
+       0.0,
+       0.586,
+       0.383
+      ],
+      "name": "door0_hinge",
+      "origin": [
+       -0.299,
+       0.572,
+       0.069
+      ],
+      "type": "revolute",
+      "upper": 2.11185
+     },
+     {
+      "axis": [
+       0.0,
+       1.0,
+       0.0
+      ],
+      "front_centre": [
+       0.0,
+       0.586,
+       0.784
+      ],
+      "name": "drawer0_slide",
+      "origin": [
+       0.0,
+       0.572,
+       0.699
+      ],
+      "type": "prismatic",
+      "upper": 0.516
+     }
+    ],
+    "params": {
+     "depth": 0.6,
+     "height": 0.87,
+     "width": 0.6
+    },
+    "pose": {
+     "xyz": [
+      1.355,
+      1.448,
+      0.0
+     ],
+     "yaw": 3.14159
+    },
+    "signature": {
+     "back_panel": true,
+     "bar_edge": [
+      0.074,
+      0.0
+     ],
+     "bar_length": 0.252,
+     "bar_position": [
+      {
+       "cls": "top",
+       "offset": 0.088,
+       "orient": "v"
+      },
+      {
+       "cls": "middle",
+       "offset": 0.784,
+       "orient": "h"
+      }
+     ],
+     "bbox": [
+      -0.3,
+      0.0,
+      0.0,
+      0.3,
+      0.635,
+      0.87
+     ],
+     "carcass_boxes": 4,
+     "door_count": 1,
+     "drawer_boxes": true,
+     "drawer_front_count": 1,
+     "drawer_front_h": 0.17,
+     "front_thickness": 0.028,
+     "fronts": [
+      {
+       "bar": {
+        "cls": "top",
+        "edge": 0.074,
+        "offset": 0.088,
+        "orient": "v",
+        "side": 1
+       },
+       "rect": [
+        -0.299,
+        0.299,
+        0.069,
+        0.697
+       ],
+       "thick": 0.028,
+       "type": "door"
+      },
+      {
+       "bar": {
+        "cls": "middle",
+        "edge": 0.0,
+        "offset": 0.784,
+        "orient": "h",
+        "side": 0
+       },
+       "rect": [
+        -0.299,
+        0.299,
+        0.699,
+        0.869
+       ],
+       "thick": 0.028,
+       "type": "drawer_front"
+      }
+     ],
+     "handle_side": [
+      1,
+      0
+     ],
+     "panel_thickness": 0.029,
+     "plinth_height": 0.068,
+     "plinth_setback": 0.123,
+     "shelf_levels": 1
+    },
+    "tol_p": {
+     "depth": 0.008,
+     "height": 0.008,
+     "width": 0.008
+    }
+   },
+   {
+    "class": "worktop",
+    "family": "worktop",
+    "id": "worktop_1",
+    "params": {
+     "depth": 0.705,
+     "length": 2.401,
+     "thickness": 0.038
+    },
+    "pose": {
+     "xyz": [
+      0.4545,
+      1.448,
+      0.87
+     ],
+     "yaw": 3.14159
+    },
+    "signature": {
+     "bbox": [
+      -1.2005,
+      0.0,
+      0.0,
+      1.2005,
+      0.705,
+      0.156
+     ],
+     "seam": false,
+     "seam_position": null,
+     "slabs_joined": true,
+     "upstand": true,
+     "upstand_height": 0.118,
+     "upstand_place": [
+      -1.2005,
+      1.2005,
+      0.0,
+      0.0
+     ],
+     "upstand_t": 0.013
+    },
+    "tol_p": {
+     "depth": 0.008,
+     "length": 0.0094,
+     "thickness": 0.008
+    }
+   },
+   {
+    "class": "wall_cabinet",
+    "depth": 0.34,
+    "family": "wall_cabinet",
+    "id": "wall_1",
+    "joints": [
+     {
+      "axis": [
+       0.0,
+       0.0,
+       1.0
+      ],
+      "front_centre": [
+       -0.15375,
+       0.326,
+       0.36
+      ],
+      "name": "door0_hinge",
+      "origin": [
+       -0.3065,
+       0.312,
+       0.001
+      ],
+      "type": "revolute",
+      "upper": 2.58309
+     },
+     {
+      "axis": [
+       0.0,
+       0.0,
+       -1.0
+      ],
+      "front_centre": [
+       0.15375,
+       0.326,
+       0.36
+      ],
+      "name": "door1_hinge",
+      "origin": [
+       0.3065,
+       0.312,
+       0.001
+      ],
+      "type": "revolute",
+      "upper": 2.58309
+     }
+    ],
+    "params": {
+     "depth": 0.34,
+     "height": 0.72,
+     "width": 0.615
+    },
+    "pose": {
+     "xyz": [
+      -0.4385,
+      1.448,
+      1.45
+     ],
+     "yaw": 3.14159
+    },
+    "signature": {
+     "back_panel": true,
+     "bar_edge": [
+      0.074,
+      0.074
+     ],
+     "bar_length": 0.252,
+     "bar_position": [
+      {
+       "cls": "bottom",
+       "offset": 0.082,
+       "orient": "v"
+      },
+      {
+       "cls": "bottom",
+       "offset": 0.082,
+       "orient": "v"
+      }
+     ],
+     "bbox": [
+      -0.3075,
+      0.0,
+      0.0,
+      0.3075,
+      0.375,
+      0.72
+     ],
+     "carcass_boxes": 4,
+     "door_count": 2,
+     "flap": false,
+     "front_thickness": 0.028,
+     "fronts": [
+      {
+       "bar": {
+        "cls": "bottom",
+        "edge": 0.074,
+        "offset": 0.082,
+        "orient": "v",
+        "side": 1
+       },
+       "rect": [
+        -0.3065,
+        -0.001,
+        0.001,
+        0.719
+       ],
+       "thick": 0.028,
+       "type": "door"
+      },
+      {
+       "bar": {
+        "cls": "bottom",
+        "edge": 0.074,
+        "offset": 0.082,
+        "orient": "v",
+        "side": -1
+       },
+       "rect": [
+        0.001,
+        0.3065,
+        0.001,
+        0.719
+       ],
+       "thick": 0.028,
+       "type": "door"
+      }
+     ],
+     "handle_side": [
+      1,
+      -1
+     ],
+     "panel_thickness": 0.029,
+     "shelf_levels": 1
+    },
+    "tol_p": {
+     "depth": 0.008,
+     "height": 0.008,
+     "width": 0.0111
+    }
+   },
+   {
+    "class": "wall_cabinet",
+    "depth": 0.34,
+    "family": "wall_cabinet",
+    "id": "wall_2",
+    "joints": [
+     {
+      "axis": [
+       0.0,
+       0.0,
+       1.0
+      ],
+      "front_centre": [
+       0.0,
+       0.326,
+       0.36
+      ],
+      "name": "door0_hinge",
+      "origin": [
+       -0.224,
+       0.312,
+       0.001
+      ],
+      "type": "revolute",
+      "upper": 2.58309
+     }
+    ],
+    "params": {
+     "depth": 0.34,
+     "height": 0.72,
+     "width": 0.45
+    },
+    "pose": {
+     "xyz": [
+      0.096,
+      1.448,
+      1.45
+     ],
+     "yaw": 3.14159
+    },
+    "signature": {
+     "back_panel": true,
+     "bar_edge": [
+      0.074
+     ],
+     "bar_length": 0.252,
+     "bar_position": [
+      {
+       "cls": "bottom",
+       "offset": 0.082,
+       "orient": "v"
+      }
+     ],
+     "bbox": [
+      -0.225,
+      0.0,
+      0.0,
+      0.225,
+      0.375,
+      0.72
+     ],
+     "carcass_boxes": 4,
+     "door_count": 1,
+     "flap": false,
+     "front_thickness": 0.028,
+     "fronts": [
+      {
+       "bar": {
+        "cls": "bottom",
+        "edge": 0.074,
+        "offset": 0.082,
+        "orient": "v",
+        "side": 1
+       },
+       "rect": [
+        -0.224,
+        0.224,
+        0.001,
+        0.719
+       ],
+       "thick": 0.028,
+       "type": "door"
+      }
+     ],
+     "handle_side": [
+      1
+     ],
+     "panel_thickness": 0.029,
+     "shelf_levels": 1
+    },
+    "tol_p": {
+     "depth": 0.008,
+     "height": 0.008,
+     "width": 0.008
+    }
+   },
+   {
+    "class": "wall_cabinet",
+    "depth": 0.35,
+    "family": "wall_cabinet",
+    "id": "wall_3",
+    "joints": [
+     {
+      "axis": [
+       -1.0,
+       0.0,
+       0.0
+      ],
+      "front_centre": [
+       0.0,
+       0.336,
+       0.19
+      ],
+      "name": "flap0_hinge",
+      "origin": [
+       0.0,
+       0.322,
+       0.001
+      ],
+      "type": "revolute",
+      "upper": 1.72788
+     }
+    ],
+    "params": {
+     "depth": 0.35,
+     "height": 0.38,
+     "width": 0.73
+    },
+    "pose": {
+     "xyz": [
+      0.688,
+      1.448,
+      1.79
+     ],
+     "yaw": 3.14159
+    },
+    "signature": {
+     "back_panel": true,
+     "bar_edge": [
+      0.0
+     ],
+     "bar_length": 0.252,
+     "bar_position": [
+      {
+       "cls": "top",
+       "offset": 0.073,
+       "orient": "h"
+      }
+     ],
+     "bbox": [
+      -0.365,
+      0.0,
+      0.0,
+      0.365,
+      0.385,
+      0.38
+     ],
+     "carcass_boxes": 4,
+     "door_count": 0,
+     "flap": true,
+     "front_thickness": 0.028,
+     "fronts": [
+      {
+       "bar": {
+        "cls": "top",
+        "edge": 0.0,
+        "offset": 0.073,
+        "orient": "h",
+        "side": 0
+       },
+       "rect": [
+        -0.364,
+        0.364,
+        0.001,
+        0.379
+       ],
+       "thick": 0.028,
+       "type": "flap"
+      }
+     ],
+     "handle_side": [
+      0
+     ],
+     "panel_thickness": 0.029,
+     "shelf_levels": 1
+    },
+    "tol_p": {
+     "depth": 0.008,
+     "height": 0.008,
+     "width": 0.008
+    }
+   },
+   {
+    "class": "wall_cabinet",
+    "depth": 0.34,
+    "family": "wall_cabinet",
+    "id": "wall_4",
+    "joints": [
+     {
+      "axis": [
+       0.0,
+       0.0,
+       1.0
+      ],
+      "front_centre": [
+       -0.15,
+       0.326,
+       0.36
+      ],
+      "name": "door0_hinge",
+      "origin": [
+       -0.299,
+       0.312,
+       0.001
+      ],
+      "type": "revolute",
+      "upper": 2.58309
+     },
+     {
+      "axis": [
+       0.0,
+       0.0,
+       -1.0
+      ],
+      "front_centre": [
+       0.15,
+       0.326,
+       0.36
+      ],
+      "name": "door1_hinge",
+      "origin": [
+       0.299,
+       0.312,
+       0.001
+      ],
+      "type": "revolute",
+      "upper": 2.58309
+     }
+    ],
+    "params": {
+     "depth": 0.34,
+     "height": 0.72,
+     "width": 0.6
+    },
+    "pose": {
+     "xyz": [
+      1.355,
+      1.448,
+      1.45
+     ],
+     "yaw": 3.14159
+    },
+    "signature": {
+     "back_panel": true,
+     "bar_edge": [
+      0.074,
+      0.074
+     ],
+     "bar_length": 0.252,
+     "bar_position": [
+      {
+       "cls": "bottom",
+       "offset": 0.082,
+       "orient": "v"
+      },
+      {
+       "cls": "bottom",
+       "offset": 0.082,
+       "orient": "v"
+      }
+     ],
+     "bbox": [
+      -0.3,
+      0.0,
+      0.0,
+      0.3,
+      0.375,
+      0.72
+     ],
+     "carcass_boxes": 4,
+     "door_count": 2,
+     "flap": false,
+     "front_thickness": 0.028,
+     "fronts": [
+      {
+       "bar": {
+        "cls": "bottom",
+        "edge": 0.074,
+        "offset": 0.082,
+        "orient": "v",
+        "side": 1
+       },
+       "rect": [
+        -0.299,
+        -0.001,
+        0.001,
+        0.719
+       ],
+       "thick": 0.028,
+       "type": "door"
+      },
+      {
+       "bar": {
+        "cls": "bottom",
+        "edge": 0.074,
+        "offset": 0.082,
+        "orient": "v",
+        "side": -1
+       },
+       "rect": [
+        0.001,
+        0.299,
+        0.001,
+        0.719
+       ],
+       "thick": 0.028,
+       "type": "door"
+      }
+     ],
+     "handle_side": [
+      1,
+      -1
+     ],
+     "panel_thickness": 0.029,
+     "shelf_levels": 1
+    },
+    "tol_p": {
+     "depth": 0.008,
+     "height": 0.008,
+     "width": 0.008
+    }
+   },
+   {
+    "class": "base_cabinet",
+    "depth": 0.6,
+    "family": "base_cabinet",
+    "id": "base_5",
+    "joints": [
+     {
+      "axis": [
+       0.0,
+       0.0,
+       1.0
+      ],
+      "front_centre": [
+       0.0,
+       0.586,
+       0.383
+      ],
+      "name": "door0_hinge",
+      "origin": [
+       -0.2975,
+       0.572,
+       0.069
+      ],
+      "type": "revolute",
+      "upper": 2.11185
+     },
+     {
+      "axis": [
+       0.0,
+       1.0,
+       0.0
+      ],
+      "front_centre": [
+       0.0,
+       0.586,
+       0.784
+      ],
+      "name": "drawer0_slide",
+      "origin": [
+       0.0,
+       0.572,
+       0.699
+      ],
+      "type": "prismatic",
+      "upper": 0.516
+     }
+    ],
+    "params": {
+     "depth": 0.6,
+     "height": 0.87,
+     "width": 0.597
+    },
+    "pose": {
+     "xyz": [
+      4.0351,
+      0.2044,
+      0.0
+     ],
+     "yaw": 1.64061
+    },
+    "signature": {
+     "back_panel": true,
+     "bar_edge": [
+      0.074,
+      0.0
+     ],
+     "bar_length": 0.252,
+     "bar_position": [
+      {
+       "cls": "top",
+       "offset": 0.088,
+       "orient": "v"
+      },
+      {
+       "cls": "middle",
+       "offset": 0.784,
+       "orient": "h"
+      }
+     ],
+     "bbox": [
+      -0.2985,
+      0.0,
+      0.0,
+      0.2985,
+      0.635,
+      0.87
+     ],
+     "carcass_boxes": 4,
+     "door_count": 1,
+     "drawer_boxes": true,
+     "drawer_front_count": 1,
+     "drawer_front_h": 0.17,
+     "front_thickness": 0.028,
+     "fronts": [
+      {
+       "bar": {
+        "cls": "top",
+        "edge": 0.074,
+        "offset": 0.088,
+        "orient": "v",
+        "side": 1
+       },
+       "rect": [
+        -0.2975,
+        0.2975,
+        0.069,
+        0.697
+       ],
+       "thick": 0.028,
+       "type": "door"
+      },
+      {
+       "bar": {
+        "cls": "middle",
+        "edge": 0.0,
+        "offset": 0.784,
+        "orient": "h",
+        "side": 0
+       },
+       "rect": [
+        -0.2975,
+        0.2975,
+        0.699,
+        0.869
+       ],
+       "thick": 0.028,
+       "type": "drawer_front"
+      }
+     ],
+     "handle_side": [
+      1,
+      0
+     ],
+     "panel_thickness": 0.029,
+     "plinth_height": 0.068,
+     "plinth_setback": 0.123,
+     "shelf_levels": 1
+    },
+    "tol_p": {
+     "depth": 0.008,
+     "height": 0.008,
+     "width": 0.008
+    }
+   },
+   {
+    "class": "base_cabinet",
+    "depth": 0.6,
+    "family": "base_cabinet",
+    "id": "base_6",
+    "joints": [
+     {
+      "axis": [
+       0.0,
+       0.0,
+       1.0
+      ],
+      "front_centre": [
+       0.0,
+       0.586,
+       0.383
+      ],
+      "name": "door0_hinge",
+      "origin": [
+       -0.225,
+       0.572,
+       0.069
+      ],
+      "type": "revolute",
+      "upper": 2.11185
+     },
+     {
+      "axis": [
+       0.0,
+       1.0,
+       0.0
+      ],
+      "front_centre": [
+       0.0,
+       0.586,
+       0.784
+      ],
+      "name": "drawer0_slide",
+      "origin": [
+       0.0,
+       0.572,
+       0.699
+      ],
+      "type": "prismatic",
+      "upper": 0.516
+     }
+    ],
+    "params": {
+     "depth": 0.6,
+     "height": 0.87,
+     "width": 0.452
+    },
+    "pose": {
+     "xyz": [
+      4.0718,
+      -0.3208,
+      0.0
+     ],
+     "yaw": 1.64061
+    },
+    "signature": {
+     "back_panel": true,
+     "bar_edge": [
+      0.074,
+      0.0
+     ],
+     "bar_length": 0.252,
+     "bar_position": [
+      {
+       "cls": "top",
+       "offset": 0.088,
+       "orient": "v"
+      },
+      {
+       "cls": "middle",
+       "offset": 0.784,
+       "orient": "h"
+      }
+     ],
+     "bbox": [
+      -0.226,
+      0.0,
+      0.0,
+      0.226,
+      0.635,
+      0.87
+     ],
+     "carcass_boxes": 4,
+     "door_count": 1,
+     "drawer_boxes": true,
+     "drawer_front_count": 1,
+     "drawer_front_h": 0.17,
+     "front_thickness": 0.028,
+     "fronts": [
+      {
+       "bar": {
+        "cls": "top",
+        "edge": 0.074,
+        "offset": 0.088,
+        "orient": "v",
+        "side": 1
+       },
+       "rect": [
+        -0.225,
+        0.225,
+        0.069,
+        0.697
+       ],
+       "thick": 0.028,
+       "type": "door"
+      },
+      {
+       "bar": {
+        "cls": "middle",
+        "edge": 0.0,
+        "offset": 0.784,
+        "orient": "h",
+        "side": 0
+       },
+       "rect": [
+        -0.225,
+        0.225,
+        0.699,
+        0.869
+       ],
+       "thick": 0.028,
+       "type": "drawer_front"
+      }
+     ],
+     "handle_side": [
+      1,
+      0
+     ],
+     "panel_thickness": 0.029,
+     "plinth_height": 0.068,
+     "plinth_setback": 0.123,
+     "shelf_levels": 1
+    },
+    "tol_p": {
+     "depth": 0.008,
+     "height": 0.008,
+     "width": 0.008
+    }
+   },
+   {
+    "class": "base_cabinet",
+    "depth": 0.6,
+    "family": "base_cabinet",
+    "id": "base_7",
+    "joints": [
+     {
+      "axis": [
+       0.0,
+       0.0,
+       1.0
+      ],
+      "front_centre": [
+       -0.18375,
+       0.586,
+       0.383
+      ],
+      "name": "door0_hinge",
+      "origin": [
+       -0.3665,
+       0.572,
+       0.069
+      ],
+      "type": "revolute",
+      "upper": 2.11185
+     },
+     {
+      "axis": [
+       0.0,
+       0.0,
+       -1.0
+      ],
+      "front_centre": [
+       0.18375,
+       0.586,
+       0.383
+      ],
+      "name": "door1_hinge",
+      "origin": [
+       0.3665,
+       0.572,
+       0.069
+      ],
+      "type": "revolute",
+      "upper": 2.11185
+     },
+     {
+      "axis": [
+       0.0,
+       1.0,
+       0.0
+      ],
+      "front_centre": [
+       0.0,
+       0.586,
+       0.784
+      ],
+      "name": "drawer0_slide",
+      "origin": [
+       0.0,
+       0.572,
+       0.699
+      ],
+      "type": "prismatic",
+      "upper": 0.516
+     }
+    ],
+    "params": {
+     "depth": 0.6,
+     "height": 0.87,
+     "width": 0.735
+    },
+    "pose": {
+     "xyz": [
+      4.1134,
+      -0.9149,
+      0.0
+     ],
+     "yaw": 1.64061
+    },
+    "signature": {
+     "back_panel": true,
+     "bar_edge": [
+      0.074,
+      0.074,
+      0.0
+     ],
+     "bar_length": 0.252,
+     "bar_position": [
+      {
+       "cls": "top",
+       "offset": 0.088,
+       "orient": "v"
+      },
+      {
+       "cls": "top",
+       "offset": 0.088,
+       "orient": "v"
+      },
+      {
+       "cls": "middle",
+       "offset": 0.784,
+       "orient": "h"
+      }
+     ],
+     "bbox": [
+      -0.3675,
+      0.0,
+      0.0,
+      0.3675,
+      0.635,
+      0.87
+     ],
+     "carcass_boxes": 4,
+     "door_count": 2,
+     "drawer_boxes": true,
+     "drawer_front_count": 1,
+     "drawer_front_h": 0.17,
+     "front_thickness": 0.028,
+     "fronts": [
+      {
+       "bar": {
+        "cls": "top",
+        "edge": 0.074,
+        "offset": 0.088,
+        "orient": "v",
+        "side": 1
+       },
+       "rect": [
+        -0.3665,
+        -0.001,
+        0.069,
+        0.697
+       ],
+       "thick": 0.028,
+       "type": "door"
+      },
+      {
+       "bar": {
+        "cls": "top",
+        "edge": 0.074,
+        "offset": 0.088,
+        "orient": "v",
+        "side": -1
+       },
+       "rect": [
+        0.001,
+        0.3665,
+        0.069,
+        0.697
+       ],
+       "thick": 0.028,
+       "type": "door"
+      },
+      {
+       "bar": {
+        "cls": "middle",
+        "edge": 0.0,
+        "offset": 0.784,
+        "orient": "h",
+        "side": 0
+       },
+       "rect": [
+        -0.3665,
+        0.3665,
+        0.699,
+        0.869
+       ],
+       "thick": 0.028,
+       "type": "drawer_front"
+      }
+     ],
+     "handle_side": [
+      1,
+      -1,
+      0
+     ],
+     "panel_thickness": 0.029,
+     "plinth_height": 0.068,
+     "plinth_setback": 0.123,
+     "shelf_levels": 1
+    },
+    "tol_p": {
+     "depth": 0.008,
+     "height": 0.008,
+     "width": 0.008
+    }
+   },
+   {
+    "class": "worktop",
+    "family": "worktop",
+    "id": "worktop_2",
+    "params": {
+     "depth": 0.64,
+     "length": 1.788,
+     "thickness": 0.038
+    },
+    "pose": {
+     "xyz": [
+      4.0766,
+      -0.3896,
+      0.87
+     ],
+     "yaw": 1.64061
+    },
+    "signature": {
+     "bbox": [
+      -0.894,
+      0.0,
+      0.0,
+      0.894,
+      0.64,
+      0.038
+     ],
+     "seam": false,
+     "seam_position": null,
+     "slabs_joined": true,
+     "upstand": false,
+     "upstand_height": null,
+     "upstand_place": null,
+     "upstand_t": null
+    },
+    "tol_p": {
+     "depth": 0.008,
+     "length": 0.008,
+     "thickness": 0.008
+    }
+   },
+   {
+    "class": "shelf_bookcase",
+    "family": "shelf_bookcase",
+    "id": "bookcase_1",
+    "params": {
+     "depth": 0.31,
+     "height": 1.95,
+     "width": 0.92
+    },
+    "pose": {
+     "xyz": [
+      -1.348,
+      -1.35,
+      0.0
+     ],
+     "yaw": -1.5708
+    },
+    "signature": {
+     "back_panel": true,
+     "bbox": [
+      -0.46,
+      0.0,
+      0.0,
+      0.46,
+      0.31,
+      1.95
+     ],
+     "carcass_boxes": 4,
+     "divider": false,
+     "divider_place": null,
+     "panel_thickness": 0.029,
+     "plinth_height": 0.068,
+     "plinth_setback": 0.123,
+     "shelf_count": 5,
+     "shelf_heights": [
+      0.39,
+      0.683,
+      0.976,
+      1.269,
+      1.562
+     ],
+     "shelf_pitch": 0.293
+    },
+    "tol_p": {
+     "depth": 0.008,
+     "height": 0.0103,
+     "width": 0.008
+    }
+   },
+   {
+    "class": "table",
+    "family": "table",
+    "id": "table_1",
+    "params": {
+     "height": 0.75,
+     "length": 1.425,
+     "width": 0.86
+    },
+    "pose": {
+     "xyz": [
+      1.1801,
+      -1.4789,
+      0.0
+     ],
+     "yaw": 0.07
+    },
+    "signature": {
+     "base": "legs",
+     "bbox": [
+      -0.7125,
+      0.0,
+      0.0,
+      0.7125,
+      0.86,
+      0.75
+     ],
+     "leg_count": 4,
+     "leg_inset": 0.096,
+     "pedestal_foot": null,
+     "stretcher_span": null,
+     "stretcher_z": null,
+     "stretchers": false,
+     "support_section": 0.079,
+     "top_thickness": 0.058
+    },
+    "tol_p": {
+     "height": 0.008,
+     "length": 0.008,
+     "width": 0.008
+    }
+   },
+   {
+    "class": "chair",
+    "family": "chair",
+    "id": "chair_1",
+    "params": {
+     "back_height": 0.46,
+     "seat_height": 0.475,
+     "seat_width": 0.49
+    },
+    "pose": {
+     "xyz": [
+      0.9667,
+      -1.8584,
+      0.0
+     ],
+     "yaw": 0.07
+    },
+    "signature": {
+     "back_post_base": true,
+     "back_post_count": 2,
+     "back_post_top": 0.935,
+     "back_rail_span": [
+      0.587,
+      0.935
+     ],
+     "bbox": [
+      -0.245,
+      0.0,
+      0.0,
+      0.245,
+      0.478,
+      0.935
+     ],
+     "chair_stretcher_span": true,
+     "chair_stretcher_z": 0.148,
+     "leg_count": 4,
+     "leg_footprint": [
+      -0.245,
+      0.245,
+      0.0,
+      0.478
+     ],
+     "leg_section": 0.033,
+     "seat_depth": 0.478,
+     "slat_count": 3,
+     "slat_width": 0.066,
+     "stretchers": true
+    },
+    "tol_p": {
+     "back_height": 0.008,
+     "seat_height": 0.008,
+     "seat_width": 0.008
+    }
+   },
+   {
+    "class": "chair",
+    "family": "chair",
+    "id": "chair_2",
+    "params": {
+     "back_height": 0.46,
+     "seat_height": 0.475,
+     "seat_width": 0.49
+    },
+    "pose": {
+     "xyz": [
+      1.6226,
+      -2.1761,
+      0.0
+     ],
+     "yaw": -0.33
+    },
+    "signature": {
+     "back_post_base": true,
+     "back_post_count": 2,
+     "back_post_top": 0.935,
+     "back_rail_span": [
+      0.587,
+      0.935
+     ],
+     "bbox": [
+      -0.245,
+      0.0,
+      0.0,
+      0.245,
+      0.478,
+      0.935
+     ],
+     "chair_stretcher_span": true,
+     "chair_stretcher_z": 0.148,
+     "leg_count": 4,
+     "leg_footprint": [
+      -0.245,
+      0.245,
+      0.0,
+      0.478
+     ],
+     "leg_section": 0.033,
+     "seat_depth": 0.478,
+     "slat_count": 3,
+     "slat_width": 0.066,
+     "stretchers": true
+    },
+    "tol_p": {
+     "back_height": 0.008,
+     "seat_height": 0.008,
+     "seat_width": 0.008
+    }
+   },
+   {
+    "class": "chair",
+    "family": "chair",
+    "id": "chair_3",
+    "params": {
+     "back_height": 0.46,
+     "seat_height": 0.475,
+     "seat_width": 0.49
+    },
+    "pose": {
+     "xyz": [
+      0.4745,
+      0.3927,
+      0.0
+     ],
+     "yaw": 2.91159
+    },
+    "signature": {
+     "back_post_base": true,
+     "back_post_count": 2,
+     "back_post_top": 0.935,
+     "back_rail_span": [
+      0.587,
+      0.935
+     ],
+     "bbox": [
+      -0.245,
+      0.0,
+      0.0,
+      0.245,
+      0.478,
+      0.935
+     ],
+     "chair_stretcher_span": true,
+     "chair_stretcher_z": 0.148,
+     "leg_count": 4,
+     "leg_footprint": [
+      -0.245,
+      0.245,
+      0.0,
+      0.478
+     ],
+     "leg_section": 0.033,
+     "seat_depth": 0.478,
+     "slat_count": 3,
+     "slat_width": 0.066,
+     "stretchers": true
+    },
+    "tol_p": {
+     "back_height": 0.008,
+     "seat_height": 0.008,
+     "seat_width": 0.008
+    }
+   },
+   {
+    "class": "chair",
+    "family": "chair",
+    "id": "chair_4",
+    "params": {
+     "back_height": 0.48,
+     "seat_height": 0.41,
+     "seat_width": 0.57
+    },
+    "pose": {
+     "xyz": [
+      -0.1531,
+      -0.1448,
+      0.0
+     ],
+     "yaw": 1.8908
+    },
+    "signature": {
+     "back_post_base": true,
+     "back_post_count": 2,
+     "back_post_top": 0.89,
+     "back_rail_span": [
+      0.522,
+      0.89
+     ],
+     "bbox": [
+      -0.285,
+      0.0,
+      0.0,
+      0.285,
+      0.478,
+      0.89
+     ],
+     "chair_stretcher_span": null,
+     "chair_stretcher_z": null,
+     "leg_count": 4,
+     "leg_footprint": [
+      -0.285,
+      0.285,
+      0.0,
+      0.478
+     ],
+     "leg_section": 0.033,
+     "seat_depth": 0.478,
+     "slat_count": 4,
+     "slat_width": 0.066,
+     "stretchers": false
+    },
+    "tol_p": {
+     "back_height": 0.008,
+     "seat_height": 0.008,
+     "seat_width": 0.008
+    }
+   }
+  ]
+ },
+ "families": {
+  "base_cabinet": [
+   "width",
+   "height",
+   "depth"
+  ],
+  "chair": [
+   "seat_width",
+   "seat_height",
+   "back_height"
+  ],
+  "shelf_bookcase": [
+   "width",
+   "height",
+   "depth"
+  ],
+  "table": [
+   "length",
+   "width",
+   "height"
+  ],
+  "tall_cabinet": [
+   "width",
+   "height",
+   "depth"
+  ],
+  "wall_cabinet": [
+   "width",
+   "height",
+   "depth"
+  ],
+  "worktop": [
+   "length",
+   "depth",
+   "thickness"
+  ]
+ },
+ "ledger": [
+  "T",
+  "DOOR_T",
+  "PLINTH",
+  "PLINTH_SET",
+  "BAR_LEN",
+  "BAR_TOP_OFFSET",
+  "WALL_BAR_BOTTOM",
+  "BAR_FIXED_Z",
+  "FLAP_BAR_OFFSET",
+  "BAR_EDGE",
+  "DRAWER_FRONT",
+  "TALL_UPPER",
+  "BASE_DOOR_DEG",
+  "WALL_DOOR_DEG",
+  "TALL_DOOR_DEG",
+  "FLAP_DEG",
+  "RUNNER_EXT",
+  "UPSTAND_H",
+  "SEAM_FRAC",
+  "TOP_T",
+  "LEG",
+  "LEG_INSET",
+  "PEDESTAL_COL",
+  "STRETCHER_Z",
+  "SEAT_D",
+  "SLAT_W",
+  "SHELF_PITCH",
+  "BASE_TWO_DOORS",
+  "BASE_DRAWER",
+  "WALL_FLAP_BELOW",
+  "WALL_TWO_DOORS",
+  "TALL_STACK_ABOVE",
+  "TALL_TWO_ACROSS",
+  "UPSTAND_FROM",
+  "SEAM_FROM",
+  "TABLE_LEGS_FROM",
+  "TABLE_STRETCHERS_FROM",
+  "CHAIR_FOUR_SLATS_FROM",
+  "CHAIR_STRETCHER_FROM",
+  "BOOKCASE_DIVIDER_FROM",
+  "SINGLE_HINGE"
+ ],
+ "prior_floor": {
+  "C": 0.34146341463414637,
+  "S": 0.0,
+  "U": 0.03225806451612903
+ },
+ "probes": [
+  {
+   "code": "B1",
+   "family": "base_cabinet",
+   "params": {
+    "depth": 0.58,
+    "height": 0.792,
+    "width": 0.665
+   },
+   "signature": {
+    "back_panel": true,
+    "bar_edge": [
+     0.074
+    ],
+    "bar_length": 0.252,
+    "bar_position": [
+     {
+      "cls": "top",
+      "offset": 0.088,
+      "orient": "v"
+     }
+    ],
+    "bbox": [
+     -0.3325,
+     0.0,
+     0.0,
+     0.3325,
+     0.615,
+     0.792
+    ],
+    "carcass_boxes": 4,
+    "door_count": 1,
+    "drawer_boxes": null,
+    "drawer_front_count": 0,
+    "drawer_front_h": null,
+    "front_thickness": 0.028,
+    "fronts": [
+     {
+      "bar": {
+       "cls": "top",
+       "edge": 0.074,
+       "offset": 0.088,
+       "orient": "v",
+       "side": 1
+      },
+      "rect": [
+       -0.3315,
+       0.3315,
+       0.069,
+       0.791
+      ],
+      "thick": 0.028,
+      "type": "door"
+     }
+    ],
+    "handle_side": [
+     1
+    ],
+    "panel_thickness": 0.029,
+    "plinth_height": 0.068,
+    "plinth_setback": 0.123,
+    "shelf_levels": 1
+   }
+  },
+  {
+   "code": "B2",
+   "family": "base_cabinet",
+   "params": {
+    "depth": 0.58,
+    "height": 0.832,
+    "width": 0.705
+   },
+   "signature": {
+    "back_panel": true,
+    "bar_edge": [
+     0.074,
+     0.074,
+     0.0
+    ],
+    "bar_length": 0.252,
+    "bar_position": [
+     {
+      "cls": "top",
+      "offset": 0.088,
+      "orient": "v"
+     },
+     {
+      "cls": "top",
+      "offset": 0.088,
+      "orient": "v"
+     },
+     {
+      "cls": "middle",
+      "offset": 0.746,
+      "orient": "h"
+     }
+    ],
+    "bbox": [
+     -0.3525,
+     0.0,
+     0.0,
+     0.3525,
+     0.615,
+     0.832
+    ],
+    "carcass_boxes": 4,
+    "door_count": 2,
+    "drawer_boxes": true,
+    "drawer_front_count": 1,
+    "drawer_front_h": 0.17,
+    "front_thickness": 0.028,
+    "fronts": [
+     {
+      "bar": {
+       "cls": "top",
+       "edge": 0.074,
+       "offset": 0.088,
+       "orient": "v",
+       "side": 1
+      },
+      "rect": [
+       -0.3515,
+       -0.001,
+       0.069,
+       0.659
+      ],
+      "thick": 0.028,
+      "type": "door"
+     },
+     {
+      "bar": {
+       "cls": "top",
+       "edge": 0.074,
+       "offset": 0.088,
+       "orient": "v",
+       "side": -1
+      },
+      "rect": [
+       0.001,
+       0.3515,
+       0.069,
+       0.659
+      ],
+      "thick": 0.028,
+      "type": "door"
+     },
+     {
+      "bar": {
+       "cls": "middle",
+       "edge": 0.0,
+       "offset": 0.746,
+       "orient": "h",
+       "side": 0
+      },
+      "rect": [
+       -0.3515,
+       0.3515,
+       0.661,
+       0.831
+      ],
+      "thick": 0.028,
+      "type": "drawer_front"
+     }
+    ],
+    "handle_side": [
+     1,
+     -1,
+     0
+    ],
+    "panel_thickness": 0.029,
+    "plinth_height": 0.068,
+    "plinth_setback": 0.123,
+    "shelf_levels": 1
+   }
+  },
+  {
+   "code": "B3",
+   "family": "base_cabinet",
+   "params": {
+    "depth": 0.56,
+    "height": 0.87,
+    "width": 0.585
+   },
+   "signature": {
+    "back_panel": true,
+    "bar_edge": [
+     0.074,
+     0.0
+    ],
+    "bar_length": 0.252,
+    "bar_position": [
+     {
+      "cls": "top",
+      "offset": 0.088,
+      "orient": "v"
+     },
+     {
+      "cls": "middle",
+      "offset": 0.784,
+      "orient": "h"
+     }
+    ],
+    "bbox": [
+     -0.2925,
+     0.0,
+     0.0,
+     0.2925,
+     0.595,
+     0.87
+    ],
+    "carcass_boxes": 4,
+    "door_count": 1,
+    "drawer_boxes": true,
+    "drawer_front_count": 1,
+    "drawer_front_h": 0.17,
+    "front_thickness": 0.028,
+    "fronts": [
+     {
+      "bar": {
+       "cls": "top",
+       "edge": 0.074,
+       "offset": 0.088,
+       "orient": "v",
+       "side": 1
+      },
+      "rect": [
+       -0.2915,
+       0.2915,
+       0.069,
+       0.697
+      ],
+      "thick": 0.028,
+      "type": "door"
+     },
+     {
+      "bar": {
+       "cls": "middle",
+       "edge": 0.0,
+       "offset": 0.784,
+       "orient": "h",
+       "side": 0
+      },
+      "rect": [
+       -0.2915,
+       0.2915,
+       0.699,
+       0.869
+      ],
+      "thick": 0.028,
+      "type": "drawer_front"
+     }
+    ],
+    "handle_side": [
+     1,
+     0
+    ],
+    "panel_thickness": 0.029,
+    "plinth_height": 0.068,
+    "plinth_setback": 0.123,
+    "shelf_levels": 1
+   }
+  },
+  {
+   "code": "B4",
+   "family": "base_cabinet",
+   "params": {
+    "depth": 0.5,
+    "height": 0.91,
+    "width": 0.625
+   },
+   "signature": {
+    "back_panel": true,
+    "bar_edge": [
+     0.074,
+     0.0
+    ],
+    "bar_length": 0.252,
+    "bar_position": [
+     {
+      "cls": "top",
+      "offset": 0.088,
+      "orient": "v"
+     },
+     {
+      "cls": "middle",
+      "offset": 0.824,
+      "orient": "h"
+     }
+    ],
+    "bbox": [
+     -0.3125,
+     0.0,
+     0.0,
+     0.3125,
+     0.535,
+     0.91
+    ],
+    "carcass_boxes": 4,
+    "door_count": 1,
+    "drawer_boxes": true,
+    "drawer_front_count": 1,
+    "drawer_front_h": 0.17,
+    "front_thickness": 0.028,
+    "fronts": [
+     {
+      "bar": {
+       "cls": "top",
+       "edge": 0.074,
+       "offset": 0.088,
+       "orient": "v",
+       "side": 1
+      },
+      "rect": [
+       -0.3115,
+       0.3115,
+       0.069,
+       0.737
+      ],
+      "thick": 0.028,
+      "type": "door"
+     },
+     {
+      "bar": {
+       "cls": "middle",
+       "edge": 0.0,
+       "offset": 0.824,
+       "orient": "h",
+       "side": 0
+      },
+      "rect": [
+       -0.3115,
+       0.3115,
+       0.739,
+       0.909
+      ],
+      "thick": 0.028,
+      "type": "drawer_front"
+     }
+    ],
+    "handle_side": [
+     1,
+     0
+    ],
+    "panel_thickness": 0.029,
+    "plinth_height": 0.068,
+    "plinth_setback": 0.123,
+    "shelf_levels": 1
+   }
+  },
+  {
+   "code": "W1",
+   "family": "wall_cabinet",
+   "params": {
+    "depth": 0.35,
+    "height": 0.455,
+    "width": 0.528
+   },
+   "signature": {
+    "back_panel": true,
+    "bar_edge": [
+     0.074
+    ],
+    "bar_length": 0.252,
+    "bar_position": [
+     {
+      "cls": "bottom",
+      "offset": 0.082,
+      "orient": "v"
+     }
+    ],
+    "bbox": [
+     -0.264,
+     0.0,
+     0.0,
+     0.264,
+     0.385,
+     0.455
+    ],
+    "carcass_boxes": 4,
+    "door_count": 1,
+    "flap": false,
+    "front_thickness": 0.028,
+    "fronts": [
+     {
+      "bar": {
+       "cls": "bottom",
+       "edge": 0.074,
+       "offset": 0.082,
+       "orient": "v",
+       "side": 1
+      },
+      "rect": [
+       -0.263,
+       0.263,
+       0.001,
+       0.454
+      ],
+      "thick": 0.028,
+      "type": "door"
+     }
+    ],
+    "handle_side": [
+     1
+    ],
+    "panel_thickness": 0.029,
+    "shelf_levels": 1
+   }
+  },
+  {
+   "code": "W2",
+   "family": "wall_cabinet",
+   "params": {
+    "depth": 0.37,
+    "height": 0.72,
+    "width": 0.568
+   },
+   "signature": {
+    "back_panel": true,
+    "bar_edge": [
+     0.074,
+     0.074
+    ],
+    "bar_length": 0.252,
+    "bar_position": [
+     {
+      "cls": "bottom",
+      "offset": 0.082,
+      "orient": "v"
+     },
+     {
+      "cls": "bottom",
+      "offset": 0.082,
+      "orient": "v"
+     }
+    ],
+    "bbox": [
+     -0.284,
+     0.0,
+     0.0,
+     0.284,
+     0.405,
+     0.72
+    ],
+    "carcass_boxes": 4,
+    "door_count": 2,
+    "flap": false,
+    "front_thickness": 0.028,
+    "fronts": [
+     {
+      "bar": {
+       "cls": "bottom",
+       "edge": 0.074,
+       "offset": 0.082,
+       "orient": "v",
+       "side": 1
+      },
+      "rect": [
+       -0.283,
+       -0.001,
+       0.001,
+       0.719
+      ],
+      "thick": 0.028,
+      "type": "door"
+     },
+     {
+      "bar": {
+       "cls": "bottom",
+       "edge": 0.074,
+       "offset": 0.082,
+       "orient": "v",
+       "side": -1
+      },
+      "rect": [
+       0.001,
+       0.283,
+       0.001,
+       0.719
+      ],
+      "thick": 0.028,
+      "type": "door"
+     }
+    ],
+    "handle_side": [
+     1,
+     -1
+    ],
+    "panel_thickness": 0.029,
+    "shelf_levels": 1
+   }
+  },
+  {
+   "code": "W3",
+   "family": "wall_cabinet",
+   "params": {
+    "depth": 0.35,
+    "height": 0.415,
+    "width": 0.4
+   },
+   "signature": {
+    "back_panel": true,
+    "bar_edge": [
+     0.0
+    ],
+    "bar_length": 0.252,
+    "bar_position": [
+     {
+      "cls": "top",
+      "offset": 0.073,
+      "orient": "h"
+     }
+    ],
+    "bbox": [
+     -0.2,
+     0.0,
+     0.0,
+     0.2,
+     0.385,
+     0.415
+    ],
+    "carcass_boxes": 4,
+    "door_count": 0,
+    "flap": true,
+    "front_thickness": 0.028,
+    "fronts": [
+     {
+      "bar": {
+       "cls": "top",
+       "edge": 0.0,
+       "offset": 0.073,
+       "orient": "h",
+       "side": 0
+      },
+      "rect": [
+       -0.199,
+       0.199,
+       0.001,
+       0.414
+      ],
+      "thick": 0.028,
+      "type": "flap"
+     }
+    ],
+    "handle_side": [
+     0
+    ],
+    "panel_thickness": 0.029,
+    "shelf_levels": 1
+   }
+  },
+  {
+   "code": "W4",
+   "family": "wall_cabinet",
+   "params": {
+    "depth": 0.34,
+    "height": 0.84,
+    "width": 0.5
+   },
+   "signature": {
+    "back_panel": true,
+    "bar_edge": [
+     0.074
+    ],
+    "bar_length": 0.252,
+    "bar_position": [
+     {
+      "cls": "bottom",
+      "offset": 0.082,
+      "orient": "v"
+     }
+    ],
+    "bbox": [
+     -0.25,
+     0.0,
+     0.0,
+     0.25,
+     0.375,
+     0.84
+    ],
+    "carcass_boxes": 4,
+    "door_count": 1,
+    "flap": false,
+    "front_thickness": 0.028,
+    "fronts": [
+     {
+      "bar": {
+       "cls": "bottom",
+       "edge": 0.074,
+       "offset": 0.082,
+       "orient": "v",
+       "side": 1
+      },
+      "rect": [
+       -0.249,
+       0.249,
+       0.001,
+       0.839
+      ],
+      "thick": 0.028,
+      "type": "door"
+     }
+    ],
+    "handle_side": [
+     1
+    ],
+    "panel_thickness": 0.029,
+    "shelf_levels": 1
+   }
+  },
+  {
+   "code": "T1",
+   "family": "tall_cabinet",
+   "params": {
+    "depth": 0.58,
+    "height": 2.242,
+    "width": 0.692
+   },
+   "signature": {
+    "back_panel": true,
+    "bar_edge": [
+     0.074
+    ],
+    "bar_length": 0.252,
+    "bar_position": [
+     {
+      "cls": "middle",
+      "offset": 0.935,
+      "orient": "v"
+     }
+    ],
+    "bbox": [
+     -0.346,
+     0.0,
+     0.0,
+     0.346,
+     0.615,
+     2.242
+    ],
+    "carcass_boxes": 4,
+    "door_count": 1,
+    "doors_across": 1,
+    "front_thickness": 0.028,
+    "fronts": [
+     {
+      "bar": {
+       "cls": "middle",
+       "edge": 0.074,
+       "offset": 0.935,
+       "orient": "v",
+       "side": 1
+      },
+      "rect": [
+       -0.345,
+       0.345,
+       0.069,
+       2.241
+      ],
+      "thick": 0.028,
+      "type": "door"
+     }
+    ],
+    "handle_side": [
+     1
+    ],
+    "panel_thickness": 0.029,
+    "plinth_height": 0.068,
+    "plinth_setback": 0.123,
+    "shelf_levels": 3,
+    "stacked_rows": 1,
+    "tall_split": null
+   }
+  },
+  {
+   "code": "T2",
+   "family": "tall_cabinet",
+   "params": {
+    "depth": 0.6,
+    "height": 2.4,
+    "width": 0.732
+   },
+   "signature": {
+    "back_panel": true,
+    "bar_edge": [
+     0.074,
+     0.074,
+     0.074,
+     0.074
+    ],
+    "bar_length": 0.252,
+    "bar_position": [
+     {
+      "cls": "top",
+      "offset": 0.088,
+      "orient": "v"
+     },
+     {
+      "cls": "top",
+      "offset": 0.088,
+      "orient": "v"
+     },
+     {
+      "cls": "bottom",
+      "offset": 0.082,
+      "orient": "v"
+     },
+     {
+      "cls": "bottom",
+      "offset": 0.082,
+      "orient": "v"
+     }
+    ],
+    "bbox": [
+     -0.366,
+     0.0,
+     0.0,
+     0.366,
+     0.635,
+     2.4
+    ],
+    "carcass_boxes": 4,
+    "door_count": 4,
+    "doors_across": 2,
+    "front_thickness": 0.028,
+    "fronts": [
+     {
+      "bar": {
+       "cls": "top",
+       "edge": 0.074,
+       "offset": 0.088,
+       "orient": "v",
+       "side": 1
+      },
+      "rect": [
+       -0.365,
+       -0.001,
+       0.069,
+       1.614
+      ],
+      "thick": 0.028,
+      "type": "door"
+     },
+     {
+      "bar": {
+       "cls": "top",
+       "edge": 0.074,
+       "offset": 0.088,
+       "orient": "v",
+       "side": -1
+      },
+      "rect": [
+       0.001,
+       0.365,
+       0.069,
+       1.614
+      ],
+      "thick": 0.028,
+      "type": "door"
+     },
+     {
+      "bar": {
+       "cls": "bottom",
+       "edge": 0.074,
+       "offset": 0.082,
+       "orient": "v",
+       "side": 1
+      },
+      "rect": [
+       -0.365,
+       -0.001,
+       1.616,
+       2.399
+      ],
+      "thick": 0.028,
+      "type": "door"
+     },
+     {
+      "bar": {
+       "cls": "bottom",
+       "edge": 0.074,
+       "offset": 0.082,
+       "orient": "v",
+       "side": -1
+      },
+      "rect": [
+       0.001,
+       0.365,
+       1.616,
+       2.399
+      ],
+      "thick": 0.028,
+      "type": "door"
+     }
+    ],
+    "handle_side": [
+     1,
+     -1,
+     1,
+     -1
+    ],
+    "panel_thickness": 0.029,
+    "plinth_height": 0.068,
+    "plinth_setback": 0.123,
+    "shelf_levels": null,
+    "stacked_rows": 2,
+    "tall_split": 0.783
+   }
+  },
+  {
+   "code": "T3",
+   "family": "tall_cabinet",
+   "params": {
+    "depth": 0.58,
+    "height": 2.282,
+    "width": 0.64
+   },
+   "signature": {
+    "back_panel": true,
+    "bar_edge": [
+     0.074,
+     0.074
+    ],
+    "bar_length": 0.252,
+    "bar_position": [
+     {
+      "cls": "top",
+      "offset": 0.088,
+      "orient": "v"
+     },
+     {
+      "cls": "bottom",
+      "offset": 0.082,
+      "orient": "v"
+     }
+    ],
+    "bbox": [
+     -0.32,
+     0.0,
+     0.0,
+     0.32,
+     0.615,
+     2.282
+    ],
+    "carcass_boxes": 4,
+    "door_count": 2,
+    "doors_across": 1,
+    "front_thickness": 0.028,
+    "fronts": [
+     {
+      "bar": {
+       "cls": "top",
+       "edge": 0.074,
+       "offset": 0.088,
+       "orient": "v",
+       "side": 1
+      },
+      "rect": [
+       -0.319,
+       0.319,
+       0.069,
+       1.496
+      ],
+      "thick": 0.028,
+      "type": "door"
+     },
+     {
+      "bar": {
+       "cls": "bottom",
+       "edge": 0.074,
+       "offset": 0.082,
+       "orient": "v",
+       "side": 1
+      },
+      "rect": [
+       -0.319,
+       0.319,
+       1.498,
+       2.281
+      ],
+      "thick": 0.028,
+      "type": "door"
+     }
+    ],
+    "handle_side": [
+     1,
+     1
+    ],
+    "panel_thickness": 0.029,
+    "plinth_height": 0.068,
+    "plinth_setback": 0.123,
+    "shelf_levels": null,
+    "stacked_rows": 2,
+    "tall_split": 0.783
+   }
+  },
+  {
+   "code": "T4",
+   "family": "tall_cabinet",
+   "params": {
+    "depth": 0.6,
+    "height": 2.1,
+    "width": 0.772
+   },
+   "signature": {
+    "back_panel": true,
+    "bar_edge": [
+     0.074,
+     0.074
+    ],
+    "bar_length": 0.252,
+    "bar_position": [
+     {
+      "cls": "middle",
+      "offset": 0.935,
+      "orient": "v"
+     },
+     {
+      "cls": "middle",
+      "offset": 0.935,
+      "orient": "v"
+     }
+    ],
+    "bbox": [
+     -0.386,
+     0.0,
+     0.0,
+     0.386,
+     0.635,
+     2.1
+    ],
+    "carcass_boxes": 4,
+    "door_count": 2,
+    "doors_across": 2,
+    "front_thickness": 0.028,
+    "fronts": [
+     {
+      "bar": {
+       "cls": "middle",
+       "edge": 0.074,
+       "offset": 0.935,
+       "orient": "v",
+       "side": 1
+      },
+      "rect": [
+       -0.385,
+       -0.001,
+       0.069,
+       2.099
+      ],
+      "thick": 0.028,
+      "type": "door"
+     },
+     {
+      "bar": {
+       "cls": "middle",
+       "edge": 0.074,
+       "offset": 0.935,
+       "orient": "v",
+       "side": -1
+      },
+      "rect": [
+       0.001,
+       0.385,
+       0.069,
+       2.099
+      ],
+      "thick": 0.028,
+      "type": "door"
+     }
+    ],
+    "handle_side": [
+     1,
+     -1
+    ],
+    "panel_thickness": 0.029,
+    "plinth_height": 0.068,
+    "plinth_setback": 0.123,
+    "shelf_levels": 3,
+    "stacked_rows": 1,
+    "tall_split": null
+   }
+  },
+  {
+   "code": "K1",
+   "family": "worktop",
+   "params": {
+    "depth": 0.692,
+    "length": 2.798,
+    "thickness": 0.038
+   },
+   "signature": {
+    "bbox": [
+     -1.399,
+     0.0,
+     0.0,
+     1.399,
+     0.692,
+     0.156
+    ],
+    "seam": false,
+    "seam_position": null,
+    "slabs_joined": true,
+    "upstand": true,
+    "upstand_height": 0.118,
+    "upstand_place": [
+     -1.399,
+     1.399,
+     0.0,
+     0.0
+    ],
+    "upstand_t": 0.013
+   }
+  },
+  {
+   "code": "K2",
+   "family": "worktop",
+   "params": {
+    "depth": 0.652,
+    "length": 2.838,
+    "thickness": 0.03
+   },
+   "signature": {
+    "bbox": [
+     -1.419,
+     0.0,
+     0.0,
+     1.419,
+     0.652,
+     0.03
+    ],
+    "seam": true,
+    "seam_position": 1.80213,
+    "slabs_joined": true,
+    "upstand": false,
+    "upstand_height": null,
+    "upstand_place": null,
+    "upstand_t": null
+   }
+  },
+  {
+   "code": "K3",
+   "family": "worktop",
+   "params": {
+    "depth": 0.62,
+    "length": 3.4,
+    "thickness": 0.04
+   },
+   "signature": {
+    "bbox": [
+     -1.7,
+     0.0,
+     0.0,
+     1.7,
+     0.62,
+     0.04
+    ],
+    "seam": true,
+    "seam_position": 2.159,
+    "slabs_joined": true,
+    "upstand": false,
+    "upstand_height": null,
+    "upstand_place": null,
+    "upstand_t": null
+   }
+  },
+  {
+   "code": "K4",
+   "family": "worktop",
+   "params": {
+    "depth": 0.58,
+    "length": 2.3,
+    "thickness": 0.034
+   },
+   "signature": {
+    "bbox": [
+     -1.15,
+     0.0,
+     0.0,
+     1.15,
+     0.58,
+     0.034
+    ],
+    "seam": false,
+    "seam_position": null,
+    "slabs_joined": true,
+    "upstand": false,
+    "upstand_height": null,
+    "upstand_place": null,
+    "upstand_t": null
+   }
+  },
+  {
+   "code": "D1",
+   "family": "table",
+   "params": {
+    "height": 0.74,
+    "length": 0.958,
+    "width": 0.8
+   },
+   "signature": {
+    "base": "pedestal",
+    "bbox": [
+     -0.479,
+     0.0,
+     0.0,
+     0.479,
+     0.8,
+     0.74
+    ],
+    "leg_count": 0,
+    "leg_inset": null,
+    "pedestal_foot": true,
+    "stretcher_span": null,
+    "stretcher_z": null,
+    "stretchers": false,
+    "support_section": 0.146,
+    "top_thickness": 0.058
+   }
+  },
+  {
+   "code": "D2",
+   "family": "table",
+   "params": {
+    "height": 0.74,
+    "length": 0.998,
+    "width": 0.8
+   },
+   "signature": {
+    "base": "legs",
+    "bbox": [
+     -0.499,
+     0.0,
+     0.0,
+     0.499,
+     0.8,
+     0.74
+    ],
+    "leg_count": 4,
+    "leg_inset": 0.096,
+    "pedestal_foot": null,
+    "stretcher_span": null,
+    "stretcher_z": null,
+    "stretchers": false,
+    "support_section": 0.079,
+    "top_thickness": 0.058
+   }
+  },
+  {
+   "code": "D3",
+   "family": "table",
+   "params": {
+    "height": 0.75,
+    "length": 1.435,
+    "width": 0.85
+   },
+   "signature": {
+    "base": "legs",
+    "bbox": [
+     -0.7175,
+     0.0,
+     0.0,
+     0.7175,
+     0.85,
+     0.75
+    ],
+    "leg_count": 4,
+    "leg_inset": 0.096,
+    "pedestal_foot": null,
+    "stretcher_span": null,
+    "stretcher_z": null,
+    "stretchers": false,
+    "support_section": 0.079,
+    "top_thickness": 0.058
+   }
+  },
+  {
+   "code": "D4",
+   "family": "table",
+   "params": {
+    "height": 0.75,
+    "length": 1.475,
+    "width": 0.85
+   },
+   "signature": {
+    "base": "legs",
+    "bbox": [
+     -0.7375,
+     0.0,
+     0.0,
+     0.7375,
+     0.85,
+     0.75
+    ],
+    "leg_count": 4,
+    "leg_inset": 0.096,
+    "pedestal_foot": null,
+    "stretcher_span": true,
+    "stretcher_z": 0.212,
+    "stretchers": true,
+    "support_section": 0.079,
+    "top_thickness": 0.058
+   }
+  },
+  {
+   "code": "D5",
+   "family": "table",
+   "params": {
+    "height": 0.74,
+    "length": 1.22,
+    "width": 0.8
+   },
+   "signature": {
+    "base": "legs",
+    "bbox": [
+     -0.61,
+     0.0,
+     0.0,
+     0.61,
+     0.8,
+     0.74
+    ],
+    "leg_count": 4,
+    "leg_inset": 0.096,
+    "pedestal_foot": null,
+    "stretcher_span": null,
+    "stretcher_z": null,
+    "stretchers": false,
+    "support_section": 0.079,
+    "top_thickness": 0.058
+   }
+  },
+  {
+   "code": "D6",
+   "family": "table",
+   "params": {
+    "height": 0.74,
+    "length": 1.26,
+    "width": 0.8
+   },
+   "signature": {
+    "base": "legs",
+    "bbox": [
+     -0.63,
+     0.0,
+     0.0,
+     0.63,
+     0.8,
+     0.74
+    ],
+    "leg_count": 4,
+    "leg_inset": 0.096,
+    "pedestal_foot": null,
+    "stretcher_span": null,
+    "stretcher_z": null,
+    "stretchers": false,
+    "support_section": 0.079,
+    "top_thickness": 0.058
+   }
+  },
+  {
+   "code": "C1",
+   "family": "chair",
+   "params": {
+    "back_height": 0.44,
+    "seat_height": 0.423,
+    "seat_width": 0.518
+   },
+   "signature": {
+    "back_post_base": true,
+    "back_post_count": 2,
+    "back_post_top": 0.863,
+    "back_rail_span": [
+     0.535,
+     0.863
+    ],
+    "bbox": [
+     -0.259,
+     0.0,
+     0.0,
+     0.259,
+     0.478,
+     0.863
+    ],
+    "chair_stretcher_span": null,
+    "chair_stretcher_z": null,
+    "leg_count": 4,
+    "leg_footprint": [
+     -0.259,
+     0.259,
+     0.0,
+     0.478
+    ],
+    "leg_section": 0.033,
+    "seat_depth": 0.478,
+    "slat_count": 3,
+    "slat_width": 0.066,
+    "stretchers": false
+   }
+  },
+  {
+   "code": "C2",
+   "family": "chair",
+   "params": {
+    "back_height": 0.4,
+    "seat_height": 0.463,
+    "seat_width": 0.558
+   },
+   "signature": {
+    "back_post_base": true,
+    "back_post_count": 2,
+    "back_post_top": 0.863,
+    "back_rail_span": [
+     0.575,
+     0.863
+    ],
+    "bbox": [
+     -0.279,
+     0.0,
+     0.0,
+     0.279,
+     0.478,
+     0.863
+    ],
+    "chair_stretcher_span": true,
+    "chair_stretcher_z": 0.148,
+    "leg_count": 4,
+    "leg_footprint": [
+     -0.279,
+     0.279,
+     0.0,
+     0.478
+    ],
+    "leg_section": 0.033,
+    "seat_depth": 0.478,
+    "slat_count": 4,
+    "slat_width": 0.066,
+    "stretchers": true
+   }
+  },
+  {
+   "code": "C3",
+   "family": "chair",
+   "params": {
+    "back_height": 0.46,
+    "seat_height": 0.48,
+    "seat_width": 0.46
+   },
+   "signature": {
+    "back_post_base": true,
+    "back_post_count": 2,
+    "back_post_top": 0.94,
+    "back_rail_span": [
+     0.592,
+     0.94
+    ],
+    "bbox": [
+     -0.23,
+     0.0,
+     0.0,
+     0.23,
+     0.478,
+     0.94
+    ],
+    "chair_stretcher_span": true,
+    "chair_stretcher_z": 0.148,
+    "leg_count": 4,
+    "leg_footprint": [
+     -0.23,
+     0.23,
+     0.0,
+     0.478
+    ],
+    "leg_section": 0.033,
+    "seat_depth": 0.478,
+    "slat_count": 3,
+    "slat_width": 0.066,
+    "stretchers": true
+   }
+  },
+  {
+   "code": "C4",
+   "family": "chair",
+   "params": {
+    "back_height": 0.38,
+    "seat_height": 0.5,
+    "seat_width": 0.5
+   },
+   "signature": {
+    "back_post_base": true,
+    "back_post_count": 2,
+    "back_post_top": 0.88,
+    "back_rail_span": [
+     0.612,
+     0.88
+    ],
+    "bbox": [
+     -0.25,
+     0.0,
+     0.0,
+     0.25,
+     0.478,
+     0.88
+    ],
+    "chair_stretcher_span": true,
+    "chair_stretcher_z": 0.148,
+    "leg_count": 4,
+    "leg_footprint": [
+     -0.25,
+     0.25,
+     0.0,
+     0.478
+    ],
+    "leg_section": 0.033,
+    "seat_depth": 0.478,
+    "slat_count": 3,
+    "slat_width": 0.066,
+    "stretchers": true
+   }
+  },
+  {
+   "code": "S1",
+   "family": "shelf_bookcase",
+   "params": {
+    "depth": 0.3,
+    "height": 1.8,
+    "width": 1.052
+   },
+   "signature": {
+    "back_panel": true,
+    "bbox": [
+     -0.526,
+     0.0,
+     0.0,
+     0.526,
+     0.3,
+     1.8
+    ],
+    "carcass_boxes": 4,
+    "divider": false,
+    "divider_place": null,
+    "panel_thickness": 0.029,
+    "plinth_height": 0.068,
+    "plinth_setback": 0.123,
+    "shelf_count": 4,
+    "shelf_heights": [
+     0.39,
+     0.683,
+     0.976,
+     1.269
+    ],
+    "shelf_pitch": 0.293
+   }
+  },
+  {
+   "code": "S2",
+   "family": "shelf_bookcase",
+   "params": {
+    "depth": 0.3,
+    "height": 1.8,
+    "width": 1.092
+   },
+   "signature": {
+    "back_panel": true,
+    "bbox": [
+     -0.546,
+     0.0,
+     0.0,
+     0.546,
+     0.3,
+     1.8
+    ],
+    "carcass_boxes": 4,
+    "divider": true,
+    "divider_place": [
+     0.0,
+     0.097,
+     1.771
+    ],
+    "panel_thickness": 0.029,
+    "plinth_height": 0.068,
+    "plinth_setback": 0.123,
+    "shelf_count": 4,
+    "shelf_heights": [
+     0.39,
+     0.683,
+     0.976,
+     1.269
+    ],
+    "shelf_pitch": 0.293
+   }
+  },
+  {
+   "code": "S3",
+   "family": "shelf_bookcase",
+   "params": {
+    "depth": 0.28,
+    "height": 1.24,
+    "width": 0.76
+   },
+   "signature": {
+    "back_panel": true,
+    "bbox": [
+     -0.38,
+     0.0,
+     0.0,
+     0.38,
+     0.28,
+     1.24
+    ],
+    "carcass_boxes": 4,
+    "divider": false,
+    "divider_place": null,
+    "panel_thickness": 0.029,
+    "plinth_height": 0.068,
+    "plinth_setback": 0.123,
+    "shelf_count": 2,
+    "shelf_heights": [
+     0.39,
+     0.683
+    ],
+    "shelf_pitch": 0.293
+   }
+  },
+  {
+   "code": "S4",
+   "family": "shelf_bookcase",
+   "params": {
+    "depth": 0.3,
+    "height": 1.52,
+    "width": 0.8
+   },
+   "signature": {
+    "back_panel": true,
+    "bbox": [
+     -0.4,
+     0.0,
+     0.0,
+     0.4,
+     0.3,
+     1.52
+    ],
+    "carcass_boxes": 4,
+    "divider": false,
+    "divider_place": null,
+    "panel_thickness": 0.029,
+    "plinth_height": 0.068,
+    "plinth_setback": 0.123,
+    "shelf_count": 3,
+    "shelf_heights": [
+     0.39,
+     0.683,
+     0.976
+    ],
+    "shelf_pitch": 0.293
+   }
+  }
+ ],
+ "tolerances": {
+  "back_post_top": 0.006,
+  "back_rail_span": 0.006,
+  "bar_edge": 0.006,
+  "bar_length": 0.006,
+  "bar_offset": 0.008,
+  "bbox": 0.006,
+  "chair_stretcher_z": 0.006,
+  "divider_place": 0.006,
+  "drawer_front_h": 0.005,
+  "front_thickness": 0.003,
+  "fronts": 0.005,
+  "joint_axis_cos": 0.99,
+  "joint_origin": 0.006,
+  "joint_upper_frac_depth": 0.02,
+  "joint_upper_rad": 0.04363323129985824,
+  "leg_footprint": 0.006,
+  "leg_inset": 0.006,
+  "leg_section": 0.004,
+  "panel_thickness": 0.002,
+  "plinth_height": 0.004,
+  "plinth_setback": 0.006,
+  "seam_position": 0.01,
+  "seat_depth": 0.006,
+  "shelf_heights": 0.005,
+  "shelf_pitch": 0.005,
+  "slat_width": 0.004,
+  "stretcher_z": 0.006,
+  "support_section": 0.004,
+  "tall_split": 0.005,
+  "top_thickness": 0.003,
+  "upstand_height": 0.004,
+  "upstand_place": 0.006,
+  "upstand_t": 0.004
+ }
+}

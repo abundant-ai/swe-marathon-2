@@ -1,0 +1,59 @@
+"""Textbook baseline twin: the maker's builders with round catalogue constants.
+
+Its block scores are the q_prior of the reward's prior correction. It lists no
+scene items, so its scene block scores 0.
+"""
+
+from __future__ import annotations
+
+from . import _maker, _textbook
+
+# the same ranges as the placeholder twin
+RANGES = {
+    "base_cabinet": ((0.30, 1.20), (0.60, 1.00), (0.30, 0.70)),
+    "wall_cabinet": ((0.30, 1.00), (0.30, 1.00), (0.25, 0.45)),
+    "tall_cabinet": ((0.40, 1.00), (1.80, 2.50), (0.40, 0.70)),
+    "worktop": ((0.60, 4.00), (0.50, 0.80), (0.02, 0.06)),
+    "table": ((0.70, 2.40), (0.60, 1.20), (0.68, 0.80)),
+    "chair": ((0.40, 0.60), (0.38, 0.54), (0.30, 0.60)),
+    "shelf_bookcase": ((0.50, 1.40), (0.80, 2.40), (0.25, 0.45)),
+}
+JOINT_TYPES = {
+    "base_cabinet": ["revolute", "prismatic"],
+    "wall_cabinet": ["revolute"],
+    "tall_cabinet": ["revolute"],
+}
+
+
+def describe() -> dict:
+    return {
+        "units": "m",
+        "materials": sorted(
+            {
+                m
+                for fam, mats in _maker.DEFAULT_MATERIALS.items()
+                if fam in _maker.FAMILIES
+                for m in mats.values()
+            }
+        ),
+        "families": {
+            name: {
+                "params": {
+                    p: {"min": lo, "max": hi}
+                    for p, (lo, hi) in zip(params, RANGES[name])
+                },
+                "joints": JOINT_TYPES.get(name, []),
+            }
+            for name, params in _maker.FAMILIES.items()
+        },
+    }
+
+
+def family(name: str, params: dict) -> tuple[list, list]:
+    if name not in _maker.FAMILIES:
+        raise ValueError(f"unknown family {name!r}")
+    return _textbook.TEXTBOOK.build(name, params)
+
+
+def scene() -> list:
+    return []
