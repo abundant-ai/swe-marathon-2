@@ -550,7 +550,9 @@ processes found frozen with their threads, how many passes of ending it took and
 were left alive, every copy a link became and every link refused, with where it came from and when
 that changed, every entry changed after the end bound, and every entry: its path, type, size,
 modification and change times (as its inode had them before this sweep moved any name of it), and a file's
-sha256 (within a byte limit). Last, the file beside the tree (out/sweep.json in the state directory)
+sha256 (within a byte limit) and execute bit (`exec`), the mode it had as installed. The program's
+own entry (`carve` at the top) is also given whole in the record's head (`program`), so that a
+record cut short of some entries still carries it. Last, the file beside the tree (out/sweep.json in the state directory)
 says where the sweep got to: `done` once /app/rebuild holds a mark (its own, or the refused one put
 in before), the record and a measured tree or none; `failed`, with the reason, for a refusal the
 tree did not cause; `stopped` otherwise (entries left in /app/rebuild unmeasured because the moving
@@ -1140,7 +1142,9 @@ def record_of(lines, whole=True):
         refused_copies_count=len(refused), late_entries=late_entries, late_paths=late_paths,
         moved_out_long=moved_out, work_started=work_started,
         notes=notes if whole else notes[:MARK_NOTES], notes_left_out=notes_left_out,
-        free_bytes=free, free_inodes=inodes, pack_needs=need), separators=(",", ":")).encode(errors="backslashreplace")
+        free_bytes=free, free_inodes=inodes, pack_needs=need,
+        program=next((item for item in catalogue if item["path"] == "carve"), None)),
+        separators=(",", ":")).encode(errors="backslashreplace")
     if whole:
         entries, left_out = entries_part(RECORD_BYTES - len(head) - 64)
     else:

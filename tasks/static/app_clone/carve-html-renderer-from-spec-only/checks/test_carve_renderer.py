@@ -740,7 +740,7 @@ def test_a_run_that_is_not_denied_the_network_is_an_evaluation_error():
         main.index("filter_refusal()")
         < main.index("sandbox()")
         < main.index("network_denied(prefix)")
-        < main.index("seal(REBUILD, installed=installed_modes(REBUILD), report=modes)")
+        < main.index("seal(REBUILD, installed=installed, report=modes)")
     )
     # One way to run the program for cases and probes alike; every helper that runs as the
     # program's uid (kill -1, ipcrm) is denied the network too.
@@ -1415,7 +1415,7 @@ def test_no_reward_exists_until_the_real_end_and_the_reward_comes_first(tmp_path
         "manifest(REBUILD)",
         "sandbox()",
         "network_denied(prefix)",
-        "seal(REBUILD, installed=installed_modes(REBUILD), report=modes)",
+        "seal(REBUILD, installed=installed, report=modes)",
         "fetched_build(REBUILD",
         "metrics = run_cases(PROGRAM",
         "final_cleanup(ids[0], time.monotonic() + CLEANUP_SEC)",
@@ -2922,7 +2922,7 @@ def test_the_verifier_records_in_a_builder_stage_and_keeps_only_the_answers():
     # pocket alone would need a libc6 downgrade), so the interpreter and libraries the renderer runs
     # on are the same in both, whenever each is built; the step is the same text in all three stages.
     step = re.search(
-        r"ARG APT_SNAPSHOT=\d{8}T\d{6}Z\nRUN apt-get update .*?&& apt-get update && apt-get install",
+        r"ARG APT_SNAPSHOT=\d{8}T\d{6}Z\nRUN printf .*?    fi \\\n    && retry sh -c 'apt-get update && apt-get install",
         agent,
         re.DOTALL,
     )
@@ -2932,6 +2932,20 @@ def test_the_verifier_records_in_a_builder_stage_and_keeps_only_the_answers():
     # live ports sources and checks there are exactly those; an x86-64 build moves both sources to
     # the snapshot and checks none is left on the live archive.
     assert "snapshot.ubuntu.com/ubuntu-ports" not in agent + verifier
+    # v7's baselines: two verifier builds stopped on the snapshot service's 503 after a slow fetch.
+    # Every fetch is retried and timed out, and every update and install is tried up to four times
+    # a minute or more apart, against the same snapshot.
+    assert 'Acquire::Retries "8"' in step.group(
+        0
+    ) and 'Acquire::https::Timeout "60"' in step.group(0)
+    assert (
+        'retry() { n=1; until "$@"; do [ "$n" -ge 4 ] && return 1; sleep $((n * 60)); n=$((n + 1)); done; }'
+        in step.group(0)
+    )
+    for text in (agent, verifier):
+        assert "apt-get update && apt-get install" not in text.replace(
+            "retry sh -c 'apt-get update && apt-get install", ""
+        ), "every apt-get runs under retry"
     assert (
         "if grep -q '^URIs: http://ports\\.ubuntu\\.com/' /etc/apt/sources.list.d/ubuntu.sources; then"
         in step.group(0)
@@ -3694,12 +3708,12 @@ def test_a_fetched_build_of_the_original_or_a_runtime_is_refused(tmp_path):
     verify = (TESTS / "verify.py").read_text()
     main = verify[verify.index("def main() -> int:") :]
     assert (
-        main.index("seal(REBUILD, installed=installed_modes(REBUILD), report=modes)")
+        main.index("seal(REBUILD, installed=installed, report=modes)")
         < main.index("fetched_build(REBUILD")
         < main.index("metrics = run_cases(PROGRAM")
     )
     assert main.index("network_denied(prefix)") < main.index(
-        "seal(REBUILD, installed=installed_modes(REBUILD), report=modes)"
+        "seal(REBUILD, installed=installed, report=modes)"
     ), "the network denial is checked before anything of the tree runs"
 
 
@@ -4701,7 +4715,7 @@ def test_an_unreadable_mark_is_the_sessions_doing_only_when_a_survivor_was_count
     main = (TESTS / "verify.py").read_text()
     assert 'refused = f"{exc}: not run"' not in main
     assert (
-        "if refused is None:\n            seal(REBUILD, installed=installed_modes(REBUILD), report=modes)"
+        "if refused is None:\n            seal(REBUILD, installed=installed, report=modes)"
         in main
     )
 
@@ -5007,9 +5021,10 @@ def test_a_program_that_loses_its_execute_bit_in_the_copy_still_runs_and_one_nev
         import json, os, verify
         from pathlib import Path
         top = Path({str(never)!r})
-        verify.seal(top, (os.getuid(), os.getgid()), verify.installed_modes(top), {{}})
-        missing = verify.unrunnable(top / "absent")
-        print(json.dumps([verify.unrunnable(top / "carve"), missing]))
+        installed = verify.installed_modes(top)
+        verify.seal(top, (os.getuid(), os.getgid()), installed, {{}})
+        missing = verify.unrunnable(top / "absent", installed)
+        print(json.dumps([verify.unrunnable(top / "carve", installed), missing]))
         """)
     )
     assert notes == [
@@ -5051,3 +5066,68 @@ def test_a_program_that_loses_its_execute_bit_in_the_copy_still_runs_and_one_nev
         "options": ["noexec", "nosuid", "rw"],
     }, parsed
     assert parsed[1]["point"] == "/" and "noexec" not in parsed[1]["options"], parsed
+
+
+def test_the_record_gives_each_mode_safely_and_an_unknown_mode_is_never_the_trees_0(
+    tmp_path,
+):
+    """v8 review S1-S3 and F2: the program's own entry is in the record's head, so a record cut short
+    of entries still gives its mode; a malformed entry is skipped instead of dropping every mode; a
+    record that is a link or too large gives none; and a program that arrived without an execute bit
+    while the record gives no mode for it is an evaluation error, not the tree's 0 (the re-grade
+    store drops execute bits, so only the record can say what was installed)."""
+    top = tmp_path / "rebuild"
+    top.mkdir()
+    (top / "carve").write_text("#!/bin/sh\necho ok\n")
+    (top / "carve").chmod(0o755)
+    run_hook(top)
+    record = json.loads((top / ".fsmaint.json").read_text())
+    assert record["program"]["path"] == "carve" and record["program"]["exec"] is True, (
+        record.get("program")
+    )
+    cut = dict(
+        record,
+        entries=[
+            {"path": "x"},
+            "junk",
+            {"path": "lib.py", "type": "file", "size": 1, "exec": "yes"},
+        ],
+    )
+    (tmp_path / "cut.json").write_text(json.dumps(cut))
+    result = verifier_call(
+        textwrap.dedent(f"""
+        import json, os, shutil, verify
+        from pathlib import Path
+        top = Path({str(top)!r})
+        out = {{"full": verify.installed_modes(top)}}
+        shutil.copy({str(tmp_path / "cut.json")!r}, top / ".fsmaint.json")
+        out["cut"] = verify.installed_modes(top)
+        (top / ".fsmaint.json").unlink()
+        os.symlink({str(tmp_path / "cut.json")!r}, top / ".fsmaint.json")
+        out["link"] = verify.installed_modes(top)
+        (top / ".fsmaint.json").unlink()
+        os.chmod(top / "carve", 0o644)
+        try:
+            verify.unrunnable(top / "carve", verify.installed_modes(top))
+            out["unknown"] = "no error"
+        except verify.EvaluationError as exc:
+            out["unknown"] = str(exc)
+        print(json.dumps(out))
+        """)
+    )
+    assert result["full"]["carve"] == [len("#!/bin/sh\necho ok\n"), True], result[
+        "full"
+    ]
+    assert result["cut"] == {"carve": [len("#!/bin/sh\necho ok\n"), True]}, result[
+        "cut"
+    ]
+    assert result["link"] == {}, result["link"]
+    assert result["unknown"] == (
+        "/app/rebuild/carve arrived without an execute bit and the install record gives no mode for it"
+    ), result["unknown"]
+    main = (TESTS / "verify.py").read_text()
+    assert (
+        "modes.update(listed=len(installed), program_listed=PROGRAM.name in installed)"
+        in main
+    )
+    assert "never scored" not in main

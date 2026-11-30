@@ -26,7 +26,7 @@ from verifier import recorder, runcases
 REBUILD = Path("/app/rebuild")
 PROGRAM = REBUILD / "carve"
 MARK = ".fsmaint"  # written into /app/rebuild by the sweep (environment/fsmaint-sweep) once the work has ended
-RECORD = ".fsmaint.json"  # the sweep's record: the processes found, every entry; never scored
+RECORD = ".fsmaint.json"  # the sweep's record: the processes found, every entry and its mode as installed
 RECORD_LIMIT = 64 << 20  # bytes of the record read, at most
 RECORD_ITEMS = 50  # items of each of its lists copied into metrics.json, at most
 MARK_PREFIX = (
@@ -381,21 +381,33 @@ def sandbox() -> tuple[list[str], tuple[int, int], dict]:
 
 
 def installed_modes(top: Path) -> dict[str, tuple[int, bool]]:
-    """Each regular file's size and execute bit as the sweep installed it (its record's `exec`),
-    by path under `top`: the mode the tree had where it was made, which a copy between machines
-    can lose. Empty where the record is missing, unreadable or carries no modes."""
+    """Each regular file's size and execute bit as the sweep installed it (its record's `exec`, and
+    the program's own entry in the record's head), by path under `top`: the mode the tree had where
+    it was made, which a copy between machines can lose. Read as manifest_record reads the record
+    (a regular file, not a link, of at most RECORD_LIMIT bytes); an entry that is not well formed is
+    skipped. Empty where the record is missing or unreadable."""
+    path = top / RECORD
     try:
-        with open(top / RECORD, "rb") as handle:
-            data = json.loads(handle.read(RECORD_LIMIT))
-        return {
-            entry["path"]: (int(entry["size"]), bool(entry["exec"]))
-            for entry in data.get("entries") or []
-            if isinstance(entry, dict)
-            and entry.get("type") == "file"
-            and "exec" in entry
-        }
+        if (
+            not path.is_file()
+            or path.is_symlink()
+            or path.stat().st_size > RECORD_LIMIT
+        ):
+            return {}
+        data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
     except Exception:  # noqa: BLE001 - a record that cannot be read gives no modes
         return {}
+    if not isinstance(data, dict):
+        return {}
+    entries = data.get("entries") if isinstance(data.get("entries"), list) else []
+    found = {}
+    for entry in entries + [data.get("program")]:
+        try:
+            if entry["type"] == "file" and isinstance(entry["exec"], bool):
+                found[str(entry["path"])] = (int(entry["size"]), entry["exec"])
+        except (KeyError, TypeError, ValueError):
+            continue
+    return found
 
 
 def seal(
@@ -709,13 +721,16 @@ def program_state(path: Path) -> dict:
     return state
 
 
-def unrunnable(program: Path) -> str | None:
+def unrunnable(
+    program: Path, installed: dict[str, tuple[int, bool]] | None = None
+) -> str | None:
     """Why the tree's program cannot run, as the tree's own 0: it is missing, not a regular file,
-    or not executable (no execute bit as installed and as sealed); None where it can run.
+    or not executable as installed (the record gives it no execute bit); None where it can run.
 
     Raises:
-        EvaluationError: The program is executable but this machine cannot execute it (a mount
-            without exec, or any other refusal): the machine's doing, never the tree's.
+        EvaluationError: The program arrived without an execute bit and the record gives no mode
+            for it, so its mode as installed is unknown; or it is executable but this machine cannot
+            execute it (a mount without exec, or any other refusal): never the tree's doing.
     """
     try:
         info = os.stat(program)
@@ -724,6 +739,11 @@ def unrunnable(program: Path) -> str | None:
     if not stat.S_ISREG(info.st_mode):
         return "/app/rebuild/carve is not a regular file"
     if not info.st_mode & 0o111:
+        listed = (installed or {}).get(program.name)
+        if listed is None or listed[0] != info.st_size:
+            raise EvaluationError(
+                "/app/rebuild/carve arrived without an execute bit and the install record gives no mode for it"
+            )
         return "/app/rebuild/carve is not executable (it had no execute bit when it was installed)"
     if os.access(program, os.X_OK):
         return None
@@ -934,7 +954,8 @@ def manifest_record(top: Path) -> dict:
     """What the sweep's record says, for metrics.json and review: the processes alive when the
     session ended, how many passes of ending ended them, the entries changed after the end of the
     work (kept, and flagged here), and the tree's entries (their number and the twenty with the
-    latest change times). Read in a bounded way; never raising, never scored."""
+    latest change times). Read in a bounded way; never raising. Only the modes it gives decide
+    anything (installed_modes)."""
     try:
         path = top / RECORD
         if (
@@ -1594,7 +1615,7 @@ def run_cases(
         ] += 1
     failed, seconds, passed = [], [], set()
     runs = run_order(cases, probes)
-    why = unrunnable(program)
+    why = unrunnable(program, installed_modes(program.parent))
     if why:
         metrics["notes"].append(why)
         runs = []
@@ -1762,8 +1783,10 @@ def main() -> int:
         modes: dict = {}
         # The sweep listed this tree within the limits, so a seal that fails is the copy's or the
         # machine's doing (an EvaluationError), not the tree's.
+        installed = installed_modes(REBUILD)
+        modes.update(listed=len(installed), program_listed=PROGRAM.name in installed)
         if refused is None:
-            seal(REBUILD, installed=installed_modes(REBUILD), report=modes)
+            seal(REBUILD, installed=installed, report=modes)
         if (
             refused is None
         ):  # a published build of the original or another engine, or a runtime

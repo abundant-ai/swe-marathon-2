@@ -302,8 +302,18 @@ def main() -> None:
     silent.mkdir(parents=True, exist_ok=True)
     (silent / "carve").write_text("#!/bin/sh\nexit 0\n")
     (silent / "carve").chmod(0o755)
+    # The re-grade path: a verifier-only re-run fed from a stored copy of the artifacts that keeps
+    # the files but not their execute bits (every file 0644, the sweep's record beside them); and a
+    # program that was never executable as installed.
+    stored = work / "deliveries" / "stored-copy" / "rebuild"
+    shutil.copytree(reference, stored, symlinks=True)
+    never = work / "deliveries" / "never-executable" / "rebuild"
+    shutil.copytree(reference, never, symlinks=True)
+    (never / "carve").chmod(0o644)
     trees = {
         "reference": reference,
+        "stored-copy": stored,
+        "never-executable": never,
         "blanked": blanked,
         "launched": launched,
         **keyed,
@@ -313,8 +323,11 @@ def main() -> None:
     }
     for name, top in trees.items():
         deliveries[name] = {"mark": mark(bundle, top)}
+    for path in stored.rglob("*"):
+        if path.is_file() and not path.is_symlink():
+            path.chmod(0o644)
     driver = f"""
-import json, sys, time
+import json, os, sys, time
 from pathlib import Path
 sys.path.insert(0, {str(tests)!r})
 import verify
@@ -331,6 +344,10 @@ for name in sys.argv[1:]:   # one tree for each run of this driver, as each eval
     verify.SWEEP_STATE = top.parent / ".state" / "out" / "sweep.json"   # where this sweep got to
     notes, refused = verify.manifest(top)
     record = verify.manifest_record(top)
+    installed = verify.installed_modes(top)
+    modes = {{"listed": len(installed), "program_listed": "carve" in installed}}
+    if not refused:   # as main() seals the tree (to root there; to this user here)
+        verify.seal(top, (os.getuid(), os.getgid()), installed, modes)
     fetched = None if refused else verify.fetched_build(top, builds)
     started = time.monotonic()
     if refused or fetched:
@@ -343,7 +360,8 @@ for name in sys.argv[1:]:   # one tree for each run of this driver, as each eval
                      "by_kind": metrics["by_kind"], "timeouts": metrics["timeouts"], "failed_sample": metrics["failed_sample"][:10],
                      "fingerprint": metrics.get("fingerprint"), "distinct_outputs": metrics.get("distinct_outputs"),
                      "diagnostics": metrics.get("diagnostics"),
-                     "sweep_flags": record.get("flags"), "sweep_stage": (verify.sweep_state() or {{}}).get("stage")}}
+                     "sweep_flags": record.get("flags"), "sweep_stage": (verify.sweep_state() or {{}}).get("stage"),
+                     "modes": modes}}
 print(json.dumps(results))
 """
     results = {}

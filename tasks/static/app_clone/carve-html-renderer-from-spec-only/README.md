@@ -28,13 +28,39 @@ archive or binary.
 
 ## Development log
 
+### 2026-11-30 — v9: images that build through a slow or failing archive, and a record no copy can cut
+
+- **Why.** The verifier image builds when grading starts, possibly 12 hours into a run. Two of
+  v7's four verifier builds on one provider stopped on the snapshot service: a 9-minute crawl, then a
+  503. A failed build is a lost attempt, and the re-grade that follows reads a stored copy without
+  execute bits (v8 restores them from the record).
+- **Images.**
+  - Every package fetch is retried and timed out (apt's own `Acquire::Retries` and timeouts).
+  - Every update and install, the certificates step included, is tried up to four times, a minute
+    or more apart.
+  - Each attempt reads the same dated snapshot. So a slow or briefly failing archive delays the
+    build instead of failing it, and the images stay pinned.
+- **Every failure path is the machine's, never a 0 for honest work.**
+  - A build that still fails is a lost attempt.
+  - A re-grade from a copy that dropped execute bits restores them from the install record.
+  - A program that arrived without an execute bit, with no mode for it in the record, is an
+    evaluation error.
+  - A program with no execute bit as installed is still the tree's 0, with its own note.
+- **The record.**
+  - The program's own entry is also in the record's head, so a record cut short of entries still
+    gives its mode.
+  - A malformed entry is skipped rather than dropping every mode.
+  - A record that is a link or too large gives none.
+  - `metrics.json` counts the modes the record gave (`modes.listed`, `modes.program_listed`).
+
 ### 2026-11-30 — v8: the program's execute bit as installed, and the machine's faults as errors
 
-- **Why.** v7's baselines graded the reference 1.0 on some hosts and 0 on others. On the hosts that
-  gave 0, the verifier ran in a gVisor sandbox and found `/app/rebuild/carve` present (the same
-  sha256 and size as where it scored 1.0) but not executable. So no case ran. `seal()` keeps an
-  execute bit it finds, so the program arrived without one there, or on a mount without exec; the
-  record of those runs held neither the arrived mode nor the mount.
+- **Why.** v7's baselines graded the reference 1.0 on some runs and 0 on others. In the two runs that
+  gave 0, the first attempt's verifier image did not build: the package step crawled on the dated
+  snapshot service and then got a 503. The re-grade that followed ran the verifier alone on a stored
+  copy of the artifacts, which keeps the files but not their execute bits. So `/app/rebuild/carve`
+  arrived present (the same sha256 and size) but not executable, and no case ran. The hosts of those
+  re-grades happened to be gVisor; that was not the cause.
 - **Modes as installed.** The sweep now records each file's execute bit (`exec` in its record) where
   the tree was made. `seal()` gives every file listed at the size it arrived with the mode it had as
   installed, and counts the files whose execute bit the copy dropped or added (`modes` in

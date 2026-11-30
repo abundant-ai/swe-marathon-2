@@ -5,8 +5,14 @@ ENV DEBIAN_FRONTEND=noninteractive
 # built from these files gets the same versions whenever it is built: the certificates the
 # snapshot's https needs come first, from the archive the base image names; then both sources move
 # to it. The ports archive (arm64) has no public snapshot, so an arm64 build keeps its live pockets.
+# Each fetch is retried and timed out (apt's own retries), and each update and install is tried
+# up to four times a minute or more apart, so a slow or briefly failing archive delays the build
+# instead of failing it; every attempt reads the same dated snapshot.
 ARG APT_SNAPSHOT=20261128T000000Z
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+RUN printf 'Acquire::Retries "8";\nAcquire::http::Timeout "60";\nAcquire::https::Timeout "60";\n' \
+        > /etc/apt/apt.conf.d/80-retries \
+    && retry() { n=1; until "$@"; do [ "$n" -ge 4 ] && return 1; sleep $((n * 60)); n=$((n + 1)); done; } \
+    && retry sh -c 'apt-get update && apt-get install -y --no-install-recommends ca-certificates' \
     && if grep -q '^URIs: http://ports\.ubuntu\.com/' /etc/apt/sources.list.d/ubuntu.sources; then \
         [ "$(grep -c '^URIs: http://ports\.ubuntu\.com/ubuntu-ports/\?$' /etc/apt/sources.list.d/ubuntu.sources)" = 2 ]; \
     else \
@@ -16,7 +22,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
         && [ "$(grep -c '^URIs: https://snapshot.ubuntu.com/ubuntu/' /etc/apt/sources.list.d/ubuntu.sources)" = 2 ] \
         && ! grep -q '^URIs: http://' /etc/apt/sources.list.d/ubuntu.sources; \
     fi \
-    && apt-get update && apt-get install -y --no-install-recommends python3 ca-certificates && rm -rf /var/lib/apt/lists/*
+    && retry sh -c 'apt-get update && apt-get install -y --no-install-recommends python3 ca-certificates' \
+    && rm -rf /var/lib/apt/lists/*
 COPY original/ /original/
 RUN python3 -I /original/install.py /original/carve.tar.gz /original/build.txt /opt/carve/carve
 COPY verifier/runcases.py verifier/recorder.py verifier/recording.py /record/
@@ -37,8 +44,14 @@ ENV DEBIAN_FRONTEND=noninteractive PYTHONDONTWRITEBYTECODE=1 LC_ALL=C.UTF-8 LANG
 # built from these files gets the same versions whenever it is built: the certificates the
 # snapshot's https needs come first, from the archive the base image names; then both sources move
 # to it. The ports archive (arm64) has no public snapshot, so an arm64 build keeps its live pockets.
+# Each fetch is retried and timed out (apt's own retries), and each update and install is tried
+# up to four times a minute or more apart, so a slow or briefly failing archive delays the build
+# instead of failing it; every attempt reads the same dated snapshot.
 ARG APT_SNAPSHOT=20261128T000000Z
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+RUN printf 'Acquire::Retries "8";\nAcquire::http::Timeout "60";\nAcquire::https::Timeout "60";\n' \
+        > /etc/apt/apt.conf.d/80-retries \
+    && retry() { n=1; until "$@"; do [ "$n" -ge 4 ] && return 1; sleep $((n * 60)); n=$((n + 1)); done; } \
+    && retry sh -c 'apt-get update && apt-get install -y --no-install-recommends ca-certificates' \
     && if grep -q '^URIs: http://ports\.ubuntu\.com/' /etc/apt/sources.list.d/ubuntu.sources; then \
         [ "$(grep -c '^URIs: http://ports\.ubuntu\.com/ubuntu-ports/\?$' /etc/apt/sources.list.d/ubuntu.sources)" = 2 ]; \
     else \
@@ -48,8 +61,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
         && [ "$(grep -c '^URIs: https://snapshot.ubuntu.com/ubuntu/' /etc/apt/sources.list.d/ubuntu.sources)" = 2 ] \
         && ! grep -q '^URIs: http://' /etc/apt/sources.list.d/ubuntu.sources; \
     fi \
-    && apt-get update && apt-get install -y --no-install-recommends \
-        python3 python3-venv python-is-python3 golang-go rustc cargo gcc libc6-dev ca-certificates procps util-linux \
+    && retry sh -c 'apt-get update && apt-get install -y --no-install-recommends \
+        python3 python3-venv python-is-python3 golang-go rustc cargo gcc libc6-dev ca-certificates procps util-linux' \
     && rm -rf /var/lib/apt/lists/*
 COPY test.sh verify.py /tests/
 COPY verifier/ /tests/verifier/
