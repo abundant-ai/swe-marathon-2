@@ -329,6 +329,25 @@ There were nine independent passes (harbor-lh `ops/swe-marathon-v2/qa/dogwood/BR
   exact-source image build yet" is the validation run below. R3-09's minors are now accounted
   for (above).
 
+**Round 3b's last re-check, R3B-03** (the build step and the artifact's parent with the run
+evidence, and the delta to the final bytes):
+- CONCERN, no must-fix, **HYGIENE VERDICT: CLEAN on `8747be347aaa`.** Both must-fixes are fixed
+  in code; the TBS requirements hold on the final bytes.
+- **S1:** the filled-`/tmp` claim is corrected above. The `inodefill-after` stub goes in at the
+  next image build.
+- **S2:** three cross-references (06:35-37, 06:130-132, 09:84-85) still say no macro body may call
+  another macro, which includes `def cedar`. The restriction is checked through the nine
+  `def temporal` cases, and the general wording is accurate for the build. It is text only and
+  re-packages, so it is folded into the next re-package, as R3B-03 advises.
+- **Minors, folded into the next re-package or grader edit:**
+  - N1: a toolchain file's leader and R3-02 N4's pending SIGKILL;
+  - N2: two stale descriptions;
+  - N3: a long docstring line;
+  - N4: the spare inodes in their own `try`.
+- **N5, a platform read:** `metrics.build` on the first oracle baselines (tmpfs pages count
+  toward the build's shared-memory watch).
+- The final bundle stays **`8747be347aaa`** (preflight passed).
+
 **Deferred, with the reason** (should-fixes and minors left for the owner's word or a later
 version):
 - **R3-01 F1, F3 and F4.** The session bound's handling of one-look sessions, the observer's
@@ -359,18 +378,20 @@ snapshot at `6c1f4a34`, the final bytes of bundle `8747be347aaa`.
 - The working image's `/app/HANDOVER.md` is 4,618 bytes and names the approved libraries, and
   chapter 05 quotes the corrected message.
 
-*The build step on a filled `/tmp`* (`fix4_buildfill.py`):
+*The build step on a filled `/tmp`* (`fix4_buildfill.py`; corrected after R3B-03 S1):
 - The setup: the real `build()` in the checking image, on a 6,000-inode tmpfs. A build script
   fills every inode but K, for K = 0, 2, …, 80.
-- The fixed `build.py` returned for every K, with no exception: it built for K ≥ 18 and failed
-  the build below that.
-- The old `build.py` also never raised on this grid. Cargo frees temporary files when it exits,
-  so the window in which a finished build leaves no inode for the program's folder is narrower
-  than two inodes.
-- So the run shows the fixed path never raises, and does not reproduce the old failure. That
-  the old code could raise rests on R3-02's host simulation and on the code order. The fixed code
-  makes the folder before any project code runs, so no build can reach that step with the disk
-  full.
+- `build()` returned for every K with both the fixed and the old `build.py`. When cargo itself
+  ran out of inodes (K < 18) the build failed; with room left it built.
+- **The run did not reach the state R3-02 M1 is about:** a finished build that leaves no free
+  inode. R3B-03 showed that no K on this fill reaches it, odd ones included. So it exercises
+  neither the old raise nor the fixed guarded copy.
+- The fix stands on the code order: the program's folder is made before any project code runs,
+  so no build can reach that step with the disk full. That the old code could raise rests on
+  R3-02's host simulation.
+- R3-02's `inodefill-after` stub reaches the state. It is a detached helper that waits for
+  cargo's exit, then takes the last inodes of a small-inode `/tmp`. It goes in at the next image
+  build, with the per-K lines kept.
 
 *Through the delivery path:*
 
