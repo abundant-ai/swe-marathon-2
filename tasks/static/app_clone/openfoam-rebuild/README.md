@@ -244,3 +244,5 @@ is an evaluation error (no reward) instead of failed checks, and the instruction
 million cutoff for an integer printed with a decimal point. Still open, for a reviewer: the
 reference solution is OpenFOAM's own source admitted by the reference key, and the copy check
 sees only files left in `/app/rebuild`, as in ProgramBench.
+
+Version 24 (experiment `64717358`): oracle 1.0, no-op 0.0.
