@@ -453,7 +453,6 @@ def main() -> int:
         context = VerificationContext(
             submission=SUBMISSION,
             private=PRIVATE,
-            logs=LOGS,
             work=Path(tempfile.mkdtemp(prefix="dw-build-")),
         )
         result = verify(context, handed, began)

@@ -10,7 +10,7 @@ from typing import Literal
 
 @dataclass(frozen=True)
 class Limits:
-    """Resource limits, as the brief states them to the requester's CI."""
+    """Resource limits, as the handover file states them for the requester's CI."""
 
     case_timeout_sec: float = 1.0
     case_memory_bytes: int = 2 << 30
@@ -34,7 +34,6 @@ class VerificationContext:
 
     submission: Path
     private: Path
-    logs: Path
     work: Path
     limits: Limits = field(default_factory=Limits)
 

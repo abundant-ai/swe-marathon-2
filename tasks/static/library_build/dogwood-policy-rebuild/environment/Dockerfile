@@ -5,9 +5,8 @@ ARG RUST_IMAGE=rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471
 
 # Dogwood 1.2.0 as released: the published dogwood-cli package (from tag commit 8ffd2106) with its
 # published Cargo.lock, every dependency vendored from crates.io and checked against that lock,
-# built for the image's own glibc target and linked statically. The digests of Dogwood's own
-# source files, and of the build, are listed, and the sources kept apart in /opt/upstream-src,
-# before its crates leave the registry, which must then hold exactly the crates of registry.txt.
+# built for the image's own glibc target and linked statically. Dogwood's own crates then leave
+# the registry, which must then hold exactly the crates of registry.txt.
 FROM ${RUST_IMAGE} AS release
 ARG CARGO_BUILD_JOBS=4
 ADD --checksum=sha256:2390e687a9101ba29a7a949bef711c5d6ae5926dcdecd427d71d9424f3c211b0 \
@@ -28,17 +27,6 @@ RUN set -eu; \
     cp "target/$triple/release/dogwood" /opt/dogwood-release; \
     if readelf -l /opt/dogwood-release | grep -q INTERP; then echo "the release build is not static" >&2; exit 1; fi; \
     rm -rf target /usr/local/cargo/registry; \
-    find /opt/dogwood-cli-1.2.0/src /opt/registry/dogwood-language-1.2.0 /opt/registry/dogwood-ops-1.2.0 \
-         /opt/registry/dogwood-formatter-1.2.0 /opt/registry/dogwood-syntax-1.2.0 \
-         -type f \( -name '*.rs' -o -name '*.pest' \) -exec sh -c 'for f; do \
-           if [ "$(tr -d " \t\r\n" < "$f" | wc -c)" -ge 400 ]; then \
-             echo "exact $(sha256sum < "$f" | cut -d" " -f1)"; \
-             echo "squeezed $(tr -d " \t\r\n" < "$f" | sha256sum | cut -d" " -f1)"; \
-           fi; done' sh {} + | sort -u > /opt/upstream-sources.txt; \
-    echo "binary $(sha256sum < /opt/dogwood-release | cut -d' ' -f1) $(stat -c %s /opt/dogwood-release)" \
-      >> /opt/upstream-sources.txt; \
-    mkdir /opt/upstream-src; cp -R /opt/dogwood-cli-1.2.0/src /opt/upstream-src/dogwood-cli; \
-    for c in language ops formatter syntax; do cp -R "/opt/registry/dogwood-$c-1.2.0" "/opt/upstream-src/dogwood-$c"; done; \
     rm -r /opt/registry/dogwood-language-1.2.0 /opt/registry/dogwood-ops-1.2.0 \
           /opt/registry/dogwood-formatter-1.2.0 /opt/registry/dogwood-syntax-1.2.0; \
     ls /opt/registry | diff - /opt/registry.txt; \

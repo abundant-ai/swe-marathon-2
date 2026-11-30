@@ -6,8 +6,8 @@ environment and limits), except that a run may take 10 seconds instead of 1: the
 the build's answer, and a slow or busy build machine must not stop the image. A case whose
 normalised output or exit status differs between runs stops the build: the case set must only
 hold cases with one answer. The SHA-256 of the recorded results and the slowest run are printed
-and kept beside them, so the results recorded here can be compared with the ones reviewed when
-the case set was made.
+and kept beside them, so the results recorded here can be compared with the digest published
+for this case set.
 
 Usage: python3 -I -B record.py <release-binary> <private-dir> <out-gold.jsonl> <out-meta.json>
 """

@@ -1,1 +1,1 @@
-"""Grading for the Dogwood 1.2.0 step: offline build, per-case runs, family scores."""
+"""Grading for the Dogwood 1.2.0 rebuild: offline build, per-case runs, family scores."""

@@ -290,6 +290,21 @@ There were nine independent passes (harbor-lh `ops/swe-marathon-v2/qa/dogwood/BR
   - the re-size caveat;
   - the probe's framing and its four host edits.
 
+**R3-09's hygiene minors** (after round 3b's R3B-02 noted they were unaccounted):
+- **F-M1:** `contracts.py`, `normalise.py` and `runner.py` now cite the handover file, not "the
+  brief", for the limits and the two liberties.
+- **F-M2:** the unused `RUNNER_GROUP` and `VerificationContext.logs` are removed.
+- **F-M3:** `tests/verifier/__init__.py` says "rebuild", not "step".
+- **F-M4:** `tests/record.py` compares the recording with "the digest published for this case
+  set", not with the one reviewed when the set was made.
+- **F-M5:** the working image's discarded release stage no longer lists source digests or keeps
+  the sources apart. Only the checking image does that, where the detector reads them. What the
+  agent receives is unchanged: the registry still drops Dogwood's crates and must equal
+  `registry.txt`.
+- **F-M6** (a selective `COPY` into `/tests`) needs no change.
+- **F-M7** (the reference clears the source detector by its staging stamp) stays known and
+  accepted, as in FIX2-REPORT section 6.
+
 **Deferred, with the reason** (should-fixes and minors left for the owner's word or a later
 version):
 - **R3-01 F1, F3 and F4.** The session bound's handling of one-look sessions, the observer's

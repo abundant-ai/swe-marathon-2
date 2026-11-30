@@ -2,7 +2,7 @@
 
 Every run gets a new, empty working directory holding only the files its command line names,
 new `HOME` and `TMPDIR` directories, a fixed environment, pipes for its standard streams, and the
-brief's limits. A run that hangs, crashes or overruns loses only its own case. Once a run is
+handover file's limits. A run that hangs, crashes or overruns loses only its own case. Once a run is
 over, every process of the run's user is ended and everything it left anywhere it could write is
 removed, so runs share nothing.
 """
@@ -36,7 +36,6 @@ from .procs import (
 )
 
 RUNNER = "nobody"
-RUNNER_GROUP = "nogroup"
 ENV = {
     "PATH": "/usr/local/bin:/usr/bin:/bin",
     "LANG": "C.UTF-8",

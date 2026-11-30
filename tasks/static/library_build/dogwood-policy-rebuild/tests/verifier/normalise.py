@@ -1,6 +1,6 @@
 """Output normalisation: rule lists compare as sets, JSON compares parsed with keys sorted.
 
-These are the only two liberties the brief grants: the order of keys inside a JSON object, and
+These are the only two liberties the requester's handover file grants: the order of keys inside a JSON object, and
 the order of the rules listed for a decision. Everything else is compared as printed.
 """
 
