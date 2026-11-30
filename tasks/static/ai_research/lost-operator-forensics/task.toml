@@ -1,0 +1,39 @@
+schema_version = "1.4"
+artifacts = ["/app/op.py"]
+
+[task]
+name = "abundant/swe-m2_ai-research_lost-operator-forensics"
+description = "Reconstruct a lost continual-learning plasticity operator from a whiteboard photo, CI artifacts, event logs and debug plots, exactly enough to reproduce its behavior on unseen networks."
+authors = [{ name = "QingyuanWuNothing", email = "qingyuanwu4work@gmail.com" }]
+
+[metadata]
+reward_type = "continuous"
+
+[agent]
+timeout_sec = 7200
+user = "candidate"
+network_mode = "no-network"
+
+[environment]
+network_mode = "allowlist"
+allowed_hosts = ["pypi.org", "files.pythonhosted.org"]
+build_timeout_sec = 900
+cpus = 2
+memory_mb = 4096
+storage_mb = 4096
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 5400
+user = "root"
+
+[verifier.environment]
+network_mode = "allowlist"
+allowed_hosts = ["pypi.org", "files.pythonhosted.org"]
+build_timeout_sec = 900
+cpus = 2
+memory_mb = 4096
+storage_mb = 4096
+workdir = "/app"
