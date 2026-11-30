@@ -28,6 +28,28 @@ archive or binary.
 
 ## Development log
 
+### 2026-11-30 — v10: apt on the agent's machine as the base image left it; Go and Rust from pinned releases
+
+- **Why.** All three of v9's first model runs lost their start. The harness's own agent setup runs
+  `apt-get update` and installs its packages as root in the agent's container, and the image's apt
+  sources still named the dated snapshot. That service crawled, so the setup step ran past its
+  360-second limit. One baseline also lost its start when the agent image's 243 MB from the
+  snapshot ran past the hour allowed for the build.
+- **apt as the base image left it.**
+  - The agent image still installs its packages from the dated snapshot.
+  - Then it puts back the base image's own sources file, a copy taken before any change, and
+    removes the build's retry settings. The build stops if "snapshot" is left anywhere in
+    `/etc/apt`.
+  - So apt at run time reads the standard Ubuntu archive, as it did up to v5.
+  - The agent runs as `dev`, with no network, so this gives it nothing new.
+- **Go and Rust from their own releases.**
+  - Go 1.22.2 and Rust 1.75.0 (rustc, its standard library and cargo) come from dl.google.com and
+    static.rust-lang.org. Each archive is pinned by SHA-256 for amd64 and arm64, and each download
+    is retried and checked before it is unpacked.
+  - `GOTOOLCHAIN` is `local`, as in Ubuntu's package.
+  - The snapshot download drops to about a third: Python, gcc and the tools.
+- **Grader unchanged.** Its image, code and data are v9's.
+
 ### 2026-11-30 — v9: images that build through a slow or failing archive, and a record no copy can cut
 
 - **Why.** The verifier image builds when grading starts, possibly 12 hours into a run. Two of
