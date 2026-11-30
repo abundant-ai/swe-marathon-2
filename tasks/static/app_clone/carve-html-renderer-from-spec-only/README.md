@@ -28,6 +28,38 @@ archive or binary.
 
 ## Development log
 
+### 2026-12-01 — v11: a runtime's name refuses nothing; one architecture; no inspection passes unfinished
+
+- **Why.** v10's baselines graded right, but a review before delivery found three gaps. v11 closes
+  each one and the whole class it belongs to.
+- **A name alone refused a tree.**
+  - Before, the markers of a foreign runtime counted in any file, and QuickJS's list held its name
+    twice. So a note naming QuickJS twice scored 0.
+  - Now the markers count only in native code: a file or archive member holding an ELF header.
+    Notes, comments, sources and copied documentation are never refused for naming a runtime.
+  - QuickJS's second spelling gives way to `JS_NewRuntime`, which public QuickJS builds keep,
+    stripped or not. No list holds two spellings of one word.
+  - A local tree carrying every marker of every runtime, in a note and in a comment, scores as the
+    reference does.
+- **One architecture, as stated.**
+  - Every image is pinned to x86-64 and stops on any other architecture. The arm64 and live-ports
+    paths are gone, so every package comes from the dated snapshot.
+  - The handover says this machine is x86-64 too, that Python and the C library come from that
+    snapshot here and on the build machines, and that Go and Rust come from their own releases.
+- **An inspection that cannot finish is an error, never a pass.**
+  - In the sweep:
+    - a listing of the session's threads that cannot be made is a fault;
+    - a missing user is an unknown count, not 0;
+    - entries move until a pass moves none;
+    - a listed tree whose record cannot be written is a fault.
+  - In the grader, these are now errors, not a pass and not the tree's 0:
+    - an unreadable `/proc`, or a process outliving its kill by 60 seconds;
+    - an unreadable part of the tree in the seal or the engine scan;
+    - a program `stat` that fails for any reason but absence.
+  - An archive the scan cannot read to its end is still listed and graded, as before. The
+    fingerprint does not depend on reading it.
+- **Unchanged.** No case, weight or scorer changed. The reference scores 1.0 and every stub 0.
+
 ### 2026-11-30 — v10: apt on the agent's machine as the base image left it; Go and Rust from pinned releases
 
 - **Why.** All three of v9's first model runs lost their start. The harness's own agent setup runs
