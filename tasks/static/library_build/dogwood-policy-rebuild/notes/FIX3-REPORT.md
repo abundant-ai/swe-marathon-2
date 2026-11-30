@@ -346,4 +346,40 @@ version):
   shown on the platform. It goes to the first platform run.
 - The remaining minors in R3-02, R3-04, R3-05 and R3-06.
 
-@@VALID4@@
+**The validation run** (`work/spike/job_fix4_validate.sh` in the cache; lock 12:54-17:06 UTC,
+rc 0, one heavy job under the reservation and the 30% gate). Both images were built from a
+snapshot at `6c1f4a34`, the final bytes of bundle `8747be347aaa`.
+
+*The images.*
+- Working image 115 s, checking image 502 s. This is TBS_VERIFIER_FORMAT's "`docker build
+  tests/` succeeds".
+- The checking image's gold is `fb462e6c…` (4,683 cases), so the cases are unchanged. It
+  scores with D6's weights.
+- `/var/lib/fsmaint` is root's, 0700.
+- The working image's `/app/HANDOVER.md` is 4,618 bytes and names the approved libraries, and
+  chapter 05 quotes the corrected message.
+
+*The build step on a filled `/tmp`* (`fix4_buildfill.py`):
+- The setup: the real `build()` in the checking image, on a 6,000-inode tmpfs. A build script
+  fills every inode but K, for K = 0, 2, …, 80.
+- The fixed `build.py` returned for every K, with no exception: it built for K ≥ 18 and failed
+  the build below that.
+- The old `build.py` also never raised on this grid. Cargo frees temporary files when it exits,
+  so the window in which a finished build leaves no inode for the program's folder is narrower
+  than two inodes.
+- So the run shows the fixed path never raises, and does not reproduce the old failure. That
+  the old code could raise rests on R3-02's host simulation and on the code order. The fixed code
+  makes the folder before any project code runs, so no build can reach that step with the disk
+  full.
+
+*Through the delivery path:*
+
+| Run | Result |
+| --- | --- |
+| oracle ×2 | 1.0 and 1.0, 4,683 of 4,683 (201 s and 191 s) |
+| empty ×2 | 0.0 and 0.0 |
+| diskfill-build, inodefill-build, linkchain-build, toolchain-build, hostile-build, badexec, buildrs-reads-outside, buildrs | all 0.0 with a reward written, no evaluation error, no stray file. Under D4's 2 GiB cap, diskfill-build now ends on the shared-memory watch rather than ENOSPC; it is still a valid 0 |
+| the second probe's tree, all cases | **0.692958**, the same as before the scorer's rewrite |
+
+The images and the build cache were removed at the end. The reservation line is deleted.
+
