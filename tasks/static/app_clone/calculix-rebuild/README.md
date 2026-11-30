@@ -473,7 +473,34 @@ log folder kept 0755, so the submission's user could read earlier results and th
 
 **v15** (2026-11-29): oracle **1.0**, do-nothing **0.0**. QA: no must-fix findings; the two
 should-fix findings (PROGRESS.md, modularity) are the deliberate, ungraded ones answered before.
-Agent trial: Claude Code with claude-opus-5-5, one 12 h trial, running.
+
+### Agent trial (v15, Claude Code, claude-opus-5-5)
+
+One trial: reward **0.512** (deterministic 0.423, CUA 0.868). The agent stopped on its own after
+10.5 h of its 12 h budget (21,395 tool calls, 51 subagents, $2,049); grading took 68 min. Oddish
+kept the reward and metrics but lost the trial files ("the monitor reported no artifact archive"),
+so the trajectory cannot be reviewed yet.
+
+| Family | Share passed | Family | Share passed |
+|---|---|---|---|
+| cli | 1.000 | contact | 0.437 |
+| gen | 0.806 | control | 0.446 |
+| fresh | 0.763 | cgx_am | 0.390 |
+| suite | 0.574 | cgx | 0.390 |
+| opt | 0.526 | materials | 0.359 |
+| mut | 0.463 | cgx_nz | 0.302 |
+| dynamics | 0.301 | thermal | 0.214 |
+| cfd | 0.189 | gui | 0.032 |
+| sensitivity | 0.000 | | |
+
+What it shows:
+- The reward spreads across families: static and command-line work is mostly done, while CFD,
+  thermal, sensitivity and pixel-exact graphics are mostly not. The oracle passes every family, so
+  the 0 for `sensitivity` is the submission's, not the harness's.
+- `fresh` (decks generated per run, 0.763) tracks `suite` and `gen` (recorded decks), so the
+  recorded cases don't reward memorised outputs.
+- CUA (0.868) is far above `gui` (0.032). The GUI works for a user but does not reproduce the
+  gold's pixels; the two checks measure different things, as designed.
 
 ## What the copy and library screening can and cannot catch
 
