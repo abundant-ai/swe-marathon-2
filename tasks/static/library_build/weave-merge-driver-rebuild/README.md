@@ -9,11 +9,13 @@ merged file, byte for byte, and exits with the same status. The engine being reb
 published between August and October 2026: the v2 matching and placement engine on 2026-08-12,
 and the fail-closed gate, the region rules and the element union in 0.6.0 on 2026-10-19.
 
-**Status (2026-11-29): Phase C done; the blind Fable probe saturated the hard tier.** Decision D9
-replaced the specification with a user-level manual and rebased the fairness gates on "named in the
-manual, observable on the build". Three registered probes decide next: Fable 75-90 minutes, which
-can only kill; then Opus with no budget; then a Sonnet-class run. A park is the registered outcome
-of any kill (`notes/PHASE-C-REPORT.md` section 4f). Nothing is uploaded.
+**Status (2026-11-30): parked.** Two blind Fable probes saturated the task:
+- on the precise specification: reward 0.728 at 65 minutes;
+- on the user-level manual of decision D9: reward 0.713 at 52 minutes, hard tier 0.83, against a
+  registered park line of 0.35.
+
+By D9 there is no further docs cut, no widening and no re-weighting, and D1's revive conditions
+apply (`notes/PHASE-C-REPORT.md` sections 4e and 4f). Nothing is uploaded.
 
 ## Where things are
 
@@ -259,3 +261,9 @@ Closing checks and the last Phase C round (`notes/PHASE-C-REPORT.md` section 4c)
   - result: reward 0.728 netted, raw 0.810, at 65 minutes of a 75-minute budget, with every hard
     family at 1.0;
   - kill rule fired, so QA waits for a difficulty decision.
+- Decision D9: the specification became a 3,915-word user-level manual, and the gates were rebased
+  on "named in the manual, observable on the build".
+  - The independent review passed, after its fixes and two re-checks.
+  - The blind derivation got 42 of 42.
+  - The manual was registered at `765fad55`.
+  - Stage 1 (Fable) scored 0.713, with a hard tier of 0.83, so it parks under the registered rule.

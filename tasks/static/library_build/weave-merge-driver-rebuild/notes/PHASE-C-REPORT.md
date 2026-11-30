@@ -29,8 +29,9 @@ Weave is QA-ready. The closing image checks (job 2c) and the recheck of this rou
   The upstream solution scores 1.0 directly and through a Harbor-like hand-over.
 - **Preflight:** passes on bundle `ff8aeb6a6097`.
 
-**Stopped before QA: the blind Fable probe saturated the hard tier (section 4e).** By its
-registered kill rule, QA waits for a difficulty decision.
+**Parked (2026-11-30).** The first blind Fable probe saturated the hard tier (section 4e). Decision D9
+cut the specification to a user-level manual behind three registered probes, and its stage 1 kill
+rule fired at 0.713 reward and a hard-tier mean of 0.83 (section 4f).
 
 ## 2. The 12-item pre-upload gate (`notes/QA-PLAN.md` section 1)
 
@@ -438,6 +439,34 @@ probe. Oracle 1.0, nop 0, the stub zoo, the kill matrix and determinism therefor
 | 1 | Fable 5.2, 75-90 minutes | park if the drawn H mean is 0.35 or more or the reward 0.40 or more; it never accepts |
 | 2 | Opus 5.5, no budget, hard stop at 34,560 s | park if S > 0.65 or H ≥ 0.80; 0.60-0.65 go on flagged at the line; 0.30-0.60 go on; below 0.30 fairness check |
 | 3 | a Sonnet-class run under stage 2's protocol | 0.10-0.45 go to the 20-pass QA; above 0.45 park; below 0.10 fairness check |
+
+**Stage 1 result (2026-11-30): park.** The registered kill rule fired, so stages 2 and 3 do not
+run (private material: `manual-probe/stage1/RESULT.md`).
+- One fresh Fable 5.2 subagent got the registered brief and the manual; their hashes matched.
+- It stopped at 52 minutes of its 75-minute budget, so this is a lower bound.
+- It was scored by the collect hook, a `filter="data"` transfer and the real verifier.
+
+| | First probe (precise spec) | Stage 1 (manual) | Park line |
+| --- | --- | --- | --- |
+| Reward, netted | 0.728 | 0.713 | 0.40 |
+| Raw pass rate | 0.810 | 0.735 | |
+| Drawn H mean | 1.00 | 0.83 (boxes 1.00, rules 0.33, imports 1.00, decorators 1.00) | 0.35 |
+
+What moved, by family:
+- F9 (settling rules) fell from 1.00 to 0.32.
+- F2, F4 and F5 fell from 1.00 to 0.82-0.88.
+- F8 rose from 0.21 to 0.48 netted, and the no-definitions route from 0 to 1.
+
+The transcript scan is clean: no network, no fetches, no source reads, and everything outside its
+folder was inside the container.
+
+**Reading.** The manual removed the exactness, but Fable rebuilt most of it within the hour from its
+own cases and a differential fuzzer against the fast, pure installed build. That is D9's warning
+that a small, deterministic surface is cheap to fuzz.
+
+**Outcome (D9 actions 7 and 10).** Weave is parked. There is no second docs cut, no widening and
+no re-weighting. D1's revive conditions apply: a separately designed lever must pass its own blind
+probe, with its kill rule committed first.
 
 ## 5. Commits
 
