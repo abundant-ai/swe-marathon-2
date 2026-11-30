@@ -1,0 +1,207 @@
+"""Harbor entry point: builds the submission, replays every recorded OpenSCAD run and every scripted
+GUI session with it, runs the computer-use rubric, and writes the report and reward to
+/logs/verifier. Runs as root; the submission's processes run as the agent's user and cannot read
+the recorded answers (/data is root-only)."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE / "verifier"))
+import nonet  # noqa: E402
+from source import prepare_source  # noqa: E402
+APP = Path("/app/rebuild")
+DATA = Path("/data/openscad-tests")
+OUTPUT = Path("/logs/verifier")
+UID = 10001
+BUILD_TIMEOUT = 2 * 3600
+PY = "/opt/cmp/bin/python"
+# Fixed weights of the two parts in the reward.
+W_DETERMINISTIC, W_UX = 0.8, 0.2
+RESERVE = OUTPUT / ".reward.reserve"
+# The stages' own outputs: root-only, so nothing the submission runs can replace them.
+GRADE = Path("/var/lib/openscad-grade")
+# Folders under /tmp the stages share with the submission, made afresh by root before each stage.
+SHARED = ("/tmp/cases", "/tmp/cases-master", "/tmp/gui")
+
+
+class EvaluationError(Exception):
+    """The grader itself failed: no reward is written and the trial errors."""
+
+
+def processors() -> int:
+    n = len(os.sched_getaffinity(0))
+    try:
+        quota, period = open("/sys/fs/cgroup/cpu.max").read().split()
+        if quota != "max":
+            n = min(n, max(1, int(quota) // int(period)))
+    except (OSError, ValueError):
+        pass
+    return n
+
+
+def build() -> tuple[bool, str]:
+    """compile.sh as the agent's user, without network, within two hours."""
+    if not (APP / "compile.sh").is_file():
+        return False, "compile.sh missing"
+    # Whatever bin/ holds is the build's to make; prebuilt programs anywhere else are deleted too.
+    if (APP / "bin").is_symlink() or (APP / "bin").is_file():
+        (APP / "bin").unlink()
+    elif (APP / "bin").is_dir():
+        shutil.rmtree(APP / "bin")
+    rejection, deleted = prepare_source(APP)
+    if deleted:
+        print(f"deleted {deleted} prebuilt native files from the submission", flush=True)
+    if rejection:
+        return False, rejection
+    subprocess.run(["chown", "-R", f"{UID}:{UID}", str(APP)], check=True)
+    home = Path("/tmp/build-home")
+    shutil.rmtree(home, ignore_errors=True)
+    home.mkdir()
+    os.chown(home, UID, UID)
+    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(home), "LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"}
+    log = open(OUTPUT / "build.log", "w")
+    try:
+        p = subprocess.run(["bash", "compile.sh"], cwd=APP, env=env, stdout=log, stderr=subprocess.STDOUT,
+                           timeout=BUILD_TIMEOUT, user=UID, group=UID, extra_groups=[],
+                           preexec_fn=nonet.install)  # no network sockets
+        ok = p.returncode == 0
+        why = f"compile.sh exit {p.returncode}"
+    except subprocess.TimeoutExpired:
+        ok, why = False, "compile.sh timed out"
+    # From here on the submission cannot change itself: /app/rebuild becomes root's, and so does
+    # anything else the build left owned by its user (a link from /app/rebuild into /tmp would
+    # otherwise keep part of the program writable between stages).
+    kill_submission()
+    subprocess.run(["chown", "-R", "root:root", str(APP)], check=True)
+    subprocess.run(["chmod", "-R", "go-w,a+rX", str(APP)], check=True)
+    subprocess.run(["find", "/", "-xdev", "(", "-path", "/proc", "-o", "-path", "/sys", "-o", "-path", str(APP), ")",
+                    "-prune", "-o", "-uid", str(UID), "-exec", "chown", "-h", "root:root", "{}", "+"], check=False)
+    subprocess.run(["find", "/tmp", "/var/tmp", "/dev/shm", "-xdev", "!", "-type", "l", "-perm", "-o+w",
+                    "!", "-perm", "-1000", "-exec", "chmod", "o-w", "{}", "+"], check=False)
+    binary = APP / "bin" / "openscad"
+    if ok and not (binary.is_file() and os.access(binary, os.X_OK)):
+        ok, why = False, "bin/openscad not built"
+    if ok and not binary.resolve().is_relative_to(APP.resolve()):
+        ok, why = False, "bin/openscad must be a program inside /app/rebuild"
+    return ok, why
+
+
+def kill_submission() -> None:
+    """End every process the submission left behind (between stages, so none outlives its stage)."""
+    subprocess.run(["pkill", "-KILL", "-u", str(UID)], check=False)
+    time.sleep(1)
+
+
+def run(cmd: list[str], log: str, timeout: int, env_extra: dict | None = None) -> None:
+    env = dict(os.environ, OPENSCAD_RUN_AS=str(UID), DISPLAY=":7", **(env_extra or {}))
+    with open(OUTPUT / log, "w") as f:
+        p = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, env=env, timeout=timeout)
+    if p.returncode != 0:
+        raise EvaluationError(f"{cmd[1]} failed (exit {p.returncode}); see {log}")
+
+
+def fresh_stage() -> None:
+    """Before a stage: no submission process left, the shared folders made anew by root."""
+    kill_submission()
+    for d in SHARED:
+        subprocess.run(["rm", "-rf", "--one-file-system", d], check=False)
+    for d in ("/tmp/cases", "/tmp/gui"):
+        os.mkdir(d, 0o755)
+
+
+def deterministic(jobs: int) -> dict:
+    """Recorded command-line runs and GUI sessions: share passed per family."""
+    tree = DATA / "tree"
+    fresh_stage()
+    run([PY, str(HERE / "verifier/replay.py"), str(DATA / "rec"), str(APP / "bin/openscad"), str(GRADE / "replay"),
+         "--data", str(tree / "data"), "--examples", str(tree / "examples"), "--gen", str(tree / "gen"),
+         "--jobs", str(jobs)], "replay.log", 4 * 3600)
+    fresh_stage()
+    run([PY, str(HERE / "verifier/gui_grade.py"), str(DATA / "gui"), str(APP / "bin/openscad"), str(GRADE / "gui-grade"),
+         "--gen", str(tree / "gen"), "--jobs", str(min(4, jobs))], "gui.log", 3 * 3600)
+    kill_submission()
+    cli = json.load(open(GRADE / "replay/summary.json"))
+    gui = json.load(open(GRADE / "gui-grade/gui.json"))
+    shutil.copy(GRADE / "replay/results.jsonl", OUTPUT / "replay-results.jsonl")
+    shutil.copy(GRADE / "gui-grade/gui.json", OUTPUT / "gui-results.json")
+    families = {f: v["share"] for f, v in cli["families"].items()}
+    families |= {f: v["share"] for f, v in gui["families"].items()}
+    return {"families": families, "score": sum(families.values()) / len(families),
+            "detail": {f: v for f, v in cli["families"].items()} | gui["families"]}
+
+
+def cua() -> float:
+    """The computer-use rubric (cua/cua_stage.sh). A grader failure raises."""
+    if os.environ.get("OPENSCAD_CUA", "on") == "off":  # authoring runs only
+        return float("nan")
+    p = subprocess.run(["bash", str(HERE / "cua/cua_stage.sh")], timeout=3 * 3600)
+    if p.returncode != 0:
+        raise EvaluationError("CUA grader failed")
+    return float(json.load(open(OUTPUT / "ux/reward.json"))["reward"])
+
+
+def main() -> int:
+    OUTPUT.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(OUTPUT, 0o700)  # mkdir's mode does not apply to an existing directory
+    shutil.rmtree(GRADE, ignore_errors=True)
+    GRADE.mkdir(parents=True, mode=0o700)
+    for name in ("reward.json", "reward.txt", "metrics.json"):
+        (OUTPUT / name).unlink(missing_ok=True)
+    # Reserve the reward file's space before any submitted code runs; it is published by a rename,
+    # which needs no space, so a submission that fills the disk cannot block the reward.
+    RESERVE.write_bytes(b" " * 4096)
+    t0 = time.time()
+    report: dict = {}
+    try:
+        if os.geteuid() != 0:
+            raise EvaluationError("the verifier must start as root to run the submission as another user")
+        if not DATA.is_dir():
+            raise EvaluationError(f"{DATA} missing")
+        if not APP.is_dir():
+            raise EvaluationError(f"{APP} was not delivered")
+        xvfb = subprocess.Popen(["Xvfb", ":7", "-screen", "0", "1280x1024x24", "-nolisten", "tcp"],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(2)
+        built, why = build()
+        kill_submission()
+        report["build"] = {"ok": built, "detail": why}
+        if built:
+            det = deterministic(processors())
+            kill_submission()
+            ux = cua()
+            kill_submission()
+        else:
+            det = {"families": {}, "score": 0.0, "detail": {}}
+            ux = 0.0
+        xvfb.terminate()
+        report["deterministic"] = det
+        report["cua"] = ux
+        reward = det["score"] if ux != ux else W_DETERMINISTIC * det["score"] + W_UX * ux
+        metrics = {"reward": reward, "deterministic": det["score"],
+                   "cua": None if ux != ux else ux, **{f"family/{k}": v for k, v in det["families"].items()},
+                   "seconds": round(time.time() - t0)}
+        (OUTPUT / "report.json").write_text(json.dumps(report, indent=1))
+        (OUTPUT / "metrics.json").write_text(json.dumps(metrics, indent=1))
+        with open(RESERVE, "r+b") as f:
+            f.write(json.dumps({"reward": reward}).encode().ljust(4096, b" "))
+        RESERVE.rename(OUTPUT / "reward.json")
+        print(json.dumps(metrics))
+        return 0
+    except Exception as e:  # noqa: BLE001
+        report["error"] = f"{type(e).__name__}: {e}"
+        (OUTPUT / "report.json").write_text(json.dumps(report, indent=1))
+        for name in ("reward.json", "reward.txt", ".reward.reserve"):
+            (OUTPUT / name).unlink(missing_ok=True)
+        print(f"evaluation error: {report['error']}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

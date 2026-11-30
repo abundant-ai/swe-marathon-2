@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Grade the scripted GUI sessions: play each with the submission and compare checkpoints.
+
+gui_grade.py GOLD_RUN_DIR CANDIDATE_BIN OUT_DIR --gen GENDIR [--sessions a,b,...] [--jobs N]
+
+GOLD_RUN_DIR holds one folder per session as gui_driver.py leaves it (state/, files/,
+OpenSCAD.conf, status) and checkpoints.json, the checkpoints the harvest kept (the same in both
+gold plays and not the outcome of a program that does nothing). Checkpoints:
+
+  state:<name>  a capture taken during the session: the clipboard after the program's own Copy
+                actions (viewport values and image, editor, console and dialog text) or the
+                titles of its windows; compared by compare.py's rules after normalise_state()
+  file:<path>   a file the session wrote, by compare.py's rules
+  files         the set of files the session wrote
+  settings      the settings file (INI keys and values) after a normal quit
+
+Each session belongs to a family (gui-view, gui-editor, gui-design, gui-files, gui-panels);
+a family's score is the share of its checkpoints passed. A session that hangs (SESSION_TIMEOUT)
+is stopped; what it captured until then still counts, its settings do not. Screenshots are kept
+for debugging and not graded.
+"""
+import argparse
+import concurrent.futures as cf
+import configparser
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+
+here = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, here)
+from compare import compare  # noqa: E402
+from gui_sessions import SESSIONS  # noqa: E402
+
+# Settings that describe the machine rather than the program: window geometry, the installed fonts
+# and print services offered in combo boxes. Resource paths differ between installations.
+MACHINE_KEYS = ("window/", "advanced/applicationFontFamily", "advanced/consoleFontFamily",
+                "advanced/customizerFontFamily", "editor/fontfamily", "printing/")
+SESSION_TIMEOUT = 300  # a session that runs longer is stopped
+RESOURCES = re.compile(r"/(?:usr/local|app/rebuild)/share/openscad")
+# Console lines that report an implementation's timings, caches and backup files.
+CONSOLE_NOISE = re.compile(r"^\s*(Total rendering time|Rendering finished|Geometries in cache|Geometry cache size"
+                           r"|CGAL Polyhedrons in cache|CGAL cache size|Saved backup file)")
+
+
+def normalise_state(session, name, data):
+    """A capture as compared: session paths and resource paths as placeholders; for console text,
+    without timing, cache and backup lines and blank lines."""
+    if name.endswith(".png"):
+        return data
+    t = data.decode("utf-8", "replace").replace(f"/tmp/gui/{session}", "{ROOT}")
+    t = RESOURCES.sub("{RESOURCES}", t)
+    if name.startswith("console"):
+        t = "\n".join(l.rstrip() for l in t.splitlines() if l.strip() and not CONSOLE_NOISE.match(l)) + "\n"
+    return t.encode()
+
+
+def files_of(d, sub="files"):
+    r = {}
+    base = os.path.join(d, sub)
+    for dd, _, fs in os.walk(base):
+        for f in fs:
+            r[os.path.relpath(os.path.join(dd, f), base)] = os.path.join(dd, f)
+    return r
+
+
+def ini(path):
+    if not os.path.exists(path):
+        return {}
+    c = configparser.RawConfigParser(strict=False, interpolation=None)
+    c.optionxform = str
+    try:
+        c.read(path)
+    except configparser.Error:
+        return {"<unreadable>": "1"}
+    return {f"{s}/{k}": RESOURCES.sub("{RESOURCES}", v) for s in c.sections() for k, v in c.items(s)
+            if not f"{s}/{k}".startswith(MACHINE_KEYS)}
+
+
+def preset_of(session):
+    """The settings a session starts with (INI text in gui_sessions.py), as ini() reads them."""
+    text = SESSIONS.get(session, {}).get("conf")
+    if not text:
+        return {}
+    c = configparser.RawConfigParser(strict=False, interpolation=None)
+    c.optionxform = str
+    c.read_string(text)
+    return {f"{s}/{k}": RESOURCES.sub("{RESOURCES}", v) for s in c.sections() for k, v in c.items(s)
+            if not f"{s}/{k}".startswith(MACHINE_KEYS)}
+
+
+def checkpoints_of(gold_dir):
+    """The checkpoints the harvest kept, or every one the gold session has (authoring runs)."""
+    p = os.path.join(gold_dir, "checkpoints.json")
+    if os.path.exists(p):
+        return json.load(open(p))
+    cps = [f"state:{n}" for n in sorted(files_of(gold_dir, "state"))]
+    cps += [f"file:{n}" for n in sorted(files_of(gold_dir))]
+    return cps + (["files"] if files_of(gold_dir) else []) + ["settings"]
+
+
+def check(session, cp, gold, out, quit_ok):
+    if cp.startswith("state:"):
+        n = cp[6:]
+        g = open(os.path.join(gold, "state", n), "rb").read()
+        p = os.path.join(out, "state", n)
+        c = open(p, "rb").read() if os.path.exists(p) else None
+        if c is None:
+            return False, "not captured"
+        return compare(n, normalise_state(session, n, g), normalise_state(session, n, c))
+    if cp.startswith("file:"):
+        n = cp[5:]
+        p = os.path.join(out, "files", n)
+        c = open(p, "rb").read() if os.path.exists(p) else None
+        return compare(n, open(os.path.join(gold, "files", n), "rb").read(), c)
+    if cp == "files":
+        gf, cf_ = sorted(files_of(gold)), sorted(files_of(out))
+        return gf == cf_, f"gold {gf} vs {cf_}"
+    if cp == "settings":
+        if not quit_ok:
+            return False, "did not quit normally"
+        gi, ci = ini(f"{gold}/OpenSCAD.conf"), ini(f"{out}/OpenSCAD.conf")
+        diff = sorted(k for k in set(gi) | set(ci) if gi.get(k) != ci.get(k))
+        return not diff, ", ".join(f"{k}: {gi.get(k)!r} vs {ci.get(k)!r}" for k in diff)
+    raise ValueError(cp)
+
+
+def grade(session, args, display):
+    out = os.path.join(args.out_dir, "runs", session)
+    # Its own process group, so a session that hangs is stopped with everything it started.
+    p = subprocess.Popen([sys.executable, f"{here}/gui_driver.py", session, out, "--openscad", args.candidate,
+                          "--gen", args.gen, "--display", display], stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        p.wait(timeout=SESSION_TIMEOUT)
+        hung = False
+    except subprocess.TimeoutExpired:
+        hung = True
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        p.wait()
+    gold = os.path.join(args.gold, session)
+    st = open(f"{out}/status").read().split()[0] if os.path.exists(f"{out}/status") else "missing"
+    if st == "grader-error:":
+        raise RuntimeError(open(f"{out}/status").read().strip())
+    if hung:
+        st = f"timeout after {SESSION_TIMEOUT}s"
+    checks = {cp: check(session, cp, gold, out, st == "ok") for cp in checkpoints_of(gold)}
+    return {"session": session, "family": SESSIONS[session]["family"], "status": st,
+            "passed": sum(bool(v[0]) for v in checks.values()), "total": len(checks),
+            "checks": {k: [bool(v[0]), str(v[1])[:300]] for k, v in checks.items()}}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("gold")
+    ap.add_argument("candidate")
+    ap.add_argument("out_dir")
+    ap.add_argument("--gen", required=True)
+    ap.add_argument("--sessions", default="")
+    ap.add_argument("--jobs", type=int, default=4)
+    args = ap.parse_args()
+    sessions = args.sessions.split(",") if args.sessions else sorted(
+        s for s in os.listdir(args.gold) if os.path.isdir(os.path.join(args.gold, s)) and s in SESSIONS
+        and SESSIONS[s]["family"])
+    os.makedirs(args.out_dir, exist_ok=True)
+    with cf.ThreadPoolExecutor(args.jobs) as ex:
+        res = list(ex.map(lambda p: grade(p[1], args, f":{40 + p[0]}"), enumerate(sessions)))
+    fams = {}
+    for r in res:
+        f = fams.setdefault(r["family"], {"passed": 0, "total": 0})
+        f["passed"] += r["passed"]
+        f["total"] += r["total"]
+    for f in fams.values():
+        f["share"] = f["passed"] / f["total"] if f["total"] else 0.0
+    passed, total = sum(r["passed"] for r in res), sum(r["total"] for r in res)
+    json.dump({"passed": passed, "total": total, "share": passed / total if total else 0.0, "families": fams,
+               "sessions": res}, open(f"{args.out_dir}/gui.json", "w"), indent=1)
+    print(f"gui checkpoints passed {passed}/{total}")
+    for name, f in sorted(fams.items()):
+        print(f"  {name}: {f['passed']}/{f['total']}")
+
+
+if __name__ == "__main__":
+    main()

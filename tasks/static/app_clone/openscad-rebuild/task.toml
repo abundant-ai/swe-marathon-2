@@ -1,0 +1,70 @@
+schema_version = "1.4"
+artifacts = ["/app/rebuild"]
+
+[task]
+name = "abundant/swe-m2_software-engineering_openscad-rebuild"
+description = "Rebuild OpenSCAD 2026.11-RC1 clean-room from its observable behaviour: the language, geometry, importers and exporters, the renderer, the command line and the Qt GUI; graded on recorded runs of the installed OpenSCAD, replayed GUI sessions and a computer-use rubric."
+authors = [{ name = "Adnan El Assadi", email = "adnanelassadi@cmail.carleton.ca" }]
+
+[metadata]
+reward_type = "continuous"
+
+[metadata.task_rating]
+schema_version = 1
+status = "rated"
+stale = true  # GUI test set v2 and the stricter CUA rubric (2026-11-29) came after this review
+scale_max = 5
+stage = "implementation"
+rated_at = "2026-11-28T17:45:00Z"
+source_ref = "uncommitted snapshot, Oddish task version 10 plus README and scripts/ (file-set sha256 c8a2375d)"
+harbor_report = "experiment/review/check_report.json"
+rubric_sha256 = "8bab3bf5ac37c5130c5bc50067b96d7340cf2604f2880811f237bc8c8c646df5"
+
+[metadata.task_rating.scores]
+novelty = 3
+verifiability = 4
+realism = 3
+difficulty = 4
+initial_feasibility = 3
+
+[metadata.task_rating.confidence]
+novelty = "low"
+verifiability = "medium"
+realism = "medium"
+difficulty = "medium"
+initial_feasibility = "medium"
+
+[agent]
+timeout_sec = 43200
+user = "dev"
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 10800
+cpus = 16
+memory_mb = 32768
+storage_mb = 102400
+gpus = 0
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+# The computer-use rubric stage calls the model API; nothing else is reachable.
+network_mode = "allowlist"
+allowed_hosts = ["api.anthropic.com"]
+timeout_sec = 41400  # every verifier stage at its own limit: build 2 h, replay 3 h, GUI 2.6 h, CUA 3 h
+user = "root"
+
+[verifier.environment]
+network_mode = "allowlist"
+allowed_hosts = ["api.anthropic.com"]
+build_timeout_sec = 10800
+cpus = 16
+memory_mb = 32768
+storage_mb = 102400
+gpus = 0
+workdir = "/app"
+
+[verifier.env]
+# Oddish resolves this from platform credentials at launch; read by the CUA stage only.
+OPENSCAD_CUA_API_KEY = "${ANTHROPIC_API_KEY}"

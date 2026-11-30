@@ -1,0 +1,397 @@
+#!/usr/bin/env python3
+"""Run one scripted OpenSCAD GUI session under Xvfb with xdotool.
+
+usage: gui_driver.py SESSION OUTDIR --openscad BIN --gen GENDIR [--display :N]
+
+The session starts in a fresh HOME and a fresh work folder holding copies of
+GENDIR/models; it records screenshots (OUTDIR/shots/NN-name.png), every file the
+session wrote in the work folder (OUTDIR/files/), OpenSCAD's settings file and its
+stdout/stderr, and the captures the session asks for (OUTDIR/state/: clipboard contents
+after the program's Copy actions, window titles). It ends with File > Quit (discarding unsaved changes), so a gcov
+build writes its counters.
+"""
+import argparse
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import nonet  # noqa: E402
+import safeio  # noqa: E402
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gui_sessions import SESSIONS  # noqa: E402
+
+W, H = 1280, 800
+CLIP_MAX = 20_000_000
+
+
+def x_ready(display, timeout=30):
+    t = time.time()
+    while time.time() - t < timeout:
+        if subprocess.run(["xdpyinfo"], env={"DISPLAY": display, "PATH": "/usr/bin:/bin"},
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+            return True
+        time.sleep(0.2)
+    return False
+
+
+class Driver:
+    def __init__(self, args, out):
+        self.args, self.out = args, out
+        self.env = dict(os.environ, DISPLAY=args.display)
+        self.n = 0
+        self.log = []
+        self.base = set()
+        self.win = None
+
+    def x(self, *a, check=False):
+        return subprocess.run(["xdotool", *a], env=self.env, capture_output=True, text=True,
+                              check=check).stdout.strip()
+
+    def main_window(self, timeout=30):
+        """The editor window ("<file> — OpenSCAD"); the welcome screen is titled "OpenSCAD"."""
+        t = time.time()
+        while time.time() - t < timeout:
+            for w in self.x("search", "--onlyvisible", "--class", "openscad").split():
+                if "— OpenSCAD" in self.x("getwindowname", w):
+                    return w
+            time.sleep(0.5)
+        raise RuntimeError("no OpenSCAD main window")
+
+    def any_window(self, timeout=30):
+        t = time.time()
+        while time.time() - t < timeout:
+            for w in self.x("search", "--onlyvisible", "--class", "openscad").split():
+                if self.x("getwindowname", w):
+                    return w
+            time.sleep(0.5)
+        raise RuntimeError("no OpenSCAD window")
+
+    def focus_main(self):
+        w = self.win
+        self.x("windowactivate", "--sync", w)
+        self.x("windowfocus", "--sync", w)
+
+    def windows(self):
+        return set(self.x("search", "--onlyvisible", "--class", "openscad").split())
+
+    def active(self):
+        """The newest titled OpenSCAD window other than the main one (a dialog), or the
+        main one. Popups (menus, completion lists, tooltips) have no title."""
+        others = [w for w in self.windows() if w not in self.base and self.x("getwindowname", w)]
+        return max(others, key=int) if others else self.win
+
+    def wait_dialog(self, timeout=8):
+        """Wait for a new top-level window (dialog), focus it; True if one appeared."""
+        t = time.time()
+        while time.time() - t < timeout:
+            a = self.active()
+            if a != self.win:
+                time.sleep(0.6)
+                a = self.active()
+                self.x("windowfocus", "--sync", a)
+                return True
+            time.sleep(0.25)
+        return False
+
+    def wait_main(self, timeout=10):
+        t = time.time()
+        while time.time() - t < timeout:
+            if self.active() == self.win:
+                return True
+            time.sleep(0.25)
+        return False
+
+    def shot(self, name):
+        self.n += 1
+        p = f"{self.out}/shots/{self.n:02d}-{name}.png"
+        subprocess.run(["import", "-window", "root", p], env=self.env, capture_output=True)
+
+    def clip(self, name, kind="txt"):
+        """Save the clipboard (text, or the PNG image the program offers) as state/NAME.KIND, then
+        replace it with a marker so a later capture cannot pick up stale content."""
+        time.sleep(0.5)
+        cmd = ["xclip", "-selection", "clipboard", "-o"] + (["-t", "image/png"] if kind == "png" else [])
+        p = subprocess.Popen(cmd, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        timer = __import__("threading").Timer(15, p.kill)
+        timer.start()
+        data = p.stdout.read(CLIP_MAX)  # at most CLIP_MAX bytes: a capture cannot fill the disk
+        p.kill()
+        p.wait()
+        timer.cancel()
+        os.makedirs(f"{self.out}/state", exist_ok=True)
+        open(f"{self.out}/state/{name}.{kind}", "wb").write(data)
+        subprocess.Popen(["xclip", "-selection", "clipboard", "-i"], env=self.env, stdin=subprocess.PIPE,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).communicate(b"<cleared>", timeout=15)
+
+    def titles(self, name):
+        """The titles of the program's visible windows, sorted (dialogs and main windows)."""
+        t = sorted({self.x("getwindowname", w) for w in self.windows()} - {""})
+        os.makedirs(f"{self.out}/state", exist_ok=True)
+        open(f"{self.out}/state/{name}.txt", "w").write("\n".join(t) + "\n")
+
+    def run(self, ops, work):
+        for op in ops:
+            kind, *a = op
+            if kind == "key":
+                if self.active() != self.win:
+                    self.x("windowfocus", "--sync", self.active())
+                for k in a:
+                    self.x("key", "--delay", "60", k)
+                    time.sleep(0.25)
+            elif kind == "mkey":  # keys sent after focusing the main window
+                self.focus_main()
+                for k in a:
+                    self.x("key", "--delay", "60", k)
+                    time.sleep(0.25)
+            elif kind == "type":
+                self.x("type", "--delay", "15", a[0])
+                time.sleep(0.3)
+            elif kind == "menu":  # alt+<menu letter>, then accelerator letters, Return if asked
+                self.focus_main()
+                self.x("key", "alt+" + a[0])
+                time.sleep(0.6)
+                for k in a[1:]:
+                    self.x("key", k)
+                    time.sleep(0.4)
+                time.sleep(0.4)
+                # a menu still open (ambiguous letter, disabled item): close it
+                popups = [w for w in self.windows() - self.base if not self.x("getwindowname", w)]
+                if popups and self.active() == self.win:
+                    self.log.append(f"menu left open after {a}")
+                    self.x("key", "Escape")
+                    self.x("key", "Escape")
+                    self.x("key", "Escape")
+            elif kind == "dock":  # Window menu: Next, Previous, Jump To, then the dock toggles
+                order = ["Editor", "Console", "Customizer", "Error Log", "Animate", "Font List",
+                         "Color List", "Viewport Control"]
+                self.focus_main()
+                self.x("key", "alt+w")
+                time.sleep(0.6)
+                for _ in range(3 + order.index(a[0])):
+                    self.x("key", "Down")
+                    time.sleep(0.1)
+                self.x("key", "Return")
+                time.sleep(0.8)
+            elif kind == "wait":
+                time.sleep(a[0])
+            elif kind == "shot":
+                self.shot(a[0])
+            elif kind == "click":
+                x, y = a[0], a[1]
+                btn = a[2] if len(a) > 2 else 1
+                self.x("mousemove", "--sync", str(x), str(y))
+                self.x("click", str(btn))
+                time.sleep(0.4)
+            elif kind == "dclick":
+                self.x("mousemove", "--sync", str(a[0]), str(a[1]))
+                self.x("click", "--repeat", "2", "--delay", "80", "1")
+                time.sleep(0.4)
+            elif kind == "drag":
+                x1, y1, x2, y2 = a[:4]
+                btn = a[4] if len(a) > 4 else 1
+                self.x("mousemove", "--sync", str(x1), str(y1))
+                self.x("mousedown", str(btn))
+                for i in range(1, 11):
+                    self.x("mousemove", "--sync", str(x1 + (x2 - x1) * i // 10), str(y1 + (y2 - y1) * i // 10))
+                    time.sleep(0.03)
+                self.x("mouseup", str(btn))
+                time.sleep(0.4)
+            elif kind == "scroll":
+                x, y, n = a
+                self.x("mousemove", "--sync", str(x), str(y))
+                self.x("click", "--repeat", str(abs(n)), "--delay", "50", "4" if n > 0 else "5")
+                time.sleep(0.4)
+            elif kind == "path":  # wait for a file dialog, replace the name and accept
+                if not self.wait_dialog():
+                    self.log.append(f"no dialog for {a[0]}")
+                    continue
+                self.log.append(f"path {a[0]}: windows " + "; ".join(
+                    f"{w}={self.x('getwindowname', w)!r}" for w in sorted(self.windows() - self.base)))
+                self.x("key", "ctrl+a")
+                self.x("type", "--delay", "10", a[0].replace("{WORK}", work))
+                self.x("key", "Return")
+                if not self.wait_main(8):  # e.g. an options dialog or a confirmation
+                    self.x("key", "Return")
+                    self.wait_main(6)
+                time.sleep(0.8)
+            elif kind == "dialog":  # wait for a dialog (and fail softly)
+                if not self.wait_dialog(a[0] if a else 8):
+                    self.log.append(f"no dialog at op {self.n}")
+            elif kind == "gl":  # focus the 3D view by clicking an empty corner of it
+                self.focus_main()
+                self.x("mousemove", "--sync", "1260", "520")
+                self.x("click", "1")
+                time.sleep(0.3)
+            elif kind == "shell":  # edits in the submission's folder: as its user, never as root
+                run_as = int(os.environ.get("OPENSCAD_RUN_AS", "0")) if os.geteuid() == 0 else 0
+                subprocess.run(a[0].replace("{WORK}", work), shell=True, cwd=work, timeout=60,
+                               env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"},
+                               **({"user": run_as, "group": run_as, "extra_groups": []} if run_as else {}))
+            elif kind == "clip":  # ("clip", name[, "png"])
+                self.clip(a[0], a[1] if len(a) > 1 else "txt")
+            elif kind == "editor":  # the editor's whole text: click into it, select all, copy
+                self.focus_main()
+                self.x("mousemove", "--sync", "450", "740")
+                self.x("click", "1")
+                time.sleep(0.3)
+                self.x("key", "ctrl+a")
+                self.x("key", "ctrl+c")
+                self.clip(a[0])
+            elif kind == "console":  # ("console", name[, x, y]): the console's whole text
+                self.focus_main()
+                cx, cy = (a[1], a[2]) if len(a) > 2 else (1000, 700)
+                self.x("mousemove", "--sync", str(cx), str(cy))
+                self.x("click", "1")
+                time.sleep(0.3)
+                self.x("key", "ctrl+a")
+                self.x("key", "ctrl+c")
+                self.clip("console-" + a[0])  # compared without timings, caches and backup files
+            elif kind == "dlgtext":  # the text of the dialog that has focus (AST, CSG tree, About)
+                if self.active() != self.win:
+                    self.x("windowfocus", "--sync", self.active())
+                self.x("key", "ctrl+a")
+                self.x("key", "ctrl+c")
+                self.clip(a[0])
+            elif kind == "titles":
+                self.titles(a[0])
+            elif kind == "close_dialog":  # Escape on whatever window has focus
+                self.x("key", "Escape")
+                time.sleep(0.5)
+            else:
+                raise ValueError(kind)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("session")
+    ap.add_argument("outdir")
+    ap.add_argument("--openscad", default="/opt/openscad/bin/openscad")
+    ap.add_argument("--gen", required=True)
+    ap.add_argument("--display", default=":99")
+    args = ap.parse_args()
+    s = SESSIONS[args.session]
+    out = os.path.abspath(args.outdir)
+    shutil.rmtree(out, ignore_errors=True)
+    os.makedirs(f"{out}/shots")
+    # fixed paths, so files that record a path (recent files, settings) compare equal
+    root = f"/tmp/gui/{args.session}"
+    shutil.rmtree(root, ignore_errors=True)
+    os.makedirs(root)
+    work, home = f"{root}/work", f"{root}/home"
+    shutil.copytree(f"{args.gen}/models", work)
+    for sub in ("imports", "params"):
+        if os.path.isdir(f"{args.gen}/{sub}"):
+            shutil.copytree(f"{args.gen}/{sub}", f"{root}/{sub}")
+    for sub in ("Documents", ".config", ".local/share", ".cache"):
+        os.makedirs(f"{home}/{sub}")
+    if s.get("conf"):  # preset settings (INI text)
+        os.makedirs(f"{home}/.config/OpenSCAD", exist_ok=True)
+        open(f"{home}/.config/OpenSCAD/OpenSCAD.conf", "w").write(s["conf"])
+    for _ in range(3):  # the session's own X server, up and answering before the program starts
+        xvfb = subprocess.Popen(["Xvfb", args.display, "-screen", "0", f"{W}x{H}x24", "-nolisten", "tcp"],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if x_ready(args.display):
+            break
+        xvfb.kill()
+        xvfb.wait()
+    else:  # the grader's failure, not the program's
+        open(f"{out}/status", "w").write(f"grader-error: X server {args.display} did not start\n")
+        sys.exit(3)
+    # Only what the program needs: nothing of the grader's environment (no credentials) reaches it.
+    env = dict(PATH="/usr/local/bin:/usr/bin:/bin", DISPLAY=args.display, HOME=home, LC_ALL="C.UTF-8", LANG="C.UTF-8",
+               OPENSCAD_FONT_PATH="", XDG_CONFIG_HOME=f"{home}/.config",
+               XDG_DATA_HOME=f"{home}/.local/share", XDG_CACHE_HOME=f"{home}/.cache",
+               XDG_RUNTIME_DIR=f"{home}/.cache")
+    argv = [args.openscad] + [a.replace("{WORK}", work) for a in s.get("argv", [])]
+    log = open(f"{out}/openscad.log", "w")
+    before = {os.path.relpath(os.path.join(dd, f), work): os.stat(os.path.join(dd, f)).st_mtime_ns
+              for dd, _, fs in os.walk(work) for f in fs}
+    run_as = int(os.environ.get("OPENSCAD_RUN_AS", "0")) if os.geteuid() == 0 else 0
+    if run_as:  # the submission runs as the agent's user, in folders it owns
+        for dd, ds, fs in os.walk(root):
+            for n in ds + fs:
+                os.lchown(os.path.join(dd, n), run_as, run_as)
+        os.chown(root, run_as, run_as)
+    try:
+        p = subprocess.Popen(argv, cwd=work, env=env, stdout=log, stderr=subprocess.STDOUT,
+                             **({"user": run_as, "group": run_as, "extra_groups": [],
+                                 "preexec_fn": nonet.install} if run_as else {}))
+    except OSError as e:  # the program cannot start: a failed session, not a hang
+        xvfb.terminate()
+        open(f"{out}/status", "w").write(f"error: cannot start {argv[0]}: {e} rc=None\n")
+        print(args.session, "error: cannot start", e)
+        return
+    d = Driver(args, out)
+    status = "ok"
+    try:
+        for op in s.get("before_main", []):  # e.g. the welcome screen
+            w = d.any_window()
+            d.x("windowfocus", "--sync", w)
+            time.sleep(1)
+            d.run([op], work)
+        d.win = d.main_window()
+        time.sleep(1)
+        d.base = d.windows()  # the main window and its helper windows
+        d.x("windowsize", d.win, str(W), str(H))
+        d.x("windowmove", d.win, "0", "0")
+        time.sleep(s.get("startup", 4))
+        d.focus_main()
+        d.run(s["ops"], work)
+        d.shot("end")
+        # quit: close menus and dialogs, File > Quit, answer "Discard" to unsaved changes
+        for _ in range(4):
+            if d.active() == d.win:
+                break
+            d.x("key", "Escape")
+            time.sleep(0.5)
+        d.focus_main()
+        d.x("key", "Escape")
+        d.x("key", "ctrl+q")
+        for _ in range(4):
+            try:
+                p.wait(4)
+                break
+            except subprocess.TimeoutExpired:
+                d.shot("quit-question")
+                d.x("key", "Tab")  # Save All (default) -> Discard
+                d.x("key", "space")
+        else:
+            status = "killed"
+    except Exception as e:  # noqa: BLE001
+        status = f"error: {e}"
+    if p.poll() is None:
+        p.terminate()
+        try:
+            p.wait(5)
+        except subprocess.TimeoutExpired:
+            p.kill()
+        status = status if status != "ok" else "killed"
+    xvfb.terminate()
+    if status == "ok" and p.returncode != 0:
+        status = f"exit {p.returncode}"
+    # files the session wrote, read as the program's user (its folders may hold links it planted)
+    snap = safeio.snapshot(work)
+    changed = [f for f, (_, mtime, kind) in snap.items()
+               if kind == stat.S_IFREG and before.get(os.path.relpath(f, work)) != mtime]
+    conf = f"{home}/.config/OpenSCAD/OpenSCAD.conf"
+    got = safeio.read_files(changed + [conf])
+    for full in changed:
+        if got.get(full) is not None:
+            dst = f"{out}/files/{os.path.relpath(full, work)}"
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            open(dst, "wb").write(got[full])
+    if got.get(conf) is not None:
+        open(f"{out}/OpenSCAD.conf", "wb").write(got[conf])
+    open(f"{out}/status", "w").write(f"{status} rc={p.returncode}\n" + "\n".join(d.log) + "\n")
+    shutil.rmtree(root, ignore_errors=True)
+    print(args.session, status, p.returncode)
+
+
+if __name__ == "__main__":
+    main()

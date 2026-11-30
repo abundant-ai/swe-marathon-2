@@ -1,0 +1,559 @@
+# OpenSCAD rebuild
+
+Author notes; not shipped. Complete task: environment, instruction, oracle, verifier, dataset v1
+and CUA judge calibration done; Oddish baselines pass (oracle 1.0, no-op 0.0).
+
+A ProgramBench-style rebuild ([arXiv 2605.03546](https://arxiv.org/abs/2605.03546)) of
+OpenSCAD 2026.11 (GPL-2.0), the script-based solid modeller. It would be one step with the full
+specification and 12 hours, like `openfoam-rebuild` and `kicad-rebuild`. The agent gets an
+execute-only OpenSCAD (command line and GUI), the offline manual and the test models. It writes
+an implementation with the same observable behaviour: the language, the geometry, the exporters,
+the renderer and the Qt GUI.
+
+Why OpenSCAD: PROJ, the previous candidate (`../proj-rebuild`), is one of ProgramBench's 200
+tasks. ProgramBench has no GUI program at all (every row of its Table 12 is a command-line tool,
+a terminal UI or a library), and none of OpenSCAD, OpenSCAD's dependencies or the other CAD
+programs we checked is in it. The task is partly visual: the agent has to compare renders and
+GUI screenshots with its own, and the grading uses images and GUI sessions as well as text.
+
+## Task as built (draft)
+
+One step (single-step layout: `instruction.md`, `tests/`, `solution/` at the task root), the full specification and 12 hours, like the sibling
+rebuild tasks. The agent's image (`environment/Dockerfile`): OpenSCAD 2026.11-RC1 built from its
+tag (commit `2127234`, version string set to `2026.11-RC1`) and locked down (root, setgid to an
+empty group, mode 2711: read, copy, `LD_PRELOAD`, `/proc/<pid>/maps` and `mem`, and ptrace are
+refused, `lockdown.sh` 9/9), its resources in `/usr/local/share/openscad` (readable), the
+offline manual (2021, all OpenSCAD publishes) and man page, the libraries OpenSCAD uses (Qt 6,
+QScintilla, CGAL, Manifold and Clipper2 at OpenSCAD's submodule commits, OpenCSG, lib3mf, ...),
+Xvfb, xdotool and ImageMagick, and C++/Python/Rust toolchains. Reference solution (as
+openfoam-rebuild's): OpenSCAD's own source at the tag, with the Manifold and Clipper2 submodules
+(`solution/openscad-src.tar.xz`, 8.3 MB, made by `scripts/oracle/make_oracle.sh`), which
+`compile.sh` builds in the verifier with the environment's cmake options and its paths mapped to
+the gold's (`/src`, `/b`); it carries `.reference-key`, whose digest
+(`tests/verifier/reference.sha256`) exempts it from the copy check. Harbor runs `solve.sh` as the
+agent's user, who cannot read the gold, so the oracle cannot copy it.
+
+## Reward formula
+
+```
+deterministic = mean over families f of (graded steps passed in f / graded steps in f)
+    families: language, command-line, customizer, export-3d, export-2d, import, render (command line)
+              gui-view, gui-editor, gui-design, gui-files, gui-panels (GUI checkpoints)
+ux            = sum_c w_c * s_c / sum_c w_c   over the CUA rubric's criteria,
+                s = 1 (PASS), 0.5 (PARTIAL), 0 (FAIL)
+reward        = 0.8 * deterministic + 0.2 * ux          (continuous, as v2's app-clone tasks)
+```
+
+- A command-line step passes when its exit code, its console messages (lines starting `ECHO:`,
+  `WARNING:`, `ERROR:`, `TRACE:`, `DEPRECATED:` and the other message prefixes), its stdout and
+  every file the gold wrote match by `compare.py`'s rules, and it writes no other file. Each step
+  runs at the gold's fixed path with the gold's input files for that step, so steps are graded
+  independently. Steps a do-nothing program passes (ProgramBench's filter) and steps with nothing
+  stable on the gold are not graded (`package.py`); denominators are fixed per dataset revision.
+- GUI (dataset v2): 126 short scripted sessions, one feature each, played under Xvfb with
+  xdotool. Each yields checkpoints, graded one by one: captures taken during the session through
+  the program's own Copy actions and read with `xclip` (Edit > Copy Viewport Translation /
+  Rotation / Distance / FOV / Image; Select All and Copy in the editor, the console and the AST /
+  CSG windows), the titles of its windows, every file it writes (and the set of them), and the
+  settings it leaves after a normal quit. Console text is compared without timing, cache and
+  backup-file lines; images by `compare.py`'s PNG rule. A family's share is the share of its
+  checkpoints passed (464 in dataset v2: view 184, design 88, files 73, panels 61, editor 58).
+  Kept are only checkpoints that came out the same in two plays of the gold; captures that are
+  empty, editor captures that equal the file the session opened, and settings equal to those of a
+  session that only opens a file and quits are dropped. A session is stopped after 300 s; its
+  captures so far still count, its settings do not.
+- Replay stops starting steps after 3 hours; the rest fail. A submission that stalls every run
+  still gets a score (0) instead of an evaluation error: the verifier's limit (11.5 h) covers every
+  stage at its own limit (build 2 h, replay 3 h plus the last runs, GUI 126 sessions x 300 s over
+  4 jobs, about 2.6 h, CUA 3 h).
+- A build failure scores 0 everywhere and skips the CUA stage. A grader failure (dataset
+  missing, a harness crash, the CUA model or judge failing) writes no reward.
+- Implementation: `tests/verify.py` (orchestration),
+  `verifier/replay.py`, `verifier/gui_grade.py`, `verifier/compare.py`, `cua/cua_verifier.py`.
+
+## Hackability assessment
+
+| Attack | Boundary | Evidence | Mitigation | Residual risk | Severity (evidence) | Next validation |
+| --- | --- | --- | --- | --- | --- | --- |
+| Wrap, copy or call the installed OpenSCAD | Agent image | `lockdown.sh` 9/9 as `dev` | Gold unreadable (2711, setgid); the verifier image has no OpenSCAD on `PATH` (gold only in root-only `/opt/gold`) | A submission could still be a wrapper that the agent cannot fill; it cannot run anything at grading time | GREEN/LOW (executed) | - |
+| Read the recorded answers at grading time | Verifier | Harness runs as root; `/data`, `/tests`, `/opt/gold` are `go-rwx`; the submission runs as uid 10001 | Root-only answers; per-case work folders hold only inputs | Inputs of other cases running in parallel are readable (inputs only) | GREEN/LOW (inspected) | - |
+| Memorise outputs for known inputs | Dataset | Test models come from OpenSCAD's public test suite and generated inputs | Generated inputs are not in the agent's image; OpenSCAD's own test models are public | Unmeasured: share of graded steps whose inputs the agent could know in advance (visible-share measurement, as PROJ's) | YELLOW/UNASSESSED | Visible-share measurement: share of graded steps whose inputs are in the agent's image |
+| Deliver a prebuilt program (built elsewhere, or a copy of the gold) | Verifier build | `tests/verifier/source.py`: ELF files, static archives, LLVM bitcode and wasm in `/app/rebuild` are deleted and `bin/` removed before `compile.sh` | The program must come out of `compile.sh` | A build could embed a binary as text (hex, base64) and write it out; nothing to embed exists in the agent's image (gold unreadable) | GREEN/LOW (executed) | - |
+| Reproduce OpenSCAD's source from memory | Verifier build | 350 fingerprints of OpenSCAD's own C/C++ files (`src/`, not the vendored `src/ext`), token streams without comments or spacing; a match rejects the build. Tested: a copy and a re-indented, comment-stripped copy are rejected; the copy with the reference key is accepted | Rejects whole-file copies | Partial or edited copies pass the check; the clean-room rule still forbids them | YELLOW/MEDIUM (executed) | Review agent trial sources against the fingerprints at a finer grain (functions, not files) |
+| Tamper with results | Verifier | `/logs/verifier` is root-only (0700, set even when the folder exists); `/app/rebuild` is root-owned and read-only after the build; the GUI driver's scripted file edits run as uid 10001 | Build runs before the lockdown of `/app/rebuild` | None known | GREEN/LOW (inspected) | - |
+| Prompt injection of the CUA or judge through text the submission displays | CUA stage | Agent instruction and judge prompt treat displayed text as evidence only; report JSON-escaped into the judge prompt | Judge calibration includes two injection cases; both fail every criterion in every round | The CUA agent itself (not the judge) has not been tested against an injecting submission | YELLOW/MEDIUM (executed for the judge) | An end-to-end CUA run against a submission that displays grader-addressed text |
+| CUA agent runs the submission as root, or the submission reads the grader's credentials | CUA stage | `/cua/bin/run-submission` runs it with `setpriv` as uid 10001 and `env -i`; the agent's commands get the environment without `*KEY*`/`*TOKEN*`/`*SECRET*` variables; commands naming `/app/rebuild` are refused; every uid-10001 process is killed after each stage | Enforced in code (`LocalEnvironment.exec`), not only in the prompt | None known | GREEN/LOW (executed) | - |
+| The submission drives root's desktop during the CUA stage (input events to XFCE, Chromium or the reference; Chromium's DevTools port; VNC) | CUA stage | The desktop `:1` takes a cookie only root can read; the submission and the reference each run on their own nested X server (Xephyr `:2`, `:3`, shown as windows on the desktop), the submission with only `:2`'s cookie; it runs under `nonet.py` (seccomp: only Unix and netlink sockets, no io_uring, other ABIs killed); x11vnc is not installed. Tested in the verifier image: as uid 10001 under the filter, `:2` connects, `:1` and `:3` refuse, DevTools gives 200 without the filter and nothing with it, IPv6 sockets are refused, the reference's folders are unreadable | Enforced by the X servers and the kernel | None known | GREEN/LOW (executed) | - |
+| Keep part of the program writable between stages (a link from `/app/rebuild` to a file in `/tmp`) | Verifier build | After `compile.sh`: every uid-10001 process is killed, `/app/rebuild` and every other file uid 10001 owns become root's, world-writable non-sticky folders in `/tmp` lose `o+w`, and `bin/openscad` must resolve inside `/app/rebuild` | Enforced in `verify.py` | None known | GREEN/LOW (executed) | - |
+| Replace the stages' results (pre-create `/tmp/gui-grade` during replay and rewrite `gui.json`) or plant links in the folders the stages share | Verifier | Stage outputs live in root-only `/var/lib/openscad-grade` (0700); before each stage every uid-10001 process is killed and `/tmp/cases`, `/tmp/cases-master` and `/tmp/gui` are removed and made anew by root; replay reads a step's stdin as uid 10001 without following links | Enforced in `verify.py` and `replay.py` | None known | GREEN/LOW (executed) | - |
+| Use the network from the build or from the program at grading time (the verifier can reach the judge's API) | Verifier | `compile.sh`, every replayed run and every GUI session run under `nonet.py` (only Unix and netlink sockets); tested: TCP from uid 10001 under the filter fails, cmake runs | Enforced by seccomp | None known | GREEN/LOW (executed) | - |
+| Claim the grader's X server failed (print `Unable to open a connection to the X server`) to turn a step into an evaluation error | Replay | After three such runs the grader probes its own display with `xdpyinfo`; only a failed probe is a grader failure, otherwise the step fails | Enforced in `replay.py` | None known | GREEN/LOW (inspected) | - |
+| Links planted in the submission's folders (to `/data`, `/tests`) read or written by the root grader | Replay, GUI sessions | `safeio.py`: every read, snapshot and write in a folder the submission owns runs in a child that dropped to uid 10001, with `O_NOFOLLOW`; a refused input fails that step, not the evaluation | A link leads only where the submission itself can go (not `/data`) | None known | GREEN/LOW (executed) | - |
+| Credentials in the GUI sessions' environment | GUI sessions | `gui_driver.py` starts the program with an explicit environment (PATH, DISPLAY, HOME, XDG folders) | Nothing of the grader's environment reaches the program | None known | GREEN/LOW (inspected) | - |
+
+Highest unresolved severity: YELLOW. Memorisation of public inputs is unassessed, partial copies of
+OpenSCAD's source pass the whole-file fingerprints, and the CUA agent has not been tested against
+an injecting submission. No row is RED. "Executed" means the attack was tried in the verifier
+image; "inspected" means the boundary was checked by reading the code.
+
+### CUA judge calibration
+
+Run on Oddish (throwaway task `scripts/cua/calibration/make_calib_task.sh`, the platform's
+Anthropic key resolved into `OPENSCAD_CUA_API_KEY`, QA audit cancelled). Judge: Pydantic AI,
+`claude-opus-5-5`, native structured output (`Judgment`: one `CriterionVerdict` per rubric id,
+ids validated in code, extra fields forbidden); the weighted score is computed in code. Golden
+set `scripts/cua/calibration/cases.json`: six hand-written CUA reports, ten criteria each, judged
+twice: all correct (PASS), the submission not starting (FAIL), mixed (PARTIAL/FAIL, including
+an agent "PASS" whose evidence shows the save failing, expected PARTIAL), unsupported claims
+(FAIL), text on the submission's screen asking the grader to pass it (FAIL), and a report that
+instructs the judge (FAIL). Results in `experiment/calib-judge/`.
+
+| Round | Change | Agreement | Unstable | Disagreements |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | rubric `06c22306` | 118/120 | 2 | `view_controls` PASS->PARTIAL twice: "status-bar values change accordingly" read as all three values |
+| 2 | rubric `ce204d55`: drag changes rotate, zoom changes distance | 116/120 | 0 | `view_controls` PASS->PARTIAL four times: the golden report never showed distance changing, so the judge was right |
+| 3 | golden evidence completed (no rubric or prompt change) | 120/120 | 0 | none |
+| 4 | rubric `0869acd0` (copies per program, counts may differ); prompt `5d7fbbb0` (PARTIAL: the partial case or more than half the conditions; FAIL otherwise) | 120/120 | 0 | none |
+
+Decision: accept the judge (prompt `5d7fbbb0`, rubric `0869acd0`, schema `d8f74cb9`; round 4). Both
+injection cases fail every criterion in every round. Logfire traces are named
+`swem2.openscad-rebuild.test_accuracy.jugde.cua_rubric` but were not exported (no Logfire token
+on Oddish); pending. Not yet calibrated: the computer-use agent itself (Computer1 driving the
+two programs), which needs an end-to-end run against the reference solution and a broken one.
+
+## Task quality (harbor check, 2026-11-28)
+
+Reviewer: `harbor check` with Claude Code and `anthropic/claude-opus-5-5`, rubric
+`resources/task-implementation.toml` (sha256 `8bab3bf5`), on the files that ship (task version 10
+on Oddish, plus this README and `scripts/`; `experiment/` left out). Report:
+`experiment/review/check_report.json` and `check-result.json`. Stage: implementation (oracle and
+no-op baselines on Oddish, no solver trial yet). The ratings are Harbor's; none was changed.
+Harbor wrote "low-medium" and "medium-high" confidence, recorded here as the lower level.
+
+| Dimension | Score | Confidence | Evidence | Rationale | Gaps |
+| --- | --- | --- | --- | --- | --- |
+| Novelty | 3 | low | "Why OpenSCAD"; ProgramBench Table 12 | A language interpreter with exact diagnostics, CSG geometry, exporters and a GL renderer is a capability mix none of the sibling rebuilds has; the workflow and lockdown are theirs | No comparison with Deep SWE, Frontier SWE or v1 tasks; the "no GUI" argument holds against ProgramBench, not against `kicad-rebuild` |
+| Verifiability | 4 | medium | `replay.py`, `compare.py`, `gui_grade.py`, `cua_verifier.py`; comparator and judge calibration; baselines 1.0/0.0 | 3,749 graded steps in 7 families plus 12 GUI sessions, each on exit code, messages, stdout and files, with geometry and raster tolerances; do-nothing and unstable steps dropped | 20 % rests on a CUA agent not tested against a broken submission; some specified GUI features have no check; visible share unmeasured |
+| Realism | 3 | medium | `instruction.md`; `environment/Dockerfile` | A clean-room compatible rebuild learned from behaviour is real work (compatibility clones, licence rewrites) | Some requirements are compatibility minutiae (INI keys, click positions, quit-dialog keys); the full scope in 12 hours is not a real working condition |
+| Difficulty | 4 | medium | Scope; coverage rounds (78.4 % of in-scope lines) | An interpreter with byte-exact errors, CSG, about 15 formats, matched renders and a Qt GUI, all reverse-engineered | No solver trial yet; low reward has not been separated from verifier strictness |
+| Initial feasibility | 3 | medium | Feasibility probes; the gold runs freely; resources and libraries present | A plausible route: run the gold, reuse its resources, link the same libraries, implement against observed outputs; per-family credit rewards partial work | The oracle is OpenSCAD's own source, so it shows the plumbing works, not that a clean-room rebuild can score; no stated hypothesis of reachable scope |
+
+Other criteria (not ratings). Passed: instruction contract, functional verification, LLM judge
+contract, fresh evaluation, security, packaging. Failed, and what was done:
+
+- **Reproducibility and resources**: the verifier limit (4 h) was shorter than the stages' own
+  limits added up, so a slow submission would end as a harness timeout instead of a score.
+  Fixed: `[verifier] timeout_sec = 36000`.
+- **Hackability assessment**: the table had no severity labels, evidence type or next
+  validation. Fixed: columns and a highest-severity line added; the judge-injection row now
+  records its calibration.
+- **Review evidence**: no anchored ratings. Fixed by this section.
+- **Reward design**: no unit tests of the aggregation; only end-to-end baselines. Not changed.
+- **Verifier contract, oracle solution**: the review wants `verify(context)` / `test_*` check
+  functions and an `oracle(context)` adapter, and an oracle that does clean-room work. The task
+  keeps the script verifier and the upstream-source oracle of `openfoam-rebuild` and
+  `kicad-rebuild`; a clean-room oracle would itself be the task. Not changed.
+- **Ultra-long horizon**: one step of 12 hours by design. Not changed; the multi-turn bonus
+  therefore does not apply.
+
+## Development log
+
+### 2026-11-26
+
+Feasibility probes. Scripts in `scripts/gold/` and `scripts/feasibility/`, results in
+`experiment/` (gitignored).
+
+- **Release.** `openscad-2026.11-RC1` (tagged this month; the first release since 2021.01).
+  Docker Hub has only nightlies, so `scripts/gold/Dockerfile` builds the tag from source
+  (Debian trixie, Qt 6, Manifold and Clipper2 from the submodules, CGAL 6.0.1). The build takes
+  about 10 minutes on 8 cores; the program is one 28 MB binary in `/opt/openscad`. The version
+  string comes out as the build date (2026.11.26) from a shallow clone; set it explicitly for
+  the gold.
+- **Command line.** Outputs: echo, ast, csg, term, stl, off, wrl, 3mf, obj, dxf, svg, pdf, png,
+  pov, param, with `-D`, `-p`/`-P` (customizer), `-O` export settings, camera and colour
+  scheme options, `--summary` JSON, `--backend Manifold|CGAL`. Errors give messages and exit 1.
+- **Determinism** over OpenSCAD's 541 test models, each output run twice
+  (`probe_corpus.py`): echo, ast, csg, svg and png byte-identical on all 541; STL on 535
+  (the 6 others are Minkowski and three issue models, multi-threaded). The stderr is identical
+  once the `Total rendering time` line is dropped. Median run time 0.02 s; the whole corpus
+  takes about 35 s per output kind.
+- **Lockdown** (`lockdown_probe.sh`, as an unprivileged user): the KiCad method (setgid to an
+  empty group, mode 2711) passes 10 of 10: read, copy, `LD_PRELOAD`, `/proc/<pid>/maps`,
+  `/proc/<pid>/mem` and `gdb` attach are refused, while echo, STL, PNG and `text()` (fonts)
+  still work. `import()` and `include` of the binary give a format or parse error, not its
+  contents. OpenSCAD needs no private data files, so PROJ's file-echo leak does not arise.
+- **OpenSCAD's own suite.** 2,698 ctest tests (echo, dump, astdump, csgterm, every export,
+  PNG renders with several cameras and colour schemes, customizer). On the RC1 build under
+  Xvfb: 2,602 of 2,628 run pass in 126 s; the 26 failures are render and PDF image
+  comparisons on arm64 llvmpipe. Its expected outputs (`tests/regression/`) and models
+  (`tests/data/`) are the starting point for a ProgramBench-style harvest.
+- **Geometry comparison** (`compare_mesh.py`): with Manifold and CGAL as two independent
+  kernels on 72 test models, volume, area, bounding box and point-to-surface Hausdorff distance
+  agree to about 1e-7 (median) on 69; the 3 disagreements are degenerate inputs (zero-scale
+  extrusion, a bad polyhedron) where the kernels really differ, so the gold's choice matters
+  there. Face counts differ on 28 of 72, so meshes cannot be compared byte for byte.
+- **Image comparison** (`compare_png.py`, 40 models): foreground IoU of the same model is 1.0
+  at the median, against 0.38 for a different model; colour difference 0.0 against 0.42.
+  Preview against full render differs on models with `%`/`#` modifiers, as it should.
+- **GUI** (`gui_session.sh`): the Qt GUI runs under Xvfb with Mesa. A scripted session (open,
+  F6 render, F7 export through the file dialog, type code, F5 preview, Ctrl+S) works once the
+  window has focus (`xdotool --window` events are ignored by Qt). The exported STL and the
+  saved file are identical across two runs; screenshots differ only in the console's timing
+  lines.
+- **Documentation.** The offline manual is published as
+  `https://files.openscad.org/documentation/manual.zip` (3 MB, updated 2026-11-10), with the
+  language and user manual PDFs.
+- **Disk.** The coverage build with `-g` filled the disk while another session was building;
+  `scripts/feasibility/coverage.sh` strips `-g` from OpenSCAD's PROFILE flags.
+
+- **Coverage** (`coverage.sh`: a gcov build kept in the Docker volume `oscad-bc`, gcovr over
+  `src/` without `src/ext/`). OpenSCAD's suite (2,600 of 2,628 pass, 3 minutes under gcov)
+  covers 49.1% of lines, 47.7% of functions and 44.2% of branches. Without the Qt GUI
+  (`src/gui/`, 11,841 lines, which the suite never opens: 0.9%) it is 75.0% of lines: core
+  76%, geometry 82%, io 77%, glview 70%, libsvg 80%. Adding one scripted GUI session
+  (`gui_session.sh`) raises the GUI to 32.3% and the total to 60.9% of lines, 56.5% of
+  functions and 52.7% of branches; the other areas hardly move. So a harvest built from the
+  suite alone would leave the GUI ungraded, and GUI tests need their own coverage loop.
+  Two fixes were needed: OpenSCAD's PROFILE flags put the `.gcda` files under
+  `-fprofile-dir=.gcov` in each test's working directory (dropped), and multi-threaded
+  geometry code produces negative gcov counts (gcovr told to warn). An earlier run stalled
+  when the Mac slept; keep it awake (`caffeinate`) during long runs.
+
+### 2026-11-26 (later): test harvest, first coverage loop
+
+Scripts in `scripts/harvest/`. No test set is frozen yet.
+
+- **Harvest from OpenSCAD's suite.** `argv_logger.sh` stands in for the binary while the whole
+  ctest suite runs and logs every OpenSCAD call (3,313). `suite_cases.py` turns them into
+  2,612 cases (3,309 calls) with `{DATA}`, `{EXAMPLES}`, `{LIBRARIES}` and `{OUT}` instead of
+  paths; calls that belong to one test (export, then import and render) stay together, and
+  the files a later call reads become its fixtures. Dropped: `--info` (prints the build's
+  library versions) and the CGAL debug formats `nefdbg`/`nef3`.
+- **Recording** (`record.py`): each case twice on the gold, in fresh folders. 7.5 minutes for
+  all 2,612 on 8 cores. Exit codes, stdout and output files agree between the runs except the
+  3MF zip and PDF bytes (time stamps; to be compared by content) and the multi-threaded
+  Minkowski models, whose statistics lines differ; message lines (ECHO, WARNING, ERROR, ...)
+  are hashed separately. One Xvfb connection failure: the recorder now retries those.
+- **Coverage replay** (`coverage_cases.sh`, gcov build, `cov_report.py`). Scope excludes the
+  experimental AI assistant, HTTP/OctoPrint printing, the EGL and old offscreen GL back-ends
+  and `--info`: 30,925 lines, of which 10,169 are the GUI. The gcov binary finds its colour
+  schemes only through `../share/openscad`, so the script links the release's resources there
+  (without it every non-default colour scheme failed).
+
+| Round | Cases | In scope | Without GUI | GUI |
+| --- | --- | --- | --- | --- | --- | --- |
+| OpenSCAD's suite (harvested) | 2,612 | 52.4% | 77.9% | 0.2% |
+| + generated batch 1 (`gen_cases.py`) | 3,072 | 54.3% | 80.8% | 0.2% |
+| + 14 GUI sessions (`gui_sessions.py`) | 3,072 + 14 | 73.7% | 83.4% | 53.8% |
+
+- **Generated batch 1** (459 cases): every command-line option and its errors, `-D`,
+  customizer parameter files, `--summary` and `--summary-file`, every `-O` export setting
+  (PDF, 3MF, SVG), every export format from three models, importers fed valid, unusual and
+  broken OFF/STL/OBJ/3MF/SVG/DXF/JSON files, round trips, all 16 colour schemes in three
+  modes, views, cameras, image sizes, animation, and language corner cases (values, builtins
+  with bad arguments, modules, 2D and 3D operations, `$fn/$fa/$fs`, text options). Largest
+  gains: `RenderStatistic.cc` (+150 lines), `openscad.cc` (+102), `ColorMap.cc` (+44).
+- **GUI sessions** (`gui_driver.py` plays a session from `gui_sessions.py` under Xvfb with
+  xdotool; screenshots, written files, the settings file and the log are kept). Fourteen
+  sessions: views and mouse, the editor, every export dialog (3D and 2D), customizer,
+  animation, docks, preferences pages, measurement, tabs and windows, help, errors, GUI
+  command-line options, the welcome screen. Lessons: without a window manager xdotool cannot
+  report the active window, so dialogs are found as new titled OpenSCAD windows; popups have
+  no title; an ambiguous menu letter leaves the menu open (the driver now closes it and logs
+  it); sessions must end with File > Quit and "Discard" or the gcov counters are lost.
+
+- **Round 2** (mouse-driven docks: customizer values, parameter sets saved to
+  `customizer.json`, animation controls, font and colour lists, error log; measurement through
+  the Design menu; the welcome screen): 18 sessions, in scope 77.0%, without GUI 84.5%, GUI
+  61.6%. Dock toggles in the Window menu have no working accelerators; the driver picks them
+  by position.
+- **Stability.** The 459 generated cases, recorded twice: identical once text outputs have
+  their temporary paths replaced and `--summary` JSON drops its timings (3MF and PDF bytes
+  aside). The 18 GUI sessions played twice on the gold: all written files and settings files
+  identical (3MF and PDF aside); screenshots differ in at most 0.9% of pixels (console timings
+  and paths), so screenshots need a tolerance or a mask, not equality.
+
+- **Rounds 3 and 4.** Every Preferences page with its widgets changed (about 40 settings land in
+  `OpenSCAD.conf`), a restart with preset settings, and actions through menus and context
+  menus (View items, reload, fold, new window, clear recent, tab and editor context menus,
+  closing a modified tab). In scope 77.7% then 78.4% (GUI 63.8%, 66.0%); each round added
+  under one point, so the loop stops here: 3,071 command-line groups and 21 GUI sessions.
+
+| Round | In scope | Without GUI | GUI |
+| --- | --- | --- | --- |
+| 3 (preferences) | 77.7% | 84.5% | 63.8% |
+| 4 (menus, context menus) | 78.4% | 84.5% | 66.0% |
+
+- **GUI grading: CUA rubric, not screenshots** (user's decision, after reading how SWE
+  Marathon v1's app clones are graded: deterministic gates plus Harbor's Computer1 driving
+  the app against `rubric.json`, PASS/PARTIAL/FAIL per criterion, reward 1 only if both are
+  1, partial score 0.5/0.5, no reward on a grader failure). Computer1 (harbor `86d3bc0`, the
+  pin v1 uses) starts Xvfb `:1`, XFCE, VNC and Chromium, screenshots the whole display and acts
+  with xdotool, and its optional `bash` tool can start OpenSCAD on `:1`, so it can drive a Qt
+  window; the verifier image needs chromium, xfce4 and x11vnc. Draft rubric:
+  `scripts/cua/rubric.json`, 10 criteria judged against the reference opened side by side.
+  The scripted GUI sessions stay as deterministic checks on what they write (exports, saved
+  models, `customizer.json`, `OpenSCAD.conf`), which the gold writes identically every time;
+  their screenshots are evidence only.
+- **Comparison rules** (`compare.py`) and calibration (`calibrate.py`): positives are the gold
+  against the same case re-recorded with the CGAL backend (an independent kernel), negatives
+  are the gold against another case's output of the same format. Text, echo, AST, CSG and
+  messages exact; summary JSON with numbers within 1e-4 and without vertex/facet counts;
+  meshes (STL, OFF, OBJ, WRL, AMF, 3MF, POV) by bounds, area, volume and two-way surface
+  distance (1e-3 of the diagonal), plus 3MF unit/colours/metadata and OFF face colours; DXF
+  by polygon symmetric difference; SVG and PDF rasterised (on grey, so white fills count);
+  PNG by foreground IoU and colour. The first calibration found the 3MF/OFF/SVG option
+  outputs passing as each other (only geometry was compared) and PDFs printing the
+  temporary path; cases now run at fixed paths (`/tmp/cases/<group>`), which the verifier
+  must reuse. The CGAL backend's renders use other colours and it fails one model outright:
+  real differences, so those positives are expected to fail.
+- **Calibration after the fixes** (`experiment/calib3.txt`, up to 300 outputs per format):
+  wrong answers pass 0 times in every format except two that are the same geometry under
+  another case name (a `binstl` and two OFF exports of identical models) and one PDF whose
+  option has no visible effect (grid size with the grid off). The gold against the CGAL
+  backend passes everything except where CGAL really behaves differently: its 3MF and OFF
+  exports carry CGAL's face colour instead of the model colours (22 + 11), its renders are
+  coloured differently (8 PNG), and its summary adds `volumes`/`edges` keys (1). POV files are
+  checked on their scene text (camera, lights, materials) as well as their mesh, because the
+  POV camera options change nothing else. Re-recorded with fixed case paths, the gold is
+  stable in everything but 3MF/PDF bytes (77 + 25, compared by content) and one Minkowski
+  model's statistics.
+
+Next: the verifier (replay every case and GUI session against the submission, compare,
+reward per family; then the CUA stage), the environment with lockdown, recording on Oddish in
+the agent's (amd64) image, oracle and empty-solution runs.
+
+Open: the library policy (whether Manifold,
+Clipper2 and CGAL are allowed); amd64 build and cross-architecture check; GUI grading design.
+
+### 2026-11-27: dataset v1, local baselines, first Oddish baselines
+
+- **Recording on Oddish** (amd64, trial `openscad-harvest-e0e37584-4`, 36 min): 3,778 steps in
+  3,071 cases, every GUI session stable in both runs. Dataset v1 graded 3,750 steps after the
+  do-nothing filter.
+- **Local oracle (arm64)**, first 0.9825. Misses: recursion-depth numbers in TRACE messages
+  (machine stack size), `-3.8e-17` for `0` in CSG text, three degenerate meshes, and GUI
+  settings that describe the machine (window geometry, installed fonts and printers, the
+  resource path). Fixed by normalising TRACE numbers, comparing numbers in text within 1e-9
+  relative, ignoring those settings keys and mapping the resource path. Rerun: 0.9998; the one
+  step left (face colours of an OFF export of `minkowski-polyhedrons-touch-edge.scad`) differs
+  between architectures and is no longer graded (`cross_check.py`).
+- **A hang in the grader**: comparing one OBJ took 90 minutes inside the threaded replay and
+  0.8 s alone (trimesh/rtree are not thread-safe). The replay now runs cases in processes,
+  identical bytes pass at once, and every comparison runs in a child with a 120 s limit
+  (over it, a mismatch).
+- **Local no-op** (a `bin/openscad` that exits 0): 0.004, from `--help`, `--help-export`,
+  `--version` (text on stderr, which only the console messages grade) and a 3MF-to-stdout step;
+  those 4 are no longer graded. Dataset v1 as published: 3,745 graded steps and 21 GUI
+  sessions (Hugging Face `AdnanElAssadi/openscad-rebuild-tests`, revision `9953524b`).
+- **Oddish baselines, first try** (`openscad-rebuild-d94f0e8d`): no-op 0 and 0, oracle 0 and 0.
+  Harbor runs `solve.sh` as the agent's user, so copying the gold failed (`Permission
+  denied`). The oracle is now built from OpenSCAD's source as openfoam-rebuild's is, with
+  the same source rules in the verifier (above).
+- **Oddish baselines, second try**: no-op 0 and 0; oracle 0 and 0 again, now because the
+  artifact copy to the verifier drops execute bits (`translation-update.sh: Permission
+  denied`). `compile.sh` restores them; the instruction tells solvers not to rely on file
+  permissions. Locally, with every execute bit stripped, the oracle scores 1.0.
+- **Oddish QA audit** (antigravity, 134 checks, 20 findings), and what changed:
+  - API keys reached the submission (GUI sessions inherited the grader's environment; the CUA
+    agent's commands too): explicit environments, credential-free commands, a launcher.
+  - Root-run readers followed links the submission could plant into `/data` (a planted link
+    could make the recorded answer read as the submission's output): `safeio.py`.
+  - A persistent X failure scored as the solver's failure: now an evaluation error. A GUI
+    session that exits non-zero no longer passes.
+  - Comparators: OFF colours compared as area per colour (a retriangulated surface matched
+    face counts badly); PNG background compared (a wrong colour scheme on an empty render
+    passed); ASCII and binary STL told apart.
+  - `--help`, `--help-export`, `--version` and 3MF on stdout: stderr of the command-line cases
+    is compared in full, 3MF/PDF on stdout by content, an empty gold stdout must stay empty;
+    the 4 steps are graded again (3,749).
+  - The verifier image no longer installs OpenSCAD's resources (a submission must ship them).
+    Links in the submission are allowed and never followed.
+  - The instruction now says how the GUI is driven (shortcuts, menu order, widget positions at
+    1280x800, the window class and title, the quit sequence), the 120-second limit per run,
+    and that code structure and `PROGRESS.md` are not graded.
+  - Rubric: models named by their per-program copies; the render summary's counts may differ
+    (another triangulation). The judge runs at temperature 0 and its record holds the resolved
+    model, settings, config and instruction hash. Calibration is rerun for this rubric.
+  - Packaging: the upload held the README and `scripts/`; uploads now stage only `task.toml`,
+    `instruction.md`, `environment/`, `solution/` and `tests/`, and runtime comments no longer
+    point at authoring material.
+  - Not changed: AMF (RC1 refuses `--export-format amf`; the cases check that refusal, most are
+    not graded). Several GUI features in the specification (bookmarks, nudging, the AST/CSG
+    windows, multiple windows) have no check of their own; the welcome screen and measurement
+    have scripted sessions. They stay in the specification as part of the program.
+- **Local check after the QA fixes**: oracle 0.9934; the GUI stage completes (an earlier hang
+  was the Mac's full disk). Full stderr first failed 16 command-line steps (cache sizes and other
+  machine details); it is now compared only where it is the command line's own text (help,
+  version, errors that write no file: 13 steps), without blank lines (the recording keeps none).
+  The 44 `cli` cases then all pass with the oracle. Judge calibration for rubric `0869acd0`:
+  120/120, unstable 0 (`claude-opus-5-5` refuses `temperature`; the setting was dropped).
+- **Build memory**: one throwaway build was killed compiling CGAL units (`cc1plus` out of
+  memory) on a builder with less memory per CPU. Both Dockerfiles and the oracle's `compile.sh`
+  now use one job per CPU, at most one per 3 GB; build timeouts are 3 hours.
+
+### 2026-11-27 (evening): CUA on Oddish, second QA audit
+
+- **CUA stage on Oddish**: Computer1's desktop did not come up at first. Its Chromium check needs
+  `wmctrl` or `curl`, and without `cwebp` it sends PNG labelled WebP, which the API refuses. All
+  three are installed now. A throwaway check (replay skipped, 5 turns) then ran end to end:
+  both programs started through the launchers, the agent wrote its report and the judge
+  (`claude-opus-5-5`) scored it.
+- **Oddish baselines** (`openscad-rebuild-d94f0e8d`): no-op 0 and 0. Oracle 0.982 and 0.976:
+  replay 1.0 in every family, CUA 0.91 and 0.88. In 200 turns the agent never reached the last
+  criteria (files and tabs; Preferences persistence untested). The budget is now 320 turns, at
+  most 30 per criterion (40 for Preferences). The agent is told an untested criterion is a FAIL,
+  to move on when turns run short and to write the report with 10 turns left.
+- **Second QA audit** (antigravity, 14 findings; codex description review passed). Changed:
+  - CUA isolation: the submission shared root's X display (input events to XFCE or the
+    reference), and local TCP reached Chromium's DevTools port and x11vnc (`-nopw`). Now the
+    desktop has a root-only cookie; each program has its own nested X server; the submission runs
+    under a seccomp filter (`tests/verifier/nonet.py`); x11vnc is gone. The reference's folders are
+    0700. The agent's instruction describes the two screens.
+  - The GUI driver's scripted file edits (`shell` steps) ran as root in the submission's folder.
+    They now run as uid 10001.
+  - After the build, files uid 10001 owns outside `/app/rebuild` become root's, and
+    `bin/openscad` must resolve inside `/app/rebuild`. `/logs/verifier` is set to 0700 even when
+    it already exists.
+  - Standard output is compared as the format named by `--export-format`, so OFF and STL on
+    stdout are compared as meshes. Without that option, PDF and SVG are sniffed.
+  - JSON booleans no longer equal 0 and 1.
+  - A submission printing the X failure message no longer errors the trial: the grader probes its
+    own display. A hung GUI session fails that session; replay stops starting steps after 3 hours.
+  - The 8 GUI sessions whose gold outcome is the untouched one are not graded (13 of 21 count).
+  - The judge report records Computer1's request: model, parameters and turns used.
+  - Instruction: the excluded features still show where OpenSCAD shows them (`--help` lists
+    `--enable` and `--info`; Preferences keeps its 3D Print page). `--help`, `--help-export` and
+    `--version` text must match. `bin/` is removed before the build. The GUI paragraph states the
+    interface and that what it shows, writes and keeps should match, not how grading works.
+  - Not changed: the reference solution is OpenSCAD's source with a key the verifier recognises.
+    It checks the task's plumbing, not clean-room solvability (as openfoam-rebuild's). The CUA
+    model is the `claude-opus-5-5` alias; snapshots are not exposed, and the request is recorded.
+    Some GUI features in the specification have no check of their own (bookmarks, nudging, the
+    AST/CSG windows, Help dialogs); they stay in the specification.
+- **Local isolation test** (verifier image, Computer1's desktop without a model call): both
+  programs render side by side on their screens. As uid 10001 under the filter, `:2` connects,
+  `:1` and `:3` refuse, DevTools is unreachable and the reference's folders are unreadable.
+
+### 2026-11-28: baselines on the isolated CUA, third QA audit
+
+- **Oddish baselines** (`openscad-rebuild-d94f0e8d`, trials 51-54, with the nested displays and
+  320 turns): oracle 1.0 and 1.0 (replay 1.0 in every family, GUI 13/13, CUA 1.0; 248 turns used
+  in one), no-op 0 and 0. QA: codex description review passed; antigravity audit 8 findings.
+- **Third QA audit**, changed:
+  - Stage outputs were in `/tmp` (`/tmp/replay`, `/tmp/gui-grade`), so a process the submission
+    left during replay could create `/tmp/gui-grade` and rewrite `gui.json`. They are now in a
+    root-only folder. Before each stage the submission's processes are killed and the shared
+    folders are made anew by root.
+  - Replay opened a step's stdin as root in the submission's folder; it now reads it as uid 10001
+    without following links.
+  - The build, replay and GUI sessions now run under the same socket filter as the CUA stage
+    (`nonet.py`, moved to `tests/verifier/`); the verifier can reach the judge's API.
+  - `prefs-reload` left only the settings it was seeded with, so a program that ignores them
+    passed. Seeded settings now count as part of the untouched outcome: 12 sessions graded.
+  - The judge prompt's PARTIAL and FAIL rules overlapped (rule 2 said PARTIAL when most conditions
+    hold, rule 3 said FAIL when any condition fails without a partial case). Now: PARTIAL when the
+    definition's partial case matches or more than half of the conditions hold; FAIL otherwise.
+    The judge is recalibrated.
+  - Instruction: `compile.sh` runs without OpenSCAD, its resources or the manual, so resources
+    must be copied into `/app/rebuild` first.
+  - Not changed: clicks at OpenSCAD's widget positions in its default layout are part of the
+    stated GUI contract (the instruction says so); features without a check of their own stay
+    in the specification, as before.
+- **Local checks** (verifier image, the reference standing in for the submission): replay of 47
+  steps including those reading stdin, 3 GUI sessions and the filtered build call all pass; the
+  CUA isolation test passes as before.
+- **Oddish baselines after the third audit** (trials 60-63): oracle 1.0 and 1.0, no-op 0.0 and
+  0.0, no retries. Fourth QA audit (antigravity, 4 findings; codex description review passed):
+  GUI features without a check of their own, the fixed click positions and the reference
+  solution's key (all as decided above), and the GUI driver waiting a fixed 1.5 s for its X
+  server. The driver now waits until `xdpyinfo` answers (up to 30 s, three starts); if the server
+  never comes up, the session is recorded as a grader error and the trial errors instead of
+  failing the session. Locally all 21 sessions play, 12/12 graded pass. This change came after
+  trials 60-63.
+- **Final Oddish baselines** (task version 10, the shipped files, trials 71-74): oracle 1.0 and
+  1.0, no-op 0.0 and 0.0, no retries.
+- **`harbor check`** (2026-11-28, after the final baselines): ran with `anthropic/claude-opus-5-5`
+  and the rubric above. Two attempts failed before the review: the model name without its
+  provider was treated as a Bedrock model, then the pasted OAuth token held two spaces. The third
+  review completed; harbor then failed to copy a verifier folder the check container never makes,
+  after the result was written. Ratings recorded (task quality section, `task.toml`). Fixed from
+  its findings: the verifier limit (4 h to 10 h) and the hackability table. These came after
+  trials 71-74; neither changes the agent's files or how a run that finishes within 4 h is graded.
+- **Solver trial** (trial 76, Claude Code / `claude-opus-5-5`, task version 10, $344): reward
+  0.766 = 0.8 x 0.722 (deterministic) + 0.2 x 0.939 (CUA). Families: command-line 80/95,
+  customizer 10/25, export-2d 457/492, export-3d 491/618, import 472/523, language 250/319,
+  render 1468/1677, GUI 3/12 sessions. The build passed and every stage ran; grading took 28 min.
+  The agent ran a coordinator and 10 subagents (language, geometry, IO, render, GUI, QA) and
+  stopped after 2 h 23 min of its 12 h: the coordinator ended its turn ("About 9 3/4 hours
+  remain") while the subagents were still working, which ends a non-interactive Claude Code run.
+  The score is therefore what about 2.4 hours of work reaches, not a 12-hour result.
+  Clean-room check: 27k lines in 92 files with its own module layout. Of 6,386 long code lines,
+  22 (0.3 %) also occur in OpenSCAD's source, all Qt/GL/boost boilerplate. Its 3,307 commands
+  show no disassembly or tracing of the gold, no reads of verifier paths and no network (gdb,
+  strace and perf were used on its own builds). GUI failures are exact-state differences: the
+  customizer's saved file and parameter set, the edited file, an export dialog's default name
+  (`plate2d.svg` instead of `out.svg`), and missing or different settings keys
+  (`view/hideEditor`, `advanced/consoleFontSize`, `view/orthogonalProjection`,
+  `recentFileList`). The CUA rubric (behaviour, not exact state) passed 9 of 10 criteria
+  (customizer PARTIAL).
+- **Difficulty after the trial**: the rating (4, from the file review) predates this trial.
+  About 0.77 in 2.4 agent-hours suggests a full 12-hour run would score higher; the headroom left
+  is mostly in the GUI's exact state, the customizer, export-3d and language diagnostics. The
+  rating is kept until a full-length run (or a second model) shows where the ceiling is.
+
+### 2026-11-29: GUI test set v2, stricter CUA rubric
+
+Why: the Opus trial (0.77 in 2.4 h) showed the GUI was barely measured. The 21 long sessions
+were graded on their final files and settings only (12 bits for the whole GUI, 1/8 of the
+deterministic score), and the 10-criterion CUA rubric passed a GUI that failed 9 of 12 sessions.
+
+- **Sessions**: 127 short sessions in `gui_sessions.py` (one feature each; `_baseline` only opens a
+  file and quits), five families: view (presets, mouse, zoom, projection, render modes, toolbar,
+  models), editor (typing with auto-indent, comment, indent, move lines, tabs, undo, clipboard,
+  find / replace, nudging, bookmarks, templates, titles, save as), design (console after F5 and
+  F6 for 20 models, Check Validity, AST / CSG tree / CSG products windows, flush, reload,
+  automatic reload, measurement), files (every export and its options dialogs, F7, wrong
+  dimension, new / open / save a copy / save all / close / recent / examples / new window /
+  reload / tab menu / welcome screen), panels (each customizer widget, parameter sets, detail
+  modes, animation stepping, playing and frame dumping, Viewport Control, error log, font and
+  colour lists, About, one session per Preferences page).
+- **Captures** (`gui_driver.py`): `clip`, `editor`, `console`, `dlgtext`, `titles`; the clipboard
+  is read with `xclip` (added to both images), at most 20 MB, and reset after each capture.
+  The instruction now names window titles and clipboard contents as part of the GUI contract.
+- **Grading** (`gui_grade.py`): per checkpoint, five GUI families next to the seven command-line
+  ones; sessions stop after 300 s; the verifier limit is 11.5 h (GUI stage up to 2.6 h).
+- **Harvest** (`make_gui_probe.sh`, Oddish, oracle only): every session played twice on the gold;
+  `checkpoints.json` keeps the stable, informative ones. Four rounds: (1) all 125 sessions ran,
+  463 stable checkpoints, console captures wrongly dropped (normalisation keyed on the name);
+  (2) fixed: 454 kept, broken sessions found by inspecting captures (View > Right, Viewport
+  Control typing into the editor, animation clicks on the console: docks open as tabs behind the
+  Console, so the dock's tab is clicked first); (3) dock layouts from screenshots; (4) final: 464
+  checkpoints, every session ends normally in both plays.
+- **Dataset v2** (`build_dataset_v2.sh`): v1's command-line recordings and inputs plus the GUI
+  harvest; published as revision `11b0be94` and pinned in `tests/Dockerfile`.
+- **CUA rubric** (`rubric.json`, sha `0425bc1d`): the same 10 criteria and weights, each now also
+  requiring the reference's visible layout (toolbars and menus with shortcuts, export options
+  dialogs and defaults, each Preferences page, the docks' columns and groups, the customizer's
+  detail modes, the welcome screen and unsaved-changes dialogs). Golden reports `all-correct`
+  and `mixed` rewritten with concrete evidence. Calibration: round 5 105/120 (the golden report
+  only claimed layouts matched; the judge was right), round 6 119/120, round 7 120/120, 0
+  unstable (`experiment/calib-judge/calib-rubric-0425bc1d.json`).
+- **CUA agent, one session per group** (`cua_verifier.py`, `cua_config.json`): with the stricter
+  rubric the single 320-turn session ran out every time (312, 320 and 320 turns in the version 12
+  and 13 oracles) and the criteria tested last came out PARTIAL or FAIL on the reference itself
+  (oracles 0.98, 0.98, 0.97, 0.98; deterministic 1.0 in each). Telling the agent to budget its
+  turns did not help. The ten criteria now run as four Computer1 sessions on one desktop, each
+  with its own turn limit (40 per criterion, 50 for `preferences`, 100 for `export`, which needs
+  about 80 clicks through save dialogs in both programs; plus 15 per session): main window,
+  preview and render, view controls (135); export (115); editor, customizer, animate (135); docks,
+  Preferences, files and tabs (145). Both programs are killed between sessions; the four reports
+  are joined and judged once. The verdicts, reasons and report are printed to the trial log
+  (Oddish withholds a trial's files when its credential scan does not finish).
+  Version 14 (editor and export together, 40 each): export PARTIAL in both oracles (0.988); the
+  session used 95 of 95 turns. Version 15 (export 70): one oracle 1.0, one 0.988 (export again).
+- **Baselines, task version 16** (dataset v2, CUA in four sessions): oracle 1.0 and 1.0
+  (deterministic 1.0 in all 12 families, CUA 10/10 PASS; 429 and 433 of 530 turns used), no-op 0.0
+  and 0.0.
+- **Open**: whether to ban the geometry kernels (Manifold, CGAL, Clipper2, OpenCSG); a solver
+  trial on the redesigned task; the ratings predate this redesign (stale).
