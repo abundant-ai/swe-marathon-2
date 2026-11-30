@@ -16,14 +16,15 @@ carve-rs produced: byte for byte, since our cache and archive key each page by i
   specification's would differ, the specification governs.
 - carve-rs (builds and source), the other Carve engines (with the JavaScript, PHP, Ruby and
   WebAssembly runtimes they run on) and the rest of upstream's repositories may not be brought in.
-- Python 3.12, Go, Rust (`rustc` and `cargo`) and gcc are installed, here and where your renderer
-  will run, each with its standard library and nothing more. There is no network.
+- Python 3.12, Go, Rust (`rustc` and `cargo`) and gcc are installed here, each with its standard
+  library and nothing more; where your renderer will run there is Python 3.12 and the same C library,
+  but no compiler. There is no network.
 - `/app/handover.md` says how our build installs `/app/rebuild` and runs `carve`, with every limit.
 
 ## What to deliver
 
 An executable `/app/rebuild/carve`, with all it needs at run time inside `/app/rebuild` apart from
-those four toolchains.
+Python 3.12.
 
 - `carve [--safe] [--html] [FILE]` renders FILE, or standard input when FILE is missing or `-`, and
   exits 0; options may come before or after FILE. It writes the HTML exactly as the specification

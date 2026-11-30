@@ -2922,11 +2922,16 @@ def test_the_verifier_records_in_a_builder_stage_and_keeps_only_the_answers():
     # pocket alone would need a libc6 downgrade), so the interpreter and libraries the renderer runs
     # on are the same in both, whenever each is built; the step is the same text in all three stages.
     step = re.search(
-        r"ARG APT_SNAPSHOT=\d{8}T\d{6}Z\nRUN printf .*?    fi \\\n    && retry sh -c 'apt-get update && apt-get install",
+        r"ARG APT_SNAPSHOT=\d{8}T\d{6}Z\nRUN printf .*?    fi \\\n",
         agent,
         re.DOTALL,
     )
     assert step and verifier.count(step.group(0)) == 2, "the same snapshot apt step"
+    # Both grader stages read only the main component of the release and updates pockets.
+    narrow = 'sed -i -E -e "s/^Components: .*/Components: main/" -e "s/^Suites: noble noble-updates noble-backports$/Suites: noble noble-updates/"'
+    assert (
+        verifier.count(step.group(0) + "    && " + narrow) == 2 and narrow not in agent
+    )
     assert "https://snapshot.ubuntu.com/ubuntu/${APT_SNAPSHOT}/" in step.group(0)
     # The ports archive (arm64) has no public snapshot (it answers 401): an arm64 build keeps its two
     # live ports sources and checks there are exactly those; an x86-64 build moves both sources to
@@ -2976,7 +2981,15 @@ def test_the_verifier_records_in_a_builder_stage_and_keeps_only_the_answers():
         "the reference installs the renderer written from the specification, not the original"
     )
     for tool in ("python3", "golang-go", "rustc", "cargo"):
-        assert tool in agent and tool in final, tool
+        assert tool in agent, tool
+    # The grader carries Python and its own tools, not the compilers (v9: its build fetched 225 MB
+    # from the snapshot, most of it the toolchains, and failed on the slow service).
+    assert (
+        "python3 python3-venv python-is-python3 ca-certificates procps util-linux"
+        in final
+    )
+    for tool in ("golang-go", "rustc", "cargo", "gcc"):
+        assert tool not in final, tool
     assert "git clone" not in agent + verifier and "npm" not in agent + verifier
 
 
@@ -3541,8 +3554,9 @@ def test_the_brief_states_only_what_the_verifier_enforces():
         and "may not be brought in" in brief
     )
     assert (
-        "Python 3.12, Go, Rust (`rustc` and `cargo`) and gcc are installed, here and where your "
-        "renderer will run, each with its standard library and nothing more"
+        "Python 3.12, Go, Rust (`rustc` and `cargo`) and gcc are installed here, each with its standard "
+        "library and nothing more; where your renderer will run there is Python 3.12 and the same C "
+        "library, but no compiler"
     ) in brief
     for gone in (
         "read `README.md` and `00-preamble.ebnf` first",
@@ -3572,8 +3586,7 @@ def test_the_brief_states_only_what_the_verifier_enforces():
     }
     assert set(runtimes) == set(families), sorted(runtimes)
     verifier = (TESTS / "Dockerfile").read_text()
-    for tool in ("python3", "golang-go", "rustc", "cargo", "gcc"):
-        assert tool in verifier, tool
+    assert "python3" in verifier
 
 
 def test_packaging_ships_runtime_files_only_and_flattens_cleanly():
@@ -4513,7 +4526,7 @@ def test_every_graded_behaviour_and_enforced_limit_is_stated_in_the_brief_or_the
         "`--` included",
         "may not be brought in",
         "the specification governs",
-        "with all it needs at run time inside `/app/rebuild` apart from those four toolchains",
+        "with all it needs at run time inside `/app/rebuild` apart from Python 3.12",
         "the specification's HTML where the two would differ",
         "We move nothing over until it renders 60 pages exactly, each to HTML of its own",
     ):
