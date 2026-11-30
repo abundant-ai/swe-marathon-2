@@ -8,15 +8,13 @@ authors = [{ name = "Fenil Faldu", email = "fenilfaldu143@gmail.com" }]
 
 [metadata]
 reward_type = "continuous"
-open_internet_justification = "The agent session is an allowlist with one host, api.anthropic.com, so the candidate can use Claude Fable 5.2 (key in KEV_ANTHROPIC_API_KEY) to generate training data. Kev's code, Kev-0.8B and its base model are baked into the image; GitHub, the model hub and the package indexes stay closed, so Kev's published suites cannot be fetched. The verifier is no-network and has no key."
 
 [agent]
 timeout_sec = 21600
 user = "candidate"
 
 [environment]
-network_mode = "allowlist"
-allowed_hosts = ["api.anthropic.com"]
+network_mode = "no-network"
 build_timeout_sec = 7200
 cpus = 16
 memory_mb = 131072
@@ -24,10 +22,6 @@ storage_mb = 204800
 gpus = 1
 gpu_types = ["H100"]
 workdir = "/app"
-
-[environment.env]
-KEV_ANTHROPIC_API_KEY = "${ANTHROPIC_API_KEY}"
-KEV_ANTHROPIC_BASE_URL = "https://api.anthropic.com"
 
 [verifier]
 environment_mode = "separate"

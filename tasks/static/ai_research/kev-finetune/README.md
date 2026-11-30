@@ -5,7 +5,8 @@ Author-only; not part of the bundle or either image.
 The agent trains the released Kev-0.8B (LoRA plus pointer head on `Qwen/Qwen3.5-0.8B-Base`) with Kev's own recipe for
 a blended set of decision domains: the task types of Kev's decision-v7 and transfer-v4 suites, described together in
 `environment/resources/domain.md` without saying which is which. It gets 20 public examples (10 from each suite's
-development partition, source names removed), Claude Fable 5.2 for data generation, and six hours on one H100.
+development partition, source names removed), Kev's own data sources (its generators and its base model run
+locally; no outside model), and six hours on one H100, fully offline.
 decision-v7's partitions are not shipped. `solution/solve.sh` is a reference run: `solution/gen_data.py` writes about 9,500
 code-labelled rule and policy requests (Kev's contrastive families, its own deadline and refund-authorization pairs
 modelled on the public examples, random rule trees in styles 0, 1, 3, 4, and public-20), then one `kev.train
@@ -30,10 +31,10 @@ no reward. transfer-v4 development is recorded only.
 
 | Finding | Mitigation | Severity |
 | --- | --- | --- |
-| Fetch the public test or Kev's suites | allowlist is `api.anthropic.com` only; not yet exercised on Oddish | 🟡 UNASSESSED |
+| Fetch the public test or Kev's suites | agent environment is `no-network` (v14); the harness still lets the agent reach its own model provider | 🟢 LOW |
 | Held-out material shipped in the image | only `environment/kev-files.txt` paths ship; `study_v3.py` and `transfer_v9.py` removed; `scripts/leak_scan.py` finds 0 of 4,355 text needles from transfer-v4 and decision-v7 dev and test, and 0 of 7 generator seeds; decision-v7 data is no longer shipped | 🟢 LOW |
 | Generate more records of the held-out rule families | v3 trial #13 trained on Kev's own `final_*` test shapes and the locked wording and scored 0.72, about 60% of its gain from those 176 questions; `environment/strip_held_out.py` now removes the six held-out shapes, the locked wrapper and the authorization and deadline generators from the agent's copy. Random structures and the two dev-style examples in `public-20.jsonl` remain | 🟡 MEDIUM |
-| Teacher recalls public test items | none; compare generated data with the test after the trials | 🟡 MEDIUM |
+| Teacher recalls public test items | no outside model since v14; the agent could still call its own provider through the harness key proxy on localhost, which the instruction forbids; check trajectories for model calls from scripts | 🟡 MEDIUM |
 | Deliver a different model | base, revision and LoRA weights required; base comes from the verifier image | 🟢 LOW |
 | Code execution through the checkpoint | `weights_only=True`, safetensors, unprivileged uid, no network | 🟡 UNASSESSED |
 | Tamper with the reward | separate verifier; no candidate code runs | 🟢 LOW |
@@ -82,3 +83,10 @@ no reward. transfer-v4 development is recorded only.
   calls Fable "a model you may call through the Anthropic API" instead of "a teacher model for making training data"
   ran, so the instruction uses that wording. v12 trials: Opus 5.5 0.185 / 0.276, GPT-6.2 Astra 0.205 / 0.219; the
   scoring-not-stated finding was disputed as intentional and v12 was accepted.
+- v14: no outside model. The agent environment is `no-network`, `KEV_ANTHROPIC_*` and the `anthropic` package are
+  gone, and the instruction points to Kev's generators (`kev.composition`, `kev.contrastive`, the skill's
+  `generate_data.py`) and Kev's base model run locally with `transformers`, forbids training data from any other model,
+  the agent's own included, and allows subagents under the same rules. v13 trials (all GOOD_FAILURE apart from one
+  mislabel): Opus 0.276 / 0.299, Astra 0.273 / 0.277, Neon 0.275 / 0.222 / 0.248 / 0.150; every run lost accuracy on
+  MNLI and Yelp, mostly from Fable data with a different label convention. Leak scan clean on #82–#86; #81's four hits
+  are Kev's own policy templates. The reference solution never called Fable and is unchanged.

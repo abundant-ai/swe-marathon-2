@@ -138,7 +138,8 @@ def test_strip_removes_held_out_generators(tmp_path):
 def test_task_config():
     config = tomllib.loads((TASK / "task.toml").read_text())
     assert "steps" not in config
-    assert config["environment"]["allowed_hosts"] == ["api.anthropic.com"]
+    assert config["environment"]["network_mode"] == "no-network"
+    assert "allowed_hosts" not in config["environment"] and "env" not in config["environment"]
     assert config["verifier"]["network_mode"] == "no-network"
     assert config["verifier"]["environment_mode"] == "separate"
 
