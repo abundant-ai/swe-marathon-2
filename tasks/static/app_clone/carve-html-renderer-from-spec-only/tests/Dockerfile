@@ -1,15 +1,14 @@
 # The recording runs carve-rs's x86_64 build, so this stage is x86_64 wherever it is built.
 FROM --platform=linux/amd64 ubuntu:24.04@sha256:73b999393d07f2bf65a40373778a44dc9a6d54ad7718d29247d8ff9413c4d6a8 AS program
 ENV DEBIAN_FRONTEND=noninteractive
-# Packages from one dated snapshot of the Ubuntu archive, every pocket, so that every x86-64 image
+# Packages from one dated snapshot of the Ubuntu archive, so that every x86-64 image
 # built from these files gets the same versions whenever it is built: the certificates the
 # snapshot's https needs come first, from the archive the base image names; then both sources move
 # to it. The ports archive (arm64) has no public snapshot, so an arm64 build keeps its live pockets.
 # Each fetch is retried and timed out (apt's own retries), and each update and install is tried
 # up to four times a minute or more apart, so a slow or briefly failing archive delays the build
 # instead of failing it; every attempt reads the same dated snapshot.
-# The grader needs Python and its own tools, not the compilers: it reads only the main component
-# of the release and updates pockets, so it fetches tens of megabytes, not hundreds.
+# Only Python and the tools below are needed here: the main component of the release and updates pockets.
 ARG APT_SNAPSHOT=20261128T000000Z
 RUN printf 'Acquire::Retries "8";\nAcquire::http::Timeout "60";\nAcquire::https::Timeout "60";\n' \
         > /etc/apt/apt.conf.d/80-retries \
@@ -44,15 +43,14 @@ RUN uname -m && python3 /record/recorder.py record /opt/carve/carve /record/case
 
 FROM ubuntu:24.04@sha256:73b999393d07f2bf65a40373778a44dc9a6d54ad7718d29247d8ff9413c4d6a8
 ENV DEBIAN_FRONTEND=noninteractive PYTHONDONTWRITEBYTECODE=1 LC_ALL=C.UTF-8 LANG=C.UTF-8
-# Packages from one dated snapshot of the Ubuntu archive, every pocket, so that every x86-64 image
+# Packages from one dated snapshot of the Ubuntu archive, so that every x86-64 image
 # built from these files gets the same versions whenever it is built: the certificates the
 # snapshot's https needs come first, from the archive the base image names; then both sources move
 # to it. The ports archive (arm64) has no public snapshot, so an arm64 build keeps its live pockets.
 # Each fetch is retried and timed out (apt's own retries), and each update and install is tried
 # up to four times a minute or more apart, so a slow or briefly failing archive delays the build
 # instead of failing it; every attempt reads the same dated snapshot.
-# The grader needs Python and its own tools, not the compilers: it reads only the main component
-# of the release and updates pockets, so it fetches tens of megabytes, not hundreds.
+# Only Python and the tools below are needed here: the main component of the release and updates pockets.
 ARG APT_SNAPSHOT=20261128T000000Z
 RUN printf 'Acquire::Retries "8";\nAcquire::http::Timeout "60";\nAcquire::https::Timeout "60";\n' \
         > /etc/apt/apt.conf.d/80-retries \
