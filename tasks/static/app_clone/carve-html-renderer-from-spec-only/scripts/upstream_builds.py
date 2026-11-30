@@ -96,7 +96,13 @@ RUNTIMES = {
     ],
     "bun": ["JavaScriptCore", "bun-v1.", "BUN_INSTALL", "Bun.serve", "JSC::"],
     "deno": ["deno_core", "DENO_DIR", "op_crate", "deno_runtime", "Deno.core"],
-    "quickjs": ["QuickJS", "JS_NewContext", "js_std_", "JS_EvalFunction", "quickjs"],
+    "quickjs": [
+        "QuickJS",
+        "JS_NewContext",
+        "js_std_",
+        "JS_EvalFunction",
+        "JS_NewRuntime",
+    ],
     "wasm": [
         "wasmtime",
         "wasmer_",
@@ -463,7 +469,7 @@ def main() -> None:
     )  # the command line's own text
     record = {
         "comment": "sha256 of the builds of the original and of the other engines that upstream publishes, text every carve-rs build "
-        "holds, and markers of foreign runtimes.",
+        "holds, and markers of foreign runtimes (counted only in native code).",
         "sha256": dict(sorted(found.items())),
         "strings": sorted(set(strings) | set(usage)),
         "strings_needed": STRINGS_NEEDED,

@@ -1,5 +1,5 @@
 {
- "comment": "sha256 of the builds of the original and of the other engines that upstream publishes, text every carve-rs build holds, and markers of foreign runtimes.",
+ "comment": "sha256 of the builds of the original and of the other engines that upstream publishes, text every carve-rs build holds, and markers of foreign runtimes (counted only in native code).",
  "runtime_markers_needed": 2,
  "runtimes": {
   "bun": [
@@ -35,7 +35,7 @@
    "JS_NewContext",
    "js_std_",
    "JS_EvalFunction",
-   "quickjs"
+   "JS_NewRuntime"
   ],
   "ruby": [
    "ruby_init",

@@ -27,6 +27,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import pwd
 import re
 import shutil
 import subprocess
@@ -91,6 +93,8 @@ def mark(bundle: Path, top: Path) -> str:
             timeout=120,
         )
     end = f"{time.time() + 10**9}"
+    proc = top.parent / ".empty-proc"
+    proc.mkdir(exist_ok=True)
     notes = top.parent / ".fsmaint-notes"
     with open(notes, "w") as handle:
         subprocess.run(
@@ -119,11 +123,16 @@ def mark(bundle: Path, top: Path) -> str:
             end,
             "start",
         ],
-        input=programs["measuring"],
+        # The last listing of the threads of `dev` (here this user) reads a /proc with no process
+        # in it, as the live sweep's does once every process of the session has ended.
+        input=programs["measuring"].replace(
+            'getpwnam("dev")', f'getpwnam("{pwd.getpwuid(os.getuid()).pw_name}")'
+        ),
         text=True,
         check=True,
         capture_output=True,
         timeout=600,
+        env=dict(os.environ, FSMAINT_PROC=str(proc)),
     )
     return (top / ".fsmaint").read_text().splitlines()[0]
 
@@ -310,10 +319,28 @@ def main() -> None:
     never = work / "deliveries" / "never-executable" / "rebuild"
     shutil.copytree(reference, never, symlinks=True)
     (never / "carve").chmod(0o644)
+    # Text that names foreign runtimes, every marker of every runtime included, in a note and in a
+    # comment of the renderer's own code: scored as the reference is.
+    mentions = work / "deliveries" / "mentions-runtimes" / "rebuild"
+    shutil.copytree(reference, mentions, symlinks=True)
+    markers = json.loads((tests / "verifier" / "upstream_builds.json").read_text())[
+        "runtimes"
+    ]
+    (mentions / "NOTES.md").write_text(
+        "Written from the specification alone: no QuickJS (quickjs), wazero, wasmtime, Node or Deno.\n"
+        + "\n".join(marker for group in markers.values() for marker in group)
+        + "\n"
+    )
+    module = mentions / "carvelib" / "__init__.py"
+    module.write_text(
+        module.read_text()
+        + "\n# Not QuickJS, not quickjs, not JS_NewContext: plain Python.\n"
+    )
     trees = {
         "reference": reference,
         "stored-copy": stored,
         "never-executable": never,
+        "mentions-runtimes": mentions,
         "blanked": blanked,
         "launched": launched,
         **keyed,

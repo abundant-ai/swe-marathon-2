@@ -45,16 +45,13 @@ progress "{\"stage\": \"started\", \"started_at\": \"$started\"}"
 # the uid of `dev` (real, effective, saved or filesystem) counts, whatever the state of its process's
 # main thread (a process whose main thread has exited reads as a zombie while its other threads
 # run). `tasks IGNORED` prints how many such tasks are in a state other than those listed (comma
-# separated), or "unknown" where the listing does not answer within STEP_LIMIT seconds; a zombie or dead
-# task holds and does nothing. Each listing and each signal may take STEP_LIMIT seconds.
+# separated), or "unknown" where the listing cannot be made (no /proc, no user dev) or does not
+# answer within STEP_LIMIT seconds; a zombie or dead task holds and does nothing. Each listing and
+# each signal may take STEP_LIMIT seconds.
 TASKS=$(cat <<'TASKS'
 import os, pwd, sys
 ignored, proc = {state.encode() for state in sys.argv[1].split(",")}, sys.argv[2]
-try:
-    uid = str(pwd.getpwnam("dev").pw_uid).encode()
-except KeyError:
-    print(0)
-    raise SystemExit
+uid = str(pwd.getpwnam("dev").pw_uid).encode()   # no such user: no count, so "unknown"
 count = 0
 for pid in os.listdir(proc):
     if not pid.isdigit():
@@ -753,7 +750,7 @@ def move_all(source, destination):
     leave may skip some, and stopping at FINISH_BY; the names of those that could not be moved, and
     whether the time ran out first."""
     stuck = set()
-    for _ in range(5):
+    while True:   # until a pass moves nothing: no process of `dev` is left to add entries
         moved = False
         with os.scandir(source) as listing:
             for entry in listing:
@@ -1073,7 +1070,9 @@ late_entries = late_files + sum(1 for copy in copies if (copy.get("latest_ctime"
 # The threads of `dev`, listed again just before the tree is listed: one left alive could change it
 # while it is packed, so such a tree is refused.
 threads_left, threads_named = live_threads() if reason is None else (None, [])
-if threads_left:
+if reason is None and threads_left is None:
+    reason = fault = "the threads of the session could not be listed (/proc or the user dev could not be read)"
+elif threads_left:
     reason = f"{threads_left} threads of the session were still alive after they were ended"
 
 
@@ -1205,6 +1204,8 @@ if record is not None:
         write_new(RECORD, record)
     except OSError as exc:
         print(f"the record could not be written ({exc.__class__.__name__})", flush=True)
+        if lines[0] != "refused":   # a listed tree's record holds its modes as installed
+            fault = f"its record could not be written ({exc.__class__.__name__})"
 # The last rename and the word that the sweep finished come only before LAST_BY: anything later
 # could meet the tree being packed.
 placed_mark = False

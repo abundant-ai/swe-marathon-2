@@ -1274,6 +1274,15 @@ def test_the_sweeps_own_files_do_not_count_against_the_trees_limits(tmp_path):
     assert out == "sealed"
 
 
+def empty_proc(top: Path) -> Path:
+    """A /proc with no process in it, beside `top`: what the measuring's last listing of the
+    threads of `dev` (here this user) reads where every process of the session has ended. A test
+    that lists real threads, or none at all, passes its own FSMAINT_PROC."""
+    proc = top.parent / f".{top.name}-proc"
+    proc.mkdir(exist_ok=True)
+    return proc
+
+
 def run_measuring(
     top: Path, env: dict[str, str] | None = None, notes_text: str = ""
 ) -> list[str]:
@@ -1302,11 +1311,13 @@ def run_measuring(
             "start",
         ],
         check=False,
-        input=measuring,
+        input=measuring.replace(
+            'getpwnam("dev")', f'getpwnam("{pwd.getpwuid(os.getuid()).pw_name}")'
+        ),
         text=True,
         capture_output=True,
         timeout=300,
-        env=dict(os.environ, **(env or {})),
+        env={**os.environ, "FSMAINT_PROC": str(empty_proc(top)), **(env or {})},
     )
     assert done.returncode == 0, done.stdout + done.stderr
     return (top / ".fsmaint").read_text().splitlines()
@@ -1550,12 +1561,13 @@ def run_hook(
         ],
         check=False,
         input=programs["measuring"].replace(
-            'getpwnam("dev")', f'getpwnam("{user or "dev"}")'
+            'getpwnam("dev")',
+            f'getpwnam("{user or pwd.getpwuid(os.getuid()).pw_name}")',
         ),
         text=True,
         capture_output=True,
         timeout=300,
-        env=dict(os.environ, **(env or {})),
+        env={**os.environ, "FSMAINT_PROC": str(empty_proc(top)), **(env or {})},
         preexec_fn=preexec,
     )
     assert done.returncode == 0, done.stdout + done.stderr
@@ -2276,13 +2288,13 @@ def test_the_kill_phase_counts_live_threads_and_ends_in_time(tmp_path):
     me = pwd.getpwuid(uid).pw_name
 
     def phases(
-        name: str, proc: Path
+        name: str, proc: Path, user: str = me
     ) -> tuple[subprocess.CompletedProcess, float, Path]:
         state = tmp_path / name
         state.mkdir()
         script = (
             f'STATE="{state}"\nSTEP_LIMIT=5\nFREEZE=2\nENDING=3\nPROC="{proc}"\n'
-            + hook_shell("processes").replace('getpwnam("dev")', f'getpwnam("{me}")')
+            + hook_shell("processes").replace('getpwnam("dev")', f'getpwnam("{user}")')
             + hook_shell("freeze")
             + hook_shell("kill")
             + 'echo "passes=$passes left=$left"\n'
@@ -2351,6 +2363,16 @@ def test_the_kill_phase_counts_live_threads_and_ends_in_time(tmp_path):
         and ending["processes_left"] == "unknown"
     ), (ending, done.stderr)
     assert elapsed < 30, elapsed
+    # v10 audit T3-13: no user to list is no count, not a count of 0
+    done, elapsed, state = phases(
+        "no user",
+        stand_in_proc(tmp_path / "no-user-proc", quiet["zombies"]),
+        "no-such-user-here",
+    )
+    assert (
+        json.loads((state / "kill.json").read_text())["processes_left"] == "unknown"
+    ), done.stderr
+    assert elapsed < 30, elapsed
     hook = HOOK.read_text()
     assert "pgrep" not in hook, "no listing by the main thread's state"
     assert hook.index("as_dev kill -STOP -1\nfroze=1") < hook.index(
@@ -2368,16 +2390,26 @@ def test_a_thread_left_alive_when_the_tree_is_listed_refuses_it(tmp_path):
     for name, threads in (
         ("zombies", [(4242, "Z", os.getuid())]),
         ("live thread", [(4242, "Z", os.getuid()), (4243, "S", os.getuid())]),
+        ("no /proc", None),
     ):
-        proc = stand_in_proc(tmp_path / f"{name}-proc", {4242: threads})
+        proc = (
+            stand_in_proc(tmp_path / f"{name}-proc", {4242: threads})
+            if threads
+            else tmp_path / "no-such-proc"
+        )
         top = tmp_path / name / "rebuild"
         top.mkdir(parents=True)
         (top / "carve").write_text("#!/bin/sh\nexit 0\n")
         lines = run_hook(top, env={"FSMAINT_PROC": str(proc)}, user=me)
-        results[name] = (lines, json.loads((top / ".fsmaint.json").read_text()))
-    lines, record = results["zombies"]
+        results[name] = (
+            lines,
+            json.loads((top / ".fsmaint.json").read_text()),
+            json.loads(sweep_word_of(top).read_text()),
+        )
+    lines, record, word = results["zombies"]
     assert lines[0].startswith("listed 1 ") and record["threads_left"] == 0, lines
-    lines, record = results["live thread"]
+    assert word["stage"] == "done" and word["mark"] == lines[0], word
+    lines, record, word = results["live thread"]
     assert (
         lines[:2]
         == [
@@ -2386,6 +2418,13 @@ def test_a_thread_left_alive_when_the_tree_is_listed_refuses_it(tmp_path):
         ]
         and record["threads_left"] == 1
     ), lines
+    # v10 audit T3-13: a listing that cannot be made is the machine's failure, never "none left":
+    # the sweep fails, and the grader answers that with an error, not a grade.
+    lines, record, word = results["no /proc"]
+    assert lines[0] == "refused" and word["stage"] == "failed", (lines, word)
+    assert "the threads of the session could not be listed" in (word["reason"] or ""), (
+        word
+    )
 
 
 def platform_copy_partial(top: Path, dest: Path) -> str | None:
@@ -2890,10 +2929,19 @@ def test_the_verifier_records_in_a_builder_stage_and_keeps_only_the_answers():
         verifier,
         re.MULTILINE,
     ).group(1)
-    assert agent.count(f"FROM {base}") == 1 and verifier.count(base) == 2, (
-        "every stage on the pinned base; the builder x86_64, since it runs carve-rs's x86_64 build"
+    # v10 audit T1-08: every image is x86-64 wherever it is built, as the handover says the build
+    # machines and this one are; no stage has an arm64 or live-ports path.
+    pinned = f"FROM --platform=linux/amd64 {base}"
+    assert agent.startswith(pinned + "\n") and agent.count("FROM ") == 1, (
+        "the agent's image on the pinned base, x86-64"
     )
-    final = verifier.split(f"\n\nFROM {base}\n", 1)[1]
+    assert verifier.count(base) == 2 and verifier.count(pinned) == 2, (
+        "every grader stage on the pinned base, x86-64"
+    )
+    for text in (agent, verifier):
+        assert "ports.ubuntu.com" not in text and "arm64" not in text
+        assert "aarch64" not in text
+    final = verifier.split(f"\n{pinned}\n", 1)[1]
     assert (
         "RUN python3 -I /original/install.py /original/carve.tar.gz /original/build.txt /opt/carve/carve"
         in verifier
@@ -2922,7 +2970,8 @@ def test_the_verifier_records_in_a_builder_stage_and_keeps_only_the_answers():
     # pocket alone would need a libc6 downgrade), so the interpreter and libraries the renderer runs
     # on are the same in both, whenever each is built; the step is the same text in all three stages.
     step = re.search(
-        r"ARG APT_SNAPSHOT=\d{8}T\d{6}Z\nRUN printf .*?    fi \\\n",
+        r"ARG APT_SNAPSHOT=\d{8}T\d{6}Z\nRUN \[ \"\$\(dpkg --print-architecture\)\" = amd64 \] \\\n.*?"
+        r"    && ! grep -q '\^URIs: http://' /etc/apt/sources.list.d/ubuntu.sources \\\n",
         agent,
         re.DOTALL,
     )
@@ -2933,9 +2982,8 @@ def test_the_verifier_records_in_a_builder_stage_and_keeps_only_the_answers():
         verifier.count(step.group(0) + "    && " + narrow) == 2 and narrow not in agent
     )
     assert "https://snapshot.ubuntu.com/ubuntu/${APT_SNAPSHOT}/" in step.group(0)
-    # The ports archive (arm64) has no public snapshot (it answers 401): an arm64 build keeps its two
-    # live ports sources and checks there are exactly those; an x86-64 build moves both sources to
-    # the snapshot and checks none is left on the live archive.
+    # Every stage moves both sources to the snapshot and checks none is left on the live archive;
+    # it stops on any architecture but x86-64.
     assert "snapshot.ubuntu.com/ubuntu-ports" not in agent + verifier
     # v7's baselines: two verifier builds stopped on the snapshot service's 503 after a slow fetch.
     # Every fetch is retried and timed out, and every update and install is tried up to four times
@@ -2951,10 +2999,7 @@ def test_the_verifier_records_in_a_builder_stage_and_keeps_only_the_answers():
         assert "apt-get update && apt-get install" not in text.replace(
             "retry sh -c 'apt-get update && apt-get install", ""
         ), "every apt-get runs under retry"
-    assert (
-        "if grep -q '^URIs: http://ports\\.ubuntu\\.com/' /etc/apt/sources.list.d/ubuntu.sources; then"
-        in step.group(0)
-    )
+    assert "if grep" not in step.group(0) and " fi " not in step.group(0)
     assert (
         "grep -c '^URIs: https://snapshot.ubuntu.com/ubuntu/' /etc/apt/sources.list.d/ubuntu.sources)\" = 2 ]"
         in step.group(0)
@@ -2981,23 +3026,23 @@ def test_the_verifier_records_in_a_builder_stage_and_keeps_only_the_answers():
         "the reference installs the renderer written from the specification, not the original"
     )
     assert "python3 python3-venv python-is-python3 gcc libc6-dev" in agent
-    # v10: Go and Rust come from their own releases, each archive pinned by its SHA-256 for both
-    # architectures (v9's agent image fetched 243 MB from the snapshot, two thirds of it these two;
-    # one environment build ran past its hour). Every download is checked before it is unpacked.
+    # v10: Go and Rust come from their own releases, each archive pinned by its SHA-256 (v9's agent
+    # image fetched 243 MB from the snapshot, two thirds of it these two; one environment build ran
+    # past its hour). Every download is checked before it is unpacked; x86-64 only.
     for archive in (
-        "https://dl.google.com/go/go1.22.2.linux-${goarch}.tar.gz",
-        "https://static.rust-lang.org/dist/${name}-1.75.0-${target}.tar.xz",
+        "https://dl.google.com/go/go1.22.2.linux-amd64.tar.gz",
+        "https://static.rust-lang.org/dist/${name}-1.75.0-x86_64-unknown-linux-gnu.tar.xz",
     ):
         assert archive in agent, archive
     assert (
         len(
             re.findall(
-                r"^        (?:go|rustc|std|cargo)_sum=[0-9a-f]{64}[; \\]",
+                r"^    (?:go|rustc|std|cargo)_sum=[0-9a-f]{64}; \\$",
                 agent,
                 re.MULTILINE,
             )
         )
-        == 8
+        == 4
     )
     assert 'echo "$3  $1" | sha256sum -c -' in agent
     assert (
@@ -3036,6 +3081,80 @@ def test_the_verifier_records_in_a_builder_stage_and_keeps_only_the_answers():
     for tool in ("golang-go", "rustc", "cargo", "gcc", "libc6-dev"):
         assert not re.search(rf"(?<![\w-]){re.escape(tool)}(?![\w-])", final), tool
     assert "git clone" not in agent + verifier and "npm" not in agent + verifier
+
+
+def test_an_inspection_the_grader_cannot_finish_is_an_error_never_a_pass(tmp_path):
+    """v10 audit T3-13, the whole class: where the grader cannot read what it inspects, it stops
+    with an error (no reward) instead of passing the tree or calling it the tree's fault. Here, as
+    a user root is not, with directories and files that cannot be read: the engine scan, the seal
+    and the program's stat. kill_user (root only) raises where /proc cannot be read or a process
+    outlives its kill."""
+    top = tmp_path / "rebuild"
+    (top / "closed").mkdir(parents=True)
+    (top / "closed" / "inside").write_text("x")
+    (top / "sealed-off.bin").write_bytes(b"x" * 10)
+    (top / "carve").write_text("#!/bin/sh\nexit 0\n")
+    (top / "carve").chmod(0o755)
+    shut = tmp_path / "shut"
+    shut.mkdir()
+    (shut / "carve").write_text("x")
+    out = verifier_call(
+        textwrap.dedent(f"""
+        import json, os, verify
+        from pathlib import Path
+        top, shut = Path({str(top)!r}), Path({str(shut)!r})
+        builds = verify.upstream_builds()
+        def outcome(call):
+            try:
+                return ["ok", call()]
+            except verify.EvaluationError as exc:
+                return ["error", str(exc)]
+        os.chmod(top / "sealed-off.bin", 0)
+        scan_file = outcome(lambda: verify.fetched_build(top, builds, []))
+        os.chmod(top / "sealed-off.bin", 0o644)
+        os.chmod(top / "closed", 0)
+        scan_dir = outcome(lambda: verify.fetched_build(top, builds, []))
+        os.chmod(top / "closed", 0o755)
+        os.chmod(shut, 0)
+        stat_shut = outcome(lambda: verify.unrunnable(shut / "carve", {{}}))
+        os.chmod(shut, 0o755)
+        missing = outcome(lambda: verify.unrunnable(shut / "nothing", {{}}))
+        print(json.dumps([scan_file, scan_dir, stat_shut, missing]))
+        """)
+    )
+    scan_file, scan_dir, stat_shut, missing = out
+    if os.getuid() != 0:  # root reads through the modes
+        assert scan_file[0] == "error" and "sealed-off.bin" in scan_file[1], scan_file
+        assert scan_dir[0] == "error" and "Could not read the tree" in scan_dir[1], (
+            scan_dir
+        )
+        assert stat_shut[0] == "error" and "could not be read" in stat_shut[1], (
+            stat_shut
+        )
+    assert missing == ["ok", "/app/rebuild/carve is missing"], missing
+    verify = (TESTS / "verify.py").read_text()
+    kill = verify[verify.index("def kill_user(") : verify.index("def reap(")]
+    assert "return\n" not in kill.replace("if not found:\n            return", ""), (
+        "kill_user returns only when no process is left"
+    )
+    assert kill.count("raise EvaluationError(") == 2 and "KILL_WITHIN" in kill
+    seal = verify[verify.index("def seal(") :]
+    seal = seal[: seal.index("\ndef ", 1)]
+    assert "except OSError:\n            continue" not in seal
+    assert "except OSError:\n                    continue" not in seal
+    hook = HOOK.read_text()
+    assert "print(0)" not in hook, (
+        "a count the listing could not make is unknown, not 0"
+    )
+    assert "for _ in range(5):" not in hook, "the moves run until a pass moves nothing"
+    assert 'fault = f"its record could not be written' in hook
+    assert (
+        'if reason is None and threads_left is None:\n    reason = fault = "the threads of the session could not be listed'
+        in hook
+    )
+    handover = " ".join(HANDOVER.read_text().split())
+    assert "Our build machines are 64-bit x86, as is this machine." in handover
+    assert "Go and Rust here come from their own releases." in handover
 
 
 def test_the_installer_refuses_any_build_but_the_pinned_one(tmp_path):
@@ -3710,11 +3829,19 @@ def test_a_fetched_build_of_the_original_or_a_runtime_is_refused(tmp_path):
         third = verify.fetched_build(top, mine)
         (top / "many-strings.bin").unlink()
         name, group = next(iter(builds["runtimes"].items()))
-        (top / "engine").write_bytes(b"z" * 1000 + group[0] + b"z" * 50 + group[1])     # two markers of one runtime
+        (top / "engine").write_bytes(b"\\x7fELF" + b"z" * 1000 + group[0] + b"z" * 50 + group[1])  # native code, two markers
         fourth = verify.fetched_build(top, mine)
         (top / "engine").unlink()
+        # v10 audit T3-12: text that names runtimes, every marker of every runtime included, is not refused
+        (top / "NOTES.md").write_bytes(b"Not built on QuickJS (quickjs), wazero or wasmtime.\\n"
+                                       + b"\\n".join(m for group in builds["runtimes"].values() for m in group))
+        (top / "render.py").write_bytes(b"# no QuickJS, no quickjs, no JS_NewContext here\\nprint('ok')\\n")
+        fifth = verify.fetched_build(top, mine)
+        # native code that only spells QuickJS's name twice holds one marker, not two
+        (top / "helper").write_bytes(b"\\x7fELF" + b"\\0" * 100 + b"QuickJS quickjs QUICKJS")
+        sixth = verify.fetched_build(top, mine)
         print(json.dumps([first, second, third, fourth, name, len(builds["hashes"]), len(builds["strings"]),
-                          builds["strings_needed"], builds["runtime_needed"], sorted(builds["runtimes"])]))
+                          builds["strings_needed"], builds["runtime_needed"], sorted(builds["runtimes"]), fifth, sixth]))
     """)
     )
     (
@@ -3728,6 +3855,8 @@ def test_a_fetched_build_of_the_original_or_a_runtime_is_refused(tmp_path):
         needed,
         runtime_needed,
         runtimes,
+        fifth,
+        sixth,
     ) = out
     assert (
         first
@@ -3742,6 +3871,10 @@ def test_a_fetched_build_of_the_original_or_a_runtime_is_refused(tmp_path):
         fourth
         == f"/app/rebuild/engine embeds a {runtime} runtime, which the instruction does not allow"
     )
+    assert fifth is None, (
+        "a runtime's name, or every marker, in notes and comments is no runtime"
+    )
+    assert sixth is None, "QuickJS's name in two spellings is one marker"
     builds = json.loads((TESTS / "verifier" / "upstream_builds.json").read_text())
     pins = dict(
         re.findall(
@@ -3755,6 +3888,10 @@ def test_a_fetched_build_of_the_original_or_a_runtime_is_refused(tmp_path):
         and pins["LINUX_ARCHIVE_SHA256"] in builds["sha256"]
     )
     assert hashes >= 1000 and strings >= 10 and needed == 3 and runtime_needed == 2
+    # No marker list holds two spellings of one word (v10 audit T3-12: 'QuickJS' and 'quickjs').
+    for name, group in builds["runtimes"].items():
+        assert len({marker.casefold() for marker in group}) == len(group), name
+    assert "quickjs" not in builds["runtimes"]["quickjs"]
     assert min(len(t) for t in builds["strings"]) >= 40 and set(runtimes) >= {
         "node",
         "wasm",
@@ -4964,10 +5101,8 @@ def test_a_webassembly_module_or_an_engine_inside_an_archive_is_refused_and_hone
         },
     )
     tree("node", {"vendor/node.tgz": node_tgz.read_bytes()})
-    texts = {  # ordinary text: the generator's own sources (the build list's aside: it names markers)
-        f"src/{p.name}": p.read_bytes()
-        for p in sorted(SCRIPTS.glob("*.py"))
-        if p.name != "upstream_builds.py"
+    texts = {  # ordinary text: the generator's own sources, the one that names every marker included
+        f"src/{p.name}": p.read_bytes() for p in sorted(SCRIPTS.glob("*.py"))
     }
     assert sum(map(len, texts.values())) > 100_000
     tree(

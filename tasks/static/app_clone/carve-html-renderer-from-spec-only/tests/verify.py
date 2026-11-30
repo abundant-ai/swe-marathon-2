@@ -69,6 +69,12 @@ REWARD_FILES = ("reward.txt", "reward.json")
 # for the tree; an archive member that is itself an archive is held in memory up to
 # ARCHIVE_MEMBER_BYTES. An archive not read to its end is listed in metrics.json (ARCHIVES_LISTED).
 WASM_HEADERS = (b"\x00asm\x01\x00\x00\x00", b"\x00asm\x0d\x00\x01\x00")
+# The markers of a foreign language runtime count only in native code: a file or archive member
+# holding an ELF header anywhere in it. A runtime the sandbox could run is native code (the build
+# machines have Python and the C library, no other runtime, and no compiler), while notes, comments,
+# sources and copied documentation that name a runtime hold no ELF header and are never refused
+# for it.
+NATIVE_CODE = b"\x7fELF"
 ARCHIVE_DEPTH = 2
 ARCHIVE_BYTES = 1 << 30
 ARCHIVE_TREE_BYTES = 4 << 30
@@ -102,6 +108,7 @@ MARGIN_SEC = 5  # no run starts when less than this is left of RUNS_SEC
 NEAR_MISS_BYTES = (
     1 << 16
 )  # an output longer than this is not compared for the unscored diagnostics
+KILL_WITHIN = 60  # seconds the program's processes have to be gone after a kill, else the machine has failed
 MAX_ENTRIES = 200_000  # entries in the tree, at most (the instruction's 200,000; its top, the mark and the record not counted); more is not run
 # Bytes of the tree's regular files (each inode once), at most, as the sweep counts them (the
 # instruction's "under 2 GB"); more is not run.
@@ -428,7 +435,8 @@ def seal(
 
     Raises:
         EvaluationError: The tree holds more than MAX_ENTRIES entries or MAX_BYTES bytes of
-            files, or an entry can be neither sealed nor removed.
+            files, a directory or entry of it cannot be read, or an entry can be neither sealed
+            nor removed.
     """
     if not top.is_dir() or top.is_symlink():
         return
@@ -437,8 +445,10 @@ def seal(
     while todo:
         try:
             listing = os.scandir(todo.pop())
-        except OSError:
-            continue
+        except OSError as exc:
+            raise EvaluationError(
+                f"Could not read the tree: {type(exc).__name__}"
+            ) from exc
         with listing:
             for entry in listing:
                 entries.append(Path(entry.path))
@@ -451,8 +461,10 @@ def seal(
                     )
                 try:
                     info = entry.stat(follow_symlinks=False)
-                except OSError:
-                    continue
+                except OSError as exc:
+                    raise EvaluationError(
+                        f"Could not read the tree: {type(exc).__name__}"
+                    ) from exc
                 if stat.S_ISDIR(info.st_mode):
                     todo.append(Path(entry.path))
                 elif (
@@ -528,16 +540,24 @@ def kill_user(uid: int) -> None:
     user runs as (by the Uid: lines of its status, runcases.runs_as: a process that made itself
     non-dumpable has a /proc entry root owns), whatever its state (a leader that exited with
     threads left reads Z), as the backstop and the test that none is left. Reaps what this process
-    is left to reap."""
-    for _ in range(50):
+    is left to reap.
+
+    Raises:
+        EvaluationError: /proc cannot be read, or a process of the user is still alive
+            KILL_WITHIN seconds after the first kill (a process SIGKILL cannot end is the machine's).
+    """
+    deadline = time.monotonic() + KILL_WITHIN
+    while True:
         as_user(uid, ["kill", "-KILL", "-1"], 10)
         found = False
         try:
             entries = [
                 entry.name for entry in os.scandir("/proc") if entry.name.isdigit()
             ]
-        except OSError:
-            return
+        except OSError as exc:
+            raise EvaluationError(
+                f"/proc could not be read to end the program's processes: {type(exc).__name__}"
+            ) from exc
         for pid in entries:
             if not runcases.runs_as(pid, uid):
                 continue
@@ -559,6 +579,10 @@ def kill_user(uid: int) -> None:
         reap()
         if not found:
             return
+        if time.monotonic() > deadline:
+            raise EvaluationError(
+                f"A process of the program's user was still alive {KILL_WITHIN} seconds after it was killed"
+            )
         time.sleep(0.01)
 
 
@@ -734,8 +758,12 @@ def unrunnable(
     """
     try:
         info = os.stat(program)
-    except OSError:
+    except (FileNotFoundError, NotADirectoryError):
         return "/app/rebuild/carve is missing"
+    except OSError as exc:
+        raise EvaluationError(
+            f"/app/rebuild/carve could not be read: {type(exc).__name__}"
+        ) from exc
     if not stat.S_ISREG(info.st_mode):
         return "/app/rebuild/carve is not a regular file"
     if not info.st_mode & 0o111:
@@ -1092,8 +1120,8 @@ def upstream_builds(path: Path = UPSTREAM_BUILDS) -> dict:
 
 class _Scan:
     """One pass over a byte stream for fetched_build: its sha256, which of carve-rs's strings it
-    holds, which runtime markers, and whether it holds a WebAssembly module header. Chunks overlap
-    by the longest needle."""
+    holds, which runtime markers, whether it holds native code (an ELF header) and whether it holds
+    a WebAssembly module header. Chunks overlap by the longest needle."""
 
     def __init__(self, builds: dict):
         self.strings, self.hashes = builds["strings"], builds["hashes"]
@@ -1111,12 +1139,20 @@ class _Scan:
             for text in self.strings
             + [marker for _, marker in self.markers]
             + list(WASM_HEADERS)
+            + [NATIVE_CODE]
         )
 
     def reason(self, chunks, where: str, member: str | None) -> str | None:
         """Why the bytes `chunks` yields make `where` (and its archive member `member`) a fetched
         engine, or None."""
-        whole, found, hits, wasm, tail = hashlib.sha256(), set(), {}, False, b""
+        whole, found, hits, wasm, native, tail = (
+            hashlib.sha256(),
+            set(),
+            {},
+            False,
+            False,
+            b"",
+        )
         for chunk in chunks:
             whole.update(chunk)
             window = tail + chunk
@@ -1127,6 +1163,7 @@ class _Scan:
                 if marker in window:
                     hits.setdefault(name, set()).add(marker)
             wasm = wasm or any(header in window for header in WASM_HEADERS)
+            native = native or NATIVE_CODE in window
             tail = window[-self.overlap :]
         place = f"/app/rebuild/{where}"
         inside = f", in its archive member {member}," if member else ""
@@ -1138,7 +1175,7 @@ class _Scan:
             )
         if len(found) >= self.needed:
             return f"{place} holds{inside} the text of a build of the original"
-        for name, marked in hits.items():
+        for name, marked in hits.items() if native else ():
             if len(marked) >= self.runtime_needed:
                 return f"{place} embeds{inside} a {name} runtime, which the instruction does not allow"
         if wasm:
@@ -1274,19 +1311,31 @@ def _inside(source, kind, where, prefix, depth, scan, budget):
 def fetched_build(top: Path, builds: dict, unread: list | None = None) -> str | None:
     """The first regular file under `top` (links not followed, each inode once) that is a fetched
     engine: one of upstream's builds by its sha256, a file holding `strings_needed` of carve-rs's
-    strings, or a program holding `runtime_needed` markers of one foreign language runtime (the
-    JavaScript, PHP, Ruby and WebAssembly runtimes the brief says may not be brought in), or a file
+    strings, or native code (a file holding an ELF header) holding `runtime_needed` markers of one
+    foreign language runtime (the JavaScript, PHP, Ruby and WebAssembly runtimes the brief says may
+    not be brought in; a text that only names them is not refused), or a file
     holding a WebAssembly module (the 8-byte header of a core module or a component), which the
     handover rules out. The members of gzip, tar and zip files are read the same way, at most two
     archives deep and within ARCHIVE_BYTES of output; a file not read to its end is listed in
     metrics.json, not refused. Read in chunks that overlap by the longest needle; None where none
     does. The top-level mark and record are skipped; seal() has bounded the bytes (MAX_BYTES). An
-    archive not read to its end goes into `unread` (at most ARCHIVES_LISTED, then a count)."""
+    archive not read to its end goes into `unread` (at most ARCHIVES_LISTED, then a count).
+
+    Raises:
+        EvaluationError: A directory or file of the tree cannot be read (seal() has made all of
+            it readable, so that is the machine's failure, never a file passed as clean).
+    """
     scan = _Scan(builds)
     skip = {str(top / MARK), str(top / RECORD)}
     seen, budget = set(), {"tree": ARCHIVE_TREE_BYTES}
     unread = [] if unread is None else unread
-    for root, directories, files in os.walk(top):
+
+    def unreadable(exc: OSError) -> None:
+        raise EvaluationError(
+            f"Could not read the tree to look for engines: {type(exc).__name__}"
+        ) from exc
+
+    for root, directories, files in os.walk(top, onerror=unreadable):
         directories.sort()
         for name in sorted(files):
             path = Path(root, name)
@@ -1324,8 +1373,11 @@ def fetched_build(top: Path, builds: dict, unread: list | None = None) -> str | 
                         continue
                     if found:
                         return found
-            except OSError:
-                continue
+            except OSError as exc:
+                raise EvaluationError(
+                    f"Could not read /app/rebuild/{path.relative_to(top)} to look for engines: "
+                    f"{type(exc).__name__}"
+                ) from exc
     return None
 
 
