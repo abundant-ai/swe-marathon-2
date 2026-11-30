@@ -97,3 +97,7 @@ not the author.
 - **Deviation log:**
   - 2026-12-01: the instruction.md draft was committed after final acceptance, not at it, because
     the brief belongs to WS7 packaging.
+- **Offline docs for the probe:** the class XML was dumped locally by the vendored binary's
+  `--doctool`: 1,076 files, folder sha256 `cc31d95ba159da9bf0048d34530a5c6fe7567398d09b7e261638aab6fc4af98a`.
+  The HTML manual and Blender each need a download (the owner's call). The probe waits for them
+  rather than run without them.
