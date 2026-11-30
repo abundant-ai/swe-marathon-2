@@ -2980,8 +2980,49 @@ def test_the_verifier_records_in_a_builder_stage_and_keeps_only_the_answers():
     ), (
         "the reference installs the renderer written from the specification, not the original"
     )
-    for tool in ("python3", "golang-go", "rustc", "cargo"):
-        assert tool in agent, tool
+    assert "python3 python3-venv python-is-python3 gcc libc6-dev" in agent
+    # v10: Go and Rust come from their own releases, each archive pinned by its SHA-256 for both
+    # architectures (v9's agent image fetched 243 MB from the snapshot, two thirds of it these two;
+    # one environment build ran past its hour). Every download is checked before it is unpacked.
+    for archive in (
+        "https://dl.google.com/go/go1.22.2.linux-${goarch}.tar.gz",
+        "https://static.rust-lang.org/dist/${name}-1.75.0-${target}.tar.xz",
+    ):
+        assert archive in agent, archive
+    assert (
+        len(
+            re.findall(
+                r"^        (?:go|rustc|std|cargo)_sum=[0-9a-f]{64}[; \\]",
+                agent,
+                re.MULTILINE,
+            )
+        )
+        == 8
+    )
+    assert 'echo "$3  $1" | sha256sum -c -' in agent
+    assert (
+        "for part in rustc:$rustc_sum rust-std:$std_sum cargo:$cargo_sum; do" in agent
+    )
+    assert "go version; rustc --version; cargo --version" in agent
+    # v10: v9's model runs lost their start: the harness's own setup runs apt-get against the image's
+    # sources, which still named the slow snapshot. Once the packages are in, the base image's
+    # sources and apt settings are put back byte for byte, and no snapshot is left in /etc/apt.
+    keep = agent.index(
+        "RUN cp -p /etc/apt/sources.list.d/ubuntu.sources /etc/apt/ubuntu.sources.base"
+    )
+    assert keep < agent.index("ARG APT_SNAPSHOT=")
+    restore = (
+        "    && mv /etc/apt/ubuntu.sources.base /etc/apt/sources.list.d/ubuntu.sources \\\n"
+        "    && rm /etc/apt/apt.conf.d/80-retries \\\n"
+        "    && ! grep -rqs snapshot /etc/apt \\\n"
+        "    && rm -rf /var/lib/apt/lists/*\n"
+    )
+    assert agent.count(restore) == 1 and agent.index(restore) > agent.index(
+        "libc6 libgcc-s1 libstdc++6"
+    )
+    assert agent.count("apt-get") == agent[: agent.index(restore)].count("apt-get"), (
+        "no apt after the sources are put back"
+    )
     # The grader carries Python and its own tools, not the compilers (v9: its build fetched 225 MB
     # from the snapshot, most of it the toolchains, and failed on the slow service). It reads only
     # the main component, so python3-venv (universe) is not there; a venv made here still runs.

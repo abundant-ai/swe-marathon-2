@@ -26,7 +26,7 @@ We install `/app/rebuild` on the build machines as one directory.
 
 ## The machines
 
-Our build machines are 64-bit x86. They and this machine take their packages from one dated
+Our build machines are 64-bit x86. Their packages and this machine's were installed from one dated
 snapshot of the Ubuntu archive, so the Python 3.12 and the C library here are the ones the pages are
 rendered with. The build machines have no Go, Rust or C compilers.
 
