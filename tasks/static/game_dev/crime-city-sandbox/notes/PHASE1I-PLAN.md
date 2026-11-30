@@ -24,7 +24,7 @@ recheck.py (re-run expectations on a kept trace).
   - before the chain: draw the eleven new release-only templates' instances into the real set (private ad5177b alert, 48a7d69 world/contract, 0b9854f contact trigger), plus the two crash instances again (their template changed in 0b9854f); prove them all on the new head, then add them to instances.json. world.replay/car-and-ragdoll (fixed instance) changed too, and acceptance reproves it
   - waiting on the reference's new head (AL-6/AL-8 response fix). When it lands, the author resumes the combat helper with it, since its chain is not armed: (1) restage scratchpad/game-phase1i/instances/ref; (2) play_once the six level-3/4/5 instances, all three counts inside count + 2, not at the edge; (3) the six acceptance parts via instances/my_locks.sh and acc.sh, with grade --deadline-s 28800 and private 43200; then provenance.ok on each grade, the margin sweep, and the summaries committed
 - [ ] blind calibration probe (Fable, requirement-only brief, 3-3.5 h, real grader on the frozen manifest; kill rule registered below), after acceptance, before any Oddish run
-  - blocked: its registered brief is the task's instruction.md as committed at final acceptance, and none exists yet (WS7); not run, reported to the coordinator
+  - brief written and reviewed (instruction.md, sha256 bce7561e...; review CLEAN), blanks filled in, deviation logged; the run waits on the offline Godot manual and Blender (downloads, the owner's call)
 - Lock order (orchestrator, 2026-11-29): heavy jobs also wait until scratchpad/heavy-docker.reserve is empty or names crime-city-game first (both helpers' queues check it); when the game's queue closes after final acceptance, delete the crime-city-game line
 
 - [x] over-specification: GDD/README hints trimmed (8eaa76d); `template` dropped from shipped playtests (c886e106); panel picked 19 shipped, 26 moved hidden-only (ef14b6a0; private 790ea95) after a fairness read (31 GAPs, each now GDD text or a QA fix; e6ebe643); report section 2
@@ -90,5 +90,10 @@ not the author.
 - **Records:** the brief, hashes, transcript scan, grader output and verdict go to
   `harbor-lh/ops/swe-marathon-v2/qa/game/calib-probe/` (outside the task folder), with an activity-log
   entry.
-- **Filled in before the run:** instruction.md sha256 `TBD`; instances.json sha256 `TBD`; private
-  commit `TBD`; reference head at final acceptance `TBD`.
+- **Filled in before the run:** instruction.md sha256
+  `bce7561e7347dbee8523cafce6190e65d588d2faa3df1038650269611f9b5d95`; instances.json sha256
+  `93c028e1db8f94efbb4888838a61da1f8d84b8ed36fe17574993981315047e7a` (124 instances); private commit
+  `e88270a`; reference head at final acceptance `d46e073`.
+- **Deviation log:**
+  - 2026-12-01: the instruction.md draft was committed after final acceptance, not at it, because
+    the brief belongs to WS7 packaging.
