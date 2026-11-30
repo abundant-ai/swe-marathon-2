@@ -12,12 +12,11 @@ reward_type = "continuous"
 [metadata.task_rating]
 schema_version = 1
 status = "rated"
-stale = true  # GUI test set v2 and the stricter CUA rubric (2026-11-29) came after this review
 scale_max = 5
 stage = "implementation"
-rated_at = "2026-11-28T17:45:00Z"
-source_ref = "uncommitted snapshot, Oddish task version 10 plus README and scripts/ (file-set sha256 c8a2375d)"
-harbor_report = "experiment/review/check_report.json"
+rated_at = "2026-11-30T18:47:32Z"
+source_ref = "commit f8fe8928 (PR #24), Oddish task version 16"
+harbor_report = "experiment/review-v16/check_report.json"
 rubric_sha256 = "8bab3bf5ac37c5130c5bc50067b96d7340cf2604f2880811f237bc8c8c646df5"
 
 [metadata.task_rating.scores]

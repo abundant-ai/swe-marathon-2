@@ -1,7 +1,9 @@
 # OpenSCAD rebuild
 
-Author notes; not shipped. Complete task: environment, instruction, oracle, verifier, dataset v1
-and CUA judge calibration done; Oddish baselines pass (oracle 1.0, no-op 0.0).
+Author notes; not shipped. Draft task (PR #24): environment, instruction, oracle, verifier,
+dataset v2 and CUA judge calibration done; Oddish baselines on task version 16 pass (oracle 1.0
+and 1.0, no-op 0.0 and 0.0). Pending: a solver trial on the redesigned task, an end-to-end CUA
+run against a broken submission, Logfire trace export, and the kernel-library decision.
 
 A ProgramBench-style rebuild ([arXiv 2605.03546](https://arxiv.org/abs/2605.03546)) of
 OpenSCAD 2026.11 (GPL-2.0), the script-based solid modeller. It would be one step with the full
@@ -121,40 +123,44 @@ injection cases fail every criterion in every round. Logfire traces are named
 on Oddish); pending. Not yet calibrated: the computer-use agent itself (Computer1 driving the
 two programs), which needs an end-to-end run against the reference solution and a broken one.
 
-## Task quality (harbor check, 2026-11-28)
+## Task quality (harbor check, 2026-11-30)
 
 Reviewer: `harbor check` with Claude Code and `anthropic/claude-opus-5-5`, rubric
-`resources/task-implementation.toml` (sha256 `8bab3bf5`), on the files that ship (task version 10
-on Oddish, plus this README and `scripts/`; `experiment/` left out). Report:
-`experiment/review/check_report.json` and `check-result.json`. Stage: implementation (oracle and
-no-op baselines on Oddish, no solver trial yet). The ratings are Harbor's; none was changed.
-Harbor wrote "low-medium" and "medium-high" confidence, recorded here as the lower level.
+`resources/task-implementation.toml` (sha256 `8bab3bf5`, the same as the 2026-11-28 review), on
+the files that ship: commit `f8fe8928` of PR #24 (Oddish task version 16, GUI dataset v2, the
+stricter CUA rubric in four sessions; `experiment/` left out). Report:
+`experiment/review-v16/check_report.json` and `check-result.json`. The trial ended with a
+harness error after the review finished (copying `/logs/verifier` out of the container); the
+review result is complete. Stage: implementation, with the v16 baselines and one solver trial on
+the earlier design. The ratings are Harbor's; none was changed, and all five equal the
+2026-11-28 ratings.
 
 | Dimension | Score | Confidence | Evidence | Rationale | Gaps |
 | --- | --- | --- | --- | --- | --- |
-| Novelty | 3 | low | "Why OpenSCAD"; ProgramBench Table 12 | A language interpreter with exact diagnostics, CSG geometry, exporters and a GL renderer is a capability mix none of the sibling rebuilds has; the workflow and lockdown are theirs | No comparison with Deep SWE, Frontier SWE or v1 tasks; the "no GUI" argument holds against ProgramBench, not against `kicad-rebuild` |
-| Verifiability | 4 | medium | `replay.py`, `compare.py`, `gui_grade.py`, `cua_verifier.py`; comparator and judge calibration; baselines 1.0/0.0 | 3,749 graded steps in 7 families plus 12 GUI sessions, each on exit code, messages, stdout and files, with geometry and raster tolerances; do-nothing and unstable steps dropped | 20 % rests on a CUA agent not tested against a broken submission; some specified GUI features have no check; visible share unmeasured |
+| Novelty | 3 | low | "Why OpenSCAD"; ProgramBench Table 12 | An interpreter with exact diagnostics, CSG with two backends, about 15 formats, a matched GL renderer and a Qt GUI graded by clipboard captures and a CUA rubric; no ProgramBench row combines these | Workflow and lockdown follow `openfoam-rebuild` and `kicad-rebuild`, and `kicad-rebuild` already has a GUI; no comparison with Deep SWE, Frontier SWE or v1 tasks |
+| Verifiability | 4 | medium | `replay.py`, `compare.py`, `gui_grade.py`, `cua_verifier.py`; comparator and judge calibration; v16 baselines 1.0/1.0 and 0.0/0.0 | 3,749 command-line steps on exit code, messages, stdout and files with geometry and raster tolerances; 464 GUI checkpoints graded one by one; per-family credit | 20 % rests on a Computer1 agent not run against a broken or injecting submission; CUA variance seen before the regrouping (oracle 0.97-1.0); some GUI features unchecked; visible share unmeasured |
 | Realism | 3 | medium | `instruction.md`; `environment/Dockerfile` | A clean-room compatible rebuild learned from behaviour is real work (compatibility clones, licence rewrites) | Some requirements are compatibility minutiae (INI keys, click positions, quit-dialog keys); the full scope in 12 hours is not a real working condition |
-| Difficulty | 4 | medium | Scope; coverage rounds (78.4 % of in-scope lines) | An interpreter with byte-exact errors, CSG, about 15 formats, matched renders and a Qt GUI, all reverse-engineered | No solver trial yet; low reward has not been separated from verifier strictness |
-| Initial feasibility | 3 | medium | Feasibility probes; the gold runs freely; resources and libraries present | A plausible route: run the gold, reuse its resources, link the same libraries, implement against observed outputs; per-family credit rewards partial work | The oracle is OpenSCAD's own source, so it shows the plumbing works, not that a clean-room rebuild can score; no stated hypothesis of reachable scope |
+| Difficulty | 4 | medium | Scope; coverage rounds (78.4 % of in-scope lines); trial 76 (Opus 5.5, 0.766 in 2.4 h on the earlier dataset) | Byte-exact diagnostics, CSG edge cases, many formats with every option, matched renders and an exact Qt GUI state | The trial ran on the GUI-light dataset and stopped early; the command-line part may be within reach, so difficulty rests on the GUI v2 checkpoints no solver has tried |
+| Initial feasibility | 3 | medium | Feasibility probes; trial 76 (clean-room audit); the gold runs freely; libraries present | A plausible route: run the gold, reuse its resources, link the same libraries, implement against observed outputs; per-family credit rewards partial work | The oracle is OpenSCAD's own source (plumbing, not clean-room solvability); no stated hypothesis of reachable scope; the kernel-library ban is undecided |
 
 Other criteria (not ratings). Passed: instruction contract, functional verification, LLM judge
-contract, fresh evaluation, security, packaging. Failed, and what was done:
+contract (provisional: Logfire traces not exported), fresh evaluation, security, hackability
+assessment (fixed after the 2026-11-28 review), reproducibility and resources (fixed: verifier
+limit 11.5 h), packaging. Failed:
 
-- **Reproducibility and resources**: the verifier limit (4 h) was shorter than the stages' own
-  limits added up, so a slow submission would end as a harness timeout instead of a score.
-  Fixed: `[verifier] timeout_sec = 36000`.
-- **Hackability assessment**: the table had no severity labels, evidence type or next
-  validation. Fixed: columns and a highest-severity line added; the judge-injection row now
-  records its calibration.
-- **Review evidence**: no anchored ratings. Fixed by this section.
-- **Reward design**: no unit tests of the aggregation; only end-to-end baselines. Not changed.
+- **Review evidence**: the ratings were stale (predating GUI v2 and the CUA redesign), the
+  opening line claimed a complete task, and 126 vs 127 GUI sessions read as inconsistent. Fixed:
+  this section, the opening line and the sessions line.
+- **Reward design**: no unit tests of the aggregation (including `OPENSCAD_CUA=off` and empty
+  families); only end-to-end baselines. Not changed.
 - **Verifier contract, oracle solution**: the review wants `verify(context)` / `test_*` check
   functions and an `oracle(context)` adapter, and an oracle that does clean-room work. The task
   keeps the script verifier and the upstream-source oracle of `openfoam-rebuild` and
   `kicad-rebuild`; a clean-room oracle would itself be the task. Not changed.
 - **Ultra-long horizon**: one step of 12 hours by design. Not changed; the multi-turn bonus
   therefore does not apply.
+
+The 2026-11-28 review (task version 10; same scores) is in `experiment/review/`.
 
 ## Development log
 
@@ -508,8 +514,8 @@ Why: the Opus trial (0.77 in 2.4 h) showed the GUI was barely measured. The 21 l
 were graded on their final files and settings only (12 bits for the whole GUI, 1/8 of the
 deterministic score), and the 10-criterion CUA rubric passed a GUI that failed 9 of 12 sessions.
 
-- **Sessions**: 127 short sessions in `gui_sessions.py` (one feature each; `_baseline` only opens a
-  file and quits), five families: view (presets, mouse, zoom, projection, render modes, toolbar,
+- **Sessions**: 127 short sessions in `gui_sessions.py`, 126 graded (one feature each; `_baseline`
+  only opens a file and quits and serves as the settings baseline), five families: view (presets, mouse, zoom, projection, render modes, toolbar,
   models), editor (typing with auto-indent, comment, indent, move lines, tabs, undo, clipboard,
   find / replace, nudging, bookmarks, templates, titles, save as), design (console after F5 and
   F6 for 20 models, Check Validity, AST / CSG tree / CSG products windows, flush, reload,
