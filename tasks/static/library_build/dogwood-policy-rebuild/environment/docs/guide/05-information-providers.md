@@ -241,9 +241,10 @@ namespace-qualified name — not because it is declared. Declaredness is a separ
 check: `validate` reports a namespace-qualified call that matches no declared provider
 ("provider `Ns::Fn` is not present in the provider declarations"), and `replay` fails
 such a decision closed. A call with no namespace that is neither a declared macro nor a
-Cedar built-in is a hard error at lowering ("unresolved call to `fn` reached lowering —
-it is not a declared information provider, not a declared macro, and not a Cedar
-built-in …"). So a mistyped provider name is caught, not silently ignored.
+Cedar built-in is rejected when macros are expanded, with "unknown function or macro
+`fn` (not a Cedar built-in and not a declared macro)" (see [Unknown macro
+call](06-macros.md#unknown-macro-call)). So a mistyped provider name is caught, not
+silently ignored.
 
 ---
 

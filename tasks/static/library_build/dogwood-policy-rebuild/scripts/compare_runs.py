@@ -52,7 +52,7 @@ def main() -> int:
         tot[0] += 1
         tot[1] += 1 if ok else 0
     units = family_pass_rates(results)
-    score, _ = reward(units, {})
+    score, _ = reward(units)
     summary = {
         "score": score,
         "families": {

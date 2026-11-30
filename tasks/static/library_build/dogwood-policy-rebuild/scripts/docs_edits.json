@@ -1953,7 +1953,7 @@
   "op": "replace",
   "file": "guide/05-information-providers.md",
   "old": "namespace-qualified name — not because it is declared. Declaredness is a separate\ncheck, made at lowering: a namespace-qualified call that matches no declared provider\n(and no macro and no Cedar built-in) is a hard error, \"unresolved call to `Ns::Fn`\nreached lowering — it is not a declared information provider, not a declared macro,\nand not a Cedar built-in\". So a mistyped provider name is caught, not silently\nignored.\n",
-  "new": "namespace-qualified name — not because it is declared. Declaredness is a separate\ncheck: `validate` reports a namespace-qualified call that matches no declared provider\n(\"provider `Ns::Fn` is not present in the provider declarations\"), and `replay` fails\nsuch a decision closed. A call with no namespace that is neither a declared macro nor a\nCedar built-in is a hard error at lowering (\"unresolved call to `fn` reached lowering —\nit is not a declared information provider, not a declared macro, and not a Cedar\nbuilt-in …\"). So a mistyped provider name is caught, not silently ignored.\n",
+  "new": "namespace-qualified name — not because it is declared. Declaredness is a separate\ncheck: `validate` reports a namespace-qualified call that matches no declared provider\n(\"provider `Ns::Fn` is not present in the provider declarations\"), and `replay` fails\nsuch a decision closed. A call with no namespace that is neither a declared macro nor a\nCedar built-in is rejected when macros are expanded, with \"unknown function or macro\n`fn` (not a Cedar built-in and not a declared macro)\" (see [Unknown macro\ncall](06-macros.md#unknown-macro-call)). So a mistyped provider name is caught, not\nsilently ignored.\n",
   "count": 1
  },
  {
@@ -2197,5 +2197,26 @@
   "file": "guide/12-cli.md",
   "old": "- `2` is a usage error (an unknown flag or subcommand, or a missing\n  argument), input that the command cannot process (for example, a policy,\n  schema, or trace that does not parse), or a `validate` run that\n  finds errors.\n",
   "new": "- `2` is a usage error (an unknown flag or subcommand, or a missing\n  argument), input that the command cannot process (for example, a policy,\n  schema, or trace that does not parse), or a `validate` run that\n  finds errors.\n\nWith `--format human` (the default), a usage or I/O error prints its message on\nstderr, and nothing on stdout.\n"
+ },
+ {
+  "op": "replace",
+  "file": "guide/10-provider-schema.md",
+  "old": "(recursively). A returned value that is none of these — a function pointer, say —\nproduces the error \"script returned an unsupported value type.\" In practice, return an\nobject map (`#{ … }`) whose fields match your declared `outputType`.\n",
+  "new": "(recursively). In practice, return an object map (`#{ … }`) whose fields match your\ndeclared `outputType`.\n",
+  "count": 1
+ },
+ {
+  "op": "replace",
+  "file": "guide/10-provider-schema.md",
+  "old": "cannot evaluate it at authorize time``). Compile errors in the script surface as \"script\ncompile error\", and errors thrown while calling `evaluate` surface as ``script error\ncalling `evaluate` ``.\n",
+  "new": "cannot evaluate it at authorize time``), and errors thrown while calling `evaluate`\nsurface as ``script error calling `evaluate` ``.\n",
+  "count": 1
+ },
+ {
+  "op": "replace",
+  "file": "guide/06-macros.md",
+  "old": "A `?p` or `$t` that survives expansion outside any macro body is rejected,\nbecause there is nothing to substitute it. Writing `?something` in a policy that\nis not inside a macro body fails with \"stray macro parameter reference\n`?something` outside a macro body\"; a top-level `$t` in a `for`-binder fails with\n\"stray macro binder reference `$t`\". (`?principal` and `?resource` in\n",
+  "new": "A `?p` that survives expansion outside any macro body is rejected, because there\nis nothing to substitute it. Writing `?something` in a policy that is not inside a\nmacro body fails with \"stray macro parameter reference `?something` outside a\nmacro body\". (`?principal` and `?resource` in\n",
+  "count": 1
  }
 ]

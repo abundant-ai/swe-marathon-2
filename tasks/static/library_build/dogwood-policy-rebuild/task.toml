@@ -8,7 +8,7 @@ authors = [{ name = "Neel Harsola", email = "work.neelharsola@gmail.com" }]
 
 [metadata]
 reward_type = "continuous"
-open_internet_justification = "Only the image builds have public egress, to install system packages and to download the pinned Dogwood 1.2.0 release, a pinned Rust toolchain and the locked crates. The work, and the later build and runs of the rebuild, have none."
+open_internet_justification = "No phase of the task has network access: the set-up, the work, the later build of the rebuild and its runs have none. Only the two image builds fetch their pinned inputs: system packages, the pinned Dogwood 1.2.0 release, a pinned Rust toolchain and the locked crates."
 
 [agent]
 timeout_sec = 34560

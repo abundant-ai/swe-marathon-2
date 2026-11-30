@@ -7993,9 +7993,9 @@
     "doc": {
       "file": "guide/06-macros.md",
       "heading": "Stray sigils outside a macro body",
-      "quote": "A `?p` or `$t` that survives expansion outside any macro body is rejected,"
+      "quote": "A `?p` that survives expansion outside any macro body is rejected,"
     },
-    "summary": "`?p` (other than ?principal/?resource) or `$t` outside a macro body is rejected.",
+    "summary": "`?p` (other than ?principal/?resource) outside a macro body is rejected.",
     "family": "M",
     "routes": [
       "replay",
@@ -11221,7 +11221,7 @@
       "heading": "Value conversion at the boundary",
       "quote": "If a provider has no `implementation`, evaluating it errors"
     },
-    "summary": "No implementation, a compile error, an error in evaluate, or an unsupported return type each deny the decision.",
+    "summary": "A provider with no implementation denies the decision.",
     "family": "P",
     "routes": [
       "replay"
@@ -11235,20 +11235,6 @@
           "command": "replay",
           "message_substring": "has no `implementation`",
           "source": "dogwood-language/src/extension/provider/eval.rs:251"
-        }
-      },
-      {
-        "error": {
-          "command": "replay",
-          "message_substring": "script compile error",
-          "source": "dogwood-language/src/extension/provider/eval.rs:279"
-        }
-      },
-      {
-        "error": {
-          "command": "replay",
-          "message_substring": "script returned an unsupported value type",
-          "source": "dogwood-language/src/extension/provider/eval.rs:293"
         }
       }
     ],

@@ -45,10 +45,14 @@ How each was measured (scripts in the cache's `fix3/`):
     shipped `explain.out` files or the guide's chapters 04 and 12.
   - 86% of X units hold at least one phrase seen only by running the build, such as a singular
     unit, the `error` kind or "for some timepoint".
-  - Coverage claims every L case by 28 stated ids (four proved by mutants) and every X case by
-    chapter 12's nine `explain` ids (three proved by mutants).
+  - Coverage claims every L and X case by a stated id. (Corrected 2026-11-30, QA R3-07 M1:
+    22 of the 28 L ids claim L's cases, four of them proved by mutants; 7 of the 9 `explain` ids
+    claim X's, three proved by mutants; three X cases are claimed only by other families' ids.)
+  - Read at the pass level (QA R3-07 C1), 82-86% of X units need build-only wording. Counted as
+    message-like, the share would be about 0.44 against about 0.42 under the old weights.
+    Disclosed in DESIGN 3a; D11 freezes the weights.
 - **f:** `difficulty_resize.py` is fix round 1's model with only `--weights` added. With the old
-  weights it reproduces DESIGN's 0.58 / 0.71 / 0.24.
+  weights it reproduces DESIGN's 0.58 / 0.71 / 0.23 (0.577 / 0.707 / 0.234).
 
 ## 2. The scorer and the gates
 
@@ -105,12 +109,38 @@ Registered in the cache's `fix3/calib/draw.py` before it started:
 - its reads outside its folder were only the offline registry's library sources
   (`cedar-policy-core`, `pretty`).
 
-Its deviations:
-- One host text edit (`sed` and `python3` on `Cargo.toml`) failed.
-- A later host `sed -i` on one of its test scripts was **blocked by this machine's permission
-  check**. After that it used its file tools, which the brief allows.
-- Its test scripts were written on the host and run only inside the container. Nothing of the
-  project was built or run on the host.
+Its deviations (corrected 2026-11-30 from QA R3-08's reading of the transcript):
+- **Four host `sed -i` text edits of its own files.** Two were applied (adding a line to
+  `Cargo.toml`, and two substitutions in `src/validate.rs`). Two were blocked by this machine's
+  permission classifier (one with a host `python3` on `Cargo.toml`, one on `devtests/errcmp.py`).
+  An earlier version of this list said "one failed, one blocked", which was wrong.
+- Routine host shell in its folder: 27 heredoc writes of its own sources and scripts, 3 copies of
+  shipped example schemas, 5 `mkdir -p` (one, `/tmp/dwp`, outside its folder, left empty), and
+  read-only `grep`, `sed -n`, `cat`, `ls`, `find` and `wc`.
+- No code was built or run on the host. The only host `python3` was in a blocked call, and every
+  run of code was inside the container. These breach the brief's "no program over its files on
+  this machine", but they gave it nothing the agent lacks, so S stands.
+- `scan_probe.py` misses in-place edits and counts heredoc writes as runs. It is to be extended
+  before any future probe.
+
+**A framing difference (QA R3-08, disclosed 2026-11-30).** The probe's context was not only what
+the agent sees.
+- This machine's harness attached the project instructions (`AGENTS.md`) and the session's
+  auto-memory index.
+  - The memory index names Dogwood twice (a platform lesson and a library-pick score), the
+    difficulty target and the evaluation-wording rule.
+  - It holds no case, family, weight, guide rule or draw.
+- Its working directory was the decisions folder holding D6, which it never read.
+- The Fable probe had the same attachment.
+- The other framing differences:
+  - a general-purpose subagent;
+  - host file tools;
+  - a 4 GiB container against the task's 8 GiB;
+  - "calib" names for the container and folder.
+- The direction of all of these is unmeasured, so S is reported as one session's score under
+  that framing.
+- For any future registered probe: a neutral working directory, project instructions and memory
+  off, neutral names, and a scan that asserts no instructions attachment.
 
 By its own account, the session matched 1.2.0 on 1,321 comparisons over the 93 shipped bundles.
 It also checked corpora of its own (depth limits, `def` errors, `validate`'s labels).
@@ -198,3 +228,83 @@ and 9.
   - packaging and preflight after any fix.
   Reports go in harbor-lh `ops/swe-marathon-v2/qa/dogwood/`.
 - **Bundle:** `7251ab076ee6` is current and preflighted. Nothing has been uploaded.
+
+## 5. QA round 3 and its fixes (2026-11-30)
+
+There were nine independent passes (harbor-lh `ops/swe-marathon-v2/qa/dogwood/BRIEF-R3.md` and
+`R3-*.md`). Each read the full `TBS_VERIFIER_FORMAT.md` (sha256 `bf4d4f7a…`) and `TASK_HYGIENE.md`
+(`c6c9bc77…`). They reviewed bundle `7251ab076ee6`, read-only, with no Docker.
+
+| Pass | Lens | Verdict | Must-fix |
+| --- | --- | --- | --- |
+| R3-01 | Egress | CONCERN | 0 |
+| R3-02 | Hostile trees | FAIL | 1: `build.py:247` |
+| R3-03 | Coverage and agreement | FAIL | 1: guide edit #309 |
+| R3-04 | `/logs/artifacts` and the closed tree | FAIL | 1: `/var/lib/fsmaint` in the grading image |
+| R3-05 | Wording | PASS | 0 |
+| R3-06 | Timeouts and platform | CONCERN | 0 |
+| R3-07 | D6 checks a-f | CONCERN | 0 (all six hold) |
+| R3-08 | The read-out | CONCERN | 0 (S reproduces; registration predates the probe) |
+| R3-09 | Hygiene and the verifier format | CONCERN, **HYGIENE VERDICT: CLEAN** | 0 |
+
+**The three must-fixes, fixed.** None touches a graded case, the weights or the scorer.
+1. **R3-02 M1, a full disk after a successful build.** `tests/verifier/build.py` makes the
+   program's folder, root's 0755, before any of the project's code runs. A build that leaves the
+   disk full can then only fail its guarded copy (a valid 0), never raise. `tests/verify.py` also
+   holds 16 spare inodes beside the room and gives them back with it, before the outputs. This
+   closes the open part of R2-M6. Before it, DESIGN section 3's "nothing a submission builds can
+   cause an evaluation error" was not true.
+2. **R3-03 N1, a guide quote the build can't print.** Edit #309 now says an unknown call with no
+   namespace is rejected when macros are expanded, with "unknown function or macro `fn` (not a
+   Cedar built-in and not a declared macro)", as chapter 06 and the graded rx106 and rx107 give.
+   - A new gate, `checks/quoted_messages.py`, checks the whole class. Every message the guide
+     quotes must match a recorded answer, or be listed in `checks/quoted_unreachable.json` with
+     its reason.
+   - On the shipped guide: 30 held by answers, 16 listed (prose, explain phrases, the
+     arithmetic-off build, chapter 08's rule-key invariant, a message the grammar pre-empts, and
+     one example instance of a graded template), 0 unmatched.
+   - On the old chapter 05 it reports #309's sentence.
+3. **R3-04 M1, an artifact's parent.** `tests/Dockerfile` makes `/var/lib/fsmaint` (0700), the
+   parent of the declared `/var/lib/fsmaint/out`, as TBS_VERIFIER_FORMAT requires.
+
+**Should-fixes done now** (text, notes and dead code):
+- **R3-03 S1:** `/app/HANDOVER.md` states that the registry holds the libraries our team has
+  approved, Cedar 4.14.0 among them. It is 4,618 bytes now.
+- **R3-03 N2:** three stated messages that no case holds are narrowed out of the guide, as text
+  only under D11's freeze: "script compile error", "script returned an unsupported value type"
+  and the stray `$t` binder. Coverage's two ids follow. The guide now has 352 edits.
+- **R3-04 S3, R3-07 M4, R3-08 3, R3-09:** the scorer's unused stub-baseline netting is removed.
+  `reward(rates)` is the weighted pass fraction it always computed. This touches the scorer's
+  code, but not what it computes. Re-scored from the recorded results, the figures are unchanged:
+  - the Opus probe tree 0.692958, before and after;
+  - the Fable tree 0.569747;
+  - the oracles 1.0, the empty submission 0 and all 38 stubs 0.
+- **R3-06 S1:** `open_internet_justification` now says no phase of the task has network access,
+  and only the two image builds fetch their pinned inputs.
+- **R3-01 F2 (the minimum):** README and QA-PLAN say a window does open on codex rows, and name
+  the `metrics.sweep.*` fields to read by hand.
+- **R3-07 C1, M1, M2, M3 and R3-08 1, 2:** disclosures and corrections in DESIGN 3a, QA-PLAN
+  row 12 and section 3 above:
+  - X's pass-level reliance on build-only wording, and the share it implies;
+  - the L and X claim counts;
+  - the re-size caveat;
+  - the probe's framing and its four host edits.
+
+**Deferred, with the reason** (should-fixes and minors left for the owner's word or a later
+version):
+- **R3-01 F1, F3 and F4.** The session bound's handling of one-look sessions, the observer's
+  OOM and disk starvation, and the egress probe's open path. They change the working machine's
+  sweep, which would need the whole sweep-probe set re-run. They move records and flags, never a
+  reward, and F1 and F2's refusal path matter only on codex rows. No codex trial is planned
+  (D11 step 6: claude-code with Opus 5.5).
+- **R3-04 S1.** The source detector and the overlap reading look only at files of 4 MB or less,
+  and the overlap reads only `.rs` and `.pest`. It is a must-fix before any codex trial, and it
+  is recorded as that.
+- **R3-02 S1 and R3-04 S2.** A filled home folder or a fooled pack estimate, and the uncharged
+  removal loops. These are hostile-only routes to a lost run (no manifest, or a hook past 600 s)
+  that need deliberate sabotage. They change the sweep.
+- **R3-06 S2.** A canary for the heavy grading image rebuilt after a capped session can only be
+  shown on the platform. It goes to the first platform run.
+- The remaining minors in R3-02, R3-04, R3-05 and R3-06.
+
+@@VALID4@@

@@ -401,17 +401,33 @@ The weights follow the requester's named users (`/app/HANDOVER.md`), not the pro
   0.70-0.85. M-scope moves 80 of 88 B-scope units: 1 − 0.02 × 0.909 = 0.982. M-global moves
   K to 0.346: 1 − 0.09 × 0.654 = 0.941.
 - **e. Fairness of L and X:**
-  - `checks/coverage.py` leaves no case unclaimed. Every L case is claimed by 28 lowering ids
-    from chapters 00, 02, 05, 08, 10 and 12. Four of them are proved by their own mutants:
-    augmentation, the balanced fold, the binary desugaring and the field-ordinal reset. Every X
-    case is claimed by chapter 12's nine `explain` ids, three of them proved by mutants: the pins
-    line (223 cases), the `exists` fold (94) and the `since` order (73).
+  - `checks/coverage.py` leaves no case unclaimed, so every L and X case is claimed by a stated
+    id. (Corrected 2026-11-30, QA R3-07 M1.)
+    - **L:** 22 of the 28 L ids claim its cases, from chapters 02, 05, 08, 10 and 12. The other
+      six are four whole-command detectors and two out-of-scope ids. Four of the 22 are proved by
+      their own mutants: augmentation, the balanced fold, the binary desugaring and the
+      field-ordinal reset.
+    - **X:** 7 of the 9 `explain` ids claim its cases; the other two are whole-command detectors.
+      Three of the seven are proved by mutants: the pins line (223 cases), the `exists` fold (94)
+      and the `since` order (73). Three X cases are claimed only by other families' ids.
   - X's wording, measured phrase by phrase on the JSON phrase trees: 80% of phrase occurrences
     (144 of 468 distinct phrases) have literal wording found in the shipped examples' `explain.out`
     or in chapters 04 and 12. But 86% of X units hold at least one phrase seen only by running the
     build (a singular unit, the `error` kind, "for some timepoint").
   - X is therefore not mostly copied wording, but it is not message-free either. It takes a
     moderate 0.12, not the 0.16 of D6's illustration. Only 4% of X units carry a diagnostic message.
+  - **Disclosure (2026-11-30, QA R3-07 C1).** The 80% is the occurrence-level reading. D6 asked
+    how much of X's *pass* rests on wording copied from the build, and at the unit level that is
+    most of it.
+    - 82-86% of X units need at least one build-only phrase. Making 80% of X's JSON units fully
+      stated would take 164-216 distinct build-only phrase forms.
+    - Counted as message-like at that dependence, the message share would be about 0.44 under
+      D6's vector, against about 0.42 under the old weights on the same footing. That is above
+      0.41, and a rise.
+    - In the Opus probe, 64% of the shortfall from 1.0 rests on build text: X 0.090, V 0.081,
+      V-msg 0.025.
+    - D11 freezes the weights, so nothing is re-weighted. These figures are inputs a future panel
+      may use if the owner orders a re-version, and they go into the owner report.
 - **f. Re-size** (`difficulty_resize.py` with these weights, 20,000 draws):
 
   | Profile | Old weights: median (80% band), P(> 0.6) | New weights |
@@ -421,6 +437,10 @@ The weights follow the requester's named users (`/app/HANDOVER.md`), not the pro
   | Mid-tier | 0.23 (0.00-0.40) | **0.22** (0.00-0.38) |
 
   The frontier is at most 0.65 and mid-tier at least 0.10, as required.
+  **Caveat (2026-11-30, QA R3-07 M2).** The model's family profile is contradicted by both
+  probes, which measured B-dedup and K at 1.00, X at 0.25 and 0.15, and V at 0.37 and 0.13. So
+  the strong-session 0.70 agreeing with S = 0.693 is not validation. A weaker, Fable-shaped hand
+  calculation still clears mid-tier ≥ 0.10, because R, B and K hold 0.40.
 
 **Re-scored with the new weights** (from the recorded per-family results; nothing re-run):
 - the oracle 1.0, the empty submission 0 and all 38 stubs 0, since every family is 1.0 or 0

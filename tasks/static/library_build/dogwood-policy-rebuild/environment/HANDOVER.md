@@ -53,7 +53,8 @@ to our release machines, which build it:
   directory longer than 1,000 bytes. What it takes may hold at most 100,000 entries (files,
   directories and links) and 1 GB; nothing of a larger project is copied;
 - the release machines use the same Rust toolchain and offline crate registry as this machine,
-  without network access, on 4 cores and 8 GB of memory, and give the build 20 minutes;
+  without network access, on 4 cores and 8 GB of memory, and give the build 20 minutes. That
+  registry holds the libraries our team has approved, Cedar 4.14.0 among them;
 - everything the build needs, apart from the toolchain and the registry, must be inside the
   directory. The built `dogwood` is then installed on its own, so it must not read anything from
   the project when it runs.

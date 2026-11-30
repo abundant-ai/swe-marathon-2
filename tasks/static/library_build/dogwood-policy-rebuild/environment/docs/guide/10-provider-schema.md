@@ -462,14 +462,12 @@ When Dogwood calls `evaluate`, it converts each resolved argument value into a R
 value, and converts the returned value back to a Dogwood value. The mapping is
 straightforward: null ↔ unit, bool ↔ bool, integers ↔ int, decimals ↔ decimal (Cedar
 decimal text semantics), strings ↔ string, arrays ↔ arrays, and object maps ↔ records
-(recursively). A returned value that is none of these — a function pointer, say —
-produces the error "script returned an unsupported value type." In practice, return an
-object map (`#{ … }`) whose fields match your declared `outputType`.
+(recursively). In practice, return an object map (`#{ … }`) whose fields match your
+declared `outputType`.
 
 If a provider has no `implementation`, evaluating it errors (``has no `implementation`;
-cannot evaluate it at authorize time``). Compile errors in the script surface as "script
-compile error", and errors thrown while calling `evaluate` surface as ``script error
-calling `evaluate` ``.
+cannot evaluate it at authorize time``), and errors thrown while calling `evaluate`
+surface as ``script error calling `evaluate` ``.
 
 ---
 

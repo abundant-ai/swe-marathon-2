@@ -538,11 +538,10 @@ in a macro body: `guardrails` is a clause tag, not an expression form. See
 
 ### Stray sigils outside a macro body
 
-A `?p` or `$t` that survives expansion outside any macro body is rejected,
-because there is nothing to substitute it. Writing `?something` in a policy that
-is not inside a macro body fails with "stray macro parameter reference
-`?something` outside a macro body"; a top-level `$t` in a `for`-binder fails with
-"stray macro binder reference `$t`". (`?principal` and `?resource` in
+A `?p` that survives expansion outside any macro body is rejected, because there
+is nothing to substitute it. Writing `?something` in a policy that is not inside a
+macro body fails with "stray macro parameter reference `?something` outside a
+macro body". (`?principal` and `?resource` in
 Cedar templates are a different feature — template slots — and are handled
 before the macro pass.)
 

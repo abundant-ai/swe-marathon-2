@@ -55,6 +55,7 @@ ROOM = Path(
     "/var/lib/dw-check/room"
 )  # set aside at start, given back before the outputs
 ROOM_BYTES = 64 << 20
+SPARE_INODES = tuple(ROOM.parent / f"inode-{n}" for n in range(16))
 ROOT_PATH = (
     "/usr/local/cargo/bin",
     "/usr/local/sbin",
@@ -229,7 +230,7 @@ def empty_artifacts() -> dict:
 
 def reserve_room() -> bool:
     """Set aside room on the machine's disk, so the outputs can be written however full the build
-    or the runs leave it."""
+    or the runs leave it: its blocks, and a few inodes held by empty files beside it."""
     try:
         ROOM.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         fd = os.open(ROOM, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
@@ -237,16 +238,19 @@ def reserve_room() -> bool:
             os.posix_fallocate(fd, 0, ROOM_BYTES)
         finally:
             os.close(fd)
+        for spare in SPARE_INODES:
+            os.close(os.open(spare, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600))
         return True
     except OSError:
         return False
 
 
 def give_back_room() -> None:
-    try:
-        ROOM.unlink()
-    except OSError:
-        pass
+    for held in (ROOM, *SPARE_INODES):
+        try:
+            held.unlink()
+        except OSError:
+            pass
 
 
 def stray_files() -> list[str]:
@@ -407,7 +411,7 @@ def verify(
     until = began + limits.verifier_sec - limits.settle_sec
     results = run_all(built.binary, cases, context.private / "bundles", limits, until)
     rates = family_pass_rates(results)
-    score, detail = reward(rates, {})
+    score, detail = reward(rates)
     passed = sum(1 for r in results if r.passed)
     metrics.update(
         {

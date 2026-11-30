@@ -98,6 +98,7 @@ COPY --from=record /record/gold.jsonl /record/gold-meta.json /tests/private/
 COPY --from=record /record/upstream-lines.txt /tests/upstream-lines.txt
 COPY --from=release /opt/upstream-sources.txt /tests/upstream-sources.txt
 RUN mkdir -p /app /logs/verifier \
+    && mkdir -p -m 0700 /var/lib/fsmaint \
     && chown -R root:root /tests \
     && chmod -R go-rwx /tests \
     && chmod 0700 /tests/test.sh \

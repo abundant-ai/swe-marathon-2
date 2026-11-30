@@ -174,6 +174,10 @@ def _build(submission: Path, work: Path, limits: Limits) -> BuildResult:
     cargo_home.mkdir(parents=True)
     shutil.copyfile(CARGO_CONFIG, cargo_home / "config.toml")
     listing.chown_tree(os.fsencode(work), BUILDER)
+    # The program's own folder, root's, is made before any of the project's code runs, so a build
+    # that leaves the disk full can only fail the copy below, never this step.
+    bindir = Path(tempfile.mkdtemp(prefix="dw-bin-"))
+    bindir.chmod(0o755)
     env = {
         "PATH": "/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin",
         "HOME": str(home),
@@ -236,7 +240,7 @@ def _build(submission: Path, work: Path, limits: Limits) -> BuildResult:
         tail = out.decode("utf-8", "replace").strip().splitlines()[-5:]
         return BuildResult(False, None, "build failed: " + " | ".join(tail), seconds)
     binary = work.joinpath(*found, "dogwood")
-    # Copy it from a descriptor opened without following a link, into a new folder of root's.
+    # Copy it from a descriptor opened without following a link, into root's folder made above.
     try:
         fd = os.open(binary, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError as exc:
@@ -244,8 +248,6 @@ def _build(submission: Path, work: Path, limits: Limits) -> BuildResult:
     with os.fdopen(fd, "rb") as program:
         if not stat.S_ISREG(os.fstat(program.fileno()).st_mode):
             return BuildResult(False, None, "build left no program", seconds)
-        bindir = Path(tempfile.mkdtemp(prefix="dw-bin-"))
-        bindir.chmod(0o755)
         installed = bindir / "dogwood"
         try:
             with open(installed, "xb") as copy:

@@ -55,7 +55,7 @@ fails.
 | 9 | Isolation and timeouts | A submission that hangs on one case, forks a bomb, prints 10 GB, or has a `build.rs` that loops or reads the grader's files loses only those cases or fails its build. The other cases' scores are unchanged. The submission builds as `builder` and runs as `nobody`; neither can read gold | `checks/test_isolation.py` |
 | 10 | No early stops | No timer, kill or deadline of ours ends an agent phase before its `timeout_sec`. The only deadlines are the verifier's own global deadline and the per-case 5 s limit, which the brief states | `checks/test_no_timers.py` (grep plus `task.toml` arithmetic) |
 | 11 | Leak scan | No hidden input contains its answer. No agent-visible file contains a hidden case or a near-copy of one. Hidden cases never equal or near-copy a shipped example or a public upstream corpus case (578 temporal, 155 macros, 262 expected-failure, 80 probes, 93 bundles; by normalised AST of the policy and the trace's event sequence). Steps use disjoint seeds | `checks/test_leaks.py` |
-| 12 | Band check | M-dedup scores 0.70-0.85 (0.84 under fix round 3's D6 weights) with only B-dedup moving; M-scope moves only B-scope; no other mutant shares either signature; M-global's K drop is recorded for the difficulty ordering | `checks/test_band.py` |
+| 12 | Band check | M-dedup scores 0.70-0.85 (0.84 under fix round 3's D6 weights; it fails every B-dedup unit, so the score is 1 − w(B-dedup) by arithmetic) with only B-dedup moving; M-scope moves only B-scope; no other mutant shares either signature; M-global's K drop is recorded for the difficulty ordering | the band table (`bands.py` over the mutant runs; the cache's `fix3/bands.json` under D6's weights) |
 
 ## 2. Coverage inventory: every documented feature and stated restriction gets cases that fail without it
 
@@ -243,7 +243,8 @@ before any score is shown.
    - `metrics.gold.gold_sha256` equals the digest of the local record of that version (the FIX2
      report gives it), so the platform's recording matches the one the cases were chosen on;
    - `metrics.sweep.end_from`, `end_notes` and `egress_after` (the probe should read closed on a
-     no-network machine), and `late_flagged`;
+     no-network machine, except on codex rows, where `fetch_capable_open` true is expected after
+     the turn), and `late_flagged`;
    - `metrics.sysv_denied`, `memory_watch` and `grader_protected_from_oom`, which show the filter
      and the memory watch working on gVisor;
    - the protection probe and the thread-level sweep on gVisor's `/proc` (`leftover_processes_ended`,
@@ -270,10 +271,11 @@ before any score is shown.
 6. **No special-casing.** Submissions are scanned for long literals matching visible
    `expected.out`/`explain.out` text (report, not auto-zero). The scan covers wrappers around the
    builds too.
-7. **The egress window.** Before any score is published, the trial's hand-off record is read
-   (`metrics.json` → `handoff`): the processes of `dev` that were still alive, whether public hosts
-   answered when the hand-off ran, the end of the work and where it came from, and every entry
-   changed after it (`late_entries`). A trial with late entries, a live fetching process, or a
+7. **The egress window.** Before any score is published, the trial's sweep record is read
+   (`metrics.json` → `sweep`): the processes of `dev` that were still alive (`processes`), whether
+   public hosts answered when the sweep ran (`egress_after`, and on codex rows
+   `fetch_capable_open`), the end of the work and where it came from (`end_from`, `end_notes`),
+   every entry changed after it (`late_entries`), and `upstream_line_overlap.held_for_review`. A trial with late entries, a live fetching process, or a
    fetch in the trajectory (cargo with the network on, `codeload.github`, `docs.rs`,
    `static.crates.io`, an editor-written script started detached) is held for review and voided
    on a confirmed fetch (2026-11-19 decision).
