@@ -35,6 +35,16 @@ families. The two-step plan stays in `notes/` as history.
   - the protection probe closes 12 of 12 routes.
   A blind calibration probe (one fresh Fable session, about 90 minutes, requirement-only brief,
   no network) scored 0.663 overall (3,097 of 4,683 cases) in 52 minutes. On the registered draw, tier A scored 0.67, tier B 0.75 and tier C 0.00, so the kill rule (tiers B and C each about 0.8) did not fire. B-dedup, B-scope and K saturate within the hour, which puts the predicted frontier of about 0.6 in question (`notes/FIX2-REPORT.md` section 5).
+- **Fix round 3 (D6):** the weights now follow the requester's named users: R .13, B-dedup .16,
+  B-scope .02, K .09, V .13, V-msg .05, L .18, M .04, P .04, X .12, F .04.
+  - The message share is 0.347, M-dedup 0.84, and the re-size reads frontier about 0.56 and
+    mid-tier about 0.22.
+  - Oracle 1.0, nop and all stubs 0; all mutants killed; coverage and the leak scan clean.
+  - A second blind probe (one Opus 5.5 session, no time budget, hard stop 34,560 s) stopped by
+    itself after 2 h 04 min and scored **0.693** (0.769 under the old weights). B-dedup,
+    B-scope and K are again 1.0.
+  - That lands in the registered rule's 0.65-0.75 band: R, B and K corners, or ship as above
+    target. `notes/FIX3-REPORT.md` has the count and the call.
 - **Platform:** no trial has run, and nothing has been uploaded. The platform's oracle and nop runs
   come with the first upload, after round 3 and the owner's word.
 
@@ -499,3 +509,20 @@ QA round 2 ran 16 passes on the fix-round-1 bundle and returned NO-GO with ten m
   processes, a cap sized to each stub. The blind Fable probe: 0.663 overall (3,097 of 4,683 cases) in 52 minutes. On the registered draw, tier A scored 0.67, tier B 0.75 and tier C 0.00, so the kill rule (tiers B and C each about 0.8) did not fire. B-dedup, B-scope and K saturate within the hour, which puts the predicted frontier of about 0.6 in question (`notes/FIX2-REPORT.md` section 5).
 - **Next:** a short round 3 of the independent QA on the lenses that failed, then the owner ask
   for the first baselines.
+
+### 2026-11-29 to 30 (fix round 3: decision D6)
+
+- **Re-weight:** by the requester's named users, inside D6's limits:
+  - the message share falls from 0.395 to 0.347;
+  - V and V-msg are unchanged, and P and M are at 0.04;
+  - M-dedup scores 0.84;
+  - the re-size reads 0.56 / 0.70 / 0.22.
+  The weights were registered and pushed before the scorer changed and before the probe.
+- **Gates:** the oracle 1.0, nop and all 38 stubs 0, under the new weights in the real image too;
+  33 mutants killed; coverage zeros; the leak scan 0. The bundle `7251ab076ee6` passes
+  preflight.
+- **The second blind probe:** Opus 5.5, under the long-probe lock rule (the container a light
+  job, the lock only for builds and scoring). It scored 0.693 in 2 h 04 min, which lands in the
+  0.65-0.75 band of the registered read-out. Details and the (c)-or-(d) count are in
+  `notes/FIX3-REPORT.md`.
+- **Next:** the coordinator's call on (c) or (d), then QA round 3.

@@ -449,6 +449,16 @@ starts):
 
 - After acceptance on the platform, section 6's pre-registered response still governs.
 
+**The second probe's result (2026-11-30; `notes/FIX3-REPORT.md` section 3).**
+- One Opus 5.5 session ran 2 h 04 min and stopped by itself. Its project builds.
+- **S = 0.693** (3,810 of 4,683 cases). On the draw: tier A 1.00, B 0.75, C 0.00.
+- Per family: R 0.83, B-dedup, B-scope and K 1.00, V 0.37, V-msg 0.49, L 0.69, M 0.90, P 0.44,
+  X 0.25, F 0.84. Under the old weights it would have read 0.769.
+- The read-out lands in 0.65-0.75: no second re-weight; (c), or (d) if the guide decides fewer
+  than five new combinations per B family.
+- Counted from the guide: about 6 for B-dedup and about 4 for B-scope. That points to (d) on a
+  strict per-family reading. The (c)-or-(d) call is handed to the coordinator with that count.
+
 ## 4. Stub filters
 
 **Selection makes every stub score 0 by construction** (`scripts/select_cases.py`, from the
