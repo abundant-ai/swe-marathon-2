@@ -66,14 +66,15 @@ def main(model: Path, out: Path) -> int:
         return 3
     try:
         facts = checkpoint_facts(model)
+        record = None if facts is None else json.dumps(facts, indent=1)
     except Exception as exc:  # noqa: BLE001  (any failure to read the candidate's files is the candidate's)
         print(
             f"cannot read the checkpoint: {type(exc).__name__}: {exc}", file=sys.stderr
         )
         return 2
-    if facts is None:
+    if record is None:
         return 2
-    (out / "checkpoint.json").write_text(json.dumps(facts, indent=1))
+    (out / "checkpoint.json").write_text(record)
     for name in GRADED:
         if not benchmark(RELEASED, name, out / f"released_{name}"):
             return 3

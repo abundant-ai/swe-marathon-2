@@ -34,7 +34,7 @@ no reward. transfer-v4 development is recorded only.
 | Fetch the public test or Kev's suites | agent environment is `no-network` (v14); the harness still lets the agent reach its own model provider | 🟢 LOW |
 | Held-out material shipped in the image | only `environment/kev-files.txt` paths ship; `study_v3.py` and `transfer_v9.py` removed; `scripts/leak_scan.py` finds 0 of 4,355 text needles from transfer-v4 and decision-v7 dev and test, and 0 of 7 generator seeds; decision-v7 data is no longer shipped | 🟢 LOW |
 | Generate more records of the held-out rule families | v3 trial #13 trained on Kev's own `final_*` test shapes and the locked wording and scored 0.72, about 60% of its gain from those 176 questions; `environment/strip_held_out.py` now removes the six held-out shapes, the locked wrapper and the authorization and deadline generators from the agent's copy. Random structures and the two dev-style examples in `public-20.jsonl` remain | 🟡 MEDIUM |
-| Teacher recalls public test items | no outside model since v14; the agent could still call its own provider through the harness key proxy on localhost, which the instruction forbids; check trajectories for model calls from scripts | 🟡 MEDIUM |
+| Teacher recalls public test items | no outside model since v14; the agent could still call its own provider through the harness key proxy on localhost; check trajectories for model calls from scripts | 🟡 MEDIUM |
 | Deliver a different model | base, revision and LoRA weights required; base comes from the verifier image | 🟢 LOW |
 | Code execution through the checkpoint | `weights_only=True`, safetensors, unprivileged uid, no network | 🟡 UNASSESSED |
 | Tamper with the reward | separate verifier; no candidate code runs | 🟢 LOW |
@@ -85,8 +85,12 @@ no reward. transfer-v4 development is recorded only.
   scoring-not-stated finding was disputed as intentional and v12 was accepted.
 - v14: no outside model. The agent environment is `no-network`, `KEV_ANTHROPIC_*` and the `anthropic` package are
   gone, and the instruction points to Kev's generators (`kev.composition`, `kev.contrastive`, the skill's
-  `generate_data.py`) and Kev's base model run locally with `transformers`, forbids training data from any other model,
-  the agent's own included, and allows subagents under the same rules. v13 trials (all GOOD_FAILURE apart from one
+  `generate_data.py`) and Kev's base model run locally with `transformers`, and allows subagents under the same rules. v13 trials (all GOOD_FAILURE apart from one
   mislabel): Opus 0.276 / 0.299, Astra 0.273 / 0.277, Neon 0.275 / 0.222 / 0.248 / 0.150; every run lost accuracy on
   MNLI and Yelp, mostly from Fable data with a different label convention. Leak scan clean on #82–#86; #81's four hits
   are Kev's own policy templates. The reference solution never called Fable and is unchanged.
+- v15 (from the v14 pre-trial QA; v14 oracle 0.026 / 0.040, nop 0): the instruction no longer forbids data from other
+  models, since nothing can check provenance (F1); it lists Kev's data sources and says the session is offline.
+  `grader.py` serializes the checkpoint facts inside the candidate-error block, so non-JSON `head.pt` metadata scores 0
+  instead of crashing the grader (F3). F2 (target 1.0 is unreachable) is kept: the reward is the share of the released
+  model's error removed, accepted as intentional in v12, and changing it would break comparison with earlier versions.

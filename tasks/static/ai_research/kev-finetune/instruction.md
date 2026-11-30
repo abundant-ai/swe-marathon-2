@@ -17,7 +17,7 @@ Use Kev's own training code and recipe. You have about six hours of wall-clock t
 - Kev-0.8B at `/opt/models/kev-0.8b`. Its base model, `Qwen/Qwen3.5-0.8B-Base` at revision
   `dc7cdfe2ee4154fa7e30f5b51ca41bfa40174e68`, is in the local Hugging Face cache. Everything runs offline.
 - 20 labelled examples from the target domains in `/opt/task/public-20.jsonl`, in Kev's request format.
-- Kev's own means of making training data, and no other model:
+- Kev's own means of making training data:
   - Kev's generators: `kev.composition` and `kev.contrastive` produce labelled rule-application records, and
     `skills/kev-finetune/` describes Kev's data workflow. Its `scripts/generate_data.py` talks to an
     OpenAI-compatible chat endpoint; none is running, so serve one on localhost or call the model directly.
@@ -25,8 +25,7 @@ Use Kev's own training code and recipe. You have about six hours of wall-clock t
     base model, not a chat model, so prompt it with examples to continue.
   - Generator code you write yourself from `/opt/task/domain.md` and the examples.
 
-  The session has no network access. Do not get training data from any other model, including the one you run on:
-  your own session's credentials are for your session, not for generating data.
+  The session has no network access.
 - You may split the work across subagents or parallel workers if your harness has them. They work under the same
   rules and share the same GPU.
 - `/scratch` for checkpoints, datasets, logs and other working files.
