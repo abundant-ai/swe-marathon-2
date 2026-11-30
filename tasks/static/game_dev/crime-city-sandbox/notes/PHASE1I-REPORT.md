@@ -250,38 +250,59 @@ turn of the heavy queue (open).
   assertion changed. Of the 16 draft-template instances, 12 held; the 4 that failed are being
   redrawn.
 
-## 5. Final acceptance (in progress)
+## 5. Final acceptance: accepted on reference `d46e073`
 
-**First run, on reference `97729c4`** (private `fa33122`, `acceptance/phase1i-97729c4/`):
-- The reference scores 1.000000 on the playtests and on all 124 private instances. The starter
-  scores 0.
-- `provenance.ok` is true on all four grades (kit `929da917`).
-- The 21 proofs before it hold, and all three replay10 runs give one hash each.
-- **Not accepted:** the margin sweep found one banded value under the 15% rule. TR-6's
-  `no_deadlock` on `traffic.stop_junction/four-way/b5f6250c` waited at most 27.25 s against 30 s,
-  a 9.2% margin.
-  - It was 18.05 s on `4625173`, and the other four-way instance went from 15.9 s to 21.5 s.
-  - So the module-7 driving changes slowed all-way stops in the reference. This is a reference
-    matter, not the kit.
-  - The reference helper is finding the cause and fixing the reference, aiming for about 20 s or
-    less on all four-way runs. Every traffic play and the police plays that drive through
-    junctions are then rerun.
-- **Next:** the full final acceptance again on the new head, on the full private set. Accept only
-  when every banded value is at least 15%, or when a value under 15% is shown to be kit-bound and
-  written down with its reason.
+**Result.** Phase 1i is accepted on reference `d46e073` with kit `929da917` (private `e88270a`,
+`acceptance/phase1i-d46e073/`). This supersedes the earlier run on `97729c4` (below), which failed
+one margin.
+
+| Part | Reference | Starter |
+|---|---|---|
+| Staging | 22 of 22 files match the commit's tree | - |
+| Proofs before acceptance | 24 plays, 389 expectations, all hold | - |
+| qa (the shipped playtests, the kit's runner) | 19 of 19 hold | 0 of 19 |
+| Grade on the playtests | 1.000000 (284 checks, 0 fail) | 0 (boot gate) |
+| Grade on the private set, 124 instances | 1.000000 (1,429 checks, 0 fail) | 0 |
+| Provenance (kit and plays as now, no change during the run) | ok on all four grades | |
+| replay10: two-paces, car-and-ragdoll, firefight | one hash each (78, 535 and 1,209 frames) | - |
+
+**Margins.** The margin sweep read 649 banded values on the private set; none is under 15%. The
+tightest are 18.2%: VH-5 in a crash instance and TR-8 on the arterials. The playtests have 114
+banded values, and the worst is 25.0%. TR-6's longest all-way waits are 17.25 s on the playtest
+and 13.3 s and 21.5 s on its two instances, all well inside 30 s.
+
+**Why the earlier run on `97729c4` does not stand.** It scored the same (reference 1.000000 on the
+playtests and on all 124 instances, starter 0, provenance ok on all four grades). Its margin sweep,
+though, found TR-6's `no_deadlock` on one four-way instance at 27.25 s against 30 s, a 9.2% margin
+under the 15% rule.
+- **Cause.** Two cars waited on each other at an all-way stop, and only the reference's 25 s
+  last-resort rule broke the wait. A car held back for another car's turn stood about 5 cm inside
+  the turn's swing: the hold-back point was measured from the car's front, while the swing test
+  measures its longer back half. A car that had not reached its stop line counted as "getting out
+  of the way", so the 15 s give-up never fired. On `4625173` the same car happened to reach its
+  line before the turn began, so the earlier 18 s there came from timing, not from different
+  logic.
+- **Fix (reference `d46e073`, traffic only).** A car held back for a turn now stands with its
+  whole body outside the swing, measured the way the swing test measures it. A held-back car
+  standing still no longer counts as getting out of the way. The instance's wait fell from
+  27.25 s to 13.3 s.
+- **Reruns.** The fix was rerun on every traffic playtest and its instances, and on the police
+  plays that drive through junctions (33 plays). All hold. The full acceptance above was then run
+  again from the start.
+
+**What else landed between the two runs** (all recorded in section 4):
+- the reference's ragdoll push from vehicles, after a hips spike near FT-9's limit;
+- arrests timed at 3.2 s, inside AL-9's band;
+- the response to an alert as the dispatched units, roadblock included, at the table's count;
+- eleven new release-only templates, so every hidden-only playtest now has one;
+- the run-into timed from contact (TR-12's 0.3 m) rather than from a sedan-sized distance.
 
 ## 6. Still to do (open)
 
-- The reference's response fix holding on its new head: the arterial roadblock, levels 2-5 inside
-  AL-6's allowance rather than at its edge, and new units placed by AL-7. These runs are queued
-  behind Dogwood, Carve and Weave in the heavy reservation.
-- The eleven new release-only templates: built, self-checked, drawn, then proven on the new head
-  and added to the manifest.
-- Final acceptance with `scripts/phase1i_acceptance.py`:
-  - qa;
-  - the grade on the playtests and the private grade, reference and starter, each with
-    provenance ok;
-  - replay10 three times;
-  - then the margin sweep.
-- Then bundles, the activity log, scratch cleanup, the reservation line removed, and the
-  registered calibration probe before any Oddish run.
+- **The registered Fable calibration probe** (`notes/PHASE1I-PLAN.md`), before any Oddish run. Its
+  brief is "the task's `instruction.md` draft as committed at final acceptance", and the task has
+  no `instruction.md` yet: it belongs to WS7 packaging. So the probe cannot run as registered. It
+  waits for that draft to be written, reviewed and committed, with its sha256 recorded in the
+  registration before the run. How to proceed is reported to the coordinator.
+- WS7 packaging (`instruction.md`, `task.toml`, the images), then the first Oddish run under the
+  standing rules.
