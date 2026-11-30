@@ -459,6 +459,39 @@ starts):
 - Counted from the guide: about 6 for B-dedup and about 4 for B-scope. That points to (d) on a
   strict per-family reading. The (c)-or-(d) call is handed to the coordinator with that count.
 
+**Decided: D11, (d) amended, 3-0 (2026-11-30; harbor-lh
+`ops/swe-marathon-v2/decisions/2026-11-30-D11-DECISION.md`).** Dated note; nothing above is
+rewritten.
+- **Outcome.** Ship to QA round 3, then the platform. It is reported to the owner as **above
+  target** (S = 0.693 against about 0.6), with the per-family rates. There is no (c) round, no
+  third local probe and no second re-weight.
+- **The weights and the task are frozen** as registered here and in `tests/verifier/scoring.py`.
+- **The firm counts:**
+  - B-dedup: 4 firm (the range filter on repeated values, the partial sums beyond `Long`, the
+    `previous`-bodied count, the join on a shared variable), plus 2 pending the release build's
+    agreement (the `since` anchors and the clamp). They are not confirmed, and no lock time is
+    spent on them.
+  - B-scope: about 4. Two are near-variants of existing B-dedup templates: the correlated bare
+    body beside "a correlated aggregate inside `exists`", and the arithmetic over a bare
+    aggregate beside "arithmetic over an aggregate".
+- **The reading.** The "fewer than five" test began on 2026-11-28 as a test of B-dedup alone,
+  whether the guide holds enough B-dedup material for a B round. On that origin, and on both
+  per-family readings, the firm counts are under five, so every reading gives (d).
+- **The bound on (c).** B-dedup has 88 units, and fix round 1's templates are 8 pairs each.
+  - If every new unit failed, B-dedup could take 0.043 (4 templates) to about 0.064 (6, with new
+    units displacing old ones) off S. B-scope's four could take at most 0.005.
+  - (c-full)'s ceiling with K and R corners is about 0.11, again only if every new unit failed.
+  - Fix round 1's 144 new B and K pairs were all passed by both probes, so the realistic bite is
+    about 0.03 or less.
+- **The candidate list** (the counts above, plus K's and R's corners if a (c-full) were ever
+  built) is recorded as levers already identified. A future panel may use them only if the owner
+  orders a re-version and picks from platform per-family rates.
+- **Correction (D11 fact 4).** Fix round 1 added six templates to each B family, bringing B-dedup
+  to 9 and B-scope to 8 (`notes/FIX1-REPORT.md` section 5's F2). The F2 bullet above gives the
+  totals. Earlier text in `notes/FIX3-REPORT.md` section 3 called the nine and eight "added";
+  it is corrected there by a dated note.
+- **Mid-tier is unmeasured.** The 0.22 is the re-size model's figure.
+
 ## 4. Stub filters
 
 **Selection makes every stub score 0 by construction** (`scripts/select_cases.py`, from the
@@ -562,6 +595,12 @@ from 0.7); 0.80 or more, report at once; more Opus sessions only on the owner's 
 
 Also report the spread between Opus runs, per template.
 
+**Note (D11, 2026-11-30).** No automatic post-acceptance re-version applies to this task. An
+accepted version is frozen. After acceptance, this section's table governs: report to the owner,
+and re-version only on his word, with a panel picking the lever from the platform runs'
+per-family rates. A rule that would re-version automatically when the frontier stays high (D11's
+struck judge-2 condition) is not part of this design.
+
 **A working task shows** (pre-registered, fix round 1):
 - no full solve;
 - for a model that skims the guide, B-dedup or K's slicing shapes lowest; for one that reads it,
@@ -570,6 +609,16 @@ Also report the spread between Opus runs, per template.
   helpers), not with nothing left to do; a delivered project that does not build is its own class
   (reported with the build error, left out of the difficulty median), and "harness loss" is kept
   for unscorable runs.
+
+**The fix-3 probe against these signs (D11, 2026-11-30):**
+- *No full solve:* met (S = 0.693).
+- *The build's message text lowest for a model that reads the guide:* met (V 0.37, V-msg
+  0.49, X 0.25).
+- *Stopped with work left:* **not met.** The probe handed back "finished" after its own 1,321
+  comparisons with 1.2.0 matched, at 2 h 04 min of the 9.6 h limit. It was one session (n = 1)
+  as a general-purpose subagent. The direction of that framing's effect against a platform
+  session is unmeasured, so 0.693 is one session's score, not a floor. A longer session may
+  score higher, since V and X are lowest.
 
 The failure sentence, in two clauses: agents that skim the guide count repeated values and read
 `previous` over the whole trace; agents that read it get the decisions right but lose most on

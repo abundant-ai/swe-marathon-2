@@ -160,12 +160,41 @@ round stops here and hands the (c)-or-(d) call back with the evidence. A (c) rou
 generator templates, recording, selection, coverage and mutants, both images, the zoo and a third
 registered probe: about 9-10 hours of lock time.
 
+> **Correction (2026-11-30, D11 fact 4).** Fix round 1 added **six** templates to each B family,
+> bringing B-dedup to 9 and B-scope to 8 (`notes/FIX1-REPORT.md` section 5's F2). "Against the
+> templates that exist (B-dedup 9, B-scope 8)" above gives the right totals. "The nine and eight
+> templates fix round 1 added" is wrong: it added six and six, 48 new pairs per family. No
+> conclusion changes.
+
 ## 4. What is left
 
-- **The coordinator, or a panel:** take the (c)-or-(d) call on the count above.
-  - (d): ship as is, and report to the owner as above target. S is 0.693 against the 0.6 line,
-    with the per-family rates above.
-  - (c): R, B and K corners under the 2026-11-28 guards, then one more registered probe.
-- **QA round 3** after that call: the lenses that failed in round 2 (FIX2-REPORT section 6),
-  plus this round's re-weight (DESIGN 3a's checks a-f and the read-out).
+**Decided: D11, (d) amended, 3-0 (2026-11-30;** harbor-lh
+`ops/swe-marathon-v2/decisions/2026-11-30-D11-DECISION.md`**).**
+- **Outcome.** Ship to QA round 3, then the platform. The owner is told the task is above target
+  (S = 0.693 against about 0.6), with the per-family rates. No (c) round, no third probe, no
+  second re-weight. The weights and the task are frozen.
+- **The reading.** The "fewer than five" test began on 2026-11-28 about B-dedup alone. B-dedup
+  has 4 firm candidates (2 more pending the release build, not confirmed), and B-scope about 4
+  (two of them near-variants of existing B-dedup templates). Every reading gives (d).
+- **The bound.** If every new unit failed, B-dedup could take 0.043-0.064 off S, and B-scope
+  0.005. The realistic figure is about 0.03 or less, since fix round 1's 144 new B and K pairs
+  were all passed.
+- **The probe's stop.** Section 6's "stopped with work left" sign was not met: the probe handed
+  back "finished" at 2 h 04 min of 9.6 h. It is n = 1, a general-purpose subagent, and the
+  direction of that framing's effect is unmeasured. Mid-tier is unmeasured.
+- **After acceptance,** DESIGN section 6 governs as written: report to the owner, and re-version
+  only on his word. There is no automatic re-version.
+
+The coordinator sends the owner report and the Eric note. The author's part is D11 actions 1-5
+and 9.
+
+**Now:**
+
+- ~~The coordinator, or a panel: take the (c)-or-(d) call.~~ Taken: D11, (d).
+- **QA round 3** (D11 action 5), before any upload:
+  - the lenses that failed in round 2 (FIX2-REPORT section 6);
+  - D6's checks a-f re-verified on `7251ab076ee6`;
+  - the read-out checks;
+  - packaging and preflight after any fix.
+  Reports go in harbor-lh `ops/swe-marathon-v2/qa/dogwood/`.
 - **Bundle:** `7251ab076ee6` is current and preflighted. Nothing has been uploaded.
