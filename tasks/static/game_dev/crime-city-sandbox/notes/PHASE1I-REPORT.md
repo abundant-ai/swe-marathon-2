@@ -250,7 +250,27 @@ turn of the heavy queue (open).
   assertion changed. Of the 16 draft-template instances, 12 held; the 4 that failed are being
   redrawn.
 
-## 5. Still to do (open)
+## 5. Final acceptance (in progress)
+
+**First run, on reference `97729c4`** (private `fa33122`, `acceptance/phase1i-97729c4/`):
+- The reference scores 1.000000 on the playtests and on all 124 private instances. The starter
+  scores 0.
+- `provenance.ok` is true on all four grades (kit `929da917`).
+- The 21 proofs before it hold, and all three replay10 runs give one hash each.
+- **Not accepted:** the margin sweep found one banded value under the 15% rule. TR-6's
+  `no_deadlock` on `traffic.stop_junction/four-way/b5f6250c` waited at most 27.25 s against 30 s,
+  a 9.2% margin.
+  - It was 18.05 s on `4625173`, and the other four-way instance went from 15.9 s to 21.5 s.
+  - So the module-7 driving changes slowed all-way stops in the reference. This is a reference
+    matter, not the kit.
+  - The reference helper is finding the cause and fixing the reference, aiming for about 20 s or
+    less on all four-way runs. Every traffic play and the police plays that drive through
+    junctions are then rerun.
+- **Next:** the full final acceptance again on the new head, on the full private set. Accept only
+  when every banded value is at least 15%, or when a value under 15% is shown to be kit-bound and
+  written down with its reason.
+
+## 6. Still to do (open)
 
 - The reference's response fix holding on its new head: the arterial roadblock, levels 2-5 inside
   AL-6's allowance rather than at its edge, and new units placed by AL-7. These runs are queued
