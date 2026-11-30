@@ -33,7 +33,18 @@ archive or binary.
 - **Why.** The verifier image builds when grading starts, possibly 12 hours into a run. Two of
   v7's four verifier builds on one provider stopped on the snapshot service: a 9-minute crawl, then a
   503. A failed build is a lost attempt, and the re-grade that follows reads a stored copy without
-  execute bits (v8 restores them from the record).
+  execute bits (v8 restores them from the record). v8's baselines did the same on four of eight
+  first builds on that provider. Each fetched about 225 MB from the snapshot at 0.4-0.8 MB/s, and
+  most of it was the Go, Rust and C toolchains.
+- **A grader without compilers.**
+  - The grader image installs Python 3.12, the C runtime (named, so it takes the snapshot's
+    version), certificates, procps and util-linux.
+  - It reads only the main component of the snapshot's release and updates pockets, and checks that
+    the narrowing took effect.
+  - The grader never compiles. Every honest tree on hand is a Python program, and a compiled Go,
+    Rust or C program runs without its compiler on the same C runtime.
+  - The brief and handover now say that where the renderer runs there is Python 3.12 and the same C
+    library, but no compiler. The agent's image keeps all four toolchains.
 - **Images.**
   - Every package fetch is retried and timed out (apt's own `Acquire::Retries` and timeouts).
   - Every update and install, the certificates step included, is tried up to four times, a minute
