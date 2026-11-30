@@ -381,5 +381,11 @@ snapshot at `6c1f4a34`, the final bytes of bundle `8747be347aaa`.
 | diskfill-build, inodefill-build, linkchain-build, toolchain-build, hostile-build, badexec, buildrs-reads-outside, buildrs | all 0.0 with a reward written, no evaluation error, no stray file. Under D4's 2 GiB cap, diskfill-build now ends on the shared-memory watch rather than ENOSPC; it is still a valid 0 |
 | the second probe's tree, all cases | **0.692958**, the same as before the scorer's rewrite |
 
+`buildrs` ends at the build's cap by design. Its build script starts `setsid sleep 3000` without
+closing its descriptors, so it holds the build's output pipe until the grader ends the build at
+`build_timeout_sec`, 1,200 s, the release machines' stated 20 minutes. It did the same in fix
+round 2's final run (1,203 s). An honest build is far from the cap: the oracle builds in 62-92 s,
+and in 386 s at half the CPUs.
+
 The images and the build cache were removed at the end. The reservation line is deleted.
 
