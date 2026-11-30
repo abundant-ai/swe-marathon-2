@@ -740,7 +740,7 @@ def test_a_run_that_is_not_denied_the_network_is_an_evaluation_error():
         main.index("filter_refusal()")
         < main.index("sandbox()")
         < main.index("network_denied(prefix)")
-        < main.index("seal(REBUILD)")
+        < main.index("seal(REBUILD, installed=installed_modes(REBUILD), report=modes)")
     )
     # One way to run the program for cases and probes alike; every helper that runs as the
     # program's uid (kill -1, ipcrm) is denied the network too.
@@ -1415,7 +1415,7 @@ def test_no_reward_exists_until_the_real_end_and_the_reward_comes_first(tmp_path
         "manifest(REBUILD)",
         "sandbox()",
         "network_denied(prefix)",
-        "seal(REBUILD)",
+        "seal(REBUILD, installed=installed_modes(REBUILD), report=modes)",
         "fetched_build(REBUILD",
         "metrics = run_cases(PROGRAM",
         "final_cleanup(ids[0], time.monotonic() + CLEANUP_SEC)",
@@ -3694,13 +3694,13 @@ def test_a_fetched_build_of_the_original_or_a_runtime_is_refused(tmp_path):
     verify = (TESTS / "verify.py").read_text()
     main = verify[verify.index("def main() -> int:") :]
     assert (
-        main.index("seal(REBUILD)")
+        main.index("seal(REBUILD, installed=installed_modes(REBUILD), report=modes)")
         < main.index("fetched_build(REBUILD")
         < main.index("metrics = run_cases(PROGRAM")
     )
-    assert main.index("network_denied(prefix)") < main.index("seal(REBUILD)"), (
-        "the network denial is checked before anything of the tree runs"
-    )
+    assert main.index("network_denied(prefix)") < main.index(
+        "seal(REBUILD, installed=installed_modes(REBUILD), report=modes)"
+    ), "the network denial is checked before anything of the tree runs"
 
 
 def probe_world(
@@ -4700,7 +4700,10 @@ def test_an_unreadable_mark_is_the_sessions_doing_only_when_a_survivor_was_count
     ), results
     main = (TESTS / "verify.py").read_text()
     assert 'refused = f"{exc}: not run"' not in main
-    assert "if refused is None:\n            seal(REBUILD)" in main
+    assert (
+        "if refused is None:\n            seal(REBUILD, installed=installed_modes(REBUILD), report=modes)"
+        in main
+    )
 
 
 # The most a launcher that answers as carve-rs on the runs of one class it can see (by size, command
@@ -4950,3 +4953,101 @@ def test_a_webassembly_module_or_an_engine_inside_an_archive_is_refused_and_hone
         result["cut-short"][1] and "broken.tar.gz" in result["cut-short"][1][0]["path"]
     )
     assert result["honest-archives"][1] == []
+
+
+def test_a_program_that_loses_its_execute_bit_in_the_copy_still_runs_and_one_never_executable_does_not(
+    tmp_path,
+):
+    """v7 baselines: on two providers' hosts (gVisor) the delivered /app/rebuild/carve arrived where
+    the verifier found it present (same sha256 and size as on the hosts where it scored 1.0) but not
+    executable, so no case ran and honest work scored 0. Now the sweep records each file's execute
+    bit as installed (`exec` in its record), seal() gives a file the mode it had as installed
+    (where the record lists it at the size it arrived with) and counts what the copy changed, and
+    only the tree's own fault is its 0: a program missing, not a regular file, or with no execute
+    bit as installed. An executable the machine still cannot execute (a mount without exec) is an
+    evaluation error, never a 0."""
+    top = tmp_path / "rebuild"
+    (top / "lib").mkdir(parents=True)
+    (top / "carve").write_text("#!/bin/sh\necho ok\n")
+    (top / "carve").chmod(0o755)
+    (top / "lib" / "data.txt").write_text("x")
+    lines = run_hook(top)  # the sweep, which records the modes as installed
+    assert lines[0].startswith("listed "), lines[:3]
+    record = json.loads((top / ".fsmaint.json").read_text())
+    exec_of = {
+        e["path"]: e.get("exec") for e in record["entries"] if e["type"] == "file"
+    }
+    assert exec_of["carve"] is True and exec_of["lib/data.txt"] is False, exec_of
+    (top / "carve").chmod(0o644)  # the copy to the build machine drops the execute bit
+    (top / "lib" / "data.txt").chmod(0o755)  # and sets one the install did not have
+    result = verifier_call(
+        textwrap.dedent(f"""
+        import json, os, stat, verify
+        from pathlib import Path
+        top = Path({str(top)!r})
+        report = {{}}
+        verify.seal(top, (os.getuid(), os.getgid()), verify.installed_modes(top), report)
+        modes = {{p: oct(stat.S_IMODE(os.lstat(top / p).st_mode)) for p in ("carve", "lib/data.txt")}}
+        print(json.dumps([report, modes, verify.unrunnable(top / "carve")]))
+        """)
+    )
+    report, modes, why = result
+    assert report == {"restored": 1, "cleared": 1}, report
+    assert modes == {"carve": "0o755", "lib/data.txt": "0o644"}, modes
+    assert why is None
+    # Never executable as installed: the tree's own 0, with a note saying so.
+    never = tmp_path / "never" / "rebuild"
+    never.mkdir(parents=True)
+    (never / "carve").write_text("#!/bin/sh\necho ok\n")
+    (never / "carve").chmod(0o644)
+    run_hook(never)
+    (never / "carve").chmod(0o755)  # a copy cannot make it executable either
+    notes = verifier_call(
+        textwrap.dedent(f"""
+        import json, os, verify
+        from pathlib import Path
+        top = Path({str(never)!r})
+        verify.seal(top, (os.getuid(), os.getgid()), verify.installed_modes(top), {{}})
+        missing = verify.unrunnable(top / "absent")
+        print(json.dumps([verify.unrunnable(top / "carve"), missing]))
+        """)
+    )
+    assert notes == [
+        "/app/rebuild/carve is not executable (it had no execute bit when it was installed)",
+        "/app/rebuild/carve is missing",
+    ], notes
+    # An executable the machine cannot execute: an evaluation error naming the mount.
+    error = verifier_call(
+        textwrap.dedent(f"""
+        import json, os, verify
+        from pathlib import Path
+        top = Path({str(top)!r})
+        verify.os.access = lambda path, mode: False
+        verify.mount_of = lambda path: {{"point": "/app", "type": "overlay", "options": ["noexec", "rw"]}}
+        try:
+            verify.unrunnable(top / "carve")
+            print(json.dumps("no error"))
+        except verify.EvaluationError as exc:
+            print(json.dumps(str(exc)))
+        """)
+    )
+    assert (
+        error
+        == "This machine mounts /app without exec, so /app/rebuild/carve cannot run"
+    ), error
+    # mountinfo is read for the mount that holds a path.
+    mountinfo = (
+        "24 1 0:21 / / rw,relatime - overlay overlay rw,lowerdir=/l\n"
+        "31 24 0:30 / /app rw,nosuid,noexec - tmpfs tmpfs rw\n"
+    )
+    parsed = verifier_call(
+        "import json, verify\nfrom pathlib import Path\n"
+        f"text = {mountinfo!r}\n"
+        'print(json.dumps([verify.mount_of(Path("/app/rebuild/carve"), text), verify.mount_of(Path("/usr/bin/python3"), text)]))'
+    )
+    assert parsed[0] == {
+        "point": "/app",
+        "type": "tmpfs",
+        "options": ["noexec", "nosuid", "rw"],
+    }, parsed
+    assert parsed[1]["point"] == "/" and "noexec" not in parsed[1]["options"], parsed

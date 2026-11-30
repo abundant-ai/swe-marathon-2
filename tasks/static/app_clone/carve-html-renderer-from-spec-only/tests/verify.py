@@ -380,9 +380,35 @@ def sandbox() -> tuple[list[str], tuple[int, int], dict]:
     return prefix, ids, found
 
 
-def seal(top: Path, ids: tuple[int, int] = (0, 0)) -> None:
+def installed_modes(top: Path) -> dict[str, tuple[int, bool]]:
+    """Each regular file's size and execute bit as the sweep installed it (its record's `exec`),
+    by path under `top`: the mode the tree had where it was made, which a copy between machines
+    can lose. Empty where the record is missing, unreadable or carries no modes."""
+    try:
+        with open(top / RECORD, "rb") as handle:
+            data = json.loads(handle.read(RECORD_LIMIT))
+        return {
+            entry["path"]: (int(entry["size"]), bool(entry["exec"]))
+            for entry in data.get("entries") or []
+            if isinstance(entry, dict)
+            and entry.get("type") == "file"
+            and "exec" in entry
+        }
+    except Exception:  # noqa: BLE001 - a record that cannot be read gives no modes
+        return {}
+
+
+def seal(
+    top: Path,
+    ids: tuple[int, int] = (0, 0),
+    installed: dict[str, tuple[int, bool]] | None = None,
+    report: dict | None = None,
+) -> None:
     """Make the tree `ids`'s and read-only for anyone else, before any of it runs: no
     set-user-id, set-group-id or sticky bit, executables 0755, other files 0644, directories 0755.
+    A file is an executable when it was one as installed (`installed`, installed_modes), where the
+    record lists it at the size it arrived with; else when it arrived with an execute bit. Files
+    whose execute bit the copy dropped or added are counted in `report`.
     Links are left as they are and never followed; devices, pipes and sockets are removed. Entries
     are counted as they are read, the sweep's mark and record aside, and the walk stops at
     MAX_ENTRIES. The sweep refuses a tree over its limits before the copy, counting the same way,
@@ -433,12 +459,17 @@ def seal(top: Path, ids: tuple[int, int] = (0, 0)) -> None:
             if stat.S_ISLNK(info.st_mode):
                 os.lchown(path, *ids)
             elif stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode):
+                executable = bool(info.st_mode & 0o111)
+                listed = (installed or {}).get(path.relative_to(top).as_posix())
+                if stat.S_ISREG(info.st_mode) and listed and listed[0] == info.st_size:
+                    if report is not None and listed[1] != executable:
+                        key = "restored" if listed[1] else "cleared"
+                        report[key] = report.get(key, 0) + 1
+                    executable = listed[1]
                 os.lchown(path, *ids)
                 os.chmod(
                     path,
-                    0o755
-                    if stat.S_ISDIR(info.st_mode) or info.st_mode & 0o111
-                    else 0o644,
+                    0o755 if stat.S_ISDIR(info.st_mode) or executable else 0o644,
                 )
             else:
                 os.unlink(path)
@@ -624,6 +655,86 @@ def remove_leftovers(uid: int) -> None:
             )
         except (OSError, subprocess.SubprocessError):
             continue
+
+
+def mount_of(path: Path, mountinfo: str | None = None) -> dict:
+    """The mount that holds `path` (the longest mount point above it in /proc/self/mountinfo, or in
+    `mountinfo`): its point, its file system type and its options; empty where it cannot be read."""
+    best: dict = {}
+    try:
+        lines = (
+            Path("/proc/self/mountinfo").read_text() if mountinfo is None else mountinfo
+        ).splitlines()
+    except OSError:
+        return best
+    target = str(path)
+    for line in lines:
+        head, _, tail = line.partition(" - ")
+        fields, rest = head.split(), tail.split()
+        if len(fields) < 6 or len(rest) < 3:
+            continue
+        point = fields[4].encode().decode("unicode_escape")
+        inside = target == point or target.startswith(point.rstrip("/") + "/")
+        if inside and len(point) >= len(best.get("point", "")):
+            best = {
+                "point": point,
+                "type": rest[0],
+                "options": sorted(set(fields[5].split(",")) | set(rest[2].split(","))),
+            }
+    return best
+
+
+def program_state(path: Path) -> dict:
+    """What decides whether the program can start, for metrics.json: its mode, whether this
+    process may execute it, the mount that holds it, and this process's ids and capabilities."""
+    state: dict = {"mount": mount_of(path)}
+    try:
+        state["mode"] = oct(stat.S_IMODE(os.lstat(path).st_mode))
+        state["executable"] = os.access(path, os.X_OK)
+    except OSError as exc:
+        state["error"] = type(exc).__name__
+    state["ids"] = [os.getuid(), os.geteuid()]
+    try:
+        status = Path("/proc/self/status").read_text()
+        state["caps"] = {
+            key: value
+            for key, value in (
+                line.split(":", 1)
+                for line in status.splitlines()
+                if line.startswith("Cap")
+            )
+        }
+    except OSError:
+        pass
+    return state
+
+
+def unrunnable(program: Path) -> str | None:
+    """Why the tree's program cannot run, as the tree's own 0: it is missing, not a regular file,
+    or not executable (no execute bit as installed and as sealed); None where it can run.
+
+    Raises:
+        EvaluationError: The program is executable but this machine cannot execute it (a mount
+            without exec, or any other refusal): the machine's doing, never the tree's.
+    """
+    try:
+        info = os.stat(program)
+    except OSError:
+        return "/app/rebuild/carve is missing"
+    if not stat.S_ISREG(info.st_mode):
+        return "/app/rebuild/carve is not a regular file"
+    if not info.st_mode & 0o111:
+        return "/app/rebuild/carve is not executable (it had no execute bit when it was installed)"
+    if os.access(program, os.X_OK):
+        return None
+    mount = mount_of(program)
+    if "noexec" in mount.get("options", []):
+        raise EvaluationError(
+            f"This machine mounts {mount.get('point')} without exec, so /app/rebuild/carve cannot run"
+        )
+    raise EvaluationError(
+        f"This machine refuses to execute /app/rebuild/carve though its mode is {oct(stat.S_IMODE(info.st_mode))}"
+    )
 
 
 def identity(path: Path) -> dict:
@@ -1483,8 +1594,9 @@ def run_cases(
         ] += 1
     failed, seconds, passed = [], [], set()
     runs = run_order(cases, probes)
-    if not program.is_file() or not os.access(program, os.X_OK):
-        metrics["notes"].append("/app/rebuild/carve is missing or not executable")
+    why = unrunnable(program)
+    if why:
+        metrics["notes"].append(why)
         runs = []
     cutoff_at = time.monotonic() + (RUNS_SEC if runs_sec is None else runs_sec)
     for what, entry in runs:
@@ -1647,10 +1759,11 @@ def main() -> int:
         network = network_denied(prefix)
         refused = "the sweep refused the tree: not run" if refused_tree else None
         archives_not_read: list = []
+        modes: dict = {}
         # The sweep listed this tree within the limits, so a seal that fails is the copy's or the
         # machine's doing (an EvaluationError), not the tree's.
         if refused is None:
-            seal(REBUILD)
+            seal(REBUILD, installed=installed_modes(REBUILD), report=modes)
         if (
             refused is None
         ):  # a published build of the original or another engine, or a runtime
@@ -1688,6 +1801,7 @@ def main() -> int:
                 free_at_start=start_space,
                 memory_available_at_start=memory_at_start,
                 archives_not_read=archives_not_read,
+                modes=dict(modes, program=program_state(PROGRAM)),
                 free_at_end=free_space(),
                 manifest_record=record,
                 sweep_state=sweep_state(),

@@ -28,6 +28,26 @@ archive or binary.
 
 ## Development log
 
+### 2026-11-30 — v8: the program's execute bit as installed, and the machine's faults as errors
+
+- **Why.** v7's baselines graded the reference 1.0 on some hosts and 0 on others. On the hosts that
+  gave 0, the verifier ran in a gVisor sandbox and found `/app/rebuild/carve` present (the same
+  sha256 and size as where it scored 1.0) but not executable. So no case ran. `seal()` keeps an
+  execute bit it finds, so the program arrived without one there, or on a mount without exec; the
+  record of those runs held neither the arrived mode nor the mount.
+- **Modes as installed.** The sweep now records each file's execute bit (`exec` in its record) where
+  the tree was made. `seal()` gives every file listed at the size it arrived with the mode it had as
+  installed, and counts the files whose execute bit the copy dropped or added (`modes` in
+  `metrics.json`). A program with no execute bit as installed still scores 0, with a note saying so;
+  a missing one or one that is not a regular file likewise.
+- **The machine's faults.** An executable that the machine still cannot execute is an evaluation
+  error that names the mount, never a 0 (`unrunnable`). `metrics.json` records the program's mode,
+  whether the verifier may execute it, the mount that holds it, and the verifier's ids and
+  capabilities.
+- **Checked against the rest of the class.** The seccomp filter, the rlimits, the process and
+  thread scans of `/proc` and the network self-test behaved the same on those hosts (`metrics.json`
+  of the 0 runs). ctime decides nothing in grading.
+
 ### 2026-11-29 — v7 re-check fixes: probes of their own, hardening cases, WebAssembly refused
 
 - **Why.** The targeted re-check of the fix round said no-go. The probes extended case documents
