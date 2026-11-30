@@ -55,8 +55,10 @@ ends trimmed, that are longer than 8 bytes. When a side renamed a definition and
 distinctive lines reappear among that side's new definitions, some of them in a new definition
 other than the renamed one, or when the two sides moved its body into different new definitions,
 the driver picks neither move: the definition becomes a *both modified* conflict. When one side
-moved some distinctive lines of a definition into a new helper and the other side edited a moved
-line, the edit follows the line into the helper. When both sides moved lines of one definition into
+moved some distinctive lines of a definition into a new helper and the other side rewrote only
+moved distinctive lines, one line for one line, the edits follow the lines into the helper; if the
+other side also rewrote a distinctive line that stayed, or added or removed one, the definition
+becomes a *both modified* conflict. When both sides moved lines of one definition into
 helpers differently, the conflict is rebuilt over the definition and its helpers.
 
 ## 3.3 Calls

@@ -412,8 +412,20 @@ was written by a fresh reviewer.
   constants with kept cases within 0.15, and stale gate text.
 - **Everything was fixed in the docs, never the cases.** On re-check every item passes: the scans
   are clean, the hygiene is clean, and the byte identity holds.
-- **Part B, the blind derivation** of the 42 cases nearest the hidden constants plus random ones,
-  runs in the probe's lock slot, by a fresh agent, before registration.
+- **Part B, the blind derivation.** A fresh agent derived the reviewer's 42 sampled cases: the 32
+  nearest the hidden constants and 10 random ones. It used the manual and 90 probes of its own on
+  the installed build, never a case's own inputs.
+  - **Result:** status 42 of 42 and output bytes 42 of 42. No probe input copies a case input. One
+    batch of probes came too close to three cases' layouts; the session's safety check blocked it,
+    and the agent did not retry it.
+  - **Two misleading sentences.** The agent found that a plain reading of two sentences misleads:
+    the re-home rule, and imports kept for new uses. Both were made exact; the second check of the
+    review fixed one wording and passed both (`07-d9-manual-review.md`, "Re-check 2").
+
+**Registration.** The manual (3,915 words), the brief, the rebased gates, the seed 20261129, the
+same 9 drawn units and the stage protocols were committed and pushed before stage 1. The private
+material's `manual-probe/registered.txt` names the commit and the bundle. The manual is frozen from
+stage 1 on.
 
 **Byte identity.** Every shipped file outside `environment/docs/` and `instruction.md` (231 files:
 the cases, the verifier, the hooks, the images' other content) is hash-identical to the first

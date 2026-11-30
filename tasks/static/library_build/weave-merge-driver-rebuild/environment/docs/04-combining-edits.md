@@ -65,7 +65,7 @@ every line of a multi-line import counts as one. The union keeps each import onc
 imports a side removed, and keeps the block's grouping.
 
 **Imports kept for new uses.** When one side removes a Python or TypeScript import whose name the
-other side's new code uses, the import is kept.
+other side's new code uses (a line that side added, not one BASE already had), the import is kept.
 
 ## 4.6 JSON and TOML
 
