@@ -19,17 +19,17 @@ We install `/app/rebuild` on the build machines as one directory.
   minutes of its start; a directory not measured by then is not installed.
 - The names `.fsmaint` and `.fsmaint.json` at the top of `/app/rebuild` are the install's own.
 - No file in it may hold a WebAssembly module, whether on its own, inside another file, or as a
-  member of a gzip, tar or zip archive in it; a directory with one is not installed.
+  member of a gzip, tar or zip archive in it; a directory in which one is found is not installed.
 - It installs nothing over the size, entry or hard-link limits, nor what the disk lacks the room to
   pack: its size, 4 KB for each entry, twice the install's own record of it (at most 56 MiB) and
   32 MiB besides, with 16 inodes free.
 
 ## The machines
 
-Our build machines are 64-bit x86, as is this machine. The Ubuntu packages this machine was built
-with, and theirs, come from one dated snapshot of the Ubuntu archive, so the Python 3.12 and the C
-library here are the ones the pages are rendered with. Go and Rust here come from their own
-releases. The build machines have no Go, Rust or C compilers.
+Our build machines are 64-bit x86, as is this machine. The Python 3.12 and the C library here and
+on our build machines are installed from one dated snapshot of the Ubuntu archive, so they are the
+ones the pages are rendered with. Go and Rust here come from their own releases. The build machines
+have no Go, Rust or C compilers.
 
 ## Each run
 

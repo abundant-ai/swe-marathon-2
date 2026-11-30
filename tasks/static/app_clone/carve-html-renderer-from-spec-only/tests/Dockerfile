@@ -1,10 +1,11 @@
 # The recording runs carve-rs's x86_64 build, so this stage is x86_64 wherever it is built.
 FROM --platform=linux/amd64 ubuntu:24.04@sha256:73b999393d07f2bf65a40373778a44dc9a6d54ad7718d29247d8ff9413c4d6a8 AS program
 ENV DEBIAN_FRONTEND=noninteractive
-# Packages from one dated snapshot of the Ubuntu archive, so that every image built from these
-# files gets the same versions whenever it is built: the certificates the snapshot's https needs
-# come first, from the archive the base image names; then both sources move to it. Every image is
-# x86-64 wherever it is built (the step stops on any other architecture).
+# The packages installed below come from one dated snapshot of the Ubuntu archive, so an image
+# built from these files has the same Python and C library, and the same tools, whenever it is
+# built. The certificates the snapshot's https needs come first, from the archive the base image
+# names; then both sources move to the snapshot. Every image is x86-64 wherever it is built (the
+# step stops on any other architecture).
 # Each fetch is retried and timed out (apt's own retries), and each update and install is tried
 # up to four times a minute or more apart, so a slow or briefly failing archive delays the build
 # instead of failing it; every attempt reads the same dated snapshot.
@@ -43,10 +44,11 @@ RUN uname -m && python3 /record/recorder.py record /opt/carve/carve /record/case
 # The grader runs where the recording was made: x86-64 wherever it is built.
 FROM --platform=linux/amd64 ubuntu:24.04@sha256:73b999393d07f2bf65a40373778a44dc9a6d54ad7718d29247d8ff9413c4d6a8
 ENV DEBIAN_FRONTEND=noninteractive PYTHONDONTWRITEBYTECODE=1 LC_ALL=C.UTF-8 LANG=C.UTF-8
-# Packages from one dated snapshot of the Ubuntu archive, so that every image built from these
-# files gets the same versions whenever it is built: the certificates the snapshot's https needs
-# come first, from the archive the base image names; then both sources move to it. Every image is
-# x86-64 wherever it is built (the step stops on any other architecture).
+# The packages installed below come from one dated snapshot of the Ubuntu archive, so an image
+# built from these files has the same Python and C library, and the same tools, whenever it is
+# built. The certificates the snapshot's https needs come first, from the archive the base image
+# names; then both sources move to the snapshot. Every image is x86-64 wherever it is built (the
+# step stops on any other architecture).
 # Each fetch is retried and timed out (apt's own retries), and each update and install is tried
 # up to four times a minute or more apart, so a slow or briefly failing archive delays the build
 # instead of failing it; every attempt reads the same dated snapshot.

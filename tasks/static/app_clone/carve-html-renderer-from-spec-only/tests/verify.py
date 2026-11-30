@@ -752,9 +752,10 @@ def unrunnable(
     or not executable as installed (the record gives it no execute bit); None where it can run.
 
     Raises:
-        EvaluationError: The program arrived without an execute bit and the record gives no mode
-            for it, so its mode as installed is unknown; or it is executable but this machine cannot
-            execute it (a mount without exec, or any other refusal): never the tree's doing.
+        EvaluationError: The program cannot be read for any reason but its absence; it arrived
+            without an execute bit and the record gives no mode for it, so its mode as installed is
+            unknown; or it is executable but this machine cannot execute it (a mount without exec,
+            or any other refusal): never the tree's doing.
     """
     try:
         info = os.stat(program)
