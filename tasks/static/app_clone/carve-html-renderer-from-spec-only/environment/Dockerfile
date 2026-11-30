@@ -23,7 +23,7 @@ RUN printf 'Acquire::Retries "8";\nAcquire::http::Timeout "60";\nAcquire::https:
     fi \
     && retry sh -c 'apt-get update && apt-get install -y --no-install-recommends \
         python3 python3-venv python-is-python3 golang-go rustc cargo gcc libc6-dev \
-        ca-certificates curl git ripgrep jq xz-utils less procps util-linux' \
+        libc6 libgcc-s1 libstdc++6 ca-certificates curl git ripgrep jq xz-utils less procps util-linux' \
     && rm -rf /var/lib/apt/lists/*
 RUN useradd --uid 10001 --create-home dev
 COPY spec/ /app/spec/

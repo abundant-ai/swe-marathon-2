@@ -2983,13 +2983,17 @@ def test_the_verifier_records_in_a_builder_stage_and_keeps_only_the_answers():
     for tool in ("python3", "golang-go", "rustc", "cargo"):
         assert tool in agent, tool
     # The grader carries Python and its own tools, not the compilers (v9: its build fetched 225 MB
-    # from the snapshot, most of it the toolchains, and failed on the slow service).
+    # from the snapshot, most of it the toolchains, and failed on the slow service). It reads only
+    # the main component, so python3-venv (universe) is not there; a venv made here still runs.
     assert (
-        "python3 python3-venv python-is-python3 ca-certificates procps util-linux"
+        "python3 python-is-python3 libc6 libgcc-s1 libstdc++6 ca-certificates procps util-linux"
         in final
     )
-    for tool in ("golang-go", "rustc", "cargo", "gcc"):
-        assert tool not in final, tool
+    # Both images name the C runtime, so each takes the snapshot's version of it.
+    assert "libc6 libgcc-s1 libstdc++6" in agent
+    assert "python3-venv" not in final
+    for tool in ("golang-go", "rustc", "cargo", "gcc", "libc6-dev"):
+        assert not re.search(rf"(?<![\w-]){re.escape(tool)}(?![\w-])", final), tool
     assert "git clone" not in agent + verifier and "npm" not in agent + verifier
 
 

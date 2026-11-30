@@ -8,7 +8,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 # Each fetch is retried and timed out (apt's own retries), and each update and install is tried
 # up to four times a minute or more apart, so a slow or briefly failing archive delays the build
 # instead of failing it; every attempt reads the same dated snapshot.
-# Only Python and the tools below are needed here: the main component of the release and updates pockets.
+# Only Python is needed here, from the main component of the release and updates pockets.
 ARG APT_SNAPSHOT=20261128T000000Z
 RUN printf 'Acquire::Retries "8";\nAcquire::http::Timeout "60";\nAcquire::https::Timeout "60";\n' \
         > /etc/apt/apt.conf.d/80-retries \
@@ -25,6 +25,8 @@ RUN printf 'Acquire::Retries "8";\nAcquire::http::Timeout "60";\nAcquire::https:
     fi \
     && sed -i -E -e "s/^Components: .*/Components: main/" -e "s/^Suites: noble noble-updates noble-backports$/Suites: noble noble-updates/" \
         /etc/apt/sources.list.d/ubuntu.sources \
+    && [ "$(grep -c '^Components: main$' /etc/apt/sources.list.d/ubuntu.sources)" = 2 ] \
+    && ! grep -q 'noble-backports' /etc/apt/sources.list.d/ubuntu.sources \
     && retry sh -c 'apt-get update && apt-get install -y --no-install-recommends python3 ca-certificates' \
     && rm -rf /var/lib/apt/lists/*
 COPY original/ /original/
@@ -50,7 +52,8 @@ ENV DEBIAN_FRONTEND=noninteractive PYTHONDONTWRITEBYTECODE=1 LC_ALL=C.UTF-8 LANG
 # Each fetch is retried and timed out (apt's own retries), and each update and install is tried
 # up to four times a minute or more apart, so a slow or briefly failing archive delays the build
 # instead of failing it; every attempt reads the same dated snapshot.
-# Only Python and the tools below are needed here: the main component of the release and updates pockets.
+# Only Python, the C runtime and the tools below are needed here, from the main component of
+# the release and updates pockets; the C runtime is named so it takes the snapshot's version.
 ARG APT_SNAPSHOT=20261128T000000Z
 RUN printf 'Acquire::Retries "8";\nAcquire::http::Timeout "60";\nAcquire::https::Timeout "60";\n' \
         > /etc/apt/apt.conf.d/80-retries \
@@ -67,8 +70,10 @@ RUN printf 'Acquire::Retries "8";\nAcquire::http::Timeout "60";\nAcquire::https:
     fi \
     && sed -i -E -e "s/^Components: .*/Components: main/" -e "s/^Suites: noble noble-updates noble-backports$/Suites: noble noble-updates/" \
         /etc/apt/sources.list.d/ubuntu.sources \
+    && [ "$(grep -c '^Components: main$' /etc/apt/sources.list.d/ubuntu.sources)" = 2 ] \
+    && ! grep -q 'noble-backports' /etc/apt/sources.list.d/ubuntu.sources \
     && retry sh -c 'apt-get update && apt-get install -y --no-install-recommends \
-        python3 python3-venv python-is-python3 ca-certificates procps util-linux' \
+        python3 python-is-python3 libc6 libgcc-s1 libstdc++6 ca-certificates procps util-linux' \
     && rm -rf /var/lib/apt/lists/*
 COPY test.sh verify.py /tests/
 COPY verifier/ /tests/verifier/
