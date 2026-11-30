@@ -510,10 +510,8 @@ a variable the caller names".
 
 ### No macro-in-macro
 
-A macro body may not contain a call to another macro. A `def cedar` body that
-calls another macro fails with "in `def cedar` body: macro-in-macro is not
-supported"; the temporal equivalent is "in `def temporal` body: macro-in-macro
-is not supported".
+A `def temporal` body may not contain a call to another macro: it fails with "in
+`def temporal` body: macro-in-macro is not supported".
 
 This is distinct from nesting a call as a call-site *argument*, which is allowed:
 `semverGT(semver(2, 1, 1), semver(2, 1, 0))` works because the arguments are
@@ -530,9 +528,7 @@ be substituted, and even a self-contained block would be re-evaluated per call
 site.
 
 An information-provider invocation (`Provider::Name(args)…`) is a *namespaced
-Cedar call*, not a block, so it is subject to the macro-in-macro rule above: a
-provider call inside a `def cedar` body fails with "macro-in-macro is not
-supported" — lift it to the call site. (There is no `guardrails { … }` to reject
+Cedar call*, not a block. (There is no `guardrails { … }` to reject
 in a macro body: `guardrails` is a clause tag, not an expression form. See
 [Information providers](05-information-providers.md).)
 

@@ -1,10 +1,13 @@
 """Gate: every message the shipped guide quotes as what the build prints is one the build prints.
 
-A quote counts as a message when it stands in double quotes or ``…`` in a sentence that says a
-command fails, errors, rejects, reports, warns or surfaces something. Placeholders in it (`…`,
-`<name>`, `{x}`, a backquoted name such as `fn` or `Ns::Fn`) match any text. The quote passes when
-some recorded answer of the release build holds it, or when `quoted_unreachable.json` lists it
-with the reason no case can hold it. Anything else is printed and fails the gate.
+A quote counts as a message when it stands in double quotes, in ``…``, or in a single-backtick
+span that reads as text (words, not code), in a sentence that says a command fails, errors,
+rejects, denies, reports, warns or surfaces something, or gives what you get otherwise.
+Placeholders in it match any text: `…`, `<name>`, `{x}`, and a backquoted single token such as
+`fn`, `Ns::Fn` or `?x`. A backquoted span with a space in it, such as `def cedar`, stays literal.
+The quote passes when some recorded answer of the release build holds it, or when
+`quoted_unreachable.json` lists it with the reason no case can hold it. Anything else is printed
+and fails the gate.
 
 Usage: python3 -I quoted_messages.py --docs DOCS --gold REF.json [--allow quoted_unreachable.json]
 """
@@ -19,7 +22,7 @@ from pathlib import Path
 
 CONTEXT = re.compile(
     r"\b(fails?|failing|errors?|rejects?|rejected|reports?|reported|warns?|warning|surfaces? as|"
-    r"message|prints?|says|reads)\b",
+    r"message|prints?|says|reads|denies|diagnostic|otherwise|violations?|you get|so does)\b",
     re.IGNORECASE,
 )
 
@@ -36,8 +39,11 @@ def quotes(s: str) -> list[str]:
             if close == -1:
                 i = j
                 continue
-            if opened is None and j - i == 2 and s[j : j + 1].isalpha():
-                out.append(s[j:close])
+            span = s[j:close]
+            doubled = j - i == 2 and span[:1].isalpha()
+            textual = j - i == 1 and TEXTUAL.match(span) is not None
+            if opened is None and (doubled or textual):
+                out.append(span)
             i = close + (j - i)
             continue
         if s[i] == '"':
@@ -50,7 +56,9 @@ def quotes(s: str) -> list[str]:
     return [q.strip() for q in out if 12 <= len(q.strip()) <= 240]
 
 
-HOLE = re.compile(r"`[^`]*`|<[^>]*>|\{[^}]*\}|…|\.\.\.")
+# A single-backtick span read as a message: words with spaces, no code punctuation.
+TEXTUAL = re.compile(r"^[A-Za-z][A-Za-z0-9 ,'`.:_-]*\s[A-Za-z0-9 ,'`.:_-]{8,}$")
+HOLE = re.compile(r"`[^`\s]*`|<[^>]*>|\{[^}]*\}|…|\.\.\.")
 
 
 def sentences(text: str):
@@ -62,6 +70,7 @@ def sentences(text: str):
 
 
 def pattern(quote: str) -> re.Pattern:
+    quote = re.sub(r"\s*(…|\.\.\.)\s*[;,.]?", "…", quote)
     parts, last = [], 0
     for m in HOLE.finditer(quote):
         parts.append(re.escape(quote[last : m.start()]))

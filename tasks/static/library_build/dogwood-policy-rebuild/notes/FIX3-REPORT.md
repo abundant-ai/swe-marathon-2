@@ -305,6 +305,30 @@ There were nine independent passes (harbor-lh `ops/swe-marathon-v2/qa/dogwood/BR
 - **F-M7** (the reference clears the source detector by its staging stamp) stays known and
   accepted, as in FIX2-REPORT section 6.
 
+**Round 3b's re-checks** (`BRIEF-R3B.md`; R3B-01 docs, R3B-02 hygiene and format):
+- **R3B-01:** CONCERN, no must-fix. N1, N2 and S1 are resolved, and nothing graded was lost. Its
+  should-fixes are now done:
+  - **F1, three more stated behaviours with no case,** narrowed out of the guide as N2 was:
+    - macro-in-macro is stated for `def temporal` only;
+    - the enum-bearing wrong-shape outputs are no longer named;
+    - a `scriptFile` provider is stated only for `validate` and `lower`.
+    Coverage's ids follow: `restr:06:no-macro-in-macro` is anchored to the `def temporal`
+    message, `feat:10:scriptfile-unresolved` keeps only bundles that really carry a
+    `scriptFile`, and `feat:10:enum-fail-closed-shape` goes with its statement. That leaves 468
+    ids.
+  - **F2, the gate's gaps.** `quoted_messages.py` now also reads single-backtick message spans
+    and widens its sentence words. It keeps a backquoted span with a space (`def cedar`) literal,
+    and lets " …" absorb its spacing.
+  - It then found one more N1-class quote: chapter 10's "provider is not present in the provider
+    declarations", which the build prints with the provider's name. That is corrected (359
+    edits).
+  - On the shipped guide the gate reads 49 held, 24 listed (each with its reason) and 0 unmatched.
+    Its output is kept with the other gates, and the README names it.
+  - **F3:** the final bytes are reviewed as a delta by R3B-03.
+- **R3B-02:** CONCERN, no must-fix, HYGIENE VERDICT: CLEAN on `d78e23aed9f7`. Its "no
+  exact-source image build yet" is the validation run below. R3-09's minors are now accounted
+  for (above).
+
 **Deferred, with the reason** (should-fixes and minors left for the owner's word or a later
 version):
 - **R3-01 F1, F3 and F4.** The session bound's handling of one-look sessions, the observer's

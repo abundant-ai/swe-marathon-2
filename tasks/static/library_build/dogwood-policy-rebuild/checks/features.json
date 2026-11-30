@@ -7918,9 +7918,9 @@
     "doc": {
       "file": "guide/06-macros.md",
       "heading": "No macro-in-macro",
-      "quote": "A macro body may not contain a call to another macro. A `def cedar` body that"
+      "quote": "A `def temporal` body may not contain a call to another macro"
     },
-    "summary": "A macro body may not call another macro (nesting a call as an argument is fine).",
+    "summary": "A `def temporal` body may not call another macro (nesting a call as an argument is fine).",
     "family": "M",
     "routes": [
       "replay",
@@ -7936,7 +7936,7 @@
       {
         "error": {
           "command": "check-parse",
-          "message_substring": "macro-in-macro is not supported",
+          "message_substring": "in `def temporal` body: macro-in-macro is not supported",
           "source": "dogwood-language/src/macros/mod.rs:342"
         }
       }
@@ -10583,37 +10583,6 @@
     "unchecked": false
   },
   {
-    "id": "feat:10:enum-fail-closed-shape",
-    "kind": "feature",
-    "doc": {
-      "file": "guide/10-provider-schema.md",
-      "heading": "Enum-typed values",
-      "quote": "`UNKNOWN` is not a member of `GuardDuty::Severity` ``. So does an output of the wrong"
-    },
-    "summary": "An enum-bearing output of the wrong shape (bare string for a record, missing required enum field) denies.",
-    "family": "P",
-    "routes": [
-      "replay"
-    ],
-    "detect": [
-      {
-        "schema_regex": "\\\"entityType\\\""
-      },
-      {
-        "gen_tag": "providers:script_wrong_output"
-      }
-    ],
-    "nearmiss": null,
-    "semantic": true,
-    "mutant": {
-      "crate": "dogwood-language",
-      "file": "src/extension/provider/eval.rs",
-      "function": "coerce_to_declared",
-      "idea": "accept a non-record value for a record type"
-    },
-    "unchecked": false
-  },
-  {
     "id": "feat:10:enum-only-when-used",
     "kind": "feature",
     "doc": {
@@ -11757,7 +11726,7 @@
       "heading": "`scriptFile` and the command line",
       "quote": "The command line reads `--providers` as text, so it never resolves a"
     },
-    "summary": "The CLI reads --providers as text and never resolves scriptFile: validate and lower work, replay fails each evaluation of such a provider (`rhai implementation has no script`).",
+    "summary": "The CLI reads --providers as text and never resolves scriptFile; validate and lower still work on such a declaration.",
     "family": "P",
     "routes": [
       "replay",
@@ -11767,16 +11736,6 @@
     "detect": [
       {
         "schema_regex": "\\\"scriptFile\\\""
-      },
-      {
-        "gen_tag": "providers:script_file"
-      },
-      {
-        "error": {
-          "command": "replay",
-          "message_substring": "rhai implementation has no script",
-          "source": "dogwood-language/src/extension/provider/eval.rs:258"
-        }
       }
     ],
     "nearmiss": null,

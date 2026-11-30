@@ -14,5 +14,13 @@
   "the number of Transfer requests within the last 1 hour": "an `explain` phrase given as an example of a rewrite (chapter 12), not a finding message; X's graded answers hold the phrase forms",
   "a Transfer request with amount > 100": "an `explain` phrase given as an example of a rewrite (chapter 12), not a finding message; X's graded answers hold the phrase forms",
   "denied by policy": "prose in quotes, not a message the build prints",
-  "denied because something broke": "prose in quotes, not a message the build prints"
+  "denied because something broke": "prose in quotes, not a message the build prints",
+  "has tool-approval": "a Cedar expression in a code span, not a message",
+  "tool - approval": "a Cedar expression in a code span, not a message",
+  "provider `…`.threatSeverity: `UNKNOWN` is not a member of `GuardDuty::Severity`": "an instance of a graded template with the example's names; fx046 holds it as `provider `Risk::Score`.level: `MEDIUM` is not a member of `Risk::Level``",
+  "expects N argument(s) but got M.": "a template with numeric placeholders N and M; 8 graded answers hold it (e.g. `expects 3 argument(s) but got 2`)",
+  "dogwood schema mcp": "a command line in a code span, not a message",
+  "dogwood schema --help": "a command line in a code span, not a message",
+  "dogwood schema event --help": "a command line in a code span, not a message",
+  "dogwood --version": "a command line in a code span, not a message"
 }

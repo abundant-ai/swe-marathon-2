@@ -227,6 +227,11 @@ It also checks the other direction (fix round 1):
 - every error, warning and fail-closed message in a graded answer holds a stated id's message;
 - every graded JSON key is named in the guide.
 
+`checks/quoted_messages.py` (QA round 3) checks that every message the guide quotes as the
+build's output is one the build prints. It matches each quoted span in an output sentence against
+the recorded answers, and lists each exception with its reason in `checks/quoted_unreachable.json`.
+On the shipped guide 49 are held by answers, 24 are listed and none is unmatched.
+
 Two ids need fewer than 3 cases, with their reasons recorded: the version flag (one per spelling)
 and signed timestamps.
 

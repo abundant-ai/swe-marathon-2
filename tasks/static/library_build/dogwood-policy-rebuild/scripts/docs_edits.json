@@ -2218,5 +2218,54 @@
   "old": "A `?p` or `$t` that survives expansion outside any macro body is rejected,\nbecause there is nothing to substitute it. Writing `?something` in a policy that\nis not inside a macro body fails with \"stray macro parameter reference\n`?something` outside a macro body\"; a top-level `$t` in a `for`-binder fails with\n\"stray macro binder reference `$t`\". (`?principal` and `?resource` in\n",
   "new": "A `?p` that survives expansion outside any macro body is rejected, because there\nis nothing to substitute it. Writing `?something` in a policy that is not inside a\nmacro body fails with \"stray macro parameter reference `?something` outside a\nmacro body\". (`?principal` and `?resource` in\n",
   "count": 1
+ },
+ {
+  "op": "replace",
+  "file": "guide/06-macros.md",
+  "old": "A macro body may not contain a call to another macro. A `def cedar` body that\ncalls another macro fails with \"in `def cedar` body: macro-in-macro is not\nsupported\"; the temporal equivalent is \"in `def temporal` body: macro-in-macro\nis not supported\".\n",
+  "new": "A `def temporal` body may not contain a call to another macro: it fails with \"in\n`def temporal` body: macro-in-macro is not supported\".\n",
+  "count": 1
+ },
+ {
+  "op": "replace",
+  "file": "guide/06-macros.md",
+  "old": "Cedar call*, not a block, so it is subject to the macro-in-macro rule above: a\nprovider call inside a `def cedar` body fails with \"macro-in-macro is not\nsupported\" — lift it to the call site. (There is no",
+  "new": "Cedar call*, not a block. (There is no",
+  "count": 1
+ },
+ {
+  "op": "replace",
+  "file": "guide/10-provider-schema.md",
+  "old": "So does an output of the wrong\n  shape: a bare `\"HIGH\"` instead of the declared record (`expected a record, got a\n  string`), or a record missing a required enum field (``missing required field\n  `threatSeverity` ``). An output",
+  "new": "So does an output of the wrong\n  shape: a bare `\"HIGH\"` instead of the declared record, or a record missing a\n  required enum field. An output",
+  "count": 1
+ },
+ {
+  "op": "replace",
+  "file": "guide/10-provider-schema.md",
+  "old": "`validate`\nand `lower` still work, but evaluating such a provider at authorize time fails\nwith an error telling you the `scriptFile` reference was never resolved. Rule of\nthumb:",
+  "new": "`validate`\nand `lower` still work, since they do not evaluate providers. Rule of thumb:",
+  "count": 1
+ },
+ {
+  "op": "replace",
+  "file": "guide/12-cli.md",
+  "old": "`validate` and `lower` still work (they don't evaluate providers), but\n`replay` fails at every provider evaluation, with an error saying that the rhai\nimplementation has no script. When",
+  "new": "`validate` and `lower` still work (they don't evaluate providers). When",
+  "count": 1
+ },
+ {
+  "op": "replace",
+  "file": "guide/10-provider-schema.md",
+  "old": "So does an output of the wrong\n  shape: a bare `\"HIGH\"` instead of the declared record, or a record missing a\n  required enum field. An output of any other declared type is checked against it\n  too: one that is not a value of its declared type denies the request, with a\n  `nonconforming provider output: …` diagnostic.",
+  "new": "An output of any other\n  declared type is checked against it too: one that is not a value of its declared\n  type denies the request, with a `nonconforming provider output: …` diagnostic.",
+  "count": 1
+ },
+ {
+  "op": "replace",
+  "file": "guide/10-provider-schema.md",
+  "old": "   get \"provider is not present in the provider declarations.\"\n",
+  "new": "   get \"provider `Ns::Fn` is not present in the provider declarations\".\n",
+  "count": 1
  }
 ]

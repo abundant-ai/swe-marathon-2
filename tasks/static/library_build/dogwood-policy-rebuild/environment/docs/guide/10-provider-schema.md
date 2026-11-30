@@ -85,12 +85,9 @@ when { GuardDuty::ThreatDetector([context.input.prompt]).threatSeverity == Guard
   with a plain string, or an ordering comparison is rejected.
 - **Fail closed at runtime:** the implementation returns the bare id (`"HIGH"`). An id
   outside the list denies the request, with the diagnostic ``provider `…`.threatSeverity:
-  `UNKNOWN` is not a member of `GuardDuty::Severity` ``. So does an output of the wrong
-  shape: a bare `"HIGH"` instead of the declared record (`expected a record, got a
-  string`), or a record missing a required enum field (``missing required field
-  `threatSeverity` ``). An output of any other declared type is checked against it
-  too: one that is not a value of its declared type denies the request, with a
-  `nonconforming provider output: …` diagnostic.
+  `UNKNOWN` is not a member of `GuardDuty::Severity` ``. An output of any other
+  declared type is checked against it too: one that is not a value of its declared
+  type denies the request, with a `nonconforming provider output: …` diagnostic.
 - **Only what's used:** an enum is added to the schema only when the policy set calls a
   provider that uses it.
 - **Not the action schema's enums:** an output can't use an enum declared in the action
@@ -171,9 +168,7 @@ points `"scriptFile": "filter.rhai"` at an external script), and in the
 
 The command line reads `--providers` as text, so it never resolves a
 `scriptFile` reference: the declaration's inline `script` stays unset. `validate`
-and `lower` still work, but evaluating such a provider at authorize time fails
-with an error telling you the `scriptFile` reference was never resolved. Rule of
-thumb: when a provider will
+and `lower` still work, since they do not evaluate providers. Rule of thumb: when a provider will
 be evaluated through `dogwood replay`, put its Rhai inline under
 `implementation.script` (see [The command line](12-cli.md)).
 
@@ -230,7 +225,7 @@ When Dogwood validates a policy against its declarations, it checks each provide
 invocation:
 
 1. The invocation's name (`Ns::Fn`) must be present in `availableProviders`, or you
-   get "provider is not present in the provider declarations."
+   get "provider `Ns::Fn` is not present in the provider declarations".
 2. The argument **count** must equal the declared `argumentTypes` length, or you get
    "expects N argument(s) but got M."
 3. Each **directly-typed** argument's kind must match the declared `paramType`:

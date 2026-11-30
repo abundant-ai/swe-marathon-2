@@ -129,9 +129,7 @@ wants.
 **`script`** (source as a JSON string) or **`scriptFile`** (a path to an
 external `.rhai`, resolved relative to the declarations file). The CLI reads
 `--providers` **as text**, so a `scriptFile` reference is never resolved:
-`validate` and `lower` still work (they don't evaluate providers), but
-`replay` fails at every provider evaluation, with an error saying that the rhai
-implementation has no script. When a bundle will be driven through the CLI, put the Rhai inline
+`validate` and `lower` still work (they don't evaluate providers). When a bundle will be driven through the CLI, put the Rhai inline
 under `implementation.script` — every runnable bundle in
 [`examples/`](../examples/) does exactly this. (An `implementation`-less,
 interface-only declaration validates and lowers through the CLI too, but
