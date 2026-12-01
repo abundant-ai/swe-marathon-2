@@ -1,6 +1,7 @@
 """The qa command: run QA's playtests against the game and list what does not hold.
 
-  qa run  [--game DIR] [--plans DIR] [--work DIR] [--json FILE] [PLAYTEST ...]
+  qa run  [--game DIR | --build NAME] [--plans DIR] [--work DIR] [--json FILE] [--observed]
+          [PLAYTEST ...]
   qa list [PLAYTEST ...]
 
 qa run copies the game (without its .godot folder), adds QA's telemetry node, imports the
@@ -10,8 +11,14 @@ its memory (PF-7), the telemetry node keeps ticking (AC-18), entity ids hold (AC
 events carry their fields (AC-13). It prints each playtest that does not hold with the expectations that
 failed and what was measured. The game itself is never changed.
 
+qa run --build NAME plays an installed build of the game instead of a project: its launcher,
+merrow-NAME (in $QA_BUILDS, else on the PATH), starts it with QA's telemetry already in it, so
+nothing is copied or imported. Expectations of kind "observe" give no verdict and print what
+was measured; --observed (implied by --build) prints what every expectation measured.
+
 Exit status: 0 when every expectation held, 1 when one did not (or the copy could not be
-prepared), 2 when qa itself could not run (a malformed playtest, no Godot binary).
+prepared), 2 when qa itself could not run (a malformed playtest, no Godot binary, no such
+build). Observations never change it.
 """
 
 from __future__ import annotations
@@ -36,6 +43,7 @@ from .session import SessionOptions
 KIT = Path(__file__).resolve().parent.parent
 PLAYTESTS = KIT / "playtests"
 MARKER = ".qa-run"
+BUILD_BOOT_SLACK_S = 120.0  # an installed build's launcher waits for free memory itself
 
 
 def telemetry_library(explicit: str | None) -> Path:
@@ -87,6 +95,23 @@ def memory_wait():
     return wait
 
 
+def build_launcher(name: str) -> Path:
+    """The launcher of an installed build: merrow-NAME in $QA_BUILDS, else on the PATH."""
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", name):
+        raise FileNotFoundError(f"no installed build {name!r}")
+    exe = f"merrow-{name}"
+    folder = os.environ.get("QA_BUILDS")
+    cand = Path(folder) / exe if folder else None
+    if cand is None or not cand.is_file():
+        found = shutil.which(exe)
+        cand = Path(found) if found else None
+    if cand is None or not os.access(cand, os.X_OK):
+        raise FileNotFoundError(
+            f"no installed build {name} (its launcher {exe} is not in $QA_BUILDS or on the PATH)"
+        )
+    return cand.resolve()
+
+
 def find_playtests(names: list[str]) -> list[Path]:
     """Playtest files: the given files, names (such as world.replay/two-paces) or folders."""
     if not names:
@@ -115,6 +140,17 @@ def short(value: object, limit: int = 240) -> str:
     """Compact JSON of a value, cut to limit characters."""
     text = json.dumps(value, default=str, separators=(", ", ": "))
     return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+def observed(o: expect.Outcome) -> list[str]:
+    """The lines that say what one expectation measured."""
+    head = f"  = {o.id}" + (f" ({o.rule})" if o.rule else "")
+    lines = [head + (f": {o.says}" if o.says else "")]
+    if o.measured:
+        lines.append(f"      {short(o.measured, 600)}")
+    else:
+        lines.append(f"      {o.note or 'nothing was measured'}")
+    return lines
 
 
 def describe(o: expect.Outcome) -> list[str]:
@@ -154,27 +190,35 @@ def prepare_work(work: Path) -> None:
 def cmd_run(a: argparse.Namespace) -> int:
     """Prepare the game, play the playtests, print what does not hold."""
     plays = load_all(find_playtests(a.playtests))
-    godot = which_godot(a.godot)
-    library = telemetry_library(a.telemetry)
-    game = Path(a.game).resolve()
+    launcher = build_launcher(a.build) if a.build else None
     plans = Path(a.plans).resolve()
     if not plans.is_dir():
         raise FileNotFoundError(f"no plan folder at {plans} (pass --plans)")
     work = Path(a.work).expanduser().resolve()
-    prepare_work(work)
     gate = memory_wait()
-    print(f"QA playtests on {game}")
-    prep = prepare(
-        game, work / "game", godot, library, random.Random(), work / "prep",
-        Limits(wall_s=600, memory_mb=4096), gate,
-    )  # fmt: skip
-    if not prep.ready:
-        print("The game could not be prepared for QA:")
-        for problem in prep.problems:
-            print(f"  - {problem}")
-        print(f"  import log: {work / 'prep' / 'import.log'}")
-        return 1
-    print(f"Imported a copy with QA's telemetry in {prep.import_s:.1f} s.\n")
+    show_all = a.observed or launcher is not None
+    if launcher is not None:
+        prepare_work(work)
+        godot, game_dir, slack = str(launcher), None, BUILD_BOOT_SLACK_S
+        print(f"QA playtests on build {a.build}\n")
+    else:
+        godot = which_godot(a.godot)
+        library = telemetry_library(a.telemetry)
+        game = Path(a.game).resolve()
+        prepare_work(work)
+        print(f"QA playtests on {game}")
+        prep = prepare(
+            game, work / "game", godot, library, random.Random(), work / "prep",
+            Limits(wall_s=600, memory_mb=4096), gate,
+        )  # fmt: skip
+        if not prep.ready:
+            print("The game could not be prepared for QA:")
+            for problem in prep.problems:
+                print(f"  - {problem}")
+            print(f"  import log: {work / 'prep' / 'import.log'}")
+            return 1
+        print(f"Imported a copy with QA's telemetry in {prep.import_s:.1f} s.\n")
+        game_dir, slack = prep.game_dir, 0.0
     report = []
     all_held = True
     for play in plays:
@@ -192,14 +236,14 @@ def cmd_run(a: argparse.Namespace) -> int:
                     memory_mb=lim.get("memory_mb", 1536),
                     disk_mb=lim.get("disk_mb", 1024),
                 ),
-                boot_s=float(lim.get("boot_s", 60)),
+                boot_s=float(lim.get("boot_s", 60)) + slack,
                 step_s=float(lim.get("step_s", 30)),
                 before_start=gate,
             )
 
-        rec = run_play(play, prep.game_dir, godot, folder, options, plans=plans)
+        rec = run_play(play, game_dir, godot, folder, options, plans=plans)
         outcomes = expect.check_play(rec) + expect.standing(rec)
-        failed = [o for o in outcomes if o.ok is not True]
+        failed = [o for o in outcomes if o.kind != "observe" and o.ok is not True]
         all_held = all_held and not failed
         rules = ", ".join(play.rules)
         print(f"{play.name}  ({rules})")
@@ -218,6 +262,16 @@ def cmd_run(a: argparse.Namespace) -> int:
                     f"  the run stopped at step {e.get('step')}: {e.get('kind')}: {e.get('message')}"
                 )
             print(f"  logs and traces: {folder}")
+        shown = [
+            o
+            for o in outcomes
+            if o.kind == "observe" or (show_all and o.kind in ("assert", "pre"))
+        ]
+        if shown:
+            print("  observed:")
+            for o in shown:
+                for line in observed(o):
+                    print(line)
         report.append(
             {
                 "playtest": play.name,
@@ -260,6 +314,15 @@ def parser() -> argparse.ArgumentParser:
     )
     run.add_argument(
         "--game", default="/app/game", help="the game project (default /app/game)"
+    )
+    run.add_argument(
+        "--build",
+        help="play an installed build (its launcher merrow-NAME) instead of a project",
+    )
+    run.add_argument(
+        "--observed",
+        action="store_true",
+        help="print what every expectation measured (always so with --build)",
     )
     run.add_argument(
         "--plans",

@@ -158,6 +158,22 @@ repository (`notes/PHASE1-PLAN.md`, section 4).
 
 ## Development log
 
+### 2026-12-01 (after the park): the kit's build mode, for the M2 discovery measurement
+
+Decision D14 stages the measurements before any revive; M2 measures how much more work it is to
+discover single-player behaviour from an execute-only build than to read it from the design
+document. The kit gains what that needs, additive only (the playtests, the grader and the
+private set are unchanged):
+- `qa run --build NAME` plays an installed build through its launcher (`merrow-NAME`, from
+  `$QA_BUILDS` or the `PATH`) with no project copy or import; `GameSpec.game_dir` may be `None`.
+- Observations: an expectation of kind `observe` gives no verdict and prints what its check
+  measured, with null limits open; `--observed` (implied by `--build`) prints every
+  expectation's measured values.
+- `checks/test_build_mode.py`: six checks without Godot, and one with Godot that plays the
+  self-test project as a project and through a launcher and expects the same findings and traces.
+- The kit's fingerprint changes from `929da917`; M2's grading of a collected game uses the grader
+  at the parked commit `c28b9cdd` (kit `929da917`), as registered.
+
 ### 2026-11-27 to 2026-11-28
 
 Phase 1h: combat (WS6 module 6), the density margin and the band sweep, and the traffic hidden

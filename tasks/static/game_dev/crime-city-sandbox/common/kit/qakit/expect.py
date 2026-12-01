@@ -6,10 +6,11 @@ A play's "expect" list names checks with explicit arguments:
      "says": "every command gets an answer of the contract's form"}
 
 "rule" names the design document's rule and "says" what the expectation means in a
-sentence; both are optional. "kind" is "assert" (the default) or "pre" (a precondition:
+sentence; both are optional. "kind" is "assert" (the default), "pre" (a precondition:
 the situation the play sets up; when it does not hold, the play's other expectations say
-nothing useful). Every check returns whether it held and the values it measured, so a
-failure says why.
+nothing useful) or "observe" (no verdict: the check reports what it measured, with the
+arguments left null open, see opened()). Every check returns whether it held and the
+values it measured, so a failure says why.
 
 Besides a play's own expectations, every run is held to the standing ones in
 standing(): the process stayed up and answered, the telemetry node was left alone,
@@ -88,6 +89,32 @@ class Outcome:
 
 
 Result = tuple[bool | None, dict, str]
+
+
+def opened(value: object) -> object:
+    """An "observe" expectation's arguments with its open values filled in.
+
+    An observation leaves out the values the build itself decides: a null under a key
+    starting with "min" is no lower limit, one under "max" (or a "tol" key) no upper limit;
+    any other null stays null. The check then measures as usual and its verdict is not
+    used: what it measured is the observation.
+    """
+    if isinstance(value, dict):
+        out = {}
+        for k, v in value.items():
+            if v is None and isinstance(k, str):
+                if k.startswith("min"):
+                    out[k] = -math.inf
+                elif k.startswith("max") or k == "tol" or k.endswith("_tol"):
+                    out[k] = math.inf
+                else:
+                    out[k] = None
+            else:
+                out[k] = opened(v)
+        return out
+    if isinstance(value, list):
+        return [opened(v) for v in value]
+    return value
 
 
 def state_of(frame: dict | None) -> dict:
@@ -3193,9 +3220,13 @@ def check_play(rec: PlayRecord) -> list[Outcome]:
             continue
         try:
             args = shared(e.get("args") or {}, rec.play.raw.get("shared") or {})
+            if kind == "observe":
+                args = opened(args)
             ok, measured, note = fn(rec, args)
         except (KeyError, TypeError, ValueError, IndexError) as exc:
             ok, measured, note = None, {}, f"could not be measured: {exc!r}"
+        if kind == "observe":
+            note = "" if measured else (note or "nothing was measured")
         out.append(
             Outcome(e["id"], e["check"], kind, w, ok, measured, note, rule, says)
         )

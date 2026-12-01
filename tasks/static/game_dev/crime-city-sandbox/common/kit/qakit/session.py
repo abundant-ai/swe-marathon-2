@@ -55,14 +55,16 @@ class GameSpec:
     """What to run.
 
     Attributes:
-        game_dir: A prepared project (telemetry inserted, imported).
+        game_dir: A prepared project (telemetry inserted, imported), or None for an
+            installed build: godot is then the build's launcher, which brings its own
+            game and QA's telemetry, and no --path is passed.
         args: Arguments after "--" (the game's own command line, such as --role=solo).
-        godot: Absolute path of the Godot binary.
+        godot: Absolute path of the Godot binary (or of an installed build's launcher).
         mode: "lockstep" or "realtime".
         engine_args: Extra engine arguments placed before --path.
     """
 
-    game_dir: Path
+    game_dir: Path | None
     args: tuple[str, ...]
     godot: str
     mode: str = "lockstep"
@@ -138,13 +140,16 @@ def engine_argv(spec: GameSpec) -> list[str]:
         spec: What to run.
 
     Returns:
-        [godot, --headless, (--fixed-fps 60 in lockstep), engine args, --path, dir, --, args].
+        [godot, --headless, (--fixed-fps 60 in lockstep), engine args, --path, dir, --, args];
+        for an installed build (no game_dir) the same without --path and its folder.
     """
     argv = [spec.godot, "--headless"]
     if spec.mode == "lockstep":
         argv += ["--fixed-fps", str(LOCKSTEP_FPS)]
     argv += list(spec.engine_args)
-    argv += ["--path", str(Path(spec.game_dir).resolve()), "--", *spec.args]
+    if spec.game_dir is not None:
+        argv += ["--path", str(Path(spec.game_dir).resolve())]
+    argv += ["--", *spec.args]
     return argv
 
 
@@ -187,7 +192,7 @@ class _Base:
         self.proc = Proc(
             engine_argv(spec),
             game_env(opts.home, extra),
-            spec.game_dir,
+            spec.game_dir if spec.game_dir is not None else opts.home,
             opts.limits,
             opts.log_path,
             home=opts.home,

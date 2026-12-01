@@ -961,7 +961,7 @@ class _RealtimeRun:
 
 def run_play(
     play: Play,
-    game_dir: Path,
+    game_dir: Path | None,
     godot: str,
     work: Path,
     options: OptionsFactory,
@@ -972,8 +972,9 @@ def run_play(
 
     Args:
         play: The play.
-        game_dir: A prepared copy of the game (prepare.prepare).
-        godot: Absolute path of the Godot binary.
+        game_dir: A prepared copy of the game (prepare.prepare), or None to play an
+            installed build through its launcher (godot).
+        godot: Absolute path of the Godot binary, or of an installed build's launcher.
         work: Folder for this play's runs (home, saves, logs, traces); created.
         options: options(run_index, process_number, run_folder) -> SessionOptions for
             each game process (the caller decides limits, logs and the memory gate;

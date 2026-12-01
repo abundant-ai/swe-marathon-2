@@ -9,6 +9,8 @@ Use it while you build; it never changes your project.
     qa run                                  # every playtest, on /app/game
     qa run world.replay/two-paces           # one playtest, by name
     qa run --game /path/to/project          # another copy of the game
+    qa run --build NAME                     # an installed build of the game (see below)
+    qa run --observed                       # also print what every expectation measured
     qa list                                 # the playtests and the rules they exercise
 
 `qa run` copies the project (without its `.godot` folder), adds QA's telemetry node, imports the
@@ -19,6 +21,12 @@ measured. The copy, the game's output and a trace of every run stay in `~/.cache
 `--work DIR`), and `--json FILE` writes the same findings as JSON. `qa run` exits with 0 when
 every expectation held, 1 when one did not or the copy could not be prepared, and 2 when it could
 not run at all.
+
+`qa run --build NAME` plays an installed build of the game instead of a project: its
+launcher, `merrow-NAME`, starts the build with QA's telemetry already in it, so nothing is
+copied or imported. The launcher is looked for in `$QA_BUILDS`, then on the `PATH`. With
+`--build`, and with `--observed`, `qa run` prints under each playtest what every expectation
+measured, whether it held or not.
 
 Besides its own expectations, every playtest also expects that:
 - the game keeps running and answering (PF-8), within 1.5 GB of memory (PF-7);
@@ -101,7 +109,9 @@ A playtest is a JSON file (format `qa-play/1`) in `playtests/`. Every value in i
   - `restart`: kill the game and start it again with the same save folder;
 - `expect`: what must hold, each with the rule it comes from (`rule`) and what it means (`says`);
   one marked `"kind": "pre"` describes the situation the playtest sets up (when it does not hold,
-  the playtest's other expectations say little);
+  the playtest's other expectations say little); one marked `"kind": "observe"` holds nothing:
+  `qa run` prints what its check measured, and a limit left `null` in its arguments (a key
+  starting with `min` or `max`, or a `tol`) is open;
 - `shared`: values several expectations use, given once (a map of the streets around a
   junction, for example); an argument `{"$shared": name}` stands for one.
 
