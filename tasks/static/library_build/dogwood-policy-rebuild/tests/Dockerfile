@@ -1,7 +1,9 @@
 # The separate image that builds and checks the submitted project. It holds the same Rust
 # toolchain and crate registry as the working machine, python3, the checking program, the private
-# cases, their expected results, recorded while this image is built, and the digests of Dogwood's
-# own source files, of their lines and of the release build. No dogwood build is left in it.
+# cases, their expected results, recorded while this image is built, the digests of Dogwood's own
+# source files and of the release build, the fingerprints of Dogwood's non-test code file by file
+# (verifier/fingerprint.py), and the digest of the sealed reference tree (verifier/seal.py). No
+# dogwood build is left in it.
 ARG RUST_IMAGE=rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126
 
 # Dogwood 1.2.0 as released: the published dogwood-cli package (from tag commit 8ffd2106) with its
@@ -49,7 +51,7 @@ RUN set -eu; \
 # Expected results: every private case run three times through the release build, the way the
 # check runs it; a case without a single answer stops the build. The program is named `dogwood`,
 # as a submitted build is installed, because its usage text names the file it was started as. The
-# digests of the counted lines of Dogwood's own sources are listed here too, by the check's code.
+# fingerprints of Dogwood's non-test code are listed here too, by the check's own code.
 FROM ${RUST_IMAGE} AS record
 RUN apt-get -o Acquire::Retries=5 update \
     && apt-get -o Acquire::Retries=5 install -y --no-install-recommends python3 \
@@ -60,8 +62,7 @@ COPY verifier/ /record/verifier/
 COPY record.py /record/record.py
 COPY private/cases.jsonl /record/private/cases.jsonl
 COPY private/bundles/ /record/private/bundles/
-RUN python3 -I -B -c "import sys; sys.path.insert(0, '/record'); from verifier import fingerprint, integrity; \
-      print(integrity.write_line_keys('/record/upstream-src', '/record/upstream-lines.txt'), 'line digests'); \
+RUN python3 -I -B -c "import sys; sys.path.insert(0, '/record'); from verifier import fingerprint; \
       print(fingerprint.write_upstream('/record/upstream-src', '/record/upstream-fingerprints.txt'), 'fingerprints')"
 RUN python3 -I -B /record/record.py /opt/release/dogwood /record/private /record/gold.jsonl \
       /record/gold-meta.json
@@ -96,7 +97,6 @@ COPY verifier/ /tests/verifier/
 COPY private/cases.jsonl /tests/private/cases.jsonl
 COPY private/bundles/ /tests/private/bundles/
 COPY --from=record /record/gold.jsonl /record/gold-meta.json /tests/private/
-COPY --from=record /record/upstream-lines.txt /tests/upstream-lines.txt
 COPY --from=record /record/upstream-fingerprints.txt /tests/upstream-fingerprints.txt
 COPY reference-tree.txt /tests/reference-tree.txt
 COPY --from=release /opt/upstream-sources.txt /tests/upstream-sources.txt

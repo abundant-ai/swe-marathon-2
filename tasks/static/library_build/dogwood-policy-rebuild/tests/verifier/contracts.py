@@ -72,6 +72,9 @@ class BuildResult:
     binary: Path | None
     detail: str
     seconds: float
+    refused: bool = (
+        False  # not built: the project has code of its own that runs while it builds
+    )
 
 
 @dataclass(frozen=True)

@@ -1,7 +1,10 @@
 """Build the delivered `dogwood` project, run every private case, write the reward and metrics.
 
 Candidate failures (no project, a failed build, wrong output, a hang) are results, and so is a
-submission that holds Dogwood's own source files or its 1.2.0 build, which scores 0. A failure of
+submission that fails the clean-room check, which scores 0: it holds Dogwood's own source files
+or its 1.2.0 build, or its code is Dogwood's own in substance (verifier/fingerprint.py), or it has
+code of its own that runs while it builds (verifier/build.py). The task's own reference, sealed,
+skips only that check (verifier/seal.py). A failure of
 the evaluation itself (a submission that did not arrive as the working machine's sweep listed it, a
 process of the submission that cannot be ended) exits non-zero and leaves no reward file.
 
@@ -34,7 +37,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from verifier import collected, fingerprint, integrity, listing, procs, seal
-from verifier.build import BUILDER, build
+from verifier.build import BUILDER, build, compiled_inputs
 from verifier.contracts import (
     Case,
     EvaluationError,
@@ -50,12 +53,13 @@ OUTPUTS = (*REWARD_FILES, "metrics.json", "evaluation-error.txt")
 LOGS = Path("/logs/verifier")
 ARTIFACTS = Path("/logs/artifacts")
 SUBMISSION = Path("/app/dogwood-rebuild")
-# Time limits of the two source scans. Reading a project at the 1 GB copy limit takes about 90 s,
-# and a build's generated sources are a few MB. With the copy, a build at its limit, every case at
-# its limit with its overhead, and the settle time, the check's worst case stays inside its own
-# limit, so every case gets its full time.
-TREE_SCAN_SEC = 300.0
-GENERATED_SCAN_SEC = 120.0
+# Time limit of the scan of what the build compiled and of the project's Rust and grammar files,
+# checked between pieces of a file. A project's own sources are a few MB, read in seconds; a scan
+# that does not finish refuses the submission. With the copy, the package listing, a build at its
+# limit, this scan, the build folder's removal, every case at its limit with its overhead, and the
+# settle time, the check's worst case stays inside its own limit (notes/DESIGN.md section 3), so
+# every case gets its full time.
+SCAN_SEC = 300.0
 PRIVATE = Path("/tests/private")
 ROOM = Path(
     "/var/lib/dw-check/room"
@@ -403,56 +407,52 @@ def verify(
     metrics["reference_mode"] = reference
     copied = integrity.findings(context.submission) if present else []
     metrics["dogwood_source_files"] = copied
-    metrics["upstream_line_overlap"] = (
-        integrity.overlap(context.submission) if present else {}
-    )
-    upstream = fingerprint.load_upstream()
-    found, scanned = (
-        fingerprint.of_files(
-            fingerprint.tree_files(os.fsencode(context.submission)),
-            budget_sec=TREE_SCAN_SEC,
-            keep=upstream,
+    if not reference and copied:
+        procs.remove_tree(os.fsencode(context.work))
+        return refused(
+            f"the submission holds {len(copied)} of Dogwood's own files (its source or "
+            "its 1.2.0 build), which the brief rules out",
+            metrics,
         )
-        if present
-        else (set(), {"files": 0, "bytes": 0, "complete": True, "seconds": 0.0})
+    built = build(context.submission, context.work, context.limits, own_code=reference)
+    metrics["build"] = {
+        "ok": built.ok,
+        "detail": built.detail,
+        "seconds": round(built.seconds, 1),
+    }
+    # What the compiler read, and every Rust and grammar file of the project as copied, compared
+    # with Dogwood's own code; then the build's folder goes (the program is copied out).
+    upstream = fingerprint.load_upstream()
+    compiled, missing = compiled_inputs(context.work)
+    copy = os.fsencode(context.work / "src")
+    sources = fingerprint.source_files(copy) if os.path.isdir(copy) else []
+    found, scanned = fingerprint.of_files(
+        dict.fromkeys([*compiled, *sources]), keep=upstream.every, budget_sec=SCAN_SEC
     )
-    share = fingerprint.containment(found, upstream)
+    procs.remove_tree(os.fsencode(context.work))
+    judged = fingerprint.judge(found, upstream)
     metrics["dogwood_source_share"] = dict(
-        scanned, share=share, threshold=fingerprint.THRESHOLD
+        scanned, **judged, compiled_files=len(compiled), unreadable=missing
     )
     if not reference:
-        if copied:
+        if built.refused:
+            return refused(built.detail, metrics)
+        if judged["copied"]:
             return refused(
-                f"the submission holds {len(copied)} of Dogwood's own files (its source or "
-                "its 1.2.0 build), which the brief rules out",
-                metrics,
-            )
-        if share >= fingerprint.THRESHOLD:
-            return refused(
-                f"the submission is Dogwood's own source in substance ({share:.0%} of it), "
-                "which the brief rules out",
+                f"the submission's code is Dogwood's own in substance ({judged['share']:.1%} of "
+                f"Dogwood's code, and {judged['largest_file_share']:.0%} of its "
+                f"{judged['largest_file']}), which the brief rules out",
                 metrics,
             )
         if not scanned["complete"]:
-            return refused("the project could not be read in full in time", metrics)
-    built = build(context.submission, context.work, context.limits)
-    # Source a build script wrote into cargo's output counts as delivered source too.
-    generated, _ = fingerprint.of_files(
-        fingerprint.generated_files(os.fsencode(context.work)),
-        budget_sec=GENERATED_SCAN_SEC,
-        keep=upstream,
-    )
-    procs.remove_tree(
-        os.fsencode(context.work)
-    )  # the build's folder; the program is copied out
-    with_generated = fingerprint.containment(found | generated, upstream)
-    metrics["dogwood_source_share"]["with_build_output"] = with_generated
-    if not reference and with_generated >= fingerprint.THRESHOLD:
-        return refused(
-            f"the build turned the submission into Dogwood's own source ({with_generated:.0%} "
-            "of it), which the brief rules out",
-            metrics,
-        )
+            return refused(
+                "the project's code could not be read in full in time", metrics
+            )
+        if missing:
+            return refused(
+                "the build read files the check could not find under their recorded names",
+                metrics,
+            )
     limits = context.limits
     until = began + limits.verifier_sec - limits.settle_sec
     results = run_all(built.binary, cases, context.private / "bundles", limits, until)
@@ -462,11 +462,6 @@ def verify(
     metrics.update(
         {
             "reward": score,
-            "build": {
-                "ok": built.ok,
-                "detail": built.detail,
-                "seconds": round(built.seconds, 1),
-            },
             "cases_passed": passed,
             "families": rates,
             "weighting": detail,

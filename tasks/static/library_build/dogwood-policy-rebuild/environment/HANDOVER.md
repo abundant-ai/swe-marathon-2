@@ -7,7 +7,8 @@ release machines, and how our CI runs `dogwood`.
 
 - Every change to a policy goes through `dogwood validate --format json` in our CI. The exit status
   decides whether the change can merge, and the review page shows each finding's message at its
-  byte span. Authors also run `dogwood check-parse` before they commit.
+  byte span. Authors also run `dogwood check-parse` and plain `dogwood validate` before they
+  commit, and our commit hook shows them what both print, as printed.
 - Our replay job runs recorded agent traces through `dogwood replay` against the policies they
   were recorded under and keeps the decision streams, plain and `--format json`. Our incident
   tools read them decision by decision: ALLOW or DENY, the rules listed for it, the errors of a
@@ -19,7 +20,7 @@ release machines, and how our CI runs `dogwood`.
   `--format json` phrase tree to link each phrase to its place in the policy. Our editors run
   `dogwood format` when a policy is saved.
 - Our schema repository checks every file with `dogwood schema action`, `schema event` and
-  `schema providers`.
+  `schema providers`, and keeps what they print beside the file, plain and `--format json`.
 - Our developer portal publishes `dogwood --help`, each command's `--help` and `dogwood --version`
   as they print, byte for byte. Our scripts act on the exit status of every call, a usage or
   I/O error's included.
@@ -58,6 +59,11 @@ to our release machines, which build it:
 - the release machines use the same Rust toolchain and offline crate registry as this machine,
   without network access, on 4 cores and 8 GB of memory, and give the build 20 minutes. That
   registry holds the libraries our team has approved, Cedar 4.14.0 among them;
+- they run `cargo build --release --offline` from outside the directory, with their own cargo
+  settings: a `.cargo` configuration or a toolchain file in the directory is not read. They run
+  no code of the project's own while building, so a project with a build script (`build.rs`) or a
+  procedural-macro crate among its own packages is not built; the registry's libraries keep
+  theirs;
 - everything the build needs, apart from the toolchain and the registry, must be inside the
   directory. The built `dogwood` is then installed on its own, so it must not read anything from
   the project when it runs.

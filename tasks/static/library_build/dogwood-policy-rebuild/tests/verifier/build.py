@@ -11,13 +11,20 @@ reads anything of it.
 The build runs as `builder`, with no network, no read access to the private cases, its own
 limits, and in its own process group; when it ends or times out, every process of `builder` is
 ended, one that left the group included, and everything it left in the shared directories and
-its home is removed.
+its home is removed. Cargo starts outside the project (`--manifest-path`), so a `.cargo`
+configuration or toolchain file in the project is not read, and, except for the task's sealed
+reference (verifier/seal.py), a project with code of its own that runs while it builds (a build
+script or a procedural-macro crate of its own packages) is refused before it builds: such code
+could produce source no scan of the project sees. Registry crates keep theirs.
+
+The build's folder stays root's and outlives the build, so the check can read what the compiler
+read (`compiled_inputs`, from rustc's dependency files) before it removes the folder.
 """
 
 from __future__ import annotations
 
+import json
 import os
-import platform
 import resource
 import shutil
 import stat
@@ -42,14 +49,16 @@ from .procs import (
 )
 
 BUILDER = "builder"
+CARGO = "/usr/local/cargo/bin/cargo"
 CARGO_CONFIG = Path("/opt/build/cargo-config.toml")
 BUILD_LOG_CAP = 16 << 20
 BUILD_NPROC = 1024
 BUILD_FSIZE = 4 << 30
-HOST_TRIPLE = {
-    "x86_64": "x86_64-unknown-linux-gnu",
-    "aarch64": "aarch64-unknown-linux-gnu",
-}.get(platform.machine())
+METADATA_SEC = 120.0
+METADATA_CAP = 64 << 20
+DEPINFO_CAP = 64 << 20
+# Where the toolchain's and the registry's own sources are; the check does not read them.
+NOT_THE_PROJECT = (b"/usr/local/rustup/", b"/usr/local/cargo/", b"/opt/cargo-registry/")
 
 
 def _inside(root: bytes, link: bytes, target: bytes) -> bytes | None:
@@ -143,19 +152,96 @@ def _limits() -> None:
     )  # last: the score, the limits and the filter are set while still root
 
 
-def build(submission: Path, work: Path, limits: Limits) -> BuildResult:
+def build(
+    submission: Path, work: Path, limits: Limits, own_code: bool = False
+) -> BuildResult:
     """Build `submission` with `cargo build --release --offline`; never raises on a bad project.
+    With `own_code` False, a project whose own packages have a build script or a procedural macro
+    is refused (`refused` set) and not built.
 
     Once the build is over, its program is copied out, every process of `builder` is ended, and
-    everything it owns in the shared directories and its home (the build's own folder included)
-    is removed, so no run reads or writes what the build left there."""
+    everything it owns in the shared directories and its home is removed, so no run reads or
+    writes what the build left there. The build's folder, `work`, is the caller's to remove."""
     try:
-        return _build(submission, work, limits)
+        return _build(submission, work, limits, own_code)
     finally:
         clear_user(BUILDER, (*SHARED_DIRS, str(Path("~" + BUILDER).expanduser())))
 
 
-def _build(submission: Path, work: Path, limits: Limits) -> BuildResult:
+def _run_as_builder(
+    args: list[str], cwd: Path, env: dict, timeout: float, cap: int, stderr
+) -> tuple[subprocess.Popen, bytes, bool, bool, str | None]:
+    helper = Helper(*uid_gid(BUILDER))
+    proc = subprocess.Popen(
+        args,
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=stderr,
+        start_new_session=True,
+        preexec_fn=_limits,  # noqa: PLW1509 - the check is single-threaded
+    )
+    try:
+        out, timed_out, overflow, cut = capture(
+            proc, timeout, cap, uid=uid_gid(BUILDER)[0], watch="build"
+        )
+    finally:
+        end_group(proc)
+        left = end_user(BUILDER, helper)
+        helper.close()
+    if left:
+        raise EvaluationError(f"{left} task(s) of {BUILDER} could not be ended")
+    return proc, out, timed_out, overflow, cut
+
+
+def own_build_code(packages: list[dict]) -> list[str]:
+    """The project's own packages (those cargo reads from a path, not from the registry) that
+    have a build script or are procedural-macro crates."""
+    found = set()
+    for package in packages:
+        if package.get("source") is not None:
+            continue
+        for target in package.get("targets") or []:
+            if {"custom-build", "proc-macro"} & set(target.get("kind") or []):
+                found.add(str(package.get("name")))
+    return sorted(found)
+
+
+def _packages(manifest: Path, home: Path, env: dict) -> tuple[list[dict] | None, str]:
+    """`cargo metadata`'s packages of the project (no code of the project runs), or None and
+    why it could not list them."""
+    with tempfile.TemporaryFile() as errors:
+        proc, out, timed_out, overflow, cut = _run_as_builder(
+            [
+                CARGO,
+                "metadata",
+                "--format-version",
+                "1",
+                "--offline",
+                "--manifest-path",
+                str(manifest),
+            ],
+            home,
+            env,
+            METADATA_SEC,
+            METADATA_CAP,
+            errors,
+        )
+        errors.seek(0)
+        tail = errors.read(1 << 16).decode("utf-8", "replace").strip().splitlines()[-5:]
+    if timed_out or overflow or cut:
+        return None, "its packages could not be listed in time"
+    if proc.returncode != 0:
+        return None, " | ".join(tail) or "cargo metadata failed"
+    try:
+        packages = json.loads(out)["packages"]
+    except (ValueError, KeyError, TypeError):
+        return None, "cargo metadata printed no package list"
+    return packages, ""
+
+
+def _build(submission: Path, work: Path, limits: Limits, own_code: bool) -> BuildResult:
     start = time.monotonic()
     src = work / "src"
     home = work / "home"
@@ -173,7 +259,13 @@ def _build(submission: Path, work: Path, limits: Limits) -> BuildResult:
     cargo_home = home / ".cargo"
     cargo_home.mkdir(parents=True)
     shutil.copyfile(CARGO_CONFIG, cargo_home / "config.toml")
-    listing.chown_tree(os.fsencode(work), BUILDER)
+    target = work / "target"
+    target.mkdir()
+    # The build's folder stays root's, so it outlives the build's clean-up; what is in it is
+    # builder's.
+    work.chmod(0o755)
+    for part in (src, home, target):
+        listing.chown_tree(os.fsencode(part), BUILDER)
     # The program's own folder, root's, is made before any of the project's code runs, so a build
     # that leaves the disk full can only fail the copy below, never this step.
     bindir = Path(tempfile.mkdtemp(prefix="dw-bin-"))
@@ -183,34 +275,35 @@ def _build(submission: Path, work: Path, limits: Limits) -> BuildResult:
         "HOME": str(home),
         "CARGO_HOME": str(cargo_home),
         "RUSTUP_HOME": "/usr/local/rustup",
-        "CARGO_TARGET_DIR": str(work / "target"),
+        "CARGO_TARGET_DIR": str(target),
         "LANG": "C.UTF-8",
     }
-    helper = Helper(*uid_gid(BUILDER))
-    proc = subprocess.Popen(
-        ["/usr/local/cargo/bin/cargo", "build", "--release", "--offline"],
-        cwd=src,
-        env=env,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        start_new_session=True,
-        preexec_fn=_limits,  # noqa: PLW1509 - the check is single-threaded
+    manifest = src / "Cargo.toml"
+    if not own_code:
+        packages, why = _packages(manifest, home, env)
+        if packages is None:
+            return BuildResult(
+                False, None, "build failed: " + why, time.monotonic() - start
+            )
+        own = own_build_code(packages)
+        if own:
+            return BuildResult(
+                False,
+                None,
+                "the project runs code of its own while it builds (a build script or a "
+                f"procedural macro, in {', '.join(own[:5])}), which the release machines do "
+                "not allow",
+                time.monotonic() - start,
+                refused=True,
+            )
+    proc, out, timed_out, overflow, cut = _run_as_builder(
+        [CARGO, "build", "--release", "--offline", "--manifest-path", str(manifest)],
+        home,
+        env,
+        limits.build_timeout_sec,
+        BUILD_LOG_CAP,
+        subprocess.STDOUT,
     )
-    try:
-        out, timed_out, overflow, cut = capture(
-            proc,
-            limits.build_timeout_sec,
-            BUILD_LOG_CAP,
-            uid=uid_gid(BUILDER)[0],
-            watch="build",
-        )
-    finally:
-        end_group(proc)
-        left = end_user(BUILDER, helper)
-        helper.close()
-    if left:
-        raise EvaluationError(f"{left} task(s) of {BUILDER} could not be ended")
     seconds = time.monotonic() - start
     if cut == "memory":
         return BuildResult(
@@ -220,26 +313,16 @@ def _build(submission: Path, work: Path, limits: Limits) -> BuildResult:
         return BuildResult(False, None, "build did not finish in time", seconds)
     if overflow:
         return BuildResult(False, None, "build printed more than 16 MB", seconds)
-    # The build's folder is `builder`'s: a link there could point at any file of this machine, so
+    # The build's output is `builder`'s: a link there could point at any file of this machine, so
     # the program must be a regular file reached through real directories only. No process of
-    # `builder` is left to change that meanwhile. A build for the machine's own target triple
-    # (cargo's `build.target`) puts it one folder deeper.
-    places = [("target", "release")]
-    if HOST_TRIPLE:
-        places.append(("target", HOST_TRIPLE, "release"))
-    found = next(
-        (
-            parts
-            for parts in places
-            if _real_dirs(work, parts)
-            and os.path.lexists(work.joinpath(*parts, "dogwood"))
-        ),
-        None,
+    # `builder` is left to change that meanwhile.
+    found = _real_dirs(work, ("target", "release")) and os.path.lexists(
+        target / "release" / "dogwood"
     )
-    if proc.returncode != 0 or found is None:
+    if proc.returncode != 0 or not found:
         tail = out.decode("utf-8", "replace").strip().splitlines()[-5:]
         return BuildResult(False, None, "build failed: " + " | ".join(tail), seconds)
-    binary = work.joinpath(*found, "dogwood")
+    binary = target / "release" / "dogwood"
     # Copy it from a descriptor opened without following a link, into root's folder made above.
     try:
         fd = os.open(binary, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -258,3 +341,72 @@ def _build(submission: Path, work: Path, limits: Limits) -> BuildResult:
             )
     installed.chmod(0o755)
     return BuildResult(True, installed, "built", seconds)
+
+
+def _depinfo_paths(text: str) -> list[str]:
+    """The files one of rustc's dependency files (`.d`, make syntax) names."""
+    names: list[str] = []
+    for line in text.splitlines():
+        if not line or line.startswith("#"):
+            continue
+        words, word, i = [], "", 0
+        while i < len(line):
+            c = line[i]
+            if c == "\\" and i + 1 < len(line) and line[i + 1] == " ":
+                word += " "
+                i += 2
+                continue
+            if c == " ":
+                if word:
+                    words.append(word)
+                word = ""
+            else:
+                word += c
+            i += 1
+        if word:
+            words.append(word)
+        for n, w in enumerate(words):
+            if n == 0 and w.endswith(":"):
+                continue  # the rule's own output
+            names.append(w.removesuffix(":"))
+    return names
+
+
+def compiled_inputs(work: Path) -> tuple[list[bytes], list[str]]:
+    """Every file the compiler read for the build (rustc's dependency files under
+    `target/release/deps`), except the toolchain's, the registry's and cargo's own output; and
+    the names it gave that the check could not find as regular files. Relative names are the
+    project's, read from its root."""
+    deps = work / "target" / "release" / "deps"
+    root = os.fsencode(work / "src")
+    target = os.fsencode(work / "target") + b"/"
+    files: dict[bytes, None] = {}
+    missing: list[str] = []
+    if not _real_dirs(work, ("target", "release", "deps")):
+        return [], []
+    for entry in sorted(os.listdir(os.fsencode(deps))):
+        if not entry.endswith(b".d"):
+            continue
+        try:
+            fd = os.open(
+                deps / os.fsdecode(entry), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+            )
+        except OSError:
+            continue
+        with os.fdopen(fd, "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                continue
+            text = f.read(DEPINFO_CAP).decode("utf-8", "replace")
+        for name in _depinfo_paths(text):
+            path = os.path.normpath(os.path.join(root, os.fsencode(name)))
+            if path.startswith(NOT_THE_PROJECT) or path.startswith(target):
+                continue
+            try:
+                regular = stat.S_ISREG(os.lstat(path).st_mode)
+            except OSError:
+                regular = False
+            if regular:
+                files[path] = None
+            elif len(missing) < 20:
+                missing.append(name)
+    return list(files), missing

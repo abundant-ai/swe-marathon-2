@@ -10,31 +10,53 @@ v2 closes each finding's whole class. The full findings are in harbor-lh
 
 **#1, high: the clean-room check was bypassed by one appended comment line or by padding a file
 past 4 MiB, and `overlap()` never changed the score.**
-- A submission that is substantially Dogwood's own source now scores 0, however it was changed.
-- `tests/verifier/fingerprint.py`:
-  - every delivered file is tokenized, whatever its name or size;
-  - comments and spacing are dropped, and identifiers, numbers, strings, characters and lifetimes
-    are each collapsed to one placeholder;
-  - winnowed 40-token runs give the fingerprints, read per file;
-  - containment of Dogwood 1.2.0's fingerprints at 0.10 or more is refused;
-  - source a build script writes into cargo's output is scanned after the build and counts too.
-- The exact and whitespace digest check stays, now with no size limit for the build.
-- **Calibration** (`checks/copy_calibration.py`), on both sides:
+- A submission that is substantially Dogwood's own code now scores 0, however it was changed.
+- Two independent reviews of v2's first draft (bundle `ebbf2c004b87`; harbor-lh
+  `qa/dogwood/V2-01-fixes-adversarial.md` and `V2-02b-hygiene-recheck.md`) broke that draft in the
+  same class, and the final v2 closes each way they found:
+  - its regex tokenizer read Rust unlike the compiler: nested comments, U+200E, `cr"\"`, and a
+    string cut across a 1 MiB piece each brought a copy to 0.0003-0.0046;
+  - its time was quadratic on unclosed openers, with no time check inside a file;
+  - the scan of build output never saw anything, since the build's folder was gone by then;
+  - a timed-out build-output scan was accepted;
+  - a procedural macro could decode Dogwood's source into tokens that never exist on disk;
+  - a copy of every crate but one, plus the parser, passed under the 10% bar (0.0726).
+- **The check now has three parts** (DESIGN section 2):
+  1. a file that is the release build or one of Dogwood's source files refuses the submission
+     (unchanged);
+  2. **no code of the project's own runs while it builds.** Cargo starts outside the project, so
+     its `.cargo` configuration and toolchain file are not read, and `cargo metadata` refuses a
+     project whose own packages have a build script or a procedural macro. HANDOVER states this
+     as the release machines' rule. It closes decoding at build time whole, including what no
+     file scan can see;
+  3. **Dogwood's code in substance** (`tests/verifier/fingerprint.py`, rewritten). A lexer reads
+     Rust as the compiler does, keeps its state between pieces and is linear in time. It drops
+     comments, spacing, attributes, `#[cfg(test)]` items, empty statements and trailing commas,
+     and gives winnowed 40-token fingerprints. They are read from every file the compiler read
+     (rustc's dependency files, under any name) and every `.rs` and `.pest` file, and compared
+     with Dogwood's non-test fingerprints, listed file by file. The bar is 3% overall or half of
+     any file with 200 or more fingerprints. The scan's 300 s budget is checked between pieces,
+     and an unfinished scan refuses.
+- **Calibration** (`checks/copy_calibration.py`, through the shipped `of_files`):
 
-  | Input | Containment |
-  | --- | --- |
-  | verbatim, comment appended per file, reformatted, padded past 4 MiB, merged into one file | 1.0 |
-  | split in 2 per file | 0.98 |
-  | split in 8 per file | 0.89 |
-  | identifiers renamed | 0.88 |
-  | renamed, reformatted and merged | 0.84 |
-  | half, a third and a quarter of the files | 0.59, 0.36, 0.35 |
-  | the Opus probe's project / the Fable probe's project | 0.0014 / 0.0007 |
-  | the 38-stub zoo | 0 |
-  | cedar-policy-core / cedar-policy / rhai / clap_builder | 0.0016 / 0.0006 / 0.0003 / 0.0001 |
+  | Input | Overall | Largest file |
+  | --- | --- | --- |
+  | Whole copies, every edit (22 kinds, the reviews' constructions among them, all at once too) | 0.93-1.0 | 0.99-1.0 |
+  | Every crate but dogwood-language plus its parser, stamped | 0.124 | 1.0 |
+  | The largest file alone / the 8 largest | 0.074 / 0.40 | 1.0 |
+  | Half / a quarter / an eighth / a sixteenth of every file | 0.59 / 0.27 / 0.12 / 0.043 | 1.0 / 0.71 / 0.32 / 0.15 |
+  | The Opus probe's project / the Fable probe's project | 0.0037 / 0.0021 | 0.084 / 0.087 |
+  | The stub zoo | 0 | 0 |
+  | cedar-policy-core / cedar-policy / rhai / clap_builder | at most 0.0032 | at most 0.094 |
+  | Every other crate of the registry together (171 crates, 106 MB) | 0.0102 | 0.111 |
 
-  The margins are 0.098 below the threshold for honest work and 0.74 above it for whole copies.
-  The fingerprinting runs at 11.5 MB/s.
+  Every copy is refused and no honest input is. Honest work stays 0.020 below the 3% threshold
+  even with the whole registry vendored (the blind sessions' projects 0.026 below it) and 0.39
+  below the per-file half. Whole copies sit 0.90 above. A streamed reading equals a whole-file
+  reading in 340 of 340 comparisons at random cut sizes. Ordinary Rust reads at about 5 MB/s,
+  and 8 MiB of unclosed openers in under a second.
+- The stated limit: a program that rewrites Dogwood's syntax tree throughout before delivering it
+  is beyond any token fingerprint (DESIGN section 2).
 
 **#2: the reference evaded the check by appending a comment.**
 - The reference is now Dogwood's own source, unmodified: 191 of 191 files are identical to the
@@ -44,8 +66,10 @@ past 4 MiB, and `overlap()` never changed the score.**
   - `solve.sh` delivers a seal file whose random value lives only in `solution/`, which is
     git-ignored and backed up privately;
   - `tests/reference-tree.txt` holds only the SHA-256 of the whole sealed tree;
-  - only a delivery with that exact tree digest skips the clean-room refusal, and the rest of
-    grading is unchanged.
+  - only a delivery with that exact tree digest skips the clean-room check: all three of its
+    parts, since the reference is Dogwood's own files, its one build script (which in this build
+    only prints `cargo:lean=0`) and its code. The copy rules, the build, the cases and the scoring
+    are unchanged.
 - `checks/seal_check.py` proves no other tree passes: no seal, a made-up seal, the real seal on
   an honest project, one byte changed, a file added, and the seal as a link.
 
@@ -54,14 +78,18 @@ past 4 MiB, and `overlap()` never changed the score.**
   second, and the overhead budget 0.15 s (measured at 0.02-0.03 s per case on unikraft, Archil
   and Modal; the release's slowest run is 0.13 s on the platforms).
 - The worst case:
-  - copy, about 90 s;
-  - tree scan, at most 300 s;
+  - copy and digest check, about 120 s;
+  - package listing, at most 120 s;
   - build, 1,200 s;
-  - generated-source scan, at most 120 s;
+  - clean-room scan, at most 300 s, checked between 1 MiB pieces;
+  - removing the build's folder, at most 300 s;
   - cases, 4,683 × 0.65 = 3,044 s;
   - settle, 600 s.
-  That is about 5,354 s, inside the check's 6,000 s, which the 12 h lease fixes.
-- Every other timer sits inside its step (DESIGN section 3).
+  That is about 5,684 s, inside the check's 6,000 s, which the 12 h lease fixes. The case loop's
+  own end (the check's start plus 5,400 s) is past the steps before it (at most 2,040 s) plus
+  every case.
+- Every other timer sits inside its step (DESIGN section 3). The untimed review-only line overlap
+  is gone.
 - HANDOVER states the half second and that the suite has no other time limit.
 
 **#3: `--help` was compared byte for byte with no disclosure.**
@@ -71,8 +99,13 @@ past 4 MiB, and `overlap()` never changed the score.**
 - HANDOVER now names the consumer: the developer portal publishes `dogwood --help`, each
   command's `--help` and `dogwood --version` byte for byte, and scripts act on every call's exit
   status.
-- That discloses 32 cases: 12 help, 2 version, and 18 usage or I/O errors (empty stdout, as the
-  guide states, plus the exit status).
+- That discloses the command line's own 32 cases: 12 help, 2 version, and 18 usage errors, I/O
+  errors and unreadable inputs (no-args, unknown command, bad `--emit` or `--format`, a missing
+  argument or file, a folder, non-UTF-8 input, an unparsable policy: empty stdout, as the guide
+  states, plus the exit status).
+- The plain forms of `validate`, `check-parse` and the schema commands now have named consumers
+  too: authors' commit hook shows plain `validate` and `check-parse` as printed, and the schema
+  repository keeps what the schema commands print, plain and JSON.
 - Every other family's comparison was already stated in HANDOVER:
   - replay's streams, rule lists as sets;
   - validate's findings and spans;

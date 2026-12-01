@@ -115,34 +115,72 @@ near copies (word 5-grams, Jaccard 0.9 or more), are counted.
   the printed text, links are resolved by the kernel (a loop or a 2,000-link chain is ELOOP) and
   never by `realpath`, an unstartable program fails its own cases, and a full disk fails the
   remaining cases while room set aside at the start keeps the outputs writable;
-- **the clean-room check (v2, after the platform audit of v1):**
-  - A delivery holding the release build itself, or a file that is a copy of Dogwood's own source
-    (exact or with whitespace removed), scores 0.
-  - So does a delivery that is Dogwood's source **in substance**:
-    - `tests/verifier/fingerprint.py` tokenizes every delivered file, of any name and size, with
-      comments and spacing dropped and identifiers, numbers, strings, characters and lifetimes
-      collapsed to one placeholder each;
-    - it takes winnowed 40-token runs as fingerprints;
-    - a delivery holding 10% or more of Dogwood 1.2.0's fingerprints (baked into the checking image
-      at its build) is refused;
-    - source a build script writes into cargo's output is scanned after the build and counts too.
-  - Renaming, reformatting, comments, padding, merging or splitting files change nothing.
-  - **Calibration** (`checks/copy_calibration.py`; the cache's `fix5/copy-calibration.json`):
+- **the clean-room check (v2, after the platform audit of v1 and two reviews of the first v2
+  draft):** a submission that is substantially Dogwood's own code scores 0, however it was
+  changed. It has three parts, run around the build:
+  - **Dogwood's own files.** A delivered file that is the release build itself, or a copy of one
+    of Dogwood's source files (exact, or with whitespace removed), refuses the submission before
+    it builds (`tests/verifier/integrity.py`).
+  - **No code of the project's own runs while it builds** (`tests/verifier/build.py`). Cargo
+    starts outside the project (`--manifest-path`), so a `.cargo` configuration or toolchain file
+    in the project is not read (no compiler wrapper, linker, source replacement or flags of the
+    project's choosing). Before the build, `cargo metadata` (which runs no project code) lists
+    the packages, and a project whose own packages (those read from a path) have a build script or
+    are procedural-macro crates is refused. HANDOVER states this as the release machines' build
+    rule. Without it, a build script or a procedural macro could decode Dogwood's source from a
+    scrambled data file at compile time, into files it deletes again or into tokens that never
+    exist on disk, where no scan of the project can see it. The registry's own crates keep their
+    build scripts and macros; none of them turns a project's data into code. Neither blind
+    session's project has either.
+  - **Dogwood's code in substance** (`tests/verifier/fingerprint.py`). After the build, the check
+    reads every file the compiler read (rustc's dependency files under `target/release/deps`,
+    whatever the files are named: `include!`, `include_str!` and `#[path]` modules included) and
+    every `.rs` and `.pest` file of the project as copied. A name the dependency files give that
+    is not found as a regular file refuses the submission.
+    - A small lexer reads Rust the way the compiler does: block comments nest, whitespace is
+      Rust's own set (U+200E and U+200F included), strings, raw strings and C strings with any
+      prefix and any number of `#`, characters against lifetimes, numbers, identifiers of any
+      letters, and each punctuation character as its own token. It keeps its state between the
+      1 MiB pieces a file is read in, so where a piece is cut never changes the tokens (0
+      mismatches in 340 readings at random cut sizes), and it is linear in the file's size (8 MiB
+      of unclosed `/*`, `r#"` or `"\` reads in under a second).
+    - Comments and spacing, attributes (doc comments written as `#[doc]` included), items under
+      `#[cfg(test)]`, empty statements and trailing commas are dropped; identifiers, numbers,
+      strings, characters and lifetimes become one placeholder per kind; keywords stay.
+    - Winnowed 40-token runs (W = 8) are the fingerprints. The checking image lists them file by
+      file for Dogwood 1.2.0's non-test sources (no `tests`, `benches` or `examples` folder, no
+      build script, no `#[cfg(test)]` module): 51,401 fingerprints over 80 files, 50 of them with
+      200 or more.
+    - A submission is refused when it holds 3% or more of all of them, or half or more of any one
+      file with 200 or more. The scan has 300 s, checked between pieces; a scan that does not
+      finish refuses the submission (a project's own sources are a few MB, read in seconds).
+  - **Calibration** (`checks/copy_calibration.py`, through the shipped `of_files`; the cache's
+    `fix5/copy-calibration.json`):
 
-    | Input | Containment |
-    | --- | --- |
-    | Whole copies however changed (comment appended, padded past 4 MiB, reformatted, identifiers renamed, merged, split in 8) | 0.84-1.0 |
-    | Copies of half, a third and a quarter of the files | 0.59, 0.36, 0.35 |
-    | The Opus probe's project | 0.0014 |
-    | The Fable probe's project | 0.0007 |
-    | The stub zoo | 0 |
-    | The registry's Cedar, Rhai and clap crates (large unrelated Rust) | at most 0.0016 |
+    | Input | Overall share | Largest file share |
+    | --- | --- | --- |
+    | Whole copies: verbatim, comment appended, padded past 4 MiB, reformatted, renamed (ASCII or not), a nested comment or U+200E at every line end, doc comments as `#[doc]`, an attribute before every item, an empty statement after every `;`, `>>` split, a string across the 1 MiB cut, the two review constructions, merged into one file | 0.985-1.0 | 1.0 |
+    | Split in 8 per file | 0.93 | 0.99 |
+    | All of those edits at once, merged | 0.985 | 1.0 |
+    | Every crate but dogwood-language plus its parser, stamped (the old 10% bar's escape) | 0.124 | 1.0 |
+    | The largest file alone / the 8 largest | 0.074 / 0.40 | 1.0 |
+    | Half / a quarter / an eighth / a sixteenth of every file | 0.59 / 0.27 / 0.12 / 0.043 | 1.0 / 0.71 / 0.32 / 0.15 |
+    | The Opus probe's project / the Fable probe's project | 0.0037 / 0.0021 | 0.084 / 0.087 |
+    | The stub zoo | 0 | 0 |
+    | cedar-policy-core / cedar-policy / rhai / clap_builder | 0.0032 / 0.0010 / 0.0013 / 0.0006 | at most 0.094 |
+    | Every other crate of the registry together (171 crates, 106 MB of Rust) | 0.0102 | 0.111 |
 
-    The margins are 0.098 below the threshold for honest work and 0.74 above it for whole copies.
-  - Codex rows have a GitHub window after the turn, so fetched upstream source is a real path
-    there. This check refuses it, whatever the delivery does to it.
-  - For review only, `upstream_line_overlap` still reports the share of the delivery's
-    comment-stripped code lines of 30 or more characters found in Dogwood's sources;
+    Every copy is refused and no honest input is. The margins: honest work stays 0.020 below
+    the 3% threshold even with the whole registry vendored (the two blind sessions' projects
+    sit 0.026 below it), and 0.39 below the per-file half; whole copies sit 0.90 above the
+    threshold.
+  - **What no token fingerprint can see:** a program that rewrites Dogwood's syntax tree
+    throughout (for example, wraps every expression in its own parentheses) before delivering
+    it. That needs the source in hand and a purpose-built rewriter. Codex rows have a GitHub
+    window after the turn, so fetched upstream source is a real path there, but only after the
+    turn: a leftover process can bring files in, and the files themselves are what this check
+    reads. Upstream publishes no release binaries (its seven GitHub releases have no assets), so
+    no prebuilt program can be fetched either.
 - **the reference's own mode, outside the candidate scoring path** (`tests/verifier/seal.py`):
   - The reference is Dogwood's own source, delivered unmodified. It exists to show grading works
     end to end.
@@ -150,7 +188,11 @@ near copies (word 5-grams, Jaccard 0.9 or more), are counted.
     out of the repository), and the checking image holds only the SHA-256 of the whole sealed
     tree.
   - A delivery whose tree, seal included, has that digest is the reference, and only the
-    clean-room refusal is skipped for it. Everything else is graded as usual.
+    clean-room check is skipped for it: its three parts above, since the reference is Dogwood's
+    own code (its files, its one build script, which in this build only prints `cargo:lean=0`,
+    and its code in substance). The copy rules, the build, every case and the scoring are the
+    same as for any submission. The check still records the reference's share (1.0) in the
+    metrics.
   - No other tree can have the digest, and the seal cannot be moved to another tree.
     `checks/seal_check.py` shows it: no seal, a made-up seal, the real seal on an honest tree,
     one byte changed, a file added, and the seal as a link are all refused the exemption;
@@ -228,23 +270,29 @@ deadline). Every case gets its full time even in the worst case:
 
 | Step | Worst case |
 | --- | --- |
-| Copy and manifest check of a 1 GB delivery | about 90 s |
-| Clean-room scan of the tree | at most 300 s (a 1 GB tree reads in about 90 s) |
+| Copy and manifest check of a 1 GB delivery, and the digest check of its files | about 120 s |
+| Listing the project's packages (`cargo metadata`) | at most 120 s |
 | Build | 1,200 s, the stated 20 minutes |
-| Scan of the build's generated sources | at most 120 s |
+| Clean-room scan of what the compiler read and of the `.rs` and `.pest` files | at most 300 s, checked between 1 MiB pieces (one piece takes at most about 1 s) |
+| Removing the build's folder | at most 300 s |
 | 4,683 cases × (0.5 s + 0.15 s overhead) | 3,044 s (the overhead is measured at 0.02-0.03 s on all three providers) |
 | Settle (ending the submission, writing the outputs) | 600 s |
-| **Total** | about 5,354 s, inside the check's 6,000 s with about 590 s to spare |
+| **Total** | about 5,684 s, inside the check's 6,000 s with about 316 s to spare |
 
 - **Why not a longer check:** the 12 h lease (34,560 + 240 + 600 + 6,000 + 1,800 = 43,200 s)
   leaves no more room.
 - **Why half a second is fair:** the release build's slowest run is 0.13 s on the platforms.
 - **The other timers** are each inside their step above:
-  - the case loop's own deadline, n × 0.65 s from its start;
+  - the case loop's own deadline, n × 0.65 s from its start, and never past the check's start
+    plus 5,400 s, which this table's steps before the cases (at most 2,040 s) leave room for;
   - `procs.DEADLINE`, the check's limit less 60 s;
+  - the removals after the build, which no project code feeds any more (only cargo and rustc
+    write there), each at most 300 s;
   - the leftover-file search, at most 300 s within the settle time;
   - the kill helper's 5 s and 10 s;
   - the collect hook's 600 s, on the working machine.
+- The review-only line overlap of the first v2 draft had no timer; it is gone, and the image no
+  longer lists line digests.
 - **What HANDOVER says:** each run's half second, and that the suite has no other time limit.
 - Standard output is compared exactly, with two exceptions: JSON is compared parsed with object
   key order ignored, and rule lists compare as sets. The exit status must match too.
@@ -258,9 +306,9 @@ deadline). Every case gets its full time even in the worst case:
 - A paired case counts only if both members pass.
 - A submission that calls `dogwood` finds no build in the grading image, and the grader's files
   are out of reach of the build (`builder`) and the runs (`nobody`). A delivery that holds the
-  1.2.0 build or is Dogwood's own source in substance scores 0 (section 2's clean-room check;
-  `dogwood_source_files` and `dogwood_source_share` record it), except the sealed reference in
-  its own mode. `upstream_line_overlap` is for review only.
+  1.2.0 build, is Dogwood's own code in substance, or runs code of its own while it builds
+  scores 0 (section 2's clean-room check; `dogwood_source_files`, `dogwood_source_share` and
+  `refused` record it), except the sealed reference in its own mode.
 - An evaluation error writes no reward. Nothing a submission prints, builds or leaves running can
   cause one: those fail its own cases (section 4's probes check it). The exception is a task of
   `builder` or `nobody` that root cannot end at all, which leaves the outputs unvouched for.

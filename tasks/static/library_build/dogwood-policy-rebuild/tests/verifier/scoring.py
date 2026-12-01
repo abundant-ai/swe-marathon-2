@@ -2,9 +2,8 @@
 
 score = sum over families f of w_f * pass_f / sum of w_f over the families the case set holds,
 with pass_f the family's fraction of units passed. A case that belongs to a pair counts only if
-both members pass. Weights are fixed by how much the requester's tools rely on each family. The
-case set is meant to hold every family; while one is missing it is reported in the metrics and
-its weight is left out of the denominator, so the reference still scores 1.
+both members pass. Weights are fixed by how much the requester's tools rely on each family. A
+family absent from the case set is reported in the metrics and left out of the denominator.
 """
 
 from __future__ import annotations
