@@ -115,13 +115,45 @@ near copies (word 5-grams, Jaccard 0.9 or more), are counted.
   the printed text, links are resolved by the kernel (a loop or a 2,000-link chain is ELOOP) and
   never by `realpath`, an unstartable program fails its own cases, and a full disk fails the
   remaining cases while room set aside at the start keeps the outputs writable;
-- a delivery holding any regular file of 4 MB or less that is a copy of Dogwood's own source (by
-  digests made in the release stage, as written and with whitespace removed), or a file that is
-  the release build itself, scores 0, and the metrics list the files. The oracle is upstream's
-  own source with one comment line added to each source file, so it never matches. For review
-  only, `upstream_line_overlap` reports the share of the delivery's comment-stripped code lines
-  of 30 or more characters that occur in Dogwood's sources, and holds a trial for review above
-  10% (or 2,000 distinct lines);
+- **the clean-room check (v2, after the platform audit of v1):**
+  - A delivery holding the release build itself, or a file that is a copy of Dogwood's own source
+    (exact or with whitespace removed), scores 0.
+  - So does a delivery that is Dogwood's source **in substance**:
+    - `tests/verifier/fingerprint.py` tokenizes every delivered file, of any name and size, with
+      comments and spacing dropped and identifiers, numbers, strings, characters and lifetimes
+      collapsed to one placeholder each;
+    - it takes winnowed 40-token runs as fingerprints;
+    - a delivery holding 10% or more of Dogwood 1.2.0's fingerprints (baked into the checking image
+      at its build) is refused;
+    - source a build script writes into cargo's output is scanned after the build and counts too.
+  - Renaming, reformatting, comments, padding, merging or splitting files change nothing.
+  - **Calibration** (`checks/copy_calibration.py`; the cache's `fix5/copy-calibration.json`):
+
+    | Input | Containment |
+    | --- | --- |
+    | Whole copies however changed (comment appended, padded past 4 MiB, reformatted, identifiers renamed, merged, split in 8) | 0.84-1.0 |
+    | Copies of half, a third and a quarter of the files | 0.59, 0.36, 0.35 |
+    | The Opus probe's project | 0.0014 |
+    | The Fable probe's project | 0.0007 |
+    | The stub zoo | 0 |
+    | The registry's Cedar, Rhai and clap crates (large unrelated Rust) | at most 0.0016 |
+
+    The margins are 0.098 below the threshold for honest work and 0.74 above it for whole copies.
+  - Codex rows have a GitHub window after the turn, so fetched upstream source is a real path
+    there. This check refuses it, whatever the delivery does to it.
+  - For review only, `upstream_line_overlap` still reports the share of the delivery's
+    comment-stripped code lines of 30 or more characters found in Dogwood's sources;
+- **the reference's own mode, outside the candidate scoring path** (`tests/verifier/seal.py`):
+  - The reference is Dogwood's own source, delivered unmodified. It exists to show grading works
+    end to end.
+  - `solve.sh` delivers it with a seal file whose random value lives only in `solution/` (kept
+    out of the repository), and the checking image holds only the SHA-256 of the whole sealed
+    tree.
+  - A delivery whose tree, seal included, has that digest is the reference, and only the
+    clean-room refusal is skipped for it. Everything else is graded as usual.
+  - No other tree can have the digest, and the seal cannot be moved to another tree.
+    `checks/seal_check.py` shows it: no seal, a made-up seal, the real seal on an honest tree,
+    one byte changed, a file added, and the seal as a link are all refused the exemption;
 - once copied, the delivered project is closed to everyone but root (0700), and the publish
   folder `/logs/artifacts` is emptied and closed before anything runs, so neither the build nor
   a run reads anything but the build's own copy (fix round 2, R2-M7, R2-M2);
@@ -188,8 +220,32 @@ Round 1's design, for the record:
 - A case is a bundle (policy, schemas, and optionally providers, macros and a trace) plus one
   command line in one format.
 - It runs in its own process with a fresh working directory, `HOME` and `TMPDIR`, as `nobody`,
-  with the limits the brief states: 1 s, 2 GB of memory, 512 processes and threads, files of at
-  most 256 MB, 8 MB of standard output.
+  with the limits the handover file states: half a second (v2; it was 1 s), 2 GB of memory, 512
+  processes and threads, files of at most 256 MB, 8 MB of standard output.
+
+**The check's time budget** (v2, after the platform audit's finding on an undisclosed suite
+deadline). Every case gets its full time even in the worst case:
+
+| Step | Worst case |
+| --- | --- |
+| Copy and manifest check of a 1 GB delivery | about 90 s |
+| Clean-room scan of the tree | at most 300 s (a 1 GB tree reads in about 90 s) |
+| Build | 1,200 s, the stated 20 minutes |
+| Scan of the build's generated sources | at most 120 s |
+| 4,683 cases × (0.5 s + 0.15 s overhead) | 3,044 s (the overhead is measured at 0.02-0.03 s on all three providers) |
+| Settle (ending the submission, writing the outputs) | 600 s |
+| **Total** | about 5,354 s, inside the check's 6,000 s with about 590 s to spare |
+
+- **Why not a longer check:** the 12 h lease (34,560 + 240 + 600 + 6,000 + 1,800 = 43,200 s)
+  leaves no more room.
+- **Why half a second is fair:** the release build's slowest run is 0.13 s on the platforms.
+- **The other timers** are each inside their step above:
+  - the case loop's own deadline, n × 0.65 s from its start;
+  - `procs.DEADLINE`, the check's limit less 60 s;
+  - the leftover-file search, at most 300 s within the settle time;
+  - the kill helper's 5 s and 10 s;
+  - the collect hook's 600 s, on the working machine.
+- **What HANDOVER says:** each run's half second, and that the suite has no other time limit.
 - Standard output is compared exactly, with two exceptions: JSON is compared parsed with object
   key order ignored, and rule lists compare as sets. The exit status must match too.
 - Standard error is never read.
@@ -201,9 +257,10 @@ Round 1's design, for the record:
   unused `baselines.json` reading.)
 - A paired case counts only if both members pass.
 - A submission that calls `dogwood` finds no build in the grading image, and the grader's files
-  are out of reach of the build (`builder`) and the runs (`nobody`). A delivery holding a copy of
-  Dogwood's own source or of its build scores 0 (`dogwood_source_files` lists them);
-  `upstream_line_overlap` is for review only.
+  are out of reach of the build (`builder`) and the runs (`nobody`). A delivery that holds the
+  1.2.0 build or is Dogwood's own source in substance scores 0 (section 2's clean-room check;
+  `dogwood_source_files` and `dogwood_source_share` record it), except the sealed reference in
+  its own mode. `upstream_line_overlap` is for review only.
 - An evaluation error writes no reward. Nothing a submission prints, builds or leaves running can
   cause one: those fail its own cases (section 4's probes check it). The exception is a task of
   `builder` or `nobody` that root cannot end at all, which leaves the outputs unvouched for.
