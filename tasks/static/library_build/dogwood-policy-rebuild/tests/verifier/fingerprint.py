@@ -14,7 +14,7 @@ of those hashes (the smallest of every W in a row) is the file's set of fingerpr
 comments, padding, renaming, inserted attributes or empty statements, and splitting or merging
 files therefore leave a copy's fingerprints almost all in place. A program that rewrites the code's
 syntax tree throughout (every expression wrapped in its own parentheses, say) is beyond any token
-fingerprint; see notes/DESIGN.md.
+fingerprint.
 
 The checking image lists, file by file, the fingerprints of the non-test Rust and grammar sources
 of Dogwood 1.2.0's crates. A submission whose code holds THRESHOLD or more of all of them, or

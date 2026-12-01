@@ -55,10 +55,11 @@ ARTIFACTS = Path("/logs/artifacts")
 SUBMISSION = Path("/app/dogwood-rebuild")
 # Time limit of the scan of what the build compiled and of the project's Rust and grammar files,
 # checked between pieces of a file. A project's own sources are a few MB, read in seconds; a scan
-# that does not finish refuses the submission. With the copy, the package listing, a build at its
-# limit, this scan, the build folder's removal, every case at its limit with its overhead, and the
-# settle time, the check's worst case stays inside its own limit (notes/DESIGN.md section 3), so
-# every case gets its full time.
+# that does not finish refuses the submission. The check's worst case: the copy and digest check
+# of a 1 GB project (about 120 s), the package listing (120 s), a build at its limit (1,200 s),
+# this scan (300 s), removing the build's folder (300 s), every case at its limit with its
+# overhead (4,683 x 0.65 s = 3,044 s) and the settle time (600 s): about 5,684 s, inside the
+# check's 6,000 s, so every case gets its full time.
 SCAN_SEC = 300.0
 PRIVATE = Path("/tests/private")
 ROOM = Path(
@@ -425,6 +426,8 @@ def verify(
     upstream = fingerprint.load_upstream()
     compiled, missing = compiled_inputs(context.work)
     copy = os.fsencode(context.work / "src")
+    # A program cargo built from the project has files of the project among what it compiled.
+    seen = any(path.startswith(copy + b"/") for path in compiled)
     sources = fingerprint.source_files(copy) if os.path.isdir(copy) else []
     found, scanned = fingerprint.of_files(
         dict.fromkeys([*compiled, *sources]), keep=upstream.every, budget_sec=SCAN_SEC
@@ -434,6 +437,7 @@ def verify(
     metrics["dogwood_source_share"] = dict(
         scanned, **judged, compiled_files=len(compiled), unreadable=missing
     )
+    metrics["dogwood_source_share"]["compiled_seen"] = seen
     if not reference:
         if built.refused:
             return refused(built.detail, metrics)
@@ -453,6 +457,8 @@ def verify(
                 "the build read files the check could not find under their recorded names",
                 metrics,
             )
+        if built.ok and not seen:
+            return refused("the check could not list what the build compiled", metrics)
     limits = context.limits
     until = began + limits.verifier_sec - limits.settle_sec
     results = run_all(built.binary, cases, context.private / "bundles", limits, until)

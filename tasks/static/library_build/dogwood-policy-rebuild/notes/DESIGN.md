@@ -139,7 +139,9 @@ near copies (word 5-grams, Jaccard 0.9 or more), are counted.
     builds (`target/release/<name>.d`, absolute paths, for the artifact and every package of the
     project it depends on; cargo 1.100 keeps rustc's own per-crate files elsewhere, under
     `build/<package>/<hash>/out`). A name inside the project that is not found as a regular file
-    refuses the submission.
+    refuses the submission, and so does a successful build whose list holds no file of the
+    project (the scan must never read nothing in silence; the first gate run on cargo 1.100 found
+    the per-crate folder empty that way).
     - A small lexer reads Rust the way the compiler does: block comments nest, whitespace is
       Rust's own set (U+200E and U+200F included), strings, raw strings and C strings with any
       prefix and any number of `#`, characters against lifetimes, numbers, identifiers of any
