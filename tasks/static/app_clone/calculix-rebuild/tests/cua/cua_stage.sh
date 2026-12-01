@@ -91,6 +91,10 @@ watchdog=$!
 export NO_PROXY="127.0.0.1,localhost,::1${NO_PROXY:+,$NO_PROXY}" no_proxy="127.0.0.1,localhost,::1${no_proxy:+,$no_proxy}"
 /opt/cua-venv/bin/python "$here/cua_verifier.py" --config "$here/cua_config.json" --out-dir "$UX"
 rc=$?
+# Computer1 writes each step's full model request (all screenshots inlined) to episode-*/debug.json and
+# prompt.txt: about 10 GB per run, too large for the trial archive. The screenshots, trajectories,
+# reports and verdicts stay.
+find "$UX" -path '*/episode-*' \( -name debug.json -o -name prompt.txt \) -delete 2>/dev/null
 kill $watchdog 2>/dev/null
 pkill -KILL -u 10001 2>/dev/null; pkill -f "Xephyr :2" 2>/dev/null
 if [ $rc = 0 ] && [ -s "$UX/display_violation.log" ]; then

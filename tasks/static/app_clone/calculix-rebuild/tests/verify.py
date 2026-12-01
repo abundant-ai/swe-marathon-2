@@ -164,6 +164,20 @@ def cua() -> float:
     return float(json.load(open(OUTPUT / "ux/reward.json"))["reward"])
 
 
+def cua_criteria() -> dict[str, float]:
+    """Each CUA criterion's score (PASS 1, PARTIAL 0.5, FAIL 0), for metrics.json; empty if voided."""
+    try:
+        verdicts = json.load(open(OUTPUT / "ux/cua_judge_report.json"))["verdicts"]
+    except (OSError, ValueError, KeyError):
+        return {}
+    score = {"PASS": 1.0, "PARTIAL": 0.5, "FAIL": 0.0}
+    out = {}
+    for k, v in verdicts.items():
+        out[f"cua/{k}"] = score.get(v.get("verdict"), 0.0)
+        print(f"[cua] {k}: {v.get('verdict')}: {v.get('reason', '')[:300]}")
+    return out
+
+
 def main() -> int:
     OUTPUT.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(OUTPUT, 0o700)  # a pre-mounted /logs/verifier keeps its 0755 otherwise
@@ -205,7 +219,8 @@ def main() -> int:
         report["cua"] = ux
         reward = W_DETERMINISTIC * det["score"] + W_UX * ux
         metrics = {"reward": reward, "deterministic": det["score"], "cua": ux,
-                   **{f"family/{k}": v for k, v in det["families"].items()}, "seconds": round(time.time() - t0)}
+                   **{f"family/{k}": v for k, v in det["families"].items()}, **cua_criteria(),
+                   "seconds": round(time.time() - t0)}
         (OUTPUT / "report.json").write_text(json.dumps(report, indent=1))
         (OUTPUT / "metrics.json").write_text(json.dumps(metrics, indent=1))
         with open(RESERVE, "r+b") as f:
