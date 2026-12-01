@@ -36,7 +36,9 @@
       "end_to_end"
     ],
     [
-      "enquire_nodes",
+      "enquire_nodes"
+    ],
+    [
       "cut_center_zoom"
     ],
     [
