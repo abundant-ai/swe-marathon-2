@@ -1,0 +1,1 @@
+$GMSH t5.geo -3 -nopopup -clscale 4 -order 2 -o a.med ; $GMSH a.med -0 -nopopup -o out.msh ; $GMSH t1.geo -2 -nopopup -order 3 -o b.med ; $GMSH b.med -0 -nopopup -o outb.msh ; rm -f *.med *.cgns

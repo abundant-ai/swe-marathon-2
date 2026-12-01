@@ -1,0 +1,1 @@
+python3 gui_session.py steps.json -- bash -c 'exec $GMSH dup.geo -string "General.Terminal=1;" > gmsh.log 2>&1'

@@ -1,0 +1,1 @@
+$GMSH v_bl2d_naca_fastcurve_newalgo.geo -2 -nopopup -o v_bl2d_naca_fastcurve_newalgo.msh ; $GMSH v_bl2d_naca_order2_elastic.geo -2 -nopopup -o v_bl2d_naca_order2_elastic.msh

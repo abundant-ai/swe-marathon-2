@@ -1,0 +1,1 @@
+$GMSH v_fld_threshold_plain_a5.geo -2 -nopopup -o v_fld_threshold_plain_a5.msh ; $GMSH v_fld_threshold_sigmoid_a6.geo -2 -nopopup -o v_fld_threshold_sigmoid_a6.msh ; $GMSH v_fld_threshold_stop_a5.geo -2 -nopopup -o v_fld_threshold_stop_a5.msh

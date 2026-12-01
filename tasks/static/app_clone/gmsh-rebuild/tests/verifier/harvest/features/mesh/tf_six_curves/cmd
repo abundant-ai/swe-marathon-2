@@ -1,0 +1,1 @@
+$GMSH v_tf_six_curves_corners.geo -2 -nopopup -o v_tf_six_curves_corners.msh ; $GMSH v_tf_six_curves_nocorners_err.geo -2 -nopopup -o v_tf_six_curves_nocorners_err.msh

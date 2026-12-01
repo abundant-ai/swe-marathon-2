@@ -1,0 +1,1 @@
+$GMSH v_bl2d_naca_quads_fan.geo -2 -nopopup -o v_bl2d_naca_quads_fan.msh ; $GMSH v_bl2d_naca_tris.geo -2 -nopopup -o v_bl2d_naca_tris.msh ; $GMSH v_bl2d_naca_betalaw.geo -2 -nopopup -o v_bl2d_naca_betalaw.msh ; $GMSH v_bl2d_naca_fanelements.geo -2 -nopopup -o v_bl2d_naca_fanelements.msh

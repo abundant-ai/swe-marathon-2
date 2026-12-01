@@ -1,0 +1,1 @@
+$GMSH v_cmp_curve.geo -2 -nopopup -o v_cmp_curve.msh ; $GMSH v_cmp_curve_transfinite.geo -2 -nopopup -o v_cmp_curve_transfinite.msh ; $GMSH v_cmp_naca_curves.geo -2 -nopopup -o v_cmp_naca_curves.msh

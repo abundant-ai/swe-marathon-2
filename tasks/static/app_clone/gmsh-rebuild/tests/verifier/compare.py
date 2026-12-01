@@ -1,0 +1,407 @@
+"""Output comparison for gmsh-rebuild: masking rules and the per-file match test.
+
+A case's outputs are its exit code, its terminal output (`<log>`) and every file it created or
+changed in its working folder. Two outputs match when:
+
+- text (meshes, scripts, logs, SVG/EPS/...): equal after masking run times, dates, rates, memory
+  figures, temporary paths, build details and the path of gmsh.py; or the same once numbers are
+  ignored, with every number within a relative 1e-6 (absolute 1e-12 near zero);
+- images (PNG, JPEG, GIF, PPM, ...): same size, and at most 0.1 % of pixels differ by more than
+  2 % of the colour range (ImageMagick `compare -fuzz 2% -metric AE`); whole-screen GUI
+  screenshots (shot_*.png) have the main window's status bar (rows 670-700, the wall/CPU times)
+  blanked first;
+- PDF: rendered by Ghostscript (72 dpi), the same number of pages, each page as an image;
+- .svgz/.epsz: decompressed, then as text;
+- CGNS/MED (HDF5): `h5dump` text dumps compared as text;
+- binary files (meshes written with -bin) are never masked as text. Binary MSH, STL and legacy
+  VTK files are read in lockstep: every integer and every other byte equal, the reals (MSH node
+  coordinates and entity bounding boxes, STL facets, VTK points) within the numeric tolerance;
+  other binary files must be byte-equal;
+- anything else: equal bytes.
+Images, PDFs and HDF5 files are parsed by those tools as an unprivileged user on private copies.
+"""
+from __future__ import annotations
+
+import math
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+MASKS = [
+    (re.compile(rb"\((Wall|CPU)[^)]*\)"), b"(TIME)"),
+    (re.compile(rb"(Started|Stopped) on .*"), rb"\1 on DATE"),
+    (re.compile(rb"\b\d+(\.\d+)?(e[-+]?\d+)? ?s(econds)?\b"), b"Ns"),
+    (re.compile(rb"[Mm]emory[^\n]*"), b"MEMORY"),
+    (re.compile(rb"\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [ \d]\d [\d:]{8} \d{4}\b"), b"DATE"),
+    (re.compile(rb"/(?:private/var/folders/[^/]+/[^/]+/T|tmp)/tmp[._]?\w+"), b"/tmp/X"),
+    (re.compile(rb"FILE_NAME\(.*?\);", re.S), b"FILE_NAME(MASKED);"),   # STEP header time stamp
+    (re.compile(rb"\b[\d.]+(e[-+]?\d+)? sec\.?"), b"N sec"),             # "created in 0.03 sec."
+    (re.compile(rb"\(\d+(\.\d+)? [A-Za-z]+/s\)"), b"(RATE)"),           # "(379384 tets/s)"
+    (re.compile(rb"(Info\s*:\s*t[A-Za-z]+\s*=\s*)[\d.]+"), rb"\1TIME"),       # HXT phase timings
+    (re.compile(rb"CreationDate[^\n]*"), b"CreationDate MASKED"),        # SVG, PDF, EPS/PS headers
+    (re.compile(rb"(Build date|Build host|Packager|Packaged by|Build options)\s*:[^\n]*"), rb"\1 : MASKED"),
+    (re.compile(rb"\"?/(?:opt/gold/lib|app/rebuild/lib|tmp/gmsh-api-\w+)/gmsh\.py\"?"), b"GMSH_PY"),  # tracebacks
+    (re.compile(rb"/(?:opt/gold|app/rebuild)/(?:bin|lib)\b"), b"GMSH_PREFIX"),  # paths of the program under test
+]
+IMG_EXT = {".png", ".jpg", ".jpeg", ".gif", ".ppm", ".pnm", ".pgm", ".bmp", ".tga", ".yuv"}
+TEXT_EXT = {".eps", ".ps", ".pgf", ".geo", ".msh", ".pos", ".geo_unrolled", ".opt", ".vtk", ".stl", ".unv",
+            ".inp", ".mesh", ".bdf", ".p3d", ".wrl", ".ply2", ".obj", ".off", ".dat", ".txt", ".csv", ".x3d",
+            ".svg", ".tex", ".stp", ".step", ".igs", ".iges", ".log", ".json", ".py", ".m", ".su2", ".key",
+            ".neu", ".diff", ".ir3", ".brep", ".xao", ".rad", ".celum", ".tochnog", ".ply", ".off"}
+NUM = re.compile(rb"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
+REL_TOL, ABS_TOL = 1e-6, 1e-12
+PIXEL_SHARE, FUZZ = 0.001, "2%"
+NUMERIC_MAX = 64 * 2**20       # larger text files must match after masking (no number-by-number pass)
+STATUS_BAR = "rectangle 0,670 1600,700"
+
+
+def mask(b: bytes) -> bytes:
+    for rx, rep in MASKS:
+        b = rx.sub(rep, b)
+    return b
+
+
+BINARY = re.compile(rb"[\x00-\x08\x0e-\x1a\x1c-\x1f]")   # control bytes text never has (ESC allowed)
+
+
+class _Differ(Exception):
+    pass
+
+
+class _Pair:
+    """Reads two binary files in lockstep. Integers must be equal (so both files keep the same
+    layout); floats must agree within the numeric tolerance."""
+
+    def __init__(self, a: bytes, b: bytes, pos: int, order: str = "<", size_t: int = 8):
+        self.a, self.b, self.pos, self.o, self.zt = a, b, pos, order, {4: "I", 8: "Q"}[size_t]
+
+    def _take(self, n: int) -> tuple[bytes, bytes]:
+        if n < 0 or self.pos + n > len(self.a):
+            raise _Differ("truncated")
+        x, y = self.a[self.pos:self.pos + n], self.b[self.pos:self.pos + n]
+        self.pos += n
+        return x, y
+
+    def ints(self, n: int, fmt: str = "i") -> list[int]:
+        import struct
+        x, y = self._take(n * struct.calcsize(fmt))
+        if x != y:
+            raise _Differ("integers differ")
+        return list(struct.unpack(f"{self.o}{n}{fmt}", x))
+
+    def size(self, n: int = 1) -> list[int]:
+        return self.ints(n, self.zt)
+
+    def reals(self, n: int, fmt: str = "d") -> None:
+        import math, struct
+        x, y = self._take(n * struct.calcsize(fmt))
+        if x == y:
+            return
+        for u, v in zip(struct.unpack(f"{self.o}{n}{fmt}", x), struct.unpack(f"{self.o}{n}{fmt}", y)):
+            if u != v and not (math.isfinite(u) and math.isfinite(v)
+                               and abs(u - v) <= max(ABS_TOL, REL_TOL * max(abs(u), abs(v)))):
+                raise _Differ("reals differ")
+
+    def line(self) -> bytes:
+        k = self.a.find(b"\n", self.pos)
+        if k < 0:
+            raise _Differ("no line")
+        x, _ = self._take(k + 1 - self.pos)
+        if x != self.b[self.pos - len(x):self.pos]:
+            raise _Differ("text differs")
+        return x
+
+    def same(self, n: int) -> None:
+        x, y = self._take(n)
+        if x != y:
+            raise _Differ("bytes differ")
+
+
+def _msh_nodes_2(r: _Pair, ver: float) -> None:
+    for _ in range(int(r.line())):
+        r.ints(1); r.reals(3)
+        if ver >= 3 and r.ints(1)[0]:               # MSH3: entity tag, then its dimension and parameters
+            dim = r.ints(1)[0]
+            if dim == 3:
+                r.ints(3)                           # volume nodes: three zero words
+            else:
+                r.reals(dim)
+
+
+def _msh_parametric_2(r: _Pair, ver: float) -> None:
+    for _ in range(int(r.line())):
+        r.ints(1); r.reals(3)
+        dim, _entity = r.ints(2)
+        r.reals(dim if dim < 3 else 0)              # volume nodes carry no parameters
+
+
+def _msh_entities_4(r: _Pair, ver: float) -> None:
+    counts = r.size(4)
+    for dim, n in enumerate(counts):
+        for _ in range(n):
+            r.ints(1)
+            r.reals(3 if dim == 0 and ver >= 4.1 else 6)
+            r.ints(r.size()[0])                     # physical tags
+            if dim > 0:
+                r.ints(r.size()[0])                 # bounding entities
+
+
+def _msh_partitioned_4(r: _Pair, ver: float) -> None:
+    r.size()                                        # number of partitions
+    r.ints(2 * r.size()[0])                         # ghost entities (tag, partition)
+    counts = r.size(4)
+    for dim, n in enumerate(counts):
+        for _ in range(n):
+            r.ints(3)                               # tag, parent dim, parent tag
+            r.ints(r.size()[0])                     # partitions
+            r.reals(3 if dim == 0 and ver >= 4.1 else 6)
+            r.ints(r.size()[0])
+            if dim > 0:
+                r.ints(r.size()[0])
+
+
+def _msh_nodes_4(r: _Pair, ver: float) -> None:
+    if ver >= 4.1:
+        blocks = r.size(4)[0]
+        for _ in range(blocks):
+            dim, _tag, param = r.ints(3)
+            n = r.size()[0]
+            r.size(n)
+            r.reals(n * (3 + (dim if param else 0)))
+    else:
+        blocks = r.size(2)[0]
+        for _ in range(blocks):
+            _tag, dim, param = r.ints(3)
+            n = r.size()[0]
+            for _ in range(n):
+                r.ints(1); r.reals(3 + (dim if param else 0))
+
+
+def msh_close(a: bytes, b: bytes) -> bool:
+    """Binary MSH (2.x to 4.1): every section byte-equal except node coordinates and entity
+    bounding boxes, read in lockstep (the integers equal, the reals within tolerance)."""
+    m = re.match(rb"\$MeshFormat\n(\d+(?:\.\d+)?) 1 (\d+)\n", a)
+    if not m or len(a) != len(b):
+        return False
+    ver, zs = float(m[1]), int(m[2])
+    parsers = {b"Nodes": _msh_nodes_4 if ver >= 4 else _msh_nodes_2, b"ParametricNodes": _msh_parametric_2}
+    if ver >= 4:
+        parsers.update({b"Entities": _msh_entities_4, b"PartitionedEntities": _msh_partitioned_4})
+    head = re.compile(rb"\$(\w+)\n")
+    try:
+        r = _Pair(a, b, 0, "<", zs if zs in (4, 8) else 8)
+        while r.pos < len(a):
+            h = head.match(a, r.pos)
+            if not h:
+                return False
+            r.same(h.end() - r.pos)
+            name = h[1]
+            end = b"$End" + name + b"\n"
+            if name in parsers:
+                parsers[name](r, ver)
+                if a[r.pos:r.pos + 1] == b"\n":
+                    r.same(1)
+                if not a.startswith(end, r.pos):    # the section was not read as laid out
+                    return False
+            k = a.find(end, r.pos)
+            if k < 0:
+                return False
+            r.same(k + len(end) - r.pos)
+        return True
+    except _Differ:
+        return False
+
+
+def stl_close(a: bytes, b: bytes) -> bool:
+    """Binary STL (one or more solids): headers, counts and attributes equal, facets within tolerance."""
+    try:
+        r = _Pair(a, b, 0, "<")
+        while r.pos < len(a):
+            r.same(80)
+            for _ in range(r.ints(1, "I")[0]):
+                r.reals(12, "f"); r.same(2)
+        return len(a) == len(b)
+    except _Differ:
+        return False
+
+
+def vtk_close(a: bytes, b: bytes) -> bool:
+    """Legacy binary VTK (big-endian): the POINTS block within tolerance, everything else equal."""
+    m = re.search(rb"\nPOINTS (\d+) (double|float)\n", a)
+    if not m or len(a) != len(b) or a[:m.end()] != b[:m.end()]:
+        return False
+    try:
+        r = _Pair(a, b, m.end(), ">")
+        r.reals(3 * int(m[1]), "d" if m[2] == b"double" else "f")
+        r.same(len(a) - r.pos)
+        return True
+    except _Differ:
+        return False
+
+
+BINARY_FORMATS = {".msh": msh_close, ".stl": stl_close, ".vtk": vtk_close}
+
+
+def is_text(name: str, data: bytes) -> bool:
+    return Path(name).suffix.lower() in TEXT_EXT or (b"\0" not in data[:4096] and len(data) < 50_000_000)
+
+
+def numbers_close(a: bytes, b: bytes) -> bool:
+    """Same text once numbers are taken out, and every pair of numbers within tolerance."""
+    if NUM.split(a) != NUM.split(b):
+        return False
+    for x, y in zip(NUM.findall(a), NUM.findall(b)):
+        if x == y:
+            continue
+        try:
+            fx, fy = float(x), float(y)
+        except ValueError:
+            return False
+        # fail closed: an overflow (1e999 -> inf) or nan never matches a different number
+        if not (math.isfinite(fx) and math.isfinite(fy)
+                and abs(fx - fy) <= max(ABS_TOL, REL_TOL * max(abs(fx), abs(fy)))):
+            return False
+    return True
+
+
+INSPECT_UID = 10002             # tools parse untrusted files as this user (not the submission's 10001), on private copies
+HDF5_EXT = {".cgns", ".med", ".mmed", ".h5"}
+GZ_EXT = {".svgz", ".epsz", ".gz"}
+MAX_EXPANDED = 512 * 2**20
+
+
+class _Box:
+    """A private folder holding copies of the files to inspect; tools run in it as INSPECT_UID
+    when the grader is root (a crafted image, PDF or HDF5 file then cannot act as root)."""
+
+    def __init__(self, files: dict[str, Path]):
+        self.td = tempfile.mkdtemp(prefix="cmp-")
+        self.root = os.geteuid() == 0
+        for name, src in files.items():
+            dst = Path(self.td) / name
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dst)
+        if self.root:
+            for dirpath, dirnames, filenames in os.walk(self.td):
+                for n in [dirpath, *[os.path.join(dirpath, x) for x in dirnames + filenames]]:
+                    os.lchown(n, INSPECT_UID, INSPECT_UID)
+            os.chmod(self.td, 0o700)
+
+    def run(self, argv: list[str], cwd: str | None = None, **kw) -> subprocess.CompletedProcess:
+        who = dict(user=INSPECT_UID, group=INSPECT_UID, extra_groups=[]) if self.root else {}
+        return subprocess.run(argv, cwd=cwd or self.td, capture_output=True, timeout=300,
+                              env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": self.td}, **who, **kw)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        shutil.rmtree(self.td, ignore_errors=True)
+
+
+def _ae_in(box: _Box, ia: str, ib: str, blank: bool) -> tuple[int, int] | None:
+    """(differing pixels, total pixels) of two images in the box, or None if not comparable."""
+    if blank:
+        for src in (ia, ib):
+            box.run(["convert", src, "-fill", "black", "-draw", STATUS_BAR, src], check=True)
+    size = box.run(["identify", "-format", "%w %h\n", ia], text=True, check=True).stdout.split()
+    size_b = box.run(["identify", "-format", "%w %h\n", ib], text=True, check=True).stdout.split()
+    if size[:2] != size_b[:2]:
+        return None
+    r = box.run(["compare", "-fuzz", FUZZ, "-metric", "AE", ia, ib, "null:"], text=True)
+    return int(float(r.stderr.strip().split()[0])), int(size[0]) * int(size[1])
+
+
+def same_image(pa: Path, pb: Path) -> bool:
+    if pa.read_bytes() == pb.read_bytes():
+        return True
+    ext = Path(pa).suffix.lower()
+    try:
+        with _Box({f"a{ext}": pa, f"b{ext}": pb}) as box:
+            r = _ae_in(box, f"a{ext}", f"b{ext}", Path(pa).name.startswith("shot_"))
+        return r is not None and r[0] <= PIXEL_SHARE * r[1]
+    except (subprocess.SubprocessError, OSError, ValueError, IndexError):
+        return False
+
+
+def same_pdf(pa: Path, pb: Path) -> bool:
+    """PDFs (which carry creation dates and compressed streams): rendered by Ghostscript at
+    72 dpi, same number of pages, each page compared as an image."""
+    try:
+        with _Box({"a/f.pdf": pa, "b/f.pdf": pb}) as box:
+            pages = []
+            for d in ("a", "b"):
+                box.run(["gs", "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=png16m", "-r72",
+                         "-sOutputFile=p-%03d.png", "f.pdf"], cwd=os.path.join(box.td, d), check=True)
+                pages.append(sorted(x for x in os.listdir(os.path.join(box.td, d)) if x.startswith("p-")))
+            if not pages[0] or pages[0] != pages[1]:
+                return False
+            for pg in pages[0]:
+                r = _ae_in(box, f"a/{pg}", f"b/{pg}", False)
+                if r is None or r[0] > PIXEL_SHARE * r[1]:
+                    return False
+            return True
+    except (subprocess.SubprocessError, OSError, ValueError, IndexError):
+        return False
+
+
+def _gunzip(data: bytes) -> bytes | None:
+    import zlib
+    try:
+        d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        out = d.decompress(data, MAX_EXPANDED)
+        return None if d.unconsumed_tail else out
+    except zlib.error:
+        return None
+
+
+def hdf5_dumps(pa: Path, pb: Path) -> tuple[list[int], list[bytes]]:
+    """h5dump's exit codes and masked text dumps of two HDF5 files (read as INSPECT_UID)."""
+    with _Box({"a/f": pa, "b/f": pb}) as box:
+        rcs, dumps = [], []
+        for d in ("a", "b"):
+            r = box.run(["h5dump", "f"], cwd=os.path.join(box.td, d))
+            rcs.append(r.returncode if len(r.stdout) <= MAX_EXPANDED else -1)
+            dumps.append(mask(r.stdout) if rcs[-1] == 0 else r.stderr[-2000:])
+    return rcs, dumps
+
+
+def same_hdf5(pa: Path, pb: Path) -> bool:
+    """CGNS/MED (HDF5 files whose bytes change on every write): compared through h5dump's text
+    dump of their groups, attributes and data, read by the HDF5 tools, not by Gmsh."""
+    try:
+        rcs, dumps = hdf5_dumps(pa, pb)
+    except (subprocess.SubprocessError, OSError):
+        return False
+    if rcs != [0, 0]:
+        return False
+    return dumps[0] == dumps[1] or (max(map(len, dumps)) <= NUMERIC_MAX and numbers_close(*dumps))
+
+
+def same_file(name: str, pa: Path, pb: Path) -> bool:
+    a, b = pa.read_bytes(), pb.read_bytes()
+    if a == b:
+        return True
+    ext = Path(name).suffix.lower()
+    if ext in IMG_EXT:
+        return same_image(pa, pb)
+    if ext == ".pdf":
+        return same_pdf(pa, pb)
+    if ext in HDF5_EXT:
+        return same_hdf5(pa, pb)
+    if ext in GZ_EXT:
+        a, b = _gunzip(a), _gunzip(b)
+        if a is None or b is None:
+            return False
+        if a == b:
+            return True
+    if name != "<log>" and (BINARY.search(a) or BINARY.search(b)):
+        # a binary file (meshes written with -bin) is never masked as text
+        return ext in BINARY_FORMATS and BINARY_FORMATS[ext](a, b)
+    if name == "<log>" or is_text(name, a):
+        ma, mb = mask(a), mask(b)
+        return ma == mb or (max(len(ma), len(mb)) <= NUMERIC_MAX and numbers_close(ma, mb))
+    return False

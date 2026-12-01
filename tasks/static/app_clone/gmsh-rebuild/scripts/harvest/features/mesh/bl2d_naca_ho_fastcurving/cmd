@@ -1,0 +1,1 @@
+$GMSH v_bl2d_naca_order2.geo -2 -nopopup -o v_bl2d_naca_order2.msh ; $GMSH v_bl2d_naca_order3_fastcurve_outer1.geo -2 -nopopup -o v_bl2d_naca_order3_fastcurve_outer1.msh ; $GMSH v_bl2d_naca_order3_fastcurve_outer2.geo -2 -nopopup -o v_bl2d_naca_order3_fastcurve_outer2.msh

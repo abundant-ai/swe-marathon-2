@@ -1,0 +1,20 @@
+import gmsh, math
+from _h import call, start
+start()
+m, o = gmsh.model, gmsh.model.occ
+o.addBox(0, 0, 0, 1, 1, 1); o.addCylinder(0.5, 0.5, 0, 0, 0, 2, 0.2)
+o.fuse([(3, 1)], [(3, 2)])
+o.synchronize()
+gmsh.write("a.step"); gmsh.write("a.iges"); gmsh.write("a.brep")
+gmsh.clear()
+v = call("imp", o.importShapes, "a.step")
+call("dilate", o.dilate, v, 0, 0, 0, 0.001, 0.001, 0.001)
+call("imp2", o.importShapes, "a.iges", False)
+call("imp3", o.importShapes, "a.brep")
+call("frag", o.fragment, o.getEntities(3), [])
+o.synchronize()
+call("ents", lambda: [len(m.getEntities(d)) for d in range(4)])
+gmsh.option.setNumber("Mesh.MeshSizeMax", 0.3)
+m.mesh.generate(2)
+gmsh.write("out.msh")
+gmsh.finalize()

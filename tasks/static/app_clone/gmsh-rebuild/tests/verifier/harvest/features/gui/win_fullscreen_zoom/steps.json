@@ -1,0 +1,14 @@
+{"settle": 2.0, "steps": [
+{"key": "ctrl+f"},
+{"wait": 1.5},
+{"shot": "full"},
+{"key": "ctrl+f"},
+{"wait": 1.5},
+{"shot": "normal"},
+{"click": [125, 13]},
+{"wait": 0.4},
+{"click": [165, 142]},
+{"wait": 1.0},
+{"wait": 1.0},
+{"shot": "zoom"}
+]}

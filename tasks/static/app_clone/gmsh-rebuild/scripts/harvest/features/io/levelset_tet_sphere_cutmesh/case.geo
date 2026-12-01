@@ -1,0 +1,15 @@
+Point(1)={0,0,0,0.25};Point(2)={1,0,0,0.25};Point(3)={1,1,0,0.25};Point(4)={0,1,0,0.25};
+Line(1)={1,2};Line(2)={2,3};Line(3)={3,4};Line(4)={4,1};Curve Loop(1)={1,2,3,4};Plane Surface(1)={1};
+out[]=Extrude{0,0,1}{Surface{1};};
+Physical Volume("vol",7)={out[1]};
+Physical Surface("bot",8)={1};
+Mesh 3;
+Levelset Sphere(1) = {{0.5, 0.5, 0.5}, 0.35};
+Levelset CutMesh {1};
+Save "cut.msh";
+Mesh.MshFileVersion = 2.2;
+Save "cut22.msh";
+Save "cut.vtk";
+Mesh.SaveAll = 1;
+Mesh.MshFileVersion = 4.1;
+Save "cutall.msh";

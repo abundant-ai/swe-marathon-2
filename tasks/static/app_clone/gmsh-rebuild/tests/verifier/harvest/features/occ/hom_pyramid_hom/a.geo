@@ -1,0 +1,10 @@
+SetFactory("OpenCASCADE");
+General.Terminal = 1;
+Box(1)={0,0,0,1,1,1};
+Mesh.MeshSizeMax=0.4;
+Transfinite Curve{:}=3;
+Transfinite Surface{1};
+Recombine Surface{1};
+Physical Volume(1)={1};
+Homology;
+Cohomology;

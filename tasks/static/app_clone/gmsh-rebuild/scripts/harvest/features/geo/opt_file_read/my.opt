@@ -1,0 +1,7 @@
+// comment
+Mesh.Algorithm = 1;
+Mesh.MeshSizeFactor = 0.5;
+General.Color.Background = {1, 2, 3};
+Geometry.OCCTargetUnit = "M";
+Mesh.Nope = 2;
+Printf("from opt file %g", Mesh.MeshSizeFactor);

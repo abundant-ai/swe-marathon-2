@@ -1,0 +1,1 @@
+$GMSH v_ls_cutmesh_2d_plane.geo -parse_and_exit -nopopup ; $GMSH v_ls_cutmesh_2d_plane_pn.geo -parse_and_exit -nopopup ; $GMSH v_ls_cutmesh_2d_plane_3pts.geo -parse_and_exit -nopopup ; $GMSH v_ls_cutmesh_2d_sphere.geo -parse_and_exit -nopopup ; $GMSH v_ls_cutmesh_2d_cyl1.geo -parse_and_exit -nopopup

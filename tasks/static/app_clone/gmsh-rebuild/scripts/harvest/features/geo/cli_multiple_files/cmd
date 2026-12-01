@@ -1,0 +1,1 @@
+$GMSH a.geo b.geo -0 -nopopup -o out.geo_unrolled; $GMSH a.geo -new b.geo -0 -nopopup -o out2.geo_unrolled; $GMSH a.geo -merge b.geo -0 -nopopup -o out3.geo_unrolled

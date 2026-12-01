@@ -1,0 +1,20 @@
+View "res" {
+ST(0,0,0,1,0,0,0,1,0){1,-0.0644222,-0.483399,0.125993,0.289799,-0.200671,-0.178566,0.196518,0.127926,-0.229483,-0.0550327,0.197767,0.00407017,-0.198816,0.0471626};
+ST(1.5,0,0,2.5,0,0,1.6,1,0){0.540302,-0.452036,-0.153666,0.327756,0.0179851,-0.332391,0.0507512,0.236215,-0.111621,-0.207451,0.132063,0.13193,-0.16606,-0.089138,0.18903};
+INTERPOLATION_SCHEME {{1,0,0,0,0,0,0,0,0,0,0,0,0,0,0},{0,1,0,0,0,0,0,0,0,0,0,0,0,0,0},{0,0,1,0,0,0,0,0,0,0,0,0,0,0,0},{0,0,0,1,0,0,0,0,0,0,0,0,0,0,0},{0,0,0,0,1,0,0,0,0,0,0,0,0,0,0},{0,0,0,0,0,1,0,0,0,0,0,0,0,0,0},{0,0,0,0,0,0,1,0,0,0,0,0,0,0,0},{0,0,0,0,0,0,0,1,0,0,0,0,0,0,0},{0,0,0,0,0,0,0,0,1,0,0,0,0,0,0},{0,0,0,0,0,0,0,0,0,1,0,0,0,0,0},{0,0,0,0,0,0,0,0,0,0,1,0,0,0,0},{0,0,0,0,0,0,0,0,0,0,0,1,0,0,0},{0,0,0,0,0,0,0,0,0,0,0,0,1,0,0},{0,0,0,0,0,0,0,0,0,0,0,0,0,1,0},{0,0,0,0,0,0,0,0,0,0,0,0,0,0,1}} {{0,0,0},{1,0,0},{0,1,0},{2,0,0},{1,1,0},{0,2,0},{3,0,0},{2,1,0},{1,2,0},{0,3,0},{4,0,0},{3,1,0},{2,2,0},{1,3,0},{0,4,0}};
+};
+View[0].AdaptVisualizationGrid = 1;
+View[0].MaxRecursionLevel = 1;
+View[0].TargetError = 0.1;
+Printf("level %g tol %g: max %g", View[0].MaxRecursionLevel, View[0].TargetError, View[0].Max);
+View[0].MaxRecursionLevel = 4;
+View[0].TargetError = 1e-05;
+Printf("level %g tol %g: max %g", View[0].MaxRecursionLevel, View[0].TargetError, View[0].Max);
+View[0].MaxRecursionLevel = 2;
+View[0].TargetError = -1;
+Printf("level %g tol %g: max %g", View[0].MaxRecursionLevel, View[0].TargetError, View[0].Max);
+View[0].MaxRecursionLevel = 5;
+View[0].TargetError = 0.01;
+Printf("level %g tol %g: max %g", View[0].MaxRecursionLevel, View[0].TargetError, View[0].Max);
+View[0].AdaptVisualizationGrid = 0;
+Printf("off: max %g", View[0].Max);

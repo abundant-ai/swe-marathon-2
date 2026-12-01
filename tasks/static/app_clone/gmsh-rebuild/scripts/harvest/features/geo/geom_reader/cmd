@@ -1,0 +1,1 @@
+$GMSH tri.geom -nopopup -save -o out.msh; $GMSH bad.geom -nopopup -save -o bad.msh; $GMSH empty.geom -nopopup -save -o empty.msh; $GMSH quad.geom -nopopup -save -o quad.msh

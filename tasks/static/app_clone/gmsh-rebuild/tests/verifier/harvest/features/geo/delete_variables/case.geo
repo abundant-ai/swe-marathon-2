@@ -1,0 +1,22 @@
+
+a = 1; b[] = {1, 2}; s = "str";
+Printf("%g %g", Exists(a), Exists(b));
+Delete a;
+Printf("%g", Exists(a));
+Delete b;
+Printf("%g", Exists(b));
+Delete s;
+Delete zzz;
+Delete Variables;
+Printf("%g", Exists(c));
+c = 3;
+Delete Physicals;
+Delete Options;
+Delete Model;
+Delete Meshes;
+Delete Fields;
+Delete Field [3];
+Delete View [2];
+Delete Empty Views;
+Delete Unknown;
+Printf("done");

@@ -1,0 +1,104 @@
+$MeshFormat
+2.2 0 8
+$EndMeshFormat
+$Nodes
+6
+1 0 0 0
+2 1 0 0
+3 1 1 0
+4 0 1 0
+5 2 0 0
+6 2 1 0
+$EndNodes
+$Elements
+7
+1 15 0 1
+2 1 1 7 1 2
+3 1 5 8 1 2 3 -2 2 3
+4 2 2 5 1 1 2 3
+5 2 5 5 1 2 2 -3 1 3 4
+6 3 5 6 2 2 1 2 2 5 6 3
+7 1 2 9 3 5 6
+$EndElements
+$InterpolationScheme
+"interp"
+1
+2
+2
+3 3
+1 -1 -1
+0 1 0
+0 0 1
+3 3
+0 0 0
+1 0 0
+0 1 0
+$EndInterpolationScheme
+$NodeData
+2
+"temp"
+"interp"
+1
+0.0
+3
+0
+1
+6
+1 1
+2 2
+3 3
+4 4
+5 5
+6 6
+$EndNodeData
+$NodeData
+1
+"temp"
+1
+1.0
+3
+1
+1
+6
+1 10
+2 20
+3 30
+4 40
+5 50
+6 60
+$EndNodeData
+$ElementData
+1
+"vec"
+1
+0.0
+3
+0
+3
+2
+4 1 2 3
+6 4 5 6
+$EndElementData
+$ElementNodeData
+1
+"en"
+1
+0.0
+3
+0
+1
+1
+4 3 0.1 0.2 0.3
+$EndElementNodeData
+$NodeData
+1
+"bad"
+1
+0.0
+3
+0
+1
+2
+1 1
+99 2
+$EndNodeData

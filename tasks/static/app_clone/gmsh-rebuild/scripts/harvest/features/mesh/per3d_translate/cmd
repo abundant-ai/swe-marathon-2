@@ -1,0 +1,1 @@
+$GMSH v_per3d_translate_xyz.geo -3 -nopopup -o v_per3d_translate_xyz.msh ; $GMSH v_per3d_affine.geo -3 -nopopup -o v_per3d_affine.msh ; $GMSH v_per3d_translate_hxt.geo -3 -nopopup -o v_per3d_translate_hxt.msh ; $GMSH v_per3d_translate_recombine.geo -3 -nopopup -o v_per3d_translate_recombine.msh

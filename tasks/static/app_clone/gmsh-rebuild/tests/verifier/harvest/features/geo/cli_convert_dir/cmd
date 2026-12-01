@@ -1,0 +1,1 @@
+$GMSH t1.geo -2 -nopopup -o m.msh > /dev/null; $GMSH -convert m.msh m.unv -nopopup; $GMSH -convert -nopopup; ls

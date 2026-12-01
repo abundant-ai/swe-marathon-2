@@ -1,0 +1,1 @@
+$GMSH v_a3d_multivol_a1.geo -3 -nopopup -o v_a3d_multivol_a1.msh ; $GMSH v_a3d_multivol_a4.geo -3 -nopopup -o v_a3d_multivol_a4.msh ; $GMSH v_a3d_multivol_a10.geo -3 -nopopup -o v_a3d_multivol_a10.msh ; $GMSH v_a3d_hxt_noopt.geo -3 -nopopup -o v_a3d_hxt_noopt.msh

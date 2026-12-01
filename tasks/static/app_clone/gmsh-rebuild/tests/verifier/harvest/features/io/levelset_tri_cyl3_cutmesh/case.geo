@@ -1,0 +1,14 @@
+Point(1)={0,0,0,0.25};Point(2)={1,0,0,0.25};Point(3)={1,1,0,0.25};Point(4)={0,1,0,0.25};
+Line(1)={1,2};Line(2)={2,3};Line(3)={3,4};Line(4)={4,1};Curve Loop(1)={1,2,3,4};Plane Surface(1)={1};
+Physical Curve("bnd",11)={1,2,3,4};
+Physical Surface("dom",5)={1};
+Mesh 2;
+Levelset Cylinder(1) = {{0.5, 0.5, 0.2}, {0, 0, 1}, 0.4, 0.15, 0.6};
+Levelset CutMesh {1};
+Save "cut.msh";
+Mesh.MshFileVersion = 2.2;
+Save "cut22.msh";
+Save "cut.vtk";
+Mesh.SaveAll = 1;
+Mesh.MshFileVersion = 4.1;
+Save "cutall.msh";

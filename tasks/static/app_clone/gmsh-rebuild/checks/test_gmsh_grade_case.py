@@ -1,0 +1,90 @@
+"""Per-case rules of grade.py: exit-code gate, exclusions, unstable outputs, no log-only grading."""
+from pathlib import Path
+
+import grade
+
+EMPTY = {"cases": set(), "components": {}, "layout_components": {}}
+
+
+def run(root: Path, tag: str, rc: str, log: str, files: dict[str, str]) -> None:
+    d = root / tag / "fam__case"
+    (d / "files").mkdir(parents=True)
+    (d / "rc").write_text(rc)
+    (d / "time").write_text("1.0")
+    (d / "log").write_text(log)
+    for name, text in files.items():
+        (d / "files" / name).write_text(text)
+
+
+def case(tmp_path, a, b, s, excluded=EMPTY):
+    out = tmp_path / "out"
+    for tag, spec in (("goldA", a), ("goldB", b), ("cand", s)):
+        run(out, tag, *spec)
+    c = tmp_path / "cases" / "fam" / "case"
+    c.mkdir(parents=True)
+    return grade.grade_case(c, out, excluded)
+
+
+GOLD = ("0", "Info : done\n", {"out.msh": "1 2 3\n", "out.geo_unrolled": "Point(1) = {0, 0, 0};\n"})
+
+
+def test_identical_scores_one(tmp_path):
+    r = case(tmp_path, GOLD, GOLD, GOLD)
+    assert r["status"] == "graded" and r["score"] == 1.0 and r["components"] == 3
+
+
+def test_wrong_exit_code_is_a_gate(tmp_path):
+    r = case(tmp_path, GOLD, GOLD, ("1",) + GOLD[1:])
+    assert r["score"] == 0.0 and r["failed"][0] == "rc"
+
+
+def test_partial_credit_per_output(tmp_path):
+    s = ("0", GOLD[1], {"out.msh": "1 2 4\n", "out.geo_unrolled": GOLD[2]["out.geo_unrolled"]})
+    r = case(tmp_path, GOLD, GOLD, s)
+    assert r["failed"] == ["out.msh"] and abs(r["score"] - 2 / 3) < 1e-12
+
+
+def test_numeric_tolerance(tmp_path):
+    s = ("0", GOLD[1], {"out.msh": "1 2 3.0000000001\n", "out.geo_unrolled": GOLD[2]["out.geo_unrolled"]})
+    assert case(tmp_path, GOLD, GOLD, s)["score"] == 1.0
+
+
+def test_unstable_outputs_are_not_components(tmp_path):
+    b = ("0", GOLD[1], {"out.msh": "9 9 9\n", "out.geo_unrolled": GOLD[2]["out.geo_unrolled"]})
+    r = case(tmp_path, GOLD, b, ("0", GOLD[1], {}))
+    assert r["unstable"] == ["out.msh"] and r["components"] == 2 and r["failed"] == ["out.geo_unrolled"]
+
+
+def test_not_graded_on_log_alone(tmp_path):
+    ex = {"cases": set(), "components": {"fam__case": ["out.msh"]},
+          "layout_components": {"fam__case": ["out.geo_unrolled"]}}
+    r = case(tmp_path, GOLD, GOLD, ("0", GOLD[1], {}), ex)
+    assert r["status"] == "no-output"
+
+
+def test_log_only_case_is_graded(tmp_path):
+    g = ("0", "Info : ok\n", {})
+    assert case(tmp_path / "same", g, g, g)["status"] == "graded"
+    assert case(tmp_path / "other", g, g, ("0", "Info : other\n", {}))["score"] == 0.0
+
+
+def test_gold_disagreeing_exit_codes_drop_the_case(tmp_path):
+    r = case(tmp_path, GOLD, ("1",) + GOLD[1:], GOLD)
+    assert r["status"] == "gold-unstable"
+
+
+def test_listed_case_is_excluded(tmp_path):
+    ex = dict(EMPTY, cases={"fam__case"})
+    assert case(tmp_path, GOLD, GOLD, GOLD, ex)["status"] == "excluded"
+
+
+def test_log_alone_earns_nothing_when_files_are_expected(tmp_path):
+    g = ("0", "", {"out.png": "picture\n"})
+    r = case(tmp_path, g, g, ("0", "", {}))
+    assert r["status"] == "graded" and r["score"] == 0.0 and r["failed"] == ["out.png"]
+
+
+def test_matching_files_keep_partial_credit_with_a_wrong_log(tmp_path):
+    s = ("0", "Info : other\n", GOLD[2])
+    r = case(tmp_path, GOLD, GOLD, s)
+    assert r["failed"] == ["<log>"] and abs(r["score"] - 2 / 3) < 1e-12

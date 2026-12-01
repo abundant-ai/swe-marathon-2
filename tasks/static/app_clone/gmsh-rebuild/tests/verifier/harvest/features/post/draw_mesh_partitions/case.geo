@@ -1,0 +1,18 @@
+General.Terminal = 1;
+Include "t5.geo";
+Mesh.MeshSizeFactor = 2;
+Mesh 3;
+PartitionMesh 4;
+General.Trackball = 0;
+General.RotationX = -50;
+General.RotationY = 10;
+General.RotationZ = -20;
+Mesh.ColorCarousel = 3;
+Mesh.SurfaceFaces = 1;
+Draw;
+Print "parts.png";
+Mesh.VolumeFaces = 1;
+Mesh.Explode = 0.8;
+Draw;
+Print "parts_vol.png";
+Exit;

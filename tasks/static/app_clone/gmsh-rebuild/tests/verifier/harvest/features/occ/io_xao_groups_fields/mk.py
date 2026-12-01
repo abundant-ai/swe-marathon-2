@@ -1,0 +1,17 @@
+import gmsh
+gmsh.initialize(); gmsh.option.setNumber("General.Terminal", 1)
+o = gmsh.model.occ
+b = o.addBox(0, 0, 0, 1, 1, 1); s = o.addSphere(0.5, 0.5, 1, 0.3)
+o.fragment([(3, b)], [(3, s)])
+o.synchronize()
+gmsh.model.addPhysicalGroup(3, [1], 10, "bulk")
+gmsh.model.addPhysicalGroup(2, [1, 2], 20, "faces")
+gmsh.model.addPhysicalGroup(1, [1], 30, "edge")
+gmsh.model.addPhysicalGroup(0, [1], 40, "pt")
+gmsh.model.setEntityName(3, 1, "vol one")
+gmsh.write("g.xao")
+gmsh.clear()
+gmsh.open("g.xao")
+print([(d, t, gmsh.model.getPhysicalName(d, t)) for d, t in gmsh.model.getPhysicalGroups()])
+print(len(gmsh.model.getEntities()))
+gmsh.finalize()

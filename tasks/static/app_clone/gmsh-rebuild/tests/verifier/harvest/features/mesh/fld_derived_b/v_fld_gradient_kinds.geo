@@ -1,0 +1,16 @@
+lc = DefineNumber[0.12];
+Point(1)={0,0,0,lc}; Point(2)={2,0,0,lc}; Point(3)={2,1,0,lc}; Point(4)={0,1,0,lc};
+Line(1)={1,2}; Line(2)={2,3}; Line(3)={3,4}; Line(4)={4,1};
+Point(5)={0.6,0.5,0,lc}; Point(6)={0.8,0.5,0,lc}; Point(7)={0.6,0.7,0,lc};
+Point(8)={0.4,0.5,0,lc}; Point(9)={0.6,0.3,0,lc};
+Circle(5)={6,5,7}; Circle(6)={7,5,8}; Circle(7)={8,5,9}; Circle(8)={9,5,6};
+Curve Loop(1)={1,2,3,4}; Curve Loop(2)={5,6,7,8};
+Plane Surface(1)={1,2};
+Physical Curve("wall")={5,6,7,8}; Physical Curve("outer")={1,2,3,4}; Physical Surface("fluid")={1};
+Field[1] = MathEval; Field[1].F = "x*x + y";
+Field[2] = Gradient; Field[2].InField = 1; Field[2].Kind = 0;
+Field[3] = Gradient; Field[3].InField = 1; Field[3].Kind = 1;
+Field[4] = Threshold; Field[4].InField = 2; Field[4].DistMin = 0.5; Field[4].DistMax = 2; Field[4].SizeMin = 0.03; Field[4].SizeMax = 0.15;
+Field[5] = Threshold; Field[5].InField = 3; Field[5].DistMin = 0.5; Field[5].DistMax = 2; Field[5].SizeMin = 0.04; Field[5].SizeMax = 0.15;
+Field[6] = Min; Field[6].FieldsList = {4, 5};
+Background Field = 6;

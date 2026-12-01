@@ -1,0 +1,1 @@
+$GMSH case.geo -parse_and_exit -nopopup -setstring a

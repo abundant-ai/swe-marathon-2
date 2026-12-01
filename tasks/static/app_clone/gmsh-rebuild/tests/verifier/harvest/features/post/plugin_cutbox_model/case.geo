@@ -1,0 +1,35 @@
+SetFactory("OpenCASCADE");
+Box(1) = {0, 0, 0, 1, 1, 1};
+Physical Volume(1) = {1};
+Mesh.MeshSizeMax = 0.45;
+Mesh.ElementOrder = 1;
+Mesh 3;
+Plugin(NewView).NumComp = 1;
+Plugin(NewView).Type = "NodeData";
+Plugin(NewView).Run;
+Plugin(ModifyComponents).Expression0 = "(Sin(3*x) + y*z + 0.5*y)*1.0";
+Plugin(ModifyComponents).View = 0;
+Plugin(ModifyComponents).Run;
+Plugin(CutBox).X0 = 0.2;
+Plugin(CutBox).Y0 = 0.1;
+Plugin(CutBox).Z0 = 0.1;
+Plugin(CutBox).X1 = 2.8;
+Plugin(CutBox).Y1 = 0.4;
+Plugin(CutBox).Z1 = 0.2;
+Plugin(CutBox).X2 = 0.1;
+Plugin(CutBox).Y2 = 2.5;
+Plugin(CutBox).Z2 = 0.2;
+Plugin(CutBox).X3 = 0.3;
+Plugin(CutBox).Y3 = 0.2;
+Plugin(CutBox).Z3 = 0.9;
+Plugin(CutBox).NumPointsU = 5;
+Plugin(CutBox).NumPointsV = 4;
+Plugin(CutBox).NumPointsW = 3;
+Plugin(CutBox).Boundary = 0;
+Plugin(CutBox).ConnectPoints = 1;
+Plugin(CutBox).View = 0;
+Plugin(CutBox).Run;
+For i In {0:PostProcessing.NbViews-1}
+  Printf("view %g: %g steps, min %g max %g", i, View[i].NbTimeStep, View[i].Min, View[i].Max);
+  Save View[i] Sprintf("out_%g.pos", i);
+EndFor

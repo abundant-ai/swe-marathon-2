@@ -1,0 +1,1 @@
+$GMSH v_a3d_mmg_cylhole.geo -3 -nopopup -o v_a3d_mmg_cylhole.msh ; $GMSH v_a3d_mmg_anisomax.geo -3 -nopopup -o v_a3d_mmg_anisomax.msh

@@ -1,0 +1,1 @@
+for o in -log -watch -string -option -o -windows -tiles -bg -v -nt -fontsize -deltafontsize -theme -display; do echo "== $o"; $GMSH t1.geo -nopopup $o; echo "rc=$?"; done

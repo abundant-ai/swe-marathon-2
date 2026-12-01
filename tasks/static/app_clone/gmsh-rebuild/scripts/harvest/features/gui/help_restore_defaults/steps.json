@@ -1,0 +1,23 @@
+{"settle": 2.0, "steps": [
+{"key": "alt+p"},
+{"key": "ctrl+shift+n"},
+{"click": [640, 108]},
+{"click": [712, 150]},
+{"wait": 0.5},
+{"click": [182, 13]},
+{"wait": 0.4},
+{"click": [222, 100]},
+{"wait": 1.0},
+{"key": "Return"},
+{"wait": 1.0},
+{"shot": "restored"},
+{"click": [100, 560]},
+{"key": "ctrl+e"},
+{"wait": 1.0},
+{"key": "ctrl+a"},
+{"type": "opts.opt"},
+{"key": "Return"},
+{"wait": 1.5},
+{"key": "Return"},
+{"wait": 1.0}
+]}

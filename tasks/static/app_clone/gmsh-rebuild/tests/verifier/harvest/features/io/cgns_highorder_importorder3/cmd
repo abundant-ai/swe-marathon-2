@@ -1,0 +1,1 @@
+$GMSH t1.geo -2 -nopopup -order 3 -o a.cgns ; $GMSH a.cgns -0 -nopopup -setnumber Mesh.CgnsImportOrder 3 -o out.msh ; $GMSH a.cgns -0 -nopopup -o out1.msh ; rm -f *.med *.cgns

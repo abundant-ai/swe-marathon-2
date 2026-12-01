@@ -1,0 +1,15 @@
+SetFactory("OpenCASCADE");
+Rectangle(1) = {0,0,0, 2,1};
+Point(10) = {0.5,0.5,0}; Point(11) = {1.5,0.5,0};
+Line(10) = {10, 11};
+Curve{10} In Surface{1};
+Physical Curve(100) = {10};
+Physical Point(101) = {10};
+Physical Surface(1) = {1};
+Mesh.MeshSizeMax = 0.1;
+Mesh 2;
+Plugin(Crack).Dimension = 1;
+Plugin(Crack).PhysicalGroup = 999;
+Plugin(Crack).Run;
+Plugin(Crack).Dimension = 3;
+Plugin(Crack).Run;

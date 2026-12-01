@@ -1,0 +1,1 @@
+$GMSH tf.geo -2 -nopopup -setnumber Mesh.CgnsExportStructured 1 -o a.cgns ; $GMSH a.cgns -0 -nopopup -o out.msh ; $GMSH a.cgns -0 -nopopup -setnumber Mesh.CgnsConstructTopology 1 -o outt.msh ; rm -f *.med *.cgns

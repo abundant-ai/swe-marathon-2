@@ -1,0 +1,1 @@
+$GMSH case.geo -nopopup -0 ; $GMSH b.geo -0 -nopopup -o out.geo_unrolled; $GMSH b.geo -2 -nopopup -o b.msh

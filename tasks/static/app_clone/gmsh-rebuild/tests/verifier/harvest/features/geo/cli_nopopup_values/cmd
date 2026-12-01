@@ -1,0 +1,1 @@
+echo 4 | $GMSH case.geo -parse_and_exit -nopopup; echo 4 | $GMSH case.geo -parse_and_exit

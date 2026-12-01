@@ -1,0 +1,11 @@
+lc = 0.15;
+Point(1)={0,0,0,lc}; Point(2)={1,0,0,lc}; Point(3)={1,0.5,0,lc}; Point(4)={0.5,0.5,0,lc};
+Point(5)={0.5,1,0,lc}; Point(6)={0,1,0,lc};
+Line(1)={1,2}; Line(2)={2,3}; Line(3)={3,4}; Line(4)={4,5}; Line(5)={5,6}; Line(6)={6,1};
+Curve Loop(1)={1:6}; Plane Surface(1)={1};
+Field[1] = BoundaryLayer;
+Field[1].CurvesList = {2,3,4};
+Field[1].Size = 0.005;
+Field[1].Ratio = 1.4;
+Field[1].Thickness = 0.04;
+BoundaryLayer Field = 1;

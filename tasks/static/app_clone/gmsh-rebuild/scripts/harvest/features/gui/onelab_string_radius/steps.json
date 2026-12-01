@@ -1,0 +1,18 @@
+{"settle": 2.0, "steps": [
+{"click": [80, 222]},
+{"key": "ctrl+a"},
+{"type": "holed"},
+{"key": "Return"},
+{"wait": 1.0},
+{"click": [50, 153]},
+{"key": "ctrl+a"},
+{"type": "0.2"},
+{"key": "Return"},
+{"wait": 1.5},
+{"click": [116, 608]},
+{"wait": 3.0},
+{"shot": "run"},
+{"click": [400, 13]},
+{"key": "ctrl+shift+s"},
+{"wait": 1.0}
+]}

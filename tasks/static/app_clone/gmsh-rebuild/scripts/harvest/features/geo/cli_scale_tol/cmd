@@ -1,0 +1,1 @@
+$GMSH t1.geo -scale 2 -tol 1e-4 -2 -nopopup -o a.msh; $GMSH t1.geo -2 -rand 1e-3 -nopopup -o b.msh

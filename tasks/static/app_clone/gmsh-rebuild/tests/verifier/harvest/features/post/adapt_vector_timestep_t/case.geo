@@ -1,0 +1,26 @@
+View "vecT" {
+VT(0,0,0,1,0,0,0,1,0){1,-2,3,-0.0644222,0.128844,-0.193267,-0.483399,0.966798,-1.4502,0.125993,-0.251985,0.377978,0.289799,-0.579598,0.869397,-0.200671,0.401341,-0.602012,0.921061,-1.84212,2.76318,-0.252423,0.504846,-0.757269,-0.395484,0.790968,-1.18645,0.236223,-0.472447,0.70867,0.202784,-0.405568,0.608351,-0.288478,0.576957,-0.865435};
+VT(1.5,0,0,2.5,0,0,1.6,1,0){0.540302,-1.0806,1.62091,-0.452036,0.904072,-1.35611,-0.153666,0.307333,-0.460999,0.327756,-0.655512,0.983268,0.0179851,-0.0359703,0.0539554,-0.332391,0.664781,-0.997172,0.169967,-0.339934,0.509901,-0.499568,0.999135,-1.4987,0.0437495,-0.087499,0.131248,0.325529,-0.651058,0.976588,-0.113052,0.226103,-0.339155,-0.296397,0.592794,-0.889191};
+INTERPOLATION_SCHEME {{1,0,0,0,0,0},{0,1,0,0,0,0},{0,0,1,0,0,0},{0,0,0,1,0,0},{0,0,0,0,1,0},{0,0,0,0,0,1}} {{0,0,0},{1,0,0},{0,1,0},{2,0,0},{1,1,0},{0,2,0}};
+};
+View[0].MaxRecursionLevel = 2;
+View[0].TargetError = -1;
+View[0].AdaptVisualizationGrid = 1;
+Printf("level 2 tol -1: min %g max %g", View[0].Min, View[0].Max);
+Plugin(MathEval).View = 0;
+Plugin(MathEval).Expression0 = "v0";
+Plugin(MathEval).Expression1 = "v1";
+Plugin(MathEval).Expression2 = "v2";
+Plugin(MathEval).Run;
+Printf("adapted: %g elements min %g max %g", View[1].NbTimeStep, View[1].Min, View[1].Max);
+Save View[1] "adapted_s0.pos";
+Delete View[1];
+View[0].TimeStep = 1;
+Plugin(MathEval).View = 0;
+Plugin(MathEval).Expression0 = "v0";
+Plugin(MathEval).Expression1 = "v1";
+Plugin(MathEval).Expression2 = "v2";
+Plugin(MathEval).Run;
+Printf("adapted: %g elements min %g max %g", View[1].NbTimeStep, View[1].Min, View[1].Max);
+Save View[1] "adapted_s1.pos";
+Delete View[1];

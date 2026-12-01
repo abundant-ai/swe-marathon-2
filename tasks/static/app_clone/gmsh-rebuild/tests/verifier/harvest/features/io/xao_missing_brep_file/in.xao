@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<XAO version="1.0" author="Gmsh">
+  <geometry name="box">
+    <shape format="BREP" file="nothere.brep"/>
+    <topology>
+      <vertices count="8">
+        <vertex index="0" name="" reference="7"/>
+        <vertex index="1" name="" reference="8"/>
+        <vertex index="2" name="" reference="10"/>
+        <vertex index="3" name="" reference="12"/>
+        <vertex index="4" name="" reference="17"/>
+        <vertex index="5" name="" reference="18"/>
+        <vertex index="6" name="" reference="20"/>
+        <vertex index="7" name="" reference="22"/>
+      </vertices>
+      <edges count="12">
+        <edge index="0" name="" reference="6"/>
+        <edge index="1" name="" reference="9"/>
+        <edge index="2" name="" reference="11"/>
+        <edge index="3" name="" reference="13"/>
+        <edge index="4" name="" reference="16"/>
+        <edge index="5" name="" reference="19"/>
+        <edge index="6" name="" reference="21"/>
+        <edge index="7" name="" reference="23"/>
+        <edge index="8" name="" reference="26"/>
+        <edge index="9" name="" reference="27"/>
+        <edge index="10" name="" reference="30"/>
+        <edge index="11" name="" reference="31"/>
+      </edges>
+      <faces count="6">
+        <face index="0" name="" reference="4"/>
+        <face index="1" name="" reference="14"/>
+        <face index="2" name="" reference="24"/>
+        <face index="3" name="" reference="28"/>
+        <face index="4" name="" reference="32"/>
+        <face index="5" name="" reference="34"/>
+      </faces>
+      <solids count="1">
+        <solid index="0" name="" reference="2"/>
+      </solids>
+    </topology>
+  </geometry>
+  <groups count="4">
+    <group name="corner" dimension="vertex" tag="4" count="1">
+      <element index="0"/>
+    </group>
+    <group name="edges" dimension="edge" tag="3" count="2">
+      <element index="0"/>
+      <element index="1"/>
+    </group>
+    <group name="bottom" dimension="face" tag="2" count="1">
+      <element index="4"/>
+    </group>
+    <group name="solid & co" dimension="solid" tag="1" count="1">
+      <element index="0"/>
+    </group>
+  </groups>
+  <fields count="0"/>
+</XAO>

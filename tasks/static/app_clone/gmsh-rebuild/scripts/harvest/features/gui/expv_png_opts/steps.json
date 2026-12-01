@@ -1,0 +1,22 @@
+{"settle": 2.0, "steps": [
+{"key": "3"},
+{"wait": 2.0},
+{"click": [100, 560]},
+{"key": "ctrl+e"},
+{"wait": 1.0},
+{"key": "ctrl+a"},
+{"type": "out.png"},
+{"key": "Return"},
+{"wait": 1.5},
+{"click": [16, 476]},
+{"click": [16, 503]},
+{"click": [28, 557]},
+{"key": "ctrl+a"},
+{"type": "320"},
+{"click": [74, 557]},
+{"key": "ctrl+a"},
+{"type": "200"},
+{"click": [38, 643]},
+{"wait": 1.5},
+{"shot": "after"}
+]}

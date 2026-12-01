@@ -1,0 +1,1 @@
+python3 mk.py && $GMSH imp.geo -0 -nopopup -o out.geo_unrolled && $GMSH imp2.geo -2 -nopopup -o out.msh

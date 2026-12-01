@@ -1,0 +1,1 @@
+$GMSH v_qqs_sizemap1_fillet.geo -2 -nopopup -o v_qqs_sizemap1_fillet.msh ; $GMSH v_qqs_sizemap3_fillet.geo -2 -nopopup -o v_qqs_sizemap3_fillet.msh ; $GMSH v_qqs_sizemap4_fillet.geo -2 -nopopup -o v_qqs_sizemap4_fillet.msh

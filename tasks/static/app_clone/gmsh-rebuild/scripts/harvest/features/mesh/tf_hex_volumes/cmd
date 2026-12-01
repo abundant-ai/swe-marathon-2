@@ -1,0 +1,1 @@
+$GMSH v_tf_hex_corners_recomb.geo -3 -nopopup -o v_tf_hex_corners_recomb.msh ; $GMSH v_tf_hex_tets_alternate.geo -3 -nopopup -o v_tf_hex_tets_alternate.msh ; $GMSH v_tf_hex_tets_right.geo -3 -nopopup -o v_tf_hex_tets_right.msh ; $GMSH v_tf_hex_mixed_prisms.geo -3 -nopopup -o v_tf_hex_mixed_prisms.msh

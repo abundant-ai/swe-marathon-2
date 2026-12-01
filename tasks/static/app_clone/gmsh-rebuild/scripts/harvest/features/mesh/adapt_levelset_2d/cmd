@@ -1,0 +1,1 @@
+$GMSH v_adapt_levelset_t1.geo -parse_and_exit -nopopup ; $GMSH v_adapt_levelset_t2.geo -parse_and_exit -nopopup ; $GMSH v_adapt_levelset_t3.geo -parse_and_exit -nopopup ; $GMSH v_adapt_levelset_t4.geo -parse_and_exit -nopopup ; $GMSH v_adapt_levelset_t5.geo -parse_and_exit -nopopup

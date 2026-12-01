@@ -1,0 +1,1 @@
+$GMSH v_ls_cutmesh_3d_sphere.geo -parse_and_exit -nopopup ; $GMSH v_ls_cutmesh_3d_plane.geo -parse_and_exit -nopopup ; $GMSH v_ls_cutmesh_3d_union.geo -parse_and_exit -nopopup ; $GMSH v_ls_cutmesh_3d_cyl1.geo -parse_and_exit -nopopup ; $GMSH v_ls_cutmesh_3d_matheval.geo -parse_and_exit -nopopup

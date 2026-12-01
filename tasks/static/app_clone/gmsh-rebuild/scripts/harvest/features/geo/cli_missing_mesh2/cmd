@@ -1,0 +1,1 @@
+for o in -size_field -vmsh -meshscale -rand -clmin -clmax -clextend -edgelmin -epslc1d -swapangle -clcurv -smooth; do echo "== $o"; $GMSH t1.geo -nopopup $o; echo "rc=$?"; done

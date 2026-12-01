@@ -1,0 +1,37 @@
+# materials
+newmtl red
+Ka 0.1 0 0
+Kd 1 0 0
+Ks 0.5 0.5 0.5
+Ke 0 0 0
+Ns 10
+Ni 1.5
+d 0.9
+Tr 0.1
+Tf 1 1 1
+illum 2
+map_Kd -s 1 1 1 -o 0 0 0 -clamp on red.png
+map_Ks spec.png
+map_Ns ns.png
+map_d -imfchan m alpha.png
+bump -bm 0.5 bump.png
+map_bump bump2.png
+disp disp.png
+decal decal.png
+refl -type sphere refl.png
+refl -type cube_top top.png
+Pr 0.5
+Pm 0.1
+Ps 0.2
+Pc 0.3
+Pcr 0.4
+aniso 0.1
+anisor 0.2
+map_Pr pr.png
+map_Pm pm.png
+map_Ps ps.png
+map_Ke ke.png
+norm n.png
+newmtl blue
+Kd 0 0 1
+d 1

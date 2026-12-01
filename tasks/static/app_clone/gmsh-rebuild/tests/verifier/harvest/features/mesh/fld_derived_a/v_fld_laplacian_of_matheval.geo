@@ -1,0 +1,14 @@
+lc = DefineNumber[0.12];
+Point(1)={0,0,0,lc}; Point(2)={2,0,0,lc}; Point(3)={2,1,0,lc}; Point(4)={0,1,0,lc};
+Line(1)={1,2}; Line(2)={2,3}; Line(3)={3,4}; Line(4)={4,1};
+Point(5)={0.6,0.5,0,lc}; Point(6)={0.8,0.5,0,lc}; Point(7)={0.6,0.7,0,lc};
+Point(8)={0.4,0.5,0,lc}; Point(9)={0.6,0.3,0,lc};
+Circle(5)={6,5,7}; Circle(6)={7,5,8}; Circle(7)={8,5,9}; Circle(8)={9,5,6};
+Curve Loop(1)={1,2,3,4}; Curve Loop(2)={5,6,7,8};
+Plane Surface(1)={1,2};
+Physical Curve("wall")={5,6,7,8}; Physical Curve("outer")={1,2,3,4}; Physical Surface("fluid")={1};
+Field[1] = MathEval; Field[1].F = "0.02 + 0.2*((x-1)^2 + (y-0.5)^2)";
+Field[2] = Laplacian; Field[2].InField = 1; Field[2].Delta = 0.01;
+Field[3] = Threshold; Field[3].InField = 2; Field[3].DistMin = 0.5; Field[3].DistMax = 1; Field[3].SizeMin = 0.02; Field[3].SizeMax = 0.15;
+Background Field = 3;
+Mesh.MeshSizeExtendFromBoundary = 0;

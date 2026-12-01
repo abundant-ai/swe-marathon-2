@@ -1,0 +1,27 @@
+
+a[] = {1, 2, 3, 4};
+b[] = {1:5};
+c[] = {0:1:0.25};
+d[] = {10:0:-3};
+e[] = 2 * {1, 2, 3};
+f[] = -{1, 2, 3};
+g[] = {a[], b[{1:3}], 7};
+h[] = {};
+i() = {1, 2, 3};
+Printf("a=%g b=%g c=%g d=%g e=%g f=%g g=%g h=%g i=%g", #a[], #b[], #c[], #d[], #e[], #f[], #g[], #h[], #i());
+Printf("c: %g %g %g %g %g", c[]);
+Printf("d: %g %g %g %g", d[]);
+Printf("e: %g %g %g / f: %g %g %g", e[], f[]);
+Printf("g: %g %g %g %g %g %g %g %g", g[]);
+j[] = LinSpace(0, 1, 5);
+k[] = LogSpace(0, 2, 3);
+Printf("lin: %g %g %g %g %g", j[]);
+Printf("log: %g %g %g", k[]);
+uu[] = {3, 1, 3, 2, 1}; u[] = Unique(uu[]);
+Printf("unique: %g %g %g (%g)", u[], #u[]);
+vv[] = {-1, 2, -3}; v[] = Abs(vv[]);
+Printf("abs: %g %g %g", v[]);
+w[] = List[a];
+x[] = List[{5, 6}];
+Printf("List: %g %g %g %g / %g %g", w[], x[]);
+Printf("Find %g %g", Find({1, 3}, {1, 2, 3, 3}), Find({9}, {1, 2}));

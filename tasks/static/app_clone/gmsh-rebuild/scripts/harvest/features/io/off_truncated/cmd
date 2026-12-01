@@ -1,0 +1,1 @@
+$GMSH in.off -0 -nopopup -o out.msh ; $GMSH in.off -0 -nopopup -format msh22 -o out22.msh

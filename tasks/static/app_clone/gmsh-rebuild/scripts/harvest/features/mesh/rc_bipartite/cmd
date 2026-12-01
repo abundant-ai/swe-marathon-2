@@ -1,0 +1,1 @@
+$GMSH v_rc_bipartite_rect_hole.geo -2 -nopopup -o v_rc_bipartite_rect_hole.msh ; $GMSH v_rc_bipartite_occ_plate.geo -2 -nopopup -o v_rc_bipartite_occ_plate.msh

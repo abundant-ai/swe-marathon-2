@@ -1,0 +1,23 @@
+ply
+format ascii 1.0
+comment hand-written
+element vertex 6
+property float x
+property float y
+property float z
+property float temperature
+property float pressure
+element face 5
+property list uchar int vertex_indices
+end_header
+0 0 0 0 0
+1 0 0 1.5 -1
+1 1 0 3 -2
+0 1 0 4.5 -3
+0.5 0.5 1 6 -4
+2 0 0 7.5 -5
+3 0 1 4
+3 1 2 4
+3 2 3 4
+3 3 0 4
+3 1 5 2

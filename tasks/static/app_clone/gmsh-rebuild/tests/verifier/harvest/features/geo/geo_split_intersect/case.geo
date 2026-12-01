@@ -1,0 +1,20 @@
+
+lc = 0.1;
+Point(1) = {0, 0, 0, lc}; Point(2) = {1, 0, 0, lc}; Point(3) = {2, 0, 0, lc}; Point(4) = {3, 0, 0, lc};
+Point(5) = {0, 1, 0, lc}; Point(6) = {1.5, 1.5, 0, lc}; Point(7) = {3, 1, 0, lc};
+Line(1) = {1, 4};
+Spline(2) = {5, 6, 7};
+Split Curve {1} Point {2, 3};
+cnt_Curve[] = Curve{:};
+Printf("curves after split %g", #cnt_Curve[]);
+Split Curve(2) {6};
+cnt_Curve[] = Curve{:};
+Printf("curves after split2 %g", #cnt_Curve[]);
+Split Curve {99} Point {1};
+pa = newp; Point(pa) = {0.5, -1, -1, lc}; pb = newp; Point(pb) = {0.5, -1, 1, lc};
+pc = newp; Point(pc) = {0.5, 2, 1, lc}; pd = newp; Point(pd) = {0.5, 2, -1, lc};
+l1 = newc; Line(l1) = {pa, pb}; l2 = newc; Line(l2) = {pb, pc}; l3 = newc; Line(l3) = {pc, pd}; l4 = newc; Line(l4) = {pd, pa};
+Curve Loop(10) = {l1, l2, l3, l4};
+Plane Surface(10) = {10};
+pts[] = Intersect Curve {3, 4} Surface {10};
+Printf("intersections %g", #pts[]);

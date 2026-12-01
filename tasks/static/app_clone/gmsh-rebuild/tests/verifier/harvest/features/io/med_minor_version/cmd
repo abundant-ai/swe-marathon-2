@@ -1,0 +1,1 @@
+$GMSH t1.geo -2 -nopopup -setnumber Mesh.MedFileMinorVersion 0 -o a.med ; $GMSH a.med -0 -nopopup -o out.msh ; rm -f *.med *.cgns

@@ -1,0 +1,1 @@
+$GMSH v_blext_cube_outward.geo -3 -nopopup -o v_blext_cube_outward.msh ; $GMSH v_blext_cube_tets.geo -3 -nopopup -o v_blext_cube_tets.msh ; $GMSH v_blext_cube_scalelast.geo -3 -nopopup -o v_blext_cube_scalelast.msh

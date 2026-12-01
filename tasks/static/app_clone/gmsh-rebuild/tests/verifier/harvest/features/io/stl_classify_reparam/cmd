@@ -1,0 +1,1 @@
+$GMSH in.stl -0 -nopopup -reclassify 40 -o recl.msh ; $GMSH in.stl -2 -nopopup -reparam 40 -o reparam.msh

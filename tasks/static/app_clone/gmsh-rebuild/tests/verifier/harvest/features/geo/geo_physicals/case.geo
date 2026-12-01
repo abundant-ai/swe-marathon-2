@@ -1,0 +1,33 @@
+lc = 0.3;
+Point(1) = {0, 0, 0, lc}; Point(2) = {1, 0, 0, lc};
+Point(3) = {1, 1, 0, lc}; Point(4) = {0, 1, 0, lc};
+Line(1) = {1, 2}; Line(2) = {2, 3}; Line(3) = {3, 4}; Line(4) = {4, 1};
+Curve Loop(1) = {1, 2, 3, 4};
+Plane Surface(1) = {1};
+
+Physical Point(1) = {1};
+Physical Point("corner") = {2};
+Physical Curve("bottom", 10) = {1};
+Physical Curve(11) = {2, 3};
+Physical Curve(11) += {4};
+Physical Curve(11) -= {2};
+Physical Curve("bottom") += {3};
+Physical Surface("dom", 100) = {1};
+Physical Surface(-101) = {-1};
+Physical Line(12) = {1};
+Physical Curve(13) = {};
+Delete Physicals;
+Physical Curve(20) = {1, 2};
+Physical Curve("named") = {3};
+Physical Surface(30) = {1};
+p[] = Physical Curve{20};
+Printf("phys 20 has %g entities", #p[]);
+a[] = Physical Curve{:};
+Printf("phys curves %g", #a[]);
+Delete { Physical Curve{20}; }
+Physical Curve(21) = {99};
+Printf(Physical Curve{21});
+Printf(Physical Curve{22});
+Printf(Physical Surface{30});
+Physical Point(40) = {1};
+Physical Point(40) = {2};

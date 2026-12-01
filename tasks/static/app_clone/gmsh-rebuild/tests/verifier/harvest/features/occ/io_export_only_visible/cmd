@@ -1,0 +1,1 @@
+$GMSH src.geo -0 -nopopup -o shape.step && $GMSH shape.step -0 -nopopup -o back.brep && $GMSH back.brep -0 -nopopup -o back.xao

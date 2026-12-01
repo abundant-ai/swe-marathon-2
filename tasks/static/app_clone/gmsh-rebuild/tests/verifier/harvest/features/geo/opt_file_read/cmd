@@ -1,0 +1,1 @@
+$GMSH case.geo -option my.opt -2 -nopopup -o out.msh; $GMSH case.geo -option nofile.opt -0 -nopopup -o x.geo_unrolled

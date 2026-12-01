@@ -1,0 +1,1 @@
+$GMSH v_emb2d_points_curves.geo -2 -nopopup -o v_emb2d_points_curves.msh ; $GMSH v_emb2d_algo_quads.geo -2 -nopopup -o v_emb2d_algo_quads.msh ; $GMSH v_emb2d_geo_transfinite_err.geo -2 -nopopup -o v_emb2d_geo_transfinite_err.msh

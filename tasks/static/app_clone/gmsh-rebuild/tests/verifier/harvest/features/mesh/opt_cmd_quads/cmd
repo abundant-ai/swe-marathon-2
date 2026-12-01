@@ -1,0 +1,1 @@
+$GMSH v_opt_cmd_laplace2d_quads.geo -parse_and_exit -nopopup

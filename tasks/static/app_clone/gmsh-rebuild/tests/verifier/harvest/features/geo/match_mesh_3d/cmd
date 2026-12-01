@@ -1,0 +1,1 @@
+$GMSH case.geo -3 -nopopup -o ref.msh > /dev/null; $GMSH case.geo ref.msh -match -nopopup -save -o out.msh; $GMSH case.geo ref.msh -match -nopopup -save -format msh2 -o out2.msh

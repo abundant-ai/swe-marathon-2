@@ -1,0 +1,1 @@
+$GMSH v_rc3d_rtree_l0_c0.geo -3 -nopopup -o v_rc3d_rtree_l0_c0.msh ; $GMSH v_rc3d_rtree_l2_c3.geo -3 -nopopup -o v_rc3d_rtree_l2_c3.msh ; $GMSH v_rc3d_rtree_norecomb.geo -3 -nopopup -o v_rc3d_rtree_norecomb.msh ; $GMSH v_rc3d_rtree_recombine_volume.geo -3 -nopopup -o v_rc3d_rtree_recombine_volume.msh

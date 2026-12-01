@@ -1,0 +1,11 @@
+SetFactory("OpenCASCADE");
+Box(1) = {0,0,0, 1,1,1};
+Box(2) = {1,0,0, 1,1,1};
+Coherence;
+Mesh.MeshSizeMax = 0.3;
+Mesh 3;
+RefineMesh;
+Save "r1.msh";
+Mesh.SecondOrderLinear = 1;
+RefineMesh;
+Save "r2.msh";

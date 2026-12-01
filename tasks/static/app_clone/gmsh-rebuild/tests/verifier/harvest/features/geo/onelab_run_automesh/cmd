@@ -1,0 +1,1 @@
+$GMSH case.geo -run -nopopup -setnumber Solver.AutoMesh 2 -setnumber Solver.AutoSaveDatabase 1; sed -i -e '/database created/d' -e 's#/tmp/tmp[^/]*/w/#TMP/#g' case.db; ls

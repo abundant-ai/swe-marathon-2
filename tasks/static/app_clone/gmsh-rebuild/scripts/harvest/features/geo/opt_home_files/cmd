@@ -1,0 +1,1 @@
+printf 'Mesh.MeshSizeFactor = 0.6;\nPrintf("home options");\n' > $HOME/.gmsh-options; printf 'General.RecentFile0 = "x.geo";\nPrintf("home session");\n' > $HOME/.gmshrc; $GMSH case.geo -2 -nopopup -o out.msh

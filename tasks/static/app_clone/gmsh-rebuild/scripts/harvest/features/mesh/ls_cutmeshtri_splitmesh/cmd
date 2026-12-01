@@ -1,0 +1,1 @@
+$GMSH v_ls_cutmeshtri_2d.geo -parse_and_exit -nopopup ; $GMSH v_ls_cutmeshtri_3d.geo -parse_and_exit -nopopup ; $GMSH v_ls_splitmesh_2d.geo -parse_and_exit -nopopup ; $GMSH v_ls_splitmesh_3d.geo -parse_and_exit -nopopup

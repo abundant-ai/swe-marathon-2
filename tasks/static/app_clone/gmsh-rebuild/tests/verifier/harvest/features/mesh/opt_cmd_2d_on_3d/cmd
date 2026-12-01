@@ -1,0 +1,1 @@
+$GMSH v_opt_cmd_laplace2d.geo -parse_and_exit -nopopup ; $GMSH v_opt_cmd_relocate2d.geo -parse_and_exit -nopopup ; $GMSH v_opt_cmd_optimize2d.geo -parse_and_exit -nopopup ; $GMSH v_opt_cmd_untangletris.geo -parse_and_exit -nopopup

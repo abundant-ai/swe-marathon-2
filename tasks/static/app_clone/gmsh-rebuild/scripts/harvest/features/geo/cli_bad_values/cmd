@@ -1,0 +1,1 @@
+$GMSH t1.geo -clscale 0 -nopopup -0 -o a.geo_unrolled; $GMSH t1.geo -clmax -1 -nopopup -0 -o b.geo_unrolled; $GMSH t1.geo -epslc1d 0 -nopopup -0 -o c.geo_unrolled; $GMSH t1.geo -part_weight bogus 2 -nopopup -0; $GMSH t1.geo -format msh22x -nopopup -0

@@ -1,0 +1,7 @@
+Kd 1 0 0
+newmtl
+newmtl ok
+Kd 1
+illum
+map_Kd -bogus 1 file.png
+unknown_keyword 3

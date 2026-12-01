@@ -1,0 +1,1 @@
+$GMSH v_fld_mathevalaniso_bamg.geo -2 -nopopup -o v_fld_mathevalaniso_bamg.msh ; $GMSH v_fld_attractoraniso_bamg.geo -2 -nopopup -o v_fld_attractoraniso_bamg.msh ; $GMSH v_fld_minaniso_intersect_bamg.geo -2 -nopopup -o v_fld_minaniso_intersect_bamg.msh ; $GMSH v_fld_minaniso_bamg.geo -2 -nopopup -o v_fld_minaniso_bamg.msh

@@ -1,0 +1,1 @@
+$GMSH case.geo -help_options -nopopup | head -c 200000 | grep -v 'General.\(Version\|BuildInfo\|BuildOptions\|ExecutableFileName\|FileName\)' > help.txt; wc -l help.txt

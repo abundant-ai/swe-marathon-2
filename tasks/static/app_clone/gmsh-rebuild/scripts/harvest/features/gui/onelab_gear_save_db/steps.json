@@ -1,0 +1,13 @@
+{"settle": 2.0, "steps": [
+{"click": [165, 608]},
+{"wait": 0.5},
+{"key": "Down"},
+{"key": "Down"},
+{"key": "Return"},
+{"wait": 1.0},
+{"key": "ctrl+a"},
+{"type": "db.json"},
+{"key": "Return"},
+{"wait": 1.0},
+{"shot": "saved"}
+]}

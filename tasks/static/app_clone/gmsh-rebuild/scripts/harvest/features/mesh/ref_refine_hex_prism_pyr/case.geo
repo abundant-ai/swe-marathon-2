@@ -1,0 +1,12 @@
+SetFactory("OpenCASCADE");
+Box(1) = {0,0,0, 1,1,1};
+Box(2) = {1,0,0, 1,1,1};
+Coherence;
+Transfinite Curve{:} = 3;
+Transfinite Surface{:};
+Recombine Surface{1,2,3,4,5,6};
+Transfinite Volume{1};
+Recombine Volume{1};
+Mesh 3;
+RefineMesh;
+Save "out.msh";

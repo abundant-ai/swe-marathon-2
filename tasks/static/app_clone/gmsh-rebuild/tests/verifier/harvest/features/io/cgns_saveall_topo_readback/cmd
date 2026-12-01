@@ -1,0 +1,1 @@
+$GMSH t5.geo -3 -nopopup -clscale 3 -setnumber Mesh.SaveAll 1 -o a.cgns ; $GMSH a.cgns -0 -nopopup -setnumber Mesh.CgnsConstructTopology 1 -o out.msh ; rm -f *.med *.cgns

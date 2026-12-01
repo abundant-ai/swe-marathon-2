@@ -1,0 +1,12 @@
+Point(1)={0,0,0,0.1};Point(2)={1,0.2,0,0.1};Line(1)={1,2};
+Physical Curve("wire",3)={1};
+Mesh 1;
+Levelset Sphere(1) = {{0.5, 0.5, 0.5}, 0.35};
+Levelset SplitMesh {1};
+Save "cut.msh";
+Mesh.MshFileVersion = 2.2;
+Save "cut22.msh";
+Save "cut.vtk";
+Mesh.SaveAll = 1;
+Mesh.MshFileVersion = 4.1;
+Save "cutall.msh";

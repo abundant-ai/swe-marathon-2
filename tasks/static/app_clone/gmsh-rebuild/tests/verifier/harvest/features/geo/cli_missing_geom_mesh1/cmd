@@ -1,0 +1,1 @@
+for o in -tol -scale -reclassify -reparam -part -optimize_threshold -ho_min -ho_max -ho_nlayers -aniso_max -smooth_ratio -bgm; do echo "== $o"; $GMSH t1.geo -nopopup $o; echo "rc=$?"; done

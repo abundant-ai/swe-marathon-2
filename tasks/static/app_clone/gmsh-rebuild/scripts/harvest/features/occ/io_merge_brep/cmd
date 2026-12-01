@@ -1,0 +1,1 @@
+$GMSH src.geo -0 -nopopup -o shape.brep && $GMSH shape.brep -2 -nopopup -o out.msh

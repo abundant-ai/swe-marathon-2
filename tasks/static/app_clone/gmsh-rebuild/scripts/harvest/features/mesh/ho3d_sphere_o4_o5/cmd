@@ -1,0 +1,1 @@
+$GMSH v_ho3d_sphere_o4.geo -3 -nopopup -o v_ho3d_sphere_o4.msh ; $GMSH v_ho3d_sphere_o5.geo -3 -nopopup -o v_ho3d_sphere_o5.msh

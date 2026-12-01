@@ -1,0 +1,1 @@
+$GMSH v_vis_only_visible_3d.geo -3 -nopopup -o v_vis_only_visible_3d.msh ; $GMSH v_vis_only_visible_3d_recursive.geo -3 -nopopup -o v_vis_only_visible_3d_recursive.msh ; $GMSH v_vis_only_visible_2d.geo -2 -nopopup -o v_vis_only_visible_2d.msh

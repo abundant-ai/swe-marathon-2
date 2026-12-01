@@ -1,0 +1,1 @@
+$GMSH v_fld_automatic_nop4est.geo -1 -nopopup -o v_fld_automatic_nop4est.msh ; $GMSH v_fld_unknown_type.geo -2 -nopopup -o v_fld_unknown_type.msh

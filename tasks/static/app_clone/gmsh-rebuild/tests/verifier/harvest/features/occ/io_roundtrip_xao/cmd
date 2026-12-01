@@ -1,0 +1,1 @@
+$GMSH src.geo -0 -nopopup -o shape.xao && $GMSH imp.geo -2 -nopopup -o out.msh

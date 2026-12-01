@@ -1,0 +1,1 @@
+$GMSH src.geo -0 -nopopup -o shape.iges && $GMSH shape.iges -2 -nopopup -o out.msh

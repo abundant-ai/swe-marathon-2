@@ -1,0 +1,10 @@
+{"settle": 2.0, "steps": [
+{"click": [20, 13]},
+{"wait": 0.4},
+{"click": [60, 142]},
+{"wait": 1.0},
+{"shot": "cleared"},
+{"click": [400, 13]},
+{"key": "ctrl+shift+s"},
+{"wait": 1.0}
+]}

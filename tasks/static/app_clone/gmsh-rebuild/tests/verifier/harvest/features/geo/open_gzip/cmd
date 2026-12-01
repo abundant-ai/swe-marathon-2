@@ -1,0 +1,1 @@
+$GMSH sq.geo.gz -0 -nopopup -o a.geo_unrolled; echo 1 | $GMSH sq.geo.gz -0 -o b.geo_unrolled; ls
