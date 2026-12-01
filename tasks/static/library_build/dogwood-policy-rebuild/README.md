@@ -45,7 +45,28 @@ families. The two-step plan stays in `notes/` as history.
     B-scope and K are again 1.0.
   - That lands in the registered rule's 0.65-0.75 band: R, B and K corners, or ship as above
     target. `notes/FIX3-REPORT.md` has the count and the call.
-- **Platform (v1, 2026-12-01):** uploaded as `swe-m2_software-engineering_dogwood-policy-rebuild-81b6aa37` v1 (bundle `8747be347aaa`). Baselines were clean on unikraft, Archil and Modal (oracle 1.0, nop 0 on each). The pre-trial audit rejected it with four findings. **v2** (`notes/V2-REPORT.md`) closes each finding's whole class.
+- **Platform (v1, 2026-12-01):** uploaded as `swe-m2_software-engineering_dogwood-policy-rebuild-81b6aa37`
+  v1 (bundle `8747be347aaa`). Baselines were clean on unikraft, Archil and Modal (oracle 1.0, nop 0
+  on each). The pre-trial audit rejected it with four findings. **v2** (`notes/V2-REPORT.md`) closes
+  each finding's whole class.
+
+The rest of this README and the `notes/` folder are author notes. Nothing here is shipped to the
+agent.
+
+| Document | What it holds |
+| --- | --- |
+| [instruction.md](instruction.md) | The brief |
+| [environment/HANDOVER.md](environment/HANDOVER.md) | The handover file the brief points to, shipped as `/app/HANDOVER.md`: what the requester's tools read, the copy rules and limits, the release machines, the CI environment |
+| [NOTICE](NOTICE) | The Dogwood (and Cedar) material this folder carries, and its licence |
+| [notes/DESIGN.md](notes/DESIGN.md) | What the agent gets and delivers, the hidden reference, grading families and weights, stub filters, determinism, score bands, effort, risks |
+| [notes/CLAIMS.md](notes/CLAIMS.md) | Every claim used to justify the task, re-checked against primary evidence; the failure sentence and its proof plan |
+| [notes/QA-PLAN.md](notes/QA-PLAN.md) | The 12-item pre-upload gate, coverage inventory, stub zoo, wording sweep, QA lenses and post-run checks |
+| [notes/SPIKE-PLAN.md](notes/SPIKE-PLAN.md) | The spike and the exact download list |
+| [notes/PHASE-A-REPORT.md](notes/PHASE-A-REPORT.md), [notes/PHASE-B-REPORT.md](notes/PHASE-B-REPORT.md), [notes/PHASE-C-REPORT.md](notes/PHASE-C-REPORT.md) | Phase summaries; the Phase C report holds the 12-item gate table |
+| [notes/V2-REPORT.md](notes/V2-REPORT.md) | v2: the platform audit's four findings on v1 and their fixes, with the copy check's calibration and the time budget |
+| [notes/STEPS.md](notes/STEPS.md), [notes/parked-two-step/](notes/parked-two-step/) | The two-step plan and its briefs, parked by the owner on 2026-11-26 |
+
+**Where things are:**
 - `environment/` builds the working machine.
 - `tests/` is the separate grading image: the grader, and the private cases in Git-ignored
   `tests/private/`.
