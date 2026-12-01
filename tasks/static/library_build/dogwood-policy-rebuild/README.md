@@ -558,3 +558,32 @@ QA round 2 ran 16 passes on the fix-round-1 bundle and returned NO-GO with ten m
   0.65-0.75 band of the registered read-out. Details and the (c)-or-(d) count are in
   `notes/FIX3-REPORT.md`.
 - **Next:** the coordinator's call on (c) or (d), then QA round 3.
+
+### 2026-12-01 (v2, after the platform audit of v1)
+
+- **v1 on the platform:** uploaded as `swe-m2_software-engineering_dogwood-policy-rebuild-81b6aa37`
+  v1 (bundle `8747be347aaa`). Oracle 1.0 and nop 0 on unikraft, Archil and Modal, each on its
+  first attempt. The pre-trial audit rejected it with four findings (`notes/V2-REPORT.md`).
+- **v2:** each finding's whole class is closed:
+  - the clean-room check was rebuilt in three parts: Dogwood's files; no build-time code of the
+    project's own; the fingerprint of Dogwood's code in substance;
+  - the reference runs unmodified behind a sealed, harness-only reference mode;
+  - every case keeps its half second in the worst case, which HANDOVER states;
+  - the plain-output and `--help` consumers are named.
+- **Reviews:** six independent reviews over three drafts found more ways round the copy check.
+  All of these are fixed:
+  - a lexer that read Rust unlike rustc;
+  - code that runs at build time;
+  - a dead build-output scan;
+  - a partial copy under the old bar;
+  - macro wrappers;
+  - a shebang line;
+  - dependency-file names;
+  - `[patch]`/`[replace]`;
+  - two notes citations.
+  The final re-check found no must-fix and hygiene clean.
+- **Gates on the final bytes** (`8efd8493`, bundle `5d46f0486236`): reference 1.0 x2, empty 0 x2,
+  twenty copy probes 0, each for its own reason, the blind projects unchanged (0.693, 0.570),
+  all 38 stubs 0. Details are in `notes/V2-REPORT.md`.
+- **Next:** upload v2 under the same task id; oracle and nop on Modal and Archil; the pre-trial
+  audit's verdict; no model trials before it accepts.

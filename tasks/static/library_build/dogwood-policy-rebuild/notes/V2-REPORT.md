@@ -139,4 +139,46 @@ past 4 MiB, and `overlap()` never changed the score.**
 
 ## The gates on the final bytes
 
-@@V2GATES@@
+Final bytes: commit `8efd8493`, bundle `5d46f0486236` (content sha256
+`5d46f04862366ff348509bf019b2a99618cadbe30d767cd630ad9021891a1e47`, 11,964 files), packaged twice
+identically; `oddish preflight` passes.
+
+**Host checks:** ruff (lint and format) clean; the cue gate 0 hits; the wording sweep 0 unjudged;
+coverage (468 ids, 0 gaps, 37 by mutant evidence, the same as before v2); the leak scan 0;
+quoted messages 0 unmatched; `checks/seal_check.py` ok (only the sealed tree enters reference
+mode, six variants refused); `checks/copy_calibration.py` as above (every copy refused, no honest
+input refused, 380 of 380 streamed readings equal to whole-file ones).
+
+**Real images** (`--platform linux/arm64`, both built from a snapshot of `8efd8493`; graded
+through the delivery path: the working machine's sweep, the platform's transfer, the separate
+checking machine):
+- the checking image holds gold `fb462e6c…` (4,683 cases; the release's slowest run 0.053 s),
+  51,566 fingerprints over 80 files, and the sealed tree's digest `542f32bb…`;
+- the reference: 1.0 twice (4,683 of 4,683), in reference mode, 79 compiled files read,
+  `compiled_seen` true, nothing outside the project;
+- the empty submission: 0 twice;
+- twenty copy probes, each 0, and each but two refused in the run for the reason it was built
+  to show:
+  - Dogwood's own files: `unsealed`, `padded`, `sealed-onebyte`;
+  - the build-code rule: `stamped` (Dogwood's own build script), `buildrs-decodes`,
+    `procmacro-decodes` (and `patch-registry`, `replace-registry`: see below);
+  - the fingerprint, after a successful build: `nested-comments`, `lrm-whitespace`, `shebang`
+    (0.997), `macro-wrapped`, `macro-wrapped-cfg-test` (0.958), each with 78 compiled files, so
+    rustc accepts each edit;
+  - the fingerprint through what the compiler read, under names that are not Rust's:
+    `include-str`, `path-txt`, `depinfo-colon` (one large file at 0.91-0.98);
+  - the fingerprint without a build: `renamed-merged` (0.876), `partial-stamped` (0.124);
+  - the name rule: `depinfo-linebreak`; reading outside the project: `depinfo-proc-cwd`;
+- the control `config-ignored` (a `.cargo/config.toml` naming `rustc-wrapper = "/bin/false"` and
+  a toolchain file naming a missing toolchain) built and was not refused;
+- the two blind sessions' projects were not refused: Opus 0.693 (3,810 cases, share 0.0037),
+  Fable 0.570 (3,097 cases, share 0.0021), the same scores as before v2;
+- all 38 stubs of the zoo 0; the nine with a build script are now refused by the build-code rule
+  before they build; no strays, no evaluation errors.
+
+In that run `patch-registry` and `replace-registry` failed to resolve (the stand-in `proc-macro2`
+lacked the features its dependents ask for), which is a 0 but not the rule. With a complete
+stand-in, `cargo metadata` from the same pinned Rust image over the same registry lists the
+stand-in as a path package in both cases, and the shipped `own_build_code` refuses both
+(`fix5/registry-metadata/` in the cache). The heavy lock had passed to another job by then, so
+this check ran in a light container that compiles nothing.
