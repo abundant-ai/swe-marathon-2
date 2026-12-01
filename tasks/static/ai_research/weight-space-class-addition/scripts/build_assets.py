@@ -1,19 +1,25 @@
 """Author-side asset build. Not shipped to the candidate or the verifier.
 
-Trains the base network (old classes only) and the joint reference (all classes) on the CIFAR-10
-training split, then writes:
+Reads the CIFAR-10 python batches and writes:
 
-  environment/resources/base.safetensors      base weights, new-class output rows zeroed
-  environment/resources/examples/<class>_<n>.png   K training images per class
-  solution/model.safetensors                  joint reference weights (the oracle)
-  tests/heldout.npz                           500 test images per class (uint8) and labels
-  tests/reference.json                        reference and base accuracies on tests/heldout.npz
-  scripts/manifest.json                       seeds, split, example indices, measured accuracies
+  environment/resources/base.safetensors   base weights (old classes only, new rows zeroed);
+                                           rewritten only with --retrain-base
+  environment/data/new_categories.npz      every training-split image of the seven new classes
+                                           (git-ignored, about 100 MB)
+  tests/heldout.npz                        500 test-split images per class (uint8) and labels
+  tests/reference.json                     old classes, the target accuracy, and the base
+                                           weights' accuracies on tests/heldout.npz
+  scripts/manifest.json                    seeds, counts, measured accuracies and SHA-256 of
+                                           every asset
 
-usage: python build_assets.py /path/to/cifar-10-batches-py [--device cuda]
+TARGET_ACCURACY is the weaker-group accuracy that earns full reward. It is set by hand from
+reference-solution runs (see the README); this script only copies it into reference.json.
+
+usage: python build_assets.py /path/to/cifar-10-batches-py [--retrain-base]
 """
 
 import argparse
+import hashlib
 import json
 import pickle
 import sys
@@ -22,17 +28,16 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn.functional as F
-from PIL import Image
 
 TASK = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TASK / "environment" / "resources"))
 import model as M
 
 OLD = (0, 3, 6)  # airplane, cat, frog
-K = 2
 EPOCHS = 30
 HELDOUT_PER_CLASS = 500
-SEED_BASE, SEED_JOINT, SEED_EXAMPLES = 11, 12, 13
+SEED_BASE = 11
+TARGET_ACCURACY = 0.65
 
 
 def load_split(root: Path, names: list[str]) -> tuple[np.ndarray, np.ndarray]:
@@ -104,9 +109,16 @@ def group_accuracy(
     }
 
 
+def sha256(path: Path) -> str:
+    """Hex SHA-256 of a file, recorded in the manifest so a rebuild can be compared."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def main() -> None:
+    """Build every binary asset from the CIFAR-10 batches named on the command line."""
     ap = argparse.ArgumentParser()
     ap.add_argument("cifar_root", type=Path)
+    ap.add_argument("--retrain-base", action="store_true")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     args = ap.parse_args()
 
@@ -116,52 +128,52 @@ def main() -> None:
         [np.flatnonzero(yte == c)[:HELDOUT_PER_CLASS] for c in range(10)]
     )
     xh, yh = xte[keep], yte[keep]
-
-    joint = train(xtr, ytr, tuple(range(10)), SEED_JOINT, args.device)
-    sel = np.isin(ytr, OLD)
-    base = train(xtr[sel], ytr[sel], OLD, SEED_BASE, args.device)
     new = [c for c in range(10) if c not in OLD]
-    base["fc2.weight"][new] = 0.0
-    base["fc2.bias"][new] = 0.0
-
-    ref, b = group_accuracy(joint, xh, yh), group_accuracy(base, xh, yh)
-    print("joint", ref, "base", b)
 
     res = TASK / "environment" / "resources"
-    M.save_weights(base, res / "base.safetensors")
-    (TASK / "solution").mkdir(exist_ok=True)
-    M.save_weights(joint, TASK / "solution" / "model.safetensors")
-    np.savez_compressed(
-        TASK / "tests" / "heldout.npz", images=xh, labels=yh.astype(np.uint8)
-    )
-    (TASK / "tests" / "reference.json").write_text(
-        json.dumps({"old_classes": list(OLD), "reference": ref, "base": b}, indent=2)
+    base_path = res / "base.safetensors"
+    if args.retrain_base:
+        sel = np.isin(ytr, OLD)
+        base = train(xtr[sel], ytr[sel], OLD, SEED_BASE, args.device)
+        base["fc2.weight"][new] = 0.0
+        base["fc2.bias"][new] = 0.0
+        M.save_weights(base, base_path)
+    base_acc = group_accuracy(M.load_weights(base_path), xh, yh)
+    print("base", base_acc)
+
+    data_path = TASK / "environment" / "data" / "new_categories.npz"
+    data_path.parent.mkdir(exist_ok=True)
+    sel = np.isin(ytr, new)
+    np.savez_compressed(data_path, images=xtr[sel], labels=ytr[sel])
+
+    heldout_path = TASK / "tests" / "heldout.npz"
+    np.savez_compressed(heldout_path, images=xh, labels=yh.astype(np.uint8))
+    reference_path = TASK / "tests" / "reference.json"
+    reference_path.write_text(
+        json.dumps(
+            {
+                "old_classes": list(OLD),
+                "target_accuracy": TARGET_ACCURACY,
+                "base": base_acc,
+            },
+            indent=2,
+        )
         + "\n"
     )
-
-    rng = np.random.default_rng(SEED_EXAMPLES)
-    ex_dir = res / "examples"
-    ex_dir.mkdir(exist_ok=True)
-    picked = {}
-    for c, name in enumerate(M.CLASSES):
-        idx = rng.choice(np.flatnonzero(ytr == c), size=K, replace=False)
-        picked[name] = [int(i) for i in idx]
-        for n, i in enumerate(idx, 1):
-            Image.fromarray(xtr[i]).save(ex_dir / f"{name}_{n}.png")
     (TASK / "scripts" / "manifest.json").write_text(
         json.dumps(
             {
                 "old_classes": list(OLD),
-                "k": K,
-                "epochs": EPOCHS,
-                "seeds": {
-                    "base": SEED_BASE,
-                    "joint": SEED_JOINT,
-                    "examples": SEED_EXAMPLES,
-                },
-                "example_train_indices": picked,
+                "base_epochs": EPOCHS,
+                "seeds": {"base": SEED_BASE},
+                "new_category_images": int(sel.sum()),
                 "heldout_per_class": HELDOUT_PER_CLASS,
-                "accuracy": {"reference": ref, "base": b},
+                "target_accuracy": TARGET_ACCURACY,
+                "accuracy": {"base": base_acc},
+                "sha256": {
+                    str(p.relative_to(TASK)): sha256(p)
+                    for p in (base_path, data_path, heldout_path)
+                },
             },
             indent=2,
         )

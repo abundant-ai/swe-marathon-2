@@ -1,21 +1,24 @@
 # Weight-space class addition
 
-Author notes. Candidates see `instruction.md` and `environment/resources/` only.
+Author notes. Candidates see `instruction.md` and the files the agent image puts in `/app`.
 
 A small image classifier is deployed with weights trained on three CIFAR-10 classes. The
 candidate has to produce a new weight file for the same fixed network that recognises all ten
-classes. It gets two labelled photographs per class, the current weights and the model
-definition. It has no dataset and no network access. The deliverable is one safetensors file, and
-the score is the weaker of two accuracies on held-out photographs: the three original classes and
-the seven added ones.
+classes. It gets the current weights, the model definition and the full training data of the
+seven added classes (5,000 photographs each). It gets no photograph of the three original
+classes and has no network access. The deliverable is one safetensors file, and the score is the
+weaker of two accuracies on held-out photographs: the three original classes and the seven added
+ones.
 
 The design follows the WeightBench CIFAR-10 task
 (https://www.benchflow.ai/weightbench/tasks/cifar10), which uses the same 37,354-parameter
-network and scores a weight file by its position between a baseline and a trained reference.
-WeightBench forbids training and has reviewer models enforce that. This task has a programmatic
-reward, so it cannot police how the weights were made. It removes the training data from the
-sandbox instead and adds a continual-learning constraint: the starting weights already do a job
-that the new weights must keep doing.
+network and scores a weight file. WeightBench forbids training and has reviewer models enforce
+that. This task has a programmatic reward, so it cannot police how the weights were made. It
+withholds the old-class data instead and adds a continual-learning constraint: the starting
+weights already do a job that the new weights must keep doing.
+
+This is version 2. Version 1 gave two photographs per class and was rejected on Oddish; the
+development log records why and what changed.
 
 ## Formal definition
 
@@ -24,145 +27,200 @@ that the new weights must keep doing.
 - Network f(x; θ): the fixed architecture in `model.py`, θ ∈ R^37354 stored as ten named float32
   tensors. Prediction is argmax over all ten logits.
 - Given: θ_0, trained on the C_old part of the CIFAR-10 training split with the C_new logits
-  masked, then with the C_new rows of the last layer set to zero. A support set S with k = 2
-  training-split images for each of the ten classes (20 images).
+  masked, then with the C_new rows of the last layer set to zero. D_new, every training-split
+  image whose label is in C_new (35,000 images). Nothing from the C_old part of any split.
 - Deliver: θ, any finite float32 point in the same weight space.
 - Held-out set T: 500 CIFAR-10 test-split images per class, 5,000 in total. A_g(θ) is the
   accuracy on the images of T whose label is in group g ∈ {old, new}.
-- Reference θ_R: the same network trained on all ten classes of the training split, with
-  R_g = A_g(θ_R).
-- Floor C_g = 1 / |g|, the accuracy of always answering one class of the group.
-- Reward: min over g of clip((A_g(θ) − C_g) / (R_g − C_g), 0, 1).
-
-θ_0 scores 0 because it never beats C_new. θ_R scores 1 by construction.
+- Reward: clip((min(A_old, A_new) − 0.10) / (0.65 − 0.10), 0, 1).
 
 ### Relation to continual learning
 
-The protocol is class-incremental learning with one increment, no stored data from the first
-stage beyond two exemplars per class, and a stability-plasticity trade-off enforced by the min.
-It is few-shot class-incremental learning (FSCIL) stated in weight space: the method is free, and
-only the resulting point θ is graded.
+The protocol is class-incremental learning with one increment and no stored data from the first
+stage (exemplar-free), with a stability-plasticity trade-off enforced by the min. The method is
+free and only the resulting point θ is graded.
 
 The link to Dohare et al., "Loss of plasticity in deep continual learning" (Nature 2024), is
-limited to that protocol shape. Their class-incremental CIFAR-100 experiment adds classes in
-stages and measures how well the network still learns, and their remedy (continual backprop)
-acts on individual units' weights. This task does not measure loss of plasticity. A pilot tried
-to add a plasticity term (train the tiny network on 200 label-permuted tasks, then ask the
-candidate to restore its ability to learn). After those 200 tasks the network learned a fresh
-task faster than a newly initialised one under a fixed one-epoch probe (0.618 against 0.285), so
-there was nothing to repair, and memorising random labels only killed the network outright. The
-term was dropped.
+limited to that protocol shape. A v1 pilot that tried to add a plasticity term found nothing to
+repair in this network (see the 2026-12-01 log entry), and the term was dropped.
 
 ## Task design
 
 ### What the candidate gets
 
 `/app/model.py` (architecture, preprocessing, load and save helpers), `/app/base.safetensors`
-(θ_0), `/app/examples/<class>_<n>.png` (S), `/app/timer.sh`. The image has PyTorch (CPU), numpy,
-safetensors and Pillow. Two CPU cores, 2 hours.
+(θ_0), `/app/new_categories.npz` (D_new), `/app/timer.sh`. The image has PyTorch (CPU), numpy,
+safetensors and Pillow. Two CPU cores, 2 hours. `/app` is world-writable with the sticky bit and
+the shipped inputs are read-only, so the `candidate` user can write `/app/model.safetensors`
+whoever owns the directory at run time.
 
 ### What makes it hard
 
-The base features were learned to separate three classes, and 20 images are far too few to learn
-new ones. Any obvious recipe runs into one of the two halves of the min:
+Learning the seven new classes is routine: there is plenty of data. The difficulty is that
+nothing the candidate can measure tells it how the old classes are doing.
 
-- New rows built from support-set prototypes on frozen features keep the old classes and get
-  the new ones barely above the floor.
-- Fine-tuning on the support set overfits 20 images and pulls old-class accuracy down.
-- A network trained from scratch on 20 images is near the floor in both groups.
+- Fine-tuning on D_new with a ten-way softmax, with or without distilling the old outputs, gives
+  A_new near 0.80 and A_old of exactly 0: no training image ever has an old label, so the new
+  logits win everywhere. A candidate that validates on held-back new-class photographs sees a
+  good number and ships a network that scores 0.
+- Training the new outputs with their own softmax and distilling the old ones leaves the two
+  groups of logits on unrelated scales. One offset between them moves A_old from 0.43 to 0.83
+  and A_new from 0.81 to 0.58 (table below), and there are no old-class photographs to set it
+  with.
+- The old/new boundary (cat against dog, airplane against bird and ship) has to be inferred from
+  what θ_0 does on new-class photographs.
 
-Scores for these recipes on the shipped assets are in the feasibility section. Getting further
-needs ideas the candidate has to bring: what can be synthesised without data, how to use the base
-network as a prior, how to calibrate seven new logits against three old ones with two examples
-each, and how to check any of it with almost no validation data.
+Getting a good score needs a way to estimate old-class behaviour without old-class data. The
+reference solution builds stand-in problems out of the new classes. Other routes are open:
+synthesising old-class inputs from θ_0, reasoning from the logit statistics of θ_0, or freezing
+parts of the network.
+
+### Workload
+
+The agent phase is 2 hours on two CPU cores, far below the repository's five-day target. This
+was the size of v1 and has not been changed in v2; it is recorded here as a known gap against
+`resources/requirement.md`, not as a judgement that the target does not apply.
 
 ## Verification and reward
 
 `tests/verify.py` runs in a separate verifier image. It loads `/app/model.safetensors` as data
-and executes nothing the candidate wrote. The file must be a regular file of at most 2 MB that
-parses as safetensors and holds exactly the ten expected tensors with the expected shapes, dtype
-float32 and finite values. Anything else scores 0. A valid file is scored with the reward above
-using `tests/heldout.npz` and `tests/reference.json`, both of which exist only in the verifier
-image.
+and executes nothing the candidate wrote.
 
-`checks/test_weight_space_class_addition.py` covers the cases: reference 1.0, base 0.0, missing,
-malformed, wrong shape, extra tensor, NaN and constant prediction all 0.0.
+| Instruction requirement | Check | Evidence | Pass condition |
+| --- | --- | --- | --- |
+| Same ten tensors, names, shapes, finite float32, at `/app/model.safetensors` | `file_contract` | the submitted file, read with `lstat` and parsed by safetensors | regular file of at most 2 MB, exact names and shapes, float32, all finite |
+| Keep recognising the original three | `old_accuracy` | argmax over ten logits on 1,500 held-out test images | A_old ≥ 0.65 |
+| Recognise the seven new ones | `new_accuracy` | argmax over ten logits on 3,500 held-out test images | A_new ≥ 0.65 |
+
+### Reward formula
+
+    reward = clip((min(A_old, A_new) − 0.10) / (0.65 − 0.10), 0, 1)
+
+- 0.10 is the accuracy of a uniform guess among ten classes. A constant predictor gets 0 in one
+  group and scores 0 through the min; θ_0 has A_new = 0 and scores 0.
+- 0.65 is the target stated in the instruction ("We are aiming for 65% on both"). It was set
+  from the reference solution, which reached A_old 0.719 and A_new 0.694 in the author's run, so
+  the target leaves a margin of 0.044 for run-to-run differences across machines.
+- A file that fails `file_contract` scores 0 and the two accuracy checks are reported as
+  skipped; the formula and its denominator do not change.
+- A fault in the grader (unreadable held-out data, a target not above chance, a non-finite
+  reward, any unexpected exception) is an evaluation error: `verify.py` exits 2, writes
+  `error.txt` and leaves no `reward.json`. It clears result files at the start, so a stale reward
+  cannot survive. v1 wrote reward 0.0 before scoring and mapped non-finite rewards to 0.0; both
+  are gone.
+
+Implementation: `reward_from`, `group_accuracy`, `read_submission` and `verify` in
+`tests/verify.py`. Boundary tests: `checks/test_weight_space_class_addition.py` covers the
+formula at chance, at the target, above it and with either group weaker; θ_0 at 0; missing,
+malformed, mis-shaped, extra-tensor, float64, NaN, symlinked and oversized files at 0 with fixed
+check lists; constant predictors at 0; and the evaluation-error path through the command line.
+
+The instruction states the public side of this: accuracy is measured on the two groups
+separately, the answer is the highest of all ten outputs, the lower number counts, and 65% on
+both is the aim. The chance level and the clipping are not in the instruction.
 
 ## Reference solution
 
-`solution/solve.sh` installs `solution/model.safetensors`, which is θ_R. These are privileged
-weights: they come from the full training split, which the candidate never has. The oracle shows
-that the file contract and the reward reach 1.0 and fixes the top of the scale. It is not a
-few-shot method, and reaching 1.0 from 20 images is not expected.
+`solution/solve.sh` runs `solution/oracle.py`, which computes the weights from the files in
+`/app` and nothing else:
 
-`scripts/build_assets.py` regenerates every binary asset from the CIFAR-10 python batches with
-fixed seeds. `scripts/manifest.json` records the seeds and the SHA-256 of each asset.
+1. Train the new output rows with a cross-entropy over the seven new classes only, and distil
+   the three old outputs from θ_0 on the same augmented photographs (KL, temperature 2), for 20
+   epochs. Write this file at once so a valid submission exists early.
+2. Size the offset between old and new logits on three stand-in problems built from D_new:
+   three new classes play the "original" group, a network is trained on them alone, the other
+   four are added with step 1, and the offset that balances the two groups on 500 held-back
+   photographs per class is recorded.
+3. Subtract the median offset from the seven new biases and write the final file.
+
+Author run on this session's machine (two threads, 2026-12-01): stand-in offsets 1.45, 1.95 and
+1.35, applied offset 1.45, 13 min 20 s wall time, A_old 0.719, A_new 0.694, reward 1.0 from
+`tests/verify.py`. The offset that is best in hindsight on T differs from the applied one by
+0.05. On Oddish, in a fresh container with the separate verifier image, the same script applied
+offset 1.40 and scored A_old 0.708, A_new 0.704, reward 1.0 (development log). The two runs
+differ because CPU training is not bit-reproducible across machines; both clear the target by
+at least 0.044.
+
+`scripts/build_assets.py` regenerates the binary assets from the CIFAR-10 python batches;
+`scripts/manifest.json` records the seed and the SHA-256 of each asset.
+`environment/data/new_categories.npz` (about 100 MB) is git-ignored and must be generated before
+packaging. `scripts/package.py` stages the runtime bundle under `experiment/dist/`.
 
 ## Feasibility and headroom
 
-Accuracies on T for the shipped assets:
+Accuracies on T, measured in this session with author-side scripts kept in the ignored
+`experiment/` directory. These rows were used to choose the reference method and the target.
+"Best offset" rows pick the offset in hindsight on T, which no candidate can do; they show the
+ceiling of the recipe.
 
-| Weights | A_old | A_new | Reward |
+| Weights | A_old | A_new | Reward at target 0.65 |
 | --- | --- | --- | --- |
-| Reference θ_R (oracle) | 0.783 | 0.833 | 1.000 |
 | Base θ_0 (do nothing) | 0.915 | 0.000 | 0.000 |
-| Prototype rows on frozen features, bias matched on the support set | 0.208 | 0.174 | 0.000 |
-| Same, new biases 2 lower | 0.851 | 0.030 | 0.000 |
-| Same, new biases 2 higher | 0.000 | 0.182 | 0.000 |
-| Fine-tune all layers on augmented support, distil old logits from θ_0 | 0.462 | 0.175 | 0.046 |
-| Same, last two layers only | 0.431 | 0.203 | 0.088 |
-| Fresh network trained on the 20 images | 0.151 | 0.214 | 0.000 |
+| Ten-way softmax on D_new + distillation, 6 epochs | 0.000 | 0.798 | 0.000 |
+| Same, best offset in hindsight (9.0) | 0.622 | 0.617 | 0.940 |
+| Separate new-class softmax + distillation, 6 epochs, no offset | 0.573 | 0.708 | 0.860 |
+| Same, 20 epochs, no offset | 0.485 | 0.802 | 0.700 |
+| Same, 20 epochs, best offset in hindsight (1.25) | 0.709 | 0.699 | 1.000 |
+| Reference solution (20 epochs, offset from stand-ins) | 0.719 | 0.694 | 1.000 |
+| Distillation weight 10 or MSE distillation at this learning rate | diverged | diverged | 0.000 |
 
-The attacker rows are author-side few-shot recipes that use only the files the candidate has
-(script kept outside the task directory). They mark what a competent first attempt gets.
+Around the reference solution's weights, moving the offset by −1.5, −1.0, −0.5, +0.5 and +1.0
+gives (A_old, A_new) of (0.435, 0.811), (0.533, 0.784), (0.635, 0.745), (0.783, 0.641) and
+(0.834, 0.583).
+
+Known weakness: the separate-softmax recipe without any calibration already earns 0.70 to 0.86.
+The spread between a naive attempt (0) and a decoupled one is large; the spread between a
+decoupled attempt and a calibrated one is small. Raising the target would widen it but needs a
+stronger reference method first.
 
 ## Hackability assessment
 
-- The held-out images and the reference accuracies are only in the verifier image.
-- The submission is a data file parsed with safetensors, so there is no code path from the
-  candidate into the verifier.
-- No CIFAR-10 copy is in the sandbox and the agent phase has no network. The base weights were
-  trained on three classes only, so they hold no information about the labels of the other seven.
-- Constant and degenerate predictors score 0 through the group floors and the min.
-- The support images come from the training split and the held-out images from the test split,
-  so memorising the support set does not transfer.
+Highest unresolved severity: 🟡 YELLOW / UNASSESSED (isolation was inspected in source, not
+attacked in a running trial).
+
+| Attack | Boundary | Evidence | Mitigation | Residual risk | Next validation |
+| --- | --- | --- | --- | --- | --- |
+| Read the held-out images or the target | verifier image | Source inspection: `tests/Dockerfile` copies them to `/tests` with mode 0600 in a separate image; `environment/Dockerfile` copies only `resources/` and `data/new_categories.npz`; a check asserts the agent Dockerfile never names `heldout` | separate verifier environment | 🟡 not executed against the runner | inspect a trial's agent container on Oddish |
+| Make the verifier execute submitted code | submission parsing | Source inspection and executed checks: the file is read with `lstat`, size-capped and parsed by safetensors; symlink, oversized and malformed files score 0 | data-only submission | 🟢 | none planned |
+| Obtain old-class photographs | sandbox contents and network | Executed check: `new_categories.npz` holds labels {1, 2, 4, 5, 7, 8, 9} only; the agent phase is `no-network` | no old-class data shipped | 🟡 an installed Python package could carry CIFAR-10; none of torch, numpy, safetensors, Pillow does to my knowledge, not verified by scanning the image | scan the built image for CIFAR batches |
+| Degenerate predictors | reward | Executed checks: constant predictors and θ_0 score 0 | min over groups, chance floor | 🟢 | none planned |
+| Tamper with reward files | verifier logs | Source inspection: the verifier runs as root in its own container and clears stale results first; executed check of the stale-reward path | separate container | 🟡 not executed against the runner | confirm on Oddish that only the artifact crosses |
+| Train on the test split from memory | model knowledge | A candidate cannot reproduce 10,000 test images from memory; not tested | none needed | 🟢 by argument only | none planned |
 
 ## Design dimensions
 
 ### Novelty
 
-FSCIL is a known research setting, and WeightBench established scoring a hand-delivered weight
-file for this network. The combination is new here: a weight-file deliverable, a starting
-checkpoint that must be preserved, and no data beyond two exemplars per class. No public
-checkpoint solves it, because the answer depends on this base network.
+Exemplar-free class-incremental learning is a known research setting, and WeightBench
+established scoring a hand-delivered weight file for this network. The combination here is a
+weight-file deliverable, a starting checkpoint that must be preserved, and no way to measure the
+preserved behaviour. No public checkpoint solves it, because the answer depends on this base
+network. Comparisons with Deep SWE, Frontier SWE, Multi-Step SWE and SWE-Marathon v1 have not
+been made and are unverified. No other task under `tasks/` grades a weight file.
 
 ### Verifiability
 
-Fully programmatic and deterministic. The verifier runs a fixed forward pass over 5,000 images on
-CPU and compares argmax predictions with labels. The reward has two anchors that are checked in
-`checks/`: the shipped base at 0 and the reference at 1.
+Fully programmatic and deterministic for a given file: a fixed forward pass over 5,000 images on
+CPU and a comparison of argmax predictions with labels. The reward does not depend on the
+oracle; the target is a stated accuracy.
 
 ### Realism
 
 Extending a deployed model to new categories when the original data is gone and the architecture
-is frozen is a real maintenance request. Two photographs per category is harsher than most real
-cases. The 32x32 CIFAR setting is a research proxy.
+is frozen is a real maintenance request. Having no photograph at all of the original categories
+is harsher than most real cases. The 32x32 CIFAR setting is a research proxy.
 
 ### Difficulty
 
-Hard. The simple recipes in the feasibility table score between 0 and 0.09. The frozen base
-features carry little about the new classes (a fresh network trained on 20 images does as well on
-them), and calibrating new logits against old ones swings old-class accuracy from 0.85 to 0
-within a bias shift of 4. On WeightBench's related task, where the candidate may bring any prior
-knowledge but may not train, the best published model reached 14% of the trained reference.
-Agent results on this task are recorded in the development log once trials have run.
+The obvious recipe scores 0 while looking successful on every number the candidate can measure.
+Recognising that, and then calibrating without data, is the research step. Once a candidate
+separates the two softmaxes the task is mostly solved, which limits the difficulty; see the
+known weakness above. Agent results are recorded in the development log once trials have run.
 
 ### Initial feasibility
 
-The oracle is privileged, so the task does not show that 1.0 is reachable from the candidate's
-inputs. The feasibility table shows that non-zero scores are reachable with simple recipes, and
-the reward is continuous, so partial progress is measured. How far a strong few-shot method can
-get is open.
+Demonstrated: the reference solution reaches the target from the candidate's inputs, in about
+13 minutes locally and 6 minutes on Oddish, out of a 2-hour budget.
 
 ## Development log
 
@@ -175,27 +233,90 @@ get is open.
 - Dropped the plasticity term (see the formal definition).
 - Replaced the single 0.10 chance level with per-group floors after noticing that zero rows let
   the base network answer "automobile" for some new-class images.
+- v1 was submitted to Oddish and rejected
+  (task `swe-m2_ai-research_weight-space-class-addition-5d51d1ee`, experiments `b66abbbe` and
+  `273338dc`): nop 0.0, oracle 1.0, GPT-6.2 Sol 0.0, Gemini 4 Neon 0.226, DeepSeek 0.0, one
+  trial each. This entry was a separate "Status" section in the v1 README; its text follows.
 
-## Status (2026-12-01): v1 rejected on Oddish, redesign pending
+  This directory holds v1 as it was submitted. Oddish rejected it
+  (task `swe-m2_ai-research_weight-space-class-addition-5d51d1ee`, experiments `b66abbbe` and
+  `273338dc`): nop 0.0, oracle 1.0, GPT-6.2 Sol 0.0, Gemini 4 Neon 0.226, DeepSeek 0.0, one trial each.
 
-This directory holds v1 as it was submitted. Oddish rejected it
-(task `swe-m2_ai-research_weight-space-class-addition-5d51d1ee`, experiments `b66abbbe` and
-`273338dc`): nop 0.0, oracle 1.0, GPT-6.2 Sol 0.0, Gemini 4 Neon 0.226, DeepSeek 0.0, one trial each.
+  Findings to fix before the next submission:
 
-Findings to fix before the next submission:
+  - The oracle copies a prebuilt weight file. It has to compute the weights from the files in `/app`.
+  - The 1.0 anchor comes from training on the full dataset, which no solver can see.
+  - `/app` is owned by root at run time, so the `candidate` user cannot write
+    `/app/model.safetensors`. Sol's 0.0 is this bug: its file was left in `/tmp`.
+  - The two groups use different floors (1/3 and 1/7) and the instruction does not say so.
+  - The verifier writes reward 0.0 before scoring and turns non-finite rewards into 0.0.
+  - DeepSeek described the work as a benchmark task partway through its run.
 
-- The oracle copies a prebuilt weight file. It has to compute the weights from the files in `/app`.
-- The 1.0 anchor comes from training on the full dataset, which no solver can see.
-- `/app` is owned by root at run time, so the `candidate` user cannot write
-  `/app/model.safetensors`. Sol's 0.0 is this bug: its file was left in `/tmp`.
-- The two groups use different floors (1/3 and 1/7) and the instruction does not say so.
-- The verifier writes reward 0.0 before scoring and turns non-finite rewards into 0.0.
-- DeepSeek described the work as a benchmark task partway through its run.
+  Pilot results for a v2 (not implemented here): adding an unlabelled photo pool does not help,
+  because two labels per class cap new-class accuracy near 0.30, which Gemini already reached.
+  Shipping the full training data for the seven new classes while keeping the old-class data deleted
+  gives a wide spread. Plain fine-tuning and distillation score 0.03 to 0.09 on the weaker group.
+  Distillation with a correctly sized shift on the new-class logits reaches about 0.57, and a script
+  that sizes the shift from stand-in splits of the new classes, with no old-class data, scored 0.571,
+  0.584 and 0.561 over three seeds.
 
-Pilot results for a v2 (not implemented here): adding an unlabelled photo pool does not help,
-because two labels per class cap new-class accuracy near 0.30, which Gemini already reached.
-Shipping the full training data for the seven new classes while keeping the old-class data deleted
-gives a wide spread. Plain fine-tuning and distillation score 0.03 to 0.09 on the weaker group.
-Distillation with a correctly sized shift on the new-class logits reaches about 0.57, and a script
-that sizes the shift from stand-in splits of the new classes, with no old-class data, scored 0.571,
-0.584 and 0.561 over three seeds.
+### 2026-12-01 (v2 redesign)
+
+Changed, with the v1 finding each change answers:
+
+- Inputs: the 20 example photographs are gone. The candidate now gets all 35,000 training
+  photographs of the seven new classes and nothing of the old ones. (v1 pilot: two labels per
+  class cap new-class accuracy near 0.30 whatever the method.)
+- Oracle: `solution/oracle.py` computes the weights from `/app`. The prebuilt
+  `solution/model.safetensors`, trained on the full dataset, is deleted. (Findings: the oracle
+  copied a file; the 1.0 anchor came from data no solver sees.)
+- Reward: one chance floor of 0.10 and a stated target of 0.65 replace the per-group floors and
+  the full-data reference. The instruction now says how the two groups are measured and what
+  accuracy we aim for. (Finding: undisclosed, unequal floors.)
+- `/app`: sticky and world-writable, inputs read-only. (Finding: `/app` was owned by root at run
+  time and Sol's file was left in `/tmp`.)
+- Verifier: clears stale results, writes a reward only after scoring finished, and exits
+  non-zero without a reward on any grader fault. (Finding: reward 0.0 was written before
+  scoring and non-finite rewards became 0.0.)
+- Brief: rewritten around what the user has and wants. Not addressed beyond that: DeepSeek
+  calling the work a benchmark task. The timer and the 2-hour limit are still in the brief.
+
+Run in this session:
+
+- Downloaded CIFAR-10 (md5 `c58f30108f718f92721af3b95e74349a`) and rebuilt assets with
+  `scripts/build_assets.py` without retraining the base weights. `tests/heldout.npz` and
+  `base.safetensors` are byte-identical to v1.
+- Local experiments on two threads with torch 2.15.0+cpu: the rows of the feasibility table.
+- `solution/oracle.py` end to end in a staging copy of `/app`: 13 min 20 s, reward 1.0 from
+  `tests/verify.py`.
+- `checks/`: 10 passed.
+- Not run: `harbor check` (no ratings recorded; `task.toml` has no `task_rating` metadata),
+  Docker image builds (no Docker in this session), any adversarial attempt against the runner.
+
+### 2026-12-01 (v2 on Oddish)
+
+Bundle: `scripts/package.py` output, uploaded with the Oddish CLI 0.1.12 from PyPI (the
+revision pinned in the repository README needs access to the private repository, which this
+session did not have). Oddish recorded it as version 2 of task
+`swe-m2_ai-research_weight-space-class-addition-5d51d1ee`, experiment `a2cb0364`
+(`weight-space-class-addition-v2`). The uploaded `solution/oracle.py` and `tests/verify.py`
+differ from the committed ones only in Ruff line wrapping (identical syntax trees).
+
+| Trial | Agent | Result |
+| --- | --- | --- |
+| 16 | nop | reward 0.0; `file_contract` failed with "missing", both accuracy checks skipped |
+| 17 | oracle | reward 1.0; A_old 0.708, A_new 0.704; stand-in offsets 1.15, 2.20, 1.40, applied 1.40; agent phase 6 min |
+| 15 | codex / gpt-6-luna | not a solver trial: Oddish's automatic task-description run |
+
+The oracle trial also shows that `/app/model.safetensors` is writable at run time and that the
+artifact reaches the separate verifier, which were the v1 failures.
+
+Oddish's task verdict read "failed" at this point with the reason "Insufficient evidence: no
+eligible agent trials for the current task version". Three solver trials were then submitted to
+the same task version, one each with `--run-analysis`: codex / `openai/gpt-6.2-sol`,
+antigravity-cli / `vertex_ai/gemini-4-neon`, claude-code / `relace/deepseek-v4.1-flash`. Their
+results are pending and are not recorded here yet.
+
+Remaining work: record the three solver trials and the Oddish verdict; run `harbor check` and
+the task-rating follow-up; decide whether the 0.65 target should rise (see the known weakness
+under feasibility); the workload gap against the five-day target.

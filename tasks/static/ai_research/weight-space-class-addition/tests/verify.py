@@ -1,19 +1,24 @@
 """Grade the submitted /app/model.safetensors on held-out photographs.
 
 The submission is data only: one safetensors file holding the ten tensors of the fixed network
-in model.py. Nothing the candidate wrote is executed. The file is rejected (reward 0) unless it
-is a regular file of plausible size whose tensors have exactly the expected names, shapes and
-dtype and are all finite.
+in model.py. Nothing the candidate wrote is executed.
 
-Reward. With A_old and A_new the accuracies on held-out images of the original and the added
-classes (predictions taken over all ten logits), R_old, R_new the accuracies of the reference
-network trained on the full training split (reference.json), and C_g = 1 / |g| the accuracy that
-always answering one class of the group gets (1/3 old, 1/7 new):
+Checks, each reported separately in details.json:
 
-    part_g = clip((A_g - C_g) / (R_g - C_g), 0, 1)     for g in {old, new}
-    reward = min(part_old, part_new)
+    file_contract   the file is a regular safetensors file of plausible size whose tensors have
+                    exactly the expected names, shapes and dtype and are all finite
+    old_accuracy    A_old, accuracy on held-out images of the three original classes
+    new_accuracy    A_new, accuracy on held-out images of the seven added classes
 
-The shipped base network scores 0 (it never beats C_new) and the reference scores 1.
+Predictions are the argmax over all ten logits. With CHANCE = 1 / 10 and TARGET the accuracy in
+reference.json:
+
+    reward = clip((min(A_old, A_new) - CHANCE) / (TARGET - CHANCE), 0, 1)
+
+A submission that fails file_contract is a candidate defect and scores 0; the two accuracy
+checks are then skipped and the denominator does not change. A failure of the grader itself
+(missing held-out data, a non-finite reward, any unexpected exception) is an evaluation error:
+the process exits non-zero and leaves no reward file.
 
 usage: python verify.py                      real run (/app/model.safetensors, /logs/verifier)
        python verify.py FILE [--logs DIR]    author-side scoring of any weight file
@@ -25,9 +30,14 @@ import math
 import os
 import stat
 import sys
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
+import torch
+from safetensors.torch import load
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -35,10 +45,89 @@ import model as M
 
 MAX_BYTES = 2_000_000
 BATCH = 1000
+CHANCE = 1.0 / len(M.CLASSES)
+
+Weights = dict[str, torch.Tensor]
 
 
-def read_submission(path: Path) -> tuple[dict | None, str]:
-    """Load and validate the weight file. Returns (weights, "") or (None, reason)."""
+class EvaluationError(RuntimeError):
+    """The grader could not produce a trustworthy reward; no reward may be written."""
+
+
+@dataclass(frozen=True)
+class VerificationContext:
+    """Paths one grading run reads and writes.
+
+    Attributes:
+        submission: The candidate's weight file.
+        heldout: npz with `images` (N, 32, 32, 3) uint8 and `labels` (N,) class indices.
+        reference: JSON with `old_classes` (class indices) and `target_accuracy`.
+        logs: Directory that receives details.json and reward.json.
+    """
+
+    submission: Path
+    heldout: Path
+    reference: Path
+    logs: Path
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    """Outcome of one requirement check, with the numbers that support it."""
+
+    requirement: str
+    status: Literal["passed", "failed", "skipped"]
+    explanation: str
+    measurements: Mapping[str, float] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class VerificationResult:
+    """All check results of a run plus the metrics the reward is computed from."""
+
+    passed: bool
+    checks: tuple[CheckResult, ...]
+    metrics: Mapping[str, float]
+
+
+def check_tensors(weights: Weights) -> str:
+    """Compare loaded tensors with the fixed network's contract.
+
+    Called by read_submission after the file has parsed. Pure: reads the tensors only.
+
+    Args:
+        weights: Tensors by name, as loaded from the submitted file.
+
+    Returns:
+        An empty string when the names, shapes and dtype match M.SHAPES and every value is
+        finite; otherwise a one-line reason naming the first problem found.
+    """
+    if set(weights) != set(M.SHAPES):
+        return "tensor names do not match the network"
+    for name, shape in M.SHAPES.items():
+        t = weights[name]
+        if tuple(t.shape) != shape:
+            return f"{name}: shape {tuple(t.shape)}, expected {shape}"
+        if t.dtype != torch.float32:
+            return f"{name}: dtype {t.dtype}, expected float32"
+        if not bool(torch.isfinite(t).all()):
+            return f"{name}: non-finite values"
+    return ""
+
+
+def read_submission(path: Path) -> tuple[Weights | None, str]:
+    """Load the submitted weight file as data and validate it.
+
+    Called first by verify. Reads the file without following a final symlink and never
+    executes its contents.
+
+    Args:
+        path: Location of the submitted safetensors file.
+
+    Returns:
+        (weights, "") for a valid submission, or (None, reason) when the file is missing, not
+        a regular file, larger than MAX_BYTES, unparseable, or fails check_tensors.
+    """
     try:
         st = os.lstat(path)
     except OSError:
@@ -48,33 +137,33 @@ def read_submission(path: Path) -> tuple[dict | None, str]:
     if st.st_size > MAX_BYTES:
         return None, f"file too large ({st.st_size} bytes)"
     try:
-        from safetensors.torch import load
-
         weights = load(path.read_bytes())
     except Exception as exc:  # noqa: BLE001 - any parse failure is an invalid submission
         return None, f"unreadable safetensors: {type(exc).__name__}"
-    return check_tensors(weights)
-
-
-def check_tensors(weights: dict) -> tuple[dict | None, str]:
-    import torch
-
-    if set(weights) != set(M.SHAPES):
-        return None, "tensor names do not match the network"
-    for name, shape in M.SHAPES.items():
-        t = weights[name]
-        if tuple(t.shape) != shape:
-            return None, f"{name}: shape {tuple(t.shape)}, expected {shape}"
-        if t.dtype != torch.float32:
-            return None, f"{name}: dtype {t.dtype}, expected float32"
-        if not bool(torch.isfinite(t).all()):
-            return None, f"{name}: non-finite values"
-    return weights, ""
+    reason = check_tensors(weights)
+    return (None, reason) if reason else (weights, "")
 
 
 def group_accuracy(
-    weights: dict, images: np.ndarray, labels: np.ndarray, old: list[int]
+    weights: Weights, images: np.ndarray, labels: np.ndarray, old: list[int]
 ) -> dict[str, float]:
+    """Measure accuracy separately on the original and the added classes.
+
+    Called by verify with the held-out set. Runs the fixed forward pass on CPU in batches.
+
+    Args:
+        weights: Validated tensors of the fixed network.
+        images: uint8 RGB images, shape (N, 32, 32, 3).
+        labels: True class index of each image, shape (N,).
+        old: Class indices of the original group; every other class is in the added group.
+
+    Returns:
+        {"old": A_old, "new": A_new}, each the fraction of that group's images whose argmax
+        over all ten logits equals the label.
+
+    Raises:
+        EvaluationError: One of the groups has no images, so its accuracy is undefined.
+    """
     pred = np.concatenate(
         [
             M.predict(weights, images[i : i + BATCH])
@@ -82,64 +171,158 @@ def group_accuracy(
         ]
     )
     is_old = np.isin(labels, old)
+    if not is_old.any() or is_old.all():
+        raise EvaluationError("held-out set lacks one of the two class groups")
     return {
         "old": float((pred[is_old] == labels[is_old]).mean()),
         "new": float((pred[~is_old] == labels[~is_old]).mean()),
     }
 
 
-def reward_from(
-    acc: dict[str, float], ref: dict[str, float], n_old: int
-) -> tuple[float, dict[str, float]]:
-    floor = {"old": 1.0 / n_old, "new": 1.0 / (len(M.CLASSES) - n_old)}
-    parts = {
-        g: min(1.0, max(0.0, (acc[g] - floor[g]) / (ref[g] - floor[g])))
-        for g in ("old", "new")
-    }
-    return min(parts.values()), parts
+def reward_from(acc: Mapping[str, float], target: float) -> float:
+    """Turn the two group accuracies into the reward.
 
+    Called by verify for a valid submission; pure.
 
-def score_file(path: Path) -> dict:
-    weights, reason = read_submission(path)
-    if weights is None:
-        return {"status": "invalid", "reason": reason, "reward": 0.0}
-    ref = json.loads((HERE / "reference.json").read_text())
-    data = np.load(HERE / "heldout.npz")
-    acc = group_accuracy(
-        weights, data["images"], data["labels"].astype(np.int64), ref["old_classes"]
-    )
-    reward, parts = reward_from(acc, ref["reference"], len(ref["old_classes"]))
+    Args:
+        acc: {"old": A_old, "new": A_new}, each in [0, 1].
+        target: Weaker-group accuracy that earns full reward. Must exceed CHANCE.
+
+    Returns:
+        clip((min(A_old, A_new) - CHANCE) / (target - CHANCE), 0, 1).
+
+    Raises:
+        EvaluationError: The target is not above CHANCE or the result is not finite.
+    """
+    if not (math.isfinite(target) and target > CHANCE):
+        raise EvaluationError(f"target accuracy {target!r} is not above chance")
+    reward = (min(acc["old"], acc["new"]) - CHANCE) / (target - CHANCE)
     if not math.isfinite(reward):
-        reward = 0.0
-    return {
-        "status": "scored",
-        "accuracy": acc,
-        "parts": parts,
-        "reference": ref["reference"],
-        "reward": reward,
-    }
+        raise EvaluationError(f"non-finite reward from accuracies {dict(acc)!r}")
+    return min(1.0, max(0.0, reward))
 
 
-def write_result(logs: Path, result: dict) -> None:
-    logs.mkdir(parents=True, exist_ok=True)
-    (logs / "details.json").write_text(json.dumps(result, indent=2) + "\n")
-    (logs / "reward.json").write_text(
-        json.dumps({"reward": round(float(result["reward"]), 6)}) + "\n"
+def verify(context: VerificationContext) -> VerificationResult:
+    """Run the three requirement checks and compute the reward metrics.
+
+    Called by main. Reads the submission, the held-out set and the reference; writes nothing.
+
+    Args:
+        context: Paths of the submission and the private grading inputs.
+
+    Returns:
+        The check results and metrics. `metrics["reward"]` is always present; the accuracy
+        metrics are present only when the file contract passed. `passed` is true when the file
+        contract holds and both groups reach the target accuracy.
+
+    Raises:
+        EvaluationError: The grading inputs are unusable or the reward is not finite.
+    """
+    try:
+        ref = json.loads(context.reference.read_text())
+        old = [int(c) for c in ref["old_classes"]]
+        target = float(ref["target_accuracy"])
+        data = np.load(context.heldout)
+        images, labels = data["images"], data["labels"].astype(np.int64)
+    except Exception as exc:
+        raise EvaluationError(f"grading inputs unusable: {exc!r}") from exc
+
+    weights, reason = read_submission(context.submission)
+    if weights is None:
+        skipped = "skipped: the weight file is not valid"
+        return VerificationResult(
+            passed=False,
+            checks=(
+                CheckResult("file_contract", "failed", reason),
+                CheckResult("old_accuracy", "skipped", skipped),
+                CheckResult("new_accuracy", "skipped", skipped),
+            ),
+            metrics={"reward": 0.0},
+        )
+
+    acc = group_accuracy(weights, images, labels, old)
+    reward = reward_from(acc, target)
+    checks = [CheckResult("file_contract", "passed", "valid weight file")]
+    for group in ("old", "new"):
+        ok = acc[group] >= target
+        checks.append(
+            CheckResult(
+                f"{group}_accuracy",
+                "passed" if ok else "failed",
+                f"{acc[group]:.4f} against target {target:.4f}",
+                {"accuracy": acc[group], "target": target, "chance": CHANCE},
+            )
+        )
+    return VerificationResult(
+        passed=all(c.status == "passed" for c in checks),
+        checks=tuple(checks),
+        metrics={
+            "reward": reward,
+            "accuracy_old": acc["old"],
+            "accuracy_new": acc["new"],
+            "target_accuracy": target,
+        },
     )
 
 
-def main() -> None:
+def clear_results(logs: Path) -> None:
+    """Remove result files left by an earlier run so a failed run leaves no stale reward.
+
+    Called by main before grading starts.
+
+    Args:
+        logs: Directory that holds details.json and reward.json; created if absent.
+    """
+    logs.mkdir(parents=True, exist_ok=True)
+    for name in ("reward.json", "details.json"):
+        (logs / name).unlink(missing_ok=True)
+
+
+def write_result(logs: Path, result: VerificationResult) -> None:
+    """Write details.json and then reward.json for a completed grading run.
+
+    Called by main only after verify returned, so a reward file always reflects a finished
+    evaluation.
+
+    Args:
+        logs: Existing directory for the two files.
+        result: The completed verification result.
+    """
+    (logs / "details.json").write_text(json.dumps(asdict(result), indent=2) + "\n")
+    reward = round(float(result.metrics["reward"]), 6)
+    (logs / "reward.json").write_text(json.dumps({"reward": reward}) + "\n")
+
+
+def main() -> int:
+    """Command-line entry point used by test.sh and by author-side scoring.
+
+    Returns:
+        0 after a reward was written (including reward 0 for an invalid submission); 2 after an
+        evaluation error, in which case no reward file exists.
+    """
     ap = argparse.ArgumentParser()
     ap.add_argument("file", nargs="?", default="/app/model.safetensors")
     ap.add_argument("--logs", default="/logs/verifier")
     args = ap.parse_args()
     logs = Path(args.logs)
-    write_result(logs, {"status": "started", "reward": 0.0})
-    result = score_file(Path(args.file))
+    context = VerificationContext(
+        submission=Path(args.file),
+        heldout=HERE / "heldout.npz",
+        reference=HERE / "reference.json",
+        logs=logs,
+    )
+    clear_results(logs)
+    try:
+        result = verify(context)
+    except Exception as exc:  # noqa: BLE001 - everything unexpected is an evaluation error
+        (logs / "error.txt").write_text(f"{type(exc).__name__}: {exc}\n")
+        print(f"evaluation error: {exc}", file=sys.stderr)
+        return 2
     write_result(logs, result)
-    print(json.dumps(result))
-    print(f"reward {result['reward']:.6f}")
+    print(json.dumps(asdict(result)))
+    print(f"reward {result.metrics['reward']:.6f}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

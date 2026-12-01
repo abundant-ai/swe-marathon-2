@@ -4,64 +4,22 @@
     3,
     6
   ],
-  "k": 2,
-  "epochs": 30,
+  "base_epochs": 30,
   "seeds": {
-    "base": 11,
-    "joint": 12,
-    "examples": 13
+    "base": 11
   },
-  "example_train_indices": {
-    "airplane": [
-      44771,
-      43375
-    ],
-    "automobile": [
-      42761,
-      3827
-    ],
-    "bird": [
-      12819,
-      46879
-    ],
-    "cat": [
-      4010,
-      40127
-    ],
-    "deer": [
-      30226,
-      30630
-    ],
-    "dog": [
-      173,
-      42317
-    ],
-    "frog": [
-      6473,
-      49261
-    ],
-    "horse": [
-      14242,
-      23727
-    ],
-    "ship": [
-      45461,
-      4051
-    ],
-    "truck": [
-      22152,
-      17590
-    ]
-  },
+  "new_category_images": 35000,
   "heldout_per_class": 500,
+  "target_accuracy": 0.65,
   "accuracy": {
-    "reference": {
-      "old": 0.7826666666666666,
-      "new": 0.8328571428571429
-    },
     "base": {
       "old": 0.9153333333333333,
       "new": 0.0
     }
+  },
+  "sha256": {
+    "environment/resources/base.safetensors": "982e54860a38ce61d8fe8cadab96c2e38a3a20cef1b87524d6dfbd5b7798bb04",
+    "environment/data/new_categories.npz": "a20161196d61f8c8a19363431b15762d2ecddfc65f2d64f7da60cfe6be356ab1",
+    "tests/heldout.npz": "6b6cda48d06a6b2b034c4737b05044d0fdd9ffa0c75543e988ed3a528c484b82"
   }
 }

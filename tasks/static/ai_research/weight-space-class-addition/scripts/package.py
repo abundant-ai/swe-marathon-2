@@ -1,0 +1,57 @@
+"""Stage the runtime bundle for upload. Author-side; never shipped.
+
+Copies only the files the runner needs into experiment/dist/<task-name>/: task.toml,
+instruction.md, the agent image inputs (environment/, including the generated
+environment/data/new_categories.npz), the verifier image inputs (tests/) and the reference
+solution (solution/). The README, checks/, scripts/ and experiment/ stay out.
+
+usage: python scripts/package.py
+"""
+
+import shutil
+import sys
+from pathlib import Path
+
+TASK = Path(__file__).resolve().parents[1]
+NAME = "swe-m2_ai-research_weight-space-class-addition"
+RUNTIME = ("task.toml", "instruction.md", "environment", "tests", "solution")
+
+
+def package(task: Path, out: Path) -> Path:
+    """Copy the runtime files of the task into a fresh bundle directory.
+
+    Called by main before an upload. Deletes any earlier bundle at the destination.
+
+    Args:
+        task: Task root holding the maintained sources.
+        out: Directory that receives the bundle; replaced if it exists.
+
+    Returns:
+        The bundle directory.
+
+    Raises:
+        FileNotFoundError: The generated new-category data is missing; run build_assets.py.
+    """
+    data = task / "environment" / "data" / "new_categories.npz"
+    if not data.exists():
+        raise FileNotFoundError(f"{data} is missing; run scripts/build_assets.py first")
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
+    ignore = shutil.ignore_patterns("__pycache__", ".pytest_cache")
+    for name in RUNTIME:
+        src = task / name
+        if src.is_dir():
+            shutil.copytree(src, out / name, ignore=ignore)
+        else:
+            shutil.copy2(src, out / name)
+    return out
+
+
+def main() -> None:
+    """Build the bundle under experiment/dist and print its path."""
+    print(package(TASK, TASK / "experiment" / "dist" / NAME))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
