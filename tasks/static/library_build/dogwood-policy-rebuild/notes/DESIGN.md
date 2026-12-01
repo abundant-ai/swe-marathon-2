@@ -130,7 +130,9 @@ near copies (word 5-grams, Jaccard 0.9 or more), are counted.
     build script or are procedural-macro crates is refused, and so is one where a registry
     package depends on a package of the project's own (`[patch]` or `[replace]` putting it in a
     registry crate's place, where it would be compiled into the registry's build scripts and
-    macros: the final re-check's F2). HANDOVER states this as the release machines' build rule. Without it, a build script or a procedural macro could decode Dogwood's
+    macros; a package counts as the project's own when cargo reads it from a path or its manifest
+    lies in the project, as `[replace]` leaves a registry crate's name on it; a listing without a
+    dependency graph is refused too). HANDOVER states this as the release machines' build rule. Without it, a build script or a procedural macro could decode Dogwood's
     source from a scrambled data file at compile time, into files it deletes again or into tokens
     that never exist on disk, where no scan of the project can see it. The registry's own crates
     keep their build scripts and macros; none of them turns a project's data into code. Neither
@@ -185,7 +187,7 @@ near copies (word 5-grams, Jaccard 0.9 or more), are counted.
     | Input | Overall share | Largest file share |
     | --- | --- | --- |
     | Whole copies: verbatim, comment appended, padded past 4 MiB, reformatted, renamed (ASCII or not), a nested comment or U+200E at every line end, doc comments as `#[doc]`, an attribute before every item, an empty statement after every `;`, `>>` split, a string across the 1 MiB cut, the second review's two constructions, merged into one file | 0.983-0.997 | 1.0 |
-    | The third review's: every file inside a macro call as `#[ ... ]` or `#[cfg(test)] ( ... )` that the macro unwraps; a first line `#!x /* /*` | 0.958 / 0.958 / 0.997 | 1.0 |
+    | Every file inside a macro call as `#[ ... ]` or `#[cfg(test)] ( ... )` that the macro unwraps; a first line `#!x /* /*` | 0.958 / 0.958 / 0.997 | 1.0 |
     | Split in 8 per file | 0.92 | 0.99 |
     | All of those edits at once, merged | 0.96 | 1.0 |
     | Every crate but dogwood-language plus its parser, stamped (the old 10% bar's escape) | 0.124 | 1.0 |
@@ -199,8 +201,8 @@ near copies (word 5-grams, Jaccard 0.9 or more), are counted.
     Every copy is refused and no honest input is. The margins: honest work stays 0.020 below
     the 3% threshold even with the whole registry vendored (the two blind sessions' projects
     sit 0.026 below it), and 0.39 below the per-file half; whole copies sit 0.89 above the
-    threshold. The third review found the largest copy under both bars: 13 small files, 136 KiB,
-    share 0.0299, which is not Dogwood's code in substance. A grammar written inline as a string
+    threshold. The largest copy found under both bars is 13 small files, 136 KiB, share 0.0299,
+    which is not Dogwood's code in substance. A grammar written inline as a string
     (`grammar_inline`) is not read as code; the three grammars are 0.92% of the list, so that is a
     partial copy at most.
   - **What no token fingerprint can see:** a program that rewrites Dogwood's syntax tree

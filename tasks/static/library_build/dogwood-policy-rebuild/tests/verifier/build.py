@@ -196,17 +196,23 @@ def _run_as_builder(
     return proc, out, timed_out, overflow, cut
 
 
-def own_build_code(metadata: dict) -> list[str]:
-    """The project's own packages (those cargo reads from a path, not from the registry) that
-    run while it builds: those with a build script or that are procedural-macro crates, and those
-    a registry package depends on (put in a registry crate's place by `[patch]` or `[replace]`,
-    they would be compiled into the registry's own build scripts and macros)."""
+def own_build_code(metadata: dict, project: str) -> list[str]:
+    """The project's own packages (those cargo reads from a path, or whose manifest lies in the
+    project, as `[replace]` leaves a registry crate's name on one) that run while it builds:
+    those with a build script or that are procedural-macro crates, and those a registry package
+    depends on (put in a registry crate's place by `[patch]` or `[replace]`, they would be
+    compiled into the registry's own build scripts and macros)."""
     packages = metadata.get("packages") or []
-    own = {p.get("id") for p in packages if p.get("source") is None}
+    inside = project.rstrip("/") + "/"
+    own = {
+        p.get("id")
+        for p in packages
+        if p.get("source") is None or str(p.get("manifest_path", "")).startswith(inside)
+    }
     names = {p.get("id"): str(p.get("name")) for p in packages}
     found = set()
     for package in packages:
-        if package.get("source") is not None:
+        if package.get("id") not in own:
             continue
         for target in package.get("targets") or []:
             if {"custom-build", "proc-macro"} & set(target.get("kind") or []):
@@ -248,12 +254,14 @@ def _packages(manifest: Path, home: Path, env: dict) -> tuple[dict | None, str]:
         return None, " | ".join(tail) or "cargo metadata failed"
     try:
         metadata = json.loads(out)
-        if not isinstance(metadata, dict) or not isinstance(
-            metadata.get("packages"), list
+        if (
+            not isinstance(metadata, dict)
+            or not isinstance(metadata.get("packages"), list)
+            or not isinstance(metadata.get("resolve"), dict)
         ):
-            raise TypeError("no package list")
+            raise TypeError("no package list or dependency graph")
     except (ValueError, TypeError):
-        return None, "cargo metadata printed no package list"
+        return None, "cargo metadata printed no package list or dependency graph"
     return metadata, ""
 
 
@@ -301,7 +309,7 @@ def _build(submission: Path, work: Path, limits: Limits, own_code: bool) -> Buil
             return BuildResult(
                 False, None, "build failed: " + why, time.monotonic() - start
             )
-        own = own_build_code(metadata)
+        own = own_build_code(metadata, str(src))
         if own:
             return BuildResult(
                 False,

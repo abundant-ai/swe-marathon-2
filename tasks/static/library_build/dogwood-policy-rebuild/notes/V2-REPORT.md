@@ -11,8 +11,7 @@ v2 closes each finding's whole class. The full findings are in harbor-lh
 **#1, high: the clean-room check was bypassed by one appended comment line or by padding a file
 past 4 MiB, and `overlap()` never changed the score.**
 - A submission that is substantially Dogwood's own code now scores 0, however it was changed.
-- Two independent reviews of v2's first draft (bundle `ebbf2c004b87`; harbor-lh
-  `qa/dogwood/V2-01-fixes-adversarial.md` and `V2-02b-hygiene-recheck.md`) broke that draft in the
+- Two independent reviews of v2's first draft (bundle `ebbf2c004b87`) broke that draft in the
   same class, and the final v2 closes each way they found:
   - its regex tokenizer read Rust unlike the compiler: nested comments, U+200E, `cr"\"`, and a
     string cut across a 1 MiB piece each brought a copy to 0.0003-0.0046;
@@ -21,8 +20,7 @@ past 4 MiB, and `overlap()` never changed the score.**
   - a timed-out build-output scan was accepted;
   - a procedural macro could decode Dogwood's source into tokens that never exist on disk;
   - a copy of every crate but one, plus the parser, passed under the 10% bar (0.0726).
-- A third round on the next draft (bundle `e31fdac86818`; harbor-lh `qa/dogwood/V2-03-copy-check-adversarial.md`
-  and `V2-04-hygiene-final.md`) broke it again, still in the same class:
+- A third round on the next draft (bundle `e31fdac86818`) broke it again, still in the same class:
   - on cargo 1.100 the dependency-file half read nothing (rustc's per-crate files are no longer
     under `target/release/deps`), shown by the real-image gate;
   - a one-line `macro_rules!` wrapper (`__w! { #[ … ] }`, or `#[cfg(test)] ( … )`) hid every file,
@@ -31,12 +29,14 @@ past 4 MiB, and `overlap()` never changed the score.**
     `/proc/self/cwd/...`);
   - a first line `#!x /* /*`, which rustc removes as a shebang, made the whole file a comment;
   - and two comments in the grader cited notes that do not ship.
-- A final re-check of that version (harbor-lh `qa/dogwood/V2-05-final-recheck.md`) confirmed every
-  earlier must-fix closed and found two more, both fixed:
+- A final re-check of that version confirmed every earlier must-fix closed and found two more,
+  both fixed:
   - a dependency file over the cap with multi-byte names was read cut short (a byte cap compared
     with a character count); it is now unreadable, and so is one that is not UTF-8;
   - a package of the project's own put in a registry crate's place by `[patch]` or `[replace]`
-    would run inside the registry's build-time code; it is now refused (HANDOVER says so).
+    would run inside the registry's build-time code; it is now refused, whether cargo lists it
+    by its path or under the registry crate's name with its manifest in the project, and so is
+    a package listing without a dependency graph (HANDOVER says so).
   A macro named by a word that is a keyword elsewhere (`union!`) is now read as a macro call too.
 - **The check now has three parts** (DESIGN section 2):
   1. a file that is the release build or one of Dogwood's source files refuses the submission
