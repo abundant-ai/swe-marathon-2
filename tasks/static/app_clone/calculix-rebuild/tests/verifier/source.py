@@ -5,7 +5,7 @@
 - A C/C++ or Fortran file whose token stream (comments and spacing aside; Fortran case-folded) is
   that of a CalculiX 2.24 implementation file (ccx's and cgx's own sources), or of the forbidden
   solver libraries (SPOOLES 2.2, arpack-ng 3.9.1), rejects the build. upstream.sha256 holds those
-  fingerprints (scripts/oracle/make_fingerprints.py). cgx's bundled third-party GLUT 3.5 and libSNL
+  fingerprints. cgx's bundled third-party GLUT 3.5 and libSNL
   are not fingerprinted.
 - After the build, a program that links a sparse/eigen solver library or defines ARPACK/SPOOLES
   entry points rejects the build (check_binaries).

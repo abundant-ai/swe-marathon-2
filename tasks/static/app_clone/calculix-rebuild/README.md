@@ -517,6 +517,18 @@ log folder kept 0755, so the submission's user could read earlier results and th
 **v15** (2026-11-29): oracle **1.0**, do-nothing **0.0**. QA: no must-fix findings; the two
 should-fix findings (PROGRESS.md, modularity) are the deliberate, ungraded ones answered before.
 
+**v16** (2026-11-30, the 14-criterion CUA rubric and judge rule): do-nothing **0.0**; oracle
+**0.994** (deterministic 1.0 on all 17 families, CUA 0.969: one weight-0.75 criterion PARTIAL; Oddish
+kept no files, so which one is unknown). The CUA-only reference reran at 1.0 (all 14 PASS), so this
+is run-to-run noise of the computer-use agent. QA: one must-fix, the package shipped this README and
+`scripts/` (my upload; requirement.md excludes them).
+
+**v17** (2026-12-01): the same files without the README, `scripts/` and `experiment/` (Oddish's
+version hash ignores those, so this needed `--force-new-version`). QA: the README must-fix is gone;
+a new one asked to remove comments naming authoring scripts (`solution/SOURCES.md`,
+`tests/verifier/source.py`, `grade.py`, `harvest/gui_sessions.py`) and the unused `CALCULIX_CUA=off`
+switch in `tests/verify.py`. All done for v18.
+
 ### Agent trial (v15, Claude Code, claude-opus-5-5)
 
 One trial: reward **0.512** (deterministic 0.423, CUA 0.868). The agent stopped on its own after

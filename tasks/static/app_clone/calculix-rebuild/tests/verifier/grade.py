@@ -19,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE / "harvest"))   # synced copy of scripts/harvest
+sys.path.insert(0, str(HERE / "harvest"))
 from compare import compare  # noqa: E402
 from normalize import masked  # noqa: E402
 
@@ -139,7 +139,7 @@ def run_case(case, bundle: Path, bindir: Path, uid, timeout, workroot: Path):
     return rc, files
 
 
-# Outputs never graded (also applied when the dataset was packaged, scripts/harvest/package.py):
+# Outputs never graded:
 # the SPOOLES library's log, the iteration residuals (.cvg) and counts (.sta), and the undocumented
 # .12d file, and the CFD solver's convergence log (.fcv).
 NOT_GRADED_NAMES = {"spooles.out"}

@@ -158,8 +158,6 @@ def deterministic(jobs: int) -> dict:
 
 def cua() -> float:
     """The computer-use rubric (cua/cua_stage.sh). A grader failure raises."""
-    if os.environ.get("CALCULIX_CUA", "on") == "off":  # authoring runs only
-        return float("nan")
     p = subprocess.run(["bash", str(HERE / "cua/cua_stage.sh")], timeout=3 * 3600)
     if p.returncode != 0:
         raise EvaluationError("CUA grader failed")
@@ -205,8 +203,8 @@ def main() -> int:
             det, ux = {"families": {}, "score": 0.0, "detail": {}}, 0.0
         report["deterministic"] = det
         report["cua"] = ux
-        reward = det["score"] if ux != ux else W_DETERMINISTIC * det["score"] + W_UX * ux
-        metrics = {"reward": reward, "deterministic": det["score"], "cua": None if ux != ux else ux,
+        reward = W_DETERMINISTIC * det["score"] + W_UX * ux
+        metrics = {"reward": reward, "deterministic": det["score"], "cua": ux,
                    **{f"family/{k}": v for k, v in det["families"].items()}, "seconds": round(time.time() - t0)}
         (OUTPUT / "report.json").write_text(json.dumps(report, indent=1))
         (OUTPUT / "metrics.json").write_text(json.dumps(metrics, indent=1))

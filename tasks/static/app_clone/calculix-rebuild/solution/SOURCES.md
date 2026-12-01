@@ -2,8 +2,9 @@
 
 The oracle is CalculiX 2.24 itself, built by `rebuild/compile.sh` (plain text). The upstream
 sources it builds are packed, unmodified, in `upstream-sources.tar.xz` (5.9 MB, 3,763 files) so
-the repository does not carry them file by file. `scripts/oracle/make_oracle.sh` makes the
-archive from the official tarballs. Their SHA-256 sums are checked in `scripts/gold/Dockerfile`.
+the repository does not carry them file by file. The archive was made from the official tarballs
+below; `environment/Dockerfile` and `tests/Dockerfile` download the same tarballs and check their
+SHA-256 sums.
 
 | Folder in the archive | Files | From |
 |---|---|---|

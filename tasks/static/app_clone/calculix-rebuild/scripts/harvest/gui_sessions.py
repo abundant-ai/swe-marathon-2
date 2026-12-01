@@ -8,7 +8,7 @@ output (commands are echoed there with their results), files from `send`, and `h
 cgx runs inside an xterm (its command line is the parent terminal); the graphics window is placed
 at (0, 0). Menus are GLUT pop-ups: hold the left button in the menu area, move to an entry,
 release. Opened at (20, 20), main entry k sits at y = 29 + 13 k; a submenu's entry j sits at
-y = 31 + 13 (k + j) (measured with menu_probe.sh).
+y = 31 + 13 (k + j) (measured on the reference cgx).
 """
 import argparse, json, os, re, shutil, subprocess, tempfile, time
 from pathlib import Path
