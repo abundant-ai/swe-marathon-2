@@ -97,7 +97,26 @@ not the author.
 - **Deviation log:**
   - 2026-12-01: the instruction.md draft was committed after final acceptance, not at it, because
     the brief belongs to WS7 packaging.
-- **Offline docs for the probe:** the class XML was dumped locally by the vendored binary's
-  `--doctool`: 1,076 files, folder sha256 `cc31d95ba159da9bf0048d34530a5c6fe7567398d09b7e261638aab6fc4af98a`.
-  The HTML manual and Blender each need a download (the owner's call). The probe waits for them
-  rather than run without them.
+  - 2026-12-01, platform differences on macOS, recorded before the run:
+    - the brief's `/app` and `/opt/godot` paths are the workspace's `game`, `design`, `qa-kit` and
+      `godot` folders, and the brief's addendum names them;
+    - Godot and Blender are the macOS builds;
+    - Mesa and Xvfb have no macOS counterpart, and Godot runs headless and windowed without them;
+    - the vendor import cache is not supplied, so the game's first import builds it;
+    - `qa` is the workspace's launcher of the same kit, with the macOS telemetry library.
+- **Probe workspace, filled in before the run** (`~/Documents/github/Abundant/crime-city-calib-probe`; each
+  folder's sha256 is taken over its sorted per-file sha256 list):
+  - Godot's class XML, `godot/docs/classes` (dumped locally by the vendored binary's `--doctool`,
+    1,076 files): `cc31d95ba159da9bf0048d34530a5c6fe7567398d09b7e261638aab6fc4af98a`.
+  - Godot's manual, `godot/docs/manual`, unpacked from `godot-docs-html-stable.zip` (owner-approved
+    download, zip sha256 `bb98dff31c3d8442f7660b720605a93d187f399cc92b1356c1dd7de60b048fb2`, 5,095
+    files): `3f44b003071468d39b3799d90510e66e33ae579847992fd1f7945471140b4294`.
+  - Blender 4.2.23, `blender/Blender.app`, copied from the mounted owner-approved dmg (dmg sha256
+    `8b6bc5fafd4773e94bb863ca19ba1c9a54d096eecbbc4375eae7dbc3b49fab40`):
+    `8c51867c7e76462ff7802b92c91a4a7b250dd5d6f5579ce667e0d87187206ae2`.
+  - Godot 4.7.2 for macOS, `godot/Godot.app`: `6d0d8c8d587b5d712ad0c02afed3cc3985b3901b53c7379eb73e15c9a77f71b9`.
+  - The starter with its art library, `game`: `0ede30741ba8d3dafe05a5021d138025ba4af65b2d1d1e24a34a02b354386fc6`.
+  - The design folder, `design`: `eb7e9fa3453c5bd2196c4aa000f0c3ef62a253523389b8d27b8ef6ea57a93574`.
+  - The QA kit, `qa-kit` (with the telemetry library built for macOS):
+    `77a0566dc215dab43e3014e10524952e8bb9cdae097a488b6e70d7ec299854f6`.
+  - `instruction.md`: as above.
