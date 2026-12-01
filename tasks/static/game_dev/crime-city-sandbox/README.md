@@ -1,4 +1,4 @@
-# Crime-city sandbox (game dev): work in progress
+# Crime-city sandbox (game dev): parked
 
 An original open-world crime-city game built from scratch in Godot 4.7.2, with our own world and cast (sheet row 11).
 This is the largest task we plan. The agent builds the game; it is graded headless through a QA hook (the probe) by
@@ -6,6 +6,41 @@ hidden scripted scenarios, plus multiplayer checks under packet loss and checks 
 animated.
 
 ## Status
+
+**Parked (2026-12-01).** Phase 1i was accepted on its reference: 1.000000 on the shipped playtests and
+on the 124 private instances, with the starter at 0. Before any trial runs, a blind calibration
+session was run as registered (`notes/PHASE1I-PLAN.md`). One fresh frontier session, working from the
+brief (`instruction.md`) and the files the developer sees, stopped itself after 2 h 34 min.
+- **Score.** Its Downtown-only game scored R = 0.939 on the real grader against the frozen private
+  set, with Hs = 0.895 on traffic, crime and police, and the world. It held 856 of 890 asserts; most
+  of the 34 it failed are physical ragdolls (FT-9).
+- **Verdict.** The registered kill rule (R at least 0.35, or Hs at least 0.50) fired, and a
+  three-judge panel parked the task. The session's figure is a lower bound: it stopped before its
+  own time box.
+
+### Levers not taken, and the evidence against each
+
+- **A spec cut** (a less precise design document). The task ships no build for the developer to
+  probe, so the design document is the only authority, and its measurement text is what keeps the
+  hidden checks fair. On a task where the cut was fair, it moved a probe score only from 0.728 to
+  0.713.
+- **Fewer shipped playtests.** They were already cut from 45 to 19 before the session. Hidden
+  instances with no shipped twin still scored 0.919, against 0.991 for those with a twin.
+- **Hidden plans** (an alternative map plan). The one such instance scored 1.0.
+- **Wider draws** of the same families. Instances the session never saw a twin of scored 0.919, so
+  wider draws of what is graded would not bring the score near 0.35.
+- **The QA kit as a binary** (no source). The hidden checks are not what held the score up: the same
+  0.919 on instances without a twin.
+- **Breadth** (grading the rest of the design: the other two maps, water and boats, missions in play,
+  the economy, the UI and online play). Under whole-design weights, with every family not yet graded
+  scored 0, this session's game still holds 0.627-0.641, above the 0.35 line. Building it is about
+  10-15 days.
+
+**A revive** needs a separately designed lever. Before any build, it must pass an arithmetic
+pre-check: the session's own family scores under the new weights fall below 0.35.
+
+The expected failure mode below did not hold. The session's game scored 0.85-0.93 on the families
+where the systems work together.
 
 Phase 0 spike: done locally. Every item we can measure on a Mac is within budget. See `spike/PHASE0.md`.
 - **Probe:** works in our project and in an unrelated one; bone positions within 2.1e-7 m; input lands in the same
@@ -104,8 +139,9 @@ the reference holds all 37 and grades 1.000000 on them and on the private set (4
 repeating its playtest), the starter 0; the private set caught, and the reference fixed, a collision
 at an all-way stop. Report: `notes/PHASE1H-REPORT.md`.
 
-Next: crime and police (WS6 module 7) with CB-10, combat's hidden instances and a replay with a
-firefight; then missions.
+Phase 1i: crime and police (module 7) with CB-10, combat's hidden instances, a replay with a
+firefight, and release-only templates for every hidden playtest. It was accepted on its reference
+(see the status above and `notes/PHASE1I-REPORT.md`). Its remaining open items are frozen at park.
 
 **Expected failure mode (for the team lead):** the agent will build a city that looks finished
 (people walk, cars drive, guns fire) but lose most of its score where the systems have to work

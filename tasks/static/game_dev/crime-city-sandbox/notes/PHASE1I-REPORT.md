@@ -314,7 +314,13 @@ under the 15% rule.
 - **What it left thin.** Ashby Port and Sable Hills, physical ragdolls, the look and sound, and
   online play beyond the basics. Today's private set grades the modules built so far: their family
   weights sum to 0.71.
-- **What follows.** Under the registration there is no Oddish run. A three-judge panel chooses
-  between one cut of spec precision and parking.
+- **What follows.** Under the registration there is no trial run. A three-judge panel chose to
+  park the task (2-0): neither a spec cut nor breadth brings this session's scores below the kill
+  line. The README's status lists every lever not taken, with the evidence against each.
+- **Deviations found after the run.** The session was started with its orchestrator's context:
+  repository notes, a skill listing and the git status. No tool read them, and none carries a design
+  rule or a hidden instance. The transcript scan's literal verdict flagged 2 reads, both the session
+  reading its own background output. The panel waived the void on both grounds, and there is no
+  rerun. Future blind sessions start fresh inside their workspace.
 - The record, with the workspace hashes, the transcript scan and the deviations, is in the
   harbor-lh ops folder (`qa/game/calib-probe/RESULT-2026-12-01.md`).
