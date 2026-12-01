@@ -2,7 +2,7 @@
 
 Runs at verifier image build time, in a stage that holds the release binary; only the recorded
 results reach the final image. Each case runs three times the way the check runs it (same user,
-environment and limits), except that a run may take 10 seconds instead of 1: the recording needs
+environment and limits), except that a run may take 10 seconds instead of half a second: the recording needs
 the build's answer, and a slow or busy build machine must not stop the image. A case whose
 normalised output or exit status differs between runs stops the build: the case set must only
 hold cases with one answer. The SHA-256 of the recorded results and the slowest run are printed

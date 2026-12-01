@@ -33,7 +33,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from verifier import collected, integrity, listing, procs
+from verifier import collected, fingerprint, integrity, listing, procs, seal
 from verifier.build import BUILDER, build
 from verifier.contracts import (
     Case,
@@ -50,6 +50,12 @@ OUTPUTS = (*REWARD_FILES, "metrics.json", "evaluation-error.txt")
 LOGS = Path("/logs/verifier")
 ARTIFACTS = Path("/logs/artifacts")
 SUBMISSION = Path("/app/dogwood-rebuild")
+# Time limits of the two source scans. Reading a project at the 1 GB copy limit takes about 90 s,
+# and a build's generated sources are a few MB. The check's worst case (copy, scans, a build at
+# its limit, every case at its limit with overhead, then the settle time) stays inside its own
+# limit: see the time budget in the task's notes.
+TREE_SCAN_SEC = 300.0
+GENERATED_SCAN_SEC = 120.0
 PRIVATE = Path("/tests/private")
 ROOM = Path(
     "/var/lib/dw-check/room"
@@ -390,23 +396,61 @@ def verify(
     }
     if handed.state != "listed":
         return refused(handed.reason or "nothing was delivered", metrics)
-    copied = (
-        integrity.findings(context.submission) if context.submission.is_dir() else []
-    )
+    present = context.submission.is_dir()
+    # The task's own reference (Dogwood's source, sealed) is graded in its reference mode, which
+    # skips only the clean-room refusal below; see verifier/seal.py.
+    reference = seal.is_reference(context.submission) if present else False
+    metrics["reference_mode"] = reference
+    copied = integrity.findings(context.submission) if present else []
     metrics["dogwood_source_files"] = copied
     metrics["upstream_line_overlap"] = (
-        integrity.overlap(context.submission) if context.submission.is_dir() else {}
+        integrity.overlap(context.submission) if present else {}
     )
-    if copied:
-        return refused(
-            f"the submission holds {len(copied)} of Dogwood's own files (its source or its "
-            "1.2.0 build), which the brief rules out",
-            metrics,
+    upstream = fingerprint.load_upstream()
+    found, scanned = (
+        fingerprint.of_files(
+            fingerprint.tree_files(os.fsencode(context.submission)),
+            budget_sec=TREE_SCAN_SEC,
         )
+        if present
+        else (set(), {"files": 0, "bytes": 0, "complete": True, "seconds": 0.0})
+    )
+    share = fingerprint.containment(found, upstream)
+    metrics["dogwood_source_share"] = dict(
+        scanned, share=share, threshold=fingerprint.THRESHOLD
+    )
+    if not reference:
+        if copied:
+            return refused(
+                f"the submission holds {len(copied)} of Dogwood's own files (its source or "
+                "its 1.2.0 build), which the brief rules out",
+                metrics,
+            )
+        if share >= fingerprint.THRESHOLD:
+            return refused(
+                f"the submission is Dogwood's own source in substance ({share:.0%} of it), "
+                "which the brief rules out",
+                metrics,
+            )
+        if not scanned["complete"]:
+            return refused("the project could not be read in full in time", metrics)
     built = build(context.submission, context.work, context.limits)
+    # Source a build script wrote into cargo's output counts as delivered source too.
+    generated, _ = fingerprint.of_files(
+        fingerprint.generated_files(os.fsencode(context.work)),
+        budget_sec=GENERATED_SCAN_SEC,
+    )
     procs.remove_tree(
         os.fsencode(context.work)
     )  # the build's folder; the program is copied out
+    with_generated = fingerprint.containment(found | generated, upstream)
+    metrics["dogwood_source_share"]["with_build_output"] = with_generated
+    if not reference and with_generated >= fingerprint.THRESHOLD:
+        return refused(
+            f"the build turned the submission into Dogwood's own source ({with_generated:.0%} "
+            "of it), which the brief rules out",
+            metrics,
+        )
     limits = context.limits
     until = began + limits.verifier_sec - limits.settle_sec
     results = run_all(built.binary, cases, context.private / "bundles", limits, until)

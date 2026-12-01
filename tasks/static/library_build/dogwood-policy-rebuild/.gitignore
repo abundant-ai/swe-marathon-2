@@ -1,7 +1,9 @@
 # Private, staged or generated material for this task. None of it is committed:
 # the hidden cases and their seeds live in tests/private/ (backed up outside this
 # repository), and the oracle's upstream source is staged into solution/upstream/
-# from the pinned release at packaging time.
+# from the pinned release at packaging time, with the reference's secret seal value
+# (solution/reference-seal) beside it.
 tests/private/
 solution/upstream/
+solution/reference-seal
 experiment/

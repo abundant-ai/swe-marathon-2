@@ -12,12 +12,13 @@ from typing import Literal
 class Limits:
     """Resource limits, as the handover file states them for the requester's CI."""
 
-    case_timeout_sec: float = 1.0
+    case_timeout_sec: float = 0.5
     case_memory_bytes: int = 2 << 30
     case_stdout_bytes: int = 8 << 20
     build_timeout_sec: float = 1200.0
     deadline_sec: float = 600.0
-    case_overhead_sec: float = 0.25  # copying a bundle, starting and ending a run
+    # Copying a bundle, starting and ending a run: measured at 0.02-0.03 s a case on the platforms.
+    case_overhead_sec: float = 0.15
     max_files: int = 100_000
     max_bytes: int = 1 << 30
     max_depth: int = 32  # directories below the project root

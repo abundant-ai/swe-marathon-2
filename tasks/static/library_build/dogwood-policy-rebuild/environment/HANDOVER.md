@@ -20,6 +20,9 @@ release machines, and how our CI runs `dogwood`.
   `dogwood format` when a policy is saved.
 - Our schema repository checks every file with `dogwood schema action`, `schema event` and
   `schema providers`.
+- Our developer portal publishes `dogwood --help`, each command's `--help` and `dogwood --version`
+  as they print, byte for byte. Our scripts act on the exit status of every call, a usage or
+  I/O error's included.
 
 Our tools read standard output, with `--format human` and with `--format json`, and the exit
 status. Nothing of ours reads standard error, so what yours writes there is up to you.
@@ -68,5 +71,7 @@ to our release machines, which build it:
 - Standard input holds what a command reads from `-` and is empty otherwise, standard output is a
   pipe, and none of the standard streams is a terminal.
 - Runs share nothing: whatever one run leaves is gone before the next starts.
-- Each run finishes within 1 second and uses at most 2 GB of memory; CI stops any `dogwood` still
-  running then. The 1.2.0 build finishes each of our runs well within that.
+- Each run finishes within half a second and uses at most 2 GB of memory; CI stops any `dogwood`
+  still running then. The 1.2.0 build finishes each of our runs well within that.
+- A change's whole suite runs in one sitting: the build, then every run one after another, each
+  given its full half second. CI sets no other time limit on the suite.

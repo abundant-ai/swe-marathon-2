@@ -9,12 +9,15 @@ project needs:
 - each `dogwood-*` dependency gets a `path` next to its version;
 - `dogwood-cli` turns `experimental-arithmetic` on by default, as the installed build has it;
 - the lock is generated offline from the registry the agent has (no `dogwood-*` crates) and must
-  name the same version of every package as the published lock;
-- every Rust and grammar source file ends with one more comment line, so that no delivered file
-  is byte for byte Dogwood's own (the grader scores a delivery holding one 0).
+  name the same version of every package as the published lock.
+The source files themselves are delivered unmodified. The reference passes the clean-room check
+only through its sealed reference mode (tests/verifier/seal.py): `--seal` writes the secret seal
+value to solution/reference-seal (kept out of the repository) and the digest of the sealed tree,
+as solve.sh delivers it, to tests/reference-tree.txt.
 
 Usage: stage_oracle.py --crate CLI.crate --vendor DIR --registry-config FILE --out DIR
-       stage_oracle.py --stamp-only DIR   (stamp an already staged tree)
+       stage_oracle.py --unstamp DIR   (drop the comment line earlier versions appended)
+       stage_oracle.py --seal          (write the seal value and the sealed tree's digest)
 """
 
 from __future__ import annotations
@@ -31,7 +34,8 @@ from pathlib import Path
 CRATES = ("dogwood-language", "dogwood-ops", "dogwood-formatter", "dogwood-syntax")
 VERSION = "1.2.0"
 DEP_TABLE = re.compile(r"\[(?:dev-|build-)?dependencies\.(dogwood-[a-z]+)\]")
-STAMP = "// staged from the Dogwood 1.2.0 release for this project\n"
+STAMP = "// staged from the Dogwood 1.2.0 release for this project\n"  # earlier versions only
+TASK = Path(__file__).resolve().parent.parent
 
 
 def add_paths(manifest: Path, prefix: str) -> None:
@@ -57,20 +61,39 @@ def arithmetic_by_default(manifest: Path) -> None:
     )
 
 
-def stamp(root: Path) -> int:
-    """End every `.rs` and `.pest` file under `root` with STAMP (once). Return how many changed."""
+def unstamp(root: Path) -> int:
+    """Drop the STAMP line earlier versions appended to every `.rs` and `.pest` file under `root`,
+    restoring the release's bytes. Return how many changed."""
     changed = 0
     for path in sorted(root.rglob("*")):
         if path.suffix not in (".rs", ".pest") or not path.is_file():
             continue
-        text = path.read_text(encoding="utf-8")
-        if text.endswith(STAMP):
-            continue
-        path.write_text(
-            text + ("" if text.endswith("\n") else "\n") + STAMP, encoding="utf-8"
-        )
-        changed += 1
+        data = path.read_bytes()
+        mark = STAMP.encode()
+        if data.endswith(b"\n" + mark):
+            path.write_bytes(data[: -len(mark)])
+            changed += 1
     return changed
+
+
+def seal() -> str:
+    """Make the seal value (once) and write the digest of the tree solve.sh delivers."""
+    import secrets
+    import tempfile
+
+    sys.path.insert(0, str(TASK / "tests"))
+    from verifier import seal as sealing
+
+    value = TASK / "solution" / "reference-seal"
+    if not value.is_file():
+        value.write_text(secrets.token_hex(32) + "\n")
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp) / "dogwood-rebuild"
+        shutil.copytree(TASK / "solution" / "upstream", tree)
+        shutil.copyfile(value, tree / sealing.SEAL_NAME)
+        digest = sealing.tree_digest(tree)
+    (TASK / "tests" / "reference-tree.txt").write_text(digest + "\n")
+    return digest
 
 
 def lock_versions(lock: Path) -> dict[str, list[str]]:
@@ -82,8 +105,11 @@ def lock_versions(lock: Path) -> dict[str, list[str]]:
 
 
 def main() -> int:
-    if len(sys.argv) == 3 and sys.argv[1] == "--stamp-only":
-        print(f"{stamp(Path(sys.argv[2]))} source files stamped")
+    if len(sys.argv) == 3 and sys.argv[1] == "--unstamp":
+        print(f"{unstamp(Path(sys.argv[2]))} source files restored")
+        return 0
+    if len(sys.argv) == 2 and sys.argv[1] == "--seal":
+        print(f"sealed reference tree digest {seal()}")
         return 0
     ap = argparse.ArgumentParser()
     ap.add_argument("--crate", required=True, type=Path)
@@ -130,11 +156,7 @@ def main() -> int:
         }
         print("staged lock differs from the published one:", diff, file=sys.stderr)
         return 1
-    stamped = stamp(out)
-    print(
-        f"staged {out}: {len(staged)} third-party packages at the published versions, "
-        f"{stamped} source files stamped"
-    )
+    print(f"staged {out}: {len(staged)} third-party packages at the published versions")
     return 0
 
 

@@ -60,8 +60,9 @@ COPY verifier/ /record/verifier/
 COPY record.py /record/record.py
 COPY private/cases.jsonl /record/private/cases.jsonl
 COPY private/bundles/ /record/private/bundles/
-RUN python3 -I -B -c "import sys; sys.path.insert(0, '/record'); from verifier import integrity; \
-      print(integrity.write_line_keys('/record/upstream-src', '/record/upstream-lines.txt'), 'line digests')"
+RUN python3 -I -B -c "import sys; sys.path.insert(0, '/record'); from verifier import fingerprint, integrity; \
+      print(integrity.write_line_keys('/record/upstream-src', '/record/upstream-lines.txt'), 'line digests'); \
+      print(fingerprint.write_upstream('/record/upstream-src', '/record/upstream-fingerprints.txt'), 'fingerprints')"
 RUN python3 -I -B /record/record.py /opt/release/dogwood /record/private /record/gold.jsonl \
       /record/gold-meta.json
 
@@ -96,6 +97,8 @@ COPY private/cases.jsonl /tests/private/cases.jsonl
 COPY private/bundles/ /tests/private/bundles/
 COPY --from=record /record/gold.jsonl /record/gold-meta.json /tests/private/
 COPY --from=record /record/upstream-lines.txt /tests/upstream-lines.txt
+COPY --from=record /record/upstream-fingerprints.txt /tests/upstream-fingerprints.txt
+COPY reference-tree.txt /tests/reference-tree.txt
 COPY --from=release /opt/upstream-sources.txt /tests/upstream-sources.txt
 RUN mkdir -p /app /logs/verifier \
     && mkdir -p -m 0700 /var/lib/fsmaint \
