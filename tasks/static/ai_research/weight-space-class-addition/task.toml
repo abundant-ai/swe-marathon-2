@@ -1,0 +1,39 @@
+schema_version = "1.4"
+artifacts = ["/app/model.safetensors"]
+
+[task]
+name = "abundant/swe-m2_ai-research_weight-space-class-addition"
+description = "Edit the weights of a small deployed image classifier so it recognises seven new categories from two example photographs each while still recognising the three it was trained on."
+authors = [{ name = "QingyuanWuNothing", email = "qingyuanwu4work@gmail.com" }]
+
+[metadata]
+reward_type = "continuous"
+
+[agent]
+timeout_sec = 7800
+user = "candidate"
+network_mode = "no-network"
+
+[environment]
+network_mode = "allowlist"
+allowed_hosts = ["pypi.org", "files.pythonhosted.org", "download.pytorch.org"]
+build_timeout_sec = 1200
+cpus = 2
+memory_mb = 8192
+storage_mb = 8192
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 900
+user = "root"
+
+[verifier.environment]
+network_mode = "allowlist"
+allowed_hosts = ["pypi.org", "files.pythonhosted.org", "download.pytorch.org"]
+build_timeout_sec = 1200
+cpus = 2
+memory_mb = 4096
+storage_mb = 8192
+workdir = "/app"
