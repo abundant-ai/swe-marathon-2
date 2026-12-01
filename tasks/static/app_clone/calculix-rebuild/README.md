@@ -529,6 +529,25 @@ a new one asked to remove comments naming authoring scripts (`solution/SOURCES.m
 `tests/verifier/source.py`, `grade.py`, `harvest/gui_sessions.py`) and the unused `CALCULIX_CUA=off`
 switch in `tests/verify.py`. All done for v18.
 
+**v18** (2026-12-01): do-nothing **0.0**; oracle **0.988** (CUA 0.9375; files lost again). QA: no
+must-fix. The trial archives were lost because Computer1 writes each step's full request with all
+screenshots to `episode-*/debug.json`: 10.2 of the 10.3 GB a CUA run produced.
+
+**v19**: the CUA stage deletes those files (about 50 MB remain) and `metrics.json` carries each
+criterion's score (`cua/<id>`). Do-nothing **0.0**; oracle **0.9875**, with two PARTIALs that were
+rubric faults: the agent started Cut from Node 3 (one pick), and `scal v 2` grows cgx's arrows about
+1.7x, not the 2x the rubric demanded. Fixed: Node 1-3 in order, and arrow growth compared with the
+reference's measured factor. Checked on these two criteria alone: reference PASS/PASS, broken build
+PARTIAL/PARTIAL (zoom 20 % short; arrows 27 vs 32 px, 49 vs 60 px).
+
+**v20**: do-nothing **0.0**; oracle **0.994** (CUA 0.969): the agent skipped `zoom 0. 0. 0.5 0.5`
+in the submission while sharing a session with `enquire_nodes`. Each now has its own session (nine
+in all).
+
+**v21** (2026-12-01): oracle **1.0** (deterministic 1.0 on all 17 families, CUA 1.0, all 14 PASS;
+verifier 73 min), do-nothing **0.0**. QA: no must-fix; the two should-fix findings are PROGRESS.md
+and modularity, as before.
+
 ### Agent trial (v15, Claude Code, claude-opus-5-5)
 
 One trial: reward **0.512** (deterministic 0.423, CUA 0.868). The agent stopped on its own after
