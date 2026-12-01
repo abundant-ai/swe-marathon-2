@@ -10,8 +10,8 @@ rebuilt. One step, 12 hours; the instruction is `instruction.md`.
 Status (2026-11-30): real task on Oddish (`swe-m2_software-engineering_gmsh-rebuild-c1517c38`).
 v4: oracle 0.992, do-nothing 0.0. v5: oracle 0.999, do-nothing 0.0. v7 (typed verifier, v5 QA
 fixes): oracle 0.999 (deterministic 0.9990, CUA 1.0), do-nothing 0.0. v8 (15 GUI criteria): do-nothing 0.0, oracle lost to a sandbox disconnect. v9: oracle 0.977 (deterministic 1.0000; CUA agent slips). v10 (CUA procedure fixes): oracle **1.0**, do-nothing 0.0. v11 (log gate): oracle 1.0. v12 (network namespace, fd-safe grader): oracle 1.0, do-nothing 0.0. v13 (fail-closed network, build-environment wording): oracle 1.0 (rerun; first run 0.994, logs lost), do-nothing 0.0. `harbor check`
-run on v5's files (2026-11-30, below); ratings in `task.toml`. No model trial yet (needs
-approval: about $1.9k for 12 h of Opus).
+run on v5's files (2026-11-30, below); ratings in `task.toml`. Opus 5.5 trial (claude-code,
+12 h) launched on v13 on 2026-12-01 as trial 67; result pending.
 
 ## Task as built
 
