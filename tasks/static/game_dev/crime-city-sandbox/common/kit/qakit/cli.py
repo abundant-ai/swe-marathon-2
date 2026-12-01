@@ -73,18 +73,38 @@ def free_memory_percent() -> int | None:
     return int(m.group(1)) if m else None
 
 
+def gate_note(text: str) -> None:
+    """Append a time-stamped line to $QA_GATE_LOG (this machine's log of memory waits)."""
+    path = os.environ.get("QA_GATE_LOG")
+    if not path:
+        return
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    try:
+        with open(path, "a") as fh:
+            fh.write(f"{stamp} qa pid={os.getpid()} {text}\n")
+    except OSError:
+        pass
+
+
 def memory_wait():
-    """With $QA_MEM_FLOOR set, a hook that waits for that much free memory; else None."""
+    """With $QA_MEM_FLOOR set, a hook that waits for that much free memory; else None.
+
+    With $QA_GATE_LOG set, each wait is also logged there with its times."""
     floor = os.environ.get("QA_MEM_FLOOR")
     if not floor:
         return None
     poll = float(os.environ.get("QA_MEM_POLL_S", "60"))
 
     def wait() -> None:
+        waited = False
         while True:
             pct = free_memory_percent()
             if pct is None or pct >= int(floor):
+                if waited:
+                    gate_note(f"start free={pct}%")
                 return
+            gate_note(f"{'poll' if waited else 'wait'} free={pct}%")
+            waited = True
             print(
                 f"  (waiting for free memory: {pct}% < {floor}%)",
                 file=sys.stderr,

@@ -197,3 +197,25 @@ def test_a_build_plays_like_its_project(tmp_path: Path) -> None:
             assert "observed:" in out.stdout
     assert found["project"] == found["build"]
     assert trace_hashes(tmp_path / "project") == trace_hashes(tmp_path / "build")
+
+
+def test_memory_waits_are_logged_with_their_times(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With QA_GATE_LOG set, a wait logs its first reading, each poll and the start."""
+    readings = iter([20, 25, 31])
+    monkeypatch.setattr(cli, "free_memory_percent", lambda: next(readings))
+    monkeypatch.setattr(cli.time, "sleep", lambda _s: None)
+    monkeypatch.setenv("QA_MEM_FLOOR", "30")
+    monkeypatch.setenv("QA_GATE_LOG", str(tmp_path / "gate.log"))
+    cli.memory_wait()()
+    lines = (tmp_path / "gate.log").read_text().splitlines()
+    assert [ln.split()[-2:] for ln in lines] == [
+        ["wait", "free=20%"], ["poll", "free=25%"], ["start", "free=31%"],
+    ]  # fmt: skip
+    assert all(
+        re.match(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ qa pid=\d+ ", ln) for ln in lines
+    )
+    monkeypatch.setattr(cli, "free_memory_percent", lambda: 50)
+    cli.memory_wait()()
+    assert len((tmp_path / "gate.log").read_text().splitlines()) == 3
