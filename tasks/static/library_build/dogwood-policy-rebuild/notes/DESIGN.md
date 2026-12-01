@@ -127,8 +127,10 @@ near copies (word 5-grams, Jaccard 0.9 or more), are counted.
     project's choosing; shown in the real image with `rustc-wrapper = "/bin/false"` and a toolchain
     file naming a missing toolchain). Before the build, `cargo metadata` (which runs no project
     code) lists the packages, and a project whose own packages (those read from a path) have a
-    build script or are procedural-macro crates is refused. HANDOVER states this as the release
-    machines' build rule. Without it, a build script or a procedural macro could decode Dogwood's
+    build script or are procedural-macro crates is refused, and so is one where a registry
+    package depends on a package of the project's own (`[patch]` or `[replace]` putting it in a
+    registry crate's place, where it would be compiled into the registry's build scripts and
+    macros: the final re-check's F2). HANDOVER states this as the release machines' build rule. Without it, a build script or a procedural macro could decode Dogwood's
     source from a scrambled data file at compile time, into files it deletes again or into tokens
     that never exist on disk, where no scan of the project can see it. The registry's own crates
     keep their build scripts and macros; none of them turns a project's data into code. Neither
@@ -142,7 +144,8 @@ near copies (word 5-grams, Jaccard 0.9 or more), are counted.
       the project it depends on, spaces written as `\ `; cargo 1.100 keeps rustc's own per-crate
       files elsewhere, under `build/<package>/<hash>/out`). The check reads that line strictly
       (no `:` stripped) and refuses the submission when a file cannot be read as one such line,
-      when a name inside the project is not a regular file there, when a name lies outside the
+      (more than 64 MiB, or not UTF-8, as well), when a name inside the project is not a regular
+      file there, when a name lies outside the
       project, the registry, the toolchain and cargo's output (`/proc/self/cwd/...` included:
       HANDOVER already says the build needs nothing from elsewhere), and when a successful build
       lists no file of the project at all. Names the dependency files cannot carry intact (a
@@ -161,9 +164,12 @@ near copies (word 5-grams, Jaccard 0.9 or more), are counted.
       comments written as `#[doc]` among them), empty statements and trailing commas, and makes
       identifiers, numbers, strings, characters and lifetimes one placeholder per kind; keywords
       stay. Two things it never drops: anything inside a macro's input (`name!(...)`,
-      `name![...]`, `name!{...}`, a `macro_rules!` body), where rustc reads `#[...]` as plain
-      tokens a macro can turn back into code, and a longer attribute, which can carry code (a
-      closure in a derive's helper attribute). Items under `#[cfg(test)]` are left out only when
+      `name![...]`, `name!{...}`, a `macro_rules!` body; any word before the `!`, since a macro
+      may be named by a word that is a keyword elsewhere, such as `union`), where rustc reads
+      `#[...]` as plain tokens a macro can turn back into code, and a longer attribute, which can
+      carry code (a closure in a derive's helper attribute). Keeping a macro's input keeps a
+      copy's fingerprints when the macro passes its input through; a macro that reorders its
+      input belongs to the stated limit below. Items under `#[cfg(test)]` are left out only when
       Dogwood's non-test list is made, never from a submission.
     - Winnowed 40-token runs (W = 8) are the fingerprints. The checking image lists them file by
       file for Dogwood 1.2.0's non-test sources (no `tests`, `benches` or `examples` folder, no
@@ -194,7 +200,9 @@ near copies (word 5-grams, Jaccard 0.9 or more), are counted.
     the 3% threshold even with the whole registry vendored (the two blind sessions' projects
     sit 0.026 below it), and 0.39 below the per-file half; whole copies sit 0.89 above the
     threshold. The third review found the largest copy under both bars: 13 small files, 136 KiB,
-    share 0.0299, which is not Dogwood's code in substance.
+    share 0.0299, which is not Dogwood's code in substance. A grammar written inline as a string
+    (`grammar_inline`) is not read as code; the three grammars are 0.92% of the list, so that is a
+    partial copy at most.
   - **What no token fingerprint can see:** a program that rewrites Dogwood's syntax tree
     throughout (for example, wraps every expression in its own parentheses, or a macro that
     walks and reorders token trees at every depth) before delivering it. That needs the source

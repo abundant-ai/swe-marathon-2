@@ -31,6 +31,13 @@ past 4 MiB, and `overlap()` never changed the score.**
     `/proc/self/cwd/...`);
   - a first line `#!x /* /*`, which rustc removes as a shebang, made the whole file a comment;
   - and two comments in the grader cited notes that do not ship.
+- A final re-check of that version (harbor-lh `qa/dogwood/V2-05-final-recheck.md`) confirmed every
+  earlier must-fix closed and found two more, both fixed:
+  - a dependency file over the cap with multi-byte names was read cut short (a byte cap compared
+    with a character count); it is now unreadable, and so is one that is not UTF-8;
+  - a package of the project's own put in a registry crate's place by `[patch]` or `[replace]`
+    would run inside the registry's build-time code; it is now refused (HANDOVER says so).
+  A macro named by a word that is a keyword elsewhere (`union!`) is now read as a macro call too.
 - **The check now has three parts** (DESIGN section 2):
   1. a file that is the release build or one of Dogwood's source files refuses the submission
      (unchanged);

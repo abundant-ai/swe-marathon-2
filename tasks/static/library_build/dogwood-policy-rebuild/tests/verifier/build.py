@@ -196,9 +196,14 @@ def _run_as_builder(
     return proc, out, timed_out, overflow, cut
 
 
-def own_build_code(packages: list[dict]) -> list[str]:
+def own_build_code(metadata: dict) -> list[str]:
     """The project's own packages (those cargo reads from a path, not from the registry) that
-    have a build script or are procedural-macro crates."""
+    run while it builds: those with a build script or that are procedural-macro crates, and those
+    a registry package depends on (put in a registry crate's place by `[patch]` or `[replace]`,
+    they would be compiled into the registry's own build scripts and macros)."""
+    packages = metadata.get("packages") or []
+    own = {p.get("id") for p in packages if p.get("source") is None}
+    names = {p.get("id"): str(p.get("name")) for p in packages}
     found = set()
     for package in packages:
         if package.get("source") is not None:
@@ -206,12 +211,18 @@ def own_build_code(packages: list[dict]) -> list[str]:
         for target in package.get("targets") or []:
             if {"custom-build", "proc-macro"} & set(target.get("kind") or []):
                 found.add(str(package.get("name")))
+    for node in (metadata.get("resolve") or {}).get("nodes") or []:
+        if node.get("id") in own:
+            continue
+        for dep in node.get("deps") or []:
+            if dep.get("pkg") in own:
+                found.add(names.get(dep.get("pkg"), str(dep.get("pkg"))))
     return sorted(found)
 
 
-def _packages(manifest: Path, home: Path, env: dict) -> tuple[list[dict] | None, str]:
-    """`cargo metadata`'s packages of the project (no code of the project runs), or None and
-    why it could not list them."""
+def _packages(manifest: Path, home: Path, env: dict) -> tuple[dict | None, str]:
+    """`cargo metadata`'s account of the project, its packages and how they depend on each
+    other (no code of the project runs), or None and why it could not list them."""
     with tempfile.TemporaryFile() as errors:
         proc, out, timed_out, overflow, cut = _run_as_builder(
             [
@@ -236,10 +247,14 @@ def _packages(manifest: Path, home: Path, env: dict) -> tuple[list[dict] | None,
     if proc.returncode != 0:
         return None, " | ".join(tail) or "cargo metadata failed"
     try:
-        packages = json.loads(out)["packages"]
-    except (ValueError, KeyError, TypeError):
+        metadata = json.loads(out)
+        if not isinstance(metadata, dict) or not isinstance(
+            metadata.get("packages"), list
+        ):
+            raise TypeError("no package list")
+    except (ValueError, TypeError):
         return None, "cargo metadata printed no package list"
-    return packages, ""
+    return metadata, ""
 
 
 def _build(submission: Path, work: Path, limits: Limits, own_code: bool) -> BuildResult:
@@ -281,19 +296,19 @@ def _build(submission: Path, work: Path, limits: Limits, own_code: bool) -> Buil
     }
     manifest = src / "Cargo.toml"
     if not own_code:
-        packages, why = _packages(manifest, home, env)
-        if packages is None:
+        metadata, why = _packages(manifest, home, env)
+        if metadata is None:
             return BuildResult(
                 False, None, "build failed: " + why, time.monotonic() - start
             )
-        own = own_build_code(packages)
+        own = own_build_code(metadata)
         if own:
             return BuildResult(
                 False,
                 None,
-                "the project runs code of its own while it builds (a build script or a "
-                f"procedural macro, in {', '.join(own[:5])}), which the release machines do "
-                "not allow",
+                "the project runs code of its own while it builds (a build script, a "
+                "procedural macro, or a package in a registry crate's place, in "
+                f"{', '.join(own[:5])}), which the release machines do not allow",
                 time.monotonic() - start,
                 refused=True,
             )
@@ -375,7 +390,7 @@ def compiled_inputs(work: Path) -> tuple[list[bytes], list[str], list[str]]:
     registry's and cargo's own output are left out. Also, separately, the names the check cannot
     accept: inside the project, one that is not a regular file there; outside the project, any
     other name (`/proc/self/cwd/...` included), since the build needs nothing from elsewhere; and
-    a dependency file it cannot read as one line."""
+    a dependency file it cannot read whole as one line of UTF-8 (over DEPINFO_CAP bytes, say)."""
     release = work / "target" / "release"
     root = os.fsencode(work / "src") + b"/"
     target = os.fsencode(work / "target") + b"/"
@@ -397,8 +412,12 @@ def compiled_inputs(work: Path) -> tuple[list[bytes], list[str], list[str]]:
         with os.fdopen(fd, "rb") as f:
             if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
                 continue
-            text = f.read(DEPINFO_CAP + 1).decode("utf-8", "replace")
-        names = None if len(text) > DEPINFO_CAP else _depinfo_paths(text)
+            data = f.read(DEPINFO_CAP + 1)
+        try:
+            text = data.decode("utf-8") if len(data) <= DEPINFO_CAP else None
+        except UnicodeDecodeError:
+            text = None
+        names = None if text is None else _depinfo_paths(text)
         if names is None:
             missing.append(os.fsdecode(entry))
             continue

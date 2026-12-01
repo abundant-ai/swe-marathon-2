@@ -14,9 +14,10 @@ statements and trailing commas are dropped, and every identifier, number, string
 lifetime becomes a placeholder for its kind (keywords stay). Each run of K tokens is hashed, and a
 winnowed sample of those hashes (the smallest of every W in a row) is the file's set of
 fingerprints. Reformatting, comments, padding, renaming, inserted short attributes or empty
-statements, wrapping code in a macro, and splitting or merging files therefore leave a copy's
-fingerprints almost all in place. A program that rewrites the code's syntax tree throughout (every
-expression wrapped in its own parentheses, say) is beyond any token fingerprint.
+statements, wrapping code in a macro that passes it through, and splitting or merging files
+therefore leave a copy's fingerprints almost all in place. A program that rewrites the code's
+syntax tree throughout (every expression wrapped in its own parentheses, say, or a macro that
+reorders the tokens it is given) is beyond any token fingerprint.
 
 The checking image lists, file by file, the fingerprints of the non-test Rust and grammar sources
 of Dogwood 1.2.0's crates (items under `#[cfg(test)]` left out). A submission whose code holds
@@ -236,6 +237,10 @@ class Lexer:
         return out
 
 
+def _word(tok: str) -> bool:
+    return tok == "I" or tok in KEYWORDS
+
+
 def _doc(text: str, pos: int, kind: str) -> bool:
     """Whether the comment opened just before `pos` (`//` or `/*`) is a doc comment."""
     a = text[pos : pos + 1]
@@ -273,9 +278,8 @@ class Normaliser:
         self.inner = False
         self.attr: list[tuple[str, str]] = []
         self.nesting = 0  # delimiters open in the stream
-        self.macros: list[
-            int
-        ] = []  # the nesting at which each open macro call's input began
+        # the nesting at which each open macro call's input began
+        self.macros: list[int] = []
         self.always_macro = False
         self.p1 = self.p2 = self.p3 = ""  # the last three tokens of the stream
         self.last = ""
@@ -301,9 +305,10 @@ class Normaliser:
     def _track(self, tok: str) -> None:
         if tok in _OPEN:
             self.nesting += 1
-            # `name!(` and `macro_rules! name {`
-            if (self.p1 == "!" and self.p2 == "I") or (
-                self.p1 == "I" and self.p2 == "!" and self.p3 == "I"
+            # `name!(` and `macro_rules! name {`; a macro may be named by a word that is a
+            # keyword elsewhere (`union`), and reading a keyword's `!(` as a call only keeps tokens
+            if (self.p1 == "!" and _word(self.p2)) or (
+                _word(self.p1) and self.p2 == "!" and _word(self.p3)
             ):
                 if len(self.macros) >= MACRO_NESTING:
                     self.always_macro = True

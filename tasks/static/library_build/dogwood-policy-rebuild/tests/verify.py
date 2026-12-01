@@ -4,9 +4,9 @@ Candidate failures (no project, a failed build, wrong output, a hang) are result
 submission that fails the clean-room check, which scores 0: it holds Dogwood's own source files
 or its 1.2.0 build, or its code is Dogwood's own in substance (verifier/fingerprint.py), or it has
 code of its own that runs while it builds (verifier/build.py). The task's own reference, sealed,
-skips only that check (verifier/seal.py). A failure of
-the evaluation itself (a submission that did not arrive as the working machine's sweep listed it, a
-process of the submission that cannot be ended) exits non-zero and leaves no reward file.
+skips only that check (verifier/seal.py). A failure of the evaluation itself (a submission that
+did not arrive as the working machine's sweep listed it, a process of the submission that cannot
+be ended) exits non-zero and leaves no reward file.
 
 The output folder may be writable by every user, the build's and the runs' included, and a
 reward file there is read as the result. So, before anything of the submission runs, the check
