@@ -24,7 +24,7 @@ recheck.py (re-run expectations on a kept trace).
   - before the chain: draw the eleven new release-only templates' instances into the real set (private ad5177b alert, 48a7d69 world/contract, 0b9854f contact trigger), plus the two crash instances again (their template changed in 0b9854f); prove them all on the new head, then add them to instances.json. world.replay/car-and-ragdoll (fixed instance) changed too, and acceptance reproves it
   - waiting on the reference's new head (AL-6/AL-8 response fix). When it lands, the author resumes the combat helper with it, since its chain is not armed: (1) restage scratchpad/game-phase1i/instances/ref; (2) play_once the six level-3/4/5 instances, all three counts inside count + 2, not at the edge; (3) the six acceptance parts via instances/my_locks.sh and acc.sh, with grade --deadline-s 28800 and private 43200; then provenance.ok on each grade, the margin sweep, and the summaries committed
 - [ ] blind calibration probe (Fable, requirement-only brief, 3-3.5 h, real grader on the frozen manifest; kill rule registered below), after acceptance, before any Oddish run
-  - brief written and reviewed (instruction.md, sha256 bce7561e...; review CLEAN), blanks filled in, deviation logged; the run waits on the offline Godot manual and Blender (downloads, the owner's call)
+  - [x] run 2026-12-01: R 0.939254, Hs 0.894866, against forecast R 0.03-0.15 and Hs <= 0.10. The kill rule fired (too easy, R >= 0.35 and Hs >= 0.50): no Oddish run, and a three-judge panel chooses between one spec-precision cut and parking. Record: harbor-lh ops/swe-marathon-v2/qa/game/calib-probe/RESULT-2026-12-01.md
 - Lock order (orchestrator, 2026-11-29): heavy jobs also wait until scratchpad/heavy-docker.reserve is empty or names crime-city-game first (both helpers' queues check it); when the game's queue closes after final acceptance, delete the crime-city-game line
 
 - [x] over-specification: GDD/README hints trimmed (8eaa76d); `template` dropped from shipped playtests (c886e106); panel picked 19 shipped, 26 moved hidden-only (ef14b6a0; private 790ea95) after a fairness read (31 GAPs, each now GDD text or a QA fix; e6ebe643); report section 2
@@ -104,6 +104,10 @@ not the author.
     - Mesa and Xvfb have no macOS counterpart, and Godot runs headless and windowed without them;
     - the vendor import cache is not supplied, so the game's first import builds it;
     - `qa` is the workspace's launcher of the same kit, with the macOS telemetry library.
+  - 2026-12-01, during the run: the session wrote one run log of its own to `/tmp`, outside the
+    workspace. The transcript scan found no read of the reference, the private set, harbor-lh or the
+    task's author files (its 2 flagged calls read its own background-job output), so this is not a
+    void. The session ended itself after 2 h 34 min, inside the time box.
 - **Probe workspace, filled in before the run** (`~/Documents/github/Abundant/crime-city-calib-probe`; each
   folder's sha256 is taken over its sorted per-file sha256 list):
   - Godot's class XML, `godot/docs/classes` (dumped locally by the vendored binary's `--doctool`,

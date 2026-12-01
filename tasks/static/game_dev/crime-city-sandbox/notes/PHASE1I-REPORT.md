@@ -297,12 +297,24 @@ under the 15% rule.
 - eleven new release-only templates, so every hidden-only playtest now has one;
 - the run-into timed from contact (TR-12's 0.3 m) rather than from a sedan-sized distance.
 
-## 6. Still to do (open)
+## 6. The blind calibration probe (registered 2026-11-29, run 2026-12-01)
 
-- **The registered Fable calibration probe** (`notes/PHASE1I-PLAN.md`), before any Oddish run. Its
-  brief is "the task's `instruction.md` draft as committed at final acceptance", and the task has
-  no `instruction.md` yet: it belongs to WS7 packaging. So the probe cannot run as registered. It
-  waits for that draft to be written, reviewed and committed, with its sha256 recorded in the
-  registration before the run. How to proceed is reported to the coordinator.
-- WS7 packaging (`instruction.md`, `task.toml`, the images), then the first Oddish run under the
-  standing rules.
+**The registered kill rule fired: the game is too easy as graded today.**
+
+| Measure | Result | Forecast | Kill threshold |
+|---|---|---|---|
+| R | 0.939254 | 0.03-0.15 | 0.35 |
+| Hs (traffic, crime and police, world) | 0.894866 | at most 0.10 | 0.50 |
+
+- **The session.** One fresh session on the agent-visible material and the brief (`instruction.md`,
+  reviewed CLEAN, sha256 `bce7561e...`) ran 2 h 34 min and stopped itself inside the time box.
+- **What it built.** A Downtown-only game that passes all 19 shipped playtests. The real grader on
+  the frozen 124-instance manifest scored it at 856 of 890 asserts, mostly losing on a scripted
+  rather than physical ragdoll.
+- **What it left thin.** Ashby Port and Sable Hills, physical ragdolls, the look and sound, and
+  online play beyond the basics. Today's private set grades the modules built so far: their family
+  weights sum to 0.71.
+- **What follows.** Under the registration there is no Oddish run. A three-judge panel chooses
+  between one cut of spec precision and parking.
+- The record, with the workspace hashes, the transcript scan and the deviations, is in the
+  harbor-lh ops folder (`qa/game/calib-probe/RESULT-2026-12-01.md`).
