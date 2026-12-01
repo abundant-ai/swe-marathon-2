@@ -37,7 +37,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from verifier import collected, fingerprint, integrity, listing, procs, seal
-from verifier.build import BUILDER, build, compiled_inputs
+from verifier.build import BUILDER, build, compiled_inputs, odd_names
 from verifier.contracts import (
     Case,
     EvaluationError,
@@ -415,6 +415,17 @@ def verify(
             "its 1.2.0 build), which the brief rules out",
             metrics,
         )
+    # Names the compiler's dependency files cannot carry intact would let a compiled file go
+    # unlisted; no project needs them (HANDOVER).
+    odd = odd_names(context.submission) if present else []
+    if odd:
+        procs.remove_tree(os.fsencode(context.work))
+        return refused(
+            f"the project has {len(odd)} name(s) holding a control character, a space "
+            "character other than the plain space, or a backslash, which the release machines "
+            "do not build",
+            dict(metrics, odd_names=odd),
+        )
     built = build(context.submission, context.work, context.limits, own_code=reference)
     metrics["build"] = {
         "ok": built.ok,
@@ -424,18 +435,25 @@ def verify(
     # What the compiler read, and every Rust and grammar file of the project as copied, compared
     # with Dogwood's own code; then the build's folder goes (the program is copied out).
     upstream = fingerprint.load_upstream()
-    compiled, missing = compiled_inputs(context.work)
+    began_scan = time.monotonic()
+    compiled, missing, outside = compiled_inputs(context.work)
     copy = os.fsencode(context.work / "src")
     # A program cargo built from the project has files of the project among what it compiled.
     seen = any(path.startswith(copy + b"/") for path in compiled)
     sources = fingerprint.source_files(copy) if os.path.isdir(copy) else []
     found, scanned = fingerprint.of_files(
-        dict.fromkeys([*compiled, *sources]), keep=upstream.every, budget_sec=SCAN_SEC
+        dict.fromkeys([*compiled, *sources]),
+        keep=upstream.every,
+        budget_sec=SCAN_SEC - (time.monotonic() - began_scan),
     )
     procs.remove_tree(os.fsencode(context.work))
     judged = fingerprint.judge(found, upstream)
     metrics["dogwood_source_share"] = dict(
-        scanned, **judged, compiled_files=len(compiled), unreadable=missing
+        scanned,
+        **judged,
+        compiled_files=len(compiled),
+        unreadable=missing,
+        outside_project=outside,
     )
     metrics["dogwood_source_share"]["compiled_seen"] = seen
     if not reference:
@@ -455,6 +473,11 @@ def verify(
         if missing:
             return refused(
                 "the build read files the check could not find under their recorded names",
+                metrics,
+            )
+        if outside:
+            return refused(
+                "the build read files from outside the project, which HANDOVER rules out",
                 metrics,
             )
         if built.ok and not seen:

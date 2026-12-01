@@ -63,7 +63,8 @@ to our release machines, which build it:
   settings: a `.cargo` configuration or a toolchain file in the directory is not read. They run
   no code of the project's own while building, so a project with a build script (`build.rs`) or a
   procedural-macro crate among its own packages is not built; the registry's libraries keep
-  theirs;
+  theirs. Nor is a project with a file or folder name that holds a control character, a space
+  character other than the plain space, or a backslash;
 - everything the build needs, apart from the toolchain and the registry, must be inside the
   directory. The built `dogwood` is then installed on its own, so it must not read anything from
   the project when it runs.

@@ -115,8 +115,8 @@ near copies (word 5-grams, Jaccard 0.9 or more), are counted.
   the printed text, links are resolved by the kernel (a loop or a 2,000-link chain is ELOOP) and
   never by `realpath`, an unstartable program fails its own cases, and a full disk fails the
   remaining cases while room set aside at the start keeps the outputs writable;
-- **the clean-room check (v2, after the platform audit of v1 and two reviews of the first v2
-  draft):** a submission that is substantially Dogwood's own code scores 0, however it was
+- **the clean-room check (v2, after the platform audit of v1 and three rounds of review of the
+  v2 drafts):** a submission that is substantially Dogwood's own code scores 0, however it was
   changed. It has three parts, run around the build:
   - **Dogwood's own files.** A delivered file that is the release build itself, or a copy of one
     of Dogwood's source files (exact, or with whitespace removed), refuses the submission before
@@ -124,68 +124,86 @@ near copies (word 5-grams, Jaccard 0.9 or more), are counted.
   - **No code of the project's own runs while it builds** (`tests/verifier/build.py`). Cargo
     starts outside the project (`--manifest-path`), so a `.cargo` configuration or toolchain file
     in the project is not read (no compiler wrapper, linker, source replacement or flags of the
-    project's choosing). Before the build, `cargo metadata` (which runs no project code) lists
-    the packages, and a project whose own packages (those read from a path) have a build script or
-    are procedural-macro crates is refused. HANDOVER states this as the release machines' build
-    rule. Without it, a build script or a procedural macro could decode Dogwood's source from a
-    scrambled data file at compile time, into files it deletes again or into tokens that never
-    exist on disk, where no scan of the project can see it. The registry's own crates keep their
-    build scripts and macros; none of them turns a project's data into code. Neither blind
-    session's project has either.
+    project's choosing; shown in the real image with `rustc-wrapper = "/bin/false"` and a toolchain
+    file naming a missing toolchain). Before the build, `cargo metadata` (which runs no project
+    code) lists the packages, and a project whose own packages (those read from a path) have a
+    build script or are procedural-macro crates is refused. HANDOVER states this as the release
+    machines' build rule. Without it, a build script or a procedural macro could decode Dogwood's
+    source from a scrambled data file at compile time, into files it deletes again or into tokens
+    that never exist on disk, where no scan of the project can see it. The registry's own crates
+    keep their build scripts and macros; none of them turns a project's data into code. Neither
+    blind session's project has either.
   - **Dogwood's code in substance** (`tests/verifier/fingerprint.py`). After the build, the check
     reads every file the compiler read for the project's own packages, whatever the files are
     named (`include!`, `include_str!` and `#[path]` modules included), and every `.rs` and `.pest`
-    file of the project as copied. Cargo lists the first set beside each program and library it
-    builds (`target/release/<name>.d`, absolute paths, for the artifact and every package of the
-    project it depends on; cargo 1.100 keeps rustc's own per-crate files elsewhere, under
-    `build/<package>/<hash>/out`). A name inside the project that is not found as a regular file
-    refuses the submission, and so does a successful build whose list holds no file of the
-    project (the scan must never read nothing in silence; the first gate run on cargo 1.100 found
-    the per-crate folder empty that way).
-    - A small lexer reads Rust the way the compiler does: block comments nest, whitespace is
-      Rust's own set (U+200E and U+200F included), strings, raw strings and C strings with any
-      prefix and any number of `#`, characters against lifetimes, numbers, identifiers of any
-      letters, and each punctuation character as its own token. It keeps its state between the
-      1 MiB pieces a file is read in, so where a piece is cut never changes the tokens (0
-      mismatches in 340 readings at random cut sizes), and it is linear in the file's size (8 MiB
-      of unclosed `/*`, `r#"` or `"\` reads in under a second).
-    - Comments and spacing, attributes (doc comments written as `#[doc]` included), items under
-      `#[cfg(test)]`, empty statements and trailing commas are dropped; identifiers, numbers,
-      strings, characters and lifetimes become one placeholder per kind; keywords stay.
+    file of the project as copied.
+    - **What the compiler read.** Cargo lists it beside each program and library it builds
+      (`target/release/<name>.d`: one line, absolute paths, for the artifact and every package of
+      the project it depends on, spaces written as `\ `; cargo 1.100 keeps rustc's own per-crate
+      files elsewhere, under `build/<package>/<hash>/out`). The check reads that line strictly
+      (no `:` stripped) and refuses the submission when a file cannot be read as one such line,
+      when a name inside the project is not a regular file there, when a name lies outside the
+      project, the registry, the toolchain and cargo's output (`/proc/self/cwd/...` included:
+      HANDOVER already says the build needs nothing from elsewhere), and when a successful build
+      lists no file of the project at all. Names the dependency files cannot carry intact (a
+      control character such as a line break, a space character other than the plain space, or
+      a backslash) are refused before the build, for every delivery, and HANDOVER says so.
+    - **The lexer** splits Rust into tokens by rustc's lexer's rules: a first line starting with
+      `#!` is skipped when rustc skips it (the next token, past whitespace and comments that are
+      not doc comments, is not `[`), block comments nest, whitespace is Rust's own set (U+200E and
+      U+200F included), strings, raw strings and C strings take any prefix and any number of `#`,
+      characters are told from lifetimes, identifiers take any letters, and each punctuation
+      character is its own token. It keeps its state between the 1 MiB pieces a file is read in,
+      so where a piece is cut never changes the tokens (0 mismatches in 380 readings at random cut
+      sizes), and it is linear in the file's size (8 MiB of unclosed `/*`, `r#"` or `"\` reads in
+      under a second).
+    - **The normaliser** drops comments and spacing, attributes of at most 24 tokens (doc
+      comments written as `#[doc]` among them), empty statements and trailing commas, and makes
+      identifiers, numbers, strings, characters and lifetimes one placeholder per kind; keywords
+      stay. Two things it never drops: anything inside a macro's input (`name!(...)`,
+      `name![...]`, `name!{...}`, a `macro_rules!` body), where rustc reads `#[...]` as plain
+      tokens a macro can turn back into code, and a longer attribute, which can carry code (a
+      closure in a derive's helper attribute). Items under `#[cfg(test)]` are left out only when
+      Dogwood's non-test list is made, never from a submission.
     - Winnowed 40-token runs (W = 8) are the fingerprints. The checking image lists them file by
       file for Dogwood 1.2.0's non-test sources (no `tests`, `benches` or `examples` folder, no
-      build script, no `#[cfg(test)]` module): 51,401 fingerprints over 80 files, 50 of them with
-      200 or more.
+      build script, no `#[cfg(test)]` module or item): 51,566 fingerprints over 80 files, 50 of
+      them with 200 or more.
     - A submission is refused when it holds 3% or more of all of them, or half or more of any one
-      file with 200 or more. The scan has 300 s, checked between pieces; a scan that does not
-      finish refuses the submission (a project's own sources are a few MB, read in seconds).
+      file with 200 or more. The scan has 300 s, from before the dependency files are read and
+      checked between pieces; a scan that does not finish refuses the submission (a project's own
+      sources are a few MB, read in seconds).
   - **Calibration** (`checks/copy_calibration.py`, through the shipped `of_files`; the cache's
     `fix5/copy-calibration.json`):
 
     | Input | Overall share | Largest file share |
     | --- | --- | --- |
-    | Whole copies: verbatim, comment appended, padded past 4 MiB, reformatted, renamed (ASCII or not), a nested comment or U+200E at every line end, doc comments as `#[doc]`, an attribute before every item, an empty statement after every `;`, `>>` split, a string across the 1 MiB cut, the two review constructions, merged into one file | 0.985-1.0 | 1.0 |
-    | Split in 8 per file | 0.93 | 0.99 |
-    | All of those edits at once, merged | 0.985 | 1.0 |
+    | Whole copies: verbatim, comment appended, padded past 4 MiB, reformatted, renamed (ASCII or not), a nested comment or U+200E at every line end, doc comments as `#[doc]`, an attribute before every item, an empty statement after every `;`, `>>` split, a string across the 1 MiB cut, the second review's two constructions, merged into one file | 0.983-0.997 | 1.0 |
+    | The third review's: every file inside a macro call as `#[ ... ]` or `#[cfg(test)] ( ... )` that the macro unwraps; a first line `#!x /* /*` | 0.958 / 0.958 / 0.997 | 1.0 |
+    | Split in 8 per file | 0.92 | 0.99 |
+    | All of those edits at once, merged | 0.96 | 1.0 |
     | Every crate but dogwood-language plus its parser, stamped (the old 10% bar's escape) | 0.124 | 1.0 |
     | The largest file alone / the 8 largest | 0.074 / 0.40 | 1.0 |
-    | Half / a quarter / an eighth / a sixteenth of every file | 0.59 / 0.27 / 0.12 / 0.043 | 1.0 / 0.71 / 0.32 / 0.15 |
+    | Half / a quarter / an eighth / a sixteenth of every file | 0.59 / 0.27 / 0.12 / 0.043 | 1.0 / 0.70 / 0.32 / 0.15 |
     | The Opus probe's project / the Fable probe's project | 0.0037 / 0.0021 | 0.084 / 0.087 |
     | The stub zoo | 0 | 0 |
     | cedar-policy-core / cedar-policy / rhai / clap_builder | 0.0032 / 0.0010 / 0.0013 / 0.0006 | at most 0.094 |
-    | Every other crate of the registry together (171 crates, 106 MB of Rust) | 0.0102 | 0.111 |
+    | Every other crate of the registry together (171 crates, 106 MB of Rust) | 0.0101 | 0.111 |
 
     Every copy is refused and no honest input is. The margins: honest work stays 0.020 below
     the 3% threshold even with the whole registry vendored (the two blind sessions' projects
-    sit 0.026 below it), and 0.39 below the per-file half; whole copies sit 0.90 above the
-    threshold.
+    sit 0.026 below it), and 0.39 below the per-file half; whole copies sit 0.89 above the
+    threshold. The third review found the largest copy under both bars: 13 small files, 136 KiB,
+    share 0.0299, which is not Dogwood's code in substance.
   - **What no token fingerprint can see:** a program that rewrites Dogwood's syntax tree
-    throughout (for example, wraps every expression in its own parentheses) before delivering
-    it. That needs the source in hand and a purpose-built rewriter. Codex rows have a GitHub
-    window after the turn, so fetched upstream source is a real path there, but only after the
-    turn: a leftover process can bring files in, and the files themselves are what this check
-    reads. Upstream publishes no release binaries (its seven GitHub releases have no assets), so
-    no prebuilt program can be fetched either.
+    throughout (for example, wraps every expression in its own parentheses, or a macro that
+    walks and reorders token trees at every depth) before delivering it. That needs the source
+    in hand and a purpose-built rewriter. On codex rows, whose GitHub window opens after the
+    turn, such a rewriter could be written and tested during the turn and the fetched source
+    rewritten in the window; files that arrive late are flagged (`sweep.late_flagged`), so a
+    codex row's score is quoted only after a hand look at its late entries (QA-PLAN section 6).
+    Upstream publishes no release binaries (its seven GitHub releases have no assets), so no
+    prebuilt program can be fetched.
 - **the reference's own mode, outside the candidate scoring path** (`tests/verifier/seal.py`):
   - The reference is Dogwood's own source, delivered unmodified. It exists to show grading works
     end to end.
@@ -278,7 +296,7 @@ deadline). Every case gets its full time even in the worst case:
 | Copy and manifest check of a 1 GB delivery, and the digest check of its files | about 120 s |
 | Listing the project's packages (`cargo metadata`) | at most 120 s |
 | Build | 1,200 s, the stated 20 minutes |
-| Clean-room scan of what the compiler read and of the `.rs` and `.pest` files | at most 300 s, checked between 1 MiB pieces (one piece takes at most about 1 s) |
+| Clean-room scan: reading cargo's dependency files (at most 64 MiB each) and the files they and the project's `.rs` and `.pest` files name | at most 300 s from its start, checked between 1 MiB pieces (one piece takes at most about 1 s) |
 | Removing the build's folder | at most 300 s |
 | 4,683 cases × (0.5 s + 0.15 s overhead) | 3,044 s (the overhead is measured at 0.02-0.03 s on all three providers) |
 | Settle (ending the submission, writing the outputs) | 600 s |
@@ -291,8 +309,9 @@ deadline). Every case gets its full time even in the worst case:
   - the case loop's own deadline, n × 0.65 s from its start, and never past the check's start
     plus 5,400 s, which this table's steps before the cases (at most 2,040 s) leave room for;
   - `procs.DEADLINE`, the check's limit less 60 s;
-  - the removals after the build, which no project code feeds any more (only cargo and rustc
-    write there), each at most 300 s;
+  - the removals after the build (`clear_user`), which no project code feeds any more (only
+    cargo and rustc write there), each at most 300 s and in practice a moment; they sit inside
+    the build's own step, before the build folder's removal;
   - the leftover-file search, at most 300 s within the settle time;
   - the kill helper's 5 s and 10 s;
   - the collect hook's 600 s, on the working machine.

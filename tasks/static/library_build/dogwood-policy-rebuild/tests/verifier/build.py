@@ -344,50 +344,46 @@ def _build(submission: Path, work: Path, limits: Limits, own_code: bool) -> Buil
     return BuildResult(True, installed, "built", seconds)
 
 
-def _depinfo_paths(text: str) -> list[str]:
-    """The files one of rustc's dependency files (`.d`, make syntax) names."""
-    names: list[str] = []
-    for line in text.splitlines():
-        if not line or line.startswith("#"):
+def _depinfo_paths(text: str) -> list[str] | None:
+    """The files cargo's dependency file for one artifact names: one line, `<artifact>: <file>
+    <file> ...`, each file's spaces written as `\\ `, nothing else escaped. None when the text is
+    not one such line (a name holding a line break splits it)."""
+    lines = [line for line in text.split("\n") if line]
+    if len(lines) != 1:
+        return None
+    _, sep, rest = lines[0].partition(": ")
+    if not sep:
+        return [] if lines[0].endswith(":") else None
+    names, word = [], []
+    for part in rest.split(" "):
+        if part.endswith("\\"):
+            word.append(part[:-1] + " ")
             continue
-        words, word, i = [], "", 0
-        while i < len(line):
-            c = line[i]
-            if c == "\\" and i + 1 < len(line) and line[i + 1] == " ":
-                word += " "
-                i += 2
-                continue
-            if c == " ":
-                if word:
-                    words.append(word)
-                word = ""
-            else:
-                word += c
-            i += 1
-        if word:
-            words.append(word)
-        for n, w in enumerate(words):
-            if n == 0 and w.endswith(":"):
-                continue  # the rule's own output
-            names.append(w.removesuffix(":"))
-    return names
+        word.append(part)
+        name = "".join(word)
+        word = []
+        if name:
+            names.append(name)
+    return None if word else names
 
 
-def compiled_inputs(work: Path) -> tuple[list[bytes], list[str]]:
+def compiled_inputs(work: Path) -> tuple[list[bytes], list[str], list[str]]:
     """Every file the compiler read for the project's own packages, as cargo lists it beside each
     program and library it builds (`target/release/<name>.d`: for the artifact and every package
     of the project it depends on, each file rustc read, `include!`, `include_str!` and `#[path]`
-    modules included; the registry's files are not listed). The toolchain's, the registry's and
-    cargo's own output are left out. Also the names inside the project that the check could not
-    find as regular files; a name outside it that is not there is left out, since no code of the
-    project wrote anything there."""
+    modules included, by absolute path; the registry's files are not listed). The toolchain's, the
+    registry's and cargo's own output are left out. Also, separately, the names the check cannot
+    accept: inside the project, one that is not a regular file there; outside the project, any
+    other name (`/proc/self/cwd/...` included), since the build needs nothing from elsewhere; and
+    a dependency file it cannot read as one line."""
     release = work / "target" / "release"
-    root = os.fsencode(work / "src")
+    root = os.fsencode(work / "src") + b"/"
     target = os.fsencode(work / "target") + b"/"
     files: dict[bytes, None] = {}
     missing: list[str] = []
+    outside: list[str] = []
     if not _real_dirs(work, ("target", "release")):
-        return [], []
+        return [], [], []
     for entry in sorted(os.listdir(os.fsencode(release))):
         if not entry.endswith(b".d"):
             continue
@@ -401,17 +397,42 @@ def compiled_inputs(work: Path) -> tuple[list[bytes], list[str]]:
         with os.fdopen(fd, "rb") as f:
             if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
                 continue
-            text = f.read(DEPINFO_CAP).decode("utf-8", "replace")
-        for name in _depinfo_paths(text):
-            path = os.path.normpath(os.path.join(root, os.fsencode(name)))
-            if path.startswith(NOT_THE_PROJECT) or path.startswith(target):
+            text = f.read(DEPINFO_CAP + 1).decode("utf-8", "replace")
+        names = None if len(text) > DEPINFO_CAP else _depinfo_paths(text)
+        if names is None:
+            missing.append(os.fsdecode(entry))
+            continue
+        for name in names:
+            raw = os.fsencode(name)
+            path = os.path.normpath(raw if raw.startswith(b"/") else root + raw)
+            if path.startswith(root):
+                try:
+                    regular = stat.S_ISREG(os.lstat(path).st_mode)
+                except OSError:
+                    regular = False
+                if regular:
+                    files[path] = None
+                elif len(missing) < 20:
+                    missing.append(name)
+            elif path.startswith(NOT_THE_PROJECT) or path.startswith(target):
                 continue
-            try:
-                regular = stat.S_ISREG(os.lstat(path).st_mode)
-            except OSError:
-                regular = False
-            if regular:
-                files[path] = None
-            elif path.startswith(root + b"/") and len(missing) < 20:
-                missing.append(name)
-    return list(files), missing
+            elif len(outside) < 20:
+                outside.append(name)
+    return list(files), missing, outside
+
+
+def odd_names(project: Path) -> list[str]:
+    """Names in the project that cargo's and rustc's dependency files cannot carry intact: a
+    control character, a space character other than the plain space, or a backslash."""
+    found = []
+    for item in listing.walk(os.fsencode(project)):
+        if not isinstance(item, listing.Entry):
+            continue
+        name = item.rel
+        if "\\" in name or any(
+            ord(c) < 32 or ord(c) == 127 or (c.isspace() and c != " ") for c in name
+        ):
+            found.append(name.encode("unicode_escape").decode("ascii"))
+            if len(found) >= 20:
+                break
+    return found

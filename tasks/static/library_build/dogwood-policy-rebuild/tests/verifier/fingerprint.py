@@ -1,25 +1,27 @@
 """How much of Dogwood's own code a submission holds, however it was reworded.
 
-A small lexer reads each file the way the Rust compiler does: block comments nest, whitespace is
-Rust's own set (U+200E and U+200F included), strings, raw strings and C strings with any prefix
-and any number of `#`, characters, lifetimes, numbers, identifiers (any letters), and every
-punctuation character as a token of its own. It keeps its place between the pieces a file is read
-in, so where a piece is cut never changes the tokens, and its time is linear in the file's size.
+A small lexer splits each file into tokens by the rules of rustc's own lexer: a shebang line is
+skipped when rustc skips it, block comments nest, whitespace is Rust's own set (U+200E and U+200F
+included), strings, raw strings and C strings take any prefix and any number of `#`, characters
+are told from lifetimes, identifiers take any letters, and every punctuation character is a token
+of its own. It keeps its place between the pieces a file is read in, so where a piece is cut never
+changes the tokens, and its time is linear in the file's size.
 
-Comments and spacing are dropped, attributes (`#[...]`, `#![...]`, doc comments written as
-`#[doc]` included) are dropped, items under `#[cfg(test)]` are dropped, empty statements and
-trailing commas are dropped, and every identifier, number, string, character and lifetime becomes
-a placeholder for its kind (keywords stay). Each run of K tokens is hashed, and a winnowed sample
-of those hashes (the smallest of every W in a row) is the file's set of fingerprints. Reformatting,
-comments, padding, renaming, inserted attributes or empty statements, and splitting or merging
-files therefore leave a copy's fingerprints almost all in place. A program that rewrites the code's
-syntax tree throughout (every expression wrapped in its own parentheses, say) is beyond any token
-fingerprint.
+Comments and spacing are dropped; so are attributes of at most ATTR_MAX tokens (doc comments
+written as `#[doc]` among them), except inside a macro's input, where rustc reads `#[...]` as plain
+tokens and every token is kept; a longer attribute, which can carry code, is kept whole. Empty
+statements and trailing commas are dropped, and every identifier, number, string, character and
+lifetime becomes a placeholder for its kind (keywords stay). Each run of K tokens is hashed, and a
+winnowed sample of those hashes (the smallest of every W in a row) is the file's set of
+fingerprints. Reformatting, comments, padding, renaming, inserted short attributes or empty
+statements, wrapping code in a macro, and splitting or merging files therefore leave a copy's
+fingerprints almost all in place. A program that rewrites the code's syntax tree throughout (every
+expression wrapped in its own parentheses, say) is beyond any token fingerprint.
 
 The checking image lists, file by file, the fingerprints of the non-test Rust and grammar sources
-of Dogwood 1.2.0's crates. A submission whose code holds THRESHOLD or more of all of them, or
-FILE_SHARE or more of any one file of at least FILE_MIN of them, is Dogwood's own code in
-substance and scores 0.
+of Dogwood 1.2.0's crates (items under `#[cfg(test)]` left out). A submission whose code holds
+THRESHOLD or more of all of them, or FILE_SHARE or more of any one file of at least FILE_MIN of
+them, is Dogwood's own code in substance and scores 0.
 """
 
 from __future__ import annotations
@@ -119,10 +121,13 @@ class Lexer:
     """Rust's tokens of one file fed in pieces, as (token, word) pairs: the token is a keyword,
     a punctuation character, or I, S, N or L for an identifier, string or character, number or
     lifetime; the word is the identifier's own text (the token otherwise). The same tokens come
-    out wherever the pieces are cut, and memory is bounded by a piece."""
+    out wherever the pieces are cut, and memory is bounded by a piece. With `docs`, a doc
+    comment (`///`, `//!`, `/**`, `/*!`) is a token of its own, DOC, as rustc counts it when it
+    looks for a shebang; `line` starts the reading inside a line (a shebang line, skipped)."""
 
-    def __init__(self) -> None:
-        self.mode = IN_CODE
+    def __init__(self, docs: bool = False, line: bool = False) -> None:
+        self.docs = docs
+        self.mode = IN_LINE if line else IN_CODE
         self.depth = 0
         self.end = ""
         self.escape = False
@@ -210,8 +215,12 @@ class Lexer:
                 elif kind == "life":
                     out.append(("L", "L"))
                 elif kind == "line":
+                    if self.docs and _doc(text, pos, "/"):
+                        out.append(("DOC", "DOC"))
                     self.mode = IN_LINE
                 elif kind == "block":
+                    if self.docs and _doc(text, pos, "*"):
+                        out.append(("DOC", "DOC"))
                     self.mode = IN_BLOCK
                     self.depth = 1
                 elif kind == "raw":
@@ -227,26 +236,54 @@ class Lexer:
         return out
 
 
-NORMAL, HASH, HASH_BANG, ATTR, SKIP, SKIP_SEMI = range(6)
+def _doc(text: str, pos: int, kind: str) -> bool:
+    """Whether the comment opened just before `pos` (`//` or `/*`) is a doc comment."""
+    a = text[pos : pos + 1]
+    b = text[pos + 1 : pos + 2]
+    if a == "!":
+        return True
+    if kind == "/":
+        return a == "/" and b != "/"
+    return a == "*" and b not in ("*", "/")
+
+
+NORMAL, HASH, HASH_BANG, ATTR, ATTR_LONG, SKIP, SKIP_SEMI = range(7)
 _OPEN = frozenset("([{")
 _CLOSE = frozenset(")]}")
 _CFG_TEST = ["cfg", "(", "test", ")"]
+# An attribute of at most this many tokens between its brackets is dropped; a longer one, which
+# can carry code (a closure in a derive's helper attribute, say), is kept whole.
+ATTR_MAX = 24
+# Macro calls nested deeper than this are not tracked one by one: the rest of the file is then
+# read as if inside one, which keeps every token.
+MACRO_NESTING = 4096
 
 
 class Normaliser:
-    """Drops attributes, items under `#[cfg(test)]`, empty statements and trailing commas from a
-    stream of (token, word) pairs, wherever the stream is cut."""
+    """Drops short attributes, empty statements and trailing commas from a stream of (token,
+    word) pairs, wherever the stream is cut; with `skip_tests`, also every item under
+    `#[cfg(test)]` (used only to list Dogwood's non-test code). Inside a macro call's input
+    (`name!(...)`, `name![...]`, `name!{...}`) or a `macro_rules!` definition, where rustc reads
+    `#[...]` as plain tokens that a macro may turn into code, every token is kept."""
 
-    def __init__(self) -> None:
+    def __init__(self, skip_tests: bool = False) -> None:
+        self.skip_tests = skip_tests
         self.state = NORMAL
-        self.depth = 0
+        self.depth = 0  # brackets open inside an attribute or a skipped item
         self.inner = False
-        self.attr: list[str] = []
+        self.attr: list[tuple[str, str]] = []
+        self.nesting = 0  # delimiters open in the stream
+        self.macros: list[
+            int
+        ] = []  # the nesting at which each open macro call's input began
+        self.always_macro = False
+        self.p1 = self.p2 = self.p3 = ""  # the last three tokens of the stream
         self.last = ""
         self.comma = False
 
     def feed(self, pairs: list[tuple[str, str]], out: list[str]) -> None:
         for tok, word in pairs:
+            self._track(tok)
             self._take(tok, word, out)
 
     def finish(self, out: list[str]) -> None:
@@ -255,14 +292,33 @@ class Normaliser:
         elif self.state == HASH_BANG:
             self._emit("#", out)
             self._emit("!", out)
+        elif self.state == ATTR:
+            self._flush_attribute(out)
         if self.comma:
             self.comma = False
             out.append(",")
 
+    def _track(self, tok: str) -> None:
+        if tok in _OPEN:
+            self.nesting += 1
+            # `name!(` and `macro_rules! name {`
+            if (self.p1 == "!" and self.p2 == "I") or (
+                self.p1 == "I" and self.p2 == "!" and self.p3 == "I"
+            ):
+                if len(self.macros) >= MACRO_NESTING:
+                    self.always_macro = True
+                else:
+                    self.macros.append(self.nesting)
+        elif tok in _CLOSE and self.nesting > 0:
+            if self.macros and self.macros[-1] == self.nesting:
+                self.macros.pop()
+            self.nesting -= 1
+        self.p3, self.p2, self.p1 = self.p2, self.p1, tok
+
     def _take(self, tok: str, word: str, out: list[str]) -> None:
         state = self.state
         if state == NORMAL:
-            if tok == "#":
+            if tok == "#" and not self.macros and not self.always_macro:
                 self.state = HASH
             else:
                 self._emit(tok, out)
@@ -289,11 +345,24 @@ class Normaliser:
             elif tok == "]":
                 self.depth -= 1
                 if self.depth == 0:
-                    test_only = not self.inner and self.attr == _CFG_TEST
+                    words = [w for _, w in self.attr]
+                    test_only = (
+                        self.skip_tests and not self.inner and words == _CFG_TEST
+                    )
                     self.state = SKIP if test_only else NORMAL
                     return
-            if len(self.attr) <= len(_CFG_TEST):
-                self.attr.append(word)
+            self.attr.append((tok, word))
+            if len(self.attr) > ATTR_MAX:
+                self._flush_attribute(out)
+                self.state = ATTR_LONG
+        elif state == ATTR_LONG:
+            self._emit(tok, out)
+            if tok == "[":
+                self.depth += 1
+            elif tok == "]":
+                self.depth -= 1
+                if self.depth == 0:
+                    self.state = NORMAL
         elif state == SKIP:
             if tok in _OPEN:
                 self.depth += 1
@@ -316,6 +385,16 @@ class Normaliser:
         self.state = ATTR
         self.depth = 1
         self.inner = inner
+        self.attr = []
+
+    def _flush_attribute(self, out: list[str]) -> None:
+        """Emit a long attribute's opening and the tokens held so far."""
+        self._emit("#", out)
+        if self.inner:
+            self._emit("!", out)
+        self._emit("[", out)
+        for tok, _ in self.attr:
+            self._emit(tok, out)
         self.attr = []
 
     def _emit(self, tok: str, out: list[str]) -> None:
@@ -392,14 +471,46 @@ class Winnower:
 BLOCK = 1 << 20
 
 
-def file_fingerprints(
-    f, keep: set[int] | None = None, deadline: float | None = None, block: int = BLOCK
-) -> tuple[set[int], int, bool]:
-    """Read an open file in pieces of `block` bytes, whatever its size: its fingerprints, the
-    bytes read, and whether it was read to its end before `deadline` (time.monotonic())."""
+def _shebang(f, deadline: float | None, block: int) -> bool:
+    """Whether rustc removes the file's first line as a shebang: the file (after a byte-order
+    mark) starts with `#!`, and the next token, past whitespace and comments that are not doc
+    comments, is not `[`. Reads only as far as that token; leaves the file at its start."""
+    head = f.read(5)
+    start = 3 if head.startswith(b"\xef\xbb\xbf") else 0
+    if head[start : start + 2] != b"#!":
+        f.seek(0)
+        return False
+    f.seek(start + 2)
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-    lexer = Lexer()
-    norm = Normaliser()
+    lexer = Lexer(docs=True)
+    found: bool | None = None
+    while found is None:
+        if deadline is not None and time.monotonic() > deadline:
+            found = False  # the reading that follows stops at once and is incomplete
+            break
+        data = f.read(block)
+        toks = lexer.feed(decoder.decode(data, final=not data), final=not data)
+        if toks:
+            found = toks[0][0] != "["
+        elif not data:
+            found = True
+    f.seek(0)
+    return found
+
+
+def file_fingerprints(
+    f,
+    keep: set[int] | None = None,
+    deadline: float | None = None,
+    block: int = BLOCK,
+    skip_tests: bool = False,
+) -> tuple[set[int], int, bool]:
+    """Read an open, seekable file in pieces of `block` bytes, whatever its size: its
+    fingerprints, the bytes read, and whether it was read to its end before `deadline`
+    (time.monotonic()). A shebang line is skipped as rustc skips it."""
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    lexer = Lexer(line=_shebang(f, deadline, block))
+    norm = Normaliser(skip_tests)
     win = Winnower(keep)
     total = 0
     while True:
@@ -421,6 +532,7 @@ def of_files(
     paths: Iterable[bytes],
     keep: set[int] | None = None,
     budget_sec: float | None = None,
+    skip_tests: bool = False,
 ) -> tuple[set[int], dict]:
     """The fingerprints of the given regular files (a link is never followed), each read in full
     whatever its name or size, and what was read. With `keep`, only fingerprints in it are kept.
@@ -439,7 +551,9 @@ def of_files(
         with os.fdopen(fd, "rb") as f:
             if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
                 continue
-            got, size, whole = file_fingerprints(f, keep, deadline)
+            got, size, whole = file_fingerprints(
+                f, keep, deadline, skip_tests=skip_tests
+            )
         files += 1
         read_bytes += size
         found |= got
@@ -530,7 +644,7 @@ def write_upstream(sources: str, out: str) -> int:
     lines = []
     every: set[int] = set()
     for rel, path in non_test_sources(sources):
-        found, _ = of_files([path])
+        found, _ = of_files([path], skip_tests=True)
         every |= found
         lines.append(rel + "\t" + " ".join(f"{h:016x}" for h in sorted(found)) + "\n")
     Path(out).write_text("".join(lines))

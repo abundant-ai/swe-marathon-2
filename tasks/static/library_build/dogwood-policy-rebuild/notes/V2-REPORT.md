@@ -21,6 +21,16 @@ past 4 MiB, and `overlap()` never changed the score.**
   - a timed-out build-output scan was accepted;
   - a procedural macro could decode Dogwood's source into tokens that never exist on disk;
   - a copy of every crate but one, plus the parser, passed under the 10% bar (0.0726).
+- A third round on the next draft (bundle `e31fdac86818`; harbor-lh `qa/dogwood/V2-03-copy-check-adversarial.md`
+  and `V2-04-hygiene-final.md`) broke it again, still in the same class:
+  - on cargo 1.100 the dependency-file half read nothing (rustc's per-crate files are no longer
+    under `target/release/deps`), shown by the real-image gate;
+  - a one-line `macro_rules!` wrapper (`__w! { #[ … ] }`, or `#[cfg(test)] ( … )`) hid every file,
+    because attributes and `#[cfg(test)]` items were dropped even inside a macro's input;
+  - names could point cargo's list away from what rustc compiled (a trailing `:`, a line break,
+    `/proc/self/cwd/...`);
+  - a first line `#!x /* /*`, which rustc removes as a shebang, made the whole file a comment;
+  - and two comments in the grader cited notes that do not ship.
 - **The check now has three parts** (DESIGN section 2):
   1. a file that is the release build or one of Dogwood's source files refuses the submission
      (unchanged);
@@ -29,34 +39,41 @@ past 4 MiB, and `overlap()` never changed the score.**
      project whose own packages have a build script or a procedural macro. HANDOVER states this
      as the release machines' rule. It closes decoding at build time whole, including what no
      file scan can see;
-  3. **Dogwood's code in substance** (`tests/verifier/fingerprint.py`, rewritten). A lexer reads
-     Rust as the compiler does, keeps its state between pieces and is linear in time. It drops
-     comments, spacing, attributes, `#[cfg(test)]` items, empty statements and trailing commas,
-     and gives winnowed 40-token fingerprints. They are read from every file the compiler read
-     (cargo's dependency files beside each program and library, under any name) and every `.rs` and `.pest` file, and compared
-     with Dogwood's non-test fingerprints, listed file by file. The bar is 3% overall or half of
-     any file with 200 or more fingerprints. The scan's 300 s budget is checked between pieces,
-     and an unfinished scan refuses.
+  3. **Dogwood's code in substance** (`tests/verifier/fingerprint.py`, rewritten). A lexer splits
+     Rust by rustc's lexer's rules (shebang included), keeps its state between pieces and is
+     linear in time. A normaliser drops comments, spacing, attributes of at most 24 tokens, empty
+     statements and trailing commas, but keeps every token inside a macro's input and every
+     longer attribute. Winnowed 40-token fingerprints are read from every file the compiler read
+     for the project (cargo's one-line list beside each artifact, read strictly) and every `.rs`
+     and `.pest` file, and compared with Dogwood's non-test fingerprints, listed file by file
+     (`#[cfg(test)]` items are left out of that list only). The bar is 3% overall or half of any
+     file with 200 or more fingerprints. The scan's 300 s budget starts before the list is read
+     and is checked between pieces. It refuses on an unfinished scan, an unreadable list, a
+     listed name inside the project that is not there, a name outside the project, the
+     registry, the toolchain and cargo's output, or a successful build that lists no file of
+     the project. Project names the list cannot carry (a control character, a space character
+     other than the plain space, a backslash) are refused before the build, as HANDOVER states.
 - **Calibration** (`checks/copy_calibration.py`, through the shipped `of_files`):
 
   | Input | Overall | Largest file |
   | --- | --- | --- |
-  | Whole copies, every edit (22 kinds, the reviews' constructions among them, all at once too) | 0.93-1.0 | 0.99-1.0 |
+  | Whole copies, every edit (25 kinds, the three reviews' constructions among them, all at once too) | 0.92-0.997 | 0.99-1.0 |
   | Every crate but dogwood-language plus its parser, stamped | 0.124 | 1.0 |
   | The largest file alone / the 8 largest | 0.074 / 0.40 | 1.0 |
-  | Half / a quarter / an eighth / a sixteenth of every file | 0.59 / 0.27 / 0.12 / 0.043 | 1.0 / 0.71 / 0.32 / 0.15 |
+  | Half / a quarter / an eighth / a sixteenth of every file | 0.59 / 0.27 / 0.12 / 0.043 | 1.0 / 0.70 / 0.32 / 0.15 |
   | The Opus probe's project / the Fable probe's project | 0.0037 / 0.0021 | 0.084 / 0.087 |
   | The stub zoo | 0 | 0 |
   | cedar-policy-core / cedar-policy / rhai / clap_builder | at most 0.0032 | at most 0.094 |
-  | Every other crate of the registry together (171 crates, 106 MB) | 0.0102 | 0.111 |
+  | Every other crate of the registry together (171 crates, 106 MB) | 0.0101 | 0.111 |
 
   Every copy is refused and no honest input is. Honest work stays 0.020 below the 3% threshold
   even with the whole registry vendored (the blind sessions' projects 0.026 below it) and 0.39
-  below the per-file half. Whole copies sit 0.90 above. A streamed reading equals a whole-file
-  reading in 340 of 340 comparisons at random cut sizes. Ordinary Rust reads at about 5 MB/s,
+  below the per-file half. Whole copies sit 0.89 above. A streamed reading equals a whole-file
+  reading in 380 of 380 comparisons at random cut sizes. Ordinary Rust reads at about 4.5 MB/s,
   and 8 MiB of unclosed openers in under a second.
 - The stated limit: a program that rewrites Dogwood's syntax tree throughout before delivering it
-  is beyond any token fingerprint (DESIGN section 2).
+  is beyond any token fingerprint (DESIGN section 2). On codex rows a late compiled file is read
+  by hand before a score is quoted (QA-PLAN section 6, item 7).
 
 **#2: the reference evaded the check by appending a comment.**
 - The reference is now Dogwood's own source, unmodified: 191 of 191 files are identical to the

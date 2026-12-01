@@ -176,6 +176,34 @@ def raw_c_string(text: str) -> str:
     )
 
 
+def macro_wrapped(text: str) -> str:
+    """V2-03 M1: the file inside a macro call whose input is `#[ ... ]`, which the macro unwraps."""
+    head, rest = inner_attrs_first(text)
+    return (
+        head
+        + "macro_rules! __w { (# [$($t:tt)*]) => { $($t)* }; }\n__w! { #[\n"
+        + rest
+        + "\n] }\n"
+    )
+
+
+def macro_wrapped_cfg_test(text: str) -> str:
+    """V2-03 M1b: the same with `#[cfg(test)] ( ... )`."""
+    head, rest = inner_attrs_first(text)
+    return (
+        head
+        + "macro_rules! __w { (#[cfg(test)] ($($t:tt)*)) => { $($t)* }; }\n"
+        + "__w! { #[cfg(test)] (\n"
+        + rest
+        + "\n) }\n"
+    )
+
+
+def shebang_comment(text: str) -> str:
+    """V2-03 M3: a first line rustc removes as a shebang, opening comments that are not there."""
+    return "#!x /* /*\n" + text
+
+
 def stream_equivalence(files: dict[str, str], rng: random.Random) -> dict:
     checked = mismatched = 0
     for text in files.values():
@@ -248,6 +276,11 @@ def main() -> int:
         "string across the 1 MiB cut (R1)": each(string_across_cut),
         "nested comment and quote (R2)": each(nested_quote),
         "raw C string (R2)": each(raw_c_string),
+        "wrapped in a macro as #[...] (V2-03 M1)": each(macro_wrapped),
+        "wrapped in a macro as #[cfg(test)] (...) (V2-03 M1b)": each(
+            macro_wrapped_cfg_test
+        ),
+        "a shebang line opening comments (V2-03 M3)": each(shebang_comment),
         "merged into one file": {"all.rs": "\n".join(files.values())},
         "split in 8 per file": split(files, 8),
         "all of the above at once": {
@@ -290,6 +323,8 @@ def main() -> int:
         {
             **files,
             **{f"r1:{n}": string_across_cut(t) for n, t in list(files.items())[:5]},
+            **{f"m3:{n}": shebang_comment(t) for n, t in list(files.items())[:5]},
+            **{f"m1:{n}": macro_wrapped(t) for n, t in list(files.items())[:5]},
         },
         rng,
     )

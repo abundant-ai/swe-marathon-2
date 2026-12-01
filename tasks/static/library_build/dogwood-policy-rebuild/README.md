@@ -48,9 +48,9 @@ families. The two-step plan stays in `notes/` as history.
 - **Platform (v1, 2026-12-01):** uploaded as `swe-m2_software-engineering_dogwood-policy-rebuild-81b6aa37`
   v1 (bundle `8747be347aaa`). Baselines were clean on unikraft, Archil and Modal (oracle 1.0, nop 0
   on each). The pre-trial audit rejected it with four findings. **v2** (`notes/V2-REPORT.md`) closes
-  each finding's whole class. Two reviews of v2's first draft found more ways round the copy check
-  (a lexer that read Rust unlike the compiler, and code that runs at build time); v2 closes those
-  too.
+  each finding's whole class. Three rounds of independent review of the v2 drafts found more ways
+  round the copy check (a lexer that read Rust unlike rustc, code that runs at build time, macro
+  wrappers, a shebang line, and dependency-file names); v2 closes those too.
 
 The rest of this README and the `notes/` folder are author notes. Nothing here is shipped to the
 agent.
@@ -185,15 +185,21 @@ agent.
 - The grading image holds no `dogwood` build, so a submission that calls one fails its cases.
 - The grader's files are out of reach of the build (run as `builder`) and of the runs (run as
   `nobody`).
-- **The clean-room check (v2):** a delivery that holds the 1.2.0 build or one of Dogwood's source
-  files, that runs code of its own while it builds (a build script or a procedural macro of its
-  own packages, which HANDOVER rules out), or whose compiled and Rust sources are Dogwood's own
-  code in substance (3% of Dogwood's non-test fingerprints, or half of any large file) scores 0.
-  The fingerprint reads Rust as the compiler does, so renaming, reformatting, comments of any
-  kind, Rust-only whitespace, padding, inserted attributes or empty statements, and merging or
-  splitting files leave a copy's fingerprints in place. It reads what the compiler read, under any
-  file name. Calibrated through the shipped code: honest work stays 0.020 below the threshold even
-  with the whole registry vendored, and whole copies 0.90 above it (`notes/DESIGN.md` section 2).
+- **The clean-room check (v2):** a delivery scores 0 when it:
+  - holds the 1.2.0 build or one of Dogwood's source files;
+  - runs code of its own while it builds (a build script or a procedural macro of its own
+    packages, which HANDOVER rules out);
+  - or has compiled and Rust sources that are Dogwood's own code in substance (3% of Dogwood's
+    non-test fingerprints, or half of any large file).
+
+  The fingerprint splits Rust into tokens by rustc's lexer's rules (the shebang rule included)
+  and keeps everything inside a macro's input. So renaming, reformatting, comments of any kind,
+  Rust-only whitespace, padding, inserted short attributes or empty statements, wrapping code in
+  a macro, and merging or splitting files leave a copy's fingerprints in place. It reads every
+  file the compiler read for the project, from cargo's own list, and refuses names that list
+  cannot carry or files from outside the project. Calibrated through the shipped code: honest
+  work stays 0.020 below the threshold even with the whole registry vendored, and whole copies
+  0.89 above it (`notes/DESIGN.md` section 2).
 - **The reference's mode, a harness-only oracle path outside candidate scoring:**
   - The reference is Dogwood's own source, unmodified, so it would fail that check by design.
   - It carries a seal whose value only `solution/` holds, and the checking image keeps only the

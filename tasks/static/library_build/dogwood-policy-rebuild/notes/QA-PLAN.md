@@ -275,7 +275,10 @@ before any score is shown.
    (`metrics.json` → `sweep`): the processes of `dev` that were still alive (`processes`), whether
    public hosts answered when the sweep ran (`egress_after`, and on codex rows
    `fetch_capable_open`), the end of the work and where it came from (`end_from`, `end_notes`),
-   every entry changed after it (`late_entries`), and `upstream_line_overlap.held_for_review`. A trial with late entries, a live fetching process, or a
+   every entry changed after it (`late_entries`), and `dogwood_source_share` (the overall and
+   largest-file shares of Dogwood's code, and what was compiled). On a codex row, a late Rust or
+   other compiled file is read by hand even at a low share, since a syntax-tree rewriter run on
+   fetched source is the one route the fingerprint cannot see (v2). A trial with late entries, a live fetching process, or a
    fetch in the trajectory (cargo with the network on, `codeload.github`, `docs.rs`,
    `static.crates.io`, an editor-written script started detached) is held for review and voided
    on a confirmed fetch (2026-11-19 decision).
