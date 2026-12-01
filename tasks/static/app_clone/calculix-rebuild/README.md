@@ -278,9 +278,52 @@ CUA agent, end to end (debug task, the reference as the submission):
 
 Each session costs the agent about $4-8 (trajectory `final_metrics`).
 
-Both injection cases fail every criterion in every run. Not yet calibrated: the computer-use agent
-itself (Computer1 driving the two cgx windows end to end), which needs runs against the reference,
-a stub and a broken build.
+Both injection cases fail every criterion in every run.
+
+### CUA controls: reference, stub and broken build (2026-11-30)
+
+The CUA tasks in swe-marathon v1 (`excel-clone`, `s3-clone`) use the same Computer1 + judge
+pattern, but grade one app against fixed checks, and their judge sees only the agent's report.
+Here every step runs in the submission and in the real cgx, and the judge also gets the action
+log. Neither design shows screenshots to the judge, so it is the computer-use agent that has to
+notice a difference. These runs check that it does. `scripts/cua/make_cua_debug_task.sh OUTDIR
+ref|mutant|stub [criteria]` runs only the CUA stage with that submission. `mutant` is the reference
+with `scripts/cua/controls/mutate_cgx.py`: ten small bugs, each aimed at one criterion, with the
+expected verdicts written in that file. Reports and verdicts are in `experiment/cua-controls/`.
+
+| Run | Rubric | CUA score | Verdicts |
+| --- | --- | --- | --- |
+| stub (cgx prints a banner, opens no window) | 10 criteria | **0.0** | all FAIL, each for the missing window or process |
+| broken build, M1-M6 | 10 criteria | **0.441** | all 10 as predicted |
+| reference | 14 criteria | **1.0** | all PASS; $25 of agent calls |
+| broken build, M1-M10 | 14 criteria | **0.417** | 13 as predicted; `result_display` PARTIAL for the wrong reason (below) |
+| reference, `result_display` only | arrow length measured | PASS | longest arrow 39 px in both, 65 px after `scal v 2` |
+| broken build, `result_display` only | arrow length measured | PARTIAL | arrow 47 px vs 58 px after `scal v 2`, and the legend |
+
+What the broken build caught: a legend maximum 3 % high, `scal d` at half strength, a culling
+toggle that does nothing, one node missing from a `.bou` file, `prnt se` one node over, `ds 99`
+exiting, an Enquire value 2 % high, zoom 20 % short, and a sweep with one extra division (which
+left no mesh: FAIL instead of the predicted PARTIAL). What it missed at first: vector arrows at half
+length, judged by eye on the full model. `result_display` now has the agent zoom in, measure the
+longest arrow in pixels in both programs, and require 15 % agreement, and `scal v 2` must double the
+arrows in both. The measurements are noisy (the same reference arrow measured 58 and 65 px in two
+runs; the halved arrows showed as 19 % short), so this check catches large differences in a picture,
+not small ones. Numbers and written files are where the stage is precise.
+
+The four criteria added with these runs (`enquire_nodes`, `cut_center_zoom`, `result_display`,
+`sweep_body`) cover the Enquire, Cut, Center and Zoom menus, `qenq`, vector plots, shading, ruler,
+colormaps, dataset sequences and `swep`. They run in their own sessions (eight in all, none above
+144 of 150 turns in the reference run). One weak spot: Center does not visibly move the view in
+either program, so a submission whose Center does nothing would still match there.
+
+Judge calibration on the 14-criterion rubric (golden reports for the new criteria taken from the
+reference run): round 7, 164/168, all four misses on the all-correct report. One was a wrong golden
+value (the typed qu8 rectangle meshes to `n:29 e:6`, not `n:93 e:24`: cgx halves line divisions for
+quadratic elements). Three were the judge doubting the reference's own output (a `qenq` maximum
+below a picked value). The judge prompt now says that the reference defines correct behaviour and
+identical output in both is a match. Round 8 (prompt `04a886e0`, rubric `c5bf1734`): **168/168**,
+none unstable (`experiment/calib-judge/round8-14crit/`). The rubric hash changed afterwards only in
+`result_display`'s measurement step.
 
 ## Oddish trials and QA
 
@@ -499,6 +542,8 @@ What it shows:
   the 0 for `sensitivity` is the submission's, not the harness's.
 - `fresh` (decks generated per run, 0.763) tracks `suite` and `gen` (recorded decks), so the
   recorded cases don't reward memorised outputs.
+- This trial was graded with the 10-criterion CUA rubric of v15; the four criteria added after it
+  (see CUA controls) were not part of its score.
 - CUA (0.868) is far above `gui` (0.032). The GUI works for a user but does not reproduce the
   gold's pixels; the two checks measure different things, as designed.
 

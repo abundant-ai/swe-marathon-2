@@ -34,6 +34,16 @@
       "prepro_mesh",
       "bc_export",
       "end_to_end"
+    ],
+    [
+      "enquire_nodes",
+      "cut_center_zoom"
+    ],
+    [
+      "result_display"
+    ],
+    [
+      "sweep_body"
     ]
   ]
 }

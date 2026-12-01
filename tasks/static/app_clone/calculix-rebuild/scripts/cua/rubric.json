@@ -71,6 +71,34 @@
       "weight": 0.5,
       "passing_definition": "PASS requires: each of the four gives a message in the terminal comparable to the reference's and the program keeps running. PARTIAL if all four leave the program running but some messages differ. FAIL if the program exits or hangs on any of them.",
       "procedure": "type `foo`, `read nofile.frd`, `plus n empty` and `ds 99`; screenshot both terminals after each."
+    },
+    {
+      "id": "enquire_nodes",
+      "label": "Node enquiry by picking reports the same node, value and position",
+      "weight": 1.0,
+      "passing_definition": "PASS requires BOTH: (1) after Enquire, the picked node's terminal line (node number, value and coordinates) matches the reference's for the same node, for two different nodes; (2) the `qenq` max/min search over the whole model finds the same maximum node and value and the same minimum node and value as the reference. PARTIAL if exactly one of (1) and (2) holds. FAIL if picking reports nothing or the program stops.",
+      "procedure": "start both on `result.frd`; type `ds 1 e 4`; main menu > Enquire, then pick a node in the drawing area (point at a node and click, or press `n`, whichever the reference responds to) and read the terminal line; repeat for a second node; pick the same screen positions in both (same view, same window size) and, if the picked node numbers differ, pick again until both report the same node. Then type `qenq`, with the pointer in the drawing area press `m`, press `r` at one corner and `r` at the opposite corner of a rectangle around the whole model, press `h`, then `l`, then `q`; read the maximum and minimum node and value in each terminal."
+    },
+    {
+      "id": "cut_center_zoom",
+      "label": "Cut, Center and Zoom from the menu change the view like the reference",
+      "weight": 0.75,
+      "passing_definition": "PASS requires ALL: the section made from three picked nodes looks like the reference's section through the same nodes; `ucut` restores the full model; Center on a picked node re-centres the view like the reference; the Zoom-menu rectangle and `zoom 0. 0. 0.5 0.5` each magnify the same region by the same amount as the reference. PARTIAL if at least half of these four behave like the reference. FAIL otherwise.",
+      "procedure": "start both on `result.frd`; type `ds 1 e 4`; main menu > Cut, then pick three nodes (the same screen positions in both) and screenshot; type `ucut` and screenshot; main menu > Center, pick a node near a corner of the model and screenshot; main menu > Zoom, then mark two opposite corners of a small rectangle and screenshot; Frame; type `zoom 0. 0. 0.5 0.5` and screenshot. Compare each screenshot of the submission with the reference's in the same state."
+    },
+    {
+      "id": "result_display",
+      "label": "Vector plot, shaded result, ruler, colormap and dataset sequence",
+      "weight": 0.75,
+      "passing_definition": "PASS requires ALL: with `ds 1 e 1 2 3` the vector arrows point the same way as the reference's and, measured on the zoomed screenshots, the longest arrow in the submission is within 15 % of the reference's length, and `scal v 2` doubles the arrows in both; Toggle Shaded Result, Toggle Ruler and a Colormap change each change the picture like the reference; the dataset sequence `ds 1 eh 4` animates (two screenshots differ) with the same legend as the reference and stops with `ds 1 e 4`. PARTIAL if at least half of these five behave like the reference. FAIL otherwise.",
+      "procedure": "start both on `result.frd`; type `ds 1 e 1 2 3` and screenshot; main menu > Zoom and mark the same small rectangle around the loaded end of the model in both, screenshot, and measure in pixels the longest arrow in each (start and end pixel coordinates, from the screenshot); type `scal v 2`, screenshot, measure again; Frame and `ds 1 e 4`; Viewing > Toggle Shaded Result, Toggle Ruler, and Colormap > any entry other than the current one, with a screenshot after each; then type `ds 1 eh 4`, take two screenshots a moment apart, read the legend, and type `ds 1 e 4` to stop."
+    },
+    {
+      "id": "sweep_body",
+      "label": "Sweeps a surface into a body, meshes it and exports the same mesh",
+      "weight": 1.0,
+      "passing_definition": "PASS requires: after the sweep and meshing, `prnt se` gives the same node and element counts as the reference, and the submission's `all.msh` has no differences from the reference's (or only in the order of equivalent lines). PARTIAL if a meshed body is shown but the counts or the mesh file differ. FAIL if no body or no mesh is produced.",
+      "procedure": "start both with `-b` alone and type `pnt p1 0 0 0`, `pnt p2 8 0 0`, `pnt p3 8 6 0`, `pnt p4 0 6 0`, `line l1 p1 p2 4`, `line l2 p2 p3 4`, `line l3 p3 p4 4`, `line l4 p4 p1 4`, `gsur s1 + BLEND + l1 + l2 + l3 + l4`, `swep all new tra 0 0 <your length> 4` (a 2-digit length not in this rubric, the same in both), `elty all he20`, `mesh all`, `plus ea all`, screenshot, `prnt se`, `send all abq`; then `diff` the two `all.msh` files with bash."
     }
   ]
 }

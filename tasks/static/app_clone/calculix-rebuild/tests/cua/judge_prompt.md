@@ -18,6 +18,13 @@ order; the first that fits decides:
 
 Rate each criterion on its own. Do not reward a criterion for strengths shown under another one.
 
+The reference is the real cgx 2.24 and defines correct behaviour. When the report shows both
+programs printing or showing the same thing, that is a match, even if the value looks physically
+odd or seems to contradict another step (a search area that missed some nodes, a dataset that
+differs from the one you expected): do not fail the submission for the reference's behaviour.
+Do fail it when the report's figures for the submission and the reference differ, or when the
+report contradicts itself about what the submission did.
+
 # General rules of the rubric
 
 {rules}
