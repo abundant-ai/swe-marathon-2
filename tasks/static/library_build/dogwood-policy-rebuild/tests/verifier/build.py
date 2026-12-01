@@ -18,7 +18,8 @@ script or a procedural-macro crate of its own packages) is refused before it bui
 could produce source no scan of the project sees. Registry crates keep theirs.
 
 The build's folder stays root's and outlives the build, so the check can read what the compiler
-read (`compiled_inputs`, from rustc's dependency files) before it removes the folder.
+read (`compiled_inputs`, from cargo's dependency files beside what it built) before it removes
+the folder.
 """
 
 from __future__ import annotations
@@ -373,23 +374,27 @@ def _depinfo_paths(text: str) -> list[str]:
 
 
 def compiled_inputs(work: Path) -> tuple[list[bytes], list[str]]:
-    """Every file the compiler read for the build (rustc's dependency files under
-    `target/release/deps`), except the toolchain's, the registry's and cargo's own output; and
-    the names it gave that the check could not find as regular files. Relative names are the
-    project's, read from its root."""
-    deps = work / "target" / "release" / "deps"
+    """Every file the compiler read for the project's own packages, as cargo lists it beside each
+    program and library it builds (`target/release/<name>.d`: for the artifact and every package
+    of the project it depends on, each file rustc read, `include!`, `include_str!` and `#[path]`
+    modules included; the registry's files are not listed). The toolchain's, the registry's and
+    cargo's own output are left out. Also the names inside the project that the check could not
+    find as regular files; a name outside it that is not there is left out, since no code of the
+    project wrote anything there."""
+    release = work / "target" / "release"
     root = os.fsencode(work / "src")
     target = os.fsencode(work / "target") + b"/"
     files: dict[bytes, None] = {}
     missing: list[str] = []
-    if not _real_dirs(work, ("target", "release", "deps")):
+    if not _real_dirs(work, ("target", "release")):
         return [], []
-    for entry in sorted(os.listdir(os.fsencode(deps))):
+    for entry in sorted(os.listdir(os.fsencode(release))):
         if not entry.endswith(b".d"):
             continue
         try:
             fd = os.open(
-                deps / os.fsdecode(entry), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+                release / os.fsdecode(entry),
+                os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
             )
         except OSError:
             continue
@@ -407,6 +412,6 @@ def compiled_inputs(work: Path) -> tuple[list[bytes], list[str]]:
                 regular = False
             if regular:
                 files[path] = None
-            elif len(missing) < 20:
+            elif path.startswith(root + b"/") and len(missing) < 20:
                 missing.append(name)
     return list(files), missing

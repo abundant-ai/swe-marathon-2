@@ -33,7 +33,7 @@ past 4 MiB, and `overlap()` never changed the score.**
      Rust as the compiler does, keeps its state between pieces and is linear in time. It drops
      comments, spacing, attributes, `#[cfg(test)]` items, empty statements and trailing commas,
      and gives winnowed 40-token fingerprints. They are read from every file the compiler read
-     (rustc's dependency files, under any name) and every `.rs` and `.pest` file, and compared
+     (cargo's dependency files beside each program and library, under any name) and every `.rs` and `.pest` file, and compared
      with Dogwood's non-test fingerprints, listed file by file. The bar is 3% overall or half of
      any file with 200 or more fingerprints. The scan's 300 s budget is checked between pieces,
      and an unfinished scan refuses.

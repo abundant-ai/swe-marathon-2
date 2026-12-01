@@ -133,10 +133,13 @@ near copies (word 5-grams, Jaccard 0.9 or more), are counted.
     build scripts and macros; none of them turns a project's data into code. Neither blind
     session's project has either.
   - **Dogwood's code in substance** (`tests/verifier/fingerprint.py`). After the build, the check
-    reads every file the compiler read (rustc's dependency files under `target/release/deps`,
-    whatever the files are named: `include!`, `include_str!` and `#[path]` modules included) and
-    every `.rs` and `.pest` file of the project as copied. A name the dependency files give that
-    is not found as a regular file refuses the submission.
+    reads every file the compiler read for the project's own packages, whatever the files are
+    named (`include!`, `include_str!` and `#[path]` modules included), and every `.rs` and `.pest`
+    file of the project as copied. Cargo lists the first set beside each program and library it
+    builds (`target/release/<name>.d`, absolute paths, for the artifact and every package of the
+    project it depends on; cargo 1.100 keeps rustc's own per-crate files elsewhere, under
+    `build/<package>/<hash>/out`). A name inside the project that is not found as a regular file
+    refuses the submission.
     - A small lexer reads Rust the way the compiler does: block comments nest, whitespace is
       Rust's own set (U+200E and U+200F included), strings, raw strings and C strings with any
       prefix and any number of `#`, characters against lifetimes, numbers, identifiers of any
