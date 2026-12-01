@@ -3124,10 +3124,55 @@ def check_lean(rec: PlayRecord, args: dict) -> Result:
     return ok, measured, "" if ok else note
 
 
+# ---------------------------------------------------------------- observations
+def check_events(rec: PlayRecord, args: dict) -> Result:
+    """Between two marks, the events with the listed names (every event without `names`), each
+    as [seconds after the first mark by its tick, name, its fields]; holds with at least
+    `min_count` (default 0) of them. Lists at most `max_listed` (default 200)."""
+    run = rec.runs[int(args.get("run", 0))]
+    frames = frames_between(run, args["from"], args["to"])
+    if not frames:
+        return None, {}, "the marks were not reached"
+    t0 = int(frames[0].get("t", 0))
+    names = args.get("names")
+    got = []
+    for fr in frames:
+        for e in fr.get("events") or []:
+            if not isinstance(e, dict) or (names and e.get("n") not in names):
+                continue
+            v = e.get("t")
+            tick = (
+                min(v + 1, int(fr.get("t", 0))) if _is_int(v) else int(fr.get("t", 0))
+            )
+            d = e.get("d") if isinstance(e.get("d"), dict) else e
+            data = {k: x for k, x in d.items() if k not in ("tick", "n", "t", "d")}
+            got.append([round((tick - t0) / TICK_HZ, 3), e.get("n"), data])
+    cap = int(args.get("max_listed", 200))
+    measured = {"count": len(got), "events": got[:cap]}
+    ok = len(got) >= int(args.get("min_count", 0))
+    return ok, measured, "" if ok else f"{len(got)} events"
+
+
+def check_state_at(rec: PlayRecord, args: dict) -> Result:
+    """At each of the `marks`, the state report's values at the dotted `paths`; holds when
+    every mark has a state report."""
+    run = rec.runs[int(args.get("run", 0))]
+    measured: dict = {}
+    missing = []
+    for mark in args["marks"]:
+        st = state_of(frame_at_mark(run, mark))
+        if not st:
+            missing.append(mark)
+        measured[mark] = {p: dig(st, p) for p in args["paths"]}
+    return not missing, measured, f"no state report at {missing[0]}" if missing else ""
+
+
 CHECKS: dict[str, Callable[[PlayRecord, dict], Result]] = {
     "dev_answers": check_dev_answers,
     "dev_result": check_dev_result,
     "replay_equal": check_replay_equal,
+    "events": check_events,
+    "state_at": check_state_at,
     "same_start": check_same_start,
     "moved": check_moved,
     "state_value": check_state_value,

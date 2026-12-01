@@ -129,6 +129,8 @@ The checks an expectation can use:
 | `same_start` | equal variations gave equal starting populations and different ones differed |
 | `replay_equal` | every run did the same thing tick for tick |
 | `heartbeat` | in real time, the telemetry node reported every tick |
+| `events` | lists the events between two marks (those named in `names`, or all), each as seconds after the first mark, its name and its fields; holds with at least `min_count` of them (default 0) |
+| `state_at` | lists the state report's values at the dotted `paths` at each of the `marks` |
 | `rays` | the rays of a query hit surfaces with the listed tags (`tags`, not `not_tags`) at the expected heights (`y` within `tol_m`), in at least `min_share` of each group of rays (default all); with `hit_optional` a ray that hits nothing is fine, with `clear` only a ray that hits nothing is |
 | `clear_run` | rays laid side by side across an opening, `spacing_m` apart, leave a run of k rays that hit nothing with k times `spacing_m` at least `min_width_m` |
 | `surface_tags` | every surface the rays of a query step hit carries one of the listed `surface` tags |

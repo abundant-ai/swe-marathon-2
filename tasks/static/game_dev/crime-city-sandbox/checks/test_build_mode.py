@@ -219,3 +219,26 @@ def test_memory_waits_are_logged_with_their_times(
     monkeypatch.setattr(cli, "free_memory_percent", lambda: 50)
     cli.memory_wait()()
     assert len((tmp_path / "gate.log").read_text().splitlines()) == 3
+
+
+def test_events_and_state_at_list_what_happened() -> None:
+    """events lists named events by their own tick; state_at reads paths at marks."""
+    frames = [
+        {"t": 60, "state": {"ok": True, "player": {"alert": 0}}},
+        {"t": 66, "events": [{"n": "crime", "t": 61, "d": {"type": "assault", "witnesses": [4]}},
+                             {"n": "alert_changed", "t": 64, "d": {"level": 1}}],
+         "state": {"ok": True, "player": {"alert": 1}}},
+    ]  # fmt: skip
+    exp = [
+        {"id": "e", "check": "events", "kind": "observe",
+         "args": {"from": "a", "to": "b", "names": ["alert_changed"]}},
+        {"id": "s", "check": "state_at", "kind": "observe",
+         "args": {"marks": ["a", "b"], "paths": ["player.alert"]}},
+    ]  # fmt: skip
+    out = expect.check_play(record(frames, exp, {"a": 0, "b": 1}))
+    assert out[0].measured == {
+        "count": 1,
+        "events": [[0.083, "alert_changed", {"level": 1}]],
+    }
+    assert out[1].measured == {"a": {"player.alert": 0}, "b": {"player.alert": 1}}
+    assert out[0].ok is True and out[1].ok is True
