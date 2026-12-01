@@ -1,26 +1,34 @@
-"""Each step's verify.py must score its own step (a copy-paste slip once left steps 5 and 6 scoring step 4)."""
+"""The single entry point must score all six areas with the mean reward, and the bundle layout must be single-step."""
 
-import re
 import tomllib
 from pathlib import Path
 
 TASK = Path(__file__).resolve().parents[1]
 
 
-def test_every_step_entry_point_scores_its_own_step():
-    names = [
-        s["name"] for s in tomllib.loads((TASK / "task.toml").read_text())["steps"]
-    ]
-    for number, name in enumerate(names, 1):
-        text = (TASK / "steps" / name / "tests" / "verify.py").read_text()
-        assert re.search(rf'"--step",\s*"{number}"', text), name
-        assert name.startswith(f"{number:02d}-")
+def test_entry_point_scores_all_six_areas_with_the_mean_reward():
+    text = (TASK / "tests" / "verify.py").read_text()
+    assert '"--step",\n        "6"' in text
+    assert '"--reward-mode",\n        "mean"' in text
 
 
-def test_every_step_has_its_own_references_and_verifier_files():
-    names = [
-        s["name"] for s in tomllib.loads((TASK / "task.toml").read_text())["steps"]
-    ]
-    for name in names:
-        tests = TASK / "steps" / name / "tests"
-        assert (tests / "Dockerfile").is_file() and (tests / "test.sh").is_file()
+def test_task_is_single_step():
+    config = tomllib.loads((TASK / "task.toml").read_text())
+    assert "steps" not in config and "multi_step_reward_strategy" not in config
+    assert (TASK / "instruction.md").is_file() and not (TASK / "steps").exists()
+    for f in ("Dockerfile", "test.sh", "verify.py", "verify_core.py"):
+        assert (TASK / "tests" / f).is_file(), f
+
+
+def test_examples_do_not_collide_and_cover_every_area():
+    names = {p.name for p in (TASK / "environment" / "examples").iterdir()}
+    for needed in (
+        "water.mop",
+        "force_water.mop",
+        "crambin_1cbn.mop",
+        "zmat_methane.mop",
+        "pdb_ammonium.pdb",
+        "cosmo_water.mop",
+        "cosmo_grad_water.mop",
+    ):
+        assert needed in names, needed

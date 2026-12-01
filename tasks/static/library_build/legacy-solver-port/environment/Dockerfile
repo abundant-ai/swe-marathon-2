@@ -8,3 +8,5 @@ WORKDIR /workspace
 # all .out/.aux/.arc/.res and shipped example outputs. No MOPAC binary and no Fortran compiler in this image.
 COPY mopac-src /workspace/mopac-src
 RUN mkdir -p /workspace/solver /logs/verifier
+# Example inputs with reference outputs (named after the area they belong to; FORCE examples are force_*).
+COPY examples /workspace/examples

@@ -1,4 +1,4 @@
-"""Boundary tests of the cumulative verifier with synthetic references (no MOPAC, no private data).
+"""Boundary tests of the verifier with synthetic references (no MOPAC, no private data).
 
 Run from the repository root: uv run --frozen pytest tasks/static/library_build/legacy-solver-port/checks
 """
@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "common" / "verifier"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 import verify_core
 
 ANSWER = {
@@ -101,3 +101,41 @@ def test_no_hidden_references_is_a_harness_error_without_reward(tmp_path):
         )
     assert stop.value.code == 3
     assert not out.exists()
+
+
+def test_mean_mode_weighs_each_area_once(tmp_path):
+    refs = tmp_path / "refs"
+    make_refs(refs, hidden=3, visible=0)
+    for i in range(1):  # area 2: one hidden case, which the solver below fails
+        d = refs / "step2" / "hidden" / f"areatwo{i}"
+        d.mkdir(parents=True)
+        (d / f"areatwo{i}.mop").write_text(
+            f"PM7 1SCF\nareatwo{i}\nanswer: {json.dumps(ANSWER)}\n"
+        )
+        (d / f"areatwo{i}.json").write_text(json.dumps({"kind": "sp", **ANSWER}))
+    solver = tmp_path / "solver"
+    solver.mkdir()
+    (solver / "run.py").write_text(
+        "import sys\nif 'areatwo' in sys.argv[1]:\n    raise SystemExit(3)\n" + GOOD
+    )
+    rewards = {}
+    for mode in ("pooled", "mean"):
+        out = tmp_path / f"{mode}.json"
+        verify_core.main(
+            [
+                "--step",
+                "2",
+                "--solver",
+                str(solver),
+                "--refs",
+                str(refs),
+                "--out",
+                str(out),
+                "--reward-mode",
+                mode,
+            ]
+        )
+        rewards[mode] = json.loads(out.read_text())
+    assert rewards["pooled"]["reward"] == pytest.approx(0.75)
+    assert rewards["mean"]["reward"] == pytest.approx(0.5)
+    assert "reward_current_step" not in rewards["mean"]

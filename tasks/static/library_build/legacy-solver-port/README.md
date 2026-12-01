@@ -3,6 +3,16 @@
 Family: scientific-computing. Proposed name: `abundant/swe-m2_scicomp_legacy-solver-port`.
 Author: Jack (jkaisun1@gmail.com). Status (historical line from 2026-11-17; see the sections dated 2026-11-25 for the current state): idea-stage; pilots only, no harness task built. Full evidence: `PROPOSAL.md`, `DESIGN.md` (section 17 = pilots).
 
+## Current state (2026-11-30): single step
+
+The repository moved back to single-step tasks, so the six steps below were merged into one task: one `instruction.md`, one session, one verifier run. The six areas are the former steps: (1) PM7 single points and EF optimization, (2) FORCE, (3) protein-scale single points, (4) Z-matrix and PDB input, (5) COSMO solvation, (6) COSMO gradients. Sections dated before 2026-11-30 describe the multi-step version and use "step" for the areas; the hidden counts and tolerances are unchanged (35, 32, 5, 75, 34, 34).
+
+- Layout: `instruction.md`, `environment/` (Dockerfile, vendored `mopac-src/`, `examples/` with the visible examples of all areas; the FORCE examples are named `force_*`), `solution/` (the final reference solver), `tests/{Dockerfile,test.sh,verify.py,verify_core.py}`, `tests/private/step1..6/{visible,hidden}` (Git-ignored references), `checks/`, `scripts/`. No `[[steps]]`. The per-step briefs, solutions and verifier entry points were removed from the tree and remain in Git history (commit 0b4dc514 and earlier).
+- Reward: the mean of the six area scores, each the fraction of that area's hidden cases passed (fixed denominators), so the 5 protein cases weigh as much as the 75 format cases. `verify_core.py --reward-mode mean`; `pooled` (hidden cases passed over all hidden cases) is kept for the tests.
+- Agent timeout 43200 s (12 h), up from 7200 to 14400 s per step before; verifier timeout 21600 s. The 12 h value is my choice, not checked against any Oddish limit other than `oddish preflight` passing.
+- What changed for the candidate: all requirements are visible from the start (the original design withheld later steps) and the code is not carried between sessions. The brief now also asks for modular code, as the instruction-writing skill requires for code deliverables.
+- Not measured: agent time on this version (no model trial yet). The only model trial is claude-opus-5 on the four-step multi-step version (about 10 h, 0.88), see below.
+
 ## One-line pitch
 An agent inherits real legacy code, MOPAC (about 145k lines of Fortran 90, Apache-2.0), and re-implements a growing subset of it in Python across four dependent steps. State carries over (each step starts from the agent's own code), verifiers are cumulative, later requirements are not disclosed earlier, and the original program exists only inside the private verifier container as the oracle.
 
@@ -74,7 +84,7 @@ Excluded (see `tests/refs_excluded/README.txt`): step 3 bR_1brr (solver -3.1 kca
 - **Initial feasibility.** A reference solution exists for every step (see below); it is not an independent rollout for steps 3-4 (step 3 was written by a helper agent and checked by me).
 
 ## Reward formula
-`reward = (sum over steps 1..N of hidden cases passed) / (sum of hidden cases of steps 1..N)`, fixed denominators (hidden: 35, 32, 5, 75). A case passes only if every quantity is within tolerance (`SP`, `OPT`, `FORCE`, `SCALE` in `tests/verify.py`). Crashes and timeouts count as failures; a harness error exits non-zero and writes no reward. `multi_step_reward_strategy = "mean"` averages the per-step cumulative rewards. Visible cases are reported only. Implementation: `tests/verify.py`, `main()`. Boundary tests: none beyond the oracle run.
+`reward = mean over the six areas of (hidden cases passed in the area / hidden cases of the area)`, fixed denominators (hidden: 35, 32, 5, 75, 34, 34). A case passes only if every quantity is within its tolerance (`SP`, `OPT`, `FORCE`, `SCALE`, `COSMO`, `COSMOGRAD` in `tests/verify_core.py`, also stated in `instruction.md`). Crashes and timeouts count as failures; a missing solver scores 0; a harness error exits non-zero and writes no reward. (Until 2026-11-29 the task had six steps with a pooled cumulative reward per step and `multi_step_reward_strategy = "mean"`.)
 
 ## Oracle status
 Reference solutions for steps 1-6 pass the real verifier in local Harbor/Docker (reward 1.0 per step; six-step run 2026-11-27, see the dev log). Not yet run through Oddish at this version (Oddish task version 2 is stale). Provenance: steps 1-2 and 4 are agent-written (pilot agents and me); step 3 by a helper agent, reviewed by me; steps 5-6 by a helper agent with the original binary available.
@@ -93,7 +103,7 @@ Highest unresolved severity: 🟡 YELLOW / UNASSESSED (items marked below). Evid
 | 7 | Solver uses the verifier machine for something else (CPU, memory) | Timeouts per case (900 s, 1800 s for step 3); no memory cap beyond the container's. | 🟢 within scope |
 Residual risk: whether Harbor copies only the declared artifacts to the verifier container, and no-network enforcement for the agent, depend on the runner; both are untested here. Next validation: repeat items 1-2 through Oddish, and item 3 with network enforced.
 
-## Layout after the 2026-11-25 restructure
+## Layout after the 2026-11-25 restructure (multi-step; superseded by "Current state" above)
 - `common/verifier/verify_core.py`: shared cumulative verifier. Each `steps/<step>/tests/verify.py` is a thin adapter (`--step N`).
 - `steps/<step>/tests/{Dockerfile,test.sh,verify.py}`: dedicated verifier image (`verifier.environment_mode = "separate"`); the agent's `/workspace/solver` and `/workspace/NOTES.md` are copied over as artifacts.
 - `steps/<step>/tests/private/{visible,hidden}`: that step's references. Git-ignored by the repository (`steps/**/tests/private/`), so they are NOT in the repo. `scripts/package_task.py` stages them into the step-N verifier build context (steps 1..N). Backup copy of the references: the author's original working directory only. To regenerate them: build MOPAC with `scripts/linref/Dockerfile` (vendored source from `environment/mopac-src`, `-DTESTS=OFF`) and run `scripts/make_pilot*.py` against that binary.
@@ -196,3 +206,9 @@ Still open: 5-day workload target (pilots about 3.8 h), Oddish trials, hackabili
 ### 2026-11-28 (Oddish baselines on the six-step version)
 - Oddish (Modal, task `swe-m2_scientific-computing_legacy-solver-port-88f97f31`, task version 3 = this bundle, experiment `glossy-otter-fr9s`): nop reward 0.0 (about 17 minutes), oracle reward 1.0 (about 61 minutes for six steps), both single trials. A default antigravity model trial that Oddish queued on submission was cancelled by me after about three minutes.
 - Not done on Oddish: pre-trial audit (version 3 shows "failed, Cancelled by user"; not started by me, cause unknown, and no command to restart it was found), `oddish adversarial` (403: member-created API keys cannot run it), model trials on steps 5-6, `harbor check`.
+
+### 2026-11-30 (merge into a single step; local oracle)
+- Executed at the author's request, after the repository moved back to single-step tasks: the six steps became one task (see "Current state" at the top). Moved `steps/06-solvent-gradients/{solution,tests}` and `common/verifier/verify_core.py` to the task root, merged the visible examples into `environment/examples/` (FORCE examples renamed `force_*` because they share molecule names with the step-1 examples), wrote one `instruction.md` from the six briefs, removed `[[steps]]`, set the agent timeout to 43200 s, added `--reward-mode mean` (mean of the six area scores) with a boundary test, rewrote `scripts/package_task.py` and `checks/test_step_entry_points.py`, and fixed the `ruff.toml` path of the solution folder.
+- Checks: `ruff format` / `ruff check` clean, `pytest checks` 10 passed, `oddish preflight` passed on the packaged bundle.
+- Local Harbor oracle on the single-step bundle (Docker, separate verifier container, 8 CPUs, memory 7000 MB instead of 16384 because this machine's Docker has 8 GB): reward 1.0, all six area scores 1.0, 0 errors, no FAIL line, 215 of 215 hidden and 27 of 27 visible cases pass, total job runtime 14 min 34 s (agent step is the oracle copy; the rest is image builds and the verifier).
+- Not done: Oddish nop and oracle on this version (task version 3 on Oddish is still the six-step bundle), a model trial (agent time of the single-step version is unknown), pre-trial audit, adversarial QA, `harbor check`, 16 GB.
