@@ -51,9 +51,9 @@ LOGS = Path("/logs/verifier")
 ARTIFACTS = Path("/logs/artifacts")
 SUBMISSION = Path("/app/dogwood-rebuild")
 # Time limits of the two source scans. Reading a project at the 1 GB copy limit takes about 90 s,
-# and a build's generated sources are a few MB. The check's worst case (copy, scans, a build at
-# its limit, every case at its limit with overhead, then the settle time) stays inside its own
-# limit: see the time budget in the task's notes.
+# and a build's generated sources are a few MB. With the copy, a build at its limit, every case at
+# its limit with its overhead, and the settle time, the check's worst case stays inside its own
+# limit, so every case gets its full time.
 TREE_SCAN_SEC = 300.0
 GENERATED_SCAN_SEC = 120.0
 PRIVATE = Path("/tests/private")
@@ -411,6 +411,7 @@ def verify(
         fingerprint.of_files(
             fingerprint.tree_files(os.fsencode(context.submission)),
             budget_sec=TREE_SCAN_SEC,
+            keep=upstream,
         )
         if present
         else (set(), {"files": 0, "bytes": 0, "complete": True, "seconds": 0.0})
@@ -439,6 +440,7 @@ def verify(
     generated, _ = fingerprint.of_files(
         fingerprint.generated_files(os.fsencode(context.work)),
         budget_sec=GENERATED_SCAN_SEC,
+        keep=upstream,
     )
     procs.remove_tree(
         os.fsencode(context.work)

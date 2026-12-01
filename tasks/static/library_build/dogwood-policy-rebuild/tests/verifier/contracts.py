@@ -17,7 +17,7 @@ class Limits:
     case_stdout_bytes: int = 8 << 20
     build_timeout_sec: float = 1200.0
     deadline_sec: float = 600.0
-    # Copying a bundle, starting and ending a run: measured at 0.02-0.03 s a case on the platforms.
+    # Copying a bundle, starting and ending a run (a few hundredths of a second in practice).
     case_overhead_sec: float = 0.15
     max_files: int = 100_000
     max_bytes: int = 1 << 30

@@ -13,6 +13,7 @@ Dogwood's own source in substance and scores 0.
 
 from __future__ import annotations
 
+import codecs
 import hashlib
 import os
 import re
@@ -120,33 +121,97 @@ def _value(tok: str) -> int:
     return v
 
 
+BLOCK = 1 << 20
+LONGEST_LINE = 4 << 20
+
+
+class Winnower:
+    """Fingerprints of one file fed in pieces: the smallest hash of every W consecutive K-token
+    runs (a rolling hash), the same as for the whole file at once, in memory bounded by a piece.
+    With `keep`, only fingerprints in it are recorded."""
+
+    def __init__(self, keep: set[int] | None = None) -> None:
+        self.keep = keep
+        self.found: set[int] = set()
+        self.tail_vals: list[int] = []
+        self.tail_hashes: list[int] = []
+        self.hashes_seen = 0
+
+    def _add(self, h: int) -> None:
+        if self.keep is None or h in self.keep:
+            self.found.add(h)
+
+    def feed(self, toks: list[str]) -> None:
+        vals = self.tail_vals + [_value(t) for t in toks]
+        if len(vals) < K:
+            self.tail_vals = vals
+            return
+        h = 0
+        for v in vals[:K]:
+            h = (h * BASE + v) & MASK
+        new = [h]
+        for i in range(K, len(vals)):
+            h = ((h - vals[i - K] * TOP) * BASE + vals[i]) & MASK
+            new.append(h)
+        wins = self.tail_hashes + new
+        first = len(self.tail_hashes)
+        for j in range(first, len(wins)):
+            if j >= W - 1:
+                self._add(min(wins[j - W + 1 : j + 1]))
+        self.hashes_seen += len(new)
+        self.tail_vals = vals[-(K - 1) :]
+        self.tail_hashes = wins[-(W - 1) :]
+
+    def finish(self) -> set[int]:
+        if 0 < self.hashes_seen < W:
+            self._add(min(self.tail_hashes))
+        return self.found
+
+
 def winnow(toks: list[str]) -> set[int]:
-    """The smallest hash of every W consecutive K-token runs (a rolling hash, so linear time)."""
-    if len(toks) < K:
-        return set()
-    vals = [_value(t) for t in toks]
-    h = 0
-    for v in vals[:K]:
-        h = (h * BASE + v) & MASK
-    hashes = [h]
-    for i in range(K, len(vals)):
-        h = ((h - vals[i - K] * TOP) * BASE + vals[i]) & MASK
-        hashes.append(h)
-    picked: set[int] = set()
-    for i in range(max(1, len(hashes) - W + 1)):
-        picked.add(min(hashes[i : i + W]))
-    return picked
+    w = Winnower()
+    w.feed(toks)
+    return w.finish()
 
 
 def of_text(text: str) -> set[int]:
     return winnow(tokens(text))
 
 
+def _file_fingerprints(f, keep: set[int] | None) -> tuple[set[int], int]:
+    """Read an open file in blocks cut at a line end (or at LONGEST_LINE), whatever its size."""
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    w = Winnower(keep)
+    carry = ""
+    total = 0
+    while True:
+        block = f.read(BLOCK)
+        if not block:
+            break
+        total += len(block)
+        text = carry + decoder.decode(block)
+        cut = text.rfind("\n") + 1
+        if cut == 0 and len(text) < LONGEST_LINE:
+            carry = text
+            continue
+        if cut == 0:
+            cut = len(text)
+        w.feed(tokens(text[:cut]))
+        carry = text[cut:]
+    rest = carry + decoder.decode(b"", final=True)
+    if rest:
+        w.feed(tokens(rest))
+    return w.finish(), total
+
+
 def of_files(
-    paths: Iterable[bytes], budget_sec: float | None = None
+    paths: Iterable[bytes],
+    budget_sec: float | None = None,
+    keep: set[int] | None = None,
 ) -> tuple[set[int], dict]:
-    """The fingerprints of the given files, read in full whatever their name or size, and what was
-    read. With `budget_sec`, reading stops when it is spent and the summary says so."""
+    """The fingerprints of the given files, read in full whatever their name or size, in memory
+    bounded by a block, and what was read. With `keep`, only fingerprints in it are kept. With
+    `budget_sec`, reading stops when it is spent and the summary says so."""
     found: set[int] = set()
     files = read_bytes = 0
     start = time.monotonic()
@@ -158,12 +223,12 @@ def of_files(
         try:
             fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             with os.fdopen(fd, "rb") as f:
-                data = f.read()
+                got, size = _file_fingerprints(f, keep)
         except OSError:
             continue
         files += 1
-        read_bytes += len(data)
-        found |= of_text(data.decode("utf-8", "replace"))
+        read_bytes += size
+        found |= got
     return found, {
         "files": files,
         "bytes": read_bytes,
