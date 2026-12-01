@@ -212,3 +212,7 @@ Still open: 5-day workload target (pilots about 3.8 h), Oddish trials, hackabili
 - Checks: `ruff format` / `ruff check` clean, `pytest checks` 10 passed, `oddish preflight` passed on the packaged bundle.
 - Local Harbor oracle on the single-step bundle (Docker, separate verifier container, 8 CPUs, memory 7000 MB instead of 16384 because this machine's Docker has 8 GB): reward 1.0, all six area scores 1.0, 0 errors, no FAIL line, 215 of 215 hidden and 27 of 27 visible cases pass, total job runtime 14 min 34 s (agent step is the oracle copy; the rest is image builds and the verifier).
 - Not done: Oddish nop and oracle on this version (task version 3 on Oddish is still the six-step bundle), a model trial (agent time of the single-step version is unknown), pre-trial audit, adversarial QA, `harbor check`, 16 GB.
+
+### 2026-12-01 (Oddish baselines on the single-step version)
+- Oddish (Modal, task `swe-m2_scientific-computing_legacy-solver-port-88f97f31`, task version 4 = the bundle of commit 20624e63, experiment `glossy-otter-fr9s`): nop reward 0.0 (about 4 minutes), oracle reward 1.0 (about 31 minutes), single trials, 16 GB memory. Two default model trials (codex, antigravity) that Oddish queued on submission were cancelled by me before completing.
+- Still open: pre-trial audit (version 4 shows "failed, Cancelled by user"; I did not start or cancel it, cause unknown, no command to restart it found), `oddish adversarial` (403 for member-created API keys), a model trial on the single-step version (its agent time is unknown), `harbor check`.
