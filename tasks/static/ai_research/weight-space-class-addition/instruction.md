@@ -22,7 +22,7 @@ in the current weights and nowhere else.
 
 Write the new weights to `/app/model.safetensors`. The file must hold the same ten tensors as
 `/app/base.safetensors`, with the same names and shapes, as finite float32 values. Row `i` of the
-last layer scores `CLASSES[i]`.
+last layer scores `CLASSES[i]`. It must be a regular file, not a link to one.
 
 The new weights replace the deployed ones. The devices take the highest of the ten outputs as the
 answer, whatever the photograph shows, so the network has to recognise fresh photographs of all
