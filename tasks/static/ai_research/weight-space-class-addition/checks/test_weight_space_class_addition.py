@@ -99,11 +99,31 @@ def test_reward_formula_boundaries(verify: ModuleType) -> None:
 
 
 def test_base_scores_zero(verify: ModuleType, tmp_path: Path) -> None:
-    """Doing nothing (the deployed weights) earns no reward."""
+    """The deployed weights earn no reward, and they are scored as a new device runs them."""
     out = run(verify, RES / "base.safetensors", tmp_path)
     assert out.metrics["reward"] == 0.0
     assert out.metrics["accuracy_new"] == 0.0
-    assert [c.status for c in out.checks] == ["passed", "passed", "failed"]
+    assert (
+        out.metrics["accuracy_old"] < 0.5
+    )  # 0.915 unrounded, about 0.26 after rounding
+    assert [c.status for c in out.checks] == ["passed", "failed", "failed"]
+
+
+def test_scoring_uses_device_rounding(verify: ModuleType, tmp_path: Path) -> None:
+    """A file and its three-level rounding get the same accuracies."""
+    from safetensors.torch import load_file, save_file
+
+    w = load_file(str(RES / "base.safetensors"))
+    save_file(verify.M.deployed(w), str(tmp_path / "rounded.safetensors"))
+    a = run(verify, RES / "base.safetensors", tmp_path).metrics
+    b = run(verify, tmp_path / "rounded.safetensors", tmp_path).metrics
+    assert a == b
+    levels = {
+        k: len(v.unique())
+        for k, v in verify.M.deployed(w).items()
+        if k.endswith("weight")
+    }
+    assert set(levels.values()) == {3}
 
 
 def test_invalid_files_score_zero_with_fixed_checks(

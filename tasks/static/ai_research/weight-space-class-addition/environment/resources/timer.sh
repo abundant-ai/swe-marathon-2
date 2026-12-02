@@ -1,7 +1,7 @@
 #!/bin/bash
-# Prints how much of the 2-hour session is left.
+# Prints how much of the 3-hour session is left.
 
-TIMEOUT_SEC=7200
+TIMEOUT_SEC=10800
 
 # Container age = host uptime minus pid 1's start time (both counted from host
 # boot, so the difference is right inside a container).

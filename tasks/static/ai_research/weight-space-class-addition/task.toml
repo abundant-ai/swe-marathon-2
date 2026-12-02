@@ -3,14 +3,14 @@ artifacts = ["/app/model.safetensors"]
 
 [task]
 name = "abundant/swe-m2_ai-research_weight-space-class-addition"
-description = "Produce new weights for a small deployed image classifier so it recognises seven added categories from their training photographs while still recognising the three original ones, whose data is gone."
+description = "Produce weights for a small image classifier that is moving to devices with three-level weights, so that it recognises seven added categories from their training photographs and still recognises the three original ones, whose data is gone."
 authors = [{ name = "QingyuanWuNothing", email = "qingyuanwu4work@gmail.com" }]
 
 [metadata]
 reward_type = "continuous"
 
 [agent]
-timeout_sec = 7800
+timeout_sec = 11400
 user = "candidate"
 network_mode = "no-network"
 

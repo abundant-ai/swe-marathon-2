@@ -3,6 +3,10 @@
 The submission is data only: one safetensors file holding the ten tensors of the fixed network
 in model.py. Nothing the candidate wrote is executed.
 
+Accuracy is measured the way a new device computes it: model.predict rounds every weight
+tensor to three levels (model.deployed) before the forward pass. The submitted file may hold
+any finite float32 values; only the rounded network is scored.
+
 Checks, each reported separately in details.json:
 
     file_contract   the file is a regular safetensors file of plausible size whose tensors have
@@ -10,7 +14,7 @@ Checks, each reported separately in details.json:
     old_accuracy    A_old, accuracy on held-out images of the three original classes
     new_accuracy    A_new, accuracy on held-out images of the seven added classes
 
-Predictions are the argmax over all ten logits. With FLOOR and TARGET the two accuracies in
+Predictions are the argmax over all ten logits of the rounded network. With FLOOR and TARGET the two accuracies in
 reference.json (both are stated in the instruction):
 
     reward = clip((min(A_old, A_new) - FLOOR) / (TARGET - FLOOR), 0, 1)

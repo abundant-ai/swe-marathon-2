@@ -38,7 +38,7 @@ EPOCHS = 30
 HELDOUT_PER_CLASS = 500
 SEED_BASE = 11
 FLOOR_ACCURACY = 0.50
-TARGET_ACCURACY = 0.68
+TARGET_ACCURACY = 0.65
 
 
 def load_split(root: Path, names: list[str]) -> tuple[np.ndarray, np.ndarray]:

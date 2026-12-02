@@ -1,21 +1,26 @@
-"""Reference solution: add the seven new categories using only the files in /app.
+"""Reference solution: move the classifier to three-level devices and add seven categories.
 
-Method.
+Uses only the files in /app. Method.
 
-1. Training. The new output rows are trained with a cross-entropy over the new categories
-   only, while the three original outputs are distilled from the deployed weights on the same
-   photographs. 500 photographs per new category are held back for step 2.
-2. Calibration. Training the two groups of outputs separately leaves their scales unrelated,
-   so one number remains to be chosen: an offset subtracted from every new-category bias. No
-   photographs of the original categories exist to tune it, so it is sized on stand-in
-   problems built from the new categories: three of them play the "original" categories, a
-   network is trained on those alone, the other four are added with step 1, and the offset
-   that balances the two groups on held-back photographs is found. What is carried over to the
-   real problem is not that offset but the leak rate at it: the share of held-back
-   photographs of the added categories that the network assigns to an "original" one. The
-   real offset is the one that gives the same leak rate on the real held-back photographs.
+1. Float training. The new output rows are trained with a cross-entropy over the new
+   categories only, while the three original outputs are distilled from the deployed weights
+   run unrounded, the way the old devices run them. 500 photographs per new category are
+   held back for step 3.
+2. Three-level training. The float result is fine-tuned with the rounding in the forward pass
+   and a straight-through gradient. The level of each tensor follows its mean weight
+   magnitude, and all ten outputs are distilled from the float result of step 1. The saved
+   tensors hold exactly three levels, so the devices' own rounding leaves them unchanged.
+3. Calibration. Training the two groups of outputs separately leaves their scales unrelated,
+   so one number remains: an offset subtracted from every new-category bias (biases are not
+   rounded). No photographs of the original categories exist to tune it, so it is sized on
+   stand-in problems built from the new categories: three of them play the "original"
+   categories, a float network is trained on those alone, the other four are added with steps
+   1 and 2, and the offset that balances the two groups on held-back photographs is found.
+   What is carried over is the leak rate at that offset: the share of held-back photographs
+   of the added categories that the network assigns to an "original" one. The real offset is
+   the one that gives the same leak rate on the real held-back photographs.
 
-Two details decide whether step 2 works. The stand-in "deployed" networks must be as strongly
+Two details decide whether step 3 works. The stand-in "deployed" networks must be as strongly
 trained as the real one (30 epochs here gives last-layer weight norms close to those of
 base.safetensors; weaker stand-ins ask for too large an offset). And the leak rate carries over
 between problems better than the raw offset, which grows with training length.
@@ -68,6 +73,9 @@ class Recipe:
         peak_lr: Peak learning rate of the one-cycle schedule.
         weight_decay: L2 coefficient of SGD.
         temperature: Softmax temperature of the distillation term.
+        ternary_epochs: Passes of three-level fine-tuning after float training.
+        ternary_lr: Peak learning rate of the three-level fine-tuning.
+        ternary_scale: Level of a tensor as a multiple of its mean absolute weight.
         holdback: Photographs per category kept out of training to size the offset.
         seed: Seed for initialisation, shuffling, augmentation and the held-back split.
     """
@@ -78,6 +86,9 @@ class Recipe:
     peak_lr: float = 0.05
     weight_decay: float = 5e-4
     temperature: float = 2.0
+    ternary_epochs: int = 20
+    ternary_lr: float = 0.02
+    ternary_scale: float = 1.0
     holdback: int = 500
     seed: int = 0
 
@@ -118,11 +129,16 @@ def augment(x: torch.Tensor) -> torch.Tensor:
 
 
 def sgd(
-    weights: Weights, x: torch.Tensor, loss_fn: LossFn, epochs: int, recipe: Recipe
+    weights: Weights,
+    x: torch.Tensor,
+    loss_fn: LossFn,
+    epochs: int,
+    recipe: Recipe,
+    peak_lr: float | None = None,
 ) -> Weights:
     """Minimise a mini-batch loss over all tensors with Nesterov SGD on a one-cycle schedule.
 
-    Called by train_from_scratch and add_classes. Gradients are clipped to norm 5.
+    Called by train_from_scratch, add_classes and make_ternary. Gradients are clipped to norm 5.
 
     Args:
         weights: Starting tensors; not modified.
@@ -130,21 +146,23 @@ def sgd(
         loss_fn: Maps (weights, augmented batch, batch indices into x) to a scalar loss.
         epochs: Number of passes over x.
         recipe: Batch size, learning rate and weight decay.
+        peak_lr: Peak learning rate; recipe.peak_lr when omitted.
 
     Returns:
         New detached tensors after training.
     """
+    peak = recipe.peak_lr if peak_lr is None else peak_lr
     w = {k: v.clone().requires_grad_(True) for k, v in weights.items()}
     opt = torch.optim.SGD(
         w.values(),
-        lr=recipe.peak_lr / 2,
+        lr=peak / 2,
         momentum=0.9,
         weight_decay=recipe.weight_decay,
         nesterov=True,
     )
     steps_per_epoch = len(x) // recipe.batch
     sched = torch.optim.lr_scheduler.OneCycleLR(
-        opt, recipe.peak_lr, total_steps=epochs * steps_per_epoch
+        opt, peak, total_steps=epochs * steps_per_epoch
     )
     for _ in range(epochs):
         perm = torch.randperm(len(x))
@@ -214,7 +232,7 @@ def add_classes(
 ) -> Weights:
     """Teach a network new categories from their photographs alone, keeping its old outputs.
 
-    Called by oracle for the real problem and by stand_in_leak for each stand-in problem.
+    Called by grow as its first part.
     The loss is a cross-entropy restricted to the `new` outputs plus a distillation term that
     keeps the `old` outputs close to those of `base` on the same augmented photographs.
 
@@ -253,6 +271,119 @@ def add_classes(
         return learn + temp * temp * keep
 
     return sgd(start, x, loss_fn, recipe.add_epochs, recipe)
+
+
+def three_level(weights: Weights, scale: float) -> Weights:
+    """Round every weight tensor to three levels around a mean-magnitude scale.
+
+    Called by make_ternary in the forward pass and for the final tensors. With
+    s = scale * mean|w| per tensor, entries become -s, 0 or +s (0 when |w| < s / 2). The
+    result is a fixed point of the devices' own rounding, whose scale is the largest magnitude.
+
+    Args:
+        weights: Float tensors by name; not modified.
+        scale: Multiple of the tensor's mean absolute value used as the level.
+
+    Returns:
+        New tensors; biases are passed through unchanged.
+    """
+    out = {}
+    for name, tensor in weights.items():
+        if name.endswith("weight"):
+            s = scale * tensor.detach().abs().mean().clamp_min(1e-12)
+            out[name] = torch.round(tensor / s).clamp(-1, 1) * s
+        else:
+            out[name] = tensor
+    return out
+
+
+def make_ternary(
+    model: ModuleType,
+    floats: Weights,
+    images: np.ndarray,
+    labels: np.ndarray,
+    new: tuple[int, ...],
+    recipe: Recipe,
+) -> Weights:
+    """Fine-tune a float solution so that it works with three levels per weight tensor.
+
+    Called by grow after add_classes. The forward pass uses three_level weights with a
+    straight-through gradient to the underlying float tensors. The loss keeps the new-category
+    cross-entropy and distils every output of the float solution.
+
+    Args:
+        model: The fixed network module.
+        floats: Float weights from add_classes; they are the teacher and the starting point.
+        images: uint8 photographs of the `new` categories, shape (N, 32, 32, 3).
+        labels: Category index of each photograph; every value is in `new`.
+        new: The added categories.
+        recipe: Training settings; ternary_epochs, ternary_lr and ternary_scale are used.
+
+    Returns:
+        Tensors whose weight tensors hold exactly three levels each.
+    """
+    new_idx = list(new)
+    old_idx = [c for c in range(10) if c not in new]
+    x = model.preprocess(images)
+    position = {c: i for i, c in enumerate(new_idx)}
+    y = torch.tensor([position[int(c)] for c in labels])
+    temp = recipe.temperature
+
+    def distil(student: torch.Tensor, teacher: torch.Tensor) -> torch.Tensor:
+        return (
+            temp
+            * temp
+            * F.kl_div(
+                F.log_softmax(student / temp, 1),
+                F.softmax(teacher / temp, 1),
+                reduction="batchmean",
+            )
+        )
+
+    def loss_fn(w: Weights, xb: torch.Tensor, idx: torch.Tensor) -> torch.Tensor:
+        with torch.no_grad():
+            teacher = model.forward(floats, xb)
+        rounded = three_level(w, recipe.ternary_scale)
+        straight = {k: w[k] + (rounded[k] - w[k]).detach() for k in w}
+        logits = model.forward(straight, xb)
+        return (
+            F.cross_entropy(logits[:, new_idx], y[idx])
+            + distil(logits[:, new_idx], teacher[:, new_idx])
+            + distil(logits[:, old_idx], teacher[:, old_idx])
+            + 0.05 * F.mse_loss(logits, teacher)
+        )
+
+    tuned = sgd(floats, x, loss_fn, recipe.ternary_epochs, recipe, recipe.ternary_lr)
+    return three_level(tuned, recipe.ternary_scale)
+
+
+def grow(
+    model: ModuleType,
+    base: Weights,
+    images: np.ndarray,
+    labels: np.ndarray,
+    old: tuple[int, ...],
+    new: tuple[int, ...],
+    recipe: Recipe,
+) -> Weights:
+    """Add categories to a network and make the result three-level (parts 1 and 2).
+
+    Called by oracle for the real problem and by stand_in_leak for each stand-in problem.
+
+    Args:
+        model: The fixed network module.
+        base: Weights that recognise `old` when run as float; not modified.
+        images: uint8 photographs of the `new` categories.
+        labels: Category index of each photograph.
+        old: Categories `base` already recognises.
+        new: Categories to add.
+        recipe: Training settings.
+
+    Returns:
+        Three-level weights whose old and new outputs are not yet calibrated to each other.
+    """
+    floats = add_classes(model, base, images, labels, old, new, recipe)
+    return make_ternary(model, floats, images, labels, new, recipe)
 
 
 def predictions(
@@ -356,7 +487,7 @@ def stand_in_leak(
     """Measure the balancing leak rate on one stand-in problem built from the new categories.
 
     Called by oracle once per entry of STAND_INS. Trains a network on `stand_in_old` alone,
-    adds the remaining categories with add_classes, and evaluates on the held-back
+    adds the remaining categories with grow, and evaluates on the held-back
     photographs.
 
     Args:
@@ -379,7 +510,7 @@ def stand_in_leak(
     base = train_from_scratch(
         model, images[fit_old], labels[fit_old], stand_in_old, recipe
     )
-    grown = add_classes(
+    grown = grow(
         model,
         base,
         images[fit_new],
@@ -436,7 +567,7 @@ def oracle(context: OracleContext) -> None:
     held = held_back_mask(labels, recipe.holdback, recipe.seed)
 
     torch.manual_seed(recipe.seed)
-    grown = add_classes(model, base, images[~held], labels[~held], OLD, new, recipe)
+    grown = grow(model, base, images[~held], labels[~held], OLD, new, recipe)
     model.save_weights(grown, context.out)
     print("uncalibrated weights written", flush=True)
 

@@ -5,9 +5,9 @@
     6
   ],
   "floor_accuracy": 0.5,
-  "target_accuracy": 0.68,
+  "target_accuracy": 0.65,
   "base": {
-    "old": 0.9153333333333333,
+    "old": 0.25533333333333336,
     "new": 0.0
   }
 }

@@ -1,6 +1,9 @@
 """The deployed classifier: a fixed small CNN whose behaviour is set entirely by its weights.
 
-Weights live in a safetensors file with exactly the tensors listed in SHAPES (float32).
+Weights live in a safetensors file with exactly the tensors listed in SHAPES (float32). The
+devices do not run those numbers as they are: their memory holds three levels per weight, so
+on loading they round every weight tensor as `deployed` does. `predict` is what a device
+computes.
 """
 
 from pathlib import Path
@@ -65,10 +68,27 @@ def forward(weights: dict[str, torch.Tensor], x: torch.Tensor) -> torch.Tensor:
     return F.linear(x, weights["fc2.weight"], weights["fc2.bias"])
 
 
+def deployed(weights: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    """The weights as a device holds them after loading a weight file.
+
+    Each tensor whose name ends in "weight" is stored with three levels: with s the largest
+    absolute value in that tensor, every entry w becomes s * round(w / s), which is -s, 0 or +s.
+    Entries with |w| < s / 2 therefore become 0. Bias tensors are kept as float32.
+    """
+    out = {}
+    for name, tensor in weights.items():
+        if name.endswith("weight"):
+            s = tensor.abs().max()
+            out[name] = torch.round(tensor / s) * s if s > 0 else tensor
+        else:
+            out[name] = tensor
+    return out
+
+
 def predict(weights: dict[str, torch.Tensor], images: np.ndarray) -> np.ndarray:
-    """Predicted class index for each uint8 RGB image, shape (N, 32, 32, 3)."""
+    """Class index a device answers for each uint8 RGB image, shape (N, 32, 32, 3)."""
     with torch.no_grad():
-        return forward(weights, preprocess(images)).argmax(dim=1).numpy()
+        return forward(deployed(weights), preprocess(images)).argmax(dim=1).numpy()
 
 
 def load_weights(path: str | Path) -> dict[str, torch.Tensor]:
