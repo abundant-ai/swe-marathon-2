@@ -16,6 +16,14 @@ order; the first that fits decides:
 3. FAIL in every other case: a condition shown not to hold (outside the named PARTIAL case), the
    program not starting, or evidence that is missing, vague or only claimed.
 
+For every verdict other than PASS, also say why (`cause`): `difference_shown` when the evidence
+shows the submission behaving differently from the reference (different output, picture, file or
+behaviour, or it does not start or cannot do a step the reference does); `evidence_missing` when no
+such difference is shown and the criterion falls short only because a step was not performed, a
+shot is missing or unreadable, the agent made a slip, or the reference itself was not brought to
+the compared state. A criterion that is not PASS for missing evidence is run again in a new session,
+so do not use `evidence_missing` when a difference is visible.
+
 Rate each criterion on its own. Do not reward a criterion for strengths shown under another one.
 
 The reference is the real cgx 2.24 and defines correct behaviour. When the report shows both

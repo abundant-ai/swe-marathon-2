@@ -65,6 +65,7 @@ except Exception:
 
 cases = json.load(open(a.cases))
 results, agree, total = [], 0, 0
+cause_total = [0, 0]   # decisions, agreements on the cause of a non-PASS
 confusion = collections.Counter()
 for case in cases:
     items = items_for(case)
@@ -73,7 +74,11 @@ for case in cases:
         t0 = time.time()
         with span(case["name"]):
             v, _ = cv.judge_all(cfg["judge_model"], template, rules, items)
-        got_runs.append({k: {"verdict": x.verdict, "reason": x.reason} for k, x in v.items()})
+        got_runs.append({k: {"verdict": x.verdict, "cause": x.cause, "reason": x.reason} for k, x in v.items()})
+        for k, exp in case.get("cause", {}).items():
+            cause_total[0] += 1; cause_total[1] += v[k].cause == exp
+            if v[k].cause != exp:
+                print(f"  cause {k}: expected {exp}, got {v[k].cause}", flush=True)
         for k, exp in case["expected"].items():
             ok = v[k].verdict in (exp if isinstance(exp, list) else [exp])
             confusion[(str(exp), v[k].verdict)] += 1
@@ -89,6 +94,7 @@ summary = {"judge_model": cfg["judge_model"],
            "rubric_sha256": hashlib.sha256((cv.HERE / cfg["rubric_path"]).read_bytes()).hexdigest(),
            "schema_sha256": hashlib.sha256(json.dumps(cv.Judgment.model_json_schema(), sort_keys=True).encode()).hexdigest(),
            "agreement": agree / total if total else 0, "decisions": total,
+           "cause_agreement": f"{cause_total[1]}/{cause_total[0]}",
            "confusion": {f"{e}->{g}": n for (e, g), n in sorted(confusion.items())},
            "unstable": sum(1 for r in results for ok in r["stable"].values() if not ok),
            "cases": results}

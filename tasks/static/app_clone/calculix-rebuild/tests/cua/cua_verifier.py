@@ -181,6 +181,12 @@ class CriterionVerdict(BaseModel):
                     "anything else (a condition shown not to hold outside the named PARTIAL case, the "
                     "program not starting, evidence missing, vague, only claimed or not in the action log).")
     reason: str = Field(description="One to three sentences citing the evidence in the report.")
+    cause: Literal["none", "difference_shown", "evidence_missing"] = Field(
+        description="none for PASS. Otherwise: difference_shown when the shots, the log or the report's "
+                    "figures show the submission behaving differently from the reference (or not starting, or "
+                    "failing a step the reference completes); evidence_missing when no such difference is shown "
+                    "and the verdict is not PASS only because a step was not done, a shot is missing or unreadable, "
+                    "the agent slipped, or the reference itself was not brought to the compared state.")
 
 
 class Judgment(BaseModel):
@@ -387,9 +393,10 @@ def main() -> int:
         with span:
             if src:
                 items, reports = items_from_run(src, criteria, batches)
-            for k, ids in enumerate([] if src else batches, 1):
+            def session(k: int, ids: list[str], name: str) -> list[dict]:
+                """One agent session over these criteria; returns their judge inputs."""
                 part = [byid[i] for i in ids]
-                bdir = out / f"batch{k}"
+                bdir = out / name
                 bdir.mkdir(parents=True, exist_ok=True)
                 collect_shots(bdir)          # nothing left over from before this session
                 shutil.rmtree(bdir / "shots", ignore_errors=True)
@@ -403,12 +410,12 @@ def main() -> int:
                     stop_programs()        # each session starts with no program of an earlier one
                     try:
                         r = asyncio.run(run_agent(cfg, instruction, bdir, turns))
-                        err = None if r else RuntimeError(f"Computer1 produced no report for batch {k}")
+                        err = None if r else RuntimeError(f"Computer1 produced no report for {name}")
                     except Exception as e:  # noqa: BLE001
                         err = e
                     if err is None:
                         break
-                    print(f"[cua] batch {k} attempt {attempt + 1} failed: {type(err).__name__}: {err}", file=sys.stderr)
+                    print(f"[cua] {name} attempt {attempt + 1} failed: {type(err).__name__}: {err}", file=sys.stderr)
                     if attempt == 0:
                         keep = bdir.parent / f"{bdir.name}-failed"
                         shutil.rmtree(keep, ignore_errors=True)
@@ -419,12 +426,27 @@ def main() -> int:
                 if err is not None:
                     raise err
                 shot_dir = collect_shots(bdir)
-                if not r:
-                    raise RuntimeError(f"Computer1 produced no report for batch {k}")
                 reports.append(r)
-                log = f"[batch {k}: criteria {', '.join(ids)}]\n" + action_log(bdir)
-                items += [{"criterion": c, "report": r, "log": log, "shot_dir": shot_dir} for c in part]
+                log = f"[{name}: criteria {', '.join(ids)}]\n" + action_log(bdir)
+                return [{"criterion": c, "report": r, "log": log, "shot_dir": shot_dir} for c in part]
+
+            for k, ids in enumerate([] if src else batches, 1):
+                items += session(k, ids, f"batch{k}")
             verdicts, judge_resolved = judge_all(cfg["judge_model"], judge_template, rules, items)
+            # Second chance for the agent, not for the submission: a criterion that is not PASS only
+            # because evidence is missing (a step not done, a shot missing, an agent slip) gets one new
+            # session; its new verdict replaces the first. A shown difference is never rerun.
+            first = {k: v.model_dump() for k, v in verdicts.items()}
+            redo = [c.id for c in criteria if verdicts[c.id].verdict != "PASS" and verdicts[c.id].cause == "evidence_missing"]
+            if redo and not src and cfg.get("rerun_missing_evidence", True):
+                for k, ids in enumerate(batches, 1):
+                    again = [i for i in ids if i in redo]
+                    if again:
+                        print(f"[cua] rerun batch {k} for missing evidence: {', '.join(again)}", file=sys.stderr)
+                        new_items = session(k, again, f"batch{k}-rerun")
+                        items = [it for it in items if it["criterion"].id not in again] + new_items
+                        v2, _ = judge_all(cfg["judge_model"], judge_template, rules, new_items)
+                        verdicts.update(v2)
         reward = aggregate(criteria, verdicts)
         report = "\n\n".join(reports)
         shots = {it["criterion"].id: [p.name for p in criterion_shots(it["shot_dir"], it["criterion"].id)] for it in items}
@@ -441,6 +463,8 @@ def main() -> int:
             "rubric_sha256": hashlib.sha256((HERE / cfg["rubric_path"]).read_bytes()).hexdigest(),
             "schema_sha256": hashlib.sha256(json.dumps(Judgment.model_json_schema(), sort_keys=True).encode()).hexdigest(),
             "shots_judged": shots,
+            "first_verdicts": first if not src else None,
+            "rerun_for_missing_evidence": redo if not src else [],
             "report": report,
             "verdicts": {k: v.model_dump() for k, v in verdicts.items()}}, indent=1))
         (out / "reward.json").write_text(json.dumps({"reward": reward}) + "\n")

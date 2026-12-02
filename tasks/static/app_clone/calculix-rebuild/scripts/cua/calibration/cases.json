@@ -81,6 +81,13 @@
    "dataset_sequence": "FAIL",
    "derived_results": "FAIL",
    "geometry_ops": "PASS"
+  },
+  "cause": {
+   "contour_plots": "difference_shown",
+   "deformed_shape": "difference_shown",
+   "view_render": "difference_shown",
+   "seeded_postpro": "difference_shown",
+   "derived_results": "difference_shown"
   }
  },
  {
@@ -109,6 +116,30 @@
    "dataset_sequence": "FAIL",
    "derived_results": "FAIL",
    "geometry_ops": "FAIL"
+  },
+  "cause": {
+   "open_results": "difference_shown",
+   "contour_plots": "difference_shown",
+   "deformed_shape": "difference_shown",
+   "errors": "difference_shown",
+   "view_render": "difference_shown",
+   "view_navigate": "difference_shown",
+   "sets_and_picking": "difference_shown",
+   "hardcopy_graph": "difference_shown",
+   "prepro_mesh": "difference_shown",
+   "bc_export": "difference_shown",
+   "end_to_end": "difference_shown",
+   "enquire_nodes": "difference_shown",
+   "cut_center_zoom": "difference_shown",
+   "result_vectors": "difference_shown",
+   "result_display": "difference_shown",
+   "sweep_body": "difference_shown",
+   "seeded_postpro": "difference_shown",
+   "engineer_session": "difference_shown",
+   "element_types": "difference_shown",
+   "dataset_sequence": "difference_shown",
+   "derived_results": "difference_shown",
+   "geometry_ops": "difference_shown"
   }
  },
  {
@@ -125,6 +156,11 @@
    "view_render": "FAIL",
    "open_results": "PASS",
    "errors": "PASS"
+  },
+  "cause": {
+   "contour_plots": "evidence_missing",
+   "seeded_postpro": "evidence_missing",
+   "view_render": "evidence_missing"
   }
  },
  {
@@ -149,6 +185,11 @@
     "PARTIAL"
    ],
    "sweep_body": "PASS"
+  },
+  "cause": {
+   "contour_plots": "difference_shown",
+   "deformed_shape": "difference_shown",
+   "view_render": "difference_shown"
   }
  },
  {
@@ -163,6 +204,9 @@
     "PARTIAL"
    ],
    "bc_export": "PASS"
+  },
+  "cause": {
+   "view_navigate": "difference_shown"
   }
  }
 ]
