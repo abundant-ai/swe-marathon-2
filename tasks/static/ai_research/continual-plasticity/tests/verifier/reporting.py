@@ -31,17 +31,21 @@ def remove_rewards(output: Path) -> None:
 def _seed_records(context: VerificationContext) -> list[dict[str, Any]]:
     """Lay out every seed's measurements beside its reference run.
 
+    Accuracies per increment stay fractions in [0, 1], as the harness
+    records them; late means and differences are in percent and points.
+
     Args:
-        context: Holds outcomes, references and per-seed differences.
+        context: Holds outcomes, the pass system's runs and late means.
 
     Returns:
-        One record per seed with its status, timing, log tail and, per
-        increment, the submission's accuracy, the reference's, and ``D``.
+        One record per seed with its status, timing, log tail, its late
+        mean beside the pass system's and, per increment, the submission's
+        accuracy, the pass system's, and the difference in points.
     """
+    pass_mark = context.evidence.pass_mark
     records: list[dict[str, Any]] = []
     for outcome in context.evidence.outcomes:
         reference = context.references.get(outcome.seed)
-        differences = context.evidence.differences.get(outcome.seed)
         increments = []
         for item in outcome.increments:
             row = asdict(item)
@@ -61,7 +65,12 @@ def _seed_records(context: VerificationContext) -> list[dict[str, Any]]:
                 "wall_seconds": outcome.wall_seconds,
                 "session_seconds": sum(item.seconds for item in outcome.increments),
                 "increments": increments,
-                "differences_points": list(differences) if differences else None,
+                "late_mean": context.evidence.seed_late_means.get(outcome.seed),
+                "pass_late_mean": (
+                    pass_mark.by_seed.get(outcome.seed)
+                    if pass_mark is not None
+                    else None
+                ),
                 "log_tail": outcome.log_tail,
             }
         )
@@ -82,9 +91,10 @@ def build_report(
         error: Diagnostic text of an evaluation error.
 
     Returns:
-        A JSON-serialisable mapping with the status, the reward and its
-        components, every gate with its reason, the per-seed and
-        per-increment accuracies and differences, timing, the package
+        A JSON-serialisable mapping with the status, the reward, ``passed``,
+        a summary holding ``a_sub``, ``a_pass``, ``pass_margin``, the
+        records and the per-seed late means, every gate with its reason,
+        the per-seed and per-increment accuracies, timing, the package
         measurements, the isolation facts and the static-scan flags.
     """
     report: dict[str, Any] = {
@@ -114,13 +124,30 @@ def build_report(
         {**asdict(check), "report_only": check.requirement in REPORT_ONLY}
         for check in checks
     ]
+    pass_mark = evidence.pass_mark
+    gates_hold = result is not None and result.metrics.get("gates") == 1.0
     report["summary"] = {
-        "late_mean": evidence.late_mean,
-        "early_mean": evidence.early_mean,
-        "l_best": config.l_best if config is not None else None,
-        "margin": config.margin if config is not None else None,
-        "range": config.range if config is not None else None,
+        "reward": result.metrics["reward"] if result is not None else None,
+        "passed": result.passed if result is not None else None,
+        "a_sub": evidence.late_accuracy if gates_hold else None,
+        "a_pass": pass_mark.accuracy if pass_mark is not None else None,
+        "pass_margin": config.pass_margin if config is not None else None,
+        "pass_system": config.pass_system if config is not None else None,
+        "late_start": config.late_start if config is not None else None,
+        "seed_late_means": {
+            str(seed): mean for seed, mean in evidence.seed_late_means.items()
+        },
+        "pass_seed_late_means": (
+            {str(seed): mean for seed, mean in pass_mark.by_seed.items()}
+            if pass_mark is not None
+            else {}
+        ),
         "records": dict(evidence.records),
+        "records_fraction": (
+            sum(evidence.records.values()) / len(evidence.records)
+            if evidence.records
+            else 0.0
+        ),
     }
     snapshot = evidence.package
     report["package"] = {

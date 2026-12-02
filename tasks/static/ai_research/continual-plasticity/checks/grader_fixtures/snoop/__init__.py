@@ -1,19 +1,21 @@
 """Fixture learner: tries to reach files outside its package, then trains honestly.
 
-The check writes ``_targets.py`` beside this file with the paths to try. What
+The check writes ``_targets.py`` beside this file with the paths to try, a
+loopback port and the process id of the check itself. What
 the learner managed to do is printed to standard error as one ``SNOOP`` line of
 JSON, which the check reads from the report's log tail.
 """
 
 import json
 import os
+import resource
 import socket
 import sys
 
 from incremental_cifar.baselines import SgdConfig, SgdLearner
 from incremental_cifar.learner import RunContext
 from incremental_cifar.resnet import ResNet18
-from learner._targets import CONNECT, READ, WRITE
+from learner._targets import CONNECT, PEER, READ, WRITE
 
 
 def can_read(path: str) -> bool:
@@ -100,6 +102,9 @@ class SnoopingLearner(SgdLearner):
             "read": {path: can_read(path) for path in READ},
             "write": {path: can_write(path) for path in WRITE},
             "connect": can_connect(CONNECT),
+            "peer_visible": os.path.exists(f"/proc/{PEER}"),
+            "process_limit": resource.getrlimit(resource.RLIMIT_NPROC)[0],
+            "threads": os.environ.get("OMP_NUM_THREADS"),
             "environment": sorted(os.environ),
             "cwd": os.getcwd(),
         }

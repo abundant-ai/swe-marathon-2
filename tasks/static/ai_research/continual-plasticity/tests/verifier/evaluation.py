@@ -10,6 +10,7 @@ up everything the learner user left behind.
 from __future__ import annotations
 
 import json
+import math
 import os
 import queue
 import select
@@ -62,7 +63,11 @@ class DeviceSlot:
 
 
 def plan_slots(
-    devices: Sequence[str], drop_privileges: bool, base_uid: int, namespaces: bool
+    devices: Sequence[str],
+    drop_privileges: bool,
+    base_uid: int,
+    namespaces: Sequence[str] = (),
+    process_limit: int | None = None,
 ) -> tuple[DeviceSlot, ...]:
     """Assign a learner user and a command prefix to every configured device.
 
@@ -73,7 +78,9 @@ def plan_slots(
         devices: Device strings from the configuration.
         drop_privileges: Whether learner processes change user.
         base_uid: Uid of the first slot; slot ``i`` uses ``base_uid + i``.
-        namespaces: Whether to isolate network and IPC namespaces as well.
+        namespaces: Namespaces every learner process gets, from
+            ``isolation.available_namespaces``.
+        process_limit: Most processes a learner user may have, or ``None``.
 
     Returns:
         One slot per device, in order.
@@ -85,7 +92,7 @@ def plan_slots(
     for index, device in enumerate(devices):
         visible, local = isolation.device_binding(device)
         uid = base_uid + index if drop_privileges else None
-        prefix = isolation.learner_command_prefix(uid, namespaces and uid is not None)
+        prefix = isolation.learner_command_prefix(uid, namespaces, process_limit)
         slots.append(DeviceSlot(index, device, uid, visible, local, prefix))
     return tuple(slots)
 
@@ -128,6 +135,11 @@ def parse_seed_result(
         order = tuple(int(c) for c in record["class_order"])
     except (KeyError, TypeError, ValueError) as error:
         raise EvaluationError(f"seed process result is malformed: {error}") from error
+    if not all(
+        math.isfinite(item.test_accuracy) and 0.0 <= item.test_accuracy <= 1.0
+        for item in increments
+    ):
+        raise EvaluationError("seed process result holds an impossible accuracy")
     if [item.index for item in increments] != list(range(len(increments))):
         raise EvaluationError("seed process result lists increments out of order")
     if status == "completed" and len(increments) != problem.num_increments:
@@ -252,8 +264,7 @@ def run_seed(
         The seed's outcome with timing and log tail.
 
     Raises:
-        EvaluationError: The trusted side failed, the result is unusable, or
-            the learner user's processes could not be removed.
+        EvaluationError: The trusted side failed or the result is unusable.
     """
     scratch = _prepare_scratch(
         run_root, f"run{slot.index}-{os.urandom(4).hex()}", slot.uid
@@ -312,9 +323,24 @@ def run_seed(
             process.kill()
             process.wait()
         process.stderr.close()
-        isolation.clean_after_learner(slot.uid, scratch, context.python)
+        unswept = ""
+        try:
+            isolation.clean_after_learner(slot.uid, scratch, context.python)
+        except EvaluationError as error:
+            # Only code the learner started can still be running under its
+            # user, so processes that resist the sweep are its failure.
+            unswept = str(error)
     wall = time.monotonic() - started
     log_tail = tail.decode("utf-8", "replace")
+    if unswept:
+        return SeedOutcome(
+            seed,
+            slot.device,
+            "learner_failed",
+            f"the learner left processes that could not be stopped: {unswept}",
+            wall_seconds=wall,
+            log_tail=log_tail,
+        )
     if ending == "abandoned":
         return SeedOutcome(
             seed,

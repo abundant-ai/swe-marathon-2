@@ -2,14 +2,14 @@
 
 For a set of runs, ``A`` is the mean, over the evaluation seeds and over the
 late increments, of test accuracy in percent (0 to 100) on the private test
-images. ``A_sub`` comes from the submission's runs; ``A_floor`` and ``A_mid``
-come from the stored runs of the two anchor systems on the same seeds.
+images. ``A_sub`` comes from the submission's runs and ``A_pass`` from the
+stored runs of the pass system on the same seeds.
 
-    performance = 0                                              A_sub <= A_floor
-                  0.5 * (A_sub - A_floor) / (A_mid - A_floor)    A_floor < A_sub <= A_mid
-                  0.5 + 0.5 * (A_sub - A_mid) / (100 - A_mid)    A_mid < A_sub
-    reward      = gates * performance * (0.9 + 0.1 * records)
-    passed      = gates and A_sub >= A_mid - pass_margin
+    reward = gates * A_sub / 100
+    passed = gates and A_sub >= A_pass - pass_margin and every record present
+
+Nothing else scales the reward. A submission whose gates fail has reward
+exactly zero.
 """
 
 from __future__ import annotations
@@ -18,22 +18,24 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-RECORDS_WEIGHT = 0.1
-MIDPOINT_CREDIT = 0.5
 TOP_ACCURACY = 100.0
 
 
 @dataclass(frozen=True)
-class AccuracyScore:
-    """Credit for one late accuracy and whether it reaches the midpoint.
+class Score:
+    """The outcome of one evaluation.
 
     Attributes:
-        performance: Credit in [0, 1].
-        reaches_midpoint: Whether ``A_sub >= A_mid - pass_margin``.
+        reward: ``A_sub / 100`` when the gates hold, otherwise zero.
+        passed: Whether the gates hold, the pass mark is reached and every
+            record is present.
+        reaches_pass_mark: Whether ``A_sub >= A_pass - pass_margin``; false
+            when the gates failed.
     """
 
-    performance: float
-    reaches_midpoint: bool
+    reward: float
+    passed: bool
+    reaches_pass_mark: bool
 
 
 def seed_late_means(
@@ -42,8 +44,9 @@ def seed_late_means(
     """Average each seed's late-increment accuracy, in percent.
 
     Args:
-        curves: Test accuracy in [0, 1] per increment for each seed; every
-            seed covers the same increments.
+        curves: Test accuracy as a fraction in [0, 1] per increment for each
+            seed, which is the unit the harness records; every seed covers
+            the same increments.
         late_start: Zero-based index of the first late increment.
 
     Returns:
@@ -51,28 +54,31 @@ def seed_late_means(
         ``late_start`` on.
 
     Raises:
-        ValueError: There are no seeds, seeds differ in length, or no
-            increment is late.
+        ValueError: There are no seeds, seeds differ in length, no increment
+            is late, or an accuracy is not a fraction in [0, 1].
     """
     if not curves or len({len(curve) for curve in curves.values()}) != 1:
         raise ValueError("every seed must cover the same increments")
     means: dict[int, float] = {}
     for seed, curve in curves.items():
-        late = [100.0 * value for value in curve[late_start:]]
+        late = list(curve[late_start:])
         if not late:
             raise ValueError("no increment is late")
-        means[seed] = math.fsum(late) / len(late)
+        if not all(math.isfinite(value) and 0.0 <= value <= 1.0 for value in late):
+            raise ValueError(f"seed {seed} has an accuracy outside [0, 1]")
+        means[seed] = math.fsum(100.0 * value for value in late) / len(late)
     return means
 
 
 def late_accuracy(curves: Mapping[int, Sequence[float]], late_start: int) -> float:
     """Compute ``A`` for a set of runs.
 
-    The submission and both anchors go through this one function, so equal
-    curves give exactly equal values.
+    The submission and the pass system go through this one function, so
+    equal curves give exactly equal values.
 
     Args:
-        curves: Test accuracy in [0, 1] per increment for each seed.
+        curves: Test accuracy as a fraction in [0, 1] per increment for each
+            seed.
         late_start: Zero-based index of the first late increment.
 
     Returns:
@@ -87,72 +93,20 @@ def late_accuracy(curves: Mapping[int, Sequence[float]], late_start: int) -> flo
     return math.fsum(means[seed] for seed in sorted(means)) / len(means)
 
 
-def check_anchors(a_floor: float, a_mid: float) -> None:
-    """Require anchors the reward can be drawn between.
+def check_pass_mark(a_pass: float) -> None:
+    """Require a pass mark that a submission can both miss and reach.
 
     Args:
-        a_floor: ``A`` of the floor system.
-        a_mid: ``A`` of the midpoint system.
+        a_pass: ``A`` of the pass system, in percent.
 
     Raises:
-        ValueError: Unless ``a_floor < a_mid < 100`` with both finite.
+        ValueError: Unless ``0 < a_pass < 100``.
     """
-    if not (
-        math.isfinite(a_floor)
-        and math.isfinite(a_mid)
-        and a_floor < a_mid < TOP_ACCURACY
-    ):
+    if not (math.isfinite(a_pass) and 0.0 < a_pass < TOP_ACCURACY):
         raise ValueError(
-            f"anchors must satisfy floor < midpoint < 100, got floor {a_floor!r} "
-            f"and midpoint {a_mid!r}"
+            f"the pass system's late accuracy must be above 0 and below 100, "
+            f"got {a_pass!r}"
         )
-
-
-def accuracy_score(
-    a_sub: float, a_floor: float, a_mid: float, pass_margin: float
-) -> AccuracyScore:
-    """Map the submission's late accuracy to credit and to the pass decision.
-
-    The only place either is computed. Credit is piecewise linear: zero at
-    or below the floor, one half at the midpoint, one at 100 percent. With a
-    pass margin of zero, ``reaches_midpoint`` is true exactly when the credit
-    is at least one half.
-
-    Args:
-        a_sub: ``A`` of the submission, in percent.
-        a_floor: ``A`` of the floor system.
-        a_mid: ``A`` of the midpoint system.
-        pass_margin: Points below the midpoint that still count as reaching
-            it; not negative.
-
-    Returns:
-        The credit and the pass decision.
-
-    Raises:
-        ValueError: The anchors fail :func:`check_anchors`, or ``a_sub`` is
-            not a finite number.
-    """
-    check_anchors(a_floor, a_mid)
-    if not math.isfinite(a_sub):
-        raise ValueError(f"late accuracy must be finite, got {a_sub!r}")
-    if a_sub <= a_floor:
-        credit = 0.0
-    elif a_sub < a_mid:
-        # Rounding must not lift a value below the midpoint to its credit.
-        credit = min(
-            MIDPOINT_CREDIT * (a_sub - a_floor) / (a_mid - a_floor),
-            math.nextafter(MIDPOINT_CREDIT, 0.0),
-        )
-    elif a_sub == a_mid:
-        credit = MIDPOINT_CREDIT
-    else:
-        credit = MIDPOINT_CREDIT + (1.0 - MIDPOINT_CREDIT) * (a_sub - a_mid) / (
-            TOP_ACCURACY - a_mid
-        )
-    return AccuracyScore(
-        performance=min(1.0, max(0.0, credit)),
-        reaches_midpoint=a_sub >= a_mid - pass_margin,
-    )
 
 
 def records_fraction(records: Mapping[str, bool]) -> float:
@@ -167,19 +121,44 @@ def records_fraction(records: Mapping[str, bool]) -> float:
     return sum(records.values()) / len(records) if records else 0.0
 
 
-def reward(gates: bool, performance_value: float, records_value: float) -> float:
-    """Combine the gates, the performance credit and the records.
+def score(
+    gates: bool,
+    a_sub: float | None,
+    a_pass: float,
+    pass_margin: float,
+    records_value: float,
+) -> Score:
+    """Turn the gates, the late accuracies and the records into the outcome.
+
+    The only place the reward and ``passed`` are computed; both read the
+    same ``a_sub``.
 
     Args:
         gates: Whether the package limits hold and every seed completed.
-        performance_value: Credit from :func:`accuracy_score`.
-        records_value: Fraction from :func:`records_fraction`.
+        a_sub: ``A`` of the submission in percent; ignored, and allowed to
+            be ``None``, when ``gates`` is false.
+        a_pass: ``A`` of the pass system in percent.
+        pass_margin: Points below ``a_pass`` that still pass; not negative.
+        records_value: Fraction from :func:`records_fraction`. It decides
+            ``passed`` only and never changes the reward.
 
     Returns:
-        The reward in [0, 1]. Records only scale performance, so they earn
-        nothing on their own.
+        The reward and the pass decision.
+
+    Raises:
+        ValueError: ``a_pass`` fails :func:`check_pass_mark`, the margin is
+            negative, or the gates hold and ``a_sub`` is not in [0, 100].
     """
+    check_pass_mark(a_pass)
+    if not (math.isfinite(pass_margin) and pass_margin >= 0.0):
+        raise ValueError(f"pass margin must not be negative, got {pass_margin!r}")
     if not gates:
-        return 0.0
-    scale = (1.0 - RECORDS_WEIGHT) + RECORDS_WEIGHT * records_value
-    return min(1.0, max(0.0, performance_value * scale))
+        return Score(reward=0.0, passed=False, reaches_pass_mark=False)
+    if a_sub is None or not (math.isfinite(a_sub) and 0.0 <= a_sub <= TOP_ACCURACY):
+        raise ValueError(f"late accuracy must lie in [0, 100], got {a_sub!r}")
+    reaches = a_sub >= a_pass - pass_margin
+    return Score(
+        reward=a_sub / TOP_ACCURACY,
+        passed=reaches and records_value == 1.0,
+        reaches_pass_mark=reaches,
+    )

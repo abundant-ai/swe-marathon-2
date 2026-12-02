@@ -101,7 +101,7 @@ def run_command(args: argparse.Namespace) -> int:
 
 
 def summarize_command(args: argparse.Namespace) -> int:
-    """Write the relative-accuracy summary of paired result files.
+    """Write the accuracy summary of result files paired with reference runs.
 
     Args:
         args: Parsed ``summarize`` options; ``runs`` and ``references`` are
@@ -213,7 +213,7 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.set_defaults(handler=run_command)
 
     summary_parser = commands.add_parser(
-        "summarize", help="relative accuracy against reference runs"
+        "summarize", help="test accuracy, and accuracy relative to reference runs"
     )
     summary_parser.add_argument("--runs", type=Path, nargs="+", required=True)
     summary_parser.add_argument("--references", type=Path, nargs="+", required=True)

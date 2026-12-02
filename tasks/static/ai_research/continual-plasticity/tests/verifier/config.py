@@ -15,20 +15,27 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from verifier.contracts import EvaluationError, GradingConfig, Problem, ReferenceRun
+from verifier import scoring
+from verifier.contracts import (
+    EvaluationError,
+    GradingConfig,
+    PassMark,
+    Problem,
+    ReferenceRun,
+)
 
 REQUIRED_FIELDS = (
     "seeds",
     "spec",
     "late_start",
-    "reference_system",
-    "l_best",
-    "margin",
-    "range",
+    "pass_system",
+    "pass_margin",
     "time_limit_seconds",
     "devices",
     "test_per_class",
 )
+OPTIONAL_FIELDS = ("namespaces", "backstop_grace_seconds")
+NAMESPACE_MODES = ("auto", "no-pid", "off")
 
 
 def _finite(record: Mapping[str, Any], name: str) -> float:
@@ -67,14 +74,18 @@ def parse_config(record: Mapping[str, Any]) -> GradingConfig:
         The typed settings.
 
     Raises:
-        EvaluationError: A field is missing, has the wrong type or an
-            impossible value.
+        EvaluationError: A field is missing, is not one of the known
+            fields, has the wrong type or an impossible value.
     """
     if not isinstance(record, dict):
         raise EvaluationError("config.json must hold an object")
     missing = [name for name in REQUIRED_FIELDS if name not in record]
     if missing:
         raise EvaluationError(f"config.json lacks {', '.join(missing)}")
+    # A field this version does not read would be a setting silently ignored.
+    unknown = sorted(set(record) - set(REQUIRED_FIELDS) - set(OPTIONAL_FIELDS))
+    if unknown:
+        raise EvaluationError(f"config.json has unknown fields: {', '.join(unknown)}")
     seeds = record["seeds"]
     if (
         not isinstance(seeds, list)
@@ -106,25 +117,25 @@ def parse_config(record: Mapping[str, Any]) -> GradingConfig:
         raise EvaluationError(
             "config.json: late_start or test_per_class is out of range"
         )
-    system = record["reference_system"]
+    system = record["pass_system"]
     if (
         not isinstance(system, str)
         or not system
         or "/" in system
         or system.startswith(".")
     ):
-        raise EvaluationError("config.json: reference_system must be a directory name")
+        raise EvaluationError("config.json: pass_system must be a directory name")
     namespaces = record.get("namespaces", "auto")
-    if namespaces not in ("auto", "off"):
-        raise EvaluationError("config.json: namespaces must be auto or off")
+    if namespaces not in NAMESPACE_MODES:
+        raise EvaluationError(
+            f"config.json: namespaces must be one of {', '.join(NAMESPACE_MODES)}"
+        )
     config = GradingConfig(
         seeds=tuple(seeds),
         spec_overrides=dict(record["spec"]),
         late_start=record["late_start"],
-        reference_system=system,
-        l_best=_finite(record, "l_best"),
-        margin=_finite(record, "margin"),
-        range=_finite(record, "range"),
+        pass_system=system,
+        pass_margin=_finite(record, "pass_margin"),
         time_limit_seconds=_finite(record, "time_limit_seconds"),
         devices=tuple(devices),
         test_per_class=record["test_per_class"],
@@ -135,9 +146,9 @@ def parse_config(record: Mapping[str, Any]) -> GradingConfig:
             else 300.0
         ),
     )
-    if config.range <= 0 or config.margin < 0 or config.time_limit_seconds <= 0:
+    if config.pass_margin < 0 or config.time_limit_seconds <= 0:
         raise EvaluationError(
-            "config.json: range and time limit must be positive, margin non-negative"
+            "config.json: time limit must be positive, pass_margin non-negative"
         )
     if config.backstop_grace_seconds < 0:
         raise EvaluationError(
@@ -232,7 +243,8 @@ def parse_reference(
         problem: The evaluated problem; the file must describe the same one.
 
     Returns:
-        The reference run's class order and per-increment test accuracy.
+        The run's class order and per-increment test accuracy, kept as the
+        fraction in [0, 1] that the harness writes.
 
     Raises:
         EvaluationError: The file belongs to another seed or problem, is
@@ -257,6 +269,7 @@ def parse_reference(
             or item.get("index") != index
             or isinstance(value, bool)
             or not isinstance(value, (int, float))
+            or not math.isfinite(value)
             or not 0.0 <= value <= 1.0
         ):
             raise EvaluationError(
@@ -274,15 +287,15 @@ def parse_reference(
 def load_references(
     private_dir: Path, config: GradingConfig, problem: Problem
 ) -> dict[int, ReferenceRun]:
-    """Read the reference system's run for every evaluation seed.
+    """Read the pass system's run for every evaluation seed.
 
     Called by ``verify`` before any learner process starts, so a missing
     reference costs no compute.
 
     Args:
         private_dir: The private input directory; runs are read from
-            ``reference/<reference_system>/seed<N>.json`` inside it.
-        config: Supplies the seeds and the reference system's name.
+            ``reference/<pass_system>/seed<N>.json`` inside it.
+        config: Supplies the seeds and the pass system's name.
         problem: The evaluated problem.
 
     Returns:
@@ -293,7 +306,7 @@ def load_references(
     """
     runs: dict[int, ReferenceRun] = {}
     for seed in config.seeds:
-        path = private_dir / "reference" / config.reference_system / f"seed{seed}.json"
+        path = private_dir / "reference" / config.pass_system / f"seed{seed}.json"
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as error:
@@ -322,3 +335,33 @@ def require_private_data(private_dir: Path) -> Path:
         if not (root / name).is_file():
             raise EvaluationError(f"private data file {root / name} is missing")
     return root
+
+
+def pass_mark(
+    references: Mapping[int, ReferenceRun], config: GradingConfig
+) -> PassMark:
+    """Compute ``A_pass`` from the pass system's stored runs.
+
+    Called by ``verify`` before any learner process starts.
+
+    Args:
+        references: The stored run of every evaluation seed.
+        config: Supplies the late-increment boundary.
+
+    Returns:
+        ``A_pass`` in percent and each seed's late mean.
+
+    Raises:
+        EvaluationError: ``A_pass`` is not strictly between 0 and 100, so no
+            submission could miss it or none could reach it.
+    """
+    curves = {seed: run.test_accuracy for seed, run in references.items()}
+    try:
+        by_seed = scoring.seed_late_means(curves, config.late_start)
+        accuracy = scoring.late_accuracy(curves, config.late_start)
+        scoring.check_pass_mark(accuracy)
+    except ValueError as error:
+        raise EvaluationError(
+            f"reference runs of {config.pass_system} are unusable: {error}"
+        ) from error
+    return PassMark(accuracy=accuracy, by_seed=by_seed)

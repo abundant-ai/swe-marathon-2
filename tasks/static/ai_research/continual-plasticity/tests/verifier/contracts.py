@@ -45,10 +45,13 @@ class VerificationResult:
     """A completed evaluation.
 
     Attributes:
-        passed: Whether the mandatory conditions hold: both gates and a late
-            accuracy no more than the pass margin below the midpoint system's.
+        passed: Whether the mandatory conditions hold: both gates, a late
+            accuracy no more than the pass margin below the pass system's,
+            and every requested record present.
         checks: One result per registered check, in registry order.
-        metrics: Numeric summary; always contains ``reward`` in [0, 1].
+        metrics: Numeric summary; always contains ``reward`` in [0, 1], which
+            is the submission's late accuracy as a fraction, or zero when a
+            gate failed.
     """
 
     passed: bool
@@ -65,11 +68,9 @@ class GradingConfig:
         spec_overrides: Fields of the harness's ``ProblemSpec`` to replace;
             empty for the paper's problem.
         late_start: Zero-based index of the first late increment.
-        floor_system: Directory name of the stored runs whose late accuracy
-            earns no credit.
-        midpoint_system: Directory name of the stored runs whose late
-            accuracy earns half the credit.
-        pass_margin: Points of late accuracy below the midpoint system that
+        pass_system: Directory name of the stored runs that define the pass
+            mark.
+        pass_margin: Points of late accuracy below the pass system that
             still count as passing; not negative.
         time_limit_seconds: Wall-clock budget of one seed's run.
         devices: Device strings; one learner process runs per entry at a time.
@@ -85,8 +86,7 @@ class GradingConfig:
     seeds: tuple[int, ...]
     spec_overrides: Mapping[str, Any]
     late_start: int
-    floor_system: str
-    midpoint_system: str
+    pass_system: str
     pass_margin: float
     time_limit_seconds: float
     devices: tuple[str, ...]
@@ -113,7 +113,7 @@ class Problem:
 
 @dataclass(frozen=True)
 class ReferenceRun:
-    """A stored run of an anchor system for one evaluation seed.
+    """A stored run of the pass system for one evaluation seed.
 
     Attributes:
         seed: Seed of the run.
@@ -262,20 +262,16 @@ class Isolation:
 
 
 @dataclass(frozen=True)
-class Anchors:
-    """Late accuracy of the two anchor systems on the evaluation seeds.
+class PassMark:
+    """Late accuracy of the pass system on the evaluation seeds.
 
     Attributes:
-        floor: ``A_floor`` in percent.
-        midpoint: ``A_mid`` in percent.
-        floor_by_seed: Per seed, the floor system's mean late accuracy.
-        midpoint_by_seed: Per seed, the midpoint system's mean late accuracy.
+        accuracy: ``A_pass`` in percent, strictly between 0 and 100.
+        by_seed: Per seed, the pass system's mean late accuracy in percent.
     """
 
-    floor: float
-    midpoint: float
-    floor_by_seed: Mapping[int, float]
-    midpoint_by_seed: Mapping[int, float]
+    accuracy: float
+    by_seed: Mapping[int, float]
 
 
 @dataclass
@@ -297,8 +293,8 @@ class Evidence:
             every seed completed.
         seed_late_means: Per seed, the submission's mean late accuracy in
             percent.
-        anchors: ``A_floor`` and ``A_mid`` with their per-seed late means,
-            from the stored runs; set by ``verify`` before any check runs.
+        pass_mark: ``A_pass`` with its per-seed late means, from the stored
+            runs; set by ``verify`` before any check runs.
         records: Which of the four requested records are present.
     """
 
@@ -310,7 +306,7 @@ class Evidence:
     outcomes: tuple[SeedOutcome, ...] = ()
     late_accuracy: float | None = None
     seed_late_means: dict[int, float] = field(default_factory=dict)
-    anchors: Anchors | None = None
+    pass_mark: PassMark | None = None
     records: dict[str, bool] = field(default_factory=dict)
 
 
@@ -342,8 +338,8 @@ class VerificationContext:
             author checks use it to cap CPU threads on a shared machine.
         config: Parsed private configuration; set by ``verify``.
         problem: Problem constants; set by ``verify``.
-        references: Per anchor system, the stored run of every evaluation
-            seed; set by ``verify``.
+        references: The pass system's stored run for every evaluation seed;
+            set by ``verify``.
         evidence: Observations filled in by the checks.
         completed: Check results so far, in execution order.
     """
@@ -359,7 +355,7 @@ class VerificationContext:
     extra_environment: Mapping[str, str] = field(default_factory=dict)
     config: GradingConfig | None = None
     problem: Problem | None = None
-    references: Mapping[str, Mapping[int, ReferenceRun]] = field(default_factory=dict)
+    references: Mapping[int, ReferenceRun] = field(default_factory=dict)
     evidence: Evidence = field(default_factory=Evidence)
     completed: list[CheckResult] = field(default_factory=list)
 

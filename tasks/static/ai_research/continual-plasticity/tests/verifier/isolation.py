@@ -21,6 +21,49 @@ from verifier.contracts import EvaluationError
 SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 FORWARDED_VARIABLES = ("LD_LIBRARY_PATH", "NVIDIA_VISIBLE_DEVICES")
 
+# CPU threads per process, the same for the trusted seed process and the
+# learner process whatever the machine, so that the time a run takes does not
+# depend on how many cores the host has or how many seeds share it. The
+# reference runs behind the time limit must be timed under the same values.
+THREADS_PER_PROCESS = 4
+THREAD_ENVIRONMENT = {
+    name: str(THREADS_PER_PROCESS)
+    for name in (
+        "OMP_NUM_THREADS",
+        "MKL_NUM_THREADS",
+        "OPENBLAS_NUM_THREADS",
+        "NUMEXPR_NUM_THREADS",
+    )
+}
+
+# Most processes and threads one learner user may have at a time. Far above
+# what training needs, and low enough that the sweep after a seed can always
+# stop them all.
+MAX_LEARNER_PROCESSES = 4096
+
+# Namespace sets tried in order; the first one this container allows is used.
+# A process-id namespace with its own /proc hides every other process, so a
+# learner cannot read what a learner of another seed publishes in its command
+# line. --kill-child ends the learner when the unshare process is stopped.
+_UNSHARE = {
+    ("net", "ipc", "pid"): (
+        "unshare",
+        "--net",
+        "--ipc",
+        "--pid",
+        "--fork",
+        "--kill-child",
+        "--mount-proc",
+        "--",
+    ),
+    ("net", "ipc"): ("unshare", "--net", "--ipc", "--"),
+}
+NAMESPACE_CANDIDATES = {
+    "auto": (("net", "ipc", "pid"), ("net", "ipc")),
+    "no-pid": (("net", "ipc"),),
+    "off": (),
+}
+
 # Raise the learner's out-of-memory score so that, when memory runs out, the
 # kernel stops the learner process and not the trusted one beside it.
 _OOM_PREFIX = (
@@ -89,7 +132,11 @@ def device_binding(device: str) -> tuple[str | None, str]:
     raise EvaluationError(f"config.json: unsupported device {device!r}")
 
 
-def learner_command_prefix(uid: int | None, namespaces: bool) -> tuple[str, ...]:
+def learner_command_prefix(
+    uid: int | None,
+    namespaces: Sequence[str] = (),
+    process_limit: int | None = None,
+) -> tuple[str, ...]:
     """Build the arguments placed before the learner process's Python command.
 
     Passed to the harness as ``LearnerProcess.command_prefix``.
@@ -97,12 +144,19 @@ def learner_command_prefix(uid: int | None, namespaces: bool) -> tuple[str, ...]
     Args:
         uid: Uid and gid to run under, or ``None`` to keep the caller's user
             (author checks without root).
-        namespaces: Also give the process its own network and IPC namespaces,
-            which removes loopback sockets and shared memory as channels
-            between learner processes. Only valid with a uid.
+        namespaces: Namespaces to give the process, as returned by
+            :func:`available_namespaces`: ``net`` and ``ipc`` remove loopback
+            sockets and shared memory as channels between learner processes,
+            ``pid`` with a private ``/proc`` removes other processes' command
+            lines. Only used with a uid.
+        process_limit: Most processes and threads the learner user may have,
+            or ``None`` for no limit. Only used with a uid.
 
     Returns:
         The prefix; empty when ``uid`` is ``None``.
+
+    Raises:
+        EvaluationError: ``namespaces`` is not a set this module knows.
     """
     if uid is None:
         return ()
@@ -115,8 +169,14 @@ def learner_command_prefix(uid: int | None, namespaces: bool) -> tuple[str, ...]
         "--inh-caps=-all",
         "--bounding-set=-all",
     )
-    unshare = ("unshare", "--net", "--ipc", "--") if namespaces else ()
-    return (*_OOM_PREFIX, *unshare, *drop)
+    names = tuple(namespaces)
+    if names and names not in _UNSHARE:
+        raise EvaluationError(f"unknown namespace set {names!r}")
+    unshare = _UNSHARE[names] if names else ()
+    # The limit counts the learner user's processes; root, which still runs
+    # prlimit and unshare, is exempt, so it only binds after setpriv.
+    limit = ("prlimit", f"--nproc={process_limit}") if process_limit else ()
+    return (*_OOM_PREFIX, *limit, *unshare, *drop)
 
 
 def learner_environment(
@@ -125,7 +185,7 @@ def learner_environment(
     """Build the complete environment of the learner process.
 
     Nothing of the grader's environment reaches the learner except the two
-    loader variables the GPU runtime needs.
+    loader variables the GPU runtime needs. The thread counts are fixed.
 
     Args:
         home: The run's scratch directory, owned by the learner user; used as
@@ -150,6 +210,7 @@ def learner_environment(
         "PYTHONUNBUFFERED": "1",
         "TORCHINDUCTOR_CACHE_DIR": str(home / "inductor"),
         "TRITON_CACHE_DIR": str(home / "triton"),
+        **THREAD_ENVIRONMENT,
     }
     if visible_devices is not None:
         environment["CUDA_VISIBLE_DEVICES"] = visible_devices
@@ -171,12 +232,13 @@ def trusted_environment(
             are copied.
 
     Returns:
-        A new mapping with a system-only ``PATH``.
+        A new mapping with a system-only ``PATH`` and fixed thread counts.
     """
     environment = {
         "PATH": f"/usr/local/nvidia/bin:/usr/local/cuda/bin:{SYSTEM_PATH}",
         "HOME": "/root",
         "LANG": "C.UTF-8",
+        **THREAD_ENVIRONMENT,
     }
     if visible_devices is not None:
         environment["CUDA_VISIBLE_DEVICES"] = visible_devices
@@ -230,24 +292,61 @@ def close_shared_directories(paths: Sequence[Path]) -> None:
             raise EvaluationError(f"cannot close {path}: {error}") from error
 
 
-def namespaces_available() -> bool:
-    """Report whether this container lets root create network and IPC namespaces.
+def _runs(command: Sequence[str]) -> bool:
+    """Report whether a trivial command succeeds.
+
+    Args:
+        command: Program and arguments.
 
     Returns:
-        True when ``unshare --net --ipc`` runs a trivial command.
+        True when it exits with status zero within 30 seconds.
     """
-    if shutil.which("unshare") is None:
-        return False
     try:
         probe = subprocess.run(
-            ["unshare", "--net", "--ipc", "--", "true"],
-            capture_output=True,
-            timeout=30,
-            check=False,
+            list(command), capture_output=True, timeout=30, check=False
         )
     except (OSError, subprocess.SubprocessError):
         return False
     return probe.returncode == 0
+
+
+def available_namespaces(mode: str) -> tuple[str, ...]:
+    """Choose the namespaces this container lets root give a learner process.
+
+    Tries the candidates of ``mode`` in order, each by running a trivial
+    command under exactly the ``unshare`` arguments the learner would get.
+    The learner's real command prefix is checked again by the isolation
+    probe, and on an accelerator by the preflight run, before any submitted
+    code starts. The process-id namespace has not been tried together with
+    the NVIDIA container runtime; ``no-pid`` in ``config.json`` leaves it out.
+
+    Args:
+        mode: ``auto``, ``no-pid`` or ``off`` from the configuration.
+
+    Returns:
+        The namespace names of the first candidate that works; empty when
+        none does, ``unshare`` is not installed, or ``mode`` is ``off``.
+    """
+    if shutil.which("unshare") is None:
+        return ()
+    for names in NAMESPACE_CANDIDATES.get(mode, ()):
+        if _runs([*_UNSHARE[names], "true"]):
+            return names
+    return ()
+
+
+def available_process_limit() -> int | None:
+    """Choose the process limit for learner users, when it can be applied.
+
+    Returns:
+        ``MAX_LEARNER_PROCESSES`` when ``prlimit`` is installed and accepts
+        the limit, otherwise ``None``.
+    """
+    if shutil.which("prlimit") is None:
+        return None
+    if _runs(["prlimit", f"--nproc={MAX_LEARNER_PROCESSES}", "true"]):
+        return MAX_LEARNER_PROCESSES
+    return None
 
 
 def probe_access(

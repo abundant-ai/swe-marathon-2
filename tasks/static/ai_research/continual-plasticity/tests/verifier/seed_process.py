@@ -29,6 +29,41 @@ from typing import Any
 
 REASON_LIMIT = 8_000
 
+# Messages of device errors that mean an allocation failed. PyTorch raises
+# most of them as OutOfMemoryError, but cuDNN, cuBLAS and asynchronous CUDA
+# errors arrive as plain RuntimeError.
+MEMORY_ERROR_MARKERS = (
+    "out of memory",
+    "cudnn_status_alloc_failed",
+    "cublas_status_alloc_failed",
+    "cuda_error_out_of_memory",
+    "unable to find a valid cudnn algorithm",
+)
+
+
+def device_memory_exhausted(error: BaseException) -> bool:
+    """Decide whether a trusted-side error is the device running out of memory.
+
+    The preflight proved that the measurement fits on the device, so during
+    a run only the learner process sharing the device can have exhausted it.
+    Such an error is the learner's failure, never an evaluation error that a
+    submission could provoke by filling the device.
+
+    Args:
+        error: The exception ``session.run`` raised.
+
+    Returns:
+        True for ``torch.OutOfMemoryError`` and for a ``RuntimeError`` whose
+        message is one of the allocation failures in
+        ``MEMORY_ERROR_MARKERS``.
+    """
+    if not isinstance(error, RuntimeError):
+        return False
+    if any(kind.__name__ == "OutOfMemoryError" for kind in type(error).__mro__):
+        return True
+    message = str(error).lower()
+    return any(marker in message for marker in MEMORY_ERROR_MARKERS)
+
 
 def _learner_process(
     session: Any, job: dict[str, Any], reference: str, paths: tuple[str, ...]
@@ -196,15 +231,17 @@ def run_job(job: dict[str, Any]) -> dict[str, Any]:
             "status": "learner_failed",
             "reason": str(error)[-REASON_LIMIT:],
         }
-    except torch.OutOfMemoryError:
-        # The preflight proved the measurement fits on this device, so only
-        # the learner process sharing the device can have exhausted it.
-        return {
-            **outcome,
-            "status": "learner_failed",
-            "reason": "accuracy measurement ran out of device memory while the learner process held the device",
-        }
-    except Exception:  # noqa: BLE001 - every other fault is on the trusted side
+    except Exception as error:  # noqa: BLE001 - classified below
+        if device_memory_exhausted(error):
+            return {
+                **outcome,
+                "status": "learner_failed",
+                "reason": (
+                    "accuracy measurement ran out of device memory while the "
+                    f"learner process held the device: {str(error)[-2000:]}"
+                ),
+            }
+        # Every other fault is on the trusted side.
         return {
             **outcome,
             "status": "evaluation_error",

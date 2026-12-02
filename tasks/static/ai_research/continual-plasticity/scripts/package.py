@@ -14,8 +14,12 @@ Steps:
    directory is generated and Git-ignored; any previous copy is deleted.
 2. Refuse to continue when a solver-readable file uses assessment
    vocabulary, when prepared data, reference runs or grader files are
-   missing, or when private inputs leak into the agent's build context.
-   ``--allow-unprepared`` skips the missing-input check for dry runs.
+   missing, when the grader configuration is not usable (wrong fields, a
+   ``pass_margin`` that is not positive, a missing run of the pass system,
+   a device count other than the grader's GPU count in ``task.toml``), or
+   when private inputs leak into the agent's build context.
+   ``--allow-unprepared`` skips the missing-input and configuration checks
+   for dry runs.
 3. Copy ``task.toml``, ``instruction.md``, ``environment/`` and ``tests/``,
    and nothing else, to ``experiment/dist/bundles/<digest>/<task slug>/``.
    The README, ``checks/``, ``scripts/`` and ``experiment/`` never enter it.
@@ -23,7 +27,9 @@ Steps:
 
 import argparse
 import hashlib
+import importlib.util
 import json
+import math
 import re
 import shutil
 import tomllib
@@ -59,20 +65,46 @@ CONFIG_KEYS = {
     "seeds",
     "spec",
     "late_start",
-    "reference_system",
-    "l_best",
-    "margin",
-    "range",
+    "pass_system",
+    "pass_margin",
     "time_limit_seconds",
     "devices",
     "test_per_class",
 }
-# The same pattern as checks/test_solver_visible.py; a check keeps them equal.
-FORBIDDEN = re.compile(
-    r"\b(verifier|verif(y|ied|ication)|judge|grad(e|ed|er|ing)|reward|scor(e|ed|es|ing)|"
-    r"submission|candidate|hidden (tests?|cases?|seeds?|suite)|private|rubric|oracle|benchmark|harbor|oddish)\b",
-    re.IGNORECASE,
-)
+# Settings the grader accepts but the calibration never writes.
+OPTIONAL_CONFIG_KEYS = {"namespaces", "backstop_grace_seconds"}
+VOCABULARY_SOURCE = TASK_ROOT / "checks" / "test_solver_visible.py"
+
+
+def load_forbidden(source: Path = VOCABULARY_SOURCE) -> re.Pattern[str]:
+    """Load the assessment vocabulary from the readable-file check.
+
+    Called once at import. The check module is the only definition of the
+    pattern, so the packager and the checks cannot drift apart. The module is
+    executed by path; it imports nothing beyond the standard library.
+
+    Args:
+        source: The check module that defines ``FORBIDDEN``.
+
+    Returns:
+        The compiled pattern.
+
+    Raises:
+        ValueError: The module is missing or defines no compiled
+            ``FORBIDDEN`` pattern.
+    """
+    spec = importlib.util.spec_from_file_location("_solver_visible_check", source)
+    if spec is None or spec.loader is None or not source.is_file():
+        raise ValueError(f"missing vocabulary source {source}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    pattern = getattr(module, "FORBIDDEN", None)
+    if not isinstance(pattern, re.Pattern):
+        raise ValueError(f"{source} defines no FORBIDDEN pattern")
+    return pattern
+
+
+FORBIDDEN = load_forbidden()
 
 
 def is_private_runtime_input(relative: str) -> bool:
@@ -233,6 +265,116 @@ def read_config(paths: TaskPaths) -> dict[str, object] | None:
     return config if isinstance(config, dict) else None
 
 
+def grader_gpus(task_root: Path) -> int | None:
+    """Read the number of GPUs of the grader's container from ``task.toml``.
+
+    Args:
+        task_root: The task directory.
+
+    Returns:
+        ``[verifier.environment] gpus``, or ``None`` when ``task.toml`` is
+        missing, malformed or does not give an integer there.
+    """
+    try:
+        config = tomllib.loads((task_root / "task.toml").read_text(encoding="utf-8"))
+        gpus = config["verifier"]["environment"]["gpus"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return gpus if isinstance(gpus, int) and not isinstance(gpus, bool) else None
+
+
+def run_late_accuracy(path: Path, seed: object, late_start: object) -> float | None:
+    """Compute one stored run's late accuracy, in percent.
+
+    Called by :func:`config_findings` for each run of the pass system.
+
+    Args:
+        path: A result file written by the harness.
+        seed: The evaluation seed the file must belong to.
+        late_start: Zero-based index of the first late increment.
+
+    Returns:
+        100 times the mean test accuracy over the late increments, or
+        ``None`` when the file is missing, incomplete, for another seed, or
+        has no late increment.
+    """
+    if not run_is_complete(path) or not isinstance(late_start, int):
+        return None
+    record = json.loads(path.read_text(encoding="utf-8"))
+    late = [item["test_accuracy"] for item in record["increments"]][late_start:]
+    if record.get("seed") != seed or late_start < 0 or not late:
+        return None
+    if not all(isinstance(value, (int, float)) for value in late):
+        return None
+    return 100.0 * math.fsum(late) / len(late)
+
+
+def config_findings(paths: TaskPaths, config: dict[str, object]) -> list[str]:
+    """Check that the grader could use a configuration.
+
+    Called by :func:`missing_inputs`. The grader reports each of these as an
+    evaluation error after the agent phase has been paid for, so the packager
+    stops them first.
+
+    Args:
+        paths: Locations inside the task directory.
+        config: The decoded ``tests/private/config.json``.
+
+    Returns:
+        One line per problem: fields that differ from the contract, a
+        ``pass_margin`` that is not a positive finite number, a device list
+        whose length is not the grader's GPU count in ``task.toml``, a
+        missing or incomplete run of the pass system for an evaluation seed,
+        or a pass mark that is not strictly between 0 and 100. Empty when
+        the configuration is usable.
+    """
+    name = "tests/private/config.json"
+    keys = set(config)
+    if not CONFIG_KEYS <= keys <= CONFIG_KEYS | OPTIONAL_CONFIG_KEYS:
+        different = sorted((CONFIG_KEYS - keys) | (keys - CONFIG_KEYS))
+        return [f"{name} keys differ from the contract: {different}"]
+    problems: list[str] = []
+    margin = config["pass_margin"]
+    if (
+        isinstance(margin, bool)
+        or not isinstance(margin, (int, float))
+        or not math.isfinite(margin)
+        or margin <= 0
+    ):
+        problems.append(
+            f"{name}: pass_margin must be positive, found {margin!r}; rerun "
+            "make_reference_runs.py with --replicates 2 or more"
+        )
+    devices = config["devices"]
+    gpus = grader_gpus(paths.root)
+    if not isinstance(devices, list) or not devices or len(devices) != gpus:
+        problems.append(
+            f"{name}: devices {devices!r} must list as many devices as "
+            f"[verifier.environment] gpus in task.toml ({gpus})"
+        )
+    seeds = config["seeds"]
+    system = config["pass_system"]
+    if not isinstance(seeds, list) or not seeds or not isinstance(system, str):
+        problems.append(f"{name}: seeds or pass_system is unusable")
+        return problems
+    late: list[float] = []
+    for seed in seeds:
+        run = paths.private_reference / system / f"seed{seed}.json"
+        value = run_late_accuracy(run, seed, config["late_start"])
+        if value is None:
+            problems.append(
+                f"missing or incomplete {run.relative_to(paths.root).as_posix()}"
+            )
+        else:
+            late.append(value)
+    if len(late) == len(seeds) and not 0.0 < math.fsum(late) / len(late) < 100.0:
+        problems.append(
+            f"the pass mark from tests/private/reference/{system} is not "
+            "strictly between 0 and 100"
+        )
+    return problems
+
+
 def missing_inputs(paths: TaskPaths) -> list[str]:
     """Name every prepared input the runtime bundle still lacks.
 
@@ -243,9 +385,8 @@ def missing_inputs(paths: TaskPaths) -> list[str]:
 
     Returns:
         One line per problem: dataset files, grader files, public reference
-        runs for every supplied system and public seed, the grader
-        configuration with exactly its contract keys, and the private
-        reference runs of the reference system for every evaluation seed.
+        runs for every supplied system and public seed, and whatever
+        :func:`config_findings` reports about the grader configuration.
         Empty when the bundle can be built.
     """
     problems: list[str] = []
@@ -270,23 +411,7 @@ def missing_inputs(paths: TaskPaths) -> list[str]:
     if config is None:
         problems.append("missing or malformed tests/private/config.json")
         return problems
-    if set(config) != CONFIG_KEYS:
-        problems.append(
-            "tests/private/config.json keys differ from the contract: "
-            f"{sorted(set(config) ^ CONFIG_KEYS)}"
-        )
-        return problems
-    for seed in config["seeds"]:  # type: ignore[union-attr]
-        run = (
-            paths.private_reference
-            / str(config["reference_system"])
-            / f"seed{seed}.json"
-        )
-        if not run_is_complete(run):
-            problems.append(
-                f"missing or incomplete {run.relative_to(paths.root).as_posix()}"
-            )
-    return problems
+    return problems + config_findings(paths, config)
 
 
 def file_sha256(path: Path) -> str:
@@ -432,9 +557,9 @@ def package(
         destination: Output directory, normally ``experiment/dist``; the
             bundle lands in ``bundles/<digest[:12]>/<slug>/`` below it with
             ``BUNDLE_MANIFEST.json`` beside the task folder.
-        allow_unprepared: Skip the missing-input check, for dry runs before
-            data and reference runs exist. Vocabulary and leak checks still
-            apply.
+        allow_unprepared: Skip the missing-input and configuration checks,
+            for dry runs before data and reference runs exist. Vocabulary
+            and leak checks still apply.
 
     Returns:
         ``task_path``, ``content_sha256``, ``files`` (a count), ``bytes``

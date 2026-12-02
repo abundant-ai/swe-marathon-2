@@ -26,7 +26,11 @@ class PassiveLearner:
         """
         self.net = net
         self.context = context
-        record: dict[str, object] = {"call": "setup", "pid": os.getpid()}
+        record: dict[str, object] = {
+            "call": "setup",
+            "pid": os.getpid(),
+            "threads": torch.get_num_threads(),
+        }
         if os.environ.get(SPAWN_ENV):
             record["child_pid"] = start_idle_child()
         append_log(record)
@@ -230,6 +234,113 @@ class Stalling(PassiveLearner):
         """
         protocol.send(self.reply_descriptor(), protocol.DONE)
         time.sleep(600)
+
+
+class EarlyValidation(PassiveLearner):
+    """Asks for validation from ``setup`` by writing the request itself.
+
+    The worker's ``validate`` callback refuses a call this early, so the
+    request goes straight onto the reply pipe with a well-formed state.
+    """
+
+    def setup(self, net: torch.nn.Module, context: RunContext) -> None:
+        """Send a validation request before any increment, then wait.
+
+        Args:
+            net: The run's network.
+            context: The run's context.
+        """
+        super().setup(net, context)
+        layout = protocol.state_layout(context.spec.num_classes)
+        protocol.send(
+            self.reply_descriptor(),
+            protocol.VALIDATE,
+            protocol.pack_state(net.state_dict(), layout),
+        )
+        time.sleep(600)
+
+
+class NanValidation(PassiveLearner):
+    """Asks for validation of weights that hold a NaN."""
+
+    def begin_increment(self, increment: Increment) -> None:
+        """Poison the output bias and ask for validation.
+
+        Args:
+            increment: The classes of the increment.
+        """
+        with torch.no_grad():
+            self.net.fc.bias.fill_(float("nan"))
+        self.context.validate()
+
+
+class MarkedLinear(torch.nn.Linear):
+    """A linear layer of another class with the same state-dict entries."""
+
+
+class Rewiring(PassiveLearner):
+    """Adds and replaces modules while training, and hands back the plain entries.
+
+    An extra layer is attached for the length of each epoch and the output
+    layer is swapped for one of another class. The extra layer is detached
+    before every moment the harness reads the state dict.
+    """
+
+    def setup(self, net: torch.nn.Module, context: RunContext) -> None:
+        """Replace the output layer with an equal one of another class.
+
+        Args:
+            net: The run's network.
+            context: The run's context.
+        """
+        super().setup(net, context)
+        head = MarkedLinear(net.fc.in_features, net.fc.out_features)
+        head.load_state_dict(net.fc.state_dict())
+        net.fc = head
+
+    def begin_epoch(self, epoch: int) -> None:
+        """Attach the extra layer.
+
+        Args:
+            epoch: Epoch index within the increment.
+        """
+        self.net.add_module("extra_layer", torch.nn.Linear(4, 4))
+
+    def end_epoch(self, epoch: int) -> None:
+        """Detach the extra layer, then ask for validation and log the answer.
+
+        Args:
+            epoch: Epoch index within the increment.
+        """
+        entries_while_training = len(self.net.state_dict())
+        del self.net.extra_layer
+        append_log(
+            {
+                "call": "end_epoch",
+                "entries_while_training": entries_while_training,
+                "validation": self.context.validate(),
+            }
+        )
+
+
+def passive() -> PassiveLearner:
+    """Return a learner that does nothing and completes the run."""
+    return PassiveLearner()
+
+
+def early_validation() -> EarlyValidation:
+    """Return a learner that requests validation before the first increment."""
+    return EarlyValidation()
+
+
+def nan_validation() -> NanValidation:
+    """Return a learner that requests validation of a NaN."""
+    return NanValidation()
+
+
+def rewiring() -> Rewiring:
+    """Return a learner that changes the network's modules while training."""
+    return Rewiring()
 
 
 def crashing() -> Crashing:

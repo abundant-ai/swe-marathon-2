@@ -1,4 +1,4 @@
-"""Mandatory condition: late accuracy beats the best supplied system by the margin."""
+"""Mandatory condition: late accuracy reaches the pass system's, within the margin."""
 
 from __future__ import annotations
 
@@ -7,63 +7,65 @@ from verifier.contracts import CheckResult, EvaluationError, VerificationContext
 
 
 def test_late_accuracy(context: VerificationContext) -> CheckResult:
-    """Compare every seed with its reference run and average the differences.
+    """Average the submission's late accuracy and compare it with the pass mark.
 
     Runs only after ``learner_runs`` passed, so every seed has a full set of
-    measurements.
+    measurements. The submission's curves go through the same function that
+    produced the pass mark from the stored runs.
 
     Args:
-        context: Supplies outcomes, reference runs and thresholds; its
-            evidence receives ``differences``, ``late_mean`` and
-            ``early_mean``.
+        context: Supplies outcomes, reference runs, the pass mark and the
+            margin; its evidence receives ``late_accuracy`` and
+            ``seed_late_means``.
 
     Returns:
-        ``passed`` when the late mean exceeds ``l_best`` by more than the
-        margin, ``failed`` otherwise; the measurements hold both means.
+        ``passed`` when ``A_sub >= A_pass - pass_margin``, ``failed``
+        otherwise; the measurements hold both accuracies and each seed's
+        late mean.
 
     Raises:
         EvaluationError: A seed's class order differs from its reference
-            run's, which means the reference was made with another harness.
+            run's, which means the reference was made with another harness,
+            or a measured accuracy is not a fraction in [0, 1].
     """
-    config = context.config
-    differences: dict[int, tuple[float, ...]] = {}
-    for outcome in context.evidence.outcomes:
+    config, evidence = context.config, context.evidence
+    curves: dict[int, tuple[float, ...]] = {}
+    for outcome in evidence.outcomes:
         reference = context.references[outcome.seed]
         if outcome.class_order != reference.class_order:
             raise EvaluationError(
                 f"seed {outcome.seed}: class order differs from the reference run"
             )
-        differences[outcome.seed] = scoring.relative_accuracy(
-            [item.test_accuracy for item in outcome.increments],
-            reference.test_accuracy,
+        curves[outcome.seed] = tuple(item.test_accuracy for item in outcome.increments)
+    try:
+        by_seed = scoring.seed_late_means(curves, config.late_start)
+        a_sub = scoring.late_accuracy(curves, config.late_start)
+        outcome_score = scoring.score(
+            True, a_sub, evidence.pass_mark.accuracy, config.pass_margin, 1.0
         )
-    late, early = scoring.late_and_early_means(differences, config.late_start)
-    evidence = context.evidence
-    evidence.differences, evidence.late_mean, evidence.early_mean = (
-        differences,
-        late,
-        early,
-    )
+    except ValueError as error:
+        raise EvaluationError(f"measured accuracies are unusable: {error}") from error
+    evidence.late_accuracy, evidence.seed_late_means = a_sub, by_seed
+    a_pass = evidence.pass_mark.accuracy
     measurements = {
-        "late_mean": late,
-        "early_mean": early,
-        "l_best": config.l_best,
-        "margin": config.margin,
-        "range": config.range,
+        "a_sub": a_sub,
+        "a_pass": a_pass,
+        "pass_margin": config.pass_margin,
         "late_start": config.late_start,
+        "seed_late_means": {str(seed): mean for seed, mean in by_seed.items()},
+        "pass_seed_late_means": {
+            str(seed): mean for seed, mean in evidence.pass_mark.by_seed.items()
+        },
     }
-    ahead = late - config.l_best
-    if scoring.passed(True, late, config.l_best, config.margin):
-        return CheckResult(
-            "late_accuracy",
-            "passed",
-            f"late mean is {ahead:+.3f} points against the best supplied system",
-            measurements,
-        )
+    summary = (
+        f"late accuracy is {a_sub:.3f} percent, {a_sub - a_pass:+.3f} points "
+        f"against the pass system's {a_pass:.3f}"
+    )
+    if outcome_score.reaches_pass_mark:
+        return CheckResult("late_accuracy", "passed", summary, measurements)
     return CheckResult(
         "late_accuracy",
         "failed",
-        f"late mean is {ahead:+.3f} points against the best supplied system; "
-        f"more than {config.margin:.3f} is required",
+        f"{summary}; at most {config.pass_margin:.3f} below is allowed",
         measurements,
     )

@@ -76,9 +76,27 @@ def _json_object(content: bytes | None) -> Mapping[str, Any] | None:
         return None
     try:
         record = json.loads(content.decode("utf-8"))
-    except (ValueError, RecursionError):
+    except (ValueError, RecursionError, OverflowError, MemoryError):
         return None
     return record if isinstance(record, dict) else None
+
+
+def _is_finite_number(value: Any) -> bool:
+    """Decide whether a decoded JSON value is a finite number.
+
+    Args:
+        value: Any decoded JSON value.
+
+    Returns:
+        True for an integer or a float that a float can hold. JSON integers
+        have no size limit, and one too large for a float is not accepted.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(float(value))
+    except OverflowError:
+        return False
 
 
 def is_full_result(content: bytes | None, num_increments: int) -> bool:
@@ -114,12 +132,7 @@ def is_full_summary(content: bytes | None, num_increments: int) -> bool:
     return (
         isinstance(curve, list)
         and len(curve) == num_increments
-        and all(
-            isinstance(value, (int, float))
-            and not isinstance(value, bool)
-            and math.isfinite(value)
-            for value in curve
-        )
+        and all(_is_finite_number(value) for value in curve)
     )
 
 

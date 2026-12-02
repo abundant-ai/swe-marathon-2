@@ -90,13 +90,17 @@ def test_learner_runs(context: VerificationContext) -> CheckResult:
         context.evidence.package,
     )
     settings = context.isolation
-    namespaces = (
-        settings.drop_privileges
-        and config.namespaces == "auto"
-        and isolation.namespaces_available()
-    )
+    namespaces: tuple[str, ...] = ()
+    process_limit: int | None = None
+    if settings.drop_privileges:
+        namespaces = isolation.available_namespaces(config.namespaces)
+        process_limit = isolation.available_process_limit()
     slots = plan_slots(
-        config.devices, settings.drop_privileges, settings.base_uid, namespaces
+        config.devices,
+        settings.drop_privileges,
+        settings.base_uid,
+        namespaces,
+        process_limit,
     )
     try:
         context.work_dir.mkdir(mode=0o711, parents=True, exist_ok=True)
@@ -113,7 +117,8 @@ def test_learner_runs(context: VerificationContext) -> CheckResult:
         context.evidence.isolation = {
             "drop_privileges": settings.drop_privileges,
             "uids": [slot.uid for slot in slots],
-            "namespaces": namespaces,
+            "namespaces": list(namespaces),
+            "process_limit": process_limit,
             "probed_paths": probed if settings.drop_privileges else [],
             "preflight": context.preflight,
         }

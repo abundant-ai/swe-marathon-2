@@ -20,6 +20,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import asdict, replace
@@ -407,6 +408,59 @@ def test_receive_stops_at_the_deadline_and_on_a_closed_pipe() -> None:
     with pytest.raises(protocol.ProtocolError, match="closed"):
         protocol.send(write_fd, protocol.DONE)
     os.close(write_fd)
+
+
+@pytest.mark.parametrize("blocking", [True, False])
+def test_send_stops_at_the_deadline_when_nobody_reads(blocking: bool) -> None:
+    """A message larger than the pipe holds times out at the deadline on either kind of descriptor."""
+    payload = b"x" * (1 << 20)
+    read_fd, write_fd = os.pipe()
+    os.set_blocking(write_fd, blocking)
+    try:
+        started = time.monotonic()
+        with pytest.raises(protocol.ProtocolError, match="timed out"):
+            protocol.send(
+                write_fd, protocol.STEP, payload, deadline=time.monotonic() + 0.5
+            )
+        assert 0.45 < time.monotonic() - started < 5
+        started = time.monotonic()
+        with pytest.raises(protocol.ProtocolError, match="timed out"):
+            protocol.send(write_fd, protocol.DONE, deadline=time.monotonic() - 1)
+        assert time.monotonic() - started < 1
+    finally:
+        os.close(read_fd)
+        os.close(write_fd)
+
+
+@pytest.mark.parametrize(
+    ("blocking", "limited"),
+    [(True, True), (False, True), (True, False), (False, False)],
+)
+def test_send_delivers_a_large_message_to_a_slow_reader(
+    blocking: bool, limited: bool
+) -> None:
+    """With or without a deadline, a message many times the pipe's size arrives whole once it is read."""
+    payload = bytes(range(256)) * (1 << 12)
+    read_fd, write_fd = os.pipe()
+    os.set_blocking(write_fd, blocking)
+    received: list[tuple[bytes, bytes]] = []
+
+    def read_late() -> None:
+        """Start reading after the pipe has filled."""
+        time.sleep(0.3)
+        received.append(protocol.receive(read_fd, {protocol.STEP: len(payload)}))
+
+    reader = threading.Thread(target=read_late, daemon=True)
+    reader.start()
+    try:
+        deadline = time.monotonic() + 60 if limited else None
+        protocol.send(write_fd, protocol.STEP, payload, deadline)
+        reader.join(timeout=60)
+        assert received == [(protocol.STEP, payload)]
+    finally:
+        os.close(write_fd)
+        reader.join(timeout=60)
+        os.close(read_fd)
 
 
 # ----------------------------------------------------------------------------
@@ -969,6 +1023,12 @@ def test_no_process_survives_a_successful_run(quiet_run: "Observed") -> None:
         ("failing:extra_entry", None, "do not match the network"),
         ("failing:garbling", None, "unexpected message"),
         ("failing:flooding", None, "exceeds"),
+        ("failing:early_validation", None, "before the first increment"),
+        (
+            "failing:nan_validation",
+            None,
+            "unusable weights: fc.bias holds a non-finite",
+        ),
         ("failing:sleeping", 4.0, "timed out"),
         ("nowhere:make_learner", None, "No module named 'nowhere'"),
         ("failing:not_callable", None, "is not callable"),
@@ -1006,11 +1066,6 @@ def test_learner_failures_raise_learner_error_and_leave_no_process(
         assert learner in {"nowhere:make_learner", "failing:not_callable", "failing"}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="harness bug: protocol.send blocks without a deadline, so a learner "
-    "that stops reading its input hangs session.run past time_limit",
-)
 def test_time_limit_holds_when_the_learner_stops_reading(
     drive: "Drive",
     log_reader: Callable[[Path], tuple[dict[str, Any], ...]],
@@ -1080,6 +1135,190 @@ def test_trusted_side_errors_are_not_learner_errors_and_still_clean_up(
     log = log_reader(tmp_path)
     assert [item["call"] for item in log].count("begin_increment") == 1
     assert all_gone([log[0]["pid"], log[0]["child_pid"]])
+
+
+@pytest.fixture
+def bare_channel() -> Any:
+    """Build the session's end of a channel around a pipe, without a learner process.
+
+    The network layout is two numbers, so that a validation request fits in
+    the pipe. The fixture's ``request`` function writes one such request the
+    way a learner process could.
+
+    Yields:
+        A namespace with the ``channel``, ``request`` and ``answers``, the
+        readable end of the pipe the channel answers on.
+    """
+    read_fd, write_fd = os.pipe()
+    spare_read, spare_write = os.pipe()
+    layout: protocol.Layout = (("weight", (2,), "float32"),)
+    channel = object.__new__(session._Channel)
+    channel.process = types.SimpleNamespace(poll=lambda: None)
+    channel.read_fd = read_fd
+    channel.write_fd = spare_write
+    channel.layout = layout
+    channel.state_size = protocol.layout_size(layout)
+    channel.deadline = time.monotonic() + 30
+
+    def request(payload: bytes) -> None:
+        """Write a validation request followed by the ordinary reply."""
+        protocol.send(write_fd, protocol.VALIDATE, payload)
+        protocol.send(write_fd, protocol.DONE)
+
+    yield types.SimpleNamespace(channel=channel, request=request, answers=spare_read)
+    for descriptor in (read_fd, write_fd, spare_read, spare_write):
+        os.close(descriptor)
+
+
+@pytest.mark.parametrize(
+    "fault", [KeyError("validation"), ValueError("bad"), TypeError("worse")]
+)
+def test_any_fault_while_answering_a_validation_request_is_a_learner_error(
+    bare_channel: Any, fault: Exception
+) -> None:
+    """Whatever the learner's bytes make the measurement raise is reported as the learner's failure."""
+
+    def measure(state: dict[str, torch.Tensor]) -> float:
+        """Fail the way a measurement of hostile input might."""
+        raise fault
+
+    bare_channel.channel.validate = measure
+    bare_channel.request(struct.pack("<2f", 1.0, 2.0))
+    with pytest.raises(session.LearnerError, match="could not be answered"):
+        bare_channel.channel.wait(protocol.DONE)
+
+
+def test_validation_request_with_unusable_bytes_is_a_learner_error(
+    bare_channel: Any,
+) -> None:
+    """A request too short for the network, or holding a NaN, never reaches the measurement."""
+    calls: list[dict[str, torch.Tensor]] = []
+    bare_channel.channel.validate = lambda state: float(calls.append(state) or 0)
+    bare_channel.request(struct.pack("<f", 1.0))
+    with pytest.raises(session.LearnerError, match="unusable weights"):
+        bare_channel.channel.wait(protocol.DONE)
+    assert bare_channel.channel.wait(protocol.DONE) == b""
+    bare_channel.request(struct.pack("<2f", 1.0, float("nan")))
+    with pytest.raises(session.LearnerError, match="non-finite"):
+        bare_channel.channel.wait(protocol.DONE)
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "fault", [RuntimeError("CUDA out of memory"), MemoryError("host memory")]
+)
+def test_device_and_memory_faults_during_validation_are_not_learner_errors(
+    bare_channel: Any, fault: Exception
+) -> None:
+    """A fault the measuring device or the machine reports propagates as it is."""
+
+    def measure(state: dict[str, torch.Tensor]) -> float:
+        """Fail the way a device that ran out of memory does."""
+        raise fault
+
+    bare_channel.channel.validate = measure
+    bare_channel.request(struct.pack("<2f", 1.0, 2.0))
+    with pytest.raises(type(fault)) as raised:
+        bare_channel.channel.wait(protocol.DONE)
+    assert raised.value is fault
+
+
+def test_validation_request_is_answered_and_the_wait_continues(
+    bare_channel: Any,
+) -> None:
+    """A usable request is measured, answered on the channel, and the expected reply is still returned."""
+    bare_channel.channel.validate = lambda state: float(state["weight"].sum())
+    bare_channel.request(struct.pack("<2f", 0.25, 0.5))
+    assert bare_channel.channel.wait(protocol.DONE) == b""
+    kind, answer = protocol.receive(
+        bare_channel.answers, {protocol.VALIDATED: protocol.JSON_LIMIT}
+    )
+    assert kind == protocol.VALIDATED
+    assert protocol.decode(answer) == {"accuracy": 0.75}
+
+
+def test_modules_may_change_while_training_if_the_plain_entries_are_handed_back(
+    drive: "Drive", tiny_spec: ProblemSpec, tiny_arrays: data.ImageArrays
+) -> None:
+    """A learner that adds a layer and swaps the output layer completes, validation included."""
+    observed = drive("failing:rewiring", tiny_spec, tiny_arrays, 7, max_increments=2)
+    assert observed.error is None and observed.result is not None
+    assert len(observed.result.increments) == 2
+    plain = len(protocol.state_layout(tiny_spec.num_classes))
+    epochs = [item for item in observed.log if item["call"] == "end_epoch"]
+    assert len(epochs) == 2 * tiny_spec.epochs_per_increment
+    assert all(item["entries_while_training"] == plain + 2 for item in epochs)
+    assert all(0.0 <= item["validation"] <= 1.0 for item in epochs)
+    names = {name for name, _, _ in protocol.state_layout(tiny_spec.num_classes)}
+    assert all(set(state) == names for state in observed.states)
+
+
+# ----------------------------------------------------------------------------
+# CPU threads
+# ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("variables", "usable", "expected"),
+    [
+        ({}, 16, 4),
+        ({}, 2, 2),
+        ({"OMP_NUM_THREADS": "7"}, 16, None),
+        ({"INCREMENTAL_CIFAR_THREADS": "3"}, 16, 3),
+        ({"INCREMENTAL_CIFAR_THREADS": "9", "OMP_NUM_THREADS": "1"}, 2, 9),
+    ],
+)
+def test_thread_count_is_fixed_unless_the_environment_sets_it(
+    monkeypatch: pytest.MonkeyPatch,
+    variables: dict[str, str],
+    usable: int,
+    expected: int | None,
+) -> None:
+    """Four threads or the usable cores by default; the harness's variable wins; ``OMP_NUM_THREADS`` is left alone."""
+    for name in ("INCREMENTAL_CIFAR_THREADS", "OMP_NUM_THREADS"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in variables.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(
+        os, "sched_getaffinity", lambda pid: set(range(usable)), raising=False
+    )
+    chosen: list[int] = []
+    monkeypatch.setattr(torch, "set_num_threads", chosen.append)
+    protocol.limit_threads()
+    assert chosen == ([] if expected is None else [expected])
+
+
+@pytest.mark.parametrize("value", ["0", "-2", "many"])
+def test_thread_override_must_be_a_positive_integer(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    """A thread override that is not a positive integer is refused, not ignored."""
+    monkeypatch.setenv("INCREMENTAL_CIFAR_THREADS", value)
+    monkeypatch.setattr(torch, "set_num_threads", lambda count: None)
+    with pytest.raises(ValueError):
+        protocol.limit_threads()
+
+
+def test_session_and_learner_process_both_fix_their_threads(
+    drive: "Drive",
+    tiny_spec: ProblemSpec,
+    tiny_arrays: data.ImageArrays,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``session.run`` fixes the caller's threads once, and the learner process applies its own setting."""
+    calls: list[int] = []
+    monkeypatch.setattr(protocol, "limit_threads", lambda: calls.append(1))
+    observed = drive(
+        "failing:passive",
+        tiny_spec,
+        tiny_arrays,
+        7,
+        max_increments=1,
+        env={"INCREMENTAL_CIFAR_THREADS": "3"},
+    )
+    assert observed.error is None
+    assert calls == [1]
+    assert observed.log[0]["threads"] == 3
 
 
 def test_learner_reference_must_name_a_callable() -> None:
@@ -1157,6 +1396,12 @@ def test_results_round_trip_and_relative_accuracy(
         [5.0, 5.0, -12.5]
     )
     assert summary["mean_relative_accuracy"] == pytest.approx(-2.5 / 3)
+    assert summary["test_accuracy_by_seed"] == [
+        pytest.approx([50.0, 75.0, 25.0]),
+        pytest.approx([30.0, 75.0, 25.0]),
+    ]
+    assert summary["test_accuracy_per_increment"] == pytest.approx([40.0, 75.0, 25.0])
+    assert summary["mean_test_accuracy"] == pytest.approx(140.0 / 3)
     stored["format_version"] = 2
     path.write_text(json.dumps(stored))
     with pytest.raises(ValueError, match="format version"):
@@ -1465,6 +1710,68 @@ def test_run_command_keeps_finished_increments_when_the_learner_fails(
     assert "run stopped" in capsys.readouterr().err
     stored = json.loads(output.read_text())
     assert [item["index"] for item in stored["increments"]] == [0]
+
+
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGINT])
+def test_run_command_stops_the_learner_when_it_is_told_to_stop(
+    cifar_root: Path,
+    log_reader: Callable[[Path], tuple[dict[str, Any], ...]],
+    tmp_path: Path,
+    number: signal.Signals,
+) -> None:
+    """A terminated or interrupted command exits non-zero and leaves no learner process or child of it."""
+    log_dir = tmp_path / "log"
+    log_dir.mkdir()
+    environment = {
+        **os.environ,
+        "PYTHONPATH": str(RESOURCES),
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "CHECKS_LOG_DIR": str(log_dir),
+        "CHECKS_SPAWN": "1",
+    }
+    # A shell that started the checks in the background ignores interrupts and
+    # a child inherits that, so the command restores Python's own handling.
+    start = (
+        "import runpy, signal; "
+        "signal.signal(signal.SIGINT, signal.default_int_handler); "
+        "runpy.run_module('incremental_cifar', run_name='__main__', alter_sys=True)"
+    )
+    command = [
+        sys.executable, "-c", start, "run",
+        "--learner", "failing:sleeping",
+        "--path", str(FIXTURES),
+        "--seed", "5",
+        "--output", str(tmp_path / "run.json"),
+        "--data", str(cifar_root),
+        "--device", "cpu",
+        "--no-test",
+    ]  # fmt: skip
+    process = subprocess.Popen(
+        command,
+        env=environment,
+        cwd=tmp_path,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        waited = time.monotonic()
+        while not log_reader(log_dir) and time.monotonic() - waited < 300:
+            assert process.poll() is None, "the command ended before the learner ran"
+            time.sleep(0.2)
+        log = log_reader(log_dir)
+        assert log, "the learner process never reached setup"
+        pids = [log[0]["pid"], log[0]["child_pid"]]
+        assert all(is_running(pid) for pid in pids)
+        time.sleep(1.0)
+        process.send_signal(number)
+        status = process.wait(timeout=60)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+    expected = 128 + signal.SIGTERM if number == signal.SIGTERM else -signal.SIGINT
+    assert status == expected
+    assert all_gone(pids)
 
 
 def test_run_command_rejects_bad_arguments(tmp_path: Path) -> None:

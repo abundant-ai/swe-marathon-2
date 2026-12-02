@@ -1,9 +1,9 @@
 """Requirement checks in execution order.
 
 ``package_limits`` and ``learner_runs`` are the gates: when either fails the
-reward is zero. ``late_accuracy`` supplies the performance credit and, with
-the gates, decides ``passed``. ``records`` scales the credit. ``source_review``
-is report-only.
+reward is zero. ``late_accuracy`` supplies the reward, which is the late
+accuracy itself, and with the gates and ``records`` decides ``passed``.
+``records`` never changes the reward. ``source_review`` is report-only.
 
 ``package_limits``, ``source_review`` and ``records`` do nothing but read what
 the submission delivered, so an unexpected exception in one of them is the

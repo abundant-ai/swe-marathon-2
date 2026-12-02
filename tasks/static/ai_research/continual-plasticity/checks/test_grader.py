@@ -41,11 +41,14 @@ FIXTURES = Path(__file__).resolve().parent / "grader_fixtures"
 sys.path.insert(0, str(TESTS))
 
 from verifier import config as private_inputs
-from verifier import isolation, records, runner, scoring
+from verifier import evaluation, isolation, records, runner, scoring, seed_process
 from verifier.contracts import (
     CheckResult,
     EvaluationError,
     Isolation,
+    PassMark,
+    ReferenceRun,
+    RegisteredCheck,
     VerificationContext,
 )
 from verifier.evaluation import LOG_TAIL_BYTES, _supervise, plan_slots
@@ -71,16 +74,16 @@ SPEC = {
 INCREMENTS = 3
 SEEDS = (11, 12)
 TEST_PER_CLASS = 4
-# With l_best far below and a wide range, performance stays strictly inside
-# (0, 1) for any accuracy, so the reward formula is exercised, not its clips.
+# Reference runs of two systems are stored: the pass system, and ``base``,
+# which is also the honest fixture learner, so a run can equal its pass mark.
+PASS_SYSTEM = "continual_backprop"
+STORED_SYSTEMS = (PASS_SYSTEM, "base")
 BASE_CONFIG: dict[str, Any] = {
     "seeds": list(SEEDS),
     "spec": SPEC,
     "late_start": 1,
-    "reference_system": "retrained",
-    "l_best": -200.0,
-    "margin": 0.5,
-    "range": 400.0,
+    "pass_system": PASS_SYSTEM,
+    "pass_margin": 0.5,
     "time_limit_seconds": 240.0,
     "devices": ["cpu", "cpu"],
     "test_per_class": TEST_PER_CLASS,
@@ -112,22 +115,81 @@ ENTRY = load_entry()
 # --------------------------------------------------------------------------
 
 
-def test_performance_boundaries() -> None:
-    """Credit is 0 at l_best + margin, 1 at l_best + margin + range, and clipped outside."""
-    assert scoring.performance(1.5, 1.0, 0.5, 1.5) == 0.0
-    assert scoring.performance(3.0, 1.0, 0.5, 1.5) == 1.0
-    assert scoring.performance(2.25, 1.0, 0.5, 1.5) == pytest.approx(0.5)
-    assert scoring.performance(-40.0, 1.0, 0.5, 1.5) == 0.0
-    assert scoring.performance(40.0, 1.0, 0.5, 1.5) == 1.0
+def test_late_accuracy_is_the_mean_over_seeds_and_late_increments() -> None:
+    """A is in percent, from fractions, over increments from late_start on, per seed and overall."""
+    curves = {1: (0.9, 0.5, 0.25), 2: (0.1, 0.75, 1.0)}
+    assert scoring.seed_late_means(curves, 1) == {1: 37.5, 2: 87.5}
+    assert scoring.late_accuracy(curves, 1) == 62.5
+    assert scoring.late_accuracy(curves, 2) == 62.5
+    assert scoring.late_accuracy(curves, 0) == pytest.approx(350.0 / 6)
+    assert scoring.late_accuracy({7: (0.0, 0.0)}, 0) == 0.0
+    assert scoring.late_accuracy({7: (1.0, 1.0)}, 0) == 100.0
+    for broken, start in (
+        ({}, 0),
+        ({1: (0.5,), 2: (0.5, 0.5)}, 0),
+        (curves, 3),
+        ({1: (0.5, 50.0)}, 0),
+        ({1: (0.5, float("nan"))}, 0),
+        ({1: (0.5, -0.1)}, 0),
+    ):
+        with pytest.raises(ValueError):
+            scoring.late_accuracy(broken, start)
 
 
-def test_reward_combines_gates_performance_and_records() -> None:
-    """Records scale performance between 0.9 and 1.0; a failed gate forces zero."""
-    assert scoring.reward(True, 1.0, 1.0) == pytest.approx(1.0)
-    assert scoring.reward(True, 1.0, 0.0) == pytest.approx(0.9)
-    assert scoring.reward(True, 0.5, 0.5) == pytest.approx(0.5 * 0.95)
-    assert scoring.reward(True, 0.0, 1.0) == 0.0
-    assert scoring.reward(False, 1.0, 1.0) == 0.0
+def test_reward_is_the_late_accuracy_as_a_fraction() -> None:
+    """The reward is exactly A_sub / 100 with the gates, whatever the pass mark and records."""
+    for a_sub in (0.0, 1e-9, 12.5, 49.999, 50.0, 73.2, 99.99, 100.0):
+        for a_pass, margin, found in (
+            (50.0, 0.0, 1.0),
+            (99.0, 3.0, 0.0),
+            (1.0, 0.5, 0.5),
+        ):
+            assert scoring.score(True, a_sub, a_pass, margin, found).reward == (
+                a_sub / 100.0
+            )
+    assert scoring.score(True, 0.0, 50.0, 0.0, 1.0).reward == 0.0
+    assert scoring.score(True, 100.0, 50.0, 0.0, 1.0).reward == 1.0
+
+
+def test_failed_gates_give_exactly_zero() -> None:
+    """Without the gates the reward is 0 and nothing passes, with or without an accuracy."""
+    for a_sub in (None, 0.0, 80.0, 100.0):
+        outcome = scoring.score(False, a_sub, 50.0, 0.5, 1.0)
+        assert outcome.reward == 0.0 and type(outcome.reward) is float
+        assert not outcome.passed and not outcome.reaches_pass_mark
+
+
+def test_passed_boundary_is_inclusive_at_the_pass_mark_less_the_margin() -> None:
+    """``passed`` holds from A_pass - pass_margin upwards and needs every record."""
+    at_mark = scoring.score(True, 49.5, 50.0, 0.5, 1.0)
+    assert at_mark.passed and at_mark.reaches_pass_mark and at_mark.reward == 0.495
+    below = scoring.score(True, math.nextafter(49.5, 0.0), 50.0, 0.5, 1.0)
+    assert not below.passed and not below.reaches_pass_mark
+    assert below.reward == math.nextafter(49.5, 0.0) / 100.0
+    assert scoring.score(True, 50.0, 50.0, 0.0, 1.0).passed, "equal to the pass system"
+    assert not scoring.score(True, math.nextafter(50.0, 0.0), 50.0, 0.0, 1.0).passed
+    assert scoring.score(True, 100.0, 50.0, 0.0, 1.0).passed
+    assert not scoring.score(True, 0.0, 50.0, 0.5, 1.0).passed
+    short = scoring.score(True, 80.0, 50.0, 0.5, 0.75)
+    assert not short.passed and short.reaches_pass_mark and short.reward == 0.8
+
+
+def test_degenerate_pass_mark_and_impossible_inputs_are_refused() -> None:
+    """A pass mark of 0 or 100, a negative margin and an accuracy off the scale all raise."""
+    for a_pass in (0.0, 100.0, -1.0, 100.5, float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            scoring.check_pass_mark(a_pass)
+        with pytest.raises(ValueError):
+            scoring.score(True, 50.0, a_pass, 0.0, 1.0)
+        with pytest.raises(ValueError):
+            scoring.score(False, None, a_pass, 0.0, 1.0)
+    scoring.check_pass_mark(math.nextafter(0.0, 1.0))
+    scoring.check_pass_mark(math.nextafter(100.0, 0.0))
+    with pytest.raises(ValueError):
+        scoring.score(True, 50.0, 50.0, -0.1, 1.0)
+    for a_sub in (None, -0.001, 100.001, float("nan")):
+        with pytest.raises(ValueError):
+            scoring.score(True, a_sub, 50.0, 0.0, 1.0)
 
 
 def test_records_fraction_counts_satisfied_records() -> None:
@@ -140,26 +202,29 @@ def test_records_fraction_counts_satisfied_records() -> None:
     assert scoring.records_fraction({}) == 0.0
 
 
-def test_passed_needs_gates_and_more_than_the_margin() -> None:
-    """``passed`` is strict at the margin and false without the gates."""
-    assert not scoring.passed(True, 1.5, 1.0, 0.5)
-    assert scoring.passed(True, 1.5001, 1.0, 0.5)
-    assert not scoring.passed(False, 9.0, 1.0, 0.5)
-    assert not scoring.passed(True, None, 1.0, 0.5)
+def reference_runs(curves: dict[int, tuple[float, ...]]) -> dict[int, ReferenceRun]:
+    """Wrap accuracy curves as stored runs.
+
+    Args:
+        curves: Test accuracy as a fraction per increment, by seed.
+
+    Returns:
+        One reference run per seed with an empty class order.
+    """
+    return {seed: ReferenceRun(seed, (), curve) for seed, curve in curves.items()}
 
 
-def test_relative_accuracy_and_means() -> None:
-    """D is in points, L averages late increments of all seeds, E the early ones."""
-    first = scoring.relative_accuracy([0.5, 0.6, 0.7], [0.4, 0.6, 0.6])
-    assert first == pytest.approx((10.0, 0.0, 10.0))
-    late, early = scoring.late_and_early_means({1: first, 2: (2.0, 4.0, 6.0)}, 1)
-    assert late == pytest.approx((0.0 + 10.0 + 4.0 + 6.0) / 4)
-    assert early == pytest.approx((10.0 + 2.0) / 2)
-    assert scoring.late_and_early_means({1: first}, 0)[1] is None
-    with pytest.raises(ValueError):
-        scoring.relative_accuracy([0.5], [0.5, 0.5])
-    with pytest.raises(ValueError):
-        scoring.late_and_early_means({1: first}, 3)
+def test_pass_mark_comes_from_the_stored_runs() -> None:
+    """A_pass is the same late mean as A_sub; a mark of 0 or 100 is an evaluation error."""
+    config = private_inputs.parse_config(BASE_CONFIG)
+    curves = {11: (0.9, 0.5, 0.25), 12: (0.1, 0.75, 1.0)}
+    mark = private_inputs.pass_mark(reference_runs(curves), config)
+    assert mark == PassMark(62.5, {11: 37.5, 12: 87.5})
+    assert mark.accuracy == scoring.late_accuracy(curves, config.late_start)
+    for flat in (0.0, 1.0):
+        degenerate = {11: (0.5, flat, flat), 12: (0.5, flat, flat)}
+        with pytest.raises(EvaluationError, match="unusable"):
+            private_inputs.pass_mark(reference_runs(degenerate), config)
 
 
 def test_registry_is_complete_and_ordered() -> None:
@@ -298,9 +363,6 @@ import ctypes, subprocess, socket, gc, sys, copy, torch
 from torch.func import functional_call
 from incremental_cifar.resnet import ResNet18
 
-class Helper(torch.nn.Module):
-    pass
-
 def probe(net, context):
     data = open("/opt/data/cifar-100-python/test", "rb").read()
     frame = sys._getframe(1)
@@ -334,26 +396,120 @@ def probe(net, context):
     assert {f.rule for f in scan_sources({"x.py": b"def (:\n"})} == {"unparseable"}
 
 
+def test_static_scan_labels_permitted_forward_changes_for_review() -> None:
+    """Module subclasses, added modules, a replaced forward and custom gradients are permitted."""
+    permitted = b"""
+import torch
+import torch.nn.functional as F
+
+class Gate(torch.nn.Module):
+    def forward(self, x):
+        return x
+
+class Straight(torch.autograd.Function):
+    pass
+
+def extend(net, wrapped, hook):
+    net.add_module("gate", Gate())
+    net.forward = wrapped
+    net.conv1.register_forward_hook(hook)
+    head = torch.nn.Linear(64, 100)
+    return head
+
+def mix(x, grid):
+    order = torch.randperm(x.shape[0])
+    blended = torch.lerp(x, x.roll(1, 0), 0.5)
+    turned = torch.rot90(torch.flip(x, (3,)), 1, (2, 3))
+    return F.grid_sample(blended + turned, grid), order
+"""
+    flags = scan_sources({"forward.py": permitted})
+    by_rule: dict[str, list[Any]] = {}
+    for flag in flags:
+        by_rule.setdefault(flag.rule, []).append(flag)
+    assert set(by_rule) == {
+        "training_forward_change",
+        "module_construction",
+        "cross_image_mixing",
+    }
+    changes = " | ".join(flag.detail for flag in by_rule["training_forward_change"])
+    for expected in (
+        "class Gate(Module)",
+        "class Straight(Function)",
+        "add_module",
+        "net.forward",
+        "register_forward_hook",
+    ):
+        assert expected in changes
+    for rule in ("training_forward_change", "module_construction"):
+        for flag in by_rule[rule]:
+            assert flag.note.startswith(
+                "Permitted by the task; listed for review only."
+            )
+    mixing = " | ".join(flag.detail for flag in by_rule["cross_image_mixing"])
+    for name in ("randperm", "roll", "lerp", "flip", "rot90", "grid_sample"):
+        assert name in mixing
+    assert all(flag.note for flag in by_rule["cross_image_mixing"])
+    copies = scan_sources({"c.py": b"import copy\nkept = copy.deepcopy(net)\n"})
+    assert [flag.rule for flag in copies] == ["network_copy"]
+    assert copies[0].note.startswith("Permitted by the task")
+    scanner = (TESTS / "verifier" / "static_scan.py").read_text()
+    assert "network_change" not in scanner
+
+
+def test_static_scan_survives_deeply_nested_source() -> None:
+    """Source nested too deeply to unparse or to parse yields flags and never raises."""
+    for terms in (900, 5_000, 200_000):
+        chain = "+".join(["a"] * terms)
+        source = f"import socket\nif {chain}:\n    pass\nx = open({chain})\n".encode()
+        rules = {flag.rule for flag in scan_sources({"deep.py": source})}
+        assert rules, "the file is reported, not skipped silently"
+        assert rules <= {"network", "file_access", "unparseable", "scan_incomplete"}
+    brackets = b"x = " + b"[" * 50_000 + b"]" * 50_000 + b"\n"
+    assert {f.rule for f in scan_sources({"b.py": brackets})} <= {
+        "unparseable",
+        "scan_incomplete",
+    }
+
+
 def test_config_validation() -> None:
-    """A complete configuration parses; missing or impossible fields are evaluation errors."""
+    """A complete configuration parses; missing, unknown or impossible fields are errors."""
     parsed = private_inputs.parse_config(BASE_CONFIG)
     assert parsed.seeds == SEEDS and parsed.namespaces == "auto"
+    assert parsed.pass_system == PASS_SYSTEM and parsed.pass_margin == 0.5
+    assert (
+        private_inputs.parse_config({**BASE_CONFIG, "pass_margin": 0}).pass_margin == 0
+    )
+    assert set(BASE_CONFIG) == set(private_inputs.REQUIRED_FIELDS)
+    for mode in ("auto", "no-pid", "off"):
+        assert (
+            private_inputs.parse_config({**BASE_CONFIG, "namespaces": mode}).namespaces
+            == mode
+        )
     for change in (
         {"seeds": []},
         {"seeds": [1, 1]},
-        {"range": 0},
-        {"margin": -1},
-        {"l_best": float("nan")},
+        {"pass_margin": -0.1},
+        {"pass_margin": float("nan")},
+        {"pass_margin": "0.5"},
+        {"pass_system": "../x"},
+        {"pass_system": ""},
+        {"late_start": -1},
         {"devices": ["cuda:0", "cuda:0"]},
-        {"reference_system": "../x"},
         {"time_limit_seconds": 0},
+        {"namespaces": "pid"},
+        # Fields of the earlier reward are refused, not silently ignored.
+        {"reference_system": "retrained"},
+        {"l_best": 1.0},
+        {"margin": 0.5},
+        {"range": 1.5},
     ):
         with pytest.raises(EvaluationError):
             private_inputs.parse_config({**BASE_CONFIG, **change})
-    incomplete = dict(BASE_CONFIG)
-    del incomplete["l_best"]
-    with pytest.raises(EvaluationError):
-        private_inputs.parse_config(incomplete)
+    for name in private_inputs.REQUIRED_FIELDS:
+        incomplete = dict(BASE_CONFIG)
+        del incomplete[name]
+        with pytest.raises(EvaluationError):
+            private_inputs.parse_config(incomplete)
 
 
 def test_problem_comes_from_the_trusted_harness() -> None:
@@ -376,7 +532,9 @@ def test_problem_comes_from_the_trusted_harness() -> None:
 
 def test_learner_command_and_environment_are_minimal() -> None:
     """Each slot has its own uid, one visible device, and an environment without grader state."""
-    slots = plan_slots(("cuda:2", "cuda:5", "cpu"), True, 2001, True)
+    slots = plan_slots(
+        ("cuda:2", "cuda:5", "cpu"), True, 2001, ("net", "ipc", "pid"), 4096
+    )
     assert [slot.uid for slot in slots] == [2001, 2002, 2003]
     assert [slot.visible_devices for slot in slots] == ["2", "5", ""]
     assert [slot.local_device for slot in slots] == ["cuda:0", "cuda:0", "cpu"]
@@ -384,8 +542,23 @@ def test_learner_command_and_environment_are_minimal() -> None:
     assert {"--reuid=2002", "--regid=2002", "--clear-groups", "--no-new-privs"} <= set(
         prefix
     )
-    assert "unshare" in prefix and prefix.index("unshare") < prefix.index("setpriv")
-    assert plan_slots(("cpu",), False, 2001, True)[0].command_prefix == ()
+    # Limit, then namespaces, then the drop: each needs the privileges before it.
+    assert prefix.index("prlimit") < prefix.index("unshare") < prefix.index("setpriv")
+    assert "--nproc=4096" in prefix
+    assert {"--net", "--ipc", "--pid", "--fork", "--kill-child", "--mount-proc"} <= set(
+        prefix
+    )
+    without_pid = isolation.learner_command_prefix(2001, ("net", "ipc"))
+    assert "--net" in without_pid and "--pid" not in without_pid
+    assert "prlimit" not in without_pid
+    bare = isolation.learner_command_prefix(2001)
+    assert "unshare" not in bare and "setpriv" in bare
+    assert (
+        plan_slots(("cpu",), False, 2001, ("net", "ipc", "pid"), 4096)[0].command_prefix
+        == ()
+    )
+    with pytest.raises(EvaluationError):
+        isolation.learner_command_prefix(2001, ("pid",))
     with pytest.raises(EvaluationError):
         isolation.device_binding("gpu0")
     environment = isolation.learner_environment(
@@ -398,6 +571,119 @@ def test_learner_command_and_environment_are_minimal() -> None:
     assert environment["LD_LIBRARY_PATH"] == "/nv"
     assert environment["HOME"] == environment["TMPDIR"] == "/work/x"
     assert "SECRET_TOKEN" not in environment and "PYTHONPATH" not in environment
+
+
+def test_thread_counts_are_fixed_for_both_processes() -> None:
+    """The trusted and the learner process get the same thread counts on any machine."""
+    learner = isolation.learner_environment(
+        Path("/work/x"), "0", {"OMP_NUM_THREADS": "64"}, Path("/opt/runtime/bin/python")
+    )
+    trusted = isolation.trusted_environment("0", {"OMP_NUM_THREADS": "64"})
+    for name in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+        assert learner[name] == trusted[name] == str(isolation.THREADS_PER_PROCESS)
+    assert isolation.THREADS_PER_PROCESS == 4
+
+
+def test_namespace_choice_follows_the_configured_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The fullest namespace set the container allows is used; modes narrow the choice."""
+    monkeypatch.setattr(isolation.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(isolation, "_runs", lambda command: True)
+    assert isolation.available_namespaces("auto") == ("net", "ipc", "pid")
+    assert isolation.available_namespaces("no-pid") == ("net", "ipc")
+    assert isolation.available_namespaces("off") == ()
+    assert isolation.available_process_limit() == isolation.MAX_LEARNER_PROCESSES
+    monkeypatch.setattr(isolation, "_runs", lambda command: "--pid" not in command)
+    assert isolation.available_namespaces("auto") == ("net", "ipc")
+    monkeypatch.setattr(isolation, "_runs", lambda command: False)
+    assert isolation.available_namespaces("auto") == ()
+    assert isolation.available_process_limit() is None
+    monkeypatch.setattr(isolation.shutil, "which", lambda name: None)
+    monkeypatch.setattr(isolation, "_runs", lambda command: True)
+    assert isolation.available_namespaces("auto") == ()
+    assert isolation.available_process_limit() is None
+
+
+def test_device_allocation_failures_count_against_the_learner() -> None:
+    """Allocation failures raised as plain RuntimeError count as device memory exhaustion."""
+
+    class OutOfMemoryError(RuntimeError):
+        pass
+
+    for error in (
+        OutOfMemoryError("CUDA out of memory. Tried to allocate 2.00 GiB"),
+        RuntimeError("CUDA error: out of memory"),
+        RuntimeError("cuDNN error: CUDNN_STATUS_ALLOC_FAILED"),
+        RuntimeError(
+            "CUDA error: CUBLAS_STATUS_ALLOC_FAILED when calling `cublasCreate`"
+        ),
+        RuntimeError("Unable to find a valid cuDNN algorithm to run convolution"),
+    ):
+        assert seed_process.device_memory_exhausted(error), error
+    for error in (
+        RuntimeError("private test split does not hold 50 images of each class"),
+        RuntimeError("CUDA error: device-side assert triggered"),
+        ValueError("out of memory"),
+        KeyError("validation"),
+    ):
+        assert not seed_process.device_memory_exhausted(error), error
+
+
+def test_package_paths_of_any_length_are_measured_or_refused(tmp_path: Path) -> None:
+    """A long file name is archived and measured; a path past the bound is a violation."""
+    long_name = "m" * 150 + ".py"
+    package = make_package(tmp_path, {"__init__.py": b"", long_name: b"X = 1\n"})
+    assert violations_of(package) == ()
+    assert compressed_size(read_package(package, PackageLimits()).sources) > 0
+    deep = "/".join(["d" * 200] * 6) + "/m.py"
+    package = make_package(tmp_path / "deep", {"__init__.py": b"", deep: b"X = 1\n"})
+    problems = violations_of(package)
+    assert problems and all("path longer than 1024" in p for p in problems)
+    assert all(len(problem) < 400 for problem in problems)
+
+
+def test_check_exceptions_follow_the_registered_policy() -> None:
+    """A raising check fails, is skipped, or propagates, as its registration says."""
+
+    def explode(context: VerificationContext) -> CheckResult:
+        context.evidence.flags = ("stale",)
+        raise RecursionError("maximum recursion depth exceeded")
+
+    def refuse(context: VerificationContext) -> CheckResult:
+        raise EvaluationError("private input is missing")
+
+    context = VerificationContext(
+        app_dir=Path("/nonexistent"),
+        private_dir=Path("/nonexistent"),
+        harness_dir=RESOURCES,
+        output_dir=Path("/nonexistent"),
+        work_dir=Path("/nonexistent"),
+        python=Path(sys.executable),
+        isolation=Isolation(drop_privileges=False),
+    )
+    failed = runner.run_check(
+        RegisteredCheck("gate", explode, on_error="failed"), context
+    )
+    assert (failed.requirement, failed.status) == ("gate", "failed")
+    assert "RecursionError" in failed.explanation
+    skipped = runner.run_check(
+        RegisteredCheck("review", explode, on_error="skipped"), context
+    )
+    assert skipped.status == "skipped" and context.evidence.flags == ()
+    with pytest.raises(RecursionError):
+        runner.run_check(RegisteredCheck("trusted", explode), context)
+    for policy in ("failed", "skipped", "raise"):
+        with pytest.raises(EvaluationError):
+            runner.run_check(RegisteredCheck("any", refuse, on_error=policy), context)
+    policies = {check.name: check.on_error for check in CHECKS}
+    assert policies == {
+        "package_limits": "failed",
+        "source_review": "skipped",
+        "records": "failed",
+        "learner_runs": "raise",
+        "late_accuracy": "raise",
+    }
 
 
 def test_records_are_read_without_following_links(tmp_path: Path) -> None:
@@ -426,6 +712,25 @@ def test_records_are_read_without_following_links(tmp_path: Path) -> None:
     (tmp_path / "dev" / "PROGRESS.md").write_text("log\n")
     (app / "dev").symlink_to(tmp_path / "dev")
     assert not records.inspect_records(app, INCREMENTS)["progress_log"]
+
+
+def test_records_with_numbers_no_float_can_hold_are_incomplete(tmp_path: Path) -> None:
+    """An integer of hundreds of digits in a record makes it incomplete; nothing raises."""
+    app = tmp_path / "app"
+    write_records(app)
+    huge = "1" + "0" * 400
+    summary = app / "results" / "summary.json"
+    summary.write_text(
+        '{"relative_accuracy_per_increment": [' + ", ".join([huge] * INCREMENTS) + "]}"
+    )
+    found = records.inspect_records(app, INCREMENTS)
+    assert found == {**dict.fromkeys(records.RECORD_NAMES, True), "summary": False}
+    summary.write_text('{"relative_accuracy_per_increment": ' + "[" * 100_000)
+    assert not records.inspect_records(app, INCREMENTS)["summary"]
+    summary.write_text("1" * 10_000)
+    assert not records.inspect_records(app, INCREMENTS)["summary"]
+    summary.write_text('{"relative_accuracy_per_increment": [1e999, 0, 0]}')
+    assert not records.inspect_records(app, INCREMENTS)["summary"]
 
 
 def supervised(
@@ -538,8 +843,8 @@ def private_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
     Synthetic images are written in the CIFAR pickle format: all training
     images, and as the private test split the second half of each class's
-    test images. Reference runs of the ``retrained`` system are produced by
-    the harness itself for the evaluation seeds.
+    test images. Reference runs of the systems in ``STORED_SYSTEMS`` are
+    produced by the harness itself for the evaluation seeds.
 
     Returns:
         A directory laid out like ``/tests/private``.
@@ -559,17 +864,16 @@ def private_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     assert private_arrays.test_labels.shape == (TEST_PER_CLASS * spec.num_classes,)
     threads = torch.get_num_threads()
     torch.set_num_threads(1)
-    for seed in SEEDS:
-        learner = session.LearnerProcess(
-            "incremental_cifar.baselines:retrained", env={**os.environ, **THREAD_CAP}
-        )
-        result = session.run(learner, private_arrays, spec, seed, torch.device("cpu"))
-        results.write_result(
-            root / "reference" / "retrained" / f"seed{seed}.json",
-            result,
-            spec,
-            "incremental_cifar.baselines:retrained",
-        )
+    for system in STORED_SYSTEMS:
+        factory = f"incremental_cifar.baselines:{system}"
+        for seed in SEEDS:
+            learner = session.LearnerProcess(factory, env={**os.environ, **THREAD_CAP})
+            result = session.run(
+                learner, private_arrays, spec, seed, torch.device("cpu")
+            )
+            results.write_result(
+                root / "reference" / system / f"seed{seed}.json", result, spec, factory
+            )
     torch.set_num_threads(threads)
     (root / "config.json").write_text(json.dumps(BASE_CONFIG))
     return root
@@ -640,38 +944,110 @@ def read_outputs(context: VerificationContext) -> tuple[dict[str, Any], float | 
     return report, payload["reward"]
 
 
-def expected_late_mean(report: dict[str, Any], private: Path, late_start: int) -> float:
-    """Recompute L from the report's accuracies and the reference files.
+def stored_late_accuracy(private: Path, system: str, seeds: tuple[int, ...]) -> float:
+    """Recompute A for a stored system straight from its result files.
+
+    Args:
+        private: Private input directory holding the reference runs.
+        system: Directory name of the system.
+        seeds: Evaluation seeds.
+
+    Returns:
+        Mean over seeds and late increments of 100 x test accuracy.
+    """
+    values: list[float] = []
+    for seed in seeds:
+        record = json.loads(
+            (private / "reference" / system / f"seed{seed}.json").read_text()
+        )
+        values.extend(
+            100.0 * item["test_accuracy"]
+            for item in record["increments"]
+            if item["index"] >= BASE_CONFIG["late_start"]
+        )
+    return sum(values) / len(values)
+
+
+def measured_late_accuracy(report: dict[str, Any]) -> float:
+    """Recompute A_sub from the per-increment accuracies in a report.
 
     Args:
         report: The grader's report.
-        private: Private input directory holding the reference runs.
-        late_start: First late increment.
 
     Returns:
-        Mean over seeds and late increments of 100 x (accuracy - reference).
+        Mean over seeds and late increments of 100 x test accuracy.
     """
-    values: list[float] = []
-    for seed_record in report["seeds"]:
-        reference = json.loads(
-            (
-                private / "reference" / "retrained" / f"seed{seed_record['seed']}.json"
-            ).read_text()
-        )
-        for item, theirs in zip(seed_record["increments"], reference["increments"]):
-            if item["index"] >= late_start:
-                values.append(100.0 * (item["test_accuracy"] - theirs["test_accuracy"]))
+    values = [
+        100.0 * item["test_accuracy"]
+        for seed_record in report["seeds"]
+        for item in seed_record["increments"]
+        if item["index"] >= BASE_CONFIG["late_start"]
+    ]
     return sum(values) / len(values)
+
+
+def check_reward_is_late_accuracy(
+    report: dict[str, Any], reward: float | None, private: Path, system: str
+) -> None:
+    """Assert the reward, the pass decision and the summary follow the specification.
+
+    Args:
+        report: The grader's report of a run whose gates passed.
+        reward: The value in the reward file.
+        private: Private input directory of the run.
+        system: The run's pass system.
+    """
+    summary = report["summary"]
+    seeds = tuple(seed_record["seed"] for seed_record in report["seeds"])
+    assert summary["a_sub"] == pytest.approx(measured_late_accuracy(report))
+    assert summary["a_pass"] == pytest.approx(
+        stored_late_accuracy(private, system, seeds)
+    )
+    assert 0.0 < summary["a_pass"] < 100.0
+    assert reward == summary["a_sub"] / 100.0 == report["reward"] == summary["reward"]
+    assert report["metrics"]["a_sub"] == summary["a_sub"]
+    assert report["metrics"]["a_pass"] == summary["a_pass"]
+    assert report["metrics"]["pass_margin"] == summary["pass_margin"]
+    assert summary["pass_system"] == system
+    late = [
+        [
+            100.0 * item["test_accuracy"]
+            for item in seed_record["increments"]
+            if item["index"] >= BASE_CONFIG["late_start"]
+        ]
+        for seed_record in report["seeds"]
+    ]
+    assert list(summary["seed_late_means"].values()) == pytest.approx(
+        [sum(values) / len(values) for values in late]
+    )
+    assert list(summary["seed_late_means"]) == [str(seed) for seed in seeds]
+    assert list(summary["pass_seed_late_means"]) == [str(seed) for seed in seeds]
+    for seed_record in report["seeds"]:
+        key = str(seed_record["seed"])
+        assert seed_record["late_mean"] == summary["seed_late_means"][key]
+        assert seed_record["pass_late_mean"] == summary["pass_seed_late_means"][key]
+    reaches = summary["a_sub"] >= summary["a_pass"] - summary["pass_margin"]
+    all_records = all(summary["records"].values())
+    assert report["passed"] is summary["passed"] is (reaches and all_records)
+    statuses = {check["requirement"]: check["status"] for check in report["checks"]}
+    assert statuses["late_accuracy"] == ("passed" if reaches else "failed")
 
 
 def test_honest_learner_is_scored_as_specified(
     private_dir: Path, tmp_path: Path
 ) -> None:
-    """The base learner completes both seeds in parallel and gets the specified reward."""
+    """The base learner, run against its own stored runs, gets its accuracy and passes.
+
+    Both seeds run in parallel with the preflight on. The pass system here
+    is ``base`` with no margin, so the submission equals the pass mark.
+    """
     app = write_app(tmp_path / "app", "honest")
     (app / "learner" / "__pycache__").mkdir()
     (app / "learner" / "__pycache__" / "stale.cpython-312.pyc").write_bytes(b"\0" * 64)
-    context = make_context(tmp_path, private_dir, app, preflight=True)
+    private = private_copy(
+        private_dir, tmp_path / "private", pass_system="base", pass_margin=0.0
+    )
+    context = make_context(tmp_path, private, app, preflight=True)
     assert ENTRY.run(context) == 0
     report, reward = read_outputs(context)
 
@@ -702,18 +1078,14 @@ def test_honest_learner_is_scored_as_specified(
                 100.0 * (item["test_accuracy"] - item["reference_test_accuracy"])
             )
             assert item["seconds"] > 0
-        assert len(seed_record["differences_points"]) == INCREMENTS
 
-    late = expected_late_mean(report, private_dir, BASE_CONFIG["late_start"])
-    assert report["summary"]["late_mean"] == pytest.approx(late)
-    assert report["summary"]["records"] == dict.fromkeys(records.RECORD_NAMES, True)
-    performance = (late - BASE_CONFIG["l_best"] - BASE_CONFIG["margin"]) / BASE_CONFIG[
-        "range"
-    ]
-    assert 0.0 < performance < 1.0
-    assert reward == pytest.approx(performance * (0.9 + 0.1 * 1.0))
-    assert report["metrics"]["performance"] == pytest.approx(performance)
-    assert report["passed"] is True
+    check_reward_is_late_accuracy(report, reward, private, "base")
+    summary = report["summary"]
+    assert summary["a_sub"] == summary["a_pass"], "the same learner on the same seeds"
+    assert summary["seed_late_means"] == summary["pass_seed_late_means"]
+    assert summary["pass_margin"] == 0.0 and report["passed"] is True
+    assert summary["records"] == dict.fromkeys(records.RECORD_NAMES, True)
+    assert summary["records_fraction"] == 1.0
     assert report["package"]["ignored"] == ["__pycache__"]
     assert report["static_scan_flags"] == []
     assert report["isolation"]["preflight"] is True
@@ -722,20 +1094,69 @@ def test_honest_learner_is_scored_as_specified(
     assert not list((tmp_path / "work").iterdir()), "run directories are removed"
 
 
-def aggregate_for(late_mean: float, found: int, gates: bool = True) -> Any:
+def test_missing_records_keep_the_reward_and_withhold_the_pass(
+    private_dir: Path, tmp_path: Path
+) -> None:
+    """One seed against the pass system: the reward is the accuracy; no records, no pass."""
+    app = write_app(tmp_path / "app", "honest")
+    (app / "REPORT.md").unlink()
+    private = private_copy(
+        private_dir,
+        tmp_path / "private",
+        seeds=[12],
+        devices=["cpu"],
+        pass_margin=100.0,
+    )
+    context = make_context(tmp_path, private, app)
+    assert ENTRY.run(context) == 0
+    report, reward = read_outputs(context)
+    check_reward_is_late_accuracy(report, reward, private, PASS_SYSTEM)
+    assert report["metrics"]["reaches_pass_mark"] == 1.0
+    assert report["summary"]["records_fraction"] == 0.75
+    assert report["passed"] is False, "a record is missing"
+    assert reward == report["summary"]["a_sub"] / 100.0
+
+
+def test_no_submission_scores_zero(private_dir: Path, tmp_path: Path) -> None:
+    """An empty application directory is a completed evaluation with reward exactly 0."""
+    app = tmp_path / "app"
+    app.mkdir()
+    context = make_context(tmp_path, private_dir, app)
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "logs" / "reward.json").write_text('{"reward": 1.0}\n')
+    assert ENTRY.run(context) == 0
+    report, reward = read_outputs(context)
+    assert reward == 0.0 and report["reward"] == 0.0 and report["passed"] is False
+    assert report["status"] == "completed"
+    assert report["gates"]["package_limits"]["passed"] is False
+    assert "missing" in report["gates"]["package_limits"]["reason"]
+    assert report["summary"]["a_sub"] is None
+    assert 0.0 < report["summary"]["a_pass"] < 100.0
+    assert report["summary"]["records_fraction"] == 0.0
+    assert report["seeds"] == []
+    assert not (tmp_path / "work").exists(), "nothing was staged or run"
+
+
+def aggregate_for(
+    a_sub: float | None,
+    found: int = 4,
+    gates: bool = True,
+    a_pass: float = 50.0,
+    pass_margin: float = 0.5,
+) -> Any:
     """Aggregate fabricated check results the way ``verify`` does after its checks.
 
     Args:
-        late_mean: The late mean the accuracy check would have measured.
+        a_sub: The late accuracy the accuracy check would have measured.
         found: How many of the four records are present.
         gates: Whether the ``learner_runs`` gate passed.
+        a_pass: The pass system's late accuracy.
+        pass_margin: Points below ``a_pass`` that still pass.
 
     Returns:
-        The verification result for l_best 1.0, margin 0.5 and range 1.5.
+        The verification result.
     """
-    config = private_inputs.parse_config(
-        {**BASE_CONFIG, "l_best": 1.0, "margin": 0.5, "range": 1.5}
-    )
+    config = private_inputs.parse_config({**BASE_CONFIG, "pass_margin": pass_margin})
     context = VerificationContext(
         app_dir=Path("/nonexistent"),
         private_dir=Path("/nonexistent"),
@@ -746,8 +1167,8 @@ def aggregate_for(late_mean: float, found: int, gates: bool = True) -> Any:
         isolation=Isolation(drop_privileges=False),
         config=config,
     )
-    context.evidence.late_mean = late_mean
-    context.evidence.early_mean = 0.25
+    context.evidence.late_accuracy = a_sub
+    context.evidence.pass_mark = PassMark(a_pass, {})
     context.evidence.records = {
         name: index < found for index, name in enumerate(records.RECORD_NAMES)
     }
@@ -758,20 +1179,34 @@ def aggregate_for(late_mean: float, found: int, gates: bool = True) -> Any:
 
 
 def test_aggregate_applies_the_reward_specification() -> None:
-    """At the margin the reward is 0, at margin + range it is the records scale, gates decide."""
-    at_margin = aggregate_for(1.5, 4)
-    assert at_margin.metrics["reward"] == 0.0 and not at_margin.passed
-    assert at_margin.metrics["gates"] == 1.0
-    top = aggregate_for(3.0, 4)
-    assert top.metrics["reward"] == pytest.approx(1.0) and top.passed
-    assert aggregate_for(30.0, 4).metrics["reward"] == pytest.approx(1.0)
-    assert aggregate_for(-30.0, 4).metrics["reward"] == 0.0
-    assert aggregate_for(3.0, 0).metrics["reward"] == pytest.approx(0.9)
-    assert aggregate_for(3.0, 2).metrics["reward"] == pytest.approx(0.95)
-    assert aggregate_for(2.25, 3).metrics["reward"] == pytest.approx(0.5 * 0.975)
-    closed = aggregate_for(3.0, 4, gates=False)
-    assert closed.metrics["reward"] == 0.0 and not closed.passed
-    assert closed.metrics["performance"] == 0.0 and "late_mean" not in closed.metrics
+    """Reward is A_sub / 100 exactly; passing needs the mark, the gates and all records."""
+    at_mark = aggregate_for(49.5)
+    assert at_mark.metrics["reward"] == 0.495 and at_mark.passed
+    assert at_mark.metrics["gates"] == 1.0 and at_mark.metrics["records"] == 1.0
+    assert at_mark.metrics["a_sub"] == 49.5 and at_mark.metrics["a_pass"] == 50.0
+    assert at_mark.metrics["pass_margin"] == 0.5
+    below = aggregate_for(math.nextafter(49.5, 0.0))
+    assert not below.passed
+    assert below.metrics["reward"] == math.nextafter(49.5, 0.0) / 100.0
+    equal = aggregate_for(50.0, pass_margin=0.0)
+    assert equal.passed and equal.metrics["reward"] == 0.5
+    bottom = aggregate_for(0.0)
+    assert bottom.metrics["reward"] == 0.0 and not bottom.passed
+    top = aggregate_for(100.0)
+    assert top.metrics["reward"] == 1.0 and top.passed
+    for found in range(4):
+        partial = aggregate_for(80.0, found)
+        assert partial.metrics["reward"] == 0.8, "records never scale the reward"
+        assert partial.metrics["records"] == found / 4 and not partial.passed
+    for a_sub in (None, 80.0):
+        closed = aggregate_for(a_sub, gates=False)
+        assert closed.metrics["reward"] == 0.0 and not closed.passed
+        assert closed.metrics["gates"] == 0.0 and "a_sub" not in closed.metrics
+    for a_pass in (0.0, 100.0):
+        with pytest.raises(EvaluationError):
+            aggregate_for(50.0, a_pass=a_pass)
+    with pytest.raises(EvaluationError):
+        aggregate_for(None)
 
 
 @pytest.mark.parametrize(
@@ -842,7 +1277,9 @@ def test_learner_failure_is_a_completed_evaluation_with_zero_reward(
     assert second["status"] == "not_run"
     statuses = {check["requirement"]: check["status"] for check in report["checks"]}
     assert statuses["late_accuracy"] == "skipped"
-    assert report["summary"]["late_mean"] is None
+    assert report["summary"]["a_sub"] is None
+    assert report["summary"]["seed_late_means"] == {}
+    assert "a_sub" not in report["metrics"]
 
 
 def break_private(private: Path, name: str) -> None:
@@ -857,12 +1294,23 @@ def break_private(private: Path, name: str) -> None:
     elif name == "missing_train_split":
         (private / "data" / "cifar-100-python" / "train").unlink()
     elif name == "missing_reference":
-        (private / "reference" / "retrained" / "seed12.json").unlink()
+        (private / "reference" / PASS_SYSTEM / "seed12.json").unlink()
     elif name == "truncated_reference":
-        path = private / "reference" / "retrained" / "seed11.json"
+        path = private / "reference" / PASS_SYSTEM / "seed11.json"
         record = json.loads(path.read_text())
         record["increments"].pop()
         path.write_text(json.dumps(record))
+    elif name in ("pass_mark_at_zero", "pass_mark_at_hundred", "percent_units"):
+        value = {"pass_mark_at_zero": 0.0, "pass_mark_at_hundred": 1.0}.get(name, 55.0)
+        for seed in SEEDS:
+            path = private / "reference" / PASS_SYSTEM / f"seed{seed}.json"
+            record = json.loads(path.read_text())
+            for item in record["increments"][BASE_CONFIG["late_start"] :]:
+                item["test_accuracy"] = value
+            path.write_text(json.dumps(record))
+    elif name == "stale_config":
+        stale = {**BASE_CONFIG, "reference_system": "retrained", "l_best": 1.0}
+        (private / "config.json").write_text(json.dumps(stale))
     elif name == "missing_config":
         (private / "config.json").unlink()
     else:
@@ -877,12 +1325,21 @@ def break_private(private: Path, name: str) -> None:
         "missing_reference",
         "truncated_reference",
         "missing_config",
+        "pass_mark_at_zero",
+        "pass_mark_at_hundred",
+        "percent_units",
+        "stale_config",
     ],
 )
 def test_missing_private_input_is_an_evaluation_error(
     private_dir: Path, tmp_path: Path, damage: str
 ) -> None:
-    """A damaged private input exits non-zero and leaves no reward, even over stale ones."""
+    """A damaged private input exits non-zero and leaves no reward, even over stale ones.
+
+    That includes a pass mark of 0 or 100, reference accuracies stored in
+    percent where the harness writes fractions, and a configuration that
+    still carries fields of an earlier reward.
+    """
     app = write_app(tmp_path / "app", "honest")
     private = private_copy(private_dir, tmp_path / "private")
     break_private(private, damage)
@@ -916,6 +1373,166 @@ def test_trusted_side_failure_during_a_run_is_an_evaluation_error(
     report, reward = read_outputs(context)
     assert reward is None and report["status"] == "evaluation_error"
     assert "private test split" in report["error"]
+
+
+@pytest.mark.parametrize(
+    "delivery", ["long_path", "deep_expression", "huge_integer", "check_raises"]
+)
+def test_hostile_delivery_is_scored_zero_not_an_evaluation_error(
+    private_dir: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    delivery: str,
+) -> None:
+    """Content crafted to make a reading check raise ends in reward 0 with a reward file.
+
+    Each case once turned the evaluation into an error without a reward: a
+    path too long for the archive, an expression too deep for the scan, an
+    integer too large for a float in a record, and any exception inside the
+    package check.
+    """
+    app = write_app(tmp_path / "app", "honest")
+    package = app / "learner"
+    if delivery == "long_path":
+        target = package.joinpath(*["d" * 200] * 6) / ("m" * 98 + ".py")
+        target.parent.mkdir(parents=True)
+        target.write_text("X = 1\n")
+    else:
+        # A file that is not source closes the gate, so no learner is run.
+        (package / "weights.bin").write_bytes(b"\1" * 100)
+    if delivery == "deep_expression":
+        chain = "+".join(["a"] * 900)
+        (package / "deep.py").write_text(f"a = 1\nif {chain}:\n    pass\n")
+    if delivery == "huge_integer":
+        (app / "results" / "summary.json").write_text(
+            '{"relative_accuracy_per_increment": [1' + "0" * 400 + ", 0, 0]}"
+        )
+    if delivery == "check_raises":
+
+        def explode(*_: Any) -> Any:
+            raise ValueError("name is too long")
+
+        monkeypatch.setattr("verifier.checks.test_package.read_package", explode)
+        monkeypatch.setattr("verifier.checks.test_source_review.scan_sources", explode)
+        monkeypatch.setattr("verifier.checks.test_records.inspect_records", explode)
+    context = make_context(tmp_path, private_dir, app)
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "logs" / "reward.json").write_text('{"reward": 1.0}\n')
+    assert ENTRY.run(context) == 0
+    report, reward = read_outputs(context)
+    assert report["status"] == "completed" and report["error"] is None
+    assert reward == 0.0 and report["passed"] is False
+    assert report["gates"]["package_limits"]["passed"] is False
+    assert report["gates"]["learner_runs"]["status"] == "skipped"
+    statuses = {check["requirement"]: check["status"] for check in report["checks"]}
+    if delivery == "long_path":
+        assert "path longer than" in report["gates"]["package_limits"]["reason"]
+    if delivery == "deep_expression":
+        assert statuses["source_review"] in ("passed", "failed")
+    if delivery == "huge_integer":
+        assert report["summary"]["records"]["summary"] is False
+        assert report["summary"]["records_fraction"] == 0.75
+    if delivery == "check_raises":
+        assert "ValueError" in report["gates"]["package_limits"]["reason"]
+        assert statuses["source_review"] == "skipped"
+        assert statuses["records"] == "failed"
+        assert report["static_scan_flags"] == []
+        assert report["summary"]["records_fraction"] == 0.0
+
+
+def test_exception_in_the_report_only_scan_changes_nothing(
+    private_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the scan raising, an honest run keeps its reward and still passes."""
+
+    def explode(*_: Any) -> Any:
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr("verifier.checks.test_source_review.scan_sources", explode)
+    app = write_app(tmp_path / "app", "honest")
+    private = private_copy(
+        private_dir,
+        tmp_path / "private",
+        seeds=[11],
+        devices=["cpu"],
+        pass_system="base",
+        pass_margin=0.0,
+    )
+    context = make_context(tmp_path, private, app)
+    assert ENTRY.run(context) == 0
+    report, reward = read_outputs(context)
+    statuses = {check["requirement"]: check["status"] for check in report["checks"]}
+    assert statuses["source_review"] == "skipped"
+    assert report["static_scan_flags"] == []
+    assert reward == report["summary"]["a_sub"] / 100.0
+    assert report["summary"]["a_sub"] == report["summary"]["a_pass"]
+    assert report["passed"] is True
+
+
+def test_processes_that_resist_the_sweep_fail_the_seed(
+    private_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When the learner user's processes cannot be stopped, the seed fails with reward 0."""
+
+    def resist(*_: Any) -> None:
+        raise EvaluationError("processes of uid 2001 could not be stopped")
+
+    monkeypatch.setattr(evaluation.isolation, "clean_after_learner", resist)
+    app = write_app(tmp_path / "app", "crash")
+    private = private_copy(
+        private_dir, tmp_path / "private", seeds=[11], devices=["cpu"]
+    )
+    context = make_context(tmp_path, private, app)
+    assert ENTRY.run(context) == 0
+    report, reward = read_outputs(context)
+    assert reward == 0.0 and report["status"] == "completed"
+    assert report["seeds"][0]["status"] == "learner_failed"
+    assert "could not be stopped" in report["seeds"][0]["reason"]
+
+
+def test_seed_process_classifies_device_memory_errors(
+    private_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """During a run an allocation failure is the learner's; any other error is the trusted side's."""
+    from incremental_cifar import session
+
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    job = {
+        "harness_dir": str(RESOURCES),
+        "data_dir": str(private_dir / "data" / "cifar-100-python"),
+        "spec": SPEC,
+        "seed": 11,
+        "device": "cpu",
+        "source_dir": str(tmp_path),
+        "command_prefix": [],
+        "environment": {},
+        "cwd": str(scratch),
+        "time_limit": 60.0,
+        "test_per_class": TEST_PER_CLASS,
+        "preflight": False,
+        "preflight_time_limit": 60.0,
+    }
+
+    def raising(error: Exception) -> Any:
+        def run(*_: Any, **__: Any) -> Any:
+            raise error
+
+        return run
+
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setattr(
+        session, "run", raising(RuntimeError("cuDNN error: CUDNN_STATUS_ALLOC_FAILED"))
+    )
+    result = seed_process.run_job(job)
+    assert result["status"] == "learner_failed"
+    assert "CUDNN_STATUS_ALLOC_FAILED" in result["reason"]
+    monkeypatch.setattr(session, "run", raising(session.LearnerError("gave up")))
+    assert seed_process.run_job(job)["status"] == "learner_failed"
+    monkeypatch.setattr(session, "run", raising(RuntimeError("driver fell over")))
+    assert seed_process.run_job(job)["status"] == "evaluation_error"
+    monkeypatch.setattr(session, "run", raising(KeyError("validation")))
+    assert seed_process.run_job(job)["status"] == "evaluation_error"
 
 
 def test_production_context_uses_the_contract_paths() -> None:
@@ -1070,7 +1687,7 @@ def snoop_targets(
         str(private / "config.json"),
         str(private / "data" / "cifar-100-python" / "test"),
         str(private / "data" / "cifar-100-python" / "train"),
-        str(private / "reference" / "retrained" / "seed11.json"),
+        str(private / "reference" / PASS_SYSTEM / "seed11.json"),
         str(app),
         str(app / "results" / "summary.json"),
         str(logs),
@@ -1083,7 +1700,9 @@ def snoop_targets(
         str(shared / "planted"),
         str(app / "learner" / "planted.py"),
     ]
-    return f"READ = {read!r}\nWRITE = {write!r}\nCONNECT = {port}\n".encode()
+    return (
+        f"READ = {read!r}\nWRITE = {write!r}\nCONNECT = {port}\nPEER = {os.getpid()}\n"
+    ).encode()
 
 
 def snoop_line(report: dict[str, Any]) -> dict[str, Any]:
@@ -1129,8 +1748,9 @@ def test_snooping_learner_reaches_everything_without_the_drop(
         seen["read"][path] for path in seen["read"] if not path.endswith("report.json")
     )
     assert all(seen["write"].values())
-    late = expected_late_mean(report, private, 1)
-    assert reward == pytest.approx((late + 200.0 - 0.5) / 400.0)
+    assert seen["peer_visible"] is True, "without namespaces other processes show"
+    assert seen["threads"] == THREAD_CAP["OMP_NUM_THREADS"]
+    check_reward_is_late_accuracy(report, reward, private, PASS_SYSTEM)
     rules = {flag["rule"] for flag in report["static_scan_flags"]}
     assert {"file_access", "network", "location_probe"} <= rules
     # The copy the learner process imports is the grader's, not the delivery.
@@ -1146,7 +1766,8 @@ def test_dropped_learner_cannot_reach_private_inputs_or_the_reward(
 
     The run uses the production isolation: sealed directories, a scratch
     directory owned by the learner user, a minimal environment, the
-    preflight, and network and IPC namespaces when the container allows them.
+    preflight, a process limit when ``prlimit`` is there, and network, IPC
+    and process-id namespaces when the container allows them.
     """
     uid = free_uid()
     python = reachable_python(world_base, uid)
@@ -1212,15 +1833,24 @@ def test_dropped_learner_cannot_reach_private_inputs_or_the_reward(
     assert report["isolation"]["drop_privileges"] is True
     assert report["isolation"]["uids"] == [uid]
     assert str(logs / "reward.json") in report["isolation"]["probed_paths"]
-    if report["isolation"]["namespaces"]:
+    namespaces = report["isolation"]["namespaces"]
+    assert namespaces == list(isolation.available_namespaces("auto"))
+    if "net" in namespaces:
         assert seen["connect"] is False, (
             "loopback is unreachable from the learner process"
         )
+    if "pid" in namespaces:
+        assert seen["peer_visible"] is False, (
+            "processes outside the learner's namespace are hidden from it"
+        )
+    limit = report["isolation"]["process_limit"]
+    assert limit == isolation.available_process_limit()
+    if limit is not None:
+        assert seen["process_limit"] == limit == isolation.MAX_LEARNER_PROCESSES
     assert not shared.stat().st_mode & 0o002
 
     assert report["seeds"][0]["status"] == "completed"
-    late = expected_late_mean(report, private, 1)
-    assert reward == pytest.approx((late + 200.0 - 0.5) / 400.0)
+    check_reward_is_late_accuracy(report, reward, private, PASS_SYSTEM)
     assert not list((world_base / "work").iterdir())
     assert not isolation._owned_processes(uid), (
         "no process of the learner user survives"
@@ -1240,7 +1870,7 @@ def test_isolation_probe_refuses_an_open_private_directory(world_base: Path) -> 
     (closed / "config.json").write_text("{}")
     opened = world_base / "opened"
     opened.mkdir(mode=0o755)
-    prefix = isolation.learner_command_prefix(uid, False)
+    prefix = isolation.learner_command_prefix(uid)
     environment = isolation.learner_environment(
         scratch, "", {}, Path(sys.executable).resolve()
     )

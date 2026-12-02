@@ -30,11 +30,15 @@ class PackageLimits:
         max_compressed_bytes: Largest xz size of the package archive.
         max_entries: Largest number of directory entries inspected; a bound
             on the grader's own work, far above any real package.
+        max_path_bytes: Longest path below the package root, a bound that
+            keeps the copy made for the learner process inside the system's
+            path limit; far above any real package.
     """
 
     max_total_bytes: int = 150_000
     max_compressed_bytes: int = 32_000
     max_entries: int = 2_000
+    max_path_bytes: int = 1_024
 
 
 def archive_bytes(sources: Mapping[str, bytes]) -> bytes:
@@ -44,11 +48,13 @@ def archive_bytes(sources: Mapping[str, bytes]) -> bytes:
         sources: File content by POSIX path relative to the package root.
 
     Returns:
-        An uncompressed USTAR archive with members in sorted path order and
-        owner, mode and time fields fixed, so equal packages give equal bytes.
+        An uncompressed GNU-format archive with members in sorted path order
+        and owner, mode and time fields fixed, so equal packages give equal
+        bytes. The GNU format stores a name of any length, where USTAR
+        refuses one past 100 bytes.
     """
     buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w", format=tarfile.USTAR_FORMAT) as archive:
+    with tarfile.open(fileobj=buffer, mode="w", format=tarfile.GNU_FORMAT) as archive:
         for path in sorted(sources):
             member = tarfile.TarInfo(f"learner/{path}")
             member.size = len(sources[path])
@@ -99,12 +105,15 @@ def limit_violations(
     if len(snapshot.entries) >= limits.max_entries:
         problems.append(f"more than {limits.max_entries - 1} entries")
     for entry in snapshot.entries:
+        name = _display(entry.path)
+        if len(os.fsencode(entry.path)) > limits.max_path_bytes:
+            problems.append(f"{name} is a path longer than {limits.max_path_bytes}")
         if entry.kind == "symlink":
-            problems.append(f"{entry.path} is a symbolic link")
+            problems.append(f"{name} is a symbolic link")
         elif entry.kind == "other":
-            problems.append(f"{entry.path} is not a regular file")
+            problems.append(f"{name} is not a regular file")
         elif entry.kind == "file" and not entry.path.endswith(".py"):
-            problems.append(f"{entry.path} is not a Python source file")
+            problems.append(f"{name} is not a Python source file")
     if not any(e.path == "__init__.py" and e.kind == "file" for e in snapshot.entries):
         problems.append("__init__.py is missing")
     total = sum(entry.size for entry in snapshot.entries if entry.kind == "file")
@@ -117,6 +126,21 @@ def limit_violations(
     if not problems and not snapshot.complete:
         problems.append("the package could not be read completely")
     return tuple(problems)
+
+
+def _display(path: str, limit: int = 200) -> str:
+    """Shorten a path for a violation message.
+
+    Args:
+        path: Path relative to the package root.
+        limit: Most characters kept.
+
+    Returns:
+        The path, or its start and end around an ellipsis when it is longer.
+    """
+    if len(path) <= limit:
+        return path
+    return f"{path[: limit // 2]}...{path[-limit // 2 :]}"
 
 
 def _kind(mode: int) -> str:

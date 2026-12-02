@@ -16,7 +16,10 @@ SYSTEMS = (
     "shrink_and_perturb",
     "continual_backprop",
 )
-REFERENCE_SYSTEM = "retrained"
+# The supplied system whose stored runs set the pass mark, and the one whose
+# running time sets the time limit.
+PASS_SYSTEM = "continual_backprop"
+TIMED_SYSTEM = "base"
 PUBLIC_SEEDS = (0, 1, 2, 3, 4)
 
 
@@ -36,8 +39,8 @@ class TaskPaths:
         public_reference: Reference runs for the public seeds, measured on
             the public half.
         private_root: Root-only grader inputs.
-        private_reference: Reference runs for the evaluation seeds, measured
-            on the private half.
+        private_reference: Reference runs of the pass system for the
+            evaluation seeds, measured on the private half.
         config: Grader configuration written by ``make_reference_runs.py``.
         experiment: Git-ignored scratch space for downloads and bundles.
     """

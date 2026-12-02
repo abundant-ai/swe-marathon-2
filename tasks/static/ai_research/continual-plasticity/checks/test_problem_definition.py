@@ -254,6 +254,18 @@ def test_derived_seeds_golden_values() -> None:
     assert session.derived_seed(4, "stream") != derived["stream"]
 
 
+def test_derived_seed_is_a_label_not_a_secret() -> None:
+    """Trying candidate seeds recovers the run's seed, and the documentation does not say otherwise."""
+    given = session.derived_seed(1234, "learner")
+    found = [
+        seed for seed in range(2000) if session.derived_seed(seed, "learner") == given
+    ]
+    assert found == [1234]
+    text = " ".join((session.derived_seed.__doc__ or "").split())
+    assert "not a secret" in text
+    assert "cannot be turned back" not in text
+
+
 def test_validation_split_takes_first_images_of_each_class(
     tiny_spec: ProblemSpec,
 ) -> None:

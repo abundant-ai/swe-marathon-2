@@ -10,8 +10,8 @@ from verifier.records import inspect_records
 def test_records(context: VerificationContext) -> CheckResult:
     """Check which of the four requested records were delivered.
 
-    Independent of every other check. The fraction scales the performance
-    credit and earns nothing by itself.
+    Independent of every other check. Missing records never change the
+    reward; they only keep the evaluation from counting as passed.
 
     Args:
         context: Supplies the application directory and the increment

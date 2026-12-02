@@ -14,7 +14,9 @@ def test_source_review(context: VerificationContext) -> CheckResult:
 
     The outcome never changes the reward or ``passed``; it exists so that the
     report points a reviewer at file access, frame inspection, process
-    starts, network construction and branches on where the code runs.
+    starts, changes to the training-time pass, network construction, calls
+    that can combine different images, and branches on where the code runs.
+    Several of these are permitted by the task, as each flag's note says.
 
     Args:
         context: Its evidence must hold the snapshot taken by the

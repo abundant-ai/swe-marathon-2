@@ -96,9 +96,10 @@ def summarize(pairs: list[tuple[RunResult, RunResult]]) -> dict[str, object]:
             cover the same number of increments.
 
     Returns:
-        A mapping with the seeds, the per-increment relative accuracy of each
-        seed, its mean over seeds per increment, and the mean of that curve,
-        all in percentage points.
+        A mapping with the seeds; the runs' own test accuracy in percent, per
+        seed and increment, its mean over seeds per increment, and the mean
+        of that curve; and the same three for relative accuracy, in
+        percentage points.
 
     Raises:
         ValueError: No pairs were given, a seed appears twice, pairs cover
@@ -112,9 +113,17 @@ def summarize(pairs: list[tuple[RunResult, RunResult]]) -> dict[str, object]:
     if len({len(curve) for curve in curves}) != 1:
         raise ValueError("every seed must cover the same increments")
     mean_curve = [sum(values) / len(values) for values in zip(*curves)]
+    own = [
+        [100.0 * item.test_accuracy for item in result.increments]
+        for result, _ in pairs
+    ]
+    own_curve = [sum(values) / len(values) for values in zip(*own)]
     return {
         "format_version": FORMAT_VERSION,
         "seeds": [result.seed for result, _ in pairs],
+        "test_accuracy_by_seed": own,
+        "test_accuracy_per_increment": own_curve,
+        "mean_test_accuracy": sum(own_curve) / len(own_curve),
         "relative_accuracy_by_seed": curves,
         "relative_accuracy_per_increment": mean_curve,
         "mean_relative_accuracy": sum(mean_curve) / len(mean_curve),

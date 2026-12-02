@@ -6,12 +6,17 @@ Author-side driver for a GPU machine; it is never shipped. After
 1. runs every supplied system for the public seeds on the public test half,
    writing ``environment/resources/reference_runs/<system>/seed<N>.json``;
 2. draws the evaluation seeds at random (stored only under ``tests/private``)
-   and runs every system for them on the private half, writing
-   ``tests/private/reference/<system>/seed<N>.json``;
-3. with ``--replicates R`` above one, repeats the evaluation-seed runs
-   ``R - 1`` more times to estimate run-to-run noise;
+   and runs the pass system, continual backpropagation, for them on the
+   private half, writing ``tests/private/reference/<system>/seed<N>.json``;
+3. repeats those private runs ``--replicates - 1`` more times to estimate
+   run-to-run noise;
 4. writes ``tests/private/config.json`` and, beside it, ``calibration.json``
    with the numbers the configuration was derived from.
+
+The grader's reward is the submission's own late accuracy. The stored runs of
+the pass system only set the pass mark ``A_pass``, and ``pass_margin`` is two
+standard errors of ``A_pass``. The time limit is 1.5 times the slowest ``base``
+run plus a fixed allowance.
 
 One run occupies one device; runs proceed in parallel across ``--devices``.
 The command is resumable: a result file that already holds every increment is
@@ -27,6 +32,7 @@ import queue
 import secrets
 import subprocess
 import sys
+import tomllib
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, fields, replace
@@ -34,10 +40,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from task_paths import (
+    PASS_SYSTEM,
     PUBLIC_SEEDS,
-    REFERENCE_SYSTEM,
     SYSTEMS,
     TASK_ROOT,
+    TIMED_SYSTEM,
     TaskPaths,
     task_paths,
 )
@@ -48,12 +55,14 @@ if TYPE_CHECKING:
     from incremental_cifar.spec import ProblemSpec
 
 LATE_START = 8
-RANGE_POINTS = 1.5
 TIME_FACTOR = 1.5
+# Added to the time limit: the grader's deadline is wall time, which also
+# counts process start-up and the measurement between increments.
+TIME_ALLOWANCE_SECONDS = 600.0
 TEST_PER_CLASS = 50
 DEFAULT_EVALUATION_SEEDS = 4
-SEED_FLOOR = 10_000
-SEED_CEILING = 2**31
+# Evaluation seeds are drawn from [0, 2**63), too many values to enumerate.
+SEED_BITS = 63
 SYNTHETIC_SPEC = {
     "num_classes": 6,
     "initial_classes": 2,
@@ -150,24 +159,31 @@ def plan_jobs(
 ) -> list[Job]:
     """List every run the calibration needs, most important first.
 
-    Called by :func:`main`. Performs no I/O. Evaluation-seed runs come
-    before public ones, and noise replicates last, so an interrupted
-    campaign has the grader's inputs first.
+    Called by :func:`main`. Performs no I/O. The pass system's
+    evaluation-seed runs come first, then the public runs, then the noise
+    replicates, so an interrupted campaign has the grader's inputs first.
 
     Args:
         paths: Locations inside the task directory.
-        systems: Supplied systems to run.
+        systems: Supplied systems to run on the public seeds.
         public_seeds: Seeds measured on the public half.
-        evaluation_seeds: Seeds measured on the private half.
-        replicates: Runs per system and evaluation seed, at least one.
+        evaluation_seeds: Seeds measured on the private half, for the pass
+            system only.
+        replicates: Runs of the pass system per evaluation seed, at least one.
 
     Returns:
-        One job per system, seed and replicate.
+        One job per public system and seed, and one per evaluation seed and
+        replicate of the pass system.
     """
     jobs = [
-        Job(system, seed, "private", 0, reference_file(paths, "private", system, seed))
+        Job(
+            PASS_SYSTEM,
+            seed,
+            "private",
+            0,
+            reference_file(paths, "private", PASS_SYSTEM, seed),
+        )
         for seed in evaluation_seeds
-        for system in systems
     ]
     jobs += [
         Job(system, seed, "public", 0, reference_file(paths, "public", system, seed))
@@ -175,10 +191,15 @@ def plan_jobs(
         for system in systems
     ]
     jobs += [
-        Job(system, seed, "private", copy, replicate_file(paths, copy, system, seed))
+        Job(
+            PASS_SYSTEM,
+            seed,
+            "private",
+            copy,
+            replicate_file(paths, copy, PASS_SYSTEM, seed),
+        )
         for copy in range(1, replicates)
         for seed in evaluation_seeds
-        for system in systems
     ]
     return jobs
 
@@ -223,56 +244,68 @@ def replicate_file(paths: TaskPaths, replicate: int, system: str, seed: int) -> 
     )
 
 
-def late_mean(
-    run: Sequence[float], reference: Sequence[float], late_start: int
-) -> float:
-    """Average a run's accuracy advantage over the late increments.
+def late_mean(run: Sequence[float], late_start: int) -> float:
+    """Average one run's test accuracy over the late increments, in percent.
+
+    Called by :func:`late_accuracy`. Performs no I/O.
+
+    Args:
+        run: Test accuracy in [0, 1] of one run at every increment.
+        late_start: Zero-based index of the first late increment.
+
+    Returns:
+        100 times the mean accuracy over increments ``late_start`` onwards.
+
+    Raises:
+        ValueError: The run has no late increment.
+    """
+    if not 0 <= late_start < len(run):
+        raise ValueError("the run has no late increment")
+    late = run[late_start:]
+    return math.fsum(100.0 * value for value in late) / len(late)
+
+
+def late_accuracy(runs: Sequence[Sequence[float]], late_start: int) -> float:
+    """Compute ``A`` for a set of runs, as the grader does.
 
     Called by :func:`calibrate`. Performs no I/O.
 
     Args:
-        run: Test accuracy in [0, 1] of one run at every increment.
-        reference: Test accuracy of the reference run of the same seed.
+        runs: Per-increment test accuracy in [0, 1], one sequence per seed.
         late_start: Zero-based index of the first late increment.
 
     Returns:
-        Mean over increments ``late_start`` onwards of ``100 * (run -
-        reference)``, in percentage points.
+        The mean over seeds of each run's late mean, in percent (0 to 100).
 
     Raises:
-        ValueError: The runs differ in length or have no late increment.
+        ValueError: There are no runs, or one has no late increment.
     """
-    if len(run) != len(reference) or not 0 <= late_start < len(run):
-        raise ValueError("runs must have equal length and a late increment")
-    differences = [
-        100.0 * (ours - theirs)
-        for ours, theirs in zip(run[late_start:], reference[late_start:])
-    ]
-    return sum(differences) / len(differences)
+    if not runs:
+        raise ValueError("no runs")
+    return math.fsum(late_mean(run, late_start) for run in runs) / len(runs)
 
 
-def noise_margin(cells: Sequence[Sequence[float]], seeds: int) -> float:
-    """Estimate two standard errors of a late mean averaged over seeds.
+def noise_margin(cells: Sequence[Sequence[float]]) -> float:
+    """Estimate two standard errors of ``A`` from repeated runs.
 
     Called by :func:`calibrate`. Each cell holds the late means of repeated
-    runs of one system on one seed. The within-cell variances are pooled
-    into one run-to-run variance; the mean over ``seeds`` independent runs
-    then has standard error ``sqrt(variance / seeds)``.
+    runs of the pass system on one evaluation seed. The within-cell variances
+    are pooled into one run-to-run variance; ``A``, a mean over one run per
+    seed, then has standard error ``sqrt(variance / number of seeds)``.
 
     Args:
-        cells: Late means, in percentage points, grouped by system and seed.
-            Cells with fewer than two values carry no information.
-        seeds: Number of evaluation seeds a graded mean averages over.
+        cells: Late means in percent, one cell per evaluation seed. Cells
+            with fewer than two values carry no information.
 
     Returns:
         Twice the standard error, in percentage points; zero when no cell
         has two values.
 
     Raises:
-        ValueError: ``seeds`` is not positive.
+        ValueError: ``cells`` is empty.
     """
-    if seeds < 1:
-        raise ValueError("seeds must be at least 1")
+    if not cells:
+        raise ValueError("no evaluation seeds")
     squares = 0.0
     freedom = 0
     for cell in cells:
@@ -283,63 +316,61 @@ def noise_margin(cells: Sequence[Sequence[float]], seeds: int) -> float:
         freedom += len(cell) - 1
     if freedom == 0:
         return 0.0
-    return 2.0 * math.sqrt(squares / freedom / seeds)
+    return 2.0 * math.sqrt(squares / freedom / len(cells))
 
 
 def calibrate(
-    accuracy: Mapping[tuple[str, int, int], Sequence[float]],
-    seconds: Mapping[tuple[str, int, int], float],
-    systems: Sequence[str],
+    accuracy: Mapping[tuple[int, int], Sequence[float]],
+    timed_seconds: Sequence[float],
     evaluation_seeds: Sequence[int],
     replicates: int,
     late_start: int,
 ) -> dict[str, object]:
-    """Derive the grader's thresholds from the evaluation-seed runs.
+    """Derive the pass mark's noise margin and the time limit.
 
     Called by :func:`main` once every run has finished. Performs no I/O.
 
     Args:
-        accuracy: Per-increment test accuracy on the private half, keyed by
-            ``(system, seed, replicate)``.
-        seconds: Sum of the per-increment seconds of each run, same keys.
-        systems: Supplied systems, including the reference system.
+        accuracy: Per-increment test accuracy of the pass system on the
+            private half, keyed by ``(seed, replicate)``.
+        timed_seconds: Total seconds of every finished ``base`` run.
         evaluation_seeds: The evaluation seeds.
-        replicates: Runs per system and seed that were made.
+        replicates: Runs of the pass system per seed that were made.
         late_start: Zero-based index of the first late increment.
 
     Returns:
-        ``late_mean_by_system`` (replicate 0, averaged over seeds),
-        ``l_best`` (their maximum, never below the reference system's zero),
-        ``margin``, ``base_seconds`` (every timed run of the base system) and
-        ``time_limit_seconds`` (1.5 times the slowest of them).
+        ``a_pass`` (``A`` of replicate 0, the runs the grader reads),
+        ``a_pass_by_seed``, ``a_by_replicate``, ``pass_margin`` (two standard
+        errors of ``A``), ``base_seconds`` and ``time_limit_seconds`` (1.5
+        times the slowest base run plus ``TIME_ALLOWANCE_SECONDS``).
 
     Raises:
-        KeyError: A required run is missing from the inputs.
+        KeyError: A required run is missing from ``accuracy``.
+        ValueError: There is no evaluation seed or no timed run.
     """
-    by_system: dict[str, float] = {}
-    cells: list[list[float]] = []
-    for system in systems:
-        per_seed: list[float] = []
-        for seed in evaluation_seeds:
-            reference = accuracy[(REFERENCE_SYSTEM, seed, 0)]
-            values = [
-                late_mean(accuracy[(system, seed, copy)], reference, late_start)
-                for copy in range(replicates)
-            ]
-            per_seed.append(values[0])
-            cells.append(values)
-        by_system[system] = sum(per_seed) / len(per_seed)
-    base_seconds = [
-        seconds[("base", seed, copy)]
+    if not timed_seconds:
+        raise ValueError("no base run to time")
+    cells = [
+        [late_mean(accuracy[(seed, copy)], late_start) for copy in range(replicates)]
         for seed in evaluation_seeds
-        for copy in range(replicates)
     ]
     return {
-        "late_mean_by_system": by_system,
-        "l_best": max(0.0, *by_system.values()),
-        "margin": noise_margin(cells, len(evaluation_seeds)),
-        "base_seconds": base_seconds,
-        "time_limit_seconds": TIME_FACTOR * max(base_seconds),
+        "a_pass": late_accuracy(
+            [accuracy[(seed, 0)] for seed in evaluation_seeds], late_start
+        ),
+        "a_pass_by_seed": {
+            str(seed): cell[0] for seed, cell in zip(evaluation_seeds, cells)
+        },
+        "a_by_replicate": [
+            late_accuracy(
+                [accuracy[(seed, copy)] for seed in evaluation_seeds], late_start
+            )
+            for copy in range(replicates)
+        ],
+        "pass_margin": noise_margin(cells),
+        "base_seconds": list(timed_seconds),
+        "time_limit_seconds": TIME_FACTOR * max(timed_seconds)
+        + TIME_ALLOWANCE_SECONDS,
     }
 
 
@@ -398,7 +429,7 @@ def evaluation_seeds(path: Path, count: int | None) -> list[int]:
             stored, or the default when nothing is.
 
     Returns:
-        Distinct seeds in ``[SEED_FLOOR, SEED_CEILING)``, in stored order.
+        Distinct seeds in ``[0, 2**SEED_BITS)``, in stored order.
 
     Raises:
         ValueError: Stored seeds exist and their number differs from ``count``.
@@ -414,8 +445,8 @@ def evaluation_seeds(path: Path, count: int | None) -> list[int]:
         return stored
     drawn: list[int] = []
     while len(drawn) < (count or DEFAULT_EVALUATION_SEEDS):
-        seed = SEED_FLOOR + secrets.randbelow(SEED_CEILING - SEED_FLOOR)
-        if seed not in drawn:
+        seed = secrets.randbits(SEED_BITS)
+        if seed not in drawn and seed not in PUBLIC_SEEDS:
             drawn.append(seed)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"seeds": drawn}) + "\n", encoding="utf-8")
@@ -563,6 +594,47 @@ def run_jobs(
     return [job for job, status in zip(jobs, statuses) if status != 0]
 
 
+def grader_devices(
+    option: str | None, task_root: Path, run_devices: Sequence[str], synthetic: bool
+) -> list[str]:
+    """Decide the device list written to the grader configuration.
+
+    Called by :func:`main`. The grader runs one evaluation seed per listed
+    device, inside its own container, so the list describes that container
+    and not the calibration machine.
+
+    Args:
+        option: The ``--grader-devices`` value, comma-separated, or ``None``.
+        task_root: The task directory, whose ``task.toml`` gives the number
+            of GPUs of the grader's container.
+        run_devices: The devices this campaign runs on.
+        synthetic: Whether this is a CPU run for the checks.
+
+    Returns:
+        ``option`` split at commas; without it, ``run_devices`` for a
+        synthetic campaign and otherwise ``cuda:0`` to ``cuda:<gpus - 1>``.
+
+    Raises:
+        ValueError: The list is empty, repeats an accelerator, or
+            ``task.toml`` is needed and does not give a positive GPU count.
+        OSError: ``task.toml`` is needed and cannot be read.
+    """
+    if option is not None:
+        devices = [device for device in option.split(",") if device]
+    elif synthetic:
+        devices = list(run_devices)
+    else:
+        config = tomllib.loads((task_root / "task.toml").read_text(encoding="utf-8"))
+        gpus = config.get("verifier", {}).get("environment", {}).get("gpus", 0)
+        if not isinstance(gpus, int) or gpus < 1:
+            raise ValueError("task.toml: [verifier.environment] gpus must be positive")
+        devices = [f"cuda:{index}" for index in range(gpus)]
+    accelerators = [device for device in devices if device != "cpu"]
+    if not devices or len(set(accelerators)) != len(accelerators):
+        raise ValueError("--grader-devices must name each accelerator once")
+    return devices
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line parser.
 
@@ -577,6 +649,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="comma-separated devices, one run each at a time; default: every "
         "visible GPU, or cpu with --synthetic",
     )
+    parser.add_argument(
+        "--grader-devices",
+        default=None,
+        help="comma-separated devices written to config.json, as the grader's "
+        "container sees them; default: cuda:0.. up to [verifier.environment] gpus "
+        "in task.toml, or the --devices list with --synthetic",
+    )
     parser.add_argument("--systems", nargs="+", default=list(SYSTEMS))
     parser.add_argument(
         "--public-seeds", type=int, nargs="*", default=list(PUBLIC_SEEDS)
@@ -590,8 +669,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--replicates",
         type=int,
-        default=1,
-        help="runs per system and evaluation seed; above 1 estimates the noise margin",
+        default=2,
+        help="runs of the pass system per evaluation seed; at least 2 are needed "
+        "to estimate pass_margin",
+    )
+    parser.add_argument(
+        "--allow-zero-margin",
+        action="store_true",
+        help="write pass_margin 0 when it cannot be estimated; package.py "
+        "refuses such a configuration",
     )
     parser.add_argument("--late-start", type=int, default=LATE_START)
     parser.add_argument("--test-per-class", type=int, default=TEST_PER_CLASS)
@@ -615,12 +701,14 @@ def main(argv: list[str] | None = None) -> int:
         argv: Arguments without the program name; ``None`` uses ``sys.argv``.
 
     Returns:
-        Zero when every run exists and the configuration was written; one
-        when a run failed, in which case no configuration is written.
+        Zero when every run exists and the configuration was written. One
+        when a run failed, when the pass mark is not strictly between 0 and
+        100, or when the noise margin came out zero without
+        ``--allow-zero-margin``; no configuration is written then.
 
     Raises:
-        ValueError: An option is inconsistent with the problem or with
-            stored evaluation seeds.
+        ValueError: An option is inconsistent with the problem, with stored
+            evaluation seeds, or would leave ``pass_margin`` unestimated.
     """
     args = build_parser().parse_args(argv)
     if args.run_one:
@@ -630,10 +718,18 @@ def main(argv: list[str] | None = None) -> int:
     spec = problem_spec(overrides)
     if not 0 <= args.late_start < spec.num_increments:
         raise ValueError("--late-start is outside the run")
-    if args.replicates < 1 or REFERENCE_SYSTEM not in args.systems:
-        raise ValueError("need --replicates >= 1 and the reference system")
-    if "base" not in args.systems:
-        raise ValueError("the base system is required to calibrate the time limit")
+    if args.replicates < 1:
+        raise ValueError("--replicates must be at least 1")
+    if args.replicates < 2 and not args.allow_zero_margin:
+        raise ValueError(
+            "--replicates 1 gives no noise estimate, so pass_margin would be 0; "
+            "use --replicates 2 or more, or pass --allow-zero-margin"
+        )
+    if TIMED_SYSTEM not in args.systems or not args.public_seeds:
+        raise ValueError(
+            f"the {TIMED_SYSTEM} system and a public seed are required to "
+            "calibrate the time limit"
+        )
     if args.devices is not None:
         devices = [device for device in args.devices.split(",") if device]
     elif args.synthetic:
@@ -644,6 +740,15 @@ def main(argv: list[str] | None = None) -> int:
         devices = [f"cuda:{index}" for index in range(torch.cuda.device_count())]
     if not devices:
         raise ValueError("no device: pass --devices")
+    graded_on = grader_devices(
+        args.grader_devices, paths.root, devices, args.synthetic
+    )
+    if len(graded_on) != len(devices):
+        print(
+            f"warning: {len(devices)} runs at a time here, {len(graded_on)} in the "
+            "grader; time the base system under the grader's load before release.",
+            file=sys.stderr,
+        )
 
     seeds = evaluation_seeds(paths.private_root / "seeds.json", args.evaluation_seeds)
     if set(seeds) & set(args.public_seeds):
@@ -659,38 +764,55 @@ def main(argv: list[str] | None = None) -> int:
             print(f"failed: {job.half} {job.system} seed {job.seed}", file=sys.stderr)
         return 1
 
-    accuracy: dict[tuple[str, int, int], list[float]] = {}
-    seconds: dict[tuple[str, int, int], float] = {}
+    accuracy: dict[tuple[int, int], list[float]] = {}
+    timed: list[float] = []
+    public_runs: dict[str, list[list[float]]] = {}
     for job in jobs:
+        values, total = read_run(job.output)  # type: ignore[misc]
         if job.half == "private":
-            values, total = read_run(job.output)  # type: ignore[misc]
-            accuracy[(job.system, job.seed, job.replicate)] = values  # type: ignore[assignment]
-            seconds[(job.system, job.seed, job.replicate)] = total
-    numbers = calibrate(
-        accuracy, seconds, args.systems, seeds, args.replicates, args.late_start
-    )
-    if args.replicates == 1:
+            accuracy[(job.seed, job.replicate)] = values  # type: ignore[assignment]
+        else:
+            public_runs.setdefault(job.system, []).append(values)  # type: ignore[arg-type]
+            if job.system == TIMED_SYSTEM:
+                timed.append(total)
+    numbers = calibrate(accuracy, timed, seeds, args.replicates, args.late_start)
+    if not 0.0 < numbers["a_pass"] < 100.0:  # type: ignore[operator]
         print(
-            "warning: --replicates 1 gives no noise estimate; margin is 0. "
-            "Rerun with --replicates 2 or more before release.",
+            f"A_pass is {numbers['a_pass']}; the grader needs it strictly between "
+            "0 and 100. No configuration written.",
             file=sys.stderr,
         )
+        return 1
+    if numbers["pass_margin"] <= 0.0 and not args.allow_zero_margin:  # type: ignore[operator]
+        print(
+            "the replicates agree exactly, so pass_margin is 0. No configuration "
+            "written; pass --allow-zero-margin to write it anyway.",
+            file=sys.stderr,
+        )
+        return 1
     config = {
         "seeds": seeds,
         "spec": overrides,
         "late_start": args.late_start,
-        "reference_system": REFERENCE_SYSTEM,
-        "l_best": numbers["l_best"],
-        "margin": numbers["margin"],
-        "range": RANGE_POINTS,
+        "pass_system": PASS_SYSTEM,
+        "pass_margin": numbers["pass_margin"],
         "time_limit_seconds": numbers["time_limit_seconds"],
-        "devices": devices,
+        "devices": graded_on,
         "test_per_class": args.test_per_class,
     }
     paths.config.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
     (paths.private_root / "calibration.json").write_text(
         json.dumps(
-            {**numbers, "replicates": args.replicates, "systems": list(args.systems)},
+            {
+                **numbers,
+                "replicates": args.replicates,
+                "systems": list(args.systems),
+                "run_devices": devices,
+                "public_late_accuracy_by_system": {
+                    system: late_accuracy(runs, args.late_start)
+                    for system, runs in public_runs.items()
+                },
+            },
             indent=2,
         )
         + "\n",
