@@ -4,7 +4,7 @@ import json
 from dataclasses import asdict
 from pathlib import Path
 
-from incremental_cifar.runner import IncrementRecord, RunResult
+from incremental_cifar.session import IncrementRecord, RunResult
 from incremental_cifar.spec import ProblemSpec
 
 FORMAT_VERSION = 1
@@ -13,7 +13,7 @@ FORMAT_VERSION = 1
 def write_result(
     path: Path, result: RunResult, spec: ProblemSpec, learner: str
 ) -> None:
-    """Write one run's result as JSON, replacing any existing file.
+    """Write one run's result as JSON, replacing any existing file atomically.
 
     Args:
         path: Destination file; its directory is created when missing.
@@ -31,7 +31,11 @@ def write_result(
         "class_order": list(result.class_order),
         "increments": [asdict(item) for item in result.increments],
     }
-    path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    partial = path.with_name(path.name + ".partial")
+    partial.write_text(
+        json.dumps(record, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+    )
+    partial.replace(path)
 
 
 def read_result(path: Path) -> tuple[RunResult, dict[str, object]]:
@@ -65,15 +69,17 @@ def relative_accuracy(result: RunResult, reference: RunResult) -> list[float]:
             the same class order.
 
     Returns:
-        For each increment both runs completed, the run's test accuracy minus
-        the reference's, in percentage points.
+        For each increment, the run's test accuracy minus the reference's,
+        in percentage points.
 
     Raises:
-        ValueError: The runs differ in seed or class order, or a compared
-            increment has no test accuracy.
+        ValueError: The runs differ in seed, class order or number of
+            increments, have no increments, or lack a test accuracy.
     """
     if result.seed != reference.seed or result.class_order != reference.class_order:
         raise ValueError("runs must share a seed and class order")
+    if not result.increments or len(result.increments) != len(reference.increments):
+        raise ValueError("runs must cover the same, non-zero number of increments")
     differences: list[float] = []
     for ours, theirs in zip(result.increments, reference.increments):
         if ours.test_accuracy is None or theirs.test_accuracy is None:
@@ -95,11 +101,13 @@ def summarize(pairs: list[tuple[RunResult, RunResult]]) -> dict[str, object]:
         all in percentage points.
 
     Raises:
-        ValueError: No pairs were given, or pairs cover different numbers of
-            increments, or a pair is not comparable.
+        ValueError: No pairs were given, a seed appears twice, pairs cover
+            different numbers of increments, or a pair is not comparable.
     """
     if not pairs:
         raise ValueError("at least one pair of runs is required")
+    if len({result.seed for result, _ in pairs}) != len(pairs):
+        raise ValueError("each seed may appear once")
     curves = [relative_accuracy(result, reference) for result, reference in pairs]
     if len({len(curve) for curve in curves}) != 1:
         raise ValueError("every seed must cover the same increments")

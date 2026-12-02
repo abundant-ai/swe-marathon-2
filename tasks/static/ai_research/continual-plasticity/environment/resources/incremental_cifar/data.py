@@ -66,7 +66,7 @@ def load_cifar100(root: Path, include_test: bool = True) -> ImageArrays:
     Args:
         root: Directory containing the archive's ``train`` and ``test`` files.
         include_test: Read the test split. When false, the returned test
-            arrays are empty and accuracy on them cannot be measured.
+            arrays are empty and runs report validation accuracy only.
 
     Returns:
         The training images and, when requested, the test images.
@@ -201,9 +201,10 @@ def augment(images: Tensor, spec: ProblemSpec, generator: torch.Generator) -> Te
 
     Each image is independently flipped left-right with probability one half,
     cropped back to its size at a random offset after reflect padding, and
-    rotated by an angle drawn uniformly from zero to
-    ``spec.max_rotation_degrees``. Rotation uses bilinear sampling and fills
-    uncovered corners with zero, the normalised mean.
+    rotated anticlockwise by an angle drawn uniformly from zero to
+    ``spec.max_rotation_degrees``. Rotation takes the nearest source pixel,
+    as torchvision's default does, and fills uncovered corners with zero,
+    the normalised mean.
 
     Args:
         images: Normalised float32 images, shape ``(batch, 3, h, w)``.
@@ -251,6 +252,6 @@ def augment(images: Tensor, spec: ProblemSpec, generator: torch.Generator) -> Te
         )
         grid = F.affine_grid(theta, list(out.shape), align_corners=False)
         out = F.grid_sample(
-            out, grid, mode="bilinear", padding_mode="zeros", align_corners=False
+            out, grid, mode="nearest", padding_mode="zeros", align_corners=False
         )
     return out

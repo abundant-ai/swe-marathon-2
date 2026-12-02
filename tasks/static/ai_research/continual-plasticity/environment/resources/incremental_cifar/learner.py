@@ -15,13 +15,15 @@ class RunContext:
 
     Attributes:
         spec: Constants of the problem being run.
-        seed: Seed of this run. It fixed the class order and the network's
-            initial weights, and seeded ``torch``'s global generators.
+        seed: A seed for the learner's own random draws, derived from the
+            run's seed. ``torch``'s global generators are already seeded
+            with it.
         device: Device holding the network and every tensor the learner receives.
-        validate: Returns the network's current accuracy, in [0, 1], on the
-            held-out validation images of the classes seen so far. It runs the
-            network in evaluation mode without augmentation and restores the
-            previous mode. Call it between training steps, as often as needed.
+        validate: Returns the accuracy, in [0, 1], that the network's current
+            state dict gives on the validation images of the classes seen so
+            far, measured in evaluation mode without augmentation. Available
+            from the first ``begin_increment`` call. Each call copies the
+            state dict out of the process, so it costs time.
     """
 
     spec: ProblemSpec
@@ -54,16 +56,17 @@ class Learner(Protocol):
     The training loop calls these methods in order: ``setup`` once; then, for
     each increment, ``begin_increment``, and for each epoch ``begin_epoch``,
     one ``train_step`` per mini-batch and ``end_epoch``; then ``end_increment``.
-    Accuracy for an increment is measured on the network as ``end_increment``
-    leaves it.
+    The result of an increment is the network's ``state_dict()`` when
+    ``end_increment`` returns: accuracy is measured by loading it into a
+    newly built network in evaluation mode.
     """
 
     def setup(self, net: torch.nn.Module, context: RunContext) -> None:
         """Receive the freshly initialised network and the run's context.
 
         Args:
-            net: The ResNet-18 used for every prediction in the run. Change
-                its parameters and buffers in place; keep its modules.
+            net: The run's ResNet-18, holding the initial weights. Change its
+                parameters and buffers in place; keep its modules.
             context: Constants, seed, device and the validation callback.
         """
         ...
@@ -104,5 +107,5 @@ class Learner(Protocol):
         ...
 
     def end_increment(self) -> None:
-        """Leave the network in the state to be used for this increment."""
+        """Leave the network holding the weights to be used for this increment."""
         ...

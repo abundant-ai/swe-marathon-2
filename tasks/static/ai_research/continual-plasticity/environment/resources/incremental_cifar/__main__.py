@@ -1,62 +1,45 @@
 """Command line: run a learner, or summarise runs against a reference."""
 
 import argparse
-import importlib
 import json
 import sys
-from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
 import torch
+from torch import Tensor
 
-from incremental_cifar import data, results, runner
-from incremental_cifar.learner import Learner
+from incremental_cifar import data, results, session
 from incremental_cifar.spec import PAPER_SPEC
 
 DEFAULT_DATA = Path("/opt/data/cifar-100-python")
 
 
-def load_factory(reference: str) -> Callable[[], Learner]:
-    """Resolve a ``module:attribute`` reference to a learner factory.
-
-    Args:
-        reference: An importable module name, a colon, and the name of a
-            callable in it that takes no arguments and returns a learner.
-
-    Returns:
-        The callable.
-
-    Raises:
-        ValueError: The reference has no colon.
-        TypeError: The reference does not name a callable.
-    """
-    module_name, _, attribute = reference.partition(":")
-    if not attribute:
-        raise ValueError(f"expected module:factory, got {reference!r}")
-    factory = getattr(importlib.import_module(module_name), attribute, None)
-    if not callable(factory):
-        raise TypeError(f"{reference!r} is not callable")
-    return factory
-
-
 def run_command(args: argparse.Namespace) -> int:
-    """Run one learner for one seed and write its result file.
+    """Run one learner for one seed, writing its result file after every increment.
 
     Args:
         args: Parsed ``run`` options.
 
     Returns:
-        Zero on success.
+        Zero on success, one when the learner failed.
     """
     spec = PAPER_SPEC
     if args.epochs_per_increment is not None:
-        spec = runner.shortened(spec, args.epochs_per_increment)
-    device = torch.device(
-        args.device or ("cuda" if torch.cuda.is_available() else "cpu")
+        spec = replace(spec, epochs_per_increment=args.epochs_per_increment)
+    device = args.device or ("cuda" if torch.cuda.is_available() else "cpu")
+    arrays = data.load_cifar100(args.data, include_test=not args.no_test)
+    learner = session.LearnerProcess(
+        learner=args.learner,
+        paths=tuple(str(path.resolve()) for path in args.path),
+        device=device,
     )
-    arrays = data.load_cifar100(args.data)
+    done: list[session.IncrementRecord] = []
+    order = tuple(int(c) for c in data.class_order(args.seed, spec.num_classes))
 
-    def progress(record: runner.IncrementRecord, net: torch.nn.Module) -> None:
+    def save(record: session.IncrementRecord, state: dict[str, Tensor]) -> None:
+        done.append(record)
         test = (
             "n/a"
             if record.test_accuracy is None
@@ -68,17 +51,33 @@ def run_command(args: argparse.Namespace) -> int:
             f"seconds {record.seconds:.0f}",
             flush=True,
         )
+        results.write_result(
+            args.output,
+            session.RunResult(args.seed, order, tuple(done)),
+            spec,
+            args.learner,
+        )
+        if args.save_weights is not None:
+            args.save_weights.mkdir(parents=True, exist_ok=True)
+            arrays_by_name = {name: value.numpy() for name, value in state.items()}
+            np.savez(
+                args.save_weights / f"increment{record.index:02d}.npz", **arrays_by_name
+            )
 
-    result = runner.run(
-        load_factory(args.learner),
-        arrays,
-        spec,
-        args.seed,
-        device,
-        args.increments,
-        progress,
-    )
-    results.write_result(args.output, result, spec, args.learner)
+    try:
+        session.run(
+            learner,
+            arrays,
+            spec,
+            args.seed,
+            torch.device(device),
+            args.increments,
+            None,
+            save,
+        )
+    except session.LearnerError as error:
+        print(f"run stopped: {error}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -93,14 +92,15 @@ def summarize_command(args: argparse.Namespace) -> int:
         Zero on success.
 
     Raises:
-        ValueError: A run has no reference with the same seed, or the files
-            come from different problems.
+        ValueError: A run has no reference with the same seed, a seed is
+            repeated, or the files come from different problems.
     """
     loaded = [results.read_result(path) for path in args.runs]
-    references = {
-        result.seed: (result, spec)
-        for result, spec in map(results.read_result, args.references)
-    }
+    references: dict[int, tuple[session.RunResult, dict[str, object]]] = {}
+    for reference, reference_spec in map(results.read_result, args.references):
+        if reference.seed in references:
+            raise ValueError(f"two reference runs for seed {reference.seed}")
+        references[reference.seed] = (reference, reference_spec)
     pairs = []
     for result, spec in loaded:
         if result.seed not in references:
@@ -121,6 +121,24 @@ def summarize_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def positive(text: str) -> int:
+    """Parse a command-line integer that must be at least one.
+
+    Args:
+        text: The argument as typed.
+
+    Returns:
+        The integer.
+
+    Raises:
+        argparse.ArgumentTypeError: The value is below one.
+    """
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line parser.
 
@@ -134,22 +152,44 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument(
         "--learner", required=True, help="module:factory returning a learner"
     )
+    run_parser.add_argument(
+        "--path",
+        type=Path,
+        action="append",
+        default=[],
+        help="directory to import the learner from; repeatable",
+    )
     run_parser.add_argument("--seed", type=int, required=True)
     run_parser.add_argument(
-        "--output", type=Path, required=True, help="result JSON to write"
+        "--output",
+        type=Path,
+        required=True,
+        help="result JSON, rewritten after each increment",
     )
     run_parser.add_argument("--data", type=Path, default=DEFAULT_DATA)
     run_parser.add_argument(
         "--device", default=None, help="for example cuda:1; default cuda if present"
     )
     run_parser.add_argument(
-        "--increments", type=int, default=None, help="stop after this many increments"
+        "--increments",
+        type=positive,
+        default=None,
+        help="stop after this many increments",
     )
     run_parser.add_argument(
         "--epochs-per-increment",
-        type=int,
+        type=positive,
         default=None,
         help="shorter problem for quick experiments",
+    )
+    run_parser.add_argument(
+        "--no-test", action="store_true", help="leave the test split unread"
+    )
+    run_parser.add_argument(
+        "--save-weights",
+        type=Path,
+        default=None,
+        help="directory for the state dict of each increment",
     )
     run_parser.set_defaults(handler=run_command)
 
