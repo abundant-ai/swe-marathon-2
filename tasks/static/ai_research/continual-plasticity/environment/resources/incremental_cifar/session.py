@@ -78,7 +78,7 @@ class LearnerProcess:
             example the parent directory of the learner package.
         device: Device for the network inside the process, such as ``cuda:0``.
         command_prefix: Arguments placed before the Python command, for
-            example a wrapper that changes the user.
+            example ``("nice", "-n", "5")`` or ``("taskset", "-c", "0-7")``.
         env: Environment of the process; ``None`` inherits the session's.
             The harness's own location is always added to ``PYTHONPATH``.
         cwd: Working directory of the process; ``None`` inherits.
@@ -100,9 +100,8 @@ def derived_seed(seed: int, purpose: str) -> int:
         purpose: A short label such as ``"stream"`` or ``"learner"``.
 
     Returns:
-        A non-negative integer that differs between purposes. It is a hash of
-        the run's seed and does not hide it: whoever can try every seed can
-        find the one it came from.
+        A non-negative integer below 2**63 that differs between purposes: a
+        hash of the run's seed and the purpose.
     """
     digest = hashlib.sha256(f"incremental_cifar:{seed}:{purpose}".encode()).digest()
     return int.from_bytes(digest[:8], "big") >> 1
@@ -343,8 +342,11 @@ def run(
         seed: Seed of the run.
         measure_device: Device on which the session measures accuracy.
         max_increments: Stop after this many increments; ``None`` runs all.
-        time_limit: Seconds after which the run is abandoned; ``None`` for
-            no limit.
+        time_limit: Seconds of wall-clock time after which the run is
+            abandoned, counted from just before the learner process is
+            started. Start-up, moving data and measuring accuracy all count,
+            so this is more than the sum of the increments' ``seconds``.
+            ``None`` for no limit.
         on_increment: Called after each increment with its record and the
             network's state dict as CPU tensors.
 

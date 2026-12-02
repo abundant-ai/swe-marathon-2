@@ -35,8 +35,8 @@ loading that state dict into a newly built network in evaluation mode.
 Only the state dict leaves the learner process. Inside that process the learner
 may change the forward computation it trains with. The newly built network is
 the unmodified `ResNet18(100)`, so the state dict must have exactly its keys,
-shapes and dtypes, with finite values. Hooks and attributes set on the network
-do not reach it. What the learner has not folded into the standard parameters
+shapes and dtypes, with finite values and non-negative running variances.
+Hooks and attributes set on the network do not reach it. What the learner has not folded into the standard parameters
 and buffers has no effect on measured accuracy.
 
 A module added to the network that registers parameters or persistent buffers
@@ -70,6 +70,13 @@ increment's result. It is available from the
 first `begin_increment`. Each call copies the state dict to the session, so it
 takes time; the supplied learners call it once per epoch.
 
+The learner process does not have to share the user, the working directory or
+the environment variables of the command that started the run:
+`incremental_cifar.session.LearnerProcess` lets a caller set all three. A
+learner that takes its configuration from its own source and keeps its state in
+memory behaves the same everywhere. What the learner prints to standard output
+is sent to standard error.
+
 `net(images, features)` with a list appends the 17 hidden features of the pass
 to it. See `incremental_cifar.resnet.ResNet18.forward`.
 
@@ -96,16 +103,34 @@ python -m incremental_cifar run --learner incremental_cifar.baselines:base --see
 python -m incremental_cifar run --learner learner:make_learner --path /app --seed 0 --output mine-seed0.json
 ```
 
-The result file is rewritten after every increment, so an interrupted run keeps
-the increments it finished. Runs do not resume.
+The command prints one line per increment and the total of their `seconds` at
+the end. The result file is rewritten after every increment, so an interrupted
+run keeps the increments it finished. Runs do not resume. In the result file
+`index` counts increments from 0, so the ninth increment, the first with 45
+classes, has `index` 8.
 
 | Option | Effect |
 | --- | --- |
 | `--increments N` | Stop after N increments. |
 | `--epochs-per-increment N` | Run a shorter problem for quick experiments. Its numbers are not comparable with full-length runs. |
+| `--data DIR` | Read CIFAR-100 from another directory. |
 | `--device cuda:1` | Select the GPU for the learner and for measurement. |
 | `--no-test` | Leave the test split unread and report validation accuracy only. |
-| `--save-weights DIR` | Write each increment's state dict to `DIR/incrementNN.npz`. |
+| `--save-weights DIR` | Write each increment's state dict to `DIR/incrementNN.npz`, about 45 MB each. |
+| `--time-limit SECONDS` | Stop the run with exit status 1 once this much wall time has passed since the learner process was started. The result file keeps the increments that finished. |
+
+`--time-limit` counts everything from the start of the learner process:
+importing the learner, `setup`, moving each increment's images to the device,
+and measuring accuracy after each increment. The `seconds` of an increment
+count only the time from announcing it to receiving its final state dict, so
+their sum is smaller than the wall time the limit sees. To rehearse a time
+budget stated as a sum of `seconds`, give the limit some room and read the
+total the command prints.
+
+A run's time depends on the GPU and on what else the machine is doing. The
+`seconds` in the reference runs are those of the machine that produced them. To
+compare your learner's time with `base`, run `base` on this machine, alone on
+its GPU.
 
 Compare runs with reference runs of the same seeds:
 
@@ -115,7 +140,21 @@ python -m incremental_cifar summarize --runs mine/seed*.json --references retrai
 
 The summary gives, per increment, test accuracy in percent and test accuracy
 minus the reference's in percentage points, for each seed and averaged over
-seeds. Runs and references must cover the same increments.
+seeds. Runs and references must cover the same increments, and every run needs
+a reference of its seed.
+
+| Field | Meaning |
+| --- | --- |
+| `test_accuracy_by_seed`, `test_accuracy_per_increment` | Test accuracy in percent: per seed and increment, and averaged over seeds. |
+| `mean_test_accuracy` | The mean of `test_accuracy_per_increment` over every increment in the files. |
+| `late_mean_test_accuracy` | The same mean over the late window only: increments with `index` 8 to 19 in a full-length run, which are increments 9 to 20. `null` when the runs stop before the window. |
+| `late_first_index` | The first `index` of the late window. |
+| `relative_accuracy_by_seed`, `relative_accuracy_per_increment` | Test accuracy minus the reference's, in percentage points. |
+| `mean_relative_accuracy` | The mean of `relative_accuracy_per_increment` over every increment in the files. |
+
+`--late-start INDEX` sets the first increment index of the late window; the
+default is 8. To get `late_mean_test_accuracy` for a supplied system, pass its
+reference runs as `--runs`.
 
 ## Data and reference runs
 

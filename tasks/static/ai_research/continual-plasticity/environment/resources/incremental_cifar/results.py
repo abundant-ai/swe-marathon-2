@@ -8,6 +8,8 @@ from incremental_cifar.session import IncrementRecord, RunResult
 from incremental_cifar.spec import ProblemSpec
 
 FORMAT_VERSION = 1
+# Index of the ninth increment, the first with 45 classes.
+LATE_FROM = 8
 
 
 def write_result(
@@ -88,23 +90,33 @@ def relative_accuracy(result: RunResult, reference: RunResult) -> list[float]:
     return differences
 
 
-def summarize(pairs: list[tuple[RunResult, RunResult]]) -> dict[str, object]:
-    """Average relative accuracy over seeds.
+def summarize(
+    pairs: list[tuple[RunResult, RunResult]], late_from: int = LATE_FROM
+) -> dict[str, object]:
+    """Average test accuracy and relative accuracy over seeds.
 
     Args:
         pairs: One ``(run, reference run)`` pair per seed. Every pair must
             cover the same number of increments.
+        late_from: First increment index of the late window. The default, 8,
+            is the ninth increment, the first with 45 classes.
 
     Returns:
         A mapping with the seeds; the runs' own test accuracy in percent, per
         seed and increment, its mean over seeds per increment, and the mean
-        of that curve; and the same three for relative accuracy, in
-        percentage points.
+        of that curve over every increment; and the same three for relative
+        accuracy, in percentage points. ``late_first_index`` repeats
+        ``late_from``, and ``late_mean_test_accuracy`` is the mean of the
+        runs' own curve over the increments with that index or a higher one,
+        or ``None`` when the runs stop before it.
 
     Raises:
         ValueError: No pairs were given, a seed appears twice, pairs cover
-            different numbers of increments, or a pair is not comparable.
+            different numbers of increments, a pair is not comparable, or
+            ``late_from`` is negative.
     """
+    if late_from < 0:
+        raise ValueError("late_from must not be negative")
     if not pairs:
         raise ValueError("at least one pair of runs is required")
     if len({result.seed for result, _ in pairs}) != len(pairs):
@@ -118,12 +130,15 @@ def summarize(pairs: list[tuple[RunResult, RunResult]]) -> dict[str, object]:
         for result, _ in pairs
     ]
     own_curve = [sum(values) / len(values) for values in zip(*own)]
+    late = own_curve[late_from:]
     return {
         "format_version": FORMAT_VERSION,
         "seeds": [result.seed for result, _ in pairs],
         "test_accuracy_by_seed": own,
         "test_accuracy_per_increment": own_curve,
         "mean_test_accuracy": sum(own_curve) / len(own_curve),
+        "late_first_index": late_from,
+        "late_mean_test_accuracy": sum(late) / len(late) if late else None,
         "relative_accuracy_by_seed": curves,
         "relative_accuracy_per_increment": mean_curve,
         "mean_relative_accuracy": sum(mean_curve) / len(mean_curve),

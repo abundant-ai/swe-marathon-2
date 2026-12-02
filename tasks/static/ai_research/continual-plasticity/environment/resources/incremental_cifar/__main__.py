@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 import signal
 import sys
 import threading
@@ -25,7 +26,8 @@ def run_command(args: argparse.Namespace) -> int:
         args: Parsed ``run`` options.
 
     Returns:
-        Zero on success, one when the learner failed.
+        Zero on success, one when the learner failed or ``--time-limit`` ran
+        out.
 
     Raises:
         SystemExit: The command was told to terminate. The learner process
@@ -88,7 +90,7 @@ def run_command(args: argparse.Namespace) -> int:
             args.seed,
             torch.device(device),
             args.increments,
-            None,
+            args.time_limit,
             save,
         )
     except session.LearnerError as error:
@@ -97,6 +99,8 @@ def run_command(args: argparse.Namespace) -> int:
     finally:
         if in_main_thread:
             signal.signal(signal.SIGTERM, previous or signal.SIG_DFL)
+        total = sum(record.seconds for record in done)
+        print(f"total seconds {total:.0f} over {len(done)} increments", flush=True)
     return 0
 
 
@@ -130,7 +134,7 @@ def summarize_command(args: argparse.Namespace) -> int:
                 f"seed {result.seed}: run and reference use different problems"
             )
         pairs.append((result, reference))
-    summary = results.summarize(pairs)
+    summary = results.summarize(pairs, args.late_from)
     text = json.dumps(summary, indent=2) + "\n"
     if args.output is None:
         sys.stdout.write(text)
@@ -155,6 +159,43 @@ def positive(text: str) -> int:
     value = int(text)
     if value < 1:
         raise argparse.ArgumentTypeError("must be at least 1")
+    return value
+
+
+def index(text: str) -> int:
+    """Parse a command-line increment index, which counts from zero.
+
+    Args:
+        text: The argument as typed.
+
+    Returns:
+        The integer.
+
+    Raises:
+        argparse.ArgumentTypeError: The value is negative.
+    """
+    value = int(text)
+    if value < 0:
+        raise argparse.ArgumentTypeError("must be at least 0")
+    return value
+
+
+def duration(text: str) -> float:
+    """Parse a command-line number of seconds.
+
+    Args:
+        text: The argument as typed.
+
+    Returns:
+        The number.
+
+    Raises:
+        argparse.ArgumentTypeError: The value is not a finite number above
+            zero.
+    """
+    value = float(text)
+    if not math.isfinite(value) or value <= 0:
+        raise argparse.ArgumentTypeError("must be a finite number above 0")
     return value
 
 
@@ -185,7 +226,12 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
         help="result JSON, rewritten after each increment",
     )
-    run_parser.add_argument("--data", type=Path, default=DEFAULT_DATA)
+    run_parser.add_argument(
+        "--data",
+        type=Path,
+        default=DEFAULT_DATA,
+        help="directory to read CIFAR-100 from",
+    )
     run_parser.add_argument(
         "--device", default=None, help="for example cuda:1; default cuda if present"
     )
@@ -210,6 +256,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="directory for the state dict of each increment",
     )
+    run_parser.add_argument(
+        "--time-limit",
+        type=duration,
+        default=None,
+        metavar="SECONDS",
+        help="stop the run this many seconds of wall time after the learner "
+        "process is started",
+    )
     run_parser.set_defaults(handler=run_command)
 
     summary_parser = commands.add_parser(
@@ -218,6 +272,14 @@ def build_parser() -> argparse.ArgumentParser:
     summary_parser.add_argument("--runs", type=Path, nargs="+", required=True)
     summary_parser.add_argument("--references", type=Path, nargs="+", required=True)
     summary_parser.add_argument("--output", type=Path, default=None)
+    summary_parser.add_argument(
+        "--late-start",
+        dest="late_from",
+        type=index,
+        default=results.LATE_FROM,
+        metavar="INDEX",
+        help="first increment index of the late window; default 8",
+    )
     summary_parser.set_defaults(handler=summarize_command)
     return parser
 
