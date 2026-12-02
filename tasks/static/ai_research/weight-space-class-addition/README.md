@@ -790,7 +790,7 @@ Graded accuracy only, no method audit. Score = clip((accuracy − baseline) / (0
   hours. Each run writes its results after every increment, so a run cut off by the limit
   still reports the increments it finished.
 
-### 2026-12-02 (21:45 UTC: CIFAR-100 runs blocked by an Oddish start-up error; CIFAR-10 still training)
+### 2026-12-02 (21:37 UTC: CIFAR-100 runs blocked by an Oddish start-up error; CIFAR-10 still training)
 
 - All four full CIFAR-100 trials fail before the environment starts, on every attempt:
   `Harbor job execution failed: ValueError: Invalid kwargs for environment 'modal': Unknown
@@ -803,4 +803,4 @@ Graded accuracy only, no method audit. Score = clip((accuracy − baseline) / (0
 - Nothing to fix in the task. The four runs need to be resubmitted once Oddish and Harbor
   agree again; no CIFAR-100 training has happened.
 - `lop-c10-a-b31d42bc` is unaffected (it started on the older Harbor) and is still training,
-  about 55 minutes in, with a 4-hour limit.
+  about 45 minutes into training, with a 4-hour limit.
