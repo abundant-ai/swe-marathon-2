@@ -8,7 +8,7 @@ artifacts = ["/app/learner", "/app/results", "/app/REPORT.md", "/app/dev/PROGRES
 
 [task]
 name = "abundant/swe-m2_ai-research_continual-plasticity"
-description = "Design a learning algorithm that keeps one fixed ResNet-18 ahead of retraining from scratch through the late increments of class-incremental CIFAR-100."
+description = "Design a learning algorithm that trains one fixed ResNet-18 through class-incremental CIFAR-100 and reaches the highest test accuracy it can over the late increments, above continual backpropagation."
 # TODO(owner): fill in the real author, in the form
 # authors = [{ name = "...", email = "..." }]. The task's only commit is authored
 # by an automation account; the sibling ai_research tasks list

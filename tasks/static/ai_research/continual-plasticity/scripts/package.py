@@ -20,8 +20,9 @@ Steps:
    when private inputs leak into the agent's build context.
    ``--allow-unprepared`` skips the missing-input and configuration checks
    for dry runs.
-3. Copy ``task.toml``, ``instruction.md``, ``environment/`` and ``tests/``,
-   and nothing else, to ``experiment/dist/bundles/<digest>/<task slug>/``.
+3. Copy ``task.toml``, ``instruction.md``, ``environment/``, ``tests/`` and
+   ``solution/``, and nothing else, to
+   ``experiment/dist/bundles/<digest>/<task slug>/``.
    The README, ``checks/``, ``scripts/`` and ``experiment/`` never enter it.
 """
 
@@ -47,7 +48,7 @@ from task_paths import (
 )
 
 ROOT_FILES = ("task.toml", "instruction.md")
-INPUT_DIRS = ("environment", "tests")
+INPUT_DIRS = ("environment", "tests", "solution")
 EXCLUDED_PARTS = {
     ".venv",
     "__pycache__",
@@ -554,9 +555,9 @@ def selected_files(task_root: Path) -> dict[str, Path]:
 
     Returns:
         Bundle-relative names mapped to source files: ``task.toml``,
-        ``instruction.md`` and the contents of ``environment/`` and
-        ``tests/`` without caches, generated provenance, or author records
-        under ``tests/private``.
+        ``instruction.md`` and the contents of ``environment/``, ``tests/``
+        and ``solution/`` without caches, generated provenance, or author
+        records under ``tests/private``.
 
     Raises:
         ValueError: A root file is missing or an input is a symlink.
@@ -567,6 +568,8 @@ def selected_files(task_root: Path) -> dict[str, Path]:
             raise ValueError(f"missing {name}")
         inputs[name] = task_root / name
     for directory in INPUT_DIRS:
+        if not (task_root / directory).is_dir():
+            raise ValueError(f"missing {directory}/")
         for path in sorted((task_root / directory).rglob("*")):
             relative = path.relative_to(task_root)
             name = relative.as_posix()

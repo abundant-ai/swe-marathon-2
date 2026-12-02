@@ -29,7 +29,7 @@ The archive comes from `https://www.cs.toronto.edu/~kriz/cifar-100-python.tar.gz
 python scripts/make_reference_runs.py --devices cuda:0,cuda:1,cuda:2,cuda:3 --replicates 2
 ```
 
-One run takes one device. The command skips result files that already hold every increment, so rerun it after an interruption. Logs go to `experiment/reference_logs/`.
+One run takes one device. The command skips result files that already hold every increment, so rerun it after an interruption. Logs go to `experiment/reference_logs/`. Every run gets 4 CPU threads (`OMP_NUM_THREADS` and the related variables), the number the grader gives each of its processes, so the timings behind the time limit are taken under the grader's conditions.
 
 The reward is the submission's own accuracy: `A_sub / 100`, where `A` is the mean over the evaluation seeds and over increments 8 to 19 of test accuracy in percent on the private half. No reference run scales it. The stored runs serve two other purposes:
 
@@ -64,7 +64,7 @@ python scripts/package.py                     # full bundle; fails with a list o
 python scripts/package.py --allow-unprepared  # dry run before data and reference runs exist
 ```
 
-The bundle contains `task.toml`, `instruction.md`, `environment/` and `tests/` only. Under `tests/private` it takes the dataset, `config.json` and `reference/`; replicates, calibration numbers and the split manifest stay local.
+The bundle contains `task.toml`, `instruction.md`, `environment/`, `tests/` and `solution/` only; `solution/` is what the runner needs for a reference-solution trial and is never part of the agent's image. Under `tests/private` it takes the dataset, `config.json` and `reference/`; replicates, calibration numbers and the split manifest stay local.
 
 The packager refuses to build in these cases:
 
@@ -87,17 +87,17 @@ Checked on the real archive on 2026-12-02 with a throwaway secret: both halves h
 
 ## Stronger reference: Load Balancing
 
-`reference_methods/load_balancing/` is an author-only learner that is stronger than the pass system. It is not the reference solution, it does not set the pass mark, and nothing in the grader reads it. It is never bundled. Its purpose is to show how much room there is above the pass mark: the reward is the accuracy itself, so a method that beats continual backpropagation earns a higher reward than the reference solution does.
+`reference_methods/load_balancing/` is an author-only learner that is expected to be stronger than the pass system. It has not been measured on a GPU yet. It is not the reference solution, it does not set the pass mark, and nothing in the grader reads it. It is never bundled. Its purpose is to show how much room there is above the pass mark: the reward is the accuracy itself, so a method that is more accurate than continual backpropagation earns a higher reward than the reference solution does.
 
 Measure it through the same harness as every other learner, on the public seeds and the public half:
 
 ```bash
 PYTHONPATH=environment/resources python -m incremental_cifar run \
-    --learner load_balancing:make_learner --path scripts/reference_methods \
+    --learner learner:make_learner --path scripts/reference_methods/load_balancing \
     --data environment/data/cifar-100-python --device cuda:0 \
     --seed 0 --output experiment/load_balancing/seed0.json
 ```
 
-The factory name above is the usual one; that folder's own notes are authoritative if they differ. Repeat for seeds 0 to 4. Then compare the mean test accuracy over increments 8 to 19 with the `continual_backprop` entry of `public_late_accuracy_by_system` in `tests/private/calibration.json`, or with the stored runs under `environment/resources/reference_runs/continual_backprop/`. The difference is the headroom above the pass mark, in points of reward × 100.
+The package sits in the `learner/` subfolder so that it can be copied to `/app/learner` without the folder's notes and driver. Repeat for seeds 0 to 4. Then compare the mean test accuracy over increments 8 to 19 with the `continual_backprop` entry of `public_late_accuracy_by_system` in `tests/private/calibration.json`, or with the stored runs under `environment/resources/reference_runs/continual_backprop/`. The difference is the headroom above the pass mark, in points of reward × 100.
 
 To see its reward and pass decision on the evaluation seeds, deliver it as `/app/learner` to a grader run in place of the reference solution. Keep its result files under `experiment/`, never under `environment/`.

@@ -28,6 +28,7 @@ lets the checks exercise the whole flow on a CPU in seconds.
 import argparse
 import json
 import math
+import os
 import queue
 import secrets
 import subprocess
@@ -55,6 +56,17 @@ if TYPE_CHECKING:
     from incremental_cifar.spec import ProblemSpec
 
 LATE_START = 8
+# CPU threads per run. The grader fixes the same number for the seed process
+# and the learner process (``THREADS_PER_PROCESS`` in
+# ``tests/verifier/isolation.py``), so the runs behind the time limit are
+# timed under the conditions a graded run meets.
+THREADS_PER_RUN = 4
+THREAD_VARIABLES = (
+    "OMP_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "NUMEXPR_NUM_THREADS",
+)
 TIME_FACTOR = 1.5
 # Added to the time limit: the grader's deadline is wall time, which also
 # counts process start-up and the measurement between increments.
@@ -514,6 +526,21 @@ def run_one(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_environment(base: Mapping[str, str]) -> dict[str, str]:
+    """Build the environment of one run with the grader's thread counts.
+
+    Called by :func:`launch`.
+
+    Args:
+        base: The parent's environment.
+
+    Returns:
+        A copy of ``base`` with every thread-count variable set to
+        ``THREADS_PER_RUN``, whatever the parent had.
+    """
+    return {**base, **dict.fromkeys(THREAD_VARIABLES, str(THREADS_PER_RUN))}
+
+
 def launch(job: Job, device: str, args: argparse.Namespace, log_root: Path) -> int:
     """Start one job as a child process on a device and wait for it.
 
@@ -556,7 +583,11 @@ def launch(job: Job, device: str, args: argparse.Namespace, log_root: Path) -> i
     log = log_root / f"{job.half}-r{job.replicate}-{job.system}-seed{job.seed}.log"
     with log.open("w", encoding="utf-8") as handle:
         return subprocess.run(
-            command, check=False, stdout=handle, stderr=handle
+            command,
+            check=False,
+            stdout=handle,
+            stderr=handle,
+            env=run_environment(os.environ),
         ).returncode
 
 

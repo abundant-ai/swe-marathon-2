@@ -367,19 +367,27 @@ def test_agent_image_inputs_are_an_allowlist() -> None:
 
 
 def test_dry_run_bundle_holds_only_runtime_files(tmp_path: Path) -> None:
-    """A dry run bundles task.toml, instruction.md, environment/ and tests/ only."""
+    """A dry run bundles task.toml, instruction.md, environment/, tests/ and solution/ only."""
     root = copy_task(tmp_path / "task")
     for name in AUTHOR_ONLY:
         assert (root / name).exists()
     result = package.package(root, tmp_path / "dist", allow_unprepared=True)
     files = bundle_files(result)
     assert {"task.toml", "instruction.md", "environment/Dockerfile"} <= files
-    assert {name.split("/")[0] for name in files} <= {
+    assert {name.split("/")[0] for name in files} == {
         "task.toml",
         "instruction.md",
         "environment",
         "tests",
+        "solution",
     }
+    solution = {
+        path.relative_to(TASK_ROOT).as_posix()
+        for path in (TASK_ROOT / "solution").rglob("*")
+        if path.is_file() and "__pycache__" not in path.parts
+    }
+    assert {"solution/solve.sh", "solution/oracle.py"} <= solution
+    assert {name for name in files if name.startswith("solution/")} == solution
     assert not any("__pycache__" in name or name.endswith(".pyc") for name in files)
     assert (
         Path(str(result["task_path"])).name == "swe-m2_ai-research_continual-plasticity"
@@ -1029,3 +1037,22 @@ def test_reference_campaign_on_synthetic_images(
         make_reference_runs.main(arguments[:11] + ["3"] + arguments[12:])
     with pytest.raises(ValueError, match="unknown ProblemSpec fields"):
         make_reference_runs.problem_spec({"classes": 3})
+
+
+def test_reference_runs_use_the_thread_counts_of_a_graded_run() -> None:
+    """A reference run gets the thread variables the grader gives its processes."""
+    sys.path.insert(0, str(TASK_ROOT / "tests"))
+    try:
+        isolation = importlib.import_module("verifier.isolation")
+    finally:
+        sys.path.remove(str(TASK_ROOT / "tests"))
+    environment = make_reference_runs.run_environment(
+        {"OMP_NUM_THREADS": "1", "HOME": "/somewhere"}
+    )
+    assert environment["HOME"] == "/somewhere"
+    assert {
+        name: environment[name] for name in isolation.THREAD_ENVIRONMENT
+    } == isolation.THREAD_ENVIRONMENT
+    assert set(make_reference_runs.THREAD_VARIABLES) == set(
+        isolation.THREAD_ENVIRONMENT
+    )

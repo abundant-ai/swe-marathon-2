@@ -101,8 +101,8 @@ def derived_seed(seed: int, purpose: str) -> int:
 
     Returns:
         A non-negative integer that differs between purposes. It is a hash of
-        the run's seed, not a secret: whoever can try every candidate seed
-        can find the one it came from.
+        the run's seed and does not hide it: whoever can try every seed can
+        find the one it came from.
     """
     digest = hashlib.sha256(f"incremental_cifar:{seed}:{purpose}".encode()).digest()
     return int.from_bytes(digest[:8], "big") >> 1
