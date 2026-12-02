@@ -112,7 +112,7 @@ and executes nothing the candidate wrote. Accuracies are those of the rounded ne
   all, and we are aiming for 65% on both." θ_0 and constant predictors have one group at 0 and
   score 0.
 - 0.65 was set from the three-level reference recipe, which reached 0.679 to 0.693 on the
-  weaker group in lab batch 8. Float versions used 0.70 (v3) and 0.68 (v3.1).
+  weaker group in lab batch 8 and 0.669 in five Oddish oracle runs. Float versions used 0.70 (v3) and 0.68 (v3.1).
 - v2 used a floor of 0.10 (chance) and a target of 0.65. Two of three solver models reached
   full reward, one of them in 28 minutes, so the scale was raised and narrowed.
 - A file that fails `file_contract` scores 0 and the two accuracy checks are reported as
@@ -282,6 +282,7 @@ rewards are one trial each unless stated. Dated entries below hold the detail.
 | v3 | As v2. Reward: clip((min(A_old, A_new) − 0.50) / (0.70 − 0.50), 0, 1); the brief states both numbers. | Oracle trains 60 epochs instead of 20 (chosen from lab batches 1 and 2 on Oddish); floor raised from chance to 50%, target from 65% to 70%; brief says the file must be a regular file (v2 QA finding). | https://www.oddish.app/experiments/f2875a4a (method lab: https://www.oddish.app/experiments/617ad485) | nop 0.0. **Oracle 0.88, not 1.0** (0.801 / 0.676): the stand-in offset overshot (2.55 applied, about 2.0 needed), so v3 as submitted does not meet its own target. Solver trials were already running; GPT-6.2 Sol 0.95 (0.691 / 0.732, 50 min), which beat the oracle; Gemini 4 Neon 0.83 (0.665 / 0.765); DeepSeek 0.0 (0.307 / 0.515). Pre-trial QA (trial 32): no failed checks. |
 | v3.1 | As v3 with the target at 68%. | Oracle recalibrated: 40 epochs, stand-in base networks trained 30 epochs to match θ_0, leak-rate matching instead of the raw offset (lab batches 6 and 7). Target 70% → 68% so the oracle clears it with margin. | https://www.oddish.app/experiments/e4939611 | nop 0.0, oracle 1.0 (0.740 / 0.717, applied offset 1.90). No new solver trials: the v3 solver files rescored at 68% would give GPT-6.2 Sol 1.0. |
 | v4 | New devices round every weight tensor to three levels (−s, 0, +s with s the largest magnitude; biases untouched); only the rounded network is scored. θ_0 drops to 0.255 on the old classes under that rule. Inputs as v2. Budget 3 hours. Reward: clip((min(A_old, A_new) − 0.50) / (0.65 − 0.50), 0, 1). | Device rounding added to `model.py` and applied by the verifier; brief rewritten as a hardware migration plus new categories; oracle gains a three-level training stage; budget 2 h → 3 h; target 65%. Chosen from lab batches 3, 4, 5 and 8. | https://www.oddish.app/experiments/12d244b1 | nop 0.0 (trial 38), oracle 1.0 (0.745 / 0.669 after rounding, 33 min, trial 39; margin over the target 0.019). Solver trials PENDING_V4_SOLVERS |
+| v4.1 | As v4. | Six findings of the Oddish pre-trial QA on v4 fixed: brief states that every point between 50% and 65% counts the same, the 2,000,000-byte cap, that accuracy is pooled per group and not per category, and that the timer counts from machine start; agent timeout equals the stated 3 hours; the verifier raises an evaluation error on storage faults (new check, 12 passed). | https://www.oddish.app/experiments/abb530fd | nop 0.0 (trial 47); oracle 1.0 twice (0.745 / 0.669, trials 48 and 49). With the three v4 oracle runs that is five of five at 1.0, all within 0.002. QA on this version: PENDING_V41_QA. Solver trials not repeated; see v4. |
 
 
 ### 2026-12-01
@@ -465,4 +466,22 @@ workload gap.
 - v4 baselines on Oddish: nop 0.0; oracle 1.0 with A_old 0.745, A_new 0.669 (stand-in leak
   rates 0.224, 0.262, 0.261; applied offset 2.00; agent phase 33 minutes). The oracle clears
   the target by 0.019 on the weaker group, which is thin: a rerun could fall slightly short.
+
+### 2026-12-02 (v4.1: Oddish QA on v4)
+
+Pre-trial QA on task version 5 (trial 43, a GPT-6.2 Sol auditor; the earlier audits used
+Gemini) failed 11 checks through six findings. All were accepted:
+
+| Finding | Severity | Change |
+| --- | --- | --- |
+| Intermediate reward not specified | should fix | Brief: "between the two every point counts the same". The formula itself stays in these notes |
+| Undisclosed 2,000,000-byte cap | must fix | Brief states the cap |
+| "All ten categories" against pooled group scoring | must fix | Brief says each share is pooled over its group's photographs, not checked per category |
+| Storage errors scored as candidate zero | must fix | `read_submission` treats only absence, non-regular files, size, parser rejection and wrong tensors as invalid; stat and read failures raise `EvaluationError`. New check |
+| Timer counts from PID 1 start | should fix | Brief and `timer.sh` say it counts from machine start and can only under-report |
+| Agent timeout 11,400 s against a 3-hour deadline | should fix | `task.toml` agent timeout is 10,800 s |
+
+Submitted as task version 6, experiment `abb530fd`: nop 0.0; oracle 1.0 twice with A_old 0.745,
+A_new 0.669. Two extra oracle runs on version 5 gave 0.747 / 0.669. The oracle is reproducible
+on Oddish's machines to within 0.002; the 0.019 margin over the target held in all five runs.
 
