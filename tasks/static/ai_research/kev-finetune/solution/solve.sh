@@ -13,6 +13,7 @@ cat > /app/train/run.sh <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
 export PATH="/opt/kev/.venv/bin:\$PATH" HF_HOME="\${HF_HOME:-/opt/hf}" HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+mkdir -p $WORK
 cd /opt/kev
 python /app/train/gen_data.py --seed 1 --public /opt/task/public-20.jsonl --out $WORK/train.jsonl
 python /app/train/gen_data.py --seed 2 --scale 0.1 --out $WORK/dev.jsonl
@@ -27,9 +28,6 @@ export PYTHONPATH=/opt/kev
 /app/train/run.sh 2>&1 | tee "$WORK/train.log"
 cp "$WORK/run/adapter_config.json" "$WORK/run/adapter_model.safetensors" "$WORK/run/head.pt" /app/model/
 cp "$WORK/train.log" /app/train/train.log
-echo "# Reference run: see /app/train/run.sh (evaluation did not finish)" > /app/REPORT.md
-set +e
-
 for model in released trained; do
   run=/app/model; [ "$model" = released ] && run=/opt/models/kev-0.8b
   for data in dev public; do
@@ -51,4 +49,5 @@ print("| Data | Released Kev-0.8B | Fine-tuned |\n| --- | --- | --- |")
 for d, name in (("dev", "generated dev (seed 2, about 1,300 requests)"), ("public", "public-20")):
     print(f"| {name} | {acc('released', d):.3f} | {acc('trained', d):.3f} |")
 EOF
+test -s /app/REPORT.md
 cat /app/REPORT.md

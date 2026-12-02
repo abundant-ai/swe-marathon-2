@@ -146,7 +146,11 @@ def run_grader(model: Path, out: Path) -> subprocess.CompletedProcess:
 
 
 def summary(report: dict) -> dict:
+    """Kev's benchmark wrote the report; a non-numeric, out-of-range or empty measurement is a verifier problem."""
     clean = report["clean"]
+    n, acc = clean["n"], clean["acc"]
+    if type(n) is not int or n <= 0 or type(acc) not in (int, float) or not 0.0 <= acc <= 1.0:
+        raise ValueError(f"benchmark report has n={n!r}, acc={acc!r}")
     return {
         "n": clean["n"],
         "acc": clean["acc"],
@@ -227,14 +231,17 @@ def main() -> int:
                 file=sys.stderr,
             )
             return 1
-        for name in GRADED:
-            metrics["suites"][name] = summary(read_report(out / name / "report.json"))
-        try:
-            metrics["suites"]["transfer_dev"] = summary(
-                read_report(out / "transfer_dev" / "report.json")
+        try:  # the grader exited 0, so every report was written by kev.benchmark; a bad one is not the candidate's
+            for name in GRADED:
+                metrics["suites"][name] = summary(
+                    read_report(out / name / "report.json")
+                )
+        except (CandidateError, KeyError, ValueError) as exc:
+            print(
+                f"candidate report unusable after a clean grader run ({exc}); no reward written",
+                file=sys.stderr,
             )
-        except (CandidateError, KeyError, ValueError):
-            metrics["suites"]["transfer_dev"] = None
+            return 1
         metrics["improvement"] = improvement(metrics["suites"])
         reward = metrics["improvement"]["reward"]
         metrics["checkpoint"] = read_report(out / "checkpoint.json")

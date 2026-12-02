@@ -15,7 +15,6 @@ RELEASED = Path("/opt/models/kev-0.8b")
 GRADED = ("transfer_test", "decision_test")
 SUITES = {
     "transfer_test": ("/opt/kev/evals/v4/transfer-v4", "test"),
-    "transfer_dev": ("/opt/kev/evals/v4/transfer-v4", "development"),
     "decision_test": ("/opt/kev/evals/v7/decision-v7", "test"),
 }
 
@@ -76,16 +75,18 @@ def main(model: Path, out: Path) -> int:
         return 2
     (out / "checkpoint.json").write_text(record)
     for name in GRADED:
-        if not benchmark(RELEASED, name, out / f"released_{name}"):
+        if benchmark(RELEASED, name, out / f"released_{name}") != 0:
             return 3
     for name in GRADED:
-        if not benchmark(model, name, out / name):
+        code = benchmark(model, name, out / name)
+        if code < 0:  # killed by a signal (out of memory, infrastructure): not the checkpoint's fault
+            return 3
+        if code != 0:
             return 2
-    benchmark(model, "transfer_dev", out / "transfer_dev")
     return 0
 
 
-def benchmark(run: Path, name: str, out: Path) -> bool:
+def benchmark(run: Path, name: str, out: Path) -> int:
     suite, split = SUITES[name]
     command = [
         sys.executable,
@@ -103,10 +104,10 @@ def benchmark(run: Path, name: str, out: Path) -> bool:
     ]
     command += ["--allow-test"] if split == "test" else ["--split", split]
     print("running", " ".join(command), flush=True)
-    if subprocess.run(command, check=False).returncode != 0:
-        print(f"kev.benchmark failed on {name} for {run}", file=sys.stderr)
-        return False
-    return True
+    code = subprocess.run(command, check=False).returncode
+    if code != 0:
+        print(f"kev.benchmark exited {code} on {name} for {run}", file=sys.stderr)
+    return code
 
 
 if __name__ == "__main__":

@@ -25,7 +25,7 @@ weights, and runs `kev.benchmark` offline as an unprivileged uid on the candidat
 transfer-v4 test (656) and decision-v7 test (1,200), and S_released the same for the released checkpoint, measured in
 the same run. Kev-4B / Jev level (S ≈ 0.85) would earn about 0.36. A forgetting drop on decision-v7 lowers S directly.
 Missing records, a malformed or wrong-base checkpoint, or one Kev cannot load score 0; a grader crash or timeout writes
-no reward. transfer-v4 development is recorded only.
+no reward. transfer-v4 development is no longer run (v17).
 
 ## Hackability assessment
 
@@ -102,3 +102,11 @@ no reward. transfer-v4 development is recorded only.
   still well inside the budget. The instruction, environment, grader and target are unchanged. v15 trials: Opus 0.193 /
   0.304, Astra 0.107 / 0.200 (files withheld by the credential scan), Neon 0.224 / 0.0 (timed out before writing
   `/app/model`); leak scan clean on #117, #118, #121, #122.
+- v17 (from the v16 pre-trial QA; v16 oracle 0.132 / 0.125, nop 0). The grader no longer runs the unscored
+  transfer-v4 development benchmark, so a slow diagnostic cannot time out a finished grade; a candidate benchmark
+  killed by a signal is a verifier error (no reward), not 0; a candidate report that is missing or holds a non-integer
+  or empty count, or an accuracy outside [0, 1], after a clean grader run is a verifier error. The instruction drops the
+  unchecked request to keep `/app` to the deliverables. The reference creates its scratch directory inside
+  `/app/train/run.sh` and fails instead of leaving a placeholder report when evaluation fails. Disputed as intended:
+  the reward formula stays undisclosed (accepted in v12); `REPORT.md` and `/app/train/` are a non-empty gate, as the
+  instruction says; the checkpoint format and loading check is how Kev training is enforced.
