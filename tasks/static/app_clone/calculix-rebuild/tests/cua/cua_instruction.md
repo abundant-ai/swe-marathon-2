@@ -28,7 +28,10 @@ way. Start new instances whenever a criterion needs a fresh state; stop old ones
 Each program echoes typed commands, with their results, to its own terminal.
 
 To type a command, move the pointer into that program's graphics window first, type the command
-without a newline, then press Return as a separate key. The main menu opens
+without a newline, then press Return as a separate key. The most reliable way, in both programs,
+is `/cua/bin/at <sub|ref> move:400,300 type:'<command>' key:Return` (the pointer must be inside the
+drawing area, or cgx does not receive the keys); check the program's terminal in your next shot to
+confirm the command was received, and type it again if it was not. The main menu opens
 with the left mouse button held in the window outside the drawing area; release on an entry.
 
 For input that must land on the same spot in both programs (picks, rectangle corners, drags,
