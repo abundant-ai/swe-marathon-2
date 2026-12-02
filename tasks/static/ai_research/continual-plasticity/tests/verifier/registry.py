@@ -4,6 +4,11 @@
 reward is zero. ``late_accuracy`` supplies the performance credit and, with
 the gates, decides ``passed``. ``records`` scales the credit. ``source_review``
 is report-only.
+
+``package_limits``, ``source_review`` and ``records`` do nothing but read what
+the submission delivered, so an unexpected exception in one of them is the
+delivery's doing and never an evaluation error. ``learner_runs`` classifies
+the learner's failures itself and raises only for the trusted side.
 """
 
 from verifier.checks import test_late_accuracy as accuracy
@@ -14,9 +19,9 @@ from verifier.checks import test_source_review as review
 from verifier.contracts import RegisteredCheck
 
 CHECKS = (
-    RegisteredCheck("package_limits", package.test_package_limits),
-    RegisteredCheck("source_review", review.test_source_review),
-    RegisteredCheck("records", records.test_records),
+    RegisteredCheck("package_limits", package.test_package_limits, on_error="failed"),
+    RegisteredCheck("source_review", review.test_source_review, on_error="skipped"),
+    RegisteredCheck("records", records.test_records, on_error="failed"),
     RegisteredCheck("learner_runs", runs.test_learner_runs, ("package_limits",)),
     RegisteredCheck("late_accuracy", accuracy.test_late_accuracy, ("learner_runs",)),
 )

@@ -46,7 +46,7 @@ class VerificationResult:
 
     Attributes:
         passed: Whether the mandatory conditions hold: both gates and a late
-            mean above the best supplied system by more than the margin.
+            accuracy no more than the pass margin below the midpoint system's.
         checks: One result per registered check, in registry order.
         metrics: Numeric summary; always contains ``reward`` in [0, 1].
     """
@@ -65,18 +65,19 @@ class GradingConfig:
         spec_overrides: Fields of the harness's ``ProblemSpec`` to replace;
             empty for the paper's problem.
         late_start: Zero-based index of the first late increment.
-        reference_system: Directory name of the reference runs that every
-            accuracy is reported against.
-        l_best: Late mean relative accuracy of the best supplied system on the
-            evaluation seeds, in percentage points.
-        margin: Noise margin in points that a late mean must exceed ``l_best``
-            by before any credit is given.
-        range: Points above ``l_best + margin`` at which credit saturates.
+        floor_system: Directory name of the stored runs whose late accuracy
+            earns no credit.
+        midpoint_system: Directory name of the stored runs whose late
+            accuracy earns half the credit.
+        pass_margin: Points of late accuracy below the midpoint system that
+            still count as passing; not negative.
         time_limit_seconds: Wall-clock budget of one seed's run.
         devices: Device strings; one learner process runs per entry at a time.
         test_per_class: Test images per class the private split must hold.
-        namespaces: ``auto`` isolates the learner's network and IPC namespaces
-            when the container allows it; ``off`` never tries.
+        namespaces: ``auto`` gives the learner process its own network, IPC
+            and process-id namespaces, each when the container allows it;
+            ``no-pid`` leaves the process-id namespace out; ``off`` never
+            tries.
         backstop_grace_seconds: Extra time after the limit before a trusted
             seed process that has not returned is stopped.
     """
@@ -84,14 +85,13 @@ class GradingConfig:
     seeds: tuple[int, ...]
     spec_overrides: Mapping[str, Any]
     late_start: int
-    reference_system: str
-    l_best: float
-    margin: float
-    range: float
+    floor_system: str
+    midpoint_system: str
+    pass_margin: float
     time_limit_seconds: float
     devices: tuple[str, ...]
     test_per_class: int
-    namespaces: Literal["auto", "off"] = "auto"
+    namespaces: Literal["auto", "no-pid", "off"] = "auto"
     backstop_grace_seconds: float = 300.0
 
 
@@ -113,7 +113,7 @@ class Problem:
 
 @dataclass(frozen=True)
 class ReferenceRun:
-    """A stored run of the reference system for one evaluation seed.
+    """A stored run of an anchor system for one evaluation seed.
 
     Attributes:
         seed: Seed of the run.
@@ -176,12 +176,15 @@ class SourceFlag:
         path: File relative to the package root.
         line: One-based line number.
         detail: The matched source, shortened.
+        note: What the rule means for a reviewer, including whether the
+            construct is one the task permits.
     """
 
     rule: str
     path: str
     line: int
     detail: str
+    note: str = ""
 
 
 @dataclass(frozen=True)
@@ -258,6 +261,23 @@ class Isolation:
     shared_dirs: tuple[Path, ...] = ()
 
 
+@dataclass(frozen=True)
+class Anchors:
+    """Late accuracy of the two anchor systems on the evaluation seeds.
+
+    Attributes:
+        floor: ``A_floor`` in percent.
+        midpoint: ``A_mid`` in percent.
+        floor_by_seed: Per seed, the floor system's mean late accuracy.
+        midpoint_by_seed: Per seed, the midpoint system's mean late accuracy.
+    """
+
+    floor: float
+    midpoint: float
+    floor_by_seed: Mapping[int, float]
+    midpoint_by_seed: Mapping[int, float]
+
+
 @dataclass
 class Evidence:
     """Observations collected by the checks during one evaluation.
@@ -272,11 +292,13 @@ class Evidence:
         isolation: Facts about the isolation in force (uids, namespaces,
             probe result).
         outcomes: One outcome per evaluation seed, in configured order.
-        differences: Per seed, accuracy minus the reference's in percentage
-            points for every increment.
-        late_mean: Mean difference over the late increments of all seeds.
-        early_mean: Mean difference over the early increments; ``None`` when
-            there are none.
+        late_accuracy: ``A_sub``, the submission's mean test accuracy in
+            percent over the late increments of all seeds; ``None`` until
+            every seed completed.
+        seed_late_means: Per seed, the submission's mean late accuracy in
+            percent.
+        anchors: ``A_floor`` and ``A_mid`` with their per-seed late means,
+            from the stored runs; set by ``verify`` before any check runs.
         records: Which of the four requested records are present.
     """
 
@@ -286,9 +308,9 @@ class Evidence:
     flags: tuple[SourceFlag, ...] = ()
     isolation: dict[str, Any] = field(default_factory=dict)
     outcomes: tuple[SeedOutcome, ...] = ()
-    differences: dict[int, tuple[float, ...]] = field(default_factory=dict)
-    late_mean: float | None = None
-    early_mean: float | None = None
+    late_accuracy: float | None = None
+    seed_late_means: dict[int, float] = field(default_factory=dict)
+    anchors: Anchors | None = None
     records: dict[str, bool] = field(default_factory=dict)
 
 
@@ -320,7 +342,8 @@ class VerificationContext:
             author checks use it to cap CPU threads on a shared machine.
         config: Parsed private configuration; set by ``verify``.
         problem: Problem constants; set by ``verify``.
-        references: Reference run per evaluation seed; set by ``verify``.
+        references: Per anchor system, the stored run of every evaluation
+            seed; set by ``verify``.
         evidence: Observations filled in by the checks.
         completed: Check results so far, in execution order.
     """
@@ -336,7 +359,7 @@ class VerificationContext:
     extra_environment: Mapping[str, str] = field(default_factory=dict)
     config: GradingConfig | None = None
     problem: Problem | None = None
-    references: Mapping[int, ReferenceRun] = field(default_factory=dict)
+    references: Mapping[str, Mapping[int, ReferenceRun]] = field(default_factory=dict)
     evidence: Evidence = field(default_factory=Evidence)
     completed: list[CheckResult] = field(default_factory=list)
 
@@ -350,8 +373,16 @@ class RegisteredCheck:
         function: Runs the check against the context and returns its result.
         requires: Names of checks that must have passed; otherwise this one
             is reported as skipped.
+        on_error: What an unexpected exception from the check means.
+            ``failed`` for a check that only reads what the submission
+            delivered: the delivery made it fail, so the check fails.
+            ``skipped`` for a report-only check, which may never change the
+            outcome. ``raise`` for a check that works on trusted inputs,
+            where an unexpected exception is a fault of the evaluation.
+            ``EvaluationError`` is re-raised whatever this says.
     """
 
     name: str
     function: Callable[[VerificationContext], CheckResult]
     requires: tuple[str, ...] = ()
+    on_error: Literal["failed", "skipped", "raise"] = "raise"

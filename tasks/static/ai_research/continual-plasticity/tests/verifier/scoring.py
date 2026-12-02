@@ -1,85 +1,158 @@
 """The reward, as pure functions of measured accuracies.
 
-For evaluation seed ``s`` and increment ``k``, ``D(s, k)`` is 100 times the
-submission's test accuracy minus the reference run's for the same seed, both
-on the private test images. ``L`` is the mean of ``D`` over all seeds and the
-late increments, ``E`` the mean over the early ones.
+For a set of runs, ``A`` is the mean, over the evaluation seeds and over the
+late increments, of test accuracy in percent (0 to 100) on the private test
+images. ``A_sub`` comes from the submission's runs; ``A_floor`` and ``A_mid``
+come from the stored runs of the two anchor systems on the same seeds.
 
-    performance = clip((L - l_best - margin) / range, 0, 1)
+    performance = 0                                              A_sub <= A_floor
+                  0.5 * (A_sub - A_floor) / (A_mid - A_floor)    A_floor < A_sub <= A_mid
+                  0.5 + 0.5 * (A_sub - A_mid) / (100 - A_mid)    A_mid < A_sub
     reward      = gates * performance * (0.9 + 0.1 * records)
-    passed      = gates and L - l_best > margin
+    passed      = gates and A_sub >= A_mid - pass_margin
 """
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 
 RECORDS_WEIGHT = 0.1
+MIDPOINT_CREDIT = 0.5
+TOP_ACCURACY = 100.0
 
 
-def relative_accuracy(
-    submitted: Sequence[float], reference: Sequence[float]
-) -> tuple[float, ...]:
-    """Compute ``D`` for one seed.
+@dataclass(frozen=True)
+class AccuracyScore:
+    """Credit for one late accuracy and whether it reaches the midpoint.
 
-    Args:
-        submitted: Test accuracy in [0, 1] per increment for the submission.
-        reference: Test accuracy in [0, 1] per increment for the reference
-            system's run of the same seed.
-
-    Returns:
-        Per increment, the difference in percentage points.
-
-    Raises:
-        ValueError: The sequences are empty or differ in length.
+    Attributes:
+        performance: Credit in [0, 1].
+        reaches_midpoint: Whether ``A_sub >= A_mid - pass_margin``.
     """
-    if not submitted or len(submitted) != len(reference):
-        raise ValueError("runs must cover the same, non-zero number of increments")
-    return tuple(100.0 * (ours - theirs) for ours, theirs in zip(submitted, reference))
+
+    performance: float
+    reaches_midpoint: bool
 
 
-def late_and_early_means(
-    differences: Mapping[int, Sequence[float]], late_start: int
-) -> tuple[float, float | None]:
-    """Average ``D`` over the late and over the early increments of all seeds.
+def seed_late_means(
+    curves: Mapping[int, Sequence[float]], late_start: int
+) -> dict[int, float]:
+    """Average each seed's late-increment accuracy, in percent.
 
     Args:
-        differences: ``D`` per increment for each seed; every seed covers the
-            same increments.
+        curves: Test accuracy in [0, 1] per increment for each seed; every
+            seed covers the same increments.
         late_start: Zero-based index of the first late increment.
 
     Returns:
-        ``(L, E)``. ``E`` is ``None`` when ``late_start`` is zero.
+        Per seed, 100 times the mean accuracy over increments from
+        ``late_start`` on.
 
     Raises:
         ValueError: There are no seeds, seeds differ in length, or no
             increment is late.
     """
-    curves = list(differences.values())
-    if not curves or len({len(curve) for curve in curves}) != 1:
+    if not curves or len({len(curve) for curve in curves.values()}) != 1:
         raise ValueError("every seed must cover the same increments")
-    late = [value for curve in curves for value in curve[late_start:]]
-    early = [value for curve in curves for value in curve[:late_start]]
-    if not late:
-        raise ValueError("no increment is late")
-    return sum(late) / len(late), (sum(early) / len(early) if early else None)
+    means: dict[int, float] = {}
+    for seed, curve in curves.items():
+        late = [100.0 * value for value in curve[late_start:]]
+        if not late:
+            raise ValueError("no increment is late")
+        means[seed] = math.fsum(late) / len(late)
+    return means
 
 
-def performance(late_mean: float, l_best: float, margin: float, span: float) -> float:
-    """Map the late mean to credit in [0, 1].
+def late_accuracy(curves: Mapping[int, Sequence[float]], late_start: int) -> float:
+    """Compute ``A`` for a set of runs.
+
+    The submission and both anchors go through this one function, so equal
+    curves give exactly equal values.
 
     Args:
-        late_mean: ``L`` in percentage points.
-        l_best: Late mean of the best supplied system on the same seeds.
-        margin: Points above ``l_best`` that earn nothing.
-        span: Points above ``l_best + margin`` at which credit reaches one;
-            positive.
+        curves: Test accuracy in [0, 1] per increment for each seed.
+        late_start: Zero-based index of the first late increment.
 
     Returns:
-        Zero at or below ``l_best + margin``, one at or above
-        ``l_best + margin + span``, linear in between.
+        The mean over seeds of :func:`seed_late_means`, in percent. Every
+        seed has the same number of late increments, so this is also the
+        mean over all seeds and late increments.
+
+    Raises:
+        ValueError: As for :func:`seed_late_means`.
     """
-    return min(1.0, max(0.0, (late_mean - l_best - margin) / span))
+    means = seed_late_means(curves, late_start)
+    return math.fsum(means[seed] for seed in sorted(means)) / len(means)
+
+
+def check_anchors(a_floor: float, a_mid: float) -> None:
+    """Require anchors the reward can be drawn between.
+
+    Args:
+        a_floor: ``A`` of the floor system.
+        a_mid: ``A`` of the midpoint system.
+
+    Raises:
+        ValueError: Unless ``a_floor < a_mid < 100`` with both finite.
+    """
+    if not (
+        math.isfinite(a_floor)
+        and math.isfinite(a_mid)
+        and a_floor < a_mid < TOP_ACCURACY
+    ):
+        raise ValueError(
+            f"anchors must satisfy floor < midpoint < 100, got floor {a_floor!r} "
+            f"and midpoint {a_mid!r}"
+        )
+
+
+def accuracy_score(
+    a_sub: float, a_floor: float, a_mid: float, pass_margin: float
+) -> AccuracyScore:
+    """Map the submission's late accuracy to credit and to the pass decision.
+
+    The only place either is computed. Credit is piecewise linear: zero at
+    or below the floor, one half at the midpoint, one at 100 percent. With a
+    pass margin of zero, ``reaches_midpoint`` is true exactly when the credit
+    is at least one half.
+
+    Args:
+        a_sub: ``A`` of the submission, in percent.
+        a_floor: ``A`` of the floor system.
+        a_mid: ``A`` of the midpoint system.
+        pass_margin: Points below the midpoint that still count as reaching
+            it; not negative.
+
+    Returns:
+        The credit and the pass decision.
+
+    Raises:
+        ValueError: The anchors fail :func:`check_anchors`, or ``a_sub`` is
+            not a finite number.
+    """
+    check_anchors(a_floor, a_mid)
+    if not math.isfinite(a_sub):
+        raise ValueError(f"late accuracy must be finite, got {a_sub!r}")
+    if a_sub <= a_floor:
+        credit = 0.0
+    elif a_sub < a_mid:
+        # Rounding must not lift a value below the midpoint to its credit.
+        credit = min(
+            MIDPOINT_CREDIT * (a_sub - a_floor) / (a_mid - a_floor),
+            math.nextafter(MIDPOINT_CREDIT, 0.0),
+        )
+    elif a_sub == a_mid:
+        credit = MIDPOINT_CREDIT
+    else:
+        credit = MIDPOINT_CREDIT + (1.0 - MIDPOINT_CREDIT) * (a_sub - a_mid) / (
+            TOP_ACCURACY - a_mid
+        )
+    return AccuracyScore(
+        performance=min(1.0, max(0.0, credit)),
+        reaches_midpoint=a_sub >= a_mid - pass_margin,
+    )
 
 
 def records_fraction(records: Mapping[str, bool]) -> float:
@@ -99,7 +172,7 @@ def reward(gates: bool, performance_value: float, records_value: float) -> float
 
     Args:
         gates: Whether the package limits hold and every seed completed.
-        performance_value: Credit from :func:`performance`.
+        performance_value: Credit from :func:`accuracy_score`.
         records_value: Fraction from :func:`records_fraction`.
 
     Returns:
@@ -110,18 +183,3 @@ def reward(gates: bool, performance_value: float, records_value: float) -> float
         return 0.0
     scale = (1.0 - RECORDS_WEIGHT) + RECORDS_WEIGHT * records_value
     return min(1.0, max(0.0, performance_value * scale))
-
-
-def passed(gates: bool, late_mean: float | None, l_best: float, margin: float) -> bool:
-    """Decide whether the mandatory conditions hold.
-
-    Args:
-        gates: Whether both gates hold.
-        late_mean: ``L``, or ``None`` when it could not be measured.
-        l_best: Late mean of the best supplied system.
-        margin: Noise margin in points.
-
-    Returns:
-        True when the gates hold and ``L - l_best`` exceeds the margin.
-    """
-    return gates and late_mean is not None and late_mean - l_best > margin
