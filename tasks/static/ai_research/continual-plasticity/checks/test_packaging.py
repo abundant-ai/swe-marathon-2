@@ -300,10 +300,11 @@ def test_task_toml_follows_the_owner_decisions() -> None:
     assert "task_rating" not in config["metadata"]
 
     agent = config["agent"]
-    # One day, for the 20-epoch version of the task.
-    assert agent["timeout_sec"] == 24 * 3600
+    # Two hours, for the 3-epoch version of the task.
+    assert agent["timeout_sec"] == 2 * 3600
     instruction = (TASK_ROOT / "instruction.md").read_text(encoding="utf-8")
-    assert "You have **1 day**" in instruction and "5 days" not in instruction
+    assert "You have **2 hours**" in instruction
+    assert "1 day" not in instruction and "5 days" not in instruction
     assert agent["user"] not in {"root", ""}
     assert agent["network_mode"] == "allowlist"
     assert len(agent["allowed_hosts"]) == 1
@@ -312,7 +313,7 @@ def test_task_toml_follows_the_owner_decisions() -> None:
 
     environment = config["environment"]
     assert environment["network_mode"] == "no-network"
-    assert environment["gpus"] >= 2
+    assert environment["gpus"] == 1
     assert environment["gpu_types"] and all(
         "A100" in t or "H100" in t for t in environment["gpu_types"]
     )
@@ -324,9 +325,10 @@ def test_task_toml_follows_the_owner_decisions() -> None:
     assert verifier["user"] == "root"
     assert verifier["network_mode"] == "no-network"
     assert "allowed_hosts" not in verifier
-    # An estimated 35-minute base run gives a backstop of about 95 minutes
-    # per wave (see the comment in task.toml); two waves must fit, twice over.
-    assert verifier["timeout_sec"] >= 4 * 95 * 60
+    # An estimated 6-minute base run gives a backstop of about 35 minutes
+    # per seed (see the comment in task.toml); four seeds on the one device
+    # must fit one after another, twice over.
+    assert verifier["timeout_sec"] >= 2 * 4 * 35 * 60
     assert verifier["environment"]["network_mode"] == "no-network"
     # The grader's learner accounts cover at most eight devices.
     assert 1 <= verifier["environment"]["gpus"] <= 8
@@ -651,7 +653,7 @@ def test_packager_refuses_an_unusable_grader_configuration(
         ("late_start", 8.0),
         ("pass_system", "../reference"),
         ("namespaces", "sometimes"),
-        ("devices", ["cuda:0"] * len(good["devices"])),  # type: ignore[arg-type]
+        ("devices", ["cuda:0", "cuda:0"]),
     ):
         message = refusal(prepared_task, dist, {**good, field: value})
         assert "the grader refuses tests/private/config.json" in message, field
@@ -743,7 +745,7 @@ def test_packager_refuses_an_unusable_grader_configuration(
 
 
 def test_run_length_is_one_setting(prepared_task: Path, tmp_path: Path) -> None:
-    """Twenty epochs per increment, read everywhere from the harness default.
+    """Three epochs per increment, read everywhere from the harness default.
 
     The reference-run script, the packager and the grader configuration all
     take the length from ``ProblemSpec``'s default; a run of the paper's
@@ -753,20 +755,20 @@ def test_run_length_is_one_setting(prepared_task: Path, tmp_path: Path) -> None:
     pytest.importorskip("torch")
     released = make_reference_runs.problem_spec({})
     constants = package.problem_constants(task_paths(TASK_ROOT))
-    assert RELEASE_EPOCHS_PER_INCREMENT == 20
+    assert RELEASE_EPOCHS_PER_INCREMENT == 3
     assert released.epochs_per_increment == RELEASE_EPOCHS_PER_INCREMENT
     assert constants == make_reference_runs.spec_constants(released)
     assert usable_config()["spec"] == {}
     instruction = (TASK_ROOT / "instruction.md").read_text(encoding="utf-8")
-    assert "| 20 epochs per increment" in instruction
-    assert "The paper trains 200 epochs per increment and this task uses 20" in (
+    assert "| 3 epochs per increment" in instruction
+    assert "The paper trains 200 epochs per increment and this task uses 3" in (
         instruction
     )
 
     path = tmp_path / "reference" / "seed3.json"
     fake_run(path, 3)
     record = json.loads(path.read_text(encoding="utf-8"))
-    assert record["spec"]["epochs_per_increment"] == 20
+    assert record["spec"]["epochs_per_increment"] == 3
     long = tmp_path / "reference" / "seed4.json"
     paper_length = {**record["spec"], "epochs_per_increment": 200}
     long.write_text(
@@ -779,15 +781,15 @@ def test_run_length_is_one_setting(prepared_task: Path, tmp_path: Path) -> None:
 
     spec_file = task_paths(prepared_task).harness / "spec.py"
     source = spec_file.read_text(encoding="utf-8")
-    assert source.count("epochs_per_increment: int = 20\n") == 1
+    assert source.count("epochs_per_increment: int = 3\n") == 1
     spec_file.write_text(
         source.replace(
-            "epochs_per_increment: int = 20\n", "epochs_per_increment: int = 200\n"
+            "epochs_per_increment: int = 3\n", "epochs_per_increment: int = 200\n"
         ),
         encoding="utf-8",
     )
     message = refusal(prepared_task, tmp_path / "dist", usable_config())
-    assert "the default epochs_per_increment must be 20" in message
+    assert "the default epochs_per_increment must be 3" in message
 
 
 def test_packager_and_calibration_use_the_graders_arithmetic() -> None:

@@ -30,6 +30,8 @@ import pytest
 torch = pytest.importorskip("torch")
 
 from incremental_cifar import data, session
+from incremental_cifar.baselines.sgd import SgdConfig
+from incremental_cifar.baselines.sgd import step_size_at as base_step_size_at
 from incremental_cifar.learner import Increment, RunContext
 from incremental_cifar.resnet import ResNet18, build_resnet18
 from incremental_cifar.spec import PAPER_SPEC, TASK_SPEC, ProblemSpec
@@ -487,8 +489,14 @@ def test_l2_is_on_weights_only() -> None:
 def test_schedule_is_the_base_systems() -> None:
     """Step size 0.1 cut by 5x at 30%, 60% and 80% of an increment, restarting."""
     config = oracle.LoadBalancingConfig()
-    task = [step_size_at(config, epoch, 20) for epoch in (0, 5, 6, 12, 16, 19)]
-    assert task == pytest.approx([0.1, 0.1, 0.02, 0.004, 0.0008, 0.0008])
+    assert TASK_SPEC.epochs_per_increment == 3
+    task = [step_size_at(config, epoch, 3) for epoch in range(3)]
+    assert task == pytest.approx([0.1, 0.02, 0.004])
+    for length in (1, 2, 3, 4, 7, 10, 20, 200):
+        for epoch in range(length):
+            assert step_size_at(config, epoch, length) == base_step_size_at(
+                SgdConfig(), epoch, length
+            )
     sizes = [step_size_at(config, epoch, 200) for epoch in (0, 59, 60, 120, 160, 199)]
     assert sizes == pytest.approx([0.1, 0.1, 0.02, 0.004, 0.0008, 0.0008])
     run = _Harness(oracle.make_learner, [0.1] * 8, _small_spec())
@@ -500,7 +508,8 @@ def test_schedule_is_the_base_systems() -> None:
             seen.append(run.learner.optimizer.param_groups[0]["lr"])
             assert len({g["lr"] for g in run.learner.optimizer.param_groups}) == 1
             run.learner.end_epoch(epoch)
-        assert seen == pytest.approx([0.1, 0.02, 0.004, 0.0008])
+        # Four epochs: drops at ceil(1.2), ceil(2.4) and ceil(3.2).
+        assert seen == pytest.approx([0.1, 0.1, 0.02, 0.004])
         run.learner.end_increment()
 
 
@@ -908,8 +917,9 @@ def test_training_equals_an_independent_module_network_bit_for_bit() -> None:
         lr=0.1,
         momentum=0.9,
     )
-    # Two-epoch increments reach the first two of the three cuts at epoch 1.
-    step_sizes = [0.1, 0.1 * 0.2**2]
+    # Two-epoch increments reach only the first cut, at epoch ceil(0.6) = 1;
+    # the other two fall at epoch 2, after the increment.
+    step_sizes = [0.1, 0.1 * 0.2]
     # Increment 0 is best at its first epoch, so both sides go back in time.
     accuracies = [0.6, 0.2, 0.1, 0.3]
     handed_over: list[dict[str, Tensor]] = []
@@ -1054,7 +1064,7 @@ def test_driver_report_states_the_numbers_in_the_result_files(tmp_path: Path) ->
         assert row in report, row
     late = sum(relative(ours, index) for index in range(8, 20)) / 12
     assert f"| 9 to 20 (mean) | 45 to 100 | {late:+.2f} |" in report
-    assert "full-length (20 increments of 20 epochs)" in report
+    assert "full-length (20 increments of 3 epochs)" in report
     assert "No ablation run finished" in report
     # The report is read where the author-side checks do not exist.
     assert "test_" not in report and "checks/" not in report

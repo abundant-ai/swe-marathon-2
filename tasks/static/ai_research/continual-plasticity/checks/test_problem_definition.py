@@ -5,6 +5,7 @@ order, the split, relabelling and the augmentation. Values marked GOLDEN are
 pinned because the stored reference runs depend on them.
 """
 
+import itertools
 import math
 from dataclasses import replace
 
@@ -15,7 +16,7 @@ from incremental_cifar import PAPER_SPEC as EXPORTED_PAPER_SPEC
 from incremental_cifar import TASK_SPEC as EXPORTED_SPEC
 from incremental_cifar import baselines, data, protocol, session
 from incremental_cifar.baselines import SgdConfig
-from incremental_cifar.baselines.sgd import step_size_at
+from incremental_cifar.baselines.sgd import drop_epoch, step_size_at
 from incremental_cifar.resnet import ResNet18, build_resnet18
 from incremental_cifar.spec import PAPER_SPEC, TASK_SPEC, ProblemSpec
 
@@ -56,7 +57,7 @@ def seeded(seed: int) -> torch.Generator:
 
 
 def test_task_schedule_constants() -> None:
-    """Twenty increments of five classes and 20 epochs, 450/50 split, batch 90.
+    """Twenty increments of five classes and 3 epochs, 450/50 split, batch 90.
 
     The task's problem is the one default of ``ProblemSpec``. The paper's
     problem differs from it in the increment length alone.
@@ -73,8 +74,8 @@ def test_task_schedule_constants() -> None:
     )
     assert spec.num_increments == 20
     assert [spec.classes_seen(i) for i in (0, 1, 8, 19)] == [5, 10, 45, 100]
-    assert spec.epochs_per_increment == 20
-    assert spec.num_increments * spec.epochs_per_increment == 400
+    assert spec.epochs_per_increment == 3
+    assert spec.num_increments * spec.epochs_per_increment == 60
     assert (spec.train_per_class, spec.validation_per_class, spec.batch_size) == (
         450,
         50,
@@ -88,7 +89,7 @@ def test_task_schedule_constants() -> None:
         * spec.epochs_per_increment
         for i in range(spec.num_increments)
     )
-    assert steps == 105_000
+    assert steps == 15_750
     assert all(
         spec.train_per_class * spec.classes_seen(i) % spec.batch_size == 0
         for i in range(spec.num_increments)
@@ -137,17 +138,29 @@ def test_spec_rejects_partial_increments_and_bad_counts() -> None:
 
 
 def test_base_step_size_schedule() -> None:
-    """Step size 0.1, 0.02, 0.004, 0.0008 from 0%, 30%, 60%, 80% of an increment.
+    """Step size 0.1, then x0.2 at 30%, 60% and 80% of an increment.
 
-    Epochs 0, 6, 12 and 16 of the task's 20; 0, 60, 120 and 160 of the
-    paper's 200.
+    A drop at fraction ``f`` of ``E`` epochs takes effect at epoch
+    ``ceil(f * E)``: epochs 60, 120 and 160 of the paper's 200. The task's 3
+    epochs run at 0.1, 0.02 and 0.004, and the 80% drop is not reached.
     """
     config = SgdConfig()
-    task = [
-        step_size_at(config, epoch, TASK_SPEC.epochs_per_increment)
-        for epoch in (0, 5, 6, 11, 12, 15, 16, 19)
-    ]
-    assert task == pytest.approx([0.1, 0.1, 0.02, 0.02, 0.004, 0.004, 0.0008, 0.0008])
+    assert TASK_SPEC.epochs_per_increment == 3
+    task = [step_size_at(config, epoch, 3) for epoch in range(3)]
+    assert task == pytest.approx([0.1, 0.02, 0.004])
+    assert [drop_epoch(f, 3) for f in config.milestones] == [1, 2, 3]
+    assert [drop_epoch(f, 200) for f in config.milestones] == [60, 120, 160]
+    assert [drop_epoch(f, 20) for f in config.milestones] == [6, 12, 16]
+    # Every length keeps the paper's values in the paper's order.
+    for length in range(1, 41):
+        sizes = [step_size_at(config, epoch, length) for epoch in range(length)]
+        assert sizes[0] == pytest.approx(0.1)
+        assert all(
+            later == pytest.approx(earlier) or later == pytest.approx(0.2 * earlier)
+            for earlier, later in itertools.pairwise(sizes)
+        ), length
+    twenty = [step_size_at(config, epoch, 20) for epoch in (0, 5, 6, 11, 12, 16, 19)]
+    assert twenty == pytest.approx([0.1, 0.1, 0.02, 0.02, 0.004, 0.0008, 0.0008])
     observed = [
         step_size_at(config, epoch, 200)
         for epoch in (0, 59, 60, 119, 120, 159, 160, 199)

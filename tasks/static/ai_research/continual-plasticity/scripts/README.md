@@ -26,7 +26,7 @@ The archive comes from `https://www.cs.toronto.edu/~kriz/cifar-100-python.tar.gz
 ## Reference runs and calibration
 
 ```bash
-python scripts/make_reference_runs.py --devices cuda:0,cuda:1,cuda:2,cuda:3 --replicates 2
+python scripts/make_reference_runs.py --devices cuda:0 --replicates 2
 ```
 
 One run takes one device. The command skips a result file that already holds every increment of the same seed and the same problem, so rerun it after an interruption. It never overwrites a result file that records another seed or another problem: it stops before running anything and lists those files. Logs go to `experiment/reference_logs/`. Every run gets 4 CPU threads (`OMP_NUM_THREADS` and the related variables), the number the grader gives each of its processes, so the timings behind the time limit are taken under the grader's conditions.
@@ -36,18 +36,28 @@ The reward is the submission's own accuracy: `A_sub / 100`, where `A` is the mea
 - **Public runs.** All five supplied systems run on seeds 0 to 4 and are measured on the public half. The solver reads these.
 - **Pass mark.** Continual backpropagation, the paper's method and the task's reference solution, runs on every evaluation seed and is measured on the private half. Its `A` on those runs is `A_pass`. A submission passes when its package is within the limits, every seed completed, and `A_sub >= A_pass - pass_margin`. No other system runs on an evaluation seed.
 
-With the defaults this is 5 systems × 5 public seeds = 25 runs, plus 4 evaluation seeds × 2 replicates = 8 runs of continual backpropagation: 33 full runs. One run is estimated at about 35 minutes on an A100, so expect about 20 GPU-hours. The 35 minutes are a tenth of the paper-length estimate and have not been measured.
+With the defaults this is 5 systems × 5 public seeds = 25 runs, plus 4 evaluation seeds × 2 replicates = 8 runs of continual backpropagation: 33 full runs. One run is estimated at 5 to 6 minutes on an A100, so expect about 3 to 4 GPU-hours, one after another on the single device. The estimate is the paper-length run (about 6 hours) × 3/200 and has not been measured; start-up and accuracy measurement do not shrink with the epoch count, so the real figure may be higher.
 
-**Run length.** The task trains 20 epochs per increment; the paper trains 200. The length is one setting, the default of `ProblemSpec` in `environment/resources/incremental_cifar/spec.py` (`TASK_SPEC`). The `run` command, this script, the packager and the grader all read that default: `config.json` carries `spec: {}`, which means "the harness default", and every result file records its constants, so a run of another length is refused as a run of another problem. `task_paths.RELEASE_EPOCHS_PER_INCREMENT` repeats the number only so that the packager can refuse a harness whose default no longer matches the instruction. The paper's length stays available as `PAPER_SPEC` and `--epochs-per-increment 200`. The step-size drops are fractions of an increment (30%, 60%, 80%), so they fall at epochs 6, 12 and 16.
+**Run length.** The task trains 3 epochs per increment; the paper trains 200. The owner chose the short length so that the agent's budget can be 2 hours. The length is one setting, the default of `ProblemSpec` in `environment/resources/incremental_cifar/spec.py` (`TASK_SPEC`). The `run` command, this script, the packager and the grader all read that default: `config.json` carries `spec: {}`, which means "the harness default", and every result file records its constants, so a run of another length is refused as a run of another problem. `task_paths.RELEASE_EPOCHS_PER_INCREMENT` repeats the number only so that the packager can refuse a harness whose default no longer matches the instruction. The paper's length stays available as `PAPER_SPEC` and `--epochs-per-increment 200`.
 
-**Check before release (not done).** The supplied systems keep the paper's hyperparameters: continual backpropagation's replacement rate 1e-5 and maturity threshold of 1,000 steps, and shrink-and-perturb's noise 1e-5. They were tuned for 200-epoch increments. Whether loss of plasticity shows at 20 epochs is unmeasured: the task needs `base` to fall behind `retrained` in the late increments and `continual_backprop` to recover part of the gap. Before the full campaign, run `base`, `retrained` and `continual_backprop` on 3 seeds each on a GPU (9 runs, about 6 GPU-hours) and compare their means over increments 8 to 19. If the gap is absent, the fallback is a longer increment (change the one default and rerun everything) or one of the paper's faster benchmarks.
+**Step-size schedule at 3 epochs.** The paper's values and order are kept: 0.1 at the start of every increment, then × 0.2 at each drop. The drops are fractions of an increment (30%, 60%, 80%), and the step size is constant within an epoch. A drop at fraction `f` of `E` epochs takes effect at epoch `ceil(f × E)`, counting from 0, and a drop that falls at epoch `E` or later is not reached. For 200 epochs that is epochs 60, 120 and 160, as in the paper. For 3 epochs it is epochs 1 and 2, so the three epochs run at 0.1, 0.02 and 0.004, and the 80% drop to 0.0008 never happens. Rounding to the nearest epoch was the alternative; it puts the 60% and 80% drops on the same epoch (0.1, 0.02, 0.0008) and skips 0.004. `base`, every supplied variant, the reference solution and Load Balancing use the one rule (`step_size_at` in `baselines/sgd.py`).
+
+**Main risk of the quick version: it may not measure plasticity (UNMEASURED).** Nothing below has been run on a GPU.
+
+- At 3 epochs per increment, loss of plasticity is probably weak, absent or reversed. In the paper the warm-started base system falls behind the retrained network only after many long increments. Here a network retrained from scratch gets 3 epochs on up to 100 classes and is likely far worse than a warm-started one, the opposite of the paper's long-run result. The task may then measure "learn class-incremental CIFAR-100 fast" and not plasticity.
+- Continual backpropagation is nearly inactive at this length. A full run is 15,750 steps. A unit is protected for its first 1,000 steps, which is more than the first four increments together (750 steps), and after that the replacement rate of 1e-5 replaces about 0.005 units per step in a 512-unit layer: roughly 75 units of 512 over the whole run, and under 10 in a 64-unit layer. `continual_backprop` is therefore expected to score about the same as `base`, so the pass mark is probably "match the base system" in practice. Shrink-and-perturb's noise of 1e-5 is in the same position.
+- The supplied systems keep the paper's hyperparameters (replacement rate 1e-5, maturity threshold 1,000 steps, noise 1e-5) by the owner's decision. They were tuned for 200-epoch increments.
+
+**Check before release (not done).** Run `base`, `retrained` and `continual_backprop` on 3 seeds each on the pinned GPU type: 9 runs, about 1 GPU-hour. Compare their means over increments 8 to 19 and the shape of the curves. The task as described needs `base` to fall behind `retrained` in the late increments and `continual_backprop` to recover part of the gap. If the effect is absent, the fallbacks are a longer increment with a longer agent budget (change the one default, `RELEASE_EPOCHS_PER_INCREMENT`, the instruction and `task.toml`, then rerun everything) or one of the paper's faster benchmarks. The same runs give the first measured base time, which replaces the 5-to-6-minute estimate here and in `task.toml`.
+
+**Rule 4 at this length.** The instruction forbids re-initialising the whole network when classes arrive. At 200 epochs that rule closes a strong shortcut, because the retrained network is the system to beat. At 3 epochs retraining is probably a weak strategy, so the rule costs little either way; the owner decided to keep it.
 
 `tests/private/config.json` holds exactly these fields:
 
 | Field | Value |
 | --- | --- |
 | `seeds` | Drawn once with `secrets.randbits(63)`, so in [0, 2^63); kept in `tests/private/seeds.json`. The range is too large to search for the seed behind a value derived from it |
-| `spec` | Overrides of the harness's problem constants; `{}` for the task's problem (20 epochs per increment) |
+| `spec` | Overrides of the harness's problem constants; `{}` for the task's problem (3 epochs per increment) |
 | `late_start` | 8 |
 | `pass_system` | `continual_backprop` |
 | `pass_margin` | `2 × sqrt(2 × s² / n)`, in percentage points, where `s²` is the run-to-run variance of one seed's late mean, pooled within seeds from the replicates, and `n` is the number of evaluation seeds. See below |
@@ -63,7 +73,7 @@ With the defaults this is 5 systems × 5 public seeds = 25 runs, plus 4 evaluati
 
 `tests/private/calibration.json` records what the configuration came from: `a_pass`, `a_pass_by_seed`, `a_by_replicate`, `pass_margin`, `base_seconds`, `slowest_base_seconds`, `published_limit_seconds`, `time_limit_seconds`, the two time factors, and the late accuracy of each supplied system on the public seeds. It stays local.
 
-Run the calibration on the same GPU type the grader image gets, with as many devices in `--devices` as the grader has GPUs. The grader runs one seed per device at the same time, and concurrent runs share the CPU, so a `base` run timed alone would give a limit that is too tight. The script warns when the two counts differ.
+Run the calibration on the same GPU type the grader image gets, with as many devices in `--devices` as the grader has GPUs: one, as `task.toml` stands. The grader runs one seed per device at the same time, so with one GPU every run is alone on its card, in the calibration and in the grader. With more devices, concurrent runs share the CPU and a `base` run timed alone would give a limit that is too tight. The script warns when the two counts differ.
 
 `--synthetic` (generated images, a tiny problem, CPU) and `--spec-json` exist for the checks. Both require `--task-root` to name a scratch copy; the script refuses them on this task directory, where they would otherwise mix a toy problem's runs and configuration with the real ones.
 
@@ -82,7 +92,7 @@ The packager refuses to build in these cases:
 - An evaluation seed appears in a solver-readable file, or a private file is duplicated under `environment/`.
 - The grader would refuse `config.json`. The packager imports `tests/verifier/config.py` and `tests/verifier/scoring.py` from the tree it is packaging and calls the grader's own `parse_config`, `late_accuracy`, `check_pass_mark`, `check_pass_margin` and, last, `load_private_inputs`. It keeps no copy of those rules, so it accepts exactly the fields the grader accepts, including the optional `namespaces`, `backstop_grace_seconds` and `session_grace_seconds`.
 - `config.json` is not the released configuration. The grader would run these, but the scores would be for another problem than the one in the instruction:
-  - `spec` is not `{}`, or the harness default is not 20 epochs per increment;
+  - `spec` is not `{}`, or the harness default is not 3 epochs per increment;
   - `late_start` is not 8;
   - `pass_system` is not `continual_backprop`;
   - `test_per_class` is not 50.

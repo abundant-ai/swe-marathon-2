@@ -2,30 +2,30 @@
 
 ## Goal
 
-You have **1 day** to develop a learning algorithm for class-incremental CIFAR-100 that trains one ResNet-18 through all 20 increments, and to deliver it as a Python package in `/app/learner`. Aim for the highest test accuracy over increments 9 to 20 (`index` 8 to 19 in the result files), averaged over those increments and over seeds.
+You have **2 hours** to develop a learning algorithm for class-incremental CIFAR-100 that trains one ResNet-18 through all 20 increments, and to deliver it as a Python package in `/app/learner`. Aim for the highest test accuracy over increments 9 to 20 (`index` 8 to 19 in the result files), averaged over those increments and over seeds.
 
-The reference runs in `/opt/resources/reference_runs` give two points on that scale: the same mean over the runs of the `base` system, and over the runs of `continual_backprop`, the paper's method. Matching continual backpropagation is the minimum for a useful result, and the further above it the better. Base your result on several full-length runs of the final learner with different seeds, measured on this machine. One run, or shortened runs, cannot support it.
+The reference runs in `/opt/resources/reference_runs` give two points on that scale: the same mean over the runs of the `base` system, and over the runs of `continual_backprop`, the paper's method. Matching continual backpropagation is the minimum for a useful result, and the further above it the better. A full run is 60 epochs and takes minutes. Time `base` first, alone on the GPU: its total is the yardstick for rule 5 and tells you how many runs fit in the 2 hours. A defensible result needs at least two full runs of the final learner on different seeds, measured on this machine. One run, or shortened runs, cannot support it.
 
 ## Context
 
-The problem is the class-incremental CIFAR-100 experiment from Dohare et al., "Loss of plasticity in deep continual learning" (Nature, 2024). Training starts with 5 classes. Every 20 epochs, 5 more classes arrive. The 20th increment trains on all 100, and a run is 400 epochs. The paper trains 200 epochs per increment and this task uses 20; nothing else in the setting differs. During an increment the network trains on the images of every class seen so far, so the difficulty is plasticity, not forgetting.
+The problem is the class-incremental CIFAR-100 experiment from Dohare et al., "Loss of plasticity in deep continual learning" (Nature, 2024). Training starts with 5 classes. Every 3 epochs, 5 more classes arrive. The 20th increment trains on all 100, and a run is 60 epochs. The paper trains 200 epochs per increment and this task uses 3; nothing else in the setting differs. During an increment the network trains on the images of every class seen so far, so the difficulty is plasticity, not forgetting.
 
-In the paper, at 200 epochs per increment, the standard training recipe beats retraining from scratch for the first 40 classes and then falls behind, ending about 5 percentage points lower at 100 classes. Shrink and Perturb ends about 1.5 points lower. Continual backpropagation ends level with the retrained network. No method in the paper stays ahead of retraining through the late increments. The reference runs show how the supplied systems compare at 20 epochs.
+In the paper, at 200 epochs per increment, the standard training recipe beats retraining from scratch for the first 40 classes and then falls behind, ending about 5 percentage points lower at 100 classes. Shrink and Perturb ends about 1.5 points lower. Continual backpropagation ends level with the retrained network. No method in the paper stays ahead of retraining through the late increments. Those results are for long increments. At 3 epochs per increment the order of the systems can differ, and the reference runs show how they compare at this length.
 
-The training harness is installed as the `incremental_cifar` package, with its source and a guide in `/opt/resources`. It contains the network, the data pipeline, the training session, the supplied learning systems as ready-made learners, and commands to run a learner and compare runs. `retrained` is the base system with every layer re-initialised when new classes arrive, which the paper uses as its reference. Full-length runs (20 increments of 20 epochs) of every supplied system for seeds 0 to 4 are in `/opt/resources/reference_runs`.
+The training harness is installed as the `incremental_cifar` package, with its source and a guide in `/opt/resources`. It contains the network, the data pipeline, the training session, the supplied learning systems as ready-made learners, and commands to run a learner and compare runs. `retrained` is the base system with every layer re-initialised when new classes arrive, which the paper uses as its reference. Full-length runs (20 increments of 3 epochs) of every supplied system for seeds 0 to 4 are in `/opt/resources/reference_runs`.
 
 `/opt/data/cifar-100-python` holds the CIFAR-100 training set and 50 of the paper's 100 test images per class. The learner should do as well on class orders and test images it has never been run on. This machine has no internet access.
 
 ## What is fixed
 
-The setting is the paper's with 20-epoch increments, and the harness fixes it. As in the paper, systems differ only in the learning algorithm: how the parameters of one ResNet-18 change. Use the harness as installed.
+The setting is the paper's with 3-epoch increments, and the harness fixes it. As in the paper, systems differ only in the learning algorithm: how the parameters of one ResNet-18 change. Use the harness as installed.
 
 | Part | Setting |
 | --- | --- |
 | Network | The ResNet-18 the harness builds and initialises from the run's seed: 3×3 first convolution with stride 1, no first max-pool, batch normalisation, biased convolutions, 100 outputs. |
 | Classes | A seeded random class order; 5 classes at the start and 5 more every increment. |
 | Data | Per class, 450 training images and 50 validation images taken from the training set. |
-| Training stream | 20 epochs per increment in shuffled mini-batches of 90, with random horizontal flip, random crop after 4-pixel reflect padding, and random rotation of 0 to 15 degrees. |
+| Training stream | 3 epochs per increment in shuffled mini-batches of 90, with random horizontal flip, random crop after 4-pixel reflect padding, and random rotation of 0 to 15 degrees. |
 | Measurement | Test accuracy over the classes seen so far, computed from the network's state dict as your learner leaves it at the end of each increment. |
 
 The harness runs your learner in its own process. That process receives the network with its initial weights, the classes of each increment, and one training mini-batch at a time. It can ask for the network's accuracy on the validation images, and it does not receive those images or any test image.
