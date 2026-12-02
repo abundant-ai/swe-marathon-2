@@ -19,9 +19,11 @@ reference.json (both are stated in the instruction):
 
     reward = clip((min(A_old, A_new) - FLOOR) / (TARGET - FLOOR), 0, 1)
 
-A submission that fails file_contract is a candidate defect and scores 0; the two accuracy
+A submission that fails file_contract (absent, not a regular file, over 2,000,000 bytes,
+rejected by the safetensors parser, or wrong tensors) is a candidate defect and scores 0; the two accuracy
 checks are then skipped and the denominator does not change. A failure of the grader itself
-(missing held-out data, a non-finite reward, any unexpected exception) is an evaluation error:
+(missing held-out data, a storage error while reading the submission, a non-finite reward,
+any unexpected exception) is an evaluation error:
 the process exits non-zero and leaves no reward file.
 
 usage: python verify.py                      real run (/app/model.safetensors, /logs/verifier)
@@ -41,6 +43,7 @@ from typing import Literal
 
 import numpy as np
 import torch
+from safetensors import SafetensorError
 from safetensors.torch import load
 
 HERE = Path(__file__).resolve().parent
@@ -123,26 +126,37 @@ def read_submission(path: Path) -> tuple[Weights | None, str]:
     """Load the submitted weight file as data and validate it.
 
     Called first by verify. Reads the file without following a final symlink and never
-    executes its contents.
+    executes its contents. Only defects of the submission itself are reported as invalid:
+    an absent path, a non-regular file, a file over MAX_BYTES, bytes that safetensors rejects,
+    or tensors that fail check_tensors.
 
     Args:
         path: Location of the submitted safetensors file.
 
     Returns:
-        (weights, "") for a valid submission, or (None, reason) when the file is missing, not
-        a regular file, larger than MAX_BYTES, unparseable, or fails check_tensors.
+        (weights, "") for a valid submission, or (None, reason) for an invalid one.
+
+    Raises:
+        EvaluationError: The file exists but the storage could not stat or read it. That is a
+            fault of the grading environment, not of the submission.
     """
     try:
         st = os.lstat(path)
-    except OSError:
+    except (FileNotFoundError, NotADirectoryError):
         return None, "missing"
+    except OSError as exc:
+        raise EvaluationError(f"cannot stat the submission: {exc!r}") from exc
     if not stat.S_ISREG(st.st_mode):
         return None, "not a regular file"
     if st.st_size > MAX_BYTES:
         return None, f"file too large ({st.st_size} bytes)"
     try:
-        weights = load(path.read_bytes())
-    except Exception as exc:  # noqa: BLE001 - any parse failure is an invalid submission
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise EvaluationError(f"cannot read the submission: {exc!r}") from exc
+    try:
+        weights = load(raw)
+    except (SafetensorError, ValueError, KeyError, TypeError) as exc:
         return None, f"unreadable safetensors: {type(exc).__name__}"
     reason = check_tensors(weights)
     return (None, reason) if reason else (weights, "")

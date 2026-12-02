@@ -205,6 +205,29 @@ def test_evaluation_error_leaves_no_reward(tmp_path: Path) -> None:
     assert (logs / "error.txt").exists()
 
 
+def test_storage_errors_are_evaluation_errors(
+    verify: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stat or read failure on an existing file is the grader's fault, not a zero."""
+    target = tmp_path / "model.safetensors"
+    target.write_bytes((RES / "base.safetensors").read_bytes())
+
+    def broken_read(self: Path) -> bytes:
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(Path, "read_bytes", broken_read)
+    with pytest.raises(verify.EvaluationError):
+        verify.read_submission(target)
+    monkeypatch.undo()
+
+    def broken_lstat(path: Path) -> None:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(verify.os, "lstat", broken_lstat)
+    with pytest.raises(verify.EvaluationError):
+        verify.read_submission(target)
+
+
 def test_cli_writes_reward_for_valid_and_invalid(tmp_path: Path) -> None:
     """The entry point exits 0 and writes a reward for both scored and invalid submissions."""
     pytest.importorskip("torch")

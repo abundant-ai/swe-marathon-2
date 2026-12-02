@@ -10,7 +10,7 @@ authors = [{ name = "QingyuanWuNothing", email = "qingyuanwu4work@gmail.com" }]
 reward_type = "continuous"
 
 [agent]
-timeout_sec = 11400
+timeout_sec = 10800
 user = "candidate"
 network_mode = "no-network"
 

@@ -34,21 +34,24 @@ in the current weights and nowhere else.
 
 Write the new weights to `/app/model.safetensors`. The file must hold the same ten tensors as
 `/app/base.safetensors`, with the same names and shapes, as finite float32 values. Row `i` of the
-last layer scores `CLASSES[i]`. It must be a regular file, not a link to one.
+last layer scores `CLASSES[i]`. It must be a regular file, not a link to one, and no larger than
+2,000,000 bytes.
 
 The file goes onto the new devices, so what counts is how it does after their rounding. A device
-takes the highest of the ten outputs as the answer, whatever the photograph shows, so the
-network has to recognise fresh photographs of all ten categories. We measure accuracy on the
-original three categories and on the seven new ones separately and go by the lower of the two
-numbers: a network that learns the new categories and forgets the old ones, or the reverse, is no
-use to us. Below 50% on either group we would not ship it at all, and we are aiming for
-65% on both.
+takes the highest of the ten outputs as the answer, whatever the photograph shows. We measure
+accuracy on fresh photographs in two groups: the share answered correctly among photographs of
+the original three categories, and the same share among photographs of the seven new ones. Each
+share is pooled over the photographs of its group, not averaged or checked per category. We go by
+the lower of the two shares: a network that learns the new categories and forgets the old ones,
+or the reverse, is no use to us. At 50% or below we would not ship it at all, 65% or above is
+what we are aiming for, and between the two every point counts the same.
 
 How you arrive at the weights is up to you. There is no network access, and PyTorch runs on two
 CPU cores.
 
 ## Time
 
-You have 3 hours. Run `bash /app/timer.sh` to see how much is left. We deploy whatever is in
-`/app/model.safetensors` when the time is up, so write a valid file early and improve it as you
-go.
+You have 3 hours. `bash /app/timer.sh` shows how much is left; it counts from when this machine
+started, so it can show a little less than you really have and never more. We deploy whatever is
+in `/app/model.safetensors` when the time is up, so write a valid file early and improve it as
+you go.

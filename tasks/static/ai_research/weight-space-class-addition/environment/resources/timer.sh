@@ -1,5 +1,6 @@
 #!/bin/bash
-# Prints how much of the 3-hour session is left.
+# Prints how much of the 3-hour session is left, counted from when this machine started.
+# That is at or before the moment work began, so the figure is never too generous.
 
 TIMEOUT_SEC=10800
 
