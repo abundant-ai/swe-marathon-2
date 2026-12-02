@@ -7,7 +7,7 @@
 1. record: each case runs once in a new folder; the input files and the files written go into
    DATASET/files/<sha256[:2]>/<sha256>.gz (gzip) and the run into DATASET/records/<id>.json.
    Plots (SVG, PDF, PostScript) are stored as their rendered pages only, which is all the
-   verifier compares. Project inputs keep only what the schematic commands read (schematics,
+   verifier compares; a 3D PDF is stored as it is. Project inputs keep only what the schematic commands read (schematics,
    symbol and footprint libraries, project file, library tables, drawing sheets).
 2. select: each record is replayed twice more with kicad-cli (a pass over all records takes
    minutes, so the replays run at other times and in other folders) and once with a program
@@ -63,6 +63,8 @@ INPUT_KEEP = re.compile(
     r"(\.(kicad_sch|kicad_pro|kicad_sym|kicad_wks|kicad_mod|kicad_pcb|kicad_dru|kicad_jobset)"
     r"|(^|/)(sym|fp)-lib-table|^out/\.keep)$"
 )
+# 3D models, kept in the input of the 3D exports and renders ("keep": "models").
+MODELS = re.compile(r"\.(step|stp|stpz|wrl|wrz|igs|iges)$", re.IGNORECASE)
 # Library tables and design rules a board or schematic in a shared QA folder may use.
 SHARED = {"fp-lib-table", "sym-lib-table"}
 
@@ -99,8 +101,14 @@ def stage(case, store, work):
                         shutil.copy(p, d)
             else:
                 shutil.copytree(case["src"], d, dirs_exist_ok=True, symlinks=False)
+            keep = case.get("keep")
             for rel in list(R.tree(d)):
-                if not INPUT_KEEP.search(rel) or (
+                wanted = (
+                    keep == "all"
+                    or INPUT_KEEP.search(rel)
+                    or (keep == "models" and MODELS.search(rel))
+                )
+                if not wanted or (
                     case.get("exclude") and re.search(case["exclude"], rel)
                 ):
                     os.remove(os.path.join(d, rel))
@@ -149,6 +157,8 @@ def record_case(case, dataset, work):
         for rel in run.written():
             p = os.path.join(run.root, rel)
             kind = C.plot_kind(rel)
+            if kind == "pdf" and C.models.is_3d_pdf(Path(p).read_bytes()):
+                kind = None  # a 3D PDF is compared as a file: its page is only a poster
             if kind:  # keep the rendered pages, not the plot file
                 out[rel] = R.sha256(p)
                 try:
@@ -348,6 +358,9 @@ def main():
                         "hidden": c["hidden"],
                         "checks": kept,
                         "unstable": unstable,
+                        "why_unstable": {  # first difference, for diagnosis
+                            n: str(g1[n] or g2[n])[:300] for n in unstable
+                        },
                         "seconds": r["seconds"],
                     }
                 )

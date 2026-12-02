@@ -1,8 +1,10 @@
 """Removes what legitimately differs between two runs of the same command: dates and times, the
-run folder and HOME, and KiCad's warning about another instance's lock file."""
+durations and render progress KiCad reports, the run folder and HOME, and KiCad's warning about another instance's
+lock file."""
 
 from __future__ import annotations
 
+import hashlib
 import re
 
 DATES = [
@@ -23,12 +25,13 @@ DATES = [
     (re.compile(r"\d{4}-\d{2}-\d{2}"), "<DAY>"),
     (re.compile(r"\d{2}:\d{2}:\d{2}"), "<TIME>"),
 ]
-UUID = re.compile(
-    r'\(uuid "?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"?\)'
-)
 # a folder a jobset run makes for itself, whatever its name (KiCad's are UUIDs)
 TMP_JOB = re.compile(r"(<TMP>|/tmp)/[^/\s\"'<>]+")
 LOCK_WARNING = re.compile(r"^.*Invalid lock file .*\n?", re.MULTILINE)
+# How long a step took ("Export time 0.929 s", "Rendering time 0.148 s"): a measurement, not output.
+DURATION = re.compile(r"(\b[Tt]ime:? )\d+(?:\.\d+)? ?(m?s)\b")
+# The ray tracer's progress lines ("Rendering: 87 %"): how many it prints depends on timing.
+PROGRESS = re.compile(r"^Rendering: \d+ %\n?", re.MULTILINE)
 
 
 def normalise(text: str, root: str, home: str | None = None) -> str:
@@ -43,7 +46,8 @@ def normalise(text: str, root: str, home: str | None = None) -> str:
     text = TMP_JOB.sub("<TMP>/<UUID>", text)
     for pattern, token in DATES:
         text = pattern.sub(token, text)
-    return LOCK_WARNING.sub("", text)
+    text = PROGRESS.sub("", DURATION.sub(r"\1<DURATION> \2", text))
+    return text
 
 
 def _top_items(text: str):
@@ -70,23 +74,113 @@ def _top_items(text: str):
     return items
 
 
-def canonical_board(text: str) -> str:
-    """A board file with its teardrop zones, which KiCad writes in a different order and with
-    different priorities and ids on each run, sorted and without priority or id."""
-    keep, drops, last = [], [], 0
-    for a, b in _top_items(text):
-        item = text[a:b]
-        if item.startswith("(zone") and "(teardrop" in item:
-            keep.append(text[last:a])
-            drops.append(
-                UUID.sub(
-                    "(uuid <UUID>)", re.sub(r"\(priority \d+\)", "(priority <N>)", item)
-                )
+_ID = re.compile(
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+)
+_SORTED_CHILDREN = ("(footprint", "(module")
+
+
+# Where a board holds generated ids: its items' (uuid ...), sheet (path ...), group (members ...)
+# and old (tstamp ...); not text strings that happen to look like one.
+_ID_FIELD = re.compile(r"\((?:uuid|tstamp|path|members)\b[^()]*")
+
+
+def number_ids(text: str) -> str:
+    """Each distinct id (UUID) replaced by its order of first appearance, <ID0>, <ID1>...: ids
+    may be new on each run, but an id used in several places (a group's members, a sheet path,
+    a symbol instance) must still name the same item."""
+    ids: dict[str, str] = {}
+
+    def one(m):
+        return _ID.sub(
+            lambda i: ids.setdefault(i.group(0).lower(), f"<ID{len(ids)}>"), m.group(0)
+        )
+
+    return _ID_FIELD.sub(one, text)
+
+
+def _masked(item: str) -> str:
+    return _ID_FIELD.sub(lambda m: _ID.sub("<ID>", m.group(0)), item)
+
+
+_MEMBERS = re.compile(r'\(members((?:\s+"[^"]*")*)\s*\)')
+
+
+def _own_id(item: str) -> str | None:
+    """The id of an item: its direct (uuid "...") child."""
+    for a, b in _top_items(item):
+        m = _ID.search(item, a, b) if item.startswith("(uuid", a) else None
+        if m:
+            return m.group(0).lower()
+    return None
+
+
+def _sorted_items(text: str, depth: int) -> str:
+    """`text` (one s-expression) with its children sorted, ids masked; at depth 1 the children
+    of each footprint too, and a teardrop zone's priority masked. A group's members, which are
+    ids, become the sorted list of what those items are (a hash of their canonical text)."""
+    items = _top_items(text)
+    if not items:
+        return _masked(text)
+    kids = [text[a:b] for a, b in items]
+    if depth == 1:
+        # Footprints get their own items sorted first, so that what an id names does not
+        # depend on their order.
+        kids = [
+            _sorted_items(k, 2) if k.startswith(_SORTED_CHILDREN) else k for k in kids
+        ]
+        raw = [text[a:b] for a, b in items]
+        names = {}
+        for r, k in zip(
+            raw, kids
+        ):  # what each id names: a board item or a footprint's item
+            subs = [(r, k)] + (
+                [(r[a:b], r[a:b]) for a, b in _top_items(r)]
+                if r.startswith(_SORTED_CHILDREN)
+                else []
             )
-            last = b
-    if not drops:
-        return text
-    return "".join(keep) + text[last:] + "\n".join(sorted(drops))
+            for own, body in subs:
+                i = _own_id(own)
+                if i:
+                    names[i] = hashlib.sha1(_masked(body).encode()).hexdigest()[:12]
+
+        def members(m):
+            ids = re.findall(r'"([^"]*)"', m.group(1))
+            return (
+                "(members "
+                + " ".join(sorted(names.get(i.lower(), "?") for i in ids))
+                + ")"
+            )
+
+        groups = [(i, r) for i, r in enumerate(raw) if r.startswith("(group")]
+        for _ in range(len(groups) + 1):  # groups of groups, resolved until stable
+            before = dict(names)
+            for i, r in groups:
+                kids[i] = _MEMBERS.sub(members, r)
+                gid = _own_id(r)
+                if gid:
+                    digest = hashlib.sha1(_masked(kids[i]).encode()).hexdigest()
+                    names[gid] = digest[:12]
+            if names == before:
+                break
+        kids = [
+            re.sub(r"\(priority \d+\)", "(priority <N>)", k)
+            if k.startswith("(zone") and "(teardrop" in k
+            else k
+            for k in kids
+        ]
+    kids = [_masked(k) for k in kids]
+    return text[: items[0][0]] + "\n".join(sorted(kids)) + text[items[-1][1] :]
+
+
+def canonical_board(text: str) -> str:
+    """A board file as a set of items: KiCad's importers write a board's items (footprints,
+    tracks, graphics, zones, groups) and the items of each footprint in a different order on
+    each run, with new random ids, and KiCad gives teardrop zones different priorities on each
+    run. So the items of the board and of each footprint are sorted and their ids masked; a
+    group's members are compared as the items they name, and teardrop priorities are masked.
+    Items still must match one for one, and each group must hold the same items."""
+    return _sorted_items(text, 1)
 
 
 # Violations for which KiCad reports whichever of several equivalent items its parallel search
@@ -192,11 +286,15 @@ def _sort_text_report(text: str) -> str:
 
 def canonical(rel: str, text: str) -> str:
     """Per-format canonical form, after normalise(). KiCad writes these differently on each run:
-    random ids for items an upgrade adds (footprints, boards, schematics), the order of
-    teardrop zones, and the order of DRC/ERC violations (the checks run in parallel)."""
-    if rel.endswith((".kicad_mod", ".kicad_pcb", ".kicad_sch")):
-        text = UUID.sub("(uuid <UUID>)", text)
-        return canonical_board(text) if rel.endswith(".kicad_pcb") else text
+    random ids (numbered by first appearance), the order of a board's items (canonical_board),
+    and the order of DRC/ERC violations (the checks run in parallel)."""
+    head = text.lstrip()[:16]
+    if rel.endswith((".kicad_mod", ".kicad_pcb", ".kicad_sch")) or head.startswith(
+        ("(kicad_pcb", "(kicad_sch", "(footprint", "(module")
+    ):  # also a legacy .brd or .sch that `upgrade` rewrote in place
+        return (
+            canonical_board(text) if head.startswith("(kicad_pcb") else number_ids(text)
+        )
     head = text[:400]
     if text.lstrip().startswith("{"):
         import json

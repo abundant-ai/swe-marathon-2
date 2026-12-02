@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # run with python -I
@@ -20,6 +21,9 @@ OUTPUT = Path("/logs/verifier")
 WORK = Path("/work")
 UID = GID = 10001
 BUILD_TIMEOUT = 2 * 3600
+# The build and the runs together: the runs still going then fail, and the reward is written
+# (task.toml gives the verifier 4 hours).
+DEADLINE = 3.75 * 3600
 
 
 def processors() -> int:
@@ -42,9 +46,12 @@ def load_tests(dataset: Path) -> tuple[Test, ...]:
     writes files is graded only if the content of at least one of them is still checked; one
     whose outputs are all unstable is left out rather than passed on exit code alone."""
     unstable = json.loads(UNSTABLE.read_text())["checks"] if UNSTABLE.is_file() else {}
-    tests = []
+    tests, seen = [], set()
     for line in (dataset / "tests.jsonl").read_text().splitlines():
         t = json.loads(line)
+        if t["record"] in seen:
+            raise EvaluationError(f"dataset lists {t['record']} twice")
+        seen.add(t["record"])
         if not (dataset / t["record"]).is_file():
             raise EvaluationError(f"dataset incomplete: {t['record']} missing")
         checks = tuple(c for c in t["checks"] if c not in unstable.get(t["record"], ()))
@@ -108,6 +115,7 @@ def main() -> int:
             gid=GID,
             workers=processors(),
             build_timeout=BUILD_TIMEOUT,
+            deadline=time.time() + DEADLINE,
             work=WORK,
         )
         result = verify(context)

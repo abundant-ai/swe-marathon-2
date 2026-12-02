@@ -1,5 +1,6 @@
 # The official KiCad 10.0.8 image (Debian 13, amd64), pinned by digest, with KiCad made
-# execute-only and a toolchain for the rebuild added. Build context: this folder.
+# execute-only and a toolchain for the rebuild added, including the headers of OpenCASCADE 7.8,
+# whose libraries KiCad's 3D output uses. Build context: this folder.
 FROM kicad/kicad@sha256:3f4a01786dfbe803a65f345c3342b765db9add913f5e9448f8356793714ddc34
 USER root
 ENV DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 LANG=C.UTF-8
@@ -7,6 +8,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential cmake ninja-build pkg-config python3 python3-dev python3-venv python3-numpy \
         python3-pil golang-go rustc cargo zlib1g-dev libfreetype-dev libfontconfig-dev \
         poppler-utils librsvg2-bin ghostscript \
+        libocct-foundation-dev libocct-modeling-data-dev libocct-modeling-algorithms-dev \
+        libocct-ocaf-dev libocct-data-exchange-dev libocct-visualization-dev \
         git ripgrep jq less procps file unzip xz-utils bzip2 ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 # KiCad's programs are setgid kicadgold, mode 2711: they can be run but not read. Its own shared
@@ -36,6 +39,9 @@ RUN groupadd --system kicadgold \
     && chown -R dev:dev /app
 # The published KiCad 10.0 manuals and file-format reference.
 COPY docs/ /app/docs/
+# Samples of the other inputs kicad-cli reads: one board per importer and two projects in KiCad's
+# legacy formats, from KiCad's own test data.
+COPY --chown=dev:dev samples/ /app/samples/
 # Time left of the agent's 12 hours: `bash /app/timer.sh`.
 COPY timer.sh /app/timer.sh
 WORKDIR /app

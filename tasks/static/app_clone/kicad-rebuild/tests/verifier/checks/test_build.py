@@ -41,11 +41,17 @@ def test_build(context: VerificationContext) -> CheckResult:
         "LANG": "C.UTF-8",
         "LC_ALL": "C.UTF-8",
     }
+    # A script with its own interpreter line runs with that interpreter, others with bash.
+    with open(script, "rb") as f:
+        shebang = f.read(2) == b"#!"
+    if shebang:
+        os.chmod(script, os.stat(script).st_mode | 0o111)
+    argv = [str(script)] if shebang else ["bash", str(script)]
     log = context.output / "build.log"
     with open(log, "wb") as f:
         try:
             p = subprocess.run(
-                ["bash", str(script)],
+                argv,
                 cwd=app,
                 env=env,
                 stdin=subprocess.DEVNULL,

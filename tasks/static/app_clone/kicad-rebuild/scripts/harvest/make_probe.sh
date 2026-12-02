@@ -28,17 +28,18 @@ RUN mkdir -p /harvest/qa && tar xzf /tmp/qa.tar.gz -C /harvest/qa --strip-compon
     && chown -R dev:dev /harvest
 USER dev
 DOCKER
-# KiCad's own QA boards at the release tag (hidden inputs; importer data under plugins/ is unused).
+# KiCad's own QA boards at the release tag (hidden inputs), with the importer test data and the
+# legacy demos under plugins/ (inputs of `pcb import` and of the legacy-format cases).
 curl -sSfL --retry 3 -o "$out/environment/kicad-qa-pcbnew.tar.gz" \
     "https://gitlab.com/kicad/code/kicad/-/archive/10.0.8/kicad-10.0.8.tar.gz?path=qa/data/pcbnew"
 cat >> "$out/environment/Dockerfile" <<'DOCKER'
 USER root
 COPY kicad-qa-pcbnew.tar.gz /tmp/qa-pcb.tar.gz
 RUN mkdir -p /harvest/qa-pcb && tar xzf /tmp/qa-pcb.tar.gz -C /harvest/qa-pcb --strip-components=4 \
-        --exclude='*/plugins/*' && rm /tmp/qa-pcb.tar.gz && chown -R dev:dev /harvest
+        && rm /tmp/qa-pcb.tar.gz && chown -R dev:dev /harvest
 USER dev
 DOCKER
-cp "$here/cases.py" "$here/record.py" "$here/select_tests.py" "$here/dummy.sh" "$here/logo_sheet.kicad_wks" "$out/solution/"
+cp "$here/cases.py" "$here/cases_more.py" "$here/record.py" "$here/select_tests.py" "$here/dummy.sh" "$here/logo_sheet.kicad_wks" "$out/solution/"
 cp -a "$task/tests/verifier" "$out/solution/verifier"
 cat > "$out/solution/solve.sh" <<'SH'
 #!/bin/bash

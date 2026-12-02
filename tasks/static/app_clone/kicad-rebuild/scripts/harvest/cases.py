@@ -5,10 +5,11 @@ one `kicad-cli` command to run in it.
                                [--symbols DIR] [--footprints DIR] [--seeds N]
 
 Each line: {"id", "family", "kind", "hidden", "project", "argv", "src"?, "flat"?, "stem"?,
-"exclude"?, "copy"?, "patch"?}. The input folder is `src` copied (only its own files with `flat`,
+"exclude"?, "keep"?, "copy"?, "patch"?}. The input folder is `src` copied (only its own files with `flat`,
 only the files named after `stem` with `stem`), then the files of `copy` ({relative path: source
 file}), then `patch` ({relative path: new text, or {"splice": [start, end, text]} to replace that span of the
-file's text}).
+file's text}). Of `src`, only the files kicad-cli reads are kept (record.INPUT_KEEP); with
+"keep": "models" also 3D models, with "keep": "all" every file (legacy projects).
 
 Visible cases use inputs the agent has: the demo projects, the stock symbol and footprint
 libraries, usage errors and --help. Hidden cases use inputs it never sees: edited files, the
@@ -2345,20 +2346,62 @@ def main():
     ap.add_argument(
         "--fplibs", type=int, default=40, help="footprint libraries sampled"
     )
-    a = ap.parse_args()
-    isdir = lambda p: p if p and os.path.isdir(p) else None
-    cases = build(
-        a.demos,
-        a.templates,
-        a.symbols,
-        a.footprints,
-        a.seeds,
-        a.libs,
-        a.fplibs,
-        isdir(a.qa),
-        isdir(a.qa_pcb),
-        a.jobset if os.path.isfile(a.jobset) else None,
+    ap.add_argument(
+        "--part",
+        choices=("first", "more", "all"),
+        default="all",
+        help="first: the first harvest's commands; more: the 3D, render, import, python-bom "
+        "and legacy cases of cases_more.py (ids n00000...)",
     )
+    ap.add_argument(
+        "--samples", default="", help="also copy the agent's samples into this folder"
+    )
+    a = ap.parse_args()
+    import sys
+
+    sys.path.insert(
+        0, os.path.dirname(os.path.abspath(__file__))
+    )  # run with python3 -I
+    isdir = lambda p: p if p and os.path.isdir(p) else None
+    cases = []
+    if a.part in ("first", "all"):
+        cases += build(
+            a.demos,
+            a.templates,
+            a.symbols,
+            a.footprints,
+            a.seeds,
+            a.libs,
+            a.fplibs,
+            isdir(a.qa),
+            isdir(a.qa_pcb),
+            a.jobset if os.path.isfile(a.jobset) else None,
+        )
+    if a.part in ("more", "all"):
+        import cases_more
+
+        cases += cases_more.build_more(
+            a.demos,
+            a.templates,
+            isdir(a.qa),
+            isdir(a.qa_pcb),
+            projects,
+            qa_boards,
+            PCB_MUTATIONS,
+            SCH_MUTATIONS,
+            splice,
+        )
+    if a.samples and isdir(a.qa_pcb):
+        import shutil
+
+        import cases_more
+
+        plugins = os.path.join(a.qa_pcb, "plugins")
+        for rel, src in cases_more.sample_files(
+            plugins, os.path.join(plugins, "legacy_demos")
+        ).items():
+            os.makedirs(os.path.dirname(os.path.join(a.samples, rel)), exist_ok=True)
+            shutil.copy(src, os.path.join(a.samples, rel))
     if a.only:
         cases = [c for c in cases if re.search(a.only, c.get("project") or "")]
     with open(a.out, "w") as f:

@@ -1,7 +1,19 @@
 {
- "_comment": "Checks left out of grading for dataset revision eded262f because KiCad writes them differently from run to run, so even KiCad itself would not pass them every time. They are: IPC-2581 and ODB++ outputs of two boards with identical holes written in a random order (template/Arduino_Nano, qa-pcb/issue7004), the DRC reports and violation counts of the tiny_tapeout demo board (1163 or 1164 violations from run to run), and the ERC reports and counts of six QA schematics where ERC picks one of several equivalent labels, net names or power symbols. DRC is handled in the comparison instead (normalise.NET_VIOLATIONS). A run left with no check on the content of any file it writes is not graded (tests/verify.py). Record ids are per revision.",
- "dataset_revision": "eded262ffbebc99060bb05d97cec401e932ee277",
+ "_comment": "Checks left out of grading for dataset revision 8fb2dccb because KiCad writes them differently from run to run, so even KiCad itself would not pass them every time. They are: IPC-2581 and ODB++ outputs of two boards with identical holes written in a random order (template/Arduino_Nano, qa-pcb/issue7004), the boards and reports of EasyEDA (Standard) imports (import/easyeda/), whose coordinates differ from run to run, the DRC reports and violation counts of the tiny_tapeout demo board (1163 or 1164 violations from run to run), and the ERC reports and counts of six QA schematics and three legacy-format projects, where ERC picks one of several equivalent labels, wires, net names or power symbols, and the ERC reports of the tiny_tapeout demo with a sheet truncated (records/c10544, c10545, c10549), which name one of several equivalent dangling wires. DRC is handled in the comparison instead (normalise.NET_VIOLATIONS). A run left with no check on the content of any file it writes is not graded (tests/verify.py). Record ids are per revision.",
+ "dataset_revision": "8fb2dccb1c73050a6b3b51316f644df9e67ac446",
  "checks": {
+  "records/c10544.json": [
+   "file out/erc.json",
+   "stdout"
+  ],
+  "records/c10545.json": [
+   "file out/erc.rpt",
+   "stdout"
+  ],
+  "records/c10549.json": [
+   "file out/erc.json",
+   "stdout"
+  ],
   "records/c10551.json": [
    "file out/drc.json",
    "stdout"
@@ -413,6 +425,40 @@
   ],
   "records/c27001.json": [
    "file out/odb.zip"
+  ],
+  "records/n03801.json": [
+   "file out/board.kicad_pcb",
+   "file out/report.json",
+   "stdout"
+  ],
+  "records/n03802.json": [
+   "file out/report.json",
+   "stdout"
+  ],
+  "records/n03803.json": [
+   "file out/board.kicad_pcb",
+   "stdout"
+  ],
+  "records/n03804.json": [
+   "file out/board.kicad_pcb",
+   "file out/report.json",
+   "stdout"
+  ],
+  "records/n03828.json": [
+   "file out/erc.rpt",
+   "stdout"
+  ],
+  "records/n03837.json": [
+   "file out/erc.rpt",
+   "stdout"
+  ],
+  "records/n03967.json": [
+   "file out/erc.rpt",
+   "stdout"
+  ],
+  "records/n04007.json": [
+   "file out/erc.rpt",
+   "stdout"
   ]
  },
  "projects": [
@@ -426,6 +472,10 @@
   "erc qa/netlists/complex_hierarchy_shared/",
   "erc qa/issue25406/",
   "erc qa/issue18606/",
-  "drc demo/tiny_tapeout"
+  "drc demo/tiny_tapeout",
+  "legacy legacy-legacy/ecc83 | sch erc",
+  "legacy legacy-legacy/test_xil_95108 | sch erc",
+  "legacy qa-legacy/netlists/complex_hierarchy | sch erc",
+  "import import/easyeda/"
  ]
 }

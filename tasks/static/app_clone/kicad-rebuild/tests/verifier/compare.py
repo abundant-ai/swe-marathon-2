@@ -7,16 +7,20 @@ import json
 import math
 import os
 import re
+import tarfile
 import tempfile
 import zipfile
 from pathlib import Path
 
-from . import render
+from . import models, render
 from .contracts import EvaluationError
 from .normalise import canonical, normalise
 
 PLOTS = {".svg": "svg", ".pdf": "pdf", ".ps": "ps"}
-NUMBER = re.compile(r"[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?")
+IMAGES = (".png", ".jpg", ".jpeg")
+STEP = (".step", ".stp")
+# A dotted version (10.0.8) is one token and must match exactly.
+NUMBER = re.compile(r"[-+]?(?:\d+(?:\.\d+){2,}|\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?")
 
 
 def _ext(rel: str) -> str:
@@ -30,6 +34,8 @@ def _tolerance(token: str, fixed_point: bool = True) -> float:
     fixed-point coordinates (Gerber, drill, IPC-D-356), where one unit is rounding, but only in
     fabrication outputs (`fixed_point`); in KiCad's own files and in the output streams every
     integer is exact (format versions, counts)."""
+    if token.count(".") > 1:  # a version
+        return -1.0
     if re.fullmatch(r"[-+]?\d{1,4}", token) or (
         not fixed_point and re.fullmatch(r"[-+]?\d+", token)
     ):
@@ -53,7 +59,9 @@ def compare_text(expected: str, got: str, fixed_point: bool = True) -> str | Non
             ta != tb
             or len(na) != len(nb)
             or any(
-                abs(float(x) - float(y)) > _tolerance(x, fixed_point)
+                (x != y)
+                if x.count(".") > 1
+                else abs(float(x) - float(y)) > _tolerance(x, fixed_point)
                 for x, y in zip(na, nb)
             )
         ):
@@ -112,11 +120,18 @@ def _tree_diff(a, b, path="") -> str | None:
     return None
 
 
+def _unique(pairs):
+    keys = [k for k, _ in pairs]
+    if len(set(keys)) != len(keys):
+        raise ValueError("duplicate key")
+    return dict(pairs)
+
+
 def compare_json(expected: str, got: str) -> str | None:
     try:
-        b = json.loads(got, parse_constant=_reject)
+        b = json.loads(got, parse_constant=_reject, object_pairs_hook=_unique)
     except ValueError:
-        return "not valid JSON"
+        return "not valid JSON (or a key given twice)"
     return _tree_diff(json.loads(expected), b)
 
 
@@ -159,25 +174,81 @@ def _compare_bytes(
     if _ext(rel) in (".json", ".gbrjob"):
         try:
             json.loads(et)
-            return compare_json(et, gt)
         except ValueError:
             pass
-    return compare_text(et, gt, fixed_point=not _ext(rel).startswith(".kicad_"))
+        else:
+            try:  # a duplicate key would vanish in the canonical form
+                json.loads(gb.decode("utf-8"), object_pairs_hook=_unique)
+            except ValueError:
+                return "not valid JSON (or a key given twice)"
+            return compare_json(et, gt)
+    d = compare_text(et, gt, fixed_point=not _ext(rel).startswith(".kicad_"))
+    if d and _ext(rel) in STEP:  # entities numbered in another order
+        return models.compare_step(et, gt)
+    return d
 
 
-def _members(data: bytes) -> dict[str, bytes] | None:
+def _binary(eb: bytes, gb: bytes, rel: str, roots) -> str | None:
+    """Formats compared otherwise than as text: rendered images, GLB, compressed STEP, binary
+    STL and PLY, and 3D PDF (which is not plotted, so not rendered). None if `rel` is none of
+    these or they match; else the first difference."""
+    ext = _ext(rel)
+    if ext in IMAGES:
+        return models.compare_image(eb, gb)
+    if ext == ".glb":
+        return models.compare_glb(eb, gb, _tree_diff)
+    if ext == ".stpz":
+        e, g = models.gunzip(eb), models.gunzip(gb)
+        if g is None:
+            return "not gzip-compressed"
+        if e is None:
+            return "content differs"
+        return _compare_bytes(e, g, rel[:-1], *roots)
+    if ext == ".pdf" and models.is_3d_pdf(eb):
+        return (
+            None
+            if models.normalise_pdf(eb) == models.normalise_pdf(gb)
+            else "content differs"
+        )
+    if ext == ".stl" and _text(eb, rel, roots[0], roots[2]) is None:
+        return models.compare_binary_stl(eb, gb)
+    if ext == ".ply" and _text(eb, rel, roots[0], roots[2]) is None:
+        return models.compare_binary_ply(eb, gb)
+    return _compare_bytes(eb, gb, rel, *roots)
+
+
+def _is_archive(rel: str) -> bool:
+    return rel.lower().endswith((".zip", ".tgz", ".tar.gz"))
+
+
+def _members(data: bytes, rel: str = ".zip") -> dict[str, bytes] | None:
+    """{name: content} of the files of a zip or gzip-compressed tar archive (ODB++ writes
+    either); None if it is not one or holds two members of one name. The gzip header's time
+    does not matter."""
     try:
-        with zipfile.ZipFile(io.BytesIO(data)) as z:
-            return {n: z.read(n) for n in z.namelist() if not n.endswith("/")}
-    except (zipfile.BadZipFile, OSError):
+        if rel.lower().endswith(".zip"):
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                infos = [i for i in z.infolist() if not i.is_dir()]
+                out = {i.filename: z.read(i) for i in infos}
+        else:
+            with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as t:
+                infos = [m for m in t.getmembers() if m.isfile()]
+                out = {m.name: t.extractfile(m).read() for m in infos}
+        # an archive holding two members of one name is not a valid output
+        return out if len(out) == len(infos) else None
+    except (zipfile.BadZipFile, tarfile.TarError, OSError, EOFError):
         return None
 
 
-def _compare_zip(eb: bytes, gb: bytes, roots) -> str | None:
-    """Zip archives match if they hold the same members and each member matches."""
-    e, g = _members(eb), _members(gb)
+def _compare_zip(eb: bytes, gb: bytes, roots, rel: str = ".zip") -> str | None:
+    """Archives (zip, .tgz) match if they hold the same members and each member matches."""
+    e, g = _members(eb, rel), _members(gb, rel)
     if g is None:
-        return "not a zip archive"
+        return (
+            "not a zip archive"
+            if rel.lower().endswith(".zip")
+            else "not a .tgz archive"
+        )
     if e is None:
         return "content differs" if eb != gb else None
     if sorted(e) != sorted(g):
@@ -209,14 +280,33 @@ def _compare_zip(eb: bytes, gb: bytes, roots) -> str | None:
 def canonical_bytes(data: bytes, rel: str, root: str, home: str | None = None) -> bytes:
     """What the comparison sees of a file: for telling whether two runs' files would compare
     equal (zip members are taken one by one)."""
-    if _ext(rel) == ".zip":
-        m = _members(data)
+    if _is_archive(rel):
+        m = _members(data, rel)
         if m is not None:
             return b"\0".join(
                 n.encode() + b"\0" + canonical_bytes(m[n], n, root, home)
                 for n in sorted(m)
             )
+    ext = _ext(rel)
+    if ext == ".stpz":
+        inner = models.gunzip(data)
+        if inner is not None:
+            return canonical_bytes(inner, rel[:-1], root, home)
+    if ext == ".pdf" and models.is_3d_pdf(data):
+        return models.normalise_pdf(data)
+    if ext == ".glb":
+        try:
+            j, b = models._glb(data)
+            return (
+                models._DATE.sub("<DATE>", json.dumps(j, sort_keys=True)).encode() + b
+            )
+        except ValueError:
+            return data
     t = _text(data, rel, root, home)
+    if t is not None and ext in STEP:
+        g = models.step_graph(t)
+        if g is not None:
+            return (g[0] + "\n" + "\n".join(sorted(g[1].elements()))).encode()
     return data if t is None else t.encode()
 
 
@@ -231,13 +321,20 @@ def compare_file(
 ) -> str | None:
     """None if the file at `got` matches the recorded content `expected`, else the first
     difference. Any UTF-8 file is compared as text after normalising paths and dates with each
-    side's run folder and HOME; zip archives member by member; other files byte for byte."""
+    side's run folder and HOME (a STEP file also as an entity graph); zip archives member by
+    member; images, GLB, gzip-compressed STEP, binary STL and PLY and 3D PDF by models.py; other
+    files byte for byte."""
     gb = Path(got).read_bytes()
     if expected == gb:
         return None
-    if _ext(rel) == ".zip":
-        return _compare_zip(expected, gb, (exp_root, got_root, exp_home, got_home))
-    return _compare_bytes(expected, gb, rel, exp_root, got_root, exp_home, got_home)
+    roots = (exp_root, got_root, exp_home, got_home)
+    if _is_archive(rel):
+        return _compare_zip(expected, gb, roots, rel)
+    return _binary(expected, gb, rel, roots)
+
+
+# KiCad's warning that another instance holds a project's lock file, on stderr.
+LOCK_WARNING = re.compile(r"^.*Invalid lock file .*\n?", re.MULTILINE)
 
 
 def compare_stream(
@@ -248,8 +345,9 @@ def compare_stream(
     exp_home: str | None = None,
     got_home: str | None = None,
 ) -> str | None:
+    """Standard output or error; KiCad's lock-file warning is left out."""
     return compare_text(
-        normalise(expected, exp_root, exp_home),
-        normalise(got, got_root, got_home),
+        LOCK_WARNING.sub("", normalise(expected, exp_root, exp_home)),
+        LOCK_WARNING.sub("", normalise(got, got_root, got_home)),
         fixed_point=False,
     )

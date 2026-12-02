@@ -3,7 +3,7 @@ artifacts = ["/app/rebuild"]
 
 [task]
 name = "abundant/swe-m2_software-engineering_kicad-rebuild"
-description = "Rebuild KiCad 10.0.8's command-line tool, kicad-cli, clean-room (schematic, symbol, board, footprint and jobset commands), matching the installed one's files, output and exit codes on recorded runs."
+description = "Rebuild KiCad 10.0.8's command-line tool, kicad-cli, clean-room (schematic, symbol, board, footprint and jobset commands, 3D exports, renders, imports and legacy formats), matching the installed one's files, output and exit codes on recorded runs."
 authors = [{ name = "Adnan El Assadi", email = "adnanelassadi@cmail.carleton.ca" }]
 
 [metadata]

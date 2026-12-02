@@ -49,6 +49,22 @@ _TOKENS = re.compile(
 # ELF, ar archives (static libraries), LLVM bitcode, WebAssembly
 _COMPILED = (b"\x7fELF", b"!<arch>\n", b"!<thin>\n", b"BC\xc0\xde", b"\0asm")
 _STREAMS = {b"\x1f\x8b": gzip.open, b"\xfd7zXZ\x00": lzma.open, b"BZh": bz2.open}
+_BZIP2 = re.compile(
+    rb"BZh[1-9](1AY&SY|\x17rE8P\x90)"
+)  # a block or the end of an empty stream
+
+
+def _stream(data: bytes):
+    """The opener of a gzip, xz or bzip2 stream (bzip2 by its full block signature, so a text
+    file starting with "BZh" is not one), or None."""
+    for magic, opener in _STREAMS.items():
+        if data.startswith(magic) and (
+            opener is not bz2.open or _BZIP2.match(data[:10])
+        ):
+            return opener
+    return None
+
+
 _OPAQUE = (b"\x28\xb5\x2f\xfd", b"7z\xbc\xaf\x27\x1c", b"Rar!\x1a\x07")  # zstd, 7z, rar
 _ZIP = b"PK\x03\x04"
 _MAX_UNPACKED = 4 << 30
@@ -88,7 +104,9 @@ def _is_tar(head: bytes) -> bool:
 
 
 def _is_archive(head: bytes) -> bool:
-    return head.startswith((_ZIP, *_STREAMS, *_OPAQUE)) or _is_tar(head)
+    return (
+        head.startswith((_ZIP, *_OPAQUE)) or _stream(head) is not None or _is_tar(head)
+    )
 
 
 def _scan_member(name: str, data: bytes, upstream: set, budget: _Budget, depth: int):
@@ -120,7 +138,7 @@ def _scan_archive(name: str, data: bytes, upstream: set, budget: _Budget, depth:
                             depth,
                         )
             return
-        if _is_tar(data[:512]) or any(data.startswith(m) for m in _STREAMS):
+        if _is_tar(data[:512]) or _stream(data) is not None:
             try:
                 with tarfile.open(fileobj=io.BytesIO(data)) as t:
                     for m in t:
@@ -137,7 +155,7 @@ def _scan_archive(name: str, data: bytes, upstream: set, budget: _Budget, depth:
                 return
             except tarfile.ReadError:
                 pass
-            opener = next(o for m, o in _STREAMS.items() if data.startswith(m))
+            opener = _stream(data)
             with opener(io.BytesIO(data)) as f:
                 inner = f.read(budget.left + 1)
             inner_name = (

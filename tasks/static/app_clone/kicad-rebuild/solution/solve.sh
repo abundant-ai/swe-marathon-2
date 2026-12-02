@@ -18,21 +18,29 @@ cat > /app/rebuild/compile.sh <<'SH'
 set -euo pipefail
 cd "$(dirname "$0")"
 k="$PWD/kicad"
-rm -rf "$k/bin" "$k/lib" "${TMPDIR:-/tmp}/kicad-bin.$$" && mkdir -p bin "$k/bin" "$k/lib" "${TMPDIR:-/tmp}/kicad-bin.$$"
-tar -xJf kicad-bin.tar.xz -C "${TMPDIR:-/tmp}/kicad-bin.$$"
-mv "${TMPDIR:-/tmp}/kicad-bin.$$"/usr/bin/kicad-cli "${TMPDIR:-/tmp}/kicad-bin.$$"/usr/bin/_*.kiface "$k/bin/"
-mv "${TMPDIR:-/tmp}/kicad-bin.$$"/usr/lib/x86_64-linux-gnu/kicad "$k/lib/kicad"
-mv "${TMPDIR:-/tmp}/kicad-bin.$$"/usr/lib/x86_64-linux-gnu/lib* "$k/lib/"
-rm -rf "${TMPDIR:-/tmp}/kicad-bin.$$"
+# KiCad finds its 3D model plug-ins (STEP, VRML, IDF readers) under $APPDIR when it is set, as in
+# an AppImage, and otherwise only at the absolute path it was built for, which is gone here. So
+# the programs go into an AppImage layout: $APPDIR/usr/bin, $APPDIR/usr/lib/x86_64-linux-gnu/kicad
+# (plug-ins) and $APPDIR/share/kicad (data, a link to kicad/share).
+a="$k/app"
+t="${TMPDIR:-/tmp}/kicad-bin.$$"
+rm -rf "$a" "$k/lib" "$t" && mkdir -p bin "$a/usr/bin" "$a/usr/lib/x86_64-linux-gnu" "$a/share" "$k/lib" "$t"
+tar -xJf kicad-bin.tar.xz -C "$t"
+mv "$t"/usr/bin/kicad-cli "$t"/usr/bin/_*.kiface "$a/usr/bin/"
+mv "$t"/usr/lib/x86_64-linux-gnu/kicad "$a/usr/lib/x86_64-linux-gnu/kicad"
+mv "$t"/usr/lib/x86_64-linux-gnu/lib* "$k/lib/"
+ln -s ../../share "$a/share/kicad"
+rm -rf "$t"
 chmod -R u+w,ug-s,a+rX "$k"
 # The library paths too: KiCad's default library tables name ${KICAD10_SYMBOL_DIR} and
 # ${KICAD10_FOOTPRINT_DIR}, which otherwise point at /usr/share/kicad.
 s="$PWD/kicad/share"
 cat > bin/kicad-cli <<EOF2
 #!/bin/sh
-export LD_LIBRARY_PATH="$PWD/kicad/lib" KICAD_STOCK_DATA_HOME="$s" KICAD10_SYMBOL_DIR="$s/symbols" \\
-       KICAD10_FOOTPRINT_DIR="$s/footprints" KICAD10_TEMPLATE_DIR="$s/template" KICAD10_3DMODEL_DIR="$s/3dmodels"
-exec "$PWD/kicad/bin/kicad-cli" "\$@"
+export APPDIR="$a" LD_LIBRARY_PATH="$PWD/kicad/lib" KICAD_STOCK_DATA_HOME="$s" \\
+       KICAD10_SYMBOL_DIR="$s/symbols" KICAD10_FOOTPRINT_DIR="$s/footprints" \\
+       KICAD10_TEMPLATE_DIR="$s/template" KICAD10_3DMODEL_DIR="$s/3dmodels"
+exec "$a/usr/bin/kicad-cli" "\$@"
 EOF2
 chmod +x bin/kicad-cli
 SH

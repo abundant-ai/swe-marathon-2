@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import os
+import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures import TimeoutError as FuturesTimeout
 
 from .. import recorded as R
 from ..contracts import CheckResult, EvaluationError, Test, VerificationContext
+from .test_build import _kill_user
 
 SLOWDOWN = 30  # time allowed, as a multiple of KiCad's recorded run time
 MIN_SECONDS = 10
@@ -62,7 +65,8 @@ def family_scores(tests, outcomes) -> dict[str, tuple[int, int]]:
 
 def test_recorded_runs(context: VerificationContext) -> CheckResult:
     order = sorted(context.tests, key=lambda t: -t.seconds)  # long runs first
-    with ProcessPoolExecutor(max_workers=context.workers) as pool:
+    pool = ProcessPoolExecutor(max_workers=context.workers)
+    try:
         futures = {
             pool.submit(
                 replay,
@@ -75,8 +79,28 @@ def test_recorded_runs(context: VerificationContext) -> CheckResult:
             ): t
             for t in order
         }
-        for f in as_completed(futures):
-            context.outcomes[futures[f].record] = f.result()
+        try:
+            for f in as_completed(
+                futures, timeout=max(0.0, context.deadline - time.time())
+            ):
+                context.outcomes[futures[f].record] = f.result()
+        except FuturesTimeout:
+            # Out of time: the runs not started are cancelled and those still going stopped
+            # (they fail); the runs that had finished are still compared.
+            for f in futures:
+                f.cancel()
+            _kill_user(context.uid)
+            for f, t in futures.items():
+                if t.record in context.outcomes:
+                    continue
+                if f.cancelled():
+                    context.outcomes[t.record] = {
+                        n: (False, "not run in time") for n in t.checks
+                    }
+                else:
+                    context.outcomes[t.record] = f.result()
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
     fam = family_scores(context.tests, context.outcomes)
     passed = sum(p for p, _ in fam.values())
     total = sum(n for _, n in fam.values())

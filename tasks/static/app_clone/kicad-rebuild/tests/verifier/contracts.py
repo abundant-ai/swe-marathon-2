@@ -49,3 +49,6 @@ class VerificationContext:
     build_timeout: float
     work: Path  # scratch space for run folders
     outcomes: dict = field(default_factory=dict)  # record -> {check: (passed, message)}
+    deadline: float = float(
+        "inf"
+    )  # time.time() by which the runs must end; later ones fail
