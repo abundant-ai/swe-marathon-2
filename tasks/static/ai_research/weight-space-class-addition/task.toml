@@ -16,7 +16,7 @@ network_mode = "no-network"
 
 [environment]
 network_mode = "allowlist"
-allowed_hosts = ["pypi.org", "files.pythonhosted.org", "download.pytorch.org"]
+allowed_hosts = ["pypi.org", "files.pythonhosted.org", "download.pytorch.org", "download-r2.pytorch.org"]
 build_timeout_sec = 1200
 cpus = 2
 memory_mb = 8192
@@ -31,7 +31,7 @@ user = "root"
 
 [verifier.environment]
 network_mode = "allowlist"
-allowed_hosts = ["pypi.org", "files.pythonhosted.org", "download.pytorch.org"]
+allowed_hosts = ["pypi.org", "files.pythonhosted.org", "download.pytorch.org", "download-r2.pytorch.org"]
 build_timeout_sec = 1200
 cpus = 2
 memory_mb = 4096
