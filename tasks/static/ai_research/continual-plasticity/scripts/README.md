@@ -31,29 +31,33 @@ python scripts/make_reference_runs.py --devices cuda:0,cuda:1,cuda:2,cuda:3 --re
 
 One run takes one device. The command skips a result file that already holds every increment of the same seed and the same problem, so rerun it after an interruption. It never overwrites a result file that records another seed or another problem: it stops before running anything and lists those files. Logs go to `experiment/reference_logs/`. Every run gets 4 CPU threads (`OMP_NUM_THREADS` and the related variables), the number the grader gives each of its processes, so the timings behind the time limit are taken under the grader's conditions.
 
-The reward is the submission's own accuracy: `A_sub / 100`, where `A` is the mean over the evaluation seeds and over increments 8 to 19 of test accuracy in percent on the private half. No reference run scales it. The stored runs serve two other purposes:
+The reward is the submission's own accuracy: `A_sub / 100`, where `A` is the mean over the evaluation seeds and over increments 8 to 19 of test accuracy in percent on the private half. No reference run scales it. A seed the learner fails (a crash, unusable weights, the time limit) counts as 0 for that seed; the other seeds still run and `A_sub` stays a mean over all evaluation seeds. No package, or a package outside the limits, gives reward 0. The stored runs serve two other purposes:
 
 - **Public runs.** All five supplied systems run on seeds 0 to 4 and are measured on the public half. The solver reads these.
-- **Pass mark.** Continual backpropagation, the paper's method and the task's reference solution, runs on every evaluation seed and is measured on the private half. Its `A` on those runs is `A_pass`. A submission passes when `A_sub >= A_pass - pass_margin`. No other system runs on an evaluation seed.
+- **Pass mark.** Continual backpropagation, the paper's method and the task's reference solution, runs on every evaluation seed and is measured on the private half. Its `A` on those runs is `A_pass`. A submission passes when its package is within the limits, every seed completed, and `A_sub >= A_pass - pass_margin`. No other system runs on an evaluation seed.
 
-With the defaults this is 5 systems × 5 public seeds = 25 runs, plus 4 evaluation seeds × 2 replicates = 8 runs of continual backpropagation: 33 full runs. At about 6 GPU-hours each, expect about 200 GPU-hours.
+With the defaults this is 5 systems × 5 public seeds = 25 runs, plus 4 evaluation seeds × 2 replicates = 8 runs of continual backpropagation: 33 full runs. One run is estimated at about 35 minutes on an A100, so expect about 20 GPU-hours. The 35 minutes are a tenth of the paper-length estimate and have not been measured.
+
+**Run length.** The task trains 20 epochs per increment; the paper trains 200. The length is one setting, the default of `ProblemSpec` in `environment/resources/incremental_cifar/spec.py` (`TASK_SPEC`). The `run` command, this script, the packager and the grader all read that default: `config.json` carries `spec: {}`, which means "the harness default", and every result file records its constants, so a run of another length is refused as a run of another problem. `task_paths.RELEASE_EPOCHS_PER_INCREMENT` repeats the number only so that the packager can refuse a harness whose default no longer matches the instruction. The paper's length stays available as `PAPER_SPEC` and `--epochs-per-increment 200`. The step-size drops are fractions of an increment (30%, 60%, 80%), so they fall at epochs 6, 12 and 16.
+
+**Check before release (not done).** The supplied systems keep the paper's hyperparameters: continual backpropagation's replacement rate 1e-5 and maturity threshold of 1,000 steps, and shrink-and-perturb's noise 1e-5. They were tuned for 200-epoch increments. Whether loss of plasticity shows at 20 epochs is unmeasured: the task needs `base` to fall behind `retrained` in the late increments and `continual_backprop` to recover part of the gap. Before the full campaign, run `base`, `retrained` and `continual_backprop` on 3 seeds each on a GPU (9 runs, about 6 GPU-hours) and compare their means over increments 8 to 19. If the gap is absent, the fallback is a longer increment (change the one default and rerun everything) or one of the paper's faster benchmarks.
 
 `tests/private/config.json` holds exactly these fields:
 
 | Field | Value |
 | --- | --- |
 | `seeds` | Drawn once with `secrets.randbits(63)`, so in [0, 2^63); kept in `tests/private/seeds.json`. The range is too large to search for the seed behind a value derived from it |
-| `spec` | Overrides of the problem constants; `{}` for the paper's problem |
+| `spec` | Overrides of the harness's problem constants; `{}` for the task's problem (20 epochs per increment) |
 | `late_start` | 8 |
 | `pass_system` | `continual_backprop` |
 | `pass_margin` | `2 × sqrt(2 × s² / n)`, in percentage points, where `s²` is the run-to-run variance of one seed's late mean, pooled within seeds from the replicates, and `n` is the number of evaluation seeds. See below |
-| `time_limit_seconds` | `1.5 × slowest base run × 1.05`. A run's time is the sum of the per-increment seconds in its result file, for `base` here and for the submission in the grader. See below |
+| `time_limit_seconds` | `1.5 × slowest base run × 1.10`. A run's time is the sum of the per-increment seconds in its result file, for `base` here and for the submission in the grader. See below |
 | `devices` | `--grader-devices`; by default `cuda:0` up to one per GPU in `[verifier.environment] gpus` of `task.toml` |
 | `test_per_class` | 50 |
 
 **The margin.** The grader compares two means over the same `n` seeds: `A_sub` from the submission's runs and `A_pass` from the stored runs. Both are noisy. If one run's late mean varies with variance `s²` from run to run, each mean has variance `s² / n` and their difference has variance `2 × s² / n`. `pass_margin` is two standard deviations of that difference, so a submission that is exactly as good as continual backpropagation fails by chance roughly once in 40 gradings, if the variance estimate is right. The formula assumes the submission's run-to-run variance equals that of continual backpropagation, the only system with replicates. With the defaults, `s²` is estimated from 4 seeds × 2 replicates, which is 4 degrees of freedom; use `--replicates 3` or more for a steadier estimate.
 
-**The time limit.** The instruction allows 1.5 times the base learner's time. The grader enforces that against the slowest `base` run of the campaign, with 5% added because the same code does not take the same time on two machines of one type. Both numbers are in `calibration.json`: `published_limit_seconds` is `1.5 × slowest_base_seconds` and `time_limit_seconds` is that × 1.05. There is no fixed allowance in seconds. The grader sums the per-increment seconds a run records, so start-up and measurement between increments do not count. Its wall-clock deadline is only a backstop, and the grader adds the allowance for that itself (1.15 × the limit plus `session_grace_seconds`).
+**The time limit.** The instruction allows 1.5 times the base learner's time. The grader enforces that against the slowest `base` run of the campaign, with 10% added because the same code does not take the same time on two machines of one type, or twice on one machine. A seed fails on time only above `1.5 × base × 1.10`. The numbers are in `calibration.json`: `slowest_base_seconds` is the base time, `published_limit_seconds` is `1.5 ×` that, `time_limit_seconds` is that `× 1.10`, and `time_factor` and `time_slack` record the 1.5 and the 1.10. The base time is only valid when measured in the grader image on the pinned GPU type (`gpu_types` in `task.toml`); that measurement cannot be made on a development machine and is still to do. There is no fixed allowance in seconds. The grader sums the per-increment seconds a run records, so start-up and measurement between increments do not count. Its wall-clock deadline is only a backstop, and the grader adds the allowance for that itself (1.15 × the limit plus `session_grace_seconds`).
 
 `pass_margin` needs at least two runs per evaluation seed, so `--replicates` defaults to 2. With `--replicates 1`, or if the replicates agree exactly, the script stops without writing a configuration. `--allow-zero-margin` writes `pass_margin` 0 anyway; `package.py` refuses to bundle that. The script also stops if `A_pass` is not strictly between 0 and 100, because the grader treats that as an error.
 
@@ -78,7 +82,7 @@ The packager refuses to build in these cases:
 - An evaluation seed appears in a solver-readable file, or a private file is duplicated under `environment/`.
 - The grader would refuse `config.json`. The packager imports `tests/verifier/config.py` and `tests/verifier/scoring.py` from the tree it is packaging and calls the grader's own `parse_config`, `late_accuracy`, `check_pass_mark`, `check_pass_margin` and, last, `load_private_inputs`. It keeps no copy of those rules, so it accepts exactly the fields the grader accepts, including the optional `namespaces`, `backstop_grace_seconds` and `session_grace_seconds`.
 - `config.json` is not the released configuration. The grader would run these, but the scores would be for another problem than the one in the instruction:
-  - `spec` is not `{}`;
+  - `spec` is not `{}`, or the harness default is not 20 epochs per increment;
   - `late_start` is not 8;
   - `pass_system` is not `continual_backprop`;
   - `test_per_class` is not 50.

@@ -67,8 +67,7 @@ class Learner(Protocol):
 
         Args:
             net: The run's ResNet-18, holding the initial weights. Change its
-                parameters and buffers in place. You may add to or replace
-                its modules while training, but its ``state_dict()`` must
+                parameters and buffers in place. Its ``state_dict()`` must
                 have the plain network's entries whenever the harness reads
                 it.
             context: Constants, seed, device and the validation callback.

@@ -13,8 +13,8 @@ def sgd_config(settings: ReplacementSettings) -> SgdConfig:
 
     Returns:
         The base system's configuration (SGD with momentum 0.9, weight decay
-        5e-4, step size 0.1 cut by 5x at epochs 60, 120 and 160, early
-        stopping on validation accuracy) with unit replacement enabled at
+        5e-4, step size 0.1 cut by 5x after 30%, 60% and 80% of an
+        increment, early stopping on validation accuracy) with unit replacement enabled at
         the given settings and every other option left at its default.
     """
     return SgdConfig(

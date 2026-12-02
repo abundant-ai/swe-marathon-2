@@ -28,4 +28,7 @@ CHECKS = (
 
 GATES = ("package_limits",)
 MANDATORY = (*GATES, "learner_runs", "late_accuracy")
+# The conditions of ``passed`` other than the accuracy, shown with their
+# reasons in the report's ``gates`` section.
+REPORTED_CONDITIONS = ("package_limits", "learner_runs")
 REPORT_ONLY = ("source_review",)

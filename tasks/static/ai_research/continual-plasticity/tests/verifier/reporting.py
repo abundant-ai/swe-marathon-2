@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from verifier.contracts import VerificationContext, VerificationResult
-from verifier.registry import GATES, REPORT_ONLY
+from verifier.registry import REPORT_ONLY, REPORTED_CONDITIONS
 
 REWARD_FILES = ("reward.json", "reward.txt")
 REPORT_FILE = "report.json"
@@ -114,7 +114,7 @@ def build_report(
         A JSON-serialisable mapping with the status, the reward, ``passed``,
         a summary holding ``a_sub``, ``a_pass``, ``pass_margin`` and the
         per-seed late means (zero for a seed the learner failed), the
-        package gate with its reason,
+        package gate and the seed runs with their reasons (``gates``),
         the per-seed and per-increment accuracies, timing, the package
         measurements, the isolation facts and the static-scan flags in two
         lists: ``needs_review`` and ``permitted`` (listed for context).
@@ -139,7 +139,7 @@ def build_report(
             "status": by_name[name].status,
             "reason": by_name[name].explanation,
         }
-        for name in GATES
+        for name in REPORTED_CONDITIONS
         if name in by_name
     }
     report["checks"] = [

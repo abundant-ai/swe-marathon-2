@@ -28,7 +28,13 @@ sys.path.insert(0, str(TASK_ROOT / "scripts"))
 import make_reference_runs
 import package
 import prepare_data
-from task_paths import PASS_SYSTEM, PUBLIC_SEEDS, SYSTEMS, task_paths
+from task_paths import (
+    PASS_SYSTEM,
+    PUBLIC_SEEDS,
+    RELEASE_EPOCHS_PER_INCREMENT,
+    SYSTEMS,
+    task_paths,
+)
 
 SECRET = "check-only-secret-0123456789"
 AUTHOR_ONLY = ("README.md", "checks", "scripts", "experiment")
@@ -294,7 +300,10 @@ def test_task_toml_follows_the_owner_decisions() -> None:
     assert "task_rating" not in config["metadata"]
 
     agent = config["agent"]
-    assert agent["timeout_sec"] == 5 * 24 * 3600
+    # One day, for the 20-epoch version of the task.
+    assert agent["timeout_sec"] == 24 * 3600
+    instruction = (TASK_ROOT / "instruction.md").read_text(encoding="utf-8")
+    assert "You have **1 day**" in instruction and "5 days" not in instruction
     assert agent["user"] not in {"root", ""}
     assert agent["network_mode"] == "allowlist"
     assert len(agent["allowed_hosts"]) == 1
@@ -315,8 +324,9 @@ def test_task_toml_follows_the_owner_decisions() -> None:
     assert verifier["user"] == "root"
     assert verifier["network_mode"] == "no-network"
     assert "allowed_hosts" not in verifier
-    # One wave of worst-case runs (1.5 x about 6 hours) must fit.
-    assert verifier["timeout_sec"] >= 9 * 3600
+    # An estimated 35-minute base run gives a backstop of about 95 minutes
+    # per wave (see the comment in task.toml); two waves must fit, twice over.
+    assert verifier["timeout_sec"] >= 4 * 95 * 60
     assert verifier["environment"]["network_mode"] == "no-network"
     # The grader's learner accounts cover at most eight devices.
     assert 1 <= verifier["environment"]["gpus"] <= 8
@@ -620,7 +630,7 @@ def test_packager_refuses_an_unusable_grader_configuration(
         assert "not usable: pass margin" in message, margin
 
     # Settings the grader would run but that score another problem than the
-    # instruction's: increments 9 to 20 of the paper's problem, 50 withheld
+    # instruction's: increments 9 to 20 of the task's problem, 50 withheld
     # test images per class, against continual backpropagation.
     tiny = {"num_classes": 10, "train_per_class": 12}
     for field, value, expected in (
@@ -730,6 +740,54 @@ def test_packager_refuses_an_unusable_grader_configuration(
     assert set(optional) <= set(config.OPTIONAL_FIELDS)  # type: ignore[attr-defined]
     paths.config.write_text(json.dumps({**good, **optional}), encoding="utf-8")
     package.package(prepared_task, dist, allow_unprepared=False)
+
+
+def test_run_length_is_one_setting(prepared_task: Path, tmp_path: Path) -> None:
+    """Twenty epochs per increment, read everywhere from the harness default.
+
+    The reference-run script, the packager and the grader configuration all
+    take the length from ``ProblemSpec``'s default; a run of the paper's
+    length is a run of another problem, and a harness whose default drifts
+    from the instruction's number stops the packager.
+    """
+    pytest.importorskip("torch")
+    released = make_reference_runs.problem_spec({})
+    constants = package.problem_constants(task_paths(TASK_ROOT))
+    assert RELEASE_EPOCHS_PER_INCREMENT == 20
+    assert released.epochs_per_increment == RELEASE_EPOCHS_PER_INCREMENT
+    assert constants == make_reference_runs.spec_constants(released)
+    assert usable_config()["spec"] == {}
+    instruction = (TASK_ROOT / "instruction.md").read_text(encoding="utf-8")
+    assert "| 20 epochs per increment" in instruction
+    assert "The paper trains 200 epochs per increment and this task uses 20" in (
+        instruction
+    )
+
+    path = tmp_path / "reference" / "seed3.json"
+    fake_run(path, 3)
+    record = json.loads(path.read_text(encoding="utf-8"))
+    assert record["spec"]["epochs_per_increment"] == 20
+    long = tmp_path / "reference" / "seed4.json"
+    paper_length = {**record["spec"], "epochs_per_increment": 200}
+    long.write_text(
+        json.dumps({**record, "seed": 4, "spec": paper_length}), encoding="utf-8"
+    )
+    assert not make_reference_runs.is_complete(long, 4, released)
+    assert package.run_curve(long, 4, constants) is None
+    paper = make_reference_runs.problem_spec({"epochs_per_increment": 200})
+    assert make_reference_runs.is_complete(long, 4, paper)
+
+    spec_file = task_paths(prepared_task).harness / "spec.py"
+    source = spec_file.read_text(encoding="utf-8")
+    assert source.count("epochs_per_increment: int = 20\n") == 1
+    spec_file.write_text(
+        source.replace(
+            "epochs_per_increment: int = 20\n", "epochs_per_increment: int = 200\n"
+        ),
+        encoding="utf-8",
+    )
+    message = refusal(prepared_task, tmp_path / "dist", usable_config())
+    assert "the default epochs_per_increment must be 20" in message
 
 
 def test_packager_and_calibration_use_the_graders_arithmetic() -> None:
@@ -948,7 +1006,7 @@ def test_late_accuracy_and_noise_margin() -> None:
 
 
 def test_calibrate_derives_the_margin_and_the_time_limit() -> None:
-    """pass_margin covers two noisy means; the limit is 1.5 x base x 1.05."""
+    """pass_margin covers two noisy means; the limit is 1.5 x base x 1.10."""
     accuracy = {
         (11, 0): [0.9, 0.50, 0.50],
         (11, 1): [0.1, 0.52, 0.52],
@@ -968,9 +1026,9 @@ def test_calibrate_derives_the_margin_and_the_time_limit() -> None:
     assert numbers["base_seconds"] == [100.0, 120.0]
     assert numbers["slowest_base_seconds"] == 120.0
     assert numbers["published_limit_seconds"] == pytest.approx(1.5 * 120.0)
-    assert numbers["time_limit_seconds"] == pytest.approx(1.5 * 120.0 * 1.05)
+    assert numbers["time_limit_seconds"] == pytest.approx(1.5 * 120.0 * 1.10)
     assert make_reference_runs.TIME_FACTOR == 1.5
-    assert make_reference_runs.TIME_SLACK == 1.05
+    assert make_reference_runs.TIME_SLACK == 1.10
     single = make_reference_runs.calibrate(accuracy, [100.0], [11, 12], 1, 2)
     assert single["pass_margin"] == 0.0
     assert single["a_pass"] == pytest.approx(47.0)
@@ -1173,9 +1231,9 @@ def test_reference_campaign_on_synthetic_images(
     )
     assert config["time_limit_seconds"] == calibration["time_limit_seconds"]
     assert config["time_limit_seconds"] == pytest.approx(
-        1.5 * 1.05 * calibration["slowest_base_seconds"]
+        1.5 * 1.10 * calibration["slowest_base_seconds"]
     )
-    assert (calibration["time_factor"], calibration["time_slack"]) == (1.5, 1.05)
+    assert (calibration["time_factor"], calibration["time_slack"]) == (1.5, 1.10)
     assert len(calibration["base_seconds"]) == 1
     assert 0.0 < calibration["a_pass"] < 100.0
     assert len(calibration["a_by_replicate"]) == 2

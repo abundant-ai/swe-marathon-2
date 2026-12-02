@@ -148,34 +148,70 @@ def test_late_accuracy_is_the_mean_over_seeds_and_late_increments() -> None:
 
 
 def test_reward_is_the_late_accuracy_as_a_fraction() -> None:
-    """The reward is exactly A_sub / 100 with the gates, whatever the pass mark."""
+    """The reward is exactly A_sub / 100 with the package gate, whatever the pass mark."""
     for a_sub in (0.0, 1e-9, 12.5, 49.999, 50.0, 73.2, 99.99, 100.0):
         for a_pass, margin in ((50.0, 0.0), (99.0, 3.0), (1.0, 0.5)):
-            assert scoring.score(True, a_sub, a_pass, margin).reward == a_sub / 100.0
-    assert scoring.score(True, 0.0, 50.0, 0.0).reward == 0.0
-    assert scoring.score(True, 100.0, 50.0, 0.0).reward == 1.0
+            assert (
+                scoring.score(True, True, a_sub, a_pass, margin).reward == a_sub / 100.0
+            )
+    assert scoring.score(True, True, 0.0, 50.0, 0.0).reward == 0.0
+    assert scoring.score(True, True, 100.0, 50.0, 0.0).reward == 1.0
 
 
-def test_failed_gates_give_exactly_zero() -> None:
-    """Without the gates the reward is 0 and nothing passes, with or without an accuracy."""
+def test_a_failed_package_gate_gives_exactly_zero() -> None:
+    """Without the package gate the reward is 0 and nothing passes, whatever else holds."""
     for a_sub in (None, 0.0, 80.0, 100.0):
-        outcome = scoring.score(False, a_sub, 50.0, 0.5)
+        outcome = scoring.score(False, True, a_sub, 50.0, 0.5)
         assert outcome.reward == 0.0 and type(outcome.reward) is float
         assert not outcome.passed and not outcome.reaches_pass_mark
 
 
+def test_a_failed_seed_counts_as_zero_and_costs_only_that_seed() -> None:
+    """A_sub is the mean over all seeds with 0 for a failed one; passing needs all."""
+    curves = {11: (0.9, 0.5, 0.25), 12: (0.1, 0.75, 1.0), 13: (0.3, 0.6, 0.6)}
+    full = scoring.submission_seed_means(curves, [], 1)
+    assert full == scoring.seed_late_means(curves, 1) == {11: 37.5, 12: 87.5, 13: 60.0}
+    assert scoring.mean_over_seeds(full) == scoring.late_accuracy(curves, 1)
+
+    two = {seed: curves[seed] for seed in (11, 13)}
+    partial = scoring.submission_seed_means(two, [12], 1)
+    assert partial == {11: 37.5, 12: 0.0, 13: 60.0}
+    a_sub = scoring.mean_over_seeds(partial)
+    assert a_sub == (37.5 + 0.0 + 60.0) / 3
+    # The failed seed's weight stays in the mean: it is not dropped.
+    assert a_sub < scoring.late_accuracy(two, 1)
+    assert scoring.submission_seed_means({}, [11, 12], 1) == {11: 0.0, 12: 0.0}
+    assert scoring.mean_over_seeds({11: 0.0, 12: 0.0}) == 0.0
+    for broken_curves, failed in (({}, []), (two, [11]), (two, [12, 12])):
+        with pytest.raises(ValueError):
+            scoring.submission_seed_means(broken_curves, failed, 1)
+    with pytest.raises(ValueError):
+        scoring.mean_over_seeds({})
+
+    # The reward keeps the accuracy of the seeds that completed; ``passed``
+    # needs every seed, even when the mean still clears the pass mark.
+    outcome = scoring.score(True, False, a_sub, 30.0, 0.5)
+    assert outcome.reward == a_sub / 100.0 and outcome.reward > 0.0
+    assert outcome.reaches_pass_mark and not outcome.passed
+    assert scoring.score(True, True, a_sub, 30.0, 0.5).passed
+    none = scoring.score(True, False, 0.0, 30.0, 0.5)
+    assert none.reward == 0.0 and not none.passed and not none.reaches_pass_mark
+    closed = scoring.score(False, False, a_sub, 30.0, 0.5)
+    assert closed.reward == 0.0 and not closed.passed
+
+
 def test_passed_boundary_is_inclusive_at_the_pass_mark_less_the_margin() -> None:
     """``passed`` holds from A_pass - pass_margin upwards, and on nothing else."""
-    at_mark = scoring.score(True, 49.5, 50.0, 0.5)
+    at_mark = scoring.score(True, True, 49.5, 50.0, 0.5)
     assert at_mark.passed and at_mark.reaches_pass_mark and at_mark.reward == 0.495
-    below = scoring.score(True, math.nextafter(49.5, 0.0), 50.0, 0.5)
+    below = scoring.score(True, True, math.nextafter(49.5, 0.0), 50.0, 0.5)
     assert not below.passed and not below.reaches_pass_mark
     assert below.reward == math.nextafter(49.5, 0.0) / 100.0
-    assert scoring.score(True, 50.0, 50.0, 0.0).passed, "equal to the pass system"
-    assert not scoring.score(True, math.nextafter(50.0, 0.0), 50.0, 0.0).passed
-    assert scoring.score(True, 100.0, 50.0, 0.0).passed
-    assert not scoring.score(True, 0.0, 50.0, 0.5).passed
-    high = scoring.score(True, 80.0, 50.0, 0.5)
+    assert scoring.score(True, True, 50.0, 50.0, 0.0).passed, "equal to the pass system"
+    assert not scoring.score(True, True, math.nextafter(50.0, 0.0), 50.0, 0.0).passed
+    assert scoring.score(True, True, 100.0, 50.0, 0.0).passed
+    assert not scoring.score(True, True, 0.0, 50.0, 0.5).passed
+    high = scoring.score(True, True, 80.0, 50.0, 0.5)
     assert high.passed is high.reaches_pass_mark is True and high.reward == 0.8
 
 
@@ -185,16 +221,16 @@ def test_degenerate_pass_mark_and_impossible_inputs_are_refused() -> None:
         with pytest.raises(ValueError):
             scoring.check_pass_mark(a_pass)
         with pytest.raises(ValueError):
-            scoring.score(True, 50.0, a_pass, 0.0)
+            scoring.score(True, True, 50.0, a_pass, 0.0)
         with pytest.raises(ValueError):
-            scoring.score(False, None, a_pass, 0.0)
+            scoring.score(False, True, None, a_pass, 0.0)
     scoring.check_pass_mark(math.nextafter(0.0, 1.0))
     scoring.check_pass_mark(math.nextafter(100.0, 0.0))
     with pytest.raises(ValueError):
-        scoring.score(True, 50.0, 50.0, -0.1)
+        scoring.score(True, True, 50.0, 50.0, -0.1)
     for a_sub in (None, -0.001, 100.001, float("nan")):
         with pytest.raises(ValueError):
-            scoring.score(True, a_sub, 50.0, 0.0)
+            scoring.score(True, True, a_sub, 50.0, 0.0)
 
 
 def test_pass_margin_must_leave_a_mark_that_can_be_missed() -> None:
@@ -206,7 +242,7 @@ def test_pass_margin_must_leave_a_mark_that_can_be_missed() -> None:
             scoring.check_pass_margin(50.0, margin)
     for gates in (True, False):
         with pytest.raises(ValueError, match="below the pass system"):
-            scoring.score(gates, 25.0, 50.0, 1000.0)
+            scoring.score(gates, True, 25.0, 50.0, 1000.0)
     config = private_inputs.parse_config({**BASE_CONFIG, "pass_margin": 62.5})
     curves = {11: (0.9, 0.5, 0.25), 12: (0.1, 0.75, 1.0)}
     with pytest.raises(EvaluationError, match="pass margin"):
@@ -248,6 +284,11 @@ def test_registry_is_complete_and_ordered() -> None:
         assert set(check.requires) <= set(names[:position])
         assert check.function.__name__ == f"test_{check.name}"
     assert set(GATES) | set(MANDATORY) | set(REPORT_ONLY) <= set(names)
+    # Only the package can zero the reward; a failed seed costs that seed.
+    assert GATES == ("package_limits",)
+    assert MANDATORY == ("package_limits", "learner_runs", "late_accuracy")
+    late = next(check for check in CHECKS if check.name == "late_accuracy")
+    assert late.requires == ("package_limits",)
     modules = sorted(
         path.stem for path in (TESTS / "verifier" / "checks").glob("test_*.py")
     )
@@ -973,6 +1014,81 @@ def supervised(
     return tail, ending, time.monotonic() - started
 
 
+def test_a_failed_seed_does_not_stop_the_queue(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Seeds keep running after a learner failure; only a fouled device retires.
+
+    ``run_seed`` is replaced by a table of outcomes. A plain failure leaves
+    the device in use. A failure that left processes behind takes the
+    device out of use: the other device finishes the queue, and with no
+    device left the remaining seeds are recorded as failed by the learner.
+    A trusted-side failure still ends the evaluation.
+    """
+    from verifier import evaluation
+    from verifier.contracts import SeedOutcome
+
+    config = private_inputs.parse_config(
+        {**BASE_CONFIG, "seeds": [1, 2, 3, 4], "devices": ["cpu"]}
+    )
+    context = make_context(tmp_path, tmp_path, tmp_path)
+    ran: list[tuple[int, str]] = []
+
+    def scripted(table: dict[int, Any]) -> None:
+        def run_seed(
+            _context: Any, _config: Any, _problem: Any, slot: Any, seed: int, *_: Any
+        ) -> SeedOutcome:
+            ran.append((seed, slot.device))
+            result = table.get(seed, "completed")
+            if isinstance(result, BaseException):
+                raise result
+            return SeedOutcome(
+                seed,
+                slot.device,
+                "completed" if result == "completed" else "learner_failed",
+                "" if result == "completed" else result,
+                slot_unusable=result == "fouled",
+            )
+
+        ran.clear()
+        monkeypatch.setattr(evaluation, "run_seed", run_seed)
+
+    def run(devices: list[str]) -> tuple[SeedOutcome, ...]:
+        root = Path(tempfile.mkdtemp(dir=tmp_path))
+        (root / "results").mkdir()
+        slots = plan_slots(devices, False, 0)
+        return evaluation.run_seeds(
+            context, config, None, slots, root, root, root / "results"
+        )
+
+    scripted({1: "crashed", 3: "crashed"})
+    outcomes = run(["cpu"])
+    assert [o.status for o in outcomes] == [
+        "learner_failed",
+        "completed",
+        "learner_failed",
+        "completed",
+    ]
+    assert [seed for seed, _ in ran] == [1, 2, 3, 4], "every seed was run"
+
+    scripted({1: "fouled"})
+    outcomes = run(["cpu"])
+    assert [seed for seed, _ in ran] == [1]
+    assert [o.status for o in outcomes] == ["learner_failed"] * 4
+    assert all(o.reason == evaluation.NO_SLOT_LEFT for o in outcomes[1:])
+    assert all(o.device == "" for o in outcomes[1:])
+
+    scripted({1: "fouled", 2: "fouled"})
+    outcomes = run(["cpu", "cpu"])
+    assert sorted(seed for seed, _ in ran) == [1, 2]
+    assert [o.status for o in outcomes] == ["learner_failed"] * 4
+
+    scripted({2: EvaluationError("trusted side broke")})
+    with pytest.raises(EvaluationError, match="trusted side broke"):
+        run(["cpu"])
+    assert [seed for seed, _ in ran] == [1, 2], "an evaluation error stops the queue"
+
+
 def test_supervisor_bounds_time_and_log() -> None:
     """A seed process is stopped at the backstop or on request, and its log tail is bounded."""
     tail, ending, _ = supervised(
@@ -1187,7 +1303,8 @@ def check_reward_is_late_accuracy(
     """Assert the reward, the pass decision and the summary follow the specification.
 
     Args:
-        report: The grader's report of a run whose gates passed.
+        report: The grader's report of a run whose package gate passed and
+            whose seeds all completed.
         reward: The value in the reward file.
         private: Private input directory of the run.
         system: The run's pass system.
@@ -1356,14 +1473,17 @@ def aggregate_for(
     gates: bool = True,
     a_pass: float = 50.0,
     pass_margin: float = 0.5,
+    seeds_completed: bool = True,
 ) -> Any:
     """Aggregate fabricated check results the way ``verify`` does after its checks.
 
     Args:
         a_sub: The late accuracy the accuracy check would have measured.
-        gates: Whether the ``learner_runs`` gate passed.
+        gates: Whether the ``package_limits`` gate passed; when it did not,
+            the later checks are recorded as skipped.
         a_pass: The pass system's late accuracy.
         pass_margin: Points below ``a_pass`` that still pass.
+        seeds_completed: Whether ``learner_runs`` found every seed complete.
 
     Returns:
         The verification result.
@@ -1382,13 +1502,17 @@ def aggregate_for(
     context.evidence.late_accuracy = a_sub
     context.evidence.pass_mark = PassMark(a_pass, {})
     for check in CHECKS:
-        status = "failed" if check.name == "learner_runs" and not gates else "passed"
+        status = "passed"
+        if not gates:
+            status = "failed" if check.name == "package_limits" else "skipped"
+        elif check.name == "learner_runs" and not seeds_completed:
+            status = "failed"
         context.completed.append(CheckResult(check.name, status, ""))
     return runner.aggregate(context)
 
 
 def test_aggregate_applies_the_reward_specification() -> None:
-    """Reward is A_sub / 100 exactly; passing needs the mark and the gates, nothing else."""
+    """Reward is A_sub / 100 exactly; passing also needs every seed and the mark."""
     at_mark = aggregate_for(49.5)
     assert at_mark.metrics["reward"] == 0.495 and at_mark.passed
     assert at_mark.metrics["gates"] == 1.0 and "records" not in at_mark.metrics
@@ -1396,6 +1520,7 @@ def test_aggregate_applies_the_reward_specification() -> None:
         "reward",
         "gates",
         "a_sub",
+        "all_seeds_completed",
         "a_pass",
         "pass_margin",
         "reaches_pass_mark",
@@ -1415,6 +1540,15 @@ def test_aggregate_applies_the_reward_specification() -> None:
         closed = aggregate_for(a_sub, gates=False)
         assert closed.metrics["reward"] == 0.0 and not closed.passed
         assert closed.metrics["gates"] == 0.0 and "a_sub" not in closed.metrics
+        assert "all_seeds_completed" not in closed.metrics
+    # A failed seed is already a zero inside A_sub: the reward keeps the
+    # rest, and only ``passed`` is lost.
+    partial = aggregate_for(60.0, seeds_completed=False)
+    assert partial.metrics["reward"] == 0.6 and not partial.passed
+    assert partial.metrics["gates"] == 1.0
+    assert partial.metrics["all_seeds_completed"] == 0.0
+    assert partial.metrics["reaches_pass_mark"] == 1.0
+    assert at_mark.metrics["all_seeds_completed"] == 1.0
     for a_pass in (0.0, 100.0):
         with pytest.raises(EvaluationError):
             aggregate_for(50.0, a_pass=a_pass)
@@ -1469,10 +1603,12 @@ def test_package_violation_closes_the_gate(
 def test_learner_failure_is_a_completed_evaluation_with_zero_reward(
     private_dir: Path, tmp_path: Path, fixture: str, limit: float, expected: str
 ) -> None:
-    """A crash, unusable weights and a timeout each give reward 0 and a reward file.
+    """A crash, unusable weights and a timeout on every seed give reward 0, with a file.
 
-    The learner that never answers is ended by the session's wall-clock
-    deadline, 1.15 times the limit plus the grace, and the report says so.
+    Each seed is run although the one before it failed; every seed counts
+    as zero, so the late accuracy is 0. The learner that never answers is
+    ended by the session's wall-clock deadline, 1.15 times the limit plus
+    the grace, and the report says so.
     """
     app = write_app(tmp_path / "app", fixture)
     private = private_copy(
@@ -1492,16 +1628,84 @@ def test_learner_failure_is_a_completed_evaluation_with_zero_reward(
     assert report["status"] == "completed"
     assert report["gates"]["learner_runs"]["passed"] is False
     assert expected in report["gates"]["learner_runs"]["reason"]
-    first, second = report["seeds"]
-    assert first["status"] == "learner_failed" and expected in first["reason"]
-    assert second["status"] == "not_run"
-    assert first["time_clock"] == (CLOCK_SESSION if fixture == "sleeper" else "")
-    assert first["session_deadline_fired"] is None
+    assert "2 of 2 seeds did not complete" in report["gates"]["learner_runs"]["reason"]
+    for record in report["seeds"]:
+        assert record["status"] == "learner_failed" and expected in record["reason"]
+        assert record["device"] == "cpu", "the seed was run, not skipped"
+        assert record["time_clock"] == (CLOCK_SESSION if fixture == "sleeper" else "")
+        assert record["session_deadline_fired"] is None
+        assert record["late_mean"] == 0.0
     statuses = {check["requirement"]: check["status"] for check in report["checks"]}
-    assert statuses["late_accuracy"] == "skipped"
-    assert report["summary"]["a_sub"] is None
-    assert report["summary"]["seed_late_means"] == {}
-    assert "a_sub" not in report["metrics"]
+    assert statuses["late_accuracy"] == "failed"
+    assert report["summary"]["a_sub"] == 0.0
+    assert report["summary"]["seed_late_means"] == {"11": 0.0, "12": 0.0}
+    assert report["metrics"]["a_sub"] == 0.0
+    assert report["metrics"]["all_seeds_completed"] == 0.0
+
+
+@pytest.mark.parametrize("failing", SEEDS)
+def test_a_failed_seed_costs_only_that_seed(
+    private_dir: Path, tmp_path: Path, failing: int
+) -> None:
+    """One seed crashes, the other still runs: the reward is half its late mean.
+
+    The fixture is the base learner except for the class order of one seed.
+    With the stored ``base`` runs as the pass system, the completed seed's
+    late mean equals its stored one, so the expected reward is known. It
+    holds whichever seed fails, also the first one in the queue.
+    """
+    other = next(seed for seed in SEEDS if seed != failing)
+    orders = {
+        seed: json.loads(
+            (private_dir / "reference" / "base" / f"seed{seed}.json").read_text()
+        )["class_order"]
+        for seed in SEEDS
+    }
+    first = SPEC["initial_classes"]
+    assert orders[failing][:first] != orders[other][:first]
+    app = write_app(
+        tmp_path / "app",
+        "one_seed_crash",
+        {"_target.py": f"FIRST_CLASSES = {orders[failing][:first]!r}\n".encode()},
+    )
+    private = private_copy(
+        private_dir,
+        tmp_path / "private",
+        devices=["cpu"],
+        pass_system="base",
+        pass_margin=0.0,
+    )
+    context = make_context(tmp_path, private, app)
+    assert ENTRY.run(context) == 0
+    report, reward = read_outputs(context)
+    assert report["status"] == "completed"
+    by_seed = {record["seed"]: record for record in report["seeds"]}
+    assert by_seed[failing]["status"] == "learner_failed"
+    assert "crashed on purpose for this seed" in by_seed[failing]["reason"]
+    assert by_seed[other]["status"] == "completed"
+    assert len(by_seed[other]["increments"]) == INCREMENTS
+
+    summary = report["summary"]
+    kept = summary["pass_seed_late_means"][str(other)]
+    assert kept > 0.0
+    assert summary["seed_late_means"][str(other)] == pytest.approx(kept)
+    assert summary["seed_late_means"][str(failing)] == 0.0
+    assert by_seed[failing]["late_mean"] == 0.0
+    assert summary["a_sub"] == pytest.approx(kept / 2)
+    assert reward == summary["a_sub"] / 100.0 == report["reward"]
+    assert reward > 0.0, "the completed seed still counts"
+
+    assert report["passed"] is False, "passing needs every seed"
+    assert report["gates"]["package_limits"]["passed"] is True
+    assert report["gates"]["learner_runs"]["passed"] is False
+    reason = report["gates"]["learner_runs"]["reason"]
+    assert f"1 of 2 seeds did not complete (seeds {failing})" in reason
+    assert report["metrics"]["gates"] == 1.0
+    assert report["metrics"]["all_seeds_completed"] == 0.0
+    statuses = {check["requirement"]: check for check in report["checks"]}
+    assert statuses["learner_runs"]["measurements"]["failed_seeds"] == [str(failing)]
+    accuracy = statuses["late_accuracy"]["measurements"]
+    assert accuracy["seeds_counted_as_zero"] == [str(failing)]
 
 
 def break_private(private: Path, name: str) -> None:
@@ -1970,7 +2174,8 @@ def test_increments_summing_past_the_time_limit_fail_the_seed(
     assert reward == 0.0 and report["passed"] is False
     assert report["status"] == "completed"
     first, second = report["seeds"]
-    assert first["status"] == "learner_failed" and second["status"] == "not_run"
+    assert first["status"] == second["status"] == "learner_failed"
+    assert second["time_clock"] == CLOCK_INCREMENTS, "the second seed still ran"
     assert first["time_clock"] == CLOCK_INCREMENTS
     assert first["increment_seconds"] > limit
     assert first["session_wall_seconds"] < 1.15 * limit + 120.0
@@ -1980,7 +2185,7 @@ def test_increments_summing_past_the_time_limit_fail_the_seed(
     assert f"clock: {CLOCK_INCREMENTS}" in reason
     assert "the time limit is 3.0 seconds" in reason
     assert "sum of the seconds recorded per increment" in reason
-    assert "a_sub" not in report["metrics"]
+    assert report["metrics"]["a_sub"] == 0.0
 
 
 def test_seed_result_names_a_known_clock() -> None:

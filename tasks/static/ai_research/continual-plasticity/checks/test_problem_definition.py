@@ -95,6 +95,24 @@ def test_task_schedule_constants() -> None:
     )
 
 
+def test_run_command_defaults_to_the_task_length() -> None:
+    """Without ``--epochs-per-increment`` the command runs ``TASK_SPEC``."""
+    from incremental_cifar import __main__ as cli
+
+    assert cli.TASK_SPEC is TASK_SPEC
+    options = cli.build_parser().parse_args(
+        ["run", "--learner", "a:b", "--seed", "0", "--output", "x.json"]
+    )
+    assert options.epochs_per_increment is None
+    paper = cli.build_parser().parse_args(
+        ["run", "--learner", "a:b", "--seed", "0", "--output", "x.json"]
+        + ["--epochs-per-increment", "200"]
+    )
+    assert replace(TASK_SPEC, epochs_per_increment=paper.epochs_per_increment) == (
+        PAPER_SPEC
+    )
+
+
 def test_spec_rejects_partial_increments_and_bad_counts() -> None:
     """Class counts that leave a partial increment, and non-positive sizes, are refused."""
     with pytest.raises(ValueError):

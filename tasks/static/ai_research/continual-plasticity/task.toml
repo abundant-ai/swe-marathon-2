@@ -64,17 +64,17 @@ environment_mode = "separate"
 user = "root"
 # The grader needs no model or judge endpoint and must not reach anything.
 network_mode = "no-network"
-# GUESS: 6 hours, from an UNMEASURED estimate of 35 minutes for one base run
+# GUESS: 8 hours, from an UNMEASURED estimate of 35 minutes for one base run
 # (20 increments of 20 epochs) on one A100:
 #   time limit per run   = 1.5 x 35 min x 1.10 slack          = 57.75 min
 #   session deadline     = 1.15 x 57.75 min + 15 min grace    = about 81 min
 #   supervisor backstop  = deadline + 5 min + self-check      = about 95 min
 # Runs proceed one per device and a failed seed does not stop the others, so
-# four seeds on four devices take one wave of at most about 95 minutes. Six
-# hours is more than three times that and still fits a second wave (up to
-# eight seeds). Recompute it once the base learner has been timed in the
+# four seeds on four devices take one wave of at most about 95 minutes. Eight
+# hours is five times that, and still twice the two waves that eight seeds
+# would need. Recompute it once the base learner has been timed in the
 # grader image on this GPU type.
-timeout_sec = 21600
+timeout_sec = 28800
 
 [verifier.environment]
 workdir = "/"

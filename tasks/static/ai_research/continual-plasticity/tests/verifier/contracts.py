@@ -76,7 +76,7 @@ class GradingConfig:
     Attributes:
         seeds: Evaluation seeds, each run once.
         spec_overrides: Fields of the harness's ``ProblemSpec`` to replace;
-            empty for the paper's problem.
+            empty for the task's problem.
         late_start: Zero-based index of the first late increment.
         pass_system: Directory name of the stored runs that define the pass
             mark.
