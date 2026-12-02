@@ -287,8 +287,17 @@ Demonstrated: the reference solution reaches the target from the candidate's inp
 
 ### Version summary
 
-Oddish task for v1 and v2: `swe-m2_ai-research_weight-space-class-addition-5d51d1ee`. Solver
-rewards are one trial each unless stated. Dated entries below hold the detail.
+All versions are versions of one Oddish task,
+`swe-m2_ai-research_weight-space-class-addition-5d51d1ee`; method experiments are in
+https://www.oddish.app/experiments/617ad485. Solver rewards are one trial each unless stated,
+and accuracies are written A_old / A_new. Dated entries below hold the detail. This directory
+holds the latest version; earlier ones are at these commits: v1 `be067ca5`, v2 `7816785d`,
+v3 `ecb981ee`, v3.1 `4c0ceb6b`, v4 `1a2c8ed5`, v4.1 `d443a13a`, v4.2 `8efad401`,
+v4.3 `5dcd3f80`.
+
+Solver rewards across versions (GPT-6.2 Sol / Gemini 4 Neon / DeepSeek v4.1 Flash; oracle in
+brackets): v2 1.0 / 1.0 / 0.0 [1.0]; v3 0.95 / 0.83 / 0.0 [0.88]; v4 0.32 / pending / pending
+[1.0]; v5 pending [1.0 on the first run].
 
 | Version | Task Definition | Key Changes | Experiment Link | QA Results |
 | --- | --- | --- | --- | --- |
