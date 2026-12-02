@@ -4,7 +4,8 @@ Reads the CIFAR-10 python batches and writes:
 
   environment/resources/base.safetensors   base weights (old classes only, new rows zeroed);
                                            rewritten only with --retrain-base
-  environment/data/new_categories.npz      every training-split image of the seven new classes
+  environment/data/new_categories.npz      every training-split image of the seven new classes,
+                                           100 labels kept per class and -1 for the rest
                                            (git-ignored, about 100 MB)
   tests/heldout.npz                        500 test-split images per class (uint8) and labels
   tests/reference.json                     old classes, the target accuracy, and the base
@@ -37,8 +38,10 @@ OLD = (0, 3, 6)  # airplane, cat, frog
 EPOCHS = 30
 HELDOUT_PER_CLASS = 500
 SEED_BASE = 11
-FLOOR_ACCURACY = 0.50
-TARGET_ACCURACY = 0.65
+FLOOR_ACCURACY = 0.35
+TARGET_ACCURACY = 0.50
+LABELLED_PER_CLASS = 100
+SEED_LABELS = 21
 
 
 def load_split(root: Path, names: list[str]) -> tuple[np.ndarray, np.ndarray]:
@@ -110,6 +113,28 @@ def group_accuracy(
     }
 
 
+def hide_labels(labels: np.ndarray, per_class: int, seed: int) -> np.ndarray:
+    """Keep the label of a fixed number of images per class and replace the rest with -1.
+
+    Called by main for the shipped new-category data.
+
+    Args:
+        labels: True class index of each image.
+        per_class: Number of labels to keep in each class.
+        seed: Seed of the random choice.
+
+    Returns:
+        An int64 copy of `labels` with -1 wherever the label is withheld.
+    """
+    out = labels.astype(np.int64).copy()
+    rng = np.random.default_rng(seed)
+    keep = np.zeros(len(out), dtype=bool)
+    for c in np.unique(out):
+        keep[rng.choice(np.flatnonzero(out == c), per_class, replace=False)] = True
+    out[~keep] = -1
+    return out
+
+
 def sha256(path: Path) -> str:
     """Hex SHA-256 of a file, recorded in the manifest so a rebuild can be compared."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -145,7 +170,8 @@ def main() -> None:
     data_path = TASK / "environment" / "data" / "new_categories.npz"
     data_path.parent.mkdir(exist_ok=True)
     sel = np.isin(ytr, new)
-    np.savez_compressed(data_path, images=xtr[sel], labels=ytr[sel])
+    shipped_labels = hide_labels(ytr[sel], LABELLED_PER_CLASS, SEED_LABELS)
+    np.savez_compressed(data_path, images=xtr[sel], labels=shipped_labels)
 
     heldout_path = TASK / "tests" / "heldout.npz"
     np.savez_compressed(heldout_path, images=xh, labels=yh.astype(np.uint8))
@@ -167,7 +193,8 @@ def main() -> None:
             {
                 "old_classes": list(OLD),
                 "base_epochs": EPOCHS,
-                "seeds": {"base": SEED_BASE},
+                "seeds": {"base": SEED_BASE, "labels": SEED_LABELS},
+                "labelled_per_class": LABELLED_PER_CLASS,
                 "new_category_images": int(sel.sum()),
                 "heldout_per_class": HELDOUT_PER_CLASS,
                 "floor_accuracy": FLOOR_ACCURACY,

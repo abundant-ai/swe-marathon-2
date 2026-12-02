@@ -1,29 +1,35 @@
-"""Reference solution: move the classifier to three-level devices and add seven categories.
+"""Reference solution: three-level devices, seven new categories, 100 labels per category.
 
 Uses only the files in /app. Method.
 
+0. Labelling. Only 100 photographs per new category carry a label. A first network is trained
+   on those 700 (new-category cross-entropy plus distillation of the original outputs), its
+   predictions label the rest, a second network is trained on all photographs with those
+   labels, and a consistency stage follows: an averaged copy of the network labels a lightly
+   augmented view, and the network is trained to give the same answer on a heavily augmented
+   view when the averaged copy is confident. The final predictions become the labels that
+   steps 1 to 3 use; the 700 given labels are kept as they are.
 1. Float training. The new output rows are trained with a cross-entropy over the new
    categories only, while the three original outputs are distilled from the deployed weights
-   run unrounded, the way the old devices run them. 500 photographs per new category are
-   held back for step 3.
+   run unrounded, the way the old devices run them. Photographs are held back for step 3.
 2. Three-level training. The float result is fine-tuned with the rounding in the forward pass
    and a straight-through gradient. The level of each tensor follows its mean weight
    magnitude, and all ten outputs are distilled from the float result of step 1. The saved
    tensors hold exactly three levels, so the devices' own rounding leaves them unchanged.
-3. Calibration. Training the two groups of outputs separately leaves their scales unrelated,
-   so one number remains: an offset subtracted from every new-category bias (biases are not
-   rounded). No photographs of the original categories exist to tune it, so it is sized on
-   stand-in problems built from the new categories: three of them play the "original"
-   categories, a float network is trained on those alone, the other four are added with steps
-   1 and 2, and the offset that balances the two groups on held-back photographs is found.
-   What is carried over is the leak rate at that offset: the share of held-back photographs
-   of the added categories that the network assigns to an "original" one. The real offset is
-   the one that gives the same leak rate on the real held-back photographs.
+3. Calibration. One offset is subtracted from every new-category bias (biases are not
+   rounded). It is sized on stand-in problems built from the new categories: three of them
+   play the "original" categories, a float network is trained on those alone, the other four
+   are added with steps 1 and 2, and the offset that balances the two groups on held-back
+   photographs is found. The stand-in networks train on predicted labels, but the balance is
+   found on the 700 photographs whose label was given, because agreement with predicted
+   labels flatters the added group. What is carried over is the leak rate at that offset: the
+   share of photographs of the added categories that the network assigns to an "original"
+   one. The real offset is the one that gives the same leak rate on held-back real
+   photographs, which needs no labels at all.
 
-Two details decide whether step 3 works. The stand-in "deployed" networks must be as strongly
-trained as the real one (30 epochs here gives last-layer weight norms close to those of
-base.safetensors; weaker stand-ins ask for too large an offset). And the leak rate carries over
-between problems better than the raw offset, which grows with training length.
+The stand-in "deployed" networks must be as strongly trained as the real one (30 epochs here
+gives last-layer weight norms close to those of base.safetensors), and the leak rate carries
+over between problems better than the raw offset.
 
 usage: python oracle.py [--app /app] [--out /app/model.safetensors]
 """
@@ -76,6 +82,12 @@ class Recipe:
         ternary_epochs: Passes of three-level fine-tuning after float training.
         ternary_lr: Peak learning rate of the three-level fine-tuning.
         ternary_scale: Level of a tensor as a multiple of its mean absolute weight.
+        start_steps: SGD steps of the first network, trained on the labelled photographs.
+        relabel_epochs: Passes of the second network over all photographs with first labels.
+        consistency_steps: SGD steps of the consistency stage.
+        consistency_lr: Peak learning rate of the consistency stage.
+        confidence: Probability the averaged copy must reach for a label to be used.
+        unlabelled_ratio: Unlabelled photographs per labelled one in a consistency batch.
         holdback: Photographs per category kept out of training to size the offset.
         seed: Seed for initialisation, shuffling, augmentation and the held-back split.
     """
@@ -89,6 +101,12 @@ class Recipe:
     ternary_epochs: int = 20
     ternary_lr: float = 0.02
     ternary_scale: float = 1.0
+    start_steps: int = 1500
+    relabel_epochs: int = 20
+    consistency_steps: int = 16000
+    consistency_lr: float = 0.03
+    confidence: float = 0.8
+    unlabelled_ratio: int = 3
     holdback: int = 500
     seed: int = 0
 
@@ -160,7 +178,7 @@ def sgd(
         weight_decay=recipe.weight_decay,
         nesterov=True,
     )
-    steps_per_epoch = len(x) // recipe.batch
+    steps_per_epoch = max(1, len(x) // recipe.batch)
     sched = torch.optim.lr_scheduler.OneCycleLR(
         opt, peak, total_steps=epochs * steps_per_epoch
     )
@@ -229,10 +247,11 @@ def add_classes(
     old: tuple[int, ...],
     new: tuple[int, ...],
     recipe: Recipe,
+    epochs: int | None = None,
 ) -> Weights:
     """Teach a network new categories from their photographs alone, keeping its old outputs.
 
-    Called by grow as its first part.
+    Called by grow as its first part and by pseudo_labels for the labelling networks.
     The loss is a cross-entropy restricted to the `new` outputs plus a distillation term that
     keeps the `old` outputs close to those of `base` on the same augmented photographs.
 
@@ -243,7 +262,8 @@ def add_classes(
         labels: Category index of each photograph; every value is in `new`.
         old: Categories `base` already recognises.
         new: Categories to add.
-        recipe: Training settings; add_epochs passes are used.
+        recipe: Training settings.
+        epochs: Passes over the photographs; recipe.add_epochs when omitted.
 
     Returns:
         New tensors. The old and new outputs are not yet calibrated against each other.
@@ -270,7 +290,190 @@ def add_classes(
         )
         return learn + temp * temp * keep
 
-    return sgd(start, x, loss_fn, recipe.add_epochs, recipe)
+    passes = recipe.add_epochs if epochs is None else epochs
+    return sgd(start, x, loss_fn, passes, recipe)
+
+
+def strong_augment(x: torch.Tensor) -> torch.Tensor:
+    """Heavily augment a batch: flip and shift, brightness and contrast jitter, a blank patch.
+
+    Called by consistency_train for the views the network is trained on.
+
+    Args:
+        x: Preprocessed images, shape (N, 3, 32, 32).
+
+    Returns:
+        A new tensor of the same shape. Brightness and contrast vary per image; the 12x12
+        blank patch varies per group of 16 images.
+    """
+    x = augment(x)
+    n = len(x)
+    brightness = (torch.rand(n, 1, 1, 1) - 0.5) * 1.2
+    contrast = 1.0 + (torch.rand(n, 1, 1, 1) - 0.5) * 0.8
+    mean = x.mean(dim=(1, 2, 3), keepdim=True)
+    x = ((x - mean) * contrast + mean + brightness).clone()
+    for i in range(0, n, 16):
+        a, b = torch.randint(0, 21, (2,)).tolist()
+        x[i : i + 16, :, a : a + 12, b : b + 12] = 0.0
+    return x
+
+
+def predict_new(
+    model: ModuleType, weights: Weights, x: torch.Tensor, new: tuple[int, ...]
+) -> np.ndarray:
+    """Label photographs with the most likely new category, averaging over a mirror image.
+
+    Called by pseudo_labels after each labelling network.
+
+    Args:
+        model: The fixed network module.
+        weights: A network whose `new` outputs have been trained.
+        x: Preprocessed images, shape (N, 3, 32, 32).
+        new: The new categories; only their outputs compete.
+
+    Returns:
+        Category index for each image, shape (N,), every value in `new`.
+    """
+    new_idx = list(new)
+    out = []
+    with torch.no_grad():
+        for i in range(0, len(x), 2000):
+            xb = x[i : i + 2000]
+            p = F.softmax(model.forward(weights, xb)[:, new_idx], 1)
+            p = p + F.softmax(model.forward(weights, xb.flip(3))[:, new_idx], 1)
+            out.append(p.argmax(1))
+    return np.asarray(new_idx)[torch.cat(out).numpy()]
+
+
+def consistency_train(
+    model: ModuleType,
+    base: Weights,
+    start: Weights,
+    x: torch.Tensor,
+    labels: np.ndarray,
+    old: tuple[int, ...],
+    new: tuple[int, ...],
+    recipe: Recipe,
+) -> Weights:
+    """Improve a labelling network with consistency between light and heavy augmentations.
+
+    Called by pseudo_labels. Each step draws 64 labelled photographs and
+    64 * recipe.unlabelled_ratio unlabelled ones. An exponential average of the weights labels
+    a lightly augmented view of the unlabelled photographs; where its confidence reaches
+    recipe.confidence the network is trained to give that label on a heavily augmented view.
+    The original outputs are distilled from `base` throughout.
+
+    Args:
+        model: The fixed network module.
+        base: The deployed weights, run unrounded; the teacher for the original outputs.
+        start: Network to start from; not modified.
+        x: All preprocessed photographs, shape (N, 3, 32, 32).
+        labels: Category index per photograph, or -1 where no label was given.
+        old: The original categories.
+        new: The new categories.
+        recipe: consistency_steps, consistency_lr, confidence, unlabelled_ratio, temperature.
+
+    Returns:
+        The exponentially averaged weights after training.
+    """
+    old_idx, new_idx = list(old), list(new)
+    labelled = torch.from_numpy(np.flatnonzero(labels >= 0))
+    unlabelled = torch.from_numpy(np.flatnonzero(labels < 0))
+    position = {c: i for i, c in enumerate(new_idx)}
+    y = torch.tensor([position.get(int(c), -1) for c in labels])
+    temp = recipe.temperature
+    w = {k: v.clone().requires_grad_(True) for k, v in start.items()}
+    average = {k: v.clone() for k, v in start.items()}
+    opt = torch.optim.SGD(
+        w.values(),
+        lr=recipe.consistency_lr / 2,
+        momentum=0.9,
+        weight_decay=recipe.weight_decay,
+        nesterov=True,
+    )
+    sched = torch.optim.lr_scheduler.OneCycleLR(
+        opt, recipe.consistency_lr, total_steps=recipe.consistency_steps
+    )
+    for _ in range(recipe.consistency_steps):
+        a = labelled[torch.randint(0, len(labelled), (64,))]
+        u = unlabelled[
+            torch.randint(0, len(unlabelled), (64 * recipe.unlabelled_ratio,))
+        ]
+        light = augment(x[u])
+        batch = torch.cat([augment(x[a]), strong_augment(x[u])])
+        with torch.no_grad():
+            guess = F.softmax(model.forward(average, light)[:, new_idx], 1)
+            confidence, target = guess.max(1)
+            use = (confidence >= recipe.confidence).float()
+            teacher = model.forward(base, batch)[:, old_idx]
+        logits = model.forward(w, batch)
+        given = F.cross_entropy(logits[:64, new_idx], y[a])
+        guessed = (
+            F.cross_entropy(logits[64:, new_idx], target, reduction="none") * use
+        ).mean()
+        keep = F.kl_div(
+            F.log_softmax(logits[:, old_idx] / temp, 1),
+            F.softmax(teacher / temp, 1),
+            reduction="batchmean",
+        )
+        loss = given + guessed + temp * temp * keep
+        opt.zero_grad()
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(list(w.values()), 5.0)
+        opt.step()
+        sched.step()
+        with torch.no_grad():
+            for k, value in w.items():
+                average[k].mul_(0.999).add_(value.detach(), alpha=0.001)
+    return average
+
+
+def pseudo_labels(
+    model: ModuleType,
+    base: Weights,
+    images: np.ndarray,
+    labels: np.ndarray,
+    old: tuple[int, ...],
+    new: tuple[int, ...],
+    recipe: Recipe,
+) -> np.ndarray:
+    """Give every photograph a label, starting from the few that have one (step 0).
+
+    Called once by oracle. Trains three labelling networks in turn: on the labelled
+    photographs only, on all photographs with the first network's labels, and with
+    consistency_train. Given labels are never overwritten.
+
+    Args:
+        model: The fixed network module.
+        base: The deployed weights, run unrounded.
+        images: uint8 photographs of the new categories, shape (N, 32, 32, 3).
+        labels: Category index per photograph, or -1 where no label was given.
+        old: The original categories.
+        new: The new categories.
+        recipe: Training settings.
+
+    Returns:
+        A copy of `labels` with every -1 replaced by a predicted new category.
+    """
+    known = labels >= 0
+    x = model.preprocess(images)
+    steps_per_epoch = max(1, int(known.sum()) // recipe.batch)
+    first = add_classes(
+        model,
+        base,
+        images[known],
+        labels[known],
+        old,
+        new,
+        recipe,
+        epochs=max(1, recipe.start_steps // steps_per_epoch),
+    )
+    filled = np.where(known, labels, predict_new(model, first, x, new))
+    second = add_classes(
+        model, base, images, filled, old, new, recipe, epochs=recipe.relabel_epochs
+    )
+    third = consistency_train(model, base, second, x, labels, old, new, recipe)
+    return np.where(known, labels, predict_new(model, third, x, new))
 
 
 def three_level(weights: Weights, scale: float) -> Weights:
@@ -480,20 +683,24 @@ def stand_in_leak(
     model: ModuleType,
     images: np.ndarray,
     labels: np.ndarray,
+    given: np.ndarray,
     held: np.ndarray,
     stand_in_old: tuple[int, ...],
     recipe: Recipe,
 ) -> float:
     """Measure the balancing leak rate on one stand-in problem built from the new categories.
 
-    Called by oracle once per entry of STAND_INS. Trains a network on `stand_in_old` alone,
-    adds the remaining categories with grow, and evaluates on the held-back
-    photographs.
+    Called by oracle once per entry of STAND_INS. Trains a network on `stand_in_old` alone
+    and adds the remaining categories with grow, both on predicted labels. The balance is
+    then found on the photographs whose label was given, which take no part in the stand-in
+    training: measured against predicted labels the added group looks better than it is and
+    the balance comes out at too small an offset.
 
     Args:
         model: The fixed network module.
         images: uint8 photographs of the real new categories, shape (N, 32, 32, 3).
-        labels: Category index of each photograph.
+        labels: Category index of each photograph, predicted where none was given.
+        given: The labels as supplied, -1 where none was given.
         held: Boolean mask of the photographs kept out of all training.
         stand_in_old: Three of the categories that play the "original" group.
         recipe: Training settings.
@@ -504,8 +711,9 @@ def stand_in_leak(
     stand_in_new = tuple(
         int(c) for c in np.unique(labels) if int(c) not in stand_in_old
     )
+    usable = ~held & (given < 0)
     in_old = np.isin(labels, stand_in_old)
-    fit_old, fit_new = in_old & ~held, ~in_old & ~held
+    fit_old, fit_new = in_old & usable, ~in_old & usable
     torch.manual_seed(recipe.seed)
     base = train_from_scratch(
         model, images[fit_old], labels[fit_old], stand_in_old, recipe
@@ -519,19 +727,25 @@ def stand_in_leak(
         stand_in_new,
         recipe,
     )
+    known = given >= 0
     with torch.no_grad():
-        logits = model.forward(grown, model.preprocess(images[held]))
-    return balanced_leak(logits, labels[held], stand_in_old, stand_in_new)
+        logits = model.forward(grown, model.preprocess(images[known]))
+    return balanced_leak(logits, given[known], stand_in_old, stand_in_new)
 
 
-def held_back_mask(labels: np.ndarray, per_class: int, seed: int) -> np.ndarray:
+def held_back_mask(
+    labels: np.ndarray, eligible: np.ndarray, per_class: int, seed: int
+) -> np.ndarray:
     """Choose the photographs that no training run may use.
 
-    Called once by oracle; the same mask serves the real and the stand-in problems.
+    Called once by oracle; the real leak rate is measured on these photographs.
 
     Args:
-        labels: Category index of each photograph.
-        per_class: Number of photographs to hold back from each category.
+        labels: Category index of each photograph (predicted where none was given).
+        eligible: Boolean mask of the photographs that may be held back; the ones with a
+            given label are excluded so that every training run can use them.
+        per_class: Most photographs to hold back from each category; a category with fewer
+            than four times that many eligible photographs gives a quarter of what it has.
         seed: Seed of the random choice.
 
     Returns:
@@ -540,7 +754,9 @@ def held_back_mask(labels: np.ndarray, per_class: int, seed: int) -> np.ndarray:
     rng = np.random.default_rng(seed)
     held = np.zeros(len(labels), dtype=bool)
     for c in np.unique(labels):
-        held[rng.choice(np.flatnonzero(labels == c), per_class, replace=False)] = True
+        members = np.flatnonzero((labels == c) & eligible)
+        count = min(per_class, len(members) // 4)
+        held[rng.choice(members, count, replace=False)] = True
     return held
 
 
@@ -562,18 +778,23 @@ def oracle(context: OracleContext) -> None:
     model = load_model_module(context.app)
     base = model.load_weights(context.app / "base.safetensors")
     data = np.load(context.app / "new_categories.npz")
-    images, labels = data["images"], data["labels"].astype(np.int64)
+    images, given = data["images"], data["labels"].astype(np.int64)
     new = tuple(c for c in range(10) if c not in OLD)
-    held = held_back_mask(labels, recipe.holdback, recipe.seed)
 
     torch.manual_seed(recipe.seed)
+    labels = pseudo_labels(model, base, images, given, OLD, new, recipe)
+    print("photographs labelled", flush=True)
+    held = held_back_mask(labels, given < 0, recipe.holdback, recipe.seed)
+
     grown = grow(model, base, images[~held], labels[~held], OLD, new, recipe)
     model.save_weights(grown, context.out)
     print("uncalibrated weights written", flush=True)
 
     leaks = []
     for stand_in_old in STAND_INS:
-        leaks.append(stand_in_leak(model, images, labels, held, stand_in_old, recipe))
+        leaks.append(
+            stand_in_leak(model, images, labels, given, held, stand_in_old, recipe)
+        )
         print(f"stand-in {stand_in_old}: leak rate {leaks[-1]:.3f}", flush=True)
     with torch.no_grad():
         logits = model.forward(grown, model.preprocess(images[held]))

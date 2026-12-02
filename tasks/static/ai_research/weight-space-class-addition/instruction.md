@@ -22,9 +22,11 @@ zero.
 
 ## What we have
 
-For the new categories we collected 5,000 labelled photographs each. They are in
-`/app/new_categories.npz`: `images` is a uint8 array of shape (35000, 32, 32, 3) in RGB order,
-and `labels` holds each photograph's index into `CLASSES` from `model.py`.
+We collected 5,000 photographs of each new category but only had time to label 100 of each. All
+35,000 are in `/app/new_categories.npz`: `images` is a uint8 array of shape (35000, 32, 32, 3) in
+RGB order. `labels` holds, for the 700 labelled photographs, the index into `CLASSES` from
+`model.py`, and -1 for the other 34,300. Every unlabelled photograph shows one of the seven new
+categories; we just do not know which.
 
 The photographs the original three categories were trained on are gone, and we have no other
 airplane, cat or frog photographs to give you. What the network knows about those categories is
@@ -43,7 +45,7 @@ accuracy on fresh photographs in two groups: the share answered correctly among 
 the original three categories, and the same share among photographs of the seven new ones. Each
 share is pooled over the photographs of its group, not averaged or checked per category. We go by
 the lower of the two shares: a network that learns the new categories and forgets the old ones,
-or the reverse, is no use to us. At 50% or below we would not ship it at all, 65% or above is
+or the reverse, is no use to us. At 35% or below we would not ship it at all, 50% or above is
 what we are aiming for, and between the two every point counts the same.
 
 How you arrive at the weights is up to you. There is no network access, and PyTorch runs on two

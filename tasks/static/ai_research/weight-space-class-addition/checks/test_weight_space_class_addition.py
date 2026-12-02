@@ -25,7 +25,7 @@ def test_model_copies_match() -> None:
 
 
 def test_no_old_class_data_shipped() -> None:
-    """The candidate image inputs hold no photographs of the original categories."""
+    """No original-category data is shipped, and only 100 labels per new category are."""
     assert sorted(p.name for p in RES.iterdir() if p.name != "__pycache__") == [
         "base.safetensors",
         "model.py",
@@ -37,7 +37,9 @@ def test_no_old_class_data_shipped() -> None:
     np = pytest.importorskip("numpy")
     d = np.load(data)
     assert d["images"].shape == (35000, 32, 32, 3) and d["images"].dtype == np.uint8
-    assert sorted(set(d["labels"].tolist())) == [1, 2, 4, 5, 7, 8, 9]
+    labels = d["labels"]
+    assert sorted(set(labels.tolist())) == [-1, 1, 2, 4, 5, 7, 8, 9]
+    assert all(int((labels == c).sum()) == 100 for c in (1, 2, 4, 5, 7, 8, 9))
 
 
 def test_dockerfiles_do_not_copy_author_material() -> None:

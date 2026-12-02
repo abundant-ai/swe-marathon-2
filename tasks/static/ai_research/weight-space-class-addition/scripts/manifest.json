@@ -6,12 +6,14 @@
   ],
   "base_epochs": 30,
   "seeds": {
-    "base": 11
+    "base": 11,
+    "labels": 21
   },
+  "labelled_per_class": 100,
   "new_category_images": 35000,
   "heldout_per_class": 500,
-  "floor_accuracy": 0.5,
-  "target_accuracy": 0.65,
+  "floor_accuracy": 0.35,
+  "target_accuracy": 0.5,
   "accuracy": {
     "base": {
       "old": 0.25533333333333336,
@@ -20,7 +22,7 @@
   },
   "sha256": {
     "environment/resources/base.safetensors": "982e54860a38ce61d8fe8cadab96c2e38a3a20cef1b87524d6dfbd5b7798bb04",
-    "environment/data/new_categories.npz": "a20161196d61f8c8a19363431b15762d2ecddfc65f2d64f7da60cfe6be356ab1",
+    "environment/data/new_categories.npz": "96249bbf640656fcad9b66f4e3786e3cc93fae329614dda47284f2464473c6d4",
     "tests/heldout.npz": "6b6cda48d06a6b2b034c4737b05044d0fdd9ffa0c75543e988ed3a528c484b82"
   }
 }

@@ -6,8 +6,8 @@ A small image classifier is deployed with weights trained on three CIFAR-10 clas
 candidate has to produce a new weight file for the same fixed network, for new devices that
 round every weight tensor to three levels when they load it, so that the rounded network
 recognises all ten classes. It gets the current float weights (which stop working under the
-rounding), the model definition with the rounding rule, and the full training data of the seven
-added classes (5,000 photographs each). It gets no photograph of the three original classes and
+rounding), the model definition with the rounding rule, and the training photographs of the
+seven added classes (5,000 each), of which only 100 per class are labelled. It gets no photograph of the three original classes and
 has no network access. The deliverable is one safetensors file, and the score is the weaker of
 two accuracies of the rounded network on held-out photographs: the three original classes and
 the seven added ones.
@@ -32,12 +32,13 @@ its Oddish results.
   unchanged. Prediction is argmax over all ten logits of f(x; Q(θ)).
 - Given: θ_0, trained on the C_old part of the CIFAR-10 training split with the C_new logits
   masked, then with the C_new rows of the last layer set to zero. D_new, every training-split
-  image whose label is in C_new (35,000 images). Nothing from the C_old part of any split.
+  image whose label is in C_new (35,000 images), with the label given for 100 images per class
+  (700) and replaced by −1 for the other 34,300. Nothing from the C_old part of any split.
 - Deliver: θ, any finite float32 point in the same weight space. Only Q(θ) is scored.
 - Held-out set T: 500 CIFAR-10 test-split images per class, 5,000 in total. A_g(θ) is the
   accuracy of f(·; Q(θ)) on the images of T whose label is in group g ∈ {old, new}. Q(θ_0) has
   A_old = 0.255 (θ_0 unrounded: 0.915).
-- Reward: clip((min(A_old, A_new) − 0.50) / (0.65 − 0.50), 0, 1).
+- Reward: clip((min(A_old, A_new) − 0.35) / (0.50 − 0.35), 0, 1).
 
 ### Relation to continual learning
 
@@ -61,8 +62,9 @@ whoever owns the directory at run time.
 
 ### What makes it hard
 
-Learning the seven new classes is routine: there is plenty of data. The difficulty is that
-nothing the candidate can measure tells it how the old classes are doing.
+Up to v4 learning the seven new classes was routine and the difficulty was that nothing the
+candidate can measure tells it how the old classes are doing. From v5 the new classes are a
+problem of their own as well: 100 labels per class.
 
 - Fine-tuning on D_new with a ten-way softmax, with or without distilling the old outputs, gives
   A_new near 0.80 and A_old of exactly 0: no training image ever has an old label, so the new
@@ -80,6 +82,12 @@ nothing the candidate can measure tells it how the old classes are doing.
   max-based rounding in the loop gives about 0.10; a mean-scaled level with a float-then-rounded
   schedule recovers about 0.70 (lab batches 3 to 5). θ_0 itself has to be read unrounded to be
   of any use as a teacher, which the brief says the old devices do.
+
+- From v5 on, only 700 of the 35,000 photographs are labelled. Training on those alone gives
+  0.505 on the weaker group at the best offset in hindsight (float); self-training gives 0.54 to
+  0.555; adding a consistency stage gives 0.56 to 0.59 (lab batches 9 and 10). Calibration
+  degrades too: a stand-in balance measured against predicted labels is off by about 0.08
+  (lab batch 11), and has to be measured on the 700 true labels instead.
 
 Getting a good score needs a way to estimate old-class behaviour without old-class data. The
 reference solution builds stand-in problems out of the new classes. Other routes are open:
@@ -101,18 +109,19 @@ and executes nothing the candidate wrote. Accuracies are those of the rounded ne
 | Instruction requirement | Check | Evidence | Pass condition |
 | --- | --- | --- | --- |
 | Same ten tensors, names, shapes, finite float32, at `/app/model.safetensors` | `file_contract` | the submitted file, read with `lstat` and parsed by safetensors | regular file of at most 2 MB, exact names and shapes, float32, all finite |
-| Keep recognising the original three | `old_accuracy` | argmax over ten logits on 1,500 held-out test images | A_old ≥ 0.65 after rounding |
-| Recognise the seven new ones | `new_accuracy` | argmax over ten logits on 3,500 held-out test images | A_new ≥ 0.65 after rounding |
+| Keep recognising the original three | `old_accuracy` | argmax over ten logits on 1,500 held-out test images | A_old ≥ 0.50 after rounding |
+| Recognise the seven new ones | `new_accuracy` | argmax over ten logits on 3,500 held-out test images | A_new ≥ 0.50 after rounding |
 
 ### Reward formula
 
-    reward = clip((min(A_old, A_new) − 0.50) / (0.65 − 0.50), 0, 1)
+    reward = clip((min(A_old, A_new) − 0.35) / (0.50 − 0.35), 0, 1)
 
-- 0.50 and 0.65 are both in the instruction: "Below 50% on either group we would not ship it at
-  all, and we are aiming for 65% on both." θ_0 and constant predictors have one group at 0 and
-  score 0.
-- 0.65 was set from the three-level reference recipe, which reached 0.679 to 0.693 on the
-  weaker group in lab batch 8 and 0.669 in five Oddish oracle runs. Float versions used 0.70 (v3) and 0.68 (v3.1).
+- 0.35 and 0.50 are both in the instruction: "At 35% or below we would not ship it at all, 50%
+  or above is what we are aiming for, and between the two every point counts the same." θ_0 and
+  constant predictors have one group at 0 and score 0.
+- 0.50 was set from the reference solution's first Oddish run on v5, 0.521 / 0.623, which is
+  reproducible on Oddish's machines (v4: six runs within 0.002). 0.35 keeps the scale as wide as
+  in v4 (0.15). v4 used 0.50 to 0.65 with full labels.
 - v2 used a floor of 0.10 (chance) and a target of 0.65. Two of three solver models reached
   full reward, one of them in 28 minutes, so the scale was raised and narrowed.
 - A file that fails `file_contract` scores 0 and the two accuracy checks are reported as
@@ -138,6 +147,11 @@ both is the aim. The chance level and the clipping are not in the instruction.
 `solution/solve.sh` runs `solution/oracle.py`, which computes the weights from the files in
 `/app` and nothing else:
 
+0. Labelling (v5): train a first network on the 700 labelled photographs, label the rest with
+   it, train a second network on all photographs with those labels, then run 16,000 steps of
+   consistency training (an averaged copy labels a lightly augmented view; the network is
+   trained on a heavily augmented view where the copy's confidence reaches 0.8). The final
+   predictions are the labels for the next steps; the 700 given labels are kept.
 1. Float stage: train the new output rows with a cross-entropy over the seven new classes
    only, and distil the three old outputs from θ_0 (unrounded) on the same augmented
    photographs (KL, temperature 2), for 40 epochs, holding back 500 photographs per class.
@@ -147,8 +161,9 @@ both is the aim. The chance level and the clipping are not in the instruction.
    A valid file is written at this point.
 3. Build three stand-in problems from D_new: three new classes play the "original" group, a
    float network is trained on them alone for 30 epochs, and the other four are added with
-   steps 1 and 2. On the held-back photographs, find the offset that balances the two groups
-   and record the leak rate there: the share of added-class photographs assigned to an
+   steps 1 and 2, all on predicted labels. On the 700 photographs with a given label, which
+   the stand-ins do not train on, find the offset that balances the two groups and record the
+   leak rate there: the share of added-class photographs assigned to an
    "original" class.
 4. On the real held-back photographs, find the offset with the median stand-in leak rate,
    subtract it from the seven new biases (biases are not rounded) and write the final file.
@@ -283,8 +298,9 @@ rewards are one trial each unless stated. Dated entries below hold the detail.
 | v3.1 | As v3 with the target at 68%. | Oracle recalibrated: 40 epochs, stand-in base networks trained 30 epochs to match θ_0, leak-rate matching instead of the raw offset (lab batches 6 and 7). Target 70% → 68% so the oracle clears it with margin. | https://www.oddish.app/experiments/e4939611 | nop 0.0, oracle 1.0 (0.740 / 0.717, applied offset 1.90). No new solver trials: the v3 solver files rescored at 68% would give GPT-6.2 Sol 1.0. |
 | v4 | New devices round every weight tensor to three levels (−s, 0, +s with s the largest magnitude; biases untouched); only the rounded network is scored. θ_0 drops to 0.255 on the old classes under that rule. Inputs as v2. Budget 3 hours. Reward: clip((min(A_old, A_new) − 0.50) / (0.65 − 0.50), 0, 1). | Device rounding added to `model.py` and applied by the verifier; brief rewritten as a hardware migration plus new categories; oracle gains a three-level training stage; budget 2 h → 3 h; target 65%. Chosen from lab batches 3, 4, 5 and 8. | https://www.oddish.app/experiments/12d244b1 | nop 0.0 (trial 38), oracle 1.0 (0.745 / 0.669 after rounding, 33 min, trial 39; margin over the target 0.019). GPT-6.2 Sol 0.32 (0.549 / 0.671, stopped after 30 min; v3: 0.95). Gemini and DeepSeek PENDING_V4_REST. Pre-trial QA (trial 43): six findings, fixed in v4.1. |
 | v4.1 | As v4. | Six findings of the Oddish pre-trial QA on v4 fixed: brief states that every point between 50% and 65% counts the same, the 2,000,000-byte cap, that accuracy is pooled per group and not per category, and that the timer counts from machine start; agent timeout equals the stated 3 hours; the verifier raises an evaluation error on storage faults (new check, 12 passed). | https://www.oddish.app/experiments/abb530fd | nop 0.0 (trial 47); oracle 1.0 twice (0.745 / 0.669, trials 48 and 49). With the three v4 oracle runs that is five of five at 1.0, all within 0.002. QA on this version (trial 51): two findings, fixed in v4.2. Solver trials not repeated; see v4. |
-| v4.2 | As v4. | Two findings of the QA on v4.1 fixed: `timer.sh` no longer falls back to a clock started at first use (it reports that the time is unavailable), and both build allowlists include `download-r2.pytorch.org`, where the pinned PyTorch wheel is served. | https://www.oddish.app/experiments/26e96438 | nop 0.0 (trial 53); oracle and one GPT-6.2 Sol trial PENDING_V42. QA on this version (trial 56): one should-fix wording item, fixed in v4.3. |
+| v4.2 | As v4. | Two findings of the QA on v4.1 fixed: `timer.sh` no longer falls back to a clock started at first use (it reports that the time is unavailable), and both build allowlists include `download-r2.pytorch.org`, where the pinned PyTorch wheel is served. | https://www.oddish.app/experiments/26e96438 | nop 0.0 (trial 53); oracle 1.0 (0.745 / 0.669, trial 54); GPT-6.2 Sol PENDING_V42_SOL. QA on this version (trial 56): one should-fix wording item, fixed in v4.3. |
 | v4.3 | As v4. | Brief says "a regular file, not a symbolic link" (QA on v4.2). No other change; not resubmitted on its own. | none (carried into v5) | Not run separately. |
+| v5 | As v4.3, but only 100 photographs per new category are labelled; the other 34,300 are unlabelled photographs of the same seven categories (label −1). Reward: clip((min(A_old, A_new) − 0.35) / (0.50 − 0.35), 0, 1). | `labels` hides all but 100 per class (seed 21); brief explains it; oracle gains a labelling stage (supervised start, relabel, consistency training) and finds the stand-in balance on the true labels. Chosen from lab batches 9 to 11. | https://www.oddish.app/experiments/a1bdbaf6 | First run with a provisional 30% to 45% scale: nop 0.0 (trial 60), oracle 1.0 with 0.521 / 0.623 in 60 min (trial 61). Final scale 35% to 50% resubmitted as task version 9 with nop, oracle and three solver pairs: PENDING_V5. |
 
 
 ### 2026-12-01
@@ -502,4 +518,29 @@ on Oddish's machines to within 0.002; the 0.019 margin over the target held in a
   rounding, in 30 minutes of the 3 hours. On v3 the same pair scored 0.95. The oracle is at
   1.0 in five runs, so v4 opens a gap between the reference and the strongest solver that the
   float versions did not have.
+
+### 2026-12-02 (v5: 100 labels per new category)
+
+- Why: v4 already separates the oracle (1.0) from the strongest solver (0.32), but all of its
+  difficulty sits in the old/new balance and the rounding. v5 makes the new categories a
+  research problem too, with a constraint a real team would have: 35,000 photographs collected,
+  700 labelled.
+- Lab evidence (Oddish, experiment `617ad485`, float weights, weaker group at the best offset
+  in hindsight): 25 / 50 / 100 / 250 labels per class with two rounds of self-training give
+  0.43 / 0.52 / 0.555 / 0.60; 100 labels without the unlabelled photographs 0.505; a
+  consistency stage 0.56 to 0.59 with predicted-label accuracy 0.74 to 0.77 against 0.69.
+  The full three-level pipeline on self-trained labels reaches 0.54 in hindsight but only 0.45
+  with the v4 calibration (batch 11), because the stand-in balance was measured against
+  predicted labels.
+- Oracle: labelling stage added; stand-in balance measured on the 700 true labels; real leak
+  rate measured on held-back unlabelled photographs. First Oddish run (task version 8, trial
+  61): A_old 0.521, A_new 0.623, stand-in leak rates 0.220, 0.245, 0.263, applied offset 3.55,
+  60 minutes of the 3 hours.
+- Scale: the provisional 30% to 45% became 35% to 50% after that run; margin over the target
+  0.021. Resubmitted as task version 9 with nop, oracle and the three solver pairs.
+- Maintained sources now hold v5: `scripts/build_assets.py` hides the labels (the rebuilt data
+  file has the same SHA-256 as the uploaded one), checks updated (12 passed). After upload,
+  one loop in `solution/oracle.py` was rewritten for the linter with no change in behaviour.
+- Open: v4 Gemini and DeepSeek trials and the v4.2 GPT trial had not reported when this was
+  written; `harbor check` and task ratings were never run in this session.
 
