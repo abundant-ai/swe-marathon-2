@@ -83,8 +83,8 @@ CONFIG_KEYS = {
     "test_per_class",
 }
 # The released problem, as the instruction describes it: the harness
-# defaults (the paper's constants with 20 epochs per increment), scored from the ninth increment (index 8) on 50 withheld test
-# images per class. A configuration that differs is refused.
+# defaults (the paper's constants with 3 epochs per increment), scored from
+# the ninth increment (index 8) on 50 withheld test images per class. A configuration that differs is refused.
 RELEASE_LATE_START = 8
 RELEASE_TEST_PER_CLASS = 50
 VOCABULARY_SOURCE = TASK_ROOT / "checks" / "test_solver_visible.py"

@@ -1,6 +1,7 @@
 """The base deep-learning system and its variants from the paper."""
 
 import copy
+import math
 from dataclasses import dataclass
 
 import torch
@@ -17,7 +18,8 @@ class SgdConfig:
     """Hyperparameters of the base system and its variants.
 
     The defaults are the paper's base system. Step-size milestones are
-    fractions of an increment, so they scale with its length.
+    fractions of an increment, so they scale with its length; see
+    :func:`step_size_at`.
 
     Attributes:
         step_size: Step size at the start of each increment.
@@ -52,8 +54,32 @@ class SgdConfig:
     utility_decay: float = 0.99
 
 
+def drop_epoch(fraction: float, epochs_per_increment: int) -> int:
+    """Return the first epoch at which a step-size milestone is in effect.
+
+    Args:
+        fraction: Position of the milestone within an increment, in [0, 1].
+        epochs_per_increment: Length of an increment in epochs.
+
+    Returns:
+        ``ceil(fraction * epochs_per_increment)``, with the product rounded
+        to nine decimals first so that 0.3 * 200 is 60 and not just above it.
+    """
+    return math.ceil(round(fraction * epochs_per_increment, 9))
+
+
 def step_size_at(config: SgdConfig, epoch: int, epochs_per_increment: int) -> float:
     """Return the step size for an epoch of an increment.
+
+    The step size is constant within an epoch. A milestone at fraction ``f``
+    of an increment of ``E`` epochs takes effect at the first epoch that
+    starts at or after ``f * E``, which is epoch ``ceil(f * E)``. A milestone
+    whose epoch is ``E`` or later falls after the increment and never applies.
+
+    With the defaults the paper's 200 epochs drop at epochs 60, 120 and 160.
+    The task's 3 epochs drop at epochs 1 and 2: the step size is 0.1, 0.02
+    and 0.004 for the three epochs, and the third drop, at 80%, would fall at
+    epoch 3 and is not reached.
 
     Args:
         config: Supplies the initial step size, the factor and the milestones.
@@ -62,14 +88,12 @@ def step_size_at(config: SgdConfig, epoch: int, epochs_per_increment: int) -> fl
 
     Returns:
         The initial step size multiplied by the decay factor once for every
-        milestone the epoch has reached. With the defaults and 20 epochs
-        this is 0.1, then 0.02 from epoch 6, 0.004 from 12 and 0.0008 from 16.
-        With the paper's 200 epochs the drops are at 60, 120 and 160.
+        milestone in effect at ``epoch``.
     """
     reached = sum(
         1
         for fraction in config.milestones
-        if epoch >= round(fraction * epochs_per_increment)
+        if epoch >= drop_epoch(fraction, epochs_per_increment)
     )
     return config.step_size * config.decay_factor**reached
 

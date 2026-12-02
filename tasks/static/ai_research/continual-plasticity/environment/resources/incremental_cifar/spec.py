@@ -8,7 +8,7 @@ class ProblemSpec:
     """Fixed quantities of one class-incremental run.
 
     The defaults are the paper's experiment with one change: an increment
-    lasts 20 epochs, where the paper trains 200. ``TASK_SPEC`` holds these
+    lasts 3 epochs, where the paper trains 200. ``TASK_SPEC`` holds these
     defaults and ``PAPER_SPEC`` the paper's length. Other variants, built
     with ``dataclasses.replace``, are different problems and their numbers
     are not comparable with full runs.
@@ -34,7 +34,7 @@ class ProblemSpec:
     num_classes: int = 100
     initial_classes: int = 5
     classes_per_increment: int = 5
-    epochs_per_increment: int = 20
+    epochs_per_increment: int = 3
     batch_size: int = 90
     eval_batch_size: int = 100
     train_per_class: int = 450
@@ -87,7 +87,7 @@ class ProblemSpec:
 
 
 TASK_SPEC = ProblemSpec()
-"""The problem every command runs by default: 20 epochs per increment."""
+"""The problem every command runs by default: 3 epochs per increment."""
 
 PAPER_SPEC = replace(TASK_SPEC, epochs_per_increment=200)
 """The paper's original length, 200 epochs per increment."""

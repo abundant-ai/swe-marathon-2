@@ -9,7 +9,7 @@ class ReplacementSettings:
 
     The defaults are the paper's class-incremental CIFAR-100 setting, which
     the paper chose for increments of 200 epochs. They are used unchanged
-    for the task's 20-epoch increments.
+    for the task's 3-epoch increments.
 
     Attributes:
         replacement_rate: Fraction of a layer's units replaced per training

@@ -48,7 +48,7 @@ def full_length_epochs() -> int:
     """Return the task's epochs per increment, the harness default.
 
     Returns:
-        ``TASK_SPEC.epochs_per_increment``: 20, where the paper trains 200.
+        ``TASK_SPEC.epochs_per_increment``: 3, where the paper trains 200.
     """
     from incremental_cifar.spec import TASK_SPEC
 

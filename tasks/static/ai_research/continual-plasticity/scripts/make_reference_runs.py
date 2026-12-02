@@ -21,7 +21,7 @@ run-to-run variance pooled within seeds. The time limit is 1.5 times the
 slowest ``base`` run, by the sum of its per-increment seconds, times 1.10 for
 variation between machines and between runs.
 
-The problem is the harness default, ``TASK_SPEC``: 20 epochs per increment,
+The problem is the harness default, ``TASK_SPEC``: 3 epochs per increment,
 where the paper trains 200. The supplied systems keep the paper's
 hyperparameters, which were tuned for the long run.
 
@@ -496,7 +496,7 @@ def foreign_outputs(jobs: Sequence[Job], spec: "ProblemSpec") -> list[Path]:
 
     Called by :func:`main` before any run starts. A job's output that exists
     and records another seed or another problem belongs to a different
-    campaign, possibly hundreds of GPU-hours of it, so it is never
+    campaign, GPU-hours of it, so it is never
     overwritten. A partial file of the same seed and problem is this
     campaign's own interrupted run and may be redone.
 

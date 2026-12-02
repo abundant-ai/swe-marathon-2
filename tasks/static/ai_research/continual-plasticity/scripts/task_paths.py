@@ -26,7 +26,7 @@ PUBLIC_SEEDS = (0, 1, 2, 3, 4)
 # command, the reference runs and the grader read; the packager compares it
 # with this number so that the instruction and the harness cannot drift
 # apart. The paper trains 200 epochs per increment (``PAPER_SPEC``).
-RELEASE_EPOCHS_PER_INCREMENT = 20
+RELEASE_EPOCHS_PER_INCREMENT = 3
 
 
 @dataclass(frozen=True)
