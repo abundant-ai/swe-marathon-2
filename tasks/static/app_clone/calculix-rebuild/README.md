@@ -367,7 +367,12 @@ Asked for full fidelity beyond swe-marathon v1. Changes, each validated with con
 | v3 | 16 criteria, shots judged | 0.842 / 0.775 / 0.883 | 0.333 | - | 0.000 |
 | v4 | 17, `/cua/bin/at`, view split | 0.937 / 1.000 / 0.944 | (API timeout) | **0.556** | 0.000 |
 | v5 | 22 | 2 of 3 lost to `<invoke>` sessions | **0.301** | **0.609** | 0.000 |
-| v6 | 22, retries and format rule | **1.000** (run 1; runs 2-3 below) | - | - | - |
+| v6 | 22, retries and format rule | **1.000 / 0.962 / 0.974** | - | - | - |
+
+The v6 misses were the procedure or the agent, not cgx: `dataset_sequence` compared the frame number
+of a sequence that animates from the moment it is typed (now it compares the title's dataset range,
+frame count and legend, with a shot after Steps, Time and the stop), and an Enquire menu pick in
+the reference landed on another entry.
 
 What the reference runs taught (each judged right from the shots): GLUT menus need one shot per
 program; 14 steps in one criterion get skipped; free-hand picks land apart (53 vs 70 nodes); `enq
@@ -642,6 +647,13 @@ What it shows:
   (see CUA controls) were not part of its score.
 - CUA (0.868) is far above `gui` (0.032). The GUI works for a user but does not reproduce the
   gold's pixels; the two checks measure different things, as designed.
+
+**v22** (2026-12-02, the 22-criterion CUA; oracle trial 130, do-nothing 132): oracle **0.9821**
+(deterministic 1.0000 on all 17 families, CUA 0.9103; verifier 10,739 s), do-nothing **0.0**. The
+two CUA misses: `dataset_sequence` (the frame-number comparison fixed above) and `sweep_body`, where
+the agent's typing never reached the reference in three instances (no mesh, no counts). The agent is
+now told to type through `/cua/bin/at`, which puts the pointer in the drawing area first, and to
+check the terminal. v23 carries both fixes.
 
 ## What the copy and library screening can and cannot catch
 
