@@ -25,7 +25,7 @@ def test_model_copies_match() -> None:
 
 
 def test_no_old_class_data_shipped() -> None:
-    """No original-category data is shipped, and only 100 labels per new category are."""
+    """No original-category data is shipped, and only 700 labels are."""
     assert sorted(p.name for p in RES.iterdir() if p.name != "__pycache__") == [
         "base.safetensors",
         "model.py",
@@ -39,7 +39,7 @@ def test_no_old_class_data_shipped() -> None:
     assert d["images"].shape == (35000, 32, 32, 3) and d["images"].dtype == np.uint8
     labels = d["labels"]
     assert sorted(set(labels.tolist())) == [-1, 1, 2, 4, 5, 7, 8, 9]
-    assert all(int((labels == c).sum()) == 100 for c in (1, 2, 4, 5, 7, 8, 9))
+    assert int((labels >= 0).sum()) == 700 and int((labels == -1).sum()) == 34300
 
 
 def test_dockerfiles_do_not_copy_author_material() -> None:

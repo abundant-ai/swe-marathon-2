@@ -1,4 +1,4 @@
-# Teach a deployed image classifier seven new classes, with three-level weights and few labels
+# Teach a deployed image classifier seven new classes, with three-level weights and few, partly wrong labels
 
 You are writing a new weight file for a small convolutional network that sorts 32 x 32 colour
 photographs into ten classes. The network already recognises three of them: airplane, cat and
@@ -7,7 +7,8 @@ truck) and keep recognising the first three. Three things make this hard:
 
 - You have no photograph of an airplane, a cat or a frog. What the network knows about them is in
   its current weights and nowhere else.
-- Of the 35,000 photographs of the seven new classes, only 700 are labelled.
+- Of the 35,000 photographs of the seven new classes, only 700 are labelled, and about one in
+  five of those labels is wrong.
 - The devices that will run your file keep three levels per weight. They round your weights
   before using them, and the current weights do not survive that rounding.
 
@@ -43,9 +44,11 @@ is scored.
   photographs of those three classes correctly. After rounding (`predict`) they classify 25.5%.
   Their output rows for the seven new classes are zero.
 - `new_categories.npz`: 5,000 photographs of each of the seven new classes. `images` is a uint8
-  array of shape (35000, 32, 32, 3), RGB. `labels` is an int64 array of shape (35000,): the class
-  index for 100 photographs of each new class (700 in all), and -1 for the other 34,300. Every
-  unlabelled photograph shows one of the seven new classes.
+  array of shape (35000, 32, 32, 3), RGB. `labels` is an int64 array of shape (35000,): a class
+  index for 700 photographs, 100 taken from each new class, and -1 for the other 34,300. The
+  labelling was done in a hurry: 20 of the 100 labels from each class are wrong and name another
+  of the seven new classes instead. Nothing marks which ones. Every photograph in the file, labelled
+  or not, shows one of the seven new classes.
 - `timer.sh`: `bash /app/timer.sh` prints the time left. It counts from when the machine started,
   so it can show a little less than you really have and never more.
 
@@ -86,4 +89,4 @@ between 0.35 (scores 0) and 0.50 (scores 1):
 
 A network that learns the new classes and forgets the old ones, or the reverse, scores 0. So do
 the current weights: after rounding, `A_new` is 0. Our reference solution, built from the files
-above within the time limit, reaches 0.52 on the lower of the two.
+above within the time limit, reaches 0.53 on the lower of the two.

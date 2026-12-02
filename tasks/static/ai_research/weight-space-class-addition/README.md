@@ -4,17 +4,18 @@ Author notes. Candidates see `instruction.md` and the files the agent image puts
 
 Write the weights of a small CNN (three convolutions, a global average pool and two dense
 layers) so that it keeps three CIFAR-10 classes whose data is gone and learns seven more from
-100 labels each, for devices that round every weight tensor to three levels. It is scored by
+100 labels each, a fifth of them wrong, for devices that round every weight tensor to three
+levels. It is scored by
 the lower of two accuracies on 5,000 CIFAR-10 test images.
 
 | | |
 | --- | --- |
 | Network | small CNN: conv5x5(3->16, pad 2) relu maxpool2, conv5x5(16->32, pad 2) relu maxpool2, conv3x3(32->64, pad 1) relu, global average pool, fc 64->64 relu, fc 64->10 |
 | Weights | 37,354, rounded per tensor to −s, 0, +s on the device (biases kept) |
-| Given | current weights (airplane, cat, frog); 35,000 photographs of the seven new classes, 700 labelled |
+| Given | current weights (airplane, cat, frog); 35,000 photographs of the seven new classes, 700 labelled, 140 of those labels wrong |
 | Metric | min(A_old, A_new), accuracy after rounding, pooled per group |
 | Scores 0 | 0.35 (the current weights: A_new = 0) |
-| Scores 1 | 0.50 (reference solution: 0.521 / 0.623) |
+| Scores 1 | 0.50 (reference solution in the lab: 0.527 / 0.574) |
 | Agent time | 3 hours, 2 CPUs, no network |
 | Trials | one per agent so far; see the version summary |
 
@@ -48,8 +49,9 @@ its Oddish results.
   unchanged. Prediction is argmax over all ten logits of f(x; Q(θ)).
 - Given: θ_0, trained on the C_old part of the CIFAR-10 training split with the C_new logits
   masked, then with the C_new rows of the last layer set to zero. D_new, every training-split
-  image whose label is in C_new (35,000 images), with the label given for 100 images per class
-  (700) and replaced by −1 for the other 34,300. Nothing from the C_old part of any split.
+  image whose label is in C_new (35,000 images), with a label given for 100 images per class
+  (700) and replaced by −1 for the other 34,300. From v6, 20 of the 100 given labels of each
+  class are replaced by another class of C_new, drawn uniformly. Nothing from the C_old part of any split.
 - Deliver: θ, any finite float32 point in the same weight space. Only Q(θ) is scored.
 - Held-out set T: 500 CIFAR-10 test-split images per class, 5,000 in total. A_g(θ) is the
   accuracy of f(·; Q(θ)) on the images of T whose label is in group g ∈ {old, new}. Q(θ_0) has
@@ -104,6 +106,11 @@ problem of their own as well: 100 labels per class.
   0.555; adding a consistency stage gives 0.56 to 0.59 (lab batches 9 and 10). Calibration
   degrades too: a stand-in balance measured against predicted labels is off by about 0.08
   (lab batch 11), and has to be measured on the 700 true labels instead.
+
+- From v6 on, 140 of the 700 labels are wrong. The v5 reference recipe run on them falls from
+  0.521 to 0.469 on the weaker group, and its calibration, which trusts those labels, moves
+  the wrong way. Cross-checking the labels and setting aside the least supported fifth brings
+  it back to 0.527 (lab batch 12).
 
 Getting a good score needs a way to estimate old-class behaviour without old-class data. The
 reference solution builds stand-in problems out of the new classes. Other routes are open:
@@ -164,6 +171,10 @@ which gave the two anchors and said every point between them counts the same.
 `solution/solve.sh` runs `solution/oracle.py`, which computes the weights from the files in
 `/app` and nothing else:
 
+00. Label check (v6): split the labelled photographs in two halves; a labelling network
+   (step 0, 6,000 consistency steps) trained with one half's labels scores the other half; in
+   each class the fifth of the labels with the least support is set aside and treated as
+   unlabelled in every later step, including the calibration.
 0. Labelling (v5): train a first network on the 700 labelled photographs, label the rest with
    it, train a second network on all photographs with those labels, then run 16,000 steps of
    consistency training (an averaged copy labels a lightly augmented view; the network is
@@ -313,8 +324,8 @@ v3 `ecb981ee`, v3.1 `4c0ceb6b`, v4 `1a2c8ed5`, v4.1 `d443a13a`, v4.2 `8efad401`,
 v4.3 `5dcd3f80`.
 
 Solver rewards across versions (GPT-6.2 Sol / Gemini 4 Neon / DeepSeek v4.1 Flash; oracle in
-brackets): v2 1.0 / 1.0 / 0.0 [1.0]; v3 0.95 / 0.83 / 0.0 [0.88]; v4 0.32 / pending / pending
-[1.0]; v5 1.0 / pending / pending [1.0 in two runs].
+brackets): v2 1.0 / 1.0 / 0.0 [1.0]; v3 0.95 / 0.83 / 0.0 [0.88]; v4 0.32 / 1.0 / 0.0
+[1.0]; v5 1.0 / pending / pending [1.0 in two runs]; v6 pending.
 
 | Version | Task Definition | Key Changes | Experiment Link | QA Results |
 | --- | --- | --- | --- | --- |
@@ -322,12 +333,13 @@ brackets): v2 1.0 / 1.0 / 0.0 [1.0]; v3 0.95 / 0.83 / 0.0 [0.88]; v4 0.32 / pend
 | v2 | Same network and deliverable. Inputs are all 35,000 training photographs of the seven new classes and none of the old ones. Reward: clip((min(A_old, A_new) − 0.10) / (0.65 − 0.10), 0, 1); the 65% aim is in the brief. | New-class data shipped, old-class data withheld; oracle computes weights from `/app`; single chance floor and stated target; writable `/app`; verifier leaves no reward on grader faults. | https://www.oddish.app/experiments/a2cb0364 | nop 0.0, oracle 1.0 (0.708 / 0.704). GPT-6.2 Sol 1.0 in 28 min (0.717 / 0.676): too easy at the top. Pre-trial QA: one should-fix finding (symlink rejection undisclosed), fixed in the brief afterwards. Gemini 4 Neon 1.0 (0.652 / 0.716, full 2 hours). DeepSeek 0.0 (0.000 / 0.823, the ten-way softmax trap). Oddish verdict field: done. |
 | v3 | As v2. Reward: clip((min(A_old, A_new) − 0.50) / (0.70 − 0.50), 0, 1); the brief states both numbers. | Oracle trains 60 epochs instead of 20 (chosen from lab batches 1 and 2 on Oddish); floor raised from chance to 50%, target from 65% to 70%; brief says the file must be a regular file (v2 QA finding). | https://www.oddish.app/experiments/f2875a4a (method lab: https://www.oddish.app/experiments/617ad485) | nop 0.0. **Oracle 0.88, not 1.0** (0.801 / 0.676): the stand-in offset overshot (2.55 applied, about 2.0 needed), so v3 as submitted does not meet its own target. Solver trials were already running; GPT-6.2 Sol 0.95 (0.691 / 0.732, 50 min), which beat the oracle; Gemini 4 Neon 0.83 (0.665 / 0.765); DeepSeek 0.0 (0.307 / 0.515). Pre-trial QA (trial 32): no failed checks. |
 | v3.1 | As v3 with the target at 68%. | Oracle recalibrated: 40 epochs, stand-in base networks trained 30 epochs to match θ_0, leak-rate matching instead of the raw offset (lab batches 6 and 7). Target 70% → 68% so the oracle clears it with margin. | https://www.oddish.app/experiments/e4939611 | nop 0.0, oracle 1.0 (0.740 / 0.717, applied offset 1.90). No new solver trials: the v3 solver files rescored at 68% would give GPT-6.2 Sol 1.0. |
-| v4 | New devices round every weight tensor to three levels (−s, 0, +s with s the largest magnitude; biases untouched); only the rounded network is scored. θ_0 drops to 0.255 on the old classes under that rule. Inputs as v2. Budget 3 hours. Reward: clip((min(A_old, A_new) − 0.50) / (0.65 − 0.50), 0, 1). | Device rounding added to `model.py` and applied by the verifier; brief rewritten as a hardware migration plus new categories; oracle gains a three-level training stage; budget 2 h → 3 h; target 65%. Chosen from lab batches 3, 4, 5 and 8. | https://www.oddish.app/experiments/12d244b1 | nop 0.0 (trial 38), oracle 1.0 (0.745 / 0.669 after rounding, 33 min, trial 39; margin over the target 0.019). GPT-6.2 Sol 0.32 (0.549 / 0.671, stopped after 30 min; v3: 0.95). Gemini and DeepSeek PENDING_V4_REST. Pre-trial QA (trial 43): six findings, fixed in v4.1. |
+| v4 | New devices round every weight tensor to three levels (−s, 0, +s with s the largest magnitude; biases untouched); only the rounded network is scored. θ_0 drops to 0.255 on the old classes under that rule. Inputs as v2. Budget 3 hours. Reward: clip((min(A_old, A_new) − 0.50) / (0.65 − 0.50), 0, 1). | Device rounding added to `model.py` and applied by the verifier; brief rewritten as a hardware migration plus new categories; oracle gains a three-level training stage; budget 2 h → 3 h; target 65%. Chosen from lab batches 3, 4, 5 and 8. | https://www.oddish.app/experiments/12d244b1 | nop 0.0 (trial 38), oracle 1.0 (0.745 / 0.669 after rounding, 33 min, trial 39; margin over the target 0.019). GPT-6.2 Sol 0.32 (0.549 / 0.671, stopped after 30 min; v3: 0.95). Gemini 4 Neon 1.0 (0.675 / 0.687, used the full 3 hours, second attempt after a worker stall). DeepSeek 0.0 (0.499 / 0.550, third attempt). Pre-trial QA (trial 43): six findings, fixed in v4.1. |
 | v4.1 | As v4. | Six findings of the Oddish pre-trial QA on v4 fixed: brief states that every point between 50% and 65% counts the same, the 2,000,000-byte cap, that accuracy is pooled per group and not per category, and that the timer counts from machine start; agent timeout equals the stated 3 hours; the verifier raises an evaluation error on storage faults (new check, 12 passed). | https://www.oddish.app/experiments/abb530fd | nop 0.0 (trial 47); oracle 1.0 twice (0.745 / 0.669, trials 48 and 49). With the three v4 oracle runs that is five of five at 1.0, all within 0.002. QA on this version (trial 51): two findings, fixed in v4.2. Solver trials not repeated; see v4. |
 | v4.2 | As v4. | Two findings of the QA on v4.1 fixed: `timer.sh` no longer falls back to a clock started at first use (it reports that the time is unavailable), and both build allowlists include `download-r2.pytorch.org`, where the pinned PyTorch wheel is served. | https://www.oddish.app/experiments/26e96438 | nop 0.0 (trial 53); oracle 1.0 (0.745 / 0.669, trial 54); GPT-6.2 Sol PENDING_V42_SOL. QA on this version (trial 56): one should-fix wording item, fixed in v4.3. |
 | v4.3 | As v4. | Brief says "a regular file, not a symbolic link" (QA on v4.2). No other change; not resubmitted on its own. | none (carried into v5) | Not run separately. |
 | v5 | As v4.3, but only 100 photographs per new category are labelled; the other 34,300 are unlabelled photographs of the same seven categories (label −1). Reward: clip((min(A_old, A_new) − 0.35) / (0.50 − 0.35), 0, 1). | `labels` hides all but 100 per class (seed 21); brief explains it; oracle gains a labelling stage (supervised start, relabel, consistency training) and finds the stand-in balance on the true labels. Chosen from lab batches 9 to 11. | https://www.oddish.app/experiments/a1bdbaf6 | First run with a provisional 30% to 45% scale: nop 0.0 (trial 60), oracle 1.0 with 0.521 / 0.623 in 60 min (trial 61). Final scale 35% to 50% (task version 9): nop 0.0 (trial 63), oracle 1.0 again with 0.521 / 0.623 (trial 64, 64 min). Pre-trial QA on this version (trial 68): no findings. GPT-6.2 Sol 1.0 (0.545 / 0.598, 58 min), above the oracle's 0.521: the 50% target is too low. Gemini and DeepSeek PENDING_V5_REST. |
 | v5.1 | As v5. | Task description rewritten in the WeightBench style at the user's request: second person, sections for the network, the rounding, inputs, rules, submission and scoring; the reward formula, the held-out set (500 CIFAR-10 test images per class) and the reference level (0.52) are stated. No change to data, verifier or oracle. | none yet (first run with this text will be v6) | Not run. |
+| v6 | As v5.1, but 20 of the 100 labels given for each new class are wrong (they name another new class; nothing marks them). Same scale: clip((min(A_old, A_new) − 0.35) / (0.50 − 0.35), 0, 1). | Build script corrupts the labels (seed 31); the description says so; oracle gains a label check that cross-scores the two halves of the labels and sets aside the least supported 20% per class. Chosen from lab batch 12. First version run with the WeightBench-style description. | https://www.oddish.app/experiments/d34354d3 | Lab (Oddish, batch 12): oracle 0.527 / 0.574; without the label check 0.584 / 0.469. Task trials (version 10): nop, oracle and three solver pairs PENDING_V6. |
 
 
 ### 2026-12-01
@@ -608,4 +620,33 @@ on Oddish's machines to within 0.002; the 0.019 margin over the target held in a
   (0.521 / 0.623), which means its calibration leaves about 0.03 to 0.04 on the table.
 - Consequence for v6: the reference has to be better calibrated before the target is set, and
   the target should sit near the balanced level, not at the first oracle run minus a margin.
+
+### 2026-12-02 (v4 solver trials closed; v6: one label in five is wrong)
+
+- v4 closed: Gemini 4 Neon 1.0 (A_old 0.675, A_new 0.687, trial 41, full 3 hours), DeepSeek
+  0.0 (0.499 / 0.550, trial 42), GPT-6.2 Sol 0.32. The ternary task is solvable by a solver
+  that uses its time, and the three models spread over the whole scale.
+- v6 design. The user asked for a harder v6. v5's first solver result showed that a version
+  is only harder if the solver's score falls, not the oracle's, so v6 keeps v5's scale and
+  makes the data worse in a way a real team meets: the 700 labels were made in a hurry and one
+  in five is wrong.
+- Lab batch 12 ran the whole oracle under label noise on Oddish (weaker group; in brackets
+  the best offset in hindsight):
+
+  | Wrong labels | Label check | A_old / A_new | Weaker group (hindsight) |
+  | --- | --- | --- | --- |
+  | 20% | none (v5 oracle) | 0.584 / 0.469 | 0.469 (0.515) |
+  | 20% | drop 20% per class | 0.527 / 0.574 | 0.527 (0.556) |
+  | 20% | drop 30% per class | 0.443 / 0.586 | 0.443 (0.538) |
+  | 30% | drop 40% per class | 0.453 / 0.571 | 0.453 (0.525) |
+
+  The label check recovers what the noise costs. What still varies between rows is the
+  calibration, by up to 0.1 on the weaker group; that is the main weakness of the reference
+  solution and of the narrow 0.15 reward band.
+- v6 = 20% wrong labels, oracle drops 20% per class, scale unchanged (35% to 50%). The
+  shipped data has the same corrupted labels as the lab run, and `solution/oracle.py` is the
+  lab's oracle with that setting. Checks: 12 passed. The cleaned oracle took about 100 minutes
+  in the lab with four runs sharing eight CPUs; its time alone on two CPUs is not yet known and
+  the budget is 180 minutes.
+- Submitted as task version 10, experiment `d34354d3`: nop, oracle, three solver pairs.
 

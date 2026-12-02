@@ -5,7 +5,7 @@ Reads the CIFAR-10 python batches and writes:
   environment/resources/base.safetensors   base weights (old classes only, new rows zeroed);
                                            rewritten only with --retrain-base
   environment/data/new_categories.npz      every training-split image of the seven new classes,
-                                           100 labels kept per class and -1 for the rest
+                                           100 labels kept per class, a fifth of them made wrong, and -1 for the rest
                                            (git-ignored, about 100 MB)
   tests/heldout.npz                        500 test-split images per class (uint8) and labels
   tests/reference.json                     old classes, the target accuracy, and the base
@@ -42,6 +42,8 @@ FLOOR_ACCURACY = 0.35
 TARGET_ACCURACY = 0.50
 LABELLED_PER_CLASS = 100
 SEED_LABELS = 21
+WRONG_LABEL_RATE = 0.2
+SEED_WRONG = 31
 
 
 def load_split(root: Path, names: list[str]) -> tuple[np.ndarray, np.ndarray]:
@@ -135,6 +137,30 @@ def hide_labels(labels: np.ndarray, per_class: int, seed: int) -> np.ndarray:
     return out
 
 
+def corrupt_labels(labels: np.ndarray, rate: float, seed: int) -> np.ndarray:
+    """Replace a fixed share of the given labels of each class with another class.
+
+    Called by main after hide_labels. Entries equal to -1 (no label) are left alone.
+
+    Args:
+        labels: Shipped labels, -1 where the label is withheld.
+        rate: Share of each class's given labels to make wrong.
+        seed: Seed of the random choice.
+
+    Returns:
+        A copy in which round(rate * n) of the n given labels of each class name a different
+        class, drawn uniformly from the other classes that have given labels.
+    """
+    out = labels.copy()
+    rng = np.random.default_rng(seed)
+    classes = sorted(int(c) for c in np.unique(labels) if c >= 0)
+    for c in classes:
+        members = np.flatnonzero(labels == c)
+        wrong = rng.choice(members, round(rate * len(members)), replace=False)
+        out[wrong] = rng.choice([k for k in classes if k != c], len(wrong))
+    return out
+
+
 def sha256(path: Path) -> str:
     """Hex SHA-256 of a file, recorded in the manifest so a rebuild can be compared."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -170,7 +196,11 @@ def main() -> None:
     data_path = TASK / "environment" / "data" / "new_categories.npz"
     data_path.parent.mkdir(exist_ok=True)
     sel = np.isin(ytr, new)
-    shipped_labels = hide_labels(ytr[sel], LABELLED_PER_CLASS, SEED_LABELS)
+    shipped_labels = corrupt_labels(
+        hide_labels(ytr[sel], LABELLED_PER_CLASS, SEED_LABELS),
+        WRONG_LABEL_RATE,
+        SEED_WRONG,
+    )
     np.savez_compressed(data_path, images=xtr[sel], labels=shipped_labels)
 
     heldout_path = TASK / "tests" / "heldout.npz"
@@ -195,6 +225,8 @@ def main() -> None:
                 "base_epochs": EPOCHS,
                 "seeds": {"base": SEED_BASE, "labels": SEED_LABELS},
                 "labelled_per_class": LABELLED_PER_CLASS,
+                "wrong_label_rate": WRONG_LABEL_RATE,
+                "seed_wrong_labels": SEED_WRONG,
                 "new_category_images": int(sel.sum()),
                 "heldout_per_class": HELDOUT_PER_CLASS,
                 "floor_accuracy": FLOOR_ACCURACY,

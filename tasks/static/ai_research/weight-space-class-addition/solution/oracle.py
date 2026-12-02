@@ -1,6 +1,12 @@
-"""Reference solution: three-level devices, seven new categories, 100 labels per category.
+"""Reference solution: three-level devices, seven new categories, 100 labels per category,
+about one label in five wrong.
 
 Uses only the files in /app. Method.
+
+00. Label check. The labelled photographs are split in two halves. A labelling network
+   (step 0) trained with one half's labels scores the other half, so no label is judged by a
+   network that saw it. In each category the fifth of the labels with the least support is
+   set aside and those photographs are treated as unlabelled from then on.
 
 0. Labelling. Only 100 photographs per new category carry a label. A first network is trained
    on those 700 (new-category cross-entropy plus distillation of the original outputs), its
@@ -88,6 +94,8 @@ class Recipe:
         consistency_lr: Peak learning rate of the consistency stage.
         confidence: Probability the averaged copy must reach for a label to be used.
         unlabelled_ratio: Unlabelled photographs per labelled one in a consistency batch.
+        clean_drop: Share of the given labels to distrust (0 skips the check).
+        clean_steps: Consistency steps of each half-trained checking network.
         holdback: Photographs per category kept out of training to size the offset.
         seed: Seed for initialisation, shuffling, augmentation and the held-back split.
     """
@@ -107,6 +115,8 @@ class Recipe:
     consistency_lr: float = 0.03
     confidence: float = 0.8
     unlabelled_ratio: int = 3
+    clean_drop: float = 0.2
+    clean_steps: int = 6000
     holdback: int = 500
     seed: int = 0
 
@@ -251,7 +261,7 @@ def add_classes(
 ) -> Weights:
     """Teach a network new categories from their photographs alone, keeping its old outputs.
 
-    Called by grow as its first part and by pseudo_labels for the labelling networks.
+    Called by grow as its first part and by labelling_network.
     The loss is a cross-entropy restricted to the `new` outputs plus a distillation term that
     keeps the `old` outputs close to those of `base` on the same augmented photographs.
 
@@ -323,7 +333,7 @@ def predict_new(
 ) -> np.ndarray:
     """Label photographs with the most likely new category, averaging over a mirror image.
 
-    Called by pseudo_labels after each labelling network.
+    Called by labelling_network and pseudo_labels.
 
     Args:
         model: The fixed network module.
@@ -354,10 +364,11 @@ def consistency_train(
     old: tuple[int, ...],
     new: tuple[int, ...],
     recipe: Recipe,
+    steps: int | None = None,
 ) -> Weights:
     """Improve a labelling network with consistency between light and heavy augmentations.
 
-    Called by pseudo_labels. Each step draws 64 labelled photographs and
+    Called by labelling_network. Each step draws 64 labelled photographs and
     64 * recipe.unlabelled_ratio unlabelled ones. An exponential average of the weights labels
     a lightly augmented view of the unlabelled photographs; where its confidence reaches
     recipe.confidence the network is trained to give that label on a heavily augmented view.
@@ -372,6 +383,7 @@ def consistency_train(
         old: The original categories.
         new: The new categories.
         recipe: consistency_steps, consistency_lr, confidence, unlabelled_ratio, temperature.
+        steps: Number of SGD steps; recipe.consistency_steps when omitted.
 
     Returns:
         The exponentially averaged weights after training.
@@ -391,10 +403,11 @@ def consistency_train(
         weight_decay=recipe.weight_decay,
         nesterov=True,
     )
+    total = recipe.consistency_steps if steps is None else steps
     sched = torch.optim.lr_scheduler.OneCycleLR(
-        opt, recipe.consistency_lr, total_steps=recipe.consistency_steps
+        opt, recipe.consistency_lr, total_steps=total
     )
-    for _ in range(recipe.consistency_steps):
+    for _ in range(total):
         a = labelled[torch.randint(0, len(labelled), (64,))]
         u = unlabelled[
             torch.randint(0, len(unlabelled), (64 * recipe.unlabelled_ratio,))
@@ -428,7 +441,7 @@ def consistency_train(
     return average
 
 
-def pseudo_labels(
+def labelling_network(
     model: ModuleType,
     base: Weights,
     images: np.ndarray,
@@ -436,24 +449,25 @@ def pseudo_labels(
     old: tuple[int, ...],
     new: tuple[int, ...],
     recipe: Recipe,
-) -> np.ndarray:
-    """Give every photograph a label, starting from the few that have one (step 0).
+    steps: int | None = None,
+) -> Weights:
+    """Train a network that labels photographs, from the labels that are given.
 
-    Called once by oracle. Trains three labelling networks in turn: on the labelled
-    photographs only, on all photographs with the first network's labels, and with
-    consistency_train. Given labels are never overwritten.
+    Called by pseudo_labels and trusted_labels. Trains in turn on the labelled photographs
+    only, on all photographs with that network's labels, and with consistency_train.
 
     Args:
         model: The fixed network module.
         base: The deployed weights, run unrounded.
         images: uint8 photographs of the new categories, shape (N, 32, 32, 3).
-        labels: Category index per photograph, or -1 where no label was given.
+        labels: Category index per photograph, or -1 where no label is to be used.
         old: The original categories.
         new: The new categories.
         recipe: Training settings.
+        steps: Consistency steps; recipe.consistency_steps when omitted.
 
     Returns:
-        A copy of `labels` with every -1 replaced by a predicted new category.
+        The labelling network's weights.
     """
     known = labels >= 0
     x = model.preprocess(images)
@@ -472,8 +486,98 @@ def pseudo_labels(
     second = add_classes(
         model, base, images, filled, old, new, recipe, epochs=recipe.relabel_epochs
     )
-    third = consistency_train(model, base, second, x, labels, old, new, recipe)
-    return np.where(known, labels, predict_new(model, third, x, new))
+    return consistency_train(model, base, second, x, labels, old, new, recipe, steps)
+
+
+def trusted_labels(
+    model: ModuleType,
+    base: Weights,
+    images: np.ndarray,
+    given: np.ndarray,
+    old: tuple[int, ...],
+    new: tuple[int, ...],
+    recipe: Recipe,
+) -> np.ndarray:
+    """Set aside the given labels that are most likely wrong.
+
+    Called by oracle before pseudo_labels. The labelled photographs are split in two halves;
+    a labelling network trained with one half's labels (the other half treated as unlabelled)
+    scores the other half, so no label is judged by a network that saw it. Within each
+    category the labels to which that network gives the lowest probability are dropped.
+
+    Args:
+        model: The fixed network module.
+        base: The deployed weights, run unrounded.
+        images: uint8 photographs of the new categories, shape (N, 32, 32, 3).
+        given: The labels as supplied, -1 where none was given.
+        old: The original categories.
+        new: The new categories.
+        recipe: clean_drop is the share dropped per category; clean_steps the consistency
+            steps of each half-trained network.
+
+    Returns:
+        A copy of `given` with the distrusted labels replaced by -1.
+    """
+    if recipe.clean_drop <= 0:
+        return given.copy()
+    new_idx = list(new)
+    rng = np.random.default_rng(recipe.seed)
+    labelled = np.flatnonzero(given >= 0)
+    half = np.zeros(len(given), dtype=bool)
+    for c in new_idx:
+        members = rng.permutation(labelled[given[labelled] == c])
+        half[members[: len(members) // 2]] = True
+    x = model.preprocess(images)
+    support = np.zeros(len(given))
+    for judged in (half, (given >= 0) & ~half):
+        visible = np.where(judged, -1, given)
+        net = labelling_network(
+            model, base, images, visible, old, new, recipe, recipe.clean_steps
+        )
+        idx = np.flatnonzero(judged)
+        with torch.no_grad():
+            xb = x[torch.from_numpy(idx)]
+            p = F.softmax(model.forward(net, xb)[:, new_idx], 1)
+            p = (p + F.softmax(model.forward(net, xb.flip(3))[:, new_idx], 1)) / 2
+        col = torch.tensor([new_idx.index(int(c)) for c in given[idx]])
+        support[idx] = p[torch.arange(len(idx)), col].numpy()
+    trusted = given.copy()
+    for c in new_idx:
+        members = labelled[given[labelled] == c]
+        order = members[np.argsort(support[members])]
+        trusted[order[: round(recipe.clean_drop * len(members))]] = -1
+    return trusted
+
+
+def pseudo_labels(
+    model: ModuleType,
+    base: Weights,
+    images: np.ndarray,
+    labels: np.ndarray,
+    old: tuple[int, ...],
+    new: tuple[int, ...],
+    recipe: Recipe,
+) -> np.ndarray:
+    """Give every photograph a label, starting from the few that have a trusted one.
+
+    Called once by oracle. Trusted labels are never overwritten.
+
+    Args:
+        model: The fixed network module.
+        base: The deployed weights, run unrounded.
+        images: uint8 photographs of the new categories, shape (N, 32, 32, 3).
+        labels: Trusted category index per photograph, or -1 where there is none.
+        old: The original categories.
+        new: The new categories.
+        recipe: Training settings.
+
+    Returns:
+        A copy of `labels` with every -1 replaced by a predicted new category.
+    """
+    known = labels >= 0
+    net = labelling_network(model, base, images, labels, old, new, recipe)
+    x = model.preprocess(images)
+    return np.where(known, labels, predict_new(model, net, x, new))
 
 
 def three_level(weights: Weights, scale: float) -> Weights:
@@ -778,10 +882,12 @@ def oracle(context: OracleContext) -> None:
     model = load_model_module(context.app)
     base = model.load_weights(context.app / "base.safetensors")
     data = np.load(context.app / "new_categories.npz")
-    images, given = data["images"], data["labels"].astype(np.int64)
+    images, supplied = data["images"], data["labels"].astype(np.int64)
     new = tuple(c for c in range(10) if c not in OLD)
 
     torch.manual_seed(recipe.seed)
+    given = trusted_labels(model, base, images, supplied, OLD, new, recipe)
+    print(f"labels trusted: {int((given >= 0).sum())}", flush=True)
     labels = pseudo_labels(model, base, images, given, OLD, new, recipe)
     print("photographs labelled", flush=True)
     held = held_back_mask(labels, given < 0, recipe.holdback, recipe.seed)
