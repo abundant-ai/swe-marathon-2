@@ -1069,7 +1069,7 @@ def test_notes_say_the_learner_breaks_the_fixed_forward_rule() -> None:
     for notes in (METHOD / "README.md", TASK_ROOT / "scripts" / "README.md"):
         text = notes.read_text(encoding="utf-8")
         assert "does not conform to the task as written" in text, notes
-        assert "not written" in text and "not tested" in text.replace("untested", "not tested"), notes
+        assert "not written" in text and "not tested" in text, notes
     learner = (PACKAGE / "learner.py").read_text(encoding="utf-8")
     assert "balanced_forward(" in learner
     net = _network()
