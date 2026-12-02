@@ -65,7 +65,7 @@ class Recipe:
         seed: Seed for initialisation, shuffling and augmentation.
     """
 
-    add_epochs: int = 20
+    add_epochs: int = 60
     base_epochs: int = 12
     batch: int = 128
     peak_lr: float = 0.05

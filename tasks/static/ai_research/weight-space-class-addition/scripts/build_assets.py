@@ -12,8 +12,8 @@ Reads the CIFAR-10 python batches and writes:
   scripts/manifest.json                    seeds, counts, measured accuracies and SHA-256 of
                                            every asset
 
-TARGET_ACCURACY is the weaker-group accuracy that earns full reward. It is set by hand from
-reference-solution runs (see the README); this script only copies it into reference.json.
+FLOOR_ACCURACY and TARGET_ACCURACY are the weaker-group accuracies that earn no reward and
+full reward. They are set by hand from reference-solution and solver runs (see the README); this script only copies it into reference.json.
 
 usage: python build_assets.py /path/to/cifar-10-batches-py [--retrain-base]
 """
@@ -37,7 +37,8 @@ OLD = (0, 3, 6)  # airplane, cat, frog
 EPOCHS = 30
 HELDOUT_PER_CLASS = 500
 SEED_BASE = 11
-TARGET_ACCURACY = 0.65
+FLOOR_ACCURACY = 0.50
+TARGET_ACCURACY = 0.70
 
 
 def load_split(root: Path, names: list[str]) -> tuple[np.ndarray, np.ndarray]:
@@ -153,6 +154,7 @@ def main() -> None:
         json.dumps(
             {
                 "old_classes": list(OLD),
+                "floor_accuracy": FLOOR_ACCURACY,
                 "target_accuracy": TARGET_ACCURACY,
                 "base": base_acc,
             },
@@ -168,6 +170,7 @@ def main() -> None:
                 "seeds": {"base": SEED_BASE},
                 "new_category_images": int(sel.sum()),
                 "heldout_per_class": HELDOUT_PER_CLASS,
+                "floor_accuracy": FLOOR_ACCURACY,
                 "target_accuracy": TARGET_ACCURACY,
                 "accuracy": {"base": base_acc},
                 "sha256": {

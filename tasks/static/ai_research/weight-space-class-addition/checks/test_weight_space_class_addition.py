@@ -53,7 +53,7 @@ def test_reference_json_consistent() -> None:
     """The private reference names the original classes and a target above chance."""
     ref = json.loads((TASK / "tests" / "reference.json").read_text())
     assert ref["old_classes"] == [0, 3, 6]
-    assert 0.1 < ref["target_accuracy"] < 1.0
+    assert 0.1 <= ref["floor_accuracy"] < ref["target_accuracy"] < 1.0
     assert ref["base"]["new"] == 0.0
 
 
@@ -85,17 +85,17 @@ def run(verify: ModuleType, path: Path, tmp_path: Path):
 
 
 def test_reward_formula_boundaries(verify: ModuleType) -> None:
-    """Chance and below give 0, the target and above give 1, the weaker group decides."""
-    assert verify.reward_from({"old": 0.9, "new": 0.0}, 0.6) == 0.0
-    assert verify.reward_from({"old": 0.1, "new": 0.1}, 0.6) == 0.0
-    assert verify.reward_from({"old": 0.6, "new": 0.9}, 0.6) == pytest.approx(1.0)
-    assert verify.reward_from({"old": 0.99, "new": 0.99}, 0.6) == 1.0
-    assert verify.reward_from({"old": 0.35, "new": 0.8}, 0.6) == pytest.approx(0.5)
-    assert verify.reward_from({"old": 0.8, "new": 0.35}, 0.6) == pytest.approx(0.5)
+    """The floor and below give 0, the target and above give 1, the weaker group decides."""
+    assert verify.reward_from({"old": 0.9, "new": 0.0}, 0.5, 0.7) == 0.0
+    assert verify.reward_from({"old": 0.5, "new": 0.5}, 0.5, 0.7) == 0.0
+    assert verify.reward_from({"old": 0.7, "new": 0.9}, 0.5, 0.7) == pytest.approx(1.0)
+    assert verify.reward_from({"old": 0.99, "new": 0.99}, 0.5, 0.7) == 1.0
+    assert verify.reward_from({"old": 0.6, "new": 0.8}, 0.5, 0.7) == pytest.approx(0.5)
+    assert verify.reward_from({"old": 0.8, "new": 0.6}, 0.5, 0.7) == pytest.approx(0.5)
     with pytest.raises(verify.EvaluationError):
-        verify.reward_from({"old": 0.5, "new": 0.5}, 0.1)
+        verify.reward_from({"old": 0.5, "new": 0.5}, 0.7, 0.7)
     with pytest.raises(verify.EvaluationError):
-        verify.reward_from({"old": float("nan"), "new": 0.5}, 0.6)
+        verify.reward_from({"old": float("nan"), "new": 0.5}, 0.5, 0.7)
 
 
 def test_base_scores_zero(verify: ModuleType, tmp_path: Path) -> None:

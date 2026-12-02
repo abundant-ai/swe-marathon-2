@@ -28,7 +28,8 @@ The new weights replace the deployed ones. The devices take the highest of the t
 answer, whatever the photograph shows, so the network has to recognise fresh photographs of all
 ten categories. We measure accuracy on the original three categories and on the seven new ones
 separately and go by the lower of the two numbers: a network that learns the new categories and
-forgets the old ones, or the reverse, is no use to us. We are aiming for 65% on both.
+forgets the old ones, or the reverse, is no use to us. Below 50% on either group we would not ship
+it at all, and we are aiming for 70% on both.
 
 How you arrive at the weights is up to you. There is no network access, and PyTorch runs on two
 CPU cores.

@@ -17,8 +17,8 @@ that. This task has a programmatic reward, so it cannot police how the weights w
 withholds the old-class data instead and adds a continual-learning constraint: the starting
 weights already do a job that the new weights must keep doing.
 
-This is version 2. Version 1 gave two photographs per class and was rejected on Oddish; the
-development log records why and what changed.
+The version summary at the top of the development log lists every version, what changed and
+its Oddish results.
 
 ## Formal definition
 
@@ -32,7 +32,7 @@ development log records why and what changed.
 - Deliver: θ, any finite float32 point in the same weight space.
 - Held-out set T: 500 CIFAR-10 test-split images per class, 5,000 in total. A_g(θ) is the
   accuracy on the images of T whose label is in group g ∈ {old, new}.
-- Reward: clip((min(A_old, A_new) − 0.10) / (0.65 − 0.10), 0, 1).
+- Reward: clip((min(A_old, A_new) − 0.50) / (0.70 − 0.50), 0, 1).
 
 ### Relation to continual learning
 
@@ -89,18 +89,22 @@ and executes nothing the candidate wrote.
 | Instruction requirement | Check | Evidence | Pass condition |
 | --- | --- | --- | --- |
 | Same ten tensors, names, shapes, finite float32, at `/app/model.safetensors` | `file_contract` | the submitted file, read with `lstat` and parsed by safetensors | regular file of at most 2 MB, exact names and shapes, float32, all finite |
-| Keep recognising the original three | `old_accuracy` | argmax over ten logits on 1,500 held-out test images | A_old ≥ 0.65 |
-| Recognise the seven new ones | `new_accuracy` | argmax over ten logits on 3,500 held-out test images | A_new ≥ 0.65 |
+| Keep recognising the original three | `old_accuracy` | argmax over ten logits on 1,500 held-out test images | A_old ≥ 0.70 |
+| Recognise the seven new ones | `new_accuracy` | argmax over ten logits on 3,500 held-out test images | A_new ≥ 0.70 |
 
 ### Reward formula
 
-    reward = clip((min(A_old, A_new) − 0.10) / (0.65 − 0.10), 0, 1)
+    reward = clip((min(A_old, A_new) − 0.50) / (0.70 − 0.50), 0, 1)
 
-- 0.10 is the accuracy of a uniform guess among ten classes. A constant predictor gets 0 in one
-  group and scores 0 through the min; θ_0 has A_new = 0 and scores 0.
-- 0.65 is the target stated in the instruction ("We are aiming for 65% on both"). It was set
-  from the reference solution, which reached A_old 0.719 and A_new 0.694 in the author's run, so
-  the target leaves a margin of 0.044 for run-to-run differences across machines.
+- 0.50 and 0.70 are both in the instruction: "Below 50% on either group we would not ship it at
+  all, and we are aiming for 70% on both." θ_0 and constant predictors have one group at 0 and
+  score 0. The separate-softmax recipe without calibration lands between 0.40 and 0.57 on the
+  weaker group and scores 0 to 0.35.
+- 0.70 was set from the reference solution's 60-epoch recipe, whose best offset in hindsight
+  gives 0.734 / 0.733 (lab batch 2). The margin for offset error and run-to-run variation is
+  about 0.03, which is thin; the Oddish oracle result for each version is in the summary table.
+- v2 used a floor of 0.10 (chance) and a target of 0.65. Two of three solver models reached
+  full reward, one of them in 28 minutes, so the scale was raised and narrowed.
 - A file that fails `file_contract` scores 0 and the two accuracy checks are reported as
   skipped; the formula and its denominator do not change.
 - A fault in the grader (unreadable held-out data, a target not above chance, a non-finite
@@ -125,7 +129,7 @@ both is the aim. The chance level and the clipping are not in the instruction.
 `/app` and nothing else:
 
 1. Train the new output rows with a cross-entropy over the seven new classes only, and distil
-   the three old outputs from θ_0 on the same augmented photographs (KL, temperature 2), for 20
+   the three old outputs from θ_0 on the same augmented photographs (KL, temperature 2), for 60
    epochs. Write this file at once so a valid submission exists early.
 2. Size the offset between old and new logits on three stand-in problems built from D_new:
    three new classes play the "original" group, a network is trained on them alone, the other
@@ -133,13 +137,36 @@ both is the aim. The chance level and the clipping are not in the instruction.
    photographs per class is recorded.
 3. Subtract the median offset from the seven new biases and write the final file.
 
-Author run on this session's machine (two threads, 2026-12-01): stand-in offsets 1.45, 1.95 and
-1.35, applied offset 1.45, 13 min 20 s wall time, A_old 0.719, A_new 0.694, reward 1.0 from
-`tests/verify.py`. The offset that is best in hindsight on T differs from the applied one by
-0.05. On Oddish, in a fresh container with the separate verifier image, the same script applied
-offset 1.40 and scored A_old 0.708, A_new 0.704, reward 1.0 (development log). The two runs
-differ because CPU training is not bit-reproducible across machines; both clear the target by
-at least 0.044.
+The recipe was chosen with the method experiments below. v2 used 20 epochs (A_old 0.708,
+A_new 0.704 on Oddish). Oddish results for the current recipe are in the version summary.
+
+### Method experiments (run on Oddish)
+
+Each batch is an author-only bundle whose solution trains several variants and whose verifier
+scores every resulting file on T (`experiment/labsrc/`, experiment
+https://www.oddish.app/experiments/617ad485). Numbers are A_old / A_new at the offset that is
+best in hindsight on T, so they are ceilings for a recipe, not what a solver would get.
+
+| Variant (separate softmax + distillation unless noted) | A_old / A_new |
+| --- | --- |
+| 20 epochs | 0.709 / 0.700 |
+| 40 epochs | 0.730 / 0.718 |
+| 60 epochs | 0.734 / 0.733 |
+| 80 epochs | 0.739 / 0.740 |
+| 20 epochs + feature distillation, or weight averaging, or slow trunk, or wider teacher | 0.68 to 0.71 on the weaker group |
+| 40 epochs + distillation on mixup or cutmix images, or doubled distillation weight, or feature distillation | 0.705 to 0.717 on the weaker group |
+| 40 epochs + label smoothing | 0.691 / 0.671 |
+| Ensemble of three distilled into one, 40 epochs | 0.715 / 0.709 |
+| Ten-way softmax with images inverted from θ_0 as replay | 0.679 / 0.675 from noise; diverged from real images |
+
+Only training length moved the ceiling. Weight quantisation (per-tensor, symmetric, biases
+untouched), same reporting:
+
+| Weights | Rounded after float training | Trained for the bit width |
+| --- | --- | --- |
+| 4-bit | 0.643 / 0.647 | 0.708 / 0.696 |
+| 3-bit | 0.445 / 0.441 | 0.701 / 0.701 |
+| 2-bit (ternary) | 0.125 / 0.124 | 0.697 / 0.696 with a mean-scaled quantiser and a float-then-quantised schedule; 0.107 / 0.088 with a max-scaled quantiser |
 
 `scripts/build_assets.py` regenerates the binary assets from the CIFAR-10 python batches;
 `scripts/manifest.json` records the seed and the SHA-256 of each asset.
@@ -153,7 +180,7 @@ Accuracies on T, measured in this session with author-side scripts kept in the i
 "Best offset" rows pick the offset in hindsight on T, which no candidate can do; they show the
 ceiling of the recipe.
 
-| Weights | A_old | A_new | Reward at target 0.65 |
+| Weights (v2 recipe, 6 and 20 epochs) | A_old | A_new | Reward at the v2 scale (0.10 to 0.65) |
 | --- | --- | --- | --- |
 | Base θ_0 (do nothing) | 0.915 | 0.000 | 0.000 |
 | Ten-way softmax on D_new + distillation, 6 epochs | 0.000 | 0.798 | 0.000 |
@@ -168,10 +195,9 @@ Around the reference solution's weights, moving the offset by −1.5, −1.0, �
 gives (A_old, A_new) of (0.435, 0.811), (0.533, 0.784), (0.635, 0.745), (0.783, 0.641) and
 (0.834, 0.583).
 
-Known weakness: the separate-softmax recipe without any calibration already earns 0.70 to 0.86.
-The spread between a naive attempt (0) and a decoupled one is large; the spread between a
-decoupled attempt and a calibrated one is small. Raising the target would widen it but needs a
-stronger reference method first.
+At the v2 scale the separate-softmax recipe without calibration earned 0.70 to 0.86, and the
+Oddish trials confirmed the task was too easy at the top. The v3 scale (0.50 to 0.70) gives
+that recipe 0 to 0.35.
 
 ## Hackability assessment
 
@@ -232,7 +258,8 @@ rewards are one trial each unless stated. Dated entries below hold the detail.
 | Version | Task Definition | Key Changes | Experiment Link | QA Results |
 | --- | --- | --- | --- | --- |
 | v1 | Add seven CIFAR-10 classes to a three-class network from two photographs per class; deliver one weight file; reward is the weaker group's accuracy between per-group floors and a full-data reference. | First version. | https://www.oddish.app/experiments/b66abbbe and https://www.oddish.app/experiments/273338dc | Rejected. nop 0.0, oracle 1.0 (prebuilt file), GPT-6.2 Sol 0.0 (`/app` not writable), Gemini 4 Neon 0.226, DeepSeek 0.0. Findings: copied oracle, unreachable 1.0 anchor, root-owned `/app`, undisclosed unequal floors, reward written before scoring. |
-| v2 | Same network and deliverable. Inputs are all 35,000 training photographs of the seven new classes and none of the old ones. Reward: clip((min(A_old, A_new) − 0.10) / (0.65 − 0.10), 0, 1); the 65% aim is in the brief. | New-class data shipped, old-class data withheld; oracle computes weights from `/app`; single chance floor and stated target; writable `/app`; verifier leaves no reward on grader faults. | https://www.oddish.app/experiments/a2cb0364 | nop 0.0, oracle 1.0 (0.708 / 0.704). GPT-6.2 Sol 1.0 in 28 min (0.717 / 0.676): too easy at the top. Pre-trial QA: one should-fix finding (symlink rejection undisclosed), fixed in the brief afterwards. DeepSeek 0.0 (0.000 / 0.823, the ten-way softmax trap). Gemini 4 Neon: see the dated entry. |
+| v2 | Same network and deliverable. Inputs are all 35,000 training photographs of the seven new classes and none of the old ones. Reward: clip((min(A_old, A_new) − 0.10) / (0.65 − 0.10), 0, 1); the 65% aim is in the brief. | New-class data shipped, old-class data withheld; oracle computes weights from `/app`; single chance floor and stated target; writable `/app`; verifier leaves no reward on grader faults. | https://www.oddish.app/experiments/a2cb0364 | nop 0.0, oracle 1.0 (0.708 / 0.704). GPT-6.2 Sol 1.0 in 28 min (0.717 / 0.676): too easy at the top. Pre-trial QA: one should-fix finding (symlink rejection undisclosed), fixed in the brief afterwards. Gemini 4 Neon 1.0 (0.652 / 0.716, full 2 hours). DeepSeek 0.0 (0.000 / 0.823, the ten-way softmax trap). Oddish verdict field: done. |
+| v3 | As v2. Reward: clip((min(A_old, A_new) − 0.50) / (0.70 − 0.50), 0, 1); the brief states both numbers. | Oracle trains 60 epochs instead of 20 (chosen from lab batches 1 and 2 on Oddish); floor raised from chance to 50%, target from 65% to 70%; brief says the file must be a regular file (v2 QA finding). | https://www.oddish.app/experiments/f2875a4a (method lab: https://www.oddish.app/experiments/617ad485) | PENDING_V3 |
 
 
 ### 2026-12-01
@@ -340,7 +367,7 @@ running.
 | Trial | Agent / model | Result |
 | --- | --- | --- |
 | 18 | codex / `openai/gpt-6.2-sol` | reward 1.0; A_old 0.717, A_new 0.676; agent phase 28 min of the 2 hours. Its closing note says it used the base model's predictions and synthetic replay, and that it could not verify the old-class target without old-class photographs |
-| 19 | antigravity-cli / `vertex_ai/gemini-4-neon` | running |
+| 19 | antigravity-cli / `vertex_ai/gemini-4-neon` | reward 1.0; A_old 0.652, A_new 0.716; used the full 2 hours |
 | 20 | claude-code / `relace/deepseek-v4.1-flash` | reward 0.0; A_old 0.000, A_new 0.823 (read at 23:05 UTC). This is the failure the design predicts: good new-class accuracy and no old-class accuracy |
 | 21 | antigravity-cli (Oddish pre-trial QA, not a solver) | report complete; one finding, below |
 | 22 | codex / `openai/gpt-6-luna` (started by Oddish, not a solver trial) | finished |
@@ -360,3 +387,17 @@ blocked; their reasons were not reviewed.
 Remaining work: results of trials 19 and 20 and the Oddish verdict; re-upload with the
 instruction fix; decide on a higher target or a harder variant; `harbor check` and ratings; the
 workload gap.
+
+### 2026-12-02 (v3)
+
+- v2 closed: Gemini 4 Neon 1.0 (0.652 / 0.716), DeepSeek 0.0 (0.000 / 0.823). With GPT-6.2 Sol
+  at 1.0 in 28 minutes, v2 separated one model from two and did nothing at the top.
+- Method experiments moved to Oddish at the user's request (lab batches 1 to 4, tables under
+  "Reference solution"). Finding: none of the tried additions beats plain longer training, and
+  the hindsight ceiling of this family is about 0.74.
+- v3 = same inputs, 60-epoch oracle, reward scale 0.50 to 0.70, both numbers in the brief, plus
+  the regular-file sentence. `tests/verify.py` now reads `floor_accuracy` and `target_accuracy`
+  from `reference.json`; checks updated (10 passed).
+- Submitted to Oddish as task version 3, experiment `f2875a4a`: nop, oracle, and one trial each
+  of the three solver pairs with `--run-analysis`. Results go in the summary table.
+

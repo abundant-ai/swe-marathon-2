@@ -10,10 +10,10 @@ Checks, each reported separately in details.json:
     old_accuracy    A_old, accuracy on held-out images of the three original classes
     new_accuracy    A_new, accuracy on held-out images of the seven added classes
 
-Predictions are the argmax over all ten logits. With CHANCE = 1 / 10 and TARGET the accuracy in
-reference.json:
+Predictions are the argmax over all ten logits. With FLOOR and TARGET the two accuracies in
+reference.json (both are stated in the instruction):
 
-    reward = clip((min(A_old, A_new) - CHANCE) / (TARGET - CHANCE), 0, 1)
+    reward = clip((min(A_old, A_new) - FLOOR) / (TARGET - FLOOR), 0, 1)
 
 A submission that fails file_contract is a candidate defect and scores 0; the two accuracy
 checks are then skipped and the denominator does not change. A failure of the grader itself
@@ -45,7 +45,6 @@ import model as M
 
 MAX_BYTES = 2_000_000
 BATCH = 1000
-CHANCE = 1.0 / len(M.CLASSES)
 
 Weights = dict[str, torch.Tensor]
 
@@ -61,7 +60,8 @@ class VerificationContext:
     Attributes:
         submission: The candidate's weight file.
         heldout: npz with `images` (N, 32, 32, 3) uint8 and `labels` (N,) class indices.
-        reference: JSON with `old_classes` (class indices) and `target_accuracy`.
+        reference: JSON with `old_classes` (class indices), `floor_accuracy` and
+            `target_accuracy`.
         logs: Directory that receives details.json and reward.json.
     """
 
@@ -179,24 +179,26 @@ def group_accuracy(
     }
 
 
-def reward_from(acc: Mapping[str, float], target: float) -> float:
+def reward_from(acc: Mapping[str, float], floor: float, target: float) -> float:
     """Turn the two group accuracies into the reward.
 
     Called by verify for a valid submission; pure.
 
     Args:
         acc: {"old": A_old, "new": A_new}, each in [0, 1].
-        target: Weaker-group accuracy that earns full reward. Must exceed CHANCE.
+        floor: Weaker-group accuracy at or below which the reward is 0.
+        target: Weaker-group accuracy that earns full reward. Must exceed the floor.
 
     Returns:
-        clip((min(A_old, A_new) - CHANCE) / (target - CHANCE), 0, 1).
+        clip((min(A_old, A_new) - floor) / (target - floor), 0, 1).
 
     Raises:
-        EvaluationError: The target is not above CHANCE or the result is not finite.
+        EvaluationError: The floor and target are not finite and ordered, or the result is
+            not finite.
     """
-    if not (math.isfinite(target) and target > CHANCE):
-        raise EvaluationError(f"target accuracy {target!r} is not above chance")
-    reward = (min(acc["old"], acc["new"]) - CHANCE) / (target - CHANCE)
+    if not (math.isfinite(floor) and math.isfinite(target) and 0.0 <= floor < target):
+        raise EvaluationError(f"floor {floor!r} and target {target!r} are not usable")
+    reward = (min(acc["old"], acc["new"]) - floor) / (target - floor)
     if not math.isfinite(reward):
         raise EvaluationError(f"non-finite reward from accuracies {dict(acc)!r}")
     return min(1.0, max(0.0, reward))
@@ -221,6 +223,7 @@ def verify(context: VerificationContext) -> VerificationResult:
     try:
         ref = json.loads(context.reference.read_text())
         old = [int(c) for c in ref["old_classes"]]
+        floor = float(ref["floor_accuracy"])
         target = float(ref["target_accuracy"])
         data = np.load(context.heldout)
         images, labels = data["images"], data["labels"].astype(np.int64)
@@ -241,7 +244,7 @@ def verify(context: VerificationContext) -> VerificationResult:
         )
 
     acc = group_accuracy(weights, images, labels, old)
-    reward = reward_from(acc, target)
+    reward = reward_from(acc, floor, target)
     checks = [CheckResult("file_contract", "passed", "valid weight file")]
     for group in ("old", "new"):
         ok = acc[group] >= target
@@ -250,7 +253,7 @@ def verify(context: VerificationContext) -> VerificationResult:
                 f"{group}_accuracy",
                 "passed" if ok else "failed",
                 f"{acc[group]:.4f} against target {target:.4f}",
-                {"accuracy": acc[group], "target": target, "chance": CHANCE},
+                {"accuracy": acc[group], "target": target, "floor": floor},
             )
         )
     return VerificationResult(
@@ -260,6 +263,7 @@ def verify(context: VerificationContext) -> VerificationResult:
             "reward": reward,
             "accuracy_old": acc["old"],
             "accuracy_new": acc["new"],
+            "floor_accuracy": floor,
             "target_accuracy": target,
         },
     )
