@@ -18,7 +18,8 @@ class LoadBalancingConfig:
             weights only unless ``decay_all_parameters`` is set.
         decay_factor: Multiplier applied to the step size at each milestone.
         milestones: Fractions of an increment at which the step size decays;
-            epochs 60, 120 and 160 of 200.
+            epochs 6, 12 and 16 of the task's 20, and 60, 120 and 160 of
+            the paper's 200.
         early_stopping: At the end of an increment, continue from the state
             with the best validation accuracy seen during it.
         balance: Run the firing-rate controller. When false the shifts stay

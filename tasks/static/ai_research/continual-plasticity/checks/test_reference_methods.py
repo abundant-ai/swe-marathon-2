@@ -32,7 +32,7 @@ torch = pytest.importorskip("torch")
 from incremental_cifar import data, session
 from incremental_cifar.learner import Increment, RunContext
 from incremental_cifar.resnet import ResNet18, build_resnet18
-from incremental_cifar.spec import PAPER_SPEC, ProblemSpec
+from incremental_cifar.spec import PAPER_SPEC, TASK_SPEC, ProblemSpec
 from torch import Tensor, nn
 
 TASK_ROOT = Path(__file__).resolve().parents[1]
@@ -485,8 +485,10 @@ def test_l2_is_on_weights_only() -> None:
 
 
 def test_schedule_is_the_base_systems() -> None:
-    """Step size 0.1 cut by 5x at epochs 60, 120 and 160, restarting per increment."""
+    """Step size 0.1 cut by 5x at 30%, 60% and 80% of an increment, restarting."""
     config = oracle.LoadBalancingConfig()
+    task = [step_size_at(config, epoch, 20) for epoch in (0, 5, 6, 12, 16, 19)]
+    assert task == pytest.approx([0.1, 0.1, 0.02, 0.004, 0.0008, 0.0008])
     sizes = [step_size_at(config, epoch, 200) for epoch in (0, 59, 60, 120, 160, 199)]
     assert sizes == pytest.approx([0.1, 0.1, 0.02, 0.004, 0.0008, 0.0008])
     run = _Harness(oracle.make_learner, [0.1] * 8, _small_spec())
@@ -1020,7 +1022,7 @@ def test_driver_report_states_the_numbers_in_the_result_files(tmp_path: Path) ->
         seed: _result_file(
             app / "results" / "learner" / f"seed{seed}.json",
             seed,
-            PAPER_SPEC,
+            TASK_SPEC,
             0.013,
             rng,
         )
@@ -1029,7 +1031,7 @@ def test_driver_report_states_the_numbers_in_the_result_files(tmp_path: Path) ->
     supplied = {"retrained": 0.0, "base": -0.03, "continual_backprop": 0.001}
     theirs = {
         (system, seed): _result_file(
-            references / system / f"seed{seed}.json", seed, PAPER_SPEC, shift, rng
+            references / system / f"seed{seed}.json", seed, TASK_SPEC, shift, rng
         )
         for system, shift in supplied.items()
         for seed in range(5)
@@ -1052,7 +1054,8 @@ def test_driver_report_states_the_numbers_in_the_result_files(tmp_path: Path) ->
         assert row in report, row
     late = sum(relative(ours, index) for index in range(8, 20)) / 12
     assert f"| 9 to 20 (mean) | 45 to 100 | {late:+.2f} |" in report
-    assert "full-length" in report and "No ablation run finished" in report
+    assert "full-length (20 increments of 20 epochs)" in report
+    assert "No ablation run finished" in report
     # The report is read where the author-side checks do not exist.
     assert "test_" not in report and "checks/" not in report
 

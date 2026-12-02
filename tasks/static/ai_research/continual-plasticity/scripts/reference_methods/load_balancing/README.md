@@ -19,6 +19,7 @@ The paper releases no code. `learner/` is a re-implementation written from the p
 - The per-channel shifts are kept by the learner during training and added to the batch-norm shifts whenever weights leave the learner process, so the harness receives a plain ResNet-18.
 - The mini-batch is 90 images, fixed by the harness, where the paper uses 128. The controller constants are unchanged.
 - Training runs in float32 without `torch.compile`, where the paper uses fp16 mixed precision and compilation.
+- An increment lasts 20 epochs, the task's length, where the Nature paper's setting has 200. The controller constants (step 0.001, rate momentum 0.99) were chosen for long increments and are unchanged; whether they suit 20 epochs is not measured.
 
 ## Status
 

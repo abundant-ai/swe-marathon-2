@@ -44,6 +44,17 @@ ABLATIONS = {
 SHORT_REFERENCES = ("retrained", "base")
 
 
+def full_length_epochs() -> int:
+    """Return the task's epochs per increment, the harness default.
+
+    Returns:
+        ``TASK_SPEC.epochs_per_increment``: 20, where the paper trains 200.
+    """
+    from incremental_cifar.spec import TASK_SPEC
+
+    return TASK_SPEC.epochs_per_increment
+
+
 @dataclass
 class Job:
     """One harness run.
@@ -54,7 +65,8 @@ class Job:
         learner: ``module:factory`` reference.
         seed: Seed of the run.
         output: Result file.
-        epochs: Epochs per increment, or ``None`` for the full 200.
+        epochs: Epochs per increment, or ``None`` for the task's full
+            length, the harness default.
         required: Whether a failure makes the driver exit non-zero.
         command: The command line, filled in when the job starts.
         started: Start time, ISO format.
@@ -229,7 +241,8 @@ def progress_entry(job: Job) -> str:
         f"- Tested: {job.purpose}",
         (
             f"- Configuration: learner `{job.learner}`, seed {job.seed}, "
-            f"{'200' if job.epochs is None else job.epochs} epochs per increment"
+            f"{full_length_epochs() if job.epochs is None else job.epochs} "
+            "epochs per increment"
         ),
         f"- Command: `{' '.join(job.command)}`",
         f"- Started {job.started}, finished {job.finished}, exit status {job.status}",
@@ -353,15 +366,16 @@ def write_report(args: argparse.Namespace, short_epochs: int) -> None:
         ]
     else:
         length = len(curve)
+        epochs = full_length_epochs()
         full = all(
-            ours[s]["spec"]["epochs_per_increment"] == 200 and length == 20
+            ours[s]["spec"]["epochs_per_increment"] == epochs and length == 20
             for s in seeds
         )
         out += [
             f"Test accuracy minus the `retrained` reference run of the same seed, "
             f"in percentage points, averaged over seeds {seeds}. "
             + (
-                "All runs are full-length (20 increments of 200 epochs)."
+                f"All runs are full-length (20 increments of {epochs} epochs)."
                 if full
                 else f"These are NOT full-length runs: {length} increments of "
                 f"{ours[seeds[0]]['spec']['epochs_per_increment']} epochs."
@@ -534,7 +548,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--increments", type=int, default=None, help="stop early; testing only"
     )
-    parser.add_argument("--ablation-epochs", type=int, default=40)
+    parser.add_argument("--ablation-epochs", type=int, default=5)
     parser.add_argument("--ablation-seed", type=int, default=0)
     parser.add_argument("--devices", nargs="+", default=None)
     return parser

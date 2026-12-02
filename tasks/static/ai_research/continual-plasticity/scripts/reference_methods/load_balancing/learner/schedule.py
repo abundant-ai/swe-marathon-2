@@ -17,8 +17,9 @@ def step_size_at(
 
     Returns:
         The initial step size times the decay factor once per milestone
-        reached: 0.1, then 0.02 from epoch 60, 0.004 from 120 and 0.0008
-        from 160 for the defaults and 200 epochs.
+        reached: 0.1, then 0.02 from epoch 6, 0.004 from 12 and 0.0008
+        from 16 for the defaults and the task's 20 epochs (60, 120 and 160
+        of the paper's 200).
     """
     reached = sum(
         1

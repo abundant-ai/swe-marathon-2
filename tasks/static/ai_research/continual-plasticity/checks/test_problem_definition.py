@@ -11,12 +11,13 @@ from dataclasses import replace
 import numpy as np
 import pytest
 import torch
-from incremental_cifar import PAPER_SPEC as EXPORTED_SPEC
+from incremental_cifar import PAPER_SPEC as EXPORTED_PAPER_SPEC
+from incremental_cifar import TASK_SPEC as EXPORTED_SPEC
 from incremental_cifar import baselines, data, protocol, session
 from incremental_cifar.baselines import SgdConfig
 from incremental_cifar.baselines.sgd import step_size_at
 from incremental_cifar.resnet import ResNet18, build_resnet18
-from incremental_cifar.spec import PAPER_SPEC, ProblemSpec
+from incremental_cifar.spec import PAPER_SPEC, TASK_SPEC, ProblemSpec
 
 # GOLDEN. data.class_order(3, 100) with numpy 2.x. Changing the class-order
 # rule, or a numpy release that changes Generator.permutation, changes this
@@ -54,10 +55,17 @@ def seeded(seed: int) -> torch.Generator:
     return torch.Generator().manual_seed(seed)
 
 
-def test_paper_schedule_constants() -> None:
-    """Twenty increments of five classes and 200 epochs, 450/50 split, batch 90."""
-    spec = PAPER_SPEC
+def test_task_schedule_constants() -> None:
+    """Twenty increments of five classes and 20 epochs, 450/50 split, batch 90.
+
+    The task's problem is the one default of ``ProblemSpec``. The paper's
+    problem differs from it in the increment length alone.
+    """
+    spec = TASK_SPEC
     assert spec == ProblemSpec() and EXPORTED_SPEC is spec
+    assert EXPORTED_PAPER_SPEC is PAPER_SPEC
+    assert PAPER_SPEC == replace(TASK_SPEC, epochs_per_increment=200)
+    assert PAPER_SPEC.num_increments * PAPER_SPEC.epochs_per_increment == 4000
     assert (spec.num_classes, spec.initial_classes, spec.classes_per_increment) == (
         100,
         5,
@@ -65,8 +73,8 @@ def test_paper_schedule_constants() -> None:
     )
     assert spec.num_increments == 20
     assert [spec.classes_seen(i) for i in (0, 1, 8, 19)] == [5, 10, 45, 100]
-    assert spec.epochs_per_increment == 200
-    assert spec.num_increments * spec.epochs_per_increment == 4000
+    assert spec.epochs_per_increment == 20
+    assert spec.num_increments * spec.epochs_per_increment == 400
     assert (spec.train_per_class, spec.validation_per_class, spec.batch_size) == (
         450,
         50,
@@ -80,7 +88,7 @@ def test_paper_schedule_constants() -> None:
         * spec.epochs_per_increment
         for i in range(spec.num_increments)
     )
-    assert steps == 1_050_000
+    assert steps == 105_000
     assert all(
         spec.train_per_class * spec.classes_seen(i) % spec.batch_size == 0
         for i in range(spec.num_increments)
@@ -111,8 +119,17 @@ def test_spec_rejects_partial_increments_and_bad_counts() -> None:
 
 
 def test_base_step_size_schedule() -> None:
-    """The base system uses 0.1, 0.02, 0.004 and 0.0008 from epochs 0, 60, 120, 160."""
+    """Step size 0.1, 0.02, 0.004, 0.0008 from 0%, 30%, 60%, 80% of an increment.
+
+    Epochs 0, 6, 12 and 16 of the task's 20; 0, 60, 120 and 160 of the
+    paper's 200.
+    """
     config = SgdConfig()
+    task = [
+        step_size_at(config, epoch, TASK_SPEC.epochs_per_increment)
+        for epoch in (0, 5, 6, 11, 12, 15, 16, 19)
+    ]
+    assert task == pytest.approx([0.1, 0.1, 0.02, 0.02, 0.004, 0.004, 0.0008, 0.0008])
     observed = [
         step_size_at(config, epoch, 200)
         for epoch in (0, 59, 60, 119, 120, 159, 160, 199)
