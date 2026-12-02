@@ -1,16 +1,17 @@
 """Constants that define the class-incremental CIFAR-100 problem."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 
 @dataclass(frozen=True)
 class ProblemSpec:
     """Fixed quantities of one class-incremental run.
 
-    The defaults are the values used in the paper's experiment. Shorter or
-    smaller variants, built with ``dataclasses.replace``, are useful for quick
-    experiments; they are different problems and their numbers are not
-    comparable with full runs.
+    The defaults are the paper's experiment with one change: an increment
+    lasts 20 epochs, where the paper trains 200. ``TASK_SPEC`` holds these
+    defaults and ``PAPER_SPEC`` the paper's length. Other variants, built
+    with ``dataclasses.replace``, are different problems and their numbers
+    are not comparable with full runs.
 
     Attributes:
         num_classes: Classes in the dataset and outputs of the network.
@@ -33,7 +34,7 @@ class ProblemSpec:
     num_classes: int = 100
     initial_classes: int = 5
     classes_per_increment: int = 5
-    epochs_per_increment: int = 200
+    epochs_per_increment: int = 20
     batch_size: int = 90
     eval_batch_size: int = 100
     train_per_class: int = 450
@@ -85,4 +86,8 @@ class ProblemSpec:
         return self.initial_classes + increment * self.classes_per_increment
 
 
-PAPER_SPEC = ProblemSpec()
+TASK_SPEC = ProblemSpec()
+"""The problem every command runs by default: 20 epochs per increment."""
+
+PAPER_SPEC = replace(TASK_SPEC, epochs_per_increment=200)
+"""The paper's original length, 200 epochs per increment."""

@@ -2,8 +2,9 @@
 
 ``test.sh`` starts this file as root with ``python -I``. It builds the
 production context, runs ``verifier.runner.verify`` and writes the report and
-the reward. A submission that fails is a completed evaluation: reward zero,
-exit status zero. A fault on the trusted side is an evaluation error: no
+the reward. A submission that fails is a completed evaluation with exit
+status zero: reward zero for a missing or oversized package, and for a seed
+the learner failed a zero for that seed in the mean. A fault on the trusted side is an evaluation error: no
 reward file, non-zero exit status.
 """
 

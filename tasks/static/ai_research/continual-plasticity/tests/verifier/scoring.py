@@ -5,11 +5,14 @@ late increments, of test accuracy in percent (0 to 100) on the private test
 images. ``A_sub`` comes from the submission's runs and ``A_pass`` from the
 stored runs of the pass system on the same seeds.
 
-    reward = gates * A_sub / 100
-    passed = gates and A_sub >= A_pass - pass_margin
+    reward = package_ok * A_sub / 100
+    passed = package_ok and every seed completed
+             and A_sub >= A_pass - pass_margin
 
-Nothing else scales the reward. A submission whose gates fail has reward
-exactly zero.
+A seed the learner failed (a crash, unusable weights, the time limit) counts
+as a late accuracy of zero for that seed and the other seeds still count, so
+``A_sub`` is always a mean over all evaluation seeds. Nothing else scales the
+reward. A submission whose package breaks the limits has reward exactly zero.
 
 This module imports nothing but the standard library, so the packager and
 the calibration scripts can compute ``A`` with :func:`late_accuracy` and
@@ -29,8 +32,10 @@ __all__ = [
     "check_pass_margin",
     "check_pass_mark",
     "late_accuracy",
+    "mean_over_seeds",
     "score",
     "seed_late_means",
+    "submission_seed_means",
 ]
 
 TOP_ACCURACY = 100.0
@@ -41,10 +46,11 @@ class Score:
     """The outcome of one evaluation.
 
     Attributes:
-        reward: ``A_sub / 100`` when the gates hold, otherwise zero.
-        passed: Whether the gates hold and the pass mark is reached.
+        reward: ``A_sub / 100`` when the package limits hold, otherwise zero.
+        passed: Whether the package limits hold, every seed completed and
+            the pass mark is reached.
         reaches_pass_mark: Whether ``A_sub >= A_pass - pass_margin``; false
-            when the gates failed.
+            when the package limits failed.
     """
 
     reward: float
@@ -103,7 +109,58 @@ def late_accuracy(curves: Mapping[int, Sequence[float]], late_start: int) -> flo
     Raises:
         ValueError: As for :func:`seed_late_means`.
     """
-    means = seed_late_means(curves, late_start)
+    return mean_over_seeds(seed_late_means(curves, late_start))
+
+
+def submission_seed_means(
+    curves: Mapping[int, Sequence[float]],
+    failed_seeds: Sequence[int],
+    late_start: int,
+) -> dict[int, float]:
+    """Give every evaluation seed of a submission its late mean, in percent.
+
+    A seed the learner failed counts as zero, whatever increments it
+    finished before failing.
+
+    Args:
+        curves: Test accuracy as a fraction in [0, 1] per increment for each
+            seed that completed.
+        failed_seeds: Seeds the learner failed; none of them is in ``curves``.
+        late_start: Zero-based index of the first late increment.
+
+    Returns:
+        Per seed, :func:`seed_late_means` for a completed seed and 0.0 for a
+        failed one. Averaged by :func:`mean_over_seeds`, this is ``A_sub``.
+
+    Raises:
+        ValueError: There is no seed at all, a seed is both completed and
+            failed or listed twice, or :func:`seed_late_means` rejects the
+            completed curves.
+    """
+    failed = list(failed_seeds)
+    if len(set(failed)) != len(failed) or set(failed) & set(curves):
+        raise ValueError("a seed is listed twice or is both completed and failed")
+    if not curves and not failed:
+        raise ValueError("there are no seeds")
+    means = seed_late_means(curves, late_start) if curves else {}
+    return {**means, **dict.fromkeys(failed, 0.0)}
+
+
+def mean_over_seeds(means: Mapping[int, float]) -> float:
+    """Average per-seed late means the way :func:`late_accuracy` does.
+
+    Args:
+        means: Late mean in percent per seed; not empty.
+
+    Returns:
+        The mean over seeds, summed in seed order. For the means of
+        :func:`seed_late_means` this equals :func:`late_accuracy` exactly.
+
+    Raises:
+        ValueError: ``means`` is empty.
+    """
+    if not means:
+        raise ValueError("there are no seeds")
     return math.fsum(means[seed] for seed in sorted(means)) / len(means)
 
 
@@ -127,7 +184,7 @@ def check_pass_margin(a_pass: float, pass_margin: float) -> None:
     """Require a margin that leaves a pass mark a submission can miss.
 
     With a margin of ``a_pass`` or more, ``a_pass - pass_margin`` is zero or
-    negative and every submission whose gates hold would pass.
+    negative and every submission that completes its seeds would pass.
 
     Args:
         a_pass: ``A`` of the pass system, in percent.
@@ -146,20 +203,25 @@ def check_pass_margin(a_pass: float, pass_margin: float) -> None:
 
 
 def score(
-    gates: bool,
+    package_ok: bool,
+    all_seeds_completed: bool,
     a_sub: float | None,
     a_pass: float,
     pass_margin: float,
 ) -> Score:
-    """Turn the gates and the late accuracies into the outcome.
+    """Turn the package gate, the runs and the late accuracies into the outcome.
 
     The only place the reward and ``passed`` are computed; both read the
     same ``a_sub``.
 
     Args:
-        gates: Whether the package limits hold and every seed completed.
-        a_sub: ``A`` of the submission in percent; ignored, and allowed to
-            be ``None``, when ``gates`` is false.
+        package_ok: Whether a package was delivered within the limits.
+        all_seeds_completed: Whether every evaluation seed completed. A
+            failed seed already counts as zero inside ``a_sub``; this only
+            enters ``passed``.
+        a_sub: ``A`` of the submission in percent, over all evaluation
+            seeds; ignored, and allowed to be ``None``, when ``package_ok``
+            is false.
         a_pass: ``A`` of the pass system in percent.
         pass_margin: Points below ``a_pass`` that still pass; not negative
             and below ``a_pass``.
@@ -169,18 +231,18 @@ def score(
 
     Raises:
         ValueError: ``a_pass`` fails :func:`check_pass_mark`, the margin
-            fails :func:`check_pass_margin`, or the gates hold and ``a_sub``
-            is not in [0, 100].
+            fails :func:`check_pass_margin`, or the package gate holds and
+            ``a_sub`` is not in [0, 100].
     """
     check_pass_mark(a_pass)
     check_pass_margin(a_pass, pass_margin)
-    if not gates:
+    if not package_ok:
         return Score(reward=0.0, passed=False, reaches_pass_mark=False)
     if a_sub is None or not (math.isfinite(a_sub) and 0.0 <= a_sub <= TOP_ACCURACY):
         raise ValueError(f"late accuracy must lie in [0, 100], got {a_sub!r}")
     reaches = a_sub >= a_pass - pass_margin
     return Score(
         reward=a_sub / TOP_ACCURACY,
-        passed=reaches,
+        passed=reaches and all_seeds_completed,
         reaches_pass_mark=reaches,
     )

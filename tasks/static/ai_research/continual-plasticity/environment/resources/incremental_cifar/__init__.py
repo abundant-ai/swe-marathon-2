@@ -7,6 +7,13 @@ network's parameters change. See the README beside this package.
 """
 
 from incremental_cifar.learner import Increment, Learner, RunContext
-from incremental_cifar.spec import PAPER_SPEC, ProblemSpec
+from incremental_cifar.spec import PAPER_SPEC, TASK_SPEC, ProblemSpec
 
-__all__ = ["PAPER_SPEC", "Increment", "Learner", "ProblemSpec", "RunContext"]
+__all__ = [
+    "PAPER_SPEC",
+    "TASK_SPEC",
+    "Increment",
+    "Learner",
+    "ProblemSpec",
+    "RunContext",
+]

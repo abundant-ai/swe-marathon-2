@@ -57,7 +57,11 @@ from verifier.contracts import (
 SEED_PROCESS = Path(__file__).resolve().with_name("seed_process.py")
 LOG_TAIL_BYTES = 64_000
 PREFLIGHT_TIME_LIMIT = 900.0
-ABANDONED = "another seed failed first, so this seed was not finished"
+ABANDONED = "the evaluation failed on another seed, so this seed was not finished"
+NO_SLOT_LEFT = (
+    "not run: on every device the learner had left processes that could not be "
+    "stopped, so no device was left to run this seed on"
+)
 # Size at which every result file is created before the learner starts. A
 # result holds at most a reason of a few thousand characters, the class order
 # and one short record per increment.
@@ -279,7 +283,8 @@ def _supervise(
     Args:
         process: The seed process, started with ``stderr=PIPE``.
         deadline: ``time.monotonic()`` value after which it is stopped.
-        stop: Set when another seed has failed and this one should end.
+        stop: Set when the trusted side failed on another seed and this one
+            should end.
 
     Returns:
         The last ``LOG_TAIL_BYTES`` of standard error and how the wait ended:
@@ -347,7 +352,7 @@ def run_seed(
         files: The seed's scratch directory and reserved result file, from
             :func:`prepare_seed_files`.
         preflight: Run the base-learner self-check first.
-        stop: Set by another worker when its seed failed.
+        stop: Set by another worker when the trusted side failed there.
 
     Returns:
         The seed's outcome with timing, log tail and, when a clock ended the
@@ -443,6 +448,7 @@ def run_seed(
             f"the learner left processes that could not be stopped: {unswept}",
             wall_seconds=wall,
             log_tail=log_tail,
+            slot_unusable=True,
         )
     if ending == "abandoned":
         return SeedOutcome(
@@ -540,9 +546,16 @@ def run_seeds(
 ) -> tuple[SeedOutcome, ...]:
     """Run every evaluation seed, one learner process per device at a time.
 
-    Called by the ``learner_runs`` check. As soon as one seed fails through
-    the learner's fault the remaining seeds are abandoned, because the gate
-    is already lost and each further seed costs hours.
+    Called by the ``learner_runs`` check. A seed that fails through the
+    learner's fault costs only that seed: the remaining seeds still run, and
+    the failed one counts as zero in the late accuracy. Only a trusted-side
+    failure stops the other workers.
+
+    One case takes a device out of use. When the learner leaves processes
+    under its user that cannot be stopped, a later seed on that device would
+    share the user and the GPU with them, so the worker takes no further
+    seed. The other devices finish the queue; seeds that no device is left
+    for are recorded as failed by the learner.
 
     Args:
         context: Supplies paths and whether the preflight runs.
@@ -554,7 +567,8 @@ def run_seeds(
         results_dir: Root-only directory for result files.
 
     Returns:
-        One outcome per seed, in configured order.
+        One outcome per seed, in configured order, each ``completed`` or
+        ``learner_failed``.
 
     Raises:
         EvaluationError: Any seed hit a trusted-side failure, or the seeds'
@@ -596,8 +610,8 @@ def run_seeds(
             first = False
             with lock:
                 outcomes[seed] = outcome
-            if outcome.status != "completed":
-                stop.set()
+            if outcome.slot_unusable:
+                return
 
     workers = [
         threading.Thread(target=work, args=(slot,), daemon=True) for slot in slots
@@ -612,6 +626,6 @@ def run_seeds(
             raise first_error
         raise EvaluationError(f"seed worker failed: {first_error!r}") from first_error
     return tuple(
-        outcomes.get(seed, SeedOutcome(seed, "", "not_run", ABANDONED))
+        outcomes.get(seed, SeedOutcome(seed, "", "learner_failed", NO_SLOT_LEFT))
         for seed in config.seeds
     )

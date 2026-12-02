@@ -46,6 +46,7 @@ from types import ModuleType
 from task_paths import (
     PASS_SYSTEM,
     PUBLIC_SEEDS,
+    RELEASE_EPOCHS_PER_INCREMENT,
     SYSTEMS,
     TASK_ROOT,
     TaskPaths,
@@ -81,8 +82,8 @@ CONFIG_KEYS = {
     "devices",
     "test_per_class",
 }
-# The released problem, as the instruction describes it: the paper's
-# constants, scored from the ninth increment (index 8) on 50 withheld test
+# The released problem, as the instruction describes it: the harness
+# defaults (the paper's constants with 20 epochs per increment), scored from the ninth increment (index 8) on 50 withheld test
 # images per class. A configuration that differs is refused.
 RELEASE_LATE_START = 8
 RELEASE_TEST_PER_CLASS = 50
@@ -301,7 +302,7 @@ def problem_constants(
 ) -> dict[str, object] | None:
     """Build the constants a result file of the evaluated problem must record.
 
-    Called by :func:`missing_inputs` for the paper's problem and by
+    Called by :func:`missing_inputs` for the task's problem and by
     :func:`config_findings` with the configuration's overrides. Loads
     ``incremental_cifar/spec.py`` on its own, as the grader does, so no
     numerical library is needed.
@@ -309,7 +310,7 @@ def problem_constants(
     Args:
         paths: Locations inside the task directory.
         overrides: The configuration's ``spec`` object; ``None`` or empty
-            for the paper's problem.
+            for the task's problem.
 
     Returns:
         The problem constants as JSON values, or ``None`` when the harness
@@ -331,7 +332,7 @@ def problem_constants(
         finally:
             sys.modules.pop(name, None)
         spec = dataclasses.replace(
-            module.PAPER_SPEC,
+            module.TASK_SPEC,
             **{
                 key: tuple(value) if isinstance(value, list) else value
                 for key, value in overrides.items()
@@ -448,7 +449,7 @@ def release_findings(config: dict[str, object]) -> list[str]:
     problems: list[str] = []
     if config["spec"] != {}:
         problems.append(
-            f"{name}: spec must be {{}} (the paper's problem), found {config['spec']!r}"
+            f"{name}: spec must be {{}} (the task's problem), found {config['spec']!r}"
         )
     if config["late_start"] != RELEASE_LATE_START:
         problems.append(
@@ -591,8 +592,9 @@ def missing_inputs(paths: TaskPaths) -> list[str]:
         paths: Locations inside the task directory.
 
     Returns:
-        One line per problem: dataset files, grader files, a complete
-        public reference run of the paper's problem for every supplied
+        One line per problem: dataset files, grader files, a harness
+        default length other than the released one, a complete
+        public reference run of the task's problem for every supplied
         system and public seed, and whatever
         :func:`config_findings` reports about the grader configuration.
         Empty when the bundle can be built.
@@ -608,11 +610,20 @@ def missing_inputs(paths: TaskPaths) -> list[str]:
     for path in required:
         if not path.is_file():
             problems.append(f"missing {path.relative_to(paths.root).as_posix()}")
-    paper = problem_constants(paths)
+    released = problem_constants(paths)
+    if released is not None and (
+        released.get("epochs_per_increment") != RELEASE_EPOCHS_PER_INCREMENT
+    ):
+        problems.append(
+            "environment/resources/incremental_cifar/spec.py: the default "
+            f"epochs_per_increment must be {RELEASE_EPOCHS_PER_INCREMENT}, the "
+            f"length the instruction states, found "
+            f"{released.get('epochs_per_increment')!r}"
+        )
     for system in SYSTEMS:
         for seed in PUBLIC_SEEDS:
             run = paths.public_reference / system / f"seed{seed}.json"
-            if run_curve(run, seed, paper) is None:
+            if run_curve(run, seed, released) is None:
                 problems.append(
                     f"missing or incomplete {run.relative_to(paths.root).as_posix()}"
                 )

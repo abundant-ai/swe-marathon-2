@@ -1,4 +1,4 @@
-"""Gate: the learner completes every evaluation seed inside the learner process."""
+"""Run every evaluation seed inside the learner process; all must complete to pass."""
 
 from __future__ import annotations
 
@@ -70,7 +70,8 @@ def test_learner_runs(context: VerificationContext) -> CheckResult:
     Runs only after ``package_limits`` passed. Root copies the measured
     source to a read-only directory, checks the isolation, and starts one
     trusted seed process per device. Submitted code is imported only inside
-    the learner process.
+    the learner process. A seed the learner fails does not stop the others:
+    every seed gets its run, and the failed ones count as zero later.
 
     Args:
         context: Supplies configuration, paths and isolation settings; its
@@ -79,8 +80,9 @@ def test_learner_runs(context: VerificationContext) -> CheckResult:
     Returns:
         ``passed`` when every seed completed all increments with usable
         weights and the seconds recorded for its increments sum to no more
-        than the time limit; ``failed`` with the first failure otherwise.
-        The measurements name the clock that ended a run.
+        than the time limit; ``failed`` otherwise, naming every failed seed
+        and the first failure's reason. The measurements name the clock
+        that ended a run.
 
     Raises:
         EvaluationError: The isolation does not hold, a directory cannot be
@@ -136,6 +138,7 @@ def test_learner_runs(context: VerificationContext) -> CheckResult:
     measurements = {
         "seeds": len(outcomes),
         "completed": sum(1 for o in outcomes if o.status == "completed"),
+        "failed_seeds": [str(o.seed) for o in outcomes if o.status != "completed"],
         "time_limit_seconds": config.time_limit_seconds,
         "session_deadline_seconds": config.session_deadline_seconds,
         "increment_seconds": {
@@ -150,7 +153,9 @@ def test_learner_runs(context: VerificationContext) -> CheckResult:
         return CheckResult(
             "learner_runs",
             "failed",
-            f"seed {first.seed} did not complete"
+            f"{len(failed)} of {len(outcomes)} seeds did not complete "
+            f"(seeds {', '.join(str(o.seed) for o in failed)}); "
+            f"seed {first.seed}"
             + (f" (clock: {first.time_clock})" if first.time_clock else "")
             + f": {first.reason[-1500:]}",
             measurements,

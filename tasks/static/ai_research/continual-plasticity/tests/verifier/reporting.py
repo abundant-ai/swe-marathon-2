@@ -113,7 +113,8 @@ def build_report(
     Returns:
         A JSON-serialisable mapping with the status, the reward, ``passed``,
         a summary holding ``a_sub``, ``a_pass``, ``pass_margin`` and the
-        per-seed late means, every gate with its reason,
+        per-seed late means (zero for a seed the learner failed), the
+        package gate with its reason,
         the per-seed and per-increment accuracies, timing, the package
         measurements, the isolation facts and the static-scan flags in two
         lists: ``needs_review`` and ``permitted`` (listed for context).

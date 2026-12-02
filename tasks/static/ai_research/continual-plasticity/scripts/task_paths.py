@@ -21,6 +21,12 @@ SYSTEMS = (
 PASS_SYSTEM = "continual_backprop"
 TIMED_SYSTEM = "base"
 PUBLIC_SEEDS = (0, 1, 2, 3, 4)
+# The released run length, as the instruction states it. The harness default
+# (``TASK_SPEC`` in ``incremental_cifar/spec.py``) is the one setting every
+# command, the reference runs and the grader read; the packager compares it
+# with this number so that the instruction and the harness cannot drift
+# apart. The paper trains 200 epochs per increment (``PAPER_SPEC``).
+RELEASE_EPOCHS_PER_INCREMENT = 20
 
 
 @dataclass(frozen=True)

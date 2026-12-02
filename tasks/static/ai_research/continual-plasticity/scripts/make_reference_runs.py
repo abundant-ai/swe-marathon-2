@@ -18,8 +18,12 @@ the pass system only set the pass mark ``A_pass``. ``pass_margin`` is two
 standard errors of the difference between two such means, the submission's
 and the pass system's: ``2 * sqrt(2 * variance / seeds)``, with the
 run-to-run variance pooled within seeds. The time limit is 1.5 times the
-slowest ``base`` run, by the sum of its per-increment seconds, times 1.05 for
-variation between machines.
+slowest ``base`` run, by the sum of its per-increment seconds, times 1.10 for
+variation between machines and between runs.
+
+The problem is the harness default, ``TASK_SPEC``: 20 epochs per increment,
+where the paper trains 200. The supplied systems keep the paper's
+hyperparameters, which were tuned for the long run.
 
 One run occupies one device; runs proceed in parallel across ``--devices``.
 The command is resumable: a result file that already holds every increment of
@@ -76,11 +80,12 @@ THREAD_VARIABLES = (
 # The published limit: a run may take 1.5 times the base learner's time, both
 # timed as the sum of the per-increment seconds a result file records.
 TIME_FACTOR = 1.5
-# The same code on another machine of the same type does not take exactly the
-# same time, so the enforced limit is 5% above the published one. The grader
+# The same code does not take exactly the same time on another machine of the
+# same type, or twice on one machine, so the enforced limit is 10% above the
+# published one. The grader
 # compares the same sum of seconds; wall time is only its backstop, and it
 # adds its own allowance for that.
-TIME_SLACK = 1.05
+TIME_SLACK = 1.10
 TEST_PER_CLASS = 50
 DEFAULT_EVALUATION_SEEDS = 4
 # Evaluation seeds are drawn from [0, 2**63), too many values to enumerate.
@@ -128,7 +133,7 @@ def spec_overrides(text: str | None, synthetic: bool) -> dict[str, object]:
             ``text`` this selects a problem small enough for a CPU.
 
     Returns:
-        The overrides; empty for the paper's problem.
+        The overrides; empty for the task's problem.
 
     Raises:
         TypeError: ``text`` is not a JSON object.
@@ -148,23 +153,23 @@ def problem_spec(overrides: Mapping[str, object]) -> "ProblemSpec":
     on the problem. Imports the harness; performs no other I/O.
 
     Args:
-        overrides: Field values replacing the paper's; JSON lists become
-            tuples. Empty for the paper's problem.
+        overrides: Field values replacing the task's; JSON lists become
+            tuples. Empty for the task's problem.
 
     Returns:
-        The paper's specification with the overrides applied.
+        The task's specification with the overrides applied.
 
     Raises:
         ValueError: A key is not a ProblemSpec field, or the values do not
             form a valid problem.
     """
-    from incremental_cifar.spec import PAPER_SPEC
+    from incremental_cifar.spec import TASK_SPEC
 
-    unknown = set(overrides) - {field.name for field in fields(PAPER_SPEC)}
+    unknown = set(overrides) - {field.name for field in fields(TASK_SPEC)}
     if unknown:
         raise ValueError(f"unknown ProblemSpec fields: {sorted(unknown)}")
     return replace(
-        PAPER_SPEC,
+        TASK_SPEC,
         **{
             name: tuple(value) if isinstance(value, list) else value
             for name, value in overrides.items()

@@ -1,9 +1,8 @@
 schema_version = "1.4"
 # The learner package is the whole deliverable and the only thing the grader
 # reads; Harbor re-creates it at the same path in the grader's container. The
-# rest of /app, such as result files and saved weights, stays behind: five
-# days of work can hold tens of GiB, and artifact transfer has its own time
-# limit. An entry without a suffix is taken as a directory, and a missing one
+# rest of /app, such as result files and saved weights, stays behind: a day
+# of work can hold many GiB, and artifact transfer has its own time limit. An entry without a suffix is taken as a directory, and a missing one
 # is skipped, so an agent that delivers nothing still reaches the grader.
 artifacts = ["/app/learner"]
 
@@ -25,9 +24,10 @@ reward_type = "continuous"
 [agent]
 # Must match the account created in environment/Dockerfile.
 user = "agent"
-# Five days, the owner's decision. Ten times the longest agent phase elsewhere
-# in this repository (43200); provider support for it is unconfirmed.
-timeout_sec = 432000
+# One day, the owner's decision, for the quick version of the task: 20 epochs
+# per increment where the paper trains 200. A full run is estimated at about
+# 35 minutes on one A100 (UNMEASURED), so one day on 4 cards is about 160 runs.
+timeout_sec = 86400
 # The coding agent runs inside the container and reaches its model through
 # regional Bedrock, as in the sibling ai_research tasks. Nothing else is
 # reachable, so CIFAR-100 and pretrained weights cannot be downloaded.
@@ -41,9 +41,10 @@ workdir = "/app"
 network_mode = "no-network"
 # GUESS: CUDA base image plus the PyTorch wheels took under an hour elsewhere.
 build_timeout_sec = 3600
-# GUESS: 4 GPUs. The owner said "several"; a full run is about 6 GPU-hours, so
-# 4 cards give about 80 full-length runs in 5 days. No other task here requests
-# more than one GPU, and multi-GPU support on the provider is unconfirmed.
+# GUESS: 4 GPUs. The owner said "several"; a full run is estimated at about
+# 0.6 GPU-hours (UNMEASURED), so 4 cards give about 160 full-length runs in
+# one day. No other task here requests more than one GPU, and multi-GPU
+# support on the provider is unconfirmed.
 gpus = 4
 # "A100" is the string another task here uses. Harbor's Modal backend reads only
 # the first entry, so a faster type is a one-word change, not a second entry.
@@ -63,14 +64,17 @@ environment_mode = "separate"
 user = "root"
 # The grader needs no model or judge endpoint and must not reach anything.
 network_mode = "no-network"
-# GUESS: 24 hours. One evaluation run may take 1.5 x 1.05 times the base
-# learner's summed per-increment seconds, about 9.5 hours on one device; the
-# grader's wall-clock backstop ends a run about 11.5 hours after it starts
-# (1.15 x that limit plus 20 minutes). Runs proceed one per device, so four
-# seeds on four devices finish in one wave, and a second wave (up to eight
-# seeds) still fits. Lower it once the base learner has been timed on the real
-# hardware.
-timeout_sec = 86400
+# GUESS: 6 hours, from an UNMEASURED estimate of 35 minutes for one base run
+# (20 increments of 20 epochs) on one A100:
+#   time limit per run   = 1.5 x 35 min x 1.10 slack          = 57.75 min
+#   session deadline     = 1.15 x 57.75 min + 15 min grace    = about 81 min
+#   supervisor backstop  = deadline + 5 min + self-check      = about 95 min
+# Runs proceed one per device and a failed seed does not stop the others, so
+# four seeds on four devices take one wave of at most about 95 minutes. Six
+# hours is more than three times that and still fits a second wave (up to
+# eight seeds). Recompute it once the base learner has been timed in the
+# grader image on this GPU type.
+timeout_sec = 21600
 
 [verifier.environment]
 workdir = "/"

@@ -243,13 +243,13 @@ def run_job(job: dict[str, Any], on_session_start: Any = None) -> dict[str, Any]
     try:
         import torch
         from incremental_cifar import data, session
-        from incremental_cifar.spec import PAPER_SPEC
+        from incremental_cifar.spec import TASK_SPEC
 
         overrides = {
             name: tuple(value) if isinstance(value, list) else value
             for name, value in job["spec"].items()
         }
-        spec = replace(PAPER_SPEC, **overrides)
+        spec = replace(TASK_SPEC, **overrides)
         arrays = _load_private_arrays(data, spec, job)
         device = torch.device(job["device"])
         if device.type == "cuda" and not torch.cuda.is_available():

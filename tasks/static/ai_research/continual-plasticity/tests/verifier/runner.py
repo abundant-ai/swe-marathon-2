@@ -27,19 +27,25 @@ def aggregate(context: VerificationContext) -> VerificationResult:
 
     Returns:
         The result, whose metrics hold ``reward`` and what it was computed
-        from. ``a_sub`` is present only when both gates passed.
+        from. ``gates`` is the package gate; ``a_sub`` and
+        ``all_seeds_completed`` are present only when it passed.
 
     Raises:
-        EvaluationError: The gates passed but no usable late accuracy was
-            measured, which only a fault on the trusted side can cause.
+        EvaluationError: The package gate passed but no usable late accuracy
+            was measured, which only a fault on the trusted side can cause.
     """
     config, evidence = context.config, context.evidence
     status = {check.requirement: check.status for check in context.completed}
     gates = all(status.get(name) == "passed" for name in GATES)
     a_sub = evidence.late_accuracy if gates else None
+    all_completed = status.get("learner_runs") == "passed"
     try:
         outcome = scoring.score(
-            gates, a_sub, evidence.pass_mark.accuracy, config.pass_margin
+            gates,
+            all_completed,
+            a_sub,
+            evidence.pass_mark.accuracy,
+            config.pass_margin,
         )
     except ValueError as error:
         raise EvaluationError(f"the reward cannot be computed: {error}") from error
@@ -52,6 +58,7 @@ def aggregate(context: VerificationContext) -> VerificationResult:
     }
     if a_sub is not None:
         metrics["a_sub"] = a_sub
+        metrics["all_seeds_completed"] = float(all_completed)
     return VerificationResult(
         passed=outcome.passed, checks=tuple(context.completed), metrics=metrics
     )
@@ -115,7 +122,7 @@ def verify(context: VerificationContext) -> VerificationResult:
 
     Returns:
         The completed evaluation. A failing submission still returns a
-        result, with reward zero when a gate failed.
+        result, with reward zero when the package gate failed.
 
     Raises:
         EvaluationError: A private input is missing or invalid, the pass

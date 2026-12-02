@@ -14,7 +14,7 @@ import torch
 from torch import Tensor
 
 from incremental_cifar import data, results, session
-from incremental_cifar.spec import PAPER_SPEC
+from incremental_cifar.spec import TASK_SPEC
 
 DEFAULT_DATA = Path("/opt/data/cifar-100-python")
 
@@ -34,7 +34,7 @@ def run_command(args: argparse.Namespace) -> int:
             and everything it started are stopped first, as they are after
             an interrupt from the keyboard.
     """
-    spec = PAPER_SPEC
+    spec = TASK_SPEC
     if args.epochs_per_increment is not None:
         spec = replace(spec, epochs_per_increment=args.epochs_per_increment)
     device = args.device or ("cuda" if torch.cuda.is_available() else "cpu")
@@ -245,7 +245,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--epochs-per-increment",
         type=positive,
         default=None,
-        help="shorter problem for quick experiments",
+        help="another increment length; default 20, the paper trains 200",
     )
     run_parser.add_argument(
         "--no-test", action="store_true", help="leave the test split unread"

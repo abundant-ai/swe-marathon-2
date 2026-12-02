@@ -17,7 +17,7 @@ class SgdConfig:
     """Hyperparameters of the base system and its variants.
 
     The defaults are the paper's base system. Step-size milestones are
-    stated for 200-epoch increments and scale with the increment length.
+    fractions of an increment, so they scale with its length.
 
     Attributes:
         step_size: Step size at the start of each increment.
@@ -62,8 +62,9 @@ def step_size_at(config: SgdConfig, epoch: int, epochs_per_increment: int) -> fl
 
     Returns:
         The initial step size multiplied by the decay factor once for every
-        milestone the epoch has reached. With the defaults and 200 epochs
-        this is 0.1, then 0.02 from epoch 60, 0.004 from 120 and 0.0008 from 160.
+        milestone the epoch has reached. With the defaults and 20 epochs
+        this is 0.1, then 0.02 from epoch 6, 0.004 from 12 and 0.0008 from 16.
+        With the paper's 200 epochs the drops are at 60, 120 and 160.
     """
     reached = sum(
         1

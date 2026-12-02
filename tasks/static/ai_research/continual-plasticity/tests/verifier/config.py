@@ -223,7 +223,7 @@ def load_problem(harness_dir: Path, config: GradingConfig) -> Problem:
         for name, value in config.spec_overrides.items()
     }
     try:
-        spec = dataclasses.replace(module.PAPER_SPEC, **overrides)
+        spec = dataclasses.replace(module.TASK_SPEC, **overrides)
     except (TypeError, ValueError) as error:
         raise EvaluationError(f"config.json: spec is not usable: {error}") from error
     if config.late_start >= spec.num_increments:

@@ -54,12 +54,14 @@ class VerificationResult:
     """A completed evaluation.
 
     Attributes:
-        passed: Whether the mandatory conditions hold: both gates and a late
-            accuracy no more than the pass margin below the pass system's.
+        passed: Whether the mandatory conditions hold: the package limits,
+            every seed completed, and a late accuracy no more than the pass
+            margin below the pass system's.
         checks: One result per registered check, in registry order.
         metrics: Numeric summary; always contains ``reward`` in [0, 1], which
-            is the submission's late accuracy as a fraction, or zero when a
-            gate failed.
+            is the submission's late accuracy over all evaluation seeds as a
+            fraction, a failed seed counting as zero, or zero when the
+            package gate failed.
     """
 
     passed: bool
@@ -245,8 +247,9 @@ class SeedOutcome:
         seed: The evaluation seed.
         device: Configured device the seed ran on; empty when it never started.
         status: ``completed`` when every increment was measured,
-            ``learner_failed`` when the learner process was at fault, and
-            ``not_run`` when the seed was abandoned because another failed.
+            ``learner_failed`` when the learner was at fault, and ``not_run``
+            when the seed was abandoned because the trusted side failed on
+            another seed, which ends the evaluation as an error.
         reason: Why the run did not complete; empty when it did.
         class_order: Class ids in arrival order, as the session computed them.
         increments: Measurements of the increments that finished.
@@ -261,6 +264,8 @@ class SeedOutcome:
         session_deadline_fired: When the supervisor's backstop stopped the
             seed process, whether the session's own wall-clock deadline had
             already passed; ``None`` in every other case.
+        slot_unusable: The learner left processes on the device slot that
+            could not be stopped, so no further seed may run there.
     """
 
     seed: int
@@ -274,6 +279,7 @@ class SeedOutcome:
     time_clock: str = ""
     session_wall_seconds: float | None = None
     session_deadline_fired: bool | None = None
+    slot_unusable: bool = False
 
 
 @dataclass(frozen=True)

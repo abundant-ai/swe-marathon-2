@@ -1,8 +1,10 @@
 """Requirement checks in execution order.
 
-``package_limits`` and ``learner_runs`` are the gates: when either fails the
-reward is zero. ``late_accuracy`` supplies the reward, which is the late
-accuracy itself, and with the gates decides ``passed``. ``source_review`` is
+``package_limits`` is the gate: when it fails the reward is zero and nothing
+is run. ``learner_runs`` runs every evaluation seed and fails when any seed
+did not complete; a failed seed costs only that seed, which counts as zero in
+the late accuracy. ``late_accuracy`` supplies the reward, which is the late
+accuracy over all seeds. ``passed`` needs all three. ``source_review`` is
 report-only.
 
 ``package_limits`` and ``source_review`` do nothing but read what the
@@ -21,9 +23,9 @@ CHECKS = (
     RegisteredCheck("package_limits", package.test_package_limits, on_error="failed"),
     RegisteredCheck("source_review", review.test_source_review, on_error="skipped"),
     RegisteredCheck("learner_runs", runs.test_learner_runs, ("package_limits",)),
-    RegisteredCheck("late_accuracy", accuracy.test_late_accuracy, ("learner_runs",)),
+    RegisteredCheck("late_accuracy", accuracy.test_late_accuracy, ("package_limits",)),
 )
 
-GATES = ("package_limits", "learner_runs")
-MANDATORY = (*GATES, "late_accuracy")
+GATES = ("package_limits",)
+MANDATORY = (*GATES, "learner_runs", "late_accuracy")
 REPORT_ONLY = ("source_review",)

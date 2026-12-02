@@ -7,13 +7,15 @@ the network's parameters change.
 
 ## The problem
 
-A run starts with 5 classes and adds 5 more every 200 epochs until all 100 are
-present. Each increment trains on the images of every class seen so far. The
-constants live in `incremental_cifar.spec.PAPER_SPEC`.
+A run starts with 5 classes and adds 5 more every 20 epochs until all 100 are
+present, 400 epochs in all. Each increment trains on the images of every class
+seen so far. The paper trains 200 epochs per increment; this harness uses 20
+and changes nothing else. The constants live in
+`incremental_cifar.spec.TASK_SPEC`, and `PAPER_SPEC` holds the paper's length.
 
 | Quantity | Value |
 | --- | --- |
-| Increments | 20, of 200 epochs each |
+| Increments | 20, of 20 epochs each (200 in the paper) |
 | Images per class | 450 training, 50 validation |
 | Mini-batch | 90 images, reshuffled every epoch |
 | Augmentation | flip (p = 0.5), 32×32 crop after 4-pixel reflect padding, rotation of 0–15° with nearest-pixel sampling |
@@ -77,11 +79,12 @@ to it, so per-unit statistics need no hooks. See
 ## Supplied learning systems
 
 `incremental_cifar.baselines` has a factory for each system, with the paper's
-hyperparameters.
+hyperparameters. They were chosen for 200-epoch increments and are used here
+unchanged.
 
 | Factory | System |
 | --- | --- |
-| `base` | SGD with momentum 0.9, weight decay 5e-4, step size 0.1 cut by 5× at epochs 60, 120 and 160, early stopping on validation accuracy |
+| `base` | SGD with momentum 0.9, weight decay 5e-4, step size 0.1 cut by 5× after 30%, 60% and 80% of an increment (epochs 6, 12 and 16; 60, 120 and 160 in the paper), early stopping on validation accuracy |
 | `retrained` | `base`, with every layer reinitialised at every increment |
 | `head_resetting` | `base`, with the output layer reinitialised at every increment |
 | `shrink_and_perturb` | `base`, plus Gaussian noise of standard deviation 1e-5 on every parameter after each step |
@@ -106,7 +109,7 @@ classes, has `index` 8.
 | Option | Effect |
 | --- | --- |
 | `--increments N` | Stop after N increments. |
-| `--epochs-per-increment N` | Run a shorter problem for quick experiments. Its numbers are not comparable with full-length runs. |
+| `--epochs-per-increment N` | Run another increment length; the default is 20, and 200 is the paper's. The step-size drops of the supplied systems move with it. Numbers from another length are not comparable with full-length runs. |
 | `--data DIR` | Read CIFAR-100 from another directory. |
 | `--device cuda:1` | Select the GPU for the learner and for measurement. |
 | `--no-test` | Leave the test split unread and report validation accuracy only. |
@@ -153,7 +156,7 @@ reference runs as `--runs`.
 ## Data and reference runs
 
 `/opt/data/cifar-100-python` holds the training set and 50 test images per
-class. `reference_runs/<system>/seed<N>.json` holds full-length runs of the
+class. `reference_runs/<system>/seed<N>.json` holds full-length runs (20 increments of 20 epochs) of the
 supplied systems for seeds 0 to 4, in the format `run` writes, measured on
 those test images.
 
