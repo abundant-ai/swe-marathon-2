@@ -223,8 +223,10 @@ def progress_entry(job: Job) -> str:
         f"## {job.name}",
         "",
         f"- Tested: {job.purpose}",
-        f"- Configuration: learner `{job.learner}`, seed {job.seed}, "
-        f"{'200' if job.epochs is None else job.epochs} epochs per increment",
+        (
+            f"- Configuration: learner `{job.learner}`, seed {job.seed}, "
+            f"{'200' if job.epochs is None else job.epochs} epochs per increment"
+        ),
         f"- Command: `{' '.join(job.command)}`",
         f"- Started {job.started}, finished {job.finished}, exit status {job.status}",
     ]
@@ -341,8 +343,10 @@ def write_report(args: argparse.Namespace, short_epochs: int) -> None:
                 columns[system] = values
     if not seeds:
         out += [
-            "No run of the learner could be paired with a `retrained` reference "
-            "run of the same seed and length, so no relative accuracy is reported.",
+            (
+                "No run of the learner could be paired with a `retrained` reference "
+                "run of the same seed and length, so no relative accuracy is reported."
+            ),
             "",
         ]
     else:
@@ -425,9 +429,11 @@ def write_report(args: argparse.Namespace, short_epochs: int) -> None:
             )
             out += [
                 "",
-                f"Mean run time is {own:.0f} s against {mean(base_times):.0f} s recorded "
-                f"in the supplied `base` runs, a ratio of {own / mean(base_times):.2f}. "
-                "The two were not necessarily timed on the same GPU or alone on it.",
+                (
+                    f"Mean run time is {own:.0f} s against {mean(base_times):.0f} s recorded "
+                    f"in the supplied `base` runs, a ratio of {own / mean(base_times):.2f}. "
+                    "The two were not necessarily timed on the same GPU or alone on it."
+                ),
             ]
     out.append("")
 
@@ -447,12 +453,14 @@ def write_report(args: argparse.Namespace, short_epochs: int) -> None:
     else:
         length = len(rows[0][2])
         out += [
-            f"Shortened runs, not comparable with the full-length numbers above: "
-            f"seed {seed} only, {length} increments of {short_epochs} epochs, with "
-            "the step-size milestones scaled to the shorter increment. Each row is "
-            "test accuracy minus a `retrained` run of the same shortened problem, "
-            "in percentage points. Files are under `dev/ablations`. One seed does "
-            "not separate differences of a few tenths of a point.",
+            (
+                f"Shortened runs, not comparable with the full-length numbers above: "
+                f"seed {seed} only, {length} increments of {short_epochs} epochs, with "
+                "the step-size milestones scaled to the shorter increment. Each row is "
+                "test accuracy minus a `retrained` run of the same shortened problem, "
+                "in percentage points. Files are under `dev/ablations`. One seed does "
+                "not separate differences of a few tenths of a point."
+            ),
             "",
             "| Variant | What changes | Mean over all increments | Mean from increment 9 |",
             "| --- | --- | --- | --- |",
@@ -487,10 +495,12 @@ def write_report(args: argparse.Namespace, short_epochs: int) -> None:
         "",
         "## What was tried that did not help",
         "",
-        "This solution implements one published method with its published "
-        "hyperparameters. Nothing was tuned, and no mechanism beyond the variants "
-        "in the ablation table was tried. Any variant with a negative change in "
-        "that table did worse than the delivered learner in its shortened run.",
+        (
+            "This solution implements one published method with its published "
+            "hyperparameters. Nothing was tuned, and no mechanism beyond the variants "
+            "in the ablation table was tried. Any variant with a negative change in "
+            "that table did worse than the delivered learner in its shortened run."
+        ),
         "",
         "## Files",
         "",

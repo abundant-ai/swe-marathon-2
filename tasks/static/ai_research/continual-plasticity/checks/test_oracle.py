@@ -42,6 +42,18 @@ NUM_SITES = 17
 NUM_CHANNELS = 3904
 MAX_TOTAL_BYTES = 150_000
 MAX_XZ_BYTES = 32_000
+# In-process checks train on 16x16 images; the network pools to 1x1 at any size.
+SIZE = 16
+
+
+def _quick() -> "oracle.LoadBalancedLearner":
+    """Build the learner with a short firing-rate memory.
+
+    With the paper's decay of 0.99 a shift cannot move before the fourth
+    mini-batch. A decay of 0.5 moves shifts from the first one, so a few
+    steps exercise the whole mechanism.
+    """
+    return oracle.LoadBalancedLearner(oracle.LoadBalancingConfig(rate_momentum=0.5))
 
 
 class LoadBalancer(nn.Module):
@@ -139,10 +151,10 @@ class _Harness:
         self.class_ids = classes
         self.learner.begin_increment(Increment(index, classes, new))
 
-    def epoch(self, epoch: int, steps: int = 10) -> None:
+    def epoch(self, epoch: int, steps: int = 3) -> None:
         self.learner.begin_epoch(epoch)
         for _ in range(steps):
-            images = torch.randn(8, 3, 32, 32, generator=self.generator)
+            images = torch.randn(8, 3, SIZE, SIZE, generator=self.generator)
             labels = torch.randint(
                 0, len(self.class_ids), (8,), generator=self.generator
             )
@@ -303,7 +315,7 @@ def test_controller_pulls_firing_rates_to_the_target() -> None:
 
 def test_offsets_get_no_gradient_and_no_optimiser_state() -> None:
     """The shifts are constants for backpropagation and unknown to SGD."""
-    run = _Harness(oracle.make_learner, [0.5] * 4, _small_spec())
+    run = _Harness(_quick, [0.5] * 4, _small_spec())
     learner = run.learner
     run.begin(0)
     run.epoch(0)
@@ -318,7 +330,7 @@ def test_offsets_get_no_gradient_and_no_optimiser_state() -> None:
     assert not optimised & {id(t) for t in statistics}
     assert len(learner.optimizer.state) == len(optimised)
 
-    images = torch.randn(4, 3, 32, 32)
+    images = torch.randn(4, 3, SIZE, SIZE)
     logits = balanced_forward(run.net, images, learner.controller)
     grads = torch.autograd.grad(logits.sum(), list(run.net.parameters()))
     assert all(torch.isfinite(g).all() for g in grads)
@@ -373,14 +385,14 @@ def test_schedule_is_the_base_systems() -> None:
 def test_every_delivered_state_dict_is_plain_and_function_preserving() -> None:
     """Validation requests see the folded network; training keeps the trained one."""
     spec = _small_spec()
-    run = _Harness(oracle.make_learner, [0.2, 0.3, 0.1, 0.1], spec)
+    run = _Harness(_quick, [0.2, 0.3, 0.1, 0.1], spec)
     learner = run.learner
-    probe = torch.randn(5, 3, 32, 32)
+    probe = torch.randn(5, 3, SIZE, SIZE)
     run.begin(0)
     for epoch in range(4):
         run.learner.begin_epoch(epoch)
-        for _ in range(8):
-            images = torch.randn(8, 3, 32, 32, generator=run.generator)
+        for _ in range(3):
+            images = torch.randn(8, 3, SIZE, SIZE, generator=run.generator)
             labels = torch.randint(0, 2, (8,), generator=run.generator)
             learner.train_step(images, labels)
         trained = _copy(run.net.state_dict())
@@ -404,12 +416,12 @@ def test_restore_after_early_stopping_keeps_offsets_consistent() -> None:
     """The increment ends on the best epoch's weights, shifts and running rates."""
     spec = _small_spec()
     # Best validation accuracy at the second of four epochs.
-    run = _Harness(oracle.make_learner, [0.2, 0.9, 0.5, 0.9, 0.1, 0.1, 0.1, 0.1], spec)
+    run = _Harness(_quick, [0.2, 0.9, 0.5, 0.9, 0.1, 0.1, 0.1, 0.1], spec)
     learner = run.learner
     run.begin(0)
     snapshots = []
     for epoch in range(4):
-        run.epoch(epoch, steps=8)
+        run.epoch(epoch, steps=3)
         snapshots.append((_copy(run.net.state_dict()), learner.controller.state()))
     best_weights, best_controller = snapshots[1]
     last_controller = snapshots[3][1]
@@ -428,7 +440,7 @@ def test_restore_after_early_stopping_keeps_offsets_consistent() -> None:
     assert all(map(torch.equal, restored.average_rates, best_controller.average_rates))
 
     # The delivered network computes the restored training-time network.
-    probe = torch.randn(5, 3, 32, 32)
+    probe = torch.randn(5, 3, SIZE, SIZE)
     with torch.no_grad():
         delivered = _plain(result, spec.num_classes)(probe)
     run.begin(1)
@@ -461,8 +473,8 @@ def test_without_early_stopping_the_last_state_is_delivered_folded() -> None:
     )
     run = _Harness(factory, [], spec)
     run.begin(0)
-    run.epoch(0, steps=8)
-    probe = torch.randn(5, 3, 32, 32)
+    run.epoch(0, steps=3)
+    probe = torch.randn(5, 3, SIZE, SIZE)
     run.net.eval()
     with torch.no_grad():
         expected = balanced_forward(run.net, probe, run.learner.controller)
@@ -485,14 +497,14 @@ def test_separate_offsets_equal_nudging_the_batch_norm_shift(
     in float64: this toy problem amplifies float32 rounding within a few steps.
     """
     spec = _small_spec()
-    separate = _Harness(oracle.make_learner, [0.1] * 4, spec)
-    merged = _Harness(oracle.make_learner, [0.1] * 4, spec)
+    separate = _Harness(_quick, [0.1] * 4, spec)
+    merged = _Harness(_quick, [0.1] * 4, spec)
     for run in (separate, merged):
         run.begin(0)
         run.learner.begin_epoch(0)
     generator = torch.Generator().manual_seed(9)
-    for _ in range(20):
-        images = torch.randn(8, 3, 32, 32, generator=generator, dtype=torch.float64)
+    for _ in range(8):
+        images = torch.randn(8, 3, SIZE, SIZE, generator=generator, dtype=torch.float64)
         labels = torch.randint(0, 2, (8,), generator=generator)
         separate.learner.train_step(images, labels)
         merged.learner.train_step(images, labels)
@@ -550,11 +562,16 @@ def test_variant_factories(factory: str) -> None:
     assert isinstance(learner, oracle.LoadBalancedLearner)
     is_default = learner.config == oracle.LoadBalancingConfig()
     assert is_default == (factory == "make_learner")
+    assert learner.config.balance == (factory != "unbalanced")
+    assert learner.config.decay_all_parameters == (factory == "l2_on_everything")
+    wide = (learner.config.min_rate, learner.config.max_rate) == (0.05, 0.95)
+    assert wide == (factory == "wide_band")
     run = _Harness(getattr(oracle, factory), [0.5] * 4, _small_spec())
     run.begin(0)
-    run.epoch(0)
+    run.epoch(0, steps=5)
     moved = any(torch.count_nonzero(t) for t in run.learner.controller.offsets)
-    assert moved == (factory in {"make_learner", "l2_on_everything"})
+    assert moved or factory in {"unbalanced", "wide_band"}
+    assert not (moved and factory == "unbalanced")
     run.learner.end_increment()
     assert all(torch.isfinite(v).all() for v in run.net.state_dict().values())
 
