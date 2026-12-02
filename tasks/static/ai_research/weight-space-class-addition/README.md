@@ -815,3 +815,12 @@ Graded accuracy only, no method audit. Score = clip((accuracy − baseline) / (0
   what `solution/learner.py` already implements. On CIFAR-100 the continual-backpropagation
   run is therefore the first to resubmit when GPU trials start again; the scratch run is
   still needed for the bottom anchor of the reward.
+
+### 2026-12-02 (22:25 UTC: other GPU types fail the same way)
+
+- At the user's suggestion, four short probes (the two-epoch CIFAR-100 pilot) were submitted
+  with `gpu_types` T4, A10G, L40S and A100. All four failed at start-up on Harbor `39c2219a`
+  with the same `modal_exact_gpu_type` error as L4 and as no GPU type at all; they were
+  cancelled after three attempts each. The fault does not depend on the GPU type.
+- The appended continual-backpropagation trial (`lop-c100-full-cbp-3ad75fb6`, trial 2) ended
+  as failed after six attempts. No CIFAR-100 run is queued.
