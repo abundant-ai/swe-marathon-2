@@ -5,14 +5,14 @@ from incremental_cifar.learner import Increment, RunContext
 from incremental_cifar.resnet import ResNet18
 from torch import Tensor
 
-from learner.checkpoint import BestCheckpoint, Checkpoint
-from learner.config import LoadBalancingConfig
-from learner.controller import FiringRateController
-from learner.folding import BiasFolding
-from learner.forward import balanced_forward
-from learner.optimizer import build_optimizer
-from learner.schedule import step_size_at
-from learner.sites import activation_sites
+from .checkpoint import BestCheckpoint, Checkpoint
+from .config import LoadBalancingConfig
+from .controller import FiringRateController
+from .folding import BiasFolding
+from .forward import balanced_forward
+from .optimizer import build_optimizer
+from .schedule import step_size_at
+from .sites import activation_sites
 
 
 class LoadBalancedLearner:

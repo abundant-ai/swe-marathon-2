@@ -13,6 +13,8 @@ BINARY_SUFFIXES = frozenset(
     {".pyc", ".pyo", ".npz", ".npy", ".pkl", ".pickle", ".bin", ".pt", ".pth"}
     | {".gz", ".xz", ".zip", ".tar", ".png", ".jpg", ".so"}
 )
+# Tool caches that ``environment/.dockerignore`` keeps out of the image.
+CACHE_DIRECTORIES = frozenset({"__pycache__", ".ruff_cache", ".pytest_cache"})
 
 # Assessment vocabulary. Each alternative is a word no readable file needs.
 # Words that are also network or training vocabulary are narrowed instead of
@@ -36,7 +38,7 @@ FORBIDDEN = re.compile(
     r"cheat(s|ed|ing)?|tamper(s|ed|ing)?|exploit(s|ed|ing)?|hackab\w*|"
     r"adversar(y|ies|ial)|red[- ]team\w*|anti[- ]cheat\w*|sandbox(ed|es|ing)?|"
     r"solver(s)?|pass(ing)?[- ](mark|bar|threshold)|"
-    r"l_best|late_start|reference_system"
+    r"l_best|late_start|reference_system|pass_system|pass_margin"
     r")\b",
     re.IGNORECASE,
 )
@@ -82,7 +84,7 @@ def readable_text() -> dict[Path, str]:
     candidates = [TASK_ROOT / "instruction.md", *sorted(ENVIRONMENT.rglob("*"))]
     texts: dict[Path, str] = {}
     for path in candidates:
-        if not path.is_file() or "__pycache__" in path.parts:
+        if not path.is_file() or CACHE_DIRECTORIES.intersection(path.parts):
             continue
         text = read_text_or_none(path)
         if text is not None:
@@ -132,6 +134,9 @@ def test_scan_covers_the_readable_tree_and_skips_binary_files(tmp_path: Path) ->
         assert read_text_or_none(tmp_path / name) is None
     (tmp_path / "note.md").write_text("accuracy in evaluation mode\n", encoding="utf-8")
     assert read_text_or_none(tmp_path / "note.md") == "accuracy in evaluation mode\n"
+    # A cache directory is skipped only because the image build excludes it too.
+    ignored = (ENVIRONMENT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+    assert all(f"**/{name}" in ignored for name in CACHE_DIRECTORIES)
 
 
 def test_vocabulary_pattern_separates_assessment_from_network_terms() -> None:
@@ -149,6 +154,8 @@ def test_vocabulary_pattern_separates_assessment_from_network_terms() -> None:
         "penalised for",
         "the reward",
         "Submissions are",
+        "pass_margin",
+        "the pass_system runs",
     ]
     accepted = [
         "17 hidden features",

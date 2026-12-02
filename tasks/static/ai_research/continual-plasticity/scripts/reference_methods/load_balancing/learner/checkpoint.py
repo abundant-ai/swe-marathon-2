@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from torch import Tensor
 
-from learner.controller import ControllerState
+from .controller import ControllerState
 
 
 @dataclass(frozen=True)

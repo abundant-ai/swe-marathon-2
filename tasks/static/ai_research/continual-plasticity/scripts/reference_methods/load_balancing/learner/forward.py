@@ -5,7 +5,7 @@ import torch.nn.functional as F
 from incremental_cifar.resnet import ResNet18
 from torch import Tensor
 
-from learner.controller import FiringRateController
+from .controller import FiringRateController
 
 
 def balanced_forward(

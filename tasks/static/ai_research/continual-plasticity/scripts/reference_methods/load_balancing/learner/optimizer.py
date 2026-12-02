@@ -3,7 +3,7 @@
 import torch
 from incremental_cifar.resnet import ResNet18
 
-from learner.config import LoadBalancingConfig
+from .config import LoadBalancingConfig
 
 
 def parameter_groups(

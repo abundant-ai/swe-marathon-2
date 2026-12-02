@@ -1,6 +1,6 @@
 """The step-size schedule within an increment."""
 
-from learner.config import LoadBalancingConfig
+from .config import LoadBalancingConfig
 
 
 def step_size_at(

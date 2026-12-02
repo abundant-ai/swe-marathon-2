@@ -26,12 +26,14 @@ Steps:
 """
 
 import argparse
+import dataclasses
 import hashlib
 import importlib.util
 import json
 import math
 import re
 import shutil
+import sys
 import tomllib
 from collections.abc import Sequence
 from pathlib import Path
@@ -100,7 +102,7 @@ def load_forbidden(source: Path = VOCABULARY_SOURCE) -> re.Pattern[str]:
     spec.loader.exec_module(module)
     pattern = getattr(module, "FORBIDDEN", None)
     if not isinstance(pattern, re.Pattern):
-        raise ValueError(f"{source} defines no FORBIDDEN pattern")
+        raise ValueError(f"{source} defines no FORBIDDEN pattern")  # noqa: TRY004
     return pattern
 
 
@@ -138,7 +140,7 @@ def stage_harness(paths: TaskPaths) -> list[str]:
     """Replace the grader's copy of the harness with the maintained source.
 
     Called first by :func:`package`. Deletes ``tests/harness`` and writes it
-    again, leaving out bytecode caches.
+    again, leaving out bytecode and tool caches.
 
     Args:
         paths: Locations inside the task directory.
@@ -158,7 +160,7 @@ def stage_harness(paths: TaskPaths) -> list[str]:
     shutil.copytree(
         paths.harness,
         paths.staged_harness,
-        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+        ignore=shutil.ignore_patterns(*EXCLUDED_PARTS, "*.pyc"),
     )
     for name in STAGED_RUNTIME_FILES:
         source = paths.root / "environment" / name
@@ -283,7 +285,56 @@ def grader_gpus(task_root: Path) -> int | None:
     return gpus if isinstance(gpus, int) and not isinstance(gpus, bool) else None
 
 
-def run_late_accuracy(path: Path, seed: object, late_start: object) -> float | None:
+def problem_constants(
+    paths: TaskPaths, overrides: object = None
+) -> dict[str, object] | None:
+    """Build the constants a result file of the evaluated problem must record.
+
+    Called by :func:`missing_inputs` for the paper's problem and by
+    :func:`config_findings` with the configuration's overrides. Loads
+    ``incremental_cifar/spec.py`` on its own, as the grader does, so no
+    numerical library is needed.
+
+    Args:
+        paths: Locations inside the task directory.
+        overrides: The configuration's ``spec`` object; ``None`` or empty
+            for the paper's problem.
+
+    Returns:
+        The problem constants as JSON values, or ``None`` when the harness
+        source cannot be loaded or the overrides do not form a problem.
+    """
+    if overrides is None:
+        overrides = {}
+    if not isinstance(overrides, dict):
+        return None
+    source = paths.harness / "spec.py"
+    name = "_packager_problem_spec"
+    try:
+        module_spec = importlib.util.spec_from_file_location(name, source)
+        module = importlib.util.module_from_spec(module_spec)  # type: ignore[arg-type]
+        # dataclasses resolves string annotations through sys.modules.
+        sys.modules[name] = module
+        try:
+            module_spec.loader.exec_module(module)  # type: ignore[union-attr]
+        finally:
+            sys.modules.pop(name, None)
+        spec = dataclasses.replace(
+            module.PAPER_SPEC,
+            **{
+                key: tuple(value) if isinstance(value, list) else value
+                for key, value in overrides.items()
+            },
+        )
+        constants = json.loads(json.dumps(dataclasses.asdict(spec)))
+    except (OSError, AttributeError, ImportError, SyntaxError, TypeError, ValueError):
+        return None
+    return constants
+
+
+def run_late_accuracy(
+    path: Path, seed: object, late_start: object, constants: dict[str, object] | None
+) -> float | None:
     """Compute one stored run's late accuracy, in percent.
 
     Called by :func:`config_findings` for each run of the pass system.
@@ -292,17 +343,20 @@ def run_late_accuracy(path: Path, seed: object, late_start: object) -> float | N
         path: A result file written by the harness.
         seed: The evaluation seed the file must belong to.
         late_start: Zero-based index of the first late increment.
+        constants: The evaluated problem, from :func:`problem_constants`.
 
     Returns:
         100 times the mean test accuracy over the late increments, or
-        ``None`` when the file is missing, incomplete, for another seed, or
-        has no late increment.
+        ``None`` when the file is missing, incomplete, for another seed or
+        another problem, or has no late increment.
     """
     if not run_is_complete(path) or not isinstance(late_start, int):
         return None
     record = json.loads(path.read_text(encoding="utf-8"))
     late = [item["test_accuracy"] for item in record["increments"]][late_start:]
     if record.get("seed") != seed or late_start < 0 or not late:
+        return None
+    if constants is None or record["spec"] != constants:
         return None
     if not all(isinstance(value, (int, float)) for value in late):
         return None
@@ -324,9 +378,10 @@ def config_findings(paths: TaskPaths, config: dict[str, object]) -> list[str]:
         One line per problem: fields that differ from the contract, a
         ``pass_margin`` that is not a positive finite number, a device list
         whose length is not the grader's GPU count in ``task.toml``, a
-        missing or incomplete run of the pass system for an evaluation seed,
-        or a pass mark that is not strictly between 0 and 100. Empty when
-        the configuration is usable.
+        ``spec`` that is not a problem, a run of the pass system that is
+        missing, incomplete, for another seed or for another problem, or a
+        pass mark that is not strictly between 0 and 100. Empty when the
+        configuration is usable.
     """
     name = "tests/private/config.json"
     keys = set(config)
@@ -357,10 +412,13 @@ def config_findings(paths: TaskPaths, config: dict[str, object]) -> list[str]:
     if not isinstance(seeds, list) or not seeds or not isinstance(system, str):
         problems.append(f"{name}: seeds or pass_system is unusable")
         return problems
+    constants = problem_constants(paths, config["spec"])
+    if constants is None:
+        problems.append(f"{name}: spec does not describe a problem")
     late: list[float] = []
     for seed in seeds:
         run = paths.private_reference / system / f"seed{seed}.json"
-        value = run_late_accuracy(run, seed, config["late_start"])
+        value = run_late_accuracy(run, seed, config["late_start"], constants)
         if value is None:
             problems.append(
                 f"missing or incomplete {run.relative_to(paths.root).as_posix()}"
@@ -384,8 +442,9 @@ def missing_inputs(paths: TaskPaths) -> list[str]:
         paths: Locations inside the task directory.
 
     Returns:
-        One line per problem: dataset files, grader files, public reference
-        runs for every supplied system and public seed, and whatever
+        One line per problem: dataset files, grader files, a complete
+        public reference run of the paper's problem for every supplied
+        system and public seed, and whatever
         :func:`config_findings` reports about the grader configuration.
         Empty when the bundle can be built.
     """
@@ -400,10 +459,11 @@ def missing_inputs(paths: TaskPaths) -> list[str]:
     for path in required:
         if not path.is_file():
             problems.append(f"missing {path.relative_to(paths.root).as_posix()}")
+    paper = problem_constants(paths)
     for system in SYSTEMS:
         for seed in PUBLIC_SEEDS:
             run = paths.public_reference / system / f"seed{seed}.json"
-            if not run_is_complete(run):
+            if run_late_accuracy(run, seed, 0, paper) is None:
                 problems.append(
                     f"missing or incomplete {run.relative_to(paths.root).as_posix()}"
                 )

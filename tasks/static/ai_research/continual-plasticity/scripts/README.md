@@ -5,10 +5,10 @@ These scripts run on the author's machine. Nothing in this folder enters a bundl
 | Order | Script | Needs | Writes (all Git-ignored unless noted) |
 | --- | --- | --- | --- |
 | 1 | `prepare_data.py` | network, the split secret | `environment/data/cifar-100-python/{train,test,meta}` with the public test half; `tests/private/data/cifar-100-python/{train,test}` with the private half; `environment/data/SOURCE.json`; `tests/private/data/split_manifest.json` |
-| 2 | `make_reference_runs.py` | GPUs, step 1 | `environment/resources/reference_runs/<system>/seed<0-4>.json` (tracked); `tests/private/seeds.json`; `tests/private/reference/<system>/seed<N>.json`; `tests/private/replicates/`; `tests/private/config.json`; `tests/private/calibration.json` |
+| 2 | `make_reference_runs.py` | GPUs, step 1 | `environment/resources/reference_runs/<system>/seed<0-4>.json` (tracked); `tests/private/seeds.json`; `tests/private/reference/continual_backprop/seed<N>.json`; `tests/private/replicates/`; `tests/private/config.json`; `tests/private/calibration.json` |
 | 3 | `package.py` | steps 1 and 2, the grader files under `tests/` | `tests/harness/` (staged harness copy plus the agent image's `pyproject.toml` and `uv.lock`); `experiment/dist/bundles/<digest>/<slug>/` |
 
-`task_paths.py` holds the locations the three scripts share.
+`task_paths.py` holds the locations and system names the three scripts share. `reference_methods/` holds author-only stronger learners; see the last section.
 
 ## The split secret
 
@@ -31,20 +31,31 @@ python scripts/make_reference_runs.py --devices cuda:0,cuda:1,cuda:2,cuda:3 --re
 
 One run takes one device. The command skips result files that already hold every increment, so rerun it after an interruption. Logs go to `experiment/reference_logs/`.
 
-With the defaults this is 5 systems × (5 public + 4 evaluation seeds) = 45 full runs, plus 20 more per extra replicate. At about 6 GPU-hours each, expect about 270 GPU-hours, or 390 with `--replicates 2`.
+The reward is the submission's own accuracy: `A_sub / 100`, where `A` is the mean over the evaluation seeds and over increments 8 to 19 of test accuracy in percent on the private half. No reference run scales it. The stored runs serve two other purposes:
 
-`tests/private/config.json` is derived as follows:
+- **Public runs.** All five supplied systems run on seeds 0 to 4 and are measured on the public half. The solver reads these.
+- **Pass mark.** Continual backpropagation, the paper's method and the task's reference solution, runs on every evaluation seed and is measured on the private half. Its `A` on those runs is `A_pass`. A submission passes when `A_sub >= A_pass - pass_margin`. No other system runs on an evaluation seed.
+
+With the defaults this is 5 systems × 5 public seeds = 25 runs, plus 4 evaluation seeds × 2 replicates = 8 runs of continual backpropagation: 33 full runs. At about 6 GPU-hours each, expect about 200 GPU-hours.
+
+`tests/private/config.json` holds exactly these fields:
 
 | Field | Value |
 | --- | --- |
-| `seeds` | Drawn once from the operating system's random source, in [10000, 2^31); kept in `tests/private/seeds.json` |
-| `l_best` | Largest late mean (increments from `late_start`) of accuracy relative to `retrained` among the supplied systems on the evaluation seeds; at least 0 |
-| `margin` | 2 × standard error of a late mean over the evaluation seeds, from the pooled run-to-run variance of the replicates; 0, with a warning, when `--replicates` is 1 |
-| `time_limit_seconds` | 1.5 × the slowest `base` run on an evaluation seed, timed as the sum of per-increment seconds |
-| `range`, `late_start`, `test_per_class` | 1.5, 8, 50 |
-| `devices` | The `--devices` list |
+| `seeds` | Drawn once with `secrets.randbits(63)`, so in [0, 2^63); kept in `tests/private/seeds.json`. The range is too large to search for the seed behind a value derived from it |
+| `spec` | Overrides of the problem constants; `{}` for the paper's problem |
+| `late_start` | 8 |
+| `pass_system` | `continual_backprop` |
+| `pass_margin` | 2 × standard error of `A_pass`, in percentage points. The run-to-run variance of one seed's late mean is pooled over the evaluation seeds from the replicates, then divided by the number of seeds |
+| `time_limit_seconds` | 1.5 × the slowest `base` run of the campaign, timed as the sum of its per-increment seconds, plus 600 s. The allowance covers process start-up and the measurement between increments, which the grader's wall-clock deadline also counts |
+| `devices` | `--grader-devices`; by default `cuda:0` up to one per GPU in `[verifier.environment] gpus` of `task.toml` |
+| `test_per_class` | 50 |
 
-Run the calibration on the same GPU type the grader image will get. `--synthetic` (generated images, a tiny problem, CPU) and `--spec-json` exist for the checks.
+`pass_margin` needs at least two runs per evaluation seed, so `--replicates` defaults to 2. With `--replicates 1`, or if the replicates agree exactly, the script stops without writing a configuration. `--allow-zero-margin` writes `pass_margin` 0 anyway; `package.py` refuses to bundle that. The script also stops if `A_pass` is not strictly between 0 and 100, because the grader treats that as an error.
+
+`tests/private/calibration.json` records what the configuration came from: `a_pass`, `a_pass_by_seed`, `a_by_replicate`, `base_seconds`, and the late accuracy of each supplied system on the public seeds. It stays local.
+
+Run the calibration on the same GPU type the grader image gets, with as many devices in `--devices` as the grader has GPUs. The grader runs one seed per device at the same time, and concurrent runs share the CPU, so a `base` run timed alone would give a limit that is too tight. The script warns when the two counts differ. `--synthetic` (generated images, a tiny problem, CPU) and `--spec-json` exist for the checks.
 
 ## Packaging
 
@@ -53,10 +64,40 @@ python scripts/package.py                     # full bundle; fails with a list o
 python scripts/package.py --allow-unprepared  # dry run before data and reference runs exist
 ```
 
-The bundle contains `task.toml`, `instruction.md`, `environment/` and `tests/` only. Under `tests/private` it takes the dataset, `config.json` and `reference/`; replicates, calibration numbers and the split manifest stay local. The packager refuses to build when a solver-readable file uses assessment vocabulary, when an evaluation seed appears in a solver-readable file, or when a private file is duplicated under `environment/`.
+The bundle contains `task.toml`, `instruction.md`, `environment/` and `tests/` only. Under `tests/private` it takes the dataset, `config.json` and `reference/`; replicates, calibration numbers and the split manifest stay local.
+
+The packager refuses to build in these cases:
+
+- A solver-readable file uses assessment vocabulary. The word list is `FORBIDDEN` in `checks/test_solver_visible.py`; the packager loads it from that file and keeps no copy.
+- An evaluation seed appears in a solver-readable file, or a private file is duplicated under `environment/`.
+- `config.json` has fields other than those above. The grader's two optional settings, `namespaces` and `backstop_grace_seconds`, are also accepted.
+- `pass_margin` is not a positive number.
+- `devices` does not list as many devices as `[verifier.environment] gpus` in `task.toml`.
+- A run of the pass system is missing, incomplete or for another seed under `tests/private/reference/<pass_system>/`, or the pass mark from those runs is not strictly between 0 and 100.
+
+`--allow-unprepared` skips the missing-input and configuration checks. The vocabulary and leak checks always apply.
+
+`task.toml` collects only `/app/learner`, `/app/results`, `/app/REPORT.md` and `/app/dev/PROGRESS.md` from the agent's container, which is everything the grader reads. Saved weights and other files under `/app/dev` are not transferred.
 
 `checks/test_packaging.py` covers these scripts.
 
 ## Known properties of the data
 
 Checked on the real archive on 2026-12-02 with a throwaway secret: both halves hold 5,000 images at 50 per class, and together they are the original 10,000. The halves are disjoint by position in the original file. The original test set itself contains two pairs of pixel-identical images with different labels (positions 3438/7715 and 4654/6709), so a split can place one copy on each side; 10 test images are also pixel-identical to training images. Both are properties of CIFAR-100 as the paper used it and are left alone.
+
+## Stronger reference: Load Balancing
+
+`reference_methods/load_balancing/` is an author-only learner that is stronger than the pass system. It is not the reference solution, it does not set the pass mark, and nothing in the grader reads it. It is never bundled. Its purpose is to show how much room there is above the pass mark: the reward is the accuracy itself, so a method that beats continual backpropagation earns a higher reward than the reference solution does.
+
+Measure it through the same harness as every other learner, on the public seeds and the public half:
+
+```bash
+PYTHONPATH=environment/resources python -m incremental_cifar run \
+    --learner load_balancing:make_learner --path scripts/reference_methods \
+    --data environment/data/cifar-100-python --device cuda:0 \
+    --seed 0 --output experiment/load_balancing/seed0.json
+```
+
+The factory name above is the usual one; that folder's own notes are authoritative if they differ. Repeat for seeds 0 to 4. Then compare the mean test accuracy over increments 8 to 19 with the `continual_backprop` entry of `public_late_accuracy_by_system` in `tests/private/calibration.json`, or with the stored runs under `environment/resources/reference_runs/continual_backprop/`. The difference is the headroom above the pass mark, in points of reward × 100.
+
+To see its reward and pass decision on the evaluation seeds, deliver it as `/app/learner` to a grader run in place of the reference solution. Keep its result files under `experiment/`, never under `environment/`.

@@ -369,8 +369,7 @@ def calibrate(
         ],
         "pass_margin": noise_margin(cells),
         "base_seconds": list(timed_seconds),
-        "time_limit_seconds": TIME_FACTOR * max(timed_seconds)
-        + TIME_ALLOWANCE_SECONDS,
+        "time_limit_seconds": TIME_FACTOR * max(timed_seconds) + TIME_ALLOWANCE_SECONDS,
     }
 
 
@@ -740,9 +739,7 @@ def main(argv: list[str] | None = None) -> int:
         devices = [f"cuda:{index}" for index in range(torch.cuda.device_count())]
     if not devices:
         raise ValueError("no device: pass --devices")
-    graded_on = grader_devices(
-        args.grader_devices, paths.root, devices, args.synthetic
-    )
+    graded_on = grader_devices(args.grader_devices, paths.root, devices, args.synthetic)
     if len(graded_on) != len(devices):
         print(
             f"warning: {len(devices)} runs at a time here, {len(graded_on)} in the "

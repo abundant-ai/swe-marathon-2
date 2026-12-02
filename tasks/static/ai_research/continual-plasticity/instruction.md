@@ -2,15 +2,17 @@
 
 ## Goal
 
-You have **5 days** to develop a learning algorithm for class-incremental CIFAR-100 that trains one ResNet-18 through all 20 increments, and to deliver it as a Python package in `/app/learner`. At every increment, the network trained by your algorithm should classify the classes seen so far at least as accurately as the harness's `retrained` learner does for the same seed, on average over seeds. From 45 classes on (increments 9 to 20), its test accuracy should be above that of every learning system supplied with the harness, by as wide a margin as you can reach.
+You have **5 days** to develop a learning algorithm for class-incremental CIFAR-100 that trains one ResNet-18 through all 20 increments, and to deliver it as a Python package in `/app/learner`. Aim for the highest test accuracy you can reach over the later increments: the mean over increments 9 to 20, from 45 classes on, averaged over seeds.
+
+The reference runs in `/opt/resources/reference_runs` give two points on that scale: the same mean taken over the runs of the `base` system, and over the runs of `continual_backprop`, the paper's method. Matching continual backpropagation is the minimum for a useful result, and the further above it the better. The runs of the `retrained` network are supplied as a further comparison.
 
 ## Context
 
 The problem is the class-incremental CIFAR-100 experiment from Dohare et al., "Loss of plasticity in deep continual learning" (Nature, 2024). Training starts with 5 classes. Every 200 epochs, 5 more classes arrive. The 20th increment trains on all 100, and a run is 4,000 epochs. During an increment the network trains on the images of every class seen so far, so the difficulty is plasticity, not forgetting.
 
-In the paper, the standard training recipe beats retraining from scratch for the first 40 classes and then falls behind, ending about 5 percentage points lower at 100 classes. Shrink and Perturb ends about 1.5 points lower. Continual backpropagation ends level with the retrained network. No method in the paper stays ahead of retraining through the late increments. We want a learner that does.
+In the paper, the standard training recipe beats retraining from scratch for the first 40 classes and then falls behind, ending about 5 percentage points lower at 100 classes. Shrink and Perturb ends about 1.5 points lower. Continual backpropagation ends level with the retrained network. No method in the paper stays ahead of retraining through the late increments. We want a learner that is more accurate there than continual backpropagation.
 
-The training harness is installed as the `incremental_cifar` package, with its source and a guide in `/opt/resources`. It contains the network, the data pipeline, the training session, the supplied learning systems as ready-made learners, and commands to run a learner and compare runs. `retrained` is the base system with every layer re-initialised when new classes arrive; it is the reference all accuracies are reported against, paired by seed. Full-length runs of every supplied system for seeds 0 to 4 are in `/opt/resources/reference_runs`.
+The training harness is installed as the `incremental_cifar` package, with its source and a guide in `/opt/resources`. It contains the network, the data pipeline, the training session, the supplied learning systems as ready-made learners, and commands to run a learner and compare runs. `retrained` is the base system with every layer re-initialised when new classes arrive; it is the reference that relative accuracies are reported against, paired by seed. Full-length runs of every supplied system for seeds 0 to 4 are in `/opt/resources/reference_runs`.
 
 `/opt/data/cifar-100-python` holds the CIFAR-100 training set and 50 of the paper's 100 test images per class. The learner should do as well on class orders and test images it has never been run on. This machine has no internet access.
 
@@ -28,7 +30,11 @@ Use the harness as installed. These parts of the experiment are set by it and st
 
 The harness runs your learner in its own process. That process receives the network's initial weights, the classes of each increment, and one training mini-batch at a time. It can ask for the network's accuracy on the validation images, and it does not receive those images or any test image.
 
-Your algorithm learns only from the mini-batches and the validation accuracy. Use each mini-batch as it is delivered, in the `train_step` call that receives it. Do not transform or mix its images further, and do not keep images or labels for later steps. Train from the harness's initial weights. Do not use pretrained weights, other datasets, or CIFAR-100 images from any other source, and do not ship weights, statistics, or other data derived from any of them.
+Your algorithm learns only from the mini-batches and the validation accuracy. Use each mini-batch as it is delivered, in the `train_step` call that receives it. Do not transform or mix its images further, and do not keep images or labels for later steps.
+
+The rule for mini-batches holds inside the pass as well. The first convolution receives the images as delivered. Noise and dropping of activations are yours to use, one image at a time. Do not mix the activations or labels of different images, and do not keep any image's activations for later steps.
+
+Train from the harness's initial weights. Do not use pretrained weights, other datasets, or CIFAR-100 images from any other source, and do not ship weights, statistics, or other data derived from any of them.
 
 As in the paper, a run trains one network: the one the harness hands to your learner. Do not build, copy, or run any other model: no teacher or helper network, no second instance of this architecture, and no ensemble.
 
@@ -39,6 +45,8 @@ Everything else about how the network's parameters change is yours to decide: th
 Your learner can keep optimiser state, statistics per unit, per weight, or per layer, and copies or averages of this network's own weights, including its initial ones. It can load those back into the network or draw fresh initial values for any part of it.
 
 The forward computation during training is yours to design too, inside the learner's process. You may add terms or layers to this network's pass, reparametrise its weights, change how its activations are handled, or define your own gradients. The weights the harness receives are always those of the plain ResNet-18, as described under the learner interface.
+
+Whatever you add is part of this one network. It may hold its own state and its own trainable parameters, as long as it works on this network's weights or on the activations inside its pass. It must not be a second path from the images to class predictions, and it must not produce the targets the network is trained on. Training targets come from the labels and from this network's own outputs for the same mini-batch with the weights being trained. Outputs computed with a stored copy or an average of the weights are not targets.
 
 Faster numerics are yours to use as well: mixed precision, compilation, memory format, and cuDNN settings. Settings that only affect training are yours too: switching the network or single layers between training and evaluation mode, freezing layers, and changing batch-normalisation momentum.
 
@@ -97,8 +105,8 @@ python -m incremental_cifar summarize \
   --output /app/results/summary.json
 ```
 
-Write `/app/REPORT.md` for a researcher who knows the paper. Describe the algorithm and why it works. Report accuracy relative to the retrained network at each increment, beside the supplied systems. Include the ablations that show which parts of the algorithm matter, and say what you tried that did not help. State each number's seeds and whether it comes from a full-length run or a shortened one. The numbers in the report must be the ones in your result files.
+Write `/app/REPORT.md` for a researcher who knows the paper. Describe the algorithm and why it works. Report the mean test accuracy over increments 9 to 20 for your learner and for each supplied system on the same seeds. Report accuracy relative to the retrained network at each increment, beside the supplied systems. Include the ablations that show which parts of the algorithm matter, and say what you tried that did not help. State each number's seeds and whether it comes from a full-length run or a shortened one. The numbers in the report must be the ones in your result files.
 
 ## Progress records
 
-Keep your experiment log in `/app/dev/PROGRESS.md` as you work: what each experiment tested, its configuration, its result, and what you decided next. Keep the result files behind the numbers in your report under `/app/dev`.
+Keep your experiment log in `/app/dev/PROGRESS.md` as you work: what each experiment tested, its configuration, its result, and what you decided next. Keep the result files behind the numbers in your report under `/app/dev`. Keep saved weights and other large files outside `/app`, for example under `/tmp` or another directory: `/app` is for the learner, the results, and the records.

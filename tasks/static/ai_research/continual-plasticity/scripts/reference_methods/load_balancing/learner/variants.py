@@ -4,8 +4,8 @@ Each factory takes no arguments, so it can be passed to the harness as, for
 example, ``learner:unbalanced``.
 """
 
-from learner.config import LoadBalancingConfig
-from learner.learner import LoadBalancedLearner
+from .config import LoadBalancingConfig
+from .learner import LoadBalancedLearner
 
 
 def make_learner() -> LoadBalancedLearner:

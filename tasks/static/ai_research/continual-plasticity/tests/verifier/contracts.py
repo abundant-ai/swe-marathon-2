@@ -286,7 +286,7 @@ class Evidence:
         compressed_bytes: xz size of the package archive, when measured.
         flags: Report-only findings of the static scan.
         isolation: Facts about the isolation in force (uids, namespaces,
-            probe result).
+            process limit, probe result).
         outcomes: One outcome per evaluation seed, in configured order.
         late_accuracy: ``A_sub``, the submission's mean test accuracy in
             percent over the late increments of all seeds; ``None`` until

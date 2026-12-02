@@ -12,7 +12,7 @@ from collections.abc import Sequence
 import torch
 from torch import Tensor
 
-from learner.sites import ActivationSite
+from .sites import ActivationSite
 
 
 class BiasFolding:

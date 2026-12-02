@@ -1,199 +1,86 @@
-"""Checks of the reference solution: the load-balanced learner in ``solution/learner``.
+"""Checks of the reference solution: continual backpropagation in ``solution/``.
 
-They run on a CPU with synthetic images. They establish that the learner is
-a faithful transcription of the published controller, that what it hands to
-the harness is a plain ResNet-18 state dict computing the training-time
-network's function, and that it runs through the real learner process. They
-say nothing about accuracy on CIFAR-100.
+The solution delivers the paper's method by building the harness's supplied
+system with the paper's settings. These checks run on a CPU with synthetic
+images. They establish that the delivered learner is that system (same
+configuration, same running settings, bit-equal weights with replacement
+taking place), that the package obeys the task's limits, that it runs
+through the real learner process, and that ``solve.sh`` writes records whose
+numbers are the ones in the result files. They say nothing about accuracy on
+CIFAR-100.
 """
 
-import copy
+import importlib.util
+import inspect
 import io
+import json
 import lzma
+import os
+import random
+import subprocess
 import sys
 import tarfile
-from collections.abc import Callable, Iterator
-from dataclasses import replace
+from collections.abc import Callable
+from dataclasses import asdict, replace
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
 torch = pytest.importorskip("torch")
 
-from incremental_cifar import data, session
+from incremental_cifar import baselines, data, session
 from incremental_cifar.learner import Increment, RunContext
 from incremental_cifar.resnet import ResNet18, build_resnet18
 from incremental_cifar.spec import PAPER_SPEC, ProblemSpec
-from torch import Tensor, nn
+from torch import Tensor
 
-SOLUTION = Path(__file__).resolve().parents[1] / "solution"
+TASK_ROOT = Path(__file__).resolve().parents[1]
+RESOURCES = TASK_ROOT / "environment" / "resources"
+SOLUTION = TASK_ROOT / "solution"
 PACKAGE = SOLUTION / "learner"
-sys.path.insert(0, str(SOLUTION))
-
-import learner as oracle
-from learner.controller import FiringRateController
-from learner.folding import BiasFolding
-from learner.forward import balanced_forward
-from learner.optimizer import parameter_groups
-from learner.schedule import step_size_at
-from learner.sites import activation_sites
-
-NUM_SITES = 17
-NUM_CHANNELS = 3904
 MAX_TOTAL_BYTES = 150_000
 MAX_XZ_BYTES = 32_000
+SUPPLIED = (
+    "retrained",
+    "base",
+    "head_resetting",
+    "shrink_and_perturb",
+    "continual_backprop",
+)
 # In-process checks train on 16x16 images; the network pools to 1x1 at any size.
 SIZE = 16
 
 
-def _quick() -> "oracle.LoadBalancedLearner":
-    """Build the learner with a short firing-rate memory.
+def _load(name: str, path: Path, package: bool = False) -> ModuleType:
+    """Import a file or package under a name of our choosing.
 
-    With the paper's decay of 0.99 a shift cannot move before the fourth
-    mini-batch. A decay of 0.5 moves shifts from the first one, so a few
-    steps exercise the whole mechanism.
+    An author-only reference method is also a package called ``learner``.
+    Loading this one as ``oracle_learner`` keeps the two apart when both
+    check modules run in one process; the package's own imports are relative.
+
+    Args:
+        name: Module name to register.
+        path: A ``.py`` file, or a package directory.
+        package: Whether ``path`` is a package directory.
+
+    Returns:
+        The imported module, also registered in ``sys.modules``.
     """
-    return oracle.LoadBalancedLearner(oracle.LoadBalancingConfig(rate_momentum=0.5))
-
-
-class LoadBalancer(nn.Module):
-    """Algorithm 1 of the paper, with its two stated changes for 3D inputs."""
-
-    def __init__(self, d, min_rate, max_rate, momentum=0.99, step=0.001):
-        super().__init__()
-        self.min_rate, self.max_rate = min_rate, max_rate
-        self.momentum, self.step = momentum, step
-        self.register_buffer("avg_rate", 0.5 * torch.ones(d))
-        self.register_buffer("offset", torch.zeros(d))
-
-    def forward(self, x):
-        x = x + self.offset.reshape(1, -1, 1, 1)
-        if self.training:
-            with torch.no_grad():
-                rate = (x > 0).float().mean(dim=[0, 2, 3])
-                self.avg_rate += (1 - self.momentum) * (rate - self.avg_rate)
-                too_low = (self.avg_rate < self.min_rate).float()
-                too_high = (self.avg_rate > self.max_rate).float()
-                self.offset += self.step * (too_low - too_high)
-        return x
-
-
-@pytest.fixture
-def float64() -> Iterator[None]:
-    """Build networks and controllers in float64 for the duration of a test."""
-    torch.set_default_dtype(torch.float64)
-    try:
-        yield
-    finally:
-        torch.set_default_dtype(torch.float32)
-
-
-def _network(num_classes: int = 6, seed: int = 0) -> ResNet18:
-    """Build an initialised network whose batch norms are not at their defaults."""
-    torch.manual_seed(seed)
-    net = build_resnet18(num_classes)
-    with torch.no_grad():
-        for module in net.modules():
-            if isinstance(module, nn.BatchNorm2d):
-                module.weight.uniform_(0.5, 1.5)
-                module.bias.normal_(0.0, 0.3)
-                module.running_mean.normal_(0.0, 0.3)
-                module.running_var.uniform_(0.5, 1.5)
-    return net
-
-
-def _controller(net: ResNet18, enabled: bool = True) -> FiringRateController:
-    """Build the default controller for a network's sites."""
-    config = oracle.LoadBalancingConfig()
-    return FiringRateController(
-        [site.channels for site in activation_sites(net)],
-        min_rate=config.min_rate,
-        max_rate=config.max_rate,
-        momentum=config.rate_momentum,
-        step=config.offset_step,
-        initial_rate=config.initial_rate,
-        device=torch.device("cpu"),
-        enabled=enabled,
+    spec = importlib.util.spec_from_file_location(
+        name,
+        path / "__init__.py" if package else path,
+        submodule_search_locations=[str(path)] if package else None,
     )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
-class _Harness:
-    """Drives a learner in this process the way the worker does.
-
-    ``validate`` records the state dict the worker would send and answers
-    with the next scripted accuracy.
-    """
-
-    def __init__(
-        self,
-        factory: Callable[[], oracle.LoadBalancedLearner],
-        accuracies: list[float],
-        spec: ProblemSpec,
-        seed: int = 0,
-    ) -> None:
-        self.net = _network(spec.num_classes, seed)
-        self.net.train()
-        self.spec = spec
-        self.accuracies = list(accuracies)
-        self.validated: list[dict[str, Tensor]] = []
-        self.learner = factory()
-        context = RunContext(spec, seed, torch.device("cpu"), self._validate)
-        self.learner.setup(self.net, context)
-        self.generator = torch.Generator().manual_seed(seed + 1)
-
-    def _validate(self) -> float:
-        self.validated.append(_copy(self.net.state_dict()))
-        return self.accuracies[len(self.validated) - 1]
-
-    def begin(self, index: int) -> None:
-        classes = torch.arange(self.spec.classes_seen(index))
-        new = classes[-self.spec.classes_per_increment :]
-        self.class_ids = classes
-        self.learner.begin_increment(Increment(index, classes, new))
-
-    def epoch(self, epoch: int, steps: int = 3) -> None:
-        self.learner.begin_epoch(epoch)
-        for _ in range(steps):
-            images = torch.randn(8, 3, SIZE, SIZE, generator=self.generator)
-            labels = torch.randint(
-                0, len(self.class_ids), (8,), generator=self.generator
-            )
-            self.learner.train_step(images, labels)
-        self.learner.end_epoch(epoch)
-
-
-def _copy(state: dict[str, Tensor]) -> dict[str, Tensor]:
-    return {name: value.detach().clone() for name, value in state.items()}
-
-
-def _plain(state: dict[str, Tensor], num_classes: int) -> ResNet18:
-    """Load a state dict the way the session does: new network, evaluation mode."""
-    net = ResNet18(num_classes)
-    net.load_state_dict(state)
-    return net.eval()
-
-
-def _same_logits(delivered: Tensor, expected: Tensor) -> bool:
-    """Compare float32 logits of two orderings of the same arithmetic.
-
-    The test networks give logits of magnitude 40 to 140, where float32
-    rounding through 18 layers reaches a few 1e-5 in absolute terms. The
-    float64 check in the folding test bounds the true difference at 1e-10.
-    """
-    return torch.allclose(delivered, expected, atol=1e-4, rtol=1e-5)
-
-
-def _reference_forward(
-    net: ResNet18, balancers: list[LoadBalancer], images: Tensor
-) -> Tensor:
-    """Run the network with an Algorithm 1 layer placed before every ReLU."""
-    layers = iter(balancers)
-    out = torch.relu(next(layers)(net.bn1(net.conv1(images))))
-    for block in net.blocks:
-        hidden = torch.relu(next(layers)(block.bn1(block.conv1(out))))
-        identity = out if block.downsample is None else block.downsample(out)
-        out = torch.relu(next(layers)(block.bn2(block.conv2(hidden)) + identity))
-    return net.fc(torch.flatten(net.output_pool(out), 1))
+oracle = _load("oracle_learner", PACKAGE, package=True)
+driver = _load("oracle_driver", SOLUTION / "oracle.py")
 
 
 def _small_spec() -> ProblemSpec:
@@ -202,7 +89,7 @@ def _small_spec() -> ProblemSpec:
         num_classes=6,
         initial_classes=2,
         classes_per_increment=2,
-        epochs_per_increment=4,
+        epochs_per_increment=2,
         batch_size=8,
         eval_batch_size=16,
         train_per_class=12,
@@ -210,416 +97,245 @@ def _small_spec() -> ProblemSpec:
     )
 
 
-def test_sites_are_the_seventeen_relu_inputs_of_the_paper() -> None:
-    """The paper counts 17 activations covering 3,904 neurons."""
-    net = _network(100)
-    sites = activation_sites(net)
-    assert len(sites) == NUM_SITES
-    assert sum(site.channels for site in sites) == NUM_CHANNELS
-    state = net.state_dict()
-    for site in sites:
-        assert state[f"{site.name}.bias"].shape == (site.channels,)
-        assert site.norm.bias is dict(net.named_parameters())[f"{site.name}.bias"]
-    assert len({id(site.norm) for site in sites}) == NUM_SITES
+def _limit_violations(package: Path) -> tuple[str, ...]:
+    """Apply the task's package limits to a learner package.
 
+    Uses the grader's own reader and measure when ``tests/verifier`` is
+    importable, so the check and the gate cannot drift apart. Otherwise it
+    repeats the published limits: Python source only, at most 150 KB in
+    total and 32 KB under xz.
 
-def test_zero_offsets_reproduce_the_harness_forward() -> None:
-    """With every shift at zero the training-time pass is the harness's own."""
-    net = _network()
-    controller = _controller(net, enabled=False)
-    images = torch.randn(4, 3, 32, 32)
-    for mode in (net.train, net.eval):
-        mode()
-        reference = copy.deepcopy(net)
-        assert torch.equal(balanced_forward(net, images, controller), reference(images))
+    Args:
+        package: The package directory.
 
-
-def test_folded_state_dict_computes_the_training_network_in_eval_mode() -> None:
-    """Folding random shifts gives a plain network with the same predictions."""
-    net = _network().eval()
-    sites = activation_sites(net)
-    controller = _controller(net)
-    for offset in controller.offsets:
-        offset.normal_(0.0, 0.5)
-    images = torch.randn(6, 3, 32, 32)
-    with torch.no_grad():
-        expected = balanced_forward(net, images, controller)
-        unshifted = net(images)
-    assert not torch.allclose(expected, unshifted, atol=1e-2)
-
-    before = _copy(net.state_dict())
-    folding = BiasFolding(sites)
-    folding.fold(controller.offsets)
-    folded = _copy(net.state_dict())
-    assert folded.keys() == before.keys()
-    assert all(folded[k].shape == before[k].shape for k in before)
-    assert all(folded[k].dtype == before[k].dtype for k in before)
-    with torch.no_grad():
-        delivered = _plain(folded, 6)(images)
-    assert _same_logits(delivered, expected)
-
-    changed = {name for name in before if not torch.equal(before[name], folded[name])}
-    assert changed == {f"{site.name}.bias" for site in sites}
-    with pytest.raises(RuntimeError):
-        folding.fold(controller.offsets)
-    folding.unfold()
-    assert all(torch.equal(before[k], v) for k, v in net.state_dict().items())
-    with pytest.raises(RuntimeError):
-        folding.unfold()
-
-
-def test_folding_is_exact_in_float64(float64: None) -> None:
-    """In float64 the folded network differs from the training-time one by rounding."""
-    net = _network().eval()
-    controller = _controller(net)
-    for offset in controller.offsets:
-        offset.normal_(0.0, 0.5)
-    images = torch.randn(6, 3, 32, 32)
-    with torch.no_grad():
-        expected = balanced_forward(net, images, controller)
-    BiasFolding(activation_sites(net)).fold(controller.offsets)
-    plain = ResNet18(6).double()
-    plain.load_state_dict(net.state_dict())
-    with torch.no_grad():
-        delivered = plain.eval()(images)
-    assert torch.allclose(delivered, expected, atol=1e-10, rtol=1e-10)
-
-
-def test_training_pass_matches_algorithm_one_layers_before_every_relu() -> None:
-    """The pass equals the network with the paper's layer inserted at all 17 ReLUs.
-
-    This fixes where each shift is added and what each firing rate is
-    measured on, including the block's second ReLU, whose input is the sum
-    of ``bn2`` and the shortcut.
+    Returns:
+        Every limit the package breaks; empty when it is acceptable.
     """
-    net = _network().train()
-    reference = copy.deepcopy(net)
-    sites = activation_sites(net)
-    momentum = 0.5  # shifts move from the first mini-batch
-    balancers = [LoadBalancer(s.channels, 0.49, 0.51, momentum) for s in sites]
-    controller = FiringRateController(
-        [s.channels for s in sites],
-        min_rate=0.49,
-        max_rate=0.51,
-        momentum=momentum,
-        step=0.001,
-        initial_rate=0.5,
-        device=torch.device("cpu"),
+    sys.path.insert(0, str(TASK_ROOT / "tests"))
+    try:
+        from verifier import package_limits as gate
+    except ImportError:
+        gate = None
+    finally:
+        sys.path.remove(str(TASK_ROOT / "tests"))
+    if gate is not None:
+        limits = gate.PackageLimits()
+        assert (limits.max_total_bytes, limits.max_compressed_bytes) == (
+            MAX_TOTAL_BYTES,
+            MAX_XZ_BYTES,
+        )
+        snapshot = gate.read_package(package, limits)
+        size = gate.compressed_size(snapshot.sources) if snapshot.complete else None
+        return tuple(gate.limit_violations(snapshot, size, limits))
+    files = sorted(
+        p for p in package.rglob("*") if p.is_file() and "__pycache__" not in p.parts
     )
-    for _ in range(4):
-        images = torch.randn(8, 3, SIZE, SIZE)
-        expected = _reference_forward(reference, balancers, images)
-        assert torch.equal(balanced_forward(net, images, controller), expected)
-    for balancer, offset, rate in zip(
-        balancers, controller.offsets, controller.average_rates
+    problems = [f"{p.name} is not Python source" for p in files if p.suffix != ".py"]
+    problems += [f"{p.name} is a link" for p in files if p.is_symlink()]
+    if package / "__init__.py" not in files:
+        problems.append("__init__.py is missing")
+    if sum(p.stat().st_size for p in files) > MAX_TOTAL_BYTES:
+        problems.append("total size")
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w", format=tarfile.GNU_FORMAT) as archive:
+        for path in files:
+            content = path.read_bytes()
+            member = tarfile.TarInfo(f"learner/{path.relative_to(package).as_posix()}")
+            member.size = len(content)
+            archive.addfile(member, io.BytesIO(content))
+    packed = lzma.compress(
+        buffer.getvalue(), format=lzma.FORMAT_XZ, preset=9 | lzma.PRESET_EXTREME
+    )
+    if len(packed) > MAX_XZ_BYTES:
+        problems.append("size under xz")
+    return tuple(problems)
+
+
+def test_package_obeys_the_published_limits(tmp_path: Path) -> None:
+    """The package passes the limits, and the measure rejects one that does not."""
+    assert _limit_violations(PACKAGE) == ()
+    oversized = tmp_path / "learner"
+    oversized.mkdir()
+    noise = random.Random(0).randbytes(40_000).hex().encode()
+    (oversized / "__init__.py").write_bytes(noise)
+    (oversized / "notes.txt").write_text("not source", encoding="utf-8")
+    assert len(_limit_violations(oversized)) >= 2
+
+
+def test_package_is_typed_modular_and_attributed() -> None:
+    """Settings and wiring are separate modules; the header credits the authors."""
+    names = {path.name for path in PACKAGE.iterdir() if path.suffix == ".py"}
+    assert names == {"__init__.py", "settings.py", "factory.py"}
+    header = (PACKAGE / "__init__.py").read_text(encoding="utf-8")
+    for needle in ("Dohare", "Nature", "MIT License", "shibhansh/loss-of-plasticity"):
+        assert needle in header
+    settings_source = (PACKAGE / "settings.py").read_text(encoding="utf-8")
+    assert "incremental_cifar" not in settings_source and "torch" not in settings_source
+    for function in (oracle.make_learner, oracle.sgd_config):
+        signature = inspect.signature(function)
+        assert signature.return_annotation is not inspect.Signature.empty
+        assert all(
+            parameter.annotation is not inspect.Parameter.empty
+            for parameter in signature.parameters.values()
+        )
+
+
+def test_settings_are_the_papers() -> None:
+    """Replacement rate 1e-5, maturity threshold 1,000, utility decay 0.99."""
+    settings = oracle.PAPER_SETTINGS
+    assert settings == oracle.ReplacementSettings()
+    assert settings.replacement_rate == 1e-5
+    assert settings.maturity_threshold == 1000
+    assert settings.utility_decay == 0.99
+    with pytest.raises(Exception):  # noqa: B017 - frozen dataclass
+        settings.replacement_rate = 1.0  # type: ignore[misc]
+    for wrong in (
+        {"replacement_rate": 0.0},
+        {"replacement_rate": 1.0},
+        {"maturity_threshold": -1},
+        {"utility_decay": 1.0},
+        {"utility_decay": 0.0},
     ):
-        assert torch.equal(offset, balancer.offset)
-        assert torch.equal(rate, balancer.avg_rate)
-        assert torch.count_nonzero(offset) > 0
-    for module in balancers:
-        module.eval()
-    net.eval()
-    reference.eval()
-    images = torch.randn(8, 3, SIZE, SIZE)
-    with torch.no_grad():
-        expected = _reference_forward(reference, balancers, images)
-        assert torch.equal(balanced_forward(net, images, controller), expected)
+        with pytest.raises(ValueError):
+            oracle.ReplacementSettings(**wrong)
 
 
-def test_eval_mode_leaves_the_controller_unchanged() -> None:
-    """The shifts are frozen at inference."""
-    net = _network().eval()
-    controller = _controller(net)
-    before = controller.state()
-    with torch.no_grad():
-        balanced_forward(net, torch.randn(4, 3, 32, 32), controller)
-    after = controller.state()
-    assert all(map(torch.equal, before.offsets, after.offsets))
-    assert all(map(torch.equal, before.average_rates, after.average_rates))
-
-
-@pytest.mark.parametrize("band", [(0.49, 0.51), (0.05, 0.95)])
-def test_controller_matches_algorithm_one(band: tuple[float, float]) -> None:
-    """The controller follows a literal transcription of Algorithm 1."""
-    torch.manual_seed(3)
-    width = 11
-    literal = LoadBalancer(width, *band).train()
-    controller = FiringRateController(
-        [5, width],
-        min_rate=band[0],
-        max_rate=band[1],
-        momentum=0.99,
-        step=0.001,
-        initial_rate=0.5,
-        device=torch.device("cpu"),
-    )
-    means = torch.linspace(-2.0, 2.0, width).view(1, width, 1, 1)
-    for step in range(300):
-        x = torch.randn(7, width, 3, 3) + means
-        expected = literal(x)
-        actual = controller.shift(1, x, update=True)
-        assert torch.equal(actual, expected), step
-    assert torch.allclose(controller.offsets[1], literal.offset, atol=1e-7)
-    assert torch.allclose(controller.average_rates[1], literal.avg_rate, atol=1e-7)
-    assert torch.count_nonzero(controller.offsets[0]) == 0
-    assert torch.all(controller.average_rates[0] == 0.5)
-    if band == (0.49, 0.51):
-        assert torch.count_nonzero(controller.offsets[1]) > 0
-
-    literal.eval()
-    x = torch.randn(7, width, 3, 3)
-    frozen = literal.offset.clone()
-    assert torch.equal(controller.shift(1, x, update=False), literal(x))
-    assert torch.equal(controller.offsets[1], frozen)
-
-
-def test_controller_pulls_firing_rates_to_the_target() -> None:
-    """Channels that start dead or saturated end up firing about half the time."""
-    torch.manual_seed(0)
-    controller = FiringRateController(
-        [4],
-        min_rate=0.49,
-        max_rate=0.51,
-        momentum=0.99,
-        step=0.01,
-        initial_rate=0.5,
-        device=torch.device("cpu"),
-    )
-    means = torch.tensor([-3.0, -1.0, 1.0, 3.0]).view(1, 4, 1, 1)
-    for _ in range(3000):
-        controller.shift(0, torch.randn(64, 4, 2, 2) + means, update=True)
-    shifted = controller.shift(0, torch.randn(4096, 4, 2, 2) + means, update=False)
-    rates = (shifted > 0).float().mean(dim=(0, 2, 3))
-    assert torch.all((rates - 0.5).abs() < 0.1), rates
-    assert torch.allclose(controller.offsets[0], -means.flatten(), atol=0.3)
-
-
-def test_offsets_get_no_gradient_and_no_optimiser_state() -> None:
-    """The shifts are constants for backpropagation and unknown to SGD."""
-    run = _Harness(_quick, [0.5] * 4, _small_spec())
-    learner = run.learner
-    run.begin(0)
-    run.epoch(0)
-    statistics = [*learner.controller.offsets, *learner.controller.average_rates]
-    assert all(not t.requires_grad and t.grad is None for t in statistics)
-    assert any(torch.count_nonzero(t) for t in learner.controller.offsets)
-
-    optimised = {
-        id(p) for group in learner.optimizer.param_groups for p in group["params"]
+def test_factory_builds_the_supplied_system() -> None:
+    """``make_learner`` takes no arguments and equals the harness's factory."""
+    assert not inspect.signature(oracle.make_learner).parameters
+    assert not inspect.signature(baselines.continual_backprop).parameters
+    learner, supplied = oracle.make_learner(), baselines.continual_backprop()
+    assert type(learner) is type(supplied) is baselines.SgdLearner
+    assert learner.config == supplied.config
+    assert learner is not oracle.make_learner()
+    # Everything but replacement is the base system.
+    base = baselines.base().config
+    changed = {
+        name
+        for name, value in asdict(learner.config).items()
+        if value != getattr(base, name)
     }
-    assert optimised == {id(p) for p in run.net.parameters()}
-    assert not optimised & {id(t) for t in statistics}
-    assert len(learner.optimizer.state) == len(optimised)
-
-    images = torch.randn(4, 3, SIZE, SIZE)
-    logits = balanced_forward(run.net, images, learner.controller)
-    grads = torch.autograd.grad(logits.sum(), list(run.net.parameters()))
-    assert all(torch.isfinite(g).all() for g in grads)
+    assert changed == {"replacement_rate"}
+    assert learner.config.step_size == 0.1 and learner.config.momentum == 0.9
+    assert learner.config.weight_decay == 5e-4 and learner.config.early_stopping
+    doubled = oracle.sgd_config(replace(oracle.PAPER_SETTINGS, replacement_rate=2e-5))
+    assert doubled.replacement_rate == 2e-5 and doubled != learner.config
 
 
-def test_l2_is_on_weights_only() -> None:
-    """Biases and batch-norm parameters are excluded from the L2 penalty."""
-    net = _network(100)
-    decayed, plain = parameter_groups(net, 5e-4)
-    assert decayed["weight_decay"] == 5e-4 and plain["weight_decay"] == 0.0
-    names = {id(p): name for name, p in net.named_parameters()}
-    decayed_names = {names[id(p)] for p in decayed["params"]}
-    plain_names = {names[id(p)] for p in plain["params"]}
-    assert decayed_names | plain_names == set(names.values())
-    assert not decayed_names & plain_names
-    for name in decayed_names:
-        module = net.get_submodule(name.rsplit(".", 1)[0])
-        assert isinstance(module, (nn.Conv2d, nn.Linear)) and name.endswith(".weight")
-    for name in plain_names:
-        module = net.get_submodule(name.rsplit(".", 1)[0])
-        assert isinstance(module, nn.BatchNorm2d) or name.endswith(".bias")
-    assert len(decayed_names) == 21  # 20 convolutions and the output layer
-
-    everything, nothing = parameter_groups(net, 5e-4, decay_all_parameters=True)
-    assert len(everything["params"]) == len(names) and not nothing["params"]
-
+def test_delivered_learner_runs_with_the_papers_settings() -> None:
+    """After ``setup`` the running unit replacement holds the paper's values."""
+    net = build_resnet18(100)
     learner = oracle.make_learner()
     learner.setup(net, RunContext(PAPER_SPEC, 0, torch.device("cpu"), lambda: 0.0))
-    groups = learner.optimizer.param_groups
-    assert [g["weight_decay"] for g in groups] == [5e-4, 0.0]
-    assert all(g["momentum"] == 0.9 and g["lr"] == 0.1 for g in groups)
+    replacement = learner.replacement
+    assert isinstance(replacement, baselines.UnitReplacement)
+    assert replacement.replacement_rate == 1e-5
+    assert replacement.maturity_threshold == 1000
+    assert replacement.decay_rate == 0.99
+    assert len(replacement.ages) == 17
+    assert sum(age.numel() for age in replacement.ages) == 3904
+    assert all(torch.count_nonzero(age) == 0 for age in replacement.ages)
+    group = learner.optimizer.param_groups[0]
+    assert (group["lr"], group["momentum"], group["weight_decay"]) == (0.1, 0.9, 5e-4)
+    assert len(learner.optimizer.param_groups) == 1
 
 
-def test_schedule_is_the_base_systems() -> None:
-    """Step size 0.1 cut by 5x at epochs 60, 120 and 160, restarting per increment."""
-    config = oracle.LoadBalancingConfig()
-    sizes = [step_size_at(config, epoch, 200) for epoch in (0, 59, 60, 120, 160, 199)]
-    assert sizes == pytest.approx([0.1, 0.1, 0.02, 0.004, 0.0008, 0.0008])
-    run = _Harness(oracle.make_learner, [0.1] * 8, _small_spec())
-    for index in range(2):
-        run.begin(index)
-        seen = []
-        for epoch in range(4):
-            run.learner.begin_epoch(epoch)
-            seen.append(run.learner.optimizer.param_groups[0]["lr"])
-            assert len({g["lr"] for g in run.learner.optimizer.param_groups}) == 1
-            run.learner.end_epoch(epoch)
-        assert seen == pytest.approx([0.1, 0.02, 0.004, 0.0008])
-        run.learner.end_increment()
+def _train(
+    factory: Callable[[], "baselines.SgdLearner"],
+) -> tuple[dict[str, Tensor], int]:
+    """Train a learner for two short increments with replacement due at once.
 
+    With the paper's settings no unit is replaced before step 1,001. So that
+    a handful of steps exercises replacement, every unit's age is advanced
+    past the maturity threshold after ``setup`` and each layer's pending
+    count is set just below one unit. The rate, the threshold and the decay
+    stay as the factory set them.
 
-def test_every_delivered_state_dict_is_plain_and_function_preserving() -> None:
-    """Validation requests see the folded network; training keeps the trained one."""
-    spec = _small_spec()
-    run = _Harness(_quick, [0.2, 0.3, 0.1, 0.1], spec)
-    learner = run.learner
-    probe = torch.randn(5, 3, SIZE, SIZE)
-    run.begin(0)
-    for epoch in range(4):
-        run.learner.begin_epoch(epoch)
-        for _ in range(3):
-            images = torch.randn(8, 3, SIZE, SIZE, generator=run.generator)
-            labels = torch.randint(0, 2, (8,), generator=run.generator)
-            learner.train_step(images, labels)
-        trained = _copy(run.net.state_dict())
-        run.net.eval()
-        with torch.no_grad():
-            expected = balanced_forward(run.net, probe, learner.controller)
-        run.net.train()
-        learner.end_epoch(epoch)
-        assert not learner.folding.folded
-        assert all(torch.equal(trained[k], v) for k, v in run.net.state_dict().items())
-        sent = run.validated[-1]
-        assert sent.keys() == trained.keys()
-        with torch.no_grad():
-            delivered = _plain(sent, spec.num_classes)(probe)
-        assert _same_logits(delivered, expected)
-        assert any(not torch.equal(sent[k], trained[k]) for k in sent)
-    assert len(run.validated) == 4
+    Args:
+        factory: Builds the learner.
 
-
-def test_restore_after_early_stopping_keeps_offsets_consistent() -> None:
-    """The increment ends on the best epoch's weights, shifts and running rates."""
-    spec = _small_spec()
-    # Best validation accuracy at the second of four epochs.
-    run = _Harness(_quick, [0.2, 0.9, 0.5, 0.9, 0.1, 0.1, 0.1, 0.1], spec)
-    learner = run.learner
-    run.begin(0)
-    snapshots = []
-    for epoch in range(4):
-        run.epoch(epoch, steps=3)
-        snapshots.append((_copy(run.net.state_dict()), learner.controller.state()))
-    best_weights, best_controller = snapshots[1]
-    last_controller = snapshots[3][1]
-    assert any(
-        not torch.equal(a, b)
-        for a, b in zip(best_controller.offsets, last_controller.offsets)
-    )
-
-    learner.end_increment()
-    result = _copy(run.net.state_dict())
-    # The result is exactly what the harness validated at the best epoch.
-    assert all(torch.equal(result[k], run.validated[1][k]) for k in result)
-    assert all(torch.isfinite(v).all() for v in result.values())
-    restored = learner.controller.state()
-    assert all(map(torch.equal, restored.offsets, best_controller.offsets))
-    assert all(map(torch.equal, restored.average_rates, best_controller.average_rates))
-
-    # The delivered network computes the restored training-time network.
-    probe = torch.randn(5, 3, SIZE, SIZE)
-    with torch.no_grad():
-        delivered = _plain(result, spec.num_classes)(probe)
-    run.begin(1)
-    assert not learner.folding.folded
-    unfolded = run.net.state_dict()
-    assert all(torch.equal(best_weights[k], unfolded[k]) for k in best_weights)
-    run.net.eval()
-    with torch.no_grad():
-        continued = balanced_forward(run.net, probe, learner.controller)
-    run.net.train()
-    assert _same_logits(delivered, continued)
-
-    # Training continues from that state without counting the shifts twice.
-    for site, offset in zip(activation_sites(run.net), restored.offsets):
-        folded_bias = result[f"{site.name}.bias"]
-        trained_bias = best_weights[f"{site.name}.bias"]
-        assert torch.allclose(folded_bias, trained_bias + offset, atol=1e-6)
-        assert torch.equal(site.norm.bias, trained_bias)
-    run.epoch(0)
-    run.learner.end_increment()
-    assert len(run.validated) == 5
-    assert all(torch.isfinite(v).all() for v in run.net.state_dict().values())
-
-
-def test_without_early_stopping_the_last_state_is_delivered_folded() -> None:
-    """With early stopping off no validation is requested and the end is folded."""
-    spec = _small_spec()
-    factory = lambda: oracle.LoadBalancedLearner(
-        oracle.LoadBalancingConfig(early_stopping=False)
-    )
-    run = _Harness(factory, [], spec)
-    run.begin(0)
-    run.epoch(0, steps=3)
-    probe = torch.randn(5, 3, SIZE, SIZE)
-    run.net.eval()
-    with torch.no_grad():
-        expected = balanced_forward(run.net, probe, run.learner.controller)
-    run.net.train()
-    run.learner.end_increment()
-    assert not run.validated
-    with torch.no_grad():
-        delivered = _plain(run.net.state_dict(), spec.num_classes)(probe)
-    assert _same_logits(delivered, expected)
-
-
-def test_separate_offsets_equal_nudging_the_batch_norm_shift(
-    float64: None,
-) -> None:
-    """With no L2 on batch-norm shifts, keeping the shifts apart changes nothing.
-
-    Moving every shift into its batch-norm shift after each step gives the
-    same weights. The controller is therefore equivalent to adding plus or
-    minus ``offset_step`` to batch-norm shifts directly. The comparison runs
-    in float64: this toy problem amplifies float32 rounding within a few steps.
+    Returns:
+        The network's state dict after the second increment, and the number
+        of units replaced.
     """
     spec = _small_spec()
-    separate = _Harness(_quick, [0.1] * 4, spec)
-    merged = _Harness(_quick, [0.1] * 4, spec)
-    for run in (separate, merged):
-        run.begin(0)
-        run.learner.begin_epoch(0)
-    generator = torch.Generator().manual_seed(9)
-    for _ in range(8):
-        images = torch.randn(8, 3, SIZE, SIZE, generator=generator, dtype=torch.float64)
-        labels = torch.randint(0, 2, (8,), generator=generator)
-        separate.learner.train_step(images, labels)
-        merged.learner.train_step(images, labels)
-        with torch.no_grad():
-            controller = merged.learner.controller
-            for site, offset in zip(activation_sites(merged.net), controller.offsets):
-                site.norm.bias.add_(offset)
-                offset.zero_()
-    moved = sum(
-        int(torch.count_nonzero(t)) for t in separate.learner.controller.offsets
+    torch.manual_seed(0)
+    net = build_resnet18(spec.num_classes).train()
+    accuracies = iter([0.6, 0.2, 0.1, 0.3])
+    learner = factory()
+    learner.setup(
+        net, RunContext(spec, 0, torch.device("cpu"), lambda: next(accuracies))
     )
-    assert moved > NUM_CHANNELS // 2
-    for run in (separate, merged):
-        run.learner.end_increment()
-    left, right = separate.net.state_dict(), merged.net.state_dict()
-    for name in left:
-        assert torch.allclose(left[name], right[name], atol=1e-9, rtol=1e-9), name
+    if learner.replacement is not None:
+        for index, age in enumerate(learner.replacement.ages):
+            age += learner.replacement.maturity_threshold
+            learner.replacement.pending[index] = 0.999
+    generator = torch.Generator().manual_seed(1)
+    for index in range(2):
+        classes = torch.arange(spec.classes_seen(index))
+        learner.begin_increment(Increment(index, classes, classes[-2:]))
+        for epoch in range(2):
+            learner.begin_epoch(epoch)
+            for _ in range(3):
+                images = torch.randn(8, 3, SIZE, SIZE, generator=generator)
+                labels = torch.randint(0, len(classes), (8,), generator=generator)
+                learner.train_step(images, labels)
+            learner.end_epoch(epoch)
+        learner.end_increment()
+    state = {name: value.detach().clone() for name, value in net.state_dict().items()}
+    replaced = 0 if learner.replacement is None else learner.replacement.replaced_total
+    return state, replaced
 
 
-def test_runs_in_the_learner_process(tmp_path: Path) -> None:
-    """A short run through the session ends with finite accuracies and plain weights."""
-    spec = replace(_small_spec(), epochs_per_increment=2)
+def _same(left: dict[str, Tensor], right: dict[str, Tensor]) -> bool:
+    return left.keys() == right.keys() and all(
+        torch.equal(value, right[name]) for name, value in left.items()
+    )
+
+
+def test_weights_equal_the_supplied_system_bit_for_bit() -> None:
+    """With units being replaced, the delivered learner and the supplied one agree.
+
+    The same run with the base system, or with a doubled replacement rate,
+    gives different weights, so the comparison would notice a wrong setting.
+    """
+    delivered, replaced = _train(oracle.make_learner)
+    supplied, supplied_replaced = _train(baselines.continual_backprop)
+    assert replaced == supplied_replaced
+    # Each of the 17 layers is due its first unit within the first two steps.
+    assert replaced >= 17
+    assert _same(delivered, supplied)
+    assert all(torch.isfinite(value).all() for value in delivered.values())
+    assert delivered.keys() == ResNet18(6).state_dict().keys()
+
+    base, none_replaced = _train(baselines.base)
+    assert none_replaced == 0 and not _same(delivered, base)
+    doubled = replace(oracle.PAPER_SETTINGS, replacement_rate=2e-5)
+    other, _ = _train(lambda: baselines.SgdLearner(oracle.sgd_config(doubled)))
+    assert not _same(delivered, other)
+
+
+def test_runs_in_the_learner_process_like_the_supplied_system() -> None:
+    """A short run through the session gives plain weights, equal to the supplied system's."""
+    spec = _small_spec()
     arrays = data.synthetic_arrays(spec, test_per_class=6, seed=0)
-    states: list[dict[str, Tensor]] = []
-    process = session.LearnerProcess("learner:make_learner", paths=(str(SOLUTION),))
-    result = session.run(
-        process,
-        arrays,
-        spec,
-        seed=0,
-        measure_device=torch.device("cpu"),
-        time_limit=600.0,
-        on_increment=lambda record, state: states.append(state),
-    )
+    runs = {}
+    for learner, paths in (
+        ("learner:make_learner", (str(SOLUTION),)),
+        ("incremental_cifar.baselines:continual_backprop", ()),
+    ):
+        states: list[dict[str, Tensor]] = []
+        result = session.run(
+            session.LearnerProcess(learner, paths=paths),
+            arrays,
+            spec,
+            seed=0,
+            measure_device=torch.device("cpu"),
+            time_limit=600.0,
+            on_increment=lambda record, state, states=states: states.append(state),
+        )
+        runs[learner] = (result, states)
+    result, states = runs["learner:make_learner"]
     assert len(result.increments) == spec.num_increments == 3
     expected = ResNet18(spec.num_classes).state_dict()
     for record, state in zip(result.increments, states):
@@ -632,69 +348,231 @@ def test_runs_in_the_learner_process(tmp_path: Path) -> None:
             assert value.dtype == expected[name].dtype, name
             assert torch.isfinite(value).all(), name
     assert not torch.equal(states[0]["bn1.bias"], states[-1]["bn1.bias"])
+    supplied_result, supplied_states = runs[
+        "incremental_cifar.baselines:continual_backprop"
+    ]
+    assert all(_same(a, b) for a, b in zip(states, supplied_states, strict=True))
+    for ours, theirs in zip(result.increments, supplied_result.increments):
+        assert ours.test_accuracy == theirs.test_accuracy
+        assert ours.validation_accuracy == theirs.validation_accuracy
 
 
-@pytest.mark.parametrize(
-    "factory", ["make_learner", "unbalanced", "wide_band", "l2_on_everything"]
-)
-def test_variant_factories(factory: str) -> None:
-    """Every factory builds a learner; only the delivered one is the paper's default."""
-    learner = getattr(oracle, factory)()
-    assert isinstance(learner, oracle.LoadBalancedLearner)
-    is_default = learner.config == oracle.LoadBalancingConfig()
-    assert is_default == (factory == "make_learner")
-    assert learner.config.balance == (factory != "unbalanced")
-    assert learner.config.decay_all_parameters == (factory == "l2_on_everything")
-    wide = (learner.config.min_rate, learner.config.max_rate) == (0.05, 0.95)
-    assert wide == (factory == "wide_band")
-    run = _Harness(getattr(oracle, factory), [0.5] * 4, _small_spec())
-    run.begin(0)
-    run.epoch(0, steps=5)
-    moved = any(torch.count_nonzero(t) for t in run.learner.controller.offsets)
-    assert moved or factory in {"unbalanced", "wide_band"}
-    assert not (moved and factory == "unbalanced")
-    run.learner.end_increment()
-    assert all(torch.isfinite(v).all() for v in run.net.state_dict().values())
+def _result_file(
+    path: Path,
+    seed: int,
+    spec: ProblemSpec,
+    shift: float,
+    rng: random.Random,
+    increments: int | None = None,
+) -> list[float]:
+    """Write a made-up result file and return its accuracies in percent."""
+    count = spec.num_increments if increments is None else increments
+    accuracies = [
+        round(0.9 - 0.01 * index + shift + rng.uniform(-0.01, 0.01), 4)
+        for index in range(count)
+    ]
+    record = {
+        "format_version": 1,
+        "learner": "made-up",
+        "seed": seed,
+        "spec": asdict(spec),
+        "class_order": [int(c) for c in data.class_order(seed, spec.num_classes)],
+        "increments": [
+            {
+                "index": index,
+                "num_classes": spec.classes_seen(index),
+                "test_accuracy": accuracy,
+                "validation_accuracy": 0.5,
+                "seconds": 100.0 + index + seed,
+            }
+            for index, accuracy in enumerate(accuracies)
+        ],
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record), encoding="utf-8")
+    return [100.0 * accuracy for accuracy in accuracies]
 
 
-def test_default_hyperparameters_are_the_papers() -> None:
-    """Table 2 and Section 4: alpha 0.001, tau 0.99, target 49-51%, SGD as Dohare."""
-    config = oracle.LoadBalancingConfig()
-    assert (config.offset_step, config.rate_momentum) == (0.001, 0.99)
-    assert (config.min_rate, config.max_rate, config.initial_rate) == (0.49, 0.51, 0.5)
-    assert (config.step_size, config.momentum, config.decay_factor) == (0.1, 0.9, 0.2)
-    assert config.weight_decay == 5e-4 and config.early_stopping
-    assert [round(m * 200) for m in config.milestones] == [60, 120, 160]
-    with pytest.raises(Exception):  # noqa: B017 - frozen dataclass
-        config.step_size = 1.0  # type: ignore[misc]
-    with pytest.raises(ValueError):
-        oracle.LoadBalancingConfig(min_rate=0.6, max_rate=0.4)
+def _mean(values: list[float]) -> float:
+    return sum(values) / len(values)
 
 
-def test_package_obeys_the_published_limits() -> None:
-    """Python source only, at most 150 KB in total and 32 KB under xz."""
-    files = sorted(
-        p for p in PACKAGE.rglob("*") if p.is_file() and "__pycache__" not in p.parts
+def test_report_states_the_numbers_in_the_result_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every table of the report is recomputed here from the same files."""
+    # The driver starts the harness's ``summarize`` command as a new process.
+    monkeypatch.setenv("PYTHONPATH", str(RESOURCES))
+    rng = random.Random(0)
+    app, references = tmp_path / "app", tmp_path / "references"
+    seeds = (0, 1, 2)
+    ours = {
+        seed: _result_file(
+            app / "results" / "learner" / f"seed{seed}.json",
+            seed,
+            PAPER_SPEC,
+            0.004,
+            rng,
+        )
+        for seed in seeds
+    }
+    shifts = dict(zip(SUPPLIED, (0.0, -0.03, -0.02, -0.01, 0.001)))
+    theirs = {
+        (system, seed): _result_file(
+            references / system / f"seed{seed}.json", seed, PAPER_SPEC, shift, rng
+        )
+        for system, shift in shifts.items()
+        for seed in range(5)
+    }
+    arguments = ["--app", str(app), "--references", str(references)]
+    args = driver.build_parser().parse_args(arguments)
+    results = sorted((app / "results" / "learner").glob("seed*.json"))
+    assert driver.summarize(args, results) == 0
+    driver.write_report(args)
+    report = (app / "REPORT.md").read_text(encoding="utf-8")
+
+    def curve(system: str | None) -> list[float]:
+        runs = [ours[s] if system is None else theirs[system, s] for s in seeds]
+        return [_mean(list(column)) for column in zip(*runs)]
+
+    retrained = curve("retrained")
+    others = [name for name in SUPPLIED if name != "retrained"]
+    for index in (0, 8, 19):
+        cells = [f"{curve(None)[index]:.2f}"]
+        cells.append(f"{curve(None)[index] - retrained[index]:+.2f}")
+        cells += [f"{curve(n)[index] - retrained[index]:+.2f}" for n in others]
+        row = f"| {index + 1} | {5 * (index + 1)} | " + " | ".join(cells) + " |"
+        assert row in report, row
+    assert f"| learner | this delivery | {_mean(curve(None)[8:]):.2f} |" in report
+    for system in SUPPLIED:
+        late = _mean(curve(system)[8:])
+        assert f"| `{system}` | supplied reference runs | {late:.2f} |" in report
+    gap = _mean(curve(None)[8:]) - _mean(curve("continual_backprop")[8:])
+    assert f"by {gap:+.2f} points" in report
+    ablation = [a - b for a, b in zip(curve(None), curve("base"))]
+    assert f"is {_mean(ablation):+.2f} points on average" in report
+    assert f"and {_mean(ablation[8:]):+.2f} points over increments 9 to 20" in report
+    for seed in seeds:
+        seconds = sum(100.0 + index + seed for index in range(20))
+        row = (
+            f"| {seed} | {_mean(ours[seed]):.2f} | {_mean(ours[seed][8:]):.2f} | "
+            f"{seconds:.0f} |"
+        )
+        assert row in report, row
+    assert "All runs are full-length: 20 increments of 200 epochs." in report
+    assert "NOT full-length" not in report
+    # The report is read where the author-side folders do not exist.
+    assert "test_" not in report and "checks/" not in report
+
+    summary = json.loads((app / "results" / "summary.json").read_text(encoding="utf-8"))
+    assert summary["seeds"] == list(seeds)
+    assert summary["test_accuracy_per_increment"] == pytest.approx(curve(None))
+    sys.path.insert(0, str(TASK_ROOT / "tests"))
+    try:
+        from verifier.records import inspect_records
+    except ImportError:
+        return
+    finally:
+        sys.path.remove(str(TASK_ROOT / "tests"))
+    (app / "dev").mkdir()
+    (app / "dev" / "PROGRESS.md").write_text("log\n", encoding="utf-8")
+    assert all(inspect_records(app, 20).values())
+
+
+def test_report_is_truthful_when_runs_or_references_are_missing(tmp_path: Path) -> None:
+    """Without results, or without references, the report says so and invents nothing."""
+    rng = random.Random(1)
+    app, references = tmp_path / "app", tmp_path / "references"
+    app.mkdir()
+    args = driver.build_parser().parse_args(
+        ["--app", str(app), "--references", str(references)]
     )
-    assert files and (PACKAGE / "__init__.py") in files
-    assert all(p.suffix == ".py" and not p.is_symlink() for p in files), files
-    assert sum(p.stat().st_size for p in files) <= MAX_TOTAL_BYTES
-    buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w", format=tarfile.USTAR_FORMAT) as archive:
-        for path in files:
-            content = path.read_bytes()
-            member = tarfile.TarInfo(f"learner/{path.relative_to(PACKAGE).as_posix()}")
-            member.size = len(content)
-            archive.addfile(member, io.BytesIO(content))
-    packed = lzma.compress(
-        buffer.getvalue(), format=lzma.FORMAT_XZ, preset=9 | lzma.PRESET_EXTREME
+    driver.write_report(args)
+    report = (app / "REPORT.md").read_text(encoding="utf-8")
+    assert "No run of the learner finished an increment." in report
+    assert "| 1 |" not in report and "is not quantified" in report
+
+    short = replace(PAPER_SPEC, epochs_per_increment=3)
+    ours = _result_file(
+        app / "results" / "learner" / "seed0.json", 0, short, 0.0, rng, increments=2
     )
-    assert len(packed) <= MAX_XZ_BYTES
+    _result_file(references / "base" / "seed0.json", 0, PAPER_SPEC, 0.0, rng)
+    driver.write_report(args)
+    report = (app / "REPORT.md").read_text(encoding="utf-8")
+    assert "Seeds [0]." in report
+    assert "NOT full-length runs: 2 increments of 3 epochs" in report
+    assert "accuracy relative to it is not reported" in report
+    assert f"| 2 | 10 | {ours[1]:.2f} |" in report
+    assert "is not quantified" in report and "Mean run time" not in report
+    assert "increments 9 to" not in report
+    assert driver.summarize(args, [app / "results" / "learner" / "seed0.json"]) == 1
 
 
-def test_package_cites_the_paper_and_its_licence() -> None:
-    """The attribution header names the paper, its arXiv id and CC BY 4.0."""
-    header = (PACKAGE / "__init__.py").read_text(encoding="utf-8")
-    for needle in ("Load Balancing Neurons", "2611.32691", "CC BY 4.0", "Robine"):
-        assert needle in header
-    assert callable(oracle.make_learner)
+def test_solve_script_runs_end_to_end_on_synthetic_images(
+    tmp_path: Path, cifar_root: Path
+) -> None:
+    """``solve.sh`` installs the package, runs it and writes consistent records.
+
+    The run is one increment of one epoch of the paper-sized problem for one
+    seed, on synthetic images. The references are made up with the same
+    problem constants so that the harness's ``summarize`` accepts them.
+    """
+    app, references = tmp_path / "app", tmp_path / "references"
+    (app / "learner").mkdir(parents=True)
+    (app / "learner" / "stale.py").write_text("raise SystemExit(1)\n", encoding="utf-8")
+    short = replace(PAPER_SPEC, epochs_per_increment=1)
+    rng = random.Random(2)
+    theirs = {
+        system: _result_file(
+            references / system / "seed0.json", 0, short, 0.0, rng, increments=1
+        )
+        for system in SUPPLIED
+    }
+    environment = dict(os.environ)
+    environment["PATH"] = (
+        f"{Path(sys.executable).parent}{os.pathsep}{environment['PATH']}"
+    )
+    environment["PYTHONPATH"] = str(RESOURCES)
+    command = ["bash", str(SOLUTION / "solve.sh")]
+    command += ["--app", str(app), "--data", str(cifar_root)]
+    command += ["--references", str(references), "--seeds", "0"]
+    command += ["--epochs", "1", "--increments", "1", "--devices", "cpu"]
+    done = subprocess.run(
+        command,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=1500,
+        check=False,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+
+    installed = {p.name: p.read_bytes() for p in (app / "learner").glob("*")}
+    assert installed == {p.name: p.read_bytes() for p in PACKAGE.glob("*.py")}
+    record = json.loads(
+        (app / "results" / "learner" / "seed0.json").read_text(encoding="utf-8")
+    )
+    assert record["learner"] == "learner:make_learner" and record["seed"] == 0
+    assert len(record["increments"]) == 1
+    accuracy = 100.0 * record["increments"][0]["test_accuracy"]
+    summary = json.loads((app / "results" / "summary.json").read_text(encoding="utf-8"))
+    assert summary["test_accuracy_per_increment"] == pytest.approx([accuracy])
+    kept = app / "dev" / "results"
+    assert json.loads((kept / "seed0.json").read_text(encoding="utf-8")) == record
+    assert json.loads((kept / "summary.json").read_text(encoding="utf-8")) == summary
+
+    report = (app / "REPORT.md").read_text(encoding="utf-8")
+    assert "NOT full-length runs: 1 increments of 1 epochs" in report
+    cells = [f"{accuracy:.2f}", f"{accuracy - theirs['retrained'][0]:+.2f}"]
+    cells += [
+        f"{theirs[name][0] - theirs['retrained'][0]:+.2f}"
+        for name in SUPPLIED
+        if name != "retrained"
+    ]
+    assert "| 1 | 5 | " + " | ".join(cells) + " |" in report
+    progress = (app / "dev" / "PROGRESS.md").read_text(encoding="utf-8")
+    assert "## final-seed0" in progress and "exit status 0" in progress
+    assert "--learner learner:make_learner" in progress
+    assert f"test accuracy {accuracy:.2f}% at the first" in progress
+    assert "Runs that failed: none. Summary exit status: 0." in progress
+    assert (app / "dev" / "logs" / "final-seed0.log").read_text(encoding="utf-8")

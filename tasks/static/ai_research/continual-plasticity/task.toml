@@ -1,7 +1,10 @@
 schema_version = "1.4"
-# The whole workspace is handed to the grader image: /app/learner, /app/results,
-# /app/REPORT.md and /app/dev. Harbor re-creates it at /app in that container.
-artifacts = ["/app"]
+# Only what the grader reads is collected; Harbor re-creates each entry at the
+# same path in the grader's container. The rest of /app, such as saved weights
+# and scratch runs under /app/dev, stays behind: five days of work can hold tens
+# of GiB, and artifact transfer has its own time limit. An entry with a suffix
+# is taken as a file, one without as a directory.
+artifacts = ["/app/learner", "/app/results", "/app/REPORT.md", "/app/dev/PROGRESS.md"]
 
 [task]
 name = "abundant/swe-m2_ai-research_continual-plasticity"
@@ -59,11 +62,11 @@ environment_mode = "separate"
 user = "root"
 # The grader needs no model or judge endpoint and must not reach anything.
 network_mode = "no-network"
-# GUESS: 24 hours. One evaluation run may take 1.5 x the base learner's time,
-# about 9 hours on one device, and runs proceed one per device. Four seeds on
-# four devices finish in one 9-hour wave; this leaves room for a second wave
-# (up to eight seeds) plus start-up and measurement. Lower it once the base
-# learner has been timed on the real hardware.
+# GUESS: 24 hours. One evaluation run may take 1.5 x the base learner's time
+# plus a 600 s allowance, about 9 hours on one device, and runs proceed one per
+# device. Four seeds on four devices finish in one 9-hour wave; this leaves room
+# for a second wave (up to eight seeds) plus start-up and measurement. Lower it
+# once the base learner has been timed on the real hardware.
 timeout_sec = 86400
 
 [verifier.environment]
@@ -73,7 +76,9 @@ network_mode = "no-network"
 # training set.
 build_timeout_sec = 3600
 # Same card type and count as the agent image, so the time limit calibrated by
-# scripts/make_reference_runs.py applies and seeds run in parallel.
+# scripts/make_reference_runs.py applies and seeds run in parallel. The script
+# writes one device per GPU counted here into the grader configuration, and
+# scripts/package.py refuses a configuration whose device count differs.
 gpus = 4
 gpu_types = ["A100"]
 # GUESS: as for the agent image.

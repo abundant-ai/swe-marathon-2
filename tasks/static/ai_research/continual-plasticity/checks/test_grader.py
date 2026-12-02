@@ -643,6 +643,36 @@ def test_package_paths_of_any_length_are_measured_or_refused(tmp_path: Path) -> 
     assert all(len(problem) < 400 for problem in problems)
 
 
+def test_seed_result_with_an_impossible_accuracy_is_an_evaluation_error() -> None:
+    """A measured accuracy outside [0, 1] can only be a trusted-side fault."""
+    problem = private_inputs.load_problem(
+        RESOURCES, private_inputs.parse_config(BASE_CONFIG)
+    )
+
+    def result(accuracy: float) -> dict[str, Any]:
+        return {
+            "status": "completed",
+            "reason": "",
+            "class_order": list(range(SPEC["num_classes"])),
+            "increments": [
+                {
+                    "index": index,
+                    "num_classes": 2 * (index + 1),
+                    "test_accuracy": accuracy,
+                    "validation_accuracy": 0.5,
+                    "seconds": 1.0,
+                }
+                for index in range(INCREMENTS)
+            ],
+        }
+
+    outcome = evaluation.parse_seed_result(result(0.75), 11, "cpu", problem)
+    assert [item.test_accuracy for item in outcome.increments] == [0.75] * INCREMENTS
+    for accuracy in (75.0, -0.01, float("nan")):
+        with pytest.raises(EvaluationError, match="impossible accuracy"):
+            evaluation.parse_seed_result(result(accuracy), 11, "cpu", problem)
+
+
 def test_check_exceptions_follow_the_registered_policy() -> None:
     """A raising check fails, is skipped, or propagates, as its registration says."""
 

@@ -10,7 +10,8 @@ FROM nvidia/cuda:12.9.1-devel-ubuntu24.04
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.7 /uv /usr/local/bin/uv
 
-# util-linux supplies setpriv, unshare and ipcrm; procps supplies process tools.
+# util-linux supplies setpriv, unshare, prlimit and ipcrm; procps supplies
+# process tools.
 # python3-dev and build-essential serve learners that compile their step.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         python3 python3-dev python3-venv build-essential ca-certificates \

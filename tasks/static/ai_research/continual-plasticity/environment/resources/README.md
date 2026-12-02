@@ -35,9 +35,15 @@ loading that state dict into a newly built network in evaluation mode.
 Only the state dict leaves the learner process. Inside that process the learner
 may change the forward computation it trains with. The newly built network is
 the unmodified `ResNet18(100)`, so the state dict must have exactly its keys,
-shapes and dtypes, with finite values. Hooks, added or replaced modules, and
-attributes set on the network do not reach it. What the learner has not folded
-into the standard parameters and buffers has no effect on measured accuracy.
+shapes and dtypes, with finite values. Hooks and attributes set on the network
+do not reach it. What the learner has not folded into the standard parameters
+and buffers has no effect on measured accuracy.
+
+A module added to the network that registers parameters or persistent buffers
+changes the network's `state_dict()`. The next `context.validate()` or
+`end_increment` then fails with "state dict entries do not match the network".
+Keep such state in the learner, register buffers with `persistent=False`, or
+remove the module before the harness reads the weights.
 
 ## Writing a learner
 
@@ -53,8 +59,8 @@ this order:
 3. For each epoch: `begin_epoch(epoch)`, one `train_step(images, labels)` per
    mini-batch, then `end_epoch(epoch)`. `epoch` counts from 0 within the
    increment. `images` are augmented and normalised. A label `j` refers to
-   output `increment.class_ids[j]`, so the logits to train on are
-   `net(images)[:, increment.class_ids]`.
+   output `increment.class_ids[j]`, so the plain pass gives
+   `net(images)[:, increment.class_ids]` as the logits for those labels.
 4. `end_increment()`. The network's `state_dict()` after this call is the
    result of the increment. It must load into an unmodified `ResNet18(100)`.
 
@@ -107,9 +113,9 @@ Compare runs with reference runs of the same seeds:
 python -m incremental_cifar summarize --runs mine/seed*.json --references retrained/seed*.json --output summary.json
 ```
 
-The summary gives, per increment, test accuracy minus the reference's in
-percentage points, for each seed and averaged over seeds. Runs and references
-must cover the same increments.
+The summary gives, per increment, test accuracy in percent and test accuracy
+minus the reference's in percentage points, for each seed and averaged over
+seeds. Runs and references must cover the same increments.
 
 ## Data and reference runs
 
