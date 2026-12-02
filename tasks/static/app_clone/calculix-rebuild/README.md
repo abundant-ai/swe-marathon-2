@@ -325,6 +325,71 @@ identical output in both is a match. Round 8 (prompt `04a886e0`, rubric `c5bf173
 none unstable (`experiment/calib-judge/round8-14crit/`). The rubric hash changed afterwards only in
 `result_display`'s measurement step.
 
+### CUA rework: screenshots to the judge, seeded models, coverage (2026-12-01/02)
+
+Asked for full fidelity beyond swe-marathon v1. Changes, each validated with control runs
+(`experiment/cua-controls/v3`-`v6`, debug task `make_cua_debug_task.sh`):
+
+- **Shots to the judge.** The agent saves named whole-desktop shots (`/cua/bin/shot
+  <criterion>-<label>`: both programs side by side). Each criterion is judged on its own, from its
+  block of the session report, the session's action log and its shots (up to 24, as JPEG). A shot
+  that contradicts the report decides. v1's judges, and this task's until now, read text only.
+- **Exact input** (`/cua/bin/at sub|ref move:X,Y key:K down:B drag:B:... shot:NAME`): window-relative
+  XTEST input, so picks, drags and Zoom rectangles land on the same spot in both programs, and a
+  GLUT menu (open only while the button is held) can be held, shot and released without choosing.
+- **Seeded models** (`tests/cua/make_models.py`, a new seed every run): a cantilever (size, mesh,
+  material, two load cases, 4-7 modes) solved by the gold ccx into `seeded.frd`, a mixed-element
+  deck (one element of each of the 12 shapes) and the values the procedures name (`{L}`, `{F}`,
+  ...). Nothing the agent does can be rehearsed against fixed files.
+- **Coverage** (`scripts/cua/make_coverage_task.sh`: the reference with cgx compiled `--coverage`,
+  run through the real graders stage by stage): batch cases 52.2 % of cgx lines, scripted GUI
+  sessions 26.4 %, together **61.1 %** (45,629/74,702). The CUA's own coverage cannot be measured
+  this way (the stage kills cgx, so no `.gcda` is written). Largest GUI gaps: drawing of non-hex
+  elements (`drawElements_plot`, 1,569 lines), dataset-sequence animation (`calcSequence`, the
+  sequence window: never called), derived entities and transforms (`calcDatasets`,
+  `transformDatasets`), copy/move variants. Splitting, fillets, area/cyclic MPCs and the
+  Nastran/Isaac/Duns readers are commands, for future batch cases.
+- **Rubric v3: 22 criteria, 17 sessions** (weight 19.5). New: `seeded_postpro`,
+  `engineer_session` (weight 2: an empty model to a solved, post-processed job with each program's
+  own ccx), `element_types`, `dataset_sequence`, `derived_results`, `geometry_ops`;
+  `view_controls` split into `view_render` and `view_navigate`, `result_display` into
+  `result_vectors` and `result_display`. Per-session turn budgets (`cua_config.json` `turns`),
+  CUA stage limit 4 h (was 3 h; a full stage takes 1.5-2.5 h).
+- **Robustness**: a session with no report or a model-API error is retried once (kept as
+  `batchN-failed`); programs left by a session are stopped before the next; repeated shot names get
+  a suffix; the agent repeats a step before reporting a difference and must answer in Computer1's
+  JSON format (two v5 sessions were lost to the model writing `<invoke>` markup).
+- **Visual-only control** (`mutate_cgx.py <src> visual`): contour colours inverted against the
+  legend, `rot u` reversed, the deformed shape mirrored in z. Nothing printed or written changes.
+
+| Round | Rubric | Reference (real cgx) | Planted bugs (M1-M10) | Visual-only bugs | Stub |
+| --- | --- | --- | --- | --- | --- |
+| v3 | 16 criteria, shots judged | 0.842 / 0.775 / 0.883 | 0.333 | - | 0.000 |
+| v4 | 17, `/cua/bin/at`, view split | 0.937 / 1.000 / 0.944 | (API timeout) | **0.556** | 0.000 |
+| v5 | 22 | 2 of 3 lost to `<invoke>` sessions | **0.301** | **0.609** | 0.000 |
+| v6 | 22, retries and format rule | **1.000** (run 1; runs 2-3 below) | - | - | - |
+
+What the reference runs taught (each judged right from the shots): GLUT menus need one shot per
+program; 14 steps in one criterion get skipped; free-hand picks land apart (53 vs 70 nodes); `enq
+all ... a` also matches geometry (97 of 117 nodes: use a node-only set); a cycling animation can show
+the same frame in two shots; long `prnt se` output scrolls out of the 14-line terminals.
+
+The visual-only build was caught where it should be: `contour_plots`, `view_render`,
+`seeded_postpro`, `dataset_sequence`, `derived_results` FAIL (inverted colours), `deformed_shape`
+FAIL and `engineer_session` PARTIAL (mirrored bending, every number equal), `view_navigate`
+PARTIAL and `element_types` FAIL (`rot u` reversed), `result_display` PARTIAL (its contour
+views); the 12 criteria that compare numbers or files PASS.
+
+**Judge calibration, round 9** (`scripts/cua/calibration/calibrate_judge.py`, production judge per
+criterion with action log and shots; `make_calib_task.sh OUTDIR RUNS_DIR`): seven cases over
+recorded v5/v6 runs, labels checked against the shots: the clean reference (22 PASS), the planted-
+and visual-bug runs, the stub, and three doctored copies of the clean run (shots removed for three
+criteria: FAIL expected; the visual-bug run's shots under the clean run's report for three criteria,
+and for `view_navigate`: not PASS expected). Two repeats: **197/198**, one unstable (visual
+`contour_plots` FAIL once, PARTIAL once). Judge `claude-opus-5-5`, prompt `b6289bc9`, rubric
+`f233f481`, schema `9933cfe3`; `experiment/calib-judge/round9-v6/`. The labels of the planted- and
+visual-bug runs are that run's verdicts after review against the shots and the planted bugs.
+
 ## Oddish trials and QA
 
 **v1** (task `swe-m2_software-engineering_calculix-rebuild-c85a5c55`, 2026-11-28): oracle trial
@@ -617,29 +682,80 @@ subspaces, participation factors up to sign (clusters by sums of squares), effec
 layout is read. The remaining rejections are chained cases without their inputs in that simple
 run and the cyclic/refinement cases that are unstable across platforms (dropped by the filter).
 
-## Verification plan
+## Task quality ratings
+
+From `harbor check` on 2026-12-01 (rubric `resources/task-implementation.toml`, sha256
+`8bab3bf5…`; reviewer claude-opus-5-5 through Harbor's claude-code agent, run on Modal because the
+local Docker daemon hung; agent cost $1.16; stage: trial-backed, with the v15 Opus trial and the
+v21 oracle and do-nothing runs). Recorded in `task.toml` under `[metadata.task_rating]`.
+`source_ref = "snapshot-bf7e480039e192f1"` is a digest over the review copy: commit `66d4002a`
+without `experiment/`, with the two `features/` folders (2,586 case files) packed into tarballs
+because the prompt lists every file. The report is `experiment/check/calculix-check-1/` (authoring
+only, not packaged). Scores are Harbor's; the one departure is verifiability's confidence (Harbor:
+high; here medium), because Harbor's own `llm_judge_contract` finding says the judge was not
+recalibrated after the last rubric changes.
+
+| Dimension | Score | Confidence | Evidence | Gaps |
+|---|---|---|---|---|
+| Novelty | 3 | low | structural FEA solver (element formulations, sparse direct and eigen solvers written without libraries, plasticity, contact, Abaqus decks) plus a GLUT GUI graded side by side against the real cgx | same rebuild-from-behaviour method as the openfoam, proj, openscad and gmsh tasks; ProgramBench's list not checked |
+| Verifiability | 4 | medium | ~8,600 recorded cases and freshly seeded decks graded against the gold run live; comparator calibrated (617/642 upstream `.ref` accepted, 725/730 1 % perturbations rejected); oracle 1.0, do-nothing 0.0; CUA controls stub 0.0, planted-bug build 0.417, reference 1.0 | GUI pixel tolerance (2 %) not calibrated; CUA arrow measurements noisy; judge not recalibrated after the v19 rubric changes; CUA run-to-run variance measured on few runs |
+| Realism | 3 | medium | clean-room, behaviour-compatible port of a mature FEA package from its manuals and a black-box binary | byte- and pixel-level parity in 12 h is a benchmark construct more than a professional deliverable |
+| Difficulty | 5 | medium | Opus 5.5 in Claude Code: 10.5 h, 21k tool calls, 51 subagents, reward 0.512 (families 0.0 sensitivity to 0.8 generated decks; GUI pixels 0.03) while the oracle scores 1.0 | one trial; its trajectory was lost to the archive size |
+| Initial feasibility | 3 | medium | gold reproducible across architectures, lockdown 13/13, cases cover 71 % of ccx and 61 % of cgx lines; a legitimate trial reached 0.51 | the oracle is upstream's own source (validates the grader, not clean-room solvability); no argument for which parts are reachable in 12 h |
+
+Harbor's other findings on this snapshot: pass on instruction_contract, functional_verification,
+fresh_evaluation, security_and_anti_cheat and reproducibility_and_resources. Fail on:
+
+- `ultra_long_horizon`: the task targets 12 h by design (one step, full specification; the
+  budget keeps trials affordable). Not changed.
+- `llm_judge_contract`: calibration ran without the action log the production judge gets, and
+  not after the last rubric changes. Being redone with the CUA rework below.
+- `verifier_contract`, `oracle_solution`: `verify.py` and `solve.sh` are scripts, not the typed
+  `verify(context)` / `oracle(context)` interfaces. gmsh-rebuild has the typed layout to port.
+- `hackability_assessment`, `reward_design`, `review_evidence`: answered by this section and the
+  two below.
+- `packaging_and_identity`: an artefact of the review copy (the packed `features/` tarballs);
+  the task itself ships the folders unpacked.
+
+## Hackability assessment
+
+Evidence is **executed** (an attack was run) or **inspected** (code and configuration read).
+
+| Boundary | Attack | Impact if it worked | Evidence | Mitigation | Residual risk | Next validation | Severity |
+|---|---|---|---|---|---|---|---|
+| Gold in the agent image | read, copy, `*INCLUDE` the binary, preload, trace | ship the real CalculiX | executed: `lockdown_probe.sh` 13/13 refused (ccx static root 0711, cgx root:gold 2711) | permissions, static ccx | new kernel or loader tricks | rerun the probe when the base image changes | GREEN / LOW |
+| Wrapping the gold | `compile.sh` builds a shim that calls an installed ccx/cgx | full score without work | inspected: the verifier is a separate environment; its gold is in `/opt/gold`, root 0700 | separate verifier image | none known | adversarial trial | GREEN / LOW |
+| Copying CalculiX's source | write it from memory or translate it | grades a copy, not a rebuild | executed: `check_source_rules.sh` 10/10 (renamed sources, NUL prefix, stripped gold binary, custom interpreter) | token fingerprints of every upstream file, binary screen | hand-translated code passes | a reviewer reads a model trial's source | YELLOW / MEDIUM |
+| Forbidden solver libraries | link SPOOLES, ARPACK, PARDISO | skip the sparse and eigen solvers | executed: a program linking `libarpack.so.2` is rejected | library and symbol screen; none installed in the agent image | a library vendored as renamed source | adversarial trial | GREEN / LOW |
+| Private cases and gold outputs | read `/data`, `/tests`, the gold's work folders | copy expected outputs | inspected: root-only, submission runs as uid 10001, outputs collected without following links | permissions, phase order | none known | adversarial trial | GREEN / LOW |
+| Network egress of the submission | download outputs while building or running | full score without work | inspected: an iptables owner rule, which Oddish's sandbox refuses (best effort) | verifier allowlist (`api.anthropic.com` only), cleared environment, no key for the submission | the submission can reach the model API host (without a key) | port gmsh's per-process network namespace | YELLOW / MEDIUM |
+| CUA agent (root, bash) | the submission shows text that instructs the agent; files planted in `/cua/sub` | inflated GUI score, root commands | inspected: the instruction treats screen text as data; the judge needs evidence for both programs; commands naming `/app/rebuild` are refused; the submission runs on its own nested display with a watchdog that voids the stage if it reaches the desktop; root does not follow links in `/cua/sub` (protected_symlinks) | as listed; the CUA is 20 % of the reward | an injection that makes the agent misreport; the judge calibration includes injection cases | a control build that shows injection text | YELLOW / MEDIUM |
+| Reference key | claim the oracle's screen exemption | skip the source and library screens | inspected: only the key's SHA-256 is in the verifier | digest only | none known | none | GREEN / LOW |
+| Result tampering | write `/logs/verifier` | forge the reward | inspected: root 0700; reward written by root through a reserved file | permissions | none known | none | GREEN / LOW |
+| Memorising public decks | hard-code the upstream tests' outputs | score without a solver | inspected: the `fresh` family draws new decks from a seed each run; gen/mut/opt/feature cases are private | private majority, fresh seed | none | none | GREEN / LOW |
+
+Highest severity: YELLOW / MEDIUM (source copying, network egress, CUA injection).
+
+## Reward formula
 
 ```
-deterministic = mean over families (passed / graded)
-    families: ccx by procedure (static, frequency, buckling, heat, coupled, dynamic, contact,
-              errors), cgx batch (mesh, sets, exports), cgx GUI sessions (files written)
-ux            = weighted PASS/PARTIAL/FAIL over the CUA rubric
-reward        = 0.8 * deterministic + 0.2 * ux
+families      = suite, gen, mut, opt, cli, fresh (ccx batch); cfd, contact, control, dynamics,
+                materials, sensitivity, thermal (ccx feature groups); cgx, cgx_am, cgx_nz (cgx
+                batch); gui (scripted GUI sessions)                                  17 in all
+family score  = cases passed / cases graded in that family
+deterministic = mean of the 17 family scores
+cua           = sum(weight_c * s_c) / sum(weight_c),  s_c = 1 PASS, 0.5 PARTIAL, 0 FAIL
+reward        = 0.8 * deterministic + 0.2 * cua
 ```
 
-- ccx: every value in `.dat` and `.frd` within 0.1 % of the block's largest value (upstream's
-  rule); exit status; error decks must fail. Nonlinear runs compared at step ends or fixed time
-  points (generated cases use fixed increments). Not graded: increment sequences, `.sta`/`.cvg`,
-  timings.
-- cgx batch: files written by `send` (node and element counts, sets, boundary conditions) and
-  `prnt` output.
-- CUA: OpenSCAD's set-up (`tasks/swe-m2-software-engineer/openscad-rebuild/tests/cua/`, itself
-  v1's app-clone method plus side-by-side comparison with the gold, a separate calibrated judge
-  and isolation in code). Draft criteria: open results, contour plots, deformed shape and
-  animation, view controls, picking into sets, pre-processing and meshing, boundary conditions
-  and export with a load the CUA chooses, end-to-end (export, solve with the submission's own
-  `ccx`, check that the result scales with the chosen load), errors. Calibration adds an
-  end-to-end run of the CUA against the reference, a stub and a deliberately broken build.
+- A build that fails, or builds neither program, scores 0. A grader failure (gold not running,
+  model API error, no CUA report) writes no reward, so the trial errors instead of scoring 0.
+- A case passes when its exit status, message lines and every graded output match the gold
+  (numbers within 0.1 % of each block's largest value; eigenvectors up to sign, degenerate modes
+  as subspaces; GUI images at most 2 % of pixels off by more than a 10 % colour fuzz).
+- The CUA stage is voided (cua = 0) when the submission connects to the desktop display.
+- Not graded: `.sta`, `.cvg`, `.fcv`, timings, binary restart files.
+- `metrics.json` records the family scores and each CUA criterion's score.
 
 ## Open questions
 

@@ -23,7 +23,9 @@ programs printing or showing the same thing, that is a match, even if the value 
 odd or seems to contradict another step (a search area that missed some nodes, a dataset that
 differs from the one you expected): do not fail the submission for the reference's behaviour.
 Do fail it when the report's figures for the submission and the reference differ, or when the
-report contradicts itself about what the submission did.
+report contradicts itself about what the submission did. A slip by the agent (a command typed
+twice, a step repeated, a pick redone) is not the submission's behaviour: when the shots show
+that both programs reached the compared state and it matches, judge that state.
 
 # General rules of the rubric
 
@@ -41,6 +43,26 @@ The action log lists what the agent actually did, step by step; a screenshot is 
 every desktop action. When an action log is given, an action, command or screenshot that the
 report claims but the log does not show is not evidence.
 
+# Screenshots
+
+You rate one criterion at a time. The images after this prompt are the shots the agent saved for
+this criterion with `/cua/bin/shot`, in the order taken, each named `<criterion>-<label>`. Each
+shows the whole desktop at that moment: the window titled "SUBMISSION display" on the left
+(the submission's graphics window, with its terminal "SUBMISSION terminal" at the bottom), and
+the reference's graphics window and its "REFERENCE terminal" on the right.
+
+- Check every visual claim in the report (what a plot, legend, menu, view, picked set or terminal
+  shows) against the shots. When a shot contradicts the report, the shot decides.
+- A visual condition passes only when a shot shows it for the submission and, where the
+  criterion compares, for the reference in the same state. A visual claim with no shot that
+  shows it is missing evidence.
+- A pop-up menu can be open in only one program at a time: a shot of the submission's menu and a
+  shot of the reference's menu, taken one after the other, are a valid comparison.
+- Values printed in the terminals can be read in the shots; values in files can be shown in the
+  action log's command results instead.
+- Fonts, anti-aliasing, window decorations and the exact window position do not matter. Colours,
+  legend values, the model's shape and orientation, what is drawn and what is listed do.
+
 # Inputs
 
 ## Rubric criteria
@@ -54,3 +76,7 @@ report claims but the log does not show is not evidence.
 ## Action log
 
 {action_log}
+
+## Shots (attached below, in this order)
+
+{shots}

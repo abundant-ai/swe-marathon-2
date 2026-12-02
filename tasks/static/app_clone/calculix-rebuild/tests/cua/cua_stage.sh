@@ -54,7 +54,75 @@ cat > /cua/bin/run-reference-ccx <<'EOF'
 #!/bin/sh
 exec env -i PATH=/usr/bin:/bin HOME=/cua/home-ref LC_ALL=C.UTF-8 OMP_NUM_THREADS=1 /opt/gold/bin/ccx "$@"
 EOF
+# Named screenshots of the whole desktop (both programs side by side) for the judge: the agent
+# calls `/cua/bin/shot <criterion_id>-<label>` after each state it compares. Only this script writes
+# /cua/shots (root only); cua_verifier.py moves them into each session's folder and shows the judge
+# each criterion's own shots.
+mkdir -p /cua/shots && chmod 700 /cua/shots
+cat > /cua/bin/shot <<'EOF'
+#!/bin/sh
+case "$1" in
+  *[!a-z0-9_-]*|"") echo "usage: shot <criterion_id>-<label> (lower-case letters, digits, _ and -)" >&2; exit 2;;
+esac
+f=/cua/shots/$1.png; n=2
+while [ -e "$f" ]; do f=/cua/shots/$1-$n.png; n=$((n+1)); done   # a repeated name gets a suffix
+DISPLAY=:1 import -window root "$f" 2>/dev/null || { echo "screenshot failed" >&2; exit 1; }
+echo "saved $f"
+EOF
+# Exact pointer and key input in one program's graphics window, at window-relative pixels, so the
+# same pick or menu lands on the same spot in both programs:
+#   /cua/bin/at sub|ref STEP...   with STEP one of  move:X,Y  key:K  click:B  down:B  up:B
+#                                 sleep:SEC  shot:<criterion_id>-<label>
+cat > /cua/bin/at <<'EOF'
+#!/usr/bin/env python3
+"""at sub|ref STEP...: input to that program's cgx graphics window at window-relative pixels.
+STEP: move:X,Y  key:K  type:TEXT  click:B  down:B  up:B  drag:B:X1,Y1:X2,Y2  sleep:SEC
+      shot:<criterion_id>-<label> (the whole desktop, as /cua/bin/shot)"""
+import os, subprocess, sys, tempfile, time
+if len(sys.argv) < 3 or sys.argv[1] not in ("sub", "ref"):
+    sys.exit(__doc__)
+tools = tempfile.mkdtemp(prefix="at-")          # root-only cwd and HOME for xdotool
+env = {"PATH": "/usr/bin:/bin", "HOME": tools, "DISPLAY": ":2" if sys.argv[1] == "sub" else ":1"}
+def xdo(*a):
+    return subprocess.run(["xdotool", *map(str, a)], env=env, cwd=tools, capture_output=True, text=True)
+wins = [w for w in xdo("search", "--onlyvisible", "--name", "^CalculiX GraphiX").stdout.split() if w]
+if not wins:
+    sys.exit(f"no cgx graphics window on the {sys.argv[1]} display")
+win = wins[-1]
+def move(x, y):
+    xdo("mousemove", "--window", win, int(x), int(y))
+for step in sys.argv[2:]:
+    op, _, arg = step.partition(":")
+    if op == "move":
+        move(*arg.split(","))
+    elif op == "key":
+        xdo("key", arg)
+    elif op == "type":
+        xdo("type", "--delay", 20, arg)
+    elif op in ("click", "down", "up"):
+        xdo({"click": "click", "down": "mousedown", "up": "mouseup"}[op], arg)
+    elif op == "drag":
+        b, p1, p2 = arg.split(":")
+        (x1, y1), (x2, y2) = [tuple(map(int, p.split(","))) for p in (p1, p2)]
+        move(x1, y1); xdo("mousedown", b)
+        for t in range(1, 11):
+            move(x1 + (x2 - x1) * t // 10, y1 + (y2 - y1) * t // 10); time.sleep(0.05)
+        xdo("mouseup", b)
+    elif op == "sleep":
+        time.sleep(float(arg))
+    elif op == "shot":
+        time.sleep(0.5)
+        r = subprocess.run(["/cua/bin/shot", arg], capture_output=True, text=True)
+        print((r.stdout + r.stderr).strip())
+    else:
+        sys.exit(f"unknown step {step}\n{__doc__}")
+    time.sleep(0.15)
+g = " ".join(xdo("getwindowgeometry", win).stdout.split())
+print(f"done in window {win}: {g}")
+EOF
 chmod 755 /cua/bin/*
+python3 "$here/make_models.py" /cua/models || { echo "model generation failed" >&2; exit 1; }
+cp -n /cua/models/* /cua/sub/; cp -n /cua/models/* /cua/ref/; chmod 644 /cua/sub/* /cua/ref/*
 # The desktop X server, as Computer1 would start it (cua_config.json's desktop size), locked down.
 W=$(python3 -c "import json;c=json.load(open('$here/cua_config.json'));print(c['desktop_width'])")
 H=$(python3 -c "import json;c=json.load(open('$here/cua_config.json'));print(c['desktop_height'])")
@@ -95,6 +163,7 @@ rc=$?
 # prompt.txt: about 10 GB per run, too large for the trial archive. The screenshots, trajectories,
 # reports and verdicts stay.
 find "$UX" -path '*/episode-*' \( -name debug.json -o -name prompt.txt \) -delete 2>/dev/null
+cp /cua/models/params.json "$UX/params.json" 2>/dev/null   # with the batches: lets --report re-judge the run
 kill $watchdog 2>/dev/null
 pkill -KILL -u 10001 2>/dev/null; pkill -f "Xephyr :2" 2>/dev/null
 if [ $rc = 0 ] && [ -s "$UX/display_violation.log" ]; then

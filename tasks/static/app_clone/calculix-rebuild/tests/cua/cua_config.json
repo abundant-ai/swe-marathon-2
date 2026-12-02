@@ -24,7 +24,10 @@
       "errors"
     ],
     [
-      "view_controls"
+      "view_render"
+    ],
+    [
+      "view_navigate"
     ],
     [
       "sets_and_picking",
@@ -42,10 +45,42 @@
       "cut_center_zoom"
     ],
     [
+      "result_vectors"
+    ],
+    [
       "result_display"
     ],
     [
       "sweep_body"
+    ],
+    [
+      "seeded_postpro"
+    ],
+    [
+      "engineer_session"
+    ],
+    [
+      "element_types"
+    ],
+    [
+      "dataset_sequence"
+    ],
+    [
+      "derived_results"
+    ],
+    [
+      "geometry_ops"
     ]
-  ]
+  ],
+  "turns": {
+    "engineer_session": 260,
+    "seeded_postpro": 180,
+    "sets_and_picking": 180,
+    "view_render": 120,
+    "view_navigate": 120,
+    "element_types": 160,
+    "dataset_sequence": 140,
+    "derived_results": 140,
+    "geometry_ops": 140
+  }
 }

@@ -4,13 +4,14 @@
 # stage and calibrating the agent end to end. VARIANT picks the submission:
 #   ref     the reference build (positive control: expect 1.0)
 #   mutant  the reference with controls/mutate_cgx.py's bugs (expected verdicts in that file)
+#   visual  the reference with its visual-only bugs (nothing printed or written changes)
 #   stub    a cgx that prints a banner and opens no window (expect about 0)
 #   scripts/cua/make_cua_debug_task.sh OUTDIR [VARIANT] [CRITERION,...]   (only those criteria, one session each)
 #   oddish run OUTDIR/swe-m2_software-engineering_calculix-cua-<VARIANT> -a nop --n-trials 1 --no-publish
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); task=$(cd "$here/../.." && pwd)
 variant=${2:-ref}
-case $variant in ref|mutant|stub) ;; *) echo "VARIANT: ref, mutant or stub" >&2; exit 2;; esac
+case $variant in ref|mutant|visual|stub) ;; *) echo "VARIANT: ref, mutant, visual or stub" >&2; exit 2;; esac
 only=${3:-}
 out=$1/swe-m2_software-engineering_calculix-cua-$variant${only:+-part}
 rm -rf "$out"; mkdir -p "$out/environment" "$out/solution"
@@ -43,8 +44,8 @@ mkdir -p /logs/verifier/ux
 cp -R /tests/oracle-src/rebuild/. /app/rebuild/
 variant=$(cat /tests/oracle-src/VARIANT)
 echo "variant: $variant" > /logs/verifier/variant.txt
-if [ "$variant" = mutant ]; then
-  python3 /tests/oracle-src/mutate_cgx.py /app/rebuild/cgx/src >> /logs/verifier/variant.txt 2>&1 \
+if [ "$variant" = mutant ] || [ "$variant" = visual ]; then
+  python3 /tests/oracle-src/mutate_cgx.py /app/rebuild/cgx/src $( [ "$variant" = visual ] && echo visual ) >> /logs/verifier/variant.txt 2>&1 \
     || { echo "mutation failed" >> /logs/verifier/variant.txt; echo 0 > /logs/verifier/reward.txt; exit 0; }
 fi
 ( cd /app/rebuild && bash compile.sh ) > /logs/verifier/build.log 2>&1
@@ -88,7 +89,7 @@ network_mode = "no-network"
 environment_mode = "separate"
 network_mode = "allowlist"
 allowed_hosts = ["api.anthropic.com"]
-timeout_sec = 14400
+timeout_sec = 21600
 user = "root"
 
 [verifier.environment]

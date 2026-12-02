@@ -9,6 +9,30 @@ authors = [{ name = "Adnan El Assadi", email = "adnanelassadi@cmail.carleton.ca"
 [metadata]
 reward_type = "continuous"
 
+[metadata.task_rating]
+schema_version = 1
+status = "rated"
+scale_max = 5
+stage = "trial-backed"
+rated_at = "2026-12-01T22:30:06Z"
+source_ref = "snapshot-bf7e480039e192f1"
+harbor_report = "experiment/check/calculix-check-1/check-result.json"
+rubric_sha256 = "8bab3bf5ac37c5130c5bc50067b96d7340cf2604f2880811f237bc8c8c646df5"
+
+[metadata.task_rating.scores]
+novelty = 3
+verifiability = 4
+realism = 3
+difficulty = 5
+initial_feasibility = 3
+
+[metadata.task_rating.confidence]
+novelty = "low"
+verifiability = "medium"
+realism = "medium"
+difficulty = "medium"
+initial_feasibility = "medium"
+
 [agent]
 timeout_sec = 43200
 user = "dev"
