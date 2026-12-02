@@ -32,8 +32,12 @@ increment and one augmented mini-batch at a time. At the end of each increment
 it hands back the network's state dict, and the session measures accuracy by
 loading that state dict into a newly built network in evaluation mode.
 
-Only the state dict leaves the learner process. Hooks, replaced modules and
-attributes set on the network are not part of it.
+Only the state dict leaves the learner process. Inside that process the learner
+may change the forward computation it trains with. The newly built network is
+the unmodified `ResNet18(100)`, so the state dict must have exactly its keys,
+shapes and dtypes, with finite values. Hooks, added or replaced modules, and
+attributes set on the network do not reach it. What the learner has not folded
+into the standard parameters and buffers has no effect on measured accuracy.
 
 ## Writing a learner
 
@@ -52,10 +56,11 @@ this order:
    output `increment.class_ids[j]`, so the logits to train on are
    `net(images)[:, increment.class_ids]`.
 4. `end_increment()`. The network's `state_dict()` after this call is the
-   result of the increment.
+   result of the increment. It must load into an unmodified `ResNet18(100)`.
 
 `context.validate()` returns the accuracy the network's current state dict gives
-on the validation images of the classes seen so far. It is available from the
+on the validation images of the classes seen so far, loaded the same way as an
+increment's result. It is available from the
 first `begin_increment`. Each call copies the state dict to the session, so it
 takes time; the supplied learners call it once per epoch.
 

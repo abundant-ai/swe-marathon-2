@@ -30,13 +30,15 @@ The harness runs your learner in its own process. That process receives the netw
 
 Your algorithm learns only from the mini-batches and the validation accuracy. Use each mini-batch as it is delivered, in the `train_step` call that receives it. Do not transform or mix its images further, and do not keep images or labels for later steps. Train from the harness's initial weights. Do not use pretrained weights, other datasets, or CIFAR-100 images from any other source, and do not ship weights, statistics, or other data derived from any of them.
 
-As in the paper, a run trains one network. Every forward and backward pass goes through the harness's network with the weights it holds at that moment. Do not build, copy, or run any other model: no teacher or helper network, and no second instance of this architecture.
+As in the paper, a run trains one network: the one the harness hands to your learner. Do not build, copy, or run any other model: no teacher or helper network, no second instance of this architecture, and no ensemble.
 
 ## What you design
 
 Everything else about how the network's parameters change is yours to decide: the optimiser, step-size schedule, loss and regularisers, noise, reinitialisation of units or layers, how the validation accuracy is used, and which weights the network holds when an increment ends. You may take more than one gradient step on a mini-batch within its call.
 
 Your learner can keep optimiser state, statistics per unit, per weight, or per layer, and copies or averages of this network's own weights, including its initial ones. It can load those back into the network or draw fresh initial values for any part of it.
+
+The forward computation during training is yours to design too, inside the learner's process. You may add terms or layers to this network's pass, reparametrise its weights, change how its activations are handled, or define your own gradients. The weights the harness receives are always those of the plain ResNet-18, as described under the learner interface.
 
 Faster numerics are yours to use as well: mixed precision, compilation, memory format, and cuDNN settings. Settings that only affect training are yours too: switching the network or single layers between training and evaluation mode, freezing layers, and changing batch-normalisation momentum.
 
@@ -76,7 +78,7 @@ class Learner:
 python -m incremental_cifar run --learner learner:make_learner --path /app --seed 0 --output /app/results/learner/seed0.json
 ```
 
-The result of an increment is the network's `state_dict()` when `end_increment` returns. Loaded into a newly built harness network in evaluation mode, it must give the network's predictions: same keys and shapes, same dtypes, all values finite. Do not add hooks, replace or wrap modules, or change `forward`.
+The harness takes the network's `state_dict()` at every `context.validate()` call and when `end_increment` returns. The second is the result of the increment. Each one is loaded into a newly built, unmodified harness network in evaluation mode, so it must have exactly that network's keys, shapes, and dtypes, with all values finite. Fold whatever your training-time forward pass relies on into those parameters and buffers before handing them over. Anything left outside them has no effect on the measured accuracy.
 
 The learner must work for any seed, and so for any class order. It uses only the device in `context.device`. Time a run by the sum of the `seconds` the harness records per increment. On the same GPU, running alone, a full 20-increment run of your learner must take no more than **1.5 times** the `base` learner's total.
 
