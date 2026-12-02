@@ -1,7 +1,9 @@
 """Checks of the author-only Load Balancing learner in ``scripts/reference_methods``.
 
 The learner is a stronger reference than the task's solution and sets no
-pass mark. These checks run on a CPU with synthetic images. They establish
+pass mark. It is not a valid submission: it trains through its own forward
+function, and the task fixes the forward pass. These checks run on a CPU with
+synthetic images. They establish
 that the learner is a faithful transcription of the published controller,
 that training gives the same weights as an independently written network
 holding the paper's layer as a module, that what it hands to the harness is
@@ -1060,6 +1062,26 @@ def theirs_base(
 ) -> dict[int, list[float]]:
     """Select the made-up ``base`` reference curves by seed."""
     return {seed: theirs["base", seed] for seed in seeds}
+
+
+def test_notes_say_the_learner_breaks_the_fixed_forward_rule() -> None:
+    """Both author notes say so, and the learner does train off the network's forward."""
+    for notes in (METHOD / "README.md", TASK_ROOT / "scripts" / "README.md"):
+        text = notes.read_text(encoding="utf-8")
+        assert "does not conform to the task as written" in text, notes
+        assert "not written" in text and "not tested" in text.replace("untested", "not tested"), notes
+    learner = (PACKAGE / "learner.py").read_text(encoding="utf-8")
+    assert "balanced_forward(" in learner
+    net = _network()
+    calls: list[int] = []
+    net.register_forward_hook(lambda *_: calls.append(1))
+    controller = _controller(net)
+    images = torch.randn(4, 3, SIZE, SIZE)
+    balanced_forward(net, images, controller)
+    # The training-time pass never goes through the network's own forward.
+    assert calls == []
+    net(images)
+    assert calls == [1]
 
 
 def test_package_cites_the_paper_and_its_licence() -> None:

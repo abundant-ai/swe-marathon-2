@@ -1,10 +1,11 @@
 schema_version = "1.4"
-# Only what the grader reads is collected; Harbor re-creates each entry at the
-# same path in the grader's container. The rest of /app, such as saved weights
-# and scratch runs under /app/dev, stays behind: five days of work can hold tens
-# of GiB, and artifact transfer has its own time limit. An entry with a suffix
-# is taken as a file, one without as a directory.
-artifacts = ["/app/learner", "/app/results", "/app/REPORT.md", "/app/dev/PROGRESS.md"]
+# The learner package is the whole deliverable and the only thing the grader
+# reads; Harbor re-creates it at the same path in the grader's container. The
+# rest of /app, such as result files and saved weights, stays behind: five
+# days of work can hold tens of GiB, and artifact transfer has its own time
+# limit. An entry without a suffix is taken as a directory, and a missing one
+# is skipped, so an agent that delivers nothing still reaches the grader.
+artifacts = ["/app/learner"]
 
 [task]
 name = "abundant/swe-m2_ai-research_continual-plasticity"
@@ -62,11 +63,13 @@ environment_mode = "separate"
 user = "root"
 # The grader needs no model or judge endpoint and must not reach anything.
 network_mode = "no-network"
-# GUESS: 24 hours. One evaluation run may take 1.5 x the base learner's time
-# plus a 600 s allowance, about 9 hours on one device, and runs proceed one per
-# device. Four seeds on four devices finish in one 9-hour wave; this leaves room
-# for a second wave (up to eight seeds) plus start-up and measurement. Lower it
-# once the base learner has been timed on the real hardware.
+# GUESS: 24 hours. One evaluation run may take 1.5 x 1.05 times the base
+# learner's summed per-increment seconds, about 9.5 hours on one device; the
+# grader's wall-clock backstop ends a run about 11.5 hours after it starts
+# (1.15 x that limit plus 20 minutes). Runs proceed one per device, so four
+# seeds on four devices finish in one wave, and a second wave (up to eight
+# seeds) still fits. Lower it once the base learner has been timed on the real
+# hardware.
 timeout_sec = 86400
 
 [verifier.environment]

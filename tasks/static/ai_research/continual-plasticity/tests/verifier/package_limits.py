@@ -27,7 +27,18 @@ class PackageLimits:
 
     Attributes:
         max_total_bytes: Largest sum of file sizes.
-        max_compressed_bytes: Largest xz size of the package archive.
+        max_compressed_bytes: Largest xz size of the package archive, as
+            the published command ``tar -cf - --exclude=__pycache__ -C /app
+            learner | xz -9e | wc -c`` prints it.
+        compressed_allowance_bytes: How far the grader's own measurement
+            may pass ``max_compressed_bytes`` before the package is refused.
+            The grader packs the files itself, in sorted order with fixed
+            header fields and no directory entries, while the command's
+            archive depends on the directory order and the files' times and
+            owners. The two sizes are usually within a hundred bytes, the
+            grader's the smaller, but the order alone can move the size by
+            a couple of hundred bytes either way. With the allowance, a
+            package the command measures at the limit is never refused.
         max_entries: Largest number of directory entries inspected; a bound
             on the grader's own work, far above any real package.
         max_path_bytes: Longest path below the package root, a bound that
@@ -37,6 +48,7 @@ class PackageLimits:
 
     max_total_bytes: int = 150_000
     max_compressed_bytes: int = 32_000
+    compressed_allowance_bytes: int = 512
     max_entries: int = 2_000
     max_path_bytes: int = 1_024
 
@@ -71,8 +83,9 @@ def compressed_size(sources: Mapping[str, bytes]) -> int:
 
     Returns:
         Bytes of the xz stream (preset 9, extreme) of :func:`archive_bytes`.
-        This is never larger than a default ``tar -cJ`` of the same files by
-        more than a few bytes, so a package measured that way stays inside.
+        The published command, ``tar ... | xz -9e | wc -c``, usually prints
+        a little more, and at most a few hundred bytes less; see
+        ``PackageLimits.compressed_allowance_bytes``.
     """
     return len(
         lzma.compress(
@@ -119,9 +132,13 @@ def limit_violations(
     total = sum(entry.size for entry in snapshot.entries if entry.kind == "file")
     if total > limits.max_total_bytes:
         problems.append(f"{total} bytes in total exceed {limits.max_total_bytes}")
-    if compressed is not None and compressed > limits.max_compressed_bytes:
+    if compressed is not None and compressed > (
+        limits.max_compressed_bytes + limits.compressed_allowance_bytes
+    ):
         problems.append(
-            f"{compressed} bytes under xz exceed {limits.max_compressed_bytes}"
+            f"{compressed} bytes under xz exceed {limits.max_compressed_bytes} "
+            f"(measured on the grader's own archive, which is allowed "
+            f"{limits.compressed_allowance_bytes} bytes above the limit)"
         )
     if not problems and not snapshot.complete:
         problems.append("the package could not be read completely")

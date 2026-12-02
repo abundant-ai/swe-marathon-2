@@ -40,6 +40,7 @@ def test_package_limits(context: VerificationContext) -> CheckResult:
         "compressed_bytes": compressed,
         "max_total_bytes": LIMITS.max_total_bytes,
         "max_compressed_bytes": LIMITS.max_compressed_bytes,
+        "compressed_allowance_bytes": LIMITS.compressed_allowance_bytes,
         "ignored": list(snapshot.ignored),
         "violations": list(violations),
     }

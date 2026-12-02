@@ -1,7 +1,10 @@
 """Driver for the Load Balancing reference method: install, run, write the records.
 
-Author-only. This is not the task's reference solution and sets no pass mark;
-see the README beside this file. Steps, in order:
+Author-only. This is not the task's reference solution and sets no pass mark,
+and the learner does not conform to the task's fixed forward pass; see the
+README beside this file. The report and progress log written here are the
+author's notes on the method; the task asks a solver for the learner package
+only. Steps, in order:
 
 1. Copy the learner package next to this file into ``<app>/learner``.
 2. Run the delivered learner at full length for each seed with the harness's

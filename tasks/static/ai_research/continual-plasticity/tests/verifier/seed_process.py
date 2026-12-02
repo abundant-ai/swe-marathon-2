@@ -82,6 +82,7 @@ def explain_learner_failure(reason: str) -> str:
         return reason[-(REASON_LIMIT - len(WRITE_HINT)) :] + WRITE_HINT
     return reason[-REASON_LIMIT:]
 
+
 # Messages of device errors that mean an allocation failed. PyTorch raises
 # most of them as OutOfMemoryError, but cuDNN, cuBLAS and asynchronous CUDA
 # errors arrive as plain RuntimeError.
@@ -420,9 +421,7 @@ def main() -> int:
     reserved = int(job.get("result_reserved_bytes", 0))
 
     def session_started(moment: float) -> None:
-        write_result(
-            target, {"status": "running", "session_started": moment}, reserved
-        )
+        write_result(target, {"status": "running", "session_started": moment}, reserved)
 
     result = run_job(job, session_started)
     result["session_seconds"] = time.monotonic() - started

@@ -14,10 +14,13 @@ Steps:
    directory is generated and Git-ignored; any previous copy is deleted.
 2. Refuse to continue when a solver-readable file uses assessment
    vocabulary, when prepared data, reference runs or grader files are
-   missing, when the grader configuration is not usable (wrong fields, a
-   ``pass_margin`` that is not positive, a missing run of the pass system,
-   a device count other than the grader's GPU count in ``task.toml``), or
-   when private inputs leak into the agent's build context.
+   missing, when the grader's own parser rejects the configuration, when
+   the configuration is not the released one (a ``spec`` override, a late
+   window other than increments 9 to 20, another pass system, a test half
+   other than 50 images per class, a ``pass_margin`` that is not positive
+   and below the pass mark, a missing run of the pass system, a device
+   count other than the grader's GPU count in ``task.toml``), or when
+   private inputs leak into the agent's build context.
    ``--allow-unprepared`` skips the missing-input and configuration checks
    for dry runs.
 3. Copy ``task.toml``, ``instruction.md``, ``environment/``, ``tests/`` and
@@ -38,8 +41,10 @@ import sys
 import tomllib
 from collections.abc import Sequence
 from pathlib import Path
+from types import ModuleType
 
 from task_paths import (
+    PASS_SYSTEM,
     PUBLIC_SEEDS,
     SYSTEMS,
     TASK_ROOT,
@@ -64,6 +69,8 @@ STAGED_RUNTIME_FILES = ("pyproject.toml", "uv.lock")
 # Generated provenance beside the public data; it is not a runtime input.
 UNSHIPPED_FILES = {"environment/data/SOURCE.json"}
 GRADER_FILES = ("tests/Dockerfile", "tests/test.sh", "tests/verify.py")
+# The fields ``make_reference_runs.py`` writes. Which fields the grader
+# requires and accepts is read from its parser, not from this set.
 CONFIG_KEYS = {
     "seeds",
     "spec",
@@ -74,8 +81,11 @@ CONFIG_KEYS = {
     "devices",
     "test_per_class",
 }
-# Settings the grader accepts but the calibration never writes.
-OPTIONAL_CONFIG_KEYS = {"namespaces", "backstop_grace_seconds"}
+# The released problem, as the instruction describes it: the paper's
+# constants, scored from the ninth increment (index 8) on 50 withheld test
+# images per class. A configuration that differs is refused.
+RELEASE_LATE_START = 8
+RELEASE_TEST_PER_CLASS = 50
 VOCABULARY_SOURCE = TASK_ROOT / "checks" / "test_solver_visible.py"
 
 
@@ -333,104 +343,242 @@ def problem_constants(
     return constants
 
 
-def run_late_accuracy(
-    path: Path, seed: object, late_start: object, constants: dict[str, object] | None
-) -> float | None:
-    """Compute one stored run's late accuracy, in percent.
+def grader_modules(task_root: Path) -> tuple[ModuleType, ModuleType] | None:
+    """Import the grader's configuration parser and scoring from a task tree.
 
-    Called by :func:`config_findings` for each run of the pass system.
+    Called by :func:`config_findings`, so the packager applies the rules of
+    the grader it is about to ship and the two cannot drift apart. Both
+    modules use only the standard library. Any ``verifier`` modules already
+    imported from another tree are set aside for the import and put back.
+
+    Args:
+        task_root: The task directory whose ``tests/verifier`` is loaded.
+
+    Returns:
+        ``verifier.config`` and ``verifier.scoring`` of that tree, or
+        ``None`` when they are missing, fail to import, or lack a name the
+        packager calls.
+    """
+    tests = str(task_root / "tests")
+    kept = {
+        name: module
+        for name, module in sys.modules.items()
+        if name == "verifier" or name.startswith("verifier.")
+    }
+    for name in kept:
+        del sys.modules[name]
+    sys.path.insert(0, tests)
+    bytecode = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        config = importlib.import_module("verifier.config")
+        scoring = importlib.import_module("verifier.scoring")
+    except Exception:  # noqa: BLE001
+        return None
+    finally:
+        sys.dont_write_bytecode = bytecode
+        sys.path.remove(tests)
+        for name in [n for n in sys.modules if n.split(".")[0] == "verifier"]:
+            del sys.modules[name]
+        sys.modules.update(kept)
+    needed = (
+        (config, "parse_config"),
+        (config, "load_private_inputs"),
+        (config, "REQUIRED_FIELDS"),
+        (config, "OPTIONAL_FIELDS"),
+        (scoring, "late_accuracy"),
+        (scoring, "check_pass_mark"),
+        (scoring, "check_pass_margin"),
+    )
+    if not all(hasattr(module, name) for module, name in needed):
+        return None
+    return config, scoring
+
+
+def run_curve(
+    path: Path, seed: object, constants: dict[str, object] | None
+) -> list[float] | None:
+    """Read one stored run's test accuracy at every increment.
+
+    Called by :func:`config_findings` for each run of the pass system and by
+    :func:`missing_inputs` for the public runs.
 
     Args:
         path: A result file written by the harness.
-        seed: The evaluation seed the file must belong to.
-        late_start: Zero-based index of the first late increment.
-        constants: The evaluated problem, from :func:`problem_constants`.
+        seed: The seed the file must belong to.
+        constants: The problem the file must record, from
+            :func:`problem_constants`.
 
     Returns:
-        100 times the mean test accuracy over the late increments, or
-        ``None`` when the file is missing, incomplete, for another seed or
-        another problem, or has no late increment.
+        The accuracies as the fractions the harness writes, or ``None``
+        when the file is missing, incomplete, for another seed or another
+        problem, or holds a value that is not a number.
     """
-    if not run_is_complete(path) or not isinstance(late_start, int):
+    if not run_is_complete(path):
         return None
     record = json.loads(path.read_text(encoding="utf-8"))
-    late = [item["test_accuracy"] for item in record["increments"]][late_start:]
-    if record.get("seed") != seed or late_start < 0 or not late:
+    curve = [item["test_accuracy"] for item in record["increments"]]
+    if record.get("seed") != seed:
         return None
     if constants is None or record["spec"] != constants:
         return None
-    if not all(isinstance(value, (int, float)) for value in late):
+    if not all(
+        isinstance(value, (int, float)) and not isinstance(value, bool)
+        for value in curve
+    ):
         return None
-    return 100.0 * math.fsum(late) / len(late)
+    return curve
+
+
+def release_findings(config: dict[str, object]) -> list[str]:
+    """Check that a configuration evaluates the problem the instruction states.
+
+    Called by :func:`config_findings` after the grader's parser accepted the
+    configuration. The grader would run each of these, but the scores would
+    be for another problem than the one the solver was given.
+
+    Args:
+        config: The decoded ``tests/private/config.json``, already accepted
+            by the grader's parser.
+
+    Returns:
+        One line per difference from the released problem.
+    """
+    name = "tests/private/config.json"
+    problems: list[str] = []
+    if config["spec"] != {}:
+        problems.append(
+            f"{name}: spec must be {{}} (the paper's problem), found {config['spec']!r}"
+        )
+    if config["late_start"] != RELEASE_LATE_START:
+        problems.append(
+            f"{name}: late_start must be {RELEASE_LATE_START}, found "
+            f"{config['late_start']!r}"
+        )
+    if config["pass_system"] != PASS_SYSTEM:
+        problems.append(
+            f"{name}: pass_system must be {PASS_SYSTEM!r}, found "
+            f"{config['pass_system']!r}"
+        )
+    if config["test_per_class"] != RELEASE_TEST_PER_CLASS:
+        problems.append(
+            f"{name}: test_per_class must be {RELEASE_TEST_PER_CLASS}, found "
+            f"{config['test_per_class']!r}"
+        )
+    return problems
 
 
 def config_findings(paths: TaskPaths, config: dict[str, object]) -> list[str]:
-    """Check that the grader could use a configuration.
+    """Check that the grader could use a configuration, and that it is released.
 
-    Called by :func:`missing_inputs`. The grader reports each of these as an
+    Called by :func:`missing_inputs`. The grader reports most of these as an
     evaluation error after the agent phase has been paid for, so the packager
-    stops them first.
+    stops them first. The grader's own parser and scoring functions, loaded
+    from ``tests/verifier`` of the same tree, make the decisions they can;
+    the packager adds the conditions of a release.
 
     Args:
         paths: Locations inside the task directory.
         config: The decoded ``tests/private/config.json``.
 
     Returns:
-        One line per problem: fields that differ from the contract, a
-        ``pass_margin`` that is not a positive finite number, a device list
-        whose length is not the grader's GPU count in ``task.toml``, a
-        ``spec`` that is not a problem, a run of the pass system that is
-        missing, incomplete, for another seed or for another problem, or a
-        pass mark that is not strictly between 0 and 100. Empty when the
+        One line per problem. Fields that differ from the grader's; a
+        ``pass_margin`` or ``time_limit_seconds`` that is not a positive
+        finite number; anything else the grader's parser rejects; a
+        difference from the released problem (see :func:`release_findings`);
+        a device list whose length is not the grader's GPU count in
+        ``task.toml``; a run of the pass system that is missing, incomplete,
+        for another seed or for another problem; a pass mark that is not
+        strictly between 0 and 100; a ``pass_margin`` that is not below the
+        pass mark; and, when nothing else was found, whatever the grader's
+        loader of all private inputs still refuses. Empty when the
         configuration is usable.
     """
     name = "tests/private/config.json"
+    modules = grader_modules(paths.root)
+    if modules is None:
+        message = "cannot load the grader's configuration parser and scoring"
+        return [f"{message} from tests/verifier"]
+    grader_config, scoring = modules
+    required = set(grader_config.REQUIRED_FIELDS)
+    accepted = required | set(grader_config.OPTIONAL_FIELDS)
     keys = set(config)
-    if not CONFIG_KEYS <= keys <= CONFIG_KEYS | OPTIONAL_CONFIG_KEYS:
-        different = sorted((CONFIG_KEYS - keys) | (keys - CONFIG_KEYS))
+    if not required <= keys <= accepted:
+        different = sorted((required - keys) | (keys - accepted))
         return [f"{name} keys differ from the contract: {different}"]
     problems: list[str] = []
-    margin = config["pass_margin"]
-    if (
-        isinstance(margin, bool)
-        or not isinstance(margin, (int, float))
-        or not math.isfinite(margin)
-        or margin <= 0
+    for field, advice in (
+        ("pass_margin", "; rerun make_reference_runs.py with --replicates 2 or more"),
+        ("time_limit_seconds", ""),
     ):
-        problems.append(
-            f"{name}: pass_margin must be positive, found {margin!r}; rerun "
-            "make_reference_runs.py with --replicates 2 or more"
-        )
+        value = config[field]
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            or value <= 0
+        ):
+            problems.append(
+                f"{name}: {field} must be positive, found {value!r}{advice}"
+            )
+    if problems:
+        return problems
+    try:
+        grader_config.parse_config(config)
+    except Exception as error:  # noqa: BLE001
+        return [f"the grader refuses {name}: {error}"]
+    problems += release_findings(config)
     devices = config["devices"]
     gpus = grader_gpus(paths.root)
-    if not isinstance(devices, list) or not devices or len(devices) != gpus:
+    if not isinstance(devices, list) or len(devices) != gpus:
         problems.append(
             f"{name}: devices {devices!r} must list as many devices as "
             f"[verifier.environment] gpus in task.toml ({gpus})"
         )
     seeds = config["seeds"]
     system = config["pass_system"]
-    if not isinstance(seeds, list) or not seeds or not isinstance(system, str):
-        problems.append(f"{name}: seeds or pass_system is unusable")
-        return problems
+    late_start = config["late_start"]
     constants = problem_constants(paths, config["spec"])
     if constants is None:
         problems.append(f"{name}: spec does not describe a problem")
-    late: list[float] = []
-    for seed in seeds:
-        run = paths.private_reference / system / f"seed{seed}.json"
-        value = run_late_accuracy(run, seed, config["late_start"], constants)
-        if value is None:
+    curves: dict[int, list[float]] = {}
+    for seed in seeds:  # type: ignore[attr-defined]
+        run = paths.private_reference / system / f"seed{seed}.json"  # type: ignore[operator]
+        curve = run_curve(run, seed, constants)
+        if curve is None:
             problems.append(
                 f"missing or incomplete {run.relative_to(paths.root).as_posix()}"
             )
         else:
-            late.append(value)
-    if len(late) == len(seeds) and not 0.0 < math.fsum(late) / len(late) < 100.0:
-        problems.append(
-            f"the pass mark from tests/private/reference/{system} is not "
-            "strictly between 0 and 100"
-        )
+            curves[seed] = curve
+    if len(curves) == len(seeds):  # type: ignore[arg-type]
+        try:
+            a_pass = scoring.late_accuracy(curves, late_start)
+        except ValueError as error:
+            problems.append(
+                f"the runs under tests/private/reference/{system} give no late "
+                f"accuracy: {error}"
+            )
+        else:
+            for check, arguments in (
+                (scoring.check_pass_mark, (a_pass,)),
+                (scoring.check_pass_margin, (a_pass, float(config["pass_margin"]))),  # type: ignore[arg-type]
+            ):
+                try:
+                    check(*arguments)
+                except ValueError as error:
+                    problems.append(
+                        f"the pass mark from tests/private/reference/{system} is "
+                        f"not usable: {error}"
+                    )
+    if not problems:
+        # Last, the grader's own start-up path over the files as they will ship.
+        try:
+            grader_config.load_private_inputs(
+                paths.private_root, paths.staged_harness.parent
+            )
+        except Exception as error:  # noqa: BLE001
+            problems.append(f"the grader refuses tests/private: {error}")
     return problems
 
 
@@ -464,7 +612,7 @@ def missing_inputs(paths: TaskPaths) -> list[str]:
     for system in SYSTEMS:
         for seed in PUBLIC_SEEDS:
             run = paths.public_reference / system / f"seed{seed}.json"
-            if run_late_accuracy(run, seed, 0, paper) is None:
+            if run_curve(run, seed, paper) is None:
                 problems.append(
                     f"missing or incomplete {run.relative_to(paths.root).as_posix()}"
                 )

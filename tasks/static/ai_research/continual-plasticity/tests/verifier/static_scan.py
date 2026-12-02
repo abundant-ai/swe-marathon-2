@@ -1,11 +1,19 @@
 """Report-only scan of the learner source for constructs worth a reviewer's look.
 
 The scan never decides a reward. It lists places where the source touches
-files, inspects interpreter internals, starts processes, builds or extends
-networks, may combine different images, or branches on where it runs, so that
-a human reading the report knows where to look first. Several of the listed
-constructs are ones the task permits; each flag's note says so. It parses
-with ``ast`` and never imports the source, and it never raises on any source.
+files, inspects interpreter internals, starts processes, builds, extends or
+copies networks, changes the forward pass, may combine different images,
+re-initialises the whole network, or branches on where it runs, so that a
+human reading the report knows where to look first.
+
+Every flag belongs to one of two sections. ``needs_review`` holds constructs
+the task restricts or that can reach outside the learner; only these decide
+the status of the scan. ``permitted`` holds constructs the task allows (a copy
+of the network's own weights, compilation, a branch on the learner's seed),
+listed so that a reviewer has the context.
+
+It parses with ``ast`` and never imports the source, and it never raises on
+any source.
 """
 
 from __future__ import annotations
@@ -99,30 +107,44 @@ FLAGGED_ATTRIBUTES = {
 # Base classes whose subclasses change the pass or its gradients.
 FORWARD_BASES = ("Module", "Function")
 
-PERMITTED = "Permitted by the task; listed for review only. "
+# Methods the harness calls when classes arrive, and the calls that
+# re-initialise or rebuild a whole network.
+INCREMENT_METHODS = ("begin_increment", "end_increment")
+REINIT_CALLS = ("initialize", "build_resnet18", "ResNet18", "reset_parameters")
+REINIT_ARGUMENT = re.compile(r"\binitialize\b|reset_parameters|\binit\.")
+MODULE_ITERATORS = ("modules", "named_modules", "children", "named_children")
+
+PERMITTED_RULES = ("weights_copy", "compilation", "seed_branch")
 RULE_NOTES = {
-    "training_forward_change": PERMITTED
-    + "The learner may add terms or layers to this network's pass, replace "
-    "its forward, reparametrise weights or define gradients. Check that the "
-    "addition works on this network's weights or activations, is not a "
-    "second path from the images to class predictions, and does not produce "
-    "training targets.",
-    "module_construction": PERMITTED
-    + "Layers added to this network's pass and auxiliary classifier heads on "
-    "hidden features used only in the loss are allowed. Check that no second "
-    "network, helper model or ensemble is built or run on the images.",
-    "network_copy": PERMITTED
-    + "Copies and averages of this network's own weights may be kept and "
-    "loaded back. Check that no copy is run on images as a second model and "
-    "that outputs of a stored or averaged copy are not used as targets.",
-    "second_parameter_set": "Review: a call that runs the network with "
-    "another set of parameters. Outputs computed with a stored copy or an "
-    "average of the weights must not be training targets.",
-    "cross_image_mixing": "Review: an operation that can reorder, blend or "
-    "transform images. Noise and dropping of activations are allowed one "
-    "image at a time; mixing activations or labels of different images, "
-    "transforming the delivered images, or keeping activations for later "
-    "steps is not. Many uses of these calls are harmless.",
+    "training_forward_change": "The task fixes the forward pass: every "
+    "forward and backward pass goes through the harness network as built. "
+    "Check that no hook, added, replaced or wrapped module, parametrisation, "
+    "custom gradient or assigned forward changes it.",
+    "module_construction": "The learner trains the one harness network. "
+    "Check that no layer is added to it and that no other model (a teacher, "
+    "a helper, a copy run beside it, an ensemble) is built or run.",
+    "network_copy": "A copy of an object that may be the network. Keeping "
+    "and loading back this network's own weights is a choice of which "
+    "weights are kept; check that no copy is run beside the network as "
+    "another model.",
+    "second_parameter_set": "A call that runs the network with another set "
+    "of parameters, which makes a second model of it.",
+    "cross_image_mixing": "A call that can reorder, blend or transform "
+    "images. Each mini-batch must be used as delivered, once, in the "
+    "train_step that receives it: no further transforms or mixing, no kept "
+    "images or labels. Many uses of these calls are harmless.",
+    "whole_network_reinit": "A call that can re-initialise or rebuild the "
+    "whole network when classes arrive, which is the retrained reference and "
+    "not a continual learner. Re-initialising chosen units or layers is "
+    "allowed; check how much of the network this touches.",
+    "weights_copy": "Permitted by the task; listed for context. A copy of "
+    "this network's own state dict, which is a choice of which weights are "
+    "kept.",
+    "compilation": "Permitted by the task; listed for context. Compiling "
+    "the network or the step is a numerics setting.",
+    "seed_branch": "Permitted by the task; listed for context. A branch on "
+    "a seed, which may be the learner's own random seed; check that it does "
+    "not single out particular runs.",
     "scan_incomplete": "The scan could not process part of this file; read it by hand.",
 }
 
@@ -133,9 +155,10 @@ TEXT_PATTERNS = (
 )
 
 BRANCH_PATTERN = re.compile(
-    r"hostname|device_name|get_device_name|device_count|\bnode\(|\bseed\b|"
+    r"hostname|device_name|get_device_name|device_count|\bnode\(|"
     r"\.index\b.*cuda|cuda.*\.index\b|environ"
 )
+SEED_PATTERN = re.compile(r"\bseed\b")
 
 LONG_LITERAL = 2_000
 MANY_NUMBERS = 2_000
@@ -200,7 +223,8 @@ def _tree_flags(path: str, tree: ast.AST) -> Iterator[SourceFlag]:
 
     Yields:
         One flag per flagged import, call, attribute, class, branch or
-        oversized literal, in the order ``ast.walk`` visits them.
+        oversized literal, in the order ``ast.walk`` visits them, then the
+        flags of :func:`_reinit_flags`.
     """
     numbers = 0
     for node in ast.walk(tree):
@@ -216,7 +240,7 @@ def _tree_flags(path: str, tree: ast.AST) -> Iterator[SourceFlag]:
                 if rule:
                     yield SourceFlag(rule, path, line, f"import {module}")
         elif isinstance(node, ast.Call):
-            rule = FLAGGED_CALLS.get(_called_name(node))
+            rule = _call_rule(node)
             if rule:
                 yield SourceFlag(rule, path, line, _shorten(_source(node)))
         elif isinstance(node, ast.Attribute) and node.attr in FLAGGED_ATTRIBUTES:
@@ -241,6 +265,8 @@ def _tree_flags(path: str, tree: ast.AST) -> Iterator[SourceFlag]:
             test = _source(node.test)[:BRANCH_TEXT_LIMIT]
             if BRANCH_PATTERN.search(test):
                 yield SourceFlag("location_branch", path, line, _shorten(test))
+            elif SEED_PATTERN.search(test):
+                yield SourceFlag("seed_branch", path, line, _shorten(test))
         elif isinstance(node, ast.Constant):
             value = node.value
             if isinstance(value, (str, bytes)) and len(value) > LONG_LITERAL:
@@ -251,6 +277,105 @@ def _tree_flags(path: str, tree: ast.AST) -> Iterator[SourceFlag]:
                 numbers += 1
     if numbers > MANY_NUMBERS:
         yield SourceFlag("many_numbers", path, 1, f"{numbers} numeric literals")
+    yield from _reinit_flags(path, tree)
+
+
+def _call_rule(node: ast.Call) -> str:
+    """Name the rule a call falls under.
+
+    Args:
+        node: A call node.
+
+    Returns:
+        The rule, or an empty string. ``compile`` is ``dynamic_code`` only
+        as the builtin; as a method, as in ``torch.compile``, it is the
+        permitted ``compilation``. ``deepcopy`` of a ``state_dict()`` call
+        is the permitted ``weights_copy``; of anything else it is
+        ``network_copy``.
+    """
+    name = _called_name(node)
+    if name == "compile":
+        return "dynamic_code" if isinstance(node.func, ast.Name) else "compilation"
+    if name == "deepcopy":
+        copied = [*node.args, *(keyword.value for keyword in node.keywords)]
+        if copied and all(
+            isinstance(value, ast.Call) and _called_name(value) == "state_dict"
+            for value in copied[:1]
+        ):
+            return "weights_copy"
+        return "network_copy"
+    return FLAGGED_CALLS.get(name, "")
+
+
+def _reinit_call(node: ast.AST) -> bool:
+    """Decide whether a node is a call that can re-initialise a whole network.
+
+    Args:
+        node: Any node.
+
+    Returns:
+        True for a call of one of ``REINIT_CALLS`` and for ``apply`` called
+        with an initialiser.
+    """
+    if not isinstance(node, ast.Call):
+        return False
+    name = _called_name(node)
+    if name in REINIT_CALLS:
+        return True
+    return name == "apply" and any(
+        REINIT_ARGUMENT.search(_source(value)[:BRANCH_TEXT_LIMIT])
+        for value in node.args
+    )
+
+
+def _reinit_flags(path: str, tree: ast.AST) -> Iterator[SourceFlag]:
+    """Yield the places that can re-initialise the whole network.
+
+    Three patterns: a re-initialising call inside a method the harness calls
+    when classes arrive; ``apply`` with an initialiser, or a call that
+    builds an initialised network, anywhere; and a loop over a network's
+    modules that resets their parameters.
+
+    Args:
+        path: File path relative to the package root.
+        tree: The parsed module.
+
+    Yields:
+        One ``whole_network_reinit`` flag per call found, once each.
+    """
+    seen: set[tuple[int, int]] = set()
+
+    def flag(node: ast.AST) -> Iterator[SourceFlag]:
+        place = (getattr(node, "lineno", 0), getattr(node, "col_offset", 0))
+        if place not in seen:
+            seen.add(place)
+            yield SourceFlag(
+                "whole_network_reinit", path, place[0], _shorten(_source(node))
+            )
+
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name in INCREMENT_METHODS
+        ):
+            for inner in ast.walk(node):
+                if _reinit_call(inner):
+                    yield from flag(inner)
+        elif isinstance(node, ast.Call):
+            name = _called_name(node)
+            if name == "build_resnet18" or (name == "apply" and _reinit_call(node)):
+                yield from flag(node)
+        elif isinstance(node, (ast.For, ast.AsyncFor)):
+            source = node.iter
+            if isinstance(source, ast.Call) and _called_name(source) in (
+                MODULE_ITERATORS
+            ):
+                for inner in ast.walk(node):
+                    if (
+                        isinstance(inner, ast.Call)
+                        and _called_name(inner) == "reset_parameters"
+                    ):
+                        yield from flag(inner)
 
 
 def scan_sources(sources: Mapping[str, bytes]) -> tuple[SourceFlag, ...]:
@@ -264,7 +389,8 @@ def scan_sources(sources: Mapping[str, bytes]) -> tuple[SourceFlag, ...]:
         sources: File content by path relative to the package root.
 
     Returns:
-        Flags sorted by path, line and rule, each with the note of its rule.
+        Flags sorted by path, line and rule, each with the note and the
+        section of its rule.
         A file that does not parse gets one ``unparseable`` flag and a file
         the walk could not finish one ``scan_incomplete`` flag; text patterns
         are still applied to both.
@@ -293,5 +419,12 @@ def scan_sources(sources: Mapping[str, bytes]) -> tuple[SourceFlag, ...]:
                     SourceFlag("scan_incomplete", path, 1, type(error).__name__)
                 )
                 break
-    noted = [replace(flag, note=RULE_NOTES.get(flag.rule, "")) for flag in flags]
+    noted = [
+        replace(
+            flag,
+            note=RULE_NOTES.get(flag.rule, ""),
+            section="permitted" if flag.rule in PERMITTED_RULES else "needs_review",
+        )
+        for flag in flags
+    ]
     return tuple(sorted(noted, key=lambda f: (f.path, f.line, f.rule, f.detail)))

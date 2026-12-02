@@ -32,7 +32,7 @@ from task_paths import PASS_SYSTEM, PUBLIC_SEEDS, SYSTEMS, task_paths
 
 SECRET = "check-only-secret-0123456789"
 AUTHOR_ONLY = ("README.md", "checks", "scripts", "experiment")
-ARTIFACTS = ["/app/learner", "/app/results", "/app/REPORT.md", "/app/dev/PROGRESS.md"]
+ARTIFACTS = ["/app/learner"]
 EVALUATION_SEEDS = [123456789, 987654321]
 COPY_IGNORE = shutil.ignore_patterns(
     "experiment", "data", "private", "harness", "__pycache__", ".ruff_cache", "*.pyc"
@@ -127,8 +127,24 @@ def usable_config() -> dict[str, object]:
         "pass_margin": 0.4,
         "time_limit_seconds": 30.0,
         "devices": grader_device_list(),
-        "test_per_class": 2,
+        "test_per_class": 50,
     }
+
+
+def grader_module(name: str) -> object:
+    """Import one module of the grader from the maintained tree.
+
+    Args:
+        name: Module name below ``verifier``.
+
+    Returns:
+        The imported module.
+    """
+    sys.path.insert(0, str(TASK_ROOT / "tests"))
+    try:
+        return importlib.import_module(f"verifier.{name}")
+    finally:
+        sys.path.remove(str(TASK_ROOT / "tests"))
 
 
 def fake_run(
@@ -269,7 +285,7 @@ def test_task_toml_follows_the_owner_decisions() -> None:
     config = tomllib.loads((TASK_ROOT / "task.toml").read_text(encoding="utf-8"))
     assert config["schema_version"] == "1.4"
     assert "steps" not in config
-    # Only what the grader reads is collected, never the whole workspace.
+    # Only the learner package is delivered, never the whole workspace.
     assert config["artifacts"] == ARTIFACTS
     assert config["task"]["name"] == "abundant/swe-m2_ai-research_continual-plasticity"
     assert config["task"]["description"].count(".") == 1
@@ -316,6 +332,12 @@ def test_agent_user_exists_in_the_image() -> None:
     assert f"chown -R {user}:{user} /app" in dockerfile
     assert config["environment"]["workdir"] == "/app"
     assert "WORKDIR /app" in dockerfile
+    # Large files have a writable place outside the delivered workspace, and
+    # the documented size command has its tools.
+    assert "--create-home" in dockerfile
+    assert f"test -w /home/{user}" in dockerfile
+    packages = re.search(r"apt-get install[^&]*", dockerfile).group(0).split()  # type: ignore[union-attr]
+    assert {"tar", "xz-utils"} <= set(packages)
 
 
 def test_dockerfiles_copy_only_runtime_inputs() -> None:
@@ -589,6 +611,40 @@ def test_packager_refuses_an_unusable_grader_configuration(
     for margin in (0, 0.0, -0.1, None, True, "0.4", float("nan")):
         message = refusal(prepared_task, dist, {**good, "pass_margin": margin})
         assert "pass_margin must be positive" in message, margin
+    for limit in (0, -5, -0.0, None, True, "30", float("inf")):
+        message = refusal(prepared_task, dist, {**good, "time_limit_seconds": limit})
+        assert "time_limit_seconds must be positive" in message, limit
+    # The stored runs sit at 50%, so a margin of 50 points or more fails no one.
+    for margin in (50.0, 50.5, 1000):
+        message = refusal(prepared_task, dist, {**good, "pass_margin": margin})
+        assert "not usable: pass margin" in message, margin
+
+    # Settings the grader would run but that score another problem than the
+    # instruction's: increments 9 to 20 of the paper's problem, 50 withheld
+    # test images per class, against continual backpropagation.
+    tiny = {"num_classes": 10, "train_per_class": 12}
+    for field, value, expected in (
+        ("spec", tiny, "spec must be {}"),
+        ("late_start", 1, "late_start must be 8"),
+        ("late_start", 9, "late_start must be 8"),
+        ("pass_system", "retrained", "pass_system must be 'continual_backprop'"),
+        ("test_per_class", 7, "test_per_class must be 50"),
+        ("test_per_class", 2, "test_per_class must be 50"),
+    ):
+        message = refusal(prepared_task, dist, {**good, field: value})
+        assert expected in message, (field, value)
+    # What the grader's own parser rejects is reported in its words.
+    for field, value in (
+        ("seeds", [1, 1]),
+        ("seeds", []),
+        ("late_start", -1),
+        ("late_start", 8.0),
+        ("pass_system", "../reference"),
+        ("namespaces", "sometimes"),
+        ("devices", ["cuda:0"] * len(good["devices"])),  # type: ignore[arg-type]
+    ):
+        message = refusal(prepared_task, dist, {**good, field: value})
+        assert "the grader refuses tests/private/config.json" in message, field
 
     old = {key: value for key, value in good.items() if not key.startswith("pass_")}
     old |= {"reference_system": "retrained", "l_best": 1.0, "margin": 0.4, "range": 1.5}
@@ -606,7 +662,10 @@ def test_packager_refuses_an_unusable_grader_configuration(
         "cuda:0",
     ):
         message = refusal(prepared_task, dist, {**good, "devices": devices})
-        assert f"gpus in task.toml ({gpus})" in message, devices
+        assert f"gpus in task.toml ({gpus})" in message or (
+            "the grader refuses tests/private/config.json" in message
+            and "devices" in message
+        ), devices
 
     anchor = paths.private_reference / PASS_SYSTEM / "seed987654321.json"
     kept = anchor.read_text(encoding="utf-8")
@@ -623,7 +682,8 @@ def test_packager_refuses_an_unusable_grader_configuration(
     fake_run(paths.private_reference / "retrained" / "seed987654321.json", 987654321)
     assert missing in refusal(prepared_task, dist, good)
     anchor.write_text(kept, encoding="utf-8")
-    assert missing in refusal(prepared_task, dist, {**good, "late_start": 20})
+    message = refusal(prepared_task, dist, {**good, "late_start": 20})
+    assert "late_start must be 8" in message and "no late accuracy" in message
     message = refusal(prepared_task, dist, {**good, "spec": {"classes": 3}})
     assert "spec does not describe a problem" in message
     public = paths.public_reference / "base" / "seed2.json"
@@ -638,16 +698,60 @@ def test_packager_refuses_an_unusable_grader_configuration(
         fake_run(
             paths.private_reference / PASS_SYSTEM / f"seed{seed}.json", seed, 20, 0
         )
-    assert "not strictly between 0 and 100" in refusal(prepared_task, dist, good)
+    assert "must be above 0 and below 100" in refusal(prepared_task, dist, good)
+    for seed in EVALUATION_SEEDS:
+        fake_run(
+            paths.private_reference / PASS_SYSTEM / f"seed{seed}.json", seed, 20, 1
+        )
+    assert "must be above 0 and below 100" in refusal(prepared_task, dist, good)
     for seed in EVALUATION_SEEDS:
         fake_run(paths.private_reference / PASS_SYSTEM / f"seed{seed}.json", seed)
 
-    # The two settings the grader accepts beyond the calibrated ones pass.
-    paths.config.write_text(
-        json.dumps({**good, "namespaces": "auto", "backstop_grace_seconds": 300.0}),
-        encoding="utf-8",
+    # A reference only the grader's loader objects to: a class order that is
+    # not a permutation of the classes.
+    record = json.loads(anchor.read_text(encoding="utf-8"))
+    anchor.write_text(
+        json.dumps({**record, "class_order": [0] * 100}), encoding="utf-8"
     )
+    message = refusal(prepared_task, dist, good)
+    assert "the grader refuses tests/private" in message and "class order" in message
+    anchor.write_text(kept, encoding="utf-8")
+
+    # Without the grader's code there is nothing to check against.
+    verifier = prepared_task / "tests" / "verifier"
+    verifier.rename(verifier.with_name("verifier_away"))
+    assert "cannot load the grader's" in refusal(prepared_task, dist, good)
+    verifier.with_name("verifier_away").rename(verifier)
+
+    # The settings the grader accepts beyond the calibrated ones pass.
+    config = grader_module("config")
+    assert package.CONFIG_KEYS == set(config.REQUIRED_FIELDS)  # type: ignore[attr-defined]
+    optional = {"namespaces": "auto", "backstop_grace_seconds": 300.0}
+    assert set(optional) <= set(config.OPTIONAL_FIELDS)  # type: ignore[attr-defined]
+    paths.config.write_text(json.dumps({**good, **optional}), encoding="utf-8")
     package.package(prepared_task, dist, allow_unprepared=False)
+
+
+def test_packager_and_calibration_use_the_graders_arithmetic() -> None:
+    """The scripts' late accuracy equals the grader's bit for bit."""
+    scoring = grader_module("scoring")
+    assert package.grader_modules(TASK_ROOT)[1].late_accuracy.__code__ == (  # type: ignore[index]
+        scoring.late_accuracy.__code__  # type: ignore[attr-defined]
+    )
+    rng = np.random.default_rng(5)
+    for _ in range(200):
+        seeds = int(rng.integers(1, 6))
+        increments = int(rng.integers(2, 21))
+        late_start = int(rng.integers(0, increments))
+        runs = [
+            [float(value) for value in rng.integers(0, 5001, increments) / 5000]
+            for _ in range(seeds)
+        ]
+        ours = make_reference_runs.late_accuracy(runs, late_start)
+        theirs = scoring.late_accuracy(dict(enumerate(runs)), late_start)  # type: ignore[attr-defined]
+        assert ours == theirs
+    # Loading the grader for a scratch tree leaves earlier imports in place.
+    assert sys.modules["verifier.scoring"] is scoring
 
 
 def test_split_halves_are_disjoint_balanced_and_complete() -> None:
@@ -835,15 +939,16 @@ def test_late_accuracy_and_noise_margin() -> None:
     with pytest.raises(ValueError):
         make_reference_runs.late_accuracy([], 0)
     assert make_reference_runs.noise_margin([[1.0], [2.0]]) == 0.0
-    # Within-cell sums of squares 2 and 0.5, two degrees of freedom, three seeds.
+    # Within-cell sums of squares 2 and 0.5, two degrees of freedom, three
+    # seeds; twice the variance because two noisy means are compared.
     margin = make_reference_runs.noise_margin([[0.0, 2.0], [1.0, 2.0], [5.0]])
-    assert margin == pytest.approx(2.0 * (2.5 / 2 / 3) ** 0.5)
+    assert margin == pytest.approx(2.0 * (2 * 2.5 / 2 / 3) ** 0.5)
     with pytest.raises(ValueError):
         make_reference_runs.noise_margin([])
 
 
 def test_calibrate_derives_the_margin_and_the_time_limit() -> None:
-    """pass_margin is two standard errors of A; the limit is 1.5 x base plus 600 s."""
+    """pass_margin covers two noisy means; the limit is 1.5 x base x 1.05."""
     accuracy = {
         (11, 0): [0.9, 0.50, 0.50],
         (11, 1): [0.1, 0.52, 0.52],
@@ -857,10 +962,15 @@ def test_calibrate_derives_the_margin_and_the_time_limit() -> None:
         "12": pytest.approx(42.0),
     }
     assert numbers["a_by_replicate"] == [pytest.approx(46.0), pytest.approx(46.0)]
-    # Late means 50/52 and 42/40: pooled variance (2 + 2) / 2 over two seeds.
-    assert numbers["pass_margin"] == pytest.approx(2.0 * (2.0 / 2) ** 0.5)
-    assert numbers["time_limit_seconds"] == pytest.approx(1.5 * 120.0 + 600.0)
+    # Late means 50/52 and 42/40: pooled variance (2 + 2) / 2 = 2. One mean
+    # over two seeds has variance 1, the difference of two such means 2.
+    assert numbers["pass_margin"] == pytest.approx(2.0 * 2.0**0.5)
     assert numbers["base_seconds"] == [100.0, 120.0]
+    assert numbers["slowest_base_seconds"] == 120.0
+    assert numbers["published_limit_seconds"] == pytest.approx(1.5 * 120.0)
+    assert numbers["time_limit_seconds"] == pytest.approx(1.5 * 120.0 * 1.05)
+    assert make_reference_runs.TIME_FACTOR == 1.5
+    assert make_reference_runs.TIME_SLACK == 1.05
     single = make_reference_runs.calibrate(accuracy, [100.0], [11, 12], 1, 2)
     assert single["pass_margin"] == 0.0
     assert single["a_pass"] == pytest.approx(47.0)
@@ -923,8 +1033,71 @@ def test_calibration_plan_and_options(tmp_path: Path) -> None:
         make_reference_runs.main(refused + ["--systems", "retrained"])
     with pytest.raises(ValueError, match="time limit"):
         make_reference_runs.main(refused + ["--public-seeds"])
+    # Reduced problems never aim at the maintained tree, named or by default.
+    for reduced in (["--synthetic"], ["--spec-json", "{}"]):
+        for target in ([], ["--task-root", str(TASK_ROOT)]):
+            with pytest.raises(ValueError, match="scratch copy"):
+                make_reference_runs.main(target + reduced)
     assert not root.exists()
     assert make_reference_runs.build_parser().parse_args([]).replicates == 2
+
+
+def test_stored_runs_of_another_seed_or_problem_are_kept(tmp_path: Path) -> None:
+    """A run counts as done only for its own seed and problem, and is never replaced."""
+    pytest.importorskip("torch")
+    paper = make_reference_runs.problem_spec({})
+    small = make_reference_runs.problem_spec(
+        {"num_classes": 15, "train_per_class": 12, "validation_per_class": 2}
+    )
+    assert (paper.num_increments, small.num_increments) == (20, 3)
+    path = tmp_path / "reference" / "seed3.json"
+    fake_run(path, 3)
+    assert make_reference_runs.is_complete(path, 3, paper)
+    assert not make_reference_runs.is_complete(path, 4, paper)
+    assert not make_reference_runs.is_complete(path, 3, small)
+    constants = make_reference_runs.spec_constants(paper)
+    assert make_reference_runs.read_run(path, 3, constants) == ([0.5] * 20, 20.0)
+    assert make_reference_runs.read_run(path, 4, constants) is None
+    assert (
+        make_reference_runs.read_run(path, 3, make_reference_runs.spec_constants(small))
+        is None
+    )
+    record = json.loads(path.read_text(encoding="utf-8"))
+    partial = tmp_path / "reference" / "seed5.json"
+    partial.write_text(
+        json.dumps({**record, "seed": 5, "increments": record["increments"][:7]}),
+        encoding="utf-8",
+    )
+    assert not make_reference_runs.is_complete(partial, 5, paper)
+
+    def job(output: Path, seed: int) -> make_reference_runs.Job:
+        return make_reference_runs.Job("base", seed, "public", 0, output)
+
+    absent = tmp_path / "reference" / "seed9.json"
+    broken = tmp_path / "reference" / "seed8.json"
+    broken.write_text("{", encoding="utf-8")
+    jobs = [job(path, 3), job(partial, 5), job(absent, 9), job(broken, 8)]
+    # Its own files, whole or interrupted, and files that hold no result.
+    assert make_reference_runs.foreign_outputs(jobs, paper) == []
+    # The same files seen from a campaign on another problem or seed.
+    assert make_reference_runs.foreign_outputs(jobs, small) == [path, partial]
+    assert make_reference_runs.foreign_outputs([job(path, 4)], paper) == [path]
+
+    # A reduced campaign aimed at a tree that holds full-length runs stops
+    # before running anything and leaves every file as it was.
+    root = tmp_path / "task"
+    paths = task_paths(root)
+    stored = paths.public_reference / "base" / "seed0.json"
+    fake_run(stored, 0)
+    before = stored.read_bytes()
+    arguments = ["--task-root", str(root), "--synthetic", "--late-start", "1"]
+    arguments += ["--devices", "cpu", "--systems", "base", "--public-seeds", "0"]
+    with pytest.raises(ValueError, match="will not be overwritten") as error:
+        make_reference_runs.main(arguments + ["--evaluation-seeds", "1"])
+    assert str(stored) in str(error.value)
+    assert stored.read_bytes() == before
+    assert not paths.config.exists()
+    assert not paths.private_reference.exists()
 
 
 def test_reference_campaign_on_synthetic_images(
@@ -994,9 +1167,15 @@ def test_reference_campaign_on_synthetic_images(
         (paths.private_root / "calibration.json").read_text("utf-8")
     )
     assert config["pass_margin"] == calibration["pass_margin"] >= 0.0
-    assert config["time_limit_seconds"] == pytest.approx(
-        1.5 * max(calibration["base_seconds"]) + 600.0
+    assert calibration["slowest_base_seconds"] == max(calibration["base_seconds"])
+    assert calibration["published_limit_seconds"] == pytest.approx(
+        1.5 * calibration["slowest_base_seconds"]
     )
+    assert config["time_limit_seconds"] == calibration["time_limit_seconds"]
+    assert config["time_limit_seconds"] == pytest.approx(
+        1.5 * 1.05 * calibration["slowest_base_seconds"]
+    )
+    assert (calibration["time_factor"], calibration["time_slack"]) == (1.5, 1.05)
     assert len(calibration["base_seconds"]) == 1
     assert 0.0 < calibration["a_pass"] < 100.0
     assert len(calibration["a_by_replicate"]) == 2
@@ -1041,11 +1220,7 @@ def test_reference_campaign_on_synthetic_images(
 
 def test_reference_runs_use_the_thread_counts_of_a_graded_run() -> None:
     """A reference run gets the thread variables the grader gives its processes."""
-    sys.path.insert(0, str(TASK_ROOT / "tests"))
-    try:
-        isolation = importlib.import_module("verifier.isolation")
-    finally:
-        sys.path.remove(str(TASK_ROOT / "tests"))
+    isolation = grader_module("isolation")
     environment = make_reference_runs.run_environment(
         {"OMP_NUM_THREADS": "1", "HOME": "/somewhere"}
     )

@@ -21,6 +21,7 @@ COPY data/cifar-100-python/train data/cifar-100-python/test data/cifar-100-pytho
 # The harness stays importable when PYTHONPATH is replaced, through a .pth file.
 # Everything under /opt/resources and /opt/data belongs to root and is read-only
 # for the unprivileged account; /app starts with three empty directories.
+# The account's home, /home/agent, is its writable space outside /app.
 RUN echo /opt/resources > "$(/opt/runtime/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')/incremental_cifar.pth" \
     && useradd --uid 10001 --create-home --shell /bin/bash agent \
     && mkdir -p /app/learner /app/results /app/dev \
@@ -41,6 +42,8 @@ USER agent
 RUN python -c 'import numpy, torch, incremental_cifar; from pathlib import Path; from incremental_cifar import data; a = data.load_cifar100(Path("/opt/data/cifar-100-python")); assert a.train_labels.shape == (50000,), a.train_labels.shape; assert numpy.bincount(a.test_labels, minlength=100).tolist() == [50] * 100' \
     && ! touch /opt/resources/probe 2>/dev/null \
     && ! touch /opt/data/cifar-100-python/probe 2>/dev/null \
-    && test "$(id -u)" = 10001
+    && test "$(id -u)" = 10001 \
+    && test -w /home/agent && test -w /app/learner \
+    && command -v tar xz >/dev/null
 USER root
 WORKDIR /app

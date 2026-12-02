@@ -100,7 +100,7 @@ def _write_minimal_report(output: Path, message: str) -> None:
     try:
         write_outputs(output, None, None, message)
     except Exception:  # noqa: BLE001 - nothing more can be reported
-        pass
+        print("no error report could be written", file=sys.stderr)
 
 
 def run(context: VerificationContext) -> int:

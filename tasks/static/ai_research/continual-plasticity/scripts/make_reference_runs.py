@@ -14,15 +14,21 @@ Author-side driver for a GPU machine; it is never shipped. After
    with the numbers the configuration was derived from.
 
 The grader's reward is the submission's own late accuracy. The stored runs of
-the pass system only set the pass mark ``A_pass``, and ``pass_margin`` is two
-standard errors of ``A_pass``. The time limit is 1.5 times the slowest ``base``
-run plus a fixed allowance.
+the pass system only set the pass mark ``A_pass``. ``pass_margin`` is two
+standard errors of the difference between two such means, the submission's
+and the pass system's: ``2 * sqrt(2 * variance / seeds)``, with the
+run-to-run variance pooled within seeds. The time limit is 1.5 times the
+slowest ``base`` run, by the sum of its per-increment seconds, times 1.05 for
+variation between machines.
 
 One run occupies one device; runs proceed in parallel across ``--devices``.
-The command is resumable: a result file that already holds every increment is
-kept, so rerun the same command after an interruption. ``--synthetic`` swaps
-CIFAR-100 for generated images and ``--spec-json`` shrinks the problem, which
-lets the checks exercise the whole flow on a CPU in seconds.
+The command is resumable: a result file that already holds every increment of
+the same seed and problem is kept, so rerun the same command after an
+interruption. A result file of another seed or problem is never overwritten;
+the command stops and names it. ``--synthetic`` swaps CIFAR-100 for generated
+images and ``--spec-json`` shrinks the problem, which lets the checks
+exercise the whole flow on a CPU in seconds; both require ``--task-root`` to
+name a scratch copy, never the maintained task directory.
 """
 
 import argparse
@@ -36,7 +42,7 @@ import sys
 import tomllib
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, fields, replace
+from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -67,10 +73,14 @@ THREAD_VARIABLES = (
     "OPENBLAS_NUM_THREADS",
     "NUMEXPR_NUM_THREADS",
 )
+# The published limit: a run may take 1.5 times the base learner's time, both
+# timed as the sum of the per-increment seconds a result file records.
 TIME_FACTOR = 1.5
-# Added to the time limit: the grader's deadline is wall time, which also
-# counts process start-up and the measurement between increments.
-TIME_ALLOWANCE_SECONDS = 600.0
+# The same code on another machine of the same type does not take exactly the
+# same time, so the enforced limit is 5% above the published one. The grader
+# compares the same sum of seconds; wall time is only its backstop, and it
+# adds its own allowance for that.
+TIME_SLACK = 1.05
 TEST_PER_CLASS = 50
 DEFAULT_EVALUATION_SEEDS = 4
 # Evaluation seeds are drawn from [0, 2**63), too many values to enumerate.
@@ -298,20 +308,23 @@ def late_accuracy(runs: Sequence[Sequence[float]], late_start: int) -> float:
 
 
 def noise_margin(cells: Sequence[Sequence[float]]) -> float:
-    """Estimate two standard errors of ``A`` from repeated runs.
+    """Estimate two standard errors of ``A_sub - A_pass`` from repeated runs.
 
     Called by :func:`calibrate`. Each cell holds the late means of repeated
     runs of the pass system on one evaluation seed. The within-cell variances
-    are pooled into one run-to-run variance; ``A``, a mean over one run per
-    seed, then has standard error ``sqrt(variance / number of seeds)``.
+    are pooled into one run-to-run variance. ``A``, a mean over one run per
+    seed, has variance ``variance / number of seeds``. The grader compares
+    two such means on the same seeds, the submission's and the stored one,
+    and both are noisy, so their difference has twice that variance. The
+    submission's run-to-run variance is taken to equal the pass system's.
 
     Args:
         cells: Late means in percent, one cell per evaluation seed. Cells
             with fewer than two values carry no information.
 
     Returns:
-        Twice the standard error, in percentage points; zero when no cell
-        has two values.
+        ``2 * sqrt(2 * variance / number of seeds)``, in percentage points;
+        zero when no cell has two values.
 
     Raises:
         ValueError: ``cells`` is empty.
@@ -328,7 +341,7 @@ def noise_margin(cells: Sequence[Sequence[float]]) -> float:
         freedom += len(cell) - 1
     if freedom == 0:
         return 0.0
-    return 2.0 * math.sqrt(squares / freedom / len(cells))
+    return 2.0 * math.sqrt(2.0 * squares / freedom / len(cells))
 
 
 def calibrate(
@@ -353,8 +366,11 @@ def calibrate(
     Returns:
         ``a_pass`` (``A`` of replicate 0, the runs the grader reads),
         ``a_pass_by_seed``, ``a_by_replicate``, ``pass_margin`` (two standard
-        errors of ``A``), ``base_seconds`` and ``time_limit_seconds`` (1.5
-        times the slowest base run plus ``TIME_ALLOWANCE_SECONDS``).
+        errors of the difference of two such means, from
+        :func:`noise_margin`), ``base_seconds``, ``slowest_base_seconds``,
+        ``published_limit_seconds`` (``TIME_FACTOR`` times the slowest base
+        run) and ``time_limit_seconds`` (that times ``TIME_SLACK``, the
+        limit the grader enforces).
 
     Raises:
         KeyError: A required run is missing from ``accuracy``.
@@ -366,6 +382,7 @@ def calibrate(
         [late_mean(accuracy[(seed, copy)], late_start) for copy in range(replicates)]
         for seed in evaluation_seeds
     ]
+    slowest = max(timed_seconds)
     return {
         "a_pass": late_accuracy(
             [accuracy[(seed, 0)] for seed in evaluation_seeds], late_start
@@ -381,25 +398,65 @@ def calibrate(
         ],
         "pass_margin": noise_margin(cells),
         "base_seconds": list(timed_seconds),
-        "time_limit_seconds": TIME_FACTOR * max(timed_seconds) + TIME_ALLOWANCE_SECONDS,
+        "slowest_base_seconds": slowest,
+        "published_limit_seconds": TIME_FACTOR * slowest,
+        "time_limit_seconds": TIME_FACTOR * slowest * TIME_SLACK,
     }
 
 
-def read_run(path: Path) -> tuple[list[float | None], float] | None:
-    """Read the test accuracies and total seconds of a result file.
+def spec_constants(spec: "ProblemSpec") -> dict[str, object]:
+    """Return a problem's constants as a result file records them.
+
+    Args:
+        spec: The problem of a campaign.
+
+    Returns:
+        The fields of ``spec`` after a JSON round trip, so tuples are lists.
+    """
+    return json.loads(json.dumps(asdict(spec)))
+
+
+def stored_identity(path: Path) -> tuple[object, object] | None:
+    """Read which seed and problem a result file belongs to.
+
+    Args:
+        path: A file that may hold a result.
+
+    Returns:
+        The stored ``seed`` and ``spec``, or ``None`` when the file is
+        missing or is not a JSON object.
+    """
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict):
+        return None
+    return record.get("seed"), record.get("spec")
+
+
+def read_run(
+    path: Path, seed: int, constants: Mapping[str, object]
+) -> tuple[list[float | None], float] | None:
+    """Read the test accuracies and total seconds of one job's result file.
 
     Called to decide whether a job can be skipped and to collect finished
     runs for :func:`calibrate`.
 
     Args:
         path: A file written by the harness's result writer.
+        seed: The seed of the job.
+        constants: The campaign's problem, from :func:`spec_constants`.
 
     Returns:
         Per-increment test accuracy and the summed seconds, or ``None`` when
-        the file is missing or unreadable.
+        the file is missing, unreadable, or records another seed or another
+        problem.
     """
     try:
         record = json.loads(path.read_text(encoding="utf-8"))
+        if record["seed"] != seed or record["spec"] != constants:
+            return None
         increments = record["increments"]
         return (
             [item["test_accuracy"] for item in increments],
@@ -409,22 +466,50 @@ def read_run(path: Path) -> tuple[list[float | None], float] | None:
         return None
 
 
-def is_complete(path: Path, increments: int) -> bool:
-    """Tell whether a result file already covers the whole run.
+def is_complete(path: Path, seed: int, spec: "ProblemSpec") -> bool:
+    """Tell whether a result file already covers the whole run of a job.
 
     Args:
         path: Result file of a job.
-        increments: Number of increments of the problem.
+        seed: The seed of the job.
+        spec: The campaign's problem.
 
     Returns:
-        True when the file holds a test accuracy for every increment.
+        True when the file records this seed and this problem and holds a
+        test accuracy for every increment.
     """
-    run = read_run(path)
+    run = read_run(path, seed, spec_constants(spec))
     return (
         run is not None
-        and len(run[0]) == increments
+        and len(run[0]) == spec.num_increments
         and all(value is not None for value in run[0])
     )
+
+
+def foreign_outputs(jobs: Sequence[Job], spec: "ProblemSpec") -> list[Path]:
+    """Find result files a campaign would replace with runs of something else.
+
+    Called by :func:`main` before any run starts. A job's output that exists
+    and records another seed or another problem belongs to a different
+    campaign, possibly hundreds of GPU-hours of it, so it is never
+    overwritten. A partial file of the same seed and problem is this
+    campaign's own interrupted run and may be redone.
+
+    Args:
+        jobs: Every job of the campaign.
+        spec: The campaign's problem.
+
+    Returns:
+        The outputs that hold a result of another seed or problem. Files
+        that are not JSON objects are not listed.
+    """
+    constants = spec_constants(spec)
+    return [
+        job.output
+        for job in jobs
+        if (found := stored_identity(job.output)) is not None
+        and found != (job.seed, constants)
+    ]
 
 
 def evaluation_seeds(path: Path, count: int | None) -> list[int]:
@@ -672,7 +757,13 @@ def build_parser() -> argparse.ArgumentParser:
         A parser for the campaign options and the internal ``--run-one`` mode.
     """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--task-root", type=Path, default=TASK_ROOT)
+    parser.add_argument(
+        "--task-root",
+        type=Path,
+        default=None,
+        help="task directory to write into; default: the maintained one. "
+        "Required, and not the maintained one, with --synthetic or --spec-json",
+    )
     parser.add_argument(
         "--devices",
         default=None,
@@ -738,12 +829,24 @@ def main(argv: list[str] | None = None) -> int:
 
     Raises:
         ValueError: An option is inconsistent with the problem, with stored
-            evaluation seeds, or would leave ``pass_margin`` unestimated.
+            evaluation seeds, or would leave ``pass_margin`` unestimated;
+            ``--synthetic`` or ``--spec-json`` is aimed at the maintained
+            task directory; or an existing result file records another seed
+            or problem than the job that would write it.
     """
     args = build_parser().parse_args(argv)
+    reduced = args.synthetic or args.spec_json is not None
+    if reduced and (
+        args.task_root is None or args.task_root.resolve() == TASK_ROOT.resolve()
+    ):
+        raise ValueError(
+            "--synthetic and --spec-json are for checks: pass --task-root with a "
+            "scratch copy, not the maintained task directory"
+        )
+    args.task_root = (args.task_root or TASK_ROOT).resolve()
     if args.run_one:
         return run_one(args)
-    paths = task_paths(args.task_root.resolve())
+    paths = task_paths(args.task_root)
     overrides = spec_overrides(args.spec_json, args.synthetic)
     spec = problem_spec(overrides)
     if not 0 <= args.late_start < spec.num_increments:
@@ -782,7 +885,14 @@ def main(argv: list[str] | None = None) -> int:
     if set(seeds) & set(args.public_seeds):
         raise ValueError("an evaluation seed equals a public seed")
     jobs = plan_jobs(paths, args.systems, args.public_seeds, seeds, args.replicates)
-    pending = [job for job in jobs if not is_complete(job.output, spec.num_increments)]
+    foreign = foreign_outputs(jobs, spec)
+    if foreign:
+        raise ValueError(
+            "these result files record another seed or another problem and will "
+            "not be overwritten; move them away to run this campaign:\n"
+            + "\n".join(str(path) for path in foreign)
+        )
+    pending = [job for job in jobs if not is_complete(job.output, job.seed, spec)]
     print(
         f"{len(jobs) - len(pending)} runs present, {len(pending)} to make", flush=True
     )
@@ -795,8 +905,9 @@ def main(argv: list[str] | None = None) -> int:
     accuracy: dict[tuple[int, int], list[float]] = {}
     timed: list[float] = []
     public_runs: dict[str, list[list[float]]] = {}
+    constants = spec_constants(spec)
     for job in jobs:
-        values, total = read_run(job.output)  # type: ignore[misc]
+        values, total = read_run(job.output, job.seed, constants)  # type: ignore[misc]
         if job.half == "private":
             accuracy[(job.seed, job.replicate)] = values  # type: ignore[assignment]
         else:
@@ -833,6 +944,8 @@ def main(argv: list[str] | None = None) -> int:
         json.dumps(
             {
                 **numbers,
+                "time_factor": TIME_FACTOR,
+                "time_slack": TIME_SLACK,
                 "replicates": args.replicates,
                 "systems": list(args.systems),
                 "run_devices": devices,

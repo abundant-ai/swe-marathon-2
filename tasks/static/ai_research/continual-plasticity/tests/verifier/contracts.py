@@ -12,7 +12,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-
 # The session's wall-clock deadline is this many times the time limit, plus
 # the configured grace.
 SESSION_DEADLINE_FACTOR = 1.15
