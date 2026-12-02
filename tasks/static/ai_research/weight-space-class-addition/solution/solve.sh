@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Reference solution: computes the weights from the files in /app (see oracle.py).
+# As in WeightBench: the oracle copies the trained reference weights.
 set -euo pipefail
-here="$(cd "$(dirname "$0")" && pwd)"
-exec python3 "$here/oracle.py" --app "${APP:-/app}"
+cp "$(cd "$(dirname "$0")" && pwd)/model.safetensors" /app/submission/model.safetensors

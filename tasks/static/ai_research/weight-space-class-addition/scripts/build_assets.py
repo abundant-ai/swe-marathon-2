@@ -1,164 +1,84 @@
 """Author-side asset build. Not shipped to the candidate or the verifier.
 
-Reads the CIFAR-10 python batches and writes:
+Reads the CIFAR-10 python batches and writes the binary assets of the task:
 
-  environment/resources/base.safetensors   base weights (old classes only, new rows zeroed);
-                                           rewritten only with --retrain-base
-  environment/data/new_categories.npz      every training-split image of the seven new classes,
-                                           100 labels kept per class, a fifth of them made wrong, and -1 for the rest
-                                           (git-ignored, about 100 MB)
-  tests/heldout.npz                        500 test-split images per class (uint8) and labels
-  tests/reference.json                     old classes, the target accuracy, and the base
-                                           weights' accuracies on tests/heldout.npz
-  scripts/manifest.json                    seeds, counts, measured accuracies and SHA-256 of
-                                           every asset
+  tests/private/test-images.u8, test-labels.u8   the 10,000 test images and labels as raw
+                                                 uint8, in the layout WeightBench's grader
+                                                 pins by SHA-256 (git-ignored)
+  environment/inputs/new_classes.npz             100 training images of each new class
+  environment/inputs/start.safetensors           the starting network (only with --train)
+  solution/model.safetensors                     the full-data reference (only with --train)
+  scripts/manifest.json                          classes, seeds, accuracies, SHA-256 values
 
-FLOOR_ACCURACY and TARGET_ACCURACY are the weaker-group accuracies that earn no reward and
-full reward. They are set by hand from reference-solution and solver runs (see the README); this script only copies it into reference.json.
+Without --train the two weight files are left as they are and only measured. Training uses
+the recipe of WeightBench's reference: AdamW (learning rate 3e-3, one-cycle, weight decay
+5e-4), 40 epochs, batch 128, random horizontal flips and 4-pixel crops, pixel / 255, on the
+first 45,000 training images (all ten classes for the reference, the old classes for the
+starting network, whose other logits are masked and other fc2 rows set to zero).
 
-usage: python build_assets.py /path/to/cifar-10-batches-py [--retrain-base]
+usage: python build_assets.py /path/to/cifar-10-batches-py [--train]
 """
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import pickle
 import sys
 from pathlib import Path
 
 import numpy as np
-import torch
-import torch.nn.functional as F
 
 TASK = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(TASK / "environment" / "resources"))
-import model as M
+CLASSES = (
+    "airplane",
+    "automobile",
+    "bird",
+    "cat",
+    "deer",
+    "dog",
+    "frog",
+    "horse",
+    "ship",
+    "truck",
+)
+OLD_COUNT = 5
+SEED_OLD_CLASSES = 20261204
+SEED_NEW_IMAGES = 20261205
+SEED_TRAINING = 0
+PER_NEW_CLASS = 100
+TRAIN_POOL = 45000
+EPOCHS = 40
+BATCH = 128
+TEST_SHA256 = {
+    "test-images.u8": "177777c33ba79825320efa646ad04a94bdc3c80e4ebe3bd21724f8cdfd4b9d56",
+    "test-labels.u8": "cec8a24a1e92aa2ecaa0bbd3dbfa86bf6cd8759fbd209a832824c8cf0afca9d5",
+}
 
-OLD = (0, 3, 6)  # airplane, cat, frog
-EPOCHS = 30
-HELDOUT_PER_CLASS = 500
-SEED_BASE = 11
-FLOOR_ACCURACY = 0.35
-TARGET_ACCURACY = 0.50
-LABELLED_PER_CLASS = 100
-SEED_LABELS = 21
-WRONG_LABEL_RATE = 0.2
-SEED_WRONG = 31
 
+def load_batches(root: Path, names: list[str]) -> tuple[np.ndarray, np.ndarray]:
+    """Read CIFAR-10 python batches as channel-first uint8 images and uint8 labels.
 
-def load_split(root: Path, names: list[str]) -> tuple[np.ndarray, np.ndarray]:
+    Args:
+        root: The cifar-10-batches-py directory.
+        names: Batch file names, in order.
+
+    Returns:
+        (images [N, 3, 32, 32] uint8, labels [N] uint8), in file order.
+    """
     xs, ys = [], []
     for name in names:
         with open(root / name, "rb") as fh:
             d = pickle.load(fh, encoding="bytes")
-        xs.append(d[b"data"])
+        xs.append(np.asarray(d[b"data"], dtype=np.uint8))
         ys += d[b"labels"]
-    x = np.concatenate(xs).reshape(-1, 3, 32, 32).transpose(0, 2, 3, 1)
-    return np.ascontiguousarray(x), np.asarray(ys, dtype=np.int64)
+    return np.concatenate(xs).reshape(-1, 3, 32, 32), np.asarray(ys, dtype=np.uint8)
 
 
-def init_weights(seed: int) -> dict[str, torch.Tensor]:
-    g = torch.Generator().manual_seed(seed)
-    w = {}
-    for name, shape in M.SHAPES.items():
-        if name.endswith("bias"):
-            w[name] = torch.zeros(shape)
-        else:
-            fan_in = int(np.prod(shape[1:]))
-            w[name] = torch.randn(shape, generator=g) * (2.0 / fan_in) ** 0.5
-    return w
-
-
-def augment(x: torch.Tensor) -> torch.Tensor:
-    if torch.rand(1).item() < 0.5:
-        x = x.flip(3)
-    p = F.pad(x, (4, 4, 4, 4), mode="reflect")
-    i, j = torch.randint(0, 9, (2,)).tolist()
-    return p[:, :, i : i + 32, j : j + 32]
-
-
-def train(
-    x: np.ndarray, y: np.ndarray, allowed: tuple[int, ...], seed: int, device: str
-) -> dict[str, torch.Tensor]:
-    torch.manual_seed(seed)
-    w = {k: v.to(device).requires_grad_(True) for k, v in init_weights(seed).items()}
-    xt = M.preprocess(x).to(device)
-    yt = torch.from_numpy(y).to(device)
-    mask = torch.full((10,), -1e9, device=device)
-    mask[list(allowed)] = 0.0
-    opt = torch.optim.SGD(
-        w.values(), lr=0.05, momentum=0.9, weight_decay=5e-4, nesterov=True
-    )
-    n = len(xt)
-    steps = EPOCHS * (n // 128)
-    sched = torch.optim.lr_scheduler.OneCycleLR(opt, 0.1, total_steps=steps)
-    for _ in range(EPOCHS):
-        perm = torch.randperm(n, device=device)
-        for b in range(n // 128):
-            idx = perm[b * 128 : (b + 1) * 128]
-            loss = F.cross_entropy(M.forward(w, augment(xt[idx])) + mask, yt[idx])
-            opt.zero_grad()
-            loss.backward()
-            opt.step()
-            sched.step()
-    return {k: v.detach().cpu() for k, v in w.items()}
-
-
-def group_accuracy(
-    w: dict[str, torch.Tensor], x: np.ndarray, y: np.ndarray
-) -> dict[str, float]:
-    pred = M.predict(w, x)
-    old = np.isin(y, OLD)
-    return {
-        "old": float((pred[old] == y[old]).mean()),
-        "new": float((pred[~old] == y[~old]).mean()),
-    }
-
-
-def hide_labels(labels: np.ndarray, per_class: int, seed: int) -> np.ndarray:
-    """Keep the label of a fixed number of images per class and replace the rest with -1.
-
-    Called by main for the shipped new-category data.
-
-    Args:
-        labels: True class index of each image.
-        per_class: Number of labels to keep in each class.
-        seed: Seed of the random choice.
-
-    Returns:
-        An int64 copy of `labels` with -1 wherever the label is withheld.
-    """
-    out = labels.astype(np.int64).copy()
-    rng = np.random.default_rng(seed)
-    keep = np.zeros(len(out), dtype=bool)
-    for c in np.unique(out):
-        keep[rng.choice(np.flatnonzero(out == c), per_class, replace=False)] = True
-    out[~keep] = -1
-    return out
-
-
-def corrupt_labels(labels: np.ndarray, rate: float, seed: int) -> np.ndarray:
-    """Replace a fixed share of the given labels of each class with another class.
-
-    Called by main after hide_labels. Entries equal to -1 (no label) are left alone.
-
-    Args:
-        labels: Shipped labels, -1 where the label is withheld.
-        rate: Share of each class's given labels to make wrong.
-        seed: Seed of the random choice.
-
-    Returns:
-        A copy in which round(rate * n) of the n given labels of each class name a different
-        class, drawn uniformly from the other classes that have given labels.
-    """
-    out = labels.copy()
-    rng = np.random.default_rng(seed)
-    classes = sorted(int(c) for c in np.unique(labels) if c >= 0)
-    for c in classes:
-        members = np.flatnonzero(labels == c)
-        wrong = rng.choice(members, round(rate * len(members)), replace=False)
-        out[wrong] = rng.choice([k for k in classes if k != c], len(wrong))
-    return out
+def old_classes() -> list[int]:
+    """The classes the starting network knows: OLD_COUNT of ten, drawn with a fixed seed."""
+    drawn = np.random.default_rng(SEED_OLD_CLASSES).choice(10, OLD_COUNT, replace=False)
+    return sorted(int(c) for c in drawn)
 
 
 def sha256(path: Path) -> str:
@@ -166,80 +86,190 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def write_test_files(root: Path) -> None:
+    """Write the private test files and check them against the grader's pinned hashes.
+
+    Args:
+        root: The cifar-10-batches-py directory.
+
+    Raises:
+        ValueError: A written file does not have the SHA-256 that tests/grade.py pins.
+    """
+    images, labels = load_batches(root, ["test_batch"])
+    private = TASK / "tests" / "private"
+    private.mkdir(parents=True, exist_ok=True)
+    (private / "test-images.u8").write_bytes(images.tobytes())
+    (private / "test-labels.u8").write_bytes(labels.tobytes())
+    for name, expected in TEST_SHA256.items():
+        if sha256(private / name) != expected:
+            raise ValueError(f"{name} does not match the hash pinned in tests/grade.py")
+
+
+def write_new_class_images(
+    images: np.ndarray, labels: np.ndarray, new: list[int]
+) -> Path:
+    """Write the training budget: PER_NEW_CLASS images of each new class.
+
+    Args:
+        images: The first TRAIN_POOL training images, [N, 3, 32, 32] uint8.
+        labels: Their labels.
+        new: The new classes, ascending.
+
+    Returns:
+        Path of the written npz, with `images` and `labels` in ascending index order.
+    """
+    rng = np.random.default_rng(SEED_NEW_IMAGES)
+    pick = np.sort(
+        np.concatenate(
+            [
+                rng.choice(np.flatnonzero(labels == c), PER_NEW_CLASS, replace=False)
+                for c in new
+            ]
+        )
+    )
+    path = TASK / "environment" / "inputs" / "new_classes.npz"
+    np.savez_compressed(path, images=images[pick], labels=labels[pick])
+    return path
+
+
+def train(
+    images: np.ndarray, labels: np.ndarray, classes: list[int], out: Path
+) -> None:
+    """Train the network on the given classes with WeightBench's reference recipe.
+
+    Called with all ten classes for the reference and with the old classes for the starting
+    network. Needs torch. Logits of classes outside `classes` are masked during training and
+    their fc2 rows are zero in the saved file.
+
+    Args:
+        images: Training pool, [N, 3, 32, 32] uint8.
+        labels: Their labels.
+        classes: Classes to train on; images of other classes are not used.
+        out: Destination safetensors file.
+    """
+    import torch
+    import torch.nn.functional as F
+    from safetensors.torch import save_file
+
+    torch.manual_seed(SEED_TRAINING)
+    keep = np.isin(labels, classes)
+    x = torch.from_numpy(images[keep]).float() / 255
+    y = torch.from_numpy(labels[keep].astype(np.int64))
+    conv = {
+        "conv1": torch.nn.Conv2d(3, 16, 5, padding=2),
+        "conv2": torch.nn.Conv2d(16, 32, 5, padding=2),
+        "conv3": torch.nn.Conv2d(32, 64, 3, padding=1),
+    }
+    fc = {"fc1": torch.nn.Linear(64, 64), "fc2": torch.nn.Linear(64, 10)}
+    layers = conv | fc
+    mask = torch.full((10,), -1e9)
+    mask[classes] = 0.0
+
+    def forward(z: "torch.Tensor") -> "torch.Tensor":
+        z = F.max_pool2d(F.relu(conv["conv1"](z)), 2)
+        z = F.max_pool2d(F.relu(conv["conv2"](z)), 2)
+        z = F.relu(conv["conv3"](z)).mean(dim=(2, 3))
+        return fc["fc2"](F.relu(fc["fc1"](z)))
+
+    params = [p for m in layers.values() for p in m.parameters()]
+    opt = torch.optim.AdamW(params, lr=3e-3, weight_decay=5e-4)
+    steps = len(x) // BATCH
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, 3e-3, total_steps=EPOCHS * steps)
+    for _ in range(EPOCHS):
+        perm = torch.randperm(len(x))
+        for b in range(steps):
+            idx = perm[b * BATCH : (b + 1) * BATCH]
+            xb = x[idx]
+            flip = torch.rand(len(idx)) < 0.5
+            xb = F.pad(
+                torch.where(flip.view(-1, 1, 1, 1), xb.flip(3), xb), (4, 4, 4, 4)
+            )
+            i, j = torch.randint(0, 9, (2,)).tolist()
+            loss = F.cross_entropy(
+                forward(xb[:, :, i : i + 32, j : j + 32]) + mask, y[idx]
+            )
+            opt.zero_grad()
+            loss.backward()
+            opt.step()
+            sched.step()
+    w = {}
+    for name, layer in layers.items():
+        w[f"{name}.weight"] = layer.weight.detach().clone().float().contiguous()
+        w[f"{name}.bias"] = layer.bias.detach().clone().float().contiguous()
+    others = [c for c in range(10) if c not in classes]
+    w["fc2.weight"][others] = 0.0
+    w["fc2.bias"][others] = 0.0
+    save_file(w, str(out))
+
+
+def grade(path: Path) -> dict:
+    """Score a weight file with the task's own grader on the private test files.
+
+    Args:
+        path: A safetensors file with the ten tensors.
+
+    Returns:
+        The grader's result: `metric` (accuracy) and `correct_per_class` among others.
+    """
+    tests = TASK / "tests"
+    sys.path.insert(0, str(tests))
+    spec = importlib.util.spec_from_file_location("wsca_grade", tests / "grade.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.PRIVATE = tests / "private"
+    from safetensors.numpy import load_file
+
+    return module.evaluate(load_file(str(path)))
+
+
 def main() -> None:
-    """Build every binary asset from the CIFAR-10 batches named on the command line."""
+    """Build the assets named in the module docstring and write the manifest."""
     ap = argparse.ArgumentParser()
     ap.add_argument("cifar_root", type=Path)
-    ap.add_argument("--retrain-base", action="store_true")
-    ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    ap.add_argument("--train", action="store_true")
     args = ap.parse_args()
 
-    xtr, ytr = load_split(args.cifar_root, [f"data_batch_{i}" for i in range(1, 6)])
-    xte, yte = load_split(args.cifar_root, ["test_batch"])
-    keep = np.concatenate(
-        [np.flatnonzero(yte == c)[:HELDOUT_PER_CLASS] for c in range(10)]
+    old = old_classes()
+    new = [c for c in range(10) if c not in old]
+    write_test_files(args.cifar_root)
+    images, labels = load_batches(
+        args.cifar_root, [f"data_batch_{i}" for i in range(1, 6)]
     )
-    xh, yh = xte[keep], yte[keep]
-    new = [c for c in range(10) if c not in OLD]
+    images, labels = images[:TRAIN_POOL], labels[:TRAIN_POOL]
+    data_path = write_new_class_images(images, labels, new)
 
-    res = TASK / "environment" / "resources"
-    base_path = res / "base.safetensors"
-    if args.retrain_base:
-        sel = np.isin(ytr, OLD)
-        base = train(xtr[sel], ytr[sel], OLD, SEED_BASE, args.device)
-        base["fc2.weight"][new] = 0.0
-        base["fc2.bias"][new] = 0.0
-        M.save_weights(base, base_path)
-    base_acc = group_accuracy(M.load_weights(base_path), xh, yh)
-    print("base", base_acc)
+    start_path = TASK / "environment" / "inputs" / "start.safetensors"
+    reference_path = TASK / "solution" / "model.safetensors"
+    if args.train:
+        train(images, labels, old, start_path)
+        train(images, labels, list(range(10)), reference_path)
+    start, reference = grade(start_path), grade(reference_path)
+    print("start", start["metric"], "reference", reference["metric"])
 
-    data_path = TASK / "environment" / "data" / "new_categories.npz"
-    data_path.parent.mkdir(exist_ok=True)
-    sel = np.isin(ytr, new)
-    shipped_labels = corrupt_labels(
-        hide_labels(ytr[sel], LABELLED_PER_CLASS, SEED_LABELS),
-        WRONG_LABEL_RATE,
-        SEED_WRONG,
-    )
-    np.savez_compressed(data_path, images=xtr[sel], labels=shipped_labels)
-
-    heldout_path = TASK / "tests" / "heldout.npz"
-    np.savez_compressed(heldout_path, images=xh, labels=yh.astype(np.uint8))
-    reference_path = TASK / "tests" / "reference.json"
-    reference_path.write_text(
-        json.dumps(
-            {
-                "old_classes": list(OLD),
-                "floor_accuracy": FLOOR_ACCURACY,
-                "target_accuracy": TARGET_ACCURACY,
-                "base": base_acc,
-            },
-            indent=2,
-        )
-        + "\n"
-    )
+    private = TASK / "tests" / "private"
+    assets = [start_path, data_path, reference_path, *sorted(private.iterdir())]
+    manifest = {
+        "old_classes": {c: CLASSES[c] for c in old},
+        "new_classes": {c: CLASSES[c] for c in new},
+        "seeds": {
+            "old_classes": SEED_OLD_CLASSES,
+            "new_images": SEED_NEW_IMAGES,
+            "training": SEED_TRAINING,
+        },
+        "images_per_new_class": PER_NEW_CLASS,
+        "old_class_training_images": int(np.isin(labels, old).sum()),
+        "start": {
+            "accuracy": start["metric"],
+            "correct_per_class": start["correct_per_class"],
+        },
+        "reference": {
+            "accuracy": reference["metric"],
+            "correct_per_class": reference["correct_per_class"],
+        },
+        "sha256": {str(p.relative_to(TASK)): sha256(p) for p in assets},
+    }
     (TASK / "scripts" / "manifest.json").write_text(
-        json.dumps(
-            {
-                "old_classes": list(OLD),
-                "base_epochs": EPOCHS,
-                "seeds": {"base": SEED_BASE, "labels": SEED_LABELS},
-                "labelled_per_class": LABELLED_PER_CLASS,
-                "wrong_label_rate": WRONG_LABEL_RATE,
-                "seed_wrong_labels": SEED_WRONG,
-                "new_category_images": int(sel.sum()),
-                "heldout_per_class": HELDOUT_PER_CLASS,
-                "floor_accuracy": FLOOR_ACCURACY,
-                "target_accuracy": TARGET_ACCURACY,
-                "accuracy": {"base": base_acc},
-                "sha256": {
-                    str(p.relative_to(TASK)): sha256(p)
-                    for p in (base_path, data_path, heldout_path)
-                },
-            },
-            indent=2,
-        )
-        + "\n"
+        json.dumps(manifest, indent=2) + "\n"
     )
 
 

@@ -1,0 +1,5 @@
+# Three files in this task are WeightBench's published files (the grader with one constant and
+# one docstring line changed, the schema checker byte for byte), kept as published so the
+# grading is theirs. They are not reformatted or linted here.
+force-exclude = true
+extend-exclude = ["tests/grade.py", "tests/check_submission.py", "environment/check_submission.py"]

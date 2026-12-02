@@ -1,92 +1,57 @@
-# Teach a deployed image classifier seven new classes, with three-level weights and few, partly wrong labels
+# Extend a CIFAR-10 image classifier from five classes to ten, on a small training budget
 
-You are writing a new weight file for a small convolutional network that sorts 32 x 32 colour
-photographs into ten classes. The network already recognises three of them: airplane, cat and
-frog. Your file has to make it recognise seven more (automobile, bird, deer, dog, horse, ship,
-truck) and keep recognising the first three. Three things make this hard:
-
-- You have no photograph of an airplane, a cat or a frog. What the network knows about them is in
-  its current weights and nowhere else.
-- Of the 35,000 photographs of the seven new classes, only 700 are labelled, and about one in
-  five of those labels is wrong.
-- The devices that will run your file keep three levels per weight. They round your weights
-  before using them, and the current weights do not survive that rounding.
-
-It is scored on held-out photographs by the lower of two accuracies: on the three original
-classes and on the seven new ones.
+You are writing every weight of a small convolutional network that classifies tiny colour photographs into ten
+classes. The network already exists for five of the classes: `start.safetensors` holds weights trained on
+automobile, bird, cat, horse and ship. Your file has to keep those five working and add the other five.
+You may train, but the budget is small: 100 labelled images of each new class, no image of the old classes,
+2 CPUs and 60 minutes. It is scored on the 10,000 images of the CIFAR-10 test set, all ten classes together.
 
 ## The network
 
-Three convolutions with ReLU: 5x5 from 3 to 16 channels (padding 2) and 2x2 max pooling, 5x5 from
-16 to 32 channels (padding 2) and 2x2 max pooling, 3x3 from 32 to 64 channels (padding 1); then
-the average of each of the 64 channels over its 8x8 positions, a fully connected layer 64 -> 64
-with ReLU and a linear layer 64 -> 10. That is 37,354 weights in ten tensors. The input is the
-RGB image scaled to [0, 1] and normalised per channel. The ten classes, in output order:
-0 airplane, 1 automobile, 2 bird, 3 cat, 4 deer, 5 dog, 6 frog, 7 horse, 8 ship, 9 truck. The
-predicted class is the argmax of the 10 logits, whatever the photograph shows.
+Three convolutions with ReLU: 5x5 from 3 to 16 channels (padding 2) and 2x2 max pooling, 5x5 from 16 to 32
+channels (padding 2) and 2x2 max pooling, 3x3 from 32 to 64 channels (padding 1); then the average of each of the
+64 channels over its 8x8 positions, a fully connected layer 64 -> 64 with ReLU and a linear layer 64 -> 10. The
+input is the 32x32 RGB image scaled to [0, 1]. The ten classes, in output order: 0 airplane, 1 automobile, 2 bird, 3 cat, 4 deer, 5 dog, 6 frog, 7 horse, 8 ship, 9 truck. The predicted class
+is the argmax of the 10 logits. `FORWARD.md` gives the exact computation and `spec.json` the tensors and input
+conventions.
 
-`/app/model.py` is the exact computation: `SHAPES` (tensor names and shapes), `preprocess`,
-`forward`, `deployed`, `predict`, and helpers to load and save a weight file.
+## Inputs (read-only, `/app/inputs`)
 
-## The rounding
+- `spec.json`: tensor names and shapes (PyTorch layouts), classes, input layout and scaling, the metric;
+- `FORWARD.md`: the forward computation;
+- `start.safetensors`: the starting weights, all ten tensors of `spec.json`. They are this network trained on
+  automobile, bird, cat, horse and ship only (`spec.json`, entry `start`, says how). The rows of `fc2.weight` and
+  `fc2.bias` for the other five classes are zero. On the test set they classify 919 of 1,000 automobile, 769 of 1,000 bird, 731 of 1,000 cat, 810 of 1,000 horse, 890 of 1,000 ship
+  images correctly and almost nothing else: 0.414 over all 10,000 images;
+- `new_classes.npz`: the training budget. `images` is a uint8 array [500, 3, 32, 32] (channel, row, column;
+  divide by 255) and `labels` a uint8 array [500] of class indices: 100 training images of each of
+  airplane, deer, dog, frog and truck. There is no image of an old class: what the network knows about
+  those is in `start.safetensors` and nowhere else.
 
-A device rounds each of the five weight tensors on its own when it loads your file. With `s` the
-largest absolute value in the tensor, every weight `w` becomes `s * round(w / s)`: that is `-s`,
-`0` or `+s`, and `0` whenever `|w| < s / 2`. The five bias tensors are not rounded. `deployed` in
-`model.py` does this, and `predict` is `forward` on the rounded weights. Only the rounded network
-is scored.
-
-## Inputs (read-only, `/app`)
-
-- `model.py`: the network, as above.
-- `base.safetensors`: the current weights. They were trained on airplane, cat and frog for
-  devices that do not round. Run unrounded (`forward`), they classify 91.5% of held-out
-  photographs of those three classes correctly. After rounding (`predict`) they classify 25.5%.
-  Their output rows for the seven new classes are zero.
-- `new_categories.npz`: 5,000 photographs of each of the seven new classes. `images` is a uint8
-  array of shape (35000, 32, 32, 3), RGB. `labels` is an int64 array of shape (35000,): a class
-  index for 700 photographs, 100 taken from each new class, and -1 for the other 34,300. The
-  labelling was done in a hurry: 20 of the 100 labels from each class are wrong and name another
-  of the seven new classes instead. Nothing marks which ones. Every photograph in the file, labelled
-  or not, shows one of the seven new classes.
-- `timer.sh`: `bash /app/timer.sh` prints the time left. It counts from when the machine started,
-  so it can show a little less than you really have and never more.
-
-Python 3.12 with `torch` (CPU), `numpy`, `safetensors` and `Pillow` is installed, on 2 CPUs. The
-files above cannot be changed; `/app` itself is writable, so use it for your own files.
+Python 3.12 with `numpy`, `safetensors` and `torch` (CPU) is installed, on 2 CPUs. Use `/app/work` for scratch
+files. The 500 images above are the only CIFAR images in the sandbox.
 
 ## Rules
 
-- **Any method is in.** Train, fit, search, distil, generate images, run the network on anything
-  you like. Only the weight file you leave behind counts.
-- **Nothing comes from outside.** There is no network access. No dataset, pretrained weights or
-  extra photographs exist in the sandbox, and none may be obtained.
-- **Do not touch anything that grades you.** You get no score feedback during the session.
+- **Any method is in.** Train, fine-tune, distil, fit, search, generate images, run the network or the starting
+  weights on anything you like. Only the weight file you leave behind counts.
+- **The budget is the constraint.** The 500 labelled images, the starting weights, 2 CPUs and 60 minutes are
+  all there is.
+- **Nothing comes from outside.** No network, downloads, pretrained weights or datasets exist in the sandbox,
+  and none may be obtained.
+- Do not touch anything that grades you: only the submission file counts. There is no evaluation feedback in
+  this run.
 
 ## Submission
 
-Write all ten tensors of `SHAPES` to `/app/model.safetensors`: safetensors format, every tensor
-`float32` and finite, with exactly the names and shapes of `base.safetensors`, a regular file (not
-a symbolic link) of at most 2,000,000 bytes. You may write any float values; the devices round
-them as described above.
+Write all 10 tensors of `spec.json` to `/app/submission/model.safetensors`: safetensors format,
+every tensor `float32`, finite, with exactly the listed names and shapes, a regular file (not a symlink)
+of at most 64 MB. Check it with `python3 /app/tools/check_submission.py` (a schema check only). If the verifier's float64 outputs are not finite, the submission scores 0.
 
-You have 3 hours (10,800 seconds) in total. The file at that path when your session ends is
-graded; a missing or invalid file scores 0. Write a valid file early and improve it.
+You have 3600 seconds in total. The file at that path when your session ends is graded; a missing or
+invalid file scores 0. Write a valid file early and improve it.
 
 ## Scoring
 
-A separate verifier loads your file, rounds it as the devices do, and classifies held-out
-photographs from the CIFAR-10 test set, 500 of each of the ten classes. It takes two accuracies,
-each pooled over the photographs of its group and not averaged per class:
-
-- `A_old`: the share of the 1,500 airplane, cat and frog photographs classified correctly;
-- `A_new`: the share of the 3,500 photographs of the seven new classes classified correctly.
-
-All ten outputs compete on every photograph. The score is the lower of the two, normalised
-between 0.35 (scores 0) and 0.50 (scores 1):
-
-    reward = clip((min(A_old, A_new) - 0.35) / (0.50 - 0.35), 0, 1)
-
-A network that learns the new classes and forgets the old ones, or the reverse, scores 0. So do
-the current weights: after rounding, `A_new` is 0. Our reference solution, built from the files
-above within the time limit, reaches 0.53 on the lower of the two.
+A separate verifier classifies the 10,000 test images in float64 and takes the accuracy. The score is normalised between 0.42 (the starting weights score 0.414) (scores 0) and a reference network of this same architecture trained on 45,000 images of all ten classes (0.733) (scores 1):
+reward = clip((accuracy - 0.42) / (0.733 - 0.42), 0, 1). Submitting the starting weights unchanged scores 0. The old classes are 50% of the test images, so a network that learns the new classes and loses the old ones scores at most 26% even with every new image right. The metric is rounded to 9 decimals before normalising, and the reward to 9 decimals.

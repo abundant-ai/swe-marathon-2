@@ -1,9 +1,13 @@
-FROM python:3.12-slim-bookworm
-COPY requirements.txt /opt/requirements.txt
-RUN pip install --no-cache-dir -r /opt/requirements.txt \
-    && install -d -m 0700 /tests /logs/verifier
-# root-only: the grader, the held-out images and the reference accuracies
-COPY verify.py model.py heldout.npz reference.json test.sh /tests/
-RUN chmod 0700 /tests/test.sh && chmod 0600 /tests/*.py /tests/heldout.npz /tests/reference.json
-ENV PYTHONDONTWRITEBYTECODE=1
+# WeightBench pilot (family d) verifier: CPU, no network. Canonical float64 NumPy forward pass.
+FROM python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df
+ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PYTHONDONTWRITEBYTECODE=1 \
+    OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OPENBLAS_CORETYPE=Haswell \
+    NPY_DISABLE_CPU_FEATURES="AVX512F AVX512CD AVX512_KNL AVX512_KNM AVX512_SKX AVX512_CLX AVX512_CNL AVX512_ICL AVX512_SPR"
+RUN apt-get update && apt-get install -y --no-install-recommends procps iptables \
+ && rm -rf /var/lib/apt/lists/*
+RUN pip install numpy==2.2.6 safetensors==0.5.3
+COPY grade.py check_submission.py spec.json /verifier/
+COPY private /verifier/private
+COPY test.sh /tests/test.sh
+RUN chmod -R go-rwx /verifier /tests && chmod 0700 /tests/test.sh && mkdir -p /logs/verifier
 WORKDIR /app

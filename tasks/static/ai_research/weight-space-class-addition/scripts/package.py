@@ -1,9 +1,8 @@
 """Stage the runtime bundle for upload. Author-side; never shipped.
 
 Copies only the files the runner needs into experiment/dist/<task-name>/: task.toml,
-instruction.md, the agent image inputs (environment/, including the generated
-environment/data/new_categories.npz), the verifier image inputs (tests/) and the reference
-solution (solution/). The README, checks/, scripts/ and experiment/ stay out.
+instruction.md, the agent image inputs (environment/), the verifier image inputs (tests/,
+including the generated tests/private/ test files) and the reference solution (solution/). The README, checks/, scripts/ and experiment/ stay out.
 
 usage: python scripts/package.py
 """
@@ -30,15 +29,17 @@ def package(task: Path, out: Path) -> Path:
         The bundle directory.
 
     Raises:
-        FileNotFoundError: The generated new-category data is missing; run build_assets.py.
+        FileNotFoundError: The generated private test files are missing; run build_assets.py.
     """
-    data = task / "environment" / "data" / "new_categories.npz"
-    if not data.exists():
-        raise FileNotFoundError(f"{data} is missing; run scripts/build_assets.py first")
+    private = task / "tests" / "private" / "test-images.u8"
+    if not private.exists():
+        raise FileNotFoundError(
+            f"{private} is missing; run scripts/build_assets.py first"
+        )
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
-    ignore = shutil.ignore_patterns("__pycache__", ".pytest_cache")
+    ignore = shutil.ignore_patterns("__pycache__", ".pytest_cache", "data")
     for name in RUNTIME:
         src = task / name
         if src.is_dir():

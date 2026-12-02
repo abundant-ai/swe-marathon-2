@@ -1,13 +1,11 @@
-FROM python:3.12-slim-bookworm
-COPY requirements.txt /opt/requirements.txt
-RUN pip install --no-cache-dir -r /opt/requirements.txt \
-    && useradd --uid 10001 --create-home --user-group candidate \
-    && install -d /app
-COPY resources/ /app/
-COPY data/new_categories.npz /app/new_categories.npz
-# The runner may hand /app to root when it mounts the workdir, so do not rely on ownership:
-# /app is sticky and world-writable, and the shipped inputs are read-only for everyone.
-RUN chown -R root:root /app && chmod 1777 /app \
-    && chmod 0444 /app/model.py /app/base.safetensors /app/new_categories.npz \
-    && chmod 0555 /app/timer.sh
+# WeightBench pilot (family d): the writer's sandbox. Python with numpy and safetensors, the task's inputs and a
+# schema checker. PyTorch (CPU), the starting weights and 500 training images of the new classes; no other data. iptables is preinstalled for BenchFlow's no-network guard.
+FROM python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df
+ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=2
+RUN apt-get update && apt-get install -y --no-install-recommends procps iptables && rm -rf /var/lib/apt/lists/*
+RUN pip install numpy==2.2.6 safetensors==0.5.3
+RUN pip install --extra-index-url https://download.pytorch.org/whl/cpu torch==2.15.0+cpu
+COPY inputs /app/inputs
+COPY check_submission.py /app/tools/check_submission.py
+RUN chmod -R a+rX,a-w /app/inputs /app/tools && mkdir -p /app/submission /app/work && chmod 0777 /app/submission /app/work
 WORKDIR /app
