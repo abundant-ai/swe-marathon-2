@@ -17,6 +17,7 @@ dev = ["pytest==8.4.2", "ruff==0.17.6"]
 [tool.pytest.ini_options]
 testpaths = [
     "tasks/static/ai_research/harness_optimization/orange/checks",
+    "tasks/static/ai_research/continual-plasticity/checks",
     "tasks/static/library_build/sympy-restoration/checks",
     "tasks/static/library_build/legacy-solver-port/checks",
     "tasks/static/app_clone/backoffice-server-rebuild/checks",

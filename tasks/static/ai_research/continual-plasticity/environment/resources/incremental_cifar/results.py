@@ -1,0 +1,113 @@
+"""Result files and comparison against a reference learner."""
+
+import json
+from dataclasses import asdict
+from pathlib import Path
+
+from incremental_cifar.runner import IncrementRecord, RunResult
+from incremental_cifar.spec import ProblemSpec
+
+FORMAT_VERSION = 1
+
+
+def write_result(
+    path: Path, result: RunResult, spec: ProblemSpec, learner: str
+) -> None:
+    """Write one run's result as JSON, replacing any existing file.
+
+    Args:
+        path: Destination file; its directory is created when missing.
+        result: The run to record.
+        spec: The problem the run used, stored so that runs of different
+            problems are not compared by mistake.
+        learner: The ``module:factory`` reference the run was started with.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    record = {
+        "format_version": FORMAT_VERSION,
+        "learner": learner,
+        "seed": result.seed,
+        "spec": asdict(spec),
+        "class_order": list(result.class_order),
+        "increments": [asdict(item) for item in result.increments],
+    }
+    path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+
+
+def read_result(path: Path) -> tuple[RunResult, dict[str, object]]:
+    """Read a file written by :func:`write_result`.
+
+    Args:
+        path: The result file.
+
+    Returns:
+        The run and the stored problem constants as a plain mapping.
+
+    Raises:
+        ValueError: The file has a different format version.
+    """
+    record = json.loads(path.read_text(encoding="utf-8"))
+    if record.get("format_version") != FORMAT_VERSION:
+        raise ValueError(
+            f"{path}: unsupported format version {record.get('format_version')!r}"
+        )
+    increments = tuple(IncrementRecord(**item) for item in record["increments"])
+    result = RunResult(record["seed"], tuple(record["class_order"]), increments)
+    return result, record["spec"]
+
+
+def relative_accuracy(result: RunResult, reference: RunResult) -> list[float]:
+    """Compare a run with a reference run of the same seed.
+
+    Args:
+        result: The run of interest.
+        reference: A run of the reference learner with the same seed, hence
+            the same class order.
+
+    Returns:
+        For each increment both runs completed, the run's test accuracy minus
+        the reference's, in percentage points.
+
+    Raises:
+        ValueError: The runs differ in seed or class order, or a compared
+            increment has no test accuracy.
+    """
+    if result.seed != reference.seed or result.class_order != reference.class_order:
+        raise ValueError("runs must share a seed and class order")
+    differences: list[float] = []
+    for ours, theirs in zip(result.increments, reference.increments):
+        if ours.test_accuracy is None or theirs.test_accuracy is None:
+            raise ValueError(f"increment {ours.index} has no test accuracy")
+        differences.append(100.0 * (ours.test_accuracy - theirs.test_accuracy))
+    return differences
+
+
+def summarize(pairs: list[tuple[RunResult, RunResult]]) -> dict[str, object]:
+    """Average relative accuracy over seeds.
+
+    Args:
+        pairs: One ``(run, reference run)`` pair per seed. Every pair must
+            cover the same number of increments.
+
+    Returns:
+        A mapping with the seeds, the per-increment relative accuracy of each
+        seed, its mean over seeds per increment, and the mean of that curve,
+        all in percentage points.
+
+    Raises:
+        ValueError: No pairs were given, or pairs cover different numbers of
+            increments, or a pair is not comparable.
+    """
+    if not pairs:
+        raise ValueError("at least one pair of runs is required")
+    curves = [relative_accuracy(result, reference) for result, reference in pairs]
+    if len({len(curve) for curve in curves}) != 1:
+        raise ValueError("every seed must cover the same increments")
+    mean_curve = [sum(values) / len(values) for values in zip(*curves)]
+    return {
+        "format_version": FORMAT_VERSION,
+        "seeds": [result.seed for result, _ in pairs],
+        "relative_accuracy_by_seed": curves,
+        "relative_accuracy_per_increment": mean_curve,
+        "mean_relative_accuracy": sum(mean_curve) / len(mean_curve),
+    }
