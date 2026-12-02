@@ -230,6 +230,31 @@ def test_storage_errors_are_evaluation_errors(
         verify.read_submission(target)
 
 
+def test_success_clears_stale_error_and_keeps_full_precision(tmp_path: Path) -> None:
+    """A finished run removes an old error.txt and writes the same reward to both files."""
+    pytest.importorskip("torch")
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "error.txt").write_text("stale\n")
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(TASK / "tests" / "verify.py"),
+            str(RES / "base.safetensors"),
+            "--logs",
+            str(logs),
+        ],
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert not (logs / "error.txt").exists()
+    reward = json.loads((logs / "reward.json").read_text())["reward"]
+    details = json.loads((logs / "details.json").read_text())
+    assert reward == details["metrics"]["reward"]
+
+
 def test_cli_writes_reward_for_valid_and_invalid(tmp_path: Path) -> None:
     """The entry point exits 0 and writes a reward for both scored and invalid submissions."""
     pytest.importorskip("torch")

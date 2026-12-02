@@ -293,10 +293,11 @@ def clear_results(logs: Path) -> None:
     Called by main before grading starts.
 
     Args:
-        logs: Directory that holds details.json and reward.json; created if absent.
+        logs: Directory that holds details.json, reward.json and error.txt; created if
+            absent.
     """
     logs.mkdir(parents=True, exist_ok=True)
-    for name in ("reward.json", "details.json"):
+    for name in ("reward.json", "details.json", "error.txt"):
         (logs / name).unlink(missing_ok=True)
 
 
@@ -311,7 +312,7 @@ def write_result(logs: Path, result: VerificationResult) -> None:
         result: The completed verification result.
     """
     (logs / "details.json").write_text(json.dumps(asdict(result), indent=2) + "\n")
-    reward = round(float(result.metrics["reward"]), 6)
+    reward = float(result.metrics["reward"])
     (logs / "reward.json").write_text(json.dumps({"reward": reward}) + "\n")
 
 
