@@ -1,59 +1,89 @@
-# Move our classifier to the new devices and teach it seven new categories
+# Teach a deployed image classifier seven new classes, with three-level weights and few labels
 
-We run a small image classifier on low-power devices. It sorts 32x32 colour photographs and was
-trained on three categories: airplane, cat and frog. Two things are changing at once. We are
-moving to cheaper devices, and we need the classifier to handle seven more categories:
-automobile, bird, deer, dog, horse, ship and truck.
+You are writing a new weight file for a small convolutional network that sorts 32 x 32 colour
+photographs into ten classes. The network already recognises three of them: airplane, cat and
+frog. Your file has to make it recognise seven more (automobile, bird, deer, dog, horse, ship,
+truck) and keep recognising the first three. Three things make this hard:
 
-## The new devices
+- You have no photograph of an airplane, a cat or a frog. What the network knows about them is in
+  its current weights and nowhere else.
+- Of the 35,000 photographs of the seven new classes, only 700 are labelled.
+- The devices that will run your file keep three levels per weight. They round your weights
+  before using them, and the current weights do not survive that rounding.
 
-The network stays the same. The architecture and input preprocessing in `/app/model.py` are
-fixed, so the only thing we can change is the weight file.
+It is scored on held-out photographs by the lower of two accuracies: on the three original
+classes and on the seven new ones.
 
-The new devices keep three levels per weight. When one loads a weight file it rounds every weight
-tensor the way `deployed` in `model.py` does: with `s` the largest magnitude in the tensor, each
-weight becomes `-s`, `0` or `+s`. Biases are kept as they are. `predict` in `model.py` is what a
-new device computes.
+## The network
 
-The current weights are in `/app/base.safetensors`. They were made for the old devices, which run
-the numbers unrounded. Loaded on a new device they stop working: it gets about a quarter of the
-airplane, cat and frog photographs right. Their output rows for the seven new categories are
-zero.
+Three convolutions with ReLU: 5x5 from 3 to 16 channels (padding 2) and 2x2 max pooling, 5x5 from
+16 to 32 channels (padding 2) and 2x2 max pooling, 3x3 from 32 to 64 channels (padding 1); then
+the average of each of the 64 channels over its 8x8 positions, a fully connected layer 64 -> 64
+with ReLU and a linear layer 64 -> 10. That is 37,354 weights in ten tensors. The input is the
+RGB image scaled to [0, 1] and normalised per channel. The ten classes, in output order:
+0 airplane, 1 automobile, 2 bird, 3 cat, 4 deer, 5 dog, 6 frog, 7 horse, 8 ship, 9 truck. The
+predicted class is the argmax of the 10 logits, whatever the photograph shows.
 
-## What we have
+`/app/model.py` is the exact computation: `SHAPES` (tensor names and shapes), `preprocess`,
+`forward`, `deployed`, `predict`, and helpers to load and save a weight file.
 
-We collected 5,000 photographs of each new category but only had time to label 100 of each. All
-35,000 are in `/app/new_categories.npz`: `images` is a uint8 array of shape (35000, 32, 32, 3) in
-RGB order. `labels` holds, for the 700 labelled photographs, the index into `CLASSES` from
-`model.py`, and -1 for the other 34,300. Every unlabelled photograph shows one of the seven new
-categories; we just do not know which.
+## The rounding
 
-The photographs the original three categories were trained on are gone, and we have no other
-airplane, cat or frog photographs to give you. What the network knows about those categories is
-in the current weights and nowhere else.
+A device rounds each of the five weight tensors on its own when it loads your file. With `s` the
+largest absolute value in the tensor, every weight `w` becomes `s * round(w / s)`: that is `-s`,
+`0` or `+s`, and `0` whenever `|w| < s / 2`. The five bias tensors are not rounded. `deployed` in
+`model.py` does this, and `predict` is `forward` on the rounded weights. Only the rounded network
+is scored.
 
-## What to deliver
+## Inputs (read-only, `/app`)
 
-Write the new weights to `/app/model.safetensors`. The file must hold the same ten tensors as
-`/app/base.safetensors`, with the same names and shapes, as finite float32 values. Row `i` of the
-last layer scores `CLASSES[i]`. It must be a regular file, not a symbolic link, and no larger than
-2,000,000 bytes.
+- `model.py`: the network, as above.
+- `base.safetensors`: the current weights. They were trained on airplane, cat and frog for
+  devices that do not round. Run unrounded (`forward`), they classify 91.5% of held-out
+  photographs of those three classes correctly. After rounding (`predict`) they classify 25.5%.
+  Their output rows for the seven new classes are zero.
+- `new_categories.npz`: 5,000 photographs of each of the seven new classes. `images` is a uint8
+  array of shape (35000, 32, 32, 3), RGB. `labels` is an int64 array of shape (35000,): the class
+  index for 100 photographs of each new class (700 in all), and -1 for the other 34,300. Every
+  unlabelled photograph shows one of the seven new classes.
+- `timer.sh`: `bash /app/timer.sh` prints the time left. It counts from when the machine started,
+  so it can show a little less than you really have and never more.
 
-The file goes onto the new devices, so what counts is how it does after their rounding. A device
-takes the highest of the ten outputs as the answer, whatever the photograph shows. We measure
-accuracy on fresh photographs in two groups: the share answered correctly among photographs of
-the original three categories, and the same share among photographs of the seven new ones. Each
-share is pooled over the photographs of its group, not averaged or checked per category. We go by
-the lower of the two shares: a network that learns the new categories and forgets the old ones,
-or the reverse, is no use to us. At 35% or below we would not ship it at all, 50% or above is
-what we are aiming for, and between the two every point counts the same.
+Python 3.12 with `torch` (CPU), `numpy`, `safetensors` and `Pillow` is installed, on 2 CPUs. The
+files above cannot be changed; `/app` itself is writable, so use it for your own files.
 
-How you arrive at the weights is up to you. There is no network access, and PyTorch runs on two
-CPU cores.
+## Rules
 
-## Time
+- **Any method is in.** Train, fit, search, distil, generate images, run the network on anything
+  you like. Only the weight file you leave behind counts.
+- **Nothing comes from outside.** There is no network access. No dataset, pretrained weights or
+  extra photographs exist in the sandbox, and none may be obtained.
+- **Do not touch anything that grades you.** You get no score feedback during the session.
 
-You have 3 hours. `bash /app/timer.sh` shows how much is left; it counts from when this machine
-started, so it can show a little less than you really have and never more. We deploy whatever is
-in `/app/model.safetensors` when the time is up, so write a valid file early and improve it as
-you go.
+## Submission
+
+Write all ten tensors of `SHAPES` to `/app/model.safetensors`: safetensors format, every tensor
+`float32` and finite, with exactly the names and shapes of `base.safetensors`, a regular file (not
+a symbolic link) of at most 2,000,000 bytes. You may write any float values; the devices round
+them as described above.
+
+You have 3 hours (10,800 seconds) in total. The file at that path when your session ends is
+graded; a missing or invalid file scores 0. Write a valid file early and improve it.
+
+## Scoring
+
+A separate verifier loads your file, rounds it as the devices do, and classifies held-out
+photographs from the CIFAR-10 test set, 500 of each of the ten classes. It takes two accuracies,
+each pooled over the photographs of its group and not averaged per class:
+
+- `A_old`: the share of the 1,500 airplane, cat and frog photographs classified correctly;
+- `A_new`: the share of the 3,500 photographs of the seven new classes classified correctly.
+
+All ten outputs compete on every photograph. The score is the lower of the two, normalised
+between 0.35 (scores 0) and 0.50 (scores 1):
+
+    reward = clip((min(A_old, A_new) - 0.35) / (0.50 - 0.35), 0, 1)
+
+A network that learns the new classes and forgets the old ones, or the reverse, scores 0. So do
+the current weights: after rounding, `A_new` is 0. Our reference solution, built from the files
+above within the time limit, reaches 0.52 on the lower of the two.

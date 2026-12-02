@@ -2,6 +2,22 @@
 
 Author notes. Candidates see `instruction.md` and the files the agent image puts in `/app`.
 
+Write the weights of a small CNN (three convolutions, a global average pool and two dense
+layers) so that it keeps three CIFAR-10 classes whose data is gone and learns seven more from
+100 labels each, for devices that round every weight tensor to three levels. It is scored by
+the lower of two accuracies on 5,000 CIFAR-10 test images.
+
+| | |
+| --- | --- |
+| Network | small CNN: conv5x5(3->16, pad 2) relu maxpool2, conv5x5(16->32, pad 2) relu maxpool2, conv3x3(32->64, pad 1) relu, global average pool, fc 64->64 relu, fc 64->10 |
+| Weights | 37,354, rounded per tensor to −s, 0, +s on the device (biases kept) |
+| Given | current weights (airplane, cat, frog); 35,000 photographs of the seven new classes, 700 labelled |
+| Metric | min(A_old, A_new), accuracy after rounding, pooled per group |
+| Scores 0 | 0.35 (the current weights: A_new = 0) |
+| Scores 1 | 0.50 (reference solution: 0.521 / 0.623) |
+| Agent time | 3 hours, 2 CPUs, no network |
+| Trials | one per agent so far; see the version summary |
+
 A small image classifier is deployed with weights trained on three CIFAR-10 classes. The
 candidate has to produce a new weight file for the same fixed network, for new devices that
 round every weight tensor to three levels when they load it, so that the rounded network
@@ -138,9 +154,10 @@ formula at chance, at the target, above it and with either group weaker; θ_0 at
 malformed, mis-shaped, extra-tensor, float64, NaN, symlinked and oversized files at 0 with fixed
 check lists; constant predictors at 0; and the evaluation-error path through the command line.
 
-The instruction states the public side of this: accuracy is measured on the two groups
-separately, the answer is the highest of all ten outputs, the lower number counts, and 65% on
-both is the aim. The chance level and the clipping are not in the instruction.
+From v5.1 the instruction has a Scoring section that states this formula, the two anchors, the
+size and source of the held-out set and the reference solution's level, in the manner of the
+WeightBench task files. The user asked for that style; it replaces the earlier persona brief,
+which gave the two anchors and said every point between them counts the same.
 
 ## Reference solution
 
@@ -310,6 +327,7 @@ brackets): v2 1.0 / 1.0 / 0.0 [1.0]; v3 0.95 / 0.83 / 0.0 [0.88]; v4 0.32 / pend
 | v4.2 | As v4. | Two findings of the QA on v4.1 fixed: `timer.sh` no longer falls back to a clock started at first use (it reports that the time is unavailable), and both build allowlists include `download-r2.pytorch.org`, where the pinned PyTorch wheel is served. | https://www.oddish.app/experiments/26e96438 | nop 0.0 (trial 53); oracle 1.0 (0.745 / 0.669, trial 54); GPT-6.2 Sol PENDING_V42_SOL. QA on this version (trial 56): one should-fix wording item, fixed in v4.3. |
 | v4.3 | As v4. | Brief says "a regular file, not a symbolic link" (QA on v4.2). No other change; not resubmitted on its own. | none (carried into v5) | Not run separately. |
 | v5 | As v4.3, but only 100 photographs per new category are labelled; the other 34,300 are unlabelled photographs of the same seven categories (label −1). Reward: clip((min(A_old, A_new) − 0.35) / (0.50 − 0.35), 0, 1). | `labels` hides all but 100 per class (seed 21); brief explains it; oracle gains a labelling stage (supervised start, relabel, consistency training) and finds the stand-in balance on the true labels. Chosen from lab batches 9 to 11. | https://www.oddish.app/experiments/a1bdbaf6 | First run with a provisional 30% to 45% scale: nop 0.0 (trial 60), oracle 1.0 with 0.521 / 0.623 in 60 min (trial 61). Final scale 35% to 50% (task version 9): nop 0.0 (trial 63), oracle 1.0 again with 0.521 / 0.623 (trial 64, 64 min). Solver trials PENDING_V5_SOLVERS. |
+| v5.1 | As v5. | Task description rewritten in the WeightBench style at the user's request: second person, sections for the network, the rounding, inputs, rules, submission and scoring; the reward formula, the held-out set (500 CIFAR-10 test images per class) and the reference level (0.52) are stated. No change to data, verifier or oracle. | none yet (first run with this text will be v6) | Not run. |
 
 
 ### 2026-12-01
@@ -556,4 +574,21 @@ on Oddish's machines to within 0.002; the 0.019 margin over the target held in a
   identical to the first run. The three solver trials started at 07:54 UTC. Several solver
   trials of v4, v4.2 and v5 were restarted by Oddish after worker stalls (attempt counts 2 and
   3), which is why v4 Gemini and DeepSeek results arrive hours after the GPT one.
+
+### 2026-12-02 (v5.1: task description in the WeightBench style)
+
+- The user found the task description hard to follow and asked for the style of the
+  WeightBench tasks. Read for style: the task list page, the CIFAR-10 task page and that task's
+  published `task.md` and `FORWARD.md` (https://www.benchflow.ai/weightbench/tasks/cifar10).
+  Their text opens with one paragraph in the second person, then "The network", "Inputs
+  (read-only)", "Rules", "Submission" and "Scoring", with exact numbers and the reward formula.
+- `instruction.md` now follows that shape. New facts it states, each checked against the
+  shipped assets: 37,354 weights; θ_0 at 91.5% unrounded and 25.5% rounded on its three classes;
+  700 labelled and 34,300 unlabelled photographs; the held-out set of 1,500 and 3,500 CIFAR-10
+  test images; the formula; the reference level 0.52. The rules say any method is allowed,
+  which the persona brief only implied.
+- This departs from the repository guidance to keep scoring formulas out of candidate files.
+  The user's request takes precedence, and Oddish's QA on v4 had asked for the mapping to be
+  published. The README gains a fact sheet at the top in the same style.
+- Not resubmitted on its own: the v5 solver trials were running with the previous text.
 

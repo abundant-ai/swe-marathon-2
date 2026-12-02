@@ -3,7 +3,7 @@ artifacts = ["/app/model.safetensors"]
 
 [task]
 name = "abundant/swe-m2_ai-research_weight-space-class-addition"
-description = "Produce weights for a small image classifier that is moving to devices with three-level weights, so that it recognises seven added categories from photographs of which only 100 per category are labelled, and still recognises the three original ones, whose data is gone."
+description = "Ten classes of 32 x 32 colour photos in a small CNN: keep three without their data, add seven from 100 labels each, with three-level weights."
 authors = [{ name = "QingyuanWuNothing", email = "qingyuanwu4work@gmail.com" }]
 
 [metadata]
