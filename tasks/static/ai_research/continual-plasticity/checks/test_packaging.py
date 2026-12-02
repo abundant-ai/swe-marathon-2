@@ -613,7 +613,7 @@ def refusal(root: Path, destination: Path, config: dict[str, object]) -> str:
 
 
 def test_packager_refuses_an_unusable_grader_configuration(
-    prepared_task: Path, tmp_path: Path
+    prepared_task: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A configuration the grader would reject, or that never fails anyone, stops the packager."""
     paths = task_paths(prepared_task)
@@ -654,6 +654,8 @@ def test_packager_refuses_an_unusable_grader_configuration(
         ("pass_system", "../reference"),
         ("namespaces", "sometimes"),
         ("devices", ["cuda:0", "cuda:0"]),
+        ("devices", ["gpu0"]),
+        ("devices", ["cuda:x"]),
     ):
         message = refusal(prepared_task, dist, {**good, field: value})
         assert "the grader refuses tests/private/config.json" in message, field
@@ -729,7 +731,9 @@ def test_packager_refuses_an_unusable_grader_configuration(
     assert "the grader refuses tests/private" in message and "class order" in message
     anchor.write_text(kept, encoding="utf-8")
 
-    # Without the grader's code there is nothing to check against.
+    # Without the grader's code there is nothing to check against, even when
+    # another tree's grader is importable from the search path.
+    monkeypatch.syspath_prepend(str(TASK_ROOT / "tests"))
     verifier = prepared_task / "tests" / "verifier"
     verifier.rename(verifier.with_name("verifier_away"))
     assert "cannot load the grader's" in refusal(prepared_task, dist, good)

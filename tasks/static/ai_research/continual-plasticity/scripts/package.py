@@ -360,7 +360,7 @@ def grader_modules(task_root: Path) -> tuple[ModuleType, ModuleType] | None:
         ``None`` when they are missing, fail to import, or lack a name the
         packager calls.
     """
-    tests = str(task_root / "tests")
+    package_dir = task_root / "tests" / "verifier"
     kept = {
         name: module
         for name, module in sys.modules.items()
@@ -368,17 +368,27 @@ def grader_modules(task_root: Path) -> tuple[ModuleType, ModuleType] | None:
     }
     for name in kept:
         del sys.modules[name]
-    sys.path.insert(0, tests)
     bytecode = sys.dont_write_bytecode
     sys.dont_write_bytecode = True
     try:
+        # The package is bound to this tree's directory by location, so a
+        # ``verifier`` elsewhere on ``sys.path`` can never stand in for it.
+        spec = importlib.util.spec_from_file_location(
+            "verifier",
+            package_dir / "__init__.py",
+            submodule_search_locations=[str(package_dir)],
+        )
+        if spec is None or spec.loader is None:
+            return None
+        package = importlib.util.module_from_spec(spec)
+        sys.modules["verifier"] = package
+        spec.loader.exec_module(package)
         config = importlib.import_module("verifier.config")
         scoring = importlib.import_module("verifier.scoring")
     except Exception:  # noqa: BLE001
         return None
     finally:
         sys.dont_write_bytecode = bytecode
-        sys.path.remove(tests)
         for name in [n for n in sys.modules if n.split(".")[0] == "verifier"]:
             del sys.modules[name]
         sys.modules.update(kept)

@@ -10,6 +10,7 @@ import dataclasses
 import importlib.util
 import json
 import math
+import re
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -106,6 +107,13 @@ def parse_config(record: Mapping[str, Any]) -> GradingConfig:
         raise EvaluationError(
             "config.json: devices must be a non-empty list of strings"
         )
+    for device in devices:
+        # The forms verifier.isolation.device_binding accepts.
+        if re.fullmatch(r"cpu|cuda(:[0-9]+)?", device) is None:
+            raise EvaluationError(
+                f"config.json: devices holds an unsupported device {device!r}; "
+                "use cpu, cuda or cuda:<index>"
+            )
     accelerators = [d for d in devices if d != "cpu"]
     if len(set(accelerators)) != len(accelerators):
         raise EvaluationError("config.json: an accelerator device is listed twice")

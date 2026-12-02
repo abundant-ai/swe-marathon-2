@@ -754,6 +754,9 @@ def test_config_validation() -> None:
             private_inputs.parse_config({**BASE_CONFIG, "namespaces": mode}).namespaces
             == mode
         )
+    for devices in (["cpu"], ["cuda"], ["cuda:0", "cuda:11"], ["cpu", "cpu"]):
+        parsed = private_inputs.parse_config({**BASE_CONFIG, "devices": devices})
+        assert list(parsed.devices) == devices
     for change in (
         {"seeds": []},
         {"seeds": [1, 1]},
@@ -764,6 +767,8 @@ def test_config_validation() -> None:
         {"pass_system": ""},
         {"late_start": -1},
         {"devices": ["cuda:0", "cuda:0"]},
+        {"devices": ["gpu0"]},
+        {"devices": ["cuda:"]},
         {"time_limit_seconds": 0},
         {"namespaces": "pid"},
         {"session_grace_seconds": -1},
