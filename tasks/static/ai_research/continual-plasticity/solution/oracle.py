@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -112,8 +113,9 @@ def run_jobs(jobs: list[Job], args: argparse.Namespace, progress: Path) -> None:
         args: Parsed options: app, data, increments and devices.
         progress: The progress log, appended to as each job ends.
     """
+    available = devices(args.devices)
     free: queue.Queue[str] = queue.Queue()
-    for device in devices(args.devices):
+    for device in available:
         free.put(device)
     lock = threading.Lock()
     logs = args.app / "dev" / "logs"
@@ -143,11 +145,9 @@ def run_jobs(jobs: list[Job], args: argparse.Namespace, progress: Path) -> None:
         finally:
             free.put(device)
 
-    threads = [threading.Thread(target=work, args=(job,)) for job in jobs]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
+    with ThreadPoolExecutor(max_workers=len(available)) as pool:
+        for outcome in [pool.submit(work, job) for job in jobs]:
+            outcome.result()
 
 
 def load(path: Path) -> dict[str, object] | None:
@@ -414,10 +414,10 @@ def write_report(args: argparse.Namespace, short_epochs: int) -> None:
         for s in seeds:
             _, single = paired_mean({s: ours[s]}, retrained)
             seconds = sum(i["seconds"] for i in ours[s]["increments"])
-            out.append(
-                f"| {s} | {mean(single[LATE_FROM:]):+.2f} | {mean(single):+.2f} "
-                f"| {seconds:.0f} |"
+            late_mean = (
+                f"{mean(single[LATE_FROM:]):+.2f}" if length > LATE_FROM else "n/a"
             )
+            out.append(f"| {s} | {late_mean} | {mean(single):+.2f} | {seconds:.0f} |")
         base_times = [
             sum(i["seconds"] for i in run["increments"])
             for s in seeds

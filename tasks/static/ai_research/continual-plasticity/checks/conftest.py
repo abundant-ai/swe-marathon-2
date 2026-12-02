@@ -29,6 +29,12 @@ FIXTURES = Path(__file__).resolve().parent / "learner_fixtures"
 sys.path.insert(0, str(RESOURCES))
 sys.dont_write_bytecode = True
 os.environ.setdefault("PYTHONDONTWRITEBYTECODE", "1")
+# A session and its learner process each start one compute thread per core
+# and take turns. Threads that spin while idle then starve the other process,
+# which makes runs many times slower on a busy machine. Two sleeping threads
+# each fit four cores. Learner processes inherit these settings.
+os.environ.setdefault("OMP_NUM_THREADS", "2")
+os.environ.setdefault("OMP_WAIT_POLICY", "passive")
 
 HAS_TORCH = importlib.util.find_spec("torch") is not None
 collect_ignore = (
@@ -202,6 +208,22 @@ def drive(tmp_path_factory: pytest.TempPathFactory) -> Drive:
         env: dict[str, str] | None = None,
         on_increment: Callable[[Any, dict[str, Any]], None] | None = None,
     ) -> Observed:
+        """Run one learner process to the end and gather what it left behind.
+
+        Args:
+            learner: ``module:factory`` reference of the learner.
+            spec: Problem to run.
+            arrays: Images of the problem.
+            seed: Seed of the run.
+            max_increments: Stop after this many increments.
+            time_limit: Seconds after which the session abandons the run.
+            env: Variables added to the learner process's environment;
+                ``CHECKS_LOG_DIR`` here replaces the fresh log directory.
+            on_increment: Called after each increment's state is recorded.
+
+        Returns:
+            The result or the ``LearnerError``, the states and the call log.
+        """
         log_dir = tmp_path_factory.mktemp("learner")
         process = session.LearnerProcess(
             learner=learner,
@@ -211,6 +233,7 @@ def drive(tmp_path_factory: pytest.TempPathFactory) -> Drive:
         states: list[dict[str, Any]] = []
 
         def record(item: Any, state: dict[str, Any]) -> None:
+            """Keep the increment's state dict, then call the check's own callback."""
             states.append(state)
             if on_increment is not None:
                 on_increment(item, state)

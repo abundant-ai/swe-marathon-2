@@ -338,6 +338,7 @@ def test_crop_offsets_cover_zero_to_eight_with_reflect_padding() -> None:
     ramp = torch.arange(3 * 32 * 32, dtype=torch.float32).view(3, 32, 32)
 
     def reflect(position: int) -> int:
+        """Return the source index shown at a position of the padded axis."""
         source = position - 4
         return -source if source < 0 else 62 - source if source > 31 else source
 

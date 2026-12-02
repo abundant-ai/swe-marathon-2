@@ -100,7 +100,7 @@ class FiringRateController:
             tuple(rate.clone() for rate in self.average_rates),
         )
 
-    def load(self, state: ControllerState) -> None:
+    def restore(self, state: ControllerState) -> None:
         """Overwrite the statistics in place.
 
         Args:

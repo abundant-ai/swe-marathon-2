@@ -122,7 +122,7 @@ class LoadBalancedLearner:
         checkpoint = self.best.checkpoint
         if self.config.early_stopping and checkpoint is not None:
             self.net.load_state_dict(checkpoint.weights)
-            self.controller.load(checkpoint.controller)
+            self.controller.restore(checkpoint.controller)
         self.folding.fold(self.controller.offsets)
 
     def _checkpoint(self) -> Checkpoint:

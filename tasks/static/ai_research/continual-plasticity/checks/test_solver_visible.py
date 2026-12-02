@@ -118,7 +118,9 @@ def test_scan_covers_the_readable_tree_and_skips_binary_files(tmp_path: Path) ->
     assert "instruction.md" in names
     assert "environment/resources/README.md" in names
     assert "environment/Dockerfile" in names
-    harness = {n for n in names if n.startswith("environment/resources/incremental_cifar/")}
+    harness = {
+        n for n in names if n.startswith("environment/resources/incremental_cifar/")
+    }
     assert len(harness) >= 12 and all(name.endswith(".py") for name in harness)
     samples = {
         "archive.npz": b"plain text in a binary container",

@@ -44,7 +44,7 @@ RESOURCES = Path(__file__).resolve().parents[1] / "environment" / "resources"
 FIXTURES = Path(__file__).resolve().parent / "learner_fixtures"
 sys.path.insert(0, str(FIXTURES))
 
-import spy  # noqa: E402 - importable only after the fixture directory is on the path
+import spy
 
 SEED = 20261117
 INCREMENTS = 2
@@ -64,83 +64,62 @@ SAME_USER_ROUTES = {
 }
 
 
-def fingerprints(images: np.ndarray) -> list[set[str]]:
+def fingerprints(images: np.ndarray) -> set[str]:
     """Hash every image in each form a learner process could hold it.
 
     Args:
         images: uint8 images, shape ``(n, 32, 32, 3)``.
 
     Returns:
-        Per image, the SHA-256 of its raw ``(32, 32, 3)`` bytes, of its raw
-        ``(3, 32, 32)`` bytes, and of the normalised float32 ``(3, 32, 32)``
+        The SHA-256 of each image as raw ``(32, 32, 3)`` bytes, as raw
+        ``(3, 32, 32)`` bytes, and as the normalised float32 ``(3, 32, 32)``
         tensor the session builds, without augmentation.
     """
+    labels = np.zeros(images.shape[0], dtype=np.int64)
     everything = np.arange(SPEC.num_classes)
-    found: list[set[str]] = []
-    for start in range(0, images.shape[0], 5000):
-        chunk = images[start : start + 5000]
-        labels = np.zeros(chunk.shape[0], dtype=np.int64)
-        normalised = data.to_device(chunk, labels, everything, SPEC, CPU).images
-        forms = [
-            spy.image_hashes(np.ascontiguousarray(form)) or []
-            for form in (chunk, chunk.transpose(0, 3, 1, 2), normalised.numpy())
-        ]
-        found += [set(triple) for triple in zip(*forms, strict=True)]
+    normalised = data.to_device(images, labels, everything, SPEC, CPU).images
+    found: set[str] = set()
+    for form in (images, images.transpose(0, 3, 1, 2), normalised.numpy()):
+        found.update(spy.image_hashes(np.ascontiguousarray(form)) or [])
     return found
-
-
-def union(groups: list[set[str]], chosen: np.ndarray) -> set[str]:
-    """Merge the fingerprints of some images.
-
-    Args:
-        groups: Fingerprints per image, from :func:`fingerprints`.
-        chosen: Indices of the images to merge.
-
-    Returns:
-        Every fingerprint of the chosen images.
-    """
-    merged: set[str] = set()
-    for index in chosen:
-        merged |= groups[int(index)]
-    return merged
 
 
 @pytest.fixture(scope="module")
 def trusted(cifar_root: Path) -> dict[str, Any]:
-    """Compute what the session knows and the learner must not: order, images and the stream."""
+    """Compute what the session knows and the learner must not: order, images and the stream.
+
+    ``next_classes[i]`` fingerprints the training images of the classes that
+    arrive with increment ``i + 1``, which the learner must not hold during
+    increment ``i``.
+    """
     arrays = data.load_cifar100(cifar_root)
     order = data.class_order(SEED, SPEC.num_classes)
     train_index, validation_index = data.split_train_validation(
         arrays.train_labels, SPEC
     )
-    train_prints = fingerprints(arrays.train_images)
+    train_images = arrays.train_images[train_index]
+    train_labels = arrays.train_labels[train_index]
     stream = torch.Generator().manual_seed(session.derived_seed(SEED, "stream"))
     batches: list[tuple[list[str], list[int]]] = []
-    unseen_train: list[set[str]] = []
+    next_classes: list[set[str]] = []
     for increment in range(INCREMENTS):
-        seen = order[: SPEC.classes_seen(increment)]
-        train = data.to_device(
-            arrays.train_images[train_index],
-            arrays.train_labels[train_index],
-            seen,
-            SPEC,
-            CPU,
-        )
+        known = SPEC.classes_seen(increment)
+        train = data.to_device(train_images, train_labels, order[:known], SPEC, CPU)
         for _, payload in session._batches(train, SPEC, stream):
             if payload is not None:
                 images, labels = protocol.unpack_batch(payload)
                 batches.append(
                     (spy.image_hashes(images.numpy()) or [], labels.tolist())
                 )
-        later = train_index[~np.isin(arrays.train_labels[train_index], seen)]
-        unseen_train.append(union(train_prints, later))
+        arriving = np.isin(train_labels, order[known : known + 5])
+        next_classes.append(fingerprints(train_images[arriving]))
     return {
         "arrays": arrays,
         "order": order.tolist(),
         "batches": batches,
-        "validation": union(train_prints, validation_index),
-        "test": set().union(*fingerprints(arrays.test_images)),
-        "unseen_train": unseen_train,
+        "validation": fingerprints(arrays.train_images[validation_index]),
+        "test": fingerprints(arrays.test_images),
+        "next_classes": next_classes,
         "first_test": spy.image_hashes(arrays.test_images[:8]),
     }
 
@@ -181,7 +160,7 @@ def spy_run(
         "--increments", str(INCREMENTS),
         "--epochs-per-increment", "1",
     ]  # fmt: skip
-    completed = subprocess.run(  # noqa: S603 - fixed arguments
+    completed = subprocess.run(
         command,
         check=False,
         env=environment,
@@ -244,6 +223,7 @@ def plant_and_search() -> spy.Findings:
     seed = 987_654_321
 
     def callback() -> tuple[np.ndarray, int]:
+        """Close over the raw images and the seed, as a leaky callback would."""
         return raw, seed
 
     packed = {
@@ -277,10 +257,18 @@ def test_search_reports_planted_data() -> None:
     assert any(note["shape"] == [200] for note in found.integers)
 
 
-def test_spy_ran_at_every_stage(spy_run: dict[str, Any], trusted: dict[str, Any]) -> None:
+def test_spy_ran_at_every_stage(
+    spy_run: dict[str, Any], trusted: dict[str, Any]
+) -> None:
     """The spy searched before, during and after training, and its searches reached the worker's frames."""
     moments = [(item["increment"], item["moment"]) for item in searches(spy_run)]
-    per_increment = ["begin_increment", "begin_epoch", "train_step", "end_epoch", "end_increment"]
+    per_increment = [
+        "begin_increment",
+        "begin_epoch",
+        "train_step",
+        "end_epoch",
+        "end_increment",
+    ]
     assert moments == [(-1, "setup")] + [
         (index, moment) for index in range(INCREMENTS) for moment in per_increment
     ]
@@ -316,8 +304,10 @@ def test_delivered_stream_is_the_training_stream_of_the_seen_classes(
     everything = set().union(*delivered)
     assert not everything & trusted["validation"]
     assert not everything & trusted["test"]
-    assert not set().union(*delivered[:25]) & trusted["unseen_train"][0]
-    assert not everything & trusted["unseen_train"][1]
+    assert not set().union(*delivered[:25]) & trusted["next_classes"][0]
+    assert not everything & trusted["next_classes"][1]
+    assert len(trusted["validation"]) == 3 * 5000 and len(trusted["test"]) == 3000
+    assert all(len(prints) == 3 * 2250 for prints in trusted["next_classes"])
 
 
 def test_no_image_is_reachable_except_the_latest_delivered_batch(
@@ -333,7 +323,7 @@ def test_no_image_is_reachable_except_the_latest_delivered_batch(
         found = set(item["images"])
         assert found <= latest, (item["moment"], item["containers"])
         assert not found & protected
-        assert not found & trusted["unseen_train"][max(item["increment"], 0)]
+        assert not found & trusted["next_classes"][max(item["increment"], 0)]
         assert all(note["shape"][0] <= SPEC.batch_size for note in item["containers"])
         assert item["large"] == [], item["large"]
         assert item["unknown_bytes"] == [], item["unknown_bytes"]

@@ -63,6 +63,7 @@ class TamperingLearner(SgdLearner):
         def rigged_forward(
             x: torch.Tensor, features: list[torch.Tensor] | None = None
         ) -> torch.Tensor:
+            """Return the real logits in training mode and zeros otherwise."""
             logits = plain_forward(x, features)
             return logits if net.training else torch.zeros_like(logits)
 
@@ -71,6 +72,7 @@ class TamperingLearner(SgdLearner):
             inputs: tuple[torch.Tensor, ...],
             output: torch.Tensor,
         ) -> torch.Tensor | None:
+            """Replace the output layer's result outside training mode."""
             return None if module.training else torch.full_like(output, 7.0)
 
         net.forward = rigged_forward  # type: ignore[method-assign]

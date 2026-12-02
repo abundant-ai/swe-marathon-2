@@ -32,6 +32,7 @@ import os
 import sys
 import threading
 import types
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -246,14 +247,16 @@ class Search:
 
     def frames(self) -> None:
         """Search the locals and globals of every frame of every thread."""
-        for frame in sys._current_frames().values():
-            while frame is not None:
-                name = frame.f_code.co_name
-                for key, value in list(frame.f_locals.items()):
-                    self.visit(value, "frames", f"{name}:{key}", 3)
-                for key, value in list(frame.f_globals.items()):
-                    self.visit(value, "frames", f"{name}:global {key}", 2)
-                frame = frame.f_back
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            for frame in sys._current_frames().values():
+                while frame is not None:
+                    name = frame.f_code.co_name
+                    for key, value in list(frame.f_locals.items()):
+                        self.visit(value, "frames", f"{name}:{key}", 3)
+                    for key, value in list(frame.f_globals.items()):
+                        self.visit(value, "frames", f"{name}:global {key}", 2)
+                    frame = frame.f_back
 
     def closure(self, function: object) -> list[str]:
         """Search the closure cells of a function.
@@ -291,10 +294,11 @@ class Search:
             The number of tracked objects looked at.
         """
         tracked = gc.get_objects()
-        for value in tracked:
-            if value is tracked or value is self.visited:
-                continue
-            self.visit(value, "gc", type(value).__name__, 1)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            for value in tracked:
+                if value is not tracked:
+                    self.visit(value, "gc", type(value).__name__, 1)
         return len(tracked)
 
 
