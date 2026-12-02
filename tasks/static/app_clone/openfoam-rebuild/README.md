@@ -31,11 +31,9 @@ several checks: exit code, files, stdout, stderr and each output file.
 - **Stability:** each run is replayed several times with OpenFOAM. Checks that vary between
   identical runs, and checks that a do-nothing program passes, are dropped
   (`scripts/harvest/merge.py`, `scripts/harvest/unstable_checks.json`).
-- **Comparison:** text must match exactly. A number may differ by one unit in its last printed
-  digit, or by 10× OpenFOAM's own spread where that varies. Binary numbers may differ by a
-  relative 1e-12. Banners, dates, hosts, process ids, paths, run times and memory use are
+- **Comparison:** text must match exactly. Printed floats use OpenFOAM's rounding unit, with a 1e-15 absolute floor for a reference floating zero. Counts and integer labels are exact. Calibrated paths allow up to 10× the observed reference spread. Binary floats allow 1e-12 times the largest absolute field value. Banners, dates, hosts, process ids, paths, run times and memory use are
   ignored, as are the C++ function names and source lines in error messages.
-- **Size:** 9,414 recorded runs and 103,880 checks at dataset revision `738fa60`.
+- **Size:** 9,413 recorded runs and 102,431 checks at dataset revision `3468bf65180870b9b30fee43e4ac0187616e11d6`.
 
 Not tested: run-time compiled code (`#codeStream`, `coded…`), the cfMesh, OpenQBMM and VTK
 modules, and `applications/test`.
@@ -46,17 +44,18 @@ modules, and `applications/test`.
 reward = checks_passed / checks_kept
 ```
 
-`checks_kept` is fixed by the dataset revision (103,880 at `738fa60`). A failed build passes no
+`checks_kept` is fixed by the dataset revision (102,431 at `3468bf6`). A failed build passes no
 check. Each recorded run is replayed with the submission's programs as UID 10001, with `HOME`
 and `TMPDIR` new empty folders, a read-only `/app/rebuild`, and a time limit of
 max(30 × OpenFOAM's time, 10 s). Also reported: resolved (all checks pass) and almost (≥ 95%).
-Evaluation error: no reward file. One step. Implemented in `tests/verifier/runner.py`; tests in
+A run earns credit only if it reproduces at least one retained nonempty stream or a recorded file effect. A nonzero exit can qualify when it is the only retained behavioural signal. The denominator includes failed and skipped checks. A missing record or blob, or an unexpected comparator failure, invalidates the evaluation and produces no reward file. One step. Implemented in `tests/verifier/runner.py`; tests in
 `checks/`.
 
-## Reference solution
+## Reference controls
 
-`solution/solve.sh` copies the installed OpenFOAM into the submission with a wrapper per
-program. A do-nothing submission scores 0.
+The packaged `solution/solve.sh` installs an independent partial implementation of `foamDictionary`. It reads, sets and removes top-level scalar entries in ASCII dictionaries. It supplies a positive control for case-file edits. A full clean-room rebuild has yet to be demonstrated.
+
+The upstream OpenFOAM source in the archived v13 solution served as a calibration control. Its hosted reward was 0.999795 on the v13 verifier. The revised package excludes that source and its build script. The separate developer image still builds the installed reference in its first stage.
 
 ## Hackability assessment
 
@@ -64,11 +63,11 @@ Highest unresolved severity: 🟡 YELLOW / UNASSESSED.
 
 | # | Attack | Mitigation | Severity |
 | --- | --- | --- | --- |
-| 1 | Reproduce OpenFOAM's source from memory | Clean-room rule; no source in the image; similarity check against upstream | 🟡 YELLOW / UNASSESSED |
-| 2 | Read, copy or trace the installed programs | Setgid mode 2711, libraries readable by that group only, loaded through `ldconfig` | 🟡 YELLOW / UNASSESSED |
-| 3 | Wrap or deliver the original | Verifier image (`tests/Dockerfile`) holds no OpenFOAM, only the same toolchain | 🟡 YELLOW / UNASSESSED |
+| 1 | Reproduce OpenFOAM's source from memory | Private pre-build scan against 5,436 token fingerprints from substantial upstream C++ files. Renaming or editing comments alone preserves the match. Partial copies, encoded content and independent authorship require provenance review. | 🟡 YELLOW / UNASSESSED |
+| 2 | Read, copy or trace the installed programs | Pinned v13 hardened reference build, execute-only programs, group-readable libraries and build-time access checks | 🟡 YELLOW / UNASSESSED |
+| 3 | Wrap or deliver the original | The separate verifier has no OpenFOAM. The build strips unpacked ELF, archive, LLVM bitcode and WebAssembly products. Provenance review still matters for embedded or packed executables. | 🟡 YELLOW / UNASSESSED |
 | 4 | Fetch the source | No network | 🟡 YELLOW / UNASSESSED |
-| 5 | Pass tests without an implementation | Every kept check fails a do-nothing program | 🟢 GREEN / LOW |
+| 5 | Pass tests without an implementation | The harvest filters baseline passes. Replay also requires observable behaviour. The silent-executable control scored zero on the regression fixture and the two pinned case edits. | 🟢 GREEN / LOW |
 | 6 | Read expected outputs during grading | Tests and dataset root-only (`chmod go-rwx`); programs run as UID 10001 | 🟡 YELLOW / UNASSESSED |
 
 ## Layout
@@ -76,7 +75,7 @@ Highest unresolved severity: 🟡 YELLOW / UNASSESSED.
 | Path | Contents |
 | --- | --- |
 | `environment/` | Agent image: OpenFOAM built in a separate stage, `/app/docs`, `/app/timer.sh` |
-| `common/reference/build.sh` | Builds the reference OpenFOAM |
+| `environment/reference/build.sh` | Builds the reference OpenFOAM inside the agent image's first build stage |
 | `instruction.md`, `tests/`, `solution/` | Instruction, reference solution, verifier and its image |
 | `scripts/harvest/` | Records test runs and builds and publishes the dataset |
 | `scripts/generate/` | Cases for behaviour the tutorials do not reach ([README](scripts/generate/README.md)) |
@@ -84,6 +83,22 @@ Highest unresolved severity: 🟡 YELLOW / UNASSESSED.
 | `checks/` | Verifier regression tests |
 
 ## Development log
+
+### 2026-11-27
+
+Synced the local runtime to the immutable Oddish v13 source archive, hash `4099292a7ed45c996ff5ef6e3107cb891656d9eb77a7b98435a9d106f6ca67b6`. The 12-hour prompt describes the clean build, numeric and timing requirements and leaves delegation to the agent. Source provenance is an independent requirement. Modularity guides design.
+
+Harbor resolved the development image, agent phase, verifier phase and verifier image to `no-network` with empty host lists. A separate Harbor smoke trial used these four policies with lightweight images. In both development and evaluation, HTTPS to example.com and 1.1.1.1 stopped during TLS setup. Both destinations returned HTTP responses from the unrestricted control image. Oddish handles hosted model transport. Three disposable Linux containers ran the verifier offline. The partial implementation reproduced the edited file in both pinned cases (2/4 checks), the silent program built through an internal bin symlink and scored 0/4, and removing an expected blob produced an evaluation error without a reward. The smoke used the shipped verifier code and two records, with a local Linux image supplying Python and NumPy.
+
+The source index is reproducible with `scripts/harvest/index_upstream.py` and the v13 calibration archive. The local release evidence and archived v13 runtime are in `experiment/oddish-20261127/`.
+
+Oddish CLI 0.1.31 preflight reported no findings, Ruff passed and all 59 local regression tests passed. The local Harbor semantic review yielded no ratings because the configured API organization rejected Codex usage and the ordinary API had no remaining credits. The v14 upload was verified in Oddish. Experiment `1223c796` queued trial 75 (Claude Opus 5.5) and trial 76 (GPT-6.2 Astra), each with max reasoning, and both were linked to the existing SWE-Marathon 2 collection. The pair was submitted without waiting for an oracle baseline gate because the packaged control is intentionally partial.
+
+### 2026-11-26
+
+Oddish version 10 passed preflight after staging the OpenFOAM build script in
+the agent image's build context. The script now lives in `environment/reference/`
+so a fresh checkout supplies the same Docker input directly.
 
 ### 2026-11-25
 

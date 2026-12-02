@@ -1,0 +1,94 @@
+{
+  "checklist": {
+    "digger": [
+      6,
+      "Tracked excavator in the front-left work area. Read the two tread assemblies, glazed cab, jointed boom, stick, hydraulic cylinders and toothed bucket reaching the cut. Credit recognizable connected parts and their fit."
+    ],
+    "tipper": [
+      5,
+      "Front-right haul truck with cab, running wheels, open tipping body and rear tailgate. Distinguish a real volumetric bed with walls from a solid block. Judge proportions and mounting."
+    ],
+    "crane": [
+      6,
+      "Mobile crane truck on the right, stabilized by deployed outriggers. The raised telescoping boom carries a beam on cable, hook and sling. Examine connections, clearance and load placement."
+    ],
+    "mixer": [
+      5,
+      "Rear-left concrete mixer truck. Recognizable truck chassis and cab, supported inclined drum, receiving hopper and discharge chute in a plausible assembly."
+    ],
+    "workers": [
+      20,
+      "Look for human scale, hard hats, high-visibility clothing and distinct jobs and poses tied to the work. In the people list identify each visible worker once, up to six. Positions, body style and occupation can differ from the reference."
+    ],
+    "structure": [
+      5,
+      "Partly built concrete frame with slab, columns, beams, unfinished deck, formwork and exposed reinforcing bars. Look for coherent connections, height differences and a legible incomplete construction stage."
+    ],
+    "terrain": [
+      5,
+      "Finite stand-alone site. Excavation has cut faces and a bottom below the surrounding grade, excavated spoil nearby and a distinct gravel haul road adjacent to the vehicles. Inspect relief from multiple directions."
+    ],
+    "finish": [
+      3,
+      "Daylight reveals soil, gravel, concrete, timber, steel, cab glazing and workwear. Assess how material response and scale help the illustration read from both a whole-site view and close up."
+    ],
+    "digger_pose": [
+      7,
+      "Compare digger and digger_81. The bucket lifts and curls clear of the excavation through the linked boom and stick, with sensible pivots and connections, while the tracks remain parked. Identical poses or only moving the entire digger earn zero for this item."
+    ],
+    "tipper_pose": [
+      7,
+      "Compare tipper and tipper_81. The open body rotates up relative to the chassis about its rear hinge, staying attached to the parked truck. Look for increased angle and lift at the forward end of the bed. Identical vehicles or a rigidly shifted whole truck earn zero for this item."
+    ],
+    "crane_pose": [
+      7,
+      "Compare mobile_crane and mobile_crane_81. The hook, sling and still-level load rise visibly together, with the lifting line remaining connected to the boom and the vehicle supported. A detached beam, a mere camera change or identical pose does not demonstrate the lift."
+    ],
+    "mixer_pose": [
+      7,
+      "Compare mixer and mixer_81. The rear discharge chute swings laterally away from its first position about its attachment below the hopper, with chassis and drum remaining in place. A whole-vehicle movement, recolor or identical pose gives no working-pose credit."
+    ],
+    "continuity": [
+      3,
+      "Compare front and front_81 and the corresponding machinery views. The same parked vehicles, people, partly built structure and terrain should remain in place. Judge object positions separately from changing machine working parts and the intended raised load. The presence of a second image alone does not establish an alternative pose."
+    ]
+  },
+  "dimensions": {
+    "prompt_adherence": "Coverage of the equipment, crew, partial building and shaped working terrain.",
+    "reference_fidelity": "Site identity, arrangement and characteristic visual relationships.",
+    "shape_and_proportion": "Silhouettes and relative dimensions, including machinery and people.",
+    "geometric_detail": "Modeled depth and part construction in the close views.",
+    "materials_and_texturing": "Distinction of exposed materials at site and equipment scales.",
+    "lighting_and_rendering": "Useful daylight, readable shading and visible forms.",
+    "composition_and_presentation": "Access, staging, grounding and legibility of the work areas.",
+    "technical_polish": "Technical and motion polish: connections and grounding in both working poses, sensible support and articulation, clean surfaces and stable vehicles."
+  },
+  "deductions": {
+    "box_fleet": [
+      0.15,
+      "Most of the four required vehicles are clearly absent or depicted as labeled boxes or block masses without distinctive working assemblies. A simplified but recognizable modeled machine is permissible."
+    ],
+    "unreadable": [
+      0.1,
+      "Most authored-light views are effectively black, white or so visually obscured that the site cannot be inspected. Local shadows alone are normal."
+    ],
+    "unassembled": [
+      0.1,
+      "Several substantial assemblies visibly float, intersect or lie detached in ways that make the equipment or building unusable as an illustration. Allow the suspended crane load and intentional construction openings."
+    ],
+    "flat_scene": [
+      0.0,
+      "The site is predominantly represented by flat pictures, cards or camera-facing cutouts instead of modeled equipment, building and terrain. Verify across opposite and neutral geometry views. Individual safety signs, markings, glazing and sheet materials are ordinary."
+    ]
+  },
+  "native_weights": {
+    "width": 2,
+    "depth": 2,
+    "centering": 1,
+    "grade": 1,
+    "packed": 2,
+    "editable": 2,
+    "pose_geometry": 4,
+    "opening_frame": 1
+  }
+}

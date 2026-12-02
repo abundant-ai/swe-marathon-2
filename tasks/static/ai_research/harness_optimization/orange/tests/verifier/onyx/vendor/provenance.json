@@ -1,0 +1,47 @@
+{
+  "revision": "d36685e273713975ee20299bbf1ab64165575b3c",
+  "functions": {
+    "extract_json_from_response": {
+      "path": "src/utils/json_extraction.py",
+      "line": 7,
+      "sha256": "7788ce9b3f78640e110be7bf8f4c5b6bed9fb449e3d80572cc89c3fbf2f505f7"
+    },
+    "_strip_dsid_references": {
+      "path": "src/utils/eval_utils.py",
+      "line": 235,
+      "sha256": "5c9de97564de7c64b0a58404511a034d5affdddf872beb49f67ee6bebb942eb2"
+    },
+    "strip_answer_citations": {
+      "path": "src/utils/eval_utils.py",
+      "line": 243,
+      "sha256": "7c4ab0d7ff8cc0943475dd9b4b0479e508ee11a65bd0c413009cf3966fabd583"
+    },
+    "validate_single_fact": {
+      "path": "src/utils/eval_utils.py",
+      "line": 521,
+      "sha256": "e1549ffead72ea053588311a31a4225a28729d7e7a271d0625e6240c28e52b29"
+    },
+    "dedupe_doc_ids": {
+      "path": "src/utils/eval_utils.py",
+      "line": 556,
+      "sha256": "cc88a79c5874d4d50271977ac327fb39d1b79658a488700dc5a0398094d15a03"
+    },
+    "evaluate_answer_correctness": {
+      "path": "src/scripts/answer_evaluation/metrics_based_eval.py",
+      "line": 74,
+      "sha256": "db71012db70159be21bac06f73831a5d22c1738c664bcb43023d010fdadd7fb7"
+    },
+    "score_answer": {
+      "path": "src/scripts/answer_evaluation/metrics_based_eval.py",
+      "line": 300,
+      "sha256": "cf23c8b873f038c8477998efbad2bb14a7b0e7247265712a0d7c931c26eac1a6"
+    },
+    "compute_stats_for_group": {
+      "path": "src/scripts/answer_evaluation/metrics_based_eval.py",
+      "line": 420,
+      "sha256": "9187218cd03b93e2111bb23cbf0648acd9937c2537db34635414555cefd63efc"
+    }
+  },
+  "prompts_sha256": "46a400be52ddead8605c5e0845e4e2c1e5fca1037a08e157eae5fd747f27aeab",
+  "scoring_sha256": "006807ab31af020be49ba836c1601e056eabf2c0902516198bccf9ef87b61213"
+}

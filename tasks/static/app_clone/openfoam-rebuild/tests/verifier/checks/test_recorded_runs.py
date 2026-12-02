@@ -5,19 +5,36 @@ from __future__ import annotations
 import os
 from concurrent.futures import ProcessPoolExecutor
 
+from .. import normalise as N
 from .. import recorded as R
 from ..contracts import CheckResult, Test, VerificationContext
 
-SLOWDOWN = 30  # the instruction allows about thirty times OpenFOAM's run time
-MIN_SECONDS = 10  # time to start any program
+SLOWDOWN = (
+    30  # a run may take thirty times as long as OpenFOAM's (stated in the instruction)
+)
+MIN_SECONDS = 10  # and at least ten seconds
 
 
 def time_limit(test: Test) -> float:
     return max(SLOWDOWN * test.seconds, MIN_SECONDS)
 
 
-def replay(test: Test, dataset: str, app: str, uid: int, gid: int, work: str):
-    """{check: (passed, first mismatch)} for the checks of one test that count."""
+def replay(
+    test: Test, dataset: str, app: str, uid: int | None, gid: int | None, work: str
+) -> dict[str, tuple[bool, str]]:
+    """Score the kept checks for a run that demonstrates recorded behaviour.
+
+    Args:
+        test: Record identifier, kept checks and numeric tolerances.
+        dataset: Trusted dataset root.
+        app: Submission root containing the built programs.
+        uid: Execution user, or None during local regression checks.
+        gid: Execution group for that user.
+        work: Parent for isolated case directories.
+
+    Returns:
+        Outcome and first mismatch per kept check. Infrastructure errors propagate.
+    """
     rec = R.Record.load(
         os.path.join(dataset, test.record), os.path.join(dataset, "files")
     )
@@ -36,19 +53,38 @@ def replay(test: Test, dataset: str, app: str, uid: int, gid: int, work: str):
     )
     try:
         res = R.check(run, test.tolerances, test.masked)
-    except (
-        Exception  # noqa: BLE001 - Handle failures at the task boundary.
-    ) as e:  # output the comparison cannot handle, e.g. a link where a file belongs
-        return {
-            n: (False, f"output could not be compared: {type(e).__name__}")
-            for n in test.checks
-        }
     finally:
         run.close()
+    # Silence, exit zero and an untouched case are reproducible without implementing a program.
+    # A matching diagnostic, a real file effect, or a nonzero-only contract can establish behaviour.
+    effects = set()
+    for name in ("stdout", "stderr"):
+        if N.normalise(getattr(rec, name)):
+            effects.add(name)
+    effects.update(
+        f"file {name}"
+        for name, digest in rec.output.items()
+        if digest and not digest.startswith("link:") and rec.input.get(name) != digest
+    )
+    if rec.removed or any(
+        name not in rec.input
+        or (
+            isinstance(value, str)
+            and value.startswith("link:")
+            and rec.input[name] != value
+        )
+        for name, value in rec.output.items()
+        if value is not None
+    ):
+        effects.add("files")
+    if rec.exit and not effects.intersection(test.checks):
+        effects.add("exit")
+    if not any(res[name].ok for name in effects.intersection(test.checks)):
+        return {
+            name: (False, "no recorded behaviour reproduced") for name in test.checks
+        }
     return {
         n: (res[n].ok, res[n].mismatches[0] if res[n].mismatches else "")
-        if n in res
-        else (False, "not produced")
         for n in test.checks
     }
 

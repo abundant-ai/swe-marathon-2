@@ -1,0 +1,178 @@
+[
+  {
+    "id": "take",
+    "frame": 101,
+    "eye": [
+      19,
+      -23,
+      14
+    ],
+    "target": [
+      5,
+      1,
+      2
+    ],
+    "width": 17
+  },
+  {
+    "id": "clear",
+    "frame": 125,
+    "eye": [
+      19,
+      -23,
+      14
+    ],
+    "target": [
+      5,
+      1,
+      2
+    ],
+    "width": 17
+  },
+  {
+    "id": "carry",
+    "frame": 149,
+    "eye": [
+      19,
+      -23,
+      14
+    ],
+    "target": [
+      5,
+      1,
+      2
+    ],
+    "width": 17
+  },
+  {
+    "id": "hover",
+    "frame": 173,
+    "eye": [
+      19,
+      -23,
+      14
+    ],
+    "target": [
+      5,
+      1,
+      2
+    ],
+    "width": 17
+  },
+  {
+    "id": "land",
+    "frame": 197,
+    "eye": [
+      19,
+      -23,
+      14
+    ],
+    "target": [
+      5,
+      1,
+      2
+    ],
+    "width": 17
+  },
+  {
+    "id": "release",
+    "frame": 221,
+    "eye": [
+      19,
+      -23,
+      14
+    ],
+    "target": [
+      5,
+      1,
+      2
+    ],
+    "width": 17
+  },
+  {
+    "id": "side",
+    "frame": 149,
+    "eye": [
+      7,
+      -16,
+      4.8
+    ],
+    "target": [
+      4.9,
+      0.6,
+      3.3
+    ],
+    "width": 8.7
+  },
+  {
+    "id": "reverse",
+    "frame": 197,
+    "eye": [
+      5.7,
+      2.6,
+      4.1
+    ],
+    "target": [
+      7.2,
+      -1.2,
+      0.66
+    ],
+    "width": 8.5
+  },
+  {
+    "id": "under",
+    "frame": 221,
+    "eye": [
+      6.9,
+      -3.3,
+      0.51
+    ],
+    "target": [
+      7.6,
+      -0.5,
+      -0.65
+    ],
+    "width": 3.55
+  },
+  {
+    "id": "joint",
+    "frame": 197,
+    "eye": [
+      10.9,
+      -4.7,
+      2.4
+    ],
+    "target": [
+      9.7,
+      -1.3,
+      0.67
+    ],
+    "width": 3.3
+  },
+  {
+    "id": "wide",
+    "frame": 221,
+    "eye": [
+      14,
+      -12,
+      6
+    ],
+    "target": [
+      7.3,
+      -1.3,
+      1.05
+    ],
+    "width": 8.25,
+    "revision": 2
+  },
+  {
+    "id": "lift_camera",
+    "frame": 149,
+    "camera": "Lift overview"
+  },
+  {
+    "id": "seat_camera",
+    "frame": 221,
+    "camera": "Seat detail"
+  }
+]

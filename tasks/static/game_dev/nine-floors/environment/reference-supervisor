@@ -1,0 +1,14 @@
+#!/bin/sh
+exec 9>/run/reference-supervisor.lock
+flock -n 9 || exit 0
+{ echo -900 > /proc/self/oom_score_adj; } 2>/dev/null
+cd /opt/reference/app || exit 1
+while :; do
+    env -i PATH=/usr/local/bin:/usr/bin:/bin LC_ALL=C.UTF-8 LANG=C.UTF-8 HOME=/opt/reference/data \
+        PYTHONPATH=/opt/reference/app PYTHONDONTWRITEBYTECODE=1 JAX_PLATFORMS=cpu JAX_ENABLE_X64=0 \
+        setsid -w setpriv --reuid keeper --regid keeper --clear-groups \
+        /usr/local/bin/python -m refgame.serve >/dev/null 2>&1 </dev/null &
+    server=$!
+    wait "$server" 2>/dev/null
+    sleep 2
+done

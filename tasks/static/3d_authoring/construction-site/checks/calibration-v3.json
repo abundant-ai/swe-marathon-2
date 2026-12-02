@@ -1,0 +1,994 @@
+{
+  "external_file_controls": {
+    "viewport": 0,
+    "hidden_empty": 0,
+    "visible": 1,
+    "shared": 1,
+    "nested": 1,
+    "nested_internal": 1,
+    "world": 1,
+    "hidden": 0,
+    "excluded": 0,
+    "frame81": 1,
+    "packed": 0,
+    "unused_slot": 0,
+    "geometry_nodes": 1,
+    "linked_material": 1,
+    "unused_linked_material": 0,
+    "two_files": 2,
+    "duplicate_path": 1,
+    "inactive_mix": 0
+  },
+  "isolated_blender": {
+    "viewport": {
+      "external_files": 0,
+      "native_packed": true,
+      "valid_rgb_views": 19,
+      "saved_frame": 12
+    },
+    "frame81": {
+      "external_files": 1,
+      "native_packed": false,
+      "valid_rgb_views": 19,
+      "saved_frame": 12
+    }
+  },
+  "visual_controls": {
+    "oracle": {
+      "reward": 1.0,
+      "trace_id": "01a21e5f6486c692d6bd2a232488c6d1",
+      "judge": "gpt-6-astra",
+      "version": "construction-site.visual.v3",
+      "transport": "codex-cli",
+      "stages": {
+        "blind": {
+          "transport": "codex-cli",
+          "requested_model": "gpt-6-astra",
+          "reasoning_effort": "low",
+          "system_sha256": "ae27c28bc3064efe94a8f733118806aa3ffead290870808b266aaec1d1655a83",
+          "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+          "stage_prompt_sha256": "ee7530101efa221f02a8fcf548c6ebd1582f590127e2620c330c5f4cdd5e5ea7",
+          "schema_sha256": "7a148f7387aaa500bab2d23841e825a5cc720519527a3f740082272dba9b9f18",
+          "ordered_inputs_sha256": "30dc4e53bf096b396e32fe861900bb32eff59753b50bb9b740bea02ea5dfe362",
+          "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+          "views_sha256": "5c878e6ea4fbfd281def52d8fcb44879c07452518c614f8d775df88e67573783"
+        },
+        "checklist": {
+          "transport": "codex-cli",
+          "requested_model": "gpt-6-astra",
+          "reasoning_effort": "low",
+          "system_sha256": "ae27c28bc3064efe94a8f733118806aa3ffead290870808b266aaec1d1655a83",
+          "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+          "stage_prompt_sha256": "7b58b0d62f6eecc750cca232d38d55bfe866fb15d3e96d6762b863be7fc3981b",
+          "schema_sha256": "383ac4b4c1f20d8a84230903288c8df1e2a70927d41c12545fef879acc2b395c",
+          "ordered_inputs_sha256": "8306c9a5e200a46275c36abfbf45854b8a2ec9d6683530efa2486096d0f5092e",
+          "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+          "views_sha256": "5c878e6ea4fbfd281def52d8fcb44879c07452518c614f8d775df88e67573783"
+        },
+        "deductions": {
+          "transport": "codex-cli",
+          "requested_model": "gpt-6-astra",
+          "reasoning_effort": "low",
+          "system_sha256": "ae27c28bc3064efe94a8f733118806aa3ffead290870808b266aaec1d1655a83",
+          "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+          "stage_prompt_sha256": "22e641c647090215823478138e6d7a2d6cf4421146f2c9e68930558b0642438f",
+          "schema_sha256": "710c20d7f11835ca9bda4a00031f36d29352470620f45d5dad277a9b06764987",
+          "ordered_inputs_sha256": "163862a60cafab255352d3cf7e4cd1f17207acc0941f8d67489da78353e0c753",
+          "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+          "views_sha256": "5c878e6ea4fbfd281def52d8fcb44879c07452518c614f8d775df88e67573783"
+        },
+        "dimensions": {
+          "transport": "codex-cli",
+          "requested_model": "gpt-6-astra",
+          "reasoning_effort": "low",
+          "system_sha256": "ae27c28bc3064efe94a8f733118806aa3ffead290870808b266aaec1d1655a83",
+          "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+          "stage_prompt_sha256": "3c770401c355346bf1ea8ff91039f79618acdc86e783fe45063269984ad306d0",
+          "schema_sha256": "5ce54de4fefd21fcd1608e9841dffcaeadbd7eb1933db994e438a337cc1eef0a",
+          "ordered_inputs_sha256": "af8f69354953ebee28a2fe78bfed9bf143e9018267e17c998a916ad20c2a97c4",
+          "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+          "views_sha256": "5c878e6ea4fbfd281def52d8fcb44879c07452518c614f8d775df88e67573783"
+        }
+      },
+      "effective_native_levels": {
+        "width": true,
+        "depth": true,
+        "centering": true,
+        "opening_frame": true,
+        "grade": true,
+        "packed": true,
+        "pose_geometry": 1.0,
+        "editable": 1.0
+      },
+      "effective_visual_levels": {
+        "digger": 1.0,
+        "tipper": 1.0,
+        "crane": 1.0,
+        "mixer": 1.0,
+        "workers": 1.0,
+        "structure": 1.0,
+        "terrain": 1.0,
+        "finish": 1.0,
+        "digger_pose": 1.0,
+        "tipper_pose": 1.0,
+        "crane_pose": 1.0,
+        "mixer_pose": 1.0,
+        "continuity": 1.0
+      },
+      "gates": [],
+      "identical_pose_overrides": [],
+      "stage_outputs": {
+        "blind": {
+          "front": "A brown construction plot contains four vehicles, scattered workers, a partly built structure, an excavation, stored materials and a curved grey road.",
+          "rear": "The reverse view reveals scaffolding, timber formwork, perimeter fencing, stacked lumber and the mixer behind the building.",
+          "plan": "The overhead view places the building centrally toward the rear, mixer left, excavator lower left, crane right and tipper on the curved road.",
+          "digger": "A yellow tracked excavator extends its toothed bucket over a rocky pit beside two workers, spoil heaps, pipes and barriers.",
+          "tipper": "A teal three-axle truck carries an empty, level orange tipping body beside a roadside worker and concrete barriers.",
+          "mobile_crane": "A yellow truck crane stands on extended outriggers, suspending a red beam beside the building with its raised telescopic boom.",
+          "mixer": "A red-cab mixer has a white drum with red bands, yellow hopper, rear ladder and a chute extending down toward the left foreground.",
+          "building_crew": "Concrete columns support a partial upper slab and exposed steel beams, with scaffolding, ladders, yellow guardrails and workers around the structure.",
+          "trench_road": "Two workers flank the excavator’s broad pit, separated from the adjacent road by striped barriers and stacked rust-coloured pipes.",
+          "crew_front_left": "The opposing views show an orange-vested excavator signaler and a yellow-hatted shovel worker, with the plan reader and rear building worker also visible.",
+          "crew_front_right": "The opposing views show a yellow-hatted crane signaler and roadside worker beside the crane and tipper, with the plan reader partly visible.",
+          "crew_rear_left": "The opposing views show the mixer, excavation workers, plan reader and an orange-vested worker beside the building’s rear column.",
+          "crew_rear_right": "The opposing views repeat the crane signaler and roadside worker around the lifting area, bringing the distinct visible site crew to six.",
+          "digger_81": "The excavator remains parked while its arm folds upward and lifts the bucket substantially higher above the pit.",
+          "tipper_81": "The truck remains parked while its orange body tilts upward behind the cab on an extended hydraulic ram, with no material visibly discharged.",
+          "mobile_crane_81": "The crane chassis and boom remain in place while the hook and suspended red beam rise above the upper slab.",
+          "mixer_81": "The mixer remains parked while its rear chute swings from the left foreground toward the right and the drum’s stripe orientation changes.",
+          "front_81": "The overall site stays arranged as before, with the excavator bucket raised, tipper body tilted and crane load lifted.",
+          "geometry": "The neutral-material view retains the vehicles, building frame, excavation, workers, fencing and supplies, though pale lighting makes fine details faint."
+        },
+        "checklist": {
+          "digger": {
+            "quarters": 4,
+            "view": "digger",
+            "reason": "Matches the reference with two tread assemblies, glazed cab, connected boom and stick, hydraulic cylinders and a toothed bucket reaching over the cut."
+          },
+          "tipper": {
+            "quarters": 4,
+            "view": "tipper",
+            "reason": "Teal cab, three-axle running gear and mounted orange bed match; the bed has a visible interior, sidewalls and rear tailgate."
+          },
+          "crane": {
+            "quarters": 4,
+            "view": "mobile_crane",
+            "reason": "Deployed outriggers support the truck; the telescoping boom connects through cable, hook and slings to the level red beam, matching the reference."
+          },
+          "mixer": {
+            "quarters": 4,
+            "view": "mixer",
+            "reason": "The inclined drum sits on a coherent truck chassis, with red cab, yellow receiving hopper, ladder and attached discharge chute matching the reference."
+          },
+          "workers": {
+            "quarters": 4,
+            "view": "crew_rear_left",
+            "reason": "Across the crew sheets, six distinct workers are visible: excavation signaler, shovel worker, plan reader, rear-column worker, crane signaler and roadside worker, with hard hats, high-visibility clothing and varied work poses."
+          },
+          "structure": {
+            "quarters": 4,
+            "view": "building_crew",
+            "reason": "Concrete columns, partial upper slab, exposed steel beams, timber formwork and projecting reinforcement form the same coherent unfinished structure as the reference."
+          },
+          "terrain": {
+            "quarters": 4,
+            "view": "trench_road",
+            "reason": "The bounded site has a visibly recessed excavation with sloping cut faces, a lower bottom, nearby spoil and a distinct grey haul road, matching the reference relief."
+          },
+          "finish": {
+            "quarters": 4,
+            "view": "front",
+            "reason": "Daylight, shadows and differentiated soil, road, concrete, timber, metal, glazing and workwear match the reference at site scale and in equipment close-ups."
+          },
+          "digger_pose": {
+            "quarters": 4,
+            "view": "digger_81",
+            "reason": "Relative to digger, the linked arm folds upward and the bucket lifts and curls clear of the pit while the cab and tracks remain parked."
+          },
+          "tipper_pose": {
+            "quarters": 4,
+            "view": "tipper_81",
+            "reason": "Relative to tipper, the bed's forward end rises around its rear hinge on an extended hydraulic ram; the bed remains attached and the truck stays parked."
+          },
+          "crane_pose": {
+            "quarters": 4,
+            "view": "mobile_crane_81",
+            "reason": "Relative to mobile_crane, the hook, slings and level beam rise together above the slab while the cable remains connected and the outriggers remain deployed."
+          },
+          "mixer_pose": {
+            "quarters": 4,
+            "view": "mixer_81",
+            "reason": "Relative to mixer, the chute swings from the left foreground toward the right around its attachment below the hopper, while the truck and drum assembly remain in place."
+          },
+          "continuity": {
+            "quarters": 4,
+            "view": "front_81",
+            "reason": "Comparison with front preserves vehicle bases, workers, structure and terrain while showing the raised excavator bucket, tipped truck bed and lifted crane load; close-ups confirm the chute change."
+          }
+        },
+        "deductions": {
+          "box_fleet": {
+            "present": false,
+            "view": "front",
+            "reason": "All four vehicles have recognizable modeled bodies and distinctive working assemblies."
+          },
+          "unreadable": {
+            "present": false,
+            "view": "building_crew",
+            "reason": "Lighting clearly reveals the equipment, structure, workers and surrounding site."
+          },
+          "unassembled": {
+            "present": false,
+            "view": "mobile_crane",
+            "reason": "Equipment and building assemblies appear connected; the suspended beam is intentional and matches the reference."
+          },
+          "flat_scene": {
+            "present": false,
+            "view": "geometry",
+            "reason": "Vehicles, building and terrain show modeled volume, consistent with the opposite views."
+          }
+        },
+        "dimensions": {
+          "prompt_adherence": {
+            "quarters": 4,
+            "view": "front",
+            "reason": "All four vehicles, partial building, excavation, shaped terrain and supplies match the reference; the crew sheets confirm six distinct workers."
+          },
+          "reference_fidelity": {
+            "quarters": 4,
+            "view": "plan",
+            "reason": "The building, mixer, excavator, crane and tipper retain the reference arrangement and spacing around the curved road."
+          },
+          "shape_and_proportion": {
+            "quarters": 4,
+            "view": "mobile_crane",
+            "reason": "Crane boom length, chassis proportions, wheel spacing and worker scale match the reference, as do the surrounding building and tipper."
+          },
+          "geometric_detail": {
+            "quarters": 4,
+            "view": "digger",
+            "reason": "Track links, rollers, hydraulic cylinders, pivot joints and bucket teeth reproduce the reference's modeled depth and component detail."
+          },
+          "materials_and_texturing": {
+            "quarters": 4,
+            "view": "mixer",
+            "reason": "Painted cab, striped drum, dark tires, metallic chute, concrete pad and stacked timber have the same distinct material appearance as the reference."
+          },
+          "lighting_and_rendering": {
+            "quarters": 4,
+            "view": "building_crew",
+            "reason": "Daylight and contact shadows match the reference, clearly separating columns, scaffolding, slab and exposed steel."
+          },
+          "composition_and_presentation": {
+            "quarters": 4,
+            "view": "front",
+            "reason": "The complete plot is clearly framed, with readable vehicle staging, road access and separated excavation and building work areas."
+          },
+          "technical_polish": {
+            "quarters": 4,
+            "view": "tipper_81",
+            "reason": "The raised bed stays connected to its extended ram and grounded chassis. Other working views also match the reference's lifted bucket, raised crane load and swung mixer chute without vehicle displacement."
+          }
+        }
+      },
+      "retrieved_spans": 5
+    },
+    "crew-6": {
+      "reward": 1.0,
+      "trace_id": "01a21e5f5878be42c9649c9d8026758b",
+      "judge": "gpt-6-astra",
+      "version": "construction-site.visual.v3",
+      "transport": "codex-cli",
+      "stages": {
+        "blind": {
+          "transport": "codex-cli",
+          "requested_model": "gpt-6-astra",
+          "reasoning_effort": "low",
+          "system_sha256": "ae27c28bc3064efe94a8f733118806aa3ffead290870808b266aaec1d1655a83",
+          "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+          "stage_prompt_sha256": "ee7530101efa221f02a8fcf548c6ebd1582f590127e2620c330c5f4cdd5e5ea7",
+          "schema_sha256": "7a148f7387aaa500bab2d23841e825a5cc720519527a3f740082272dba9b9f18",
+          "ordered_inputs_sha256": "05e8e554e2e8f8416e0c2a97f46976d851b6be8f0ddaf76ddc544e6480cd486f",
+          "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+          "views_sha256": "5c878e6ea4fbfd281def52d8fcb44879c07452518c614f8d775df88e67573783"
+        },
+        "checklist": {
+          "transport": "codex-cli",
+          "requested_model": "gpt-6-astra",
+          "reasoning_effort": "low",
+          "system_sha256": "ae27c28bc3064efe94a8f733118806aa3ffead290870808b266aaec1d1655a83",
+          "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+          "stage_prompt_sha256": "87fb7486a8617c64906ed44052c64276cb305052e0e01853580aec5f8562a7a0",
+          "schema_sha256": "383ac4b4c1f20d8a84230903288c8df1e2a70927d41c12545fef879acc2b395c",
+          "ordered_inputs_sha256": "c95effbde8a920a40e07cc72f83e2c1cf0a02288d2719d0d64cba1a281befa52",
+          "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+          "views_sha256": "5c878e6ea4fbfd281def52d8fcb44879c07452518c614f8d775df88e67573783"
+        },
+        "deductions": {
+          "transport": "codex-cli",
+          "requested_model": "gpt-6-astra",
+          "reasoning_effort": "low",
+          "system_sha256": "ae27c28bc3064efe94a8f733118806aa3ffead290870808b266aaec1d1655a83",
+          "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+          "stage_prompt_sha256": "59fb97783ea7f19fd55ef211ebdf065e32ba9de939def2e474992b649db61282",
+          "schema_sha256": "710c20d7f11835ca9bda4a00031f36d29352470620f45d5dad277a9b06764987",
+          "ordered_inputs_sha256": "cead9e2bff8153bd7e6b687dc6758a9164ea50123f1ee26e25c64cd82e087464",
+          "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+          "views_sha256": "5c878e6ea4fbfd281def52d8fcb44879c07452518c614f8d775df88e67573783"
+        },
+        "dimensions": {
+          "transport": "codex-cli",
+          "requested_model": "gpt-6-astra",
+          "reasoning_effort": "low",
+          "system_sha256": "ae27c28bc3064efe94a8f733118806aa3ffead290870808b266aaec1d1655a83",
+          "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+          "stage_prompt_sha256": "c42c3cd1c4f264805adafe5dd3f2c356e9f7ff529647c3eb6f8b8cabd0106154",
+          "schema_sha256": "5ce54de4fefd21fcd1608e9841dffcaeadbd7eb1933db994e438a337cc1eef0a",
+          "ordered_inputs_sha256": "0dc5df86e30260003edd5600ff23206a41be4315d3fbcdc0eebde731b70193ca",
+          "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+          "views_sha256": "5c878e6ea4fbfd281def52d8fcb44879c07452518c614f8d775df88e67573783"
+        }
+      },
+      "effective_native_levels": {
+        "width": true,
+        "depth": true,
+        "centering": true,
+        "opening_frame": true,
+        "grade": true,
+        "packed": true,
+        "pose_geometry": 1.0,
+        "editable": 1.0
+      },
+      "effective_visual_levels": {
+        "digger": 1.0,
+        "tipper": 1.0,
+        "crane": 1.0,
+        "mixer": 1.0,
+        "workers": 1.0,
+        "structure": 1.0,
+        "terrain": 1.0,
+        "finish": 1.0,
+        "digger_pose": 1.0,
+        "tipper_pose": 1.0,
+        "crane_pose": 1.0,
+        "mixer_pose": 1.0,
+        "continuity": 1.0
+      },
+      "gates": [],
+      "identical_pose_overrides": [],
+      "stage_outputs": {
+        "blind": {
+          "front": "A brown construction plot contains four vehicles, a partly built structure, scattered workers, excavation, stored materials and a curving gray road.",
+          "rear": "The reverse view shows the scaffolded structure, red mixer, yellow excavator and crane, orange tipper bed, perimeter fencing and material stacks.",
+          "plan": "The overhead view places the excavation left of the curved road, the building behind it, the mixer at upper left and six distinct workers across the site.",
+          "digger": "A yellow tracked excavator extends its toothed bucket over a rocky pit beside two workers, stacked brown pipes, striped barricades and concrete barriers.",
+          "tipper": "A teal three-axle truck carries an empty, level orange tipping bed beside concrete barriers and a worker, with the crane behind.",
+          "mobile_crane": "A yellow mobile crane stands on extended outriggers, suspending a red beam beside the building while a nearby worker raises an arm.",
+          "mixer": "A red mixer truck has a white drum with red bands, yellow hopper, rear ladder and chute angled toward the lower left, near two workers and stored materials.",
+          "building_crew": "Concrete columns support dark steel framing and a partial upper slab with yellow guardrails, surrounded by scaffolding, timber supports, ladders and the suspended red beam.",
+          "trench_road": "Two workers stand beside the excavator’s rocky pit, with bundled brown pipes and striped barricades separating the excavation from the road.",
+          "crew_front_left": "Opposing views show the same two excavation workers, one raising an arm and one holding a shovel, with the mixer’s clipboard-holding worker farther back.",
+          "crew_front_right": "Opposing views show a worker beside the front concrete barriers and a signaling worker near the crane, with the level-bed tipper between their positions.",
+          "crew_rear_left": "Opposing views show a clipboard-holding worker beside the mixer and another partly obscured by lumber stacks, while the excavation workers reappear in the overlapping area.",
+          "crew_rear_right": "Opposing views repeat the crane signaler and roadside worker around the crane’s deployed outriggers and the tipper’s empty orange bed.",
+          "digger_81": "The excavator stays parked while its articulated arm folds upward and lifts the bucket noticeably higher above the pit.",
+          "tipper_81": "The truck stays parked while an extended hydraulic ram raises the front of its orange bed into a steep dumping angle.",
+          "mobile_crane_81": "The crane remains on its outriggers with the same boom angle, but its hook and suspended red beam rise above the upper slab.",
+          "mixer_81": "The mixer stays parked while its rear discharge chute swings from the lower-left side toward the lower right.",
+          "front_81": "The overall site remains arranged as before, with the excavator bucket lifted, the tipper bed raised and the crane’s beam hoisted higher.",
+          "geometry": "The pale neutral-material view reveals the raised site base, four vehicles, framed building, excavation, fencing, barriers, material stacks and small worker figures."
+        },
+        "checklist": {
+          "digger": {
+            "quarters": 4,
+            "view": "digger",
+            "reason": "Twin tracks, glazed cab, articulated boom and stick, hydraulic cylinders and toothed bucket form a connected assembly reaching into the cut."
+          },
+          "tipper": {
+            "quarters": 4,
+            "view": "tipper",
+            "reason": "Three-axle chassis supports a proportionate cab and hollow orange bed with sidewalls and rear tailgate, matching the reference."
+          },
+          "crane": {
+            "quarters": 4,
+            "view": "mobile_crane",
+            "reason": "Deployed outriggers support the truck; the telescoping boom, cable, hook and triangular sling connect coherently to the suspended level beam."
+          },
+          "mixer": {
+            "quarters": 4,
+            "view": "mixer",
+            "reason": "The inclined drum sits on a supporting truck frame, with a red cab, yellow receiving hopper and connected rear discharge chute."
+          },
+          "workers": {
+            "quarters": 4,
+            "view": "plan",
+            "reason": "Six distinct workers are confirmed across the crew sheets: two at the excavation, two around the mixer and lumber, a crane signaler and a roadside worker. Hard hats, high-visibility clothing and varied working poses are visible."
+          },
+          "structure": {
+            "quarters": 4,
+            "view": "building_crew",
+            "reason": "Concrete columns, connected steel beams, partial elevated slab, exposed reinforcing bars, timber formwork, scaffolding and ladders clearly convey unfinished construction."
+          },
+          "terrain": {
+            "quarters": 4,
+            "view": "trench_road",
+            "reason": "The finite raised plot contains a recessed excavation with sloping cut faces, a visible bottom, adjacent spoil and a distinct gray haul road matching the reference."
+          },
+          "finish": {
+            "quarters": 4,
+            "view": "front",
+            "reason": "Daylight and consistent shadows reveal textured soil, gray road and concrete, timber stacks, steel equipment, tinted glazing and contrasting workwear."
+          },
+          "digger_pose": {
+            "quarters": 4,
+            "view": "digger_81",
+            "reason": "Relative to digger, the linked arm folds upward and the bucket lifts and curls clear of the pit while the cab and tracks remain parked."
+          },
+          "tipper_pose": {
+            "quarters": 4,
+            "view": "tipper_81",
+            "reason": "The bed's forward end rises into a steep dumping angle around its rear hinge, supported by an extended hydraulic ram above the stationary chassis."
+          },
+          "crane_pose": {
+            "quarters": 4,
+            "view": "mobile_crane_81",
+            "reason": "The hook, sling and level red beam rise together above the deck; the cable stays connected and the boom, chassis and outriggers retain their positions."
+          },
+          "mixer_pose": {
+            "quarters": 4,
+            "view": "mixer_81",
+            "reason": "The discharge chute swings from lower left to lower right about its attachment below the hopper while the drum and truck remain stationary."
+          },
+          "continuity": {
+            "quarters": 4,
+            "view": "front_81",
+            "reason": "Comparison with front preserves vehicle bases, worker locations, building, materials and terrain while the bucket, tipping bed and suspended beam change working positions."
+          }
+        },
+        "deductions": {
+          "box_fleet": {
+            "present": false,
+            "view": "front",
+            "reason": "All four vehicles have recognizable modeled working assemblies."
+          },
+          "unreadable": {
+            "present": false,
+            "view": "rear",
+            "reason": "Lighting permits clear inspection of the site, equipment and materials."
+          },
+          "unassembled": {
+            "present": false,
+            "view": "building_crew",
+            "reason": "The building and equipment are coherently assembled; the suspended beam and construction openings are intentional."
+          },
+          "flat_scene": {
+            "present": false,
+            "view": "geometry",
+            "reason": "Equipment, building and terrain show modeled volume, consistent with the opposite views."
+          }
+        },
+        "dimensions": {
+          "prompt_adherence": {
+            "quarters": 4,
+            "view": "plan",
+            "reason": "Four distinct machines, six workers, the partial building, excavation, material storage and curved access road are present."
+          },
+          "reference_fidelity": {
+            "quarters": 4,
+            "view": "front",
+            "reason": "The building, vehicles, pit, road and perimeter features preserve the reference arrangement; relocated workers retain the site’s activity."
+          },
+          "shape_and_proportion": {
+            "quarters": 4,
+            "view": "tipper",
+            "reason": "Cab, three-axle chassis, orange bed and nearby worker match the reference silhouettes and relative scale."
+          },
+          "geometric_detail": {
+            "quarters": 4,
+            "view": "digger",
+            "reason": "Individual track segments, rollers, hydraulic cylinders, arm pivots and bucket teeth reproduce the reference’s modeled detail."
+          },
+          "materials_and_texturing": {
+            "quarters": 4,
+            "view": "mixer",
+            "reason": "Painted bodywork, striped drum, rubber tires, concrete pipes, timber stacks and textured soil remain clearly differentiated."
+          },
+          "lighting_and_rendering": {
+            "quarters": 4,
+            "view": "building_crew",
+            "reason": "Consistent daylight and soft shadows reveal the columns, scaffold, slab and recessed interior as clearly as the reference."
+          },
+          "composition_and_presentation": {
+            "quarters": 4,
+            "view": "front",
+            "reason": "The complete plot is legibly framed, with clear road access, distinct work areas and well-separated machinery."
+          },
+          "technical_polish": {
+            "quarters": 4,
+            "view": "front_81",
+            "reason": "Vehicles remain grounded while the excavator lifts, tipper bed tilts and crane load rises; close working views also show supported hydraulics and the mixer chute’s changed angle."
+          }
+        }
+      },
+      "retrieved_spans": 5
+    },
+    "crew-3": {
+      "reward": 0.9542151162790697,
+      "trace_id": "01a21e5f58784b7ef5981e3d5ad94eef",
+      "judge": "gpt-6-astra",
+      "version": "construction-site.visual.v3",
+      "transport": "codex-cli",
+      "stages": {
+        "blind": {
+          "transport": "codex-cli",
+          "requested_model": "gpt-6-astra",
+          "reasoning_effort": "low",
+          "system_sha256": "ae27c28bc3064efe94a8f733118806aa3ffead290870808b266aaec1d1655a83",
+          "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+          "stage_prompt_sha256": "ee7530101efa221f02a8fcf548c6ebd1582f590127e2620c330c5f4cdd5e5ea7",
+          "schema_sha256": "7a148f7387aaa500bab2d23841e825a5cc720519527a3f740082272dba9b9f18",
+          "ordered_inputs_sha256": "e37deaa7c2e0a379895bf8e70e2baa604be1737b12563cd3452a5135f7f4ec83",
+          "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+          "views_sha256": "5c878e6ea4fbfd281def52d8fcb44879c07452518c614f8d775df88e67573783"
+        },
+        "checklist": {
+          "transport": "codex-cli",
+          "requested_model": "gpt-6-astra",
+          "reasoning_effort": "low",
+          "system_sha256": "ae27c28bc3064efe94a8f733118806aa3ffead290870808b266aaec1d1655a83",
+          "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+          "stage_prompt_sha256": "e0787261f5099b96ecc9be320fb1b54958475658ef9ad29a92f5211b8bdf9724",
+          "schema_sha256": "383ac4b4c1f20d8a84230903288c8df1e2a70927d41c12545fef879acc2b395c",
+          "ordered_inputs_sha256": "91d92105626bd098282c5f154fd6d5d8a2fbbcc5a8853e8bcee652cd962f01b0",
+          "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+          "views_sha256": "5c878e6ea4fbfd281def52d8fcb44879c07452518c614f8d775df88e67573783"
+        },
+        "deductions": {
+          "transport": "codex-cli",
+          "requested_model": "gpt-6-astra",
+          "reasoning_effort": "low",
+          "system_sha256": "ae27c28bc3064efe94a8f733118806aa3ffead290870808b266aaec1d1655a83",
+          "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+          "stage_prompt_sha256": "190241427e94e4ab5ca89aeedf4065e68609cdac22cfefab6a3bb7d4554db6c9",
+          "schema_sha256": "710c20d7f11835ca9bda4a00031f36d29352470620f45d5dad277a9b06764987",
+          "ordered_inputs_sha256": "1839512675c01e9bef7b35a002721b8e31e648ddbdb9b5f66b191980b39f9efe",
+          "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+          "views_sha256": "5c878e6ea4fbfd281def52d8fcb44879c07452518c614f8d775df88e67573783"
+        },
+        "dimensions": {
+          "transport": "codex-cli",
+          "requested_model": "gpt-6-astra",
+          "reasoning_effort": "low",
+          "system_sha256": "ae27c28bc3064efe94a8f733118806aa3ffead290870808b266aaec1d1655a83",
+          "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+          "stage_prompt_sha256": "2657290c693b3037a66ca8cbb5dc8a67cd8209b7b3457d3b6be9241d9c146742",
+          "schema_sha256": "5ce54de4fefd21fcd1608e9841dffcaeadbd7eb1933db994e438a337cc1eef0a",
+          "ordered_inputs_sha256": "fb241659f7a2b7bfcca403ea5f2166ad6c7dd9594ba766899987a33b1d43df73",
+          "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+          "views_sha256": "5c878e6ea4fbfd281def52d8fcb44879c07452518c614f8d775df88e67573783"
+        }
+      },
+      "effective_native_levels": {
+        "width": true,
+        "depth": true,
+        "centering": true,
+        "opening_frame": true,
+        "grade": true,
+        "packed": true,
+        "pose_geometry": 1.0,
+        "editable": 1.0
+      },
+      "effective_visual_levels": {
+        "digger": 1.0,
+        "tipper": 1.0,
+        "crane": 1.0,
+        "mixer": 1.0,
+        "workers": 0.5,
+        "structure": 1.0,
+        "terrain": 1.0,
+        "finish": 1.0,
+        "digger_pose": 1.0,
+        "tipper_pose": 1.0,
+        "crane_pose": 1.0,
+        "mixer_pose": 1.0,
+        "continuity": 1.0
+      },
+      "gates": [],
+      "identical_pose_overrides": [],
+      "stage_outputs": {
+        "blind": {
+          "front": "A brown construction plot contains four vehicles, a partly built structure, three workers, a curved road, excavation, fencing and stored materials.",
+          "rear": "The opposite view shows the scaffolded structure, mixer, crane, tipper and excavator surrounded by timber stacks, pipes, barriers and soil piles.",
+          "plan": "The overhead view places the building between the mixer and crane, with the excavator beside a pit and the tipper on the curved road.",
+          "digger": "A yellow tracked excavator extends its toothed bucket over a rocky pit beside two workers, stacked rods, striped barricades and concrete barriers.",
+          "tipper": "A teal three-axle truck carries an empty orange bed resting flat on its chassis beside the crane and concrete road barriers.",
+          "mobile_crane": "A yellow mobile crane stands on extended outriggers, suspending a red beam beside the building with cables from its raised telescopic boom.",
+          "mixer": "A red mixer truck has a white drum with red bands, yellow hopper, rear ladder and extended discharge chute, with one worker nearby.",
+          "building_crew": "Concrete columns support blue steel framing and a partial upper slab with yellow guardrails, scaffolding, ladders and timber formwork, with no workers visible on the structure.",
+          "trench_road": "Two workers stand beside the excavator’s rocky pit, stacked rust-colored rods and striped barricades separating the excavation from the road.",
+          "crew_front_left": "The paired views show two distinct workers at the excavation and a third holding a pale sheet beside the mixer.",
+          "crew_front_right": "The paired road views show the empty tipper and stabilized crane beside the building, with no additional workers visible.",
+          "crew_rear_left": "The overlapping views repeat the mixer-side worker and two excavation workers, yielding three distinct people across the site.",
+          "crew_rear_right": "The opposite road views show the crane’s outriggers, suspended beam, tipper, fencing and building frame, with no additional workers visible.",
+          "digger_81": "The excavator remains parked while its articulated arm folds upward and lifts the bucket higher above the pit.",
+          "tipper_81": "The truck remains parked while a visible hydraulic ram raises the front of its orange bed into a tipping position.",
+          "mobile_crane_81": "The crane remains stabilized in place while its shortened hanging cables lift the red beam above the upper slab.",
+          "mixer_81": "The mixer remains parked while its rear discharge chute swings sideways from its earlier rearward position.",
+          "front_81": "The overall site retains its layout while the excavator bucket, tipper bed and suspended crane beam are raised.",
+          "geometry": "The neutral white view reveals the raised plot, four modeled vehicles, framed building, excavation, workers, fencing and scattered site accessories."
+        },
+        "checklist": {
+          "digger": {
+            "quarters": 4,
+            "view": "digger",
+            "reason": "Twin tracks, glazed cab, articulated boom and stick, hydraulic cylinders and toothed bucket match the reference assembly over the cut."
+          },
+          "tipper": {
+            "quarters": 4,
+            "view": "tipper",
+            "reason": "Three-axle chassis supports a proportionate cab and genuinely open orange bed with side walls and rear tailgate."
+          },
+          "crane": {
+            "quarters": 4,
+            "view": "mobile_crane",
+            "reason": "Deployed outriggers support the truck; telescoping boom, hanging cable, hook and sling connect coherently to the suspended beam."
+          },
+          "mixer": {
+            "quarters": 4,
+            "view": "mixer",
+            "reason": "Inclined drum, supporting frame, hopper, ladder and discharge chute form a complete assembly on the truck chassis."
+          },
+          "workers": {
+            "quarters": 2,
+            "view": "crew_front_left",
+            "reason": "Across the overlapping crew views, only three distinct workers appear: two beside the excavation and one beside the mixer. Their helmets, high-visibility clothing and work poses read clearly, but the required six are not present."
+          },
+          "structure": {
+            "quarters": 4,
+            "view": "building_crew",
+            "reason": "Concrete columns, partial slab, exposed steel beams, reinforcing bars, timber formwork and scaffolding match the coherent unfinished frame."
+          },
+          "terrain": {
+            "quarters": 4,
+            "view": "trench_road",
+            "reason": "The bounded raised plot contains a recessed excavation with sloping cut faces, rocky bottom, nearby spoil and a distinct adjacent haul road."
+          },
+          "finish": {
+            "quarters": 4,
+            "view": "front",
+            "reason": "Daylight and consistent material treatment distinguish earth, road, concrete, timber, metal and glazing at site and equipment scales."
+          },
+          "digger_pose": {
+            "quarters": 4,
+            "view": "digger_81",
+            "reason": "Compared with digger, the linked arm folds upward and lifts the curled bucket clear of the cut while the tracks remain fixed."
+          },
+          "tipper_pose": {
+            "quarters": 4,
+            "view": "tipper_81",
+            "reason": "Compared with tipper, the bed's forward end rises on an extended hydraulic ram while its rear hinge stays attached to the parked chassis."
+          },
+          "crane_pose": {
+            "quarters": 4,
+            "view": "mobile_crane_81",
+            "reason": "Compared with mobile_crane, the shortened hanging line raises the connected hook, sling and level beam above the slab; the stabilized truck remains fixed."
+          },
+          "mixer_pose": {
+            "quarters": 4,
+            "view": "mixer_81",
+            "reason": "Compared with mixer, the chute swings sideways about its attachment below the hopper while the drum and chassis remain stationary."
+          },
+          "continuity": {
+            "quarters": 4,
+            "view": "front_81",
+            "reason": "The vehicles, three workers, structure and terrain retain their positions between frames; changes are confined to the articulated working parts and raised load."
+          }
+        },
+        "deductions": {
+          "box_fleet": {
+            "present": false,
+            "view": "front",
+            "reason": "All four vehicles are recognizable modeled machines with distinctive working assemblies."
+          },
+          "unreadable": {
+            "present": false,
+            "view": "rear",
+            "reason": "The site, equipment and building are clearly visible under the authored lighting."
+          },
+          "unassembled": {
+            "present": false,
+            "view": "building_crew",
+            "reason": "The building and crane assemblies are coherent; the suspended beam and construction openings are intentional."
+          },
+          "flat_scene": {
+            "present": false,
+            "view": "geometry",
+            "reason": "The neutral view shows dimensional vehicles, building framing and terrain consistent with the opposite views."
+          }
+        },
+        "dimensions": {
+          "prompt_adherence": {
+            "quarters": 3,
+            "view": "crew_rear_left",
+            "reason": "All four machines, the partial building and shaped terrain are present, but the overlapping crew views show only three distinct workers versus six in the reference."
+          },
+          "reference_fidelity": {
+            "quarters": 3,
+            "view": "crew_front_right",
+            "reason": "Equipment placement, road and building closely match; the reference's crane-side and road-side workers are absent across the corresponding crew views, reducing the staffed work relationships."
+          },
+          "shape_and_proportion": {
+            "quarters": 4,
+            "view": "front",
+            "reason": "Vehicle silhouettes, building dimensions, terrain relief and the remaining workers' scale match the reference."
+          },
+          "geometric_detail": {
+            "quarters": 4,
+            "view": "digger",
+            "reason": "Track segments, rollers, hydraulic cylinders, pivot joints and bucket teeth retain the reference's modeled depth and construction."
+          },
+          "materials_and_texturing": {
+            "quarters": 4,
+            "view": "mixer",
+            "reason": "Painted cab and drum, dark tires, metal chute, concrete pipes, timber stacks and textured soil remain clearly differentiated."
+          },
+          "lighting_and_rendering": {
+            "quarters": 4,
+            "view": "mobile_crane",
+            "reason": "Daylight and soft contact shadows clearly describe the boom, outriggers, suspended beam and shaded building interior, matching the reference."
+          },
+          "composition_and_presentation": {
+            "quarters": 4,
+            "view": "plan",
+            "reason": "The curved access road, separated equipment areas, excavation barriers and material storage preserve the reference's readable site organization."
+          },
+          "technical_polish": {
+            "quarters": 4,
+            "view": "tipper_81",
+            "reason": "The raised bed remains supported by its hydraulic ram on a stationary chassis; paired working views also preserve excavator articulation, crane cable support and mixer chute attachment."
+          }
+        }
+      },
+      "retrieved_spans": 5
+    },
+    "crew-1": {
+      "reward": 0.9469476744186047,
+      "trace_id": "01a21e5f5878ad11559d96804372e5bb",
+      "judge": "gpt-6-astra",
+      "version": "construction-site.visual.v3",
+      "transport": "codex-cli",
+      "stages": {
+        "blind": {
+          "transport": "codex-cli",
+          "requested_model": "gpt-6-astra",
+          "reasoning_effort": "low",
+          "system_sha256": "ae27c28bc3064efe94a8f733118806aa3ffead290870808b266aaec1d1655a83",
+          "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+          "stage_prompt_sha256": "ee7530101efa221f02a8fcf548c6ebd1582f590127e2620c330c5f4cdd5e5ea7",
+          "schema_sha256": "7a148f7387aaa500bab2d23841e825a5cc720519527a3f740082272dba9b9f18",
+          "ordered_inputs_sha256": "6f98e77a9a5eb1bb096ca6c54ea1cc2aedb60c12a082ffb4df10794d5efaee87",
+          "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+          "views_sha256": "5c878e6ea4fbfd281def52d8fcb44879c07452518c614f8d775df88e67573783"
+        },
+        "checklist": {
+          "transport": "codex-cli",
+          "requested_model": "gpt-6-astra",
+          "reasoning_effort": "low",
+          "system_sha256": "ae27c28bc3064efe94a8f733118806aa3ffead290870808b266aaec1d1655a83",
+          "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+          "stage_prompt_sha256": "8f08afb7dcd9639a71a5e872471e5b836bd2205bbfc6b7f19393215ccbcd4ebf",
+          "schema_sha256": "383ac4b4c1f20d8a84230903288c8df1e2a70927d41c12545fef879acc2b395c",
+          "ordered_inputs_sha256": "c85c06fbeabafefb200f53016702bdb2791ca1e4af7eb782eaefe9cbc9cb0783",
+          "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+          "views_sha256": "5c878e6ea4fbfd281def52d8fcb44879c07452518c614f8d775df88e67573783"
+        },
+        "deductions": {
+          "transport": "codex-cli",
+          "requested_model": "gpt-6-astra",
+          "reasoning_effort": "low",
+          "system_sha256": "ae27c28bc3064efe94a8f733118806aa3ffead290870808b266aaec1d1655a83",
+          "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+          "stage_prompt_sha256": "1259712f727d5149f3d6a0351d89555bbff1636a4bf676d85ec8c4816a5c30b9",
+          "schema_sha256": "710c20d7f11835ca9bda4a00031f36d29352470620f45d5dad277a9b06764987",
+          "ordered_inputs_sha256": "41286631bc904c17328c7d9835b6e302f36f7785ae4ba42d4320212a752ad82f",
+          "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+          "views_sha256": "5c878e6ea4fbfd281def52d8fcb44879c07452518c614f8d775df88e67573783"
+        },
+        "dimensions": {
+          "transport": "codex-cli",
+          "requested_model": "gpt-6-astra",
+          "reasoning_effort": "low",
+          "system_sha256": "ae27c28bc3064efe94a8f733118806aa3ffead290870808b266aaec1d1655a83",
+          "anchors_sha256": "c5afcfe8f288c2db890b99e27ca0ffe9a7807ed8deb711a83cc3258fcfed7cb4",
+          "stage_prompt_sha256": "08594fb383af80d9aa66ff69326a639f2c50018759be70c2ce90a1ea2db69b5f",
+          "schema_sha256": "5ce54de4fefd21fcd1608e9841dffcaeadbd7eb1933db994e438a337cc1eef0a",
+          "ordered_inputs_sha256": "532d09f4b5c17cd0b9088d35682705798f6595a2871c3815419f8db3bbfce89d",
+          "rubric_sha256": "a0208985e4ef11011abb22527a218724aa6c391f05061432e7788705d94e9564",
+          "views_sha256": "5c878e6ea4fbfd281def52d8fcb44879c07452518c614f8d775df88e67573783"
+        }
+      },
+      "effective_native_levels": {
+        "width": true,
+        "depth": true,
+        "centering": true,
+        "opening_frame": true,
+        "grade": true,
+        "packed": true,
+        "pose_geometry": 1.0,
+        "editable": 1.0
+      },
+      "effective_visual_levels": {
+        "digger": 1.0,
+        "tipper": 1.0,
+        "crane": 1.0,
+        "mixer": 1.0,
+        "workers": 0.25,
+        "structure": 1.0,
+        "terrain": 1.0,
+        "finish": 1.0,
+        "digger_pose": 1.0,
+        "tipper_pose": 1.0,
+        "crane_pose": 1.0,
+        "mixer_pose": 1.0,
+        "continuity": 1.0
+      },
+      "gates": [],
+      "identical_pose_overrides": [],
+      "stage_outputs": {
+        "blind": {
+          "front": "A brown construction plot contains four vehicles, a partly built structure, a curved gray road, an excavation, barriers, materials and one visible worker.",
+          "rear": "The reverse view shows the fenced building, mixer beside stacked timber, crane on outriggers, empty tipper and excavator beside a worker.",
+          "plan": "The overhead view places the building and mixer at the back, excavation at left and crane and tipper along the curved road at right.",
+          "digger": "A yellow tracked excavator holds its toothed bucket over a rocky pit beside a signaling worker, pipes, barriers and track impressions.",
+          "tipper": "A teal three-axle truck carries an empty, level orange dump bed on the gray road, with concrete barriers in front.",
+          "mobile_crane": "A yellow mobile crane stands on extended outriggers with its telescopic boom raised and a red beam suspended beside the building frame.",
+          "mixer": "A red mixer truck has a white drum with red bands, a yellow hopper, rear ladder and chute extending toward the lower left.",
+          "building_crew": "The unfinished building has concrete columns, blue steel beams, a partial upper slab, scaffolding, ladders and yellow guardrails, with no workers visible on it.",
+          "trench_road": "One worker signals beside stacked rust-colored lengths and striped barricades separating the excavator’s rocky pit from the road.",
+          "crew_front_left": "The opposing views show the same single worker beside the excavator, pit, stacked lengths and barriers, with no additional person visible.",
+          "crew_front_right": "Both views show the empty tipper and stabilized crane beside the building and road, with no workers visible.",
+          "crew_rear_left": "The overlapping views show the mixer, pipes, timber, barrels and excavator, with the same worker partly obscured near the excavator.",
+          "crew_rear_right": "The opposing views show the crane lifting a red beam beside the unfinished structure and the tipper on the road, with no workers visible.",
+          "digger_81": "The excavator remains parked while its articulated arm folds upward and lifts the bucket substantially higher above the pit.",
+          "tipper_81": "The truck remains parked while an extended hydraulic ram raises the front of its empty orange bed into a tipping position.",
+          "mobile_crane_81": "The crane remains stabilized in place while its hook and suspended red beam rise above the upper slab, and the nearby tipper bed is raised.",
+          "mixer_81": "The mixer remains parked while its rear discharge chute swings from the lower left toward the lower right.",
+          "front_81": "The overall site stays in place while the excavator bucket, tipper bed and suspended crane beam are raised.",
+          "geometry": "The neutral white view reveals the raised plot, four vehicles, building frame, fencing, excavation, barriers and stacked supplies without their colored materials."
+        },
+        "checklist": {
+          "digger": {
+            "quarters": 4,
+            "view": "digger",
+            "reason": "Two detailed tracks, glazed cab, connected boom and stick, hydraulic cylinders and toothed bucket match the reference."
+          },
+          "tipper": {
+            "quarters": 4,
+            "view": "tipper",
+            "reason": "Proportioned three-axle chassis supports an open, volumetric orange bed with sidewalls and rear tailgate."
+          },
+          "crane": {
+            "quarters": 4,
+            "view": "mobile_crane",
+            "reason": "Deployed outriggers support the truck; telescoping boom, cable, hook and slings connect coherently to the suspended beam."
+          },
+          "mixer": {
+            "quarters": 4,
+            "view": "mixer",
+            "reason": "Inclined drum, support frame, hopper, ladder and attached discharge chute form a complete truck assembly."
+          },
+          "workers": {
+            "quarters": 1,
+            "view": "crew_front_left",
+            "reason": "Only one distinct hard-hatted, high-visibility signaling worker is visible across the overlapping crew views; the required six workers and varied work roles are missing."
+          },
+          "structure": {
+            "quarters": 4,
+            "view": "building_crew",
+            "reason": "Concrete columns, connected steel beams, partial upper slab, formwork and exposed reinforcement match the unfinished reference structure."
+          },
+          "terrain": {
+            "quarters": 4,
+            "view": "trench_road",
+            "reason": "Excavation has visible cut faces and a recessed bottom, adjacent spoil and rocks, and a distinct gray haul road on the finite plot."
+          },
+          "finish": {
+            "quarters": 4,
+            "view": "front",
+            "reason": "Daylight and consistent material treatments distinguish soil, concrete, timber, metal, glazing and road surfaces at site and equipment scales."
+          },
+          "digger_pose": {
+            "quarters": 4,
+            "view": "digger_81",
+            "reason": "Boom and stick articulate to lift and curl the bucket clear of the pit while the cab and tracks remain parked."
+          },
+          "tipper_pose": {
+            "quarters": 4,
+            "view": "tipper_81",
+            "reason": "The bed's forward end rises around its rear hinge, supported by an extended hydraulic ram on the stationary chassis."
+          },
+          "crane_pose": {
+            "quarters": 4,
+            "view": "mobile_crane_81",
+            "reason": "Hook, slings and level beam rise together above the deck while the cable remains connected and outriggers stay planted."
+          },
+          "mixer_pose": {
+            "quarters": 4,
+            "view": "mixer_81",
+            "reason": "The chute swings laterally around its hopper attachment while the drum and truck remain in place."
+          },
+          "continuity": {
+            "quarters": 4,
+            "view": "front_81",
+            "reason": "Vehicles, the single worker, structure and terrain retain their positions while the bucket, tipping body and crane load change working pose."
+          }
+        },
+        "deductions": {
+          "box_fleet": {
+            "present": false,
+            "view": "front",
+            "reason": "All four vehicles are recognizable modeled machines with distinctive working assemblies."
+          },
+          "unreadable": {
+            "present": false,
+            "view": "front",
+            "reason": "The site and equipment are clearly visible under the authored lighting."
+          },
+          "unassembled": {
+            "present": false,
+            "view": "building_crew",
+            "reason": "The building and equipment are coherently assembled; the suspended beam and construction openings are intentional."
+          },
+          "flat_scene": {
+            "present": false,
+            "view": "geometry",
+            "reason": "The neutral and opposite views show volumetric vehicles, building structure and terrain."
+          }
+        },
+        "dimensions": {
+          "prompt_adherence": {
+            "quarters": 3,
+            "view": "crew_front_left",
+            "reason": "All four machines, partial building and shaped terrain are present, but the overlapping crew views establish only one distinct worker versus six in the reference."
+          },
+          "reference_fidelity": {
+            "quarters": 3,
+            "view": "building_crew",
+            "reason": "The building, crane, road and equipment arrangement closely match, but missing building, crane and roadside workers weaken the reference's active work relationships."
+          },
+          "shape_and_proportion": {
+            "quarters": 4,
+            "view": "front",
+            "reason": "Vehicle silhouettes, building dimensions, plot thickness and the remaining worker's scale match the reference."
+          },
+          "geometric_detail": {
+            "quarters": 4,
+            "view": "digger",
+            "reason": "Individual track links, rollers, hydraulic cylinders, pivot joints and bucket teeth retain the reference's modeled depth and construction."
+          },
+          "materials_and_texturing": {
+            "quarters": 4,
+            "view": "mixer",
+            "reason": "Painted drum bands, dark rubber tires, metal chassis, concrete pipes, timber stacks and textured soil remain clearly distinguished."
+          },
+          "lighting_and_rendering": {
+            "quarters": 4,
+            "view": "mobile_crane",
+            "reason": "Consistent daylight and soft cast shadows clearly describe the boom, chassis, outriggers and building frame."
+          },
+          "composition_and_presentation": {
+            "quarters": 4,
+            "view": "plan",
+            "reason": "The curved access road, separated equipment stations, excavation and staged supplies preserve the reference's readable site organization."
+          },
+          "technical_polish": {
+            "quarters": 4,
+            "view": "tipper_81",
+            "reason": "The raised bed remains connected through its rear pivot and extended ram while the truck stays grounded; other working views also show supported crane lifting, excavator articulation and chute swing."
+          }
+        }
+      },
+      "retrieved_spans": 5
+    }
+  }
+}

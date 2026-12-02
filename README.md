@@ -14,7 +14,7 @@ task, and [resources/requirement.md](resources/requirement.md) for task requirem
 and development rules.
 
 Tasks with fixed instructions live under `tasks/static/<category>/<task>/`. The
-categories are `library_build`, `app_clone`, `app_building`, `ai_research`,
+categories are `library_build`, `app_clone`, `ai_research`,
 `game_dev`, and `robotics`. Tasks that
 run with a simulated user live in [tasks/usersim/](tasks/usersim/). Both contain
 a version of Orange. Start with the README in the task you want to run.

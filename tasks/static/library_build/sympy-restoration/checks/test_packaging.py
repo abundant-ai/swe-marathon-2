@@ -114,7 +114,7 @@ def test_bundle_holds_runtime_files_only(task_root, tmp_path):
     assert (step / "tests/private/fsmaint.key").read_bytes() == (
         bundle / "environment/data/fsmaint.key"
     ).read_bytes()
-    for hook in ("fsmaint-reserve", "fsmaint-netcheck", "fsmaint-sweep"):
+    for hook in ("fsmaint-reserve", "fsmaint-session", "fsmaint-sweep"):
         assert (bundle / "environment" / hook).stat().st_mode & 0o111, hook
 
 
@@ -356,7 +356,9 @@ def test_regrade_bundle_swaps_the_reference_for_a_stored_submission(
     assert not (tmp_path / "out2").exists()
 
 
-def test_session_packaging_is_retired_and_no_time_figure_is_stated(task_root, tmp_path):
+def test_session_packaging_is_retired_and_the_prompt_states_the_full_time_limit(
+    task_root, tmp_path
+):
     """The 48-hour chain of sessions gave way to one session; its packager refuses this task, and neither the
     instruction nor the image states how long the run may take."""
     target = staged_task(task_root, tmp_path)
@@ -381,15 +383,11 @@ def test_session_packaging_is_retired_and_no_time_figure_is_stated(task_root, tm
         -500:
     ]
     assert not (tmp_path / "out").exists()
-    # the instruction says only that the run can end at any time, and keeps the progress log
     instruction = (task_root / "instruction.md").read_text()
-    assert (
-        "The run can end at any time, so keep the work runnable and the log below current."
-        in instruction
-    )
+    assert "You have up to 12 hours" in instruction
     assert "/app/PROGRESS.md" in instruction
     assert not re.search(
-        r"\b\d+\s*hours?\b|wall-clock|timer|seconds that remain|time is up",
+        r"wall-clock|timer|seconds that remain|time is up",
         instruction,
         flags=re.IGNORECASE,
     )

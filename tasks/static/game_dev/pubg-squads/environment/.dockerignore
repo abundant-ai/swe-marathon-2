@@ -1,0 +1,6 @@
+*
+!inputs/
+!inputs/assets/
+!inputs/assets/brief/
+!inputs/assets/brief/**
+**/.git

@@ -1,0 +1,46 @@
+# The pinned release references a missing mode table. This panel-specific
+# replacement covers every declared argument and rejects unclassified paths.
+paths:
+  agent_ref: exact
+  action_text: semantic
+  adjustment_note: semantic
+  annotation_text: semantic
+  approval_note: semantic
+  audience_note: semantic
+  block_reason: semantic
+  body: semantic
+  body_text: semantic
+  budget_note: semantic
+  care_context: semantic
+  career_note: semantic
+  change_reason: semantic
+  checkpoint_text: semantic
+  closure_summary: semantic
+  comment_body: semantic
+  constraint_note: semantic
+  content: semantic
+  context_note: semantic
+  due_hint: semantic
+  family_note: semantic
+  fit_note: semantic
+  followup_text: semantic
+  next_step: semantic
+  note: semantic
+  note_body: semantic
+  note_text: semantic
+  placement_note: semantic
+  plan_context: semantic
+  plan_reason: semantic
+  post_body: semantic
+  preference_context: semantic
+  preference_note: semantic
+  preference_summary: semantic
+  rationale: semantic
+  request_reason: semantic
+  resolution_text: semantic
+  routing_note: semantic
+  spending_note: semantic
+  step_context: semantic
+  tone_note: semantic
+  updates.description: semantic
+overrides: {}

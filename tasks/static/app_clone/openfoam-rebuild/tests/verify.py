@@ -37,12 +37,32 @@ def processors() -> int:
 
 
 def load_tests(dataset: Path) -> tuple[Test, ...]:
+    """Load the pinned manifest and check that every input and expected file is readable.
+
+    Args:
+        dataset: Root of the private dataset baked into the verifier image.
+    Returns:
+        All scheduled cases with fixed check denominators.
+    Raises:
+        EvaluationError: A record or one of its referenced blobs is missing or unreadable.
+    """
     tests = []
+    checked: set[str] = set()
     with open(dataset / "tests.jsonl") as stream:
         for line in stream:
             t = json.loads(line)
             if not (dataset / t["record"]).is_file():
                 raise EvaluationError(f"dataset incomplete: {t['record']} missing")
+            rec = R.Record.load(dataset / t["record"], dataset / "files")
+            for part in ("input", "output"):
+                for blob in rec.files(part).values():
+                    if blob not in checked:
+                        path = Path(blob)
+                        if not path.is_file() or not os.access(path, os.R_OK):
+                            raise EvaluationError(
+                                f"unreadable dataset blob {path.name} in {t['record']}"
+                            )
+                        checked.add(blob)
             tests.append(
                 Test(
                     t["record"],
@@ -55,6 +75,8 @@ def load_tests(dataset: Path) -> tuple[Test, ...]:
                     R.processes(t["program"], t["args"]),
                 )
             )
+    if not tests:
+        raise EvaluationError("dataset has no recorded runs")
     return tuple(tests)
 
 

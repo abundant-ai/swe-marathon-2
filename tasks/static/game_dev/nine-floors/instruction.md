@@ -1,17 +1,48 @@
-# Nine Floors
+# Rebuild Nine Floors
 
-Build the rules for a playable, top-down survival game in JAX. A player starts empty-handed in a forest. They can fell a tree, make tools at a workbench, keep a small farm, and descend through eight hostile floors. At the bottom, the player has to survive the necromancer’s waves and hit it between waves to finish the game. You have **8 hours**.
+Nine Floors is a top-down survival game. The player gathers wood and ore, makes tools, farms, fights, and descends through eight hostile floors to a necromancer. Write a replacement for the original game that behaves exactly like it. You have **8 hours**.
 
-The starter at `/opt/gamekit/expedition` contains the seeded world generator, all tile and character art, the camera, inventory display, keyboard controls, and state types. The game opens with `play-nine-floors --seed 7`. Play and headless rollouts use the same rule function. Keep your implementation and its local dependencies under `/app/game`.
+## What you have
 
-Implement `rules.step(key, state, action) -> (next_state, reward, done)` in `/app/game/rules.py`. The key is a JAX uint32 pair, the state is an `expedition.state.EnvState` from `expedition.api.reset(key)`, and the action is a scalar int32. Return the same state tree and leaf shapes and dtypes, a scalar float32 reward, and a scalar bool. Return the final state on death, victory, or the time limit. The caller resets for the next game.
+The original game still runs on this machine as a local service. You may play it as much as you like, but you may not read, copy or modify its implementation. It shows you only what a player sees: the picture after each turn, the turn's reward, and whether the game has ended.
 
-The [rules handbook](/opt/gamekit/book/rules.md) gives the turn order, controls, economy, survival, combat and campaign rules. Its [creature and projectile rules](/opt/gamekit/book/creatures.md) and [random draw schedule](/opt/gamekit/book/randomness.md) complete the specification. The enumerations, species tables, upgrade weights, collision masks and light kernels named there are available in `expedition.constants`. Use the supplied assets, renderer and world generator throughout the game.
+`ninefloors.Reference` is a client for it with the same three calls as the class you are writing. `ninefloors.play` runs a whole session in one request, and `ninefloors.compare` finds the first turn where your game and the original disagree.
 
-Run the game with JIT enabled on CPU in the supplied configuration. The same transition must accept a traced action and key, work under `jax.jit`, batch independent worlds with `jax.vmap`, and carry state across a compiled `jax.lax.scan`. Compile the whole turn into a portable CPU StableHLO program so it runs in a fresh process with the installed JAX libraries. Both the scalar kernel and the scanned kernel have a 256 MiB transfer limit. Use standard JAX array operations, including the supplied CPU linear algebra routines. Run-time Python callbacks and custom native plugins cannot be transferred. The seed and input sequence determine the replay, including creature movement, loot, and night lighting. The environment has the game’s dependencies installed and runs offline.
+The [manual](/opt/ninefloors/docs/manual.md) describes the game as a player knows it, the 43 actions, and the level file format. It gives no numbers or rule order; measure those on the original. `/opt/ninefloors/levels` holds an empty level and six generated worlds, and `/opt/ninefloors/art` holds every sprite.
 
-Try playing a short sequence where one action enables the next. For example, face a tree, harvest wood, place a table, and craft a pickaxe. On the lower floors the equivalent chain is killing the last required monster, using the ladder, and spending the experience earned on the new floor.
+## The interface
 
-## Replay compatibility
+Put your game in `/app/game/game.py` as this class:
 
-A saved position can come from any floor, including a fight or a journey already in progress. Replaying the same keys and controls should reproduce the position, inventory, living creatures, projectiles, clock, achievements, rewards and terminal status at every turn. Integer and Boolean values agree exactly. For floating-point values, allow an absolute and relative tolerance of 0.00002. Playing a batch of worlds should give each world the same result as playing it on its own.
+```python
+class Game:
+    def __init__(self, level: dict) -> None: ...
+    def step(self, action: int, rolls: Sequence[float]) -> tuple[float, bool]: ...
+    def frame(self) -> np.ndarray: ...
+```
+
+`Game(level)` starts from a level, a JSON-compatible dict in the manual's format. It leaves that dict unchanged. Games are independent of each other.
+
+`step` plays one turn. `action` is an integer from 0 to 42, given as an `int` or a NumPy integer. `rolls` holds exactly 52 numbers, each at least 0 and below 1, in a list, tuple or NumPy array. The game has no random generator of its own: these rolls, read as 32-bit floats, decide every chance event of the turn. Which roll decides what is for you to find out. `step` returns the turn's reward as a `float` and whether the game has ended as a `bool`. Once a game has ended, further valid steps change nothing and return `(0.0, True)`.
+
+`frame` returns the current view as a new, writable `uint8` array of shape `(208, 176, 3)`.
+
+Raise `ValueError`, and leave the game as it was, when `step` gets an action outside 0 to 42, a number of rolls other than 52, or a roll outside the range. Raise `ValueError` from `Game(level)` when the level does not have exactly nine floors, a floor's tiles are not 48 rows of 48 known symbols, a position is off the 48 by 48 board, a floor lists more creatures than it has slots, a species is unknown, or the player's floor is not 0 to 8.
+
+## Required behaviour
+
+For any valid level and any sequence of actions and rolls, your game must match the original turn by turn:
+
+- every frame, with each colour channel of each pixel within 2 of the original's;
+- every reward, within 0.0001;
+- every ending.
+
+This covers all nine floors and every action, creature, item and rule the original has, including positions set up by hand in a level file.
+
+After a start-up of at most five minutes for the import and your first calls, loading a level should take under 10 seconds and a turn with its frame under a quarter of a second.
+
+## What to deliver
+
+Keep everything the game needs inside `/app/game`, including any art it draws with. The delivered game is imported as `game` from that directory and runs as an unprivileged user who can read `/app/game` but not write to it. It can use the installed Python packages, but not the `ninefloors` package, the original service, or any other file outside `/app/game`. Links that point outside `/app/game` are not carried over.
+
+Write highly modular code: keep the rules, the level loading and the drawing in focused parts that can be read and tested on their own.

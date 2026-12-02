@@ -1,0 +1,25 @@
+# Authoring policy, never copied into either runtime environment.
+public_documents = 2000
+evaluation_documents = 50000
+seed = 20261112
+lexical_candidates_per_question = 600
+chunk_tokens = 500
+chunk_overlap = 50
+embedding_model = "text-embedding-3-small"
+embedding_dimensions = 512
+embedding_batch_size = 128
+embedding_concurrency = 12
+embedding_tokens_per_minute = 4000000
+embedding_rate_retries = 8
+minimum_similarity = 0.30
+screen_model = "gpt-6-luna"
+screen_reasoning = "low"
+screen_nearest_questions = 3
+screen_documents_per_request = 4
+screen_concurrency = 200
+screen_pending_batches = 400
+screen_tokens_per_minute = 6000000
+screen_output_token_reserve = 6000
+screen_rate_retries = 8
+request_timeout_seconds = 180
+output_retries = 3

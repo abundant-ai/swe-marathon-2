@@ -3,53 +3,63 @@ artifacts = [{ source = "/app/game", destination = "game" }]
 
 [task]
 name = "abundant/swe-m2_game-development_nine-floors"
-description = "Build the interactions and complete nine-floor campaign for a deterministic, JIT-compiled JAX survival game."
+description = "Rebuild a nine-floor survival game behind a fixed Python interface, using only a running copy that shows frames, rewards and endings."
 authors = [{ name = "Rundong Liu", email = "rundong@abundant.ai" }]
 
 [metadata]
 category = "game_dev"
-tags = ["game-development", "jax", "swe-marathon-2"]
+tags = ["game-development", "black-box-rebuild", "swe-marathon-2"]
 reward_type = "continuous"
 
 [agent]
-user = "agent"
+user = "dev"
 timeout_sec = 28800
 network_mode = "no-network"
+
+[[agent.setup_begin]]
+command = "/usr/local/sbin/start-reference"
+timeout_sec = 300
+
+[[agent.setup_complete]]
+command = "/usr/local/sbin/start-reference"
+timeout_sec = 300
 
 [environment]
 workdir = "/app/game"
 cpus = 8
 memory_mb = 16384
 storage_mb = 30720
+gpus = 0
 network_mode = "no-network"
 build_timeout_sec = 3600
 
 [environment.env]
 JAX_PLATFORMS = "cpu"
-JAX_DISABLE_JIT = "0"
 JAX_ENABLE_X64 = "0"
-JAX_THREEFRY_PARTITIONABLE = "0"
-JAX_DEFAULT_PRNG_IMPL = "threefry2x32"
 
 [verifier]
 user = "root"
 environment_mode = "separate"
-timeout_sec = 7200
+timeout_sec = 3600
 network_mode = "no-network"
 
+[[verifier.collect]]
+command = "/usr/local/sbin/fsmaint-links"
+user = "root"
+timeout_sec = 600
+
 [verifier.environment]
-workdir = "/app/game"
-cpus = 12
-memory_mb = 131072
-storage_mb = 204800
-gpus = 1
-gpu_types = ["H100"]
-build_timeout_sec = 10800
+workdir = "/"
+cpus = 8
+memory_mb = 16384
+storage_mb = 30720
+gpus = 0
+build_timeout_sec = 3600
 network_mode = "no-network"
 
 [metadata.task_rating]
 schema_version = 1
-status = "rated"
+status = "stale"
 scale_max = 5
 stage = "implementation"
 rated_at = "2026-11-27T04:24:34Z"

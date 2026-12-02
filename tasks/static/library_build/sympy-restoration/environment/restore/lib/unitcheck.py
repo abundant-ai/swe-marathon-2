@@ -1,4 +1,4 @@
-"""Run the docstring examples of selected functions of ONE module.
+"""Run the docstring examples of the named functions of ONE module.
 
 usage: unitcheck.py <tree_root> <module> <names.json> [timeout_sec]
 
@@ -21,11 +21,10 @@ import signal
 import sys
 import time
 import zlib
-from pathlib import Path
 
 cand_root, module_name, names_path = sys.argv[1:4]
 timeout = float(sys.argv[4]) if len(sys.argv) > 4 else 20.0
-names = json.loads(Path(names_path).read_text(encoding="utf-8"))
+names = json.load(open(names_path, encoding="utf-8"))
 _real_stdout = sys.stdout
 
 
@@ -95,7 +94,7 @@ def reseed(name):
 
         sympy_random.rng.seed(value)
         sympy_random._assumptions_rng.seed(value)
-    except BaseException:  # noqa: BLE001, S110
+    except BaseException:  # noqa: BLE001
         pass
 
 

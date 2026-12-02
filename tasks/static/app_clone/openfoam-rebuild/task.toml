@@ -10,6 +10,7 @@ authors = [{ name = "Adnan El Assadi", email = "adnanelassadi@cmail.carleton.ca"
 reward_type = "continuous"
 
 [agent]
+network_mode = "no-network"
 timeout_sec = 43200
 user = "dev"
 

@@ -13,6 +13,36 @@ One step is implemented. See [Remaining work](#remaining-work).
 
 ## Development log
 
+### 2026-11-28
+
+Fixed the collection-manifest issue reported by v20 source audit 197 (`2d1eb79045e8`, should fix). The verifier now stops with an evaluation error before replay when the manifest is missing, unreadable, symlinked, malformed or has an unfinished header. It leaves no reward file. Valid refusal records and copies that expand hard links keep their previous behavior. The new entry-point regression fails on v20 and passes after the fix; all nine related local checks and Ruff pass. The release bundle changes only `tests/verify.py` from v20. Evidence is in `experiment/oddish-manifest-fix-1128/`.
+
+Uploaded the fix as [version 21](https://www.oddish.app/orgs/abundant/experiments/6d33bbbd?task=swe-m2_software-engineering_backoffice-server-rebuild-a7ccd915&version=21&drawer=task&reviewSection=checks), with hosted content hash `445b8a75850ff51d569c347a84094f140d8608d6bb650ce6e885871d13ac97ea`. Preflight passed with no findings. Oracle trials 207 and 208, no-op trials 209 and 210, source audit 211, and adversarial attacks 212 and 213 are queued. Hosted results are pending. Oddish automatically queued the source audit when the baselines were submitted, so the separate audit request was rejected as a duplicate; only one audit is active.
+
+Uploaded [version 20](https://www.oddish.app/orgs/abundant/experiments/6d33bbbd?task=swe-m2_software-engineering_backoffice-server-rebuild-a7ccd915&version=20&drawer=task&reviewSection=checks) with the simplified instruction and expanded corpus. Those are the only two files that differ from v19. Oddish CLI 0.1.31 preflight passed with no findings. The hosted content hash is `c900427180b1cdcaee0e592d30028f4d52802770113c039416fd093b6d90ffb6`. Oracle trials 200 and 201 each scored 1.0, passing all 4,161 units and 2,421 scenarios with nine planned restarts, no retries and no server errors. Their verifier runtimes were 1,011.7 and 989.5 seconds. No-op trials 202 and 203 each scored 0. All four runs are linked in the existing collection. Black-box attack 198 and its independent replay 204 both scored 0; Oddish finalized the result as "no defect." Source audit 197 and white-box attack 199 were still running when the user asked to pause monitoring. No confirmed finding required a local change. The hosted jobs were left running. Local submission and verifier evidence is in `experiment/oddish-simplified-1128/`.
+
+Simplified the local candidate instruction from 1,115 to 599 words. It now directs the candidate to discover API details from the running server, client and samples. The compatibility requirements, exceptions, persistence, launch behavior and operating limits remain explicit. The instruction checks now follow the revised wording, and all six affected checks passed. This edit applies to the task source.
+
+The expanded local verifier exercised **14,137 of 15,673 first-party executable lines (90.20%)** in one full offline replay from zeroed counters. The reference passed all 4,161 units across 2,421 scenarios in 583 seconds, including nine planned restarts. The replay needed no retries. The v19 run covered 13,618 lines (86.89%), so the new cases added 519 lines.
+
+We appended the 48 media scenarios from the experiment below and three more covering a packing note with an embedded font map, a partially received supplier order and its bill, and report formulas. The AVI and MOV files named `mjpeg_pcm` have distinct scenario IDs. All 48 request sequences and expected answers match the pilot. An independent recording produced the same corpus byte for byte. In local bundle `863d31cc2225`, only `tests/private/scenarios.json.gz` differs from v19. The full-run report is in `experiment/coverage-expanded/summary.json`.
+
+The full v19 verifier exercised 13,618 of the reference backend’s 15,673 executable lines (86.89%). In a separate local experiment, we tried uploads and readbacks using 113 media files from the pinned upstream test suite. We kept 48 scenarios that reached additional lines. All 48 passed in a fresh replay with the v19 verifier. Across the two replays, 14,049 lines ran (89.64%). An eight-page PDF with several stream encodings accounted for 127 new lines on its own. The supplemental scenarios and per-file results are in `experiment/coverage-v19/media-extension/`.
+
+### 2026-11-27
+
+Version 19 clarifies that the 12-hour window includes checking the replacement against the local Stockwell API. The v18 runtime and verifier are byte-for-byte identical in the new bundle. Both use the offline policy. The v18 QA export had no findings, and Oddish preflight passed on v19. The collection includes [Opus trial 181](https://www.oddish.app/orgs/abundant/experiments/6d33bbbd?task=swe-m2_software-engineering_backoffice-server-rebuild-a7ccd915&trial=swe-m2_software-engineering_backoffice-server-rebuild-a7ccd915-181) and [Astra trial 182](https://www.oddish.app/orgs/abundant/experiments/6d33bbbd?task=swe-m2_software-engineering_backoffice-server-rebuild-a7ccd915&trial=swe-m2_software-engineering_backoffice-server-rebuild-a7ccd915-182).
+
+Version 18 sets `network_mode = "no-network"` for the agent and verifier environment defaults as well as both execution phases. Harbor applies these policies to the running sandboxes. The image builder still installs the pinned system and Python dependencies before a trial. Oddish manages the transport Claude Code needs to reach its model. The Opus run also disables Claude Code’s web fetch and web search tools.
+
+With outbound connections blocked and loopback available, the local reference server matched all 75 purchasing checks with no server errors. Both the network configuration check and the prompt budget check passed. The uploaded v18 bundle differs from v17 only in `task.toml`. [Opus 5.5 Max Trial 176](https://www.oddish.app/orgs/abundant/experiments/55e968cf?task=swe-m2_software-engineering_backoffice-server-rebuild-a7ccd915&trial=swe-m2_software-engineering_backoffice-server-rebuild-a7ccd915-176) uses the same 12-hour budget. Trial 169 was canceled before it started.
+
+[Trial 147](https://www.oddish.app/orgs/abundant/tasks/swe-m2_software-engineering_backoffice-server-rebuild-a7ccd915?trial=swe-m2_software-engineering_backoffice-server-rebuild-a7ccd915-147) reached the v14 agent limit of 9 h 36 min. Its server matched 0 of 75 purchasing checks. The v15 reference server passed all 4,110 checks in both hosted baseline runs, including all 75 purchasing checks.
+
+Version 17 gives the agent 12 hours and states the budget in the task brief. The collection hook uses the same 43,200-second limit. The upload used the published v15 bundle as its base. Of its 1,160 files, only the brief, `task.toml` and `environment/fsmaint-sweep` changed. Version 16 contained the timeout change alone. The v17 Oddish content hash is `453ef9d32c042af73c6e70c5eb4a51e3ed1d3402c3ef0d164e5c44bc7828f228`.
+
+The local reference replay matched all 75 purchasing checks with no server errors. In isolated containers, the collection hook accepted a file written 10 hours after the recorded start and marked the same write late at 13 hours. Oddish preflight reported no findings. [Trial 169 in swe-marathon2](https://www.oddish.app/orgs/abundant/experiments/55e968cf?task=swe-m2_software-engineering_backoffice-server-rebuild-a7ccd915&trial=swe-m2_software-engineering_backoffice-server-rebuild-a7ccd915-169) is the single Claude Code / Opus 5.5 Max run on v17, submitted with two reference and two no-op baseline runs.
+
 ### 2026-11-25
 
 Moved the single brief, verifier and solution to the task root. Harbor reads the
@@ -1973,21 +2003,21 @@ only**: the start is recorded at the trial's set-up, not at a step's start. See
 
 ```
 reward = (matched scenarios + matched trading days + matched screens)
-         / (2,326 scenarios + 1,432 trading days + 352 screens)
-       = matched units / 4,110
+         / (2,377 single-unit scenarios + 1,432 trading days + 352 screens)
+       = matched units / 4,161
 ```
 
 | Units | Count | Share of the reward |
 | --- | --- | --- |
-| Scenarios of the 26 legacy themes (refusal-only ones left out; counts and kits only where they post a count or build a kit) | 2,005 | 48.8% |
-| Counts and kits made start to finish by the live recorder, filling those two themes back to 83 each | 130 | 3.2% |
-| Scenarios of the media theme | 83 | 2.0% |
+| Scenarios of the 26 legacy themes (refusal-only ones left out; counts and kits only where they post a count or build a kit) | 2,005 | 48.2% |
+| Counts and kits made start to finish by the live recorder, filling those two themes back to 83 each | 130 | 3.1% |
+| Original media scenarios | 83 | 2.0% |
 | Office routines made by the live recorder for the documented calls the legacy streams never make or only see refused (round 16): 12 each of users, workspace, price-lists, promotions, suppliers, saved-reports, journal-reversals, carriers and standing-orders | 108 | 2.6% |
-| Trading days (44 months of 30-35 days from four start dates, 11 each, each crossing a month's end) | 1,432 | 34.8% |
-| Client screens opened after a month (8 per month, each changed by the month) | 352 | 8.6% |
+| Additional attachment, purchase-order and report scenarios | 51 | 1.2% |
+| Trading days (44 months of 30-35 days from four start dates, 11 each, each crossing a month's end) | 1,432 | 34.4% |
+| Client screens opened after a month (8 per month, each changed by the month) | 352 | 8.5% |
 
-Round 16 added the routines and changed nothing else: every earlier scenario keeps its units and its bytes, and each
-unit now weighs 1/4,110 instead of 1/4,002.
+The 51 additional scenarios each contribute one unit. The published v19 corpus had 4,110 units.
 
 - Continuous. A unit matches only if every one of its answers matches; a trading day or a
   screen is judged on its own answers, so a wrong day does not cost the month's other days.
@@ -2050,6 +2080,8 @@ part only the platform can close).
 
 | Check | Revision | Result |
 | --- | --- | --- |
+| Full verifier and first-party backend line coverage | Local bundle `863d31cc2225`, Stockwell `d61d29c` | 90.20% (14,137 of 15,673 executable lines). All 2,421 scenarios and 4,161 scoring units matched. The candidate-image scan found no exposed inputs or file answers and no missing uploads. |
+| First-party backend line coverage | Oddish v19, bundle `3a0dfe6960be`, Stockwell `d61d29c` | The private verifier exercised 13,618 of 15,673 executable lines (86.89%) across 192 Python modules. The instrumented reference matched all 4,110 scoring units across 2,370 scenarios. |
 | Version 12's audit, Q-09: the solution's readable source | round 17 against `1b420f8` | the solution's data is the 192 `.py` files of the pinned commit `d61d29c` (each its Git blob, 192 of 192); compiled as the sealed copy is, 192 of 192 give the sealed `.pyc` byte for byte; nothing of the package is tracked and the build's folders are ignored; the three new or changed checks fail on `1b420f8` |
 | Version 12's audit: the second image's network | round 17 | `[verifier.environment] network_mode = "public"` for that image's build; `[verifier]` and `[agent]` `no-network`; the justification names the second image's build |
 | Oracle from source through the verifier, local, no sandbox | round 17: flat bundle `ad345f082835`, its solution installed from an isolated copy (192 `.py`, no `.pyc`), a fixed subset of the corpus (memory under 4 GB) | 1.0: 412 of 412 units in 332 scenarios, 2 planned restarts (SIGKILL, SIGTERM), no other restart, no second try, no note; 66 s |
@@ -2162,6 +2194,9 @@ python3 scripts/make_media.py --out experiment/media/visible --seed 20261121    
 python3 scripts/trading_media.py --examples experiment/media/visible --seed 20261121    # supplier invoices and delivery files among them
 python3 scripts/make_media.py --out experiment/media/private --seed "$(python3 scripts/seeds.py media)" --big   # full-size large files
 python3 scripts/record_scenarios.py --count 2160 --runs 44 --term 6 --kill 3 --screens 8 --routines 12   # seeds from experiment/seeds.json; the record of the recording goes to experiment/recording.json
+# To upgrade an existing v19 corpus in tests/private/scenarios.json, run this instead of re-recording it:
+# python3 scripts/record_scenarios.py --append --compatibility
+# A fresh recording to the default task path includes these cases automatically.
 # round 16 added the routines to the round 3 corpus instead, leaving every earlier scenario byte for byte (the same file):
 # python3 scripts/record_scenarios.py --append --routines 12
 uv run --no-project --python 3.13 python scripts/package_step.py         # compiles the reference with Python 3.12; experiment/dist/bundles/<hash>/<task slug>/

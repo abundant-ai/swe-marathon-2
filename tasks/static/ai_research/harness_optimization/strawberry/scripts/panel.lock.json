@@ -1,0 +1,40 @@
+{
+  "code": "e32c4dda6098583fddd49e2e7138ef9bb52800c3",
+  "data": "8da003edcfaa357ca680339ca304b988df4a5fbf",
+  "private": {
+    "background": 4545,
+    "background_sha256": "adea63e5f54e9493daf8e3cf201316636c78aa4709c68a0e94d70a16a7d06764",
+    "eligible": 96,
+    "families": {
+      "artifact": 31,
+      "qa": 28,
+      "tool": 41
+    },
+    "panel_sha256": "4e3144dba9ad4d7f8cd63412e7693523e5304e6ca8eed94b1c9f79e0448a397b",
+    "turns": 484,
+    "weeks": {
+      "atmospheric_science_major": 5,
+      "client_proposal_project_manager": 4,
+      "overseas_property_manager": 1,
+      "remote_radio_expeditioner": 1
+    }
+  },
+  "public": {
+    "background": 5065,
+    "background_sha256": "d26b67fd30f60e7c63a1a352391742492331d65c0a59090d9483c428cc1888c0",
+    "eligible": 100,
+    "families": {
+      "artifact": 30,
+      "qa": 28,
+      "tool": 42
+    },
+    "panel_sha256": "60bc3b1a4815ea89e1e0c12202b0445b2c3e34a6d825bd8f0fe6a3e0ed559cc3",
+    "turns": 484,
+    "weeks": {
+      "beach_patrol_officer": 4,
+      "first_time_dog_owner": 5,
+      "forest_ranger_ecosystem": 1,
+      "invasive_species_botanist": 1
+    }
+  }
+}

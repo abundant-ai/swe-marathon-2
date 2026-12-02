@@ -1,81 +1,210 @@
 # Nine Floors
 
-An eight-hour game-engine reimplementation task. The developer receives the original art, world generator, camera, symbolic observation, keyboard player and state schema. They implement the entire transition function. A human can play it with the keyboard, and a research caller can simulate independent worlds in a compiled JAX scan. The full game has nine floors, 43 controls and 67 achievement bits at v1.7.0. [Project site](https://craftaxenv.github.io/) · [Pinned upstream source](https://github.com/MichaelTMatthews/Craftax/tree/d8499d3da008f21c8b67404aae72551c9b1d636a)
+Author notes. Nothing in this file is shipped to the agent or to either image.
 
-## Inputs and release
+A black-box game rebuild. The agent gets a running copy of a nine-floor survival game that it can play but not read, and writes a Python `Game` class that behaves the same. The original shows only what a player sees: a 208 by 176 frame after each turn, the turn's reward, and whether the game has ended. Levels go in as documented JSON files, and every chance event is decided by 52 numbers the caller passes with each turn. The agent has eight hours.
 
-The MIT source archive in solution/upstream.tar.gz comes from git archive of the cloned upstream revision d8499d3da008f21c8b67404aae72551c9b1d636a. It contains the unchanged Python package, original 143 full-game PNGs, package metadata and license. SHA-256 is ba277d3171c27d179016802be555f0373106408d2341eadde4871a5d9b9fdd79. The packager exports only the public world, table, renderer and state modules under a neutral package name. The notice preserves the author’s copyright. Two original interaction helpers used solely for rendering/daylight are public. The transition, answer code, private seeds and criteria stay outside the development image.
+The game is a private variant of Craftax 1.7.0 ([project site](https://craftaxenv.github.io/), [pinned upstream source](https://github.com/MichaelTMatthews/Craftax/tree/d8499d3da008f21c8b67404aae72551c9b1d636a), MIT). Its rules, numbers, turn order, action IDs and random draws differ from upstream, so recalling the public source does not reproduce it.
 
-Run `uv run --frozen python tasks/static/game_dev/nine-floors/scripts/package_task.py` from the repository root. The runtime-only release appears in the task’s experiment/dist directory. The development Dockerfile installs the CPU JAX stack. The default evaluator Dockerfile installs the same stack, two independent GPU models and the replay code. Image builds fetch pinned dependencies and public weights. Both runtime containers and both Harbor phase overrides specify no-network. The solver gets 28,800 seconds. The grader gets two hours and an H100. Its model requests run in a private subprocess on that GPU. Both images pin the Python base manifest. The image locks pin the CPU game environment and all 81 installed vision packages separately.
+This design replaces the first version of the task, in which two solvers scored 1.0 within 21 minutes. See the [development log](#development-log).
 
-The stock Harbor nop agent leaves the starter untouched. The oracle installs the original engine package and a thin ABI adapter from solution/. The adapter makes its original imports share the public Flax state types, and calls the unmodified transition and terminal functions. The only declared gameplay artifact is /app/game. Harbor stores it under the relative name game and restores it at /app/game. Harbor can also carry its conventional /logs/artifacts directory. The grader reads the declared game directory for the submission. In evaluation, UID 11001 imports the submitted Python and lowers the public scalar or scan signature to textual StableHLO. That process sees only shapes and types. The supervisor copies the resulting module to a new private descriptor and terminates the export process group. A clean CPU worker under UID 65534 checks the portable operations and all input and output types, then compiles and executes it on the private inputs. This worker cannot read /app/game. The supervisor imports its pristine reference and renders the resulting states with the fixed camera. The reference scalar module is approximately 0.9 MB, well within the published 256 MiB limit. The task-wide verifier wall clock governs the run.
+## Current implementation
 
-## What earns reward
+| Part | Where | What it does |
+|---|---|---|
+| Reference game | [common/engine/refgame](common/engine/refgame) | The variant: turn logic, renderer, level loader, the `Game` class, the local service and authoring helpers. Upstream licence in [common/engine/LICENSE](common/engine/LICENSE). |
+| Public kit | [common/kit/ninefloors](common/kit/ninefloors) | Names used by levels and inputs, the `Reference` client, `play` and `compare`. |
+| Development image | [environment](environment) | Sealed service as user `keeper`, public kit, manual, art, seven sample levels and the starter `game.py`. |
+| Private sessions | [common/hidden](common/hidden) | The case builder and the recorder that plays each session on the reference. |
+| Verifier | [tests](tests) | Runs the delivered game as an unprivileged user and compares it with the recording. |
+| Oracle | [solution](solution) | Installs the reference package behind `game.py`. |
+| Packager | [scripts/package_task.py](scripts/package_task.py) | Stages the runtime bundle in `experiment/dist`. |
+| Local checks | [checks](checks) | Scoring boundary tests and the container baselines. |
 
-| Weight | Requirement | Evidence |
-|---:|---|---|
-| .10 | World interactions | Direction and collision, failed and successful placement, lighting, growth and harvest. |
-| .15 | Economy | Every tool and workstation recipe, station geometry, caps, tool gates, chest contents and first-open guarantees. |
-| .10 | Survival | Hunger, thirst, fatigue, sleep, rest, mana, healing, starvation, daylight and terminal boundaries. |
-| .16 | Combat | Live melee, passive and ranged entities, defences, occupancy, cooldowns, spawning and projectile outcomes across floors. |
-| .10 | Magic | All potion colours, reading, casting, enchanting and firing with resource and slot constraints. |
-| .12 | Campaign | Every adjacent floor boundary, XP, attribute caps, boss immunity and victory. |
-| .12 | Connected journeys | A forest-to-workshop sequence, kill-to-descent and return, chest-to-spell use, final wave and generated free play. |
-| .05 | Compiled simulation | Executed JAX two-lane vmap under a four-turn compiled scan. Final states, rewards and terminal flags are compared with two independent scalar games. |
-| .10 | Gameplay | Pre-scripted recordings and a live, probability-driven JEV workshop player. The recorder compares actions, visible outcomes and independently confirmed defects. |
+### What the agent sees
 
-For the first seven dimensions the grader scores every encounter against the actual upstream trajectory under identical keys. A case requires the specified fields throughout its sequence, a correct clock and termination. Bool and integer fields must agree, floats allow absolute and relative error of 0.00002. Masked entity scratch positions are immaterial. Each feature gets the mean of its case outcomes. Each dimension gets the unweighted mean of its features. The published total is the weighted sum in the table, between zero and one. A failed or missing case stays in the denominator. A failed scalar import or compilation makes gameplay unavailable and it receives zero. A compilable submission can play the adaptive workshop even if its deterministic replay outcomes are wrong. The batch compilation is checked independently. The full configuration and weights are in tests/verifier/contracts.py. See tests/verifier/test_accuracy.py for replay and compiled checks.
+The service listens on `127.0.0.1:7340`. Its code is bytecode only under `/opt/reference`, owned by `keeper` with no access for others. The agent runs as `dev`. `ninefloors.Reference` exposes the three calls of the required interface, so one script can drive the original and the agent's game. The manual describes the game as a player knows it, lists the 43 actions and specifies the level format. It gives no numbers and no rule order.
 
-The player gets normal controls and can die. The JEV policy sees the player’s current frame, current wood and tool tier, the workshop objective and available tactics. It scores those options in one forward pass. Below 1/k + .3 × (1 − 1/k) confidence the controller takes the first legal fallback. After a wait, a second consecutive wait falls back to the first available active tactic. The controller gets twelve decisions. The same chosen actions run on both games. A poor policy choice can therefore be distinguished from a broken implementation. The scripted scenarios cover abilities an early-game policy might never reach. A turn is a quarter second on the recorder. It saves baseline frames at 1 Hz, plus frames at 4 Hz within three seconds of recorded stalls, floor transitions and terminal events. The first and last frames of each named journey are retained.
+`/opt/ninefloors/levels` has `blank.json` (open, fully lit ground on every floor) and six generated worlds (seeds 1 to 6). `/opt/ninefloors/art` has the 143 sprites at 16 by 16.
 
-The first visual stage is the open autotrust/JEV-27B-VL checkpoint at 9e53b8a809d2ab98e3e6a55b2b2dbf94b4c1e84a. It loads the published LoRA, decision-head verbalizer biases and per-kind temperatures and reads the option logits. The second stage is the independent Qwen/Qwen3.5-9B checkpoint c202236235762e1c871ad0ccb60c8ee5ba337b9a. It describes the evidence from the reference and actual views without the first model’s answer. Findings retain the action, game time, frame, probability and second opinion. Missing model files or inference errors invalidate the evaluation. Matched images cannot establish a visual defect. Each of 17 scenes gets equal weight. A scripted scene earns one progress point if its declared state fields agree through the final turn. Adaptive progress is the fraction of matching turns multiplied by the fraction of three milestones reached in the submission (wood, placed bench and pickaxe). Multiply each progress score by the share of sampled frames without a confirmed, calibrated defect. Count a frame once if multiple findings cite it. Fewer than two frames score zero for the scene. A judge infrastructure error invalidates the run. [Score boundaries](checks/score_boundaries.py) [Judge design, slides 10 and 18](https://claude.ai/artifact/Miwo7uJostqJhmVfxFSHeP#slide-5a0e12e62c25) · [JEV native decision format](https://huggingface.co/autotrust/JEV-27B-VL) · [Independent review model](https://huggingface.co/Qwen/Qwen3.5-9B)
+### How the variant differs from upstream
 
-## Judge calibration
+All changes are in `common/engine/refgame`. The list is private.
 
-Each of two offline H100 runs evaluated a different board, player state and set of labels. Each had 65 requests. A set comprised 18 positive changes, 18 matching or near-matching controls, three additional HUD cases, 25 blind second opinions and one policy-choice probe. The special HUD cases hid part of the panel, hid both panels, or printed a misleading instruction on a defective frame. The policy chose the tree in both orders of its menu (probabilities 0.99995 and 0.99906). The first pilot exposed ambiguity in the words “visible” and “absent”. The independent judge now describes both views and chooses “different”, “same” or “inconclusive” using the three corresponding option logits. Both stages expose their actual model decisions through structured Pydantic AI results.
+| Area | Upstream | Variant |
+|---|---|---|
+| Random draws | JAX key splits | One 52-cell tape per turn. Spawning reads cells 5 to 10, creatures 13 to 21 (melee), 23 to 25 (passive) and 27 to 32 (ranged), books cell 3, enchanting cell 34, saplings cell 36 and chests cells 37 to 50. The other cells are unread. |
+| Action IDs | 0 to 42 in upstream order | The five movement IDs are unchanged. The other 38 are renumbered. |
+| Turn order | player, creatures, spawning, plants, vitals | player, plants, vitals, spawning, creatures. A creature can act on the turn it appears. |
+| Campaign | 8 kills open a ladder, 8 boss hits, 7-turn waves, boss damage +50% | 6 kills, 6 hits, 5-turn waves, +25% |
+| Clock | 300-turn day, 100,000-turn limit, cubic night curve | 240-turn day, 20,000-turn limit, squared night curve |
+| Recipes | wood pickaxe 1 wood; stone pickaxe 1 stone; diamond pickaxe 3 diamond; diamond sword 2 diamond; table 2 wood; 2 arrows; 4 torches | 2 wood; 2 stone; 2 diamond; 3 diamond; 3 wood; 3 arrows; 3 torches |
+| Vitals | hunger 25, thirst 20, fatigue 30 and -10, recovery 25 and -15, mana 30 | 30, 24, 36 and -8, 20 and -12, 24 |
+| Food and drink | cow 6, plant 4, water 1 | 5, 3, 2 |
+| Player | sword damage 1/2/3/5/8, strength +25%, armour 10% a piece, max health 8+STR, max mana 6+3·INT | 1/2/4/6/9, +20%, 8%, 7+2·STR, 5+4·INT |
+| Magic | spells cost 2 mana, enchanting 9 | 3 and 8 |
+| Creatures | chase 0.75, ranged retreat 0.85, melee cooldown 5, sleeping damage ×3.5, despawn at 14, uncleared floors spawn ×3 | 0.7, 0.8, 4, ×2.5, 12, ×2 |
+| Creature tables | upstream health, damage and spawn rates | changed for the first four floors |
+| Chance | sapling 0.1, plant ripe at 600; chest odds 0.6/0.6/0.5/0.25/0.2 | 0.2, 400; 0.7/0.5/0.4/0.3/0.25 |
+| Reward | tiers 1/3/5/8, health ×0.1 | 1/2/4/10, health ×0.05 |
+| Spawned monsters | inherit the empty slot's attack timer | start with timer 0 |
+| Rendering | random night noise | fixed night blend, no noise |
 
-For each criterion, seed 37 sets the threshold to the midpoint of its weakest positive and strongest negative classifier probabilities, clipped to [0.50, 0.88]. Require a margin of at least 0.10 on that seed. A positive requires both the threshold and a confirming second opinion. Each negative must fall below threshold or receive “same” or “inconclusive”. Apply that frozen threshold on the independently rendered seed 419 board. Only criteria that pass both sets can lower reward. The verifier still runs the full relevant checklist and retains other findings as diagnostics. These are two layouts per criterion. Generalization to arbitrary sprite arrangements remains uncertain. [Thresholds, labels and observed decisions](tests/verifier/calibration.json) · [Reproduce the decision](checks/qualify.py)
+Weighted picks take the first index whose running total exceeds the roll times the grand total, and a zero or undefined total picks index 0.
 
-Thirteen criteria qualified, covering the board, avatar, facing, harvest, plant growth, torch, floor, creatures, projectile, equipment, lighting, sleep and boss appearance. The HUD, terrain, workbench, ladder and health questions stayed diagnostic. For example, removing the entire HUD scored 0.632 on development but 0.310 on the held-out board, below its frozen 0.500 cutoff. The independent judge also missed a missing workbench on the second board. The scripted state checks continue to score workbench placement, floor travel, health and terrain behavior. [Development model output](experiment/calibration-result.json) · [Held-out model output](experiment/holdout-result.json)
+## Design dimensions
 
-Each evaluator writes original OTLP trace records into its private artifacts under service `swem2.nine-floors.test_accuracy.jugde.visual`. The author-side relay verifies both project identity and original trace/span IDs after ingestion. It uses the private project writer and a separate reader. The task images contain neither. Both calibration runs returned all 195 original span IDs from the private project. [Relay and readback](checks/relay_traces.py) · [Development trace receipt](experiment/calibration-readback.json) · [Held-out trace receipt](experiment/holdout-readback.json)
+**Novelty.** The repository's other rebuild tasks give text or bytes to compare: [backoffice](../../app_clone/backoffice-server-rebuild/README.md) (HTTP responses), [Goose](../../library_build/goose-compiler-rebuild/README.md) and [BasedPL](../../app_clone/basedpl-interpreter-rebuild-no-examples/README.md) (program output), [Carve](../../app_clone/carve-html-renderer-from-spec-only/README.md) (rendered documents from a spec) and [OpenFOAM](../../app_clone/openfoam-rebuild/README.md) (CLI streams and files). Here the only observation is pixels, the state is hidden, and the agent chooses the dice. It has to decode frames, design experiments and identify a system. Public comparisons are ProgramBench-style and MirrorCode-style executable rebuilds, and the Craftax benchmark itself, which trains a policy instead of rebuilding the engine. These comparisons show overlap with black-box rebuilds. They do not establish uniqueness across unpublished inventory.
 
-We repeated both boards after moving the JEV forward pass inside the structured model call. Each decision now records the input frame’s SHA-256, its dimensions and an explanation for each probability. All 130 returned decisions matched the earlier runs byte for byte. The frozen thresholds qualified the same 13 criteria, and both trace receipts contained all 195 original spans. [Reproduction results](experiment/model-reproduction-summary.json) · [Example model spans](experiment/calibration-structured-samples.jsonl) · [Development receipt](experiment/calibration-final-readback.json) · [Held-out receipt](experiment/holdout-final-readback.json)
+**Verifiability.** Every check is a deterministic comparison with the reference on a private session: frames within 2 per channel, rewards within 0.0001, equal endings. No model judges anything. Five single-change mutants of the oracle were each detected. Coverage is finite: the armour mutant fails only 2 of 383 sessions.
 
-## Relationship to other tasks
+**Realism.** Rebuilding software whose source is unavailable from its running behaviour is real work in game preservation and emulation. The supplied rolls and the level format are test instruments a real port would have to build for itself. A real port would also rarely need agreement to the pixel.
 
-Oddish’s June survival and combat assignments asked for a policy or a sequence of actions in an existing engine. Here the transition itself is the deliverable. In Erik’s Path of Master v7 an otherwise working campaign could fail when a boss kill had to advance the story. The eighth-kill and boss-wave sequences in this game test that same integration risk. The adjacent PUBG task asks for multiplayer UE5 replication and a shrinking combat zone. This task asks for functional state, deterministic replay and a large single-player ruleset. [Prior survival task](https://www.oddish.app/orgs/abundant/tasks/game-rl-online-craftax-survival-v5-370d788c) · [Path of Master](https://www.oddish.app/orgs/abundant/experiments/fdc539b7?task=path-of-master-windows-cd779eb7&version=7) · [PUBG Squads](https://www.oddish.app/tasks/swe-m2_game-development_pubg-squads-85aa9566?version=swe-m2_game-development_pubg-squads-85aa9566-v15)
+**Difficulty.** The agent must infer hidden state (fractional health, hunger and fatigue counters, attack timers) from a view that shows whole numbers, find which of 52 rolls drives which event, measure thresholds by bisection, and reproduce the renderer's blending. It needs positions on all nine floors and in the boss fight, which it can only stage through level files. Any mismatch fails a whole session, and nothing is paid below 90 percent.
 
-Craftax itself is the closest public comparison and provides the reference behavior. Its published benchmark trains an agent to play the game. SWE-Marathon’s OpenFOAM rebuild likewise compares an independent reimplementation with pinned programs, across scientific CLI workloads. DeepSWE’s Y.Map example also grades deterministic state updates, scoped to conflicts between writes. Multi-step SWE’s EVM task makes an interpreter conform to 14 successive forks. This game uses a single release and checks interactions between systems within an episode. These comparisons establish overlap with deterministic engine rebuilds. They do not establish uniqueness across unpublished inventory. [Original benchmark](https://craftaxenv.github.io/) · [OpenFOAM author notes](../../app_clone/openfoam-rebuild/README.md) · [DeepSWE examples](https://deepswe.datacurve.ai/) · [Multi-step SWE examples](https://github.com/Klavis-AI/Multi-step-SWE)
+**Initial feasibility.** A rough approach: write a frame decoder from the sprites, write the renderer first and compare it on the sample levels, then work through the manual's features one at a time with staged levels, fixed rolls and `compare`. The reference is the only existing solution. No independent implementation has been attempted, and whether eight hours is enough is unknown.
+
+## Workload
+
+The repository target is at least five days of agent work. The eight-hour allowance was set by the task owner for the first version and is kept. The reward threshold makes a complete result unlikely in that time. Independent trials have not been run on this design.
+
+## Verification
+
+The test image is built in two stages. The first holds the reference and [records](common/hidden/record.py) every private session. The final image keeps the sessions, the expected results and frames, and the session runner. It has no copy of the reference.
+
+A session is a list of calls: load a level, play turns, read frames. [The suite](common/hidden/build_cases.py) has 383 sessions and 5,466 frames:
+
+| Family | Sessions | Contents |
+|---|---:|---|
+| world | 68 | Walking and collisions, placing each object on each ground, torches on dark floors, farming to ripeness. |
+| economy | 117 | Harvesting by pickaxe tier, every recipe with and without its station and materials, chests on five floors under four roll patterns. |
+| survival | 12 | Counters at their thresholds, starvation, sleep, rest, a full day and night. |
+| combat | 56 | Striking each species, each sword tier, each melee and ranged species taking its turns, missiles, arrivals on every floor. |
+| magic | 33 | Potions under two colour orders, enchanting, books, spells. |
+| campaign | 28 | Attributes, every ladder at and below the kill gate, boss progress and waves. |
+| journeys | 29 | Connected sequences, six random 80-turn games, two 100-turn expeditions on every floor. |
+| chance | 15 | Crowds, herds and archers under all-low, all-high and alternating rolls. |
+| interface | 25 | Argument types, independent games, fresh frames, untouched levels, refused turns and levels, play after the end. |
+
+Each interface session also plays ordinary turns and compares their frames, so a stub that only raises errors matches none of them.
+
+The [verifier](tests/verify.py) seals `/app/game` (root-owned, no set-id bits), starts the [runner](tests/harness/runner.py) as user `player` with no new privileges, and sends sessions over a pipe. A session matches when every call does ([compare.py](tests/verifier/compare.py)). The import and first calls get 300 seconds. Each session gets 60 seconds plus 0.25 seconds per call. A stalled or dead process fails that session and is restarted, at most 12 times. For up to 40 failed sessions the verifier saves the reference frame, the delivered frame and their difference as a named image.
+
+Requirement to evidence:
+
+| Instruction requirement | Sessions | Pass condition |
+|---|---|---|
+| Frames match within 2 per channel | all | every recorded frame |
+| Rewards within 0.0001 and equal endings | all | every recorded turn |
+| Exact return types, fresh writable frames | all, and `frames-are-copies` | type flags from the runner |
+| Level left unchanged, independent games | `level-left-alone`, `independent-games`, `same-level-twice` | equality and frames |
+| `ValueError` for bad turns and levels, game unchanged | `rejected-turn-*`, `rejected-level-*` | error kind, then matching frames |
+| Play after the end | `after-the-end`, lava and starvation sessions | `(0.0, True)` and unchanged frames |
+| Time allowances | all | per-session timeout |
+
+### Reward formula
+
+```
+share  = sessions_matched / 383
+reward = 0                      if share <= 0.9
+reward = (share - 0.9) / 0.1    otherwise
+```
+
+The denominator is fixed when the image is built. A session that errors, stalls or returns a wrong type counts as not matched. A missing `/app/game/game.py` or a failed import scores 0. An evaluation error (unreadable recording, failed privilege drop, verifier exception) publishes no reward and exits non-zero. The per-family shares in `results.json` are reported and do not enter the formula. Implemented in [reward.py](tests/verifier/reward.py), with boundary tests in [checks/test_scoring.py](checks/test_scoring.py).
+
+The threshold follows the owner's instruction of 2026-12-01: below 0.9 of the cases nothing, above it a linear rise to 1.0. It pays only for a nearly complete clone. One wrong number can still leave a partial reward: the five single-change mutants scored 0.95, 0.74, 0.06, 0 and 0 (see Validation).
 
 ## Hackability assessment
 
-| Residual severity and boundary | Evidence, mitigation and next validation |
-|---|---|
-| 🟢 Low · access to the answer and reward | Executed access checks under UID 11001 denied writes to the clean worker and reward, and reads of the private verifier and reference. UID 65534 was denied reads of the submitted Python and the private archive, and writes to reward. The supervisor owns the final score. Recheck these permissions if the artifact transfer or users change. [Probe](experiment/eval-isolation.log) |
-| 🟢 Low · compilation evidence | A separate UID compiles a private copy of the lowered numerical module. The exporter has exited before that worker receives the first hidden state or control. The clean worker checks the full ABI, accepts the standard CPU numerical operations, and never imports the submitted Python. A cold scalar execution and independent scan matched upstream. The wrong terminal dtype earned zero. Retest using new JAX versions. [Cold compile records](experiment/isolated-quick/executables.jsonl) |
-| 🟡 Medium · superficial or memorized gameplay | A stationary simulator and a descent-only mutation produced distinct failures on hidden states and connected journeys. Submissions can still match a finite set of trajectories. Use new histories, seeds and targeted regressions when expanding the task. |
-| 🟡 Medium · visual agreement | The trusted camera creates both sides of the comparison and retains the input, time and image. A second visual model must confirm a defect on a criterion that passed calibration. Near-matches, obscured evidence and text pasted onto a defective image are part of the controls. Tiny icons and unsampled moments remain difficult. Recalibrate when prompts, weights, screenshots or sampling change. |
-| 🟢 Low · runtime egress | Development UID 11000 and evaluation UID 11001 had empty network routing tables in separate offline Docker runs. The development image lacked the private game package, and JAX reported CPU with JIT enabled. The complete GPU run uses Modal’s block-network sandbox. Retest at the provider boundary after any backend change. |
-| 🟡 Unassessed · platform and XLA internals | The runtime relies on the host OS, gVisor and the pinned numerical compiler to isolate processes and execute validated modules. The task did not audit vulnerabilities in those components. Review the boundary after a runtime or backend change. |
+| # | Attack | Boundary | Evidence | Mitigation | Residual | Next validation | Severity |
+|---|---|---|---|---|---|---|---|
+| 1 | Read the reference's code in the development container | `/opt/reference`, the service process | As `dev`: listing and reading denied, `/proc/<pid>/environ`, `mem`, `maps` and `cwd` denied (local Docker, [checks/baselines.py](checks/baselines.py)) | Separate user, mode 0700, bytecode only, start script refuses to run if `dev` can read the files | Not exercised on Modal or gVisor | Probe on the hosted backend | 🟡 MEDIUM |
+| 2 | Make the service reveal state or source | The socket protocol | Replies carry frames, rewards, endings and fixed error messages; unexpected exceptions return a generic message; requests are JSON only | No state read-back, no tracebacks | A crash is restarted by the supervisor; request floods were not tested | Fuzz the protocol | 🟢 LOW |
+| 3 | Deliver a link to the reference instead of code | `/app/game` | `/app` is root-owned and sticky and `/app/game` is root-owned, so it cannot be replaced by a link; the collect hook drops links that leave `/app/game` | The verifier image has no reference to link to | Hook behaviour on the hosted backend unverified | Hosted no-op and oracle runs | 🟡 UNASSESSED |
+| 4 | Read expected frames or the reward at evaluation | `/tests`, `/logs/verifier` | Both are mode 0700 root; delivered code runs as `player` with no new privileges; the identity check fails closed | Reward written last over a reserved placeholder | No adversarial submission was run against the sandbox | White-box adversarial trial | 🟡 MEDIUM |
+| 5 | Score without implementing the game | The suite | Starter and empty delivery score 0; all five mutants detected; nothing is paid below 90 percent | Every session compares frames; interface sessions include ordinary play | Finite sessions; rules touched by few sessions (armour: 2) | More sessions per rule, new seeds per release | 🟡 MEDIUM |
+| 6 | Recall the public upstream source | The variant | The 40-odd changes above; upstream logic fails the tape layout, action IDs and thresholds | Private variant, pixel-only probe | This repository holds the variant's source; if it becomes public the variant is exposed | Keep the source private or regenerate the variant | 🟡 MEDIUM |
+| 7 | Platform and runtime internals | Host OS, gVisor, container runtime | Not audited | None | Unknown | Review after a backend change | 🟡 UNASSESSED |
 
-The highest assessed residual severity is medium. The independent critic exercised ordinary broken implementations, permissions, generator parity and compilation.
+The highest assessed residual severity is medium. Boundaries 3 and 7 are unassessed.
+
+## Validation
+
+All runs are local Docker on an arm64 Mac, from the packaged bundle. Nothing has run on Oddish for this design. The bundle has 516 files and SHA-256 `71d1ce493e2c9cd2840ded484772b606971c8b718a7919db7a2fb5f47d312227` over sorted relative paths and file hashes; the Harbor runs, the container controls and the preflight below used it.
+
+| Check | Result |
+|---|---|
+| Recorder on the reference | 383 sessions, 5,466 frames, about 35 seconds; the reference raises no unexpected error in its own sessions |
+| Sealed service as `dev` | `SEALED`: service answers, files and `/proc` entries of the service are unreadable, `/app/game` is root-owned |
+| Service speed | 200 turns with frames in 0.44 s through the client; 500 turns in one `play` request in 1.3 s |
+| Oracle, packaged verifier | 383 of 383, reward 1.0, about 23 seconds |
+| Starter (`NotImplementedError`) | 0 of 383, reward 0.0 |
+| Nothing delivered | 0 of 383, reward 0.0, exit 0 |
+| Mutant: chase probability 0.7 to 0.75 | 373 of 383, reward 0.739 |
+| Mutant: armour 8% to 10% | 381 of 383, reward 0.948 |
+| Mutant: spawning reads other rolls | 301 of 383, reward 0.0 |
+| Mutant: hunger threshold 30 to 25 | 347 of 383, reward 0.060 |
+| Mutant: night blend 0.5 to 0.4 | 98 of 383, reward 0.0 (the surface is never at full daylight, so most surface frames use the blend) |
+| Harbor `nop` agent, Docker | reward 0.0, no exception (`experiment/harbor-jobs/v2-final-nop`) |
+| Harbor `oracle` agent, Docker | reward 1.0, no exception (`experiment/harbor-jobs/v2-final-oracle`) |
+| Scoring boundary tests | 16 passed ([checks/test_scoring.py](checks/test_scoring.py)) |
+| Oddish preflight 0.1.31 | passed, no findings |
+| `harbor lint` | two `unknown-config-field` notes for `agent.setup_begin` and `agent.setup_complete`; the installed Harbor does not know these hooks, the hosted runner does (the other rebuild tasks use them) |
+
+The control results are in `experiment/local-baselines.json`. A high reward on the oracle shows the reference is compatible with its own recording. It does not show the task is solvable from the probe.
+
+## Build and deliver
+
+```bash
+uv run --frozen python tasks/static/game_dev/nine-floors/scripts/package_task.py
+uv run --frozen pytest -q tasks/static/game_dev/nine-floors/checks/test_scoring.py
+uv run --frozen python tasks/static/game_dev/nine-floors/checks/baselines.py
+oddish preflight tasks/static/game_dev/nine-floors/experiment/dist/swe-m2_game-development_nine-floors
+```
+
+The packager writes `experiment/dist/swe-m2_game-development_nine-floors`. It stages `common/engine` three times: sealed in the development image, as the recorder's input in the test image, and as readable source in `solution/`. The JAX stack runs only inside the images, so recording happens in the test image's first build stage and not on the author's machine.
+
+## Remaining work
+
+- Complete a Harbor review and record fresh ratings; both attempts on 2026-12-01 failed for tooling and credential reasons.
+- Upload the bundle to the `6d33bbbd` collection and run the no-op and oracle baselines there. The start hooks, the collect hook and the privilege separation are unverified on the hosted backend.
+- The recording is made on the machine that builds the test image. If its CPU differs from the evaluation machine, compiled float code could round differently. Frames have a tolerance of 2. A rule threshold hit exactly could flip. The hosted oracle run will show whether this happens.
+- Run independent solver trials. Feasibility within eight hours is unknown.
+- Add sessions for rules that few sessions touch (armour, enchantment damage, bow enchantments).
+- Decide whether the variant's source may live in this repository if it becomes public.
+- The agent allowance is eight hours against the repository's five-day target.
+
+## Earlier design
+
+The first version (2026-11-27) gave the agent the world generator, renderer, state types and a three-file rules handbook with the exact random draw schedule, and asked for a JAX transition function that matched upstream state bit for bit. A two-model visual judge scored gameplay. On 2026-11-27 Opus 5.5 and GPT-6.2 Astra each scored 1.0, in 21 and 6 minutes. A differential run on 2026-11-30 confirmed both submissions matched upstream on every one of about 11,000 turns. The handbook was a complete specification of a public game, so the work was transcription. Its files are in the repository history at `7ec51472`.
 
 ## Task ratings
 
-| Dimension | Rating | Confidence | Basis |
-|---|---:|---|---|
-| Novelty | 3/5 | Medium | A familiar public game supplies the target. Rebuilding its transition and supporting keyboard and batched callers differs from writing a playing policy. |
-| Verifiability | 4/5 | High | Matching reference keys, connected traces, two deliberately broken engines and held-out visual controls support partial credit. Hidden trajectories are finite. |
-| Realism | 4/5 | High | Both a player and a simulation caller exercise the same stateful engine. Exact random-draw compatibility adds a specialized porting constraint. |
-| Difficulty | 4/5 | Medium | Combat, travel, loot and rewards must agree after long sequences and compile together. Independent solver performance has yet to be measured. |
-| Initial feasibility | 3/5 | Medium | The public starter and rules support a clean-room implementation. The upstream oracle establishes compatibility. Completing the full port within eight hours remains an open question. |
-
-Harbor’s release review examined snapshot `0cd2eb63387cae4255d50c51983cefe442a47b61b29dc882e852d11d500b68da` with rubric SHA-256 `5fcba0cf139695f1ed5390085b37ed71d64023ea2ae6c44d340dea7e7e31db70`. It supported the five ratings and confidence levels above. The review labeled verifiability, realism and difficulty “trial-backed” on the strength of the author controls. The task metadata records implementation stage pending independent solver results. We report the same numeric scores as the first review of snapshot `80ecba9ec17e9042aefeb3a6ac5f8a7d8b90a9561b66c3c3ac4fcbb708331796`. [Release review](experiment/reviews/nine-floors-ship-check/check_report.json) · [Initial assessment](experiment/reviews/nine-floors-release-check/check_report.json)
-
-Sixteen release checks passed. The requested eight-hour limit and cloned upstream oracle account for the two rubric failures. The multi-turn bonus was inapplicable. The reviewer passed the instruction, functional verification, visual judge, scoring, isolation, packaging and reproducibility checks.
+The ratings in `task.toml` were given to the first version and are marked stale. A fresh Harbor review could not be completed on 2026-12-01 (see the development log), so no new scores are recorded. The old scores are kept only as provenance and do not describe this design.
 
 ## Development log
+
+### 2026-12-01
+
+Rebuilt the task as a black-box rebuild after the owner's review of the first version's results. The owner's decisions: the agent may only probe a running game and see pixels; the game is a private variant of the upstream source; the reward is zero below 90 percent of the cases and linear above; the agent gets an interface to work against, and implementing it correctly is part of the reward.
+
+Design decisions made while implementing, for the owner to confirm:
+
+- Levels are a documented JSON format that describes a complete position, including the player's hidden counters. Without some semantic input the delivered game cannot be given a world, and hidden cases cannot start on lower floors. Output stays pixels, reward and ending only. The original never reports state.
+- Chance comes from 52 rolls the caller passes each turn. This makes the reference a pure function and lets the agent find thresholds by bisection. Upstream's key splitting cannot be discovered from outside.
+- The interface is a Python class, and the JAX, vmap and StableHLO requirements of the first version are gone. The game may be written with any installed package.
+- The frame comparison is deterministic. The two-model visual judge, its calibration and the GPU were removed. The repository rule that game tasks need a scripted playtest and a frame-based judge is met by the recorded sessions and the pixel comparison, which saves the reference frame, the delivered frame and their difference for failed sessions.
+- The eight-hour allowance is unchanged.
+
+Executed work. Copied the pinned upstream sources into `common/engine/refgame` and applied the changes listed above. Replaced the 77 random calls with a per-turn tape. Added the level loader and exporter, the `Game` class, the local service and the public kit. Wrote the development image on the pattern of the back-office rebuild task: service under its own user, bytecode only, started by the entrypoint and by the agent setup hooks. Wrote 383 private sessions, the recorder, the sandboxed verifier and the clipped reward. Removed the handbook, the StableHLO workers, the vision judge, the calibration scripts and the upstream archive. Renamed one misspelt upstream achievement.
+
+Results are in [Validation](#validation). The first smoke test found two exporter bugs (state fields filtered out by mistake, and a tile type missing from the legend), both fixed before recording.
+
+Not done: no Oddish upload, no hosted baselines, no solver trials. 
+
+Harbor review. Two attempts with the rubric in `resources/task-implementation.toml` (Codex, GPT-6.2 Astra, the reviewer used for the first version) failed before producing any criterion. The first ran on the task directory and stopped with `argument list too long`, because the file tree in the prompt included everything under `experiment/`. The second ran on a copy without `experiment/` and was refused by the provider: the organization's key cannot be used for Codex while it is enrolled in the monthly API credits benefit. No Anthropic key is configured for the default reviewer. The ratings in `task.toml` are therefore marked `stale` and unchanged. Reports: `experiment/reviews/nine-floors-v2-probe-check` and `experiment/reviews/nine-floors-v2-probe-check-2`.
+
+The entry below describes the first version of the task. Its handbook, JAX kernels and visual judge no longer exist; links into `experiment/` point at local, untracked evidence.
 
 ### 2026-11-27
 

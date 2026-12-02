@@ -3,6 +3,12 @@
 Use Oddish for package preflight, uploads, baseline and model trials, QA,
 analysis, and artifact collection. It requires access to the private Oddish repository and execution service.
 
+Use the existing [swe-marathon-2 collection](https://www.oddish.app/orgs/abundant/experiments/6d33bbbd)
+(`6d33bbbd`) for this repository. Add trials to that collection; do not create
+another collection or use `swe-marathon2` (`55e968cf`). The user reaffirmed this
+choice on 2026-11-26. Historical links to other experiments identify past runs,
+not the collection to use for new work.
+
 Install the optional CLI through the [shared setup guide](../README.md#optional-tools).
 It runs in an isolated uv tool environment.
 
@@ -26,7 +32,7 @@ upstream references describe the customer workflow and service:
 ## Static tasks
 
 Follow the task README to prepare its inputs. If it has a packager, submit
-the generated runtime directory. See the [static Orange packaging instructions](../tasks/static/app_building/knowledge-work-assistant/README.md#build-and-deliver).
+the generated runtime directory. See the [static Orange packaging instructions](../tasks/static/ai_research/harness_optimization/orange/README.md#prepare-and-validate).
 A single-step bundle has a root `instruction.md` and `tests/`; a multi-step
 bundle has `steps/<step>/` and matching `[[steps]]` entries.
 

@@ -1,0 +1,202 @@
+[
+  {
+    "question_id": 0,
+    "question": "In a rolling investigation of a model regression on policy-related prompts after a recent deploy, what was the average triage rubric score change between the older baseline build and the newer optimized build in the first comparison run?"
+  },
+  {
+    "question_id": 1,
+    "question": "In the Console feature that compares canary or A-B cohorts and links metric anomalies to request traces, what customer tiers are allowed into the beta via a feature flag gate?"
+  },
+  {
+    "question_id": 2,
+    "question": "In the Medicore procurement email thread about data use and telemetry, what turnaround timeline did Redwood propose for delivering the operational runbook?"
+  },
+  {
+    "question_id": 3,
+    "question": "What metric label allowlist and caps did the SRE team decide for v1 shadow traffic metrics to prevent high-cardinality issues (including limits for route and experiment labels)?"
+  },
+  {
+    "question_id": 4,
+    "question": "What was the decision for when and how to roll out the new lattice scheduler into a limited canary, and what condition would allow expanding it to higher traffic models?"
+  },
+  {
+    "question_id": 5,
+    "question": "What was identified as the root cause of the hover double-outline or glow issue on small icon-style buttons, and what change was proposed to prevent stacked shadow artifacts?"
+  },
+  {
+    "question_id": 6,
+    "question": "For the NorthPoint Signalworks dedicated pilot, what p95 latency target did they set for short chat interactions?"
+  },
+  {
+    "question_id": 7,
+    "question": "What remediation timeline by severity did the security team propose for the upcoming external penetration test findings?"
+  },
+  {
+    "question_id": 8,
+    "question": "In the proposal for an anchor-based trace drilldown panel that pins a span or request correlation, what is the MVP limitation on how many anchors can be pinned in a workspace?"
+  },
+  {
+    "question_id": 9,
+    "question": "In the key rotation runbook, what is the recommended default rotation interval for per-tenant key encryption keys used to wrap data keys?"
+  },
+  {
+    "question_id": 10,
+    "question": "In the MedSecure logging and PII redaction POC email thread, what method did Redwood propose for pseudonymizing trace or request IDs so correlation works within a tenant but not across customers?"
+  },
+  {
+    "question_id": 11,
+    "question": "What are the acceptance thresholds for rerank performance in the mini-bundle unified inference API, including the required top-1 precision and the P95 latency limit?"
+  },
+  {
+    "question_id": 12,
+    "question": "In the proposed small business token pricing tiers, what is the monthly included token allowance for the plan priced at $25 per month?"
+  },
+  {
+    "question_id": 13,
+    "question": "Which GPU cluster or pool was flagged as having relatively low average usage but high churn, making its free capacity unreliable during a specific morning UTC window?"
+  },
+  {
+    "question_id": 14,
+    "question": "What is the phased rollout plan for the change that smooths dedicated autoscaling signals and adds an advisory gateway-to-controller backpressure mechanism?"
+  },
+  {
+    "question_id": 15,
+    "question": "What latency goals did the founder of Birch Branch Apps mention for short in-app chat responses during their early discovery call?"
+  },
+  {
+    "question_id": 16,
+    "question": "What was the suspected root cause behind the brief p99 latency spikes on the hosted chat inference route during small burst traffic?"
+  },
+  {
+    "question_id": 17,
+    "question": "What false positive threshold did the prospect set for suggested code review comments in the evaluation criteria for their PR review assistant POC?"
+  },
+  {
+    "question_id": 18,
+    "question": "What are the lifecycle states and key transitions for the edge adapter service that registers with a control plane and can fall back to hosted inference?"
+  },
+  {
+    "question_id": 19,
+    "question": "During a failover between two active locations, what is the default time window where a short-lived resume credential is accepted on the destination before doing full authentication again?"
+  },
+  {
+    "question_id": 20,
+    "question": "When is the 60 to 90 minute technical deep dive scheduled with the healthcare client about running model serving inside their own isolated network, and what is the time window in Pacific time?"
+  },
+  {
+    "question_id": 21,
+    "question": "During a major production outage, what is the prescribed sequence of actions for the first 60 to 90 minutes, from opening the live coordination call through confirming the service is healthy again?"
+  },
+  {
+    "question_id": 22,
+    "question": "During the Feb 14, 2026 APAC region outage where vector generation requests intermittently failed with server errors due to a cache layer getting overloaded by a scheduled warmup task, what immediate mitigation did the oncall apply to reduce the cascading retries across downstream nodes?"
+  },
+  {
+    "question_id": 23,
+    "question": "In our hosted chat streaming, a corporate gateway forces the stream into a polling style connection and after a reconnect the assistant reply consistently loses the last couple sentences and the final completion status never arrives; what is the recommended short term mitigation for customers until a server side fix is deployed?"
+  },
+  {
+    "question_id": 24,
+    "question": "On Windows ARM tablets in our SF office, why does switching between the two WiFi bands make our always-on VPN still show connected but suddenly stop reaching private 10.x services until a reboot, with routes preferring the wrong network after the handoff?"
+  },
+  {
+    "question_id": 25,
+    "question": "For the healthcare client contract review about sending patient records through our connector into the vendor platform, what is the promised retention duration for ingestion related audit traces and the default way customers can obtain exports?"
+  },
+  {
+    "question_id": 26,
+    "question": "In the partner sales planning call between a vendor and an ISV, what were the concrete due dates in late December for each side to send the pilot inputs and the vendor deliverables?"
+  },
+  {
+    "question_id": 27,
+    "question": "During a gradual rollout of a new large model on a single production tenant in early March 2026, some sessions that were supposed to stay on a customer-specified version briefly got routed to a cheaper compressed build, causing worse answers without any server error spike. What was the immediate mitigation applied at the request routing layer to prevent this kind of misrouting when a version lock is provided?"
+  },
+  {
+    "question_id": 28,
+    "question": "From a late July 2025 call with a vendor, what was the specific console tuning recommendation for the search route that included both a suggested batch size and a quantization setting?"
+  },
+  {
+    "question_id": 29,
+    "question": "How should we handle a short term external engineering team working out of our London site so they can get into the lab and then send two sensitive prototype boards back to the US with proper custody tracking and customs clearance after the week ends?"
+  },
+  {
+    "question_id": 30,
+    "question": "What phone number did the recruiter provide for the frontend engineering candidate so the interviewers could reach her quickly if she was running late?"
+  },
+  {
+    "question_id": 31,
+    "question": "What caused the March 2026 morning spike where a dedicated east coast deployment started cutting off live generated replies mid stream and briefly overcounted usage charges due to retry and double counting behavior?"
+  },
+  {
+    "question_id": 32,
+    "question": "From a partner intro call with a services firm that resells and operates enterprise AI stacks, what was the expected lead time they were told for standing up an isolated customer environment in an EU region when customer key management is required?"
+  },
+  {
+    "question_id": 33,
+    "question": "For the 90-day AcmeSec eval, what do they need to send to get Splunk HEC audit log exports wired up, and which internal team members are responsible for wiring the export and sending the pricing quote?"
+  },
+  {
+    "question_id": 34,
+    "question": "For the StrataCore joint benchmark on the S100 card, what model and metrics are they benchmarking, and what artifacts will be included in the post run internal results bundle for signoff?"
+  },
+  {
+    "question_id": 35,
+    "question": "For the StellarNow executive briefing to align on the mutual action plan, who is the customer executive sponsor and what time window was ultimately confirmed for the meeting?"
+  },
+  {
+    "question_id": 36,
+    "question": "For the private customer collector debug bundle upload 403 escalation, what support ticket number is being updated and what request ID should be included if escalating to infra?"
+  },
+  {
+    "question_id": 37,
+    "question": "Do we need to recalculate or annotate Dedicated throughput SLO compliance for streaming-heavy deployments before the streaming double-counting fix, and how should Support handle any credit requests tied to that period?"
+  },
+  {
+    "question_id": 38,
+    "question": "Can you reconcile the current public error contract for data residency policy blocks across the ADR, the gateway implementation, and the PM requirements, and confirm the exact HTTP status and error.code/subcode fields SDKs should key off of?"
+  },
+  {
+    "question_id": 39,
+    "question": "Fast tier p99 is regressing in canary, what SLO targets and abort criteria apply and what rollback steps should we take? Which dashboards and reason codes should we use to confirm whether admission control or requeue behavior is causing it."
+  },
+  {
+    "question_id": 40,
+    "question": "For an enterprise ticket like SUP-1842 where streaming disconnects happen in us-east, when should we escalate from a Support bridge to a formal incident and post a status page update, and what customer update cadence and credits wording should we use?"
+  },
+  {
+    "question_id": 41,
+    "question": "In the hosted API incident in late April 2026 where streaming requests started returning 502/504 and non-streaming requests also saw a sharp tail-latency increase, what was the underlying trigger (involving an edge keepalive/connection-TTL change) and what immediate mitigations were used to restore service?"
+  },
+  {
+    "question_id": 42,
+    "question": "We saw quality regressions after enabling an INT8/mixed-precision variant and suspect KV-cache rounding on long-context requests. What request header can we set as a quick mitigation to bypass the KV cache, and in the dynamic quant handoff policy for the interactive-chat route what minimum KV-cache hit-rate and max sequence length are required before routing to a quant variant?"
+  },
+  {
+    "question_id": 43,
+    "question": "In March 2026, what caused duplicate tool/webhook executions during *streaming* chat retries only when the idempotency key contained non-ASCII characters (e.g., emoji/diacritics) and the request went over HTTP/2 through the edge proxy-and what were the recommended workaround and the server-side fix (including what normalization we applied)?"
+  },
+  {
+    "question_id": 44,
+    "question": "INC-9821: was the degraded GPU node an OOM or intermittent driver/kernel launch stalls?"
+  },
+  {
+    "question_id": 45,
+    "question": "In the SLO→customer impact classifier, what score ranges map to Tiers 1-4 in v2, and what were the previous thresholds?"
+  },
+  {
+    "question_id": 46,
+    "question": "What is Redwood Inference's end-to-end process for rotating secrets and credentials used by production services (including emergency rotation)?"
+  },
+  {
+    "question_id": 47,
+    "question": "What is Redwood Inference's complete end-to-end process for shipping an emergency serving-runtime hotfix to production (Hosted + Dedicated), including required approvals, checklists, rollout/rollback steps, and mandatory customer communications?"
+  },
+  {
+    "question_id": 48,
+    "question": "Do I need approval to add a large planter or wall mounted art in a Redwood office, and what details should I include in the request?"
+  },
+  {
+    "question_id": 49,
+    "question": "What is the proposed weekly cleanup schedule and routine for tidying the engineering kitchen fridge so old opened items get discarded?"
+  }
+]

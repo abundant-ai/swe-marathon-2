@@ -51,8 +51,7 @@ and verifier settings at the top level of `task.toml`.
 
 If the task has two or more scripted steps, put each brief and its runtime
 files under `steps/<step>/`. List the implemented steps in execution order
-with `[[steps]]` in `task.toml`. The [fixed-lag fusion task](tasks/static/robotics/fixed-lag-fusion/)
-shows how later briefs build on earlier work.
+with `[[steps]]` in `task.toml`.
 
 ### User-sim tasks
 

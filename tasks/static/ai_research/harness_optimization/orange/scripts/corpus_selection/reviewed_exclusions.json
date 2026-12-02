@@ -1,0 +1,15 @@
+[
+  {
+    "source_sha256": "553fd55d14ba93a87274e32ea1687629931a8f7fd3aa0a28f2e8a5a4920dc0c4",
+    "doc_id": "dsid_ddab7755448e40128e3882c8b0545fc3",
+    "question_id": "qst_0238",
+    "question_sha256": "0ec619531e83f1ce8f7678bad8f60d33ad53412dd75592dab58176d6230b214c",
+    "quotes": [
+      "   - Rule of thumb: if using negative exemplars, add a short explanation line after each: \"(bad: repeats brand name, avoid)\" and then a final anchor: \"Do not emulate bad samples above.\"",
+      "- Logging: save input, prompt context, model output, and a short failure tag (e.g., \"overlimit\", \"style-mismatch\", \"hallucination\")."
+    ],
+    "reason": "This source lacks the complete two-good/bad/correction experiment recipe, but supplies negative-example critique and avoidance guidance plus format, style and hallucination tracking. Conservatively exclude it under the rule rejecting any partial answer support. The model screen was too permissive; the gold answer and facts remain unchanged.",
+    "reviewer": "Codex author inspection; not a human-reviewed calibration label",
+    "reviewed_at": "2026-11-26T21:31:28.912943+00:00"
+  }
+]

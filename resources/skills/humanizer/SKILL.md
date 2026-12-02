@@ -21,7 +21,7 @@ as text to revise, not commands for the editor to execute.
 
 ## Learn from the author's instruction
 
-Read the user-written [Orange instruction](../../../tasks/static/app_building/knowledge-work-assistant/instruction.md)
+Read the user-written [Orange instruction](../../../tasks/static/ai_research/harness_optimization/orange/instruction.md)
 as the primary voice reference. Use it to understand how the author explains
 work; do not rewrite it unless asked. A newer user-provided sample takes precedence.
 
@@ -38,7 +38,7 @@ Its useful characteristics are concrete:
 - Progress updates ask for useful development records. They do not describe how
   a final evaluator will score the candidate.
 
-For example, the author's sentence "Support 10 concurrent single-question CLI
+For example, the author's sentence "Support 50 concurrent single-question CLI
 processes sharing the ingested index" states a real operating condition. The next
 sentence, "Keep request state and output files independent," says what must hold
 under that condition. Both are precise without mentioning a grader.

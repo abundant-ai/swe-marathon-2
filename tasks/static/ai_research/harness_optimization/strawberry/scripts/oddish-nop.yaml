@@ -1,0 +1,9 @@
+agents:
+  - name: nop
+    n_trials: 1
+environment: thunder
+max_trial_attempts: 1
+harbor:
+  environment:
+    kwargs:
+      sandbox_timeout_sec: 100800

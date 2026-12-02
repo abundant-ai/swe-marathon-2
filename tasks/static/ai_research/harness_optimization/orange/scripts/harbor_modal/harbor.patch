@@ -1,0 +1,204 @@
+diff --git a/src/harbor/environments/modal.py b/src/harbor/environments/modal.py
+index 213dd9af..4ac4864d 100644
+--- a/src/harbor/environments/modal.py
++++ b/src/harbor/environments/modal.py
+@@ -471,6 +471,16 @@ class _ModalDirect(_ModalStrategy):
+ 
+     @override
+     async def start(self, force_build: bool) -> None:
++        """Resolve the application and image, then prepare the main sandbox.
++
++        Image preparation is overridable so native-sidecar startup can build
++        all service images before the restricted sandbox is created. After
++        creation, prepare the work and output directories and stage any
++        configured runtime files.
++
++        Args:
++            force_build: Whether to rebuild the image's local Dockerfile inputs.
++        """
+         env = self._env
+ 
+         async with timed_environment_subphase(
+@@ -481,6 +491,52 @@ class _ModalDirect(_ModalStrategy):
+                 create_if_missing=True,
+             )
+ 
++        await self._resolve_image(force_build)
++
++        # Override the image's ENTRYPOINT/CMD with a long-lived no-op so the
++        # sandbox stays alive for subsequent `exec`/`mkdir` calls.  Many task
++        # images (e.g. SWE-Bench Pro) reset ENTRYPOINT and rely on an external
++        # keepalive — without one the sandbox terminates immediately and
++        # follow-up SDK calls fail with "request cancelled due to internal
++        # error".  Mirrors the convention used by docker, apple_container, and
++        # islo environments.
++        #
++        # Task authors with a legitimate long-running entrypoint can override
++        # via the ``keepalive`` env kwarg: pass a custom command (list of
++        # str), or ``None`` to inherit the image's own ENTRYPOINT/CMD.
++        keepalive = env.options.keepalive
++        async with timed_environment_subphase(
++            env, "modal.create_sandbox", category=OperationCategory.PROVISION
++        ):
++            env._sandbox = await env._create_sandbox(
++                entrypoint=keepalive,
++            )
++
++        workdir = env.task_env_config.workdir
++        if workdir:
++            await env._sdk_exec(f"mkdir -p {shlex.quote(workdir)}")
++
++        # Create log directories and make them world-writable so non-root
++        # agent/verifier users can write to them.
++        async with timed_environment_subphase(
++            env, "modal.prepare_directories", category=OperationCategory.FINALIZE
++        ):
++            await env.ensure_dirs(env._mount_targets(writable_only=True))
++
++        async with timed_environment_subphase(
++            env, "modal.upload_environment", category=OperationCategory.FINALIZE
++        ):
++            await env._upload_environment_dir_after_start()
++
++    async def _resolve_image(self, force_build: bool) -> None:
++        """Resolve the main image before sandbox creation.
++
++        Args:
++            force_build: Rebuild Dockerfile layers instead of reusing a prebuilt image.
++        """
++        env = self._env
++        if env._app is None:
++            raise RuntimeError("Resolve the Modal app before preparing its image")
+         async with timed_environment_subphase(
+             env,
+             "modal.resolve_image",
+@@ -524,41 +580,6 @@ class _ModalDirect(_ModalStrategy):
+                     force_build=force_build,
+                 )
+ 
+-        # Override the image's ENTRYPOINT/CMD with a long-lived no-op so the
+-        # sandbox stays alive for subsequent `exec`/`mkdir` calls.  Many task
+-        # images (e.g. SWE-Bench Pro) reset ENTRYPOINT and rely on an external
+-        # keepalive — without one the sandbox terminates immediately and
+-        # follow-up SDK calls fail with "request cancelled due to internal
+-        # error".  Mirrors the convention used by docker, apple_container, and
+-        # islo environments.
+-        #
+-        # Task authors with a legitimate long-running entrypoint can override
+-        # via the ``keepalive`` env kwarg: pass a custom command (list of
+-        # str), or ``None`` to inherit the image's own ENTRYPOINT/CMD.
+-        keepalive = env.options.keepalive
+-        async with timed_environment_subphase(
+-            env, "modal.create_sandbox", category=OperationCategory.PROVISION
+-        ):
+-            env._sandbox = await env._create_sandbox(
+-                entrypoint=keepalive,
+-            )
+-
+-        workdir = env.task_env_config.workdir
+-        if workdir:
+-            await env._sdk_exec(f"mkdir -p {shlex.quote(workdir)}")
+-
+-        # Create log directories and make them world-writable so non-root
+-        # agent/verifier users can write to them.
+-        async with timed_environment_subphase(
+-            env, "modal.prepare_directories", category=OperationCategory.FINALIZE
+-        ):
+-            await env.ensure_dirs(env._mount_targets(writable_only=True))
+-
+-        async with timed_environment_subphase(
+-            env, "modal.upload_environment", category=OperationCategory.FINALIZE
+-        ):
+-            await env._upload_environment_dir_after_start()
+-
+     @override
+     async def exec(
+         self,
+@@ -1364,6 +1385,10 @@ class ModalOptions(EnvironmentOptions):
+     registry_login_file: str | None = None
+     registry_username: str = "AWS"
+     registry_login_host: str | None = None
++    modal_sidecars_file: str | None = Field(
++        default=None,
++        description="Native sidecar YAML relative to environment/. Replaces Compose for Modal.",
++    )
+     modal_sandbox_v2: bool = False
+     modal_exact_gpu_type: bool = False
+     registry_secret: str | None = Field(
+@@ -1593,8 +1618,20 @@ class ModalEnvironment(ComposeServiceOpsMixin, BaseEnvironment):
+ 
+         # Detect compose mode *before* super().__init__ which calls
+         # _validate_definition
+-        self._compose_mode = (environment_dir / "docker-compose.yaml").exists() or bool(
+-            extra_docker_compose
++        self._native_sidecars_enabled = options.modal_sidecars_file is not None
++        if self._native_sidecars_enabled and extra_docker_compose:
++            raise ValueError(
++                "Native Modal sidecars cannot apply extra Docker Compose overlays"
++            )
++        if self._native_sidecars_enabled and (
++            options.volumes or options.modal_sandbox_v2
++        ):
++            raise ValueError(
++                "Native Modal sidecars require ephemeral storage and the V1 runtime"
++            )
++        self._compose_mode = not self._native_sidecars_enabled and (
++            (environment_dir / "docker-compose.yaml").exists()
++            or bool(extra_docker_compose)
+         )
+         # Resolve the runtime before capability validation in BaseEnvironment.
+         # Match its GPU override precedence, including an explicit zero override.
+@@ -1679,9 +1716,15 @@ class ModalEnvironment(ComposeServiceOpsMixin, BaseEnvironment):
+         self._sandbox_idle_timeout = sandbox_idle_timeout_secs
+ 
+         # Select strategy based on compose mode
+-        self._strategy: _ModalStrategy = (
+-            _ModalDinD(self) if self._compose_mode else _ModalDirect(self)
+-        )
++        self._strategy: _ModalStrategy
++        if self._native_sidecars_enabled:
++            from harbor.environments.modal_sidecars.strategy import ModalNativeSidecars
++
++            self._strategy = ModalNativeSidecars(self)
++        else:
++            self._strategy = (
++                _ModalDinD(self) if self._compose_mode else _ModalDirect(self)
++            )
+         self.logger.debug(f"Selected strategy: {self._strategy.__class__.__name__}")
+         if self._vm_runtime_enabled:
+             self.logger.debug(f"Using vm_runtime: {self._vm_runtime_enabled}")
+@@ -1852,6 +1895,10 @@ class ModalEnvironment(ComposeServiceOpsMixin, BaseEnvironment):
+                     self.network_policy, compose_mode=self._compose_mode
+                 )
+             )
++        if self._native_sidecars_enabled and block_network:
++            # Keep the private service bridge reachable while blocking external egress.
++            block_network = False
++            kwargs["outbound_cidr_allowlist"] = []
+         if labels := self._sandbox_labels():
+             kwargs["tags"] = labels
+ 
+@@ -2280,9 +2327,21 @@ class ModalEnvironment(ComposeServiceOpsMixin, BaseEnvironment):
+     def _compose_service_transport(
+         self, service: str | None
+     ) -> ComposeServiceTransport:
+-        """Return the DinD strategy, or raise when not in compose mode."""
++        """Return the selected multi-container transport.
++
++        Args:
++            service: Service requested by the caller, used in an unsupported-mode error.
++
++        Returns:
++            The native-sidecar or Docker Compose service transport.
++
++        Raises:
++            ServiceOperationsUnsupportedError: This is a single-container environment.
++        """
++        from harbor.environments.modal_sidecars.strategy import ModalNativeSidecars
++
+         strategy = self._strategy
+-        if not isinstance(strategy, _ModalDinD):
++        if not isinstance(strategy, (_ModalDinD, ModalNativeSidecars)):
+             raise self._compose_unsupported(service)
+         return strategy
+ 

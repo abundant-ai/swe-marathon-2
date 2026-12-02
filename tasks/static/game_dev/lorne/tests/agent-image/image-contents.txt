@@ -1,0 +1,900 @@
+# whoami=agent id=uid=1001(agent) gid=1001(agent) groups=1001(agent)
+# ENV
+DEBIAN_FRONTEND=noninteractive
+LANG=C.UTF-8
+NVIDIA_DRIVER_CAPABILITIES=all
+NVIDIA_VISIBLE_DEVICES=all
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+UE_ROOT=/opt/unreal
+UnrealBuildTool_BuildConfiguration__bAllowUBAExecutor=false
+UnrealBuildTool_UnrealBuildAccelerator__StoreCapacityGb=1
+# ENGINE /opt/unreal
+{	"MajorVersion":5,	"MinorVersion":8,	"PatchVersion":4,	"Changelist":58902052,	"CompatibleChangelist":55116800,	"IsLicenseeVersion":0,	"IsPromotedBuild":1,	"BranchName":"++UE5+Release-5.8"}
+files: 300027  bytes: 77256989905
+# ENGINE top-level
+/opt/unreal:
+total 31520
+drwxr-xr-x  1 ue   ue       4096 Nov 10 20:10 .
+drwxr-xr-x  1 root root     4096 Nov 12 07:36 ..
+-r--r--r--  1 ue   ue        900 Sep 30 04:30 Directory.Build.props
+-r--r--r--  1 ue   ue       1308 Sep 30 04:30 Directory.Build.targets
+drwxrwxr-x  1 ue   ue       4096 Nov 10 20:23 Engine
+drwxrwxr-x  2 ue   ue       4096 Nov 10 20:10 FeaturePacks
+drwxrwxr-x 36 ue   ue       4096 Nov 10 20:13 Templates
+-rw-r--r--  1 ue   ue   32244092 Oct  6 01:17 zen-manifest.json
+
+/opt/unreal/Engine:
+total 64
+drwxrwxr-x  1 ue ue 4096 Nov 10 20:23 .
+drwxr-xr-x  1 ue ue 4096 Nov 10 20:10 ..
+drwxrwxr-x  7 ue ue 4096 Nov 10 20:13 Binaries
+drwxrwxr-x  6 ue ue 4096 Nov 10 20:13 Build
+drwxrwxr-x 15 ue ue 4096 Nov 10 20:13 Config
+drwxrwxr-x 55 ue ue 4096 Nov 10 20:18 Content
+drwxrwxr-x  2 ue ue 4096 Nov 10 20:10 DerivedDataCache
+drwxrwxr-x  4 ue ue 4096 Nov 10 20:13 Documentation
+drwxrwxr-x 11 ue ue 4096 Nov 10 20:13 Extras
+drwxrwxr-x  5 ue ue 4096 Nov 10 20:22 Intermediate
+drwxrwxr-x  6 ue ue 4096 Nov 10 20:16 Platforms
+drwxrwxr-x 79 ue ue 4096 Nov 10 20:15 Plugins
+drwxrwxr-x 25 ue ue 4096 Nov 10 20:13 Programs
+drwxrwxr-x  1 ue ue 4096 Nov 10 20:23 Saved
+drwxrwxr-x  6 ue ue 4096 Nov 10 20:13 Shaders
+drwxrwxr-x  7 ue ue 4096 Nov 10 20:13 Source
+# DIRS
+total 64
+drwxr-xr-x   1 root  root  4096 Nov 21 21:11 .
+drwxr-xr-x   1 root  root  4096 Nov 21 21:11 ..
+-rwxr-xr-x   1 root  root     0 Nov 21 21:11 .dockerenv
+lrwxrwxrwx   1 root  root     7 Oct 20 17:07 bin -> usr/bin
+drwxr-xr-x   2 root  root  4096 Apr 18  2022 boot
+drwxr-xr-x   5 root  root   340 Nov 21 21:11 dev
+drwxr-xr-x   1 root  root  4096 Nov 21 21:11 etc
+drwxr-xr-x   1 root  root  4096 Nov 11 01:36 home
+lrwxrwxrwx   1 root  root     7 Oct 20 17:07 lib -> usr/lib
+lrwxrwxrwx   1 root  root     9 Oct 20 17:07 lib32 -> usr/lib32
+lrwxrwxrwx   1 root  root     9 Oct 20 17:07 lib64 -> usr/lib64
+lrwxrwxrwx   1 root  root    10 Oct 20 17:07 libx32 -> usr/libx32
+drwxr-xr-x   2 root  root  4096 Oct 20 17:07 media
+drwxr-xr-x   2 root  root  4096 Oct 20 17:07 mnt
+drwxr-xr-x   1 root  root  4096 Nov 12 07:36 opt
+dr-xr-xr-x 520 root  root     0 Nov 21 21:11 proc
+drwx------   1 root  root  4096 Nov 12 07:36 root
+drwxr-xr-x   1 root  root  4096 Nov 11 01:35 run
+-rw-rw-r--   1 ue    ue     980 Nov 21 21:11 s.sh
+lrwxrwxrwx   1 root  root     8 Oct 20 17:07 sbin -> usr/sbin
+drwxr-xr-x   2 root  root  4096 Oct 20 17:07 srv
+dr-xr-xr-x  13 root  root     0 Nov 21 21:11 sys
+drwxrwxrwt   2 root  root  4096 Oct 20 17:15 tmp
+drwxr-xr-x   1 root  root  4096 Oct 20 17:07 usr
+drwxr-xr-x   1 root  root  4096 Oct 20 17:15 var
+drwxr-xr-x   1 agent agent 4096 Nov 15 17:08 workspace
+total 16
+drwxr-xr-x 1 agent agent 4096 Nov 15 17:08 .
+drwxr-xr-x 1 root  root  4096 Nov 21 21:11 ..
+drwxr-xr-x 1 agent agent 4096 Nov 12 18:35 exports
+drwxr-xr-x 1 root  root  4096 Nov 13 07:22 inputs
+total 12
+drwxr-xr-x 1 agent agent 4096 Nov 12 18:35 .
+drwxr-xr-x 1 agent agent 4096 Nov 15 17:08 ..
+drwxr-xr-x 1 agent agent 4096 Nov 12 18:35 project
+total 8
+drwxr-xr-x 1 agent agent 4096 Nov 12 18:35 .
+drwxr-xr-x 1 agent agent 4096 Nov 12 18:35 ..
+total 20
+drwxr-xr-x 1 root root 4096 Nov 12 07:36 .
+drwxr-xr-x 1 root root 4096 Nov 21 21:11 ..
+drwxr-xr-x 1 root root 4096 Nov 16 03:34 library
+drwxr-xr-x 1 ue   ue   4096 Nov 10 20:10 unreal
+drwxrwxrwx 2 root root 4096 Nov 12 07:36 zen-data
+total 12
+drwxr-xr-x 1 root root 4096 Nov 16 03:34 .
+drwxr-xr-x 1 root root 4096 Nov 12 07:36 ..
+drwxr-xr-x 1 root root 4096 Nov 13 14:00 UEGame
+total 8
+drwxrwxrwx 2 root root 4096 Nov 12 07:36 .
+drwxr-xr-x 1 root root 4096 Nov 12 07:36 ..
+total 16
+drwxr-xr-x 1 root  root  4096 Nov 11 01:36 .
+drwxr-xr-x 1 root  root  4096 Nov 21 21:11 ..
+drwxr-x--- 1 agent agent 4096 Nov 12 07:36 agent
+drwxr-x--- 1 ue    ue    4096 Nov 12 07:36 ue
+total 24
+drwxr-x--- 1 agent agent 4096 Nov 12 07:36 .
+drwxr-xr-x 1 root  root  4096 Nov 11 01:36 ..
+-rw-r--r-- 1 agent agent  220 Jan  6  2022 .bash_logout
+-rw-r--r-- 1 agent agent 3771 Jan  6  2022 .bashrc
+drwxr-xr-x 3 agent agent 4096 Nov 12 07:36 .config
+-rw-r--r-- 1 agent agent  807 Jan  6  2022 .profile
+total 24
+drwxr-xr-x 1 root root 4096 Nov 12 14:20 .
+drwxr-xr-x 1 root root 4096 Oct 20 17:07 ..
+-rwxr-xr-x 1 root root 1616 Nov 16 03:34 build-and-smoke.sh
+-rwxr-xr-x 1 root root 1209 Nov 18 00:55 sleep
+-rwxr-xr-x 1 root root 4698 Nov 16 03:34 ue-playtest
+total 16
+drwxr-xr-x 1 root root 4096 Nov 14 04:00 .
+drwxr-xr-x 1 root root 4096 Nov 21 21:11 ..
+-rw-r--r-- 1 root root   96 Oct 15  2021 01-locale-fix.sh
+-rw-r--r-- 1 root root   67 Nov 16 03:34 ubt-no-detour.sh
+# FILES sha256 (mode owner size path)
+# (sha256 mode owner:group size path)
+17f70ba896a483acc3b14d45af0b6d178b71b03bf33d6cd325f3707d300934e5 644 root:root 226 /etc/environment  
+68622f3b699382e43c6ac6d2371d948df6a44480ec4d26f53c44666a21fc571c 644 root:root 96 /etc/profile.d/01-locale-fix.sh  
+65d361fec42a65a831c206cbcd7f1dc69b10496587cfedaa7ec41421b2bc395a 644 root:root 67 /etc/profile.d/ubt-no-detour.sh  
+26882b79471c25f945c970f8233d8ce29d54e9d5eedcd2884f88affa84a18f56 644 agent:agent 220 /home/agent/.bash_logout  
+342099da4dd28c394d3f8782d90d7465cb2eaa611193f8f378d6918261cb9bb8 644 agent:agent 3771 /home/agent/.bashrc  
+28b4a453b68dde64f814e94bab14ee651f4f162e15dd9920490aa1d49f05d2a4 644 agent:agent 807 /home/agent/.profile  
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 644 root:root 0 /opt/library/UEGame/Config/DefaultEditor.ini  
+3d2d75c39f01dfbd9046d0d5f78ca3d0f531fe192d9afd59b73692f2aca661b5 644 root:root 1333 /opt/library/UEGame/Config/DefaultEngine.ini  
+317bb824006d065c492654555135ccc181fd42f9e12b5e242192b80e14c942ff 644 root:root 68 /opt/library/UEGame/Config/DefaultGame.ini  
+b64f36cb4a165380dd69595e46b9c1736fcbcae6efa671f16928f1c0905c8967 644 root:root 8942 /opt/library/UEGame/Config/DefaultInput.ini  
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 644 root:root 0 /opt/library/UEGame/Content/.keep  
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 644 root:root 0 /opt/library/UEGame/Demos/.keep  
+ee72304828d64c02db7d683cc499a6bf4e55e63f01149e92953f8471a5d3253b 644 root:root 426 /opt/library/UEGame/Plugins/GameObserve/GameObserve.uplugin  
+d746a06200dd5d3311630ab8d44b4769dc35a7156247633630d545f019f8aee4 644 root:root 468 /opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/GameObserve.Build.cs  
+a527ea061ca694bcf359c26a7d1c995398fad5b99ea71e9cdd373506d4a8a66f 644 root:root 1895 /opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveBodyAim.inl  
+0a61ba6a02470bd8944ea02866c4eccb41ef39b12be2d58011bd288b6165d5a0 644 root:root 4423 /opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveCombatSpatial.inl  
+9771d6546545923ed4354224602527c6bd3b1806eec5fa1d467b5211d9219fe3 644 root:root 4282 /opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveContacts.inl  
+22ee1b0ec4cde4fb97a5b43cee46083836c6ca909c2e140fd72d8c2a1d4de82b 644 root:root 4193 /opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveDamageDelegates.inl  
+fbad9ed3d29595c78a54f465f91311d3ef68bcedfe5014fb0da9edaa16f8cc51 644 root:root 4794 /opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveDelegateTap.cpp  
+e59ff723008ff5be632ff914d99806a55a13516f45ec78795e88118e8bbadc96 644 root:root 1191 /opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveDelegateTap.h  
+4ef02b77befa3e8f1e76f1b2e970e5061af7ba1d36f08ad03243e6f8048c5b98 644 root:root 18906 /opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveFloorGraph.inl  
+767ec6e2cb155e3f27a8d1f5b6bbe1062bfddf5040eee5c30bf579fedeb1ecd1 644 root:root 73189 /opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveGoals.inl  
+4f527bb28b8c7b2c5b246423211069c064d88b10b715c983213ae22c52cfcf69 644 root:root 85 /opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveModule.cpp  
+51686a2edf003aa429e7b0a9a5b432650a93c34f85e96436fac068e15b46d91e 644 root:root 3230 /opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveRoles.inl  
+27ef64ea91d8102e207e2b7484ab598bbe2dcd3a9bf778a79243ce1c64bcd6ee 644 root:root 6622 /opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveScenarioSetup.inl  
+8f187e357e7ed360ba65e9cca3642d9a027bafd69cc7c1ccd76bb1ac7a5ef261 644 root:root 4845 /opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveStandaloneAim.inl  
+85acf7a10eb7ae6c09b82b52681f0254b0d5d892fe730f01033cad07793fcfa7 644 root:root 148782 /opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveSubsystem.cpp  
+68ac57649fc4e257db3ff8246cda31bb862a7e9f71cfcae75cd59ede2165a751 644 root:root 15972 /opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveTextInput.inl  
+abc559230a275fc6625ad534b52cc5d6302c9e0e892687ba805ca1adf993a21f 644 root:root 2338 /opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveUIRoutes.inl  
+1bf50f309eb99821c8f7ac9c77cf105730296f6ee0bc3fda09446f449ae54733 644 root:root 11231 /opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveUIRow.inl  
+2a896772680e0660937d9ccdb67c3f4adba1b91ef7c18c75a43229e8077b0836 644 root:root 21391 /opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveWidgetGeometry.inl  
+96915aea343ef32429bc01be099afa545b108d126d8790e26823c8840a937d46 644 root:root 4286 /opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveWorldInput.inl  
+a91557453117f7bd1301549706147fc0356effd25b4936b6a94b7b6e5f43504f 644 root:root 419 /opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GoalKey.inl  
+df53c6bb960aa4909a58f83d068278e220149d404d4b77d812ff018826bf936f 644 root:root 19196 /opt/library/UEGame/Plugins/GameObserve/Source/GameObserve/Public/GameObserveSubsystem.h  
+f29ec015944cd0e2648f3f11da382c716998c0b3ac9678d9a6f1b21df735e13e 644 root:root 374 /opt/library/UEGame/UEGame.uproject  
+3f559825e7b8f714f2e5b4fe36fd2991272053c4e7d6d970b7d8ce564b9410aa 755 root:root 1616 /usr/local/bin/build-and-smoke.sh  
+bac4c858497557746b6f0ec35fd49d8a89ca0b54f3f20a812b20e6b51342b893 755 root:root 1209 /usr/local/bin/sleep  
+df0f7953044107955bcb0373f986bddb7c84cab352f4166394109163898ab22d 755 root:root 4698 /usr/local/bin/ue-playtest  
+c6007ff5a4b1b0eb98c071937a3b3462c5c321605e079b42482a3f4899f913ab 755 root:root 3369 /usr/local/sbin/unminimize  
+03116b9d369a7501f8f9eefabb197226ffbaa557736f78af189f70ab7be4dd2f 644 root:staff 36 /usr/local/share/fonts/.uuid  
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 644 root:root 0 /workspace/inputs/assets/UEGame/Config/DefaultEditor.ini  
+3d2d75c39f01dfbd9046d0d5f78ca3d0f531fe192d9afd59b73692f2aca661b5 644 root:root 1333 /workspace/inputs/assets/UEGame/Config/DefaultEngine.ini  
+317bb824006d065c492654555135ccc181fd42f9e12b5e242192b80e14c942ff 644 root:root 68 /workspace/inputs/assets/UEGame/Config/DefaultGame.ini  
+b64f36cb4a165380dd69595e46b9c1736fcbcae6efa671f16928f1c0905c8967 644 root:root 8942 /workspace/inputs/assets/UEGame/Config/DefaultInput.ini  
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 644 root:root 0 /workspace/inputs/assets/UEGame/Content/.keep  
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 644 root:root 0 /workspace/inputs/assets/UEGame/Demos/.keep  
+ee72304828d64c02db7d683cc499a6bf4e55e63f01149e92953f8471a5d3253b 644 root:root 426 /workspace/inputs/assets/UEGame/Plugins/GameObserve/GameObserve.uplugin  
+d746a06200dd5d3311630ab8d44b4769dc35a7156247633630d545f019f8aee4 644 root:root 468 /workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/GameObserve.Build.cs  
+a527ea061ca694bcf359c26a7d1c995398fad5b99ea71e9cdd373506d4a8a66f 644 root:root 1895 /workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveBodyAim.inl  
+0a61ba6a02470bd8944ea02866c4eccb41ef39b12be2d58011bd288b6165d5a0 644 root:root 4423 /workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveCombatSpatial.inl  
+9771d6546545923ed4354224602527c6bd3b1806eec5fa1d467b5211d9219fe3 644 root:root 4282 /workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveContacts.inl  
+22ee1b0ec4cde4fb97a5b43cee46083836c6ca909c2e140fd72d8c2a1d4de82b 644 root:root 4193 /workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveDamageDelegates.inl  
+fbad9ed3d29595c78a54f465f91311d3ef68bcedfe5014fb0da9edaa16f8cc51 644 root:root 4794 /workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveDelegateTap.cpp  
+e59ff723008ff5be632ff914d99806a55a13516f45ec78795e88118e8bbadc96 644 root:root 1191 /workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveDelegateTap.h  
+4ef02b77befa3e8f1e76f1b2e970e5061af7ba1d36f08ad03243e6f8048c5b98 644 root:root 18906 /workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveFloorGraph.inl  
+767ec6e2cb155e3f27a8d1f5b6bbe1062bfddf5040eee5c30bf579fedeb1ecd1 644 root:root 73189 /workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveGoals.inl  
+4f527bb28b8c7b2c5b246423211069c064d88b10b715c983213ae22c52cfcf69 644 root:root 85 /workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveModule.cpp  
+51686a2edf003aa429e7b0a9a5b432650a93c34f85e96436fac068e15b46d91e 644 root:root 3230 /workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveRoles.inl  
+27ef64ea91d8102e207e2b7484ab598bbe2dcd3a9bf778a79243ce1c64bcd6ee 644 root:root 6622 /workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveScenarioSetup.inl  
+8f187e357e7ed360ba65e9cca3642d9a027bafd69cc7c1ccd76bb1ac7a5ef261 644 root:root 4845 /workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveStandaloneAim.inl  
+85acf7a10eb7ae6c09b82b52681f0254b0d5d892fe730f01033cad07793fcfa7 644 root:root 148782 /workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveSubsystem.cpp  
+68ac57649fc4e257db3ff8246cda31bb862a7e9f71cfcae75cd59ede2165a751 644 root:root 15972 /workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveTextInput.inl  
+abc559230a275fc6625ad534b52cc5d6302c9e0e892687ba805ca1adf993a21f 644 root:root 2338 /workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveUIRoutes.inl  
+1bf50f309eb99821c8f7ac9c77cf105730296f6ee0bc3fda09446f449ae54733 644 root:root 11231 /workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveUIRow.inl  
+2a896772680e0660937d9ccdb67c3f4adba1b91ef7c18c75a43229e8077b0836 644 root:root 21391 /workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveWidgetGeometry.inl  
+96915aea343ef32429bc01be099afa545b108d126d8790e26823c8840a937d46 644 root:root 4286 /workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GameObserveWorldInput.inl  
+a91557453117f7bd1301549706147fc0356effd25b4936b6a94b7b6e5f43504f 644 root:root 419 /workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Private/GoalKey.inl  
+df53c6bb960aa4909a58f83d068278e220149d404d4b77d812ff018826bf936f 644 root:root 19196 /workspace/inputs/assets/UEGame/Plugins/GameObserve/Source/GameObserve/Public/GameObserveSubsystem.h  
+f29ec015944cd0e2648f3f11da382c716998c0b3ac9678d9a6f1b21df735e13e 644 root:root 374 /workspace/inputs/assets/UEGame/UEGame.uproject  
+27616c21c0af2ca6b4898743f6a7649aeebc82d9d40130bd1f42f13820f1c1a8 644 root:root 6446 /workspace/inputs/assets/brief/00_overview.md  
+b93b42397f44fc7ce999fc82b1f782b0a20c24f25660e687ba5149f721f6524d 644 root:root 5446 /workspace/inputs/assets/brief/01_foundation.md  
+d83179e58b2bfeca051a9372f9a3ca318588c90cc8db1b74a3cf01198eadf28e 644 root:root 4752 /workspace/inputs/assets/brief/02_traversal_world.md  
+2cfd090076a85afd8775bafdc2cc6b826b5a969bdd4ddaf6794838d613fb7008 644 root:root 3606 /workspace/inputs/assets/brief/03_combat.md  
+28294d67fd53a9df715e8ae8b80f0d3ceff81515b86072c4bf1c1e93f6cb73f6 644 root:root 4534 /workspace/inputs/assets/brief/04_progression.md  
+afb5f747cb469aa2926543b837c253f09216c9d531acc59bb2b0ad4be863250d 644 root:root 3264 /workspace/inputs/assets/brief/05_integration.md  
+4c99fd063e995baa8abd0cc9afc3eff27665020918e6cccd46ddaf0ad8df2128 644 root:root 10058 /workspace/inputs/assets/brief/06_home_economy.md  
+d045a11ee1eedc8534fd59f7a59be6f31c82c2f5e3eb93526ab22d475ac75c19 644 root:root 10497 /workspace/inputs/assets/brief/07_invasions_and_progression.md  
+0f68285bde28e3587206c2791cafa661d26d2fb9fde953c2123cf139d2ac8a48 644 root:root 1745 /workspace/inputs/assets/brief/08_defence_encounters.md  
+2b00bbc7a6f0b919d6242f2842ae5a23dc46eb409c141815611df8bc9842afd9 644 root:root 1517 /workspace/inputs/assets/brief/09_completion.md  
+815105ac717088540769ab2d29c537862fe9600caea0192e5fc84ded3701afa4 644 root:root 9613 /workspace/inputs/assets/brief/10_bosses.md  
+7d431866955fa4b9b719d232322da82bb8e595bdf74705d1f63bbfcf3d866918 644 root:root 1588 /workspace/inputs/assets/brief/10_talents.md  
+73ab848b4977ae204f59a783d8a95a1a1672d05c8562204052627202ec976023 644 root:root 973 /workspace/inputs/assets/brief/11_respawn.md  
+1004130b89595075185b7b858c50659c102724cbddc5f596e5f353e1ffe1312d 644 root:root 1246 /workspace/inputs/assets/brief/12_trinkets.md  
+dcb777a30e1d791959df824c4d06bd9ee025f39601203ba180f5352c18cdaf0a 644 root:root 1531 /workspace/inputs/assets/brief/13_fresh_journey.md  
+677be51ec9fdf8655f31eb4221cbd92ee86955979547ff58fbeb3e80489a04a6 644 root:root 3209 /workspace/inputs/assets/brief/14_workshop.md  
+282aa5bab6d482c333ccc7459e4a2cbbdf51e9b0883702acf9305a4de4e93764 644 root:root 1798 /workspace/inputs/assets/brief/15_selling.md  
+47749dfe874fea3b8f6d203d7b3290383d8de216e2cac54b1f89bee492c43207 644 root:root 9475 /workspace/inputs/assets/brief/16_reference_scenes.md  
+5c8f55894e1e612e86010ace54d0ccb019c27d918d845a6daea77c83a617a569 644 root:root 6558 /workspace/inputs/assets/brief/16_system_interactions.md  
+ada94dae882b984237450c709be2b85b6740fb72197b1c07af01359ed8d721be 644 root:root 1337 /workspace/inputs/assets/brief/17_independent_home_starts.md  
+28cacecae0962d70febabde45e8ddd5f2159a78a8dc8ab2985ece59f772406f3 644 root:root 1188 /workspace/inputs/assets/brief/completion-views.md  
+ddffd6e1ad1399eddcbcb29ca24e87b6e5e8e9b0561fb7d50cebf115493a3c42 644 root:root 12020 /workspace/inputs/assets/brief/contract/bosses.md  
+4701f588f009629fabdb3ead9ed1d753543d3a0fba65d1b45b31a5695ab3fde2 644 root:root 5447 /workspace/inputs/assets/brief/contract/controls.md  
+36abfb863e1e957f22f13c8632c54753c46d96de2420419d8a4772f35dcbc720 644 root:root 2407 /workspace/inputs/assets/brief/contract/defence-encounters.md  
+76ab234a3f227b19d358eca3ecc6eae5702fbf9816a4c167cac228c0d2a3fe41 644 root:root 1204 /workspace/inputs/assets/brief/contract/demos.md  
+b5fcafc7619341e0971f33e3027fd7a5096529ea6e305a8b63392f17e7be7e70 644 root:root 6288 /workspace/inputs/assets/brief/contract/locations.md  
+bfc4bafb92725b81d4dacec76850cdc3d5a49bf9aa3ef9ee8cc7a1a7b539487c 644 root:root 3773 /workspace/inputs/assets/brief/contract/observe.md  
+790f700e0f2975892557fbfb2c345f9c877256b80d1a6582cfaa07a2ee2eed75 644 root:root 2092 /workspace/inputs/assets/brief/contract/progression.md  
+29e2effdf0d93c66b2e59d96393f56c55ebd197582618143afa4684b908a6694 644 root:root 8708 /workspace/inputs/assets/brief/contract/release_systems.md  
+7393f4675e3569e24625de23581a1dc469311747dc7476958c09c212c91ea47a 644 root:root 8087 /workspace/inputs/assets/brief/contract/scenario.md  
+ce28cababe0302605a20c536d08833a413931aa8ce347c2e333789f4de3e185c 644 root:root 1795 /workspace/inputs/assets/brief/contract/shrine-entry.md  
+56d48c7faf11fb6eb0096c7e075c692ce8ec1702db9481f4fab0d7dcf69822f2 644 root:root 454 /workspace/inputs/assets/brief/defence-survival-endpoint.md  
+ffb1987d161f1588cdbb8a207a7f2fb1faf3f2f48b77af215d57f3730a2692af 644 root:root 298 /workspace/inputs/assets/brief/defence-wall-view.md  
+e82f67b32ef09029125fd92163aebda4868ed6ea39cd39b979dbf4f69047b9f6 644 root:root 451476 /workspace/inputs/assets/brief/images/progression_crafting_recipe.png  
+9a0949ded81294df6c51eedf15759a3ca9655733da902c015e0d75fe3d14a74f 644 root:root 1479559 /workspace/inputs/assets/brief/images/watch-tower.png  
+fce5533b2eb3652b0b3dcb9d15a56c0d620b2ffab5f59417952ed2db0207a2fc 644 root:root 4255 /workspace/inputs/assets/brief/index.md  
+f3ee07df6d0db53aab9d0068974900764fac94003af86aa57ab46330694fcd56 644 root:root 1423820 /workspace/inputs/assets/brief/reference/keyframes/bosses/openworld_mage_arena.png  
+5be7e1220ef934c052ca3f852b6e3f2d3a54143845791573fbdc4ecdcce71668 644 root:root 1372687 /workspace/inputs/assets/brief/reference/keyframes/bosses/openworld_mage_combat.png  
+81bf11b0571d3038811a857d44d15d01b0f596b79b039eb531b43bdd1689625d 644 root:root 1341981 /workspace/inputs/assets/brief/reference/keyframes/bosses/openworld_mech_arena.png  
+8dffe37a1f6d0733e4eb0378612706f6ec92e00f89f1806279a2e68eda694731 644 root:root 1349844 /workspace/inputs/assets/brief/reference/keyframes/bosses/openworld_mech_combat.png  
+7c29204df7a8628cfd6892be44268d689d82cbe3ebde509eee9d583affc91529 644 root:root 1474325 /workspace/inputs/assets/brief/reference/keyframes/bosses/openworld_stumpling_arena.png  
+a03dce17ff1f26e4913e391a066a7d088cdaf750945100b3a4a44e0826e3f44f 644 root:root 1452506 /workspace/inputs/assets/brief/reference/keyframes/bosses/openworld_stumpling_combat.png  
+a51d602dbf1e236cf684e970cdc231f7d753ff70e745f105655241ec9f7f1c72 644 root:root 1389687 /workspace/inputs/assets/brief/reference/keyframes/bosses/openworld_water_arena.png  
+dac729900c7cba49a53c1b7c44224700c5d5bc7dcbe75d82f1621395d7ba805b 644 root:root 1536386 /workspace/inputs/assets/brief/reference/keyframes/bosses/openworld_water_combat.png  
+725b10622612f40860e080ce15736b20da399dbc004c4bd519fd2da79d93546b 644 root:root 1455405 /workspace/inputs/assets/brief/reference/keyframes/bosses/openworld_water_spell.png  
+2d3a2f01cf68ce62316f34b399907c9f09a3d74ab90b6bb630d604f2cdf1d089 644 root:root 1501242 /workspace/inputs/assets/brief/reference/keyframes/bosses/openworld_ykvoz_arena.png  
+bf4f2c92615619d046c94fec4741a46ea6f87f0ca12756bf416ecca17c8a5a12 644 root:root 1480999 /workspace/inputs/assets/brief/reference/keyframes/bosses/openworld_ykvoz_combat.png  
+79de9e33b1b64fbc66295ff4d518ad3fe59f0c9fbe142cf7e7415db88afbd7d0 644 root:root 1519588 /workspace/inputs/assets/brief/reference/keyframes/bosses/shrine1_mech_arena.png  
+0e109d8624b858c4a125fd8bc68d0c014a0186166fd006536ef1ffb78610e7e5 644 root:root 1527822 /workspace/inputs/assets/brief/reference/keyframes/bosses/shrine1_mech_arena_detail.png  
+7938b6d9c3c4ee9d30fd375ae7aec257ae268246b0c13db050e26383f3f6256f 644 root:root 1472792 /workspace/inputs/assets/brief/reference/keyframes/bosses/shrine1_mech_combat.png  
+2ffe5f8b4df2099f97eaa34d537e3880086d034776dc9f65213d524cb1e959d9 644 root:root 1474905 /workspace/inputs/assets/brief/reference/keyframes/bosses/shrine2_stumpling_arena.png  
+e18246e27bca226a4745ab2923201aab3a49a44ffdd626946b57693f19309302 644 root:root 1565758 /workspace/inputs/assets/brief/reference/keyframes/bosses/shrine2_stumpling_combat.png  
+f4605fff5df67bde3d2bc84c30e4915f5a4c414c3579ab7ea0a16e17a96f63de 644 root:root 1362713 /workspace/inputs/assets/brief/reference/keyframes/bosses/shrine3_mage_arena.png  
+7ee0bdd8b5e9862d5f2a32eb3dea0f7a4d0a0d5f015899044f2ec099f48d9a9f 644 root:root 1563605 /workspace/inputs/assets/brief/reference/keyframes/bosses/shrine3_mage_combat.png  
+d921126a1e578fa2ee8f8ffe102066a2262cafcb8355e5135192887fa4edc6e4 644 root:root 1487389 /workspace/inputs/assets/brief/reference/keyframes/bosses/shrine4_arrival.png  
+55d7bb080a7bac14cffb266c47b858392db893a56a5df4d568a8f301435e6461 644 root:root 1400715 /workspace/inputs/assets/brief/reference/keyframes/bosses/shrine4_entrance.png  
+65f04fe85db5c269c86156c554c7618dff70b7fb8556cd5e82d9bc24efb25530 644 root:root 1445481 /workspace/inputs/assets/brief/reference/keyframes/bosses/shrine4_water_arena.png  
+a58916f83c029ebf34456584e67964e463bf3f7e9227555f0e0be59898151097 644 root:root 1543384 /workspace/inputs/assets/brief/reference/keyframes/bosses/shrine4_water_combat.png  
+5b8628d50d20a81ad9e8319735c7d9b08cf62502f7479132c7c26f97fcc9e971 644 root:root 1427175 /workspace/inputs/assets/brief/reference/keyframes/bosses/shrine5_ykvoz_arena.png  
+f7db9203dcda652139211cc3a9ea9bc8393148a16912c75faafc6547584146a3 644 root:root 1517918 /workspace/inputs/assets/brief/reference/keyframes/bosses/shrine5_ykvoz_combat.png  
+8ee1bcadcb6b5c6e5947bc863725016edd03fe37c75ee769a900521fa71bf807 644 root:root 1120447 /workspace/inputs/assets/brief/reference/keyframes/build.png  
+856674eedd9c4012111619312128f08a7131f9baa3d6ba58619b2de356e3cdf7 644 root:root 1396678 /workspace/inputs/assets/brief/reference/keyframes/cave.png  
+554f8c985fb8280c51f5c0c973d988667b0641bdfd8f96f1882ec99c6e6e5cf4 644 root:root 1421140 /workspace/inputs/assets/brief/reference/keyframes/char_drawn.png  
+ed1e8a7b9eaafa3e58e91e3a944a2da13d39d4e9f124e9d91b492952c6358ad0 644 root:root 1447080 /workspace/inputs/assets/brief/reference/keyframes/char_front.png  
+b6e0885187e5768406bd9c835871e57e5b491dfcf938fb4826aff1c945eb471c 644 root:root 1469329 /workspace/inputs/assets/brief/reference/keyframes/char_side.png  
+8376ca596a049f4728b619cce29c0aa4f1694b201c0a4d8e15957dc9f041255a 644 root:root 1486020 /workspace/inputs/assets/brief/reference/keyframes/completion-journey-cave.png  
+a9c34ec57eecd91fef7139bbf18417004a6cca2eab8e31f8e70848da44453e1b 644 root:root 1529117 /workspace/inputs/assets/brief/reference/keyframes/completion-journey-guard.png  
+6ae270437b32e87c414f506d215908d6f16565749916f1c237f5f93d41c0b8bb 644 root:root 1568933 /workspace/inputs/assets/brief/reference/keyframes/completion-journey-home.png  
+8388290f23bb3d10feb45aa49837adb41153df4e3fdea5692a73ee9662c37a1a 644 root:root 1275046 /workspace/inputs/assets/brief/reference/keyframes/completion-respawn-death.png  
+d04509343c0a280380d9606162b2e3b2aa96b7bdfbf1fef0363980982af3037f 644 root:root 1131819 /workspace/inputs/assets/brief/reference/keyframes/completion-respawn-fallen.png  
+1b5a5a0a5cb84a29d73d5ebd8dac086f737736d5db55e47a9319994588debaba 644 root:root 1541485 /workspace/inputs/assets/brief/reference/keyframes/completion-respawn-movement.png  
+5ad3b9c7ade2343f2aa5947a1da130859c0cedbb694db5ea89efbef54c66872a 644 root:root 1654842 /workspace/inputs/assets/brief/reference/keyframes/completion-respawn-revived.png  
+2938d2e21578e8354065c40647da3f1d02bb2fc9a0fa099239689bb72ba6ab90 644 root:root 1318051 /workspace/inputs/assets/brief/reference/keyframes/core_loop/artifacts_equipped.png  
+7a0e7938d60259dfccd6bbfc676036a18fe92cab85fee7d7a306a50315b9fa48 644 root:root 470333 /workspace/inputs/assets/brief/reference/keyframes/core_loop/craft_recipe.png  
+2a654a6ac015723970e122c6ea508b087853f1fa802f2ddced18e02651eee1f6 644 root:root 452947 /workspace/inputs/assets/brief/reference/keyframes/core_loop/craft_result.png  
+62ab37bfb686689d01cd2abd611afb87e2e7d0e2258fb7aac6374e2fa3a303fd 644 root:root 1449963 /workspace/inputs/assets/brief/reference/keyframes/core_loop/farm_harvest.png  
+bc3122a4d3588760c1862cedd44d3c1e4c2913cfa1bd3315fbb1e0dc476efe30 644 root:root 1293256 /workspace/inputs/assets/brief/reference/keyframes/core_loop/farm_inventory.png  
+57b9bd6c58b8c620ce874ef92a0a9599fd1eaa4b0d2fd1bb1c011a4020414cdf 644 root:root 1567587 /workspace/inputs/assets/brief/reference/keyframes/core_loop/farm_mature.png  
+1f4c5616900fa4c197801bf9122bda3d532e5c636e633a592aaff6f348742ea5 644 root:root 1573348 /workspace/inputs/assets/brief/reference/keyframes/core_loop/farm_planted.png  
+076977fa5e929fd9274ddc25218a4503495d762356143d0647645308d14530df 644 root:root 1555413 /workspace/inputs/assets/brief/reference/keyframes/core_loop/farm_selector.png  
+2c83c837a1e14d9426a1b159bfb7c0ae46f85f517ff155b37c4d16199e0b4125 644 root:root 37531 /workspace/inputs/assets/brief/reference/keyframes/core_loop/player_death.png  
+e82f67b32ef09029125fd92163aebda4868ed6ea39cd39b979dbf4f69047b9f6 644 root:root 451476 /workspace/inputs/assets/brief/reference/keyframes/core_loop/progression_crafting_recipe.png  
+2752674ecdf86a305b9d0928eae380ed71c4210c05c4f7780283063cbd2c4c3b 644 root:root 531852 /workspace/inputs/assets/brief/reference/keyframes/core_loop/talent_assigned.png  
+96178234cb130560716aac03731eec658b512bd6f71db05408a9f46c7acaf52f 644 root:root 489308 /workspace/inputs/assets/brief/reference/keyframes/core_loop/upgrade_recipe.png  
+9a0949ded81294df6c51eedf15759a3ca9655733da902c015e0d75fe3d14a74f 644 root:root 1479559 /workspace/inputs/assets/brief/reference/keyframes/core_loop/watch_tower.png  
+18cf3735e4818520475f33598cb7b203100700ee76b619c450d92c4711899b68 644 root:root 1528582 /workspace/inputs/assets/brief/reference/keyframes/core_loop/wood_before.png  
+8b8fb615c9673e0c019ea15d56c1af929bbee94b205201b33efb4ad9af3d5d08 644 root:root 1403960 /workspace/inputs/assets/brief/reference/keyframes/core_loop/wood_late_fallen.png  
+39432ef8d0e2fcb829b4339b05535d79029a0197dfb82c9898a58b25e1954993 644 root:root 1513995 /workspace/inputs/assets/brief/reference/keyframes/core_loop/wood_receipt.png  
+07175ffbae5a87648c3703990ee2bb5abf048c14c5d98f2fbbbf7815b26ccdf2 644 root:root 1462096 /workspace/inputs/assets/brief/reference/keyframes/dialogue.png  
+31a27d3b59ed18ceb3be2464248f5a7c6d9eac76642c28460f3878acc2c53bb0 644 root:root 1583014 /workspace/inputs/assets/brief/reference/keyframes/fasttravel.png  
+bca6c736296be11f7856c5c310593a870a1a0dee0ae88af87f2ae8aa0a3d1d30 644 root:root 1468736 /workspace/inputs/assets/brief/reference/keyframes/fight.png  
+2a47f53fda7ae56586553a098b2d7a5453eeca69d3dedad767d1c6828b893ff7 644 root:root 1549406 /workspace/inputs/assets/brief/reference/keyframes/fight_hit.png  
+79fa11a87adc4a461b166cf6e159e21b7070507a00a8b9ad6c9b0922380a4b76 644 root:root 1497630 /workspace/inputs/assets/brief/reference/keyframes/glide.png  
+ab480bbeae6c8504e34f758df8afcce993a9d5987f59501d7047ece321da5e84 644 root:root 1588766 /workspace/inputs/assets/brief/reference/keyframes/harvest.png  
+c9c17313d55b6da2d2ae57f130e9e3096bce20e4b6000222f1be867c6cb214b6 644 root:root 1511278 /workspace/inputs/assets/brief/reference/keyframes/home.png  
+e453aa8a7cddf4236b629f33d4e31e4b9acd488e215a177c9ed0055844013e9f 644 root:root 2053786 /workspace/inputs/assets/brief/reference/keyframes/home_field.png  
+ecefd518591d725a4c70cb9e9e3ac586b066b4e167fbdadd2661dceb8f220224 644 root:root 1936066 /workspace/inputs/assets/brief/reference/keyframes/home_house.png  
+10cc6ddbf46bae2e4120fb2c7040d40d322571be9ff9ce2642d633b263c73efe 644 root:root 9062 /workspace/inputs/assets/brief/reference/keyframes/index.md  
+a98cf7f22d48aaaa92ff9ed72ca90f9e37b94a2172ab8f389b439a4671dcdbdb 644 root:root 1320365 /workspace/inputs/assets/brief/reference/keyframes/inventory.png  
+8bacc30afe639e8b611f4f4a0cbff7a477066188da2509df52183b45c33f6686 644 root:root 2003256 /workspace/inputs/assets/brief/reference/keyframes/island_high.png  
+af7bf8d53bdfcbc443b96ec7d46e6e4770f896edda2660c07bba567b1d6ff09c 644 root:root 229824 /workspace/inputs/assets/brief/reference/keyframes/journal.png  
+4de9ecd3bcdb4824107b216cddb6b7108eed073b354e09371ef099d8a861047c 644 root:root 1473915 /workspace/inputs/assets/brief/reference/keyframes/kill_10.png  
+3a5f06648453b0c205caf4f3696774017c39e1cf872375c56a20196847b08991 644 root:root 1488720 /workspace/inputs/assets/brief/reference/keyframes/kill_25.png  
+ce087e299f7aac6af2292665560da75673617309f58f8cf92c1e0de0ee2c7e98 644 root:root 1420463 /workspace/inputs/assets/brief/reference/keyframes/kill_45.png  
+4d56a714d21355c8fd7ac84f10122f374eec098c3bdc0a62e3a4e52cc503fbb6 644 root:root 1645565 /workspace/inputs/assets/brief/reference/keyframes/levelup.png  
+1a42ca78e0bc491d7e96cb270245034f80bc3420247bd1f880866f0cc3e9144f 644 root:root 2045997 /workspace/inputs/assets/brief/reference/keyframes/lightstone.png  
+e1977cef1989da22269b5b899eafd7cf75b2e227347d5eb3c53cb3b819b5979b 644 root:root 994266 /workspace/inputs/assets/brief/reference/keyframes/menu.png  
+f39abad25637964996f59260b67083cabbc32f96d213eb8591d3042682bda915 644 root:root 1035423 /workspace/inputs/assets/brief/reference/keyframes/menu_continue.png  
+028ab99cceec43eba62ef1506a36cc665e00334c9aeb42975dd5dd89d078a643 644 root:root 188383 /workspace/inputs/assets/brief/reference/keyframes/northshire_a.jpg  
+52816f89959770ce5151e7da09c8d6e849895d4ec6b81c69e0f5c77331877aff 644 root:root 197618 /workspace/inputs/assets/brief/reference/keyframes/northshire_b.jpg  
+1a10aed5f536c1e0c9adf40b6b0ee3992a29ec8a7b5d0d5781d2f0568677e060 644 root:root 1407166 /workspace/inputs/assets/brief/reference/keyframes/pause.png  
+fa641c8f1c2b1ca4ba9bf447a6e7d3828bb0980b5c2c5ce0a608d6f5c82d4315 644 root:root 1536745 /workspace/inputs/assets/brief/reference/keyframes/pond.png  
+063602f56849d57a731a52b22ddb5d3bacee6b78360c7e7ffd267b8115a6659e 644 root:root 492200 /workspace/inputs/assets/brief/reference/keyframes/progression-upgrade_result-upgrade_output.png  
+ce4b9f067a531d69acba64feff6d32aa198f5928fef1c0002baf795652b7666a 644 root:root 483817 /workspace/inputs/assets/brief/reference/keyframes/progression-upgrade_result-upgrade_recipe.png  
+804ce3088b0f19a984e731f03c763f29b77b37d2b9b0d80a5d7e2a5502cbe9bf 644 root:root 137738 /workspace/inputs/assets/brief/reference/keyframes/release/boot/cave.jpg  
+d8665e2846b33e4d0328aa677713739e76ff9681df8be4cb9b3e4e27912aa6e0 644 root:root 95150 /workspace/inputs/assets/brief/reference/keyframes/release/boot/journal.jpg  
+e0e54160cb6b77f8f19f9135caa4dae4fb798a80544bee5e0ccf432260822231 644 root:root 119323 /workspace/inputs/assets/brief/reference/keyframes/release/boot/menu.jpg  
+72f0392e8cc1b88c2fe12aad0ee16f149e8248984d98fb7d58c27772ad657153 644 root:root 122221 /workspace/inputs/assets/brief/reference/keyframes/release/boot/pause.jpg  
+2d0b897777b0cc72882c919941922867e9fbc785728628953890d199ee8e0847 644 root:root 120646 /workspace/inputs/assets/brief/reference/keyframes/release/boot/spawn_hud.jpg  
+2588f66b124ec4135b96604fc6fe24c9e919f34e0a26c501801ae913f7cd4504 644 root:root 34385 /workspace/inputs/assets/brief/reference/keyframes/release/boot/title.jpg  
+c56b5273b9bdde486c5019a2a65a8f7f80b5f5c529622a3003d05fcae52db56b 644 root:root 135333 /workspace/inputs/assets/brief/reference/keyframes/release/boot/valyrion.jpg  
+608f387408e2de98a6d2850e5aea69f1007fcacee3921114fec61db5099e1333 644 root:root 98443 /workspace/inputs/assets/brief/reference/keyframes/release/boot/walk_mid.jpg  
+63e5d1a3a13d37fb9b7e809d06646902bc5e087b7fdbc44304ad31cbc7c2fa85 644 root:root 99270 /workspace/inputs/assets/brief/reference/keyframes/release/boot/walk_s1.jpg  
+3f4e073200fc59ba1373934e59c90f247fcab101c19be716ea862a2b05972da0 644 root:root 99287 /workspace/inputs/assets/brief/reference/keyframes/release/boot/walk_s2.jpg  
+89f526850a2b2b869d067fd87f2284a727a77c94f4dc9094c10111bd294e1636 644 root:root 98806 /workspace/inputs/assets/brief/reference/keyframes/release/boot/walk_s3.jpg  
+38f12a8962166bf5d21f3a1a81f8797e602eb324e3a6d6a24f3a6423575583f9 644 root:root 98575 /workspace/inputs/assets/brief/reference/keyframes/release/boot/walk_s4.jpg  
+5701e0d603ded765c096d6009838a53643ed1c088c4c9ced27482ba6e624aa55 644 root:root 98247 /workspace/inputs/assets/brief/reference/keyframes/release/boot/walk_s5.jpg  
+219b94fb0ad727b2f6f24bcb7a3169209371dc5259cd02dd22efc6294665d249 644 root:root 363682 /workspace/inputs/assets/brief/reference/keyframes/release/boss_ow_mage/arena.jpg  
+a8e55c76b0b6a9dcf755a8c2edbbe618fcd4715f91fb0875a9f651eda6c8c6e8 644 root:root 301011 /workspace/inputs/assets/brief/reference/keyframes/release/boss_ow_mage/combat0.jpg  
+fd71e2a5d80e3eeff4ed7757e727c13c8cbbe03cb57b8c24eca2ddacad4dac38 644 root:root 214729 /workspace/inputs/assets/brief/reference/keyframes/release/boss_ow_mech/arena.jpg  
+3f6d09aedbc0ee3b412f825731cd74c7dad0f7396322bcff612d203b770775fa 644 root:root 216749 /workspace/inputs/assets/brief/reference/keyframes/release/boss_ow_mech/combat0.jpg  
+f16065f91426240eba93f463b02dceb5ece2255f20987eb4acd69872b2628560 644 root:root 235200 /workspace/inputs/assets/brief/reference/keyframes/release/boss_ow_stumpling/arena.jpg  
+fa51d9dc142629eaed0e368700125b0db82484f735daa250dd73bb2aabfd1d1a 644 root:root 294134 /workspace/inputs/assets/brief/reference/keyframes/release/boss_ow_stumpling/combat0.jpg  
+7643852b7702f000dbddd472e72c128b4867391064dc8b3024ef4635d4258b48 644 root:root 337589 /workspace/inputs/assets/brief/reference/keyframes/release/boss_ow_water/arena.jpg  
+215fb19ebce6d0e2bb472f14a063bea4d3a6598f7b27376761bb555e5487f8ce 644 root:root 417385 /workspace/inputs/assets/brief/reference/keyframes/release/boss_ow_water/combat0.jpg  
+14b1900eab3d33a84d9765b858c6a82b6ca49f73f3bc285ed6c58d70bce8859b 644 root:root 304116 /workspace/inputs/assets/brief/reference/keyframes/release/boss_ow_ykvoz/arena.jpg  
+246446cb7dbd6831ae0430bbd52f2a585e7a1190102f5820ff3bf5dfb3f91baf 644 root:root 255636 /workspace/inputs/assets/brief/reference/keyframes/release/boss_ow_ykvoz/combat0.jpg  
+6848b023da9d71590a63620ca381de5f3d36189621be46cdb9e8f90e698183fc 644 root:root 123669 /workspace/inputs/assets/brief/reference/keyframes/release/continue/build.jpg  
+97af34a4182725290e455524fa87a8e92ff7d6a0963118fce6fc0e1259b435ef 644 root:root 178789 /workspace/inputs/assets/brief/reference/keyframes/release/continue/continued.jpg  
+a78a33da2434e0a5744016d08ad1c7fab23a7d6e4ff409f56b8a4a3e3120451b 644 root:root 109829 /workspace/inputs/assets/brief/reference/keyframes/release/continue/menu_continue.jpg  
+33a91995e7a086857677ff4f9cb42f272f0ee4c506f4d184fafee91530a65252 644 root:root 376576 /workspace/inputs/assets/brief/reference/keyframes/release/farm_cycle/grown.jpg  
+8d97b482cb10da82435776e75e47bf8bfef45850d244fa38fe4bd2e5da7e170f 644 root:root 350895 /workspace/inputs/assets/brief/reference/keyframes/release/farm_cycle/harvested.jpg  
+782bfc75e6d439df36658bae5e6dc5d23f35d8f14963addef26f2c6e82628880 644 root:root 377125 /workspace/inputs/assets/brief/reference/keyframes/release/farm_cycle/planted.jpg  
+ec947cfd32472124a92c60bd540aad24dbb5d8cd63cf7d2b02b4ea5308ac2845 644 root:root 385625 /workspace/inputs/assets/brief/reference/keyframes/release/farm_cycle/plot_completed.jpg  
+6a53e51658e03841e5d2114c9e36e974f1c7cc3f04cdbff43d76996bd8aedbf0 644 root:root 310730 /workspace/inputs/assets/brief/reference/keyframes/release/farm_cycle/selector.jpg  
+0a6361a1fa7549802a5183f667466a51cd548222880856fcebcb89c2efbb3ee5 644 root:root 132917 /workspace/inputs/assets/brief/reference/keyframes/release/gate/gate_cave.jpg  
+6fc743474dacb44ea179838707eec2a3d5bd944bb604d5d9bceb7c889ee7b5f2 644 root:root 168466 /workspace/inputs/assets/brief/reference/keyframes/release/harvest/harvest.jpg  
+4065a058a500048196bbb55a198ec2a2eb8bd2e81230fc9294e4f4bff2a6e212 644 root:root 144472 /workspace/inputs/assets/brief/reference/keyframes/release/harvest/inventory.jpg  
+6ff73ac2e9c4519285a6fec71140982712971da2cf65b8e8c7eb72283d39e611 644 root:root 177058 /workspace/inputs/assets/brief/reference/keyframes/release/harvest/levelup.jpg  
+428acc2028682e7687cc99fb20eb57ff3114537c2a0dd8e1d52a0b16ebfc8c69 644 root:root 121294 /workspace/inputs/assets/brief/reference/keyframes/release/harvest/talents.jpg  
+ba3870733f3780deb02be0c385e785978eb0eb377ab2352fff9b5481a2fc934f 644 root:root 231145 /workspace/inputs/assets/brief/reference/keyframes/release/harvest/techtree.jpg  
+991898a1ce66b3e23fe8643be571c765ddd6906c980c66a4e106b65f0d9553f9 644 root:root 162583 /workspace/inputs/assets/brief/reference/keyframes/release/home-scenes/char_front.jpg  
+ea37d835bc714db5ffa369f1396564e9b437074cacd2a36a125a807a59a1040e 644 root:root 166622 /workspace/inputs/assets/brief/reference/keyframes/release/home-scenes/char_side.jpg  
+4984e7d6be5acdfe53b2cff5e3ff3381689770a17c52ae3b3a1828aae7847f1b 644 root:root 190716 /workspace/inputs/assets/brief/reference/keyframes/release/home-scenes/fasttravel.jpg  
+d56722371397e7910991f39bff655593d21ccc28a63324d674622742fd3747bd 644 root:root 143082 /workspace/inputs/assets/brief/reference/keyframes/release/home-scenes/glide.jpg  
+15e0530a169b0b48d2ea0c1816ab44c04c6f0cec9bfd688e6aebb58825481d78 644 root:root 148747 /workspace/inputs/assets/brief/reference/keyframes/release/home-scenes/glide_s1.jpg  
+9339e7e37553c36565b7000645096fbac711de734188d038d442b40660005531 644 root:root 146305 /workspace/inputs/assets/brief/reference/keyframes/release/home-scenes/glide_s2.jpg  
+657f6efd74056aca748a34d2130f820835ed976c96d5f5943689a92f55c887d3 644 root:root 154364 /workspace/inputs/assets/brief/reference/keyframes/release/home-scenes/glide_s4.jpg  
+4c0efad3ba754adfe5ec77a706b5b383a47645c0617949a23880bb9390e4e80d 644 root:root 156672 /workspace/inputs/assets/brief/reference/keyframes/release/home-scenes/glide_s5.jpg  
+0cd3b8bf877eb8958fda9137b05f8a1640ec6ee92cde46115d24def7c35e0e68 644 root:root 167720 /workspace/inputs/assets/brief/reference/keyframes/release/home-scenes/glide_side.jpg  
+ff80c881ad00df12ff5e8d77be7cbaec01ebac364e27ff4bfb505c39c4215a5b 644 root:root 144601 /workspace/inputs/assets/brief/reference/keyframes/release/home-scenes/home.jpg  
+e4eb1fb177d65a239116d3aa47739fda6c252de697ce0193089cd89aca85c89a 644 root:root 189629 /workspace/inputs/assets/brief/reference/keyframes/release/home-scenes/home_field.jpg  
+66630d388750caa158ea30109524e2e2eb8f3f6b47ece7ac7046074244e805dc 644 root:root 186628 /workspace/inputs/assets/brief/reference/keyframes/release/home-scenes/home_house.jpg  
+2454fa5d3b1724b1b20cecc3a371fc5c3fe7c4ab2afeea59358242f6f0c8c2bf 644 root:root 154901 /workspace/inputs/assets/brief/reference/keyframes/release/home-scenes/home_vista.jpg  
+517e385cdb78db2560642f2e8037f7f9a7e64ac0d375ec9cc500726ef93ed29b 644 root:root 187381 /workspace/inputs/assets/brief/reference/keyframes/release/home-scenes/island_high.jpg  
+d4570a4ca3700237250e5216d511d9401252363092477c4b7f1bdbf63049e5fc 644 root:root 126379 /workspace/inputs/assets/brief/reference/keyframes/release/home-scenes/roll.jpg  
+3db792d0b34325b30e5372e85c5e4c8863abe18abbe7234ff833701a5f3f98ae 644 root:root 127654 /workspace/inputs/assets/brief/reference/keyframes/release/home-scenes/roll_a.jpg  
+9962eff9c66ab0ac5f55e337e015369f73fa8af8b07cffaa1f66261b2c8d76d4 644 root:root 139772 /workspace/inputs/assets/brief/reference/keyframes/release/home-scenes/roll_b.jpg  
+d7d7cc9264dfd684fbb76aa444b082179d091bf016879f49564028df930a8478 644 root:root 192094 /workspace/inputs/assets/brief/reference/keyframes/release/home-scenes/saved.jpg  
+618f4f482c7f1e15c92cb234816dd0e7d67d6d7e0e7629642e0c84579d738e83 644 root:root 398830 /workspace/inputs/assets/brief/reference/keyframes/release/home-scenes/worldmap.jpg  
+bb8e2d765d7a8edf57069860f658fa77b1d4d915367cc0653ab65aea0bd63602 644 root:root 140730 /workspace/inputs/assets/brief/reference/keyframes/release/progression_craft/basic_output.jpg  
+69870061f84179444e70ab4fa2df620b30b2d9fe22de9e5e5d1c6ef012d81942 644 root:root 123833 /workspace/inputs/assets/brief/reference/keyframes/release/progression_craft/basic_recipe.jpg  
+e7aaf9c1ffed1a5dd7631b727b570b45c2175f6d85842c7557272558493b085b 644 root:root 105656 /workspace/inputs/assets/brief/reference/keyframes/release/progression_craft/station.jpg  
+5f63efcd9e5e7d1d085aa2cf39b051a30d3fed95d8c13ae77a41bc7df3576435 644 root:root 149030 /workspace/inputs/assets/brief/reference/keyframes/release/progression_craft/upgrade_output.jpg  
+3b1a83e35d945303740e59804537f8e28be1614b757d39cbee17043ea80081e0 644 root:root 144713 /workspace/inputs/assets/brief/reference/keyframes/release/progression_craft/upgrade_recipe.jpg  
+8c5e41da8c8ae61d08e282769c1c788c6cab83790188cf2866512bc785d3ba82 644 root:root 329474 /workspace/inputs/assets/brief/reference/keyframes/release/shrine1_boss/arena.jpg  
+9e5291fc39dfee2c990747c9b5eff64a02388db89798fea86f3cf4b0588a7203 644 root:root 340006 /workspace/inputs/assets/brief/reference/keyframes/release/shrine1_boss/arena1.jpg  
+569239149352eb053f8660b4a9c4a3d851ab64189df079c358b88b22f6dc0de7 644 root:root 339217 /workspace/inputs/assets/brief/reference/keyframes/release/shrine1_boss/arena2.jpg  
+ea45539c374942f37406624ed22846442febb7baa08d69d0d391465c6c8fc9d0 644 root:root 315075 /workspace/inputs/assets/brief/reference/keyframes/release/shrine1_boss/combat0.jpg  
+c688f1e57b6d040bc9950e83c5f6a221e140d6e2267d0ae11c6559af70e72026 644 root:root 316379 /workspace/inputs/assets/brief/reference/keyframes/release/shrine1_boss/combat1.jpg  
+fd54fb8c46989378ed0044c91d9829fbd114f5a5640868e23cb45e9b66180e47 644 root:root 320396 /workspace/inputs/assets/brief/reference/keyframes/release/shrine1_boss/combat2.jpg  
+755b42836abeb20129757f9cc11a0661ad2a57ac4544ae7edf260b65b31807af 644 root:root 301778 /workspace/inputs/assets/brief/reference/keyframes/release/shrine2_boss/arena.jpg  
+2dd8c7973deb744f680d30ede2cfe0a9067813d0f1180f9ef30a037067612da7 644 root:root 348466 /workspace/inputs/assets/brief/reference/keyframes/release/shrine2_boss/combat0.jpg  
+3ccd2ab2b884ee69447703d445fe1034d82cd2500c142780e97a4b81e4b15f45 644 root:root 257335 /workspace/inputs/assets/brief/reference/keyframes/release/shrine3_boss/arena.jpg  
+ce9567187c9de6f070ae56e166417fd17afb8854c54d95e014fb841297a40cc7 644 root:root 302756 /workspace/inputs/assets/brief/reference/keyframes/release/shrine3_boss/combat0.jpg  
+a9cf9b94a15a9ecbc12b839fcf6e20b27bfea22025e25d402311d2c99da33ca6 644 root:root 260295 /workspace/inputs/assets/brief/reference/keyframes/release/shrine4_boss/arena.jpg  
+f9e6e393423086aa62e9fb66574ca8e2111697bce4a4f1db9e079438a8ff21e8 644 root:root 301498 /workspace/inputs/assets/brief/reference/keyframes/release/shrine4_boss/combat0.jpg  
+99060f01191cbac07ba30c59d1ca21f925957b787dc9a25a73839e186519696c 644 root:root 280141 /workspace/inputs/assets/brief/reference/keyframes/release/shrine5_boss/arena.jpg  
+2f089670ea8b03ea4bede7f1f8adc3ba79d137b658151217f8dff1d300e2d24f 644 root:root 298895 /workspace/inputs/assets/brief/reference/keyframes/release/shrine5_boss/combat0.jpg  
+5eb89e70e8bf31d54de825c3458718309e12a578581180c6678dc63b6cbbd923 644 root:root 132390 /workspace/inputs/assets/brief/reference/keyframes/release/swim/pond.jpg  
+1eca65d49b31eb1af348c23fb46902bc513dd6930ffcf8499afa8ba7944ba420 644 root:root 76849 /workspace/inputs/assets/brief/reference/keyframes/release/swim/swim.jpg  
+4a559543e84026075788ebc1509f093bbf5804e21deec264ea07db7f34d171d1 644 root:root 101455 /workspace/inputs/assets/brief/reference/keyframes/release/swim/swim_s1.jpg  
+d5b5a57d2fea04a6c42da79b3fb0868cf47882b19217b3c565284b9703ac4f19 644 root:root 101536 /workspace/inputs/assets/brief/reference/keyframes/release/swim/swim_s2.jpg  
+f0a9a590276eeca7a9f72a9a809635eaa1566847325817a0b40d97f28c3d4418 644 root:root 102604 /workspace/inputs/assets/brief/reference/keyframes/release/swim/swim_s3.jpg  
+6df9b04f91fa401daee85f5e3b267a2e2d0382c1d214d8da684ede60bfe08828 644 root:root 203480 /workspace/inputs/assets/brief/reference/keyframes/release/travel/lightstone.jpg  
+43f0e05ce21efa4dd99f9cb15604d1787d651d1f51df1df4655629c1efacda1b 644 root:root 153203 /workspace/inputs/assets/brief/reference/keyframes/release/travel/travel_arrived.jpg  
+8c3158c80e71d6e62628357bd4f79b28deab9569496a7e38aa7b917ea815f328 644 root:root 194726 /workspace/inputs/assets/brief/reference/keyframes/release/travel/travel_list.jpg  
+ec55bb822bb6a3d16a5bc1b4325da8d2e14d23152bc617d142fa7ad052855edc 644 root:root 135820 /workspace/inputs/assets/brief/reference/keyframes/release/tutorial/arena.jpg  
+38c8925956a43fcb06856e79b7de6dc34e81033fb3d8a8790abfeb023d5cb29d 644 root:root 164802 /workspace/inputs/assets/brief/reference/keyframes/release/tutorial/char_drawn.jpg  
+a41c115781723ba34df94c5bded821ed1546e20a29910c987461c8dccf87751d 644 root:root 124599 /workspace/inputs/assets/brief/reference/keyframes/release/tutorial/dialogue.jpg  
+95685b4a94d48f2e9d768c91545fb19c7b73dc4fe1b84f523dd27c6cd34991b3 644 root:root 123794 /workspace/inputs/assets/brief/reference/keyframes/release/tutorial/fight_a1.jpg  
+a083f00fbb3fb1c91ee14112f9bb4245386a807a791fd6cb464a0abc8a83c6c1 644 root:root 116819 /workspace/inputs/assets/brief/reference/keyframes/release/tutorial/fight_a3.jpg  
+6dfd9850e55690d4eaa688b407b4afa753676dbe2a42b308dbeae60b2702b08c 644 root:root 112373 /workspace/inputs/assets/brief/reference/keyframes/release/tutorial/fight_drawn.jpg  
+7f948f2b2c920fdf95504d9972d6b41bcd787e4aa44cad4bd96734e5dffd1900 644 root:root 118582 /workspace/inputs/assets/brief/reference/keyframes/release/tutorial/fight_hit.jpg  
+1806a37f2b5029ae4e37b02dc32df86aa26e89ac1f7c81f26ae63393063066dd 644 root:root 122556 /workspace/inputs/assets/brief/reference/keyframes/release/tutorial/fight_mid.jpg  
+1e9c98bcb9fdf414f35d9873a58cae824f5427110b371db2d456e1a5b4039b72 644 root:root 113353 /workspace/inputs/assets/brief/reference/keyframes/release/tutorial/kill_00.jpg  
+267b7a6d153f1029436b72f81a55eafe123b89039f84a418dc6506ab399ba2f0 644 root:root 116886 /workspace/inputs/assets/brief/reference/keyframes/release/tutorial/kill_10.jpg  
+14b8c2f0cde1b65bae409fbfe2d5f1b6f4f3dafa97d84fb3ff7db5d89191738a 644 root:root 112345 /workspace/inputs/assets/brief/reference/keyframes/release/tutorial/kill_25.jpg  
+cf995bc30a0090d8e19ac075594df42e8ff6089e11ef67779b8e97287bba52dd 644 root:root 128698 /workspace/inputs/assets/brief/reference/keyframes/release/tutorial/kill_45.jpg  
+28ee09ada74e9e87b7daa4e2b0be11b041c9f6aa011da6a8e69e35c5144562d7 644 root:root 126096 /workspace/inputs/assets/brief/reference/keyframes/release/tutorial/kill_pre.jpg  
+3ce2b7946517d71a73bf3b62a657630081fa6d6f7a19b6c6ab0cecb415a0ec59 644 root:root 118313 /workspace/inputs/assets/brief/reference/keyframes/release/tutorial/loot.jpg  
+e2b8135eb2ae3a862ce3cf75ff1e05cecc0d814054cb9b2ac0c029db4148e098 644 root:root 159295 /workspace/inputs/assets/brief/reference/keyframes/release/weapons/w_bow.jpg  
+85023854b97a4c0f25b734da16d9f40a14c11e092177784ca1ba73cb2bf88759 644 root:root 162934 /workspace/inputs/assets/brief/reference/keyframes/release/weapons/w_bow_rmb.jpg  
+169e2851da57cf15953aa4453d10eabbaa5629719b8fb77d8fbf483af029ed5e 644 root:root 156964 /workspace/inputs/assets/brief/reference/keyframes/release/weapons/w_melee.jpg  
+3dac79e87b092a2dd3b988f1ed59602dc8f3ba9864e2defe7cfd5fdfc23ec05b 644 root:root 159184 /workspace/inputs/assets/brief/reference/keyframes/release/weapons/w_melee_rmb.jpg  
+730eced3a4e69a0b8be95828b4e34a499225bf477e2a740cad691519ad031da8 644 root:root 162915 /workspace/inputs/assets/brief/reference/keyframes/release/weapons/w_sheathed.jpg  
+16f40149f58cddd76f86819dc8b17ccbe5b22f7985a2f7660ac8cab29f90cb71 644 root:root 420692 /workspace/inputs/assets/brief/reference/keyframes/release/wood_harvest/wood_before.jpg  
+892c1f87bf610126089b9bc855daed86ba3115c0cd45499e430e7b008caee9ce 644 root:root 389843 /workspace/inputs/assets/brief/reference/keyframes/release/wood_harvest/wood_late_fallen.jpg  
+8bd368667d8effd8870b191916405767175c92b501dcccf1747ffc4364d59f46 644 root:root 449255 /workspace/inputs/assets/brief/reference/keyframes/release/wood_harvest/wood_receipt.jpg  
+31e00b7dce9bc35c783616e50841069728515fdd7f8b01b20341ce4b285a98dd 644 root:root 1504016 /workspace/inputs/assets/brief/reference/keyframes/roll.png  
+b5572218c179f9611bda3327f85dc9b371fd3ef3fc44a5051b19527d567c6ada 644 root:root 1584971 /workspace/inputs/assets/brief/reference/keyframes/saved.png  
+493ffe997317ad6132d3c8a2d701869c0c5575dec7cde1285ac90af66e7168bb 644 root:root 1445464 /workspace/inputs/assets/brief/reference/keyframes/shrine_entry/inside.png  
+f96ebb991109fdb0e78239c48395c857762376ee88b369d8e670738923c90a4a 644 root:root 1500126 /workspace/inputs/assets/brief/reference/keyframes/shrine_entry/inside_motion.png  
+ce20a09924e575d6a1493dfee226223ca6f5bef5ca9d07fe71c3fc85730ba17a 644 root:root 139161 /workspace/inputs/assets/brief/reference/keyframes/silkfire_a.jpg  
+a7e684e2ac13c0396c258268a27cc648d2f5d1d70028dee245d63ef7718f4e3a 644 root:root 135867 /workspace/inputs/assets/brief/reference/keyframes/silkfire_b.jpg  
+2b51a47f96e68724cee76d458776f35f2e5cff2d5c56dbf3bcca3ec95b819096 644 root:root 71361 /workspace/inputs/assets/brief/reference/keyframes/skarvik_b.jpg  
+fed1c36990fcaa5f8f41f4f5f3ae201b914dc9884b0b6d2e14d073b98b384e5d 644 root:root 1429035 /workspace/inputs/assets/brief/reference/keyframes/spawn_hud.png  
+d7cdf7fa2b3b0be98e6d333f9d90064cc9c384ca9cb53e4b32bfded76c4dee92 644 root:root 1455098 /workspace/inputs/assets/brief/reference/keyframes/survival_endpoint_a.png  
+9dd00313fb50e5aeca81f146124e8d51969e2fdd4866215cf1a720268e8e0635 644 root:root 1445615 /workspace/inputs/assets/brief/reference/keyframes/survival_endpoint_b.png  
+e65cf7afe56e882a85b856fd2dee043af5a246f51e70d0c7ecd66e9a79d1363b 644 root:root 970235 /workspace/inputs/assets/brief/reference/keyframes/swim.png  
+bea7f1c7e9afc5dd636457c20433a3c95f2300821b1381d011b9fb5d84ceb441 644 root:root 1528584 /workspace/inputs/assets/brief/reference/keyframes/talent_impact.png  
+844e2b0c5c3cd44a65536a55a2304960f63b7e64b680cff528251b3c485f7186 644 root:root 1588560 /workspace/inputs/assets/brief/reference/keyframes/talent_impact_followup.png  
+e9e3823bf61fd67e384159734a4495adc4233c5fad258e65c7f18099bee5fb0e 644 root:root 519996 /workspace/inputs/assets/brief/reference/keyframes/talents.png  
+7ed05693df11329158edd632ecff2fcf63fb596ef91e3a4f1b3262579429423b 644 root:root 419997 /workspace/inputs/assets/brief/reference/keyframes/techtree.png  
+a984f9609420af7e8a2db48edd949df8098bd7d66e5509e709545eada086d7fa 644 root:root 592595 /workspace/inputs/assets/brief/reference/keyframes/title.png  
+6b100048e4be9047d38cb3f91b29e0f4d49d13f7f2dec8f4303612c4f07646d5 644 root:root 1350326 /workspace/inputs/assets/brief/reference/keyframes/trinket_carried.png  
+e592998bf062b76c46ee8e73c2ffcfffe6fec4acde074b20620de1dde5c2bd0c 644 root:root 1300161 /workspace/inputs/assets/brief/reference/keyframes/trinket_equipped.png  
+44a9813f8ffa61832200e2e3dfa97967f441c3a4f3e7cd56cb213ecdf7e87c2f 644 root:root 1763884 /workspace/inputs/assets/brief/reference/keyframes/valyrion.png  
+0d813b3665311cc4112d6db211c9fa96cc9ab32cc99281a013651c89c1f172a8 644 root:root 693464 /workspace/inputs/assets/brief/reference/keyframes/vendor_open.png  
+fedb140b8bbb7c81cb1387bfd26e0bf5f58352c954e4f903f6da934759ce6b80 644 root:root 1501210 /workspace/inputs/assets/brief/reference/keyframes/wall_a.png  
+d877c88bb897190bda7237d94f08f99cc9453a75d1067517e7265fe7c77a7acb 644 root:root 1501299 /workspace/inputs/assets/brief/reference/keyframes/wall_b.png  
+60e9c743c9931f4ce80bbcbbe25d32208ced24bb169d36baac9865d28b32f83f 644 root:root 186009 /workspace/inputs/assets/brief/reference/keyframes/withering.jpg  
+48d5c8beda5353661cdcb4c7ef2db9e862e4616de8e9e008a44cc8a569ee81a3 644 root:root 231574 /workspace/inputs/assets/brief/reference/keyframes/wood_bought.png  
+05d24350089effd1189d9b5bc53871f177e1485154ccc0362dc792f496d64616 644 root:root 1361618 /workspace/inputs/assets/brief/reference/keyframes/worldmap.png  
+96ab2bbdb9e69abbe6952e3f542af5ca348f7ef275342750b0db5e02305dd7e7 644 root:root 178272 /workspace/inputs/assets/brief/reference/world/world_surface_25m.csv  
+9a98e46cef71b0c47981f5461e20752203c5e78b4dc73865cf9179aaae495a14 644 root:root 701 /workspace/inputs/assets/brief/shrine-entry.md  
+b50dd4bcafa3b4c116c375815ac466cb7b5a4e0b526ef9c9c7517a9e10195359 644 root:root 460 /workspace/inputs/assets/brief/smoke/smoke_trace.json  
+ff1d9d532f61cb2acfeb61d6d71f86dcf474658e49059d01c237e2c8b2831b85 644 root:root 483 /workspace/inputs/assets/brief/talents-cast.md  
+8f9e274386b993b151025d8f01b1d27e1c82fb70657d00c23a8f393346f0f2a6 644 root:root 332 /workspace/inputs/assets/brief/trinket-equipped.md  
+496d63f127cd331fd5c7132d1d8665bc0c1f86e55ed2f9bff012ac9867973cb4 644 root:root 642 /workspace/inputs/assets/brief/upgrade_result.md  
+cd5506c844a38a0dc0a57f03daf95aeb6aceca0d18cb6513ca997f1b436e3aa1 644 root:root 484 /workspace/inputs/assets/brief/vendor-window.md  
+3f559825e7b8f714f2e5b4fe36fd2991272053c4e7d6d970b7d8ce564b9410aa 755 root:root 1616 /workspace/inputs/assets/tools/build-and-smoke.sh  
+df0f7953044107955bcb0373f986bddb7c84cab352f4166394109163898ab22d 755 root:root 4698 /workspace/inputs/assets/tools/ue-playtest  
+
+# DEBIAN PACKAGES (dpkg-query; stock Ubuntu 22.04 base)
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 

@@ -47,6 +47,8 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -56,8 +58,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "tests"))
 
+import compatibility
 import trading
-import trading_media
 from reference import checkout
 from verifier.replay import NOT_JSON, TOO_LARGE, encode_query, exchange, inserted_body
 
@@ -380,9 +382,24 @@ class Run:
         }
 
 
-def invoice_maker(media: Path, seed: int, run_id: str):
-    """The supplier-invoice factory for one run: the PDF for a purchase order, made once under DIR/trading/invoices/<run>,
-    named as the supplier's system (or the clerk's scanner) names it."""
+def invoice_maker(
+    media: Path, seed: int, run_id: str
+) -> Callable[
+    [dict[str, Any], dict[str, Any], dict[str, str], str],
+    tuple[str, dict[str, Any], str],
+]:
+    """Create the supplier-invoice writer for one month of trading.
+
+    Args:
+        media: Private directory for the trading run's attachments.
+        seed: Seed for choosing invoice details, layout and PDF container.
+        run_id: Trading scenario whose invoices share a filename namespace.
+    Returns:
+        A writer taking the purchase order, supplier, product names and date. It returns
+        the relative file name, invoice data and container type, and writes each PDF once.
+    """
+    import trading_media
+
     claimed: dict[
         str, str
     ] = {}  # file name: the invoice it holds, so two invoices of a run never share a name
@@ -1929,6 +1946,11 @@ def fresh_workspace(server: Reference, days: int) -> str:
 
 
 def main() -> int:
+    """Record the selected workflows against a fresh pinned server and write their HTTP answers.
+
+    Returns:
+        Zero when the requested corpus and its recording settings have been written.
+    """
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -1981,6 +2003,11 @@ def main() -> int:
         default=0,
         help="scenarios of each office routine (ROUTINES), each in a fresh workspace",
     )
+    parser.add_argument(
+        "--compatibility",
+        action="store_true",
+        help="include attachment and back-office compatibility cases",
+    )
     args = parser.parse_args()
     reference = checkout()
     python = os.environ.get("STOCKWELL_PYTHON") or str(
@@ -1994,16 +2021,16 @@ def main() -> int:
     try:
         # the month's photos, clips and notes, made only when there are months: without them nothing under DIR/trading is
         # made or touched, so recording routines alone (record_scenarios.py --append) leaves the media folder as it is
-        pool = (
-            {
+        pool = {}
+        if args.runs:
+            import trading_media
+
+            pool = {
                 kind: [f"trading/{key}" for key in keys]
                 for kind, keys in trading_media.pool(
                     args.seed, args.media / "trading" / "pool"
                 ).items()
             }
-            if args.runs
-            else {}
-        )
         order = random.Random(f"order:{args.seed}")
         plans = (
             ["term"] * args.term
@@ -2096,6 +2123,13 @@ def main() -> int:
         made = workflows(
             server, args.media, args.seed, args.counts, args.kits, args.routines
         )
+        if args.compatibility:
+            made.extend(
+                compatibility.scenarios(
+                    partial(Run, server, args.media),
+                    reference / "backend/tests/fixtures",
+                )
+            )
         scenarios = [
             run.scenario(days=run.days, restart=run.restart, start=run.start)
             for run in runs
@@ -2128,6 +2162,7 @@ def main() -> int:
             "counts": args.counts,
             "kits": args.kits,
             "routines": args.routines,
+            "compatibility": args.compatibility,
         },
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -2144,7 +2179,7 @@ def main() -> int:
         json.dumps(
             {
                 "runs": len(months),
-                "units": units,
+                "units": units + len(made),
                 "days": units - screens,
                 "screens": screens,
                 "workflows": len(made),

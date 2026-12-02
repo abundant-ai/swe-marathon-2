@@ -5,7 +5,7 @@ def test_only_accepted_unit_bodies_reach_the_graded_tree(scenario):
     data = scenario("transplant")
     assert data["states"]["U0001"] == "restored"
     assert data["states"]["U0002"] == "todo"
-    assert data["states"]["U0003"].startswith("rejected")
+    assert data["states"]["U0003"].startswith("not allowed:")
     candidate = data["candidate"]
     assert "return x * 2" in candidate
     # edits outside unit bodies and rejected bodies never arrive
@@ -23,7 +23,7 @@ def test_missing_file_keeps_the_skeleton(scenario):
 def test_routes_to_the_process_and_to_files_are_rejected_and_every_original_body_passes(
     task_root,
 ):
-    """The re-checks' routes, each a construct no original body uses, are rejected; all 2,671 original
+    """The re-checks' routes, each a construct no original body uses, are rejected; all 2,115 original
     bodies still pass the same rules."""
     import ast
     import sys
@@ -59,6 +59,8 @@ def test_routes_to_the_process_and_to_files_are_rejected_and_every_original_body
         "import_module": "return import_module('z3')",
         "list.remove": "x.remove(1)\nreturn x",
         "operator": "return operator.add(x, 1)",
+        "open interval": "return Interval.open(0, 1)",
+        "data key": "return {'input': x}.get('input')",
     }
     for name, body in allowed.items():
         tree = ast.parse(
@@ -80,4 +82,4 @@ def test_routes_to_the_process_and_to_files_are_rejected_and_every_original_body
             _doc, rest = restorelib._doc_and_rest(fn)
             if restorelib.scan_body(rest, fn) is not None:
                 rejected.append(uid)
-    assert len(units) == 2671 and rejected == [], rejected[:10]
+    assert len(units) == 2115 and rejected == [], rejected[:10]

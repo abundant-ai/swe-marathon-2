@@ -1,0 +1,72 @@
+schema_version = "1.4"
+artifacts = ["/app/construction-site.blend"]
+
+[task]
+name = "abundant/swe-m2_3d-authoring_construction-site"
+description = "Build an editable construction site and animate its crane installing a fabricated footbridge that can be widened after handover."
+authors = [{ name = "Rundong Liu", email = "rundong@abundant.ai" }]
+keywords = ["blender", "3d-creation", "environment-art", "asset-authoring"]
+
+[metadata]
+category = "3d-creation"
+difficulty = "hard"
+tags = ["blender", "cycles", "3d-authoring", "swe-marathon-2"]
+reward_type = "continuous"
+open_internet_justification = "Authoring uses bundled resources. The trusted verifier alone uses an allowlisted multimodal judge and its trace collector. The Blender process that reads the submitted scene has no network access."
+
+[agent]
+user = "artist"
+timeout_sec = 28800
+network_mode = "no-network"
+
+[environment]
+workdir = "/app"
+network_mode = "no-network"
+build_timeout_sec = 2400
+cpus = 8
+memory_mb = 16384
+storage_mb = 24576
+
+[verifier]
+environment_mode = "separate"
+user = "root"
+network_mode = "allowlist"
+allowed_hosts = ["api.openai.com", "logfire-us.pydantic.dev"]
+timeout_sec = 3600
+
+[verifier.environment]
+workdir = "/tests"
+network_mode = "allowlist"
+allowed_hosts = ["api.openai.com", "logfire-us.pydantic.dev"]
+build_timeout_sec = 2400
+cpus = 8
+memory_mb = 16384
+storage_mb = 20480
+
+[verifier.env]
+OPENAI_API_KEY = "${OPENAI_API_KEY:-}"
+LOGFIRE_TOKEN = "${LOGFIRE_TOKEN:-}"
+
+[metadata.task_rating]
+schema_version = 1
+status = "stale"
+scale_max = 5
+stage = "implementation"
+rated_at = "2026-11-27T19:07:20Z"
+source_ref = "sha256:aae0070dc4c0a4e426fdb3aa3f3e0d9c60d24736ed2cf047a44cae36ffce9d21"
+harbor_report = "experiment/harbor-reviews/v3-implementation/check_report.json"
+rubric_sha256 = "5fcba0cf139695f1ed5390085b37ed71d64023ea2ae6c44d340dea7e7e31db70"
+
+[metadata.task_rating.scores]
+novelty = 3
+verifiability = 3
+realism = 4
+difficulty = 4
+initial_feasibility = 4
+
+[metadata.task_rating.confidence]
+novelty = "medium"
+verifiability = "medium"
+realism = "high"
+difficulty = "medium"
+initial_feasibility = "medium"

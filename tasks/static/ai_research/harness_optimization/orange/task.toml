@@ -1,0 +1,104 @@
+schema_version = "1.4"
+artifacts = ["/app"]
+
+[task]
+name = "abundant/swe-m2-airesearch-harnesopt-orange"
+description = "Build an agentic knowledge-work assistant for company records."
+authors = [{ name = "Rundong Liu", email = "rundong@abundant.ai" }]
+
+[metadata]
+reward_type = "continuous"
+
+[agent]
+timeout_sec = 14400
+user = "candidate"
+# Claude Code runs inside the development container and uses regional Bedrock.
+# This phase policy does not extend the separate verifier's own allowlist.
+network_mode = "allowlist"
+allowed_hosts = ["api.openai.com", "bedrock-runtime.us-east-1.amazonaws.com"]
+
+[environment]
+network_mode = "allowlist"
+allowed_hosts = ["api.openai.com"]
+build_timeout_sec = 3600
+cpus = 8
+memory_mb = 65536
+storage_mb = 131072
+gpus = 1
+gpu_types = ["L4"]
+workdir = "/app"
+
+[environment.env]
+ORANGE_ASSISTANT_MODEL = "gpt-6.1-terra"
+ORANGE_MODEL_REQUEST_TIMEOUT_SEC = "600"
+ORANGE_MODEL_MAX_BODY_BYTES = "30000000"
+ORANGE_BROKER_DIRECTORY = "/run/orange-broker"
+ORANGE_BROKER_SOCKET = "/run/orange-broker/service.sock"
+ORANGE_RUNTIME_TIMEOUT_SEC = "14430"
+ORANGE_RUNTIME_CONCURRENCY = "50"
+ORANGE_RUNTIME_QUESTION_TIMEOUT_SEC = "1200"
+ORANGE_RUNTIME_INGEST_TIMEOUT_SEC = "14400"
+# Oddish resolves this supported source from platform credentials at launch.
+ORANGE_OPENAI_API_KEY = "${OPENAI_API_KEY}"
+
+[solution.env]
+# The oracle's inner assistant uses the same platform-resolved application key.
+ORANGE_OPENAI_API_KEY = "${OPENAI_API_KEY}"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "allowlist"
+# The assistant under test calls OpenAI; the judge calls Anthropic and falls
+# back to Gemini.
+allowed_hosts = ["api.openai.com", "api.anthropic.com", "generativelanguage.googleapis.com"]
+timeout_sec = 129600
+user = "root"
+
+[verifier.environment]
+network_mode = "allowlist"
+allowed_hosts = ["api.openai.com", "api.anthropic.com", "generativelanguage.googleapis.com"]
+build_timeout_sec = 3600
+cpus = 8
+memory_mb = 65536
+storage_mb = 131072
+gpus = 1
+gpu_types = ["L4"]
+workdir = "/app"
+
+[verifier.env]
+ORANGE_BROKER_DIRECTORY = "/run/orange-broker"
+ORANGE_BROKER_SOCKET = "/run/orange-broker/service.sock"
+ORANGE_RUNTIME_TIMEOUT_SEC = "14430"
+ORANGE_RUNTIME_CONCURRENCY = "50"
+ORANGE_RUNTIME_QUESTION_TIMEOUT_SEC = "1200"
+ORANGE_RUNTIME_INGEST_TIMEOUT_SEC = "14400"
+ORANGE_JUDGE_MAX_OUTPUT_TOKENS = "32768"
+# Only the trusted oracle launch profile overrides this flag; NOP and candidates
+# always build their indexes through CLI refresh ingestion.
+ORANGE_EVAL_ORACLE_CACHE = "0"
+ORANGE_EVAL_CACHE_BATCH_SIZE = "500"
+ORANGE_JUDGE_TRACE_PATH = "/logs/verifier/judge-traces.jsonl"
+# Every judge call: prompt, each attempt's raw reply or error, parsed decision.
+ORANGE_JUDGE_CALLS_PATH = "/logs/verifier/judge-calls.jsonl"
+ORANGE_EVAL_QUESTION_CONCURRENCY = "50"
+ORANGE_EVAL_MIN_COVERAGE_PERCENT = "95"
+ORANGE_EVAL_GENERATION_CONCURRENCY = "50"
+ORANGE_EVAL_GENERATION_TIMEOUT_SEC = "1200"
+ORANGE_EVAL_QUESTION_RETRIES = "3"
+ORANGE_ASSISTANT_MODEL = "gpt-6.1-terra"
+ORANGE_MODEL_REQUEST_TIMEOUT_SEC = "600"
+ORANGE_MODEL_MAX_BODY_BYTES = "30000000"
+ORANGE_EVAL_INGEST_TIMEOUT_SEC = "14400"
+ORANGE_JUDGE_OUTPUT_RETRIES = "3"
+ORANGE_JUDGE_API_RETRIES = "3"
+# Keep the platform keys under verifier-specific names, separate from harness env.
+# The judge is a different model family from the assistant under test.
+ORANGE_JUDGE_API_KEY = "${ANTHROPIC_API_KEY}"
+ORANGE_OPENAI_API_KEY = "${OPENAI_API_KEY}"
+ORANGE_JUDGE_MODEL = "claude-sonnet-5-5"
+# Used when the judge declines a request or fails every attempt.
+ORANGE_JUDGE_FALLBACK_MODEL = "gemini-4-argon"
+ORANGE_JUDGE_FALLBACK_API_KEY = "${GEMINI_API_KEY}"
+ORANGE_JUDGE_REASONING = "high"
+ORANGE_JUDGE_CONCURRENCY = "50"
+ORANGE_JUDGE_REQUEST_TIMEOUT_SEC = "600"

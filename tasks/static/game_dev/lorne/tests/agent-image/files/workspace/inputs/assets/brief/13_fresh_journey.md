@@ -1,0 +1,7 @@
+The fresh journey starts through New Game with ordinary starting state: meet Valyrion, defeat all three cave lessons (the first berserker, the shield trainer with a charged melee attack, then the final berserker), ask “What is next?” between lessons, and take the opened cave door to Home. The three fights award 5, 20 and 5 experience respectively. They must be real combat with enemy deaths, not dialogue-only progress. The tutorial master carries `TutorialValyrion` as well as `NPC`. The first two brief site coordinates already identify the cave spawn and Valyrion; the Home Guard is the Siege Expert at the declared Guard site.
+
+At Home, interact with the Siege Expert and select “Send invasion now”. This immediately requests the next invasion without waiting for the normal 2400 second period. The first wave spawns after its normal preparation delay. Report `wave_active` as 1 when an invasion has been requested/in progress and 0 after that wave has cleared. Spawned live invasion attackers carry `Invader` and `Enemy`.
+
+For tutorial enemies, use Unreal damage events for actual incoming attacks. A defeated tutorial enemy is destroyed or loses its live `Enemy` tag; a still living enemy retains that tag. Preserve real damage, deaths, experience awards and the opened-door progression.
+
+The three cave lesson opponents carry `TutorialOpponent` as well as `Enemy`. This distinguishes the cave lessons from ordinary enemies outside the cave. The normal jump and Q whirlwind controls remain available during combat.

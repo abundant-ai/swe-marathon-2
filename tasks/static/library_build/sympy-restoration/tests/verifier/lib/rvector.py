@@ -30,7 +30,6 @@ import sys
 import time
 import types
 import zlib
-from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAX_LINE = 2_000_000  # a result together with the arguments it changed can be large (a mechanics system)
@@ -43,7 +42,7 @@ class _Unusable(Exception):
 def def_lines(cand_root, u):
     """Lines (def and first decorator) of the unit's function in the candidate file."""
     path = os.path.join(cand_root, u["file"])
-    tree = ast.parse(Path(path).read_text(encoding="utf-8"))
+    tree = ast.parse(open(path, encoding="utf-8").read())
     out = {}
 
     def visit(node, prefix):
@@ -114,7 +113,7 @@ def resolve(module, cand_root, u):
             ):
                 try:
                     stack.append((inspect.getattr_static(o, attr, None), d + 1))
-                except Exception:  # noqa: BLE001, S110
+                except Exception:  # noqa: BLE001
                     pass
             try:
                 for v in list(vars(o).values())[:20]:
@@ -153,7 +152,7 @@ def reseed(vid):
 
         sympy_random.rng.seed(value)
         sympy_random._assumptions_rng.seed(value)
-    except BaseException:  # noqa: BLE001, S110
+    except BaseException:  # noqa: BLE001
         pass
 
 
@@ -173,6 +172,27 @@ def call(fn, args):
     return fn(*pos, *varargs, **kwonly, **varkw)
 
 
+def private_encoder():
+    """A JSON encoder of this runner's own, made before any submitted code loads: the C encoder and
+    escaper are held here, so what a body later does to the json module does not reach this runner's
+    records (json.dumps where the C accelerator is missing)."""
+    import json.encoder as encoder_module
+
+    make, escape = (
+        encoder_module.c_make_encoder,
+        encoder_module.c_encode_basestring_ascii,
+    )
+    if make is None or escape is None:
+        return json.dumps
+
+    def default(o):
+        raise TypeError(f"not serializable: {type(o).__name__}")
+
+    encode = make(None, default, escape, None, ": ", ", ", False, False, True)
+    join = "".join
+    return lambda record: join(encode(record, 0))
+
+
 def main():
     began = time.time()
     cand_root, module_name = sys.argv[1:3]
@@ -183,17 +203,18 @@ def main():
     for descriptor in (0, 1, 2):
         os.dup2(quiet, descriptor)
     sys.stdin, sys.stdout, sys.stderr = (
-        open(os.devnull),  # noqa: SIM115 - The stream stays open for the owning process.
-        open(os.devnull, "w"),  # noqa: SIM115 - The stream stays open for the owning process.
-        open(os.devnull, "w"),  # noqa: SIM115 - The stream stays open for the owning process.
+        open(os.devnull),
+        open(os.devnull, "w"),
+        open(os.devnull, "w"),
     )
-    dumps = json.dumps
+    dumps = private_encoder()
+    write = channel.write
 
     def send(record):
         text = dumps(record)
         if len(text) > MAX_LINE and "c" in record:
             text = dumps({"v": record["v"], "c": ["TOOBIG"], "ms": record.get("ms", 0)})
-        channel.write(text.encode("ascii") + b"\n")
+        write(text.encode("ascii") + b"\n")
 
     cand_root = os.path.realpath(cand_root)
     sys.path[:] = [p for p in sys.path if p not in ("", os.getcwd(), HERE)]

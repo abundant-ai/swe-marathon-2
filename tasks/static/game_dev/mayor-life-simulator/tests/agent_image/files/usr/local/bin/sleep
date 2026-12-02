@@ -1,0 +1,19 @@
+#!/bin/sh
+# Diagnostic shim: when the container keepalive runs `sleep infinity`, also print resource snapshots to stdout
+# every 30 s. All other calls: real sleep.
+if [ "$1" = "infinity" ] && [ -z "$DIAG_STARTED" ]; then
+  DIAG_STARTED=1; export DIAG_STARTED
+  (
+    while :; do
+      m=$(awk '/MemTotal/{t=$2}/MemAvailable/{a=$2}END{printf "mem_used=%dMiB avail=%dMiB", (t-a)/1024, a/1024}' /proc/meminfo)
+      cg=$( (cat /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.events 2>/dev/null || cat /sys/fs/cgroup/memory/memory.usage_in_bytes /sys/fs/cgroup/memory/memory.limit_in_bytes 2>/dev/null) | tr '\n' ' ')
+      top=$(ps -eo rss=,user=,comm= --sort=-rss 2>/dev/null | head -5 | awk '{printf "%s:%s:%dMiB; ", $3, $2, $1/1024}')
+      n=$(ps -e --no-headers 2>/dev/null | wc -l)
+      gpu=$(nvidia-smi --query-gpu=memory.used,memory.total,utilization.gpu --format=csv,noheader 2>/dev/null | tr '\n' ' ')
+      dsk=$(df -m / /workspace 2>/dev/null | awk 'NR>1{printf "%s:%dMiB_free ", $6, $4}')
+      echo "[diag] $(date -u +%H:%M:%S) $m cg=[$cg] procs=$n top=[$top] gpu=[$gpu] disk=[$dsk]"
+      /usr/bin/sleep 30
+    done
+  ) &
+fi
+exec /usr/bin/sleep "$@"

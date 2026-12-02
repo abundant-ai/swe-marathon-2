@@ -1,0 +1,3 @@
+.harborignore
+**/.git
+**/__pycache__/

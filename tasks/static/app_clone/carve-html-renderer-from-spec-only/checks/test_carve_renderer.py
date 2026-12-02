@@ -3189,16 +3189,14 @@ def test_a_file_with_more_than_a_thousand_hard_links_is_refused(tmp_path):
 # ---------------------------------------------------------------- round 12: no timer; the work's limit; flat bundles
 
 
-def test_no_timer_ends_the_session_and_the_work_limit_is_one_number():
-    """Round 12 (the judges' decision of 2026-11-24): nothing of the task stops the session before
-    the agent's limit. fsmaint-timer, its set-up entry and every mention of it are gone; both agent
-    limits are 34,560 s again with no comment; the sweep's WORK_LIMIT_SECONDS is the same number, and
-    fsmaint-reserve records when the work began, just before it does."""
+def test_no_timer_ends_the_session_and_the_work_limit_is_one_number() -> None:
+    """Check that the prompt, Harbor and the collection hook allow the same 12 hours."""
+    assert "12 hours" in (TASK / "instruction.md").read_text()
     assert not (TASK / "environment" / "fsmaint-timer").exists()
     toml = (TASK / "task.toml").read_text()
     assert "fsmaint-timer" not in toml and "#" not in toml
     assert re.findall(r"\[(agent|steps\.agent)\]\ntimeout_sec = (\d+)", toml) == [
-        ("agent", "34560")
+        ("agent", "43200")
     ]
     for carrier in (
         TASK / "environment" / "Dockerfile",
@@ -3214,7 +3212,7 @@ def test_no_timer_ends_the_session_and_the_work_limit_is_one_number():
                 r"^WORK_LIMIT_SECONDS=(\d+)", HOOK.read_text(), re.MULTILINE
             ).group(1)
         )
-        == 34560
+        == 43200
     )
     setup = SETUP.read_text()
     assert (
@@ -3225,14 +3223,13 @@ def test_no_timer_ends_the_session_and_the_work_limit_is_one_number():
 
 
 def test_a_capped_turn_that_keeps_writing_and_fetching_after_the_limit_counts_nothing_late(
-    tmp_path,
-):
-    """Round 12: with no timer, a turn that runs to the agent's limit leaves its processes running
-    until the sweep stops them (nothing ends them at the limit). The end of such a work is its start
-    (written at set-up) plus 34,560 s: a file written in place after it is moved out and counts for
-    nothing, and a source fetched after it is refused, as after an end the net check observed.
-    Here the limit falls 1.5 s after an honest write, and a process of the turn writes and fetches
-    once it has passed."""
+    tmp_path: Path,
+) -> None:
+    """Keep work completed before the 12-hour boundary when the turn times out.
+
+    Args:
+        tmp_path: Scratch delivery and journal for the simulated cut-off.
+    """
     top = tmp_path / "rebuild"
     top.mkdir()
     program = "#!/bin/sh\necho early\n"
@@ -3241,7 +3238,7 @@ def test_a_capped_turn_that_keeps_writing_and_fetching_after_the_limit_counts_no
     state = top.parent / f".{top.name}-state"  # run_hook's own state directory
     state.mkdir()
     limit_at = time.time() + 1.5
-    (state / "work-started").write_text(f"{limit_at - 34560}\n")
+    (state / "work-started").write_text(f"{limit_at - 43200}\n")
     fetched = tmp_path / "fetched"
     turn = subprocess.Popen(
         [
@@ -3263,7 +3260,7 @@ def test_a_capped_turn_that_keeps_writing_and_fetching_after_the_limit_counts_no
             str(state / "netcheck-open.json"),
             f"{time.time()}",
             str(state / "work-started"),
-            "34560",
+            "43200",
         ],
         check=False,
         input=hook_programs()["bound"],

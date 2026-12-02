@@ -3,6 +3,7 @@
 usage: record_scenarios.py --count 2160 --runs 44 [--term 6] [--kill 3] [--screens 8] [--routines 12] [--seed N] [--out FILE]
                            [--media DIR] [--record FILE]
        record_scenarios.py --append --routines 12 [--seed N] [--out FILE] [--record FILE]
+       record_scenarios.py --append --compatibility [--out FILE] [--record FILE]
 
 Two recorders, one file:
 
@@ -13,10 +14,14 @@ Two recorders, one file:
   then the counts and kits (below) and `--routines` scenarios of each office routine (record_live.py ROUTINES), the
   documented calls the legacy streams never make or only ever see refused.
 
-`--append` records the routines alone, with the same seed, and adds them at the end of the corpus already at --out,
+`--append --routines N` records the routines alone, with the same seed, and adds them at the end of the corpus already at --out,
 where a full recording puts them; every scenario the corpus holds stays byte for byte, so the file is the one a full
 recording with --routines gives. It refuses a corpus that holds any of their themes already, and brings the record up
 to date (its digest and the routines' count).
+
+Full recordings to the task's own corpus include the attachment and back-office compatibility scenarios.
+Use --compatibility to include them in another output or to append them to a previously recorded corpus.
+The compatibility cases use the pinned upstream fixtures and need no random seed.
 
 The legacy streams are filtered (QA 05 S2): a scenario whose every write is refused is left out (a crawl of the demo
 company and the role table answer it), and in the counts and kits themes only scenarios that post a count or build a
@@ -108,8 +113,21 @@ def live_command(
     counts: int = 0,
     kits: int = 0,
 ) -> list[str]:
+    """Build the live-recorder command for the portions requested by the caller.
+
+    Args:
+        args: Parsed workflow counts and compatibility flag.
+        seed: Seed shared by the generated workflows.
+        media: Directory containing the trading uploads.
+        out: Destination for the live recorder's JSON.
+        counts: Number of stock-count replacements.
+        kits: Number of kit-build replacements.
+    Returns:
+        Argument vector for record_live.py. Months of trading require a Python
+        with the PDF and image encoders to create their attachments.
+    """
     return [
-        media_python(),
+        media_python() if args.runs else sys.executable,
         str(Path(__file__).resolve().parent / "record_live.py"),
         "--runs",
         str(args.runs),
@@ -131,16 +149,21 @@ def live_command(
         str(media.resolve()),
         "--out",
         str(out),
+        *(["--compatibility"] if args.compatibility else []),
     ]
 
 
 def append(args: argparse.Namespace, seed: int, record_file: Path) -> int:
-    """Record the routines alone and add them at the end of the corpus at --out, as a full recording places them.
+    """Append newly recorded workflows, preserving the bytes of every existing scenario.
 
-    The corpus is `{"scenarios":[...]}` and a newline, written by main() below: what is added goes in before its closing
-    `]}`, each scenario written exactly as main() writes it, so every scenario already there keeps its bytes and the file
-    is the one a full recording with the same seed and --routines gives (a check in checks/test_backoffice.py records
-    both ways and compares them). Nothing under the media folder is touched: the routines upload no file.
+    Args:
+        args: CLI choices including the existing corpus and workflows to add.
+        seed: Seed for randomized office routines. Compatibility inputs are fixed.
+        record_file: Private author record whose digest follows the completed corpus.
+    Returns:
+        Zero on success, or the child recorder's exit code.
+    Raises:
+        SystemExit: The corpus has an unexpected format or already contains the additions.
     """
     old = args.out.read_text()
     if not old.startswith('{"scenarios":[') or not old.endswith("]}\n"):
@@ -148,8 +171,12 @@ def append(args: argparse.Namespace, seed: int, record_file: Path) -> int:
     themes, ids = set(), set()
     for scenario in iter_scenarios(old):
         themes.add(scenario["theme"])
+        if scenario["id"] in ids:
+            raise SystemExit(
+                f"{args.out}: duplicate scenario ID in the original corpus"
+            )
         ids.add(scenario["id"])
-    with tempfile.TemporaryDirectory(prefix="stockwell-routines-") as folder:
+    with tempfile.TemporaryDirectory(prefix="stockwell-append-") as folder:
         live = Path(folder) / "live.json"
         args.runs = args.term = args.kill = args.screens = 0
         done = subprocess.run(
@@ -158,10 +185,18 @@ def append(args: argparse.Namespace, seed: int, record_file: Path) -> int:
         if done.returncode != 0:
             return done.returncode
         added = json.loads(live.read_text())["scenarios"]
-    repeated = sorted({scenario["theme"] for scenario in added} & themes)
-    if repeated or any(scenario["id"] in ids for scenario in added):
+    repeated = sorted(
+        {s["theme"] for s in added if s["id"].startswith("R") and s["id"][1:].isdigit()}
+        & themes
+    )
+    if repeated:
         raise SystemExit(
-            f"{args.out} holds routines already ({', '.join(repeated) or 'their ids'}): record it again in full instead"
+            f"{args.out} holds routines already ({', '.join(repeated)}): record it again in full instead"
+        )
+    new_ids = [s["id"] for s in added]
+    if len(new_ids) != len(set(new_ids)) or ids.intersection(new_ids):
+        raise SystemExit(
+            f"{args.out}: duplicate scenario ID in the requested additions"
         )
     joined = ",".join(
         json.dumps(scenario, sort_keys=True, separators=(",", ":"))
@@ -173,16 +208,28 @@ def append(args: argparse.Namespace, seed: int, record_file: Path) -> int:
         + joined
         + "]}\n"
     )
-    args.out.write_text(corpus)
     record = (
         json.loads(record_file.read_text())
         if record_file.is_file()
         else {"recorded_with": {}}
     )
     record["corpus_sha256"] = hashlib.sha256(corpus.encode()).hexdigest()
-    record["recorded_with"].setdefault("live", {})["routines"] = args.routines
+    settings = record["recorded_with"].setdefault("live", {})
+    if args.routines:
+        settings["routines"] = args.routines
+    if args.compatibility:
+        settings["compatibility"] = True
     record_file.parent.mkdir(parents=True, exist_ok=True)
-    record_file.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n")
+    with (
+        tempfile.TemporaryDirectory(dir=args.out.parent) as corpus_dir,
+        tempfile.TemporaryDirectory(dir=record_file.parent) as record_dir,
+    ):
+        pending_corpus = Path(corpus_dir) / "corpus"
+        pending_record = Path(record_dir) / "record"
+        pending_corpus.write_text(corpus)
+        pending_record.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n")
+        pending_corpus.replace(args.out)
+        pending_record.replace(record_file)
     print(
         json.dumps(
             {
@@ -198,6 +245,11 @@ def append(args: argparse.Namespace, seed: int, record_file: Path) -> int:
 
 
 def main() -> int:
+    """Record a new private corpus or append the requested workflows to an existing one.
+
+    Returns:
+        Zero on success, or the exit code of a recorder that failed.
+    """
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -219,7 +271,7 @@ def main() -> int:
     parser.add_argument(
         "--append",
         action="store_true",
-        help="record only the routines and add them to the corpus at --out",
+        help="add the requested routines or compatibility cases to the corpus at --out",
     )
     parser.add_argument("--seed", type=int)
     parser.add_argument("--out", type=Path, default=CORPUS)
@@ -235,15 +287,22 @@ def main() -> int:
         help="how the scenarios were recorded, the seed included (default: experiment/recording.json "
         "for the task's own corpus; for another --out, beside it as NAME.recording.json)",
     )
+    parser.add_argument(
+        "--compatibility",
+        action="store_true",
+        help="include attachment and back-office cases (automatic for a full task corpus)",
+    )
     args = parser.parse_args()
+    if not args.append and args.out.resolve() == CORPUS.resolve():
+        args.compatibility = True
     if args.append and (
-        args.routines < 1
+        (args.routines < 1 and not args.compatibility)
         or args.count is not None
         or args.runs
         or not args.out.is_file()
     ):
         parser.error(
-            "--append takes --routines N and an existing corpus at --out, and records nothing else"
+            "--append takes --routines N or --compatibility and an existing corpus at --out"
         )
     if not args.append and args.count is None:
         parser.error("--count is required")
@@ -258,7 +317,9 @@ def main() -> int:
         raise SystemExit(
             f"{record_file} would be packaged with the task, and it holds the seed: write it elsewhere (--record)"
         )
-    seed = args.seed if args.seed is not None else private_seed("scenarios")
+    seed = args.seed
+    if seed is None:
+        seed = 0 if args.append and not args.routines else private_seed("scenarios")
     if args.append:
         return append(args, seed, record_file)
     reference = checkout()
@@ -311,7 +372,7 @@ def main() -> int:
             file=sys.stderr,
         )
         top_up = {theme: dropped.get(theme, 0) for theme in ("counts", "kits")}
-        if args.runs or any(top_up.values()) or args.routines:
+        if args.runs or any(top_up.values()) or args.routines or args.compatibility:
             args.media.mkdir(parents=True, exist_ok=True)
             done = subprocess.run(
                 live_command(

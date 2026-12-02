@@ -6605,7 +6605,10 @@ def test_the_smoke_test_fails_an_interpreter_that_is_not_hardened(tmp_path):
     )
 
 
-def test_nothing_the_agent_sees_names_a_reference_answer_or_a_budget():
+def test_the_prompt_states_the_time_available_and_keeps_reference_answers_private() -> (
+    None
+):
+    """Keep the 12-hour work period public and verifier-only terms private."""
     seen = {
         "Dockerfile": (TASK / "environment" / "Dockerfile").read_text(),
         "instruction.md": (STEP / "instruction.md").read_text(),
@@ -6623,7 +6626,6 @@ def test_nothing_the_agent_sees_names_a_reference_answer_or_a_budget():
             "test case",
             "working session",
             "fresh context",
-            "hours",
             "candidate",
             "bpl-case",
         ):
@@ -6648,6 +6650,7 @@ def test_nothing_the_agent_sees_names_a_reference_answer_or_a_budget():
         "reclaim-scratch",
     ]
     instruction = seen["instruction.md"]
+    assert "12 hours" in instruction
     assert "no example" not in instruction.lower() and "Out of scope:" in instruction
     flat = " ".join(instruction.split())
     assert (

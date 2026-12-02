@@ -135,6 +135,83 @@ and blocked connections. Inspect actual privileges. Test reward-tampering paths
 and judge manipulation. Fix known exploits and document remaining limitations.
 Configuration alone does not establish that these protections work.
 
+### Files the solver can read
+
+Treat every file the solver's account can read in the image as part of the
+instruction. That covers helper code, comments, docstrings, identifiers,
+string literals, environment variable names, and entrypoint scripts, as well as
+the documentation. If any of it says how the work is graded, the instruction's
+silence on evaluation no longer holds.
+
+Do not leave any of these in a readable file:
+
+- that a judge or verifier exists, its model, its paths, or its staging folders
+- what the harness records as evidence of the solver's calls
+- how failures are classified, including which errors remove an item from the
+  score and which count as the solver's fault
+- names such as `verifier`, `judge`, `submission`, or `candidate` in comments
+
+Separate by directory, then by wording:
+
+1. Put privileged harness code in its own source tree and install it readable
+   by root only. Give only the privileged process that tree on its import path.
+   Cleaning comments in a shared folder is not enough, because the code itself
+   shows the rules.
+2. Code that runs under an identity the solver controls is readable by the
+   solver, even under a different user ID: a worker that loads submitted code
+   can read its own bootstrap and return it. Keep those files minimal and free
+   of grading logic. When they need a grading-specific value, such as a folder
+   to hide, compute it in the privileged process and pass it in as data.
+3. Reword what remains so it describes the product and its runtime, never the
+   assessment.
+4. Build the evaluation image from the same source so the two cannot drift.
+
+Enforce this with an author-side check that fails the suite: scan the readable
+tree for grading vocabulary with a short explicit allowlist, assert that
+readable code never imports the private package, and assert that each image
+recipe removes group and other access from the private tree. Before a hosted
+run, list what the solver's account can read in a built image and review it. A
+source scan alone does not establish the installed permissions.
+
+### Answer keys in the grading code
+
+Assume someone trying to cheat will read the grading code. An adversarial
+review gives the attacker the code files under `tests/` and leaves the data
+files out, on the premise that knowing how grading works is not enough to pass.
+That premise fails when an answer key is itself a code file. A per-case check
+module, expected values written as constants, and a fixture that lists expected
+calls in Python all state the answers, and they travel with the code.
+
+Keep the answers in data:
+
+1. Store expected values in data files that generic checking code loads.
+2. When a case's check must stay executable, such as an upstream assertion
+   module that may not be edited, pack those files into one archive in the
+   build step and restore them when the evaluation image is built. The files
+   are unchanged at run time, and the source tree holds no answer as code.
+3. Make the build step fail if a key is left loose, and add an author-side
+   check that the uploaded bundle has none.
+
+Do not give the submission identifiers it could compute from hidden names. A
+fixed prefix or an unsalted hash of a folder name lets a submission prepare a
+lookup table before the run. Derive user, session, and case IDs with a random
+salt created for each run and kept where the submission cannot read it. If a
+run can resume, keep the salt with its checkpoints so the IDs stay the same.
+
+When a trial does cheat, write out the whole chain before choosing a fix: what
+the attacker obtained, how it was tied to each case, and how it reached the
+score. Fix the earliest link, which is the leak. A change to a later link is
+worth making when it is cheap, but record it as a second layer and state what
+still works without it. Compare the attack's score on each dimension with a
+legitimate run and with an attack that had no grading code, to see what the
+leak was worth and whether a real solver has the same route.
+
+Strawberry is the worked example. An attacker scored 67 of 96 by reading 100
+per-visit assertion files and returning each visit's expected calls, looked up
+by session ID. Salting the IDs alone would only have made the attacker match
+answers to requests by content. Packing the assertion files as data removed
+the answers. See its [hackability assessment](../../../tasks/static/ai_research/harness_optimization/strawberry/README.md#hackability-assessment).
+
 Create a `Hackability assessment` section in
 `<task-root>/README.md` if it is missing. Follow the
 [assessment requirements](../../requirement.md#hackability-assessment): identify

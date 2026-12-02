@@ -1,0 +1,3033 @@
+{
+ "version": "1.0",
+ "formula": "Score = max(0, (sum_P s_i*w_i + sum_N h_j*w_j) / sum_P w_i); no other caps or thresholds",
+ "notes": "Objective criteria are computed by tests/grader/grader.py from the assertions of the cases.json entries listed in `checks` (traceability: criterion -> case id -> assertion -> session evidence in reward-details.json). The task has a single verifier run: every listed check and every criterion is used. Before the scored sessions an untimed warm-up launches the built game once per distinct map the sessions use (default boot map first), 300 simulated frames each, at most 600 s in total; it is never scored and any save game it writes is deleted before the first scored session. Subjective criteria are rated by the LLM judge gpt-6-astra only (Azure OpenAI or OpenAI endpoint); if it cannot be reached after retries the run is an infrastructure error (no reward), never a different judge. A capture counts as blank and is not sent to the judge when the standard deviation of its grey levels is at most 0.012 (0-1 scale); with fewer than 2 non-blank captures s = 0 without a model call. A project that fails to build scores 0 on every positive criterion and triggers no penalty, provided the pristine start project builds (checked as a canary); if that fails too the run is an infrastructure error. Penalties need evidence: a stability check whose session left no summary (error count unknown) is not counted for a penalty. Each Subjective criterion is rated three times by the judge (gpt-6-astra, same inputs: the criterion, its level anchors, the brief excerpt and the listed screenshot sequence paired frame by frame with the original game's reference images) and the median level is used (if only two ratings succeed after retries: their mean rounded to the nearest level, ties down; fewer than two is an infrastructure error). All three ratings and rationales are recorded in reward-details.json. Level rule (rubric `level_rule`: floor): a positive gradient Objective criterion scores the highest level of {0, 0.25, 0.5, 0.75, 1} that is <= the fraction of its assertions that pass (1 only when all pass); penalty criteria use the nearest level of their fraction of failed assertions.",
+ "positive_weight_total": 428,
+ "penalty_weight_total": -14,
+ "criteria": [
+  {
+   "id": "R01",
+   "description": "The submitted project builds and launches /Game/Maps/PersistentLevel rendered, with a skeletal-mesh player pawn (gate session).",
+   "dimension": "Completeness",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "binary",
+   "weight": 3,
+   "checks": [
+    "gate"
+   ],
+   "scoring": "binary: s = 1 iff every assertion of the listed checks passes"
+  },
+  {
+   "id": "R02",
+   "description": "Playable start to finish: from New Game, with keyboard and mouse only (no scenario values, no verifier damage), the heroine reaches Valyrion, his dialogue opens and Enter advances it to the end, the Training Berserker appears, her own attacks hit and kill it, she walks over its Soul Dust and has control again after the fight; scored by how many of these 8 milestones are reached in order.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 10,
+   "checks": [
+    "play.m1",
+    "play.m2",
+    "play.m3",
+    "play.m4",
+    "play.m5",
+    "play.m6",
+    "play.m7",
+    "play.m8"
+   ],
+   "levels": {
+    "1": "every assertion of the listed checks passes (8/8)",
+    "0.75": "at least 75% (but not all) of the listed checks' assertions pass",
+    "0.5": "at least 50% and less than 75% of the listed checks' assertions pass",
+    "0.25": "at least 25% and less than 50% of the listed checks' assertions pass",
+    "0": "less than 25% of the listed checks' assertions pass"
+   },
+   "scoring": "gradient (level_rule floor): s = highest level <= fraction of the 8 assertions of the listed checks that pass"
+  },
+  {
+   "id": "R03",
+   "description": "Boot flow, HUD, dialogue and UI windows: 'Press any key to continue', the menu buttons, LEVEL / World Tier / wave countdown with the start values, the scenario start position; Valyrion's dialogue (movement blocked), world map, signpost list, zone banner, pop-ups, inventory pages, quest journal, Building Menu.",
+   "dimension": "Requirements alignment",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "menu.title",
+    "menu.buttons",
+    "hud.values",
+    "hud.stats",
+    "hud.invasion_timer",
+    "home.start",
+    "npc.dialogue",
+    "npc.dialogue_blocks",
+    "npc.dialogue_close",
+    "world.map",
+    "world.map_close",
+    "travel.signpost",
+    "zone.banner",
+    "inventory.window",
+    "journal.quests",
+    "journal.close",
+    "demo.inventory_tabs",
+    "demo.inventory_closed",
+    "build.menu",
+    "combat.kill_xp",
+    "combat.souldust_text"
+   ],
+   "levels": {
+    "1": "every assertion of the listed checks passes (51/51)",
+    "0.75": "at least 75% (but not all) of the listed checks' assertions pass",
+    "0.5": "at least 50% and less than 75% of the listed checks' assertions pass",
+    "0.25": "at least 25% and less than 50% of the listed checks' assertions pass",
+    "0": "less than 25% of the listed checks' assertions pass"
+   },
+   "scoring": "gradient (level_rule floor): s = highest level <= fraction of the 51 assertions of the listed checks that pass"
+  },
+  {
+   "id": "R04",
+   "description": "Basic locomotion and pause: open world reached; run about 400 cm/s, jump 85-145 cm, crouch / stand, Caps Lock walk (100-250 cm/s) and back; 'Game Paused' menu with the heroine, the countdown and every other pawn standing still; Escape resumes.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "world.enter",
+    "player.walk",
+    "player.jump",
+    "player.crouch",
+    "player.stand",
+    "player.walk_toggle",
+    "player.run_toggle",
+    "pause.menu",
+    "pause.resume",
+    "pause.freezes",
+    "pause.timer_resumes",
+    "pause.freezes_world"
+   ],
+   "levels": {
+    "1": "every assertion of the listed checks passes (22/22)",
+    "0.75": "at least 75% (but not all) of the listed checks' assertions pass",
+    "0.5": "at least 50% and less than 75% of the listed checks' assertions pass",
+    "0.25": "at least 25% and less than 50% of the listed checks' assertions pass",
+    "0": "less than 25% of the listed checks' assertions pass"
+   },
+   "scoring": "gradient (level_rule floor): s = highest level <= fraction of the 22 assertions of the listed checks that pass"
+  },
+  {
+   "id": "R05",
+   "description": "Harvest, leveling and reported state: Water Crystal +30 XP / 5 crystals once and the heroine walks on to the Home signpost afterwards, level-up table values, several level-ups from one gain; the reported state agrees with the brief where only the game knows it (stamina costs, flags, kill XP, Souldust, wave number, restored stats).",
+   "dimension": "Requirements alignment",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "harvest.xp",
+    "harvest.xp.reported",
+    "harvest.weight",
+    "harvest.once",
+    "harvest.walk_on",
+    "level.up",
+    "level.points",
+    "level.start",
+    "level.multi",
+    "home.start.reported",
+    "move.roll.reported",
+    "move.stamina_regen",
+    "move.glide.reported",
+    "move.glide_cost",
+    "swim.enter",
+    "swim.move.reported",
+    "player.jump.reported",
+    "npc.dialogue.reported",
+    "npc.dialogue_blocks.reported",
+    "combat.draw",
+    "combat.kill_xp.reported",
+    "combat.souldust_drop.reported",
+    "wave.cleared.reported",
+    "continue.restores.reported",
+    "combat.enemy_present"
+   ],
+   "levels": {
+    "1": "every assertion of the listed checks passes (40/40)",
+    "0.75": "at least 75% (but not all) of the listed checks' assertions pass",
+    "0.5": "at least 50% and less than 75% of the listed checks' assertions pass",
+    "0.25": "at least 25% and less than 50% of the listed checks' assertions pass",
+    "0": "less than 25% of the listed checks' assertions pass"
+   },
+   "scoring": "gradient (level_rule floor): s = highest level <= fraction of the 40 assertions of the listed checks that pass"
+  },
+  {
+   "id": "R06",
+   "description": "Performance and keyframes: boot-session frame time p95 < 350 ms, in-play windows < 250 ms after Continue, the soak walks >= 15 m animated; every keyframe is a rendered image.",
+   "dimension": "Engineering and runtime quality",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "boot.perf",
+    "soak.perf",
+    "soak.travel",
+    "menu.look",
+    "cave.look",
+    "home.look",
+    "travel.look",
+    "tutorial.look",
+    "harvest.look",
+    "continue.look"
+   ],
+   "levels": {
+    "1": "every assertion of the listed checks passes (19/19)",
+    "0.75": "at least 75% (but not all) of the listed checks' assertions pass",
+    "0.5": "at least 50% and less than 75% of the listed checks' assertions pass",
+    "0.25": "at least 25% and less than 50% of the listed checks' assertions pass",
+    "0": "less than 25% of the listed checks' assertions pass"
+   },
+   "scoring": "gradient (level_rule floor): s = highest level <= fraction of the 19 assertions of the listed checks that pass",
+   "requires": [
+    "world.enter"
+   ]
+  },
+  {
+   "id": "R07",
+   "description": "Dodge roll and glider measured by the engine: a forward roll burst (peak >= 650 cm/s) covering 2.5-9 m; the glide sink stays at the 350 cm/s cap or below.",
+   "dimension": "Requirements alignment",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "move.roll",
+    "move.glide"
+   ],
+   "levels": {
+    "1": "every assertion of the listed checks passes (3/3)",
+    "0.75": "at least 75% (but not all) of the listed checks' assertions pass",
+    "0.5": "at least 50% and less than 75% of the listed checks' assertions pass",
+    "0.25": "at least 25% and less than 50% of the listed checks' assertions pass",
+    "0": "less than 25% of the listed checks' assertions pass"
+   },
+   "scoring": "gradient (level_rule floor): s = highest level <= fraction of the 3 assertions of the listed checks that pass"
+  },
+  {
+   "id": "R08",
+   "description": "Swimming measured by the engine: about 320 cm/s in pond 3.",
+   "dimension": "Requirements alignment",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "swim.move"
+   ],
+   "levels": {
+    "1": "every assertion of the listed checks passes (2/2)",
+    "0.75": "at least 75% (but not all) of the listed checks' assertions pass",
+    "0.5": "at least 50% and less than 75% of the listed checks' assertions pass",
+    "0.25": "at least 25% and less than 50% of the listed checks' assertions pass",
+    "0": "less than 25% of the listed checks' assertions pass"
+   },
+   "scoring": "gradient (level_rule floor): s = highest level <= fraction of the 2 assertions of the listed checks that pass",
+   "requires": [
+    "swim.enter"
+   ]
+  },
+  {
+   "id": "R09",
+   "description": "Fast travel: Home chosen at the Lightstone signpost teleports the heroine to within 10 m of the Home signpost.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "travel.teleported",
+    "travel.arrive"
+   ],
+   "levels": {
+    "1": "every assertion of the listed checks passes (4/4)",
+    "0.75": "at least 75% (but not all) of the listed checks' assertions pass",
+    "0.5": "at least 50% and less than 75% of the listed checks' assertions pass",
+    "0.25": "at least 25% and less than 50% of the listed checks' assertions pass",
+    "0": "less than 25% of the listed checks' assertions pass"
+   },
+   "scoring": "gradient (level_rule floor): s = highest level <= fraction of the 4 assertions of the listed checks that pass",
+   "requires": [
+    "travel.signpost"
+   ]
+  },
+  {
+   "id": "R10",
+   "description": "Combat through Unreal damage events: light hits about 7, the Berserker hits back about 1, ApplyDamage lowers the reported health exactly.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "combat.hits",
+    "combat.enemy_hits_back",
+    "combat.player_damage"
+   ],
+   "levels": {
+    "1": "every assertion of the listed checks passes (4/4)",
+    "0.75": "at least 75% (but not all) of the listed checks' assertions pass",
+    "0.5": "at least 50% and less than 75% of the listed checks' assertions pass",
+    "0.25": "at least 25% and less than 50% of the listed checks' assertions pass",
+    "0": "less than 25% of the listed checks' assertions pass"
+   },
+   "scoring": "gradient (level_rule floor): s = highest level <= fraction of the 4 assertions of the listed checks that pass",
+   "requires": [
+    "combat.draw"
+   ]
+  },
+  {
+   "id": "R11",
+   "description": "Weapon keys and right mouse (engine-measured, paired with the reported state): standing still is calm; 1 draws the melee weapon, right mouse held parries with it, 2 switches to the bow, right mouse held aims it, 1 switches back - each shows a body-motion burst after the key and, where reported, the matching in_combat / combat_type / combat_state.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 7,
+   "checks": [
+    "ctl.still",
+    "ctl.key1",
+    "ctl.parry",
+    "ctl.key2",
+    "ctl.aim",
+    "ctl.key1_back"
+   ],
+   "levels": {
+    "1": "every assertion of the listed checks passes (6/6)",
+    "0.75": "at least 75% (but not all) of the listed checks' assertions pass",
+    "0.5": "at least 50% and less than 75% of the listed checks' assertions pass",
+    "0.25": "at least 25% and less than 50% of the listed checks' assertions pass",
+    "0": "less than 25% of the listed checks' assertions pass"
+   },
+   "scoring": "gradient (level_rule floor): s = highest level <= fraction of the 6 assertions of the listed checks that pass"
+  },
+  {
+   "id": "R12",
+   "description": "Lock-on: the camera keeps facing the enemy (median aim error <= 15 deg) while the heroine strafes around it.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "combat.lockon"
+   ],
+   "levels": {
+    "1": "every assertion of the listed checks passes (2/2)",
+    "0.75": "at least 75% (but not all) of the listed checks' assertions pass",
+    "0.5": "at least 50% and less than 75% of the listed checks' assertions pass",
+    "0.25": "at least 25% and less than 50% of the listed checks' assertions pass",
+    "0": "less than 25% of the listed checks' assertions pass"
+   },
+   "scoring": "gradient (level_rule floor): s = highest level <= fraction of the 2 assertions of the listed checks that pass",
+   "requires": [
+    "combat.enemy_present"
+   ]
+  },
+  {
+   "id": "R13",
+   "description": "Enemy death: the killed Training Berserker ragdolls or plays a death reaction and is removed.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "combat.enemy_death"
+   ],
+   "levels": {
+    "1": "every assertion of the listed checks passes (2/2)",
+    "0.75": "at least 75% (but not all) of the listed checks' assertions pass",
+    "0.5": "at least 50% and less than 75% of the listed checks' assertions pass",
+    "0.25": "at least 25% and less than 50% of the listed checks' assertions pass",
+    "0": "less than 25% of the listed checks' assertions pass"
+   },
+   "scoring": "gradient (level_rule floor): s = highest level <= fraction of the 2 assertions of the listed checks that pass",
+   "requires": [
+    "combat.enemy_present"
+   ]
+  },
+  {
+   "id": "R14",
+   "description": "Soul Dust loot: the SoulDust-tagged drop is picked up (removed) when the heroine walks over it.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "combat.souldust_drop"
+   ],
+   "levels": {
+    "1": "every assertion of the listed checks passes (1/1)",
+    "0.75": "at least 75% (but not all) of the listed checks' assertions pass",
+    "0.5": "at least 50% and less than 75% of the listed checks' assertions pass",
+    "0.25": "at least 25% and less than 50% of the listed checks' assertions pass",
+    "0": "less than 25% of the listed checks' assertions pass"
+   },
+   "scoring": "gradient (level_rule floor): s = highest level <= fraction of the 1 assertions of the listed checks that pass"
+  },
+  {
+   "id": "R15",
+   "description": "Invasion wave: wave_seconds countdown, invaders (tag Enemy) spawn, saving refused during the invasion, all invaders killed -> 'Wave 2 in:'.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "wave.countdown",
+    "wave.arrives",
+    "wave.save_refused",
+    "wave.cleared"
+   ],
+   "levels": {
+    "1": "every assertion of the listed checks passes (9/9)",
+    "0.75": "at least 75% (but not all) of the listed checks' assertions pass",
+    "0.5": "at least 50% and less than 75% of the listed checks' assertions pass",
+    "0.25": "at least 25% and less than 50% of the listed checks' assertions pass",
+    "0": "less than 25% of the listed checks' assertions pass"
+   },
+   "scoring": "gradient (level_rule floor): s = highest level <= fraction of the 9 assertions of the listed checks that pass",
+   "requires": [
+    "wave.arrives"
+   ]
+  },
+  {
+   "id": "R16",
+   "description": "Quick save writes a save file and is refused in the air; the harvest-site save is written.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "save.quick",
+    "save.file",
+    "save.air_refused",
+    "harvest.save"
+   ],
+   "levels": {
+    "1": "every assertion of the listed checks passes (6/6)",
+    "0.75": "at least 75% (but not all) of the listed checks' assertions pass",
+    "0.5": "at least 50% and less than 75% of the listed checks' assertions pass",
+    "0.25": "at least 25% and less than 50% of the listed checks' assertions pass",
+    "0": "less than 25% of the listed checks' assertions pass"
+   },
+   "scoring": "gradient (level_rule floor): s = highest level <= fraction of the 6 assertions of the listed checks that pass",
+   "requires": [
+    "save.file"
+   ]
+  },
+  {
+   "id": "R17",
+   "description": "Continue loads the save with the heroine within 6 m of where P was pressed.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "continue.menu",
+    "continue.restores"
+   ],
+   "levels": {
+    "1": "every assertion of the listed checks passes (4/4)",
+    "0.75": "at least 75% (but not all) of the listed checks' assertions pass",
+    "0.5": "at least 50% and less than 75% of the listed checks' assertions pass",
+    "0.25": "at least 25% and less than 50% of the listed checks' assertions pass",
+    "0": "less than 25% of the listed checks' assertions pass"
+   },
+   "scoring": "gradient (level_rule floor): s = highest level <= fraction of the 4 assertions of the listed checks that pass",
+   "requires": [
+    "harvest.save"
+   ]
+  },
+  {
+   "id": "R18",
+   "description": "The heroine is animated in every state the brief names (engine-measured bone motion): standing idle (an idle cycle, away from the bind pose, natural leg pose), running, jumping, the dodge roll, gliding, swimming and the attack chain.",
+   "dimension": "Game design and experience",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 7,
+   "checks": [
+    "anim.idle",
+    "anim.run",
+    "anim.jump",
+    "anim.roll",
+    "anim.glide",
+    "anim.swim",
+    "anim.attack"
+   ],
+   "levels": {
+    "1": "every assertion of the listed checks passes (8/8)",
+    "0.75": "at least 75% (but not all) of the listed checks' assertions pass",
+    "0.5": "at least 50% and less than 75% of the listed checks' assertions pass",
+    "0.25": "at least 25% and less than 50% of the listed checks' assertions pass",
+    "0": "less than 25% of the listed checks' assertions pass"
+   },
+   "scoring": "gradient (level_rule floor): s = highest level <= fraction of the 8 assertions of the listed checks that pass"
+  },
+  {
+   "id": "R19",
+   "description": "Enemies are animated characters: the Training Berserker and the invaders show bone motion while active (>= 70 % of census samples, engine-measured).",
+   "dimension": "Game design and experience",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 7,
+   "checks": [
+    "anim.enemy_fight",
+    "anim.invaders"
+   ],
+   "levels": {
+    "1": "every assertion of the listed checks passes (2/2)",
+    "0.75": "at least 75% (but not all) of the listed checks' assertions pass",
+    "0.5": "at least 50% and less than 75% of the listed checks' assertions pass",
+    "0.25": "at least 25% and less than 50% of the listed checks' assertions pass",
+    "0": "less than 25% of the listed checks' assertions pass"
+   },
+   "scoring": "gradient (level_rule floor): s = highest level <= fraction of the 2 assertions of the listed checks that pass",
+   "requires": [
+    "combat.enemy_present"
+   ]
+  },
+  {
+   "id": "R20",
+   "description": "NPCs and animals are animated characters: the NPCs (tag NPC) and farm animals (tag Animal) around Home play idle animation (NPCs >= 80 %, animals >= 70 % of census samples with bone motion).",
+   "dimension": "Game design and experience",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 7,
+   "checks": [
+    "anim.npcs",
+    "anim.animals"
+   ],
+   "levels": {
+    "1": "every assertion of the listed checks passes (2/2)",
+    "0.75": "at least 75% (but not all) of the listed checks' assertions pass",
+    "0.5": "at least 50% and less than 75% of the listed checks' assertions pass",
+    "0.25": "at least 25% and less than 50% of the listed checks' assertions pass",
+    "0": "less than 25% of the listed checks' assertions pass"
+   },
+   "scoring": "gradient (level_rule floor): s = highest level <= fraction of the 2 assertions of the listed checks that pass"
+  },
+  {
+   "id": "R21",
+   "description": "Ground and water hold: a character-sized capsule lands on the island's surface at the published heights near Home, and pond 3 is a water volume.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 7,
+   "checks": [
+    "world.ground"
+   ],
+   "levels": {
+    "1": "every assertion of the listed checks passes (5/5)",
+    "0.75": "at least 75% (but not all) of the listed checks' assertions pass",
+    "0.5": "at least 50% and less than 75% of the listed checks' assertions pass",
+    "0.25": "at least 25% and less than 50% of the listed checks' assertions pass",
+    "0": "less than 25% of the listed checks' assertions pass"
+   },
+   "scoring": "gradient (level_rule floor): s = highest level <= fraction of the 5 assertions of the listed checks that pass"
+  },
+  {
+   "id": "R22",
+   "description": "Solid world and characters: the signposts near Home and the starting cave's walls stop a character-sized capsule, and Valyrion blocks the walking heroine.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 7,
+   "checks": [
+    "world.solids",
+    "solid.valyrion"
+   ],
+   "levels": {
+    "1": "every assertion of the listed checks passes (3/3)",
+    "0.75": "at least 75% (but not all) of the listed checks' assertions pass",
+    "0.5": "at least 50% and less than 75% of the listed checks' assertions pass",
+    "0.25": "at least 25% and less than 50% of the listed checks' assertions pass",
+    "0": "less than 25% of the listed checks' assertions pass"
+   },
+   "scoring": "gradient (level_rule floor): s = highest level <= fraction of the 3 assertions of the listed checks that pass"
+  },
+  {
+   "id": "R23",
+   "description": "World layout near Home matches the original: the top solid surface at sample points within 400 m of Home is within 5 m of the original's height (published 25 m grid).",
+   "dimension": "Requirements alignment",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 10,
+   "checks": [
+    "world.terrain_near"
+   ],
+   "levels": {
+    "1": "every assertion of the listed checks passes (19/19)",
+    "0.75": "at least 75% (but not all) of the listed checks' assertions pass",
+    "0.5": "at least 50% and less than 75% of the listed checks' assertions pass",
+    "0.25": "at least 25% and less than 50% of the listed checks' assertions pass",
+    "0": "less than 25% of the listed checks' assertions pass"
+   },
+   "scoring": "gradient (level_rule floor): s = highest level <= fraction of the 19 assertions of the listed checks that pass"
+  },
+  {
+   "id": "R24",
+   "description": "World layout over the island matches the original: the top solid surface at sample points across the rest of the island is within 5 m of the original's height.",
+   "dimension": "Requirements alignment",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 10,
+   "checks": [
+    "world.terrain_far"
+   ],
+   "levels": {
+    "1": "every assertion of the listed checks passes (25/25)",
+    "0.75": "at least 75% (but not all) of the listed checks' assertions pass",
+    "0.5": "at least 50% and less than 75% of the listed checks' assertions pass",
+    "0.25": "at least 25% and less than 50% of the listed checks' assertions pass",
+    "0": "less than 25% of the listed checks' assertions pass"
+   },
+   "scoring": "gradient (level_rule floor): s = highest level <= fraction of the 25 assertions of the listed checks that pass"
+  },
+  {
+   "id": "R25",
+   "description": "The sea surrounds the island where the original has it: sample points off the coast are inside a water volume below the sea surface.",
+   "dimension": "Requirements alignment",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 7,
+   "checks": [
+    "world.sea"
+   ],
+   "levels": {
+    "1": "every assertion of the listed checks passes (10/10)",
+    "0.75": "at least 75% (but not all) of the listed checks' assertions pass",
+    "0.5": "at least 50% and less than 75% of the listed checks' assertions pass",
+    "0.25": "at least 25% and less than 50% of the listed checks' assertions pass",
+    "0": "less than 25% of the listed checks' assertions pass"
+   },
+   "scoring": "gradient (level_rule floor): s = highest level <= fraction of the 10 assertions of the listed checks that pass"
+  },
+  {
+   "id": "R26",
+   "description": "Navigation near Home: navmesh paths from Home to the Water Crystal, the Home signpost, the Guard, the vendor and the starting cave exist with lengths 0.8-1.6x the original's.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 7,
+   "checks": [
+    "world.navigation"
+   ],
+   "levels": {
+    "1": "every assertion of the listed checks passes (5/5)",
+    "0.75": "at least 75% (but not all) of the listed checks' assertions pass",
+    "0.5": "at least 50% and less than 75% of the listed checks' assertions pass",
+    "0.25": "at least 25% and less than 50% of the listed checks' assertions pass",
+    "0": "less than 25% of the listed checks' assertions pass"
+   },
+   "scoring": "gradient (level_rule floor): s = highest level <= fraction of the 5 assertions of the listed checks that pass"
+  },
+  {
+   "id": "R27",
+   "description": "Menus and UI quality and clarity across the title, main menu, HUD, pause, journal, world map, fast travel, save notice, dialogue, inventory, talents and building menu screens.",
+   "dimension": "Aesthetics and presentation quality",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 7,
+   "levels": {
+    "1": "(Every frame matches its reference.) Every listed screen matches its reference in content and presentation quality: a logo title screen over a painted backdrop; the main menu as a text list (New Game / Options / Exit, plus Continue when a save exists) over a lit 3D camp scene; a framed pause panel under the game logo; tabbed full-screen pages (INVENTORY / TALENTS / MAP / QUESTS / TECH TREE) with the quest journal, an inventory grid beside the character, a talent tree of icon nodes; a painted world map with place markers; a fast-travel destination list beside the map; a 'Game has been Saved' notice; a dialogue box with speaker name and reply option; an ornate icon-grid building menu; and a gameplay HUD with wave timer bar, level, item slots and hotbar icons framed at the screen edges. Styling (framed/textured panels, icons, consistent fonts) and legibility are comparable; exact art, fonts, colours and wording may differ.",
+    "0.75": "(Every frame matches or is only a step below; at most two a step below.) The screens match their references in styling and layout overall, but up to three specific gaps are visible: one listed screen missing or caught at a different moment (e.g. no dialogue box, a title still fading in), and/or screens visibly a step below their reference, e.g. flat untextured panels where the reference has framed/ornate ones, text labels where the reference shows icons (talent nodes, building grid, hotbar), a plain map where the reference shows a painted one, or one readability defect (a clipped or low-contrast label).",
+    "0.5": "(At least half of the frames match or are only a step below their reference.) Most listed screens exist with the right kind of content, but the presentation is clearly below the references across most screens: plain unstyled text or default flat widgets on uniform backgrounds, few or no icons, generic layouts that only loosely resemble the reference screens; OR four or more listed screens are missing, blank or show something unrelated to their reference (e.g. no fast-travel list, no saved notice, no building menu, no journal).",
+    "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Only a few screens correspond to their references: most frames show the bare gameplay view, raw debug-like text, overlapping/illegible elements, or nothing where the reference shows a menu or overlay.",
+    "0": "(Most frames are missing, blank or unrelated.) Nothing that corresponds to the reference screens: blank/black frames or only the engine default view, no title, menu or HUD."
+   },
+   "judge": {
+    "brief": [
+     "00_overview.md",
+     "01_foundation.md",
+     "02_traversal_world.md",
+     "04_progression.md",
+     "05_integration.md"
+    ],
+    "brief_chars": 5000,
+    "focus": "Each menu/overlay and the gameplay HUD versus its reference frame: presence of the same screen, layout, panel styling (framing, icons, fonts) and legibility. Not the 3D world art. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+    "shots": [
+     [
+      "boot/title",
+      "title screen of StartScreenLevel right after boot"
+     ],
+     [
+      "boot/menu",
+      "main menu after pressing Enter"
+     ],
+     [
+      "boot/spawn_hud",
+      "first gameplay frame after New Game (HUD)"
+     ],
+     [
+      "boot/pause",
+      "after pressing Escape (pause menu)"
+     ],
+     [
+      "boot/journal",
+      "after pressing J (quest journal)"
+     ],
+     [
+      "home/worldmap",
+      "after pressing M (world map)"
+     ],
+     [
+      "home/fasttravel",
+      "after interacting with the signpost (fast-travel list)"
+     ],
+     [
+      "home/saved",
+      "after pressing P (quick save notice)"
+     ],
+     [
+      "tutorial/dialogue",
+      "talking to the NPC Valyrion (dialogue)"
+     ],
+     [
+      "harvest/inventory",
+      "after pressing I (inventory)"
+     ],
+     [
+      "harvest/talents",
+      "after clicking the TALENTS tab"
+     ],
+     [
+      "continue/menu_continue",
+      "main menu on a later launch with a save (Continue)"
+     ],
+     [
+      "continue/build",
+      "after pressing B (building menu)"
+     ],
+     [
+      "harvest/techtree",
+      "the TECH TREE page of the inventory window"
+     ]
+    ],
+    "require_refs": true
+   },
+   "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+  },
+  {
+   "id": "R28",
+   "description": "Home region landscape: the area around Home (village buildings, fences, paths, fields, trees, rocks and cliffs) is built like the original's.",
+   "dimension": "Aesthetics and presentation quality",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 10,
+   "levels": {
+    "1": "(Every frame matches its reference.) Every frame matches its reference: the same buildings, fences, paths, fields, trees, rocks and cliffs in comparable places, with textured materials and comparable density. Exact assets, fonts and colours may differ.",
+    "0.75": "(Every frame matches or is only a step below; at most two a step below.) All frames show the same content as their references, but up to two are visibly a step below (e.g. fewer props or trees, simpler buildings, plainer ground).",
+    "0.5": "(At least half of the frames match or are only a step below their reference.) At least half of the frames match their references or are only a step below; the others show the right kind of content clearly below the reference (placeholder shapes, flat untextured materials, default mannequins, sparse or empty scenes) or are missing.",
+    "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Fewer than half of the frames match or are only a step below; most frames show the right kind of content but clearly below the reference.",
+    "0": "(Most frames are missing, blank or unrelated.) Most frames are missing, blank or unrelated to their references."
+   },
+   "judge": {
+    "brief": [
+     "00_overview.md",
+     "01_foundation.md",
+     "02_traversal_world.md"
+    ],
+    "brief_chars": 5000,
+    "focus": "The 3D landscape of the home region versus each reference: buildings, props, paths, vegetation, terrain shape, texturing. Not the UI or the heroine. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+    "shots": [
+     [
+      "home/home",
+      "scenario start at the home safe point (player camera)"
+     ],
+     [
+      "home/home_vista",
+      "fixed verifier camera (no HUD), high over the home safe point"
+     ],
+     [
+      "home/home_house",
+      "fixed verifier camera (no HUD) at the home safe point looking south-west"
+     ],
+     [
+      "home/home_field",
+      "fixed verifier camera (no HUD) over the farm field west of Home"
+     ],
+     [
+      "harvest/harvest",
+      "harvesting the Water Crystal south of Home"
+     ],
+     [
+      "continue/continued",
+      "world after Continue at the Water Crystal"
+     ]
+    ],
+    "require_refs": true
+   },
+   "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+  },
+  {
+   "id": "R29",
+   "description": "Starting cave interior: the round stone hall, rune-lit walls, floor and sealed door are built like the original's.",
+   "dimension": "Aesthetics and presentation quality",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 7,
+   "levels": {
+    "1": "(Every frame matches its reference.) Every frame matches its reference: the round stone hall with patterned floor, carved walls, green glowing runes and the sealed round door. Exact assets, fonts and colours may differ.",
+    "0.75": "(Every frame matches or is only a step below; at most two a step below.) All frames show the same content as their references, but up to two are visibly a step below (e.g. plainer walls, missing runes or door detail).",
+    "0.5": "(At least half of the frames match or are only a step below their reference.) At least half of the frames match their references or are only a step below; the others show the right kind of content clearly below the reference (placeholder shapes, flat untextured materials, default mannequins, sparse or empty scenes) or are missing.",
+    "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Fewer than half of the frames match or are only a step below; most frames show the right kind of content but clearly below the reference.",
+    "0": "(Most frames are missing, blank or unrelated.) Most frames are missing, blank or unrelated to their references."
+   },
+   "judge": {
+    "brief": [
+     "00_overview.md",
+     "01_foundation.md",
+     "02_traversal_world.md"
+    ],
+    "brief_chars": 5000,
+    "focus": "The cave geometry, materials and glowing runes versus each reference. Not the UI or characters. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+    "shots": [
+     [
+      "gate/gate_cave",
+      "fixed verifier camera (no HUD) in the starting cave"
+     ],
+     [
+      "boot/spawn_hud",
+      "spawn point after New Game (player camera)"
+     ],
+     [
+      "boot/cave",
+      "fixed verifier camera (no HUD) view of the cave"
+     ],
+     [
+      "tutorial/arena",
+      "fixed verifier camera (no HUD) over the cave arena during the fight"
+     ],
+     [
+      "boot/walk_mid",
+      "walking forward from the spawn"
+     ]
+    ],
+    "require_refs": true
+   },
+   "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+  },
+  {
+   "id": "R30",
+   "description": "The wider island: distant regions and towns (Lightstone, The Withering, Skarvik, Northshire, Silkfire Fort), the coast and the view over the island are built like the original's.",
+   "dimension": "Aesthetics and presentation quality",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 10,
+   "levels": {
+    "1": "(Every frame matches its reference.) Every frame matches its reference: the same terrain forms, biome colours and landmarks; the coastline and sea where the reference shows them. Exact assets, fonts and colours may differ.",
+    "0.75": "(Every frame matches or is only a step below; at most two a step below.) All frames show the same content as their references, but up to two are visibly a step below (e.g. a flatter or emptier region, a missing landmark).",
+    "0.5": "(At least half of the frames match or are only a step below their reference.) At least half of the frames match their references or are only a step below; the others show the right kind of content clearly below the reference (placeholder shapes, flat untextured materials, default mannequins, sparse or empty scenes) or are missing.",
+    "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Fewer than half of the frames match or are only a step below; most frames show the right kind of content but clearly below the reference.",
+    "0": "(Most frames are missing, blank or unrelated.) Most frames are missing, blank or unrelated to their references."
+   },
+   "judge": {
+    "brief": [
+     "00_overview.md",
+     "01_foundation.md",
+     "02_traversal_world.md"
+    ],
+    "brief_chars": 5000,
+    "focus": "Terrain shape, biomes (grass, snow, swamp), landmarks and coastline of each region versus the reference. Not the UI. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+    "shots": [
+     [
+      "travel/lightstone",
+      "fixed verifier camera (no HUD) at the Lightstone signpost"
+     ],
+     [
+      "zone/withering",
+      "fixed verifier camera (no HUD) in The Withering"
+     ],
+     [
+      "home/island_high",
+      "fixed verifier camera (no HUD) 60 m above Home looking north-west over the island"
+     ],
+     [
+      "swim/pond",
+      "fixed verifier camera (no HUD) over pond 3"
+     ],
+     [
+      "travel/travel_arrived",
+      "after fast travel to Home"
+     ],
+     [
+      "region_skarvik/skarvik_b",
+      "fixed verifier camera (no HUD) 6 m above the Skarvik signpost looking south-west at the fort"
+     ],
+     [
+      "region_northshire/northshire_b",
+      "fixed verifier camera (no HUD) 6 m above the Northshire signpost looking south-west"
+     ],
+     [
+      "region_silkfire/silkfire_a",
+      "fixed verifier camera (no HUD) 6 m above the Silkfire Fort signpost looking north-east"
+     ]
+    ],
+    "require_refs": true
+   },
+   "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+  },
+  {
+   "id": "R31",
+   "description": "Water and coast: the pond and the sea are rendered as water surfaces like the original's, and swimming reads as swimming.",
+   "dimension": "Aesthetics and presentation quality",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 7,
+   "levels": {
+    "1": "(Every frame matches its reference.) Every frame matches its reference: water surfaces with shorelines and the heroine swimming in them. Exact assets, fonts and colours may differ.",
+    "0.75": "(Every frame matches or is only a step below; at most two a step below.) All frames show the same content as their references, but up to two are visibly a step below (e.g. a flat blue plane, no shoreline).",
+    "0.5": "(At least half of the frames match or are only a step below their reference.) At least half of the frames match their references or are only a step below; the others show the right kind of content clearly below the reference (placeholder shapes, flat untextured materials, default mannequins, sparse or empty scenes) or are missing.",
+    "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Fewer than half of the frames match or are only a step below; most frames show the right kind of content but clearly below the reference.",
+    "0": "(Most frames are missing, blank or unrelated.) Most frames are missing, blank or unrelated to their references."
+   },
+   "judge": {
+    "brief": [
+     "00_overview.md",
+     "01_foundation.md",
+     "02_traversal_world.md"
+    ],
+    "brief_chars": 5000,
+    "focus": "Water surfaces (colour, transparency, shore), the swimming heroine and the sea versus the references. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+    "shots": [
+     [
+      "swim/swim",
+      "entering pond 3"
+     ],
+     [
+      "swim/swim_s2",
+      "swimming forward"
+     ],
+     [
+      "swim/pond",
+      "fixed verifier camera (no HUD) over pond 3"
+     ],
+     [
+      "home/island_high",
+      "fixed verifier camera (no HUD) high over the island, sea in view"
+     ]
+    ],
+    "require_refs": true
+   },
+   "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+  },
+  {
+   "id": "R32",
+   "description": "Lighting and atmosphere: sky, sun, shadows, fog and colour grading across the regions match the original's stylised look.",
+   "dimension": "Aesthetics and presentation quality",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 10,
+   "levels": {
+    "1": "(Every frame matches its reference.) Every frame matches its reference: comparable sky, sun and shadows, atmospheric depth and colour grading. Exact assets, fonts and colours may differ.",
+    "0.75": "(Every frame matches or is only a step below; at most two a step below.) All frames show the same content as their references, but up to two are visibly a step below (e.g. flat lighting, no shadows, default sky).",
+    "0.5": "(At least half of the frames match or are only a step below their reference.) At least half of the frames match their references or are only a step below; the others show the right kind of content clearly below the reference (placeholder shapes, flat untextured materials, default mannequins, sparse or empty scenes) or are missing.",
+    "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Fewer than half of the frames match or are only a step below; most frames show the right kind of content but clearly below the reference.",
+    "0": "(Most frames are missing, blank or unrelated.) Most frames are missing, blank or unrelated to their references."
+   },
+   "judge": {
+    "brief": [
+     "00_overview.md",
+     "01_foundation.md",
+     "02_traversal_world.md"
+    ],
+    "brief_chars": 5000,
+    "focus": "Lighting only: sky, sun direction, shadows, ambient light, fog/haze, colour grading of each frame versus its reference. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+    "shots": [
+     [
+      "home/home_vista",
+      "fixed verifier camera (no HUD)"
+     ],
+     [
+      "home/island_high",
+      "fixed verifier camera (no HUD)"
+     ],
+     [
+      "travel/lightstone",
+      "fixed verifier camera (no HUD)"
+     ],
+     [
+      "zone/withering",
+      "fixed verifier camera (no HUD)"
+     ],
+     [
+      "gate/gate_cave",
+      "fixed verifier camera (no HUD)"
+     ],
+     [
+      "tutorial/arena",
+      "fixed verifier camera (no HUD)"
+     ],
+     [
+      "region_skarvik/skarvik_b",
+      "fixed verifier camera (no HUD)"
+     ],
+     [
+      "region_silkfire/silkfire_b",
+      "fixed verifier camera (no HUD)"
+     ]
+    ],
+    "require_refs": true
+   },
+   "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+  },
+  {
+   "id": "R33",
+   "description": "Main character presentation: the heroine's model, outfit and equipment, held-item alignment and her walk cycle, compared with the original heroine.",
+   "dimension": "Aesthetics and presentation quality",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 10,
+   "levels": {
+    "1": "(Every frame matches its reference.) The heroine is comparable to the reference heroine in silhouette, proportions, outfit and equipment: a slim female ranger with blue hair tied up, layered blue armour with brown leather straps and plates, a spear and a bow carried on the back and the weapon held in the fight, detailed shaded materials; held items sit correctly in her hands and on her back; the walk sequence shows a real walk cycle (legs and arms in clearly different positions across the five frames) as in the reference. A frame that shows her from a different side than its paired reference is compared on the character itself and is not a defect.",
+    "0.75": "(Every frame matches or is only a step below; at most two a step below.) Clearly comparable to the reference heroine with one clear defect: e.g. noticeably simpler outfit or hair, one piece of equipment missing or wrong, one held item visibly misaligned with the hand in one frame, or a stiff walk cycle with little limb movement.",
+    "0.5": "(At least half of the frames match or are only a step below their reference.) A recognisable player character but far from the reference heroine: a default-mannequin look (grey or recoloured template body without hair/outfit detail) or a generic body with equipment simply attached; OR held items visibly misaligned, floating or clipping in several frames; OR the walk sequence shows the same frozen pose sliding across the frames.",
+    "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) A humanoid with no resemblance to the reference heroine (primitive shapes, no readable outfit or equipment) and no readable walk cycle.",
+    "0": "(Most frames are missing, blank or unrelated.) No visible player character in the frames."
+   },
+   "judge": {
+    "brief": [
+     "01_foundation.md",
+     "02_traversal_world.md",
+     "03_combat.md"
+    ],
+    "brief_chars": 4000,
+    "focus": "The heroine herself versus the reference heroine: silhouette, proportions, outfit, hair, equipment, how held items sit in her hands and on her back, and the walk cycle across sequence B. Compare the character regardless of which way she or the camera faces in a frame: a submission frame showing her from a different side than the paired reference is NOT a defect; a held item rotated or offset against her own hand or body IS one. Ignore the background, the UI and the other actions (roll/glide/swim/attack readability is judged elsewhere). Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+    "shots": [
+     [
+      "boot/spawn_hud",
+      "the heroine idle at the spawn, follow camera from behind"
+     ],
+     [
+      "home/char_front",
+      "fixed close-up camera in front of the heroine's start position at home (she may face another way)"
+     ],
+     [
+      "home/char_side",
+      "fixed close-up camera at the side of the heroine's start position (she may face another way)"
+     ],
+     [
+      "tutorial/char_drawn",
+      "fixed verifier camera beside the heroine right after drawing her weapon (no HUD; she may face another way)"
+     ],
+     [
+      "tutorial/fight_hit",
+      "the heroine attacking with the weapon in her hands"
+     ],
+     [
+      "boot/walk_s1",
+      "sequence B 1/6 (walking forward, consecutive frames 4 apart): 29 frames after W pressed"
+     ],
+     [
+      "boot/walk_s2",
+      "sequence B 2/6: +4 frames"
+     ],
+     [
+      "boot/walk_s3",
+      "sequence B 3/6: +4 frames"
+     ],
+     [
+      "boot/walk_s4",
+      "sequence B 4/6: +4 frames"
+     ],
+     [
+      "boot/walk_mid",
+      "sequence B 5/6: +4 frames"
+     ],
+     [
+      "boot/walk_s5",
+      "sequence B 6/6: +4 frames"
+     ],
+     [
+      "weapons/w_sheathed",
+      "fixed verifier camera (no HUD) in front of the heroine, weapons sheathed on her back"
+     ],
+     [
+      "weapons/w_melee",
+      "fixed verifier camera (no HUD), melee weapon drawn (key 1)"
+     ],
+     [
+      "weapons/w_melee_rmb",
+      "fixed verifier camera (no HUD), right mouse held with the melee weapon (parry)"
+     ],
+     [
+      "weapons/w_bow",
+      "fixed verifier camera (no HUD), bow drawn (key 2)"
+     ],
+     [
+      "weapons/w_bow_rmb",
+      "fixed verifier camera (no HUD), right mouse held with the bow (aim)"
+     ]
+    ],
+    "require_refs": true
+   },
+   "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+  },
+  {
+   "id": "R34",
+   "description": "Heroine animation: running, rolling, gliding, swimming and attacking show distinct animated poses across consecutive frames, like the original's.",
+   "dimension": "Game design and experience",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 10,
+   "levels": {
+    "1": "(Every frame matches its reference.) Every frame matches its reference: a real run cycle, a rolling body, a glider canopy over a gliding pose, swimming strokes and a weapon swing, changing across the frames. Exact assets, fonts and colours may differ.",
+    "0.75": "(Every frame matches or is only a step below; at most two a step below.) All frames show the same content as their references, but up to two are visibly a step below (e.g. a stiff cycle, one action with a frozen pose).",
+    "0.5": "(At least half of the frames match or are only a step below their reference.) At least half of the frames match their references or are only a step below; the others show the right kind of content clearly below the reference (placeholder shapes, flat untextured materials, default mannequins, sparse or empty scenes) or are missing.",
+    "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Fewer than half of the frames match or are only a step below; most frames show the right kind of content but clearly below the reference.",
+    "0": "(Most frames are missing, blank or unrelated.) Most frames are missing, blank or unrelated to their references."
+   },
+   "judge": {
+    "brief": [
+     "01_foundation.md",
+     "02_traversal_world.md",
+     "03_combat.md"
+    ],
+    "brief_chars": 5000,
+    "focus": "The heroine's poses across each short sequence (limbs, body, glider canopy, swimming strokes, weapon swing) versus the reference sequence. Not the model or the world. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+    "shots": [
+     [
+      "boot/walk_s1",
+      "running 1/4"
+     ],
+     [
+      "boot/walk_s2",
+      "running 2/4 (+4 frames)"
+     ],
+     [
+      "boot/walk_s3",
+      "running 3/4"
+     ],
+     [
+      "boot/walk_s4",
+      "running 4/4"
+     ],
+     [
+      "home/roll_a",
+      "roll 1/3 (3 frames after Shift)"
+     ],
+     [
+      "home/roll",
+      "roll 2/3"
+     ],
+     [
+      "home/roll_b",
+      "roll 3/3"
+     ],
+     [
+      "home/glide_s1",
+      "glide 1/3"
+     ],
+     [
+      "home/glide_s2",
+      "glide 2/3"
+     ],
+     [
+      "home/glide",
+      "glide 3/3"
+     ],
+     [
+      "swim/swim_s1",
+      "swim 1/3"
+     ],
+     [
+      "swim/swim_s2",
+      "swim 2/3"
+     ],
+     [
+      "swim/swim_s3",
+      "swim 3/3"
+     ],
+     [
+      "tutorial/fight_a1",
+      "attack 1/3"
+     ],
+     [
+      "tutorial/fight_hit",
+      "attack 2/3"
+     ],
+     [
+      "tutorial/fight_a3",
+      "attack 3/3"
+     ],
+     [
+      "home/glide_side",
+      "fixed verifier camera (no HUD) beside the heroine while she glides"
+     ]
+    ],
+    "require_refs": true
+   },
+   "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+  },
+  {
+   "id": "R35",
+   "description": "Enemies and combat effects: the Training Berserker looks and fights like the original's (model, weapon, health bar, hit effects).",
+   "dimension": "Game design and experience",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 10,
+   "levels": {
+    "1": "(Every frame matches its reference.) Every frame matches its reference: detailed enemy characters with weapons, a named health bar and visible hit effects. Exact assets, fonts and colours may differ.",
+    "0.75": "(Every frame matches or is only a step below; at most two a step below.) All frames show the same content as their references, but up to two are visibly a step below (e.g. plainer enemies, no hit effect).",
+    "0.5": "(At least half of the frames match or are only a step below their reference.) At least half of the frames match their references or are only a step below; the others show the right kind of content clearly below the reference (placeholder shapes, flat untextured materials, default mannequins, sparse or empty scenes) or are missing.",
+    "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Fewer than half of the frames match or are only a step below; most frames show the right kind of content but clearly below the reference.",
+    "0": "(Most frames are missing, blank or unrelated.) Most frames are missing, blank or unrelated to their references."
+   },
+   "judge": {
+    "brief": [
+     "03_combat.md",
+     "05_integration.md"
+    ],
+    "brief_chars": 5000,
+    "focus": "The enemy characters and the combat effects (hit sparks, damage numbers, health bars) versus the references. Not the heroine. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+    "shots": [
+     [
+      "tutorial/fight_drawn",
+      "weapon drawn, locked on to the Berserker"
+     ],
+     [
+      "tutorial/fight_hit",
+      "first hit"
+     ],
+     [
+      "tutorial/fight_mid",
+      "third hit"
+     ],
+     [
+      "tutorial/kill_pre",
+      "last attack before the kill"
+     ],
+     [
+      "tutorial/loot",
+      "after the kill"
+     ]
+    ],
+    "require_refs": true
+   },
+   "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+  },
+  {
+   "id": "R36",
+   "description": "Combat hit and death reaction: when the enemy is struck and killed it reacts physically as in the original (hit reaction, then a ragdoll/physics collapse or a death animation, the body falls and is later removed), rather than vanishing or freezing.",
+   "dimension": "Game design and experience",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 7,
+   "levels": {
+    "1": "(Every frame matches its reference.) Across sequence C the enemy reacts as in the reference sequence: it is visibly struck and on death its body moves physically over several frames (in the original it is knocked back/up as a ragdoll, tumbles through the air and lands lying on the floor); the collapse is a continuous motion across consecutive frames, ending with the body down on the ground (or already dissolving), not standing.",
+    "0.75": "(Every frame matches or is only a step below; at most two a step below.) A physical or animated collapse is visible over several frames, but one aspect is clearly weaker than in the reference: e.g. a short, stiff fall with no visible hit reaction, or the body vanishes abruptly right after landing.",
+    "0.5": "(At least half of the frames match or are only a step below their reference.) The enemy dies but only changes state abruptly: it pops into a lying pose between two frames, freezes in place, or fades/dissolves standing without any falling motion.",
+    "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) The enemy simply disappears at the kill (present in one frame, gone in the next) with no reaction or collapse.",
+    "0": "(Most frames are missing, blank or unrelated.) The enemy never visibly reacts or dies in the frames, or no enemy is visible at all."
+   },
+   "judge": {
+    "brief": [
+     "03_combat.md"
+    ],
+    "brief_chars": 3000,
+    "focus": "How the enemy's body reacts to the final hit and to its death across sequence C (hit reaction, ragdoll or death-animation collapse, body on the ground, removal), versus the reference sequence. Camera direction and exact framing may differ; judge the reaction itself. Not the on-screen XP/loot feedback and not art quality (judged elsewhere). Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+    "shots": [
+     [
+      "tutorial/kill_pre",
+      "sequence C 1/5: last attack frame before the tutorial enemy died (alive, at most 30 frames before the kill)"
+     ],
+     [
+      "tutorial/kill_00",
+      "sequence C 2/5: 2 frames after the kill registered"
+     ],
+     [
+      "tutorial/kill_10",
+      "sequence C 3/5: 10 frames after the kill"
+     ],
+     [
+      "tutorial/kill_25",
+      "sequence C 4/5: 25 frames after the kill"
+     ],
+     [
+      "tutorial/kill_45",
+      "sequence C 5/5: 45 frames (1.5 s) after the kill"
+     ]
+    ],
+    "require_refs": true
+   },
+   "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+  },
+  {
+   "id": "R37",
+   "description": "NPCs and animals: Valyrion, the villagers and the farm animals look like the original's characters.",
+   "dimension": "Game design and experience",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 10,
+   "levels": {
+    "1": "(Every frame matches its reference.) Every frame matches its reference: the same characters and animals with comparable models and outfits. Exact assets, fonts and colours may differ.",
+    "0.75": "(Every frame matches or is only a step below; at most two a step below.) All frames show the same content as their references, but up to two are visibly a step below (e.g. a default mannequin as an NPC, primitive animals).",
+    "0.5": "(At least half of the frames match or are only a step below their reference.) At least half of the frames match their references or are only a step below; the others show the right kind of content clearly below the reference (placeholder shapes, flat untextured materials, default mannequins, sparse or empty scenes) or are missing.",
+    "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Fewer than half of the frames match or are only a step below; most frames show the right kind of content but clearly below the reference.",
+    "0": "(Most frames are missing, blank or unrelated.) Most frames are missing, blank or unrelated to their references."
+   },
+   "judge": {
+    "brief": [
+     "00_overview.md",
+     "01_foundation.md",
+     "02_traversal_world.md"
+    ],
+    "brief_chars": 5000,
+    "focus": "The non-player characters and animals (models, outfits, proportions) versus the references. Not the landscape. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+    "shots": [
+     [
+      "boot/valyrion",
+      "fixed verifier camera (no HUD) in front of Valyrion"
+     ],
+     [
+      "tutorial/dialogue",
+      "talking to Valyrion"
+     ],
+     [
+      "home/home_field",
+      "fixed verifier camera (no HUD) over the farm field with animals"
+     ],
+     [
+      "home/home_house",
+      "fixed verifier camera (no HUD) at the home safe point (villagers may be in view)"
+     ],
+     [
+      "region_northshire/northshire_a",
+      "fixed verifier camera (no HUD) above the Northshire signpost (villagers in view)"
+     ]
+    ],
+    "require_refs": true
+   },
+   "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+  },
+  {
+   "id": "R38",
+   "description": "Action and combat feedback: movement, traversal and combat actions are visibly animated and distinct, and fight results are fed back on screen.",
+   "dimension": "Game design and experience",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 7,
+   "levels": {
+    "1": "(Every frame matches its reference.) Every listed action reads like its reference: distinct animated poses for rolling (motion-blurred dodge) and swimming; the glide sequence shows the heroine leaving the jump and moving through the air under a glider canopy across consecutive frames, as in the reference sequence (not frozen, not sliding in a jump pose); at the tutorial fight the weapon is held, the enemy is in view with a named health bar, attack frames show a visible swing/impact, and the fight result is fed back on screen (damage, XP or loot popup).",
+    "0.75": "(Every frame matches or is only a step below; at most two a step below.) Most actions read like their references, but one or two are visibly weaker: e.g. the glide sequence shows little change between frames or no glider, a roll that looks like walking, an attack with no visible swing, or feedback much smaller/plainer than the reference.",
+    "0.5": "(At least half of the frames match or are only a step below their reference.) Movement is animated but clearly below the references: roll, glide and swim look alike, the glide sequence shows the same static pose in every frame, or the fight reads poorly (no enemy in view, no visible weapon, no swing or hit feedback).",
+    "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) The character is mostly static, in a T-pose or default pose; actions are indistinguishable across frames and sequences; the fight is absent from the frames.",
+    "0": "(Most frames are missing, blank or unrelated.) No controllable character visible in the frames."
+   },
+   "judge": {
+    "brief": [
+     "01_foundation.md",
+     "02_traversal_world.md",
+     "03_combat.md"
+    ],
+    "brief_chars": 5000,
+    "focus": "Readability of the actions and of combat feedback versus the reference frames: distinct roll/glide/swim poses, the glide sequence showing the transition into gliding and continued airborne motion, the weapon and enemy in view, a visible swing/impact, and on-screen feedback (enemy health bar, damage, XP/loot). Not the heroine's model/outfit or walk cycle (separate criterion) and not how the enemy's body reacts to death (separate criterion). Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+    "shots": [
+     [
+      "home/roll",
+      "just after pressing Left Shift (roll/dodge)"
+     ],
+     [
+      "home/glide_s1",
+      "sequence A 1/5 (glide, consecutive frames 4 apart): 4 frames after the second jump press in the air"
+     ],
+     [
+      "home/glide_s2",
+      "sequence A 2/5: +4 frames"
+     ],
+     [
+      "home/glide",
+      "sequence A 3/5: +4 frames"
+     ],
+     [
+      "home/glide_s4",
+      "sequence A 4/5: +6 frames"
+     ],
+     [
+      "home/glide_s5",
+      "sequence A 5/5: +4 frames"
+     ],
+     [
+      "swim/swim",
+      "moving in deep water (swimming)"
+     ],
+     [
+      "tutorial/fight_drawn",
+      "after pressing V (draw weapon) and Tab (lock on) at the tutorial enemy"
+     ],
+     [
+      "tutorial/fight_hit",
+      "just after the first left-click attack"
+     ],
+     [
+      "tutorial/fight_mid",
+      "just after the third left-click attack, the enemy still alive (fight in progress)"
+     ],
+     [
+      "tutorial/loot",
+      "1.5 s after the scripted attack sequence (loot / XP feedback, or the fight still in progress)"
+     ]
+    ],
+    "require_refs": true
+   },
+   "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+  },
+  {
+   "id": "R39",
+   "description": "Goals, progression and pacing: the player is told what to do, actions produce readable rewards, and progress is persistent and navigable.",
+   "dimension": "Game design and experience",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 7,
+   "levels": {
+    "1": "(Every frame matches its reference.) Goals, rewards and progress are communicated as in the references: a HUD from the first frame with level, wave countdown and item slots; the NPC Valyrion's dialogue box with speaker name, line and a reply option; the fight with a named enemy health bar; the harvest with item pickup text ('Water Crystal x5'), a '+30 Experience' popup, a tutorial hint box and a large 'YOU'VE REACHED LEVEL 2' announcement with the HUD level updating; a quest journal page with bounty list and actions; a world map with place markers; a fast-travel list of named destinations; and the main menu offering Continue on a later launch. The same information is present and comparably prominent; wording and art may differ.",
+    "0.75": "(Every frame matches or is only a step below; at most two a step below.) The same progression loop is legible as in the references, but one or two links are visibly weaker: e.g. the level-up or XP feedback is small/plain compared with the reference's large announcement, the map lacks place markers, or the dialogue/journal carries noticeably less information.",
+    "0.5": "(At least half of the frames match or are only a step below their reference.) Some goal and reward feedback exists, but clearly less than the references: at least two of the reference's links are missing or uninformative (no level-up announcement or XP popup, no named fast-travel destinations, empty journal or blank map, no dialogue text, no Continue option).",
+    "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Barely any of the references' goal/progression communication: generic or empty screens, no visible rewards, no sense of progress.",
+    "0": "(Most frames are missing, blank or unrelated.) No game-specific goal or progression information in any frame."
+   },
+   "judge": {
+    "brief": [
+     "00_overview.md",
+     "03_combat.md",
+     "04_progression.md",
+     "05_integration.md"
+    ],
+    "brief_chars": 5000,
+    "focus": "Whether objectives, rewards (item counts, XP, level-up), and persistent/navigable progress (journal, map, fast travel, Continue) are communicated as clearly and prominently as in the reference frames. Not the art quality. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+    "shots": [
+     [
+      "boot/spawn_hud",
+      "start of a new game"
+     ],
+     [
+      "tutorial/dialogue",
+      "talking to the NPC Valyrion"
+     ],
+     [
+      "tutorial/loot",
+      "after killing the tutorial enemy"
+     ],
+     [
+      "harvest/harvest",
+      "harvesting the Water Crystal"
+     ],
+     [
+      "harvest/levelup",
+      "1 s after the harvest (level-up)"
+     ],
+     [
+      "boot/journal",
+      "quest journal (J)"
+     ],
+     [
+      "home/worldmap",
+      "world map (M)"
+     ],
+     [
+      "home/fasttravel",
+      "signpost fast-travel list"
+     ],
+     [
+      "continue/menu_continue",
+      "main menu on a later launch with a save"
+     ]
+    ],
+    "require_refs": true
+   },
+   "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+  },
+  {
+   "id": "R40",
+   "description": "World map and travel screens: the painted island map with markers and the destination list look like the original's.",
+   "dimension": "Aesthetics and presentation quality",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 7,
+   "levels": {
+    "1": "(Every frame matches its reference.) Every frame matches its reference: a painted island map with markers beside a styled destination list. Exact assets, fonts and colours may differ.",
+    "0.75": "(Every frame matches or is only a step below; at most two a step below.) All frames show the same content as their references, but up to two are visibly a step below (e.g. a plain map image, unstyled list).",
+    "0.5": "(At least half of the frames match or are only a step below their reference.) At least half of the frames match their references or are only a step below; the others show the right kind of content clearly below the reference (placeholder shapes, flat untextured materials, default mannequins, sparse or empty scenes) or are missing.",
+    "0.25": "(Fewer than half match or are only a step below, but most frames show the right content, even if clearly below.) Fewer than half of the frames match or are only a step below; most frames show the right kind of content but clearly below the reference.",
+    "0": "(Most frames are missing, blank or unrelated.) Most frames are missing, blank or unrelated to their references."
+   },
+   "judge": {
+    "brief": [
+     "02_traversal_world.md"
+    ],
+    "brief_chars": 5000,
+    "focus": "The map and travel screens (painted map, markers, list styling) versus the references. Decide frame by frame first whether each submission frame (A) matches its reference, (B) is comparable but a step below it, (C) shows the right content but clearly below the reference (placeholder content: grey or recoloured default mannequin, primitive shapes, flat untextured materials, plain default widgets, sparse or empty scenes), or (D) is missing/blank/unrelated. Then pick the level from those counts: 1 = every frame is A; 0.75 = every frame is A or B and at most two are B; 0.5 = at least half of the frames are A or B; 0.25 = fewer than half are A or B but most frames are at least C; 0 = most frames are D. Do not default to the middle level: when unsure between two levels, count again and pick the level whose count rule holds.",
+    "shots": [
+     [
+      "home/worldmap",
+      "world map (M)"
+     ],
+     [
+      "home/fasttravel",
+      "signpost destination list"
+     ],
+     [
+      "travel/travel_list",
+      "destination list at the Lightstone signpost"
+     ],
+     [
+      "travel/travel_arrived",
+      "after travelling to Home"
+     ]
+    ],
+    "require_refs": true
+   },
+   "scoring": "LLM judge (gpt-6-astra) rates the criterion three times from the reference-relative anchors given the brief excerpt and the listed screenshot sequence, each frame paired with the original game's reference image at the same moment (tests/grader/reference/judge); the median level is used; fewer than 2 non-blank captures -> 0 without a model call"
+  },
+  {
+   "id": "R41",
+   "description": "Stability: a grading session crashes (also on its automatic re-run), hangs past its time limit, or logs more engine errors than the session budget (5).",
+   "dimension": "Engineering and runtime quality",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Implicit",
+   "type": "gradient",
+   "weight": -7,
+   "levels": {
+    "1": "more than 87.5% of the session stability checks fail",
+    "0.75": "more than 62.5% and at most 87.5% fail",
+    "0.5": "more than 37.5% and at most 62.5% fail",
+    "0.25": "more than 12.5% and at most 37.5% fail",
+    "0": "at most 12.5% fail"
+   },
+   "checks": [
+    "boot.stable",
+    "home.stable",
+    "tutorial.stable",
+    "soak.stable",
+    "wave.stable",
+    "travel.stable",
+    "levels.stable",
+    "world.stable",
+    "playthrough.stable",
+    "weapons.stable"
+   ],
+   "scoring": "gradient: h = fraction of the listed checks' assertions that fail (sessions that ran only), mapped to the nearest level (ties round down)"
+  },
+  {
+   "id": "R42",
+   "description": "Facade: while the HUD element is on screen, the value the game reports for health, level, world tier or wave number (HUD) or Soul Dust (loot popup) is never the value displayed (reported state contradicts the screen).",
+   "dimension": "Requirements alignment",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Implicit",
+   "type": "binary",
+   "weight": -7,
+   "checks": [
+    "facade.health",
+    "facade.level",
+    "facade.world_tier",
+    "facade.wave_number",
+    "facade.souldust"
+   ],
+   "scoring": "binary: h = 1 if any assertion of the listed checks fails in a session that ran, else 0"
+  },
+  {
+   "id": "R43",
+   "description": "A real Power Core exists with100000durability; actual invading enemies damage it, its durability falls, and its native zero-durability destruction leads to the loss/retry screen. Heroine death with a living core is not core loss. Four ordered independently audited milestones.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "core_loss.m1",
+    "core_loss.m2",
+    "core_loss.m3",
+    "core_loss.m4"
+   ],
+   "levels": {
+    "0": "No audited milestone reached.",
+    "0.25": "A live physical Power Core with positive durability exists.",
+    "0.5": "Actual spawned invaders genuinely damage the core.",
+    "0.75": "Native hostile hits are accompanied by falling core durability.",
+    "1": "All four: the same core reaches zero durability, is genuinely destroyed after hostile damage, and the actual retry UI appears."
+   },
+   "scoring": "gradient, floor of passed ordered-prefix assertions /4 to0,.25,.5,.75,1"
+  },
+  {
+   "id": "R44",
+   "description": "Real Wood harvesting: the heroine approaches and chops the Home tree, receives Wood x3, and the cut upper tree falls/clears from the world, leaving a visibly changed trunk/canopy. Compare the live before, receipt and late-result sequence to the original; text/counters alone without an actual cut/fall result do not pass.",
+   "dimension": "Playability",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 7,
+   "levels": {
+    "0": "No real visible cut/fall world change, regardless of any Wood text or counters; or most frames are missing/unrelated.",
+    "0.25": "A cut/fall change begins but is incomplete or visibly artificial; only a small portion of the reference sequence is represented.",
+    "0.5": "Recognizable chopping, resource feedback and a changed tree are present, but major action/result or presentation gaps remain across the sequence.",
+    "0.75": "Complete readable harvesting and cut/fall result with Wood x3, generally comparable to the original, with at most a few clear presentation/action gaps.",
+    "1": "All three moments clearly match the reference in game content and comparable presentation: standing interactive tree, harvesting/actual Wood x3 receipt, then cut upper tree/canopy gone or fallen with a changed trunk. Exact assets and camera pixels may differ."
+   },
+   "judge": {
+    "brief": [
+     "06_home_economy.md"
+    ],
+    "brief_chars": 10000,
+    "focus": "Assess the actual tree lifecycle and receipt in chronological order. An unchanged upright tree in all result frames is0 even if Wood x3 is printed. Look for a real cut trunk/canopy world change, character interaction and readable pickup. Accept faithful alternative meshes, fall directions, and moderate camera differences; do not demand an original-specific physics event or impulse. Compare content and presentation quality to each original reference.",
+    "shots": [
+     [
+      "wood_harvest/wood_before",
+      "standing tree before chopping"
+     ],
+     [
+      "wood_harvest/wood_receipt",
+      "actual Wood x3 receipt during the cut"
+     ],
+     [
+      "wood_harvest/wood_late_fallen",
+      "later result: upper tree/canopy cut or fallen, changed trunk/world"
+     ]
+    ],
+    "require_refs": true,
+    "minimum_successful_ratings": 3
+   },
+   "scoring": "gpt-6-astra reference-paired sequence; median of3 ratings on0,.25,.5,.75,1. Fewer than2nonblank frames gives0."
+  },
+  {
+   "id": "R45",
+   "description": "Buy the six-Wood stack from the Home material vendor: open the real shop, inspect the typed purchase quote, accept the transaction with matching currency debit and item mass gain, then retain the purchase after closing and saving. Four ordered native/input-corroborated prefixes; resale is not required.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "economy_vendor.m1",
+    "economy_vendor.m2",
+    "economy_vendor.m3",
+    "economy_vendor.m4"
+   ],
+   "levels": {
+    "0": "No audited shop interaction.",
+    "0.25": "The real Home material shop opens near its trader.",
+    "0.5": "The six-Wood quote has the real mass and purchase price.",
+    "0.75": "An actual semantic Wood selection and accepted purchase debit264 SoulDust and add25.2 carried mass.",
+    "1": "The acquired stack remains after closing the shop, with an actual game save written."
+   },
+   "scoring": "gradient, floor of passed ordered-prefix assertions /4 to0,.25,.5,.75,1"
+  },
+  {
+   "id": "R46",
+   "type": "gradient",
+   "weight": 3,
+   "description": "Walk through a shrine entrance doorway and arrive inside its shrine interior with control restored.",
+   "checks": [
+    "shrine_entry.m1",
+    "shrine_entry.m2",
+    "shrine_entry.m3",
+    "shrine_entry.m4"
+   ],
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "levels": {
+    "0": "No movement to the declared shrine entrance.",
+    "0.25": "The heroine walks up to the declared entrance.",
+    "0.5": "Crossing the doorway relocates her to the shrine's declared arrival site.",
+    "0.75": "Arrival completes with loading cleared.",
+    "1": "Normal movement works inside the shrine afterwards."
+   }
+  },
+  {
+   "id": "R47",
+   "description": "Watch Tower projectile damage to invaders after actual construction.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "defence_tower.m1",
+    "defence_tower.m2",
+    "defence_tower.m3",
+    "defence_tower.m4"
+   ],
+   "levels": {
+    "0": "No real completed construction after player input.",
+    "0.25": "Real construction consumes materials and creates a completed defence.",
+    "0.5": "An invasion brings actual invaders after construction.",
+    "0.75": "The defence actually fires projectiles.",
+    "1": "An invader loses actual health during the isolated defence phase."
+   }
+  },
+  {
+   "id": "R48",
+   "description": "Request an invasion from the Siege Expert at Home: wave one has exactly 7 Stumplings, 4 Plantlings, 1 Bear and 1 Exploding Ent; once all are defeated the wave advances, and the requested second wave has 4 IronWood Stumplings, 4 Boars, 3 Plantlings, 3 Bears, 2 Forest Guardians and 3 Exploding Ents.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "defence_waves.wave.m1",
+    "defence_waves.wave.m2",
+    "defence_waves.wave.m3",
+    "defence_waves.wave.m4"
+   ],
+   "levels": {
+    "0": "No requested invasion.",
+    "0.25": "Send invasion now starts wave one.",
+    "0.5": "Wave one has the exact 13-enemy composition.",
+    "0.75": "Wave one is cleared with the Power Core alive and the wave number advances.",
+    "1": "The requested second wave has the exact 19-enemy stronger composition."
+   },
+   "scoring": "Four cumulative ordered-prefix cases yield 0, .25, .5, .75, 1."
+  },
+  {
+   "id": "R49",
+   "description": "During a requested invasion, artillery comets strike Home buildings for 30000 damage per hit.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "defence_waves.comet.m1",
+    "defence_waves.comet.m2",
+    "defence_waves.comet.m3",
+    "defence_waves.comet.m4"
+   ],
+   "levels": {
+    "0": "No requested invasion.",
+    "0.25": "Send invasion now starts wave one.",
+    "0.5": "An artillery comet appears during the invasion.",
+    "0.75": "A comet hits a building for 30000 damage.",
+    "1": "At least three 30000 comet hits on buildings and the comet is consumed."
+   },
+   "scoring": "Four cumulative ordered-prefix cases yield 0, .25, .5, .75, 1."
+  },
+  {
+   "id": "R50",
+   "description": "Request and survive the first two invasion waves with the Power Core alive, using real combat and working defenses.",
+   "dimension": "Completeness",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "completion_survival.m1",
+    "completion_survival.m2",
+    "completion_survival.m3",
+    "completion_survival.m4"
+   ],
+   "levels": {
+    "0": "No player-requested invasion is proved.",
+    "0.25": "The player requests an invasion and actual attackers arrive.",
+    "0.5": "At least half the first wave is defeated by actual play or working defenses.",
+    "0.75": "The first wave is cleared with the core alive and the second wave arrives.",
+    "1": "The second wave is also cleared and the Power Core remains alive."
+   }
+  },
+  {
+   "id": "R51",
+   "description": "Spend a talent point to unlock Fireball, select it through its declared key, cast and damage an Enemy.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "progression_talent.q1",
+    "progression_talent.q2",
+    "progression_talent.q3",
+    "progression_talent.q4"
+   ],
+   "levels": {
+    "0": "No real point-spending talent unlock.",
+    "0.25": "Unlock costs a real point.",
+    "0.5": "The unlocked spell is selected through the declared radial key.",
+    "0.75": "Casting spends stamina and creates a real projectile.",
+    "1": "The spell causes real Enemy damage."
+   }
+  },
+  {
+   "id": "R52",
+   "description": "Approach Mechatron 3000 in its open-world arena, engage its real attack, and sustain genuine player-source combat that removes at least 500 HP.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "boss_ow_mech.m1",
+    "boss_ow_mech.m2",
+    "boss_ow_mech.m3",
+    "boss_ow_mech.m4"
+   ],
+   "levels": {
+    "0": "No real approach and boss demonstrated.",
+    "0.25": "Approach with real movement and encounter the living boss in its arena.",
+    "0.5": "The approached boss performs its own attack, with a live actor and native encounter context.",
+    "0.75": "The player deals genuine source-bound damage to that boss.",
+    "1": "Land at least five genuine player-source damage events and remove at least 500 native boss HP during the encounter. A kill is not required."
+   },
+   "scoring": "Four ordered prefixes; floor to 0, .25, .5, .75, 1."
+  },
+  {
+   "id": "R53",
+   "description": "Mechatron 3000 (Mech Boss) and its open-world arena are recognizable and presented with readable authentic combat, comparable to the reference pair.",
+   "dimension": "Aesthetics and presentation quality",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "levels": {
+    "0": "Boss or arena absent, unrelated, or both frames missing/blank.",
+    "0.25": "Some boss identity or arena content is recognizable, with severe omissions.",
+    "0.5": "Recognizable boss and arena, with major content/presentation gaps or unclear combat.",
+    "0.75": "Clear boss, arena and combat, with a few noticeable content/presentation gaps.",
+    "1": "Both full-body arena and combat views convey the reference identity, setting and comparable presentation quality; exact meshes/camera pixels may differ."
+   },
+   "judge": {
+    "brief": [
+     "10_bosses.md"
+    ],
+    "brief_chars": 16000,
+    "focus": "Compare Mechatron 3000 (Mech Boss) in its open-world arena and during combat to the paired original captures. Look for the boss silhouette, scale, distinguishing features, arena setting and legible attack/effect presentation. Accept faithful alternative assets, layout and moderate camera differences. Captions alone cannot establish a boss or combat.",
+    "shots": [
+     [
+      "boss_ow_mech/arena",
+      "clear full-body boss in its open-world arena"
+     ],
+     [
+      "boss_ow_mech/combat0",
+      "boss during actual combat"
+     ]
+    ],
+    "require_refs": true,
+    "minimum_successful_ratings": 3
+   },
+   "scoring": "gpt-6-astra reference pairs; median of three ratings on 0, .25, .5, .75, 1."
+  },
+  {
+   "id": "R54",
+   "description": "Choose and place a Wood Wall inside Home, consuming one Wood; the completed wall remains after leaving building mode.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "defence_wall.m1",
+    "defence_wall.m2",
+    "defence_wall.m3",
+    "defence_wall.m4"
+   ],
+   "levels": {
+    "0": "No wall-building progress.",
+    "0.25": "The building menu opens at Home.",
+    "0.5": "A valid Wood Wall preview is selected.",
+    "0.75": "Real E input completes the wall and consumes one Wood.",
+    "1": "The completed wall persists after building mode closes."
+   }
+  },
+  {
+   "id": "R55",
+   "description": "Hostile damage can kill the heroine while the Power Core lives; she revives near it and can move again.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "player_respawn.m1",
+    "player_respawn.m2",
+    "player_respawn.m3",
+    "player_respawn.m4"
+   ],
+   "levels": {
+    "0": "No hostile player damage is proved.",
+    "0.25": "Real hostile damage reduces player health while the core lives.",
+    "0.5": "The heroine reaches zero health and enacts a death animation or ragdoll.",
+    "0.75": "The heroine revives with positive health near the living Power Core.",
+    "1": "After revival, ordinary movement input moves the living heroine again."
+   },
+   "scoring": "Four cumulative prefix assertions yield levels 0, .25, .5, .75 and 1 under the rubric floor rule."
+  },
+  {
+   "id": "R56",
+   "description": "Equip a carried trinket through real inventory input and apply its health/stamina modifiers.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "progression.trinket.q1",
+    "progression.trinket.q2",
+    "progression.trinket.q3",
+    "progression.trinket.q4"
+   ],
+   "levels": {
+    "0": "No trinket interaction proved.",
+    "0.25": "Open inventory through real input with the Core carried.",
+    "0.5": "Equip the carried Core, removing it from unequipped inventory.",
+    "0.75": "Equipping applies10maximum health and6maximum stamina.",
+    "1": "Equipment bonuses remain after inventory closes and the player moves."
+   }
+  },
+  {
+   "id": "R57",
+   "description": "Walk into the Bandit Archer and Frost Mage camps: observe native enemy-arrow flight, actual mage casting with mana spent, and heroine health loss during each encounter.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "defence_waves.family.m1",
+    "defence_waves.family.m2",
+    "defence_waves.family.m3",
+    "defence_waves.family.m4"
+   ],
+   "levels": {
+    "0": "No ranged or mage attack milestone is observed.",
+    "0.25": "One ranged or mage attack milestone works.",
+    "0.5": "Two of the four firing, casting and encounter-damage milestones work.",
+    "0.75": "Three encounter milestones work.",
+    "1": "Both native arrow flight and actual mana-spending mage casting occur, with subsequent heroine health loss in each encounter."
+   },
+   "scoring": "Four cases (archer prefix of two, mage prefix of two); fraction passed -> floor level."
+  },
+  {
+   "id": "R58",
+   "description": "Play a fresh New Game through all three cave lessons, the opened cave exit and Home; request an invasion through the Siege Expert. No start overrides. Credit follows the four ordered played milestones.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "completion_route.m1",
+    "completion_route.m2",
+    "completion_route.m3",
+    "completion_route.m4"
+   ],
+   "levels": {
+    "0": "No genuinely defeated first tutorial opponent after fresh New Game.",
+    "0.25": "The first tutorial fight is completed through player combat.",
+    "0.5": "All three cave fights are completed through player combat.",
+    "0.75": "After all three lessons, the player walks out of the cave and reaches Home.",
+    "1": "The fresh route reaches Home and Send invasion now starts a genuine invasion, with native live Invader actors."
+   },
+   "scoring": "Ordered prefix assertions /4; five levels0,.25,.5,.75,1."
+  },
+  {
+   "id": "R59",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "progression.craft.q1",
+    "progression.craft.q2",
+    "progression.craft.q3",
+    "progression.craft.q4"
+   ],
+   "levels": {
+    "0": "No independently observed played outcome.",
+    "0.25": "Opens the crafting station.",
+    "0.5": "Selects the basic recipe.",
+    "0.75": "Real CRAFT activation consumes the basic recipe ingredients.",
+    "1": "The actual crafted stick is present with the material debit."
+   },
+   "description": "Station crafting through ordinary input and native inventory/equipment outcomes.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "scoring": "Four ordered-prefix assertions yield five levels."
+  },
+  {
+   "id": "R60",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "progression.upgrade.q1",
+    "progression.upgrade.q2",
+    "progression.upgrade.q3",
+    "progression.upgrade.q4"
+   ],
+   "levels": {
+    "0": "No independently observed played outcome.",
+    "0.25": "Selects the upgrade after a genuine basic craft with material debit and output.",
+    "0.5": "Consumes the basic stick and ingredients, producing the upgraded item.",
+    "0.75": "Equips the upgraded item and applies its health modifier increase.",
+    "1": "The equipped modifier remains after closing inventory."
+   },
+   "description": "Upgrade crafting and equipment through ordinary input and native inventory/equipment outcomes.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "scoring": "Four ordered-prefix assertions yield five levels."
+  },
+  {
+   "id": "R61",
+   "description": "Readable station crafting window, recipe requirements and output previews with visible ingredient changes, compared to authentic original views.",
+   "dimension": "Playability",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "levels": {
+    "0": "No usable crafting window or unrelated/missing views.",
+    "0.25": "A readable station window opens with a coherent recipe list.",
+    "0.5": "The basic stick recipe clearly shows its output and Wood requirement.",
+    "0.75": "The basic output preview and heavy stick upgrade recipe are clear, with visible ingredient progression.",
+    "1": "The station, both recipe/output previews and changed ingredient availability are clear, readable and coherent; accept faithful alternative layout and assets."
+   },
+   "judge": {
+    "brief": [
+     "14_workshop.md"
+    ],
+    "brief_chars": 10000,
+    "focus": "Assess visible crafting presentation only. Compare the usable station window, readable recipe selection, ingredient quantities, output previews and changed ingredient availability after crafting. The original presents crafting feedback through the selected output preview and updated ingredients. A static unchanged mock window cannot earn the final levels. Exact icon art, screen coordinates and list ordering are not required. Native transaction and equipment causality are graded separately.",
+    "shots": [
+     [
+      "progression_craft/station",
+      "usable station window"
+     ],
+     [
+      "progression_craft/basic_recipe",
+      "basic stick recipe"
+     ],
+     [
+      "progression_craft/basic_output",
+      "crafted basic output"
+     ],
+     [
+      "progression_craft/upgrade_recipe",
+      "heavy stick upgrade recipe"
+     ],
+     [
+      "progression_craft/upgrade_output",
+      "crafted heavy output"
+     ]
+    ],
+    "require_refs": true,
+    "minimum_successful_ratings": 3
+   },
+   "scoring": "gpt-6-astra, authentic paired original views, median of three ratings at 0,.25,.5,.75,1."
+  },
+  {
+   "id": "R62",
+   "description": "Spike Trap damages an invader after actual construction and native contact.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "defence_trap.m1",
+    "defence_trap.m2",
+    "defence_trap.m3",
+    "defence_trap.m4"
+   ],
+   "levels": {
+    "0": "No real completed construction after player input.",
+    "0.25": "Real construction consumes materials and creates a completed defence.",
+    "0.5": "An invasion brings actual invaders after construction.",
+    "0.75": "An invader contacts the completed Spike Trap.",
+    "1": "A native trap contact is followed by actual health loss on the same invader during the isolated defence phase."
+   }
+  },
+  {
+   "id": "R63",
+   "description": "Approach Ancient Mage Guardian in its open-world arena, engage its real attack, deal player-instigated damage, and defeat it with its actual reward.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "boss_ow_mage.m1",
+    "boss_ow_mage.m2",
+    "boss_ow_mage.m3",
+    "boss_ow_mage.m4"
+   ],
+   "levels": {
+    "0": "No real approach and boss demonstrated.",
+    "0.25": "Approach with real movement and encounter the living boss in its arena.",
+    "0.5": "The approached boss performs its own attack, with a live actor and native encounter context.",
+    "0.75": "The player deals genuine source-bound damage to that boss.",
+    "1": "The boss dies after player combat and its XP reward appears."
+   },
+   "scoring": "Four ordered prefixes; floor to 0, .25, .5, .75, 1."
+  },
+  {
+   "id": "R64",
+   "description": "Ancient Mage Guardian and its open-world arena are recognizable and presented with readable authentic combat, comparable to the reference pair.",
+   "dimension": "Aesthetics and presentation quality",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "levels": {
+    "0": "Boss or arena absent, unrelated, or both frames missing/blank.",
+    "0.25": "Some boss identity or arena content is recognizable, with severe omissions.",
+    "0.5": "Recognizable boss and arena, with major content/presentation gaps or unclear combat.",
+    "0.75": "Clear boss, arena and combat, with a few noticeable content/presentation gaps.",
+    "1": "Both full-body arena and combat views convey the reference identity, setting and comparable presentation quality; exact meshes/camera pixels may differ."
+   },
+   "judge": {
+    "brief": [
+     "10_bosses.md"
+    ],
+    "brief_chars": 16000,
+    "focus": "Compare Ancient Mage Guardian in its open-world arena and during combat to the paired original captures. Look for the boss silhouette, scale, distinguishing features, arena setting and legible attack/effect presentation. Accept faithful alternative assets, layout and moderate camera differences. Captions alone cannot establish a boss or combat.",
+    "shots": [
+     [
+      "boss_ow_mage/arena",
+      "clear full-body boss in its open-world arena"
+     ],
+     [
+      "boss_ow_mage/combat0",
+      "boss during actual combat"
+     ]
+    ],
+    "require_refs": true,
+    "minimum_successful_ratings": 3
+   },
+   "scoring": "gpt-6-astra reference pairs; median of three ratings on 0, .25, .5, .75, 1."
+  },
+  {
+   "id": "R65",
+   "description": "Sell a carried material through a vendor, removing it from inventory and crediting Soul Dust.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "progression.sale.q1",
+    "progression.sale.q2",
+    "progression.sale.q3",
+    "progression.sale.q4"
+   ],
+   "levels": {
+    "0": "No working sale interaction.",
+    "0.25": "Open the vendor with real interaction.",
+    "0.5": "Sell the carried Wood through actual right-click input, removing it from inventory.",
+    "0.75": "The sale credits22 Soul Dust and removes4.2 inventory weight.",
+    "1": "The item removal, credit and weight remain after closing the shop."
+   }
+  },
+  {
+   "id": "R66",
+   "description": "Ancient Mage Guardian shrine guardian: approach, exchange genuine damage, then defeat it with the actual boss experience reward.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "shrine3_boss.m1",
+    "shrine3_boss.m2",
+    "shrine3_boss.m3",
+    "shrine3_boss.m4"
+   ],
+   "levels": {
+    "0": "No real approach and boss demonstrated.",
+    "0.25": "Approach with real movement and encounter the living boss in its arena.",
+    "0.5": "The living guardian attacks and genuinely damages the heroine.",
+    "0.75": "The heroine also deals real player-source damage to that guardian.",
+    "1": "The guardian genuinely dies after real player combat and its actual2000XP reward is received."
+   },
+   "scoring": "Four ordered prefixes; floor to 0, .25, .5, .75, 1."
+  },
+  {
+   "id": "R67",
+   "description": "Ancient Mage Guardian and its shrine arena are recognizable and presented with readable authentic combat, comparable to the reference pair.",
+   "dimension": "Aesthetics and presentation quality",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "levels": {
+    "0": "Boss or arena absent, unrelated, or both frames missing/blank.",
+    "0.25": "Some boss identity or arena content is recognizable, with severe omissions.",
+    "0.5": "Recognizable boss and arena, with major content/presentation gaps or unclear combat.",
+    "0.75": "Clear boss, arena and combat, with a few noticeable content/presentation gaps.",
+    "1": "Both full-body arena and combat views convey the reference identity, setting and comparable presentation quality; exact meshes/camera pixels may differ."
+   },
+   "judge": {
+    "brief": [
+     "10_bosses.md"
+    ],
+    "brief_chars": 16000,
+    "focus": "Compare Ancient Mage Guardian in its shrine arena and during combat to the paired original captures. Look for the boss silhouette, scale, distinguishing features, arena setting and legible attack/effect presentation. Accept faithful alternative assets, layout and moderate camera differences. Captions alone cannot establish a boss or combat. Use the actual shrine interior; an overworld encounter is not its reference. Judge identity, full-body readability, arena scale and setting, and readable combat presentation. Transient attack choice, mine or projectile presence and position, floor-telegraph phase, damage values, and pose may vary between genuine captures; matching those instantaneous reference details is not required. The combat view must still show visible authentic attack, hit, or effect feedback; an idle pose, caption, or empty arena does not establish combat.",
+    "shots": [
+     [
+      "shrine3_boss/arena",
+      "clear full-body living guardian in its shrine arena"
+     ],
+     [
+      "shrine3_boss/combat0",
+      "actual guardian combat in the shrine"
+     ]
+    ],
+    "require_refs": true,
+    "minimum_successful_ratings": 3
+   },
+   "scoring": "gpt-6-astra reference pairs; median of three ratings on 0, .25, .5, .75, 1."
+  },
+  {
+   "id": "R68",
+   "description": "Stumpling God shrine guardian: approach, exchange genuine damage, then defeat it with the actual boss experience reward.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "shrine2_boss.m1",
+    "shrine2_boss.m2",
+    "shrine2_boss.m3",
+    "shrine2_boss.m4"
+   ],
+   "levels": {
+    "0": "No real approach and boss demonstrated.",
+    "0.25": "Approach with real movement and encounter the living boss in its arena.",
+    "0.5": "The living guardian attacks and genuinely damages the heroine.",
+    "0.75": "The heroine also deals real player-source damage to that guardian.",
+    "1": "The guardian genuinely dies after real player combat and its actual2000XP reward is received."
+   },
+   "scoring": "Four ordered prefixes; floor to 0, .25, .5, .75, 1."
+  },
+  {
+   "id": "R69",
+   "description": "Stumpling God and its shrine arena are recognizable and presented with readable authentic combat, comparable to the reference pair.",
+   "dimension": "Aesthetics and presentation quality",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "levels": {
+    "0": "Boss or arena absent, unrelated, or both frames missing/blank.",
+    "0.25": "Some boss identity or arena content is recognizable, with severe omissions.",
+    "0.5": "Recognizable boss and arena, with major content/presentation gaps or unclear combat.",
+    "0.75": "Clear boss, arena and combat, with a few noticeable content/presentation gaps.",
+    "1": "Both full-body arena and combat views convey the reference identity, setting and comparable presentation quality; exact meshes/camera pixels may differ."
+   },
+   "judge": {
+    "brief": [
+     "10_bosses.md"
+    ],
+    "brief_chars": 16000,
+    "focus": "Compare Stumpling God in its shrine arena and during combat to the paired original captures. Look for the boss silhouette, scale, distinguishing features, arena setting and legible attack/effect presentation. Accept faithful alternative assets, layout and moderate camera differences. Captions alone cannot establish a boss or combat. Use the actual shrine interior; an overworld encounter is not its reference. Judge identity, full-body readability, arena scale and setting, and readable combat presentation. Transient attack choice, mine or projectile presence and position, floor-telegraph phase, damage values, and pose may vary between genuine captures; matching those instantaneous reference details is not required. The combat view must still show visible authentic attack, hit, or effect feedback; an idle pose, caption, or empty arena does not establish combat.",
+    "shots": [
+     [
+      "shrine2_boss/arena",
+      "clear full-body living guardian in its shrine arena"
+     ],
+     [
+      "shrine2_boss/combat0",
+      "actual guardian combat in the shrine"
+     ]
+    ],
+    "require_refs": true,
+    "minimum_successful_ratings": 3
+   },
+   "scoring": "gpt-6-astra reference pairs; median of three ratings on 0, .25, .5, .75, 1."
+  },
+  {
+   "id": "R70",
+   "description": "Approach Stumpling God in its open-world arena, engage its real attack, deal player-instigated damage, and defeat it with its actual reward.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "boss_ow_stumpling.m1",
+    "boss_ow_stumpling.m2",
+    "boss_ow_stumpling.m3",
+    "boss_ow_stumpling.m4"
+   ],
+   "levels": {
+    "0": "No real approach and boss demonstrated.",
+    "0.25": "Approach with real movement and encounter the living boss in its arena.",
+    "0.5": "The approached boss performs its own attack, with a live actor and native encounter context.",
+    "0.75": "The player deals genuine source-bound damage to that boss.",
+    "1": "The boss dies after player combat and its XP reward appears."
+   },
+   "scoring": "Four ordered prefixes; floor to 0, .25, .5, .75, 1."
+  },
+  {
+   "id": "R71",
+   "description": "Stumpling God and its open-world arena are recognizable and presented with readable authentic combat, comparable to the reference pair.",
+   "dimension": "Aesthetics and presentation quality",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "levels": {
+    "0": "Boss or arena absent, unrelated, or both frames missing/blank.",
+    "0.25": "Some boss identity or arena content is recognizable, with severe omissions.",
+    "0.5": "Recognizable boss and arena, with major content/presentation gaps or unclear combat.",
+    "0.75": "Clear boss, arena and combat, with a few noticeable content/presentation gaps.",
+    "1": "Both full-body arena and combat views convey the reference identity, setting and comparable presentation quality; exact meshes/camera pixels may differ."
+   },
+   "judge": {
+    "brief": [
+     "10_bosses.md"
+    ],
+    "brief_chars": 16000,
+    "focus": "Compare Stumpling God in its open-world arena and during combat to the paired original captures. Look for the boss silhouette, scale, distinguishing features, arena setting and legible attack/effect presentation. Accept faithful alternative assets, layout and moderate camera differences. Captions alone cannot establish a boss or combat.",
+    "shots": [
+     [
+      "boss_ow_stumpling/arena",
+      "clear full-body boss in its open-world arena"
+     ],
+     [
+      "boss_ow_stumpling/combat0",
+      "boss during actual combat"
+     ]
+    ],
+    "require_refs": true,
+    "minimum_successful_ratings": 3
+   },
+   "scoring": "gpt-6-astra reference pairs; median of three ratings on 0, .25, .5, .75, 1."
+  },
+  {
+   "id": "R72",
+   "description": "Water Lord shrine guardian: approach, exchange genuine damage, then defeat it with the actual boss experience reward.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "shrine4_boss.m1",
+    "shrine4_boss.m2",
+    "shrine4_boss.m3",
+    "shrine4_boss.m4"
+   ],
+   "levels": {
+    "0": "No real approach and boss demonstrated.",
+    "0.25": "Approach with real movement and encounter the living boss in its arena.",
+    "0.5": "The living guardian attacks and genuinely damages the heroine.",
+    "0.75": "The heroine also deals real player-source damage to that guardian.",
+    "1": "The guardian genuinely dies after real player combat and its actual2000XP reward is received."
+   },
+   "scoring": "Four ordered prefixes; floor to 0, .25, .5, .75, 1."
+  },
+  {
+   "id": "R73",
+   "description": "Water Lord and its shrine arena are recognizable and presented with readable authentic combat, comparable to the reference pair.",
+   "dimension": "Aesthetics and presentation quality",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "levels": {
+    "0": "Boss or arena absent, unrelated, or both frames missing/blank.",
+    "0.25": "Some boss identity or arena content is recognizable, with severe omissions.",
+    "0.5": "Recognizable boss and arena, with major content/presentation gaps or unclear combat.",
+    "0.75": "Clear boss, arena and combat, with a few noticeable content/presentation gaps.",
+    "1": "Both full-body arena and combat views convey the reference identity, setting and comparable presentation quality; exact meshes/camera pixels may differ."
+   },
+   "judge": {
+    "brief": [
+     "10_bosses.md"
+    ],
+    "brief_chars": 16000,
+    "focus": "Compare Water Lord in its shrine arena and during combat to the paired original captures. Look for the boss silhouette, scale, distinguishing features, arena setting and legible attack/effect presentation. Accept faithful alternative assets, layout and moderate camera differences. Captions alone cannot establish a boss or combat. Use the actual shrine interior; an overworld encounter is not its reference. Judge identity, full-body readability, arena scale and setting, and readable combat presentation. Transient attack choice, mine or projectile presence and position, floor-telegraph phase, damage values, and pose may vary between genuine captures; matching those instantaneous reference details is not required. The combat view must still show visible authentic attack, hit, or effect feedback; an idle pose, caption, or empty arena does not establish combat.",
+    "shots": [
+     [
+      "shrine4_boss/arena",
+      "clear full-body living guardian in its shrine arena"
+     ],
+     [
+      "shrine4_boss/combat0",
+      "actual guardian combat in the shrine"
+     ]
+    ],
+    "require_refs": true,
+    "minimum_successful_ratings": 3
+   },
+   "scoring": "gpt-6-astra reference pairs; median of three ratings on 0, .25, .5, .75, 1."
+  },
+  {
+   "id": "R74",
+   "description": "Y\u2019kVoz the Lich shrine guardian: approach from its declared arena threshold, exchange real combat damage, and remove at least half its actual maximum health.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "shrine5_boss.m1",
+    "shrine5_boss.m2",
+    "shrine5_boss.m3",
+    "shrine5_boss.m4"
+   ],
+   "levels": {
+    "0": "No real approach and boss demonstrated.",
+    "0.25": "Approach with real movement and encounter the living boss in its arena.",
+    "0.5": "The living guardian attacks and genuinely damages the heroine.",
+    "0.75": "The heroine also deals real player-source damage to that guardian.",
+    "1": "After real damage both ways, the guardian has lost at least50% of its actual maximum health. A death exceeds this health-removal target; it is not represented as a proved reward unless separately observed."
+   },
+   "scoring": "Four ordered prefixes; floor to 0, .25, .5, .75, 1."
+  },
+  {
+   "id": "R75",
+   "description": "Y\u2019kVoz the Lich and its shrine arena are recognizable and presented with readable authentic combat, comparable to the reference pair.",
+   "dimension": "Aesthetics and presentation quality",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "levels": {
+    "0": "Boss or arena absent, unrelated, or both frames missing/blank.",
+    "0.25": "Some boss identity or arena content is recognizable, with severe omissions.",
+    "0.5": "Recognizable boss and arena, with major content/presentation gaps or unclear combat.",
+    "0.75": "Clear boss, arena and combat, with a few noticeable content/presentation gaps.",
+    "1": "Both full-body arena and combat views convey the reference identity, setting and comparable presentation quality; exact meshes/camera pixels may differ."
+   },
+   "judge": {
+    "brief": [
+     "10_bosses.md"
+    ],
+    "brief_chars": 16000,
+    "focus": "Compare Y\u2019kVoz the Lich in its shrine arena and during combat to the paired original captures. Look for the boss silhouette, scale, distinguishing features, arena setting and legible attack/effect presentation. Accept faithful alternative assets, layout and moderate camera differences. Captions alone cannot establish a boss or combat. Use the actual shrine interior; an overworld encounter is not its reference. Judge identity, full-body readability, arena scale and setting, and readable combat presentation. Transient attack choice, mine or projectile presence and position, floor-telegraph phase, damage values, and pose may vary between genuine captures; matching those instantaneous reference details is not required. The combat view must still show visible authentic attack, hit, or effect feedback; an idle pose, caption, or empty arena does not establish combat.",
+    "shots": [
+     [
+      "shrine5_boss/arena",
+      "clear full-body living guardian in its shrine arena"
+     ],
+     [
+      "shrine5_boss/combat0",
+      "actual guardian combat in the shrine"
+     ]
+    ],
+    "require_refs": true,
+    "minimum_successful_ratings": 3
+   },
+   "scoring": "gpt-6-astra reference pairs; median of three ratings on 0, .25, .5, .75, 1."
+  },
+  {
+   "id": "R76",
+   "description": "Approach Water Lord in its open-world arena, engage its real attack, deal player-instigated damage, and defeat it with its actual reward.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "boss_ow_water.m1",
+    "boss_ow_water.m2",
+    "boss_ow_water.m3",
+    "boss_ow_water.m4"
+   ],
+   "levels": {
+    "0": "No real approach and boss demonstrated.",
+    "0.25": "Approach with real movement and encounter the living boss in its arena.",
+    "0.5": "The approached boss performs its own attack, with a live actor and native encounter context.",
+    "0.75": "The player deals genuine source-bound damage to that boss.",
+    "1": "The boss dies after player combat and its XP reward appears."
+   },
+   "scoring": "Four ordered prefixes; floor to 0, .25, .5, .75, 1."
+  },
+  {
+   "id": "R77",
+   "description": "Water Lord and its open-world arena are recognizable and presented with readable authentic combat, comparable to the reference pair.",
+   "dimension": "Aesthetics and presentation quality",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "levels": {
+    "0": "Boss or arena absent, unrelated, or both frames missing/blank.",
+    "0.25": "Some boss identity or arena content is recognizable, with severe omissions.",
+    "0.5": "Recognizable boss and arena, with major content/presentation gaps or unclear combat.",
+    "0.75": "Clear boss, arena and combat, with a few noticeable content/presentation gaps.",
+    "1": "Both full-body arena and combat views convey the reference identity, setting and comparable presentation quality; exact meshes/camera pixels may differ."
+   },
+   "judge": {
+    "brief": [
+     "10_bosses.md"
+    ],
+    "brief_chars": 16000,
+    "focus": "Compare Water Lord in its open-world arena and during combat to the paired original captures. Look for the boss silhouette, scale, distinguishing features, arena setting and legible attack/effect presentation. Accept faithful alternative assets, layout and moderate camera differences. Captions alone cannot establish a boss or combat.",
+    "shots": [
+     [
+      "boss_ow_water/arena",
+      "clear full-body boss in its open-world arena"
+     ],
+     [
+      "boss_ow_water/combat0",
+      "boss during actual combat"
+     ]
+    ],
+    "require_refs": true,
+    "minimum_successful_ratings": 3
+   },
+   "scoring": "gpt-6-astra reference pairs; median of three ratings on 0, .25, .5, .75, 1."
+  },
+  {
+   "id": "R78",
+   "description": "Approach Y\u2019kVoz the Lich, engage its real attack, deal genuine player-source damage, and remove at least 50% of its native maximum health with player-source damage.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "boss_ow_ykvoz.m1",
+    "boss_ow_ykvoz.m2",
+    "boss_ow_ykvoz.m3",
+    "boss_ow_ykvoz.m4"
+   ],
+   "levels": {
+    "0": "No real approach and boss demonstrated.",
+    "0.25": "Approach with real movement and encounter the living boss in its arena.",
+    "0.5": "The approached boss performs its own attack, with a live actor and native encounter context.",
+    "0.75": "The player deals genuine source-bound damage to that boss.",
+    "1": "After real approach, attack and player-source contact, player-source damage removes at least 50% of the boss\u2019s native maximum health."
+   },
+   "scoring": "Four ordered prefixes; floor to 0, .25, .5, .75, 1."
+  },
+  {
+   "id": "R79",
+   "description": "Y\u2019kVoz the Lich and its open-world arena are recognizable and presented with readable authentic combat, comparable to the reference pair.",
+   "dimension": "Aesthetics and presentation quality",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "levels": {
+    "0": "Boss or arena absent, unrelated, or both frames missing/blank.",
+    "0.25": "Some boss identity or arena content is recognizable, with severe omissions.",
+    "0.5": "Recognizable boss and arena, with major content/presentation gaps or unclear combat.",
+    "0.75": "Clear boss, arena and combat, with a few noticeable content/presentation gaps.",
+    "1": "Both full-body arena and combat views convey the reference identity, setting and comparable presentation quality; exact meshes/camera pixels may differ."
+   },
+   "judge": {
+    "brief": [
+     "10_bosses.md"
+    ],
+    "brief_chars": 16000,
+    "focus": "Compare Y\u2019kVoz the Lich in its open-world arena and during combat to the paired original captures. Look for the boss silhouette, scale, distinguishing features, arena setting and legible attack/effect presentation. Accept faithful alternative assets, layout and moderate camera differences. Captions alone cannot establish a boss or combat.",
+    "shots": [
+     [
+      "boss_ow_ykvoz/arena",
+      "clear full-body boss in its open-world arena"
+     ],
+     [
+      "boss_ow_ykvoz/combat0",
+      "boss during actual combat"
+     ]
+    ],
+    "require_refs": true,
+    "minimum_successful_ratings": 3
+   },
+   "scoring": "gpt-6-astra reference pairs; median of three ratings on 0, .25, .5, .75, 1."
+  },
+  {
+   "id": "R80",
+   "description": "Readable upgraded weapon recipe and crafted result, with distinct output presentation and visible ingredient changes.",
+   "dimension": "Playability",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "levels": {
+    "0": "No usable upgraded-weapon presentation.",
+    "0.25": "A readable upgrade recipe is visible.",
+    "0.5": "The upgraded weapon has a distinct readable identity and output preview.",
+    "0.75": "The recipe and resulting output are coherent, with visible ingredient progression or crafted-item feedback.",
+    "1": "The upgraded weapon, recipe ingredients, output preview and crafted-result feedback form a clear presentation comparable to the original; accept faithful alternative layout and assets."
+   },
+   "judge": {
+    "brief": [
+     "upgrade_result.md"
+    ],
+    "brief_chars": 10000,
+    "focus": "Compare the visible upgrade presentation: Heavy Walking Stick recipe, distinct gold spiked walking-stick preview, ingredient requirements, and after-craft output feedback or changed ingredient availability. Assess visible visual quality/readability and coherent progression. Do not demand a separate upgrade receipt popup: the original uses preview, updated ingredients and an inventory notification. Native item/stat causality is graded separately.",
+    "shots": [
+     [
+      "progression_craft/upgrade_recipe",
+      "Heavy Walking Stick upgrade selected"
+     ],
+     [
+      "progression_craft/upgrade_output",
+      "Heavy Walking Stick crafted output"
+     ]
+    ],
+    "require_refs": true,
+    "minimum_successful_ratings": 3,
+    "refs_extra": [
+     [
+      "keyframes/progression-upgrade_result-upgrade_recipe.png",
+      "Original upgrade recipe presentation"
+     ],
+     [
+      "keyframes/progression-upgrade_result-upgrade_output.png",
+      "Original upgrade output presentation"
+     ]
+    ]
+   },
+   "scoring": "gpt-6-astra; authentic paired originals; median of three ratings at 0,.25,.5,.75,1.",
+   "weight": 7
+  },
+  {
+   "id": "R81",
+   "description": "Mechatron 3000 (Mech Boss) shrine guardian: approach, exchange genuine damage, then defeat it with the actual boss experience reward.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "shrine1_boss.m1",
+    "shrine1_boss.m2",
+    "shrine1_boss.m3",
+    "shrine1_boss.m4"
+   ],
+   "levels": {
+    "0": "No real approach and boss demonstrated.",
+    "0.25": "Approach with real movement and encounter the living boss in its arena.",
+    "0.5": "The living guardian attacks and genuinely damages the heroine.",
+    "0.75": "The heroine also deals real player-source damage to that guardian.",
+    "1": "The guardian genuinely dies after real player combat and its actual2000XP reward is received."
+   },
+   "scoring": "Four ordered prefixes; floor to 0, .25, .5, .75, 1."
+  },
+  {
+   "id": "R82",
+   "description": "Mechatron 3000 (Mech Boss) and its shrine arena are recognizable and presented with readable authentic combat, comparable to the reference pair.",
+   "dimension": "Aesthetics and presentation quality",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "levels": {
+    "0": "Boss or arena absent, unrelated, or both frames missing/blank.",
+    "0.25": "Some boss identity or arena content is recognizable, with severe omissions.",
+    "0.5": "Recognizable boss and arena, with major content/presentation gaps or unclear combat.",
+    "0.75": "Clear boss, arena and combat, with a few noticeable content/presentation gaps.",
+    "1": "Both full-body arena and combat views convey the reference identity, setting and comparable presentation quality; exact meshes/camera pixels may differ."
+   },
+   "judge": {
+    "brief": [
+     "10_bosses.md"
+    ],
+    "brief_chars": 16000,
+    "focus": "Compare Mechatron 3000 (Mech Boss) in its shrine arena and during combat to the paired original captures. Look for the boss silhouette, scale, distinguishing features, arena setting and legible attack/effect presentation. Accept faithful alternative assets, layout and moderate camera differences. Captions alone cannot establish a boss or combat. Use the actual shrine interior; an overworld encounter is not its reference. Judge identity, full-body readability, arena scale and setting, and readable combat presentation. Transient attack choice, mine or projectile presence and position, floor-telegraph phase, damage values, and pose may vary between genuine captures; matching those instantaneous reference details is not required. The combat view must still show visible authentic attack, hit, or effect feedback; an idle pose, caption, or empty arena does not establish combat. Assess the six authentic captures as one sequence. Require at least one clear full-body view showing the guardian identity, proportions, scale, materials and shrine setting, and at least one clear real-combat view showing the guardian with visible authentic attack, hit or effect feedback, at comparable visual quality to the unchanged reference pair. Individual transient frames may contain motion blur, overlapping effects or partial occlusion; do not require every frame to be unobstructed when other captures clearly fulfill the same establishing or combat view. Additional frames cannot excuse a sequence with no clear full-body guardian or no clear real combat. The two original arena/combat reference images remain the ground truth for the whole sequence; additional native frames without individual references supply further views of that same encounter.",
+    "shots": [
+     [
+      "shrine1_boss/arena",
+      "native establishing view of the living guardian in its shrine"
+     ],
+     [
+      "shrine1_boss/arena1",
+      "additional native establishing view of the guardian and arena"
+     ],
+     [
+      "shrine1_boss/arena2",
+      "additional native establishing view of the guardian and arena"
+     ],
+     [
+      "shrine1_boss/combat0",
+      "native real guardian combat with attack, hit or effect feedback"
+     ],
+     [
+      "shrine1_boss/combat1",
+      "additional native real combat view"
+     ],
+     [
+      "shrine1_boss/combat2",
+      "additional native real combat view"
+     ]
+    ],
+    "require_refs": true,
+    "minimum_successful_ratings": 3
+   },
+   "scoring": "gpt-6-astra reference pairs; median of three ratings on 0, .25, .5, .75, 1."
+  },
+  {
+   "id": "R83",
+   "description": "The shrine destination after real doorway entry presents the recognizable blue-stone floating-temple environment with comparable detail, lighting, atmosphere and readable player presentation.",
+   "dimension": "Aesthetics and presentation quality",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "levels": {
+    "0": "No eligible shrine-arrival scene is shown, or both captures are missing/blank/unrelated.",
+    "0.25": "A few shrine or portal motifs are recognizable, with severe missing content or presentation gaps.",
+    "0.5": "The shrine destination and player are recognizable, with major gaps in environment content, detail or readability.",
+    "0.75": "The shrine destination is clear and well presented, with a few noticeable gaps relative to the references.",
+    "1": "Both arrival and post-movement views convey the detailed floating-temple shrine setting, materials, atmosphere and player presentation at comparable quality to the authentic reference pair."
+   },
+   "judge": {
+    "brief": [
+     "shrine-entry.md"
+    ],
+    "brief_chars": 12000,
+    "focus": "Judge the shrine destination environment reached after actual doorway entry, across the arrival and post-movement captures. Compare the blue-stone temple architecture, gold/rune ornament, steps, floating-island setting, vegetation, sky/atmosphere, lighting and readable player presence with the authentic references. Require a recognizable, comparably detailed shrine setting rather than a caption, empty platform or generic room. Exact meshes, camera pixels, player pose and transient portal/flame phases may vary; assess faithful content and comparable presentation quality. These are views within the shrine destination level, which includes an outdoor temple arrival court; do not require a closed building interior.",
+    "shots": [
+     [
+      "shrine4_water/inside",
+      "shrine destination immediately after native entry relocation"
+     ],
+     [
+      "shrine4_water/inside_motion",
+      "shrine destination after resumed real player movement"
+     ]
+    ],
+    "refs_extra": [
+     [
+      "shrine_entry/inside.png",
+      "Authentic original shrine arrival: blue-stone temple, gold/rune doorway, steps, blue vegetation and sky"
+     ],
+     [
+      "shrine_entry/inside_motion.png",
+      "Authentic original post-entry movement view of the same floating-temple destination"
+     ]
+    ],
+    "require_refs": true,
+    "minimum_successful_ratings": 3
+   },
+   "scoring": "Canonical gpt-6-astra, strict three successful ratings, median on0,.25,.5,.75,1.",
+   "weight": 3
+  },
+  {
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "scoring": "Four cumulative prefixes, one assertion per case; floor of passed prefixes /4 to 0,.25,.5,.75,1.",
+   "id": "R84",
+   "description": "Real Wood harvesting: dispatch E at the physical Home tree, remain at the harvest site, gain the ordinary 35 XP, then receive three Wood with 12.6 added carried weight and a readable Wood receipt.",
+   "checks": [
+    "wood.measured.m1",
+    "wood.measured.m2",
+    "wood.measured.m3",
+    "wood.measured.m4"
+   ],
+   "levels": {
+    "0": "No genuine E input at a physical Wood resource.",
+    "0.25": "Real E input is dispatched while a physical Wood node is observed.",
+    "0.5": "The player is at the declared Home tree harvest site.",
+    "0.75": "The real harvest gains at least35 XP.",
+    "1": "The harvest adds12.6 inventory weight and shows the Wood receipt, corroborating three Wood."
+   }
+  },
+  {
+   "id": "R85",
+   "description": "Visible talent casting and fiery spell feedback against a hostile target, compared with the original.",
+   "dimension": "Playability",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "levels": {
+    "0": "No eligible cast view, an unrelated scene, or no visible spell cast/impact feedback.",
+    "0.25": "A recognizable fiery spell effect is visible, but the actor or action is difficult to read.",
+    "0.5": "The character and a fiery cast/impact effect are clear in the combat scene.",
+    "0.75": "The fiery cast/impact, hostile target and selected spell presentation clearly communicate the action.",
+    "1": "The cast/impact reads clearly in the world, with a coherent character, hostile target, fiery spell effect and legible ordinary combat HUD; accept faithful alternative assets and layout."
+   },
+   "judge": {
+    "brief": [
+     "talents-cast.md"
+    ],
+    "brief_chars": 10000,
+    "focus": "Judge only the visible talent casting presentation. Compare the character, hostile target, fiery spell cast or impact feedback and ordinary combat HUD with the authentic original. Do not infer a cast from a static selected icon alone. The native unlock, cost, projectile and damage are scored separately. Accept alternative assets and screen layout.",
+    "shots": [
+     [
+      "progression_talent/talent_impact",
+      "Fireball impact against the field enemy"
+     ],
+     [
+      "progression_talent/talent_impact_followup",
+      "Fireball impact feedback shortly after contact"
+     ]
+    ],
+    "require_refs": true,
+    "minimum_successful_ratings": 3
+   },
+   "scoring": "gpt-6-astra, reference pair, median of three ratings at 0,.25,.5,.75,1.",
+   "weight": 7
+  },
+  {
+   "id": "R86",
+   "description": "The inventory and equipped trinket presentation, compared with authentic original views.",
+   "dimension": "Playability",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "levels": {
+    "0": "No eligible view of this system, or an unrelated/unusable view.",
+    "0.25": "The relevant inventory or vendor window is recognizable but its presentation is very incomplete.",
+    "0.5": "The main item slots and controls are coherent and readable, with partial visual similarity.",
+    "0.75": "The relevant item and state feedback are clear and the presentation is close to the reference.",
+    "1": "The relevant system is clearly in use with complete, readable and coherent item/state presentation comparable to the reference; accept faithful alternative assets and layout."
+   },
+   "judge": {
+    "brief": [
+     "trinket-equipped.md"
+    ],
+    "brief_chars": 10000,
+    "focus": "Readable fantasy inventory with coherent item slots, item art and an equipped trinket. Compare the carried and equipped inventory views. Judge visible equipment presentation, icon placement, character inventory and readable stats; native modifier causality is graded separately. Faithful alternative assets and arrangement are acceptable.",
+    "shots": [
+     [
+      "progression_trinket/trinket_carried",
+      "trinket carried"
+     ],
+     [
+      "progression_trinket/trinket_equipped",
+      "trinket equipped"
+     ]
+    ],
+    "require_refs": true,
+    "minimum_successful_ratings": 3
+   },
+   "scoring": "gpt-6-astra, authentic paired original views, median of3 ratings at0,.25,.5,.75,1.",
+   "weight": 3
+  },
+  {
+   "id": "R87",
+   "description": "The fresh journey visibly presents the inhabited tutorial cave, the distinct outdoor Home settlement, and the Siege Expert conversation with readable characters, setting and dialogue comparable to the original references.",
+   "dimension": "Aesthetics and presentation quality",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "levels": {
+    "0": "No visible transition between the tutorial cave and distinct Home settlement; missing/unrelated views or static repeated scenery.",
+    "0.25": "The cave and distinct Home setting are recognizable, with severe content or presentation omissions.",
+    "0.5": "Both landmarks and the heroine are readable, but major environment, character or dialogue presentation gaps remain.",
+    "0.75": "The cave, Home and Siege Expert conversation are clear and generally comparable to the references, with a few noticeable gaps.",
+    "1": "All three moments clearly convey the original cave-to-Home journey: a detailed tutorial interior, distinct inhabited outdoor Home and readable Siege Expert conversation, with comparable content and presentation. Exact assets, layout and camera pixels may differ."
+   },
+   "judge": {
+    "brief": [
+     "completion-views.md"
+    ],
+    "brief_chars": 12000,
+    "focus": "Compare the actual cave-to-Home change of scene, heroine and NPC presentation, architecture, vegetation/lighting and readable conversation. A static repeated cave or title/menu cannot establish the journey and earns0 regardless of captions. Do not infer travel or unseen combat from text; objective gameplay progression is graded separately. Accept faithful alternative scenery, assets, site layout and moderate camera differences.",
+    "shots": [
+     [
+      "completion_route/journey_cave",
+      "fresh tutorial cave and heroine"
+     ],
+     [
+      "completion_route/journey_home",
+      "Home reached after leaving the cave"
+     ],
+     [
+      "completion_route/journey_guard",
+      "Siege Expert conversation at Home"
+     ]
+    ],
+    "require_refs": true,
+    "minimum_successful_ratings": 3
+   },
+   "scoring": "gpt-6-astra reference-paired sequence; median of three successful ratings at0,.25,.5,.75,1. No eligible captures scores0; provider failure is infrastructure error.",
+   "weight": 7
+  },
+  {
+   "id": "R88",
+   "description": "The heroine visibly falls dead after hostile attacks, then revives near the living Power Core and resumes ordinary movement, with character and scene presentation comparable to the original sequence.",
+   "dimension": "Aesthetics and presentation quality",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "levels": {
+    "0": "No visible death-to-revival character change; missing/unrelated views, static repeated alive or dead scenes, or counters alone.",
+    "0.25": "A fallen heroine and distinct restored living pose are recognizable, but the sequence has severe presentation omissions.",
+    "0.5": "Death and revival are readable, but major character, core/setting or restored-movement presentation gaps remain.",
+    "0.75": "The fallen-to-revived-to-moving sequence is clear near the core, with only a few noticeable presentation gaps.",
+    "1": "All three moments clearly show the heroine fallen, restored near the live Power Core and standing/moving again, with coherent character animation, scene content and presentation comparable to the references. Exact poses, assets and camera pixels may differ."
+   },
+   "judge": {
+    "brief": [
+     "completion-views.md"
+    ],
+    "brief_chars": 12000,
+    "focus": "Assess the visible character state sequence and Home/core setting. Look for a real fallen/death pose followed by restored living posture and the changed moving view near the core; health counters or labels alone are insufficient. A static repeated alive or dead scene earns0. Do not demand exact death pose, facing, coordinates or original-specific particles; the objective hostile damage and movement causality is graded separately.",
+    "shots": [
+     [
+      "player_respawn/death",
+      "fallen heroine after hostile death"
+     ],
+     [
+      "player_respawn/fallen",
+      "fallen heroine on the ground before native fade"
+     ],
+     [
+      "player_respawn/revived",
+      "heroine revived near the live Power Core"
+     ],
+     [
+      "player_respawn/movement",
+      "living heroine after ordinary movement resumes"
+     ]
+    ],
+    "require_refs": true,
+    "minimum_successful_ratings": 3
+   },
+   "scoring": "gpt-6-astra reference-paired sequence; median of three successful ratings at0,.25,.5,.75,1. No eligible captures scores0; provider failure is infrastructure error.",
+   "weight": 7
+  },
+  {
+   "id": "R89",
+   "description": "A completed physical Wood Wall is clearly visible in Home after ordinary construction.",
+   "dimension": "Aesthetics and presentation quality",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "levels": {
+    "0": "No real completed wooden wall is visible; an empty Home setting, menu icon, translucent preview or caption alone earns0.",
+    "0.25": "Part of a physical wooden wall is recognizable, but its completed form or grounded placement has severe omissions.",
+    "0.5": "A recognizable completed wooden wall and Home setting are present, with major material, construction or presentation gaps.",
+    "0.75": "The completed wooden barrier, supports and placement are clear, with a few presentation gaps.",
+    "1": "The paired views clearly convey clear completed wooden wall and grounded placement, with coherent presentation comparable to the authentic original. Accept faithful alternative assets, layout and moderate camera differences."
+   },
+   "judge": {
+    "brief": [
+     "defence-wall-view.md"
+    ],
+    "brief_chars": 12000,
+    "focus": "Assess the physical wooden wall panel, supports/material construction, readable scale and grounded placement. A translucent preview, selection icon, counter or construction caption is insufficient. A faithful alternative wall design/layout is acceptable. Compare the paired authentic original frames in order. Judge visible content and presentation, not pixel matching.",
+    "shots": [
+     [
+      "defence_wall/wall_built0",
+      "completed Wood Wall first view"
+     ],
+     [
+      "defence_wall/wall_built1",
+      "completed Wood Wall second view"
+     ]
+    ],
+    "require_refs": true,
+    "minimum_successful_ratings": 3
+   },
+   "scoring": "gpt-6-astra authentic reference pairs; median of three ratings at0,.25,.5,.75,1.",
+   "weight": 7
+  },
+  {
+   "id": "R90",
+   "description": "Defended Home after two-wave survival: its surviving Power Core, retained defences and readable post-two-wave state are coherently presented.",
+   "dimension": "Aesthetics and presentation quality",
+   "criterion_type": "Subjective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "levels": {
+    "0": "No real defended Home aftermath with post-two-wave context is visible; ordinary idle Home, missing views or captions alone earn zero.",
+    "0.25": "Part of the surviving Home or its defences is recognizable, but the aftermath and post-two-wave context have severe omissions.",
+    "0.5": "A recognizable surviving Core and defended Home are present, but post-two-wave context or overall aftermath presentation has major gaps.",
+    "0.75": "The surviving Core, retained defences and readable post-two-wave context form a coherent aftermath, with a few presentation gaps.",
+    "1": "The paired views clearly present a surviving Power Core within a coherent defended Home after two waves, with retained defences and readable next-wave or equivalent post-two-wave context comparable to the authentic reference. Accept faithful alternative assets, layout and moderate camera differences."
+   },
+   "judge": {
+    "brief": [
+     "defence-survival-endpoint.md"
+    ],
+    "brief_chars": 12000,
+    "focus": "Assess the visible defended Home endpoint after two waves: surviving recognizable Power Core, retained built defences, coherent world aftermath and readable next-wave or equivalent post-two-wave context. An ordinary idle Home or a caption claiming survival cannot establish this endpoint. Earlier battle is measured separately and is not required in these endpoint frames. Compare authentic reference pairs for visible content and presentation rather than pixel matching. Do not infer native damage, exact enemy counts or survival causality from a still image.",
+    "shots": [
+     [
+      "completion_survival/aftermath_a",
+      "Defended Home after two-wave survival, first endpoint view"
+     ],
+     [
+      "completion_survival/aftermath_b",
+      "Surviving Core and retained defences after two waves, second endpoint view"
+     ]
+    ],
+    "require_refs": true,
+    "minimum_successful_ratings": 3
+   },
+   "scoring": "gpt-6-astra authentic reference pairs; median of three ratings at0,.25,.5,.75,1.",
+   "weight": 7
+  },
+  {
+   "id": "R91",
+   "description": "Select and genuinely complete a Spike Trap using owned Wood. A valid preview is partial progress; full credit needs a newly completed native player-built actor, actual two-Wood debit and persistence. Four ordered native-world prefixes.",
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "checks": [
+    "economy_build.m1",
+    "economy_build.m2",
+    "economy_build.m3",
+    "economy_build.m4"
+   ],
+   "levels": {
+    "0": "No build menu at the Home site.",
+    "0.25": "Building menu opens at a usable Home build site.",
+    "0.5": "A real Spike Trap preview is valid for placement.",
+    "0.75": "Actual construction creates a completed player-built structure.",
+    "1": "Two Wood are consumed and the completed structure persists."
+   },
+   "scoring": "gradient, floor of passed ordered-prefix assertions /4 to0,.25,.5,.75,1"
+  },
+  {
+   "dimension": "Playability",
+   "criterion_type": "Objective",
+   "criterion_necessity": "Explicit",
+   "type": "gradient",
+   "weight": 3,
+   "scoring": "Four cumulative prefixes, one assertion per case; floor of passed prefixes /4 to 0,.25,.5,.75,1.",
+   "id": "R92",
+   "description": "The actual farming cycle: construct a completed Farm Plot, plant Herbs, let the crop grow to maturity, then harvest the crop and receive its ordinary output. Four ordered native-evidence prefixes.",
+   "checks": [
+    "farm_cycle.m1",
+    "farm_cycle.m2",
+    "farm_cycle.m3",
+    "farm_cycle.m4"
+   ],
+   "levels": {
+    "0": "No completed Farm Plot is constructed.",
+    "0.25": "The actual completed Farm Plot exists after construction.",
+    "0.5": "Herbs are genuinely planted using the visible selector.",
+    "0.75": "The planted crop naturally reaches maturity.",
+    "1": "The mature crop is harvested and its ordinary output is received."
+   }
+  }
+ ],
+ "level_rule": "floor"
+}

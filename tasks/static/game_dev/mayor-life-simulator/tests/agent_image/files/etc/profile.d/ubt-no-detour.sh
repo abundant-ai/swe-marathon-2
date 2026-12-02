@@ -1,0 +1,1 @@
+export UnrealBuildTool_BuildConfiguration__bAllowUBAExecutor=false

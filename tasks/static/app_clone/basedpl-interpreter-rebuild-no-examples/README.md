@@ -52,6 +52,10 @@ round 11's `f93f6c391545` (the same Oddish content as v3), round 10's
 
 ## Development log
 
+### 2026-11-27
+
+Version 9 builds on the published v8 interpreter, documentation and case set. The brief states the 12-hour limit. The session and collection hooks use the same 43,200 seconds. Both sandboxes start and run with public networking disabled. The published v8 QA export had no findings, and Oddish preflight passed on v9. The collection includes [Opus trial 90](https://www.oddish.app/orgs/abundant/experiments/6d33bbbd?task=swe-m2_software-engineering_basedpl-interpreter-rebuild-no-examples-a8cfe656&trial=swe-m2_software-engineering_basedpl-interpreter-rebuild-no-examples-a8cfe656-90) and [Astra trial 91](https://www.oddish.app/orgs/abundant/experiments/6d33bbbd?task=swe-m2_software-engineering_basedpl-interpreter-rebuild-no-examples-a8cfe656&trial=swe-m2_software-engineering_basedpl-interpreter-rebuild-no-examples-a8cfe656-91).
+
 ### 2026-11-25
 
 Moved the single brief, verifier and solution to the task root. Harbor reads the
