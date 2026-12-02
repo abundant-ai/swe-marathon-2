@@ -110,3 +110,7 @@ no reward. transfer-v4 development is no longer run (v17).
   `/app/train/run.sh` and fails instead of leaving a placeholder report when evaluation fails. Disputed as intended:
   the reward formula stays undisclosed (accepted in v12); `REPORT.md` and `/app/train/` are a non-empty gate, as the
   instruction says; the checkpoint format and loading check is how Kev training is enforced.
+- v18 (from the v17 pre-trial QA; v17 oracle 0.172 / 0.177, nop 0). The reference's paraphrase pairs drop a rewording
+  that said more than the original (where the person moved from). `verify.py` refuses to score, with no reward, if the
+  released model's accuracy leaves no room below the target. The instruction gives the full path of the skill's
+  `generate_data.py`, which the image ships under `/opt/kev/skills/kev-finetune/scripts/`.

@@ -208,7 +208,7 @@ def _clauses(rng: random.Random) -> tuple[str, list[str], list[str]]:
     elif kind == 1:
         s = f"{a} was born in {p} and later moved to {q}, where {a.split()[0]} joined {g}."
         same = [f"Born in {p}, {a} later moved to {q} and joined {g} there.",
-                f"{a} later moved from {p}, the city of {a.split()[0]}'s birth, to {q}, where {a.split()[0]} joined {g}."]
+                f"{a}, who was born in {p}, later moved to {q}, where {a.split()[0]} joined {g}."]
         diff = [f"{a} was born in {q} and later moved to {p}, where {a.split()[0]} joined {g}.",
                 f"Born in {p}, {a} later moved to {q} and joined {h} there."]
     elif kind == 2:

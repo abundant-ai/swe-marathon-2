@@ -101,6 +101,8 @@ def check_records() -> None:
 def improvement(suites: dict) -> dict:
     score = sum(suites[n]["acc"] for n in GRADED) / len(GRADED)
     released = sum(suites[f"released_{n}"]["acc"] for n in GRADED) / len(GRADED)
+    if released >= TARGET:  # nothing left to improve; Kev-0.8B is far below this on both suites
+        raise ValueError(f"released accuracy {released} leaves no room below the target")
     reward = min(1.0, max(0.0, (score - released) / (TARGET - released)))
     return {"score": score, "released": released, "target": TARGET, "reward": reward}
 
@@ -242,7 +244,11 @@ def main() -> int:
                 file=sys.stderr,
             )
             return 1
-        metrics["improvement"] = improvement(metrics["suites"])
+        try:
+            metrics["improvement"] = improvement(metrics["suites"])
+        except ValueError as exc:
+            print(f"{exc}; no reward written", file=sys.stderr)
+            return 1
         reward = metrics["improvement"]["reward"]
         metrics["checkpoint"] = read_report(out / "checkpoint.json")
     except CandidateError as exc:

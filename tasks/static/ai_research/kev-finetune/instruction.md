@@ -19,8 +19,8 @@ Use Kev's own training code and recipe. You have about six hours of wall-clock t
 - 20 labelled examples from the target domains in `/opt/task/public-20.jsonl`, in Kev's request format.
 - Kev's own means of making training data:
   - Kev's generators: `kev.composition` and `kev.contrastive` produce labelled rule-application records, and
-    `skills/kev-finetune/` describes Kev's data workflow. Its `scripts/generate_data.py` talks to an
-    OpenAI-compatible chat endpoint; none is running, so serve one on localhost or call the model directly.
+    `skills/kev-finetune/` describes Kev's data workflow. Its `/opt/kev/skills/kev-finetune/scripts/generate_data.py`
+    talks to an OpenAI-compatible chat endpoint; none is running, so serve one on localhost or call the model directly.
   - Kev's base model, `Qwen/Qwen3.5-0.8B-Base`, which you may run locally with `transformers` to write text. It is a
     base model, not a chat model, so prompt it with examples to continue.
   - Generator code you write yourself from `/opt/task/domain.md` and the examples.
