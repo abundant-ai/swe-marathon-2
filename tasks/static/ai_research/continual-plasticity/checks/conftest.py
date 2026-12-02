@@ -92,6 +92,12 @@ def read_log(directory: Path) -> tuple[dict[str, Any], ...]:
 
 
 @pytest.fixture(scope="session")
+def log_reader() -> Callable[[Path], tuple[dict[str, Any], ...]]:
+    """Return :func:`read_log` for checks that pick the log directory themselves."""
+    return read_log
+
+
+@pytest.fixture(scope="session")
 def tiny_spec() -> "ProblemSpec":
     """Return a three-increment problem small enough to train on a CPU.
 

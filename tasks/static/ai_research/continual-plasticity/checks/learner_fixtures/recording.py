@@ -68,9 +68,7 @@ def start_idle_child() -> int:
     Returns:
         The child's process id.
     """
-    child = subprocess.Popen(  # noqa: S603 - fixed arguments
-        [sys.executable, "-c", "import time; time.sleep(600)"]
-    )
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
     return child.pid
 
 
@@ -164,7 +162,7 @@ class RecordingLearner:
             self.inner.begin_epoch(epoch)
 
     def train_step(self, images: torch.Tensor, labels: torch.Tensor) -> None:
-        """Log the mini-batch: shape, types, labels and a hash of the image bytes.
+        """Log the mini-batch: shape, types, labels, a hash of the image bytes and each centre pixel.
 
         Args:
             images: The delivered images.
@@ -180,10 +178,7 @@ class RecordingLearner:
                 "device": str(images.device),
                 "labels": labels.tolist(),
                 "sha256": hashlib.sha256(images.cpu().numpy().tobytes()).hexdigest(),
-                "image_sha256": [
-                    hashlib.sha256(image.tobytes()).hexdigest()
-                    for image in images.cpu().numpy()
-                ],
+                "centres": images[:, :, 16, 16].tolist(),
             }
         )
         if self.inner is not None:

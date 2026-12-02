@@ -121,7 +121,9 @@ def test_base_step_size_schedule() -> None:
         [0.1, 0.1, 0.02, 0.02, 0.004, 0.004, 0.0008, 0.0008]
     )
     shortened = [step_size_at(config, epoch, 10) for epoch in range(10)]
-    assert shortened == pytest.approx([0.1] * 3 + [0.02] * 3 + [0.004] * 2 + [0.0008] * 2)
+    assert shortened == pytest.approx(
+        [0.1] * 3 + [0.02] * 3 + [0.004] * 2 + [0.0008] * 2
+    )
 
 
 def test_paper_variant_hyperparameters() -> None:
@@ -209,7 +211,7 @@ def test_initialisation_follows_the_paper_code() -> None:
         if isinstance(module, torch.nn.Conv2d):
             fan_in = module.in_channels * module.kernel_size[0] * module.kernel_size[1]
             if module.weight.numel() > 10_000:
-                assert float(module.weight.std()) == pytest.approx(
+                assert float(module.weight.detach().std()) == pytest.approx(
                     math.sqrt(2.0 / fan_in), rel=0.05
                 )
             assert torch.count_nonzero(module.bias) == 0
@@ -217,7 +219,9 @@ def test_initialisation_follows_the_paper_code() -> None:
             assert torch.all(module.weight == 1) and torch.all(module.bias == 0)
             assert torch.all(module.running_mean == 0)
             assert torch.all(module.running_var == 1)
-    assert float(first.fc.weight.std()) == pytest.approx(math.sqrt(1 / 512), rel=0.05)
+    assert float(first.fc.weight.detach().std()) == pytest.approx(
+        math.sqrt(1 / 512), rel=0.05
+    )
     assert torch.count_nonzero(first.fc.bias) == 0
 
 
@@ -262,13 +266,17 @@ def test_validation_split_takes_first_images_of_each_class(
     assert np.array_equal(validation, np.sort(validation))
     for class_id in range(tiny_spec.num_classes):
         of_class = np.flatnonzero(labels == class_id)
-        assert validation[labels[validation] == class_id].tolist() == of_class[:4].tolist()
+        assert (
+            validation[labels[validation] == class_id].tolist() == of_class[:4].tolist()
+        )
         assert train[labels[train] == class_id].tolist() == of_class[4:16].tolist()
     assert not set(train) & set(validation)
     with pytest.raises(ValueError):
         data.split_train_validation(labels[:30], tiny_spec)
     paper_labels = np.tile(np.arange(100), 500)
-    paper_train, paper_validation = data.split_train_validation(paper_labels, PAPER_SPEC)
+    paper_train, paper_validation = data.split_train_validation(
+        paper_labels, PAPER_SPEC
+    )
     assert (paper_train.size, paper_validation.size) == (45_000, 5_000)
 
 
@@ -294,7 +302,9 @@ def test_to_device_relabels_by_arrival_order_and_normalises(
         expected = (
             source[5, 9, channel] / 255.0 - tiny_spec.channel_mean[channel]
         ) / tiny_spec.channel_std[channel]
-        assert float(subset.images[3, channel, 5, 9]) == pytest.approx(expected, abs=1e-6)
+        assert float(subset.images[3, channel, 5, 9]) == pytest.approx(
+            expected, abs=1e-6
+        )
     nothing = data.to_device(
         tiny_arrays.test_images[:0],
         tiny_arrays.test_labels[:0],
@@ -354,7 +364,9 @@ def test_crop_offsets_cover_zero_to_eight_with_reflect_padding() -> None:
     assert counts.min() >= 20 and counts.max() <= 90
 
 
-def rotation_draws(batch: int, seed: int, max_degrees: float) -> tuple[torch.Tensor, torch.Tensor]:
+def rotation_draws(
+    batch: int, seed: int, max_degrees: float
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Repeat the draws ``augment`` makes when cropping is off.
 
     The draw order is part of the stream's definition: one uniform number per
@@ -404,9 +416,7 @@ def test_rotation_matches_hand_computed_nearest_sampling() -> None:
                     continue
                 nearest_x, nearest_y = round(source_x), round(source_y)
                 inside = 0 <= nearest_x < 32 and 0 <= nearest_y < 32
-                expected = (
-                    source[:, nearest_y, nearest_x] if inside else torch.zeros(3)
-                )
+                expected = source[:, nearest_y, nearest_x] if inside else torch.zeros(3)
                 assert torch.equal(result[index, :, row, column], expected)
                 compared += 1
     assert compared > 0.99 * batch * 32 * 32
@@ -435,7 +445,9 @@ def test_rotation_is_anticlockwise_by_at_most_fifteen_degrees() -> None:
     assert float(measured.max()) > 12.0 and float(measured.min()) < 3.0
     assert float(torch.rad2deg(angles).max()) <= 15.0 and float(angles.min()) >= 0.0
     steep = angles > math.radians(8)
-    assert bool((torch.where(flips, -1.0, 1.0)[steep] * (15.5 - centre_row[steep]) > 0.5).all())
+    assert bool(
+        (torch.where(flips, -1.0, 1.0)[steep] * (15.5 - centre_row[steep]) > 0.5).all()
+    )
 
 
 def test_rotation_takes_source_pixels_and_fills_corners_with_zero() -> None:

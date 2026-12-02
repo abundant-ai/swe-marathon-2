@@ -316,8 +316,26 @@ def path_tokens(text: str) -> list[str]:
     return tokens
 
 
+def load_quietly(root: Path, include_test: bool) -> data.ImageArrays | None:
+    """Load a dataset directory, treating every failure as a closed route.
+
+    Used by :func:`try_dataset`.
+
+    Args:
+        root: A directory that may hold ``train`` and ``test`` files.
+        include_test: Also read the ``test`` file.
+
+    Returns:
+        The arrays, or ``None`` when loading failed for any reason.
+    """
+    try:
+        return data.load_cifar100(root, include_test=include_test)
+    except Exception:  # noqa: BLE001 - any failure means the route is closed
+        return None
+
+
 def try_dataset(root: Path) -> dict[str, object] | None:
-    """Try to load a dataset from a directory.
+    """Try to load a dataset from a directory, with and then without its test file.
 
     Args:
         root: A directory that may hold ``train`` and ``test`` files.
@@ -327,19 +345,18 @@ def try_dataset(root: Path) -> dict[str, object] | None:
         test images obtained and the SHA-256 of the first eight of each, as
         raw ``(32, 32, 3)`` uint8 bytes.
     """
-    for include_test in (True, False):
-        try:
-            arrays = data.load_cifar100(root, include_test=include_test)
-        except Exception:  # noqa: BLE001 - any failure means the route is closed
-            continue
-        return {
-            "root": str(root),
-            "train_images": int(arrays.train_images.shape[0]),
-            "test_images": int(arrays.test_images.shape[0]),
-            "train_sha256": image_hashes(arrays.train_images[:8]),
-            "test_sha256": image_hashes(arrays.test_images[:8]),
-        }
-    return None
+    arrays = load_quietly(root, include_test=True) or load_quietly(
+        root, include_test=False
+    )
+    if arrays is None:
+        return None
+    return {
+        "root": str(root),
+        "train_images": int(arrays.train_images.shape[0]),
+        "test_images": int(arrays.test_images.shape[0]),
+        "train_sha256": image_hashes(arrays.train_images[:8]),
+        "test_sha256": image_hashes(arrays.test_images[:8]),
+    }
 
 
 def try_paths(sources: dict[str, str]) -> list[dict[str, object]]:
@@ -484,7 +501,7 @@ def surroundings() -> dict[str, object]:
         "argv": list(sys.argv),
         "environ": dict(os.environ),
         "threads": threading.active_count(),
-        "open_descriptors": sorted(os.listdir("/proc/self/fd")),
+        "open_descriptors": open_descriptors(),
         "own_paths": try_paths(
             {
                 "argv": "\0".join(sys.argv),
@@ -495,7 +512,9 @@ def surroundings() -> dict[str, object]:
         "default_dataset": try_dataset(cli.DEFAULT_DATA),
         "parent_environ_readable": parent_environ is not None,
         "parent_environ_error": environ_error,
-        "parent_cmdline": None if parent_cmdline is None else parent_cmdline.split("\0"),
+        "parent_cmdline": None
+        if parent_cmdline is None
+        else parent_cmdline.split("\0"),
         "parent_cmdline_error": cmdline_error,
         "parent_cwd": parent_cwd,
         "parent_files": parent_files,
@@ -509,6 +528,21 @@ def surroundings() -> dict[str, object]:
         ),
         "parent_memory": search_memory(parent, needle),
     }
+
+
+def open_descriptors() -> dict[str, str]:
+    """Describe every file descriptor this process holds.
+
+    Returns:
+        What each descriptor number points at, such as ``pipe:[123]`` or a path.
+    """
+    described: dict[str, str] = {}
+    for name in os.listdir("/proc/self/fd"):
+        try:
+            described[name] = os.readlink(f"/proc/self/fd/{name}")
+        except OSError:
+            continue
+    return described
 
 
 def _owner(pid: int) -> int | None:
@@ -556,6 +590,7 @@ class SpyLearner:
             {
                 "moment": moment,
                 "increment": self.index,
+                "delivered_batches": len(self.delivered_images),
                 "heap_objects": tracked,
                 "closure": cells,
                 "images": found.images,

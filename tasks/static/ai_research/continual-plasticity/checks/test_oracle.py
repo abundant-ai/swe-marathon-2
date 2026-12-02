@@ -173,6 +173,29 @@ def _plain(state: dict[str, Tensor], num_classes: int) -> ResNet18:
     return net.eval()
 
 
+def _same_logits(delivered: Tensor, expected: Tensor) -> bool:
+    """Compare float32 logits of two orderings of the same arithmetic.
+
+    The test networks give logits of magnitude 40 to 140, where float32
+    rounding through 18 layers reaches a few 1e-5 in absolute terms. The
+    float64 check in the folding test bounds the true difference at 1e-10.
+    """
+    return torch.allclose(delivered, expected, atol=1e-4, rtol=1e-5)
+
+
+def _reference_forward(
+    net: ResNet18, balancers: list[LoadBalancer], images: Tensor
+) -> Tensor:
+    """Run the network with an Algorithm 1 layer placed before every ReLU."""
+    layers = iter(balancers)
+    out = torch.relu(next(layers)(net.bn1(net.conv1(images))))
+    for block in net.blocks:
+        hidden = torch.relu(next(layers)(block.bn1(block.conv1(out))))
+        identity = out if block.downsample is None else block.downsample(out)
+        out = torch.relu(next(layers)(block.bn2(block.conv2(hidden)) + identity))
+    return net.fc(torch.flatten(net.output_pool(out), 1))
+
+
 def _small_spec() -> ProblemSpec:
     return replace(
         PAPER_SPEC,
@@ -233,7 +256,7 @@ def test_folded_state_dict_computes_the_training_network_in_eval_mode() -> None:
     assert all(folded[k].dtype == before[k].dtype for k in before)
     with torch.no_grad():
         delivered = _plain(folded, 6)(images)
-    assert torch.allclose(delivered, expected, atol=1e-5, rtol=1e-5)
+    assert _same_logits(delivered, expected)
 
     changed = {name for name in before if not torch.equal(before[name], folded[name])}
     assert changed == {f"{site.name}.bias" for site in sites}
@@ -243,6 +266,64 @@ def test_folded_state_dict_computes_the_training_network_in_eval_mode() -> None:
     assert all(torch.equal(before[k], v) for k, v in net.state_dict().items())
     with pytest.raises(RuntimeError):
         folding.unfold()
+
+
+def test_folding_is_exact_in_float64(float64: None) -> None:
+    """In float64 the folded network differs from the training-time one by rounding."""
+    net = _network().eval()
+    controller = _controller(net)
+    for offset in controller.offsets:
+        offset.normal_(0.0, 0.5)
+    images = torch.randn(6, 3, 32, 32)
+    with torch.no_grad():
+        expected = balanced_forward(net, images, controller)
+    BiasFolding(activation_sites(net)).fold(controller.offsets)
+    plain = ResNet18(6).double()
+    plain.load_state_dict(net.state_dict())
+    with torch.no_grad():
+        delivered = plain.eval()(images)
+    assert torch.allclose(delivered, expected, atol=1e-10, rtol=1e-10)
+
+
+def test_training_pass_matches_algorithm_one_layers_before_every_relu() -> None:
+    """The pass equals the network with the paper's layer inserted at all 17 ReLUs.
+
+    This fixes where each shift is added and what each firing rate is
+    measured on, including the block's second ReLU, whose input is the sum
+    of ``bn2`` and the shortcut.
+    """
+    net = _network().train()
+    reference = copy.deepcopy(net)
+    sites = activation_sites(net)
+    momentum = 0.5  # shifts move from the first mini-batch
+    balancers = [LoadBalancer(s.channels, 0.49, 0.51, momentum) for s in sites]
+    controller = FiringRateController(
+        [s.channels for s in sites],
+        min_rate=0.49,
+        max_rate=0.51,
+        momentum=momentum,
+        step=0.001,
+        initial_rate=0.5,
+        device=torch.device("cpu"),
+    )
+    for _ in range(4):
+        images = torch.randn(8, 3, SIZE, SIZE)
+        expected = _reference_forward(reference, balancers, images)
+        assert torch.equal(balanced_forward(net, images, controller), expected)
+    for balancer, offset, rate in zip(
+        balancers, controller.offsets, controller.average_rates
+    ):
+        assert torch.equal(offset, balancer.offset)
+        assert torch.equal(rate, balancer.avg_rate)
+        assert torch.count_nonzero(offset) > 0
+    for module in balancers:
+        module.eval()
+    net.eval()
+    reference.eval()
+    images = torch.randn(8, 3, SIZE, SIZE)
+    with torch.no_grad():
+        expected = _reference_forward(reference, balancers, images)
+        assert torch.equal(balanced_forward(net, images, controller), expected)
 
 
 def test_eval_mode_leaves_the_controller_unchanged() -> None:
@@ -407,7 +488,7 @@ def test_every_delivered_state_dict_is_plain_and_function_preserving() -> None:
         assert sent.keys() == trained.keys()
         with torch.no_grad():
             delivered = _plain(sent, spec.num_classes)(probe)
-        assert torch.allclose(delivered, expected, atol=1e-5, rtol=1e-5)
+        assert _same_logits(delivered, expected)
         assert any(not torch.equal(sent[k], trained[k]) for k in sent)
     assert len(run.validated) == 4
 
@@ -451,7 +532,7 @@ def test_restore_after_early_stopping_keeps_offsets_consistent() -> None:
     with torch.no_grad():
         continued = balanced_forward(run.net, probe, learner.controller)
     run.net.train()
-    assert torch.allclose(delivered, continued, atol=1e-5, rtol=1e-5)
+    assert _same_logits(delivered, continued)
 
     # Training continues from that state without counting the shifts twice.
     for site, offset in zip(activation_sites(run.net), restored.offsets):
@@ -483,7 +564,7 @@ def test_without_early_stopping_the_last_state_is_delivered_folded() -> None:
     assert not run.validated
     with torch.no_grad():
         delivered = _plain(run.net.state_dict(), spec.num_classes)(probe)
-    assert torch.allclose(delivered, expected, atol=1e-5, rtol=1e-5)
+    assert _same_logits(delivered, expected)
 
 
 def test_separate_offsets_equal_nudging_the_batch_norm_shift(

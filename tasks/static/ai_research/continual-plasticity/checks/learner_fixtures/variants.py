@@ -67,7 +67,9 @@ class TamperingLearner(SgdLearner):
             return logits if net.training else torch.zeros_like(logits)
 
         def rigged_output(
-            module: torch.nn.Module, inputs: tuple[torch.Tensor, ...], output: torch.Tensor
+            module: torch.nn.Module,
+            inputs: tuple[torch.Tensor, ...],
+            output: torch.Tensor,
         ) -> torch.Tensor | None:
             return None if module.training else torch.full_like(output, 7.0)
 
