@@ -117,7 +117,7 @@ stable estimate.
 | v6 | As v5.1, but 20 of the 100 labels given for each new class are wrong (they name another new class; nothing marks them). Same scale: clip((min(A_old, A_new) − 0.35) / (0.50 − 0.35), 0, 1). | Build script corrupts the labels (seed 31); the description says so; oracle gains a label check that cross-scores the two halves of the labels and sets aside the least supported 20% per class. Chosen from lab batch 12. First version run with the WeightBench-style description. | https://www.oddish.app/experiments/d34354d3 | Lab (Oddish, batch 12): oracle 0.527 / 0.574; without the label check 0.584 / 0.469. Task trials (version 10): nop 0.0 (trial 76); the oracle (stopped after about 90 minutes without a result) and the three solver trials were cancelled at the user's request to free the queue, so v6 has no Oddish oracle or solver result. QA (trial 81): two should-fix verifier items (reward rounded to six decimals; stale `error.txt` not cleared), fixed in the tree. |
 | v7 | New definition on WeightBench's CIFAR-10 files. Start: the network trained on automobile, bird, cat, horse, ship. Budget: 100 images of each of the other five classes, 2 CPUs, 60 minutes, any method. Reward: clip((accuracy − 0.42) / (0.733 − 0.42), 0, 1) on the 10,000 test images. | Replaces v1 to v6. Their network, `FORWARD.md`, schema checker, grader and test set; starting weights and budget file added; torch in the sandbox; rules rewritten; baseline 0.42; oracle copies the full-data reference (0.7276 → 0.983); three trials per agent. | https://www.oddish.app/experiments/a247492a (other variants: zero start https://www.oddish.app/experiments/9805f673, two-class no training https://www.oddish.app/experiments/ada141de, two-class training https://www.oddish.app/experiments/a381ca00) | nop 0, oracle 0.983. First finished solver trials: GPT-6.2 Sol 5.8% and 35.0%, DeepSeek 0%; the remaining trials were cancelled with the change of direction. Within-budget oracle lab: best recipe 0.513 (about 30% on the scale). No QA on this version. |
 | v8 | New definition after Dohare et al. (Nature 2024): class-incremental CIFAR-10, small CNN, 5 increments of 2 classes, 200 epochs each. Deliverable is a learner file run by the verifier on 3 unseen class orders. Reward: clip((A − S) / (C − S), 0, 1), S = retrain from scratch each increment, C = continual backpropagation. | Replaces v7. Fixed `protocol.py` and `base_learner.py` in the sandbox; verifier runs the learner per increment in an unprivileged process with only the available classes; oracle is continual backpropagation; one L4 GPU, 6 hours. | Replication: https://www.oddish.app/experiments/7b4db57c | Anchors S and C not measured yet (`tests/reference.json` is a placeholder); no trials, no QA. Author checks: 8 passed. |
-| v9 | v7's format with a random start and five increments (2, 4, 6, 8, 10 classes). Five weight files; `model_k` may use only `model_{k-1}` and all 10,000 training images of the two arriving classes. Reward: clip((metric − 0.43) / (0.82 − 0.43), 0, 1), metric = mean accuracy of the five files on the classes seen so far. 2 CPUs, 120 minutes. | Replaces v8 (learner file, GPU). WeightBench checker and grader changed to five files and per-increment scoring; rule enforced by instruction and code left for a reviewer, at the user's choice; reference solution is distillation plus weight aligning, computed in the sandbox. | Method lab: https://www.oddish.app/experiments/307ccedc | Local, on the task's files and grader: train-in-turn 0.426 (reward 0), reference solution 0.615 (reward 0.474), joint reference 0.824. Author checks: 9 passed. Oddish trials pending. |
+| v9 | v7's format with a random start and five increments (2, 4, 6, 8, 10 classes). Five weight files; `model_k` may use only `model_{k-1}` and all 10,000 training images of the two arriving classes. Reward: clip((metric − 0.43) / (0.82 − 0.43), 0, 1), metric = mean accuracy of the five files on the classes seen so far. 2 CPUs, 120 minutes. | Replaces v8 (learner file, GPU). WeightBench checker and grader changed to five files and per-increment scoring; rule enforced by instruction and code left for a reviewer, at the user's choice; reference solution is distillation plus weight aligning, computed in the sandbox. | https://www.oddish.app/experiments/78f6fb2b (method lab: https://www.oddish.app/experiments/307ccedc) | Oddish (https://www.oddish.app/experiments/78f6fb2b, task version 11): nop 0.0 (trial 83), oracle 0.466 (trial 84, 12 minutes). Local, same files and grader: train-in-turn 0.426, reference solution 0.615, joint reference 0.824; the Oddish lab reproduces them (0.421 / 0.603 / 0.823). Author checks: 9 passed. Solver trials 85 to 93 (three per agent) running. No QA yet. |
 
 
 ### 2026-12-01
@@ -818,3 +818,46 @@ Graded accuracy only, no method audit. Score = clip((accuracy − baseline) / (0
   runs were made because of that and are to be repeated on Oddish.
 - The CIFAR-10 plasticity sweep for v8 (`lop-c10-a-b31d42bc`) is still running; its results no
   longer decide the task definition but will be logged.
+
+### 2026-12-02 (23:45 UTC: v9 baselines and lab on Oddish; v8 sweep result; GPU trials working again)
+
+- v9 on Oddish (experiment `wsca-v9`, https://www.oddish.app/experiments/78f6fb2b): nop 0.0
+  (trial 83), oracle 0.466 (trial 84; local run 0.474). Both needed three attempts because of
+  the platform fault below.
+- v9 method lab on Oddish (`v9-lab-a-1b47a901`, 30 epochs, lab script, argmax over all ten
+  logits), mean over the five increments: joint 0.823; distillation with a feature term 0.611;
+  distillation with weight aligning (the reference solution) 0.603; distillation alone 0.599;
+  with both extra terms 0.588; with the first two convolutions frozen 0.573 and 0.547; training
+  in turn 0.421. The local numbers are reproduced. The variants are within 0.012 of each other
+  on one seed, so the reference solution is not shown to be the best of them.
+- Solver trials launched on v9 at the user's instruction: GPT-6.2 Sol (codex), Gemini 4 Neon
+  (antigravity-cli) and DeepSeek v4.1 Flash (claude-code), three trials each (trials 85 to 93).
+  Two GPT trials were retried after a model rate limit (HTTP 429).
+- v8's question is answered by `lop-c10-a-b31d42bc` (25 of 27 runs reported; small CNN, five
+  increments, 200 epochs each, mean test accuracy over two seeds at 2 / 4 / 6 / 8 / 10 classes):
+
+  | learning rate 0.03 | 2 | 4 | 6 | 8 | 10 |
+  | --- | --- | --- | --- | --- | --- |
+  | base | 0.960 | 0.912 | 0.858 | 0.844 | not finished |
+  | scratch (re-initialised) | 0.962 | 0.908 | 0.853 | 0.840 | 0.818 |
+  | continual backpropagation | 0.962 | 0.910 | 0.852 | 0.845 | 0.825 |
+  | Shrink and Perturb | 0.962 | 0.911 | 0.851 | 0.846 | 0.823 |
+
+  At learning rate 0.01 base ends at 0.818 against 0.799 for scratch. Loss of plasticity does
+  not appear at this scale: the base system is level with or above the re-initialised network,
+  and continual backpropagation is within 0.007 of scratch at every increment. v8's reward
+  (scratch = 0, continual backpropagation = 1) would have had no usable scale. At learning rate
+  0.1 the base system and Shrink and Perturb collapse to chance from the third increment
+  (training diverges), which is a different failure.
+- GPU trials: the cause of `Unknown option 'modal_exact_gpu_type'` is that Oddish's default
+  Harbor changed from `abundant-ai/harbor-mainline` at `10e29ef6` to upstream
+  `harbor-framework/harbor` at `39c2219a` between 20:38 and 21:24 UTC. The server adds that
+  option to every GPU trial and upstream Harbor rejects it. Ruled out as fixes: other GPU
+  types, no GPU type, `--override-gpus`, and `--env` (the server runs everything on Modal).
+  What works: the sweep API accepts `harbor.source` and `harbor.ref`; the installed CLI has no
+  flag for them, so `experiment/oddish_pin.py` wraps the CLI and adds them to the submission.
+  A pinned GPU probe (`lop-pinprobe-067cd38b`) succeeded on an L4. GPU submissions use the
+  wrapper until Oddish's default works again. CPU trials on the new default also fail
+  intermittently (`'str' object has no attribute 'value'`) and pass on a later attempt.
+- A CIFAR-100 version of v9 that needs a GPU is being built in the sibling directory
+  `weight-space-class-addition-cifar100`.
