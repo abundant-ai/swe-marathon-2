@@ -68,12 +68,13 @@ network_mode = "no-network"
 # (20 increments of 3 epochs) on one A100:
 #   time limit per run   = 1.5 x 6 min x 1.10 slack           = 9.9 min
 #   session deadline     = 1.15 x 9.9 min + 15 min grace      = about 26.5 min
-#   supervisor backstop  = deadline + 5 min + self-check      = about 35 min
+#   supervisor backstop  = deadline + 5 min grace             = about 31.5 min
+#   base-learner self-check, once per device                  = at most 15 min
 # Runs proceed one per device and a failed seed does not stop the others, so
-# four seeds on the one device take at most 4 x 35 = 140 minutes, and only if
-# every run hangs until its backstop. Runs that keep the time limit take
-# about 4 x 12 = 48 minutes. Five hours is twice the worst case and six times
-# the expected one. Recompute it once the base learner has been timed in the
+# four seeds on the one device take at most 4 x 31.5 + 15 = 141 minutes, and
+# only if every run hangs until its backstop. Runs that keep the time limit
+# take about 4 x 12 = 48 minutes. Five hours is twice the worst case and six
+# times the expected one. Recompute it once the base learner has been timed in the
 # grader image on this GPU type.
 timeout_sec = 18000
 

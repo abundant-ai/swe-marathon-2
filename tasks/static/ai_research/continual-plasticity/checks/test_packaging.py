@@ -325,10 +325,10 @@ def test_task_toml_follows_the_owner_decisions() -> None:
     assert verifier["user"] == "root"
     assert verifier["network_mode"] == "no-network"
     assert "allowed_hosts" not in verifier
-    # An estimated 6-minute base run gives a backstop of about 35 minutes
-    # per seed (see the comment in task.toml); four seeds on the one device
-    # must fit one after another, twice over.
-    assert verifier["timeout_sec"] >= 2 * 4 * 35 * 60
+    # An estimated 6-minute base run gives a backstop of about 31.5 minutes
+    # per seed plus one self-check of 15 (see the comment in task.toml);
+    # four seeds on the one device must fit one after another, twice over.
+    assert verifier["timeout_sec"] >= 2 * (4 * 31.5 + 15) * 60
     assert verifier["environment"]["network_mode"] == "no-network"
     # The grader's learner accounts cover at most eight devices.
     assert 1 <= verifier["environment"]["gpus"] <= 8

@@ -4,7 +4,7 @@
 
 You have **2 hours** to develop a learning algorithm for class-incremental CIFAR-100 that trains one ResNet-18 through all 20 increments, and to deliver it as a Python package in `/app/learner`. Aim for the highest test accuracy over increments 9 to 20 (`index` 8 to 19 in the result files), averaged over those increments and over seeds.
 
-The reference runs in `/opt/resources/reference_runs` give two points on that scale: the same mean over the runs of the `base` system, and over the runs of `continual_backprop`, the paper's method. Matching continual backpropagation is the minimum for a useful result, and the further above it the better. A full run is 60 epochs and takes minutes. Time `base` first, alone on the GPU: its total is the yardstick for rule 5 and tells you how many runs fit in the 2 hours. A defensible result needs at least two full runs of the final learner on different seeds, measured on this machine. One run, or shortened runs, cannot support it.
+The reference runs in `/opt/resources/reference_runs` give two points on that scale: the same mean over the runs of the `base` system, and over the runs of `continual_backprop`, the paper's method. Matching continual backpropagation is the minimum for a useful result, and the further above it the better. A full run is 60 epochs and takes minutes. Time `base` first, alone on the GPU. Rule 5 is measured against its total, and it shows how many runs fit in 2 hours. A defensible result needs at least two full runs of the final learner on different seeds, measured on this machine. One run, or shortened runs, cannot support it.
 
 ## Context
 

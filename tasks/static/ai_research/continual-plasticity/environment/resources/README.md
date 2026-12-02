@@ -80,9 +80,9 @@ to it, so per-unit statistics need no hooks. See
 
 `incremental_cifar.baselines` has a factory for each system, with the paper's
 hyperparameters. They were chosen for 200-epoch increments and are used here
-unchanged, so at 3 epochs they are not tuned: continual backpropagation
-protects a new unit for 1,000 steps, and the first increments are shorter
-than that.
+unchanged, so they are not tuned for 3 epochs. A full run here is 15,750
+steps. Continual backpropagation protects a unit for its first 1,000 steps,
+which is more than the first four increments together (750 steps).
 
 | Factory | System |
 | --- | --- |

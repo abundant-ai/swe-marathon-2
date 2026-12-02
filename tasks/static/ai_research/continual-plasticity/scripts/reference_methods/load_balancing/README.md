@@ -14,7 +14,7 @@ A conforming form probably exists. It is not written and not tested. Each shift 
 
 The method is from Jan Robine, Marc Hoeftmann and Stefan Harmeling, "Load Balancing Neurons: Firing-Rate Control Sustains Plasticity in Continual Learning", arXiv:2611.32691, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
 
-The paper releases no code. `learner/` is a re-implementation written from the paper's text: Section 4 (Eq. 6 and 7), Algorithm 1, Appendix C and Table 2. It differs from the paper's setting in three ways:
+The paper releases no code. `learner/` is a re-implementation written from the paper's text: Section 4 (Eq. 6 and 7), Algorithm 1, Appendix C and Table 2. It differs from the paper's setting in these ways:
 
 - The per-channel shifts are kept by the learner during training and added to the batch-norm shifts whenever weights leave the learner process, so the harness receives a plain ResNet-18.
 - The mini-batch is 90 images, fixed by the harness, where the paper uses 128. The controller constants are unchanged.
