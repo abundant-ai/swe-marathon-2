@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
-# As in WeightBench: the oracle copies the trained reference weights.
+# Reference solution: continual backpropagation as the submitted learner.
 set -euo pipefail
-cp "$(cd "$(dirname "$0")" && pwd)/model.safetensors" /app/submission/model.safetensors
+cp "$(cd "$(dirname "$0")" && pwd)/learner.py" /app/submission/learner.py

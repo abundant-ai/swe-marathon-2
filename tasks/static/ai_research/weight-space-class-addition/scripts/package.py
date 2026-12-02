@@ -31,7 +31,7 @@ def package(task: Path, out: Path) -> Path:
     Raises:
         FileNotFoundError: The generated private test files are missing; run build_assets.py.
     """
-    private = task / "tests" / "private" / "test-images.u8"
+    private = task / "tests" / "private" / "cifar10_test.npz"
     if not private.exists():
         raise FileNotFoundError(
             f"{private} is missing; run scripts/build_assets.py first"
@@ -39,7 +39,7 @@ def package(task: Path, out: Path) -> Path:
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
-    ignore = shutil.ignore_patterns("__pycache__", ".pytest_cache", "data")
+    ignore = shutil.ignore_patterns("__pycache__", ".pytest_cache")
     for name in RUNTIME:
         src = task / name
         if src.is_dir():

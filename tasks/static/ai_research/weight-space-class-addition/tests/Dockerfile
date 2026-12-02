@@ -1,13 +1,11 @@
-# WeightBench pilot (family d) verifier: CPU, no network. Canonical float64 NumPy forward pass.
-FROM python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df
-ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PYTHONDONTWRITEBYTECODE=1 \
-    OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OPENBLAS_CORETYPE=Haswell \
-    NPY_DISABLE_CPU_FEATURES="AVX512F AVX512CD AVX512_KNL AVX512_KNM AVX512_SKX AVX512_CLX AVX512_CNL AVX512_ICL AVX512_SPR"
-RUN apt-get update && apt-get install -y --no-install-recommends procps iptables \
- && rm -rf /var/lib/apt/lists/*
-RUN pip install numpy==2.2.6 safetensors==0.5.3
-COPY grade.py check_submission.py spec.json /verifier/
-COPY private /verifier/private
-COPY test.sh /tests/test.sh
-RUN chmod -R go-rwx /verifier /tests && chmod 0700 /tests/test.sh && mkdir -p /logs/verifier
+FROM python:3.12-slim-bookworm
+ENV PIP_NO_CACHE_DIR=1 PYTHONDONTWRITEBYTECODE=1
+RUN pip install torch==2.15.0 numpy==2.2.6
+# The protocol is readable by the unprivileged user that runs the submitted learner; the test
+# images, the reference anchors and the grader are root-only.
+COPY protocol.py /opt/protocol/protocol.py
+COPY verify.py reference.json test.sh /tests/
+COPY private /tests/private
+RUN chmod -R a+rX /opt/protocol && chmod -R go-rwx /tests && chmod 0700 /tests/test.sh \
+    && mkdir -p /logs/verifier
 WORKDIR /app

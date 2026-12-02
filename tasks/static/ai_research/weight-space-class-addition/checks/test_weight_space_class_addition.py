@@ -1,14 +1,13 @@
-"""Author-side checks of the shipped assets and the grader.
+"""Author-side checks of the protocol, the learners and the grader.
 
-Need numpy and safetensors, and tests/private/ built by scripts/build_assets.py; tests that
-need them are skipped otherwise. Run from the repository root, for example:
+Need torch and numpy; the end-to-end tests also need the data built by
+scripts/build_assets.py and are skipped without it. Run from the repository root:
 
     python -m pytest tasks/static/ai_research/weight-space-class-addition/checks
 """
 
 import importlib.util
 import json
-import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -16,56 +15,49 @@ from types import ModuleType
 import pytest
 
 TASK = Path(__file__).resolve().parents[1]
-INPUTS = TASK / "environment" / "inputs"
-OLD = [1, 2, 3, 7, 8]
-NEW = [0, 4, 5, 6, 9]
+APP = TASK / "environment" / "app"
+DATA = TASK / "environment" / "data" / "cifar10_train.npz"
 
 
-def test_shared_files_match() -> None:
-    """The solver and the verifier see the same spec and the same schema checker."""
-    for name in ("spec.json", "check_submission.py"):
-        ours = TASK / "tests" / name
-        theirs = INPUTS / name if name == "spec.json" else TASK / "environment" / name
-        assert ours.read_bytes() == theirs.read_bytes(), name
+def load(name: str, path: Path) -> ModuleType:
+    """Import a file as a module under a private name."""
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
-def test_instruction_states_the_shipped_numbers() -> None:
-    """Numbers in the instruction agree with spec.json, the grader and the manifest."""
+def test_protocol_copies_match() -> None:
+    """The verifier runs the same protocol file the candidate is given."""
+    assert (APP / "protocol.py").read_bytes() == (
+        TASK / "tests" / "protocol.py"
+    ).read_bytes()
+
+
+def test_instruction_states_the_protocol_constants() -> None:
+    """Numbers in the instruction agree with protocol.py, the base learner and the grader."""
+    pytest.importorskip("torch")
+    sys.path.insert(0, str(APP))
+    protocol = load("wsca_protocol", APP / "protocol.py")
+    base = load("wsca_base", APP / "base_learner.py")
     text = (TASK / "instruction.md").read_text()
-    spec = json.loads((INPUTS / "spec.json").read_text())
-    manifest = json.loads((TASK / "scripts" / "manifest.json").read_text())
-    grade = (TASK / "tests" / "grade.py").read_text()
-    assert (
-        spec["baseline"] == 0.42
-        and "BASELINE = 0.42" in grade
-        and "TOP = 0.733" in grade
+    verify = (TASK / "tests" / "verify.py").read_text()
+    assert (protocol.INCREMENTS, protocol.CLASSES_PER_INCREMENT) == (5, 2)
+    assert (protocol.EPOCHS, protocol.BATCH, protocol.VALIDATION_PER_CLASS) == (
+        200,
+        90,
+        500,
     )
-    assert "reward = clip((accuracy - 0.42) / (0.733 - 0.42), 0, 1)" in text
-    assert str(manifest["start"]["accuracy"]) in text
-    assert [int(c) for c in manifest["old_classes"]] == OLD
-    for name in manifest["old_classes"].values():
-        assert name in text.split("## The network")[0]
-    assert "3600 seconds" in text and "60 minutes" in text
-
-
-def test_budget_holds_only_new_classes() -> None:
-    """The training budget is 100 images of each new class and nothing of the old ones."""
-    np = pytest.importorskip("numpy")
-    d = np.load(INPUTS / "new_classes.npz")
-    assert d["images"].shape == (500, 3, 32, 32) and d["images"].dtype == np.uint8
-    assert np.bincount(d["labels"], minlength=10).tolist() == [
-        100 if c in NEW else 0 for c in range(10)
-    ]
-
-
-def test_start_weights_know_only_old_classes() -> None:
-    """The rows of the last layer for the new classes are zero in the starting weights."""
-    pytest.importorskip("safetensors")
-    from safetensors.numpy import load_file
-
-    w = load_file(str(INPUTS / "start.safetensors"))
-    assert not w["fc2.weight"][NEW].any() and not w["fc2.bias"][NEW].any()
-    assert all(w["fc2.weight"][c].any() for c in OLD)
+    assert (
+        "200 epochs" in text
+        and "mini-batches of 90" in text
+        and "500 images per class" in text
+    )
+    assert base.LR == 0.03 and "starts at 0.03" in text
+    assert "INCREMENT_TIMEOUT_SEC = 1500" in verify and "within 25 minutes" in text
+    assert "MAX_LEARNER_BYTES = 1_000_000" in verify and "1,000,000 bytes" in text
+    assert "SEEDS = (101, 102, 103)" in verify and "three class orders" in text
+    assert "reward = clip((A - S) / (C - S), 0, 1)" in text
 
 
 def test_dockerfiles_do_not_copy_author_material() -> None:
@@ -81,97 +73,88 @@ def test_dockerfiles_do_not_copy_author_material() -> None:
             "common",
         ):
             assert banned not in text, (name, banned)
-    assert "private" not in (TASK / "environment" / "Dockerfile").read_text()
+    agent = (TASK / "environment" / "Dockerfile").read_text()
+    assert "cifar10_test" not in agent and "reference" not in agent
 
 
-@pytest.fixture(scope="module")
-def grade() -> ModuleType:
-    """Import tests/grade.py pointed at the locally built private test files."""
-    pytest.importorskip("safetensors")
-    private = TASK / "tests" / "private"
-    if not (private / "test-images.u8").exists():
-        pytest.skip("tests/private is generated by scripts/build_assets.py")
-    sys.path.insert(0, str(TASK / "tests"))
-    spec = importlib.util.spec_from_file_location(
-        "wsca_grade", TASK / "tests" / "grade.py"
+def test_reward_formula_and_reference_guards(tmp_path: Path) -> None:
+    """Scratch level scores 0, the reference level 1; unusable anchors are grader faults."""
+    pytest.importorskip("torch")
+    import os
+
+    os.environ["WSCA_PROTOCOL_DIR"] = str(APP)
+    verify = load("wsca_verify", TASK / "tests" / "verify.py")
+    assert verify.reward_from(0.50, 0.50, 0.60) == 0.0
+    assert verify.reward_from(0.45, 0.50, 0.60) == 0.0
+    assert verify.reward_from(0.55, 0.50, 0.60) == pytest.approx(0.5)
+    assert verify.reward_from(0.70, 0.50, 0.60) == 1.0
+    ref = tmp_path / "reference.json"
+    rows = {"101": [0.5] * 5}
+    ref.write_text(
+        json.dumps({"epochs": 200, "scratch": rows, "continual_backprop": rows})
     )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    module.PRIVATE = private
-    return module
-
-
-def reward(grade: ModuleType, accuracy: float) -> float:
-    """The grader's normalisation of an accuracy, as in its main()."""
-    return min(
-        1.0, max(0.0, (accuracy - grade.BASELINE) / (grade.TOP - grade.BASELINE))
+    with pytest.raises(verify.EvaluationError):
+        verify.read_reference(ref, (101,), 200)
+    better = {"101": [0.6] * 5}
+    ref.write_text(
+        json.dumps({"epochs": 200, "scratch": rows, "continual_backprop": better})
     )
+    assert verify.read_reference(ref, (101,), 200) == pytest.approx((0.5, 0.6))
+    with pytest.raises(verify.EvaluationError):
+        verify.read_reference(ref, (101,), 100)
+    with pytest.raises(verify.EvaluationError):
+        verify.read_reference(ref, (999,), 200)
+    with pytest.raises(verify.EvaluationError):
+        verify.read_reference(tmp_path / "absent.json", (101,), 200)
 
 
-def test_start_weights_score_zero(grade: ModuleType) -> None:
-    """Submitting the starting weights unchanged is below the baseline."""
-    from safetensors.numpy import load_file
-
-    result = grade.evaluate(load_file(str(INPUTS / "start.safetensors")))
-    assert result["metric"] == 0.414
-    assert [result["correct_per_class"][c] for c in OLD] == [919, 769, 731, 810, 890]
-    assert reward(grade, result["metric"]) == 0.0
-
-
-def test_reference_scores_near_one(grade: ModuleType) -> None:
-    """The copied reference lands just under the published top anchor."""
-    from safetensors.numpy import load_file
-
-    result = grade.evaluate(load_file(str(TASK / "solution" / "model.safetensors")))
-    assert result["metric"] == 0.7276
-    assert reward(grade, result["metric"]) == pytest.approx(0.983, abs=0.001)
-
-
-def test_forgetting_the_old_classes_is_capped(grade: ModuleType) -> None:
-    """All new images right and all old images wrong is worth about a quarter of the scale."""
-    assert reward(grade, 0.5) == pytest.approx(0.2556, abs=0.001)
-    assert reward(grade, 0.42) == 0.0 and reward(grade, 0.733) == 1.0
-
-
-def test_schema_checker_rejects_bad_files(tmp_path: Path) -> None:
-    """Missing, symlinked, mis-shaped and non-finite files are invalid; the start file is valid."""
+def test_validation_split_does_not_depend_on_other_classes(tmp_path: Path) -> None:
+    """A file holding only some classes gives those classes the same split as the full file."""
     np = pytest.importorskip("numpy")
-    pytest.importorskip("safetensors")
-    from safetensors.numpy import load_file, save_file
-
-    sys.path.insert(0, str(TASK / "tests"))
-    import check_submission
-
-    spec = INPUTS / "spec.json"
-    assert check_submission.check(INPUTS / "start.safetensors", spec)["valid"]
-    assert not check_submission.check(tmp_path / "absent.safetensors", spec)["valid"]
-    link = tmp_path / "link.safetensors"
-    link.symlink_to(INPUTS / "start.safetensors")
-    assert not check_submission.check(link, spec)["valid"]
-    w = load_file(str(INPUTS / "start.safetensors"))
-    for name, change in {
-        "nan": {"fc2.bias": np.full(10, np.nan, np.float32)},
-        "wide": {"fc1.weight": np.zeros((128, 64), np.float32)},
-        "double": {"fc2.bias": np.zeros(10, np.float64)},
-        "extra": {"fc3.weight": np.zeros(1, np.float32)},
-    }.items():
-        path = tmp_path / f"{name}.safetensors"
-        save_file({**w, **change}, str(path))
-        assert not check_submission.check(path, spec)["valid"], name
+    torch = pytest.importorskip("torch")
+    protocol = load("wsca_protocol2", APP / "protocol.py")
+    protocol.VALIDATION_PER_CLASS = 5
+    rng = np.random.default_rng(0)
+    images = rng.integers(0, 255, (200, 32, 32, 3), dtype=np.uint8)
+    labels = np.repeat(np.arange(10), 20)
+    full, part = tmp_path / "full.npz", tmp_path / "part.npz"
+    np.savez(full, images=images, labels=labels)
+    keep = np.isin(labels, [3, 7])
+    np.savez(part, images=images[keep], labels=labels[keep])
+    a, b = (
+        protocol.load_split(str(full), 9, "cpu"),
+        protocol.load_split(str(part), 9, "cpu"),
+    )
+    sel = torch.isin(a["val_y"], torch.tensor([3, 7]))
+    assert torch.equal(a["val_x"][sel], b["val_x"]) and torch.equal(
+        a["val_y"][sel], b["val_y"]
+    )
 
 
-def test_private_files_have_the_pinned_hashes() -> None:
-    """The locally built test files are the ones the grader pins."""
-    private = TASK / "tests" / "private"
-    if not (private / "test-images.u8").exists():
-        pytest.skip("tests/private is generated by scripts/build_assets.py")
-    out = subprocess.run(
-        ["sha256sum", "test-images.u8", "test-labels.u8"],
-        cwd=private,
-        capture_output=True,
-        check=True,
-        text=True,
-    ).stdout
-    grade_text = (TASK / "tests" / "grade.py").read_text()
-    for line in out.splitlines():
-        assert line.split()[0] in grade_text
+@pytest.mark.parametrize(
+    "learner",
+    [
+        "environment/app/base_learner.py",
+        "solution/learner.py",
+        "scripts/reference_learners/scratch_learner.py",
+    ],
+)
+def test_learners_run_through_the_protocol(learner: str, tmp_path: Path) -> None:
+    """Each shipped learner completes two increments of one epoch and saves loadable weights."""
+    torch = pytest.importorskip("torch")
+    np = pytest.importorskip("numpy")
+    if not DATA.exists():
+        pytest.skip("environment/data is generated by scripts/build_assets.py")
+    sys.path.insert(0, str(APP))
+    protocol = load("wsca_protocol3", APP / "protocol.py")
+    protocol.VALIDATION_PER_CLASS = 50
+    d = np.load(DATA)
+    small = tmp_path / "small.npz"
+    np.savez(small, images=d["images"][::10], labels=d["labels"][::10])
+    for k in (1, 2):
+        row = protocol.run_increment(
+            str(TASK / learner), 5, tmp_path / "run", k, 1, str(small), "cpu"
+        )
+        assert 0.0 <= row["validation_accuracy"] <= 1.0
+        state = torch.load(tmp_path / "run" / f"increment_{k}.pt", weights_only=True)
+        protocol.Net().load_state_dict(state, strict=True)

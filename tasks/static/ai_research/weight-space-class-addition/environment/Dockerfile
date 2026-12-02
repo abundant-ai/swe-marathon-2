@@ -1,11 +1,8 @@
-# WeightBench pilot (family d): the writer's sandbox. Python with numpy and safetensors, the task's inputs and a
-# schema checker. PyTorch (CPU), the starting weights and 500 training images of the new classes; no other data. iptables is preinstalled for BenchFlow's no-network guard.
-FROM python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df
-ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=2
-RUN apt-get update && apt-get install -y --no-install-recommends procps iptables && rm -rf /var/lib/apt/lists/*
-RUN pip install numpy==2.2.6 safetensors==0.5.3
-RUN pip install --extra-index-url https://download.pytorch.org/whl/cpu torch==2.15.0+cpu
-COPY inputs /app/inputs
-COPY check_submission.py /app/tools/check_submission.py
-RUN chmod -R a+rX,a-w /app/inputs /app/tools && mkdir -p /app/submission /app/work && chmod 0777 /app/submission /app/work
+FROM python:3.12-slim-bookworm
+ENV PIP_NO_CACHE_DIR=1 PYTHONDONTWRITEBYTECODE=1
+RUN pip install torch==2.15.0 numpy==2.2.6
+COPY app/ /app/
+COPY data/cifar10_train.npz /app/data/cifar10_train.npz
+RUN chmod -R a+rX,a-w /app/protocol.py /app/base_learner.py /app/data \
+    && mkdir -p /app/submission /app/work && chmod 0777 /app/submission /app/work
 WORKDIR /app
