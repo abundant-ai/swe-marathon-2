@@ -297,7 +297,7 @@ v4.3 `5dcd3f80`.
 
 Solver rewards across versions (GPT-6.2 Sol / Gemini 4 Neon / DeepSeek v4.1 Flash; oracle in
 brackets): v2 1.0 / 1.0 / 0.0 [1.0]; v3 0.95 / 0.83 / 0.0 [0.88]; v4 0.32 / pending / pending
-[1.0]; v5 pending [1.0 on the first run].
+[1.0]; v5 pending [1.0 in two runs].
 
 | Version | Task Definition | Key Changes | Experiment Link | QA Results |
 | --- | --- | --- | --- | --- |
@@ -309,7 +309,7 @@ brackets): v2 1.0 / 1.0 / 0.0 [1.0]; v3 0.95 / 0.83 / 0.0 [0.88]; v4 0.32 / pend
 | v4.1 | As v4. | Six findings of the Oddish pre-trial QA on v4 fixed: brief states that every point between 50% and 65% counts the same, the 2,000,000-byte cap, that accuracy is pooled per group and not per category, and that the timer counts from machine start; agent timeout equals the stated 3 hours; the verifier raises an evaluation error on storage faults (new check, 12 passed). | https://www.oddish.app/experiments/abb530fd | nop 0.0 (trial 47); oracle 1.0 twice (0.745 / 0.669, trials 48 and 49). With the three v4 oracle runs that is five of five at 1.0, all within 0.002. QA on this version (trial 51): two findings, fixed in v4.2. Solver trials not repeated; see v4. |
 | v4.2 | As v4. | Two findings of the QA on v4.1 fixed: `timer.sh` no longer falls back to a clock started at first use (it reports that the time is unavailable), and both build allowlists include `download-r2.pytorch.org`, where the pinned PyTorch wheel is served. | https://www.oddish.app/experiments/26e96438 | nop 0.0 (trial 53); oracle 1.0 (0.745 / 0.669, trial 54); GPT-6.2 Sol PENDING_V42_SOL. QA on this version (trial 56): one should-fix wording item, fixed in v4.3. |
 | v4.3 | As v4. | Brief says "a regular file, not a symbolic link" (QA on v4.2). No other change; not resubmitted on its own. | none (carried into v5) | Not run separately. |
-| v5 | As v4.3, but only 100 photographs per new category are labelled; the other 34,300 are unlabelled photographs of the same seven categories (label −1). Reward: clip((min(A_old, A_new) − 0.35) / (0.50 − 0.35), 0, 1). | `labels` hides all but 100 per class (seed 21); brief explains it; oracle gains a labelling stage (supervised start, relabel, consistency training) and finds the stand-in balance on the true labels. Chosen from lab batches 9 to 11. | https://www.oddish.app/experiments/a1bdbaf6 | First run with a provisional 30% to 45% scale: nop 0.0 (trial 60), oracle 1.0 with 0.521 / 0.623 in 60 min (trial 61). Final scale 35% to 50% resubmitted as task version 9 with nop, oracle and three solver pairs: PENDING_V5. |
+| v5 | As v4.3, but only 100 photographs per new category are labelled; the other 34,300 are unlabelled photographs of the same seven categories (label −1). Reward: clip((min(A_old, A_new) − 0.35) / (0.50 − 0.35), 0, 1). | `labels` hides all but 100 per class (seed 21); brief explains it; oracle gains a labelling stage (supervised start, relabel, consistency training) and finds the stand-in balance on the true labels. Chosen from lab batches 9 to 11. | https://www.oddish.app/experiments/a1bdbaf6 | First run with a provisional 30% to 45% scale: nop 0.0 (trial 60), oracle 1.0 with 0.521 / 0.623 in 60 min (trial 61). Final scale 35% to 50% (task version 9): nop 0.0 (trial 63), oracle 1.0 again with 0.521 / 0.623 (trial 64, 64 min). Solver trials PENDING_V5_SOLVERS. |
 
 
 ### 2026-12-01
@@ -552,4 +552,8 @@ on Oddish's machines to within 0.002; the 0.019 margin over the target held in a
   one loop in `solution/oracle.py` was rewritten for the linter with no change in behaviour.
 - Open: v4 Gemini and DeepSeek trials and the v4.2 GPT trial had not reported when this was
   written; `harbor check` and task ratings were never run in this session.
+- v5 at its final scale (task version 9): nop 0.0, oracle 1.0 with A_old 0.521, A_new 0.623,
+  identical to the first run. The three solver trials started at 07:54 UTC. Several solver
+  trials of v4, v4.2 and v5 were restarted by Oddish after worker stalls (attempt counts 2 and
+  3), which is why v4 Gemini and DeepSeek results arrive hours after the GPT one.
 
