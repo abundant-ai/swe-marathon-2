@@ -58,7 +58,8 @@ class Learner(Protocol):
     one ``train_step`` per mini-batch and ``end_epoch``; then ``end_increment``.
     The result of an increment is the network's ``state_dict()`` when
     ``end_increment`` returns: accuracy is measured by loading it into a
-    newly built network in evaluation mode.
+    newly built network in evaluation mode. A validation request is measured
+    the same way, from the ``state_dict()`` at the moment of the call.
     """
 
     def setup(self, net: torch.nn.Module, context: RunContext) -> None:
@@ -66,7 +67,10 @@ class Learner(Protocol):
 
         Args:
             net: The run's ResNet-18, holding the initial weights. Change its
-                parameters and buffers in place; keep its modules.
+                parameters and buffers in place. You may add to or replace
+                its modules while training, but its ``state_dict()`` must
+                have the plain network's entries whenever the harness reads
+                it.
             context: Constants, seed, device and the validation callback.
         """
         ...

@@ -35,11 +35,46 @@ VALIDATED = b"VALR"
 STATE = b"STAT"
 FAILED = b"FAIL"
 
+THREADS_ENV = "INCREMENTAL_CIFAR_THREADS"
+DEFAULT_THREADS = 4
+
 Layout = tuple[tuple[str, tuple[int, ...], str], ...]
 
 
 class ProtocolError(Exception):
     """The peer closed the channel, sent a malformed message or ran out of time."""
+
+
+def limit_threads() -> None:
+    """Give this process a fixed number of CPU compute threads.
+
+    PyTorch otherwise starts one thread per core in every process, so the
+    speed of a run would depend on how many other runs share the machine.
+    Both the session and the learner process call this when they start.
+
+    The count is ``INCREMENTAL_CIFAR_THREADS`` when that variable is set.
+    Otherwise a set ``OMP_NUM_THREADS`` is left in charge, and without
+    either the count is four, or the number of usable cores when that is
+    smaller. A learner may still call ``torch.set_num_threads`` itself.
+
+    Raises:
+        ValueError: ``INCREMENTAL_CIFAR_THREADS`` is not a positive integer.
+    """
+    override = os.environ.get(THREADS_ENV)
+    if override is not None:
+        count = int(override)
+        if count < 1:
+            raise ValueError(f"{THREADS_ENV} must be at least 1, got {override!r}")
+    elif os.environ.get("OMP_NUM_THREADS"):
+        return
+    else:
+        usable = (
+            len(os.sched_getaffinity(0))
+            if hasattr(os, "sched_getaffinity")
+            else os.cpu_count() or 1
+        )
+        count = min(DEFAULT_THREADS, usable)
+    torch.set_num_threads(count)
 
 
 def state_layout(num_classes: int) -> Layout:
@@ -168,6 +203,8 @@ def unpack_batch(payload: bytes) -> tuple[Tensor, Tensor]:
     Raises:
         ValueError: The payload length does not match its batch size.
     """
+    if len(payload) < 8:
+        raise ValueError("mini-batch payload has the wrong length")
     (batch,) = struct.unpack_from(">Q", payload)
     pixels = batch * 3 * 32 * 32 * 4
     if len(payload) != 8 + pixels + batch * 8:
@@ -214,22 +251,43 @@ def decode(payload: bytes) -> dict[str, object]:
     return record
 
 
-def send(fd: int, kind: bytes, payload: bytes = b"") -> None:
+def send(
+    fd: int, kind: bytes, payload: bytes = b"", deadline: float | None = None
+) -> None:
     """Write one message to a pipe.
+
+    Without a deadline the write waits for the reader as long as it takes.
+    With one, the pipe is polled for room before every write, and each write
+    is small enough not to wait: at most ``select.PIPE_BUF`` bytes on a
+    blocking descriptor, and whatever fits on a non-blocking one.
 
     Args:
         fd: Writable file descriptor.
         kind: Four-byte message kind.
         payload: Message body.
+        deadline: ``time.monotonic()`` value after which writing fails;
+            ``None`` waits indefinitely.
 
     Raises:
-        ProtocolError: The peer closed the pipe.
+        ProtocolError: The peer closed the pipe, or the deadline passed
+            before the whole message was written.
     """
     view = memoryview(HEADER.pack(kind, len(payload)) + payload)
     try:
+        if deadline is None:
+            while view:
+                view = view[os.write(fd, view) :]
+            return
+        chunk = select.PIPE_BUF if os.get_blocking(fd) else len(view)
         while view:
-            view = view[os.write(fd, view) :]
-    except (BrokenPipeError, OSError) as error:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not select.select([], [fd], [], remaining)[1]:
+                raise ProtocolError("timed out waiting for the other process")
+            try:
+                view = view[os.write(fd, view[:chunk]) :]
+            except BlockingIOError:
+                continue
+    except OSError as error:
         raise ProtocolError("the other process closed the channel") from error
 
 

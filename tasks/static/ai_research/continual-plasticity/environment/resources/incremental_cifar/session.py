@@ -100,8 +100,9 @@ def derived_seed(seed: int, purpose: str) -> int:
         purpose: A short label such as ``"stream"`` or ``"learner"``.
 
     Returns:
-        A non-negative integer that differs between purposes and cannot be
-        turned back into the run's seed.
+        A non-negative integer that differs between purposes. It is a hash of
+        the run's seed, not a secret: whoever can try every candidate seed
+        can find the one it came from.
     """
     digest = hashlib.sha256(f"incremental_cifar:{seed}:{purpose}".encode()).digest()
     return int.from_bytes(digest[:8], "big") >> 1
@@ -191,6 +192,7 @@ class _Channel:
             start_new_session=True,
         )
         self.write_fd = self.process.stdin.fileno()
+        os.set_blocking(self.write_fd, False)
         self.read_fd = self.process.stdout.fileno()
         self.layout = layout
         self.state_size = protocol.layout_size(layout)
@@ -205,10 +207,11 @@ class _Channel:
             payload: Message body.
 
         Raises:
-            LearnerError: The process is gone.
+            LearnerError: The process is gone, or it did not read the message
+                before the deadline.
         """
         try:
-            protocol.send(self.write_fd, kind, payload)
+            protocol.send(self.write_fd, kind, payload, self.deadline)
         except protocol.ProtocolError as error:
             raise LearnerError(self._describe(str(error))) from error
 
@@ -221,9 +224,15 @@ class _Channel:
         Returns:
             The payload of the expected reply.
 
+        A validation request carries bytes chosen by the learner process.
+        Whatever goes wrong while they are decoded and measured is the
+        learner's failure, except ``RuntimeError`` and ``MemoryError``, which
+        is how a device or the machine reports its own trouble.
+
         Raises:
             LearnerError: The process failed, timed out, or sent something
-                else, including an unusable state dict.
+                else, including an unusable state dict or a validation
+                request that cannot be answered.
         """
         limits = {
             expected: self.state_size if expected == protocol.STATE else 0,
@@ -242,8 +251,16 @@ class _Channel:
                 )
             if kind == expected:
                 return payload
-            reply = protocol.encode({"accuracy": self.validate(self.state(payload))})
-            self.send(protocol.VALIDATED, reply)
+            state = self.state(payload)
+            try:
+                value = self.validate(state)
+            except (LearnerError, RuntimeError, MemoryError):
+                raise
+            except Exception as error:
+                raise LearnerError(
+                    f"the validation request could not be answered: {error!r}"
+                ) from error
+            self.send(protocol.VALIDATED, protocol.encode({"accuracy": value}))
 
     def state(self, payload: bytes) -> dict[str, Tensor]:
         """Decode a state dict received from the learner process.
@@ -259,7 +276,9 @@ class _Channel:
         """
         try:
             return protocol.unpack_state(payload, self.layout)
-        except ValueError as error:
+        except MemoryError:
+            raise
+        except Exception as error:
             raise LearnerError(
                 f"the learner returned unusable weights: {error}"
             ) from error
@@ -310,6 +329,13 @@ def run(
     training stream, each through its own derived seed, so the stream is the
     same on every machine and for every learner.
 
+    The calling process's CPU thread count is fixed first, and the learner
+    process fixes its own; see :func:`incremental_cifar.protocol.limit_threads`.
+
+    Only what the learner process causes is a ``LearnerError``. A fault of
+    the session's own side, such as a device running out of memory while
+    accuracy is measured, propagates as whatever it is.
+
     Args:
         learner: How to start the learner process.
         arrays: The image set. Empty test arrays skip test accuracy.
@@ -326,12 +352,14 @@ def run(
         The class order and one record per completed increment.
 
     Raises:
-        LearnerError: The learner process failed, exceeded the time limit or
-            returned unusable weights.
+        LearnerError: The learner process failed, exceeded the time limit,
+            returned unusable weights or asked for validation before the
+            first increment.
         ValueError: ``max_increments`` is not positive.
     """
     if max_increments is not None and max_increments < 1:
         raise ValueError("max_increments must be at least 1")
+    protocol.limit_threads()
     order = data.class_order(seed, spec.num_classes)
     train_index, validation_index = data.split_train_validation(
         arrays.train_labels, spec
@@ -349,6 +377,8 @@ def run(
     current: dict[str, object] = {}
 
     def validation_accuracy(state: dict[str, Tensor]) -> float:
+        if not current:
+            raise LearnerError("validation was requested before the first increment")
         measured.load_state_dict(state)
         value = accuracy(
             measured, current["validation"], current["class_ids"], spec.eval_batch_size

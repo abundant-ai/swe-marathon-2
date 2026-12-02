@@ -47,6 +47,9 @@ def load_factory(reference: str) -> Callable[[], Learner]:
 def serve(read_fd: int, write_fd: int) -> None:
     """Run one learner until the session closes the channel.
 
+    The process's CPU thread count is fixed first; see
+    :func:`incremental_cifar.protocol.limit_threads`.
+
     Args:
         read_fd: Descriptor carrying the session's messages.
         write_fd: Descriptor for replies.
@@ -55,6 +58,7 @@ def serve(read_fd: int, write_fd: int) -> None:
         protocol.ProtocolError: The session closed the channel or sent an
             unexpected message.
     """
+    protocol.limit_threads()
     _, payload = protocol.receive(read_fd, {protocol.SETUP: protocol.JSON_LIMIT})
     setup = protocol.decode(payload)
     spec = ProblemSpec(

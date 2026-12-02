@@ -2,7 +2,9 @@
 
 import argparse
 import json
+import signal
 import sys
+import threading
 from dataclasses import replace
 from pathlib import Path
 
@@ -24,6 +26,11 @@ def run_command(args: argparse.Namespace) -> int:
 
     Returns:
         Zero on success, one when the learner failed.
+
+    Raises:
+        SystemExit: The command was told to terminate. The learner process
+            and everything it started are stopped first, as they are after
+            an interrupt from the keyboard.
     """
     spec = PAPER_SPEC
     if args.epochs_per_increment is not None:
@@ -64,6 +71,14 @@ def run_command(args: argparse.Namespace) -> int:
                 args.save_weights / f"increment{record.index:02d}.npz", **arrays_by_name
             )
 
+    def terminate(number: int, frame: object) -> None:
+        raise SystemExit(128 + number)
+
+    # The session stops the learner's process group on its way out, so a
+    # termination request has to unwind the session and not end the process
+    # where it stands.
+    in_main_thread = threading.current_thread() is threading.main_thread()
+    previous = signal.signal(signal.SIGTERM, terminate) if in_main_thread else None
     try:
         session.run(
             learner,
@@ -78,6 +93,9 @@ def run_command(args: argparse.Namespace) -> int:
     except session.LearnerError as error:
         print(f"run stopped: {error}", file=sys.stderr)
         return 1
+    finally:
+        if in_main_thread:
+            signal.signal(signal.SIGTERM, previous)
     return 0
 
 
