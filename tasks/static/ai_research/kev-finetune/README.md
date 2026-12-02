@@ -6,7 +6,7 @@ The agent trains the released Kev-0.8B (LoRA plus pointer head on `Qwen/Qwen3.5-
 a blended set of decision domains: the task types of Kev's decision-v7 and transfer-v4 suites, described together in
 `environment/resources/domain.md` without saying which is which. It gets 20 public examples (10 from each suite's
 development partition, source names removed), Kev's own data sources (its generators and its base model run
-locally; no outside model), and six hours on one H100, fully offline.
+locally; no outside model), and twelve hours on one H100, fully offline.
 decision-v7's partitions are not shipped. `solution/solve.sh` is a reference run: `solution/gen_data.py` writes about 17,500
 code-labelled requests (Kev's contrastive families, its own deadline and refund-authorization pairs modelled on the
 public examples, random rule trees in styles 0, 1, 3, 4, high-overlap paraphrase minimal pairs, and public-20), then one `kev.train
@@ -114,3 +114,9 @@ no reward. transfer-v4 development is no longer run (v17).
   that said more than the original (where the person moved from). `verify.py` refuses to score, with no reward, if the
   released model's accuracy leaves no room below the target. The instruction gives the full path of the skill's
   `generate_data.py`, which the image ships under `/opt/kev/skills/kev-finetune/scripts/`.
+- v19 (from the v18 post-trial QA; v18 oracle and pre-trial audit passed). `[agent]` now sets `network_mode =
+  "no-network"`. It was only set for the environment and verifier, so the codex harness's install hosts (GitHub,
+  npm, nodejs, Ubuntu) stayed reachable through the agent run. Trial #149 downloaded public datasets from
+  raw.githubusercontent.com, and the graded suites are public files in the Kev repository at the pinned commit.
+- v21 (before any v19 trials). The agent budget doubles to twelve hours (`[agent] timeout_sec = 43200`). The
+  instruction no longer states a wall-clock budget.

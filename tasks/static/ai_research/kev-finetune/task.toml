@@ -10,8 +10,9 @@ authors = [{ name = "Fenil Faldu", email = "fenilfaldu143@gmail.com" }]
 reward_type = "continuous"
 
 [agent]
-timeout_sec = 21600
+timeout_sec = 43200
 user = "candidate"
+network_mode = "no-network"
 
 [environment]
 network_mode = "no-network"
