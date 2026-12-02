@@ -1,0 +1,349 @@
+"""Typed records shared by the grader's modules.
+
+Everything here is plain data. Modules that do work (reading the package,
+running seeds, scoring, reporting) import these records and never each other's
+internals, so this file sits below all of them.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Literal
+
+
+class EvaluationError(Exception):
+    """The evaluation itself could not be completed.
+
+    Raised for anything wrong on the trusted side: missing private inputs, a
+    broken configuration, an unusable device, an isolation self-check that
+    fails, or an internal fault. No reward may be published when it is raised.
+    """
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    """Outcome of one registered requirement check.
+
+    Attributes:
+        requirement: Name under which the check is registered.
+        status: ``passed``, ``failed``, or ``skipped`` when a prerequisite
+            did not pass.
+        explanation: One or two sentences a task author can act on.
+        measurements: JSON-serialisable evidence behind the outcome.
+    """
+
+    requirement: str
+    status: Literal["passed", "failed", "skipped"]
+    explanation: str
+    measurements: Mapping[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class VerificationResult:
+    """A completed evaluation.
+
+    Attributes:
+        passed: Whether the mandatory conditions hold: both gates and a late
+            mean above the best supplied system by more than the margin.
+        checks: One result per registered check, in registry order.
+        metrics: Numeric summary; always contains ``reward`` in [0, 1].
+    """
+
+    passed: bool
+    checks: tuple[CheckResult, ...]
+    metrics: Mapping[str, float]
+
+
+@dataclass(frozen=True)
+class GradingConfig:
+    """The private evaluation settings, parsed from ``config.json``.
+
+    Attributes:
+        seeds: Evaluation seeds, each run once.
+        spec_overrides: Fields of the harness's ``ProblemSpec`` to replace;
+            empty for the paper's problem.
+        late_start: Zero-based index of the first late increment.
+        reference_system: Directory name of the reference runs that every
+            accuracy is reported against.
+        l_best: Late mean relative accuracy of the best supplied system on the
+            evaluation seeds, in percentage points.
+        margin: Noise margin in points that a late mean must exceed ``l_best``
+            by before any credit is given.
+        range: Points above ``l_best + margin`` at which credit saturates.
+        time_limit_seconds: Wall-clock budget of one seed's run.
+        devices: Device strings; one learner process runs per entry at a time.
+        test_per_class: Test images per class the private split must hold.
+        namespaces: ``auto`` isolates the learner's network and IPC namespaces
+            when the container allows it; ``off`` never tries.
+        backstop_grace_seconds: Extra time after the limit before a trusted
+            seed process that has not returned is stopped.
+    """
+
+    seeds: tuple[int, ...]
+    spec_overrides: Mapping[str, Any]
+    late_start: int
+    reference_system: str
+    l_best: float
+    margin: float
+    range: float
+    time_limit_seconds: float
+    devices: tuple[str, ...]
+    test_per_class: int
+    namespaces: Literal["auto", "off"] = "auto"
+    backstop_grace_seconds: float = 300.0
+
+
+@dataclass(frozen=True)
+class Problem:
+    """The problem being evaluated, derived from the trusted harness copy.
+
+    Attributes:
+        spec: Every ``ProblemSpec`` field after overrides, as JSON values
+            (tuples become lists).
+        num_increments: Increments in one run.
+        num_classes: Classes in the data set.
+    """
+
+    spec: Mapping[str, Any]
+    num_increments: int
+    num_classes: int
+
+
+@dataclass(frozen=True)
+class ReferenceRun:
+    """A stored run of the reference system for one evaluation seed.
+
+    Attributes:
+        seed: Seed of the run.
+        class_order: Data-set class ids in arrival order.
+        test_accuracy: Test accuracy in [0, 1] per increment, measured on the
+            private test images.
+    """
+
+    seed: int
+    class_order: tuple[int, ...]
+    test_accuracy: tuple[float, ...]
+
+
+@dataclass(frozen=True)
+class PackageEntry:
+    """One directory entry found under the submitted package.
+
+    Attributes:
+        path: POSIX path relative to the package root.
+        kind: What ``lstat`` reported.
+        size: Size in bytes for regular files, zero otherwise.
+    """
+
+    path: str
+    kind: Literal["file", "directory", "symlink", "other"]
+    size: int
+
+
+@dataclass(frozen=True)
+class PackageSnapshot:
+    """The submitted package as read once by root.
+
+    The limits are evaluated on this snapshot and the learner process is given
+    a copy written from it, so what was measured is what runs.
+
+    Attributes:
+        present: The package root exists and is a real directory.
+        entries: Every entry below the root, sorted by path. Directories
+            named ``__pycache__`` are left out together with their contents.
+        sources: Content of each regular ``.py`` file by relative path. Empty
+            when ``complete`` is false.
+        complete: Every regular ``.py`` file was read. False when reading was
+            abandoned because a limit was already exceeded.
+        ignored: Relative paths of skipped ``__pycache__`` directories.
+    """
+
+    present: bool
+    entries: tuple[PackageEntry, ...]
+    sources: Mapping[str, bytes]
+    complete: bool
+    ignored: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class SourceFlag:
+    """One construct in the learner source that a reviewer should look at.
+
+    Attributes:
+        rule: Short rule name such as ``file_access`` or ``frame_inspection``.
+        path: File relative to the package root.
+        line: One-based line number.
+        detail: The matched source, shortened.
+    """
+
+    rule: str
+    path: str
+    line: int
+    detail: str
+
+
+@dataclass(frozen=True)
+class IncrementMeasurement:
+    """What the trusted session measured after one increment.
+
+    Attributes:
+        index: Zero-based increment index.
+        num_classes: Classes seen during the increment.
+        test_accuracy: Accuracy in [0, 1] on the private test images of the
+            seen classes.
+        validation_accuracy: Accuracy in [0, 1] on the validation images.
+        seconds: Wall-clock time of the increment.
+    """
+
+    index: int
+    num_classes: int
+    test_accuracy: float
+    validation_accuracy: float
+    seconds: float
+
+
+@dataclass(frozen=True)
+class SeedOutcome:
+    """Result of running the submitted learner for one evaluation seed.
+
+    Attributes:
+        seed: The evaluation seed.
+        device: Configured device the seed ran on; empty when it never started.
+        status: ``completed`` when every increment was measured,
+            ``learner_failed`` when the learner process was at fault, and
+            ``not_run`` when the seed was abandoned because another failed.
+        reason: Why the run did not complete; empty when it did.
+        class_order: Class ids in arrival order, as the session computed them.
+        increments: Measurements of the increments that finished.
+        wall_seconds: Time the trusted seed process took, start to exit.
+        log_tail: Last bytes written to standard error by the seed process
+            and the learner process, decoded leniently.
+    """
+
+    seed: int
+    device: str
+    status: Literal["completed", "learner_failed", "not_run"]
+    reason: str
+    class_order: tuple[int, ...] = ()
+    increments: tuple[IncrementMeasurement, ...] = ()
+    wall_seconds: float = 0.0
+    log_tail: str = ""
+
+
+@dataclass(frozen=True)
+class Isolation:
+    """How the learner process is separated from the grader.
+
+    Attributes:
+        drop_privileges: Run the learner process under ``base_uid`` plus the
+            device slot index. Requires root. When false the learner runs as
+            the grader's own user, which is only acceptable in author checks.
+        base_uid: Uid, and gid, of the first device slot.
+        sealed_dirs: Directories made root-only (owner root, mode 0700)
+            before any learner process starts.
+        shared_dirs: World-writable directories whose write permission for
+            other users is removed, so learner processes cannot leave files
+            for one another.
+    """
+
+    drop_privileges: bool
+    base_uid: int = 2001
+    sealed_dirs: tuple[Path, ...] = ()
+    shared_dirs: tuple[Path, ...] = ()
+
+
+@dataclass
+class Evidence:
+    """Observations collected by the checks during one evaluation.
+
+    Each check fills the fields it owns; ``verify`` and the report read them.
+
+    Attributes:
+        package: Snapshot of the submitted package.
+        package_violations: Limits the package breaks; empty when it passes.
+        compressed_bytes: xz size of the package archive, when measured.
+        flags: Report-only findings of the static scan.
+        isolation: Facts about the isolation in force (uids, namespaces,
+            probe result).
+        outcomes: One outcome per evaluation seed, in configured order.
+        differences: Per seed, accuracy minus the reference's in percentage
+            points for every increment.
+        late_mean: Mean difference over the late increments of all seeds.
+        early_mean: Mean difference over the early increments; ``None`` when
+            there are none.
+        records: Which of the four requested records are present.
+    """
+
+    package: PackageSnapshot | None = None
+    package_violations: tuple[str, ...] | None = None
+    compressed_bytes: int | None = None
+    flags: tuple[SourceFlag, ...] = ()
+    isolation: dict[str, Any] = field(default_factory=dict)
+    outcomes: tuple[SeedOutcome, ...] = ()
+    differences: dict[int, tuple[float, ...]] = field(default_factory=dict)
+    late_mean: float | None = None
+    early_mean: float | None = None
+    records: dict[str, bool] = field(default_factory=dict)
+
+
+@dataclass
+class VerificationContext:
+    """Trusted paths and settings for one evaluation.
+
+    ``verify.py`` builds the production value; author checks build one that
+    points at temporary directories so the real ``verify`` runs on a CPU.
+
+    Attributes:
+        app_dir: The delivered ``/app`` tree. The package is ``learner``
+            inside it.
+        private_dir: Directory with ``config.json``, ``data`` and
+            ``reference``.
+        harness_dir: Directory containing the trusted ``incremental_cifar``
+            package. The learner user must be able to read it.
+        output_dir: Where the report and the reward are written.
+        work_dir: Root-owned directory, traversable by the learner user, in
+            which per-evaluation run directories are created.
+        python: Interpreter for the trusted seed processes and, through the
+            harness, for the learner processes.
+        isolation: Privilege and filesystem separation settings.
+        preflight: Before the first seed on each device, run the supplied
+            base learner on a tiny problem under the same isolation and treat
+            its failure as an evaluation error.
+        config: Parsed private configuration; set by ``verify``.
+        problem: Problem constants; set by ``verify``.
+        references: Reference run per evaluation seed; set by ``verify``.
+        evidence: Observations filled in by the checks.
+        completed: Check results so far, in execution order.
+    """
+
+    app_dir: Path
+    private_dir: Path
+    harness_dir: Path
+    output_dir: Path
+    work_dir: Path
+    python: Path
+    isolation: Isolation
+    preflight: bool = True
+    config: GradingConfig | None = None
+    problem: Problem | None = None
+    references: Mapping[int, ReferenceRun] = field(default_factory=dict)
+    evidence: Evidence = field(default_factory=Evidence)
+    completed: list[CheckResult] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class RegisteredCheck:
+    """A named requirement check and the checks that must pass before it.
+
+    Attributes:
+        name: Requirement identifier, unique in the registry.
+        function: Runs the check against the context and returns its result.
+        requires: Names of checks that must have passed; otherwise this one
+            is reported as skipped.
+    """
+
+    name: str
+    function: Callable[[VerificationContext], CheckResult]
+    requires: tuple[str, ...] = ()

@@ -25,3 +25,7 @@
 
 # Task-local experiments, generated bundles, and run evidence.
 **/experiment/
+
+# continual-plasticity: harness copy staged into the grader's build context by
+# scripts/package.py.
+/tasks/static/ai_research/continual-plasticity/tests/harness/

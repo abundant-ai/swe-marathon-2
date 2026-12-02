@@ -1,0 +1,14 @@
+[project]
+name = "incremental-cifar-runtime"
+version = "0.1.0"
+description = "Python packages installed in the development image for the class-incremental CIFAR-100 harness."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    # The PyPI Linux wheel of this release is built against CUDA 12.8 and carries
+    # its own CUDA libraries, which cover A100 and H100 cards.
+    "torch==2.9.1",
+    "numpy==2.3.5",
+]
+
+[tool.uv]
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]

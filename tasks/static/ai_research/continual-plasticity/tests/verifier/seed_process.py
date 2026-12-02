@@ -1,0 +1,217 @@
+"""Trusted process that runs the harness session for one evaluation seed.
+
+Started by ``verifier.evaluation`` as ``python -I -B seed_process.py`` with a
+JSON job on standard input. It is the only grader code that imports PyTorch
+and the trusted harness copy. It holds the private images, starts the learner
+process through ``incremental_cifar.session.run``, and writes one JSON result
+file. It never imports submitted code: the harness resolves the learner's
+factory inside the learner process.
+
+Result ``status`` values:
+
+* ``completed``: every increment was measured.
+* ``learner_failed``: the learner process crashed, ran out of time or memory,
+  broke the protocol or returned unusable weights.
+* ``evaluation_error``: something on the trusted side is wrong.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import sys
+import time
+import traceback
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+REASON_LIMIT = 8_000
+
+
+def _learner_process(session: Any, job: dict[str, Any], reference: str, paths: tuple[str, ...]) -> Any:
+    """Describe how the harness starts a learner process for this job.
+
+    Args:
+        session: The imported ``incremental_cifar.session`` module.
+        job: The decoded job; supplies device, prefix, environment and cwd.
+        reference: ``module:factory`` to resolve inside the learner process.
+        paths: Directories put first on the learner process's import path.
+
+    Returns:
+        A ``session.LearnerProcess``.
+    """
+    return session.LearnerProcess(
+        learner=reference,
+        paths=paths,
+        device=job["device"],
+        command_prefix=tuple(job["command_prefix"]),
+        env=dict(job["environment"]),
+        cwd=Path(job["cwd"]),
+    )
+
+
+def _load_private_arrays(data: Any, spec: Any, job: dict[str, Any]) -> Any:
+    """Load the private images and confirm they match the configuration.
+
+    Args:
+        data: The imported ``incremental_cifar.data`` module.
+        spec: The evaluated ``ProblemSpec``.
+        job: Supplies ``data_dir`` and ``test_per_class``.
+
+    Returns:
+        The image arrays: all training images and the private test half.
+
+    Raises:
+        RuntimeError: The test split does not hold exactly ``test_per_class``
+            images of every class, or a class has too few training images.
+    """
+    import numpy as np
+
+    arrays = data.load_cifar100(Path(job["data_dir"]), include_test=True)
+    counts = np.bincount(arrays.test_labels, minlength=spec.num_classes)
+    if counts.shape[0] != spec.num_classes or not (counts == job["test_per_class"]).all():
+        raise RuntimeError(
+            f"private test split does not hold {job['test_per_class']} images of each class"
+        )
+    data.split_train_validation(arrays.train_labels, spec)
+    return arrays
+
+
+def _preflight(session: Any, data: Any, spec: Any, job: dict[str, Any], device: Any) -> None:
+    """Run the supplied base learner on a tiny problem under the job's isolation.
+
+    Proves, before any submitted code runs, that a learner process can start
+    as the learner user, import the harness, use the device and hand back
+    weights. A failure here is the evaluation's fault, never the submission's.
+
+    Args:
+        session: The imported ``incremental_cifar.session`` module.
+        data: The imported ``incremental_cifar.data`` module.
+        spec: The evaluated spec; the tiny problem reuses its augmentation
+            and normalisation.
+        job: Supplies the isolation settings and ``preflight_time_limit``.
+        device: Device for the trusted measurement.
+
+    Raises:
+        RuntimeError: The run failed or measured no test accuracy.
+    """
+    tiny = replace(
+        spec,
+        num_classes=4,
+        initial_classes=2,
+        classes_per_increment=2,
+        epochs_per_increment=1,
+        batch_size=8,
+        eval_batch_size=8,
+        train_per_class=8,
+        validation_per_class=2,
+    )
+    arrays = data.synthetic_arrays(tiny, test_per_class=2, seed=0)
+    learner = _learner_process(session, job, "incremental_cifar.baselines:base", ())
+    try:
+        result = session.run(
+            learner, arrays, tiny, 0, device, 1, job["preflight_time_limit"]
+        )
+    except session.LearnerError as error:
+        raise RuntimeError(f"preflight run of the base learner failed: {error}") from error
+    if len(result.increments) != 1 or result.increments[0].test_accuracy is None:
+        raise RuntimeError("preflight run of the base learner measured nothing")
+
+
+def run_job(job: dict[str, Any]) -> dict[str, Any]:
+    """Run one seed and classify the outcome.
+
+    Args:
+        job: Decoded job with ``harness_dir``, ``data_dir``, ``spec``
+            (overrides), ``seed``, ``device``, ``source_dir``,
+            ``command_prefix``, ``environment``, ``cwd``, ``time_limit``,
+            ``test_per_class``, ``preflight`` and ``preflight_time_limit``.
+
+    Returns:
+        A JSON-serialisable result with ``status`` and, when a run started,
+        ``class_order``, the measured ``increments`` and a ``reason``.
+    """
+    sys.path.insert(0, job["harness_dir"])
+    try:
+        import torch
+        from incremental_cifar import data, session
+        from incremental_cifar.spec import PAPER_SPEC
+
+        overrides = {
+            name: tuple(value) if isinstance(value, list) else value
+            for name, value in job["spec"].items()
+        }
+        spec = replace(PAPER_SPEC, **overrides)
+        arrays = _load_private_arrays(data, spec, job)
+        device = torch.device(job["device"])
+        if device.type == "cuda" and not torch.cuda.is_available():
+            raise RuntimeError("the accelerator is not available to the trusted process")
+        torch.zeros(1, device=device).add_(1).item()
+        if job["preflight"]:
+            _preflight(session, data, spec, job, device)
+    except Exception:  # noqa: BLE001 - every trusted-side fault becomes an evaluation error
+        return {"status": "evaluation_error", "reason": traceback.format_exc()[-REASON_LIMIT:]}
+
+    measured: list[dict[str, Any]] = []
+
+    def record(item: Any, _state: Any) -> None:
+        measured.append(
+            {
+                "index": item.index,
+                "num_classes": item.num_classes,
+                "test_accuracy": item.test_accuracy,
+                "validation_accuracy": item.validation_accuracy,
+                "seconds": item.seconds,
+            }
+        )
+
+    order = [int(c) for c in data.class_order(job["seed"], spec.num_classes)]
+    learner = _learner_process(session, job, "learner:make_learner", (job["source_dir"],))
+    outcome: dict[str, Any] = {"class_order": order, "increments": measured}
+    try:
+        session.run(
+            learner, arrays, spec, job["seed"], device, None, job["time_limit"], record
+        )
+    except session.LearnerError as error:
+        return {**outcome, "status": "learner_failed", "reason": str(error)[-REASON_LIMIT:]}
+    except torch.OutOfMemoryError:
+        # The preflight proved the measurement fits on this device, so only
+        # the learner process sharing the device can have exhausted it.
+        return {
+            **outcome,
+            "status": "learner_failed",
+            "reason": "accuracy measurement ran out of device memory while the learner process held the device",
+        }
+    except Exception:  # noqa: BLE001 - every other fault is on the trusted side
+        return {**outcome, "status": "evaluation_error", "reason": traceback.format_exc()[-REASON_LIMIT:]}
+    if len(measured) != spec.num_increments or any(
+        item["test_accuracy"] is None for item in measured
+    ):
+        return {**outcome, "status": "evaluation_error", "reason": "the session returned incomplete measurements"}
+    return {**outcome, "status": "completed", "reason": ""}
+
+
+def main() -> int:
+    """Read the job, run it and write the result file atomically.
+
+    Returns:
+        Zero once a result file exists, whatever its status.
+    """
+    # A polite stop from the supervisor unwinds the session, which stops the
+    # learner process, before this process exits.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    job = json.loads(sys.stdin.read())
+    started = time.monotonic()
+    result = run_job(job)
+    result["session_seconds"] = time.monotonic() - started
+    target = Path(job["result_path"])
+    partial = target.with_name(target.name + ".partial")
+    partial.write_text(json.dumps(result), encoding="utf-8")
+    os.replace(partial, target)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,790 @@
+"""Task configuration, image inputs, data preparation and the runtime bundle.
+
+These checks run the author scripts against temporary copies of the task, so
+they never write into the maintained tree. The reference-run campaign needs
+PyTorch and is skipped without it; everything else needs only NumPy.
+"""
+
+import hashlib
+import importlib.util
+import io
+import json
+import pickle
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tomllib
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+TASK_ROOT = Path(__file__).resolve().parents[1]
+REPOSITORY_ROOT = TASK_ROOT.parents[3]
+sys.path.insert(0, str(TASK_ROOT / "scripts"))
+
+import make_reference_runs
+import package
+import prepare_data
+from task_paths import PUBLIC_SEEDS, SYSTEMS, task_paths
+
+SECRET = "check-only-secret-0123456789"
+AUTHOR_ONLY = ("README.md", "checks", "scripts", "experiment")
+COPY_IGNORE = shutil.ignore_patterns(
+    "experiment", "data", "private", "harness", "__pycache__", ".ruff_cache", "*.pyc"
+)
+
+
+def copy_task(destination: Path) -> Path:
+    """Copy the maintained task files to a scratch directory.
+
+    Used by the checks that run the packager or the preparation scripts.
+    Generated inputs (data, private files, the staged harness) and caches
+    are left behind, and an ``experiment/`` folder is added so the checks
+    can show it stays out of the bundle.
+
+    Args:
+        destination: Directory to create.
+
+    Returns:
+        ``destination``, holding the copy.
+    """
+    shutil.copytree(TASK_ROOT, destination, ignore=COPY_IGNORE)
+    (destination / "experiment").mkdir()
+    (destination / "experiment" / "notes.txt").write_text("scratch\n", encoding="utf-8")
+    return destination
+
+
+def cifar_archive(path: Path, classes: int, per_class_test: int) -> dict[str, object]:
+    """Write a small archive laid out like ``cifar-100-python.tar.gz``.
+
+    Used in place of the real download. Records are pickled with protocol 2
+    and byte-string keys, as Python 3 sees the original files, and the
+    archive carries the original's stray editor backup file.
+
+    Args:
+        path: Archive file to create.
+        classes: Number of classes.
+        per_class_test: Test images per class; twice as many training images.
+
+    Returns:
+        ``md5`` of the archive and the ``test`` record that went into it.
+    """
+    rng = np.random.default_rng(7)
+
+    def record(per_class: int, label: bytes) -> dict[bytes, object]:
+        labels = rng.permutation(np.repeat(np.arange(classes), per_class))
+        return {
+            b"filenames": [
+                f"image_{index:06d}.png".encode() for index in range(labels.size)
+            ],
+            b"batch_label": label,
+            b"fine_labels": [int(value) for value in labels],
+            b"coarse_labels": [int(value) // 5 for value in labels],
+            b"data": rng.integers(0, 256, size=(labels.size, 3072), dtype=np.uint8),
+        }
+
+    test = record(per_class_test, b"testing batch 1 of 1")
+    members = {
+        "train": pickle.dumps(record(2 * per_class_test, b"training batch 1 of 1"), 2),
+        "test": pickle.dumps(test, 2),
+        "meta": pickle.dumps({b"fine_label_names": [b"x"] * classes}, 2),
+        "file.txt~": b"",
+    }
+    with tarfile.open(path, "w:gz") as tar:
+        for name, content in members.items():
+            info = tarfile.TarInfo(f"cifar-100-python/{name}")
+            info.size = len(content)
+            tar.addfile(info, io.BytesIO(content))
+    return {"md5": hashlib.md5(path.read_bytes()).hexdigest(), "test": test}
+
+
+def fake_run(path: Path, seed: int, increments: int = 20) -> None:
+    """Write a result file with the harness's layout and made-up accuracies.
+
+    Stands in for a full-length reference run where a check only needs the
+    packager to find complete files.
+
+    Args:
+        path: File to create; parents are created.
+        seed: Seed recorded in the file.
+        increments: Number of increments recorded.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    record = {
+        "format_version": 1,
+        "learner": "incremental_cifar.baselines:base",
+        "seed": seed,
+        "spec": {
+            "num_classes": 5 * increments,
+            "initial_classes": 5,
+            "classes_per_increment": 5,
+        },
+        "class_order": list(range(5 * increments)),
+        "increments": [
+            {
+                "index": index,
+                "num_classes": 5 * (index + 1),
+                "test_accuracy": 0.5,
+                "validation_accuracy": 0.5,
+                "seconds": 1.0,
+            }
+            for index in range(increments)
+        ],
+    }
+    path.write_text(json.dumps(record) + "\n", encoding="utf-8")
+
+
+@pytest.fixture
+def prepared_task(tmp_path: Path) -> Path:
+    """Return a task copy with every prepared input in place, all of it fake.
+
+    The data comes from ``prepare_data.py`` run on a small generated
+    archive; reference runs, grader files and the configuration are
+    stand-ins with the right names and keys.
+    """
+    root = copy_task(tmp_path / "task")
+    archive = cifar_archive(tmp_path / "archive.tar.gz", classes=10, per_class_test=4)
+    assert (
+        prepare_data.main(
+            [
+                "--task-root",
+                str(root),
+                "--archive",
+                str(tmp_path / "archive.tar.gz"),
+                "--archive-md5",
+                str(archive["md5"]),
+                "--split-secret",
+                SECRET,
+                "--test-per-class",
+                "2",
+            ]
+        )
+        == 0
+    )
+    paths = task_paths(root)
+    seeds = [123456789, 987654321]
+    for system in SYSTEMS:
+        for seed in PUBLIC_SEEDS:
+            fake_run(paths.public_reference / system / f"seed{seed}.json", seed)
+        for seed in seeds:
+            fake_run(paths.private_reference / system / f"seed{seed}.json", seed)
+    fake_run(
+        paths.private_root / "replicates" / "r1" / "base" / "seed123456789.json",
+        123456789,
+        19,
+    )
+    (paths.private_root / "calibration.json").write_text("{}\n", encoding="utf-8")
+    (paths.private_root / "seeds.json").write_text('{"seeds": []}\n', encoding="utf-8")
+    paths.config.write_text(
+        json.dumps(
+            {
+                "seeds": seeds,
+                "spec": {},
+                "late_start": 8,
+                "reference_system": "retrained",
+                "l_best": 0.0,
+                "margin": 0.0,
+                "range": 1.5,
+                "time_limit_seconds": 30.0,
+                "devices": ["cuda:0"],
+                "test_per_class": 2,
+            }
+        ),
+        encoding="utf-8",
+    )
+    for name in ("Dockerfile", "test.sh", "verify.py"):
+        target = root / "tests" / name
+        if not target.exists():
+            target.parent.mkdir(exist_ok=True)
+            target.write_text("# stand-in\n", encoding="utf-8")
+    return root
+
+
+def bundle_files(result: dict[str, object]) -> set[str]:
+    """List the files of a written bundle.
+
+    Args:
+        result: The mapping returned by ``package.package``.
+
+    Returns:
+        Bundle-relative names with forward slashes.
+    """
+    bundle = Path(str(result["task_path"]))
+    return {
+        path.relative_to(bundle).as_posix()
+        for path in bundle.rglob("*")
+        if path.is_file()
+    }
+
+
+def copy_sources(dockerfile: Path) -> list[str]:
+    """Collect the build-context sources of every COPY and ADD instruction.
+
+    Args:
+        dockerfile: A Dockerfile.
+
+    Returns:
+        The source arguments of each instruction that copies from the build
+        context; instructions with ``--from`` copy from another image and
+        are left out.
+    """
+    text = re.sub(r"\\\n", " ", dockerfile.read_text(encoding="utf-8"))
+    sources: list[str] = []
+    for line in text.splitlines():
+        words = line.split()
+        if not words or words[0].upper() not in {"COPY", "ADD"}:
+            continue
+        if any(word.startswith("--from") for word in words):
+            continue
+        arguments = [word for word in words[1:] if not word.startswith("--")]
+        sources += arguments[:-1]
+    return sources
+
+
+def test_task_toml_follows_the_owner_decisions() -> None:
+    """task.toml is single-step, GPU-backed, offline apart from the model endpoint."""
+    config = tomllib.loads((TASK_ROOT / "task.toml").read_text(encoding="utf-8"))
+    assert config["schema_version"] == "1.4"
+    assert "steps" not in config
+    assert config["artifacts"] == ["/app"]
+    assert config["task"]["name"] == "abundant/swe-m2_ai-research_continual-plasticity"
+    assert config["task"]["description"].count(".") == 1
+    assert isinstance(config["task"]["authors"], list)
+    assert config["metadata"]["reward_type"] == "continuous"
+    assert "task_rating" not in config["metadata"]
+
+    agent = config["agent"]
+    assert agent["timeout_sec"] == 5 * 24 * 3600
+    assert agent["user"] not in {"root", ""}
+    assert agent["network_mode"] == "allowlist"
+    assert len(agent["allowed_hosts"]) == 1
+    assert "toronto" not in agent["allowed_hosts"][0]
+    assert not agent["allowed_hosts"][0].startswith("*")
+
+    environment = config["environment"]
+    assert environment["network_mode"] == "no-network"
+    assert environment["gpus"] >= 2
+    assert environment["gpu_types"] and all(
+        "A100" in t or "H100" in t for t in environment["gpu_types"]
+    )
+    for key in ("cpus", "memory_mb", "storage_mb", "build_timeout_sec"):
+        assert environment[key] > 0
+
+    verifier = config["verifier"]
+    assert verifier["environment_mode"] == "separate"
+    assert verifier["user"] == "root"
+    assert verifier["network_mode"] == "no-network"
+    assert "allowed_hosts" not in verifier
+    # One wave of worst-case runs (1.5 x about 6 hours) must fit.
+    assert verifier["timeout_sec"] >= 9 * 3600
+    assert verifier["environment"]["network_mode"] == "no-network"
+    assert verifier["environment"]["gpus"] >= 1
+    assert verifier["environment"]["gpu_types"] == environment["gpu_types"]
+
+
+def test_agent_user_exists_in_the_image() -> None:
+    """The account named in task.toml is the one the agent Dockerfile creates."""
+    config = tomllib.loads((TASK_ROOT / "task.toml").read_text(encoding="utf-8"))
+    dockerfile = (TASK_ROOT / "environment" / "Dockerfile").read_text(encoding="utf-8")
+    user = config["agent"]["user"]
+    assert re.search(rf"useradd [^&\n]*\b{re.escape(user)}\b", dockerfile)
+    assert f"chown -R {user}:{user} /app" in dockerfile
+    assert config["environment"]["workdir"] == "/app"
+    assert "WORKDIR /app" in dockerfile
+
+
+def test_dockerfiles_copy_only_runtime_inputs() -> None:
+    """No Dockerfile copies author-only folders, a parent directory, or a whole context."""
+    dockerfiles = [TASK_ROOT / "environment" / "Dockerfile"]
+    if (TASK_ROOT / "tests" / "Dockerfile").is_file():
+        dockerfiles.append(TASK_ROOT / "tests" / "Dockerfile")
+    for dockerfile in dockerfiles:
+        sources = copy_sources(dockerfile)
+        assert sources, dockerfile
+        for source in sources:
+            parts = Path(source).parts
+            assert ".." not in parts, (dockerfile, source)
+            assert source not in {".", "./", "*"}, (dockerfile, source)
+            assert not source.startswith(("http://", "https://")), (dockerfile, source)
+            for name in AUTHOR_ONLY:
+                assert name not in parts, (dockerfile, source)
+
+
+def test_agent_image_inputs_are_an_allowlist() -> None:
+    """The agent build context admits only packages, harness and the public data."""
+    lines = [
+        line.strip()
+        for line in (TASK_ROOT / "environment" / ".dockerignore")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if line.strip() and not line.startswith("#")
+    ]
+    assert lines[0] == "*"
+    assert {line[1:] for line in lines if line.startswith("!")} == {
+        "pyproject.toml",
+        "uv.lock",
+        "resources",
+        "data/cifar-100-python/train",
+        "data/cifar-100-python/test",
+        "data/cifar-100-python/meta",
+    }
+    dockerfile = (TASK_ROOT / "environment" / "Dockerfile").read_text(encoding="utf-8")
+    assert "torchvision" not in dockerfile
+    assert "toronto" not in dockerfile
+    project = tomllib.loads(
+        (TASK_ROOT / "environment" / "pyproject.toml").read_text(encoding="utf-8")
+    )
+    dependencies = project["project"]["dependencies"]
+    assert all("==" in dependency for dependency in dependencies)
+    assert not any(dependency.startswith("torchvision") for dependency in dependencies)
+    lock = (TASK_ROOT / "environment" / "uv.lock").read_text(encoding="utf-8")
+    assert 'name = "torch"' in lock and 'name = "torchvision"' not in lock
+
+
+def test_dry_run_bundle_holds_only_runtime_files(tmp_path: Path) -> None:
+    """A dry run bundles task.toml, instruction.md, environment/ and tests/ only."""
+    root = copy_task(tmp_path / "task")
+    for name in AUTHOR_ONLY:
+        assert (root / name).exists()
+    result = package.package(root, tmp_path / "dist", allow_unprepared=True)
+    files = bundle_files(result)
+    assert {"task.toml", "instruction.md", "environment/Dockerfile"} <= files
+    assert {name.split("/")[0] for name in files} <= {
+        "task.toml",
+        "instruction.md",
+        "environment",
+        "tests",
+    }
+    assert not any("__pycache__" in name or name.endswith(".pyc") for name in files)
+    assert (
+        Path(str(result["task_path"])).name == "swe-m2_ai-research_continual-plasticity"
+    )
+    assert result["files"] == len(files)
+    manifest = json.loads(
+        (Path(str(result["task_path"])).parent / "BUNDLE_MANIFEST.json").read_text(
+            "utf-8"
+        )
+    )
+    assert set(manifest["files"]) == files
+
+
+def test_staged_harness_is_byte_identical(tmp_path: Path) -> None:
+    """The grader's harness copy, staged and bundled, equals the maintained source."""
+    root = copy_task(tmp_path / "task")
+    stale = root / "tests" / "harness" / "incremental_cifar" / "stale.py"
+    stale.parent.mkdir(parents=True)
+    stale.write_text("old = True\n", encoding="utf-8")
+    result = package.package(root, tmp_path / "dist", allow_unprepared=True)
+    source = TASK_ROOT / "environment" / "resources" / "incremental_cifar"
+    expected = {
+        path.relative_to(source).as_posix(): path.read_bytes()
+        for path in source.rglob("*")
+        if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc"
+    }
+    assert expected
+    for copy in (
+        root / "tests" / "harness" / "incremental_cifar",
+        Path(str(result["task_path"])) / "tests" / "harness" / "incremental_cifar",
+    ):
+        found = {
+            path.relative_to(copy).as_posix(): path.read_bytes()
+            for path in copy.rglob("*")
+            if path.is_file()
+        }
+        assert found == expected
+    for name in ("pyproject.toml", "uv.lock"):
+        assert (root / "tests" / "harness" / name).read_bytes() == (
+            TASK_ROOT / "environment" / name
+        ).read_bytes()
+
+
+def test_packager_refuses_assessment_vocabulary(tmp_path: Path) -> None:
+    """A solver-readable file that names the grader stops the packager."""
+    root = copy_task(tmp_path / "task")
+    note = root / "environment" / "resources" / "NOTE.md"
+    note.write_text("Shared with the verifier image.\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=r"environment/resources/NOTE.md:1: verifier"):
+        package.package(root, tmp_path / "dist", allow_unprepared=True)
+    assert not (tmp_path / "dist").exists()
+
+
+def test_packager_vocabulary_matches_the_readable_file_check() -> None:
+    """The packager and checks/test_solver_visible.py reject the same words."""
+    spec = importlib.util.spec_from_file_location(
+        "solver_visible_patterns", Path(__file__).with_name("test_solver_visible.py")
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert package.FORBIDDEN.pattern == module.FORBIDDEN.pattern
+    assert package.FORBIDDEN.flags == module.FORBIDDEN.flags
+
+
+def test_packager_refuses_missing_inputs(tmp_path: Path) -> None:
+    """Without the dry-run flag, absent data and reference runs stop the packager."""
+    root = copy_task(tmp_path / "task")
+    with pytest.raises(ValueError) as error:
+        package.package(root, tmp_path / "dist", allow_unprepared=False)
+    message = str(error.value)
+    assert "missing environment/data/cifar-100-python/test" in message
+    assert "missing tests/private/data/cifar-100-python/test" in message
+    assert "environment/resources/reference_runs/retrained/seed4.json" in message
+    assert "tests/private/config.json" in message
+    assert not (tmp_path / "dist").exists()
+
+
+def test_full_bundle_ships_private_inputs_only_under_tests(
+    prepared_task: Path, tmp_path: Path
+) -> None:
+    """With every input prepared, private files appear under tests/private and nowhere else."""
+    result = package.package(prepared_task, tmp_path / "dist", allow_unprepared=False)
+    files = bundle_files(result)
+    private = {name for name in files if name.startswith("tests/private/")}
+    assert {
+        "tests/private/config.json",
+        "tests/private/data/cifar-100-python/train",
+        "tests/private/data/cifar-100-python/test",
+        "tests/private/reference/retrained/seed123456789.json",
+    } <= private
+    assert not any("replicates" in name for name in private)
+    assert "tests/private/calibration.json" not in files
+    assert "tests/private/seeds.json" not in files
+    assert "tests/private/data/split_manifest.json" not in files
+    assert "environment/data/SOURCE.json" not in files
+    assert {
+        "environment/data/cifar-100-python/train",
+        "environment/data/cifar-100-python/test",
+        "environment/data/cifar-100-python/meta",
+        "environment/resources/reference_runs/base/seed0.json",
+    } <= files
+    bundle = Path(str(result["task_path"]))
+    assert (bundle / "environment/data/cifar-100-python/test").read_bytes() != (
+        bundle / "tests/private/data/cifar-100-python/test"
+    ).read_bytes()
+    assert not any(
+        "123456789" in name or "987654321" in name
+        for name in files
+        if name.startswith("environment/")
+    )
+
+
+def test_packager_refuses_private_inputs_in_the_agent_context(
+    prepared_task: Path, tmp_path: Path
+) -> None:
+    """A private file or an evaluation seed under environment/ stops the packager."""
+    paths = task_paths(prepared_task)
+    leaked = paths.public_data / "extra"
+    shutil.copy2(paths.private_data / "test", leaked)
+    with pytest.raises(ValueError, match="is identical to environment/data"):
+        package.package(prepared_task, tmp_path / "dist", allow_unprepared=False)
+    leaked.unlink()
+
+    shutil.copy2(
+        paths.private_reference / "base" / "seed123456789.json",
+        paths.public_reference / "base" / "seed123456789.json",
+    )
+    with pytest.raises(ValueError, match="an evaluation seed appears in"):
+        package.package(prepared_task, tmp_path / "dist", allow_unprepared=False)
+    (paths.public_reference / "base" / "seed123456789.json").unlink()
+
+    config = json.loads(paths.config.read_text(encoding="utf-8"))
+    config["seeds"] = [3, 987654321]
+    paths.config.write_text(json.dumps(config), encoding="utf-8")
+    fake_run(paths.private_reference / "retrained" / "seed3.json", 3)
+    with pytest.raises(ValueError, match="evaluation seed 3 is a public seed"):
+        package.package(prepared_task, tmp_path / "dist", allow_unprepared=False)
+
+
+def test_split_halves_are_disjoint_balanced_and_complete() -> None:
+    """The two test halves partition the test set with 50 images per class each."""
+    labels = np.random.default_rng(3).permutation(np.repeat(np.arange(100), 100))
+    public, private = prepare_data.split_test_indices(labels, 50, SECRET)
+    assert public.size == private.size == 5000
+    assert np.intersect1d(public, private).size == 0
+    assert np.array_equal(np.sort(np.concatenate([public, private])), np.arange(10000))
+    assert np.bincount(labels[public], minlength=100).tolist() == [50] * 100
+    assert np.bincount(labels[private], minlength=100).tolist() == [50] * 100
+    prepare_data.check_split(labels, public, private, 50)
+
+    again = prepare_data.split_test_indices(labels, 50, SECRET)
+    assert np.array_equal(again[1], private)
+    other = prepare_data.split_test_indices(labels, 50, SECRET + "x")
+    assert not np.array_equal(other[1], private)
+
+
+def test_split_rejects_bad_inputs() -> None:
+    """Uneven classes and broken partitions are reported, never silently accepted."""
+    labels = np.repeat(np.arange(4), 6)
+    with pytest.raises(ValueError, match="12 required"):
+        prepare_data.split_test_indices(labels, 6, SECRET)
+    public, private = prepare_data.split_test_indices(labels, 3, SECRET)
+    with pytest.raises(ValueError, match="share"):
+        prepare_data.check_split(labels, public, public, 3)
+    with pytest.raises(ValueError, match="balanced"):
+        prepare_data.check_split(labels, public[:-1], private, 3)
+    with pytest.raises(ValueError, match="balanced"):
+        prepare_data.check_split(labels, public, private, 2)
+
+
+def test_prepare_data_writes_both_halves_in_the_archive_format(tmp_path: Path) -> None:
+    """From a generated CIFAR-format archive, the staged halves reassemble the test set."""
+    root = tmp_path / "task"
+    archive = cifar_archive(tmp_path / "archive.tar.gz", classes=10, per_class_test=6)
+    arguments = [
+        "--task-root",
+        str(root),
+        "--archive",
+        str(tmp_path / "archive.tar.gz"),
+        "--archive-md5",
+        str(archive["md5"]),
+        "--test-per-class",
+        "3",
+    ]
+    assert prepare_data.main(arguments + ["--split-secret", "short"]) == 2
+    with pytest.raises(ValueError, match="MD5"):
+        prepare_data.main(
+            [
+                "--task-root",
+                str(root),
+                "--archive",
+                str(tmp_path / "archive.tar.gz"),
+                "--split-secret",
+                SECRET,
+            ]
+        )
+    assert not root.exists()
+    assert prepare_data.main(arguments + ["--split-secret", SECRET]) == 0
+
+    paths = task_paths(root)
+    assert sorted(p.name for p in paths.public_data.iterdir()) == [
+        "meta",
+        "test",
+        "train",
+    ]
+    assert sorted(p.name for p in paths.private_data.iterdir()) == ["test", "train"]
+    assert (paths.public_data / "train").read_bytes() == (
+        paths.private_data / "train"
+    ).read_bytes()
+
+    original = archive["test"]
+    rows = {
+        bytes(row): label
+        for row, label in zip(original[b"data"], original[b"fine_labels"])  # type: ignore[index]
+    }
+    assert len(rows) == 60
+    halves = []
+    for directory in (paths.public_data, paths.private_data):
+        with (directory / "test").open("rb") as handle:
+            record = pickle.load(handle, encoding="bytes")
+        assert set(record) == set(original)  # type: ignore[arg-type]
+        assert record[b"data"].shape == (30, 3072) and record[b"data"].dtype == np.uint8
+        assert len(record[b"filenames"]) == len(record[b"coarse_labels"]) == 30
+        assert np.bincount(record[b"fine_labels"], minlength=10).tolist() == [3] * 10
+        for row, label in zip(record[b"data"], record[b"fine_labels"]):
+            assert rows[bytes(row)] == label
+        halves.append({bytes(row) for row in record[b"data"]})
+    assert not halves[0] & halves[1]
+    assert halves[0] | halves[1] == set(rows)
+
+    manifest = json.loads(
+        (paths.private_data.parent / "split_manifest.json").read_text("utf-8")
+    )
+    assert SECRET not in json.dumps(manifest)
+    source = (paths.public_data.parent / "SOURCE.json").read_text("utf-8")
+    assert "fingerprint" not in source and "tests/" not in source
+
+    before = (paths.private_data / "test").read_bytes()
+    assert prepare_data.main(arguments + ["--split-secret", SECRET + "-other"]) == 2
+    assert prepare_data.main(arguments + ["--split-secret", SECRET]) == 0
+    assert (paths.private_data / "test").read_bytes() == before
+
+
+def test_staged_halves_load_through_the_harness(tmp_path: Path) -> None:
+    """The harness's loader reads both staged directories without changes."""
+    pytest.importorskip("torch")
+    from incremental_cifar import data
+
+    root = tmp_path / "task"
+    archive = cifar_archive(tmp_path / "archive.tar.gz", classes=10, per_class_test=6)
+    assert (
+        prepare_data.main(
+            [
+                "--task-root",
+                str(root),
+                "--archive",
+                str(tmp_path / "archive.tar.gz"),
+                "--archive-md5",
+                str(archive["md5"]),
+                "--test-per-class",
+                "3",
+                "--split-secret",
+                SECRET,
+            ]
+        )
+        == 0
+    )
+    paths = task_paths(root)
+    public = data.load_cifar100(paths.public_data)
+    private = data.load_cifar100(paths.private_data)
+    assert public.train_images.shape == (120, 32, 32, 3)
+    assert np.array_equal(public.train_images, private.train_images)
+    assert public.test_images.shape == private.test_images.shape == (30, 32, 32, 3)
+    assert np.bincount(private.test_labels, minlength=10).tolist() == [3] * 10
+    public_rows = {row.tobytes() for row in public.test_images}
+    assert not public_rows & {row.tobytes() for row in private.test_images}
+
+
+def test_generated_paths_are_git_ignored() -> None:
+    """Git ignores the data, private inputs, staged harness and bundles."""
+    task = TASK_ROOT.relative_to(REPOSITORY_ROOT).as_posix()
+    generated = [
+        f"{task}/environment/data/cifar-100-python/test",
+        f"{task}/environment/data/SOURCE.json",
+        f"{task}/tests/private/config.json",
+        f"{task}/tests/private/data/cifar-100-python/test",
+        f"{task}/tests/private/reference/retrained/seed1.json",
+        f"{task}/tests/private/seeds.json",
+        f"{task}/tests/harness/incremental_cifar/session.py",
+        f"{task}/tests/harness/uv.lock",
+        f"{task}/experiment/dist/bundles/x/task.toml",
+        f"{task}/experiment/source/cifar-100-python.tar.gz",
+    ]
+    for path in generated:
+        status = subprocess.run(
+            ["git", "check-ignore", "-q", "--no-index", path], cwd=REPOSITORY_ROOT
+        ).returncode
+        assert status == 0, f"not ignored: {path}"
+    for path in (
+        f"{task}/task.toml",
+        f"{task}/environment/Dockerfile",
+        f"{task}/scripts/package.py",
+    ):
+        status = subprocess.run(
+            ["git", "check-ignore", "-q", "--no-index", path], cwd=REPOSITORY_ROOT
+        ).returncode
+        assert status == 1, f"ignored: {path}"
+
+
+def test_late_mean_and_noise_margin() -> None:
+    """The calibration arithmetic matches hand-computed values."""
+    assert make_reference_runs.late_mean(
+        [0.5, 0.6, 0.7], [0.5, 0.5, 0.5], 1
+    ) == pytest.approx(15.0)
+    with pytest.raises(ValueError):
+        make_reference_runs.late_mean([0.5], [0.5], 1)
+    assert make_reference_runs.noise_margin([[1.0], [2.0]], 4) == 0.0
+    # Two cells with within-cell sums of squares 2 and 0.5, two degrees of freedom.
+    margin = make_reference_runs.noise_margin([[0.0, 2.0], [1.0, 2.0], [5.0]], 5)
+    assert margin == pytest.approx(2.0 * (2.5 / 2 / 5) ** 0.5)
+
+
+def test_calibrate_takes_the_best_system_and_the_slowest_base_run() -> None:
+    """l_best is the largest late mean, floored at the reference; time is 1.5 x base."""
+    accuracy = {
+        ("retrained", 11, 0): [0.5, 0.5, 0.5],
+        ("retrained", 12, 0): [0.4, 0.4, 0.4],
+        ("base", 11, 0): [0.9, 0.48, 0.5],
+        ("base", 12, 0): [0.9, 0.42, 0.44],
+        ("continual_backprop", 11, 0): [0.1, 0.4, 0.4],
+        ("continual_backprop", 12, 0): [0.1, 0.3, 0.3],
+    }
+    seconds = {key: 100.0 for key in accuracy}
+    seconds[("base", 12, 0)] = 120.0
+    numbers = make_reference_runs.calibrate(
+        accuracy, seconds, ["retrained", "base", "continual_backprop"], [11, 12], 1, 1
+    )
+    assert numbers["late_mean_by_system"]["retrained"] == 0.0
+    assert numbers["late_mean_by_system"]["base"] == pytest.approx(1.0)
+    assert numbers["l_best"] == pytest.approx(1.0)
+    assert numbers["margin"] == 0.0
+    assert numbers["time_limit_seconds"] == pytest.approx(180.0)
+    worse = make_reference_runs.calibrate(
+        accuracy, seconds, ["retrained", "continual_backprop", "base"], [11], 1, 2
+    )
+    assert worse["late_mean_by_system"]["continual_backprop"] == pytest.approx(-10.0)
+    only_worse = {key: value for key, value in accuracy.items()}
+    only_worse[("base", 11, 0)] = [0.0, 0.0, 0.0]
+    only_worse[("base", 12, 0)] = [0.0, 0.0, 0.0]
+    floor = make_reference_runs.calibrate(
+        only_worse, seconds, ["retrained", "base", "continual_backprop"], [11, 12], 1, 1
+    )
+    assert floor["l_best"] == 0.0
+
+
+def test_reference_campaign_on_synthetic_images(tmp_path: Path) -> None:
+    """The driver writes both run sets and the configuration, and resumes without rerunning."""
+    pytest.importorskip("torch")
+    root = tmp_path / "task"
+    (root / "tests").mkdir(parents=True)
+    arguments = [
+        "--task-root",
+        str(root),
+        "--synthetic",
+        "--devices",
+        "cpu,cpu",
+        "--systems",
+        "base",
+        "retrained",
+        "--public-seeds",
+        "0",
+        "--evaluation-seeds",
+        "2",
+        "--replicates",
+        "2",
+        "--late-start",
+        "1",
+        "--test-per-class",
+        "6",
+    ]
+    assert make_reference_runs.main(arguments) == 0
+    paths = task_paths(root)
+    config = json.loads(paths.config.read_text(encoding="utf-8"))
+    assert set(config) == package.CONFIG_KEYS
+    seeds = config["seeds"]
+    assert len(set(seeds)) == 2 and all(seed >= 10_000 for seed in seeds)
+    assert config["spec"] == make_reference_runs.SYNTHETIC_SPEC
+    assert config["late_start"] == 1 and config["range"] == 1.5
+    assert config["reference_system"] == "retrained"
+    assert config["devices"] == ["cpu", "cpu"] and config["test_per_class"] == 6
+    assert config["l_best"] >= 0.0 and config["margin"] >= 0.0
+    calibration = json.loads(
+        (paths.private_root / "calibration.json").read_text("utf-8")
+    )
+    assert config["time_limit_seconds"] == pytest.approx(
+        1.5 * max(calibration["base_seconds"])
+    )
+    assert len(calibration["base_seconds"]) == 4
+
+    outputs = [
+        paths.public_reference / system / "seed0.json"
+        for system in ("base", "retrained")
+    ]
+    for seed in seeds:
+        for system in ("base", "retrained"):
+            outputs.append(paths.private_reference / system / f"seed{seed}.json")
+            outputs.append(
+                paths.private_root / "replicates" / "r1" / system / f"seed{seed}.json"
+            )
+    for output in outputs:
+        record = json.loads(output.read_text(encoding="utf-8"))
+        assert len(record["increments"]) == 3
+        assert all(item["test_accuracy"] is not None for item in record["increments"])
+        assert package.run_is_complete(output)
+    assert not any(
+        str(seed) in path.name
+        for seed in seeds
+        for path in paths.public_reference.rglob("*")
+    )
+
+    stamps = {output: output.stat().st_mtime_ns for output in outputs}
+    victim = outputs[0]
+    victim.unlink()
+    assert make_reference_runs.main(arguments) == 0
+    assert victim.is_file()
+    assert all(output.stat().st_mtime_ns == stamps[output] for output in outputs[1:])
+    assert json.loads(paths.config.read_text(encoding="utf-8"))["seeds"] == seeds
+    with pytest.raises(ValueError, match="holds 2 seeds"):
+        make_reference_runs.main(arguments[:11] + ["3"] + arguments[12:])

@@ -1,0 +1,324 @@
+"""Private inputs: the evaluation settings, the problem and the reference runs.
+
+Every failure here is an evaluation error: the inputs are the author's, never
+the submission's.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import importlib.util
+import json
+import math
+import sys
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+from verifier.contracts import EvaluationError, GradingConfig, Problem, ReferenceRun
+
+REQUIRED_FIELDS = (
+    "seeds",
+    "spec",
+    "late_start",
+    "reference_system",
+    "l_best",
+    "margin",
+    "range",
+    "time_limit_seconds",
+    "devices",
+    "test_per_class",
+)
+
+
+def _finite(record: Mapping[str, Any], name: str) -> float:
+    """Read one finite number from the configuration.
+
+    Args:
+        record: The decoded ``config.json`` object.
+        name: Field to read.
+
+    Returns:
+        The value as a float.
+
+    Raises:
+        EvaluationError: The field is not a finite number.
+    """
+    value = record[name]
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+    ):
+        raise EvaluationError(f"config.json: {name} must be a finite number")
+    return float(value)
+
+
+def parse_config(record: Mapping[str, Any]) -> GradingConfig:
+    """Validate the decoded evaluation settings.
+
+    Called by :func:`load_config`; separate so the rules can be exercised
+    without files.
+
+    Args:
+        record: The decoded ``config.json`` object.
+
+    Returns:
+        The typed settings.
+
+    Raises:
+        EvaluationError: A field is missing, has the wrong type or an
+            impossible value.
+    """
+    if not isinstance(record, dict):
+        raise EvaluationError("config.json must hold an object")
+    missing = [name for name in REQUIRED_FIELDS if name not in record]
+    if missing:
+        raise EvaluationError(f"config.json lacks {', '.join(missing)}")
+    seeds = record["seeds"]
+    if (
+        not isinstance(seeds, list)
+        or not seeds
+        or any(isinstance(s, bool) or not isinstance(s, int) for s in seeds)
+        or len(set(seeds)) != len(seeds)
+    ):
+        raise EvaluationError(
+            "config.json: seeds must be a non-empty list of distinct integers"
+        )
+    devices = record["devices"]
+    if (
+        not isinstance(devices, list)
+        or not devices
+        or any(not isinstance(d, str) for d in devices)
+    ):
+        raise EvaluationError(
+            "config.json: devices must be a non-empty list of strings"
+        )
+    accelerators = [d for d in devices if d != "cpu"]
+    if len(set(accelerators)) != len(accelerators):
+        raise EvaluationError("config.json: an accelerator device is listed twice")
+    if not isinstance(record["spec"], dict):
+        raise EvaluationError("config.json: spec must be an object")
+    for name in ("late_start", "test_per_class"):
+        if isinstance(record[name], bool) or not isinstance(record[name], int):
+            raise EvaluationError(f"config.json: {name} must be an integer")
+    if record["late_start"] < 0 or record["test_per_class"] < 1:
+        raise EvaluationError(
+            "config.json: late_start or test_per_class is out of range"
+        )
+    system = record["reference_system"]
+    if (
+        not isinstance(system, str)
+        or not system
+        or "/" in system
+        or system.startswith(".")
+    ):
+        raise EvaluationError("config.json: reference_system must be a directory name")
+    namespaces = record.get("namespaces", "auto")
+    if namespaces not in ("auto", "off"):
+        raise EvaluationError("config.json: namespaces must be auto or off")
+    config = GradingConfig(
+        seeds=tuple(seeds),
+        spec_overrides=dict(record["spec"]),
+        late_start=record["late_start"],
+        reference_system=system,
+        l_best=_finite(record, "l_best"),
+        margin=_finite(record, "margin"),
+        range=_finite(record, "range"),
+        time_limit_seconds=_finite(record, "time_limit_seconds"),
+        devices=tuple(devices),
+        test_per_class=record["test_per_class"],
+        namespaces=namespaces,
+        backstop_grace_seconds=(
+            _finite(record, "backstop_grace_seconds")
+            if "backstop_grace_seconds" in record
+            else 300.0
+        ),
+    )
+    if config.range <= 0 or config.margin < 0 or config.time_limit_seconds <= 0:
+        raise EvaluationError(
+            "config.json: range and time limit must be positive, margin non-negative"
+        )
+    if config.backstop_grace_seconds < 0:
+        raise EvaluationError("config.json: backstop_grace_seconds must not be negative")
+    return config
+
+
+def load_config(private_dir: Path) -> GradingConfig:
+    """Read and validate ``config.json`` from the private directory.
+
+    Called once by ``verify`` before anything else.
+
+    Args:
+        private_dir: The private input directory.
+
+    Returns:
+        The typed settings.
+
+    Raises:
+        EvaluationError: The file is missing, is not JSON, or fails validation.
+    """
+    path = private_dir / "config.json"
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise EvaluationError(f"cannot read {path}: {error}") from error
+    return parse_config(record)
+
+
+def load_problem(harness_dir: Path, config: GradingConfig) -> Problem:
+    """Build the evaluated problem from the trusted harness's constants.
+
+    Loads ``incremental_cifar/spec.py`` on its own, which needs no numerical
+    library, so the orchestrating process stays free of PyTorch.
+
+    Args:
+        harness_dir: Directory containing the trusted ``incremental_cifar``.
+        config: Supplies the overrides and the late-increment boundary.
+
+    Returns:
+        The problem constants as JSON values and the number of increments.
+
+    Raises:
+        EvaluationError: The harness copy is missing or unreadable, an
+            override is not a field of the problem, the overridden problem is
+            invalid, or ``late_start`` is not an increment index.
+    """
+    path = harness_dir / "incremental_cifar" / "spec.py"
+    try:
+        module_spec = importlib.util.spec_from_file_location("_trusted_spec", path)
+        module = importlib.util.module_from_spec(module_spec)
+        # dataclasses resolves string annotations through sys.modules.
+        sys.modules[module_spec.name] = module
+        try:
+            module_spec.loader.exec_module(module)
+        finally:
+            sys.modules.pop(module_spec.name, None)
+    except (OSError, AttributeError, ImportError, SyntaxError) as error:
+        raise EvaluationError(
+            f"cannot load the trusted harness at {path}: {error}"
+        ) from error
+    overrides = {
+        name: tuple(value) if isinstance(value, list) else value
+        for name, value in config.spec_overrides.items()
+    }
+    try:
+        spec = dataclasses.replace(module.PAPER_SPEC, **overrides)
+    except (TypeError, ValueError) as error:
+        raise EvaluationError(f"config.json: spec is not usable: {error}") from error
+    if config.late_start >= spec.num_increments:
+        raise EvaluationError(
+            f"config.json: late_start {config.late_start} is not below the "
+            f"{spec.num_increments} increments of the problem"
+        )
+    return Problem(
+        spec=json.loads(json.dumps(dataclasses.asdict(spec))),
+        num_increments=spec.num_increments,
+        num_classes=spec.num_classes,
+    )
+
+
+def parse_reference(
+    record: Mapping[str, Any], seed: int, problem: Problem
+) -> ReferenceRun:
+    """Validate one stored reference run against the evaluated problem.
+
+    Args:
+        record: Decoded result file in the format the harness's ``run``
+            command writes.
+        seed: The evaluation seed the file must belong to.
+        problem: The evaluated problem; the file must describe the same one.
+
+    Returns:
+        The reference run's class order and per-increment test accuracy.
+
+    Raises:
+        EvaluationError: The file belongs to another seed or problem, is
+            incomplete, or holds an accuracy outside [0, 1].
+    """
+    if not isinstance(record, dict) or record.get("seed") != seed:
+        raise EvaluationError(f"reference run is not for seed {seed}")
+    if record.get("spec") != problem.spec:
+        raise EvaluationError(
+            f"reference run for seed {seed} was made on a different problem"
+        )
+    increments = record.get("increments")
+    if not isinstance(increments, list) or len(increments) != problem.num_increments:
+        raise EvaluationError(
+            f"reference run for seed {seed} does not cover {problem.num_increments} increments"
+        )
+    accuracies: list[float] = []
+    for index, item in enumerate(increments):
+        value = item.get("test_accuracy") if isinstance(item, dict) else None
+        if (
+            not isinstance(item, dict)
+            or item.get("index") != index
+            or isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not 0.0 <= value <= 1.0
+        ):
+            raise EvaluationError(
+                f"reference run for seed {seed}: increment {index} has no usable test accuracy"
+            )
+        accuracies.append(float(value))
+    order = record.get("class_order")
+    if not isinstance(order, list) or sorted(order) != list(range(problem.num_classes)):
+        raise EvaluationError(
+            f"reference run for seed {seed} has no usable class order"
+        )
+    return ReferenceRun(seed, tuple(order), tuple(accuracies))
+
+
+def load_references(
+    private_dir: Path, config: GradingConfig, problem: Problem
+) -> dict[int, ReferenceRun]:
+    """Read the reference system's run for every evaluation seed.
+
+    Called by ``verify`` before any learner process starts, so a missing
+    reference costs no compute.
+
+    Args:
+        private_dir: The private input directory; runs are read from
+            ``reference/<reference_system>/seed<N>.json`` inside it.
+        config: Supplies the seeds and the reference system's name.
+        problem: The evaluated problem.
+
+    Returns:
+        One validated reference run per evaluation seed.
+
+    Raises:
+        EvaluationError: A file is missing, is not JSON, or fails validation.
+    """
+    runs: dict[int, ReferenceRun] = {}
+    for seed in config.seeds:
+        path = (
+            private_dir / "reference" / config.reference_system / f"seed{seed}.json"
+        )
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            raise EvaluationError(
+                f"cannot read reference run {path}: {error}"
+            ) from error
+        runs[seed] = parse_reference(record, seed, problem)
+    return runs
+
+
+def require_private_data(private_dir: Path) -> Path:
+    """Locate the private CIFAR-100 directory and require both splits.
+
+    Args:
+        private_dir: The private input directory.
+
+    Returns:
+        The ``cifar-100-python`` directory holding ``train`` and the private
+        ``test`` half.
+
+    Raises:
+        EvaluationError: A split file is missing.
+    """
+    root = private_dir / "data" / "cifar-100-python"
+    for name in ("train", "test"):
+        if not (root / name).is_file():
+            raise EvaluationError(f"private data file {root / name} is missing")
+    return root

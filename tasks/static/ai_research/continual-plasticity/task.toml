@@ -1,0 +1,83 @@
+schema_version = "1.4"
+# The whole workspace is handed to the grader image: /app/learner, /app/results,
+# /app/REPORT.md and /app/dev. Harbor re-creates it at /app in that container.
+artifacts = ["/app"]
+
+[task]
+name = "abundant/swe-m2_ai-research_continual-plasticity"
+description = "Design a learning algorithm that keeps one fixed ResNet-18 ahead of retraining from scratch through the late increments of class-incremental CIFAR-100."
+# TODO(owner): fill in the real author, in the form
+# authors = [{ name = "...", email = "..." }]. The task's only commit is authored
+# by an automation account; the sibling ai_research tasks list
+# { name = "Rundong Liu", email = "rundong@abundant.ai" }, which is unconfirmed here.
+authors = []
+keywords = ["continual-learning", "loss-of-plasticity", "cifar-100", "pytorch"]
+
+[metadata]
+category = "ai_research"
+tags = ["continual-learning", "plasticity", "cifar-100", "gpu", "swe-marathon-2"]
+reward_type = "continuous"
+
+[agent]
+# Must match the account created in environment/Dockerfile.
+user = "agent"
+# Five days, the owner's decision. Ten times the longest agent phase elsewhere
+# in this repository (43200); provider support for it is unconfirmed.
+timeout_sec = 432000
+# The coding agent runs inside the container and reaches its model through
+# regional Bedrock, as in the sibling ai_research tasks. Nothing else is
+# reachable, so CIFAR-100 and pretrained weights cannot be downloaded.
+# GUESS: the endpoint is copied from those tasks, not confirmed for this one.
+network_mode = "allowlist"
+allowed_hosts = ["bedrock-runtime.us-east-1.amazonaws.com"]
+
+[environment]
+workdir = "/app"
+# Baseline for the container; the agent phase widens it only to the model endpoint.
+network_mode = "no-network"
+# GUESS: CUDA base image plus the PyTorch wheels took under an hour elsewhere.
+build_timeout_sec = 3600
+# GUESS: 4 GPUs. The owner said "several"; a full run is about 6 GPU-hours, so
+# 4 cards give about 80 full-length runs in 5 days. No other task here requests
+# more than one GPU, and multi-GPU support on the provider is unconfirmed.
+gpus = 4
+# "A100" is the string another task here uses. Harbor's Modal backend reads only
+# the first entry, so a faster type is a one-word change, not a second entry.
+gpu_types = ["A100"]
+# GUESS: 8 cores per GPU. Each run has one session process preparing augmented
+# mini-batches on the CPU and one learner process.
+cpus = 32
+# GUESS: 128 GiB. Each session holds CIFAR-100 in host memory (under 1 GiB);
+# the rest is headroom for many concurrent short experiments.
+memory_mb = 131072
+# GUESS: 200 GiB for the image (about 20 GiB) and the agent's saved weights
+# (45 MB per ResNet-18 state dict).
+storage_mb = 204800
+
+[verifier]
+environment_mode = "separate"
+user = "root"
+# The grader needs no model or judge endpoint and must not reach anything.
+network_mode = "no-network"
+# GUESS: 24 hours. One evaluation run may take 1.5 x the base learner's time,
+# about 9 hours on one device, and runs proceed one per device. Four seeds on
+# four devices finish in one 9-hour wave; this leaves room for a second wave
+# (up to eight seeds) plus start-up and measurement. Lower it once the base
+# learner has been timed on the real hardware.
+timeout_sec = 86400
+
+[verifier.environment]
+workdir = "/"
+network_mode = "no-network"
+# GUESS: same base image and wheels as the agent image, plus two copies of the
+# training set.
+build_timeout_sec = 3600
+# Same card type and count as the agent image, so the time limit calibrated by
+# scripts/make_reference_runs.py applies and seeds run in parallel.
+gpus = 4
+gpu_types = ["A100"]
+# GUESS: as for the agent image.
+cpus = 32
+memory_mb = 131072
+# GUESS: 100 GiB; the grader stores only reports.
+storage_mb = 102400
