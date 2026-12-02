@@ -789,3 +789,18 @@ Graded accuracy only, no method audit. Score = clip((accuracy − baseline) / (0
 - Expected 10 to 20 hours each (pilot rate, GPU no longer shared); the trial limit is 28
   hours. Each run writes its results after every increment, so a run cut off by the limit
   still reports the increments it finished.
+
+### 2026-12-02 (21:45 UTC: CIFAR-100 runs blocked by an Oddish start-up error; CIFAR-10 still training)
+
+- All four full CIFAR-100 trials fail before the environment starts, on every attempt:
+  `Harbor job execution failed: ValueError: Invalid kwargs for environment 'modal': Unknown
+  option 'modal_exact_gpu_type'`. Trials started at 20:38 UTC (the pilot, the CIFAR-10 sweep)
+  ran on Harbor `10e29ef6`; those submitted at 21:24 resolve Harbor `39c2219a`, which no
+  longer accepts the option Oddish passes for GPU trials. The task files are the same as the
+  pilot's apart from the job list and the time limit.
+- Workaround tried: the same task without `gpu_types` (`lop-c100-full2-base-62975687`). Same
+  error, so it is not caused by the task's GPU type; that run was cancelled.
+- Nothing to fix in the task. The four runs need to be resubmitted once Oddish and Harbor
+  agree again; no CIFAR-100 training has happened.
+- `lop-c10-a-b31d42bc` is unaffected (it started on the older Harbor) and is still training,
+  about 55 minutes in, with a 4-hour limit.
