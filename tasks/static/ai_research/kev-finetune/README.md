@@ -7,9 +7,9 @@ a blended set of decision domains: the task types of Kev's decision-v7 and trans
 `environment/resources/domain.md` without saying which is which. It gets 20 public examples (10 from each suite's
 development partition, source names removed), Kev's own data sources (its generators and its base model run
 locally; no outside model), and six hours on one H100, fully offline.
-decision-v7's partitions are not shipped. `solution/solve.sh` is a reference run: `solution/gen_data.py` writes about 9,500
-code-labelled rule and policy requests (Kev's contrastive families, its own deadline and refund-authorization pairs
-modelled on the public examples, random rule trees in styles 0, 1, 3, 4, and public-20), then one `kev.train
+decision-v7's partitions are not shipped. `solution/solve.sh` is a reference run: `solution/gen_data.py` writes about 17,500
+code-labelled requests (Kev's contrastive families, its own deadline and refund-authorization pairs modelled on the
+public examples, random rule trees in styles 0, 1, 3, 4, high-overlap paraphrase minimal pairs, and public-20), then one `kev.train
 --init_from` run, 2 epochs at lr 4e-5. No teacher calls.
 
 Pins: Kev `556167b5`, Kev-0.8B `bf75a6a8` (the release run behind the published 0.648 / 0.697), Qwen base `dc7cdfe2`.
@@ -94,3 +94,11 @@ no reward. transfer-v4 development is recorded only.
   `grader.py` serializes the checkpoint facts inside the candidate-error block, so non-JSON `head.pt` metadata scores 0
   instead of crashing the grader (F3). F2 (target 1.0 is unreachable) is kept: the reward is the share of the released
   model's error removed, accepted as intentional in v12, and changing it would break comparison with earlier versions.
+- v16 (from the v15 verdict, which rejected on the oracle: v15 oracle 0.0 / 0.04 / 0.06 / 0.03, nop 0). Every oracle
+  run gained about +0.55 on deadline but lost 0.21-0.28 on PAWS (0.675 -> ~0.46 on a balanced split), which cancelled
+  the gain: rule-only minimal pairs taught that a small wording change flips the answer. `gen_data.py` adds 1,500
+  paraphrase minimal pairs labelled by construction (one sibling rewords, the other swaps a role, date, place or group)
+  and doubles the rule-tree instances (groups 6 -> 12) to steady the composition gain; about 17,500 requests, training
+  still well inside the budget. The instruction, environment, grader and target are unchanged. v15 trials: Opus 0.193 /
+  0.304, Astra 0.107 / 0.200 (files withheld by the credential scan), Neon 0.224 / 0.0 (timed out before writing
+  `/app/model`); leak scan clean on #117, #118, #121, #122.

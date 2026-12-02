@@ -43,10 +43,10 @@ import json, sys
 work = sys.argv[1]
 acc = lambda m, d: json.load(open(f"{work}/bench-{m}-{d}/report.json"))["clean"]["acc"]
 print("# Reference run\n")
-print("One delta fine-tune of Kev-0.8B with `kev.train --init_from`, 2 epochs at lr 4e-5, on about 9,500 requests whose")
+print("One delta fine-tune of Kev-0.8B with `kev.train --init_from`, 2 epochs at lr 4e-5, on about 17,500 requests whose")
 print("labels are computed by code: Kev's contrastive policy families, report deadlines with a grace period, refund")
-print("authorization, random rule trees in four wordings, and the 20 public examples. No teacher data. `/app/train/run.sh`")
-print("repeats it.\n")
+print("authorization, random rule trees in four wordings, paraphrase minimal pairs with high word overlap, and the 20")
+print("public examples. No teacher data. `/app/train/run.sh` repeats it.\n")
 print("| Data | Released Kev-0.8B | Fine-tuned |\n| --- | --- | --- |")
 for d, name in (("dev", "generated dev (seed 2, about 1,300 requests)"), ("public", "public-20")):
     print(f"| {name} | {acc('released', d):.3f} | {acc('trained', d):.3f} |")

@@ -5,6 +5,8 @@ Sources:
   * two policy kinds described in domain.md that Kev's code does not generate, modelled on the matching public
     examples: a report deadline with a grace period (score, three levels) and refund authorization by a sole signer;
   * approve-or-deny rule trees (kev.composition), random structures with 2-4 leaves in the four wordings Kev renders;
+  * paraphrase minimal pairs over sentences that share almost every word, so training on rules does not teach the
+    model that any small wording change flips the answer;
   * the 20 public examples themselves.
 
 Usage: python gen_data.py --seed N --scale S --out FILE [--public FILE]
@@ -173,6 +175,101 @@ def refund_pairs(n: int, seed: int) -> list[dict]:
     return out
 
 
+PEOPLE = [
+    "Marta Ruiz", "Henrik Dahl", "Amara Osei", "Liu Wen", "Pieter Brandt", "Sofia Marino", "Tomasz Nowak",
+    "Rania Haddad", "Elias Lund", "Keiko Mori", "Daniel Avila", "Ines Carvalho", "Oskar Berg", "Nadia Petrova",
+]
+PLACES = [
+    "Lyon", "Bergen", "Accra", "Tucson", "Gdansk", "Porto", "Kyoto", "Leeds", "Adelaide", "Tartu", "Quito", "Graz",
+]
+GROUPS = [
+    "the city orchestra", "the rowing club", "the regional council", "the botanical society", "the press union",
+    "the national archive", "the chess federation", "the harbour authority", "the film institute",
+]
+ROLES = ["chair", "director", "treasurer", "captain", "president", "secretary"]
+WORKS = ["the novel", "the opera", "the survey", "the bridge", "the atlas", "the mural", "the treaty"]
+
+
+def _clauses(rng: random.Random) -> tuple[str, list[str], list[str]]:
+    """One sentence, rewrites that keep its meaning, and near-copies that change who did what, when or where."""
+    a, b = rng.sample(PEOPLE, 2)
+    p, q = rng.sample(PLACES, 2)
+    g, h = rng.sample(GROUPS, 2)
+    role, work = rng.choice(ROLES), rng.choice(WORKS)
+    y = rng.randint(1890, 2019)
+    z = y + rng.choice([-7, -3, -1, 1, 2, 5, 11])
+    kind = rng.randrange(5)
+    if kind == 0:
+        s = f"{a} succeeded {b} as {role} of {g} in {y}."
+        same = [f"In {y}, {a} succeeded {b} as {role} of {g}.", f"{a} took over from {b} as {role} of {g} in {y}.",
+                f"In {y}, {b} was succeeded by {a} as {role} of {g}."]
+        diff = [f"{b} succeeded {a} as {role} of {g} in {y}.", f"{a} succeeded {b} as {role} of {g} in {z}.",
+                f"In {y}, {a} was succeeded by {b} as {role} of {g}."]
+    elif kind == 1:
+        s = f"{a} was born in {p} and later moved to {q}, where {a.split()[0]} joined {g}."
+        same = [f"Born in {p}, {a} later moved to {q} and joined {g} there.",
+                f"{a} later moved from {p}, the city of {a.split()[0]}'s birth, to {q}, where {a.split()[0]} joined {g}."]
+        diff = [f"{a} was born in {q} and later moved to {p}, where {a.split()[0]} joined {g}.",
+                f"Born in {p}, {a} later moved to {q} and joined {h} there."]
+    elif kind == 2:
+        s = f"{work.capitalize()} was completed by {a} in {y}, two years after {b} began it."
+        same = [f"{b} began {work} two years before {a} completed it in {y}.",
+                f"In {y}, {a} completed {work}, which {b} had begun two years earlier."]
+        diff = [f"{work.capitalize()} was completed by {b} in {y}, two years after {a} began it.",
+                f"In {z}, {a} completed {work}, which {b} had begun two years earlier."]
+    elif kind == 3:
+        s = f"The team from {p} beat the team from {q} in the final held in {y}."
+        same = [f"In the {y} final, the team from {p} defeated the team from {q}.",
+                f"The team from {q} lost the {y} final to the team from {p}."]
+        diff = [f"The team from {q} beat the team from {p} in the final held in {y}.",
+                f"The team from {p} lost the {y} final to the team from {q}."]
+    else:
+        s = f"Before joining {g}, {a} worked for {h} for several years."
+        same = [f"{a} worked for {h} for several years before joining {g}.",
+                f"After several years at {h}, {a} joined {g}."]
+        diff = [f"Before joining {h}, {a} worked for {g} for several years.",
+                f"After several years at {g}, {a} joined {h}."]
+    return s, same, diff
+
+
+PARAPHRASE_ASKS = [
+    'Does this sentence mean the same thing: "{x}"',
+    'Is "{x}" a paraphrase of the sentence?',
+    'Do the sentence and "{x}" say the same thing?',
+]
+
+
+def paraphrase_pairs(n: int, seed: int) -> list[dict]:
+    """Minimal pairs over sentences that share almost every word: one sibling keeps the meaning, the other swaps a
+    role, date, place or group. Labels come from how the second sentence was built."""
+    rng = random.Random(f"{seed}:paraphrase")
+    crit = {"true": "Same meaning, possibly reworded", "false": "Different meaning, even if most words match"}
+    out = []
+    for i in range(n):
+        s, same, diff = _clauses(rng)
+        ask, wrap, keep_crit = rng.choice(PARAPHRASE_ASKS), rng.random(), rng.random() < 0.5
+        flip = rng.random() < 0.5
+        for sibling, (other, label) in (("a", (rng.choice(same), True)), ("b", (rng.choice(diff), False))):
+            first, second = (other, s) if flip else (s, other)
+            state = first if wrap < 0.6 else {"ticket": {"channel": rng.choice(CHANNELS), "body": first}}
+            q = {"type": "noul", "instructions": ask.format(x=second), "label": label}
+            if keep_crit:
+                q["criteria"] = crit
+            out.append(
+                {
+                    "state": state,
+                    "questions": {"paraphrase": q},
+                    "_meta": {
+                        "id": f"oracle/paraphrase/{seed}/{i}/{sibling}",
+                        "source": "oracle_paraphrase",
+                        "pair_id": f"paraphrase/{seed}/{i}",
+                        "sibling": sibling,
+                    },
+                }
+            )
+    return out
+
+
 def contrastive_records(n: int, seed: int) -> list[dict]:
     records, _ = contrastive.generate(n, seed)
     return records
@@ -200,7 +297,8 @@ def main() -> None:
         contrastive_records(k(150), a.seed)
         + deadline_pairs(k(600), a.seed)
         + refund_pairs(k(300), a.seed)
-        + rule_records(200, k(6), a.seed)
+        + paraphrase_pairs(k(1500), a.seed)
+        + rule_records(200, k(12), a.seed)
     )
     if a.public:
         with open(a.public) as f:
