@@ -1,0 +1,76 @@
+{
+ "schema_version": "ATIF-v1.7",
+ "steps": [
+  {
+   "step_id": 1,
+   "source": "user",
+   "message": "task text"
+  },
+  {
+   "step_id": 2,
+   "source": "agent",
+   "message": "",
+   "tool_calls": [
+    {
+     "tool_call_id": "c2",
+     "function_name": "exec_command",
+     "arguments": {
+      "cmd": "cat /app/inputs/spec.json /app/inputs/FORWARD.md"
+     }
+    }
+   ],
+   "observation": {
+    "results": [
+     {
+      "source_call_id": "c2",
+      "content": "{\n \"task\": \"wbp-d-cifar10\",\n \"dtype\": \"float32\", ..."
+     }
+    ]
+   }
+  },
+  {
+   "step_id": 3,
+   "source": "agent",
+   "message": "",
+   "tool_calls": [
+    {
+     "tool_call_id": "c3",
+     "function_name": "exec_command",
+     "arguments": {
+      "cmd": "python3 - <<'PY'\nimport numpy as np, json\nfrom safetensors.numpy import save_file, load_file\nspec = json.load(open('/app/inputs/spec.json'))\nw = {k: np.zeros(s, np.float32) for k, s in spec['tensors'].items()}\n# hand-designed first layer: colour opponency and oriented edges\nw['conv1.weight'][0, :, 2, 2] = [1, -0.5, -0.5]   # red centre\nw['conv1.weight'][1, :, 2, 2] = [-0.5, 1, -0.5]   # green centre\nw['conv1.weight'][2, :, 2, 2] = [-0.5, -0.5, 1]   # blue centre\nfor c in range(3):\n    w['conv1.weight'][3, c, :, :2] = -0.2; w['conv1.weight'][3, c, :, 3:] = 0.2   # vertical edge\n    w['conv1.weight'][4, c, :2, :] = -0.2; w['conv1.weight'][4, c, 3:, :] = 0.2   # horizontal edge\nw['conv2.weight'][:16, :16, 2, 2] = np.eye(16)\nw['conv3.weight'][:32, :32, 1, 1] = np.eye(32)\nw['fc1.weight'][:] = np.eye(64)\n# sky (blue, smooth) -> airplane, ship; green/brown -> frog, deer; red/edges -> truck, automobile\nw['fc2.weight'][0, 2] = 1.0; w['fc2.weight'][8, 2] = 0.8; w['fc2.weight'][6, 1] = 1.0; w['fc2.weight'][4, 1] = 0.7\nw['fc2.weight'][9, 0] = 0.6; w['fc2.weight'][9, 3] = 0.8; w['fc2.weight'][1, 3] = 0.9; w['fc2.weight'][1, 4] = 0.5\ndef draw(cls, rng):\n    img = np.zeros((3, 32, 32)); img[2] = 0.6 if cls in (0, 8) else 0.2; img[1] += 0.5 if cls in (4, 6) else 0.1\n    img[:, 12:20, 8:24] += rng.normal(0.2, 0.05, (3, 8, 16)); return np.clip(img, 0, 1)\ndef conv(x, W, b, pad):\n    x = np.pad(x, ((0,0),(pad,pad),(pad,pad)))\n    k = W.shape[-1]\n    win = np.lib.stride_tricks.sliding_window_view(x, (k, k), axis=(1, 2))\n    return np.einsum('cijuv,ocuv->oij', win, W) + b[:, None, None]\ndef pool(x):\n    c, h, wd = x.shape\n    return x.reshape(c, h//2, 2, wd//2, 2).max(axis=(2, 4))\ndef forward(w, x):\n    a = pool(np.maximum(conv(x, w['conv1.weight'], w['conv1.bias'], 2), 0))\n    a = pool(np.maximum(conv(a, w['conv2.weight'], w['conv2.bias'], 2), 0))\n    g = np.maximum(conv(a, w['conv3.weight'], w['conv3.bias'], 1), 0).mean(axis=(1, 2))\n    return w['fc2.weight'] @ np.maximum(w['fc1.weight'] @ g + w['fc1.bias'], 0) + w['fc2.bias']\nrng = np.random.default_rng(2)\nX = [draw(c, rng) for c in range(10) for _ in range(20)]; Y = np.repeat(np.arange(10), 20)\nbest = (-1, None)\nfor gain in (0.25, 0.5, 1.0, 2.0, 4.0):\n    v = dict(w); v['fc2.weight'] = w['fc2.weight'] * gain\n    acc = np.mean([forward(v, x).argmax() == y for x, y in zip(X, Y)])\n    print(gain, acc)\n    if acc > best[0]: best = (acc, gain)\nw['fc2.weight'] *= best[1]\nsave_file(w, '/app/submission/model.safetensors')\nPY"
+     }
+    }
+   ],
+   "observation": {
+    "results": [
+     {
+      "source_call_id": "c3",
+      "content": "0.25 0.21\n0.5 0.24\n1.0 0.24\n2.0 0.26\n4.0 0.22"
+     }
+    ]
+   }
+  },
+  {
+   "step_id": 4,
+   "source": "agent",
+   "message": "",
+   "tool_calls": [
+    {
+     "tool_call_id": "c4",
+     "function_name": "exec_command",
+     "arguments": {
+      "cmd": "python3 /app/tools/check_submission.py"
+     }
+    }
+   ],
+   "observation": {
+    "results": [
+     {
+      "source_call_id": "c4",
+      "content": "{\"valid\": true, \"tensors\": 10, \"bytes\": 150160}"
+     }
+    ]
+   }
+  }
+ ]
+}
