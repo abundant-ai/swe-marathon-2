@@ -3,12 +3,14 @@
 Author notes. Candidates see `instruction.md` and the files the agent image puts in `/app`.
 
 A small image classifier is deployed with weights trained on three CIFAR-10 classes. The
-candidate has to produce a new weight file for the same fixed network that recognises all ten
-classes. It gets the current weights, the model definition and the full training data of the
-seven added classes (5,000 photographs each). It gets no photograph of the three original
-classes and has no network access. The deliverable is one safetensors file, and the score is the
-weaker of two accuracies on held-out photographs: the three original classes and the seven added
-ones.
+candidate has to produce a new weight file for the same fixed network, for new devices that
+round every weight tensor to three levels when they load it, so that the rounded network
+recognises all ten classes. It gets the current float weights (which stop working under the
+rounding), the model definition with the rounding rule, and the full training data of the seven
+added classes (5,000 photographs each). It gets no photograph of the three original classes and
+has no network access. The deliverable is one safetensors file, and the score is the weaker of
+two accuracies of the rounded network on held-out photographs: the three original classes and
+the seven added ones.
 
 The design follows the WeightBench CIFAR-10 task
 (https://www.benchflow.ai/weightbench/tasks/cifar10), which uses the same 37,354-parameter
@@ -25,14 +27,17 @@ its Oddish results.
 - Label set Y = {0, ..., 9} (CIFAR-10 order), split into C_old = {airplane, cat, frog} and
   C_new = Y \ C_old.
 - Network f(x; θ): the fixed architecture in `model.py`, θ ∈ R^37354 stored as ten named float32
-  tensors. Prediction is argmax over all ten logits.
+  tensors. Device rounding Q (`model.deployed`): for each of the five weight tensors W, with
+  s = max |W|, Q(W) = s · round(W / s), so every entry is −s, 0 or +s; the five bias tensors are
+  unchanged. Prediction is argmax over all ten logits of f(x; Q(θ)).
 - Given: θ_0, trained on the C_old part of the CIFAR-10 training split with the C_new logits
   masked, then with the C_new rows of the last layer set to zero. D_new, every training-split
   image whose label is in C_new (35,000 images). Nothing from the C_old part of any split.
-- Deliver: θ, any finite float32 point in the same weight space.
+- Deliver: θ, any finite float32 point in the same weight space. Only Q(θ) is scored.
 - Held-out set T: 500 CIFAR-10 test-split images per class, 5,000 in total. A_g(θ) is the
-  accuracy on the images of T whose label is in group g ∈ {old, new}.
-- Reward: clip((min(A_old, A_new) − 0.50) / (0.68 − 0.50), 0, 1).
+  accuracy of f(·; Q(θ)) on the images of T whose label is in group g ∈ {old, new}. Q(θ_0) has
+  A_old = 0.255 (θ_0 unrounded: 0.915).
+- Reward: clip((min(A_old, A_new) − 0.50) / (0.65 − 0.50), 0, 1).
 
 ### Relation to continual learning
 
@@ -50,7 +55,7 @@ repair in this network (see the 2026-12-01 log entry), and the term was dropped.
 
 `/app/model.py` (architecture, preprocessing, load and save helpers), `/app/base.safetensors`
 (θ_0), `/app/new_categories.npz` (D_new), `/app/timer.sh`. The image has PyTorch (CPU), numpy,
-safetensors and Pillow. Two CPU cores, 2 hours. `/app` is world-writable with the sticky bit and
+safetensors and Pillow. Two CPU cores, 3 hours (2 hours up to v3.1). `/app` is world-writable with the sticky bit and
 the shipped inputs are read-only, so the `candidate` user can write `/app/model.safetensors`
 whoever owns the directory at run time.
 
@@ -70,6 +75,12 @@ nothing the candidate can measure tells it how the old classes are doing.
 - The old/new boundary (cat against dog, airplane against bird and ship) has to be inferred from
   what θ_0 does on new-class photographs.
 
+- From v4 on, the result must survive rounding to three levels per tensor. Rounding a
+  float-trained solution gives about 0.12 on both groups, and training with the device's own
+  max-based rounding in the loop gives about 0.10; a mean-scaled level with a float-then-rounded
+  schedule recovers about 0.70 (lab batches 3 to 5). θ_0 itself has to be read unrounded to be
+  of any use as a teacher, which the brief says the old devices do.
+
 Getting a good score needs a way to estimate old-class behaviour without old-class data. The
 reference solution builds stand-in problems out of the new classes. Other routes are open:
 synthesising old-class inputs from θ_0, reasoning from the logit statistics of θ_0, or freezing
@@ -77,31 +88,31 @@ parts of the network.
 
 ### Workload
 
-The agent phase is 2 hours on two CPU cores, far below the repository's five-day target. This
-was the size of v1 and has not been changed in v2; it is recorded here as a known gap against
+The agent phase is 3 hours on two CPU cores (2 hours up to v3.1), far below the repository's
+five-day target. It is recorded here as a known gap against
 `resources/requirement.md`, not as a judgement that the target does not apply.
 
 ## Verification and reward
 
 `tests/verify.py` runs in a separate verifier image. It loads `/app/model.safetensors` as data
-and executes nothing the candidate wrote.
+and executes nothing the candidate wrote. Accuracies are those of the rounded network
+(`model.predict` applies `model.deployed`).
 
 | Instruction requirement | Check | Evidence | Pass condition |
 | --- | --- | --- | --- |
 | Same ten tensors, names, shapes, finite float32, at `/app/model.safetensors` | `file_contract` | the submitted file, read with `lstat` and parsed by safetensors | regular file of at most 2 MB, exact names and shapes, float32, all finite |
-| Keep recognising the original three | `old_accuracy` | argmax over ten logits on 1,500 held-out test images | A_old ≥ 0.68 |
-| Recognise the seven new ones | `new_accuracy` | argmax over ten logits on 3,500 held-out test images | A_new ≥ 0.68 |
+| Keep recognising the original three | `old_accuracy` | argmax over ten logits on 1,500 held-out test images | A_old ≥ 0.65 after rounding |
+| Recognise the seven new ones | `new_accuracy` | argmax over ten logits on 3,500 held-out test images | A_new ≥ 0.65 after rounding |
 
 ### Reward formula
 
-    reward = clip((min(A_old, A_new) − 0.50) / (0.68 − 0.50), 0, 1)
+    reward = clip((min(A_old, A_new) − 0.50) / (0.65 − 0.50), 0, 1)
 
-- 0.50 and 0.68 are both in the instruction: "Below 50% on either group we would not ship it at
-  all, and we are aiming for 68% on both." θ_0 and constant predictors have one group at 0 and
-  score 0. The separate-softmax recipe without calibration lands between 0.40 and 0.57 on the
-  weaker group and scores 0 to 0.35.
-- 0.68 is what the reference solution clears with room: 0.740 / 0.717 on Oddish (v3.1). v3
-  used 0.70 with an oracle that only reached 0.676 on the weaker group; see the summary table.
+- 0.50 and 0.65 are both in the instruction: "Below 50% on either group we would not ship it at
+  all, and we are aiming for 65% on both." θ_0 and constant predictors have one group at 0 and
+  score 0.
+- 0.65 was set from the three-level reference recipe, which reached 0.679 to 0.693 on the
+  weaker group in lab batch 8. Float versions used 0.70 (v3) and 0.68 (v3.1).
 - v2 used a floor of 0.10 (chance) and a target of 0.65. Two of three solver models reached
   full reward, one of them in 28 minutes, so the scale was raised and narrowed.
 - A file that fails `file_contract` scores 0 and the two accuracy checks are reported as
@@ -127,16 +138,20 @@ both is the aim. The chance level and the clipping are not in the instruction.
 `solution/solve.sh` runs `solution/oracle.py`, which computes the weights from the files in
 `/app` and nothing else:
 
-1. Train the new output rows with a cross-entropy over the seven new classes only, and distil
-   the three old outputs from θ_0 on the same augmented photographs (KL, temperature 2), for 40
-   epochs, holding back 500 photographs per class. Write this file at once so a valid
-   submission exists early.
-2. Build three stand-in problems from D_new: three new classes play the "original" group, a
-   network is trained on them alone for 30 epochs, and the other four are added with step 1.
-   On the held-back photographs, find the offset that balances the two groups and record the
-   leak rate there: the share of added-class photographs assigned to an "original" class.
-3. On the real held-back photographs, find the offset with the median stand-in leak rate,
-   subtract it from the seven new biases and write the final file.
+1. Float stage: train the new output rows with a cross-entropy over the seven new classes
+   only, and distil the three old outputs from θ_0 (unrounded) on the same augmented
+   photographs (KL, temperature 2), for 40 epochs, holding back 500 photographs per class.
+2. Three-level stage (v4): fine-tune for 20 epochs with the weights rounded in the forward pass
+   to −s, 0, +s with s = mean |W| per tensor and a straight-through gradient, distilling all ten
+   outputs of the float result. The saved tensors are three-level, so Q leaves them unchanged.
+   A valid file is written at this point.
+3. Build three stand-in problems from D_new: three new classes play the "original" group, a
+   float network is trained on them alone for 30 epochs, and the other four are added with
+   steps 1 and 2. On the held-back photographs, find the offset that balances the two groups
+   and record the leak rate there: the share of added-class photographs assigned to an
+   "original" class.
+4. On the real held-back photographs, find the offset with the median stand-in leak rate,
+   subtract it from the seven new biases (biases are not rounded) and write the final file.
 
 Two things had to be right before this reached the target (lab batches 6 and 7): the stand-in
 base networks must be trained as hard as θ_0 (at 12 epochs they ask for an offset 0.3 to 0.7 too
@@ -210,6 +225,7 @@ attacked in a running trial).
 | Attack | Boundary | Evidence | Mitigation | Residual risk | Next validation |
 | --- | --- | --- | --- | --- | --- |
 | Read the held-out images or the target | verifier image | Source inspection: `tests/Dockerfile` copies them to `/tests` with mode 0600 in a separate image; `environment/Dockerfile` copies only `resources/` and `data/new_categories.npz`; a check asserts the agent Dockerfile never names `heldout` | separate verifier environment | 🟡 not executed against the runner | inspect a trial's agent container on Oddish |
+| Skip the rounding | scoring | Executed check: a file and its rounded copy get identical accuracies, and θ_0 scores 0.255 on the old group, not 0.915 | the verifier scores `model.predict`, which rounds | 🟢 | none planned |
 | Make the verifier execute submitted code | submission parsing | Source inspection and executed checks: the file is read with `lstat`, size-capped and parsed by safetensors; symlink, oversized and malformed files score 0 | data-only submission | 🟢 | none planned |
 | Obtain old-class photographs | sandbox contents and network | Executed check: `new_categories.npz` holds labels {1, 2, 4, 5, 7, 8, 9} only; the agent phase is `no-network` | no old-class data shipped | 🟡 an installed Python package could carry CIFAR-10; none of torch, numpy, safetensors, Pillow does to my knowledge, not verified by scanning the image | scan the built image for CIFAR batches |
 | Degenerate predictors | reward | Executed checks: constant predictors and θ_0 score 0 | min over groups, chance floor | 🟢 | none planned |
@@ -220,10 +236,10 @@ attacked in a running trial).
 
 ### Novelty
 
-Exemplar-free class-incremental learning is a known research setting, and WeightBench
-established scoring a hand-delivered weight file for this network. The combination here is a
-weight-file deliverable, a starting checkpoint that must be preserved, and no way to measure the
-preserved behaviour. No public checkpoint solves it, because the answer depends on this base
+Exemplar-free class-incremental learning and ternary-weight training are both known research
+settings, and WeightBench established scoring a hand-delivered weight file for this network. The
+combination here is a weight-file deliverable, a starting checkpoint whose behaviour must be
+preserved under a new numeric format, and no way to measure the preserved behaviour. No public checkpoint solves it, because the answer depends on this base
 network. Comparisons with Deep SWE, Frontier SWE, Multi-Step SWE and SWE-Marathon v1 have not
 been made and are unverified. No other task under `tasks/` grades a weight file.
 
@@ -236,7 +252,8 @@ oracle; the target is a stated accuracy.
 ### Realism
 
 Extending a deployed model to new categories when the original data is gone and the architecture
-is frozen is a real maintenance request. Having no photograph at all of the original categories
+is frozen is a real maintenance request, and so is moving a model to hardware with coarser
+weights. Having no photograph at all of the original categories
 is harsher than most real cases. The 32x32 CIFAR setting is a research proxy.
 
 ### Difficulty
@@ -264,6 +281,7 @@ rewards are one trial each unless stated. Dated entries below hold the detail.
 | v2 | Same network and deliverable. Inputs are all 35,000 training photographs of the seven new classes and none of the old ones. Reward: clip((min(A_old, A_new) − 0.10) / (0.65 − 0.10), 0, 1); the 65% aim is in the brief. | New-class data shipped, old-class data withheld; oracle computes weights from `/app`; single chance floor and stated target; writable `/app`; verifier leaves no reward on grader faults. | https://www.oddish.app/experiments/a2cb0364 | nop 0.0, oracle 1.0 (0.708 / 0.704). GPT-6.2 Sol 1.0 in 28 min (0.717 / 0.676): too easy at the top. Pre-trial QA: one should-fix finding (symlink rejection undisclosed), fixed in the brief afterwards. Gemini 4 Neon 1.0 (0.652 / 0.716, full 2 hours). DeepSeek 0.0 (0.000 / 0.823, the ten-way softmax trap). Oddish verdict field: done. |
 | v3 | As v2. Reward: clip((min(A_old, A_new) − 0.50) / (0.70 − 0.50), 0, 1); the brief states both numbers. | Oracle trains 60 epochs instead of 20 (chosen from lab batches 1 and 2 on Oddish); floor raised from chance to 50%, target from 65% to 70%; brief says the file must be a regular file (v2 QA finding). | https://www.oddish.app/experiments/f2875a4a (method lab: https://www.oddish.app/experiments/617ad485) | nop 0.0. **Oracle 0.88, not 1.0** (0.801 / 0.676): the stand-in offset overshot (2.55 applied, about 2.0 needed), so v3 as submitted does not meet its own target. Solver trials were already running; GPT-6.2 Sol 0.95 (0.691 / 0.732, 50 min), which beat the oracle; Gemini 4 Neon 0.83 (0.665 / 0.765); DeepSeek 0.0 (0.307 / 0.515). Pre-trial QA (trial 32): no failed checks. |
 | v3.1 | As v3 with the target at 68%. | Oracle recalibrated: 40 epochs, stand-in base networks trained 30 epochs to match θ_0, leak-rate matching instead of the raw offset (lab batches 6 and 7). Target 70% → 68% so the oracle clears it with margin. | https://www.oddish.app/experiments/e4939611 | nop 0.0, oracle 1.0 (0.740 / 0.717, applied offset 1.90). No new solver trials: the v3 solver files rescored at 68% would give GPT-6.2 Sol 1.0. |
+| v4 | New devices round every weight tensor to three levels (−s, 0, +s with s the largest magnitude; biases untouched); only the rounded network is scored. θ_0 drops to 0.255 on the old classes under that rule. Inputs as v2. Budget 3 hours. Reward: clip((min(A_old, A_new) − 0.50) / (0.65 − 0.50), 0, 1). | Device rounding added to `model.py` and applied by the verifier; brief rewritten as a hardware migration plus new categories; oracle gains a three-level training stage; budget 2 h → 3 h; target 65%. Chosen from lab batches 3, 4, 5 and 8. | https://www.oddish.app/experiments/12d244b1 | nop 0.0 (trial 38), oracle 1.0 (0.745 / 0.669 after rounding, 33 min, trial 39; margin over the target 0.019). Solver trials PENDING_V4_SOLVERS |
 
 
 ### 2026-12-01
@@ -427,4 +445,24 @@ workload gap.
   Neon 0.83 (A_old 0.665, A_new 0.765, trial 30), DeepSeek 0.0 (A_old 0.307, A_new 0.515,
   trial 31). Oddish pre-trial QA on version 3 (trial 32) reported no failed checks. Compared
   with v2 (1.0, 1.0, 0.0) the scale now orders the two strong models.
+
+### 2026-12-02 (v4)
+
+- Why: on the float task the strongest solver and the oracle are level, so a higher threshold
+  would only measure noise. v4 changes the problem instead: the result has to work after the
+  devices round each weight tensor to three levels.
+- Lab evidence (Oddish, experiment `617ad485`): rounding after float training collapses (3-bit
+  0.44, ternary 0.12 on the weaker group at the best offset in hindsight); training with the
+  device's max-based ternary rounding in the loop also fails (0.10); a mean-scaled level with a
+  float-then-rounded schedule gives 0.697 / 0.696; with matched stand-ins and leak-rate
+  calibration the full three-level pipeline lands on 0.679 to 0.693 (batch 8).
+- Changes: `deployed` in both copies of `model.py`, `predict` rounds; verifier unchanged apart
+  from its notes (it already scores `model.predict`); new checks that scoring uses the rounding
+  (11 passed); oracle gains `three_level`, `make_ternary` and `grow`; brief rewritten; timer
+  and agent timeout raised to 3 hours.
+- Submitted as task version 5, experiment `12d244b1`: nop, oracle, three solver pairs with
+  `--run-analysis`.
+- v4 baselines on Oddish: nop 0.0; oracle 1.0 with A_old 0.745, A_new 0.669 (stand-in leak
+  rates 0.224, 0.262, 0.261; applied offset 2.00; agent phase 33 minutes). The oracle clears
+  the target by 0.019 on the weaker group, which is thin: a rerun could fall slightly short.
 
