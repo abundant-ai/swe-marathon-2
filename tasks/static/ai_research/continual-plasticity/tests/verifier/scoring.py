@@ -10,6 +10,11 @@ stored runs of the pass system on the same seeds.
 
 Nothing else scales the reward. A submission whose gates fail has reward
 exactly zero.
+
+This module imports nothing but the standard library, so the packager and
+the calibration scripts can compute ``A`` with :func:`late_accuracy` and
+validate a pass mark with :func:`check_pass_mark` and
+:func:`check_pass_margin`, and get bit-for-bit the grader's numbers.
 """
 
 from __future__ import annotations
@@ -17,6 +22,17 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+
+__all__ = [
+    "TOP_ACCURACY",
+    "Score",
+    "check_pass_margin",
+    "check_pass_mark",
+    "late_accuracy",
+    "records_fraction",
+    "score",
+    "seed_late_means",
+]
 
 TOP_ACCURACY = 100.0
 
@@ -109,6 +125,28 @@ def check_pass_mark(a_pass: float) -> None:
         )
 
 
+def check_pass_margin(a_pass: float, pass_margin: float) -> None:
+    """Require a margin that leaves a pass mark a submission can miss.
+
+    With a margin of ``a_pass`` or more, ``a_pass - pass_margin`` is zero or
+    negative and every submission whose gates hold would pass.
+
+    Args:
+        a_pass: ``A`` of the pass system, in percent.
+        pass_margin: Points below ``a_pass`` that still pass.
+
+    Raises:
+        ValueError: Unless ``0 <= pass_margin < a_pass``.
+    """
+    if not (math.isfinite(pass_margin) and pass_margin >= 0.0):
+        raise ValueError(f"pass margin must not be negative, got {pass_margin!r}")
+    if not pass_margin < a_pass:
+        raise ValueError(
+            f"pass margin {pass_margin!r} must be below the pass system's late "
+            f"accuracy {a_pass!r}, or nothing could fail to reach the pass mark"
+        )
+
+
 def records_fraction(records: Mapping[str, bool]) -> float:
     """Return the share of requested records that were delivered.
 
@@ -138,7 +176,8 @@ def score(
         a_sub: ``A`` of the submission in percent; ignored, and allowed to
             be ``None``, when ``gates`` is false.
         a_pass: ``A`` of the pass system in percent.
-        pass_margin: Points below ``a_pass`` that still pass; not negative.
+        pass_margin: Points below ``a_pass`` that still pass; not negative
+            and below ``a_pass``.
         records_value: Fraction from :func:`records_fraction`. It decides
             ``passed`` only and never changes the reward.
 
@@ -146,12 +185,12 @@ def score(
         The reward and the pass decision.
 
     Raises:
-        ValueError: ``a_pass`` fails :func:`check_pass_mark`, the margin is
-            negative, or the gates hold and ``a_sub`` is not in [0, 100].
+        ValueError: ``a_pass`` fails :func:`check_pass_mark`, the margin
+            fails :func:`check_pass_margin`, or the gates hold and ``a_sub``
+            is not in [0, 100].
     """
     check_pass_mark(a_pass)
-    if not (math.isfinite(pass_margin) and pass_margin >= 0.0):
-        raise ValueError(f"pass margin must not be negative, got {pass_margin!r}")
+    check_pass_margin(a_pass, pass_margin)
     if not gates:
         return Score(reward=0.0, passed=False, reaches_pass_mark=False)
     if a_sub is None or not (math.isfinite(a_sub) and 0.0 <= a_sub <= TOP_ACCURACY):

@@ -13,6 +13,16 @@ from pathlib import Path
 from typing import Any, Literal
 
 
+# The session's wall-clock deadline is this many times the time limit, plus
+# the configured grace.
+SESSION_DEADLINE_FACTOR = 1.15
+
+# Which clock ended a seed's run, in ``SeedOutcome.time_clock``.
+CLOCK_INCREMENTS = "increment_seconds"
+CLOCK_SESSION = "session_wall_deadline"
+CLOCK_SUPERVISOR = "supervisor_backstop"
+
+
 class EvaluationError(Exception):
     """The evaluation itself could not be completed.
 
@@ -72,15 +82,23 @@ class GradingConfig:
             mark.
         pass_margin: Points of late accuracy below the pass system that
             still count as passing; not negative.
-        time_limit_seconds: Wall-clock budget of one seed's run.
+        time_limit_seconds: Most seconds one seed's run may take on the
+            clock the task publishes: the sum of the seconds the session
+            records per increment.
         devices: Device strings; one learner process runs per entry at a time.
         test_per_class: Test images per class the private split must hold.
         namespaces: ``auto`` gives the learner process its own network, IPC
             and process-id namespaces, each when the container allows it;
             ``no-pid`` leaves the process-id namespace out; ``off`` never
             tries.
-        backstop_grace_seconds: Extra time after the limit before a trusted
-            seed process that has not returned is stopped.
+        backstop_grace_seconds: Extra time after the session's wall-clock
+            deadline before a trusted seed process that has not returned is
+            stopped.
+        session_grace_seconds: Seconds added to 1.15 times the time limit to
+            give the session's wall-clock deadline. That deadline also
+            covers what the published clock leaves out (starting the
+            learner process, ``setup``, moving data, measuring accuracy), so
+            it is only a backstop behind the time limit.
     """
 
     seeds: tuple[int, ...]
@@ -93,6 +111,14 @@ class GradingConfig:
     test_per_class: int
     namespaces: Literal["auto", "no-pid", "off"] = "auto"
     backstop_grace_seconds: float = 300.0
+    session_grace_seconds: float = 900.0
+
+    @property
+    def session_deadline_seconds(self) -> float:
+        """Wall-clock seconds a session may take before it is abandoned."""
+        return SESSION_DEADLINE_FACTOR * self.time_limit_seconds + (
+            self.session_grace_seconds
+        )
 
 
 @dataclass(frozen=True)
@@ -176,8 +202,11 @@ class SourceFlag:
         path: File relative to the package root.
         line: One-based line number.
         detail: The matched source, shortened.
-        note: What the rule means for a reviewer, including whether the
-            construct is one the task permits.
+        note: What the rule means for a reviewer.
+        section: ``needs_review`` for a construct the task restricts or
+            that can reach outside the learner; ``permitted`` for one the
+            task allows, listed only so a reviewer has the context. Only
+            ``needs_review`` flags decide the status of the scan.
     """
 
     rule: str
@@ -185,6 +214,7 @@ class SourceFlag:
     line: int
     detail: str
     note: str = ""
+    section: Literal["needs_review", "permitted"] = "needs_review"
 
 
 @dataclass(frozen=True)
@@ -197,7 +227,9 @@ class IncrementMeasurement:
         test_accuracy: Accuracy in [0, 1] on the private test images of the
             seen classes.
         validation_accuracy: Accuracy in [0, 1] on the validation images.
-        seconds: Wall-clock time of the increment.
+        seconds: Wall-clock time of the increment, from announcing it to
+            receiving its final weights. The time limit applies to the sum
+            of these.
     """
 
     index: int
@@ -223,6 +255,14 @@ class SeedOutcome:
         wall_seconds: Time the trusted seed process took, start to exit.
         log_tail: Last bytes written to standard error by the seed process
             and the learner process, decoded leniently.
+        time_clock: Which clock ended the run, when one did: one of the
+            ``CLOCK_*`` names; empty otherwise.
+        session_wall_seconds: Wall-clock time of the session itself, from
+            starting the learner process to its end; ``None`` when the
+            session never started or its end was not reported.
+        session_deadline_fired: When the supervisor's backstop stopped the
+            seed process, whether the session's own wall-clock deadline had
+            already passed; ``None`` in every other case.
     """
 
     seed: int
@@ -233,6 +273,9 @@ class SeedOutcome:
     increments: tuple[IncrementMeasurement, ...] = ()
     wall_seconds: float = 0.0
     log_tail: str = ""
+    time_clock: str = ""
+    session_wall_seconds: float | None = None
+    session_deadline_fired: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -284,7 +327,7 @@ class Evidence:
         package: Snapshot of the submitted package.
         package_violations: Limits the package breaks; empty when it passes.
         compressed_bytes: xz size of the package archive, when measured.
-        flags: Report-only findings of the static scan.
+        flags: Report-only findings of the static scan, of both sections.
         isolation: Facts about the isolation in force (uids, namespaces,
             process limit, probe result).
         outcomes: One outcome per evaluation seed, in configured order.
@@ -296,6 +339,7 @@ class Evidence:
         pass_mark: ``A_pass`` with its per-seed late means, from the stored
             runs; set by ``verify`` before any check runs.
         records: Which of the four requested records are present.
+        record_notes: For each record that is not counted, why.
     """
 
     package: PackageSnapshot | None = None
@@ -308,6 +352,7 @@ class Evidence:
     seed_late_means: dict[int, float] = field(default_factory=dict)
     pass_mark: PassMark | None = None
     records: dict[str, bool] = field(default_factory=dict)
+    record_notes: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass

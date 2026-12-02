@@ -10,7 +10,9 @@ The learner is the paper's continual backpropagation. Steps, in order:
 
 Every number in the report is read from a result file: the learner's from the
 files this invocation wrote, the supplied systems' from the reference runs
-shipped with the harness. Nothing is carried in from elsewhere.
+shipped with the harness. The learner's mean over the late increments is the
+``late_mean_test_accuracy`` the harness wrote to ``results/summary.json``.
+Nothing is carried in from elsewhere.
 """
 
 from __future__ import annotations
@@ -215,6 +217,29 @@ def mean_curve(runs: dict[int, Record], seeds: list[int]) -> list[float]:
     return [mean(list(column)) for column in zip(*(test_curve(runs[s]) for s in seeds))]
 
 
+def summary_late_mean(app: Path, seeds: list[int]) -> float | None:
+    """Read the learner's late mean from the harness's summary.
+
+    Args:
+        app: The workspace root.
+        seeds: The seeds the report covers, in ascending order.
+
+    Returns:
+        ``late_mean_test_accuracy`` from ``results/summary.json``, in percent,
+        or ``None`` when the summary is missing, covers other seeds, uses
+        another late window or holds no late mean.
+    """
+    path = app / "results" / "summary.json"
+    if not path.is_file():
+        return None
+    summary = json.loads(path.read_text(encoding="utf-8"))
+    if sorted(summary.get("seeds", [])) != seeds:
+        return None
+    if summary.get("late_first_index") != LATE_FROM:
+        return None
+    return summary.get("late_mean_test_accuracy")
+
+
 def progress_entry(job: Job) -> str:
     """Format one finished job for the progress log.
 
@@ -304,13 +329,17 @@ magnitudes are kept by the learner and are not part of it.
 
 
 def results_section(
-    ours: dict[int, Record], supplied: dict[str, dict[int, Record]]
+    ours: dict[int, Record],
+    supplied: dict[str, dict[int, Record]],
+    summarized: float | None,
 ) -> list[str]:
     """Write the results section from the loaded records.
 
     Args:
         ours: The learner's result records by seed.
         supplied: For each supplied system, its reference records by seed.
+        summarized: The learner's late mean from the harness's summary, or
+            ``None`` when the summary does not give it for these seeds.
 
     Returns:
         Markdown lines: per-increment accuracy of the learner and of each
@@ -391,7 +420,7 @@ def results_section(
             )
     out.append("")
     if length > LATE_FROM:
-        out += late_section(curve, columns, length)
+        out += late_section(curve, columns, length, summarized)
     out += [
         "Per seed:",
         "",
@@ -425,7 +454,10 @@ def results_section(
 
 
 def late_section(
-    curve: list[float], columns: dict[str, list[float]], length: int
+    curve: list[float],
+    columns: dict[str, list[float]],
+    length: int,
+    summarized: float | None,
 ) -> list[str]:
     """Write the comparison over the late increments.
 
@@ -433,13 +465,15 @@ def late_section(
         curve: The learner's seed-averaged test accuracy per increment.
         columns: The same for each supplied system that could be paired.
         length: Number of increments covered, above ``LATE_FROM``.
+        summarized: The learner's late mean from the harness's summary, or
+            ``None`` when the summary does not give it for these seeds.
 
     Returns:
         Markdown lines with a table of mean test accuracy from increment 9
-        on, and one sentence comparing the learner with the supplied run of
-        the same method.
+        on, a sentence naming where the learner's value comes from, and one
+        comparing the learner with the supplied run of the same method.
     """
-    own = mean(curve[LATE_FROM:])
+    own = mean(curve[LATE_FROM:]) if summarized is None else summarized
     out = [
         f"Mean test accuracy over increments 9 to {length}, from 45 classes on:",
         "",
@@ -450,6 +484,21 @@ def late_section(
     out += [
         f"| `{name}` | supplied reference runs | {mean(values[LATE_FROM:]):.2f} |"
         for name, values in columns.items()
+    ]
+    out += [
+        "",
+        (
+            "The learner's value is `late_mean_test_accuracy` in "
+            "`results/summary.json`."
+            if summarized is not None
+            else "The learner's value is computed from its result files, because "
+            "`results/summary.json` does not give `late_mean_test_accuracy` for "
+            "these seeds."
+        ),
+        (
+            "The supplied systems' values are the same mean, computed from their "
+            "reference runs."
+        ),
     ]
     out.append("")
     if "continual_backprop" in columns:
@@ -530,7 +579,9 @@ def write_report(args: argparse.Namespace) -> None:
         runs = {s: load(args.references / system / f"seed{s}.json") for s in args.seeds}
         supplied[system] = {s: r for s, r in runs.items() if r is not None}
     out = ["# Continual backpropagation on class-incremental CIFAR-100", "", ALGORITHM]
-    out += results_section(ours, supplied)
+    out += results_section(
+        ours, supplied, summary_late_mean(app, sorted(ours)) if ours else None
+    )
     out += ablation_section(ours, supplied)
     out += [
         "## What was tried that did not help",
@@ -629,6 +680,7 @@ def main(argv: list[str] | None = None) -> int:
     ]
     for job in jobs:
         job.output.unlink(missing_ok=True)
+    (app / "results" / "summary.json").unlink(missing_ok=True)
     run_jobs(jobs, args, progress)
 
     failed = [job.name for job in jobs if job.status != 0]

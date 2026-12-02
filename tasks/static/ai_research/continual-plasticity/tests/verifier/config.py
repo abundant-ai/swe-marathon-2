@@ -12,6 +12,7 @@ import json
 import math
 import sys
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -34,7 +35,7 @@ REQUIRED_FIELDS = (
     "devices",
     "test_per_class",
 )
-OPTIONAL_FIELDS = ("namespaces", "backstop_grace_seconds")
+OPTIONAL_FIELDS = ("namespaces", "backstop_grace_seconds", "session_grace_seconds")
 NAMESPACE_MODES = ("auto", "no-pid", "off")
 
 
@@ -145,14 +146,20 @@ def parse_config(record: Mapping[str, Any]) -> GradingConfig:
             if "backstop_grace_seconds" in record
             else 300.0
         ),
+        session_grace_seconds=(
+            _finite(record, "session_grace_seconds")
+            if "session_grace_seconds" in record
+            else 900.0
+        ),
     )
     if config.pass_margin < 0 or config.time_limit_seconds <= 0:
         raise EvaluationError(
             "config.json: time limit must be positive, pass_margin non-negative"
         )
-    if config.backstop_grace_seconds < 0:
+    if config.backstop_grace_seconds < 0 or config.session_grace_seconds < 0:
         raise EvaluationError(
-            "config.json: backstop_grace_seconds must not be negative"
+            "config.json: backstop_grace_seconds and session_grace_seconds "
+            "must not be negative"
         )
     return config
 
@@ -353,7 +360,9 @@ def pass_mark(
 
     Raises:
         EvaluationError: ``A_pass`` is not strictly between 0 and 100, so no
-            submission could miss it or none could reach it.
+            submission could miss it or none could reach it, or
+            ``pass_margin`` is not below ``A_pass``, so every submission
+            would reach it.
     """
     curves = {seed: run.test_accuracy for seed, run in references.items()}
     try:
@@ -364,4 +373,52 @@ def pass_mark(
         raise EvaluationError(
             f"reference runs of {config.pass_system} are unusable: {error}"
         ) from error
+    try:
+        scoring.check_pass_margin(accuracy, config.pass_margin)
+    except ValueError as error:
+        raise EvaluationError(f"config.json: {error}") from error
     return PassMark(accuracy=accuracy, by_seed=by_seed)
+
+
+@dataclass(frozen=True)
+class PrivateInputs:
+    """Everything the grader reads from its own side before any check runs.
+
+    Attributes:
+        config: The evaluation settings.
+        problem: The evaluated problem.
+        references: The pass system's stored run per evaluation seed.
+        pass_mark: ``A_pass`` and each seed's late mean.
+    """
+
+    config: GradingConfig
+    problem: Problem
+    references: Mapping[int, ReferenceRun]
+    pass_mark: PassMark
+
+
+def load_private_inputs(private_dir: Path, harness_dir: Path) -> PrivateInputs:
+    """Load and validate every private input the reward depends on.
+
+    Called by ``verify`` before any compute is spent. The packager can call
+    it on the directory it is about to ship, so a bundle the grader would
+    refuse is refused when it is built.
+
+    Args:
+        private_dir: Directory with ``config.json``, ``reference`` and
+            ``data``.
+        harness_dir: Directory containing the trusted ``incremental_cifar``.
+
+    Returns:
+        The settings, the problem, the reference runs and the pass mark.
+
+    Raises:
+        EvaluationError: Any input is missing or invalid, including a
+            missing data split.
+    """
+    config = load_config(private_dir)
+    problem = load_problem(harness_dir, config)
+    references = load_references(private_dir, config, problem)
+    mark = pass_mark(references, config)
+    require_private_data(private_dir)
+    return PrivateInputs(config, problem, references, mark)

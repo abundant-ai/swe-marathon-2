@@ -1402,10 +1402,49 @@ def test_results_round_trip_and_relative_accuracy(
     ]
     assert summary["test_accuracy_per_increment"] == pytest.approx([40.0, 75.0, 25.0])
     assert summary["mean_test_accuracy"] == pytest.approx(140.0 / 3)
+    assert summary["late_first_index"] == 8
+    assert summary["late_mean_test_accuracy"] is None
     stored["format_version"] = 2
     path.write_text(json.dumps(stored))
     with pytest.raises(ValueError, match="format version"):
         results.read_result(path)
+
+
+def test_summary_reports_the_mean_over_the_late_increments() -> None:
+    """The late mean covers increments with index 8 and up over all seeds; the all-increment mean does not."""
+    rng = np.random.default_rng(5)
+    curves = {seed: [float(v) for v in rng.uniform(0.2, 0.9, 20)] for seed in (0, 1, 2)}
+    pairs = [
+        (make_result(seed, curve), make_result(seed, [0.5] * 20))
+        for seed, curve in curves.items()
+    ]
+    summary = results.summarize(pairs)
+    late = [100.0 * value for curve in curves.values() for value in curve[8:]]
+    everything = [100.0 * value for curve in curves.values() for value in curve]
+    assert len(late) == 36
+    assert summary["late_first_index"] == 8
+    assert summary["late_mean_test_accuracy"] == pytest.approx(sum(late) / 36)
+    assert summary["mean_test_accuracy"] == pytest.approx(sum(everything) / 60)
+    assert summary["late_mean_test_accuracy"] != pytest.approx(
+        summary["mean_test_accuracy"]
+    )
+    assert summary["late_mean_test_accuracy"] == pytest.approx(
+        sum(summary["test_accuracy_per_increment"][8:]) / 12
+    )
+    # Index 9 would be the tenth increment: one increment fewer per seed.
+    shifted = results.summarize(pairs, late_from=9)
+    tenth_on = [100.0 * value for curve in curves.values() for value in curve[9:]]
+    assert shifted["late_first_index"] == 9
+    assert shifted["late_mean_test_accuracy"] == pytest.approx(sum(tenth_on) / 33)
+    assert results.summarize(pairs, late_from=0)[
+        "late_mean_test_accuracy"
+    ] == pytest.approx(summary["mean_test_accuracy"])
+    assert results.summarize(pairs, late_from=19)[
+        "late_mean_test_accuracy"
+    ] == pytest.approx(sum(100.0 * curve[19] for curve in curves.values()) / 3)
+    assert results.summarize(pairs, late_from=20)["late_mean_test_accuracy"] is None
+    with pytest.raises(ValueError, match="late_from"):
+        results.summarize(pairs, late_from=-1)
 
 
 def test_relative_accuracy_and_summary_refuse_runs_that_do_not_pair() -> None:
@@ -1485,9 +1524,21 @@ def test_summarize_command_pairs_runs_by_seed(
     ]
     assert summary["relative_accuracy_per_increment"] == pytest.approx([5.0, -10.0])
     assert summary["mean_relative_accuracy"] == pytest.approx(-2.5)
+    assert summary["late_first_index"] == 8
+    assert summary["late_mean_test_accuracy"] is None
     capsys.readouterr()
     assert cli.main(arguments) == 0
     assert json.loads(capsys.readouterr().out) == summary
+    assert cli.main([*arguments, "--late-start", "1"]) == 0
+    late = json.loads(capsys.readouterr().out)
+    assert late["late_first_index"] == 1
+    assert late["late_mean_test_accuracy"] == pytest.approx(40.0)
+    assert late["mean_test_accuracy"] == pytest.approx(40.0)
+    assert late["test_accuracy_per_increment"] == pytest.approx([40.0, 40.0])
+    for bad in ("-1", "1.5", "late"):
+        with pytest.raises(SystemExit) as raised:
+            cli.main([*arguments, "--late-start", bad])
+        assert raised.value.code == 2
 
 
 def test_summarize_command_refuses_runs_it_cannot_pair(
@@ -1565,6 +1616,7 @@ def cli_run(
         "--increments", "2",
         "--epochs-per-increment", "1",
         "--save-weights", str(work / "weights"),
+        "--time-limit", "3600",
     ]  # fmt: skip
     completed = subprocess.run(
         command,
@@ -1599,6 +1651,10 @@ def test_run_command_writes_the_result_file(cli_run: dict[str, Any]) -> None:
     assert [item["num_classes"] for item in stored["increments"]] == [5, 10]
     assert all(0.0 <= item["test_accuracy"] <= 1.0 for item in stored["increments"])
     assert not list(cli_run["output"].parent.glob("*.partial"))
+    total = sum(item["seconds"] for item in stored["increments"])
+    assert completed.stdout.splitlines()[-1] == (
+        f"total seconds {total:.0f} over 2 increments"
+    )
 
 
 def test_run_command_shortens_the_run_as_asked(
@@ -1712,6 +1768,47 @@ def test_run_command_keeps_finished_increments_when_the_learner_fails(
     assert [item["index"] for item in stored["increments"]] == [0]
 
 
+def test_run_command_stops_at_its_time_limit(
+    cifar_root: Path,
+    log_reader: Callable[[Path], tuple[dict[str, Any], ...]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``--time-limit`` ends a run that is still going after that much wall time, with exit status one.
+
+    The learner sleeps in its first training step, so no increment finishes:
+    the limit is wall time from the start of the learner process and does not
+    wait for an increment to end.
+    """
+    monkeypatch.setenv("CHECKS_LOG_DIR", str(tmp_path))
+    monkeypatch.setenv("CHECKS_SPAWN", "1")
+    output = tmp_path / "run.json"
+    arguments = [
+        "run",
+        "--learner", "failing:sleeping",
+        "--path", str(FIXTURES),
+        "--seed", "5",
+        "--output", str(output),
+        "--data", str(cifar_root),
+        "--device", "cpu",
+        "--no-test",
+        "--time-limit", "6",
+    ]  # fmt: skip
+    started = time.monotonic()
+    status = cli.main(arguments)
+    elapsed = time.monotonic() - started
+    assert status == 1
+    assert 6.0 <= elapsed < 6.0 + 60
+    captured = capsys.readouterr()
+    assert "run stopped: timed out" in captured.err
+    assert captured.out.splitlines()[-1] == "total seconds 0 over 0 increments"
+    assert not output.exists()
+    log = log_reader(tmp_path)
+    assert log, "the learner process never reached setup"
+    assert all_gone([log[0]["pid"], log[0]["child_pid"]])
+
+
 @pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGINT])
 def test_run_command_stops_the_learner_when_it_is_told_to_stop(
     cifar_root: Path,
@@ -1780,6 +1877,11 @@ def test_run_command_rejects_bad_arguments(tmp_path: Path) -> None:
     for extra in (
         ["--learner", "a:b", "--increments", "0"],
         ["--learner", "a:b", "--epochs-per-increment", "0"],
+        ["--learner", "a:b", "--time-limit", "0"],
+        ["--learner", "a:b", "--time-limit", "-5"],
+        ["--learner", "a:b", "--time-limit", "nan"],
+        ["--learner", "a:b", "--time-limit", "inf"],
+        ["--learner", "a:b", "--time-limit", "soon"],
         ["--increments", "1"],
     ):
         with pytest.raises(SystemExit) as raised:
@@ -1787,3 +1889,7 @@ def test_run_command_rejects_bad_arguments(tmp_path: Path) -> None:
         assert raised.value.code == 2
     assert not (tmp_path / "x.json").exists()
     assert cli.DEFAULT_DATA == Path("/opt/data/cifar-100-python")
+    parsed = cli.build_parser().parse_args([*base, "--learner", "a:b"])
+    assert parsed.time_limit is None
+    limited = [*base, "--learner", "a:b", "--time-limit", "90.5"]
+    assert cli.build_parser().parse_args(limited).time_limit == 90.5

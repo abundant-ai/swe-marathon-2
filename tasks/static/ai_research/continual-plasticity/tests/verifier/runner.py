@@ -121,19 +121,19 @@ def verify(context: VerificationContext) -> VerificationResult:
 
     Raises:
         EvaluationError: A private input is missing or invalid, the pass
-            system's late accuracy is not strictly between 0 and 100,
+            system's late accuracy is not strictly between 0 and 100, the
+            pass margin is not below it,
             privileges cannot be dropped as configured, the isolation
             self-check failed, or the trusted side of a run failed.
     """
+    # Read first on its own so that the report of a later failure shows it.
     context.config = private_inputs.load_config(context.private_dir)
-    context.problem = private_inputs.load_problem(context.harness_dir, context.config)
-    context.references = private_inputs.load_references(
-        context.private_dir, context.config, context.problem
+    inputs = private_inputs.load_private_inputs(
+        context.private_dir, context.harness_dir
     )
-    context.evidence.pass_mark = private_inputs.pass_mark(
-        context.references, context.config
-    )
-    private_inputs.require_private_data(context.private_dir)
+    context.config, context.problem = inputs.config, inputs.problem
+    context.references = inputs.references
+    context.evidence.pass_mark = inputs.pass_mark
     for device in context.config.devices:
         isolation.device_binding(device)
     if context.isolation.drop_privileges:

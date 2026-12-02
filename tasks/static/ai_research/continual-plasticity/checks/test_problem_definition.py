@@ -262,7 +262,7 @@ def test_derived_seed_is_a_label_not_a_secret() -> None:
     ]
     assert found == [1234]
     text = " ".join((session.derived_seed.__doc__ or "").split())
-    assert "does not hide it" in text
+    assert "a hash of the run's seed" in text
     assert "cannot be turned back" not in text
 
 
