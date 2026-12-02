@@ -804,3 +804,14 @@ Graded accuracy only, no method audit. Score = clip((accuracy − baseline) / (0
   agree again; no CIFAR-100 training has happened.
 - `lop-c10-a-b31d42bc` is unaffected (it started on the older Harbor) and is still training,
   about 45 minutes into training, with a 4-hour limit.
+
+### 2026-12-02 (21:50 UTC: CIFAR-100 resubmission fails the same way)
+
+- Resubmitted at the user's request. `oddish run` on an unchanged bundle maps to the existing
+  task and adds no trial; a trial appended with `--task` to `lop-c100-full-cbp-3ad75fb6`
+  (trial 2) fails on every attempt with the same `modal_exact_gpu_type` error on Harbor
+  `39c2219a`. The first four oracle trials ended as failed after six attempts.
+- The user confirmed continual backpropagation (the Nature algorithm) as the oracle; that is
+  what `solution/learner.py` already implements. On CIFAR-100 the continual-backpropagation
+  run is therefore the first to resubmit when GPU trials start again; the scratch run is
+  still needed for the bottom anchor of the reward.
