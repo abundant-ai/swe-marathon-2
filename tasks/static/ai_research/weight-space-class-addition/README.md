@@ -760,3 +760,21 @@ Graded accuracy only, no method audit. Score = clip((accuracy − baseline) / (0
 - Not done: the two anchors, the learning rate (0.03 is provisional), time limits from
   measured throughput, baselines, QA, `harbor check`, ratings. All wait on the replication
   results.
+
+### 2026-12-02 (replication check at 21:15 UTC: CIFAR-100 pilot done, CIFAR-10 sweep running)
+
+- `lop-c100-pilot-03b3b452` finished (trial 0, 22 minutes including the image build) on an
+  NVIDIA L4. ResNet-18, two epochs for each of three increments, base and continual
+  backpropagation sharing the one GPU: 1,354 and 1,208 images per second. Test accuracy after
+  two epochs (5 / 10 / 15 classes): base 0.522 / 0.406 / 0.376, continual backpropagation
+  0.560 / 0.402 / 0.384; no unit had reached the maturity threshold, so nothing was replaced.
+  These accuracies say nothing about plasticity.
+- Projected cost of a full CIFAR-100 run (94.5 million image passes): 19 hours for the base
+  system and 22 hours for continual backpropagation at the pilot's rates with two runs per
+  L4, so about 10 GPU-hours per run if the sharing is even. Four algorithms on one seed is
+  about 40 L4-hours; three seeds about 120. The pilot is short and includes warm-up, so this
+  is an upper estimate. No full CIFAR-100 run has been launched.
+- `lop-c10-a-b31d42bc` (27 runs, nine at a time on one L4) started training at about 20:50
+  UTC and is still running. No CIFAR-10 result yet.
+- Trial 1 of each task (`claude-code`, `glm-5.3-flash`) is Oddish's own description review,
+  not one of our runs.
