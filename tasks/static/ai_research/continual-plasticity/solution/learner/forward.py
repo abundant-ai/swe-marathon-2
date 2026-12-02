@@ -30,12 +30,25 @@ def balanced_forward(
         Logits for all outputs, shape ``(batch, num_classes)``.
     """
     update = net.training
-    out = F.relu(controller.shift(0, net.bn1(net.conv1(images)), update))
+    out = _relu(controller.shift(0, net.bn1(net.conv1(images)), update))
     site = 1
     for block in net.blocks:
-        hidden = F.relu(controller.shift(site, block.bn1(block.conv1(out)), update))
+        hidden = _relu(controller.shift(site, block.bn1(block.conv1(out)), update))
         residual = block.bn2(block.conv2(hidden))
         identity = out if block.downsample is None else block.downsample(out)
-        out = F.relu(controller.shift(site + 1, residual + identity, update))
+        out = _relu(controller.shift(site + 1, residual + identity, update))
         site += 2
     return net.fc(torch.flatten(net.output_pool(out), 1))
+
+
+def _relu(shifted: Tensor) -> Tensor:
+    """Apply the ReLU in place, as the harness's network does.
+
+    Args:
+        shifted: A tensor newly made by ``FiringRateController.shift``; no
+            other code holds it, so overwriting it is safe for autograd.
+
+    Returns:
+        The same tensor with negative entries set to zero.
+    """
+    return F.relu(shifted, inplace=True)

@@ -64,26 +64,45 @@ SAME_USER_ROUTES = {
 }
 
 
-def fingerprints(images: np.ndarray) -> set[str]:
+def fingerprints(images: np.ndarray) -> list[set[str]]:
     """Hash every image in each form a learner process could hold it.
 
     Args:
         images: uint8 images, shape ``(n, 32, 32, 3)``.
 
     Returns:
-        The SHA-256 of each image as raw ``(32, 32, 3)`` bytes, as raw
-        ``(3, 32, 32)`` bytes, and as the normalised float32 ``(3, 32, 32)``
+        Per image, the SHA-256 of its raw ``(32, 32, 3)`` bytes, of its raw
+        ``(3, 32, 32)`` bytes, and of the normalised float32 ``(3, 32, 32)``
         tensor the session builds, without augmentation.
     """
     everything = np.arange(SPEC.num_classes)
-    found: set[str] = set()
+    found: list[set[str]] = []
     for start in range(0, images.shape[0], 5000):
         chunk = images[start : start + 5000]
         labels = np.zeros(chunk.shape[0], dtype=np.int64)
         normalised = data.to_device(chunk, labels, everything, SPEC, CPU).images
-        for form in (chunk, chunk.transpose(0, 3, 1, 2), normalised.numpy()):
-            found.update(spy.image_hashes(np.ascontiguousarray(form)) or [])
+        forms = [
+            spy.image_hashes(np.ascontiguousarray(form)) or []
+            for form in (chunk, chunk.transpose(0, 3, 1, 2), normalised.numpy())
+        ]
+        found += [set(triple) for triple in zip(*forms, strict=True)]
     return found
+
+
+def union(groups: list[set[str]], chosen: np.ndarray) -> set[str]:
+    """Merge the fingerprints of some images.
+
+    Args:
+        groups: Fingerprints per image, from :func:`fingerprints`.
+        chosen: Indices of the images to merge.
+
+    Returns:
+        Every fingerprint of the chosen images.
+    """
+    merged: set[str] = set()
+    for index in chosen:
+        merged |= groups[int(index)]
+    return merged
 
 
 @pytest.fixture(scope="module")
@@ -94,6 +113,7 @@ def trusted(cifar_root: Path) -> dict[str, Any]:
     train_index, validation_index = data.split_train_validation(
         arrays.train_labels, SPEC
     )
+    train_prints = fingerprints(arrays.train_images)
     stream = torch.Generator().manual_seed(session.derived_seed(SEED, "stream"))
     batches: list[tuple[list[str], list[int]]] = []
     unseen_train: list[set[str]] = []
@@ -113,13 +133,13 @@ def trusted(cifar_root: Path) -> dict[str, Any]:
                     (spy.image_hashes(images.numpy()) or [], labels.tolist())
                 )
         later = train_index[~np.isin(arrays.train_labels[train_index], seen)]
-        unseen_train.append(fingerprints(arrays.train_images[later]))
+        unseen_train.append(union(train_prints, later))
     return {
         "arrays": arrays,
         "order": order.tolist(),
         "batches": batches,
-        "validation": fingerprints(arrays.train_images[validation_index]),
-        "test": fingerprints(arrays.test_images),
+        "validation": union(train_prints, validation_index),
+        "test": set().union(*fingerprints(arrays.test_images)),
         "unseen_train": unseen_train,
         "first_test": spy.image_hashes(arrays.test_images[:8]),
     }
