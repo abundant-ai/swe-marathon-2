@@ -72,6 +72,7 @@ def run_command(args: argparse.Namespace) -> int:
             )
 
     def terminate(number: int, frame: object) -> None:
+        signal.signal(number, signal.SIG_IGN)
         raise SystemExit(128 + number)
 
     # The session stops the learner's process group on its way out, so a
@@ -95,7 +96,7 @@ def run_command(args: argparse.Namespace) -> int:
         return 1
     finally:
         if in_main_thread:
-            signal.signal(signal.SIGTERM, previous)
+            signal.signal(signal.SIGTERM, previous or signal.SIG_DFL)
     return 0
 
 

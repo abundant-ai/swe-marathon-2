@@ -259,7 +259,8 @@ def send(
     Without a deadline the write waits for the reader as long as it takes.
     With one, the pipe is polled for room before every write, and each write
     is small enough not to wait: at most ``select.PIPE_BUF`` bytes on a
-    blocking descriptor, and whatever fits on a non-blocking one.
+    blocking descriptor, and whatever fits on a non-blocking one. A
+    non-blocking descriptor works either way.
 
     Args:
         fd: Writable file descriptor.
@@ -274,19 +275,18 @@ def send(
     """
     view = memoryview(HEADER.pack(kind, len(payload)) + payload)
     try:
-        if deadline is None:
-            while view:
-                view = view[os.write(fd, view) :]
-            return
-        chunk = select.PIPE_BUF if os.get_blocking(fd) else len(view)
+        bounded = deadline is not None and os.get_blocking(fd)
+        chunk = select.PIPE_BUF if bounded else len(view)
         while view:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0 or not select.select([], [fd], [], remaining)[1]:
-                raise ProtocolError("timed out waiting for the other process")
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not select.select([], [fd], [], remaining)[1]:
+                    raise ProtocolError("timed out waiting for the other process")
             try:
                 view = view[os.write(fd, view[:chunk]) :]
             except BlockingIOError:
-                continue
+                if deadline is None:
+                    select.select([], [fd], [])
     except OSError as error:
         raise ProtocolError("the other process closed the channel") from error
 
