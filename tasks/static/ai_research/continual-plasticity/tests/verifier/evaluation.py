@@ -15,7 +15,14 @@ returned. Every outcome names the clock that ended it.
 
 Scratch directories and result files for all seeds are created before any
 learner process starts, the result files at their full size, so that a learner
-filling the disk cannot keep the trusted side from recording a later seed.
+filling the disk cannot keep the trusted side from recording its own seed or a
+later one. Two cases are left. On a filesystem that never overwrites a block
+in place (copy-on-write), the rewrite of a result can still fail; the seed
+process then exits without a result, which is an evaluation error. And the
+base-learner self-check that opens each device slot runs while seeds on other
+slots may already be training, so a disk filled in those first minutes can
+fail that self-check, again as an evaluation error. Neither can raise a
+reward: an evaluation error publishes none.
 """
 
 from __future__ import annotations

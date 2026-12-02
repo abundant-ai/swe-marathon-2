@@ -20,18 +20,18 @@ COPY resources/ /opt/resources/
 COPY data/cifar-100-python/train data/cifar-100-python/test data/cifar-100-python/meta /opt/data/cifar-100-python/
 # The harness stays importable when PYTHONPATH is replaced, through a .pth file.
 # Everything under /opt/resources and /opt/data belongs to root and is read-only
-# for the unprivileged account; /app starts with three empty directories.
+# for the unprivileged account; /app starts with two empty directories.
 # The account's home, /home/agent, is its writable space outside /app.
 RUN echo /opt/resources > "$(/opt/runtime/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')/incremental_cifar.pth" \
     && useradd --uid 10001 --create-home --shell /bin/bash agent \
-    && mkdir -p /app/learner /app/results /app/dev \
+    && mkdir -p /app/learner /app/results \
     && chown -R agent:agent /app \
     && chown -R root:root /opt/resources /opt/data /opt/runtime /opt/runtime-project \
     && chmod -R a+rX,go-w /opt/resources /opt/data /opt/runtime /opt/runtime-project \
     && test -d /opt/resources/incremental_cifar && test -f /opt/resources/README.md \
     && test -d /opt/resources/reference_runs \
     && test -z "$(find /opt/resources /opt/data -name __pycache__ -o -name '*.pyc')" \
-    && test -z "$(find /app/learner /app/results /app/dev -mindepth 1)"
+    && test -z "$(find /app/learner /app/results -mindepth 1)"
 ENV PATH="/opt/runtime/bin:${PATH}"
 ENV PYTHONPATH="/opt/resources"
 # Keep bytecode out of the read-only tree and out of the delivered package.
