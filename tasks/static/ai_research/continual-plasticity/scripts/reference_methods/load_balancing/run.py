@@ -283,8 +283,8 @@ for backpropagation. After each mini-batch, per channel:
 
 The second ReLU of a block acts on `bn2(...) + shortcut`; its shift is added to
 that sum. Everything else is the base system: SGD with momentum 0.9, step size
-0.1 cut by 5x at epochs 60, 120 and 160 of each increment, cross-entropy over
-the classes seen so far, and a return to the best-validated state at the end of
+0.1 cut by 5x at 30% and 60% of each increment (epochs 1 and 2 of 3),
+cross-entropy over the classes seen so far, and a return to the best-validated state at the end of
 each increment. One change to the optimiser comes from the paper: the L2
 penalty (5e-4) applies to convolution and linear weights only, not to biases or
 batch-norm parameters.
