@@ -41,7 +41,7 @@ def test_late_accuracy(context: VerificationContext) -> CheckResult:
         by_seed = scoring.seed_late_means(curves, config.late_start)
         a_sub = scoring.late_accuracy(curves, config.late_start)
         outcome_score = scoring.score(
-            True, a_sub, evidence.pass_mark.accuracy, config.pass_margin, 1.0
+            True, a_sub, evidence.pass_mark.accuracy, config.pass_margin
         )
     except ValueError as error:
         raise EvaluationError(f"measured accuracies are unusable: {error}") from error

@@ -3,8 +3,19 @@
 One worker thread per device takes seeds from a shared queue. For each seed it
 prepares a scratch directory for the learner user, starts a trusted seed
 process (``seed_process.py``) with a JSON job, keeps the tail of its standard
-error, enforces a backstop on top of the harness's own time limit, and cleans
-up everything the learner user left behind.
+error, enforces a backstop behind the session's own clocks, and cleans up
+everything the learner user left behind.
+
+Three clocks, from tightest to loosest. The time limit bounds the sum of the
+seconds recorded per increment, which is the clock the task publishes. The
+session's wall-clock deadline (1.15 times the limit plus a grace) also covers
+start-up and measurement and catches a learner process that stops answering.
+The supervisor's backstop, later still, stops a seed process that has not
+returned. Every outcome names the clock that ended it.
+
+Scratch directories and result files for all seeds are created before any
+learner process starts, the result files at their full size, so that a learner
+filling the disk cannot keep the trusted side from recording a later seed.
 """
 
 from __future__ import annotations
@@ -19,12 +30,15 @@ import subprocess
 import threading
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from verifier import isolation
 from verifier.contracts import (
+    CLOCK_INCREMENTS,
+    CLOCK_SESSION,
+    CLOCK_SUPERVISOR,
     EvaluationError,
     GradingConfig,
     IncrementMeasurement,
@@ -37,6 +51,25 @@ SEED_PROCESS = Path(__file__).resolve().with_name("seed_process.py")
 LOG_TAIL_BYTES = 64_000
 PREFLIGHT_TIME_LIMIT = 900.0
 ABANDONED = "another seed failed first, so this seed was not finished"
+# Size at which every result file is created before the learner starts. A
+# result holds at most a reason of a few thousand characters, the class order
+# and one short record per increment.
+RESULT_RESERVED_BYTES = 256 * 1024
+CLOCKS = ("", CLOCK_INCREMENTS, CLOCK_SESSION)
+
+
+@dataclass(frozen=True)
+class SeedFiles:
+    """What one seed needs on disk, made before any learner process starts.
+
+    Attributes:
+        scratch: The learner process's working, home and temporary
+            directory; root-owned until the seed starts.
+        result_path: The reserved result file, in a root-only directory.
+    """
+
+    scratch: Path
+    result_path: Path
 
 
 @dataclass(frozen=True)
@@ -109,8 +142,8 @@ def parse_seed_result(
         problem: The evaluated problem, for the expected increment count.
 
     Returns:
-        A ``completed`` or ``learner_failed`` outcome without timing or log;
-        the caller adds those.
+        A ``completed`` or ``learner_failed`` outcome without the
+        supervisor's timing or the log; the caller adds those.
 
     Raises:
         EvaluationError: The trusted side reported an error, or the result
@@ -144,6 +177,16 @@ def parse_seed_result(
         raise EvaluationError("seed process result lists increments out of order")
     if status == "completed" and len(increments) != problem.num_increments:
         raise EvaluationError("seed process reported an incomplete run as completed")
+    clock = record.get("time_clock", "")
+    if clock not in CLOCKS or (status == "completed" and clock):
+        raise EvaluationError(f"seed process reported an unusable clock {clock!r}")
+    session_wall = record.get("session_wall_seconds")
+    if session_wall is not None and (
+        isinstance(session_wall, bool)
+        or not isinstance(session_wall, (int, float))
+        or not math.isfinite(session_wall)
+    ):
+        raise EvaluationError("seed process result holds an unusable session time")
     return SeedOutcome(
         seed=seed,
         device=device,
@@ -151,31 +194,70 @@ def parse_seed_result(
         reason=str(record.get("reason", "")),
         class_order=order,
         increments=increments,
+        time_clock=clock,
+        session_wall_seconds=session_wall,
     )
 
 
-def _prepare_scratch(run_root: Path, name: str, uid: int | None) -> Path:
-    """Create the learner process's working directory.
+def prepare_seed_files(
+    seeds: Sequence[int], run_root: Path, results_dir: Path
+) -> dict[int, SeedFiles]:
+    """Create every seed's scratch directory and reserved result file.
+
+    Called once, before any learner process exists. Nothing the trusted side
+    needs for a later seed is left to be created while submitted code can
+    use up the disk.
 
     Args:
+        seeds: The evaluation seeds.
         run_root: The evaluation's root-owned run directory.
-        name: Directory name, unique within the run.
-        uid: Owner of the directory, or ``None`` to keep the caller's user.
+        results_dir: Root-only directory for the result files.
 
     Returns:
-        The new directory, mode 0700, owned by the learner user.
+        Per seed, a scratch directory (mode 0700, still owned by the caller)
+        and a result file of ``RESULT_RESERVED_BYTES`` spaces whose blocks
+        are on disk.
 
     Raises:
-        EvaluationError: The directory cannot be created.
+        EvaluationError: A directory or file cannot be created.
     """
-    scratch = run_root / name
+    files: dict[int, SeedFiles] = {}
+    for position, seed in enumerate(seeds):
+        scratch = run_root / f"run{position}-{os.urandom(4).hex()}"
+        result_path = results_dir / f"seed{position}-{os.urandom(4).hex()}.json"
+        try:
+            scratch.mkdir(mode=0o700)
+            descriptor = os.open(
+                result_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600
+            )
+            try:
+                os.write(descriptor, b" " * RESULT_RESERVED_BYTES)
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
+        except OSError as error:
+            raise EvaluationError(
+                f"cannot prepare the files of seed {seed}: {error}"
+            ) from error
+        files[seed] = SeedFiles(scratch, result_path)
+    return files
+
+
+def _read_result(path: Path) -> dict[str, Any] | None:
+    """Read a reserved result file.
+
+    Args:
+        path: The file the seed process rewrites in place.
+
+    Returns:
+        The decoded object, or ``None`` when the file still holds only its
+        reservation, is half written or cannot be read.
+    """
     try:
-        scratch.mkdir(mode=0o700)
-        if uid is not None:
-            os.chown(scratch, uid, uid)
-    except OSError as error:
-        raise EvaluationError(f"cannot prepare {scratch}: {error}") from error
-    return scratch
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return record if isinstance(record, dict) else None
 
 
 def _supervise(
@@ -241,41 +323,47 @@ def run_seed(
     slot: DeviceSlot,
     seed: int,
     source_dir: Path,
-    run_root: Path,
-    results_dir: Path,
+    files: SeedFiles,
     preflight: bool,
     stop: threading.Event,
 ) -> SeedOutcome:
     """Run the submitted learner for one seed on one device slot.
 
     Args:
-        context: Supplies the interpreter, harness and private directories.
+        context: Supplies the interpreter, harness and private directories,
+            and the reference run whose class order the seed must reproduce.
         config: Supplies the limits and the data expectations.
         problem: The evaluated problem.
         slot: Device and learner user for this seed.
         seed: The evaluation seed.
         source_dir: Directory holding the staged ``learner`` package.
-        run_root: Root-owned directory in which the scratch directory is made.
-        results_dir: Root-only directory for the seed process's result file.
+        files: The seed's scratch directory and reserved result file, from
+            :func:`prepare_seed_files`.
         preflight: Run the base-learner self-check first.
         stop: Set by another worker when its seed failed.
 
     Returns:
-        The seed's outcome with timing and log tail.
+        The seed's outcome with timing, log tail and, when a clock ended the
+        run, which one.
 
     Raises:
-        EvaluationError: The trusted side failed or the result is unusable.
+        EvaluationError: The trusted side failed or the result is unusable,
+            including a seed process that had to be stopped before its
+            session started, when no submitted code had run.
     """
-    scratch = _prepare_scratch(
-        run_root, f"run{slot.index}-{os.urandom(4).hex()}", slot.uid
-    )
-    result_path = results_dir / f"slot{slot.index}-{os.urandom(4).hex()}.json"
+    scratch, result_path = files.scratch, files.result_path
+    if slot.uid is not None:
+        try:
+            os.chown(scratch, slot.uid, slot.uid)
+        except OSError as error:
+            raise EvaluationError(f"cannot prepare {scratch}: {error}") from error
     environment = {
         **isolation.learner_environment(
             scratch, slot.visible_devices, os.environ, context.python
         ),
         **context.extra_environment,
     }
+    reference = context.references.get(seed)
     job = {
         "harness_dir": str(context.harness_dir),
         "data_dir": str(context.private_dir / "data" / "cifar-100-python"),
@@ -287,13 +375,18 @@ def run_seed(
         "environment": environment,
         "cwd": str(scratch),
         "time_limit": config.time_limit_seconds,
+        "session_deadline": config.session_deadline_seconds,
         "test_per_class": config.test_per_class,
         "preflight": preflight,
         "preflight_time_limit": PREFLIGHT_TIME_LIMIT,
         "result_path": str(result_path),
+        "result_reserved_bytes": RESULT_RESERVED_BYTES,
+        "reference_class_order": (
+            list(reference.class_order) if reference is not None else None
+        ),
     }
     started = time.monotonic()
-    budget = config.time_limit_seconds + config.backstop_grace_seconds
+    budget = config.session_deadline_seconds + config.backstop_grace_seconds
     if preflight:
         budget += PREFLIGHT_TIME_LIMIT
     try:
@@ -318,6 +411,7 @@ def run_seed(
         except OSError:
             pass
         tail, ending = _supervise(process, started + budget, stop)
+        stopped_at = time.monotonic()
     finally:
         if process.poll() is None:
             process.kill()
@@ -332,6 +426,8 @@ def run_seed(
             unswept = str(error)
     wall = time.monotonic() - started
     log_tail = tail.decode("utf-8", "replace")
+    record = _read_result(result_path)
+    result_path.unlink(missing_ok=True)
     if unswept:
         return SeedOutcome(
             seed,
@@ -350,33 +446,79 @@ def run_seed(
             wall_seconds=wall,
             log_tail=log_tail,
         )
-    if ending == "backstop":
-        return SeedOutcome(
-            seed,
-            slot.device,
-            "learner_failed",
-            f"the run did not end within {budget:.0f} seconds; the session was stopped",
-            wall_seconds=wall,
-            log_tail=log_tail,
+    finished = record is not None and record.get("status") != "running"
+    if ending == "backstop" and not finished:
+        return _backstop_outcome(
+            config, seed, slot.device, record, budget, stopped_at, wall, log_tail
         )
-    try:
-        record = json.loads(result_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
+    if not finished:
         raise EvaluationError(
-            f"seed process exited with status {process.returncode} and no result: {log_tail[-2000:]}"
-        ) from error
-    finally:
-        result_path.unlink(missing_ok=True)
+            f"seed process exited with status {process.returncode} and no result: "
+            f"{log_tail[-2000:]}"
+        )
     outcome = parse_seed_result(record, seed, slot.device, problem)
+    return replace(outcome, wall_seconds=wall, log_tail=log_tail)
+
+
+def _backstop_outcome(
+    config: GradingConfig,
+    seed: int,
+    device: str,
+    record: Mapping[str, Any] | None,
+    budget: float,
+    stopped_at: float,
+    wall: float,
+    log_tail: str,
+) -> SeedOutcome:
+    """Classify a seed process that the supervisor had to stop.
+
+    Args:
+        config: Supplies the session's wall-clock deadline.
+        seed: The evaluation seed.
+        device: Configured device the job ran on.
+        record: What the result file held when the process was stopped:
+            nothing, or the note that the session had started. A process
+            that had already written its result is not passed here; its
+            result is used.
+        budget: Seconds the supervisor allowed.
+        stopped_at: ``time.monotonic()`` value when the process was stopped.
+        wall: Seconds the seed process took.
+        log_tail: Tail of its standard error.
+
+    Returns:
+        A ``learner_failed`` outcome on the supervisor's clock. It records
+        whether the session's own deadline had already passed: if it had,
+        the session should have ended the run itself and did not.
+
+    Raises:
+        EvaluationError: The session had not started, so only trusted code
+            and the supplied base learner had run.
+    """
+    moment = record.get("session_started") if record is not None else None
+    if isinstance(moment, bool) or not isinstance(moment, (int, float)):
+        raise EvaluationError(
+            f"the seed process did not end within {budget:.0f} seconds and was "
+            "stopped before the learner's session started, so no submitted "
+            f"code had run: {log_tail[-2000:]}"
+        )
+    session_wall = stopped_at - float(moment)
+    fired = session_wall >= config.session_deadline_seconds
     return SeedOutcome(
-        seed=outcome.seed,
-        device=outcome.device,
-        status=outcome.status,
-        reason=outcome.reason,
-        class_order=outcome.class_order,
-        increments=outcome.increments,
+        seed,
+        device,
+        "learner_failed",
+        (
+            f"the run did not end within {budget:.0f} seconds and the seed "
+            f"process was stopped by the supervisor's backstop, "
+            f"{session_wall:.0f} seconds into the session; the session's own "
+            f"wall-clock deadline of {config.session_deadline_seconds:.0f} "
+            f"seconds had {'already passed' if fired else 'not passed yet'}"
+        ),
         wall_seconds=wall,
         log_tail=log_tail,
+        time_clock=CLOCK_SUPERVISOR,
+        session_wall_seconds=session_wall,
+        session_deadline_fired=fired,
     )
 
 
@@ -408,8 +550,10 @@ def run_seeds(
         One outcome per seed, in configured order.
 
     Raises:
-        EvaluationError: Any seed hit a trusted-side failure.
+        EvaluationError: Any seed hit a trusted-side failure, or the seeds'
+            files could not be prepared.
     """
+    files = prepare_seed_files(config.seeds, run_root, results_dir)
     pending: queue.SimpleQueue[int] = queue.SimpleQueue()
     for seed in config.seeds:
         pending.put(seed)
@@ -433,8 +577,7 @@ def run_seeds(
                     slot,
                     seed,
                     source_dir,
-                    run_root,
-                    results_dir,
+                    files[seed],
                     context.preflight and first,
                     stop,
                 )

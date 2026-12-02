@@ -32,18 +32,11 @@ increment and one augmented mini-batch at a time. At the end of each increment
 it hands back the network's state dict, and the session measures accuracy by
 loading that state dict into a newly built network in evaluation mode.
 
-Only the state dict leaves the learner process. Inside that process the learner
-may change the forward computation it trains with. The newly built network is
-the unmodified `ResNet18(100)`, so the state dict must have exactly its keys,
+Only the state dict leaves the learner process. The newly built network is the
+unmodified `ResNet18(100)`, so the state dict must have exactly its keys,
 shapes and dtypes, with finite values and non-negative running variances.
-Hooks and attributes set on the network do not reach it. What the learner has not folded into the standard parameters
-and buffers has no effect on measured accuracy.
-
-A module added to the network that registers parameters or persistent buffers
-changes the network's `state_dict()`. The next `context.validate()` or
-`end_increment` then fails with "state dict entries do not match the network".
-Keep such state in the learner, register buffers with `persistent=False`, or
-remove the module before the harness reads the weights.
+Attributes set on the network object do not reach it. A state dict with other
+entries fails with "state dict entries do not match the network".
 
 ## Writing a learner
 
@@ -66,8 +59,8 @@ this order:
 
 `context.validate()` returns the accuracy the network's current state dict gives
 on the validation images of the classes seen so far, loaded the same way as an
-increment's result. It is available from the
-first `begin_increment`. Each call copies the state dict to the session, so it
+increment's result. It is available from the first `begin_increment`. Each
+call copies the state dict to the session, so it
 takes time; the supplied learners call it once per epoch.
 
 The learner process does not have to share the user, the working directory or
@@ -78,7 +71,8 @@ memory behaves the same everywhere. What the learner prints to standard output
 is sent to standard error.
 
 `net(images, features)` with a list appends the 17 hidden features of the pass
-to it. See `incremental_cifar.resnet.ResNet18.forward`.
+to it, so per-unit statistics need no hooks. See
+`incremental_cifar.resnet.ResNet18.forward`.
 
 ## Supplied learning systems
 

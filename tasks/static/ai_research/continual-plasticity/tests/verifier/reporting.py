@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import math
 import os
+import shutil
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -23,9 +25,20 @@ def remove_rewards(output: Path) -> None:
 
     Args:
         output: The output directory; it may not exist yet.
+
+    Raises:
+        OSError: An entry at a reward path cannot be removed.
     """
     for name in (*REWARD_FILES, ".reward.pending"):
-        (output / name).unlink(missing_ok=True)
+        path = output / name
+        try:
+            path.unlink(missing_ok=True)
+        except (IsADirectoryError, PermissionError):
+            # A directory planted at the reward's path; unlink reports it as
+            # either error depending on the system.
+            if path.is_symlink() or not path.is_dir():
+                raise
+            shutil.rmtree(path)
 
 
 def _seed_records(context: VerificationContext) -> list[dict[str, Any]]:
@@ -38,7 +51,9 @@ def _seed_records(context: VerificationContext) -> list[dict[str, Any]]:
         context: Holds outcomes, the pass system's runs and late means.
 
     Returns:
-        One record per seed with its status, timing, log tail, its late
+        One record per seed with its status, its timing on each clock
+        (``increment_seconds`` is the sum the time limit applies to), the
+        clock that ended the run when one did, the log tail, its late
         mean beside the pass system's and, per increment, the submission's
         accuracy, the pass system's, and the difference in points.
     """
@@ -63,7 +78,12 @@ def _seed_records(context: VerificationContext) -> list[dict[str, Any]]:
                 "reason": outcome.reason,
                 "class_order": list(outcome.class_order),
                 "wall_seconds": outcome.wall_seconds,
-                "session_seconds": sum(item.seconds for item in outcome.increments),
+                "increment_seconds": math.fsum(
+                    item.seconds for item in outcome.increments
+                ),
+                "session_wall_seconds": outcome.session_wall_seconds,
+                "time_clock": outcome.time_clock,
+                "session_deadline_fired": outcome.session_deadline_fired,
                 "increments": increments,
                 "late_mean": context.evidence.seed_late_means.get(outcome.seed),
                 "pass_late_mean": (
@@ -92,10 +112,11 @@ def build_report(
 
     Returns:
         A JSON-serialisable mapping with the status, the reward, ``passed``,
-        a summary holding ``a_sub``, ``a_pass``, ``pass_margin``, the
-        records and the per-seed late means, every gate with its reason,
+        a summary holding ``a_sub``, ``a_pass``, ``pass_margin`` and the
+        per-seed late means, every gate with its reason,
         the per-seed and per-increment accuracies, timing, the package
-        measurements, the isolation facts and the static-scan flags.
+        measurements, the isolation facts and the static-scan flags in two
+        lists: ``needs_review`` and ``permitted`` (listed for context).
     """
     report: dict[str, Any] = {
         "status": "completed" if result is not None else "evaluation_error",
@@ -142,12 +163,6 @@ def build_report(
             if pass_mark is not None
             else {}
         ),
-        "records": dict(evidence.records),
-        "records_fraction": (
-            sum(evidence.records.values()) / len(evidence.records)
-            if evidence.records
-            else 0.0
-        ),
     }
     snapshot = evidence.package
     report["package"] = {
@@ -159,7 +174,10 @@ def build_report(
         "compressed_bytes": evidence.compressed_bytes,
         "violations": list(evidence.package_violations or ()),
     }
-    report["static_scan_flags"] = [asdict(flag) for flag in evidence.flags]
+    report["static_scan_flags"] = {
+        section: [asdict(flag) for flag in evidence.flags if flag.section == section]
+        for section in ("needs_review", "permitted")
+    }
     report["isolation"] = dict(evidence.isolation)
     report["seeds"] = _seed_records(context)
     return report

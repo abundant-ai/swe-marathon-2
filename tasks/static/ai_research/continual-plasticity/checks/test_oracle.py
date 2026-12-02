@@ -5,15 +5,13 @@ system with the paper's settings. These checks run on a CPU with synthetic
 images. They establish that the delivered learner is that system (same
 configuration, same running settings, bit-equal weights with replacement
 taking place), that the package obeys the task's limits, that it runs
-through the real learner process, and that ``solve.sh`` writes records whose
-numbers are the ones in the result files. They say nothing about accuracy on
-CIFAR-100.
+through the real learner process, and that ``solve.sh`` installs the package
+and nothing else. They say nothing about accuracy on CIFAR-100.
 """
 
 import importlib.util
 import inspect
 import io
-import json
 import lzma
 import os
 import random
@@ -41,13 +39,6 @@ SOLUTION = TASK_ROOT / "solution"
 PACKAGE = SOLUTION / "learner"
 MAX_TOTAL_BYTES = 150_000
 MAX_XZ_BYTES = 32_000
-SUPPLIED = (
-    "retrained",
-    "base",
-    "head_resetting",
-    "shrink_and_perturb",
-    "continual_backprop",
-)
 # In-process checks train on 16x16 images; the network pools to 1x1 at any size.
 SIZE = 16
 
@@ -357,222 +348,36 @@ def test_runs_in_the_learner_process_like_the_supplied_system() -> None:
         assert ours.validation_accuracy == theirs.validation_accuracy
 
 
-def _result_file(
-    path: Path,
-    seed: int,
-    spec: ProblemSpec,
-    shift: float,
-    rng: random.Random,
-    increments: int | None = None,
-) -> list[float]:
-    """Write a made-up result file and return its accuracies in percent."""
-    count = spec.num_increments if increments is None else increments
-    accuracies = [
-        round(0.9 - 0.01 * index + shift + rng.uniform(-0.01, 0.01), 4)
-        for index in range(count)
-    ]
-    record = {
-        "format_version": 1,
-        "learner": "made-up",
-        "seed": seed,
-        "spec": asdict(spec),
-        "class_order": [int(c) for c in data.class_order(seed, spec.num_classes)],
-        "increments": [
-            {
-                "index": index,
-                "num_classes": spec.classes_seen(index),
-                "test_accuracy": accuracy,
-                "validation_accuracy": 0.5,
-                "seconds": 100.0 + index + seed,
-            }
-            for index, accuracy in enumerate(accuracies)
-        ],
-    }
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(record), encoding="utf-8")
-    return [100.0 * accuracy for accuracy in accuracies]
-
-
-def _mean(values: list[float]) -> float:
-    return sum(values) / len(values)
-
-
-def test_report_states_the_numbers_in_the_result_files(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Every table of the report is recomputed here from the same files."""
-    # The driver starts the harness's ``summarize`` command as a new process.
-    monkeypatch.setenv("PYTHONPATH", str(RESOURCES))
-    rng = random.Random(0)
-    app, references = tmp_path / "app", tmp_path / "references"
-    seeds = (0, 1, 2)
-    ours = {
-        seed: _result_file(
-            app / "results" / "learner" / f"seed{seed}.json",
-            seed,
-            PAPER_SPEC,
-            0.004,
-            rng,
-        )
-        for seed in seeds
-    }
-    shifts = dict(zip(SUPPLIED, (0.0, -0.03, -0.02, -0.01, 0.001)))
-    theirs = {
-        (system, seed): _result_file(
-            references / system / f"seed{seed}.json", seed, PAPER_SPEC, shift, rng
-        )
-        for system, shift in shifts.items()
-        for seed in range(5)
-    }
-    arguments = ["--app", str(app), "--references", str(references)]
-    args = driver.build_parser().parse_args(arguments)
-    results = sorted((app / "results" / "learner").glob("seed*.json"))
-    assert driver.summarize(args, results) == 0
-    driver.write_report(args)
-    report = (app / "REPORT.md").read_text(encoding="utf-8")
-
-    def curve(system: str | None) -> list[float]:
-        runs = [ours[s] if system is None else theirs[system, s] for s in seeds]
-        return [_mean(list(column)) for column in zip(*runs)]
-
-    retrained = curve("retrained")
-    others = [name for name in SUPPLIED if name != "retrained"]
-    for index in (0, 8, 19):
-        cells = [f"{curve(None)[index]:.2f}"]
-        cells.append(f"{curve(None)[index] - retrained[index]:+.2f}")
-        cells += [f"{curve(n)[index] - retrained[index]:+.2f}" for n in others]
-        row = f"| {index + 1} | {5 * (index + 1)} | " + " | ".join(cells) + " |"
-        assert row in report, row
-    assert f"| learner | this delivery | {_mean(curve(None)[8:]):.2f} |" in report
-    for system in SUPPLIED:
-        late = _mean(curve(system)[8:])
-        assert f"| `{system}` | supplied reference runs | {late:.2f} |" in report
-    gap = _mean(curve(None)[8:]) - _mean(curve("continual_backprop")[8:])
-    assert f"by {gap:+.2f} points" in report
-    ablation = [a - b for a, b in zip(curve(None), curve("base"))]
-    assert f"is {_mean(ablation):+.2f} points on average" in report
-    assert f"and {_mean(ablation[8:]):+.2f} points over increments 9 to 20" in report
-    for seed in seeds:
-        seconds = sum(100.0 + index + seed for index in range(20))
-        row = (
-            f"| {seed} | {_mean(ours[seed]):.2f} | {_mean(ours[seed][8:]):.2f} | "
-            f"{seconds:.0f} |"
-        )
-        assert row in report, row
-    assert "All runs are full-length: 20 increments of 200 epochs." in report
-    assert "NOT full-length" not in report
-    # The report is read where the author-side folders do not exist.
-    assert "test_" not in report and "checks/" not in report
-
-    summary = json.loads((app / "results" / "summary.json").read_text(encoding="utf-8"))
-    assert summary["seeds"] == list(seeds)
-    assert summary["test_accuracy_per_increment"] == pytest.approx(curve(None))
-    sys.path.insert(0, str(TASK_ROOT / "tests"))
-    try:
-        from verifier.records import inspect_records
-    except ImportError:
-        return
-    finally:
-        sys.path.remove(str(TASK_ROOT / "tests"))
-    (app / "dev").mkdir()
-    (app / "dev" / "PROGRESS.md").write_text("log\n", encoding="utf-8")
-    assert all(inspect_records(app, 20).values())
-
-
-def test_report_is_truthful_when_runs_or_references_are_missing(tmp_path: Path) -> None:
-    """Without results, or without references, the report says so and invents nothing."""
-    rng = random.Random(1)
-    app, references = tmp_path / "app", tmp_path / "references"
-    app.mkdir()
-    args = driver.build_parser().parse_args(
-        ["--app", str(app), "--references", str(references)]
-    )
-    driver.write_report(args)
-    report = (app / "REPORT.md").read_text(encoding="utf-8")
-    assert "No run of the learner finished an increment." in report
-    assert "| 1 |" not in report and "is not quantified" in report
-
-    short = replace(PAPER_SPEC, epochs_per_increment=3)
-    ours = _result_file(
-        app / "results" / "learner" / "seed0.json", 0, short, 0.0, rng, increments=2
-    )
-    _result_file(references / "base" / "seed0.json", 0, PAPER_SPEC, 0.0, rng)
-    driver.write_report(args)
-    report = (app / "REPORT.md").read_text(encoding="utf-8")
-    assert "Seeds [0]." in report
-    assert "NOT full-length runs: 2 increments of 3 epochs" in report
-    assert "accuracy relative to it is not reported" in report
-    assert f"| 2 | 10 | {ours[1]:.2f} |" in report
-    assert "is not quantified" in report and "Mean run time" not in report
-    assert "increments 9 to" not in report
-    assert driver.summarize(args, [app / "results" / "learner" / "seed0.json"]) == 1
-
-
-def test_solve_script_runs_end_to_end_on_synthetic_images(
-    tmp_path: Path, cifar_root: Path
-) -> None:
-    """``solve.sh`` installs the package, runs it and writes consistent records.
-
-    The run is one increment of one epoch of the paper-sized problem for one
-    seed, on synthetic images. The references are made up with the same
-    problem constants so that the harness's ``summarize`` accepts them.
-    """
-    app, references = tmp_path / "app", tmp_path / "references"
-    (app / "learner").mkdir(parents=True)
+def test_solve_script_installs_only_the_learner_package(tmp_path: Path) -> None:
+    """``solve.sh`` leaves ``learner`` holding the package and writes nothing else."""
+    app = tmp_path / "app"
+    (app / "learner" / "__pycache__").mkdir(parents=True)
     (app / "learner" / "stale.py").write_text("raise SystemExit(1)\n", encoding="utf-8")
-    short = replace(PAPER_SPEC, epochs_per_increment=1)
-    rng = random.Random(2)
-    theirs = {
-        system: _result_file(
-            references / system / "seed0.json", 0, short, 0.0, rng, increments=1
-        )
-        for system in SUPPLIED
-    }
+    (app / "learner" / "notes.md").write_text("old\n", encoding="utf-8")
     environment = dict(os.environ)
     environment["PATH"] = (
         f"{Path(sys.executable).parent}{os.pathsep}{environment['PATH']}"
     )
-    environment["PYTHONPATH"] = str(RESOURCES)
-    command = ["bash", str(SOLUTION / "solve.sh")]
-    command += ["--app", str(app), "--data", str(cifar_root)]
-    command += ["--references", str(references), "--seeds", "0"]
-    command += ["--epochs", "1", "--increments", "1", "--devices", "cpu"]
+    command = ["bash", str(SOLUTION / "solve.sh"), "--app", str(app)]
     done = subprocess.run(
         command,
         env=environment,
         capture_output=True,
         text=True,
-        timeout=1500,
+        timeout=120,
         check=False,
     )
     assert done.returncode == 0, done.stdout + done.stderr
-
-    installed = {p.name: p.read_bytes() for p in (app / "learner").glob("*")}
+    assert [p.name for p in app.iterdir()] == ["learner"]
+    installed = {p.name: p.read_bytes() for p in (app / "learner").iterdir()}
     assert installed == {p.name: p.read_bytes() for p in PACKAGE.glob("*.py")}
-    record = json.loads(
-        (app / "results" / "learner" / "seed0.json").read_text(encoding="utf-8")
-    )
-    assert record["learner"] == "learner:make_learner" and record["seed"] == 0
-    assert len(record["increments"]) == 1
-    accuracy = 100.0 * record["increments"][0]["test_accuracy"]
-    summary = json.loads((app / "results" / "summary.json").read_text(encoding="utf-8"))
-    assert summary["test_accuracy_per_increment"] == pytest.approx([accuracy])
-    kept = app / "dev" / "results"
-    assert json.loads((kept / "seed0.json").read_text(encoding="utf-8")) == record
-    assert json.loads((kept / "summary.json").read_text(encoding="utf-8")) == summary
+    assert not _limit_violations(app / "learner")
 
-    report = (app / "REPORT.md").read_text(encoding="utf-8")
-    assert "NOT full-length runs: 1 increments of 1 epochs" in report
-    cells = [f"{accuracy:.2f}", f"{accuracy - theirs['retrained'][0]:+.2f}"]
-    cells += [
-        f"{theirs[name][0] - theirs['retrained'][0]:+.2f}"
-        for name in SUPPLIED
-        if name != "retrained"
-    ]
-    assert "| 1 | 5 | " + " | ".join(cells) + " |" in report
-    progress = (app / "dev" / "PROGRESS.md").read_text(encoding="utf-8")
-    assert "## final-seed0" in progress and "exit status 0" in progress
-    assert "--learner learner:make_learner" in progress
-    assert f"test accuracy {accuracy:.2f}% at the first" in progress
-    assert "Runs that failed: none. Summary exit status: 0." in progress
-    assert (app / "dev" / "logs" / "final-seed0.log").read_text(encoding="utf-8")
+    link = tmp_path / "linked"
+    link.mkdir()
+    (link / "learner").symlink_to(PACKAGE)
+    assert driver.main(["--app", str(link)]) == 0
+    assert not (link / "learner").is_symlink()
+    assert sorted(p.name for p in PACKAGE.glob("*.py")) == sorted(
+        p.name for p in (link / "learner").iterdir()
+    )

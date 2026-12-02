@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import shutil
 import tempfile
@@ -76,9 +77,10 @@ def test_learner_runs(context: VerificationContext) -> CheckResult:
             evidence receives ``outcomes`` and ``isolation``.
 
     Returns:
-        ``passed`` when every seed completed all increments within the time
-        limit with usable weights; ``failed`` with the first failure
-        otherwise.
+        ``passed`` when every seed completed all increments with usable
+        weights and the seconds recorded for its increments sum to no more
+        than the time limit; ``failed`` with the first failure otherwise.
+        The measurements name the clock that ended a run.
 
     Raises:
         EvaluationError: The isolation does not hold, a directory cannot be
@@ -135,9 +137,12 @@ def test_learner_runs(context: VerificationContext) -> CheckResult:
         "seeds": len(outcomes),
         "completed": sum(1 for o in outcomes if o.status == "completed"),
         "time_limit_seconds": config.time_limit_seconds,
-        "session_seconds": {
-            str(o.seed): sum(i.seconds for i in o.increments) for o in outcomes
+        "session_deadline_seconds": config.session_deadline_seconds,
+        "increment_seconds": {
+            str(o.seed): math.fsum(i.seconds for i in o.increments) for o in outcomes
         },
+        "session_wall_seconds": {str(o.seed): o.session_wall_seconds for o in outcomes},
+        "time_clock": {str(o.seed): o.time_clock for o in outcomes if o.time_clock},
     }
     failed = [o for o in outcomes if o.status == "learner_failed"]
     if failed:
@@ -145,7 +150,9 @@ def test_learner_runs(context: VerificationContext) -> CheckResult:
         return CheckResult(
             "learner_runs",
             "failed",
-            f"seed {first.seed} did not complete: {first.reason[-1500:]}",
+            f"seed {first.seed} did not complete"
+            + (f" (clock: {first.time_clock})" if first.time_clock else "")
+            + f": {first.reason[-1500:]}",
             measurements,
         )
     if measurements["completed"] != len(outcomes):

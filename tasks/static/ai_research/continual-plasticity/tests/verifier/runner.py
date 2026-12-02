@@ -37,17 +37,15 @@ def aggregate(context: VerificationContext) -> VerificationResult:
     status = {check.requirement: check.status for check in context.completed}
     gates = all(status.get(name) == "passed" for name in GATES)
     a_sub = evidence.late_accuracy if gates else None
-    records = scoring.records_fraction(evidence.records)
     try:
         outcome = scoring.score(
-            gates, a_sub, evidence.pass_mark.accuracy, config.pass_margin, records
+            gates, a_sub, evidence.pass_mark.accuracy, config.pass_margin
         )
     except ValueError as error:
         raise EvaluationError(f"the reward cannot be computed: {error}") from error
     metrics: dict[str, float] = {
         "reward": outcome.reward,
         "gates": float(gates),
-        "records": records,
         "a_pass": evidence.pass_mark.accuracy,
         "pass_margin": config.pass_margin,
         "reaches_pass_mark": float(outcome.reaches_pass_mark),
@@ -63,9 +61,9 @@ def run_check(check: RegisteredCheck, context: VerificationContext) -> CheckResu
     """Run one registered check and classify an unexpected exception.
 
     A check that only reads what the submission delivered cannot be allowed
-    to turn that delivery into an evaluation error: a file name, a source
-    file or a record crafted to make the check raise would withhold the
-    reward, where the delivery should simply fail the check.
+    to turn that delivery into an evaluation error: a file name or a source
+    file crafted to make the check raise would withhold the reward, where
+    the delivery should simply fail the check.
 
     Args:
         check: The check to run, with its ``on_error`` policy.

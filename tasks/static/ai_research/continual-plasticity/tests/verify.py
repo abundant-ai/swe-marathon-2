@@ -73,6 +73,36 @@ def _sweep_learner_users(context: VerificationContext) -> None:
             pass
 
 
+def _without_reward(output: Path) -> None:
+    """Remove every reward file, reporting but never raising a failure.
+
+    Args:
+        output: The output directory.
+    """
+    try:
+        remove_rewards(output)
+    except Exception:  # noqa: BLE001 - called on the error path, which must finish
+        print(
+            f"a reward file could not be removed: {traceback.format_exc()[-2000:]}",
+            file=sys.stderr,
+        )
+
+
+def _write_minimal_report(output: Path, message: str) -> None:
+    """Write a report holding only the evaluation error, ignoring failures.
+
+    Used when the full report cannot be built from a partly filled context.
+
+    Args:
+        output: The output directory.
+        message: Diagnostic text of the evaluation error.
+    """
+    try:
+        write_outputs(output, None, None, message)
+    except Exception:  # noqa: BLE001 - nothing more can be reported
+        pass
+
+
 def run(context: VerificationContext) -> int:
     """Evaluate one delivery and publish the outcome.
 
@@ -103,14 +133,17 @@ def run(context: VerificationContext) -> int:
             else f"internal error: {traceback.format_exc()[-4000:]}"
         )
         print(f"evaluation error: {message}", file=sys.stderr)
+        # The reward goes first, so that nothing below can leave one behind.
+        _without_reward(output)
         try:
             write_outputs(output, context, None, message)
-        except OSError:
-            pass
-        try:
-            remove_rewards(output)
-        except OSError:
-            pass
+        except Exception:  # noqa: BLE001 - a failing report must not hide the error above
+            print(
+                f"the error report could not be written: {traceback.format_exc()[-2000:]}",
+                file=sys.stderr,
+            )
+            _write_minimal_report(output, message)
+        _without_reward(output)
     finally:
         _sweep_learner_users(context)
         if context.isolation.drop_privileges:

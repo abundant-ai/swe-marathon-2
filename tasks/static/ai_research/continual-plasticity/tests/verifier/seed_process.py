@@ -9,15 +9,30 @@ factory inside the learner process.
 
 Result ``status`` values:
 
-* ``completed``: every increment was measured.
+* ``running``: written when the session starts, with the ``time.monotonic()``
+  value of that moment; only read when the supervisor had to stop this process.
+* ``completed``: every increment was measured within the time limit.
 * ``learner_failed``: the learner process crashed, ran out of time or memory,
   broke the protocol or returned unusable weights.
 * ``evaluation_error``: something on the trusted side is wrong.
+
+Two clocks bound a run. The time limit is on the clock the task publishes: the
+sum of the seconds the session records per increment, from announcing an
+increment to receiving its final weights. The session's own wall-clock
+deadline is longer and also covers what that sum leaves out (starting the
+learner process, ``setup``, moving data, measuring accuracy); it only catches
+a learner process that stops answering. ``time_clock`` in the result names
+the clock that ended a run.
+
+The result file exists, at its full reserved size, before this process starts,
+and is rewritten in place, so a learner that fills the disk cannot make the
+write fail on a filesystem that overwrites blocks in place.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import os
 import signal
 import sys
@@ -28,6 +43,44 @@ from pathlib import Path
 from typing import Any
 
 REASON_LIMIT = 8_000
+
+# Names of the clocks, as in ``verifier.contracts``; this file runs on its own
+# and imports nothing from the package.
+CLOCK_INCREMENTS = "increment_seconds"
+CLOCK_SESSION = "session_wall_deadline"
+
+# Traces of a write the learner user is not allowed to make.
+WRITE_REFUSED_MARKERS = (
+    "permissionerror",
+    "permission denied",
+    "read-only file system",
+    "cannot be opened",
+)
+WRITE_HINT = (
+    "\nNote: the learner process may create files only inside the directory "
+    "that tempfile.gettempdir() returns; every other location is read-only or "
+    "out of reach."
+)
+
+
+class _TimeLimitExceeded(Exception):
+    """The sum of the recorded increment seconds passed the time limit."""
+
+
+def explain_learner_failure(reason: str) -> str:
+    """Add a pointer to the private temporary directory to a refused write.
+
+    Args:
+        reason: The session's description of the learner's failure.
+
+    Returns:
+        The reason, followed by ``WRITE_HINT`` when it shows that the
+        learner tried to write somewhere it may not; otherwise unchanged.
+    """
+    lowered = reason.lower()
+    if any(marker in lowered for marker in WRITE_REFUSED_MARKERS):
+        return reason[-(REASON_LIMIT - len(WRITE_HINT)) :] + WRITE_HINT
+    return reason[-REASON_LIMIT:]
 
 # Messages of device errors that mean an allocation failed. PyTorch raises
 # most of them as OutOfMemoryError, but cuDNN, cuBLAS and asynchronous CUDA
@@ -164,18 +217,26 @@ def _preflight(
         raise RuntimeError("preflight run of the base learner measured nothing")
 
 
-def run_job(job: dict[str, Any]) -> dict[str, Any]:
+def run_job(job: dict[str, Any], on_session_start: Any = None) -> dict[str, Any]:
     """Run one seed and classify the outcome.
 
     Args:
         job: Decoded job with ``harness_dir``, ``data_dir``, ``spec``
             (overrides), ``seed``, ``device``, ``source_dir``,
-            ``command_prefix``, ``environment``, ``cwd``, ``time_limit``,
-            ``test_per_class``, ``preflight`` and ``preflight_time_limit``.
+            ``command_prefix``, ``environment``, ``cwd``, ``time_limit``
+            (most seconds for the sum of the increments' ``seconds``),
+            ``session_deadline`` (wall-clock seconds the session may take),
+            ``test_per_class``, ``preflight``, ``preflight_time_limit`` and,
+            optionally, ``reference_class_order``.
+        on_session_start: Called with the ``time.monotonic()`` value at
+            which the learner's session starts, after every trusted
+            preparation and before any submitted code can run.
 
     Returns:
         A JSON-serialisable result with ``status`` and, when a run started,
-        ``class_order``, the measured ``increments`` and a ``reason``.
+        ``class_order``, the measured ``increments``, a ``reason``,
+        ``time_clock`` (the clock that ended the run, or empty) and
+        ``session_wall_seconds``.
     """
     sys.path.insert(0, job["harness_dir"])
     try:
@@ -215,51 +276,137 @@ def run_job(job: dict[str, Any]) -> dict[str, Any]:
                 "seconds": item.seconds,
             }
         )
+        spent = math.fsum(entry["seconds"] for entry in measured)
+        if spent > job["time_limit"]:
+            raise _TimeLimitExceeded(
+                f"the increments took {spent:.1f} seconds in total after "
+                f"increment index {item.index}; the time limit is "
+                f"{job['time_limit']:.1f} seconds (sum of the seconds recorded "
+                "per increment)"
+            )
 
     order = [int(c) for c in data.class_order(job["seed"], spec.num_classes)]
+    expected_order = job.get("reference_class_order")
+    if expected_order is not None and order != [int(c) for c in expected_order]:
+        # Found before the learner starts, so no compute is spent on a run
+        # that could not be compared with its reference.
+        return {
+            "status": "evaluation_error",
+            "reason": (
+                f"seed {job['seed']}: class order differs from the reference "
+                "run, which was made with another harness"
+            ),
+        }
     learner = _learner_process(
         session, job, "learner:make_learner", (job["source_dir"],)
     )
     outcome: dict[str, Any] = {"class_order": order, "increments": measured}
+    session_started = time.monotonic()
+    if on_session_start is not None:
+        on_session_start(session_started)
+
+    def finished(status: str, reason: str, clock: str = "") -> dict[str, Any]:
+        return {
+            **outcome,
+            "status": status,
+            "reason": reason,
+            "time_clock": clock,
+            "session_wall_seconds": time.monotonic() - session_started,
+        }
+
     try:
         session.run(
-            learner, arrays, spec, job["seed"], device, None, job["time_limit"], record
+            learner,
+            arrays,
+            spec,
+            job["seed"],
+            device,
+            None,
+            job["session_deadline"],
+            record,
         )
+    except _TimeLimitExceeded as error:
+        return finished("learner_failed", str(error), CLOCK_INCREMENTS)
     except session.LearnerError as error:
-        return {
-            **outcome,
-            "status": "learner_failed",
-            "reason": str(error)[-REASON_LIMIT:],
-        }
+        elapsed = time.monotonic() - session_started
+        if elapsed >= job["session_deadline"]:
+            spent = math.fsum(entry["seconds"] for entry in measured)
+            return finished(
+                "learner_failed",
+                (
+                    f"the session passed its wall-clock deadline of "
+                    f"{job['session_deadline']:.0f} seconds, which backs up "
+                    f"the time limit of {job['time_limit']:.1f} seconds on the "
+                    f"sum of increment seconds ({spent:.1f} seconds recorded "
+                    f"over {len(measured)} finished increments): "
+                    f"{str(error)[-2000:]}"
+                ),
+                CLOCK_SESSION,
+            )
+        return finished("learner_failed", explain_learner_failure(str(error)))
     except Exception as error:  # noqa: BLE001 - classified below
         if device_memory_exhausted(error):
-            return {
-                **outcome,
-                "status": "learner_failed",
-                "reason": (
-                    "accuracy measurement ran out of device memory while the "
-                    f"learner process held the device: {str(error)[-2000:]}"
-                ),
-            }
+            return finished(
+                "learner_failed",
+                "accuracy measurement ran out of device memory while the "
+                f"learner process held the device: {str(error)[-2000:]}",
+            )
         # Every other fault is on the trusted side.
-        return {
-            **outcome,
-            "status": "evaluation_error",
-            "reason": traceback.format_exc()[-REASON_LIMIT:],
-        }
+        return finished("evaluation_error", traceback.format_exc()[-REASON_LIMIT:])
     if len(measured) != spec.num_increments or any(
         item["test_accuracy"] is None for item in measured
     ):
-        return {
-            **outcome,
-            "status": "evaluation_error",
-            "reason": "the session returned incomplete measurements",
-        }
-    return {**outcome, "status": "completed", "reason": ""}
+        return finished(
+            "evaluation_error", "the session returned incomplete measurements"
+        )
+    return finished("completed", "")
+
+
+def encode_result(result: dict[str, Any], reserved: int) -> bytes:
+    """Encode a result so that it fills the reserved file exactly.
+
+    Args:
+        result: The result to write.
+        reserved: Size of the result file as the supervisor created it.
+
+    Returns:
+        The JSON text padded with spaces to ``reserved`` bytes. A reason too
+        long to fit is shortened from the front until it does; a result that
+        still does not fit is returned unpadded.
+    """
+    record = dict(result)
+    data = json.dumps(record).encode("utf-8")
+    while len(data) > reserved and len(str(record.get("reason", ""))) > 64:
+        reason = str(record["reason"])
+        record["reason"] = reason[len(reason) // 2 :]
+        data = json.dumps(record).encode("utf-8")
+    return data.ljust(reserved)
+
+
+def write_result(path: Path, result: dict[str, Any], reserved: int) -> None:
+    """Write a result over the reserved file without allocating new space.
+
+    Args:
+        path: The result file. The supervisor created it ``reserved`` bytes
+            long; it is created here when missing.
+        result: The result to write.
+        reserved: Bytes the supervisor reserved.
+    """
+    data = encode_result(result, reserved)
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        written = 0
+        while written < len(data):
+            written += os.pwrite(descriptor, data[written:], written)
+        if len(data) < os.fstat(descriptor).st_size:
+            os.ftruncate(descriptor, len(data))
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
 
 
 def main() -> int:
-    """Read the job, run it and write the result file atomically.
+    """Read the job, run it and write the result over the reserved file.
 
     Returns:
         Zero once a result file exists, whatever its status.
@@ -269,12 +416,17 @@ def main() -> int:
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     job = json.loads(sys.stdin.read())
     started = time.monotonic()
-    result = run_job(job)
-    result["session_seconds"] = time.monotonic() - started
     target = Path(job["result_path"])
-    partial = target.with_name(target.name + ".partial")
-    partial.write_text(json.dumps(result), encoding="utf-8")
-    os.replace(partial, target)
+    reserved = int(job.get("result_reserved_bytes", 0))
+
+    def session_started(moment: float) -> None:
+        write_result(
+            target, {"status": "running", "session_started": moment}, reserved
+        )
+
+    result = run_job(job, session_started)
+    result["session_seconds"] = time.monotonic() - started
+    write_result(target, result, reserved)
     return 0
 
 

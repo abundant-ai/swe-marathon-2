@@ -6,7 +6,7 @@ images. ``A_sub`` comes from the submission's runs and ``A_pass`` from the
 stored runs of the pass system on the same seeds.
 
     reward = gates * A_sub / 100
-    passed = gates and A_sub >= A_pass - pass_margin and every record present
+    passed = gates and A_sub >= A_pass - pass_margin
 
 Nothing else scales the reward. A submission whose gates fail has reward
 exactly zero.
@@ -29,7 +29,6 @@ __all__ = [
     "check_pass_margin",
     "check_pass_mark",
     "late_accuracy",
-    "records_fraction",
     "score",
     "seed_late_means",
 ]
@@ -43,8 +42,7 @@ class Score:
 
     Attributes:
         reward: ``A_sub / 100`` when the gates hold, otherwise zero.
-        passed: Whether the gates hold, the pass mark is reached and every
-            record is present.
+        passed: Whether the gates hold and the pass mark is reached.
         reaches_pass_mark: Whether ``A_sub >= A_pass - pass_margin``; false
             when the gates failed.
     """
@@ -147,26 +145,13 @@ def check_pass_margin(a_pass: float, pass_margin: float) -> None:
         )
 
 
-def records_fraction(records: Mapping[str, bool]) -> float:
-    """Return the share of requested records that were delivered.
-
-    Args:
-        records: Whether each requested record is satisfied.
-
-    Returns:
-        A fraction in [0, 1]; zero for an empty mapping.
-    """
-    return sum(records.values()) / len(records) if records else 0.0
-
-
 def score(
     gates: bool,
     a_sub: float | None,
     a_pass: float,
     pass_margin: float,
-    records_value: float,
 ) -> Score:
-    """Turn the gates, the late accuracies and the records into the outcome.
+    """Turn the gates and the late accuracies into the outcome.
 
     The only place the reward and ``passed`` are computed; both read the
     same ``a_sub``.
@@ -178,8 +163,6 @@ def score(
         a_pass: ``A`` of the pass system in percent.
         pass_margin: Points below ``a_pass`` that still pass; not negative
             and below ``a_pass``.
-        records_value: Fraction from :func:`records_fraction`. It decides
-            ``passed`` only and never changes the reward.
 
     Returns:
         The reward and the pass decision.
@@ -198,6 +181,6 @@ def score(
     reaches = a_sub >= a_pass - pass_margin
     return Score(
         reward=a_sub / TOP_ACCURACY,
-        passed=reaches and records_value == 1.0,
+        passed=reaches,
         reaches_pass_mark=reaches,
     )

@@ -55,9 +55,8 @@ class VerificationResult:
     """A completed evaluation.
 
     Attributes:
-        passed: Whether the mandatory conditions hold: both gates, a late
-            accuracy no more than the pass margin below the pass system's,
-            and every requested record present.
+        passed: Whether the mandatory conditions hold: both gates and a late
+            accuracy no more than the pass margin below the pass system's.
         checks: One result per registered check, in registry order.
         metrics: Numeric summary; always contains ``reward`` in [0, 1], which
             is the submission's late accuracy as a fraction, or zero when a
@@ -338,8 +337,6 @@ class Evidence:
             percent.
         pass_mark: ``A_pass`` with its per-seed late means, from the stored
             runs; set by ``verify`` before any check runs.
-        records: Which of the four requested records are present.
-        record_notes: For each record that is not counted, why.
     """
 
     package: PackageSnapshot | None = None
@@ -351,8 +348,6 @@ class Evidence:
     late_accuracy: float | None = None
     seed_late_means: dict[int, float] = field(default_factory=dict)
     pass_mark: PassMark | None = None
-    records: dict[str, bool] = field(default_factory=dict)
-    record_notes: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
