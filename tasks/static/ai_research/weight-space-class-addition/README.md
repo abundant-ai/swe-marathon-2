@@ -778,3 +778,14 @@ Graded accuracy only, no method audit. Score = clip((accuracy − baseline) / (0
   UTC and is still running. No CIFAR-10 result yet.
 - Trial 1 of each task (`claude-code`, `glm-5.3-flash`) is Oddish's own description review,
   not one of our runs.
+
+### 2026-12-02 (full CIFAR-100 runs launched on one seed)
+
+- At the user's request, the full Nature-setting runs are submitted to experiment
+  `lop-replication` (https://www.oddish.app/experiments/7b4db57c): ResNet-18, 20 increments
+  of five classes, 200 epochs each, seed 0, one run per task so that each has its own L4:
+  `lop-c100-full-base-77434186`, `lop-c100-full-scratch-f979deb9`,
+  `lop-c100-full-cbp-3ad75fb6`, `lop-c100-full-sp-83b45008`.
+- Expected 10 to 20 hours each (pilot rate, GPU no longer shared); the trial limit is 28
+  hours. Each run writes its results after every increment, so a run cut off by the limit
+  still reports the increments it finished.
