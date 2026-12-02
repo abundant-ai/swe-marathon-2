@@ -30,7 +30,7 @@ RUN echo /opt/resources > "$(/opt/runtime/bin/python -c 'import sysconfig; print
     && test -d /opt/resources/incremental_cifar && test -f /opt/resources/README.md \
     && test -d /opt/resources/reference_runs \
     && test -z "$(find /opt/resources /opt/data -name __pycache__ -o -name '*.pyc')" \
-    && test -z "$(ls -A /app/learner /app/results /app/dev)"
+    && test -z "$(find /app/learner /app/results /app/dev -mindepth 1)"
 ENV PATH="/opt/runtime/bin:${PATH}"
 ENV PYTHONPATH="/opt/resources"
 # Keep bytecode out of the read-only tree and out of the delivered package.

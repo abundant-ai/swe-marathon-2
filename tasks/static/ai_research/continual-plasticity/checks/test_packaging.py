@@ -654,7 +654,9 @@ def test_generated_paths_are_git_ignored() -> None:
     ]
     for path in generated:
         status = subprocess.run(
-            ["git", "check-ignore", "-q", "--no-index", path], cwd=REPOSITORY_ROOT
+            ["git", "check-ignore", "-q", "--no-index", path],
+            check=False,
+            cwd=REPOSITORY_ROOT,
         ).returncode
         assert status == 0, f"not ignored: {path}"
     for path in (
@@ -663,7 +665,9 @@ def test_generated_paths_are_git_ignored() -> None:
         f"{task}/scripts/package.py",
     ):
         status = subprocess.run(
-            ["git", "check-ignore", "-q", "--no-index", path], cwd=REPOSITORY_ROOT
+            ["git", "check-ignore", "-q", "--no-index", path],
+            check=False,
+            cwd=REPOSITORY_ROOT,
         ).returncode
         assert status == 1, f"ignored: {path}"
 
@@ -714,11 +718,28 @@ def test_calibrate_takes_the_best_system_and_the_slowest_base_run() -> None:
     assert floor["l_best"] == 0.0
 
 
-def test_reference_campaign_on_synthetic_images(tmp_path: Path) -> None:
-    """The driver writes both run sets and the configuration, and resumes without rerunning."""
+def test_reference_campaign_on_synthetic_images(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The driver writes both run sets and the configuration, and resumes without rerunning.
+
+    Six two-increment runs on generated images: two systems on one public
+    seed, one evaluation seed and one noise replicate of it.
+    """
     pytest.importorskip("torch")
+    # Two runs share the CPU; one thread each avoids oversubscription.
+    monkeypatch.setenv("OMP_NUM_THREADS", "1")
     root = tmp_path / "task"
-    (root / "tests").mkdir(parents=True)
+    tiny = {
+        "num_classes": 4,
+        "initial_classes": 2,
+        "classes_per_increment": 2,
+        "epochs_per_increment": 1,
+        "batch_size": 8,
+        "eval_batch_size": 16,
+        "train_per_class": 8,
+        "validation_per_class": 2,
+    }
     arguments = [
         "--task-root",
         str(root),
@@ -731,24 +752,26 @@ def test_reference_campaign_on_synthetic_images(tmp_path: Path) -> None:
         "--public-seeds",
         "0",
         "--evaluation-seeds",
-        "2",
+        "1",
         "--replicates",
         "2",
         "--late-start",
         "1",
         "--test-per-class",
-        "6",
+        "3",
+        "--spec-json",
+        json.dumps(tiny),
     ]
     assert make_reference_runs.main(arguments) == 0
     paths = task_paths(root)
     config = json.loads(paths.config.read_text(encoding="utf-8"))
     assert set(config) == package.CONFIG_KEYS
     seeds = config["seeds"]
-    assert len(set(seeds)) == 2 and all(seed >= 10_000 for seed in seeds)
-    assert config["spec"] == make_reference_runs.SYNTHETIC_SPEC
+    assert len(seeds) == 1 and seeds[0] >= 10_000
+    assert config["spec"] == tiny
     assert config["late_start"] == 1 and config["range"] == 1.5
     assert config["reference_system"] == "retrained"
-    assert config["devices"] == ["cpu", "cpu"] and config["test_per_class"] == 6
+    assert config["devices"] == ["cpu", "cpu"] and config["test_per_class"] == 3
     assert config["l_best"] >= 0.0 and config["margin"] >= 0.0
     calibration = json.loads(
         (paths.private_root / "calibration.json").read_text("utf-8")
@@ -756,7 +779,7 @@ def test_reference_campaign_on_synthetic_images(tmp_path: Path) -> None:
     assert config["time_limit_seconds"] == pytest.approx(
         1.5 * max(calibration["base_seconds"])
     )
-    assert len(calibration["base_seconds"]) == 4
+    assert len(calibration["base_seconds"]) == 2
 
     outputs = [
         paths.public_reference / system / "seed0.json"
@@ -770,7 +793,7 @@ def test_reference_campaign_on_synthetic_images(tmp_path: Path) -> None:
             )
     for output in outputs:
         record = json.loads(output.read_text(encoding="utf-8"))
-        assert len(record["increments"]) == 3
+        assert len(record["increments"]) == 2
         assert all(item["test_accuracy"] is not None for item in record["increments"])
         assert package.run_is_complete(output)
     assert not any(
@@ -786,5 +809,7 @@ def test_reference_campaign_on_synthetic_images(tmp_path: Path) -> None:
     assert victim.is_file()
     assert all(output.stat().st_mtime_ns == stamps[output] for output in outputs[1:])
     assert json.loads(paths.config.read_text(encoding="utf-8"))["seeds"] == seeds
-    with pytest.raises(ValueError, match="holds 2 seeds"):
+    with pytest.raises(ValueError, match="holds 1 seeds"):
         make_reference_runs.main(arguments[:11] + ["3"] + arguments[12:])
+    with pytest.raises(ValueError, match="unknown ProblemSpec fields"):
+        make_reference_runs.problem_spec({"classes": 3})

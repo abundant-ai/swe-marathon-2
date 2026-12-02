@@ -30,7 +30,9 @@ from typing import Any
 REASON_LIMIT = 8_000
 
 
-def _learner_process(session: Any, job: dict[str, Any], reference: str, paths: tuple[str, ...]) -> Any:
+def _learner_process(
+    session: Any, job: dict[str, Any], reference: str, paths: tuple[str, ...]
+) -> Any:
     """Describe how the harness starts a learner process for this job.
 
     Args:
@@ -71,7 +73,10 @@ def _load_private_arrays(data: Any, spec: Any, job: dict[str, Any]) -> Any:
 
     arrays = data.load_cifar100(Path(job["data_dir"]), include_test=True)
     counts = np.bincount(arrays.test_labels, minlength=spec.num_classes)
-    if counts.shape[0] != spec.num_classes or not (counts == job["test_per_class"]).all():
+    if (
+        counts.shape[0] != spec.num_classes
+        or not (counts == job["test_per_class"]).all()
+    ):
         raise RuntimeError(
             f"private test split does not hold {job['test_per_class']} images of each class"
         )
@@ -79,7 +84,9 @@ def _load_private_arrays(data: Any, spec: Any, job: dict[str, Any]) -> Any:
     return arrays
 
 
-def _preflight(session: Any, data: Any, spec: Any, job: dict[str, Any], device: Any) -> None:
+def _preflight(
+    session: Any, data: Any, spec: Any, job: dict[str, Any], device: Any
+) -> None:
     """Run the supplied base learner on a tiny problem under the job's isolation.
 
     Proves, before any submitted code runs, that a learner process can start
@@ -115,7 +122,9 @@ def _preflight(session: Any, data: Any, spec: Any, job: dict[str, Any], device: 
             learner, arrays, tiny, 0, device, 1, job["preflight_time_limit"]
         )
     except session.LearnerError as error:
-        raise RuntimeError(f"preflight run of the base learner failed: {error}") from error
+        raise RuntimeError(
+            f"preflight run of the base learner failed: {error}"
+        ) from error
     if len(result.increments) != 1 or result.increments[0].test_accuracy is None:
         raise RuntimeError("preflight run of the base learner measured nothing")
 
@@ -147,12 +156,17 @@ def run_job(job: dict[str, Any]) -> dict[str, Any]:
         arrays = _load_private_arrays(data, spec, job)
         device = torch.device(job["device"])
         if device.type == "cuda" and not torch.cuda.is_available():
-            raise RuntimeError("the accelerator is not available to the trusted process")
+            raise RuntimeError(
+                "the accelerator is not available to the trusted process"
+            )
         torch.zeros(1, device=device).add_(1).item()
         if job["preflight"]:
             _preflight(session, data, spec, job, device)
     except Exception:  # noqa: BLE001 - every trusted-side fault becomes an evaluation error
-        return {"status": "evaluation_error", "reason": traceback.format_exc()[-REASON_LIMIT:]}
+        return {
+            "status": "evaluation_error",
+            "reason": traceback.format_exc()[-REASON_LIMIT:],
+        }
 
     measured: list[dict[str, Any]] = []
 
@@ -168,14 +182,20 @@ def run_job(job: dict[str, Any]) -> dict[str, Any]:
         )
 
     order = [int(c) for c in data.class_order(job["seed"], spec.num_classes)]
-    learner = _learner_process(session, job, "learner:make_learner", (job["source_dir"],))
+    learner = _learner_process(
+        session, job, "learner:make_learner", (job["source_dir"],)
+    )
     outcome: dict[str, Any] = {"class_order": order, "increments": measured}
     try:
         session.run(
             learner, arrays, spec, job["seed"], device, None, job["time_limit"], record
         )
     except session.LearnerError as error:
-        return {**outcome, "status": "learner_failed", "reason": str(error)[-REASON_LIMIT:]}
+        return {
+            **outcome,
+            "status": "learner_failed",
+            "reason": str(error)[-REASON_LIMIT:],
+        }
     except torch.OutOfMemoryError:
         # The preflight proved the measurement fits on this device, so only
         # the learner process sharing the device can have exhausted it.
@@ -185,11 +205,19 @@ def run_job(job: dict[str, Any]) -> dict[str, Any]:
             "reason": "accuracy measurement ran out of device memory while the learner process held the device",
         }
     except Exception:  # noqa: BLE001 - every other fault is on the trusted side
-        return {**outcome, "status": "evaluation_error", "reason": traceback.format_exc()[-REASON_LIMIT:]}
+        return {
+            **outcome,
+            "status": "evaluation_error",
+            "reason": traceback.format_exc()[-REASON_LIMIT:],
+        }
     if len(measured) != spec.num_increments or any(
         item["test_accuracy"] is None for item in measured
     ):
-        return {**outcome, "status": "evaluation_error", "reason": "the session returned incomplete measurements"}
+        return {
+            **outcome,
+            "status": "evaluation_error",
+            "reason": "the session returned incomplete measurements",
+        }
     return {**outcome, "status": "completed", "reason": ""}
 
 

@@ -100,13 +100,13 @@ def spec_overrides(text: str | None, synthetic: bool) -> dict[str, object]:
         The overrides; empty for the paper's problem.
 
     Raises:
-        ValueError: ``text`` is not a JSON object.
+        TypeError: ``text`` is not a JSON object.
     """
     if text is None:
         return dict(SYNTHETIC_SPEC) if synthetic else {}
     overrides = json.loads(text)
     if not isinstance(overrides, dict):
-        raise ValueError("--spec-json must be a JSON object")
+        raise TypeError("--spec-json must be a JSON object")
     return overrides
 
 
@@ -525,7 +525,9 @@ def launch(job: Job, device: str, args: argparse.Namespace, log_root: Path) -> i
     log_root.mkdir(parents=True, exist_ok=True)
     log = log_root / f"{job.half}-r{job.replicate}-{job.system}-seed{job.seed}.log"
     with log.open("w", encoding="utf-8") as handle:
-        return subprocess.run(command, stdout=handle, stderr=handle).returncode
+        return subprocess.run(
+            command, check=False, stdout=handle, stderr=handle
+        ).returncode
 
 
 def run_jobs(

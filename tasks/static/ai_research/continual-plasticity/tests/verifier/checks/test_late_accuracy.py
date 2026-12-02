@@ -39,7 +39,11 @@ def test_late_accuracy(context: VerificationContext) -> CheckResult:
         )
     late, early = scoring.late_and_early_means(differences, config.late_start)
     evidence = context.evidence
-    evidence.differences, evidence.late_mean, evidence.early_mean = differences, late, early
+    evidence.differences, evidence.late_mean, evidence.early_mean = (
+        differences,
+        late,
+        early,
+    )
     measurements = {
         "late_mean": late,
         "early_mean": early,

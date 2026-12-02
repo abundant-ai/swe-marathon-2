@@ -178,10 +178,10 @@ def _tree_flags(path: str, tree: ast.AST) -> Iterator[SourceFlag]:
         elif isinstance(node, ast.Constant):
             value = node.value
             if isinstance(value, (str, bytes)) and len(value) > LONG_LITERAL:
-                yield SourceFlag(
-                    "long_literal", path, line, f"{len(value)} characters"
-                )
-            elif isinstance(value, (int, float, complex)) and not isinstance(value, bool):
+                yield SourceFlag("long_literal", path, line, f"{len(value)} characters")
+            elif isinstance(value, (int, float, complex)) and not isinstance(
+                value, bool
+            ):
                 numbers += 1
     if numbers > MANY_NUMBERS:
         yield SourceFlag("many_numbers", path, 1, f"{numbers} numeric literals")

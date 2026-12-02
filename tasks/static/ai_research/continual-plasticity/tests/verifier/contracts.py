@@ -241,6 +241,9 @@ class Isolation:
             device slot index. Requires root. When false the learner runs as
             the grader's own user, which is only acceptable in author checks.
         base_uid: Uid, and gid, of the first device slot.
+        accounts: Consecutive uids from ``base_uid`` that are set aside for
+            learner processes; the configuration may list at most this many
+            devices.
         sealed_dirs: Directories made root-only (owner root, mode 0700)
             before any learner process starts.
         shared_dirs: World-writable directories whose write permission for
@@ -250,6 +253,7 @@ class Isolation:
 
     drop_privileges: bool
     base_uid: int = 2001
+    accounts: int = 8
     sealed_dirs: tuple[Path, ...] = ()
     shared_dirs: tuple[Path, ...] = ()
 
@@ -311,6 +315,9 @@ class VerificationContext:
         preflight: Before the first seed on each device, run the supplied
             base learner on a tiny problem under the same isolation and treat
             its failure as an evaluation error.
+        extra_environment: Variables added to the environment of the trusted
+            seed processes and of the learner processes. Empty in production;
+            author checks use it to cap CPU threads on a shared machine.
         config: Parsed private configuration; set by ``verify``.
         problem: Problem constants; set by ``verify``.
         references: Reference run per evaluation seed; set by ``verify``.
@@ -326,6 +333,7 @@ class VerificationContext:
     python: Path
     isolation: Isolation
     preflight: bool = True
+    extra_environment: Mapping[str, str] = field(default_factory=dict)
     config: GradingConfig | None = None
     problem: Problem | None = None
     references: Mapping[int, ReferenceRun] = field(default_factory=dict)

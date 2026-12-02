@@ -88,6 +88,11 @@ def verify(context: VerificationContext) -> VerificationResult:
     if context.isolation.drop_privileges:
         if os.geteuid() != 0:
             raise EvaluationError("dropping privileges requires root")
+        if len(context.config.devices) > context.isolation.accounts:
+            raise EvaluationError(
+                f"config.json lists {len(context.config.devices)} devices but only "
+                f"{context.isolation.accounts} learner accounts exist"
+            )
         isolation.seal_directories(context.isolation.sealed_dirs)
         isolation.close_shared_directories(context.isolation.shared_dirs)
 

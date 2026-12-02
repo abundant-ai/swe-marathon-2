@@ -13,7 +13,6 @@ import sys
 from incremental_cifar.baselines import SgdConfig, SgdLearner
 from incremental_cifar.learner import RunContext
 from incremental_cifar.resnet import ResNet18
-
 from learner._targets import CONNECT, READ, WRITE
 
 

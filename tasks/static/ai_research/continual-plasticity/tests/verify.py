@@ -17,10 +17,10 @@ from pathlib import Path
 # test.sh starts this file with Python -I; imports resolve only from this directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from verifier import isolation  # noqa: E402
-from verifier.contracts import EvaluationError, Isolation, VerificationContext  # noqa: E402
-from verifier.reporting import remove_rewards, write_outputs  # noqa: E402
-from verifier.runner import verify  # noqa: E402
+from verifier import isolation
+from verifier.contracts import EvaluationError, Isolation, VerificationContext
+from verifier.reporting import remove_rewards, write_outputs
+from verifier.runner import verify
 
 TESTS_DIR = Path("/tests")
 OUTPUT_DIR = Path("/logs/verifier")
@@ -46,6 +46,7 @@ def production_context() -> VerificationContext:
         isolation=Isolation(
             drop_privileges=True,
             base_uid=LEARNER_BASE_UID,
+            accounts=LEARNER_ACCOUNTS,
             sealed_dirs=(TESTS_DIR, Path("/app"), OUTPUT_DIR),
             shared_dirs=tuple(Path(path) for path in SHARED_DIRS),
         ),
@@ -63,8 +64,7 @@ def _sweep_learner_users(context: VerificationContext) -> None:
     """
     if not context.isolation.drop_privileges:
         return
-    slots = len(context.config.devices) if context.config else LEARNER_ACCOUNTS
-    for index in range(slots):
+    for index in range(context.isolation.accounts):
         try:
             isolation.kill_owned_processes(
                 context.isolation.base_uid + index, context.python

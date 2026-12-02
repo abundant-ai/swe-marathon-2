@@ -35,6 +35,8 @@ from task_paths import DATASET_DIRECTORY, TASK_ROOT, TaskPaths, task_paths
 ARCHIVE_URL = "https://www.cs.toronto.edu/~kriz/cifar-100-python.tar.gz"
 # Published beside the download link on https://www.cs.toronto.edu/~kriz/cifar.html.
 ARCHIVE_MD5 = "eb9058c3a382ffc7106e4002c42a8d85"
+# SHA-256 of the archive with that MD5, computed from a download on 2026-12-02.
+ARCHIVE_SHA256 = "85cd44d02ba6437773c5bbd22e183051d648de2e7d6b014e1ef29b855ba677a7"
 ARCHIVE_NAME = "cifar-100-python.tar.gz"
 MEMBERS = ("train", "test", "meta")
 SECRET_VARIABLE = "CIFAR100_SPLIT_SECRET"
@@ -493,6 +495,13 @@ def main(argv: list[str] | None = None) -> int:
         "archive_sha256": file_digest(archive, "sha256"),
         "test_per_class": args.test_per_class,
     }
+    if (
+        provenance["archive_md5"] == ARCHIVE_MD5
+        and provenance["archive_sha256"] != ARCHIVE_SHA256
+    ):
+        raise ValueError(
+            f"{archive}: SHA-256 does not match the pinned {ARCHIVE_SHA256}"
+        )
     files = build_split_files(read_members(archive), args.test_per_class, secret)
     hashes = write_layout(paths, files, provenance, secret)
     print(json.dumps({**provenance, "files": hashes}, indent=2))

@@ -21,7 +21,7 @@ python scripts/prepare_data.py
 
 Never commit the secret. Reuse the same secret every time the data is regenerated: the public reference runs are measured on the public half and the private ones on the private half, so a different split invalidates all of them. The script records a fingerprint of the secret in `tests/private/data/split_manifest.json` and refuses a different secret unless `--force` is given.
 
-The archive comes from `https://www.cs.toronto.edu/~kriz/cifar-100-python.tar.gz` and is checked against the published MD5 `eb9058c3a382ffc7106e4002c42a8d85`. Pass `--archive PATH` to use a copy already on disk.
+The archive comes from `https://www.cs.toronto.edu/~kriz/cifar-100-python.tar.gz` and is checked against the published MD5 `eb9058c3a382ffc7106e4002c42a8d85` and the SHA-256 pinned in the script (computed from a download on 2026-12-02). Pass `--archive PATH` to use a copy already on disk.
 
 ## Reference runs and calibration
 
@@ -56,3 +56,7 @@ python scripts/package.py --allow-unprepared  # dry run before data and referenc
 The bundle contains `task.toml`, `instruction.md`, `environment/` and `tests/` only. Under `tests/private` it takes the dataset, `config.json` and `reference/`; replicates, calibration numbers and the split manifest stay local. The packager refuses to build when a solver-readable file uses assessment vocabulary, when an evaluation seed appears in a solver-readable file, or when a private file is duplicated under `environment/`.
 
 `checks/test_packaging.py` covers these scripts.
+
+## Known properties of the data
+
+Checked on the real archive on 2026-12-02 with a throwaway secret: both halves hold 5,000 images at 50 per class, and together they are the original 10,000. The halves are disjoint by position in the original file. The original test set itself contains two pairs of pixel-identical images with different labels (positions 3438/7715 and 4654/6709), so a split can place one copy on each side; 10 test images are also pixel-identical to training images. Both are properties of CIFAR-100 as the paper used it and are left alone.

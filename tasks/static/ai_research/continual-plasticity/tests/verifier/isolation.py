@@ -303,17 +303,22 @@ def _owned_processes(uid: int) -> list[int]:
         uid: Real uid to look for.
 
     Returns:
-        Process ids whose ``/proc`` entry belongs to ``uid``.
+        Process ids whose ``/proc`` entry belongs to ``uid``. Zombies are
+        left out: they hold no memory, files or code, and only their parent
+        can remove them.
     """
     found: list[int] = []
     for name in os.listdir("/proc"):
         if not name.isdigit():
             continue
         try:
-            if os.stat(f"/proc/{name}").st_uid == uid:
-                found.append(int(name))
+            if os.stat(f"/proc/{name}").st_uid != uid:
+                continue
+            status = Path(f"/proc/{name}/stat").read_text(errors="replace")
         except OSError:
             continue
+        if status.rpartition(")")[2].split()[:1] != ["Z"]:
+            found.append(int(name))
     return found
 
 

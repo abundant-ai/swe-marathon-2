@@ -19,7 +19,9 @@ RESULT_SEEDS = (0, 1, 2)
 MAX_RECORD_BYTES = 8 << 20
 
 
-def read_beneath(root: Path, relative: str, limit: int = MAX_RECORD_BYTES) -> bytes | None:
+def read_beneath(
+    root: Path, relative: str, limit: int = MAX_RECORD_BYTES
+) -> bytes | None:
     """Read a regular file below a directory without following any link.
 
     Args:
@@ -140,7 +142,8 @@ def inspect_records(app_dir: Path, num_increments: int) -> dict[str, bool]:
     return {
         "result_files": all(
             is_full_result(
-                read_beneath(app_dir, f"results/learner/seed{seed}.json"), num_increments
+                read_beneath(app_dir, f"results/learner/seed{seed}.json"),
+                num_increments,
             )
             for seed in RESULT_SEEDS
         ),

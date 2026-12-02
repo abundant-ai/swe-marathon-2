@@ -47,9 +47,12 @@ def _probe_slots(
         try:
             isolation.probe_access(
                 slot.command_prefix,
-                isolation.learner_environment(
-                    scratch, slot.visible_devices, os.environ, context.python
-                ),
+                {
+                    **isolation.learner_environment(
+                        scratch, slot.visible_devices, os.environ, context.python
+                    ),
+                    **context.extra_environment,
+                },
                 scratch,
                 context.python,
                 slot.uid,
@@ -81,7 +84,11 @@ def test_learner_runs(context: VerificationContext) -> CheckResult:
         EvaluationError: The isolation does not hold, a directory cannot be
             prepared, or a trusted seed process failed.
     """
-    config, problem, snapshot = context.config, context.problem, context.evidence.package
+    config, problem, snapshot = (
+        context.config,
+        context.problem,
+        context.evidence.package,
+    )
     settings = context.isolation
     namespaces = (
         settings.drop_privileges

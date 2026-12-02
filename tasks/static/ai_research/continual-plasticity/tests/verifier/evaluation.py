@@ -255,11 +255,16 @@ def run_seed(
         EvaluationError: The trusted side failed, the result is unusable, or
             the learner user's processes could not be removed.
     """
-    scratch = _prepare_scratch(run_root, f"run{slot.index}-{os.urandom(4).hex()}", slot.uid)
-    result_path = results_dir / f"slot{slot.index}-{os.urandom(4).hex()}.json"
-    environment = isolation.learner_environment(
-        scratch, slot.visible_devices, os.environ, context.python
+    scratch = _prepare_scratch(
+        run_root, f"run{slot.index}-{os.urandom(4).hex()}", slot.uid
     )
+    result_path = results_dir / f"slot{slot.index}-{os.urandom(4).hex()}.json"
+    environment = {
+        **isolation.learner_environment(
+            scratch, slot.visible_devices, os.environ, context.python
+        ),
+        **context.extra_environment,
+    }
     job = {
         "harness_dir": str(context.harness_dir),
         "data_dir": str(context.private_dir / "data" / "cifar-100-python"),
@@ -286,7 +291,10 @@ def run_seed(
             stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
-            env=isolation.trusted_environment(slot.visible_devices, os.environ),
+            env={
+                **isolation.trusted_environment(slot.visible_devices, os.environ),
+                **context.extra_environment,
+            },
             cwd="/",
             start_new_session=True,
         )
@@ -308,7 +316,14 @@ def run_seed(
     wall = time.monotonic() - started
     log_tail = tail.decode("utf-8", "replace")
     if ending == "abandoned":
-        return SeedOutcome(seed, slot.device, "not_run", ABANDONED, wall_seconds=wall, log_tail=log_tail)
+        return SeedOutcome(
+            seed,
+            slot.device,
+            "not_run",
+            ABANDONED,
+            wall_seconds=wall,
+            log_tail=log_tail,
+        )
     if ending == "backstop":
         return SeedOutcome(
             seed,
@@ -408,7 +423,9 @@ def run_seeds(
             if outcome.status != "completed":
                 stop.set()
 
-    workers = [threading.Thread(target=work, args=(slot,), daemon=True) for slot in slots]
+    workers = [
+        threading.Thread(target=work, args=(slot,), daemon=True) for slot in slots
+    ]
     for worker in workers:
         worker.start()
     for worker in workers:

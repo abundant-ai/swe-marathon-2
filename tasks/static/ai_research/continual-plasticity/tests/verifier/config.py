@@ -140,7 +140,9 @@ def parse_config(record: Mapping[str, Any]) -> GradingConfig:
             "config.json: range and time limit must be positive, margin non-negative"
         )
     if config.backstop_grace_seconds < 0:
-        raise EvaluationError("config.json: backstop_grace_seconds must not be negative")
+        raise EvaluationError(
+            "config.json: backstop_grace_seconds must not be negative"
+        )
     return config
 
 
@@ -291,9 +293,7 @@ def load_references(
     """
     runs: dict[int, ReferenceRun] = {}
     for seed in config.seeds:
-        path = (
-            private_dir / "reference" / config.reference_system / f"seed{seed}.json"
-        )
+        path = private_dir / "reference" / config.reference_system / f"seed{seed}.json"
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as error:

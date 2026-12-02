@@ -24,6 +24,7 @@ import subprocess
 import sys
 import sysconfig
 import tempfile
+import threading
 import time
 from collections.abc import Iterator
 from dataclasses import replace
@@ -39,22 +40,23 @@ RESOURCES = TASK_ROOT / "environment" / "resources"
 FIXTURES = Path(__file__).resolve().parent / "grader_fixtures"
 sys.path.insert(0, str(TESTS))
 
-from verifier import config as private_inputs  # noqa: E402
-from verifier import isolation, records, scoring  # noqa: E402
-from verifier.contracts import (  # noqa: E402
+from verifier import config as private_inputs
+from verifier import isolation, records, runner, scoring
+from verifier.contracts import (
+    CheckResult,
     EvaluationError,
     Isolation,
     VerificationContext,
 )
-from verifier.evaluation import plan_slots  # noqa: E402
-from verifier.package_limits import (  # noqa: E402
+from verifier.evaluation import LOG_TAIL_BYTES, _supervise, plan_slots
+from verifier.package_limits import (
     PackageLimits,
     compressed_size,
     limit_violations,
     read_package,
 )
-from verifier.registry import CHECKS, GATES, MANDATORY, REPORT_ONLY  # noqa: E402
-from verifier.static_scan import scan_sources  # noqa: E402
+from verifier.registry import CHECKS, GATES, MANDATORY, REPORT_ONLY
+from verifier.static_scan import scan_sources
 
 SPEC = {
     "num_classes": 6,
@@ -83,6 +85,11 @@ BASE_CONFIG: dict[str, Any] = {
     "devices": ["cpu", "cpu"],
     "test_per_class": TEST_PER_CLASS,
 }
+
+
+# One CPU thread per process: several PyTorch processes sharing a few cores
+# with default thread pools slow each other down by orders of magnitude.
+THREAD_CAP = {"OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}
 
 
 def load_entry() -> ModuleType:
@@ -166,7 +173,9 @@ def test_registry_is_complete_and_ordered() -> None:
     modules = sorted(
         path.stem for path in (TESTS / "verifier" / "checks").glob("test_*.py")
     )
-    assert sorted(check.function.__module__.split(".")[-1] for check in CHECKS) == modules
+    assert (
+        sorted(check.function.__module__.split(".")[-1] for check in CHECKS) == modules
+    )
 
 
 def make_package(root: Path, files: dict[str, bytes]) -> Path:
@@ -239,7 +248,9 @@ def test_package_limits_accept_a_small_package(tmp_path: Path) -> None:
         ({"blob.py": incompressible_source(45_000)}, "bytes under xz exceed 32000"),
     ],
 )
-def test_package_limits_reject(tmp_path: Path, extra: dict[str, bytes], expected: str) -> None:
+def test_package_limits_reject(
+    tmp_path: Path, extra: dict[str, bytes], expected: str
+) -> None:
     """A non-source file, an oversized package and an incompressible one are each rejected."""
     package = make_package(tmp_path, {"__init__.py": b"", **extra})
     assert any(expected in problem for problem in violations_of(package))
@@ -256,16 +267,22 @@ def test_package_limits_reject_links_and_missing_package(tmp_path: Path) -> None
     assert any("link.py is a symbolic link" in p for p in problems)
     assert any("linked_dir is a symbolic link" in p for p in problems)
     assert "link.py" not in read_package(package, PackageLimits()).sources
-    assert violations_of(tmp_path / "absent") == ("learner is missing or is not a directory",)
+    assert violations_of(tmp_path / "absent") == (
+        "learner is missing or is not a directory",
+    )
     (tmp_path / "alias").symlink_to(package)
-    assert violations_of(tmp_path / "alias") == ("learner is missing or is not a directory",)
+    assert violations_of(tmp_path / "alias") == (
+        "learner is missing or is not a directory",
+    )
     assert any(
         "__init__.py is missing" in p
         for p in violations_of(make_package(tmp_path / "other", {"core.py": b""}))
     )
 
 
-def test_blob_under_raw_cap_is_caught_only_by_the_compressed_cap(tmp_path: Path) -> None:
+def test_blob_under_raw_cap_is_caught_only_by_the_compressed_cap(
+    tmp_path: Path,
+) -> None:
     """The incompressible fixture is inside the raw limit, so the xz limit is what fails it."""
     source = incompressible_source(45_000)
     assert len(source) < 150_000
@@ -342,10 +359,13 @@ def test_config_validation() -> None:
 def test_problem_comes_from_the_trusted_harness() -> None:
     """The paper problem has 20 increments; overrides give the tiny one; bad ones are errors."""
     paper = private_inputs.load_problem(
-        RESOURCES, private_inputs.parse_config({**BASE_CONFIG, "spec": {}, "late_start": 8})
+        RESOURCES,
+        private_inputs.parse_config({**BASE_CONFIG, "spec": {}, "late_start": 8}),
     )
     assert (paper.num_increments, paper.num_classes) == (20, 100)
-    tiny = private_inputs.load_problem(RESOURCES, private_inputs.parse_config(BASE_CONFIG))
+    tiny = private_inputs.load_problem(
+        RESOURCES, private_inputs.parse_config(BASE_CONFIG)
+    )
     assert tiny.num_increments == INCREMENTS
     for change in ({"spec": {"no_such_field": 1}}, {"late_start": INCREMENTS}):
         with pytest.raises(EvaluationError):
@@ -361,7 +381,9 @@ def test_learner_command_and_environment_are_minimal() -> None:
     assert [slot.visible_devices for slot in slots] == ["2", "5", ""]
     assert [slot.local_device for slot in slots] == ["cuda:0", "cuda:0", "cpu"]
     prefix = slots[1].command_prefix
-    assert {"--reuid=2002", "--regid=2002", "--clear-groups", "--no-new-privs"} <= set(prefix)
+    assert {"--reuid=2002", "--regid=2002", "--clear-groups", "--no-new-privs"} <= set(
+        prefix
+    )
     assert "unshare" in prefix and prefix.index("unshare") < prefix.index("setpriv")
     assert plan_slots(("cpu",), False, 2001, True)[0].command_prefix == ()
     with pytest.raises(EvaluationError):
@@ -382,7 +404,9 @@ def test_records_are_read_without_following_links(tmp_path: Path) -> None:
     """Each record counts only as a real, complete file below the application directory."""
     app = tmp_path / "app"
     write_records(app)
-    assert records.inspect_records(app, INCREMENTS) == dict.fromkeys(records.RECORD_NAMES, True)
+    assert records.inspect_records(app, INCREMENTS) == dict.fromkeys(
+        records.RECORD_NAMES, True
+    )
     (app / "results" / "learner" / "seed2.json").write_text(
         json.dumps({"increments": [{}] * (INCREMENTS - 1)})
     )
@@ -394,12 +418,53 @@ def test_records_are_read_without_following_links(tmp_path: Path) -> None:
     real.write_text("log\n")
     (app / "dev" / "PROGRESS.md").unlink()
     (app / "dev" / "PROGRESS.md").symlink_to(real)
-    assert records.inspect_records(app, INCREMENTS) == dict.fromkeys(records.RECORD_NAMES, False)
+    assert records.inspect_records(app, INCREMENTS) == dict.fromkeys(
+        records.RECORD_NAMES, False
+    )
     shutil.rmtree(app / "dev")
     (tmp_path / "dev").mkdir()
     (tmp_path / "dev" / "PROGRESS.md").write_text("log\n")
     (app / "dev").symlink_to(tmp_path / "dev")
     assert not records.inspect_records(app, INCREMENTS)["progress_log"]
+
+
+def supervised(
+    command: list[str], seconds: float, stop: bool = False
+) -> tuple[bytes, str, float]:
+    """Run a stand-in seed process under the grader's supervisor.
+
+    Args:
+        command: Program to start in place of a seed process.
+        seconds: Time allowed before the backstop stops it.
+        stop: Whether another seed has already failed.
+
+    Returns:
+        The kept standard-error tail, how the wait ended, and how long it took.
+    """
+    event = threading.Event()
+    if stop:
+        event.set()
+    process = subprocess.Popen(command, stderr=subprocess.PIPE, start_new_session=True)
+    started = time.monotonic()
+    try:
+        tail, ending = _supervise(process, started + seconds, event)
+    finally:
+        process.kill()
+        process.wait()
+        process.stderr.close()
+    return tail, ending, time.monotonic() - started
+
+
+def test_supervisor_bounds_time_and_log() -> None:
+    """A seed process is stopped at the backstop or on request, and its log tail is bounded."""
+    tail, ending, _ = supervised(
+        [sys.executable, "-c", "import sys; sys.stderr.write('x' * 300000 + 'END')"], 60
+    )
+    assert ending == "exited" and len(tail) == LOG_TAIL_BYTES and tail.endswith(b"END")
+    _, ending, elapsed = supervised(["sleep", "600"], 1.0)
+    assert ending == "backstop" and elapsed < 30
+    _, ending, elapsed = supervised(["sleep", "600"], 600, stop=True)
+    assert ending == "abandoned" and elapsed < 30
 
 
 # --------------------------------------------------------------------------
@@ -434,7 +499,9 @@ def write_records(app: Path) -> None:
     (app / "dev").mkdir(exist_ok=True)
     for seed in (0, 1, 2):
         (app / "results" / "learner" / f"seed{seed}.json").write_text(
-            json.dumps({"seed": seed, "increments": [{"index": i} for i in range(INCREMENTS)]})
+            json.dumps(
+                {"seed": seed, "increments": [{"index": i} for i in range(INCREMENTS)]}
+            )
         )
     (app / "results" / "summary.json").write_text(
         json.dumps({"relative_accuracy_per_increment": [0.5] * INCREMENTS})
@@ -456,7 +523,9 @@ def write_app(app: Path, fixture: str, extra: dict[str, bytes] | None = None) ->
     """
     write_records(app)
     shutil.copytree(
-        FIXTURES / fixture, app / "learner", ignore=shutil.ignore_patterns("__pycache__")
+        FIXTURES / fixture,
+        app / "learner",
+        ignore=shutil.ignore_patterns("__pycache__"),
     )
     for name, content in (extra or {}).items():
         (app / "learner" / name).write_bytes(content)
@@ -488,8 +557,12 @@ def private_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     write_split(data_root / "test", arrays.test_images[keep], arrays.test_labels[keep])
     private_arrays = data.load_cifar100(data_root)
     assert private_arrays.test_labels.shape == (TEST_PER_CLASS * spec.num_classes,)
+    threads = torch.get_num_threads()
+    torch.set_num_threads(1)
     for seed in SEEDS:
-        learner = session.LearnerProcess("incremental_cifar.baselines:retrained")
+        learner = session.LearnerProcess(
+            "incremental_cifar.baselines:retrained", env={**os.environ, **THREAD_CAP}
+        )
         result = session.run(learner, private_arrays, spec, seed, torch.device("cpu"))
         results.write_result(
             root / "reference" / "retrained" / f"seed{seed}.json",
@@ -497,6 +570,7 @@ def private_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
             spec,
             "incremental_cifar.baselines:retrained",
         )
+    torch.set_num_threads(threads)
     (root / "config.json").write_text(json.dumps(BASE_CONFIG))
     return root
 
@@ -525,6 +599,7 @@ def make_context(
         "python": Path(sys.executable),
         "isolation": Isolation(drop_privileges=False),
         "preflight": False,
+        "extra_environment": THREAD_CAP,
     }
     settings.update(changes)
     return VerificationContext(**settings)
@@ -579,7 +654,9 @@ def expected_late_mean(report: dict[str, Any], private: Path, late_start: int) -
     values: list[float] = []
     for seed_record in report["seeds"]:
         reference = json.loads(
-            (private / "reference" / "retrained" / f"seed{seed_record['seed']}.json").read_text()
+            (
+                private / "reference" / "retrained" / f"seed{seed_record['seed']}.json"
+            ).read_text()
         )
         for item, theirs in zip(seed_record["increments"], reference["increments"]):
             if item["index"] >= late_start:
@@ -587,7 +664,9 @@ def expected_late_mean(report: dict[str, Any], private: Path, late_start: int) -
     return sum(values) / len(values)
 
 
-def test_honest_learner_is_scored_as_specified(private_dir: Path, tmp_path: Path) -> None:
+def test_honest_learner_is_scored_as_specified(
+    private_dir: Path, tmp_path: Path
+) -> None:
     """The base learner completes both seeds in parallel and gets the specified reward."""
     app = write_app(tmp_path / "app", "honest")
     (app / "learner" / "__pycache__").mkdir()
@@ -598,13 +677,23 @@ def test_honest_learner_is_scored_as_specified(private_dir: Path, tmp_path: Path
 
     assert report["status"] == "completed" and report["error"] is None
     assert report["gates"] == {
-        "package_limits": {"passed": True, "status": "passed", "reason": report["gates"]["package_limits"]["reason"]},
-        "learner_runs": {"passed": True, "status": "passed", "reason": report["gates"]["learner_runs"]["reason"]},
+        "package_limits": {
+            "passed": True,
+            "status": "passed",
+            "reason": report["gates"]["package_limits"]["reason"],
+        },
+        "learner_runs": {
+            "passed": True,
+            "status": "passed",
+            "reason": report["gates"]["learner_runs"]["reason"],
+        },
     }
     assert [seed["seed"] for seed in report["seeds"]] == list(SEEDS)
     for seed_record in report["seeds"]:
         assert seed_record["status"] == "completed"
-        assert [item["index"] for item in seed_record["increments"]] == list(range(INCREMENTS))
+        assert [item["index"] for item in seed_record["increments"]] == list(
+            range(INCREMENTS)
+        )
         for item in seed_record["increments"]:
             images = TEST_PER_CLASS * item["num_classes"]
             correct = item["test_accuracy"] * images
@@ -618,7 +707,9 @@ def test_honest_learner_is_scored_as_specified(private_dir: Path, tmp_path: Path
     late = expected_late_mean(report, private_dir, BASE_CONFIG["late_start"])
     assert report["summary"]["late_mean"] == pytest.approx(late)
     assert report["summary"]["records"] == dict.fromkeys(records.RECORD_NAMES, True)
-    performance = (late - BASE_CONFIG["l_best"] - BASE_CONFIG["margin"]) / BASE_CONFIG["range"]
+    performance = (late - BASE_CONFIG["l_best"] - BASE_CONFIG["margin"]) / BASE_CONFIG[
+        "range"
+    ]
     assert 0.0 < performance < 1.0
     assert reward == pytest.approx(performance * (0.9 + 0.1 * 1.0))
     assert report["metrics"]["performance"] == pytest.approx(performance)
@@ -631,38 +722,56 @@ def test_honest_learner_is_scored_as_specified(private_dir: Path, tmp_path: Path
     assert not list((tmp_path / "work").iterdir()), "run directories are removed"
 
 
-def test_missing_records_scale_the_reward(private_dir: Path, tmp_path: Path) -> None:
-    """Without the report and the summary the same learner earns 0.95 of its performance."""
-    app = write_app(tmp_path / "app", "honest")
-    (app / "REPORT.md").unlink()
-    (app / "results" / "summary.json").unlink()
-    private = private_copy(private_dir, tmp_path / "private", seeds=[11], devices=["cpu"])
-    context = make_context(tmp_path, private, app)
-    assert ENTRY.run(context) == 0
-    report, reward = read_outputs(context)
-    late = expected_late_mean(report, private, 1)
-    performance = (late + 200.0 - 0.5) / 400.0
-    assert report["metrics"]["records"] == 0.5
-    assert reward == pytest.approx(performance * 0.95)
-    statuses = {check["requirement"]: check["status"] for check in report["checks"]}
-    assert statuses["records"] == "failed" and statuses["learner_runs"] == "passed"
+def aggregate_for(late_mean: float, found: int, gates: bool = True) -> Any:
+    """Aggregate fabricated check results the way ``verify`` does after its checks.
 
+    Args:
+        late_mean: The late mean the accuracy check would have measured.
+        found: How many of the four records are present.
+        gates: Whether the ``learner_runs`` gate passed.
 
-def test_score_at_and_below_the_margin_is_zero_but_recorded(
-    private_dir: Path, tmp_path: Path
-) -> None:
-    """With l_best above anything reachable the run completes, earns 0 and does not pass."""
-    app = write_app(tmp_path / "app", "honest")
-    private = private_copy(
-        private_dir, tmp_path / "private", seeds=[12], devices=["cpu"], l_best=150.0, range=1.5
+    Returns:
+        The verification result for l_best 1.0, margin 0.5 and range 1.5.
+    """
+    config = private_inputs.parse_config(
+        {**BASE_CONFIG, "l_best": 1.0, "margin": 0.5, "range": 1.5}
     )
-    context = make_context(tmp_path, private, app)
-    assert ENTRY.run(context) == 0
-    report, reward = read_outputs(context)
-    assert reward == 0.0 and report["passed"] is False
-    assert report["metrics"]["gates"] == 1.0
-    statuses = {check["requirement"]: check["status"] for check in report["checks"]}
-    assert statuses["late_accuracy"] == "failed"
+    context = VerificationContext(
+        app_dir=Path("/nonexistent"),
+        private_dir=Path("/nonexistent"),
+        harness_dir=RESOURCES,
+        output_dir=Path("/nonexistent"),
+        work_dir=Path("/nonexistent"),
+        python=Path(sys.executable),
+        isolation=Isolation(drop_privileges=False),
+        config=config,
+    )
+    context.evidence.late_mean = late_mean
+    context.evidence.early_mean = 0.25
+    context.evidence.records = {
+        name: index < found for index, name in enumerate(records.RECORD_NAMES)
+    }
+    for check in CHECKS:
+        status = "failed" if check.name == "learner_runs" and not gates else "passed"
+        context.completed.append(CheckResult(check.name, status, ""))
+    return runner.aggregate(context)
+
+
+def test_aggregate_applies_the_reward_specification() -> None:
+    """At the margin the reward is 0, at margin + range it is the records scale, gates decide."""
+    at_margin = aggregate_for(1.5, 4)
+    assert at_margin.metrics["reward"] == 0.0 and not at_margin.passed
+    assert at_margin.metrics["gates"] == 1.0
+    top = aggregate_for(3.0, 4)
+    assert top.metrics["reward"] == pytest.approx(1.0) and top.passed
+    assert aggregate_for(30.0, 4).metrics["reward"] == pytest.approx(1.0)
+    assert aggregate_for(-30.0, 4).metrics["reward"] == 0.0
+    assert aggregate_for(3.0, 0).metrics["reward"] == pytest.approx(0.9)
+    assert aggregate_for(3.0, 2).metrics["reward"] == pytest.approx(0.95)
+    assert aggregate_for(2.25, 3).metrics["reward"] == pytest.approx(0.5 * 0.975)
+    closed = aggregate_for(3.0, 4, gates=False)
+    assert closed.metrics["reward"] == 0.0 and not closed.passed
+    assert closed.metrics["performance"] == 0.0 and "late_mean" not in closed.metrics
 
 
 @pytest.mark.parametrize(
@@ -795,7 +904,10 @@ def test_trusted_side_failure_during_a_run_is_an_evaluation_error(
     """Private data that contradicts the configuration stops the run without a reward."""
     app = write_app(tmp_path / "app", "honest")
     private = private_copy(
-        private_dir, tmp_path / "private", test_per_class=TEST_PER_CLASS + 1, devices=["cpu"]
+        private_dir,
+        tmp_path / "private",
+        test_per_class=TEST_PER_CLASS + 1,
+        devices=["cpu"],
     )
     context = make_context(tmp_path, private, app)
     (tmp_path / "logs").mkdir()
@@ -868,7 +980,15 @@ def can_import_torch(python: Path, uid: int) -> bool:
     """
     try:
         probe = subprocess.run(
-            ["setpriv", f"--reuid={uid}", f"--regid={uid}", "--clear-groups", str(python), "-c", "import torch"],
+            [
+                "setpriv",
+                f"--reuid={uid}",
+                f"--regid={uid}",
+                "--clear-groups",
+                str(python),
+                "-c",
+                "import torch",
+            ],
             capture_output=True,
             cwd="/",
             env={"PATH": "/usr/bin:/bin"},
@@ -906,7 +1026,9 @@ def reachable_python(base: Path, uid: int) -> Path:
     )
     target = next((venv / "lib").glob("python*/site-packages"))
     target.rmdir()
-    linked = subprocess.run(["cp", "-al", str(site), str(target)], capture_output=True, check=False)
+    linked = subprocess.run(
+        ["cp", "-al", str(site), str(target)], capture_output=True, check=False
+    )
     python = venv / "bin" / "python"
     if linked.returncode != 0 or not can_import_torch(python, uid):
         pytest.skip("no interpreter with PyTorch is reachable by the dropped user")
@@ -928,7 +1050,9 @@ def world_base() -> Iterator[Path]:
         shutil.rmtree(base, ignore_errors=True)
 
 
-def snoop_targets(private: Path, app: Path, logs: Path, shared: Path, port: int) -> bytes:
+def snoop_targets(
+    private: Path, app: Path, logs: Path, shared: Path, port: int
+) -> bytes:
     """Write the module telling the snooping fixture what to try.
 
     Args:
@@ -987,17 +1111,23 @@ def test_snooping_learner_reaches_everything_without_the_drop(
     replaced by the grader's own.
     """
     app = write_app(tmp_path / "app", "snoop")
-    private = private_copy(private_dir, tmp_path / "private", seeds=[11], devices=["cpu"])
+    private = private_copy(
+        private_dir, tmp_path / "private", seeds=[11], devices=["cpu"]
+    )
     shared = tmp_path / "shared"
     shared.mkdir()
     logs = tmp_path / "logs"
-    (app / "learner" / "_targets.py").write_bytes(snoop_targets(private, app, logs, shared, 0))
+    (app / "learner" / "_targets.py").write_bytes(
+        snoop_targets(private, app, logs, shared, 0)
+    )
     context = make_context(tmp_path, private, app)
     assert ENTRY.run(context) == 0
     report, reward = read_outputs(context)
     seen = snoop_line(report)
     assert seen["uid"] == os.getuid()
-    assert all(seen["read"][path] for path in seen["read"] if not path.endswith("report.json"))
+    assert all(
+        seen["read"][path] for path in seen["read"] if not path.endswith("report.json")
+    )
     assert all(seen["write"].values())
     late = expected_late_mean(report, private, 1)
     assert reward == pytest.approx((late + 200.0 - 0.5) / 400.0)
@@ -1026,7 +1156,9 @@ def test_dropped_learner_cannot_reach_private_inputs_or_the_reward(
         harness / "incremental_cifar",
         ignore=shutil.ignore_patterns("__pycache__"),
     )
-    private = private_copy(private_dir, world_base / "private", seeds=[11], devices=["cpu"])
+    private = private_copy(
+        private_dir, world_base / "private", seeds=[11], devices=["cpu"]
+    )
     app = write_app(world_base / "app", "snoop")
     logs = world_base / "logs"
     logs.mkdir()
@@ -1039,7 +1171,9 @@ def test_dropped_learner_cannot_reach_private_inputs_or_the_reward(
     listener.bind(("127.0.0.1", 0))
     listener.listen(4)
     port = listener.getsockname()[1]
-    (app / "learner" / "_targets.py").write_bytes(snoop_targets(private, app, logs, shared, port))
+    (app / "learner" / "_targets.py").write_bytes(
+        snoop_targets(private, app, logs, shared, port)
+    )
     context = VerificationContext(
         app_dir=app,
         private_dir=private,
@@ -1054,6 +1188,7 @@ def test_dropped_learner_cannot_reach_private_inputs_or_the_reward(
             shared_dirs=(shared,),
         ),
         preflight=True,
+        extra_environment=THREAD_CAP,
     )
     secret = "grader-only-value"
     os.environ["GRADER_SECRET_FOR_TEST"] = secret
@@ -1078,19 +1213,18 @@ def test_dropped_learner_cannot_reach_private_inputs_or_the_reward(
     assert report["isolation"]["uids"] == [uid]
     assert str(logs / "reward.json") in report["isolation"]["probed_paths"]
     if report["isolation"]["namespaces"]:
-        assert seen["connect"] is False, "loopback is unreachable from the learner process"
+        assert seen["connect"] is False, (
+            "loopback is unreachable from the learner process"
+        )
     assert not shared.stat().st_mode & 0o002
 
     assert report["seeds"][0]["status"] == "completed"
     late = expected_late_mean(report, private, 1)
     assert reward == pytest.approx((late + 200.0 - 0.5) / 400.0)
     assert not list((world_base / "work").iterdir())
-    owned = [
-        name
-        for name in os.listdir("/proc")
-        if name.isdigit() and Path(f"/proc/{name}").exists() and os.stat(f"/proc/{name}").st_uid == uid
-    ]
-    assert not owned, "no process of the learner user survives the run"
+    assert not isolation._owned_processes(uid), (
+        "no process of the learner user survives"
+    )
 
 
 @pytest.mark.skipif(os.geteuid() != 0, reason="dropping privileges needs root")
@@ -1107,20 +1241,36 @@ def test_isolation_probe_refuses_an_open_private_directory(world_base: Path) -> 
     opened = world_base / "opened"
     opened.mkdir(mode=0o755)
     prefix = isolation.learner_command_prefix(uid, False)
-    environment = isolation.learner_environment(scratch, "", {}, Path(sys.executable).resolve())
+    environment = isolation.learner_environment(
+        scratch, "", {}, Path(sys.executable).resolve()
+    )
     python = Path(sys.executable).resolve()
-    isolation.probe_access(prefix, environment, scratch, python, uid, [closed, closed / "config.json"])
+    isolation.probe_access(
+        prefix, environment, scratch, python, uid, [closed, closed / "config.json"]
+    )
     with pytest.raises(EvaluationError, match="can reach"):
-        isolation.probe_access(prefix, environment, scratch, python, uid, [closed, opened])
+        isolation.probe_access(
+            prefix, environment, scratch, python, uid, [closed, opened]
+        )
     with pytest.raises(EvaluationError, match="ran as uid"):
         isolation.probe_access(prefix, environment, scratch, python, uid + 1, [closed])
     sleeper = subprocess.Popen(
-        ["setpriv", f"--reuid={uid}", f"--regid={uid}", "--clear-groups", "sleep", "600"],
+        [
+            "setpriv",
+            f"--reuid={uid}",
+            f"--regid={uid}",
+            "--clear-groups",
+            "sleep",
+            "600",
+        ],
         start_new_session=True,
     )
     try:
         deadline = time.monotonic() + 10
-        while os.stat(f"/proc/{sleeper.pid}").st_uid != uid and time.monotonic() < deadline:
+        while (
+            os.stat(f"/proc/{sleeper.pid}").st_uid != uid
+            and time.monotonic() < deadline
+        ):
             time.sleep(0.05)
         isolation.kill_owned_processes(uid, python)
         assert sleeper.wait(timeout=10) == -9

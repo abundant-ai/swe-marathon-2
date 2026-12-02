@@ -28,6 +28,11 @@ def test_records(context: VerificationContext) -> CheckResult:
     measurements = {"fraction": fraction, **found}
     if missing:
         return CheckResult(
-            "records", "failed", f"missing or incomplete: {', '.join(missing)}", measurements
+            "records",
+            "failed",
+            f"missing or incomplete: {', '.join(missing)}",
+            measurements,
         )
-    return CheckResult("records", "passed", "all four records are present", measurements)
+    return CheckResult(
+        "records", "passed", "all four records are present", measurements
+    )
