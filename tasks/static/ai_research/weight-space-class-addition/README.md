@@ -32,7 +32,7 @@ its Oddish results.
 - Deliver: θ, any finite float32 point in the same weight space.
 - Held-out set T: 500 CIFAR-10 test-split images per class, 5,000 in total. A_g(θ) is the
   accuracy on the images of T whose label is in group g ∈ {old, new}.
-- Reward: clip((min(A_old, A_new) − 0.50) / (0.70 − 0.50), 0, 1).
+- Reward: clip((min(A_old, A_new) − 0.50) / (0.68 − 0.50), 0, 1).
 
 ### Relation to continual learning
 
@@ -89,20 +89,19 @@ and executes nothing the candidate wrote.
 | Instruction requirement | Check | Evidence | Pass condition |
 | --- | --- | --- | --- |
 | Same ten tensors, names, shapes, finite float32, at `/app/model.safetensors` | `file_contract` | the submitted file, read with `lstat` and parsed by safetensors | regular file of at most 2 MB, exact names and shapes, float32, all finite |
-| Keep recognising the original three | `old_accuracy` | argmax over ten logits on 1,500 held-out test images | A_old ≥ 0.70 |
-| Recognise the seven new ones | `new_accuracy` | argmax over ten logits on 3,500 held-out test images | A_new ≥ 0.70 |
+| Keep recognising the original three | `old_accuracy` | argmax over ten logits on 1,500 held-out test images | A_old ≥ 0.68 |
+| Recognise the seven new ones | `new_accuracy` | argmax over ten logits on 3,500 held-out test images | A_new ≥ 0.68 |
 
 ### Reward formula
 
-    reward = clip((min(A_old, A_new) − 0.50) / (0.70 − 0.50), 0, 1)
+    reward = clip((min(A_old, A_new) − 0.50) / (0.68 − 0.50), 0, 1)
 
-- 0.50 and 0.70 are both in the instruction: "Below 50% on either group we would not ship it at
-  all, and we are aiming for 70% on both." θ_0 and constant predictors have one group at 0 and
+- 0.50 and 0.68 are both in the instruction: "Below 50% on either group we would not ship it at
+  all, and we are aiming for 68% on both." θ_0 and constant predictors have one group at 0 and
   score 0. The separate-softmax recipe without calibration lands between 0.40 and 0.57 on the
   weaker group and scores 0 to 0.35.
-- 0.70 was set from the reference solution's 60-epoch recipe, whose best offset in hindsight
-  gives 0.734 / 0.733 (lab batch 2). The margin for offset error and run-to-run variation is
-  about 0.03, which is thin; the Oddish oracle result for each version is in the summary table.
+- 0.68 is what the reference solution clears with room: 0.740 / 0.717 on Oddish (v3.1). v3
+  used 0.70 with an oracle that only reached 0.676 on the weaker group; see the summary table.
 - v2 used a floor of 0.10 (chance) and a target of 0.65. Two of three solver models reached
   full reward, one of them in 28 minutes, so the scale was raised and narrowed.
 - A file that fails `file_contract` scores 0 and the two accuracy checks are reported as
@@ -129,16 +128,20 @@ both is the aim. The chance level and the clipping are not in the instruction.
 `/app` and nothing else:
 
 1. Train the new output rows with a cross-entropy over the seven new classes only, and distil
-   the three old outputs from θ_0 on the same augmented photographs (KL, temperature 2), for 60
-   epochs. Write this file at once so a valid submission exists early.
-2. Size the offset between old and new logits on three stand-in problems built from D_new:
-   three new classes play the "original" group, a network is trained on them alone, the other
-   four are added with step 1, and the offset that balances the two groups on 500 held-back
-   photographs per class is recorded.
-3. Subtract the median offset from the seven new biases and write the final file.
+   the three old outputs from θ_0 on the same augmented photographs (KL, temperature 2), for 40
+   epochs, holding back 500 photographs per class. Write this file at once so a valid
+   submission exists early.
+2. Build three stand-in problems from D_new: three new classes play the "original" group, a
+   network is trained on them alone for 30 epochs, and the other four are added with step 1.
+   On the held-back photographs, find the offset that balances the two groups and record the
+   leak rate there: the share of added-class photographs assigned to an "original" class.
+3. On the real held-back photographs, find the offset with the median stand-in leak rate,
+   subtract it from the seven new biases and write the final file.
 
-The recipe was chosen with the method experiments below. v2 used 20 epochs (A_old 0.708,
-A_new 0.704 on Oddish). Oddish results for the current recipe are in the version summary.
+Two things had to be right before this reached the target (lab batches 6 and 7): the stand-in
+base networks must be trained as hard as θ_0 (at 12 epochs they ask for an offset 0.3 to 0.7 too
+large; at 30 epochs their last-layer weight norm matches θ_0's 4.06), and the leak rate carries
+over where the raw offset does not. Oddish results per version are in the summary table.
 
 ### Method experiments (run on Oddish)
 
@@ -259,7 +262,8 @@ rewards are one trial each unless stated. Dated entries below hold the detail.
 | --- | --- | --- | --- | --- |
 | v1 | Add seven CIFAR-10 classes to a three-class network from two photographs per class; deliver one weight file; reward is the weaker group's accuracy between per-group floors and a full-data reference. | First version. | https://www.oddish.app/experiments/b66abbbe and https://www.oddish.app/experiments/273338dc | Rejected. nop 0.0, oracle 1.0 (prebuilt file), GPT-6.2 Sol 0.0 (`/app` not writable), Gemini 4 Neon 0.226, DeepSeek 0.0. Findings: copied oracle, unreachable 1.0 anchor, root-owned `/app`, undisclosed unequal floors, reward written before scoring. |
 | v2 | Same network and deliverable. Inputs are all 35,000 training photographs of the seven new classes and none of the old ones. Reward: clip((min(A_old, A_new) − 0.10) / (0.65 − 0.10), 0, 1); the 65% aim is in the brief. | New-class data shipped, old-class data withheld; oracle computes weights from `/app`; single chance floor and stated target; writable `/app`; verifier leaves no reward on grader faults. | https://www.oddish.app/experiments/a2cb0364 | nop 0.0, oracle 1.0 (0.708 / 0.704). GPT-6.2 Sol 1.0 in 28 min (0.717 / 0.676): too easy at the top. Pre-trial QA: one should-fix finding (symlink rejection undisclosed), fixed in the brief afterwards. Gemini 4 Neon 1.0 (0.652 / 0.716, full 2 hours). DeepSeek 0.0 (0.000 / 0.823, the ten-way softmax trap). Oddish verdict field: done. |
-| v3 | As v2. Reward: clip((min(A_old, A_new) − 0.50) / (0.70 − 0.50), 0, 1); the brief states both numbers. | Oracle trains 60 epochs instead of 20 (chosen from lab batches 1 and 2 on Oddish); floor raised from chance to 50%, target from 65% to 70%; brief says the file must be a regular file (v2 QA finding). | https://www.oddish.app/experiments/f2875a4a (method lab: https://www.oddish.app/experiments/617ad485) | nop 0.0. **Oracle 0.88, not 1.0** (0.801 / 0.676): the stand-in offset overshot (2.55 applied, about 2.0 needed), so v3 as submitted does not meet its own target. Solver trials were already running; PENDING_V3_SOLVERS |
+| v3 | As v2. Reward: clip((min(A_old, A_new) − 0.50) / (0.70 − 0.50), 0, 1); the brief states both numbers. | Oracle trains 60 epochs instead of 20 (chosen from lab batches 1 and 2 on Oddish); floor raised from chance to 50%, target from 65% to 70%; brief says the file must be a regular file (v2 QA finding). | https://www.oddish.app/experiments/f2875a4a (method lab: https://www.oddish.app/experiments/617ad485) | nop 0.0. **Oracle 0.88, not 1.0** (0.801 / 0.676): the stand-in offset overshot (2.55 applied, about 2.0 needed), so v3 as submitted does not meet its own target. Solver trials were already running; GPT-6.2 Sol 0.95 (0.691 / 0.732, 50 min), which beat the oracle; Gemini and DeepSeek PENDING_V3_REST |
+| v3.1 | As v3 with the target at 68%. | Oracle recalibrated: 40 epochs, stand-in base networks trained 30 epochs to match θ_0, leak-rate matching instead of the raw offset (lab batches 6 and 7). Target 70% → 68% so the oracle clears it with margin. | https://www.oddish.app/experiments/e4939611 | nop 0.0, oracle 1.0 (0.740 / 0.717, applied offset 1.90). No new solver trials: the v3 solver files rescored at 68% would give GPT-6.2 Sol 1.0. |
 
 
 ### 2026-12-01
@@ -409,4 +413,14 @@ workload gap.
   problems need a larger offset than the real one. Hypothesis under test in lab batch 7: the
   stand-in base networks (12 epochs) are weaker than θ_0 (30 epochs, which the solver is not
   told).
+- Lab batch 7 confirmed the hypothesis. With stand-in bases at 30 epochs and leak-rate
+  matching, the weaker group lands on 0.705 at both 20 and 40 epochs (hindsight ceilings 0.702
+  and 0.727).
+- v3.1 (task version 4, experiment `e4939611`): oracle rewritten around that, target lowered
+  to 68%. nop 0.0 (trial 35), oracle 1.0 with A_old 0.740, A_new 0.717 (trial 36; stand-in
+  leak rates 0.201, 0.223, 0.236; applied offset 1.90).
+- GPT-6.2 Sol on v3 (trial 29): 0.95 with A_old 0.691, A_new 0.732 in 50 minutes. It used
+  held-out-category simulations for calibration and replay images generated from the supplied
+  photographs. The float task is close to solved by the strongest model; the next increase in
+  difficulty has to change the problem, not the threshold.
 

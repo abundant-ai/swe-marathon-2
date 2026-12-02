@@ -11,7 +11,7 @@
   "new_category_images": 35000,
   "heldout_per_class": 500,
   "floor_accuracy": 0.5,
-  "target_accuracy": 0.7,
+  "target_accuracy": 0.68,
   "accuracy": {
     "base": {
       "old": 0.9153333333333333,

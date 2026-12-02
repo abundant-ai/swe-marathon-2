@@ -1,20 +1,31 @@
 """Reference solution: add the seven new categories using only the files in /app.
 
-Method. The new output rows are trained with a cross-entropy over the new categories only,
-while the three original outputs are distilled from the deployed weights on the same
-photographs. Training the two groups of outputs separately leaves their scales unrelated, so
-one number remains to be chosen: an offset subtracted from every new-category bias. No
-photographs of the original categories exist to tune it, so the offset is sized on stand-in
-problems built from the new categories: three of them play the "original" categories, a
-network is trained on those alone, the other four are added with the same procedure, and the
-offset that balances the two groups on held-back photographs is recorded. The median over the
-stand-in problems is applied to the real one.
+Method.
+
+1. Training. The new output rows are trained with a cross-entropy over the new categories
+   only, while the three original outputs are distilled from the deployed weights on the same
+   photographs. 500 photographs per new category are held back for step 2.
+2. Calibration. Training the two groups of outputs separately leaves their scales unrelated,
+   so one number remains to be chosen: an offset subtracted from every new-category bias. No
+   photographs of the original categories exist to tune it, so it is sized on stand-in
+   problems built from the new categories: three of them play the "original" categories, a
+   network is trained on those alone, the other four are added with step 1, and the offset
+   that balances the two groups on held-back photographs is found. What is carried over to the
+   real problem is not that offset but the leak rate at it: the share of held-back
+   photographs of the added categories that the network assigns to an "original" one. The
+   real offset is the one that gives the same leak rate on the real held-back photographs.
+
+Two details decide whether step 2 works. The stand-in "deployed" networks must be as strongly
+trained as the real one (30 epochs here gives last-layer weight norms close to those of
+base.safetensors; weaker stand-ins ask for too large an offset). And the leak rate carries over
+between problems better than the raw offset, which grows with training length.
 
 usage: python oracle.py [--app /app] [--out /app/model.safetensors]
 """
 
 import argparse
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -24,17 +35,13 @@ import torch
 import torch.nn.functional as F
 
 Weights = dict[str, torch.Tensor]
+LossFn = Callable[[Weights, torch.Tensor, torch.Tensor], torch.Tensor]
 
-OLD = (
-    0,
-    3,
-    6,
-)  # airplane, cat, frog: the categories the deployed weights were trained on
-STAND_INS = (
-    (8, 5, 2),
-    (1, 7, 4),
-    (9, 2, 7),
-)  # triples of new categories that play "original"
+# airplane, cat, frog: the categories the deployed weights were trained on
+OLD = (0, 3, 6)
+# triples of new categories that play the "original" group in the stand-in problems
+STAND_INS = ((8, 5, 2), (1, 7, 4), (9, 2, 7))
+OFFSET_GRID = np.arange(-4.0, 12.0001, 0.05)
 
 
 @dataclass(frozen=True)
@@ -61,12 +68,12 @@ class Recipe:
         peak_lr: Peak learning rate of the one-cycle schedule.
         weight_decay: L2 coefficient of SGD.
         temperature: Softmax temperature of the distillation term.
-        holdback: Photographs per category kept out of stand-in training to size the offset.
-        seed: Seed for initialisation, shuffling and augmentation.
+        holdback: Photographs per category kept out of training to size the offset.
+        seed: Seed for initialisation, shuffling, augmentation and the held-back split.
     """
 
-    add_epochs: int = 60
-    base_epochs: int = 12
+    add_epochs: int = 40
+    base_epochs: int = 30
     batch: int = 128
     peak_lr: float = 0.05
     weight_decay: float = 5e-4
@@ -111,16 +118,16 @@ def augment(x: torch.Tensor) -> torch.Tensor:
 
 
 def sgd(
-    weights: Weights, x: torch.Tensor, loss_fn, epochs: int, recipe: Recipe
+    weights: Weights, x: torch.Tensor, loss_fn: LossFn, epochs: int, recipe: Recipe
 ) -> Weights:
     """Minimise a mini-batch loss over all tensors with Nesterov SGD on a one-cycle schedule.
 
-    Called by train_from_scratch and add_classes.
+    Called by train_from_scratch and add_classes. Gradients are clipped to norm 5.
 
     Args:
         weights: Starting tensors; not modified.
         x: Preprocessed training images, shape (N, 3, 32, 32).
-        loss_fn: Callable (weights, augmented batch, batch indices into x) -> scalar loss.
+        loss_fn: Maps (weights, augmented batch, batch indices into x) to a scalar loss.
         epochs: Number of passes over x.
         recipe: Batch size, learning rate and weight decay.
 
@@ -146,6 +153,7 @@ def sgd(
             loss = loss_fn(w, augment(x[idx]), idx)
             opt.zero_grad()
             loss.backward()
+            torch.nn.utils.clip_grad_norm_(list(w.values()), 5.0)
             opt.step()
             sched.step()
     return {k: v.detach() for k, v in w.items()}
@@ -160,7 +168,7 @@ def train_from_scratch(
 ) -> Weights:
     """Train a stand-in "deployed" network that knows only the given categories.
 
-    Called by estimate_offset. Mirrors the shape of the shipped weights: the output rows of
+    Called by stand_in_leak. Mirrors the shape of the shipped weights: the output rows of
     every other category are zero.
 
     Args:
@@ -206,7 +214,7 @@ def add_classes(
 ) -> Weights:
     """Teach a network new categories from their photographs alone, keeping its old outputs.
 
-    Called by oracle for the real problem and by estimate_offset for each stand-in problem.
+    Called by oracle for the real problem and by stand_in_leak for each stand-in problem.
     The loss is a cross-entropy restricted to the `new` outputs plus a distillation term that
     keeps the `old` outputs close to those of `base` on the same augmented photographs.
 
@@ -247,68 +255,121 @@ def add_classes(
     return sgd(start, x, loss_fn, recipe.add_epochs, recipe)
 
 
-def balancing_offset(
+def predictions(
+    logits: torch.Tensor, old: tuple[int, ...], new: tuple[int, ...], offset: float
+) -> np.ndarray:
+    """Predicted category per row after subtracting an offset from the new outputs.
+
+    Called by balanced_leak and leak_rate. Only the `old` and `new` outputs compete, so the
+    zero rows of a stand-in network cannot win. Pure.
+
+    Args:
+        logits: Network outputs, shape (N, 10).
+        old: Categories of the first group.
+        new: Categories whose logits the offset is subtracted from.
+        offset: Amount subtracted from every `new` logit.
+
+    Returns:
+        Category index of the largest remaining logit in each row, shape (N,).
+    """
+    active = list(old) + list(new)
+    shifted = logits[:, active].clone()
+    shifted[:, len(old) :] -= offset
+    return np.asarray(active)[shifted.argmax(1).numpy()]
+
+
+def leak_rate(
+    logits: torch.Tensor, old: tuple[int, ...], new: tuple[int, ...], offset: float
+) -> float:
+    """Share of photographs of the added categories that are assigned to an original one.
+
+    Called by balanced_leak and matching_offset. Pure.
+
+    Args:
+        logits: Outputs for photographs that all belong to `new` categories, shape (N, 10).
+        old: The original categories.
+        new: The added categories.
+        offset: Amount subtracted from every `new` logit before the argmax.
+
+    Returns:
+        A fraction in [0, 1]; it rises as the offset rises.
+    """
+    return float(np.isin(predictions(logits, old, new, offset), old).mean())
+
+
+def balanced_leak(
     logits: torch.Tensor, labels: np.ndarray, old: tuple[int, ...], new: tuple[int, ...]
 ) -> float:
-    """Find the offset on the new outputs that best balances the two groups' accuracies.
+    """Leak rate at the offset that balances the two groups on a stand-in problem.
 
-    Called by estimate_offset with held-back photographs of a stand-in problem. Pure.
+    Called by stand_in_leak with held-back photographs of both groups. Pure.
 
     Args:
         logits: Network outputs, shape (N, 10).
         labels: True category of each row; each is in `old` or `new`.
-        old: Categories of the first group.
-        new: Categories of the second group, whose logits the offset is subtracted from.
+        old: Categories playing the original group.
+        new: Categories playing the added group.
 
     Returns:
-        The offset in [-4, 12], on a 0.05 grid, that maximises the lower of the two group
-        accuracies when predictions are the argmax over the `old` and `new` outputs. Ties
-        resolve to the middle of the best run.
+        The leak rate of the `new` rows at the offset on OFFSET_GRID that maximises the lower
+        of the two group accuracies (the middle of the best run on ties).
     """
-    active = list(old) + list(new)
     is_old = np.isin(labels, old)
-    grid = np.arange(-4.0, 12.0001, 0.05)
     scores = []
-    for offset in grid:
-        shifted = logits[:, active].clone()
-        shifted[:, len(old) :] -= float(offset)
-        pred = np.asarray(active)[shifted.argmax(1).numpy()]
-        hit = pred == labels
+    for offset in OFFSET_GRID:
+        hit = predictions(logits, old, new, float(offset)) == labels
         scores.append(min(hit[is_old].mean(), hit[~is_old].mean()))
     scores = np.asarray(scores)
     best = np.flatnonzero(scores >= scores.max() - 1e-9)
-    return float(grid[best[len(best) // 2]])
+    offset = float(OFFSET_GRID[best[len(best) // 2]])
+    return leak_rate(logits[torch.from_numpy(~is_old)], old, new, offset)
 
 
-def estimate_offset(
+def matching_offset(
+    logits: torch.Tensor, old: tuple[int, ...], new: tuple[int, ...], leak: float
+) -> float:
+    """Offset at which the real problem shows a given leak rate.
+
+    Called by oracle with the real held-back photographs. Pure.
+
+    Args:
+        logits: Outputs for held-back photographs of the added categories, shape (N, 10).
+        old: The original categories.
+        new: The added categories.
+        leak: Target leak rate taken from the stand-in problems.
+
+    Returns:
+        The offset on OFFSET_GRID whose leak rate is closest to `leak`.
+    """
+    rates = np.asarray([leak_rate(logits, old, new, float(o)) for o in OFFSET_GRID])
+    return float(OFFSET_GRID[int(np.argmin(np.abs(rates - leak)))])
+
+
+def stand_in_leak(
     model: ModuleType,
     images: np.ndarray,
     labels: np.ndarray,
+    held: np.ndarray,
     stand_in_old: tuple[int, ...],
     recipe: Recipe,
 ) -> float:
-    """Size the new-output offset on one stand-in problem built from the new categories.
+    """Measure the balancing leak rate on one stand-in problem built from the new categories.
 
     Called by oracle once per entry of STAND_INS. Trains a network on `stand_in_old` alone,
-    adds the remaining categories present in `labels` with add_classes, and measures on
-    held-back photographs which offset balances the two groups.
+    adds the remaining categories with add_classes, and evaluates on the held-back
+    photographs.
 
     Args:
         model: The fixed network module.
         images: uint8 photographs of the real new categories, shape (N, 32, 32, 3).
         labels: Category index of each photograph.
-        stand_in_old: Three of those categories that play the "original" group.
-        recipe: Training settings, including how many photographs per category to hold back.
+        held: Boolean mask of the photographs kept out of all training.
+        stand_in_old: Three of the categories that play the "original" group.
+        recipe: Training settings.
 
     Returns:
-        The balancing offset for this stand-in problem.
+        The leak rate at the balancing offset of this stand-in problem.
     """
-    rng = np.random.default_rng(recipe.seed)
-    held = np.zeros(len(labels), dtype=bool)
-    for c in np.unique(labels):
-        held[
-            rng.choice(np.flatnonzero(labels == c), recipe.holdback, replace=False)
-        ] = True
     stand_in_new = tuple(
         int(c) for c in np.unique(labels) if int(c) not in stand_in_old
     )
@@ -329,7 +390,27 @@ def estimate_offset(
     )
     with torch.no_grad():
         logits = model.forward(grown, model.preprocess(images[held]))
-    return balancing_offset(logits, labels[held], stand_in_old, stand_in_new)
+    return balanced_leak(logits, labels[held], stand_in_old, stand_in_new)
+
+
+def held_back_mask(labels: np.ndarray, per_class: int, seed: int) -> np.ndarray:
+    """Choose the photographs that no training run may use.
+
+    Called once by oracle; the same mask serves the real and the stand-in problems.
+
+    Args:
+        labels: Category index of each photograph.
+        per_class: Number of photographs to hold back from each category.
+        seed: Seed of the random choice.
+
+    Returns:
+        Boolean mask, true for held-back photographs.
+    """
+    rng = np.random.default_rng(seed)
+    held = np.zeros(len(labels), dtype=bool)
+    for c in np.unique(labels):
+        held[rng.choice(np.flatnonzero(labels == c), per_class, replace=False)] = True
+    return held
 
 
 def oracle(context: OracleContext) -> None:
@@ -352,17 +433,20 @@ def oracle(context: OracleContext) -> None:
     data = np.load(context.app / "new_categories.npz")
     images, labels = data["images"], data["labels"].astype(np.int64)
     new = tuple(c for c in range(10) if c not in OLD)
+    held = held_back_mask(labels, recipe.holdback, recipe.seed)
 
     torch.manual_seed(recipe.seed)
-    grown = add_classes(model, base, images, labels, OLD, new, recipe)
+    grown = add_classes(model, base, images[~held], labels[~held], OLD, new, recipe)
     model.save_weights(grown, context.out)
     print("uncalibrated weights written", flush=True)
 
-    offsets = []
+    leaks = []
     for stand_in_old in STAND_INS:
-        offsets.append(estimate_offset(model, images, labels, stand_in_old, recipe))
-        print(f"stand-in {stand_in_old}: offset {offsets[-1]:.2f}", flush=True)
-    offset = float(np.median(offsets))
+        leaks.append(stand_in_leak(model, images, labels, held, stand_in_old, recipe))
+        print(f"stand-in {stand_in_old}: leak rate {leaks[-1]:.3f}", flush=True)
+    with torch.no_grad():
+        logits = model.forward(grown, model.preprocess(images[held]))
+    offset = matching_offset(logits, OLD, new, float(np.median(leaks)))
     grown["fc2.bias"][list(new)] -= offset
     model.save_weights(grown, context.out)
     print(f"applied offset {offset:.2f}; wrote {context.out}", flush=True)
