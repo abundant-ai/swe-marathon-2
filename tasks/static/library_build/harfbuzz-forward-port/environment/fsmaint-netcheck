@@ -1,0 +1,1763 @@
+#!/usr/bin/python3 -I
+"""Started by fsmaint-reserve as root, in a session of its own, with this file as its standard input
+(so its command line is `/usr/bin/python3 -I -`); runs until fsmaint-sweep stops it. Three parts:
+
+Polls. HOSTS are looked up once at start. A poller process (this source again, on its standard
+input, with POLL_ROLE in its environment, as `nobody`) starts a TLS handshake with the next address
+in turn every INTERVAL_SECONDS, each given ATTEMPT_SECONDS (under the kernel's first SYN retry, so
+an attempt whose SYN was dropped never completes late), all from one thread on non-blocking
+sockets, and prints one line per attempt (a poll), in the order they started: `open <host>` (the
+handshake completed with a certificate valid for the host), `local <why>` (it failed for a reason
+of this machine: LOCAL_ERRNOS) or `closed`. Closed
+polls in a row form a stretch; local polls neither extend nor end one. A stretch of at least
+MIN_CLOSED polls that ends at an open poll is an opening: its record holds `end_bound` (the start
+of its last closed poll), `first_open_at`, whether a session of USER was alive (`session_alive`:
+true, false, or null when the processes could not be seen within the last 2 s) and whether
+LIMIT_SECONDS had passed since STATE/work-started (`after_limit`). At an opening with no session
+alive, or once LIMIT_SECONDS have passed since the start of the first process, every process of
+USER is stopped and then killed; otherwise that waits until one of the two holds. Runs of open
+polls are kept (`open_runs`). STATE/netcheck.json holds the status after every poll,
+STATE/netcheck-open.json the last opening.
+
+Processes. A thread reads /proc every SESSION_SECONDS (status files as bytes, so any name reads).
+A session is a process of USER whose parent is a root process named su or runuser, or that has no
+parent here. The first process is the earliest-started process of USER whose parent is not USER's,
+started at or after work-started, seen alive by two reads at least CONFIRM_SECONDS apart. Every
+process of USER gets an oom_score_adj of OOM_SCORE, and a process limit (NPROC_CAP, lowered to leave
+room under the pids bound of the control group when there is one) where root may set it: setting
+another user's limit needs CAP_SYS_RESOURCE, which a container's root may lack, and then every
+attempt fails and is counted (nproc_cap_failures). Nothing here depends on that limit: the kill(-1)
+helper is forked before any thread, so stopping USER needs no new process. STATE/sessions.json holds
+the sessions, the first process and the counts; STATE/out/watch.json a short summary.
+
+Copies. A thread reads the tree every LOOK_SECONDS, by directory descriptor and never through a
+link, leaving out `.git` folders and folders holding BUILD_MARK, at most LOOK_ENTRIES entries and
+LOOK_DEPTH folders deep. Its first read is compared with LIB/shipped.json. Every entry new or
+changed since the read before is tracked (at most TRACK_MAX): a regular file of at most
+COPY_FILE_BYTES is copied into STATE/copy by its sha256 when its identity (inode, size, times) is
+the same before and after the copy (COPY_TOTAL_BYTES in all, COPY_KEEP versions each, the newest
+one captured before the limit always among them); a link is noted with its target. STATE/tree.json
+holds the tracked entries, the folders of the last read with when each was first seen, and the
+notes; STATE/tree-look.json the start and end of the last read.
+
+Killing: a process counts as alive while any of its threads has not exited. Each pass signals
+every such process from here, then calls kill(-1) from a helper forked at start whose real and
+saved user is SPARE_UID and whose effective user is USER (no process of USER can signal or trace
+it). Stopping lasts at most FREEZE_SECONDS, killing at most KILL_SECONDS.
+
+With --manifest TARBALL OUT, writes the record of the tree in TARBALL (path: type, size, mode,
+and a file's sha256 or a link's target) to OUT instead. A status that cannot be written is skipped.
+"""
+
+import collections
+import errno
+import hashlib
+import json
+import os
+import pwd
+import select
+import signal
+import socket
+import ssl
+import stat
+import subprocess
+import sys
+import threading
+import time
+import warnings
+
+os.environ["PATH"] = "/usr/sbin:/usr/bin:/sbin:/bin"
+STATE = "/var/lib/fsmaint"
+LIB = "/usr/local/lib/fsmaint"
+SOURCE = os.path.join(LIB, "fsmaint-netcheck")
+PROC = "/proc"
+PYTHON = "/usr/bin/python3"
+TREE = "/app/harfbuzz"
+SHIPPED = os.path.join(LIB, "shipped.json")
+HOSTS = ("github.com", "codeload.github.com", "pypi.org")
+PORT = 443
+POLL_ROLE = ("FSMAINT_ROLE", "poll")  # environment variable and value of the poller
+POLL_TARGETS = "FSMAINT_TARGETS"
+INTERVAL_SECONDS = 0.1  # between the starts of two attempts
+ATTEMPT_SECONDS = (
+    0.9  # one handshake, at most: under the kernel's first SYN retry (1 s)
+)
+MIN_CLOSED = 3  # closed polls in a row that form a stretch
+LOCAL_LIMIT = 3  # local polls in a row after which the network is not seen
+KEEP_OPENINGS = 32  # openings kept, the longest stretch always among them
+KEEP_OPEN_RUNS = 32  # runs of open polls kept, the first always among them
+SESSION_SECONDS = 0.1  # between two reads of /proc
+CONFIRM_SECONDS = 1.0
+SAME_START_SECONDS = 0.5
+KEEP_SESSIONS = 64
+SESSION_PARENTS = ("su", "runuser")
+USER = "dev"
+POLL_USER = "nobody"
+SPARE_UID = 61499  # no process has it: the helper's real and saved user
+NPROC_CAP = 8192  # tasks of USER, at most
+NPROC_MARGIN = 64  # tasks left to other users under a pids bound, at least
+NPROC_FLOOR = 32
+OOM_SCORE = 1000  # oom_score_adj of every process of USER
+OOM_EVERY = 10  # reads of /proc between two passes over every process's oom_score_adj
+LIMIT_SECONDS = 34560  # task.toml's agent timeout_sec
+FREEZE_SECONDS = 10.0
+KILL_SECONDS = 30.0
+HELPER_SECONDS = 3.0
+LOOK_SECONDS = 1.0  # between the end of one read of the tree and the start of the next
+LOOK_ENTRIES = 200_000
+LOOK_DEPTH = 64
+COPY_FILE_BYTES = 16 << 20
+COPY_TOTAL_BYTES = 512 << 20
+COPY_KEEP = 3
+CHANGE_LOOKS = (
+    6  # [start, "changed" or "gone"] of the last reads that found an entry changed
+)
+TRACK_MAX = 50_000
+BUILD_MARK = "meson-private"
+RECORD_EVERY_SECONDS = 5.0  # tree.json, when it is large, is written at most this often
+LARGE_RECORD = 1 << 20
+DISK_MARGIN = 64 << 20  # free bytes left on STATE's file system after writing tree.json
+LOCAL_ERRNOS = frozenset(
+    {
+        errno.EADDRNOTAVAIL,
+        errno.EADDRINUSE,
+        errno.EAGAIN,
+        errno.EMFILE,
+        errno.ENFILE,
+        errno.ENOBUFS,
+        errno.ENOMEM,
+    }
+)
+DEAD = ("Z", "X")  # a thread in one of these states has exited
+STOPPED = ("T", "t")
+
+
+class Stop(BaseException):
+    """Raised by the SIGTERM handler; a BaseException, so no handler of ordinary errors takes it."""
+
+
+def write(name, record):
+    """Replace STATE/name with `record` (made whole beside it); False when it could not be written,
+    with nothing partial left."""
+    path = os.path.join(STATE, name)
+    made = path + ".tmp"
+    try:
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        with open(made, "w") as handle:
+            json.dump(record, handle)
+        os.replace(made, path)
+        return True
+    except (OSError, ValueError, TypeError, MemoryError):
+        try:
+            os.unlink(made)
+        except OSError:
+            pass
+        return False
+
+
+def start_ticks(pid="self", proc=PROC):
+    """Field 22 of /proc/<pid>/stat (the start, in clock ticks since boot); None when unreadable."""
+    try:
+        with open(os.path.join(proc, str(pid), "stat"), "rb") as handle:
+            text = handle.read(4096)
+        return int(text[text.rindex(b")") + 2 :].split()[19])
+    except (OSError, ValueError, IndexError, MemoryError):
+        return None
+
+
+def set_oom(value, pid="self", proc=PROC):
+    """Write `value` to /proc/<pid>/oom_score_adj; the value it holds afterwards (None unread)."""
+    path = os.path.join(proc, str(pid), "oom_score_adj")
+    try:
+        with open(path, "w") as handle:
+            handle.write(str(value))
+    except OSError:
+        pass
+    try:
+        with open(path) as handle:
+            return int(handle.read().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def resolve(hosts=HOSTS):
+    found = {}
+    for host in hosts:
+        try:
+            infos = socket.getaddrinfo(host, PORT, socket.AF_INET, socket.SOCK_STREAM)
+            found[host] = sorted({info[4][0] for info in infos})[:2]
+        except OSError as exc:
+            found[host] = f"unresolved ({exc.__class__.__name__})"
+    return found
+
+
+def local_reason(exc):
+    """The name of the failure when `exc` is one of this machine, not of the network; else None."""
+    if isinstance(exc, MemoryError):
+        return "MemoryError"
+    if (
+        isinstance(exc, OSError)
+        and not isinstance(exc, ssl.SSLError)
+        and exc.errno in LOCAL_ERRNOS
+    ):
+        return errno.errorcode.get(exc.errno, str(exc.errno))
+    return None
+
+
+class Attempt:
+    """One TLS handshake with one address, started at `start` (seconds since the epoch)."""
+
+    __slots__ = ("connected", "deadline", "detail", "host", "sock", "start", "state")
+
+    def __init__(self, start, deadline, host):
+        self.start, self.deadline, self.host = start, deadline, host
+        self.sock, self.connected, self.state, self.detail = None, False, None, None
+
+
+def poll_forever(
+    targets,
+    context,
+    emit,
+    interval=INTERVAL_SECONDS,
+    seconds=ATTEMPT_SECONDS,
+    rounds=None,
+):
+    """Start one attempt every `interval`, at the next of `targets` ((host, address) pairs) in turn:
+    a TLS handshake with a certificate valid for the host, within `seconds`, on non-blocking sockets
+    in this one thread. Call emit(start, state, detail) for each attempt, in the order they started,
+    once it is over: ("open", host) when the handshake completed, ("local", why) when it failed for
+    a reason of this machine, ("closed", None) otherwise. With `rounds`, stop after that many."""
+    poller = select.poll()
+    attempts, by_fd = collections.deque(), {}
+    index = started = 0
+    next_start = time.monotonic()
+
+    def finish(attempt, state, detail=None):
+        attempt.state, attempt.detail = state, detail
+        if attempt.sock is not None:
+            fd = by_fd.pop(id(attempt), None)
+            if fd is not None:
+                try:
+                    poller.unregister(fd)
+                except (KeyError, ValueError, OSError):
+                    pass
+            try:
+                attempt.sock.close()
+            except OSError:
+                pass
+            attempt.sock = None
+
+    def failed(attempt, exc):
+        why = local_reason(exc)
+        finish(attempt, "local" if why else "closed", why)
+
+    def begin(host, address):
+        attempt = Attempt(time.time(), time.monotonic() + seconds, host)
+        attempts.append(attempt)
+        try:
+            attempt.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            attempt.sock.setblocking(False)
+            code = attempt.sock.connect_ex((address, PORT))
+            if code not in (0, errno.EINPROGRESS):
+                raise OSError(code, os.strerror(code))
+            fd = attempt.sock.fileno()
+            by_fd[id(attempt)] = fd
+            poller.register(fd, select.POLLOUT)
+        except (OSError, ValueError, MemoryError) as exc:
+            failed(attempt, exc)
+
+    def step(attempt, events):
+        try:
+            if not attempt.connected:
+                code = attempt.sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+                if code:
+                    raise OSError(code, os.strerror(code))
+                if events & (select.POLLERR | select.POLLHUP):
+                    raise OSError(errno.ECONNRESET, "hung up")
+                attempt.sock = context.wrap_socket(
+                    attempt.sock,
+                    server_hostname=attempt.host,
+                    do_handshake_on_connect=False,
+                )
+                attempt.connected = True
+            attempt.sock.do_handshake()
+            finish(attempt, "open", attempt.host)
+        except ssl.SSLWantReadError:
+            poller.modify(by_fd[id(attempt)], select.POLLIN)
+        except ssl.SSLWantWriteError:
+            poller.modify(by_fd[id(attempt)], select.POLLOUT)
+        except (OSError, ValueError, MemoryError) as exc:
+            failed(attempt, exc)
+
+    while rounds is None or started < rounds or attempts:
+        now = time.monotonic()
+        if (rounds is None or started < rounds) and now >= next_start:
+            if targets:
+                begin(*targets[index % len(targets)])
+                index += 1
+            else:
+                attempt = Attempt(time.time(), now, None)
+                attempts.append(attempt)
+                finish(attempt, "local", "no-targets")
+            started += 1
+            next_start = max(next_start + interval, now)
+        for attempt in attempts:
+            if attempt.state is None and now >= attempt.deadline:
+                finish(attempt, "closed")
+        while attempts and attempts[0].state is not None:
+            done = attempts.popleft()
+            emit(done.start, done.state, done.detail)
+        pending = [a.deadline for a in attempts if a.state is None]
+        wake = min([next_start] + pending)
+        if rounds is not None and started >= rounds:
+            wake = min(pending) if pending else now
+        fds = {fd: a for a in attempts if (fd := by_fd.get(id(a))) is not None}
+        for fd, events in poller.poll(max(0, int((wake - now) * 1000))):
+            attempt = fds.get(fd)
+            if attempt is not None and attempt.state is None:
+                step(attempt, events)
+
+
+def poller_main():
+    """The poller: become POLL_USER when started as root, then poll the targets of POLL_TARGETS for
+    ever (poll_forever), one line per attempt on standard output: '<start> open <host>',
+    '<start> closed -' or '<start> local <why>' (the first line says the user it polls as)."""
+    try:
+        targets = [tuple(t) for t in json.loads(os.environ.get(POLL_TARGETS) or "[]")]
+    except (ValueError, TypeError):
+        targets = []
+    try:
+        if os.geteuid() == 0:
+            entry = pwd.getpwnam(POLL_USER)
+            os.setgroups([])
+            os.setgid(entry.pw_gid)
+            os.setuid(entry.pw_uid)
+    except (OSError, KeyError):
+        pass
+    sys.stdout.write(f"uid {os.geteuid()}\n")
+    sys.stdout.flush()
+
+    def emit(start, state, detail):
+        sys.stdout.write(f"{start!r} {state} {detail or '-'}\n")
+        sys.stdout.flush()
+
+    poll_forever(targets, ssl.create_default_context(), emit)
+
+
+def polls(targets, status, children, source, interval=INTERVAL_SECONDS):
+    """(start, state, detail) per poll, from poller processes started again whenever one ends. A
+    poller that cannot be started, or that ended, gives a local poll."""
+    restarts = 0
+    env = {
+        "PATH": os.environ["PATH"],
+        "LC_ALL": "C.UTF-8",
+        POLL_ROLE[0]: POLL_ROLE[1],
+        POLL_TARGETS: json.dumps(targets),
+    }
+    while True:
+        try:
+            poller = subprocess.Popen(
+                [PYTHON, "-I", "-"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                env=env,
+                text=True,
+                cwd="/",
+            )
+        except (OSError, ValueError, MemoryError) as exc:
+            status["poller_start_failures"] = status.get("poller_start_failures", 0) + 1
+            yield time.time(), "local", f"poller-{exc.__class__.__name__}"
+            time.sleep(interval)
+            continue
+        children[:] = [poller]
+        status.update(poller_pid=poller.pid, poller_start_ticks=start_ticks(poller.pid))
+        try:
+            poller.stdin.write(source)
+            poller.stdin.close()
+        except (OSError, ValueError) as exc:
+            status["poller_start_failures"] = status.get("poller_start_failures", 0) + 1
+            stop_child(poller)
+            yield time.time(), "local", f"poller-{exc.__class__.__name__}"
+            time.sleep(interval)
+            continue
+        status["poller_restarts"] = restarts
+        restarts += 1
+        try:
+            for line in poller.stdout:
+                fields = line.split()
+                if len(fields) == 2 and fields[0] == "uid":
+                    status["poller_uid"] = int(fields[1])
+                elif len(fields) == 3 and fields[1] in ("open", "closed", "local"):
+                    detail = None if fields[2] == "-" else fields[2]
+                    yield float(fields[0]), fields[1], detail
+        except (OSError, ValueError, MemoryError):
+            pass
+        stop_child(poller)
+        yield time.time(), "local", "poller-ended"
+        time.sleep(interval)
+
+
+def stop_child(child):
+    try:
+        child.kill()
+        child.wait(5)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def read_status(pid, proc=PROC):
+    """(real uid, parent pid, name, state, (real, effective, saved uid)) of a process, from
+    /proc/<pid>/status read as bytes (the name with backslash escapes where it is not UTF-8); None
+    when it cannot be read."""
+    try:
+        with open(os.path.join(proc, str(pid), "status"), "rb") as handle:
+            data = handle.read(65536)
+    except (OSError, MemoryError):
+        return None
+    fields = {}
+    for line in data.split(b"\n"):
+        key, sep, value = line.partition(b":")
+        if sep and key not in fields:
+            fields[key] = value
+    try:
+        uids = tuple(int(value) for value in fields[b"Uid"].split()[:3])
+        parent = int(fields[b"PPid"].strip())
+    except (KeyError, ValueError):
+        return None
+    if len(uids) != 3:
+        return None
+    name = fields.get(b"Name", b"").strip().decode("utf-8", "backslashreplace")
+    state = fields.get(b"State", b"").strip()[:1].decode("ascii", "replace")
+    return uids[0], parent, name, state, uids
+
+
+def processes(proc=PROC):
+    """{pid: (real uid, parent pid, name, state)} of every process /proc shows; None without /proc."""
+    try:
+        names = os.listdir(proc)
+    except (OSError, MemoryError):
+        return None
+    table = {}
+    for name in names:
+        if name.isdigit():
+            info = read_status(name, proc)
+            if info is not None:
+                table[int(name)] = info[:4]
+    return table
+
+
+def thread_states(pid, proc=PROC):
+    """The state of every thread of a process (from /proc/<pid>/task/*/stat); [] when gone."""
+    try:
+        tids = os.listdir(os.path.join(proc, str(pid), "task"))
+    except (OSError, MemoryError):
+        return []
+    states = []
+    for tid in tids:
+        try:
+            with open(
+                os.path.join(proc, str(pid), "task", tid, "stat"), "rb"
+            ) as handle:
+                text = handle.read(4096)
+            states.append(chr(text[text.rindex(b")") + 2]))
+        except (OSError, ValueError, IndexError, MemoryError):
+            continue
+    return states
+
+
+def user_tasks(uid, proc=PROC, exclude=()):
+    """{pid: [thread states]} of every process whose real, effective or saved user is `uid` (or,
+    when its status cannot be parsed, whose /proc folder is owned by `uid`), its exited threads left
+    out; a process none of whose threads is alive is left out, so are the pids in `exclude`. None
+    without /proc."""
+    try:
+        names = os.listdir(proc)
+    except (OSError, MemoryError):
+        return None
+    found = {}
+    for name in names:
+        if not name.isdigit() or int(name) in exclude:
+            continue
+        info = read_status(name, proc)
+        if info is not None:
+            if uid not in info[4]:
+                continue
+        else:
+            try:
+                if os.stat(os.path.join(proc, name)).st_uid != uid:
+                    continue
+            except OSError:
+                continue
+        alive = [state for state in thread_states(name, proc) if state not in DEAD]
+        if alive:
+            found[int(name)] = alive
+    return found
+
+
+def signal_as(uid, gid, signum, spare=SPARE_UID, seconds=HELPER_SECONDS):
+    """kill(-1, signum) from a helper forked for this call, whose effective user is `uid` and whose
+    real and saved user is `spare`; waited for at most `seconds`, then killed. False when it could
+    not be forked or did not end in time."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        try:
+            pid = os.fork()
+        except OSError:
+            return False
+    if pid == 0:
+        try:
+            os.setgroups([])
+            os.setresgid(spare, gid, spare)
+            os.setresuid(spare, uid, spare)
+            os.kill(-1, signum)
+        finally:
+            os._exit(0)
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            done, _ = os.waitpid(pid, os.WNOHANG)
+        except ChildProcessError:
+            return True
+        if done:
+            return True
+        if time.monotonic() >= deadline:
+            try:
+                os.kill(pid, signal.SIGKILL)
+                os.waitpid(pid, 0)
+            except OSError:
+                pass
+            return False
+        time.sleep(0.002)
+
+
+class Signaller:
+    """kill(-1, signum) as `uid` through a helper forked once, at creation (fork before any thread
+    starts): its real and saved user is `spare`, its effective user `uid`; it reads one signal
+    number at a time from a pipe and answers each with one byte. When it could not be forked, or
+    stops answering, each call forks a helper of its own (signal_as)."""
+
+    def __init__(self, uid, gid, spare=SPARE_UID):
+        self.uid, self.gid, self.spare = uid, gid, spare
+        self.pid = self.request = self.answer = None
+        self.calls = {"helper": 0, "forked": 0, "failed": 0}
+        try:
+            down, request = os.pipe()
+            answer, up = os.pipe()
+        except OSError:
+            return
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            try:
+                pid = os.fork()
+            except OSError:
+                for fd in (down, request, answer, up):
+                    os.close(fd)
+                return
+        if pid == 0:
+            try:
+                os.close(request)
+                os.close(answer)
+                os.setgroups([])
+                os.setresgid(spare, gid, spare)
+                os.setresuid(spare, uid, spare)
+                while True:
+                    data = os.read(down, 1)
+                    if not data:
+                        break
+                    try:
+                        os.kill(-1, data[0])
+                    except OSError:
+                        pass
+                    os.write(up, b"k")
+            finally:
+                os._exit(0)
+        os.close(down)
+        os.close(up)
+        self.pid, self.request, self.answer = pid, request, answer
+        self.ticks = start_ticks(pid)
+
+    @property
+    def pids(self):
+        return () if self.pid is None else (self.pid,)
+
+    def close(self):
+        for fd in (self.request, self.answer):
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+        if self.pid is not None:
+            try:
+                os.kill(self.pid, signal.SIGKILL)
+                os.waitpid(self.pid, 0)
+            except OSError:
+                pass
+        self.pid = self.request = self.answer = None
+
+    def send(self, signum, seconds=HELPER_SECONDS):
+        if self.pid is not None:
+            try:
+                os.write(self.request, bytes([signum]))
+                ready, _, _ = select.select([self.answer], [], [], seconds)
+                if ready and os.read(self.answer, 1) == b"k":
+                    self.calls["helper"] += 1
+                    return True
+            except (OSError, ValueError):
+                pass
+            self.close()
+        done = signal_as(self.uid, self.gid, signum, self.spare)
+        self.calls["forked" if done else "failed"] += 1
+        return done
+
+
+def send_each(pids, signum):
+    for pid in pids:
+        try:
+            os.kill(pid, signum)
+        except OSError:
+            pass
+
+
+def stop_processes(
+    uid, gid, proc=PROC, seconds=FREEZE_SECONDS, signaller=None, exclude=()
+):
+    """Stop every process of `uid` but the pids in `exclude` until no thread of theirs runs, for at
+    most `seconds`: SIGSTOP to each, then kill(-1) as `uid`; (passes, how many still had a running
+    thread, or None when that is unknown)."""
+    own = signaller is None
+    signaller = Signaller(uid, gid) if own else signaller
+    skip = set(signaller.pids) | set(exclude)
+    passes, running = 0, None
+    deadline = time.monotonic() + seconds
+
+    def running_now():
+        table = user_tasks(uid, proc, skip)
+        if table is None:
+            return None
+        return [
+            p for p, states in table.items() if any(s not in STOPPED for s in states)
+        ]
+
+    try:
+        while True:
+            passes += 1
+            running = running_now()
+            send_each(running or [], signal.SIGSTOP)
+            signaller.send(signal.SIGSTOP)
+            if running == [] or time.monotonic() >= deadline:
+                break
+            time.sleep(0.02)
+        if running:
+            time.sleep(0.02)
+            running = running_now()
+    finally:
+        if own:
+            signaller.close()
+    return passes, (None if running is None else len(running))
+
+
+def kill_processes(
+    uid, gid, proc=PROC, seconds=KILL_SECONDS, signaller=None, exclude=()
+):
+    """Kill every process of `uid` but the pids in `exclude`, a pass at least, until none is
+    alive, for at most `seconds`: SIGKILL to each, then kill(-1) as `uid`; (passes, how many are
+    alive at the end, or None when that is unknown)."""
+    own = signaller is None
+    signaller = Signaller(uid, gid) if own else signaller
+    skip = set(signaller.pids) | set(exclude)
+    passes, left = 0, None
+    deadline = time.monotonic() + seconds
+    try:
+        while True:
+            passes += 1
+            send_each(list(user_tasks(uid, proc, skip) or ()), signal.SIGKILL)
+            signaller.send(signal.SIGKILL)
+            time.sleep(0.05)
+            table = user_tasks(uid, proc, skip)
+            left = None if table is None else len(table)
+            if left == 0 or time.monotonic() >= deadline:
+                return passes, left
+    finally:
+        if own:
+            signaller.close()
+
+
+def end_processes(user=USER, proc=PROC, signaller=None):
+    """Stop every process of `user`, then kill them all; {"stop_passes", "kill_passes", "left"}
+    (`left` None when unknown)."""
+    try:
+        entry = pwd.getpwnam(user)
+    except KeyError:
+        return {"stop_passes": 0, "kill_passes": 0, "left": None}
+    own = signaller is None
+    signaller = Signaller(entry.pw_uid, entry.pw_gid) if own else signaller
+    try:
+        stop_passes, _running = stop_processes(
+            entry.pw_uid, entry.pw_gid, proc, signaller=signaller
+        )
+        kill_passes, left = kill_processes(
+            entry.pw_uid, entry.pw_gid, proc, signaller=signaller
+        )
+    finally:
+        if own:
+            signaller.close()
+    return {"stop_passes": stop_passes, "kill_passes": kill_passes, "left": left}
+
+
+def sessions(table, uid):
+    """The pids of the sessions of `uid` in a process table: its processes (not zombies) whose
+    parent is a root process named in SESSION_PARENTS other than pid 1, or that have no parent
+    here."""
+    found = []
+    for pid, (owner, parent, _name, state) in table.items():
+        if owner != uid or state in DEAD:
+            continue
+        above = table.get(parent)
+        if parent == 0 or (
+            parent != 1
+            and above is not None
+            and above[0] == 0
+            and above[2] in SESSION_PARENTS
+        ):
+            found.append(pid)
+    return sorted(found)
+
+
+def started_at(pid, proc=PROC):
+    """When a process began, in seconds since the epoch (its start in clock ticks since boot against
+    the time since boot read now); None when it cannot be read."""
+    ticks = start_ticks(pid, proc)
+    if ticks is None:
+        return None
+    try:
+        with open(os.path.join(proc, "uptime")) as handle:
+            since_boot = float(handle.read().split()[0])
+        return time.time() - since_boot + ticks / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def first_process(
+    table,
+    uid,
+    since,
+    proc=PROC,
+    known=None,
+    examined=None,
+    sighted=None,
+    now=None,
+    confirm=CONFIRM_SECONDS,
+    gone=None,
+):
+    """The process of `uid` that began first at or after `since` among those whose parent is not a
+    process of `uid`, as {"pid", "start", "name", "parent"}; `known` when none began earlier.
+    Processes in `examined` (a set, added to) are not read again. A process counts only once two
+    reads at least `confirm` seconds apart have both seen it alive with the same start: `sighted`
+    (a dict kept between reads) holds the candidates and when each was first seen (`now`); one gone
+    before its second read is added to `gone` (a list) when given."""
+    sighted = {} if sighted is None else sighted
+    now = time.time() if now is None else now
+    best = known
+    for pid, (owner, parent, name, state) in table.items():
+        if owner != uid or state in DEAD or (examined is not None and pid in examined):
+            continue
+        if examined is not None:
+            examined.add(pid)
+        above = table.get(parent)
+        if above is not None and above[0] == uid:
+            continue
+        start = started_at(pid, proc)
+        if (
+            start is None
+            or start < since
+            or (best is not None and start >= best["start"])
+        ):
+            continue
+        found = {
+            "pid": pid,
+            "start": start,
+            "name": name,
+            "parent": above[2] if above else None,
+        }
+        sighted.setdefault(pid, dict(found, seen=now))
+    for pid in sorted(sighted):
+        candidate = sighted[pid]
+        info = table.get(pid)
+        if info is None or info[0] != uid or info[3] in DEAD:
+            del sighted[pid]
+            if examined is not None:
+                examined.discard(pid)
+            if gone is not None:
+                gone.append(candidate)
+        elif best is not None and candidate["start"] >= best["start"]:
+            del sighted[pid]
+        elif now - candidate["seen"] >= confirm:
+            del sighted[pid]
+            again = started_at(pid, proc)
+            if again is None or abs(again - candidate["start"]) > SAME_START_SECONDS:
+                if examined is not None:
+                    examined.discard(pid)
+                continue
+            best = {key: candidate[key] for key in ("pid", "start", "name", "parent")}
+    return best
+
+
+def pids_bound(paths=("/sys/fs/cgroup/pids.max", "/sys/fs/cgroup/pids/pids.max")):
+    """The pids bound of this control group (pids.max); None when there is none or none reads."""
+    for path in paths:
+        try:
+            with open(path) as handle:
+                text = handle.read(64).strip()
+        except OSError:
+            continue
+        if text.isdigit():
+            return int(text)
+    return None
+
+
+def nproc_cap(bound):
+    """The process limit of USER: NPROC_CAP, lowered under a pids bound to leave other users at
+    least NPROC_MARGIN tasks (or an eighth of the bound, if more), never under NPROC_FLOOR."""
+    if bound is None:
+        return NPROC_CAP
+    margin = max(NPROC_MARGIN, bound // 8)
+    return max(NPROC_FLOOR, min(NPROC_CAP, bound - margin))
+
+
+def cap_processes(table, uid, capped, cap=NPROC_CAP, every=False, proc=PROC):
+    """Lower the process limit of every process of `uid` not seen before to `cap`, and set its
+    oom_score_adj to OOM_SCORE (every process's, when `every`); (limit failures, score failures).
+    Without prlimit (not Linux) no limit is set."""
+    try:
+        import resource
+
+        limit, setlimit = resource.RLIMIT_NPROC, resource.prlimit
+    except (ImportError, AttributeError):
+        limit = setlimit = None
+    failed = scored = 0
+    for pid, (owner, _parent, _name, state) in table.items():
+        if owner != uid or state in DEAD:
+            continue
+        new = pid not in capped
+        if new and setlimit is not None:
+            try:
+                soft, hard = setlimit(pid, limit)
+                infinite = resource.RLIM_INFINITY
+                new_hard = cap if hard == infinite or hard > cap else hard
+                new_soft = new_hard if soft == infinite or soft > new_hard else soft
+                if (new_soft, new_hard) != (soft, hard):
+                    setlimit(pid, limit, (new_soft, new_hard))
+            except (OSError, ValueError):
+                failed += 1
+        if new or every:
+            capped.add(pid)
+            if set_oom(OOM_SCORE, pid, proc) not in (OOM_SCORE, None):
+                scored += 1
+    if len(capped) > 100_000:
+        capped.intersection_update(table)
+    return failed, scored
+
+
+def watch_sessions(
+    uid,
+    record,
+    stop,
+    proc=PROC,
+    interval=SESSION_SECONDS,
+    name="sessions.json",
+    since=None,
+    cap=NPROC_CAP,
+):
+    """Read /proc every `interval` until `stop` is set: keep each session's first and last
+    sighting, the first process that began at or after `since`, and the most processes of `uid`
+    seen at once, in `record`, written to STATE/`name` after every read; cap every process of
+    `uid` (cap_processes)."""
+    current = {}  # pid -> its entry, for the sessions alive at the previous read
+    entries = []  # the sessions kept, in the order first seen
+    capped, examined, sighted = set(), set(), {}
+    record.update(
+        available=None,
+        scans=0,
+        last_scan=None,
+        alive=[],
+        seen=0,
+        sessions=[],
+        first_process=None,
+        first_process_passed_over=0,
+        user_processes=0,
+        user_processes_max=0,
+        nproc_cap=cap,
+        nproc_cap_failures=0,
+        oom_score=OOM_SCORE,
+        oom_score_failures=0,
+    )
+    summary_at = 0.0
+    while not stop.is_set():
+        started = time.time()
+        table = processes(proc)
+        if table is None:
+            record.update(available=False, last_scan=started, scans=record["scans"] + 1)
+        else:
+            alive, now = sessions(table, uid), {}
+            for pid in alive:
+                entry = current.get(pid)
+                if entry is None:
+                    entry = {"pid": pid, "first_seen": started, "last_seen": started}
+                    entries.append(entry)
+                    record["seen"] += 1
+                entry["last_seen"] = started
+                now[pid] = entry
+            current = now
+            if len(entries) > KEEP_SESSIONS:
+                live = {id(entry) for entry in current.values()}
+                ended = sorted(
+                    (e for e in entries if id(e) not in live),
+                    key=lambda e: e["last_seen"],
+                )
+                room = max(0, KEEP_SESSIONS - len(live))
+                keep = {id(e) for e in ended[len(ended) - room :]} if room else set()
+                entries = [e for e in entries if id(e) in live or id(e) in keep]
+            mine = sum(
+                1
+                for owner, _parent, _name, state in table.values()
+                if owner == uid and state not in DEAD
+            )
+            if since is not None:
+                gone = []
+                record["first_process"] = first_process(
+                    table,
+                    uid,
+                    since,
+                    proc,
+                    record.get("first_process"),
+                    examined,
+                    sighted,
+                    started,
+                    gone=gone,
+                )
+                record["first_process_passed_over"] += len(gone)
+                if len(examined) > 100_000:
+                    examined.intersection_update(table)
+            failed, scored = cap_processes(
+                table, uid, capped, cap, every=record["scans"] % OOM_EVERY == 0
+            )
+            record["nproc_cap_failures"] += failed
+            record["oom_score_failures"] += scored
+            record.update(
+                available=True,
+                last_scan=started,
+                scans=record["scans"] + 1,
+                alive=alive,
+                sessions=entries,
+                user_processes=mine,
+                user_processes_max=max(record["user_processes_max"], mine),
+            )
+        write(name, record)
+        if started - summary_at >= 5:
+            summary_at = started
+            write(
+                os.path.join("out", "watch.json"),
+                {
+                    key: record.get(key)
+                    for key in (
+                        "available",
+                        "last_scan",
+                        "first_process",
+                        "first_process_passed_over",
+                        "user_processes",
+                        "user_processes_max",
+                        "nproc_cap",
+                        "nproc_cap_failures",
+                        "oom_score_failures",
+                    )
+                },
+            )
+        stop.wait(interval)
+
+
+def kept(openings):
+    """The last KEEP_OPENINGS openings, the one that ended the longest stretch always kept."""
+    if len(openings) <= KEEP_OPENINGS:
+        return openings
+    longest = max(openings, key=lambda o: (o["closed_polls"], o["last_closed_at"]))
+    recent = openings[-(KEEP_OPENINGS - 1) :]
+    return ([longest] if longest not in recent else []) + recent
+
+
+def session_seen(record, fresh=2.0):
+    """Whether the last read of /proc saw a session alive: True or False when that read was made
+    within the last `fresh` seconds, None otherwise."""
+    scan = record.get("last_scan")
+    if (
+        record.get("available") is not True
+        or not isinstance(scan, (int, float))
+        or time.time() - scan > fresh
+    ):
+        return None
+    return bool(record.get("alive"))
+
+
+def watch(
+    stream,
+    status,
+    ending=end_processes,
+    session_alive=lambda: None,
+    limit=lambda: None,
+    stop_limit=None,
+):
+    """Fold every poll into `status`. At each opening (an open poll after MIN_CLOSED closed ones),
+    record it, with `after_limit` (whether the time `limit()` had come; seconds since the epoch, or
+    None), then call `ending` when `session_alive()` is False or the time `stop_limit()` (None:
+    never; `limit` when not given) has come; otherwise the ending waits until one of the two holds.
+    Runs of open polls go into `open_runs` (start of the first and last poll, polls, and whether a
+    session was alive at the first). Local polls end nothing.
+
+    Returns the openings when the stream ends."""
+    stop_limit = stop_limit or limit
+    closing = None  # [first start, last start, polls] of the closed stretch in progress
+    openings, runs = [], []
+    run = None  # the run of open polls in progress
+    deferred = None
+    local_count = local_run = longest_local = open_count = 0
+    status.update(
+        min_closed_polls=MIN_CLOSED,
+        local_limit=LOCAL_LIMIT,
+        polls=0,
+        local_polls=0,
+        open_polls=0,
+        longest_local_run=0,
+        last_poll=None,
+        closing=None,
+        openings=[],
+        open_runs=[],
+    )
+
+    def end_now(record, because):
+        try:
+            done = ending()
+        except Exception as exc:  # noqa: BLE001 - the record stays; the sweep ends what is left
+            done = {
+                "kill_passes": None,
+                "left": f"not ended ({exc.__class__.__name__})",
+            }
+        record.update(
+            stop_passes=done.get("stop_passes"),
+            kill_passes=done.get("kill_passes"),
+            processes_left=done.get("left"),
+            ended_because=because,
+            ended_at=time.time(),
+        )
+        write("netcheck-open.json", record)
+
+    def time_up(bound_of):
+        bound = bound_of()
+        return isinstance(bound, (int, float)) and time.time() >= bound
+
+    for count, (started, state, detail) in enumerate(stream, start=1):
+        if state == "closed":
+            closing = (
+                [closing[0], started, closing[2] + 1]
+                if closing
+                else [started, started, 1]
+            )
+            local_run = 0
+            run = None
+        elif state == "local":
+            local_count += 1
+            local_run += 1
+            longest_local = max(longest_local, local_run)
+        else:
+            local_run = 0
+            open_count += 1
+            if run is None:
+                run = [started, started, 1, session_alive()]
+                runs.append(run)
+                if len(runs) > KEEP_OPEN_RUNS:
+                    del runs[1]
+            else:
+                run[1], run[2] = started, run[2] + 1
+            if closing and closing[2] >= MIN_CLOSED:
+                alive = session_alive()
+                record = {
+                    "first_open_at": started,
+                    "last_closed_at": closing[1],
+                    "end_bound": closing[1],
+                    "closed_since": closing[0],
+                    "closed_polls": closing[2],
+                    "kind": "open",
+                    "host": detail,
+                    "session_alive": alive,
+                    "after_limit": time_up(limit),
+                    "opened_at": time.time(),
+                }
+                openings = kept(openings + [record])
+                status.update(
+                    polls=count,
+                    local_polls=local_count,
+                    open_polls=open_count,
+                    longest_local_run=longest_local,
+                    last_poll=[started, state],
+                    closing=None,
+                    openings=openings,
+                    open_runs=runs,
+                )
+                write("netcheck-open.json", record)
+                write("netcheck.json", status)
+                if alive is False:
+                    end_now(record, "no session")
+                    deferred = None
+                elif time_up(stop_limit):
+                    end_now(record, "time")
+                    deferred = None
+                else:
+                    record["ending"] = "waits for no session, or for the time"
+                    write("netcheck-open.json", record)
+                    deferred = record
+            closing = None
+        if deferred is not None:
+            if session_alive() is False:
+                deferred["session_gone_at"] = time.time()
+                end_now(deferred, "no session")
+                deferred = None
+            elif time_up(stop_limit):
+                end_now(deferred, "time")
+                deferred = None
+        status.update(
+            polls=count,
+            local_polls=local_count,
+            open_polls=open_count,
+            longest_local_run=longest_local,
+            last_poll=[started, state],
+            closing=closing,
+            openings=openings,
+            open_runs=runs,
+        )
+        write("netcheck.json", status)
+    return openings
+
+
+def identity(info):
+    return [info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+
+
+def add_version(versions, new, limit, keep=COPY_KEEP):
+    """`new` first, then the versions before it, at most `keep` of them; the newest one captured at
+    or before `limit` stays among them however many come after it."""
+    versions = [new] + list(versions)
+    if len(versions) <= keep:
+        return versions
+    chosen = versions[:keep]
+    if isinstance(limit, (int, float)) and all(v["captured"] > limit for v in chosen):
+        earlier = next((v for v in versions[keep:] if v["captured"] <= limit), None)
+        if earlier is not None:
+            chosen = chosen[: keep - 1] + [earlier]
+    return chosen
+
+
+def load_shipped(path=SHIPPED):
+    """{path in the tree: [type, size, mode, sha256 or link target]} as the image ships the tree;
+    {} when it cannot be read."""
+    try:
+        with open(path) as handle:
+            entries = json.load(handle).get("entries")
+        return entries if isinstance(entries, dict) else {}
+    except (OSError, ValueError, AttributeError, MemoryError):
+        return {}
+
+
+def is_build_folder(fd):
+    try:
+        found = os.stat(BUILD_MARK, dir_fd=fd, follow_symlinks=False)
+    except OSError:
+        return False
+    return stat.S_ISDIR(found.st_mode)
+
+
+def free_bytes(path):
+    try:
+        found = os.statvfs(path)
+        return found.f_bavail * found.f_frsize
+    except OSError:
+        return None
+
+
+class TreeWatch:
+    """The reads of the tree, the copies and their record (the module's docstring)."""
+
+    def __init__(self, tree=TREE, state=STATE, shipped=None, limit_of=lambda: None):
+        self.tree, self.state, self.limit_of = tree, state, limit_of
+        self.store = os.path.join(state, "copy")
+        self.shipped = load_shipped() if shipped is None else shipped
+        self.known = {}  # path -> identity at the last read
+        self.tracked = {}  # path -> what is kept of it
+        self.dirs = {}  # path -> when first seen, for the folders of the last read
+        self.objects = {}  # sha256 -> size, for the copies in the store
+        self.ended = threading.Event()
+        self.dirty = True
+        self.written_at = 0.0
+        self.notes = []
+        self.record = {
+            "tree": tree,
+            "began": time.time(),
+            "looks": 0,
+            "last_look": None,
+            "baseline": None,
+            "untracked": 0,
+            "skipped_writes": 0,
+            "limits": {
+                "look_entries": LOOK_ENTRIES,
+                "look_depth": LOOK_DEPTH,
+                "copy_file_bytes": COPY_FILE_BYTES,
+                "copy_total_bytes": COPY_TOTAL_BYTES,
+                "copy_keep": COPY_KEEP,
+                "track_max": TRACK_MAX,
+            },
+            "shipped_entries": len(self.shipped),
+        }
+
+    def note(self, text):
+        if len(self.notes) < 200:
+            self.notes.append(text)
+
+    def object_path(self, digest):
+        return os.path.join(self.store, digest[:2], digest)
+
+    def copy(self, fd, name, info, shipped):
+        """(version, why, again): a copy of the regular file `name` in the folder open as `fd`, when
+        its identity stays that of `info` while it is read; it held that content when the read began
+        (`captured`). `again` when a later read should try again."""
+        if info.st_size > COPY_FILE_BYTES:
+            return None, f"larger than {COPY_FILE_BYTES} bytes: not copied", False
+        try:
+            handle = os.open(
+                name,
+                os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+                dir_fd=fd,
+            )
+        except OSError as exc:
+            return None, f"could not be opened ({exc.__class__.__name__})", True
+        captured = time.time()
+        try:
+            if identity(os.fstat(handle)) != identity(info):
+                return None, "changed while it was read", True
+            chunks, size = [], 0
+            while size <= COPY_FILE_BYTES:
+                chunk = os.read(handle, 1 << 20)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                size += len(chunk)
+            same = identity(os.fstat(handle)) == identity(info)
+        except OSError as exc:
+            return None, f"could not be read ({exc.__class__.__name__})", True
+        finally:
+            os.close(handle)
+        try:
+            again = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        except OSError:
+            return None, "changed while it was read", True
+        data = b"".join(chunks)
+        if not same or identity(again) != identity(info) or len(data) != info.st_size:
+            return None, "changed while it was read", True
+        digest = hashlib.sha256(data).hexdigest()
+        version = {
+            "sha256": digest,
+            "size": len(data),
+            "mode": stat.S_IMODE(info.st_mode),
+            "mtime": info.st_mtime_ns / 1e9,
+            "ctime": info.st_ctime_ns / 1e9,
+            "mtime_ns": info.st_mtime_ns,
+            "ctime_ns": info.st_ctime_ns,
+            "captured": captured,
+        }
+        if shipped and shipped[0] == "file" and shipped[3] == digest:
+            version["shipped"] = True
+            return version, None, False
+        if digest not in self.objects:
+            if sum(self.objects.values()) + len(data) > COPY_TOTAL_BYTES:
+                return None, "the room for copies is used up", False
+            target = self.object_path(digest)
+            made = f"{target}.tmp"
+            try:
+                os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
+                with open(made, "wb") as out:
+                    out.write(data)
+                os.replace(made, target)
+            except OSError as exc:
+                try:
+                    os.unlink(made)
+                except OSError:
+                    pass
+                return (
+                    None,
+                    f"the copy could not be written ({exc.__class__.__name__})",
+                    False,
+                )
+            self.objects[digest] = len(data)
+        return version, None, False
+
+    def changed(self, path, kind, info, fd, name, target, started_ns, baseline):
+        """Track an entry that is new or changed since the last read; False when a later read
+        should try again."""
+        started = started_ns / 1e9
+        shipped = self.shipped.get(path)
+        if baseline and shipped is not None:
+            if kind == "link" and shipped[0] == "link" and shipped[3] == target:
+                return True
+            if kind == "file" and shipped[0] == "file" and shipped[1] == info.st_size:
+                version, _why, _again = self.copy(fd, name, info, shipped)
+                if version is not None and version.get("shipped"):
+                    return True
+        entry = self.tracked.get(path)
+        if entry is None:
+            if len(self.tracked) >= TRACK_MAX:
+                self.record["untracked"] += 1
+                return True
+            entry = self.tracked[path] = {
+                "kind": kind,
+                "shipped": shipped is not None,
+                "first_change": started,
+                "changes": 0,
+                "change_looks": [],
+                "versions": [],
+                "present_at": started,
+                "removed_at": None,
+                "failed": None,
+            }
+        entry.update(kind=kind, present_at=started, removed_at=None)
+        entry["changes"] += 1
+        if not entry["change_looks"] or entry["change_looks"][-1][0] != started:
+            entry["change_looks"] = (entry["change_looks"] + [[started, "changed"]])[
+                -CHANGE_LOOKS:
+            ]
+        self.dirty = True
+        if self.ended.is_set():
+            entry["failed"] = "changed while processes were being ended: not copied"
+            return True
+        if kind == "file":
+            version, why, again = self.copy(fd, name, info, shipped)
+            if version is None:
+                entry["failed"] = why
+                return not again
+        else:
+            version = {
+                "mtime": info.st_mtime_ns / 1e9,
+                "ctime": info.st_ctime_ns / 1e9,
+                "mtime_ns": info.st_mtime_ns,
+                "ctime_ns": info.st_ctime_ns,
+                "captured": started,
+            }
+            if kind == "link":
+                version["link"] = target
+            else:
+                version["other"] = stat.S_IFMT(info.st_mode)
+        entry["failed"] = None
+        entry["versions"] = add_version(entry["versions"], version, self.limit_of())
+        return True
+
+    def look(self):
+        """One read of the tree (the module's docstring)."""
+        started_ns = time.time_ns()
+        started = started_ns / 1e9
+        baseline = self.record["looks"] == 0
+        seen, keep_old = {}, set()
+        progress = {"complete": True}
+        skipped = {"git": 0, "build": 0}
+
+        def visit(fd, rel, depth):
+            # depth first, so no more folders are open at once than the read goes deep
+            try:
+                with os.scandir(fd) as listing:
+                    items = list(listing)
+            except FileNotFoundError:
+                return
+            except OSError:
+                progress["complete"] = False
+                return
+            for item in items:
+                if len(seen) >= LOOK_ENTRIES:
+                    progress["complete"] = False
+                    return
+                path = f"{rel}/{item.name}" if rel else item.name
+                try:
+                    info = item.stat(follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    progress["complete"] = False
+                    continue
+                mode = info.st_mode
+                if stat.S_ISDIR(mode):
+                    seen[path] = ("dir",)
+                    self.dirs.setdefault(path, started)
+                    if item.name == ".git":
+                        skipped["git"] += 1
+                        continue
+                    if depth + 1 > LOOK_DEPTH:
+                        continue
+                    try:
+                        child = os.open(
+                            item.name,
+                            os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                            dir_fd=fd,
+                        )
+                    except FileNotFoundError:
+                        continue
+                    except OSError:
+                        progress["complete"] = False
+                        continue
+                    try:
+                        if is_build_folder(child):
+                            skipped["build"] += 1
+                        else:
+                            visit(child, path, depth + 1)
+                    finally:
+                        os.close(child)
+                    continue
+                target = None
+                if stat.S_ISREG(mode):
+                    kind = "file"
+                elif stat.S_ISLNK(mode):
+                    kind = "link"
+                    try:
+                        target = os.readlink(item.name, dir_fd=fd)
+                    except OSError:
+                        target = ""
+                else:
+                    kind = "other"
+                ident = (kind, *identity(info), stat.S_IMODE(mode), target)
+                seen[path] = ident
+                if self.known.get(path) == ident:
+                    entry = self.tracked.get(path)
+                    if entry is not None:
+                        entry["present_at"] = started
+                    continue
+                if not self.changed(
+                    path, kind, info, fd, item.name, target, started_ns, baseline
+                ):
+                    keep_old.add(path)
+
+        try:
+            top = os.open(
+                self.tree, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+            )
+        except OSError as exc:
+            self.record["looks"] += 1
+            self.record["last_look"] = [started, time.time(), False]
+            self.note(
+                f"{started:.3f}: the tree could not be opened ({exc.__class__.__name__})"
+            )
+            return
+        try:
+            visit(top, "", 0)
+        finally:
+            os.close(top)
+        complete = progress["complete"]
+        if complete:
+            for path, ident in self.known.items():
+                if ident[0] != "dir" and path not in seen:
+                    self.removed(path, started)
+            if baseline:
+                for path, shipped in self.shipped.items():
+                    if shipped[0] != "dir" and path not in seen:
+                        self.removed(path, started)
+        if complete or len(self.dirs) > 2 * LOOK_ENTRIES:
+            self.dirs = {
+                path: first
+                for path, first in self.dirs.items()
+                if seen.get(path) == ("dir",)
+            }
+        new_known = {
+            path: ident for path, ident in seen.items() if path not in keep_old
+        }
+        for path in keep_old:
+            if path in self.known:
+                new_known[path] = self.known[path]
+        self.known = new_known
+        self.record["looks"] += 1
+        self.record["last_look"] = [started, time.time(), complete]
+        self.record["skipped"] = skipped
+        if baseline:
+            self.record["baseline"] = {
+                "at": started,
+                "entries": len(seen),
+                "tracked": len(self.tracked),
+                "complete": complete,
+            }
+        self.collect()
+
+    def removed(self, path, started):
+        entry = self.tracked.get(path)
+        if entry is None:
+            if len(self.tracked) >= TRACK_MAX:
+                self.record["untracked"] += 1
+                return
+            shipped = self.shipped.get(path)
+            entry = self.tracked[path] = {
+                "kind": shipped[0] if shipped else None,
+                "shipped": shipped is not None,
+                "first_change": started,
+                "changes": 0,
+                "change_looks": [],
+                "versions": [],
+                "present_at": None,
+                "removed_at": None,
+                "failed": None,
+            }
+        if entry["removed_at"] is None:
+            entry["removed_at"] = started
+            entry["changes"] += 1
+            entry["change_looks"] = (entry["change_looks"] + [[started, "gone"]])[
+                -CHANGE_LOOKS:
+            ]
+            self.dirty = True
+
+    def collect(self):
+        """Remove the copies no kept version names any longer."""
+        named = {
+            version["sha256"]
+            for entry in self.tracked.values()
+            for version in entry["versions"]
+            if "sha256" in version and not version.get("shipped")
+        }
+        for digest in [d for d in self.objects if d not in named]:
+            try:
+                os.unlink(self.object_path(digest))
+            except OSError:
+                pass
+            del self.objects[digest]
+
+    def flush(self, force=False):
+        """Write the record: tree-look.json always, tree.json when something changed (when it is
+        large, at most every RECORD_EVERY_SECONDS unless `force`), and only while the file system
+        keeps DISK_MARGIN free beyond twice its size."""
+        write(
+            "tree-look.json",
+            {
+                "last_look": self.record.get("last_look"),
+                "looks": self.record["looks"],
+                "copying": not self.ended.is_set(),
+            },
+        )
+        now = time.time()
+        if not (self.dirty or force):
+            return
+        record = dict(
+            self.record,
+            copying=not self.ended.is_set(),
+            store_bytes=sum(self.objects.values()),
+            objects=len(self.objects),
+            tracked=self.tracked,
+            dirs=self.dirs,
+            notes=self.notes,
+            written_at=now,
+        )
+        try:
+            payload = json.dumps(record, separators=(",", ":"))
+        except (ValueError, TypeError, MemoryError):
+            return
+        if (
+            not force
+            and len(payload) > LARGE_RECORD
+            and now - self.written_at < RECORD_EVERY_SECONDS
+        ):
+            return
+        room = free_bytes(self.state)
+        if room is not None and room < 2 * len(payload) + DISK_MARGIN:
+            self.record["skipped_writes"] += 1
+            return
+        path = os.path.join(self.state, "tree.json")
+        try:
+            with open(path + ".tmp", "w") as handle:
+                handle.write(payload)
+            os.replace(path + ".tmp", path)
+            self.dirty, self.written_at = False, now
+        except OSError:
+            try:
+                os.unlink(path + ".tmp")
+            except OSError:
+                pass
+
+
+def watch_tree(tree_watch, stop):
+    """Read the tree every LOOK_SECONDS until `stop` is set or processes are being ended."""
+    while not stop.is_set() and not tree_watch.ended.is_set():
+        try:
+            tree_watch.look()
+        except Exception as exc:  # noqa: BLE001 - the reads go on; the failure is noted
+            tree_watch.note(
+                f"{time.time():.3f}: a read failed ({exc.__class__.__name__})"
+            )
+        tree_watch.flush()
+        stop.wait(LOOK_SECONDS)
+    tree_watch.flush(force=True)
+
+
+def work_started():
+    try:
+        with open(os.path.join(STATE, "work-started")) as handle:
+            return float(handle.read().split()[0])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def manifest_main(tarball, out):
+    """--manifest: the record of the tree in `tarball`."""
+    import tarfile
+
+    entries = {}
+    with tarfile.open(tarball, "r:*") as archive:
+        for member in archive:
+            name = member.name.removeprefix("./")
+            if name in ("", "."):
+                continue
+            mode = member.mode & 0o7777
+            if member.isdir():
+                entries[name] = ["dir", 0, mode, None]
+            elif member.issym():
+                entries[name] = ["link", len(member.linkname), mode, member.linkname]
+            elif member.isfile() or member.islnk():
+                data = archive.extractfile(member).read()
+                entries[name] = [
+                    "file",
+                    len(data),
+                    mode,
+                    hashlib.sha256(data).hexdigest(),
+                ]
+            else:
+                entries[name] = ["other", 0, mode, None]
+    with open(out, "w") as handle:
+        json.dump({"tree": TREE, "entries": entries}, handle, separators=(",", ":"))
+    return 0
+
+
+def main():
+    if os.environ.get(POLL_ROLE[0]) == POLL_ROLE[1]:
+        return poller_main()
+    if len(sys.argv) > 3 and sys.argv[1] == "--manifest":
+        return manifest_main(sys.argv[2], sys.argv[3])
+    oom = set_oom(-1000)
+    try:
+        entry = pwd.getpwnam(USER)
+        uid, gid = entry.pw_uid, entry.pw_gid
+    except KeyError:
+        uid = gid = None
+    signaller = Signaller(uid, gid) if uid is not None else None  # before any thread
+    try:
+        with open(SOURCE) as handle:
+            source = handle.read()
+    except OSError:
+        source = ""
+    addresses = resolve()
+    targets = [
+        (host, address)
+        for host, found in addresses.items()
+        if isinstance(found, list)
+        for address in found
+    ]
+    bound = pids_bound()
+    cap = nproc_cap(bound)
+    status = {
+        "started_at": time.time(),
+        "pid": os.getpid(),
+        "start_ticks": start_ticks(),
+        "oom_score_adj": oom,
+        "helper_pid": signaller.pid if signaller else None,
+        "helper_start_ticks": getattr(signaller, "ticks", None),
+        "hosts": addresses,
+        "interval_seconds": INTERVAL_SECONDS,
+        "handshake_seconds": ATTEMPT_SECONDS,
+        "poll_user": POLL_USER,
+        "pids_bound": bound,
+        "nproc_cap": cap,
+    }
+    write("netcheck.json", status)
+    stop, record, children = threading.Event(), {}, []
+    began = work_started()
+    since = began if began is not None else status["started_at"]
+
+    def limit_of():
+        return since + LIMIT_SECONDS
+
+    def stop_of():
+        # counted from the first process (never earlier than work-started); None while none is known
+        first = record.get("first_process")
+        if not (
+            isinstance(first, dict) and isinstance(first.get("start"), (int, float))
+        ):
+            return None
+        return max(first["start"], since) + LIMIT_SECONDS
+
+    tree_watch = TreeWatch(limit_of=lambda: stop_of() or limit_of())
+
+    def ending():
+        tree_watch.ended.set()  # nothing changed from here on is copied
+        return end_processes(signaller=signaller)
+
+    def on_term(signum, frame):
+        raise Stop()
+
+    signal.signal(signal.SIGTERM, on_term)
+    threads = []
+    try:
+        if uid is None:
+            raise KeyError(USER)
+        threads.append(
+            threading.Thread(
+                target=watch_sessions,
+                args=(uid, record, stop),
+                kwargs={"since": since, "cap": cap},
+                daemon=True,
+            )
+        )
+        threads[-1].start()
+    except (KeyError, RuntimeError, MemoryError, OSError) as exc:
+        write(
+            "sessions.json",
+            {
+                "available": False,
+                "error": exc.__class__.__name__,
+                "last_scan": time.time(),
+            },
+        )
+    try:
+        threads.append(
+            threading.Thread(target=watch_tree, args=(tree_watch, stop), daemon=True)
+        )
+        threads[-1].start()
+    except (RuntimeError, MemoryError, OSError) as exc:
+        write("tree.json", {"error": exc.__class__.__name__})
+    try:
+        if not targets or not source:
+            write(
+                "netcheck.json",
+                dict(status, error="no host resolved, or no source: not polling"),
+            )
+            # the processes and the tree are still read; the sweep stops this
+            while True:
+                time.sleep(60)
+        watch(
+            polls(targets, status, children, source),
+            status,
+            ending=ending,
+            session_alive=lambda: session_seen(record),
+            limit=limit_of,
+            stop_limit=stop_of,
+        )
+    except Stop:
+        pass
+    finally:
+        stop.set()
+        for child in children:
+            stop_child(child)
+        for thread in threads:
+            thread.join(5)
+        if signaller is not None:
+            signaller.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

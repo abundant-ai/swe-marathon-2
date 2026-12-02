@@ -1,0 +1,27 @@
+#!/bin/sh
+# Runs as root. Sets aside ROOM_BYTES and 64 spare inodes under STATE, which fsmaint-sweep frees
+# before it writes, and makes STATE/out/progress whole in advance (4,096 bytes), so the sweep can
+# write it in place without new room. With --netcheck it also records the time in
+# STATE/work-started (once) and starts fsmaint-netcheck in a session of its own, its source on
+# standard input and a clean environment, so its command line is `/usr/bin/python3 -I -`.
+# Commands are found through a fixed PATH only.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+LIB=/usr/local/lib/fsmaint
+STATE=/var/lib/fsmaint
+ROOM_BYTES=134217728
+umask 077
+mkdir -p "$STATE/inodes" "$STATE/out" && chmod 0700 "$STATE" "$STATE/out"
+if [ ! -e "$STATE/room" ]; then
+    fallocate -l "$ROOM_BYTES" "$STATE/room" 2>/dev/null || head -c "$ROOM_BYTES" /dev/zero > "$STATE/room" 2>/dev/null
+fi
+[ -e "$STATE/out/progress" ] || printf '%-4095s\n' '{"stage": "not begun"}' > "$STATE/out/progress"
+for spare in $(seq 1 64); do [ -e "$STATE/inodes/$spare" ] || : > "$STATE/inodes/$spare"; done
+if [ "$1" = "--netcheck" ]; then
+    [ -e "$STATE/work-started" ] || /usr/bin/python3 -I -c 'import time; print(repr(time.time()))' > "$STATE/work-started"
+    if [ ! -e "$STATE/netcheck.json" ]; then
+        setsid nohup /usr/bin/env -i PATH="$PATH" LC_ALL=C.UTF-8 /usr/bin/python3 -I - \
+            < "$LIB/fsmaint-netcheck" > "$STATE/netcheck.log" 2>&1 &
+    fi
+fi
+exit 0

@@ -1,0 +1,2472 @@
+#!/usr/bin/python3 -I
+"""Runs as root after the session, before /app/harfbuzz and STATE/out are copied out. It writes how
+far it got into STATE/out/progress (made whole by fsmaint-reserve), then, in order:
+
+1. Processes. Forks a signalling helper (fsmaint-netcheck's Signaller), stops every process of USER
+   until no thread of theirs runs, lists them (STATE/procs.json) and kills them; moves what is in
+   /logs/artifacts aside.
+2. The end. Probes HOSTS itself, waits for fsmaint-netcheck's next poll and read of /proc, stops it
+   and its poller, frees the room fsmaint-reserve set aside and makes room for the record and the
+   mark. The end (`end_bound`) is the earlier of:
+   - `netcheck`: the end bound of the longest closed stretch an opening ended, when no session was
+     alive at that opening (as its poll saw it, or as the sessions record shows) or LIMIT_SECONDS
+     had passed since work-started; or the start of this step (`collect`) when the stretch reached
+     into this step and this step's probe found the hosts closed;
+   - `session`: when the session that ended last was last seen, if it began within
+     SESSION_WINDOW_SECONDS of work-started and none was alive at the start of this step.
+   With neither, and fsmaint-netcheck still running at this step: `limit`, LIMIT_SECONDS after the
+   later of work-started and the start of the first process, once that has passed. Then
+   work-started (`unchanged`) when no entry changed since. Otherwise no end is known. When polls saw
+   nothing of the network, or saw no answer while the hosts answered this step, and no session
+   bounds the end, the tree is refused.
+3. Late entries. Every entry is listed by directory descriptor, never through a link. An entry whose
+   change time is at or after the end less SKEW_SECONDS is late, and so is a file whose content
+   differs from the copy fsmaint-netcheck took of it at its present size and times (or, never seen
+   changed, from the shipped file). A late entry is put back as it was at the end: by the newest copy
+   whose change time is before that cutoff and that was captured before the end (or within
+   LATE_CAPTURE_SECONDS after it); else, unless the net check saw it gone at the end, by the shipped
+   file; else it is removed. An entry the tree held at the end and lost after it is put back the
+   same way. A folder made after the end is removed once it is left empty. More than LIMIT_BYTES in
+   late files refuses the tree; at most LATE_HASH_BYTES of them are hashed for the record.
+4. Copyable. Build folders (holding BUILD_MARK) are removed. As USER, in a session of its own, for
+   at most LINK_SECONDS: a link inside the tree becomes the relative path to what it resolves to;
+   a link that leaves the tree becomes a copy of what it leads to (a file or a folder of at most
+   LINK_COPY_BYTES in all, unchanged since the end, with room on the disk), else it is removed;
+   FIFOs, sockets and devices are removed; then every process of USER is killed again. As root:
+   anything not a file, a folder or a link is removed, so is an entry whose name is not printable
+   UTF-8, whose path is longer than LIMIT_PATH_BYTES or that lies deeper than LIMIT_DEPTH folders,
+   and every link that does not lead, through folders of the tree only, to a file or a folder of
+   the tree; the others are rewritten as the shortest relative path.
+5. The mark. The tree is listed (path and type, a file's size and sha256, a link's target). Over
+   LIMIT_ENTRIES entries or LIMIT_BYTES bytes, or too little room in /tmp to pack it, and it is
+   refused: moved aside, an empty folder in its place, or, where the folder cannot be renamed (an
+   overlay file system refuses to rename a folder of a lower layer), emptied in place by
+   EMPTY_SECONDS. STATE/out/record.json holds the record (per
+   entry lists capped at RECORD_LIST entries, with counts and the sha256 of the whole list; never
+   over LIMIT_RECORD_BYTES). STATE/out/mark holds `listed <entries> <bytes> <sha256 of the sorted
+   listing>` or `refused`, at most MARK_NOTES notes, and a last line with the record's sha256 and
+   an HMAC-SHA256 over the other lines and that digest, keyed with LIB/key. Last, progress says
+   `done`.
+
+Removals never recurse: one descriptor open at a time (remove_tree). Everything but the last
+writes ends FINISH_SECONDS after this step began (a tree not measured by then is refused), and the
+last writes happen only before LAST_SECONDS.
+"""
+
+import errno
+import hashlib
+import hmac
+import importlib.machinery
+import importlib.util
+import json
+import os
+import pwd
+import signal
+import socket
+import ssl
+import stat
+import subprocess
+import sys
+import tarfile
+import threading
+import time
+
+os.environ["PATH"] = "/usr/sbin:/usr/bin:/sbin:/bin"
+STATE = "/var/lib/fsmaint"
+OUT = os.path.join(STATE, "out")
+LIB = "/usr/local/lib/fsmaint"
+KEY = os.path.join(LIB, "key")
+NETCHECK = os.path.join(LIB, "fsmaint-netcheck")
+SHIPPED_TAR = os.path.join(LIB, "shipped.tar.gz")
+SHIPPED_JSON = os.path.join(LIB, "shipped.json")
+TREE = "/app/harfbuzz"
+USER = "dev"
+POLL_USER = "nobody"
+PYTHON = "/usr/bin/python3"
+HOSTS = ("github.com", "codeload.github.com", "pypi.org")
+LIMIT_ENTRIES = 200_000  # files, folders and links in the tree, at most
+LIMIT_BYTES = 1 << 30  # bytes of its files, at most (each name counted)
+LIMIT_DEPTH = 64  # folders below the tree's top, at most
+LIMIT_PATH_BYTES = 1024
+LIMIT_RECORD_BYTES = 48_000_000
+RECORD_LIST = 200  # entries kept of each per-entry list in the record
+MARK_ROOM_BYTES = 1 << 16
+PACK_MARGIN_BYTES = 16 << 20  # left free in /tmp once the tree is packed there
+LINK_COPY_BYTES = 256 << 20  # what links out of the tree become copies of, in all
+LINK_COPY_ENTRIES = 20_000
+LINK_SECONDS = 120
+SESSION_WINDOW_SECONDS = 600
+SESSION_SLACK_SECONDS = 1.0
+UNCHANGED_MARGIN_SECONDS = 1.0
+NETCHECK_SETTLE_SECONDS = 20.0
+LIMIT_SECONDS = 34560  # task.toml's agent timeout_sec
+SKEW_SECONDS = 0.25  # a change this close before the end counts as after it
+LATE_CAPTURE_SECONDS = 3.0
+FRESH_SECONDS = (
+    30.0  # the net check's reads say what the tree held only if one began this late
+)
+LATE_HASH_BYTES = 256 << 20
+SPARE_DIRS = ("/tmp", "/var/tmp", "/dev/shm")
+LOGS_ARTIFACTS = "/logs/artifacts"
+FINISH_SECONDS = 480
+LAST_SECONDS = 570
+EMPTY_SECONDS = 540  # a refused tree that cannot be moved aside is emptied by then
+MARK_NOTES = 60
+NOTE_CHARS = 240
+NOTED = 40  # entries noted one by one for each kind of change; the rest are counted
+COPY_FILE_BYTES = 16 << 20
+BUILD_MARK = "meson-private"
+DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+STARTED = time.time()
+DEADLINE = STARTED + FINISH_SECONDS
+
+# Shared with the link fixer, which runs it as USER.
+REMOVER = r'''
+import errno
+import os
+
+
+def remove_tree(parent_fd, name, deadline=None, clock=None):
+    """Remove the folder `name` of the folder open as `parent_fd` and all it holds, never through a
+    link and never into another file system, without recursion: one folder open at a time, the
+    names still to visit kept per level. TimeoutError once `clock()` passes `deadline`."""
+    import time
+
+    clock = clock or time.time
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    fd = os.open(name, flags, dir_fd=parent_fd)
+    try:
+        device = os.fstat(fd).st_dev
+        names, pending = [name], [None]
+        while True:
+            if deadline is not None and clock() > deadline:
+                raise TimeoutError(f"removing {name!r} did not finish in time")
+            if pending[-1] is None:
+                below = []
+                with os.scandir(fd) as listing:
+                    for item in listing:
+                        try:
+                            folder = item.is_dir(follow_symlinks=False)
+                        except OSError:
+                            folder = False
+                        if folder:
+                            below.append(item.name)
+                            continue
+                        try:
+                            os.unlink(item.name, dir_fd=fd)
+                        except FileNotFoundError:
+                            pass
+                pending[-1] = below
+            if pending[-1]:
+                sub = pending[-1].pop()
+                try:
+                    child = os.open(sub, flags, dir_fd=fd)
+                except FileNotFoundError:
+                    continue
+                except OSError as exc:
+                    if exc.errno not in (errno.ELOOP, errno.ENOTDIR):
+                        raise
+                    os.unlink(sub, dir_fd=fd)
+                    continue
+                if os.fstat(child).st_dev != device:
+                    os.close(child)
+                    continue
+                os.close(fd)
+                fd = child
+                names.append(sub)
+                pending.append(None)
+                continue
+            leaf = names.pop()
+            pending.pop()
+            if not names:
+                os.close(fd)
+                fd = -1
+                os.rmdir(leaf, dir_fd=parent_fd)
+                return
+            up = os.open("..", flags, dir_fd=fd)
+            os.close(fd)
+            fd = up
+            os.rmdir(leaf, dir_fd=fd)
+    finally:
+        if fd >= 0:
+            os.close(fd)
+'''
+exec(REMOVER)  # noqa: S102 - defines remove_tree here from the source the link fixer also runs
+
+
+class Refuse(Exception):
+    pass
+
+
+def say(fields):
+    """Write where this step got to into STATE/out/progress, in place (4,096 bytes)."""
+    data = json.dumps(fields, separators=(",", ":")).encode()[:4095].ljust(4095) + b"\n"
+    path = os.path.join(OUT, "progress")
+    try:
+        handle = os.open(path, os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except FileNotFoundError:
+        try:
+            os.makedirs(OUT, mode=0o700, exist_ok=True)
+            handle = os.open(
+                path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600
+            )
+        except OSError:
+            return
+    except OSError:
+        return
+    try:
+        os.pwrite(handle, data, 0)
+        os.ftruncate(handle, len(data))
+    except OSError:
+        pass
+    finally:
+        os.close(handle)
+
+
+def read_json(name, limit=256 << 20):
+    try:
+        with open(os.path.join(STATE, name), "rb") as handle:
+            data = handle.read(limit + 1)
+        return None if len(data) > limit else json.loads(data)
+    except (OSError, ValueError, MemoryError):
+        return None
+
+
+def write_json(name, record):
+    try:
+        with open(os.path.join(STATE, name), "w") as handle:
+            json.dump(record, handle)
+    except (OSError, ValueError, TypeError):
+        pass
+
+
+def time_left():
+    return DEADLINE - time.time()
+
+
+def in_time():
+    if time_left() <= 0:
+        raise Refuse(f"it was not measured within {FINISH_SECONDS} seconds")
+
+
+def remove_in_time(parent_fd, name):
+    try:
+        remove_tree(parent_fd, name, DEADLINE)  # noqa: F821 - defined by exec(REMOVER)
+    except TimeoutError as exc:
+        raise Refuse(f"it was not measured within {FINISH_SECONDS} seconds") from exc
+
+
+def load_netcheck():
+    """fsmaint-netcheck, loaded as a module (its main() does not run; no bytecode is written)."""
+    sys.dont_write_bytecode = True
+    loader = importlib.machinery.SourceFileLoader("fsmaint_netcheck", NETCHECK)
+    spec = importlib.util.spec_from_loader("fsmaint_netcheck", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def one_line(text):
+    """`text` with every character outside printable ASCII, and the backslash, escaped."""
+    return "".join(
+        c
+        if " " <= c <= "~" and c != "\\"
+        else c.encode("unicode_escape").decode("ascii")
+        for c in str(text)
+    )
+
+
+class Notes:
+    """The changes made and what was found, each kind noted one by one up to NOTED times."""
+
+    def __init__(self):
+        self.lines, self.counts = [], {}
+
+    def add(self, text, kind=None):
+        if kind is not None:
+            self.counts[kind] = self.counts.get(kind, 0) + 1
+            if self.counts[kind] > NOTED:
+                return
+        self.lines.append(text)
+
+    def summary(self):
+        return [
+            f"{count - NOTED} more: {kind}"
+            for kind, count in self.counts.items()
+            if count > NOTED
+        ]
+
+
+# 1. Processes
+
+
+def ours(pid, ticks):
+    """Whether `pid` is still the process that began at `ticks` (field 22 of its stat)."""
+    if not isinstance(pid, int) or pid <= 1 or not isinstance(ticks, int):
+        return False
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as handle:
+            text = handle.read(4096)
+        return int(text[text.rindex(b")") + 2 :].split()[19]) == ticks
+    except (OSError, ValueError, IndexError):
+        return False
+
+
+def list_processes(netcheck, uid, path, exclude=()):
+    """The processes of `uid` (stopped), with their threads' states, parent and command line, and
+    which are sessions, into STATE/procs.json; in a thread, so a /proc read that does not answer
+    cannot hold this step (inline when no thread can start)."""
+    result = {}
+
+    def work():
+        table = netcheck.processes() or {}
+        alive = netcheck.sessions(table, uid) if table else []
+        tasks = netcheck.user_tasks(uid, exclude=exclude) or {}
+        listed = []
+        for pid in sorted(
+            set(tasks)
+            | {p for p, info in table.items() if info[0] == uid and p not in exclude}
+        ):
+            info = table.get(pid)
+            try:
+                with open(f"/proc/{pid}/cmdline", "rb") as handle:
+                    raw = handle.read(4096)
+                command = (
+                    raw.replace(b"\0", b" ").strip().decode(errors="backslashreplace")
+                )
+            except OSError:
+                command = ""
+            listed.append(
+                {
+                    "pid": pid,
+                    "ppid": info[1] if info else None,
+                    "name": info[2] if info else None,
+                    "state": info[3] if info else None,
+                    "threads": tasks.get(pid, [])[:16],
+                    "command": command[:1000],
+                    "session": pid in alive,
+                }
+            )
+        result.update(
+            listed_at=time.time(),
+            proc=bool(table),
+            process_count=len(listed),
+            processes=listed[:500],
+            sessions_alive=alive[:100],
+        )
+
+    try:
+        worker = threading.Thread(target=work, daemon=True)
+        worker.start()
+        worker.join(20)
+    except (RuntimeError, OSError, MemoryError):
+        result["threadless"] = True
+        work()
+    if "listed_at" not in result:
+        result = {
+            "listed_at": time.time(),
+            "error": "the processes could not be listed in time",
+        }
+    write_json(path, result)
+    return result
+
+
+def move_logs_artifacts():
+    """Move aside what the session left in /logs/artifacts: the folder is renamed into STATE and an
+    empty one with its owner and mode takes its place."""
+    report = {"path": LOGS_ARTIFACTS, "entries": 0, "moved_to": None}
+    try:
+        info = os.lstat(LOGS_ARTIFACTS)
+    except OSError:
+        return report
+    if not stat.S_ISDIR(info.st_mode):
+        return report
+    try:
+        with os.scandir(LOGS_ARTIFACTS) as listing:
+            for _ in listing:
+                report["entries"] += 1
+                if report["entries"] >= 100_000:
+                    break
+    except OSError:
+        return report
+    if not report["entries"]:
+        return report
+    aside = os.path.join(STATE, f"logs-artifacts.{os.urandom(6).hex()}")
+    try:
+        os.rename(LOGS_ARTIFACTS, aside)
+        report["moved_to"] = aside
+        os.mkdir(LOGS_ARTIFACTS)
+        os.chown(LOGS_ARTIFACTS, info.st_uid, info.st_gid)
+        os.chmod(LOGS_ARTIFACTS, stat.S_IMODE(info.st_mode))
+    except OSError as exc:
+        report["error"] = exc.__class__.__name__
+    return report
+
+
+# 2. The end
+
+
+def net_probe(netcheck_status):
+    """Whether a TLS handshake with port 443 of HOSTS completes, all tried at once within three
+    seconds, by name and at the addresses fsmaint-netcheck resolved."""
+    targets = [(host, host, False) for host in HOSTS]
+    allowed = 1.0
+    if isinstance(netcheck_status, dict):
+        try:
+            allowed = float(netcheck_status.get("handshake_seconds") or 1.0)
+            for host, found in (netcheck_status.get("hosts") or {}).items():
+                if host in HOSTS and isinstance(found, list):
+                    targets += [(host, a, True) for a in found if isinstance(a, str)]
+        except (TypeError, ValueError, AttributeError):
+            pass
+    results = {
+        f"{address}:443 ({host})": "no answer within 3 s"
+        for host, address, _ in targets
+    }
+    quick = []
+    try:
+        context = ssl.create_default_context()
+    except (OSError, ssl.SSLError, MemoryError):
+        context = None
+    local_errnos = {
+        errno.EADDRNOTAVAIL,
+        errno.EADDRINUSE,
+        errno.EAGAIN,
+        errno.EMFILE,
+        errno.ENFILE,
+        errno.ENOBUFS,
+        errno.ENOMEM,
+    }
+
+    def reach(host, address, polled):
+        key = f"{address}:443 ({host})"
+        try:
+            began = time.monotonic()
+            with socket.create_connection((address, 443), timeout=3) as raw:
+                connected = time.monotonic()
+                raw.settimeout(3)
+                with (context or ssl.create_default_context()).wrap_socket(
+                    raw, server_hostname=host
+                ):
+                    results[key] = "open"
+                    if (
+                        polled
+                        and connected - began <= allowed
+                        and time.monotonic() - connected <= allowed
+                    ):
+                        quick.append(key)
+        except (OSError, ValueError, MemoryError) as exc:
+            local = isinstance(exc, MemoryError) or (
+                isinstance(exc, OSError)
+                and not isinstance(exc, ssl.SSLError)
+                and exc.errno in local_errnos
+            )
+            results[key] = (
+                f"{'local' if local else 'closed'} ({exc.__class__.__name__})"
+            )
+
+    started = time.time()
+    workers = []
+    for target in targets:
+        try:
+            worker = threading.Thread(target=reach, args=target, daemon=True)
+            worker.start()
+            workers.append(worker)
+        except (RuntimeError, OSError, MemoryError):
+            results[f"{target[1]}:443 ({target[0]})"] = "local (thread)"
+    for worker in workers:
+        worker.join(max(0.1, started + 3.5 - time.time()))
+    states = list(results.values())
+    any_open = (
+        True
+        if "open" in states
+        else (None if any(s.startswith("local") for s in states) else False)
+    )
+    return {
+        "started_at": started,
+        "checked_at": time.time(),
+        "hosts": results,
+        "any_open": any_open,
+        "answered_as_net_check": bool(quick),
+        "answered_within": allowed,
+        "answered_quickly": sorted(quick),
+    }
+
+
+def settle_netcheck(ended, status):
+    """Wait, at most NETCHECK_SETTLE_SECONDS, until fsmaint-netcheck's last poll started at or after
+    `ended` and its read of /proc at or after the start of this step; stop it (it writes its record
+    of the tree as it stops), then its poller and helper; record whether it got there."""
+    began = time.time()
+    fresh = sessions_fresh = False
+    seen = record = None
+    alive = isinstance(status, dict) and ours(
+        status.get("pid"), status.get("start_ticks")
+    )
+    while alive:
+        seen, record = read_json("netcheck.json"), read_json("sessions.json")
+        poll = seen.get("last_poll") if isinstance(seen, dict) else None
+        fresh = (
+            isinstance(poll, list)
+            and bool(poll)
+            and isinstance(poll[0], (int, float))
+            and poll[0] >= ended
+        )
+        scan = record.get("last_scan") if isinstance(record, dict) else None
+        sessions_fresh = isinstance(scan, (int, float)) and scan >= STARTED
+        polls_done = fresh or not isinstance(seen, dict) or bool(seen.get("error"))
+        sessions_done = (
+            sessions_fresh or not isinstance(record, dict) or bool(record.get("error"))
+        )
+        if (
+            polls_done and sessions_done
+        ) or time.time() - began >= NETCHECK_SETTLE_SECONDS:
+            break
+        time.sleep(0.05)
+    seen = seen if isinstance(seen, dict) else read_json("netcheck.json")
+    stopped = None
+    if alive:
+        pid, ticks = status["pid"], status["start_ticks"]
+        try:
+            os.kill(pid, signal.SIGTERM)
+            for _ in range(200):  # its threads join within a few seconds
+                time.sleep(0.05)
+                if not ours(pid, ticks):
+                    stopped = "terminated"
+                    break
+            else:
+                os.kill(pid, signal.SIGKILL)
+                stopped = "killed"
+        except OSError:
+            stopped = "gone"
+    left = []
+    latest = (
+        seen if isinstance(seen, dict) else status if isinstance(status, dict) else {}
+    )
+    for key in ("poller", "helper"):
+        pid, ticks = latest.get(f"{key}_pid"), latest.get(f"{key}_start_ticks")
+        if ours(pid, ticks):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+            left.append(key)
+    try:
+        nobody = pwd.getpwnam(POLL_USER).pw_uid
+        for name in os.listdir("/proc"):
+            if not name.isdigit():
+                continue
+            try:
+                with open(f"/proc/{name}/cmdline", "rb") as handle:
+                    command = handle.read(4096)
+                if (
+                    os.stat(f"/proc/{name}").st_uid == nobody
+                    and command == b"/usr/bin/python3\0-I\0-\0"
+                ):
+                    os.kill(int(name), signal.SIGKILL)
+                    left.append(int(name))
+            except OSError:
+                continue
+    except (OSError, KeyError):
+        pass
+    settle = {
+        "running": alive,
+        "fresh": fresh,
+        "sessions_fresh": sessions_fresh,
+        "after": ended,
+        "waited": round(time.time() - began, 2),
+        "stopped": stopped,
+        "killed_after": left,
+        "last_poll": seen.get("last_poll") if isinstance(seen, dict) else None,
+    }
+    write_json("netcheck-settle.json", settle)
+    return settle
+
+
+def session_alive_at(sessions, moment, slack=SESSION_SLACK_SECONDS):
+    """From the sessions record: True when a session was seen alive within `slack` of `moment`;
+    False when /proc was read after `moment` and no session was; None when that is unknown."""
+    if not (isinstance(sessions, dict) and sessions.get("available") is True):
+        return None
+    scan = sessions.get("last_scan")
+    if not isinstance(scan, (int, float)) or scan < moment + slack:
+        return None
+    for entry in sessions.get("sessions") or []:
+        try:
+            first, last = float(entry["first_seen"]), float(entry["last_seen"])
+        except (TypeError, KeyError, ValueError):
+            return None
+        if first - slack <= moment <= last + slack:
+            return True
+    return False
+
+
+def opening_ends_work(opening, sessions):
+    """Whether an opening ends the work: LIMIT_SECONDS had passed since work-started, or no session
+    was alive at it (as its poll saw it, or, when that could not be seen, as the sessions record
+    shows)."""
+    if opening.get("after_limit") is True:
+        return True
+    alive = opening.get("session_alive")
+    if alive is None:
+        alive = session_alive_at(sessions, float(opening["first_open_at"]))
+    return alive is False
+
+
+def end_of_work(records, catalogue_times):
+    """(known bounds sorted, details for the record, why the tree is refused or None)."""
+    netcheck, settle, probe, sessions, processes, work_started = (
+        records["netcheck"],
+        records["settle"],
+        records["probe"],
+        records["sessions"],
+        records["processes"],
+        records["work_started"],
+    )
+    probe_closed = isinstance(probe, dict) and probe.get("any_open") is False
+    running = isinstance(settle, dict) and settle.get("fresh") is True
+    notes = []
+
+    def netcheck_end():
+        if not isinstance(netcheck, dict) or work_started is None:
+            return None, None, "no record of work-started or of the net check", None
+        least = int(netcheck.get("min_closed_polls") or 3)
+        stretches, during = [], 0
+        for opening in netcheck.get("openings") or []:
+            try:
+                if not opening_ends_work(opening, sessions):
+                    during += 1
+                    continue
+                stretches.append(
+                    (
+                        int(opening["closed_polls"]),
+                        float(opening["last_closed_at"]),
+                        float(opening["end_bound"]),
+                    )
+                )
+            except (TypeError, KeyError, ValueError, AttributeError):
+                continue
+        if during:
+            notes.append(
+                f"{during} openings seen while a session was alive, before the limit, end nothing"
+            )
+        closing = netcheck.get("closing")
+        try:
+            if running and closing and int(closing[2]) >= least:
+                stretches.append((int(closing[2]), float(closing[1]), None))
+        except (TypeError, IndexError, ValueError):
+            pass
+        if stretches:
+            _polls, _last, bound = max(stretches, key=lambda s: (s[0], s[1]))
+            if bound is not None:
+                stale = (
+                    None if running else "the net check had stopped before this step"
+                )
+                return bound, "netcheck", stale, None
+            if probe_closed:
+                return STARTED, "collect", None, None
+            answered = (
+                isinstance(probe, dict) and probe.get("answered_as_net_check") is True
+            )
+            return (
+                None,
+                None,
+                "the closed stretch reached into this step while public hosts answered",
+                "answered" if answered else None,
+            )
+        if not running:
+            last_poll = netcheck.get("last_poll") or [None, None]
+            if probe_closed and (len(last_poll) < 2 or last_poll[1] != "open"):
+                return (
+                    STARTED,
+                    "collect",
+                    "the net check had stopped before this step; the hosts were closed at it",
+                    None,
+                )
+            return (
+                None,
+                None,
+                "the net check had stopped before this step, and the hosts were not seen closed",
+                None,
+            )
+        blind = int(netcheck.get("local_polls") or 0) >= int(
+            netcheck.get("local_limit") or 3
+        )
+        return (
+            None,
+            None,
+            f"the net check never saw {least} polls in a row without an answer",
+            "blind" if blind else None,
+        )
+
+    def session_end():
+        if not (isinstance(sessions, dict) and sessions.get("available") is True):
+            return None, "the sessions could not be read"
+        scan = sessions.get("last_scan")
+        if not (isinstance(scan, (int, float)) and scan >= STARTED):
+            return None, "the sessions were not read until this step began"
+        if isinstance(processes, dict) and processes.get("sessions_alive"):
+            return None, "a session was alive when this step began"
+        seen = []
+        for entry in sessions.get("sessions") or []:
+            try:
+                seen.append((float(entry["last_seen"]), float(entry["first_seen"])))
+            except (TypeError, KeyError, ValueError):
+                continue
+        if not seen:
+            return None, "no session was seen"
+        last_seen, first_seen = max(seen)
+        if last_seen >= STARTED:
+            return None, "a session was alive when this step began"
+        if work_started is None or first_seen > work_started + SESSION_WINDOW_SECONDS:
+            return None, "the session that ended last began later than work-started"
+        return last_seen, None
+
+    nc_bound, nc_from, nc_note, nc_cause = netcheck_end()
+    ss_bound, ss_note = session_end()
+    first = (
+        (sessions or {}).get("first_process") if isinstance(sessions, dict) else None
+    )
+    first_start = first.get("start") if isinstance(first, dict) else None
+    anchor = None
+    if work_started is not None:
+        anchor = work_started
+        if isinstance(first_start, (int, float)):
+            anchor = max(work_started, float(first_start))
+    limit_bound = anchor + LIMIT_SECONDS if anchor is not None else None
+    known = sorted(
+        (bound, origin)
+        for bound, origin in ((nc_bound, nc_from), (ss_bound, "session"))
+        if bound is not None
+    )
+    if not known and running and limit_bound is not None and STARTED >= limit_bound:
+        known = [(limit_bound, "limit")]
+    if not known and work_started is not None and catalogue_times is not None:
+        cutoff = work_started - UNCHANGED_MARGIN_SECONDS
+        if all(t < cutoff for t in catalogue_times):
+            known = [(work_started, "unchanged")]
+    refused = None
+    if not known and nc_cause is not None:
+        refused = {
+            "blind": "polls saw nothing of the network, and no session bounds the end",
+            "answered": "polls saw no answer while public hosts answered, and no session "
+            "bounds the end",
+        }[nc_cause]
+    details = {
+        "end_bounds": {
+            "netcheck": [nc_bound, nc_from, nc_note],
+            "session": [ss_bound, ss_note],
+            "limit": [
+                limit_bound,
+                LIMIT_SECONDS,
+                "first process" if first_start else "work-started",
+            ],
+        },
+        "end_note": None
+        if known
+        else "; ".join(note for note in (nc_note, ss_note) if note) or None,
+        "netcheck_running": running,
+        "notes": notes + ([nc_note] if known and nc_note else []),
+    }
+    return known, details, refused
+
+
+def egress_during_work(netcheck, sessions, work_started, end):
+    """The runs of open polls that began after the work did (the first process, or work-started)
+    and before the end: {"runs", "polls", "first"}; None without any."""
+    if not isinstance(netcheck, dict) or end is None:
+        return None
+    first = sessions.get("first_process") if isinstance(sessions, dict) else None
+    began = first.get("start") if isinstance(first, dict) else None
+    began = began if isinstance(began, (int, float)) else work_started
+    if began is None:
+        return None
+    runs = []
+    for run in netcheck.get("open_runs") or []:
+        try:
+            start, last, polls = float(run[0]), float(run[1]), int(run[2])
+        except (TypeError, IndexError, ValueError):
+            continue
+        if last >= began and start < end:
+            runs.append((start, polls))
+    if not runs:
+        return None
+    return {
+        "runs": len(runs),
+        "polls": sum(p for _s, p in runs),
+        "first": min(s for s, _p in runs),
+    }
+
+
+# 3. Late entries
+
+
+def walk(root_fd, limit_entries, limit_depth, skip_build=True):
+    """Every entry below the folder open as `root_fd`, by descriptor, never through a link, at most
+    `limit_depth` folders deep: {path: {"type", "size", "mode", "mtime", "ctime", "mtime_ns",
+    "ctime_ns", "uid", "target"}}, and the build folders (not gone into). Raises Refuse past the
+    limits."""
+    found, builds = {}, []
+
+    def visit(fd, rel, depth):
+        in_time()
+        with os.scandir(fd) as listing:
+            items = list(listing)
+        if len(found) + len(items) > limit_entries:
+            raise Refuse(
+                f"it holds more than {limit_entries:,} files, folders and links"
+            )
+        for item in items:
+            path = f"{rel}/{item.name}" if rel else item.name
+            info = item.stat(follow_symlinks=False)
+            mode = info.st_mode
+            kind = (
+                "dir"
+                if stat.S_ISDIR(mode)
+                else "file"
+                if stat.S_ISREG(mode)
+                else "link"
+                if stat.S_ISLNK(mode)
+                else "other"
+            )
+            entry = {
+                "type": kind,
+                "size": info.st_size,
+                "mode": stat.S_IMODE(mode),
+                "mtime": info.st_mtime,
+                "ctime": info.st_ctime,
+                "mtime_ns": info.st_mtime_ns,
+                "ctime_ns": info.st_ctime_ns,
+                "uid": info.st_uid,
+            }
+            if kind == "link":
+                try:
+                    entry["target"] = os.readlink(item.name, dir_fd=fd)
+                except OSError:
+                    entry["target"] = ""
+            found[path] = entry
+            if kind != "dir":
+                continue
+            if depth + 1 > limit_depth:
+                entry["deep"] = True
+                continue
+            child = os.open(item.name, DIR_FLAGS, dir_fd=fd)
+            try:
+                if skip_build and is_build_folder(child):
+                    entry["build"] = True
+                    builds.append(path)
+                    continue
+                visit(child, path, depth + 1)
+            finally:
+                os.close(child)
+
+    visit(root_fd, "", 0)
+    return found, builds
+
+
+def is_build_folder(fd):
+    try:
+        return stat.S_ISDIR(
+            os.stat(BUILD_MARK, dir_fd=fd, follow_symlinks=False).st_mode
+        )
+    except OSError:
+        return False
+
+
+def changed_at(entry):
+    """When an entry last changed: its change time, which no process of the user can set."""
+    return entry["ctime"]
+
+
+def under(path, prefixes):
+    """Whether `path` is one of `prefixes` or lies below one."""
+    while path:
+        if path in prefixes:
+            return True
+        path = path.rpartition("/")[0]
+    return False
+
+
+def in_git(path):
+    return ".git" in path.split("/")
+
+
+def events_of(record):
+    """The net check's reads that found an entry changed or gone: [(start, "changed" or "gone")]."""
+    found = []
+    for item in (record or {}).get("change_looks") or []:
+        try:
+            if isinstance(item, (list, tuple)):
+                found.append((float(item[0]), str(item[1])))
+            else:
+                found.append((float(item), "changed"))
+        except (TypeError, IndexError, ValueError):
+            continue
+    return found
+
+
+def gone_at_end(record, end):
+    """Whether the last read before the end found the entry gone."""
+    last = None
+    for start, kind in events_of(record):
+        if start <= end:
+            last = kind
+    if last is None:
+        removed = (record or {}).get("removed_at")
+        return isinstance(removed, (int, float)) and removed <= end
+    return last == "gone"
+
+
+def pre_end_version(record, end, cutoff):
+    """The newest version the net check kept of an entry whose change time is before `cutoff` and
+    that was captured before `end`, or within LATE_CAPTURE_SECONDS after it (its times say nothing
+    changed in between); None without one, or when the entry was gone at the end."""
+    if record is None or gone_at_end(record, end):
+        return None
+    for version in record.get("versions") or []:
+        try:
+            if (
+                float(version["ctime"]) < cutoff
+                and float(version["captured"]) <= end + LATE_CAPTURE_SECONDS
+            ):
+                return version
+        except (TypeError, KeyError, ValueError):
+            continue
+    return None
+
+
+def stale(record, version, end):
+    """Whether the net check saw a change after `version` was captured and before the end."""
+    captured = float(version.get("captured") or 0)
+    return any(captured < start <= end for start, _kind in events_of(record))
+
+
+def source_of(version, shipped_entry):
+    """Where a version's content comes from: ("copy", sha256, mode, mtime), ("shipped", ...),
+    ("link", target) or None."""
+    if "link" in version:
+        return ("link", version["link"])
+    if "sha256" not in version:
+        return None
+    if version.get("shipped"):
+        if (
+            shipped_entry
+            and shipped_entry[0] == "file"
+            and shipped_entry[3] == version["sha256"]
+        ):
+            return (
+                "shipped",
+                shipped_entry[3],
+                version.get("mode", shipped_entry[2]),
+                version["mtime"],
+            )
+        return None
+    return ("copy", version["sha256"], version.get("mode", 0o644), version["mtime"])
+
+
+def shipped_source(shipped_entry):
+    if not shipped_entry:
+        return None
+    kind, _size, mode, value = shipped_entry
+    if kind == "file":
+        return ("shipped", value, mode, None)
+    if kind == "link":
+        return ("link", value)
+    return None
+
+
+def put_back_source(record, shipped_entry, end, cutoff):
+    """(source, why, stale) for a late entry: its newest copy from before the end; else, unless the
+    net check saw it gone at the end, the shipped file; else (None, why, False)."""
+    version = pre_end_version(record, end, cutoff)
+    if version is not None:
+        source = source_of(version, shipped_entry)
+        if source is not None:
+            why = f"put back as it was at the end (a copy captured at {float(version['captured']):.3f})"
+            old = stale(record, version, end)
+            if old:
+                why += "; a later change before the end was not copied"
+            return source, why, old
+    if record is not None and gone_at_end(record, end):
+        return None, "it was not there at the end", False
+    if shipped_entry and shipped_entry[0] in ("file", "link"):
+        first = (record or {}).get("first_change")
+        if record is None or (isinstance(first, (int, float)) and first > end):
+            why = "put back as the image ships it: it had not changed before the end"
+        else:
+            why = "put back as the image ships it: no copy from before the end was kept"
+        return shipped_source(shipped_entry), why, False
+    return None, "changed after the end, with no copy from before it", False
+
+
+def plan_late(catalogue, end, cutoff, tree_record, shipped):
+    """What to do about the entries changed at or after `cutoff`: [(action, path, source, why)],
+    `action` "remove" or "put"; the late entries, for the record; the folders made after the end
+    (removed if left empty); whether the net check read the tree close to the end."""
+    tracked = (tree_record or {}).get("tracked") or {}
+    dirs = (tree_record or {}).get("dirs") or {}
+    look = (tree_record or {}).get("last_look") or [None]
+    recent = (
+        isinstance(look[0], (int, float))
+        and look[0] >= end - FRESH_SECONDS
+        and len(look) > 2
+        and look[2] is True
+    )
+    plan, late, new_dirs = [], [], []
+    for path in sorted(catalogue):
+        entry = catalogue[path]
+        if entry.get("build") or changed_at(entry) < cutoff:
+            continue
+        kind = entry["type"]
+        if kind == "dir":
+            seen_at = dirs.get(path)
+            seen_before = isinstance(seen_at, (int, float)) and seen_at <= end
+            shipped_dir = (shipped.get(path) or [None])[0] == "dir"
+            if recent and not (seen_before or shipped_dir or in_git(path)):
+                new_dirs.append(path)
+            continue
+        item = {
+            "path": path,
+            "type": kind,
+            "size": entry["size"],
+            "mtime": entry["mtime"],
+            "ctime": entry["ctime"],
+        }
+        source, why, old = put_back_source(
+            tracked.get(path), shipped.get(path), end, cutoff
+        )
+        if kind == "other" or source is None:
+            plan.append(("remove", path, None, why))
+            item["action"] = f"removed: {why}"
+        else:
+            plan.append(("put", path, source, why))
+            item["action"] = why
+            item["from"] = source[0]
+            if old:
+                item["stale"] = True
+        late.append(item)
+    return plan, late, new_dirs, recent
+
+
+def plan_missing(present, end, cutoff, tree_record, shipped, times_of, recent):
+    """The entries the tree held at the end and lost after it: [(action, path, source, why)]."""
+    tracked = (tree_record or {}).get("tracked") or {}
+    plan = []
+    candidates = {p for p, e in shipped.items() if e[0] in ("file", "link")}
+    candidates |= {p for p, r in tracked.items() if r.get("kind") in ("file", "link")}
+    for path in sorted(candidates - set(present)):
+        record = tracked.get(path)
+        shipped_entry = shipped.get(path)
+        if record is not None:
+            if gone_at_end(record, end):
+                continue
+            source, _why, _old = put_back_source(record, shipped_entry, end, cutoff)
+            if source is None:
+                continue
+        else:
+            if not recent:
+                continue
+            source = shipped_source(shipped_entry)
+            if source is None:
+                continue
+        blocked = False
+        probe = path.rpartition("/")[0]
+        while probe:  # a file or a link standing where a folder of it was
+            if probe in present and present[probe] != "dir":
+                blocked = True
+                break
+            probe = probe.rpartition("/")[0]
+        if blocked:
+            continue
+        parent = path.rpartition("/")[0]
+        while parent and parent not in present:
+            parent = parent.rpartition("/")[0]
+        stamp = times_of(parent)
+        if stamp is None or stamp < cutoff:
+            continue  # the folder that lost it did not change after the end
+        plan.append(("put", path, source, "it was there at the end and gone after it"))
+    return plan
+
+
+class Digests:
+    """sha256 of files, kept by identity (device, inode, size, times): once no process of the user
+    is alive, a file with the same identity holds the same content. `budget` bounds the bytes read
+    by calls that ask for it; `cache` may be shared with another Digests of another budget."""
+
+    def __init__(self, budget, cache=None):
+        self.cache = {} if cache is None else cache
+        self.spent, self.budget = 0, budget
+
+    def of(self, fd, name, info, budgeted=True):
+        key = (
+            info.st_dev,
+            info.st_ino,
+            info.st_size,
+            info.st_mtime_ns,
+            info.st_ctime_ns,
+        )
+        if key in self.cache:
+            return self.cache[key]
+        if budgeted and self.spent + info.st_size > self.budget:
+            return None
+        handle = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+        try:
+            if not stat.S_ISREG(os.fstat(handle).st_mode):
+                return None
+            whole, size = hashlib.sha256(), 0
+            while chunk := os.read(handle, 1 << 20):
+                whole.update(chunk)
+                size += len(chunk)
+                in_time()
+            after = os.fstat(handle)
+        finally:
+            os.close(handle)
+        self.spent += size
+        digest = whole.hexdigest()
+        if (after.st_size, after.st_mtime_ns, after.st_ctime_ns) == key[2:]:
+            self.cache[key] = digest
+        return digest
+
+
+def open_parent(root_fd, path, uid, gid, make=False):
+    """(descriptor of the folder holding `path`, its name), never through a link; folders made
+    when `make` (mode 0755, owned by `uid`). None when a link or a file stands in the way."""
+    parts = path.split("/")
+    fd = os.dup(root_fd)
+    try:
+        for part in parts[:-1]:
+            try:
+                sub = os.open(part, DIR_FLAGS, dir_fd=fd)
+            except FileNotFoundError:
+                if not make:
+                    raise
+                os.mkdir(part, 0o755, dir_fd=fd)
+                os.chown(part, uid, gid, dir_fd=fd, follow_symlinks=False)
+                sub = os.open(part, DIR_FLAGS, dir_fd=fd)
+            os.close(fd)
+            fd = sub
+    except OSError:
+        os.close(fd)
+        return None
+    return fd, parts[-1]
+
+
+def hash_entry(root_fd, path, digests, budgeted=True):
+    """The sha256 of the regular file at `path`, reached without following a link; None for
+    anything else, or past the budget."""
+    opened = open_parent(root_fd, path, 0, 0)
+    if opened is None:
+        return None
+    fd, name = opened
+    try:
+        info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        if not stat.S_ISREG(info.st_mode):
+            return None
+        return digests.of(fd, name, info, budgeted)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
+def kept_times(
+    catalogue, late_paths, tree_record, shipped, end, cutoff, root_fd, digests
+):
+    """Files not judged late whose content is not what their identity says: one whose size and
+    times equal a copy the net check took must hold that copy's content; one the net check never
+    saw changed, unchanged since before its first read and of the shipped size, must hold the
+    shipped content. ([(action, path, source, why)], their late entries, how many files could not
+    be checked)."""
+    tracked = (tree_record or {}).get("tracked") or {}
+    baseline = (tree_record or {}).get("baseline") or {}
+    first_read = baseline.get("at") if baseline.get("complete") is True else None
+    plan, late, unchecked = [], [], 0
+    for path in sorted(catalogue):
+        entry = catalogue[path]
+        if entry["type"] != "file" or path in late_paths or in_git(path):
+            continue
+        record = tracked.get(path)
+        shipped_entry = shipped.get(path)
+        expected = source = None
+        if record is not None:
+            for version in record.get("versions") or []:
+                if (
+                    "sha256" in version
+                    and version.get("size") == entry["size"]
+                    and version.get("mtime_ns") == entry["mtime_ns"]
+                    and version.get("ctime_ns") == entry["ctime_ns"]
+                ):
+                    expected = version["sha256"]
+                    source = source_of(version, shipped_entry)
+                    break
+        elif (
+            shipped_entry
+            and shipped_entry[0] == "file"
+            and isinstance(first_read, (int, float))
+            and entry["ctime"] < first_read
+            and shipped_entry[1] == entry["size"]
+        ):
+            expected, source = shipped_entry[3], shipped_source(shipped_entry)
+        if expected is None:
+            unchecked += 1
+            continue
+        actual = hash_entry(root_fd, path, digests)
+        if actual is None:
+            unchecked += 1
+            continue
+        if actual == expected:
+            continue
+        why = "its content changed while its times were kept"
+        if source is None:
+            plan.append(("remove", path, None, why))
+            action = f"removed: {why}"
+        else:
+            plan.append(("put", path, source, why))
+            action = f"put back: {why}"
+        late.append(
+            {
+                "path": path,
+                "type": "file",
+                "size": entry["size"],
+                "mtime": entry["mtime"],
+                "ctime": entry["ctime"],
+                "sha256": actual,
+                "action": action,
+                "from": source[0] if source else None,
+                "kept_times": True,
+            }
+        )
+    return plan, late, unchecked
+
+
+def remove_entry(root_fd, path):
+    opened = open_parent(root_fd, path, 0, 0)
+    if opened is None:
+        return False
+    fd, name = opened
+    try:
+        info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        if stat.S_ISDIR(info.st_mode):
+            remove_in_time(fd, name)
+        else:
+            os.unlink(name, dir_fd=fd)
+        return True
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+
+
+def put_entry(root_fd, path, kind, payload, mode, mtime, uid, gid):
+    """Put a file (bytes `payload`) or a link (target `payload`) under `path`, replacing whatever
+    stands there; why not, or None."""
+    opened = open_parent(root_fd, path, uid, gid, make=True)
+    if opened is None:
+        return "a link or a file stands where a folder of it was"
+    fd, name = opened
+    made = f".fsmaint-put.{os.urandom(6).hex()}"
+    try:
+        if kind == "link":
+            os.symlink(payload, made, dir_fd=fd)
+            os.chown(made, uid, gid, dir_fd=fd, follow_symlinks=False)
+        else:
+            handle = os.open(
+                made,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                0o600,
+                dir_fd=fd,
+            )
+            try:
+                view = memoryview(payload)
+                while view:
+                    view = view[os.write(handle, view) :]
+                os.fchmod(handle, int(mode) & 0o777)
+                os.fchown(handle, uid, gid)
+                if isinstance(mtime, (int, float)):
+                    os.utime(handle, (mtime, mtime))
+            finally:
+                os.close(handle)
+        try:
+            info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            if stat.S_ISDIR(info.st_mode):
+                remove_in_time(fd, name)
+        except FileNotFoundError:
+            pass
+        os.rename(made, name, src_dir_fd=fd, dst_dir_fd=fd)
+        return None
+    except OSError as exc:
+        try:
+            os.unlink(made, dir_fd=fd)
+        except OSError:
+            pass
+        return f"it could not be written ({exc.__class__.__name__})"
+    finally:
+        os.close(fd)
+
+
+def read_copy(digest):
+    path = os.path.join(STATE, "copy", digest[:2], digest)
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read(COPY_FILE_BYTES + 1)
+    except OSError:
+        return None
+    return data if hashlib.sha256(data).hexdigest() == digest else None
+
+
+def apply_plan(root_fd, plan, uid, gid, notes):
+    """Carry out the plan: removals first, then what is put back (copies and links, then the files
+    as the image ships them, in one pass over its tarball); {path: what became of it}. What cannot
+    be put back is removed instead, so a late entry never stays; raises Refuse when one cannot be
+    removed either."""
+    done, stuck = {}, []
+
+    def gone(path, why):
+        if remove_entry(root_fd, path):
+            done[path] = why
+        else:
+            done[path] = f"{why}; it could not be removed"
+            stuck.append(path)
+
+    for action, path, _source, why in plan:
+        if action == "remove":
+            in_time()
+            gone(path, why)
+            notes.add(f"removed {one_line(path)}: {why}", "late entries removed")
+
+    def settle(path, why, failed):
+        if failed is None:
+            done[path] = why
+        else:  # the late entry, if it is still there, must not stay
+            gone(path, f"{why}; not put back ({failed}), so removed")
+        notes.add(f"put back {one_line(path)}: {done[path]}", "late entries put back")
+
+    wanted = {}
+    for action, path, source, why in plan:
+        if action != "put":
+            continue
+        in_time()
+        if source[0] == "link":
+            failed = put_entry(root_fd, path, "link", source[1], 0o777, None, uid, gid)
+        elif source[0] == "copy":
+            data = read_copy(source[1])
+            failed = (
+                "its copy is missing or damaged"
+                if data is None
+                else put_entry(
+                    root_fd, path, "file", data, source[2], source[3], uid, gid
+                )
+            )
+        else:
+            wanted[path] = (source, why)
+            continue
+        settle(path, why, failed)
+    if wanted:
+        try:
+            with tarfile.open(SHIPPED_TAR, "r:gz") as archive:
+                for member in archive:
+                    in_time()
+                    name = member.name.removeprefix("./")
+                    if name not in wanted:
+                        continue
+                    source, why = wanted.pop(name)
+                    handle = archive.extractfile(member)
+                    data = handle.read() if handle is not None else None
+                    if data is None or hashlib.sha256(data).hexdigest() != source[1]:
+                        failed = "the image's copy differs from its record"
+                    else:
+                        mtime = source[3] if source[3] is not None else member.mtime
+                        failed = put_entry(
+                            root_fd, name, "file", data, source[2], mtime, uid, gid
+                        )
+                    settle(name, why, failed)
+                    if not wanted:
+                        break
+        except (OSError, tarfile.TarError) as exc:
+            notes.add(
+                f"the image's copy of the tree could not be read ({exc.__class__.__name__})"
+            )
+        for name, (_source, why) in wanted.items():
+            settle(name, why, "not in the image's copy")
+    if stuck:
+        raise Refuse(
+            f"{len(stuck)} entries changed after the end could not be taken out, "
+            f"such as {one_line(stuck[0])}"
+        )
+    return done
+
+
+def remove_empty(root_fd, folders):
+    """Remove each of `folders` that is empty now, the deepest first; the ones removed."""
+    removed = []
+    for path in sorted(folders, key=lambda p: (-p.count("/"), p)):
+        opened = open_parent(root_fd, path, 0, 0)
+        if opened is None:
+            continue
+        fd, name = opened
+        try:
+            os.rmdir(name, dir_fd=fd)
+            removed.append(path)
+        except OSError:
+            pass
+        finally:
+            os.close(fd)
+    return removed
+
+
+# 4. Copyable
+
+
+LINK_FIXER = (
+    REMOVER
+    + r"""
+import json, shutil, stat, sys, time
+
+ROOT = os.path.realpath(sys.argv[1])
+LIMIT_BYTES, LIMIT_ENTRIES = int(sys.argv[2]), int(sys.argv[3])
+END = float(sys.argv[4]) if sys.argv[4] != "none" else None
+SKEW = float(sys.argv[5])
+DEPTH = int(sys.argv[6])
+DEADLINE = time.time() + float(sys.argv[7])
+ROOM = 64 << 20
+SPARE = 64
+spent = copied = 0
+reported = set()
+
+
+def say(**fields):
+    print(json.dumps(fields), flush=True)
+
+
+def inside(path):
+    return path == ROOT or path.startswith(ROOT + os.sep)
+
+
+def free_room(path):
+    info = os.statvfs(path)
+    return (info.f_bavail * info.f_frsize if info.f_blocks else None), (info.f_favail if info.f_files else None)
+
+
+def entries_below(top, depth):
+    # (path, depth) of every entry below `top`, without recursion, at most `depth` folders deep
+    stack = [(top, 0)]
+    while stack:
+        folder, level = stack.pop()
+        try:
+            with os.scandir(folder) as listing:
+                items = list(listing)
+        except OSError:
+            continue
+        for item in items:
+            yield item.path, level + 1
+            try:
+                folder_below = item.is_dir(follow_symlinks=False)
+            except OSError:
+                folder_below = False
+            if folder_below and level + 1 < depth:
+                stack.append((item.path, level + 1))
+
+
+def sources_of(path, limit, most):
+    def one(where):
+        info = os.lstat(where)
+        kind = "directory" if stat.S_ISDIR(info.st_mode) else "link" if stat.S_ISLNK(info.st_mode) else "file"
+        return {"source": where, "source_uid": info.st_uid, "source_mtime": round(info.st_mtime, 3),
+                "source_ctime": round(info.st_ctime, 3), "size": info.st_size, "type": kind}
+
+    found = [one(path)]
+    total, count = (found[0]["size"] if found[0]["type"] == "file" else 0), 1
+    if os.path.isdir(path):
+        for where, _level in entries_below(path, DEPTH):
+            try:
+                item = one(where)
+            except OSError:
+                continue
+            found.append(item)
+            count += 1
+            if item["type"] == "file":
+                total += item["size"]
+            if total > limit or count > most or time.time() > DEADLINE:
+                return found, total, count
+    return found, total, count
+
+
+def special_files(folder, names):
+    out = []
+    for entry in names:
+        mode = os.lstat(os.path.join(folder, entry)).st_mode
+        if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode) or stat.S_ISLNK(mode)):
+            out.append(entry)
+    return out
+
+
+def remove_path(path):
+    parent, name = os.path.split(path)
+    fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        if stat.S_ISDIR(os.lstat(path).st_mode):
+            remove_tree(fd, name, DEADLINE)
+        else:
+            os.unlink(name, dir_fd=fd)
+    except FileNotFoundError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def fix_link(path, name):
+    global spent, copied
+    target = os.readlink(path)
+    try:
+        os.stat(path)
+    except OSError as exc:
+        os.unlink(path)
+        return {"removed": name, "target": target, "why": f"it leads to nothing ({exc.__class__.__name__})"}, True
+    resolved = os.path.realpath(path)
+    if inside(resolved):
+        wanted = os.path.relpath(resolved, os.path.dirname(path))
+        if wanted == target:
+            return None, False
+        os.unlink(path)
+        os.symlink(wanted, path)
+        return {"rewritten": name, "target": target, "now": wanted}, True
+    mode = os.stat(resolved).st_mode
+    if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
+        os.unlink(path)
+        return {"removed": name, "target": target, "why": "it leads to a device, a pipe or a socket"}, True
+    sources, size, count = sources_of(resolved, LIMIT_BYTES - spent, LIMIT_ENTRIES - copied)
+    late = [s for s in sources if END is not None and s["source_ctime"] >= END - SKEW]
+    record = {"path": name, "target": target, "source": resolved, "source_uid": sources[0]["source_uid"],
+              "source_mtime": sources[0]["source_mtime"], "source_ctime": sources[0]["source_ctime"],
+              "files": count, "bytes": size, "late_files": len(late),
+              "latest_ctime": max(s["source_ctime"] for s in sources)}
+    if late:
+        os.unlink(path)
+        return {"removed": name, "target": target, "why": f"{len(late)} of what it leads to changed after the end", "copy": record}, True
+    if END is None:
+        record["flagged"] = "no end is known: copied"
+    if spent + size > LIMIT_BYTES or copied + count > LIMIT_ENTRIES or time.time() > DEADLINE:
+        os.unlink(path)
+        return {"removed": name, "target": target, "why": f"what it leads to is more than {LIMIT_BYTES:,} bytes or {LIMIT_ENTRIES:,} entries, or the time was up", "copy": record}, True
+    free, inodes = free_room(os.path.dirname(path))
+    if (free is not None and free < 2 * size + ROOM) or (inodes is not None and inodes < count + SPARE):
+        os.unlink(path)
+        return {"removed": name, "target": target, "why": "too little room on the disk to copy what it leads to", "copy": record}, True
+    os.unlink(path)
+    spent += size
+    copied += count
+    try:
+        if os.path.isdir(resolved):
+            shutil.copytree(resolved, path, symlinks=True, ignore=special_files)
+        else:
+            shutil.copy2(resolved, path)
+    except Exception as exc:
+        try:
+            remove_path(path)
+        except Exception as again:
+            return {"failed": name, "why": f"copying failed ({exc.__class__.__name__}) and the copy could not be removed ({again.__class__.__name__})"}, True
+        return {"removed": name, "target": target, "why": f"copying what it leads to failed ({exc.__class__.__name__})"}, True
+    return {"copied": name, "target": target, "copy": record}, True
+
+
+def one_pass():
+    changed = False
+    for path, _level in entries_below(ROOT, DEPTH):
+        if time.time() > DEADLINE:
+            say(failed=".", why="the time was up")
+            return False
+        name = os.path.relpath(path, ROOT)
+        try:
+            mode = os.lstat(path).st_mode
+            if stat.S_ISLNK(mode):
+                said, did = fix_link(path, name)
+            elif stat.S_ISREG(mode) or stat.S_ISDIR(mode):
+                said, did = None, False
+            else:
+                os.unlink(path)
+                said, did = {"removed": name, "why": "not a file, a folder or a link"}, True
+        except Exception as exc:
+            said, did = (None if name in reported else {"failed": name, "why": f"{exc.__class__.__name__}: {exc}"}), False
+            reported.add(name)
+        if said:
+            say(**said)
+        changed = changed or did
+    return changed
+
+
+for _ in range(10):
+    if not one_pass():
+        break
+"""
+)
+
+
+def fix_links_as_user(end, notes, uid, gid):
+    """The link fixing as USER (LINK_FIXER), in a session of its own, for at most LINK_SECONDS (its
+    whole session killed at the time); what it did."""
+    done = {"rewritten": [], "copied": [], "removed": [], "failed": []}
+    seconds = max(5, min(LINK_SECONDS, time_left()))
+    command = [
+        "setpriv",
+        f"--reuid={uid}",
+        f"--regid={gid}",
+        "--clear-groups",
+        "--no-new-privs",
+        "--",
+        "env",
+        "-i",
+        "PATH=/usr/bin:/bin",
+        "LC_ALL=C.UTF-8",
+        PYTHON,
+        "-I",
+        "-",
+        TREE,
+        str(LINK_COPY_BYTES),
+        str(LINK_COPY_ENTRIES),
+        "none" if end is None else repr(end),
+        repr(SKEW_SECONDS),
+        str(LIMIT_DEPTH),
+        str(max(1, seconds - 5)),
+    ]
+    lines = []
+    try:
+        fixer = subprocess.Popen(
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            cwd="/",
+            start_new_session=True,
+        )
+    except (OSError, ValueError) as exc:
+        notes.add(f"the link fixing as {USER} did not start ({exc.__class__.__name__})")
+        return done
+    try:
+        out, err = fixer.communicate(LINK_FIXER.encode(), timeout=seconds)
+        lines = out.decode(errors="backslashreplace").splitlines()
+        if fixer.returncode:
+            tail = err.decode(errors="backslashreplace")[-400:]
+            notes.add(
+                f"the link fixing ended with {fixer.returncode}: {one_line(tail)}"
+            )
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(fixer.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        try:
+            out, _err = fixer.communicate(timeout=10)
+            lines = out.decode(errors="backslashreplace").splitlines()
+        except (subprocess.SubprocessError, OSError):
+            pass
+        notes.add(f"the link fixing as {USER} did not finish in {seconds:.0f} s")
+    except (OSError, subprocess.SubprocessError) as exc:
+        notes.add(f"the link fixing as {USER} failed ({exc.__class__.__name__})")
+    for line in lines[:100_000]:
+        try:
+            said = json.loads(line)
+        except ValueError:
+            continue
+        for kind in ("rewritten", "copied", "removed", "failed"):
+            if kind in said:
+                done[kind].append(said)
+                text = {
+                    "rewritten": f"{said.get('rewritten')} -> {said.get('now')} (was {said.get('target')})",
+                    "copied": f"{said.get('copied')}: a copy of {said.get('copy', {}).get('source')} "
+                    f"(was a link to {said.get('target')})",
+                    "removed": f"removed {said.get('removed')}"
+                    + (f" -> {said['target']}" if said.get("target") else "")
+                    + f": {said.get('why')}",
+                    "failed": f"could not fix {said.get('failed')}: {said.get('why')}",
+                }[kind]
+                notes.add(one_line(text), f"links and special files: {kind}")
+                break
+    return done
+
+
+def odd(name):
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        return True
+    return not name.isprintable()
+
+
+def measure(root_fd, notes, digests):
+    """Walk the tree as root: take out what a copy cannot carry, keep every link only as the
+    shortest relative path to a file or a folder of the tree, and list it; (catalogue, entries,
+    bytes, sha256 of the sorted listing). Raises Refuse past the limits."""
+    catalogue, kinds, links = {}, {}, []
+    totals = {"entries": 0, "bytes": 0}
+
+    def drop(fd, name, path, why, kind):
+        try:
+            info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            if stat.S_ISDIR(info.st_mode):
+                remove_in_time(fd, name)
+            else:
+                os.unlink(name, dir_fd=fd)
+            notes.add(f"removed {one_line(path)}: {why}", kind)
+        except OSError as exc:
+            raise Refuse(
+                f"{one_line(path)} could not be removed ({exc.__class__.__name__})"
+            ) from exc
+
+    def visit(fd, rel, depth):
+        in_time()
+        with os.scandir(fd) as listing:
+            names = [item.name for item in listing]
+        if totals["entries"] + len(names) > LIMIT_ENTRIES * 2:
+            raise Refuse(
+                f"it holds more than {LIMIT_ENTRIES:,} files, folders and links"
+            )
+        for name in sorted(names):
+            path = f"{rel}/{name}" if rel else name
+            info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            mode = info.st_mode
+            if not (stat.S_ISDIR(mode) or stat.S_ISREG(mode) or stat.S_ISLNK(mode)):
+                drop(
+                    fd,
+                    name,
+                    path,
+                    "not a file, a folder or a link",
+                    "special files removed",
+                )
+                continue
+            if odd(name):
+                drop(
+                    fd,
+                    name,
+                    path,
+                    "a name a copy might not carry as it is",
+                    "odd names removed",
+                )
+                continue
+            if len(path.encode("utf-8")) > LIMIT_PATH_BYTES:
+                drop(
+                    fd,
+                    name,
+                    path,
+                    f"its path is longer than {LIMIT_PATH_BYTES} bytes",
+                    "long paths removed",
+                )
+                continue
+            if stat.S_ISDIR(mode) and depth + 1 > LIMIT_DEPTH:
+                drop(
+                    fd,
+                    name,
+                    path,
+                    f"more than {LIMIT_DEPTH} folders deep",
+                    "deep folders removed",
+                )
+                continue
+            totals["entries"] += 1
+            if totals["entries"] > LIMIT_ENTRIES:
+                raise Refuse(
+                    f"it holds more than {LIMIT_ENTRIES:,} files, folders and links"
+                )
+            if stat.S_ISDIR(mode):
+                kinds[path] = "dir"
+                catalogue[path] = {"type": "dir"}
+                child = os.open(name, DIR_FLAGS, dir_fd=fd)
+                try:
+                    visit(child, path, depth + 1)
+                finally:
+                    os.close(child)
+            elif stat.S_ISLNK(mode):
+                kinds[path] = "link"
+                catalogue[path] = {
+                    "type": "link",
+                    "target": os.readlink(name, dir_fd=fd),
+                }
+                links.append(path)
+            else:
+                kinds[path] = "file"
+                totals["bytes"] += info.st_size
+                if totals["bytes"] > LIMIT_BYTES:
+                    raise Refuse(f"it holds more than {LIMIT_BYTES:,} bytes of files")
+                catalogue[path] = {
+                    "type": "file",
+                    "size": info.st_size,
+                    "sha256": digests.of(fd, name, info, budgeted=False),
+                    "mtime": info.st_mtime,
+                    "ctime": info.st_ctime,
+                }
+
+    visit(root_fd, "", 0)
+
+    def destination(path, target):
+        """The path in the tree of what the link at `path` names, read through folders of the tree
+        only (outside it, by name alone), when that is a file or a folder of the tree; else None."""
+        tree_parts = [part for part in TREE.split("/") if part]
+        parts = [part for part in target.split("/") if part not in ("", ".")]
+        current = [] if target.startswith("/") else tree_parts + path.split("/")[:-1]
+        depth = len(tree_parts)
+        for index, part in enumerate(parts):
+            if part == "..":
+                if current:
+                    current.pop()
+                continue
+            current.append(part)
+            if len(current) > depth and current[:depth] == tree_parts:
+                kind = kinds.get("/".join(current[depth:]))
+                if kind != "dir" and not (kind == "file" and index == len(parts) - 1):
+                    return None
+        if not target or current[:depth] != tree_parts or len(current) == depth:
+            return None
+        return "/".join(current[depth:])
+
+    for path in links:
+        in_time()
+        target = catalogue[path]["target"]
+        found = destination(path, target)
+        parent, _, name = path.rpartition("/")
+        opened = open_parent(root_fd, path, 0, 0)
+        if opened is None:
+            raise Refuse(f"the folder of {one_line(path)} could not be opened")
+        fd, name = opened
+        try:
+            if found is not None:
+                wanted = os.path.relpath(f"/{found}", f"/{parent}" if parent else "/")
+                if wanted == target:
+                    continue
+                os.unlink(name, dir_fd=fd)
+                os.symlink(wanted, name, dir_fd=fd)
+                catalogue[path]["target"] = wanted
+                notes.add(
+                    f"{one_line(path)} -> {one_line(wanted)} (was {one_line(target)})",
+                    "links rewritten",
+                )
+                continue
+            os.unlink(name, dir_fd=fd)
+        finally:
+            os.close(fd)
+        del catalogue[path]
+        totals["entries"] -= 1
+        notes.add(
+            f"removed {one_line(path)} -> {one_line(target)}: it does not lead to a file or a folder of the tree",
+            "links removed",
+        )
+    lines = []
+    for path in sorted(catalogue, key=lambda p: p.encode("utf-8")):
+        item = catalogue[path]
+        if item["type"] == "dir":
+            lines.append(f"d\t{path}")
+        elif item["type"] == "link":
+            lines.append(f"l\t{path}\t{item['target']}")
+        else:
+            lines.append(f"f\t{path}\t{item['size']}\t{item['sha256']}")
+    listing_sha = hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+    return catalogue, len(lines), totals["bytes"], listing_sha
+
+
+def free_bytes(path):
+    try:
+        found = os.statvfs(path)
+        return found.f_bavail * found.f_frsize
+    except OSError:
+        return None
+
+
+def clear_spare(uid):
+    """Remove what `uid` left at the top of the spare folders; how many entries went."""
+    count = 0
+    for folder in SPARE_DIRS:
+        try:
+            top = os.open(folder, DIR_FLAGS)
+        except OSError:
+            continue
+        try:
+            with os.scandir(top) as listing:
+                entries = list(listing)
+            for entry in entries:
+                in_time()
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                    if info.st_uid != uid:
+                        continue
+                    if stat.S_ISDIR(info.st_mode):
+                        remove_in_time(top, entry.name)
+                    else:
+                        os.unlink(entry.name, dir_fd=top)
+                    count += 1
+                except OSError:
+                    continue
+        finally:
+            os.close(top)
+    return count
+
+
+def empty_in_place(path):
+    """Remove everything in the folder `path`, never through a link and without recursion
+    (remove_tree), by EMPTY_SECONDS after this step began; TimeoutError past that."""
+    by = STARTED + EMPTY_SECONDS
+    fd = os.open(path, DIR_FLAGS)
+    try:
+        with os.scandir(fd) as listing:
+            names = []
+            for item in listing:
+                try:
+                    names.append((item.name, item.is_dir(follow_symlinks=False)))
+                except OSError:
+                    names.append((item.name, False))
+        for name, folder in names:
+            if time.time() > by:
+                raise TimeoutError("the refused tree was not emptied in time")
+            if folder:
+                remove_tree(fd, name, by)  # noqa: F821 - defined by exec(REMOVER)
+                continue
+            try:
+                os.unlink(name, dir_fd=fd)
+            except FileNotFoundError:
+                pass
+            except IsADirectoryError:
+                remove_tree(fd, name, by)  # noqa: F821 - defined by exec(REMOVER)
+    finally:
+        os.close(fd)
+
+
+def set_aside(path):
+    """Move the tree out of the way and put an empty folder, owned as it was, under its name; where
+    the folder cannot be renamed, empty it in place. Says which."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        info = None
+    if info is not None:
+        try:
+            os.rename(
+                path,
+                os.path.join(
+                    os.path.dirname(path), f".fsmaint-refused.{os.urandom(6).hex()}"
+                ),
+            )
+        except OSError:
+            if not stat.S_ISDIR(info.st_mode):
+                raise
+            empty_in_place(path)
+            return "emptied in place"
+    os.mkdir(path, 0o755)
+    if info is not None and stat.S_ISDIR(info.st_mode):
+        os.chown(path, info.st_uid, info.st_gid)
+    else:
+        try:
+            entry = pwd.getpwnam(USER)
+            os.chown(path, entry.pw_uid, entry.pw_gid)
+        except (KeyError, OSError):
+            pass
+
+
+def signed_mark(key, lines, payload):
+    digest = hashlib.sha256(payload).hexdigest()
+    body = "\n".join(lines) + "\n" + digest
+    signature = hmac.new(key, body.encode("ascii"), hashlib.sha256).hexdigest()
+    return ("\n".join(lines + [f"sig {digest} {signature}"]) + "\n").encode("ascii")
+
+
+def make_room(name, size):
+    """STATE/name of `size` bytes, allocated now (zeros where allocation is not supported); its
+    path, or None."""
+    path = os.path.join(STATE, name)
+    try:
+        handle = os.open(
+            path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600
+        )
+    except OSError:
+        return None
+    try:
+        try:
+            os.posix_fallocate(handle, 0, size)
+        except (OSError, AttributeError):
+            block, done = b"\0" * (1 << 20), 0
+            while done < size:
+                done += os.write(handle, block[: size - done])
+        return path
+    except OSError:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        return None
+    finally:
+        os.close(handle)
+
+
+def publish(name, data, room=None):
+    """Put `data` under OUT/name: written into `room` (made in advance, so no new blocks are needed)
+    or made whole beside it, then renamed into place."""
+    if room is not None:
+        try:
+            if os.path.getsize(room) >= len(data):
+                handle = os.open(room, os.O_WRONLY | os.O_NOFOLLOW)
+                try:
+                    view, offset = memoryview(data), 0
+                    while offset < len(data):
+                        offset += os.pwrite(handle, view[offset:], offset)
+                    os.ftruncate(handle, len(data))
+                finally:
+                    os.close(handle)
+                os.replace(room, os.path.join(OUT, name))
+                return
+        except OSError:
+            pass
+    made = os.path.join(OUT, f".{name}.{os.urandom(6).hex()}")
+    handle = os.open(made, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(handle, "wb") as out:
+        out.write(data)
+    os.replace(made, os.path.join(OUT, name))
+
+
+def capped(items):
+    """(the first RECORD_LIST items, how many there are, the sha256 of the whole list as JSON
+    lines)."""
+    whole = hashlib.sha256()
+    for item in items:
+        whole.update(
+            json.dumps(item, sort_keys=True, ensure_ascii=True).encode() + b"\n"
+        )
+    return items[:RECORD_LIST], len(items), whole.hexdigest()
+
+
+def by_action(late):
+    counts = {}
+    for item in late:
+        action = str(item.get("action") or "")
+        kind = (
+            "removed"
+            if action.startswith("removed")
+            else f"put back ({item.get('from')})"
+            if action.startswith("put back")
+            else "other"
+        )
+        counts[kind] = counts.get(kind, 0) + 1
+        for flag in ("stale", "kept_times"):
+            if item.get(flag):
+                counts[flag] = counts.get(flag, 0) + 1
+    return counts
+
+
+def main():
+    say({"stage": "started", "started_at": STARTED})
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    os.chmod(STATE, 0o700)
+    notes = Notes()
+    netcheck = load_netcheck()
+    oom = netcheck.set_oom(-1000)
+    try:
+        entry = pwd.getpwnam(USER)
+        uid, gid = entry.pw_uid, entry.pw_gid
+    except KeyError:
+        uid = gid = None
+    status = read_json("netcheck.json")
+    exclude = set()
+    if isinstance(status, dict) and ours(
+        status.get("helper_pid"), status.get("helper_start_ticks")
+    ):
+        exclude.add(status["helper_pid"])  # the net check's own helper (euid USER)
+    signaller = netcheck.Signaller(uid, gid) if uid is not None else None
+    if signaller is not None:
+        exclude |= set(signaller.pids)
+    # 1. Processes
+    stop_passes = still_running = kill_passes = left = None
+    processes = {}
+    if uid is not None:
+        stop_passes, still_running = netcheck.stop_processes(
+            uid, gid, signaller=signaller, exclude=exclude
+        )
+        processes = list_processes(netcheck, uid, "procs.json", exclude)
+        kill_passes, left = netcheck.kill_processes(
+            uid, gid, signaller=signaller, exclude=exclude
+        )
+    ended = time.time()
+    logs_artifacts = move_logs_artifacts()
+    say({"stage": "processes ended", "started_at": STARTED, "processes_left": left})
+    # 2. The end
+    status = read_json("netcheck.json") or status
+    probe = net_probe(status)
+    write_json("netprobe.json", probe)
+    settle = settle_netcheck(ended, status)
+    try:
+        os.unlink(os.path.join(STATE, "room"))
+    except OSError:
+        pass
+    try:
+        state_fd = os.open(STATE, DIR_FLAGS)
+        try:
+            remove_tree(state_fd, "inodes", DEADLINE)  # noqa: F821 - defined by exec(REMOVER)
+        finally:
+            os.close(state_fd)
+    except (OSError, TimeoutError):
+        pass
+    record_room = make_room(".record.room", LIMIT_RECORD_BYTES)
+    mark_room = make_room(".mark.room", MARK_ROOM_BYTES)
+    try:
+        with open(os.path.join(STATE, "work-started")) as handle:
+            work_started = float(handle.read().split()[0])
+    except (OSError, ValueError, IndexError):
+        work_started = None
+    records = {
+        "netcheck": read_json("netcheck.json"),
+        "netcheck_open": read_json("netcheck-open.json"),
+        "settle": settle,
+        "probe": probe,
+        "sessions": read_json("sessions.json"),
+        "processes": processes,
+        "work_started": work_started,
+    }
+    tree_record = read_json("tree.json")
+    tree_look = read_json("tree-look.json")
+    shipped = netcheck.load_shipped(SHIPPED_JSON)
+    digests = Digests(LIMIT_BYTES)  # the content check; measure reuses what it read
+    late_digests = Digests(LATE_HASH_BYTES, digests.cache)
+    refused, known, end_details = None, [], {}
+    catalogue, builds, late, restored, fixed = {}, [], [], {}, {}
+    listing = ("refused", 0, 0, None)
+    unchecked = None
+    left_after_links = None
+    new_dirs_removed = []
+    try:
+        top_info = os.lstat(TREE)
+    except OSError:
+        top_info = None
+    if top_info is None:
+        refused = "nothing stood under the tree's name"
+    elif not stat.S_ISDIR(top_info.st_mode):
+        refused = (
+            "a link or something else that is not a folder stood under the tree's name"
+        )
+    root_fd = None
+    try:
+        if refused is None:
+            root_fd = os.open(TREE, DIR_FLAGS)
+            # 3. Late entries: every entry as it stands, before anything here touches the tree
+            before, builds = walk(root_fd, LIMIT_ENTRIES * 2, LIMIT_DEPTH)
+            root_times = top_info.st_ctime
+            known, end_details, refused = end_of_work(
+                records, [changed_at(e) for e in before.values()] + [root_times]
+            )
+            if refused is None and known:
+                end = known[0][0]
+                cutoff = end - SKEW_SECONDS
+                plan, late, new_dirs, recent = plan_late(
+                    before, end, cutoff, tree_record, shipped
+                )
+                if not recent:
+                    notes.add(
+                        "the net check had not read the tree close to the end: late entries "
+                        "without a copy are put back as shipped or removed"
+                    )
+                late_bytes = sum(i["size"] for i in late if i["type"] == "file")
+                if late_bytes > LIMIT_BYTES:
+                    raise Refuse(
+                        f"its files changed after the end hold more than {LIMIT_BYTES:,} bytes"
+                    )
+                late_paths = {item["path"] for item in late}
+                if left == 0:
+                    more, more_late, unchecked = kept_times(
+                        before,
+                        late_paths,
+                        tree_record,
+                        shipped,
+                        end,
+                        cutoff,
+                        root_fd,
+                        digests,
+                    )
+                    plan += more
+                    late += more_late
+                removed = {p for a, p, _s, _w in plan if a == "remove"}
+                present = {
+                    path: entry["type"]
+                    for path, entry in before.items()
+                    if path not in removed
+                }
+
+                def times_of(path):
+                    if not path:
+                        return root_times
+                    found = before.get(path)
+                    return changed_at(found) if found else None
+
+                missing = plan_missing(
+                    present, end, cutoff, tree_record, shipped, times_of, recent
+                )
+                late += [
+                    {
+                        "path": path,
+                        "type": "gone",
+                        "action": f"put back: {why}",
+                        "from": source[0],
+                    }
+                    for _a, path, source, why in missing
+                ]
+                plan += missing
+                # what each late file held, before it is put back or removed
+                for item in late:
+                    if item.get("type") == "file" and "sha256" not in item:
+                        in_time()
+                        item["sha256"] = hash_entry(root_fd, item["path"], late_digests)
+                        if item["sha256"] is None:
+                            item["not_hashed"] = item["size"]
+                restored = apply_plan(root_fd, plan, uid or 0, gid or 0, notes)
+                for path in remove_empty(root_fd, new_dirs):
+                    new_dirs_removed.append(path)
+                    late.append(
+                        {
+                            "path": path,
+                            "type": "dir",
+                            "action": "removed: a folder made after the end, left empty",
+                        }
+                    )
+            # 4. Copyable: build folders, then links and special files as USER, then as root
+            for path in builds:
+                in_time()
+                if remove_entry(root_fd, path):
+                    notes.add(
+                        f"removed {one_line(path)}: a build folder",
+                        "build folders removed",
+                    )
+            say({"stage": "late changes handled", "started_at": STARTED})
+            if refused is None:
+                if left == 0 and uid is not None:
+                    fixed = fix_links_as_user(
+                        known[0][0] if known else None, notes, uid, gid
+                    )
+                    _passes, left_after_links = netcheck.kill_processes(
+                        uid, gid, signaller=signaller, exclude=exclude
+                    )
+                else:
+                    notes.add(
+                        f"processes of {USER} were left alive, so links leaving the tree are removed, not copied"
+                    )
+                catalogue, entries, size, listing_sha = measure(root_fd, notes, digests)
+                need = size + 4096 * (entries + 2) + PACK_MARGIN_BYTES
+                room = free_bytes("/tmp")
+                if room is not None and room < need and uid is not None:
+                    gone = clear_spare(uid)
+                    if gone:
+                        notes.add(
+                            f"removed {gone} entries {USER} left in {' '.join(SPARE_DIRS)}, to make room to pack the tree"
+                        )
+                    room = free_bytes("/tmp")
+                if room is not None and room < need:
+                    raise Refuse(
+                        f"there is no room to pack it ({room:,} bytes free in /tmp, {need:,} needed)"
+                    )
+                listing = ("listed", entries, size, listing_sha)
+    except Refuse as refusal:
+        refused = str(refusal)
+    except (OSError, RecursionError, ValueError, MemoryError, TimeoutError) as exc:
+        refused = f"it could not be measured ({exc.__class__.__name__}: {one_line(exc)[:200]})"
+    finally:
+        if root_fd is not None:
+            os.close(root_fd)
+    if refused is not None:
+        listing = ("refused", 0, 0, None)
+        catalogue = {}
+        try:
+            if set_aside(TREE) == "emptied in place":
+                notes.add("the refused tree could not be moved aside, so it was emptied in place")
+        except OSError as exc:
+            notes.add(
+                f"the refused tree could not be moved aside or emptied ({exc.__class__.__name__})"
+            )
+    if signaller is not None:
+        signaller.close()
+    head = (
+        f"listed {listing[1]} {listing[2]} {listing[3]}"
+        if listing[0] == "listed"
+        else "refused"
+    )
+    netcheck_status = records["netcheck"]
+    if isinstance(netcheck_status, dict):
+        netcheck_status = dict(
+            netcheck_status,
+            openings=(netcheck_status.get("openings") or [])[-8:],
+            open_runs=(netcheck_status.get("open_runs") or [])[:8],
+        )
+    sessions = records["sessions"] if isinstance(records["sessions"], dict) else {}
+    end_bound = known[0][0] if known else None
+    tree_summary = None
+    if isinstance(tree_record, dict):
+        tree_summary = {
+            key: tree_record.get(key)
+            for key in (
+                "began",
+                "looks",
+                "last_look",
+                "baseline",
+                "untracked",
+                "skipped_writes",
+                "copying",
+                "store_bytes",
+                "objects",
+                "limits",
+            )
+        }
+        tree_summary["notes"] = (tree_record.get("notes") or [])[:40]
+        tree_summary["tracked"] = len(tree_record.get("tracked") or {})
+        tree_summary["last_look_file"] = (tree_look or {}).get("last_look")
+    late_shown, late_count, late_sha = capped(late)
+    put_list = sorted([path, what] for path, what in restored.items())
+    put_shown, put_count, put_sha = capped(put_list)
+    links_shown = {key: value[:RECORD_LIST] for key, value in fixed.items()}
+
+    def build(level):
+        """The record; `level` 0 with the listing, 1 without it, 2 without per-entry lists, 3 the
+        head and the end only."""
+        record = {
+            "version": 2,
+            "listed": head,
+            "state": head.split()[0],
+            "refused": refused,
+            "entries": listing[1],
+            "bytes": listing[2],
+            "listing_sha256": listing[3],
+            "limits": {
+                "entries": LIMIT_ENTRIES,
+                "bytes": LIMIT_BYTES,
+                "depth": LIMIT_DEPTH,
+                "path_bytes": LIMIT_PATH_BYTES,
+                "record_bytes": LIMIT_RECORD_BYTES,
+                "record_list": RECORD_LIST,
+            },
+            "end_bound": end_bound,
+            "end_from": known[0][1] if known else None,
+            "end_note": end_details.get("end_note"),
+            "work_started": work_started,
+            "sweep_started_at": STARTED,
+            "kill_ended_at": ended,
+            "late_count": late_count,
+            "late_by_action": by_action(late),
+            "late_sha256": late_sha,
+            "put_back_count": put_count,
+            "put_back_sha256": put_sha,
+            "processes_left": left,
+            "processes_left_after_links": left_after_links,
+            "process_count": processes.get("process_count"),
+        }
+        if level >= 3:
+            return json.dumps(record, separators=(",", ":"), ensure_ascii=True).encode()
+        record.update(
+            end_bounds=end_details.get("end_bounds"),
+            end_notes=end_details.get("notes"),
+            netcheck_running=end_details.get("netcheck_running"),
+            skew_seconds=SKEW_SECONDS,
+            egress_during_work=egress_during_work(
+                records["netcheck"], sessions, work_started, end_bound
+            ),
+            content_unchecked=unchecked,
+            new_folders_removed=len(new_dirs_removed),
+            changes=notes.counts,
+            sessions_alive_at_start=processes.get("sessions_alive"),
+            stop_passes=stop_passes,
+            still_running_after_stop=still_running,
+            kill_passes=kill_passes,
+            signalling=signaller.calls if signaller is not None else None,
+            oom_score_adj=oom,
+            logs_artifacts=logs_artifacts,
+            net_probe=probe,
+            netcheck=netcheck_status,
+            netcheck_open=records["netcheck_open"],
+            netcheck_settle=settle,
+            sessions={
+                key: sessions.get(key)
+                for key in (
+                    "available",
+                    "last_scan",
+                    "sessions",
+                    "first_process",
+                    "user_processes_max",
+                    "nproc_cap",
+                    "nproc_cap_failures",
+                    "oom_score_failures",
+                )
+            },
+            tree_watch=tree_summary,
+        )
+        if level <= 1:
+            record.update(
+                late=late_shown,
+                put_back=dict(put_shown),
+                build_folders=builds[:RECORD_LIST],
+                links=links_shown,
+                notes=(notes.lines + notes.summary())[:2000],
+                processes=processes.get("processes", [])[:RECORD_LIST],
+            )
+        else:
+            record.update(
+                links={key: len(value) for key, value in fixed.items()},
+                notes=(notes.lines + notes.summary())[:40],
+            )
+        if level == 0:
+            record["listing"] = {
+                path: {
+                    k: v
+                    for k, v in item.items()
+                    if k in ("type", "size", "sha256", "target", "mtime", "ctime")
+                }
+                for path, item in catalogue.items()
+            }
+        return json.dumps(record, separators=(",", ":"), ensure_ascii=True).encode()
+
+    for level in range(4):
+        payload = build(level)
+        if len(payload) <= LIMIT_RECORD_BYTES:
+            break
+    lines = [head]
+    for note in (
+        ([f"{refused}: it was not copied"] if refused else [])
+        + end_details.get("notes", [])
+        + notes.lines
+        + notes.summary()
+    )[:MARK_NOTES]:
+        text = one_line(note)
+        lines.append(
+            text if len(text) <= NOTE_CHARS else text[: NOTE_CHARS - 4] + " ..."
+        )
+    try:
+        with open(KEY, "rb") as handle:
+            key = handle.read().strip()
+    except OSError:
+        key = b""
+    if time.time() > STARTED + LAST_SECONDS:
+        return 1
+    publish("record.json", payload, record_room)
+    publish("mark", signed_mark(key, lines, payload), mark_room)
+    for room in (record_room, mark_room):
+        if room is not None:
+            try:
+                os.unlink(room)
+            except OSError:
+                pass
+    say(
+        {
+            "stage": "done",
+            "mark": head[:200],
+            "processes_left": left,
+            "finished_at": time.time(),
+        }
+    )
+    for line in lines[:50]:
+        print(line, flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (
+        Exception
+    ) as exc:  # said in the progress file, then raised so it shows in the log
+        say(
+            {
+                "stage": "failed",
+                "started_at": STARTED,
+                "error": f"{exc.__class__.__name__}: {exc}"[:300],
+            }
+        )
+        raise
