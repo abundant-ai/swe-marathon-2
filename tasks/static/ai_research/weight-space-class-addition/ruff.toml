@@ -1,0 +1,5 @@
+# The grader and the schema checker are WeightBench's published files with the changes this task needs
+# (five files, per-increment scoring). They keep their published style and are not reformatted or linted here.
+line-length = 120
+force-exclude = true
+extend-exclude = ["tests/grade.py", "tests/check_submission.py", "environment/check_submission.py"]

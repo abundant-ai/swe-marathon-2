@@ -1,13 +1,17 @@
-"""Author-side checks of the protocol, the learners and the grader.
+"""Author-side checks of the inputs, the checker, the grader and the reference solution.
 
-Need torch and numpy; the end-to-end tests also need the data built by
-scripts/build_assets.py and are skipped without it. Run from the repository root:
+Need numpy and safetensors; the solution test also needs torch. Tests that read the generated data
+(environment/data, tests/private) are skipped when scripts/build_assets.py has not been run. From the
+repository root:
 
     python -m pytest tasks/static/ai_research/weight-space-class-addition/checks
 """
 
 import importlib.util
 import json
+import os
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -15,146 +19,152 @@ from types import ModuleType
 import pytest
 
 TASK = Path(__file__).resolve().parents[1]
-APP = TASK / "environment" / "app"
-DATA = TASK / "environment" / "data" / "cifar10_train.npz"
+INPUTS = TASK / "environment" / "inputs"
+DATA = TASK / "environment" / "data"
+PRIVATE = TASK / "tests" / "private"
+CLASSES = ["airplane", "automobile", "bird", "cat", "deer", "dog", "frog", "horse", "ship", "truck"]
 
 
-def load(name: str, path: Path) -> ModuleType:
-    """Import a file as a module under a private name."""
-    spec = importlib.util.spec_from_file_location(name, path)
+def load_grader(submission: Path, logs: Path) -> ModuleType:
+    """Import tests/grade.py with its paths pointed at this checkout and a temporary submission."""
+    sys.path.insert(0, str(TASK / "tests"))
+    spec = importlib.util.spec_from_file_location("wsca_grade", TASK / "tests" / "grade.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    module.SUBMISSION, module.SPEC, module.PRIVATE, module.LOGS = (
+        submission,
+        TASK / "tests" / "spec.json",
+        PRIVATE,
+        logs,
+    )
     return module
 
 
-def test_protocol_copies_match() -> None:
-    """The verifier runs the same protocol file the candidate is given."""
-    assert (APP / "protocol.py").read_bytes() == (
-        TASK / "tests" / "protocol.py"
-    ).read_bytes()
+def test_copies_match() -> None:
+    """The sandbox and the verifier hold the same checker and the same spec."""
+    for name in ("check_submission.py", "spec.json"):
+        sandbox = TASK / "environment" / name if name.endswith(".py") else INPUTS / name
+        assert sandbox.read_bytes() == (TASK / "tests" / name).read_bytes(), name
 
 
-def test_instruction_states_the_protocol_constants() -> None:
-    """Numbers in the instruction agree with protocol.py, the base learner and the grader."""
-    pytest.importorskip("torch")
-    sys.path.insert(0, str(APP))
-    protocol = load("wsca_protocol", APP / "protocol.py")
-    base = load("wsca_base", APP / "base_learner.py")
+def test_order_agrees_everywhere() -> None:
+    """The class order of the grader, the spec and the instruction's table is one order."""
+    grade = (TASK / "tests" / "grade.py").read_text()
+    spec = json.loads((INPUTS / "spec.json").read_text())
+    order = [int(c) for entry in spec["increments"] for c in entry["new_classes"]]
+    assert f"ORDER = {tuple(order)}" in grade
+    assert sorted(order) == list(range(10)) and spec["classes"] == CLASSES
     text = (TASK / "instruction.md").read_text()
-    verify = (TASK / "tests" / "verify.py").read_text()
-    assert (protocol.INCREMENTS, protocol.CLASSES_PER_INCREMENT) == (5, 2)
-    assert (protocol.EPOCHS, protocol.BATCH, protocol.VALIDATION_PER_CLASS) == (
-        200,
-        90,
-        500,
-    )
-    assert (
-        "200 epochs" in text
-        and "mini-batches of 90" in text
-        and "500 images per class" in text
-    )
-    assert base.LR == 0.03 and "starts at 0.03" in text
-    assert "INCREMENT_TIMEOUT_SEC = 1500" in verify and "within 25 minutes" in text
-    assert "MAX_LEARNER_BYTES = 1_000_000" in verify and "1,000,000 bytes" in text
-    assert "SEEDS = (101, 102, 103)" in verify and "three class orders" in text
-    assert "reward = clip((A - S) / (C - S), 0, 1)" in text
+    for entry in spec["increments"]:
+        names = ", ".join(entry["new_classes"].values())
+        k = entry["increment"]
+        assert f"| {k} | {names} | {2 * k} | `model_{k}.safetensors` |" in text
+        assert entry["seen_classes"] == sorted(order[: 2 * k])
+
+
+def test_instruction_states_the_grader_constants() -> None:
+    """The two anchors, the time limit and the size cap in the instruction are the ones in force."""
+    grade = load_grader(Path("/nonexistent"), Path("/nonexistent"))
+    text = (TASK / "instruction.md").read_text()
+    toml = (TASK / "task.toml").read_text()
+    assert 0.0 < grade.BASELINE < grade.TOP < 1.0
+    assert f"reward = clip((metric - {grade.BASELINE}) / ({grade.TOP} - {grade.BASELINE}), 0, 1)" in text
+    assert "timeout_sec = 7200" in toml and "7200 seconds" in text
+    assert "at most 64 MB" in text and "64_000_000" in (TASK / "tests" / "check_submission.py").read_text()
+    assert "@" not in text
 
 
 def test_dockerfiles_do_not_copy_author_material() -> None:
     """Neither image copies checks, scripts, the solution, the README or experiments."""
     for name in ("environment/Dockerfile", "tests/Dockerfile"):
         text = (TASK / name).read_text()
-        for banned in (
-            "checks",
-            "scripts",
-            "solution",
-            "README",
-            "experiment",
-            "common",
-        ):
+        for banned in ("checks", "scripts", "solution", "README", "experiment", "common"):
             assert banned not in text, (name, banned)
-    agent = (TASK / "environment" / "Dockerfile").read_text()
-    assert "cifar10_test" not in agent and "reference" not in agent
+    assert "private" not in (TASK / "environment" / "Dockerfile").read_text()
+    assert not list(INPUTS.glob("*test*")) and not list(DATA.glob("*test*"))
 
 
-def test_reward_formula_and_reference_guards(tmp_path: Path) -> None:
-    """Scratch level scores 0, the reference level 1; unusable anchors are grader faults."""
-    pytest.importorskip("torch")
-    import os
+def test_start_weights_are_valid_and_untrained() -> None:
+    """The starting file passes the schema check and is not a trained network."""
+    pytest.importorskip("safetensors")
+    sys.path.insert(0, str(TASK / "tests"))
+    from check_submission import check
 
-    os.environ["WSCA_PROTOCOL_DIR"] = str(APP)
-    verify = load("wsca_verify", TASK / "tests" / "verify.py")
-    assert verify.reward_from(0.50, 0.50, 0.60) == 0.0
-    assert verify.reward_from(0.45, 0.50, 0.60) == 0.0
-    assert verify.reward_from(0.55, 0.50, 0.60) == pytest.approx(0.5)
-    assert verify.reward_from(0.70, 0.50, 0.60) == 1.0
-    ref = tmp_path / "reference.json"
-    rows = {"101": [0.5] * 5}
-    ref.write_text(
-        json.dumps({"epochs": 200, "scratch": rows, "continual_backprop": rows})
-    )
-    with pytest.raises(verify.EvaluationError):
-        verify.read_reference(ref, (101,), 200)
-    better = {"101": [0.6] * 5}
-    ref.write_text(
-        json.dumps({"epochs": 200, "scratch": rows, "continual_backprop": better})
-    )
-    assert verify.read_reference(ref, (101,), 200) == pytest.approx((0.5, 0.6))
-    with pytest.raises(verify.EvaluationError):
-        verify.read_reference(ref, (101,), 100)
-    with pytest.raises(verify.EvaluationError):
-        verify.read_reference(ref, (999,), 200)
-    with pytest.raises(verify.EvaluationError):
-        verify.read_reference(tmp_path / "absent.json", (101,), 200)
+    assert check(INPUTS / "start.safetensors", INPUTS / "spec.json")["valid"]
 
 
-def test_validation_split_does_not_depend_on_other_classes(tmp_path: Path) -> None:
-    """A file holding only some classes gives those classes the same split as the full file."""
+def test_increment_files_hold_exactly_their_two_classes() -> None:
+    """Each increment file has all 5,000 training images of each arriving class and no other."""
     np = pytest.importorskip("numpy")
-    torch = pytest.importorskip("torch")
-    protocol = load("wsca_protocol2", APP / "protocol.py")
-    protocol.VALIDATION_PER_CLASS = 5
-    rng = np.random.default_rng(0)
-    images = rng.integers(0, 255, (200, 32, 32, 3), dtype=np.uint8)
-    labels = np.repeat(np.arange(10), 20)
-    full, part = tmp_path / "full.npz", tmp_path / "part.npz"
-    np.savez(full, images=images, labels=labels)
-    keep = np.isin(labels, [3, 7])
-    np.savez(part, images=images[keep], labels=labels[keep])
-    a, b = (
-        protocol.load_split(str(full), 9, "cpu"),
-        protocol.load_split(str(part), 9, "cpu"),
-    )
-    sel = torch.isin(a["val_y"], torch.tensor([3, 7]))
-    assert torch.equal(a["val_x"][sel], b["val_x"]) and torch.equal(
-        a["val_y"][sel], b["val_y"]
-    )
-
-
-@pytest.mark.parametrize(
-    "learner",
-    [
-        "environment/app/base_learner.py",
-        "solution/learner.py",
-        "scripts/reference_learners/scratch_learner.py",
-    ],
-)
-def test_learners_run_through_the_protocol(learner: str, tmp_path: Path) -> None:
-    """Each shipped learner completes two increments of one epoch and saves loadable weights."""
-    torch = pytest.importorskip("torch")
-    np = pytest.importorskip("numpy")
-    if not DATA.exists():
+    if not DATA.exists() or not list(DATA.glob("increment_*.npz")):
         pytest.skip("environment/data is generated by scripts/build_assets.py")
-    sys.path.insert(0, str(APP))
-    protocol = load("wsca_protocol3", APP / "protocol.py")
-    protocol.VALIDATION_PER_CLASS = 50
-    d = np.load(DATA)
-    small = tmp_path / "small.npz"
-    np.savez(small, images=d["images"][::10], labels=d["labels"][::10])
-    for k in (1, 2):
-        row = protocol.run_increment(
-            str(TASK / learner), 5, tmp_path / "run", k, 1, str(small), "cpu"
-        )
-        assert 0.0 <= row["validation_accuracy"] <= 1.0
-        state = torch.load(tmp_path / "run" / f"increment_{k}.pt", weights_only=True)
-        protocol.Net().load_state_dict(state, strict=True)
+    spec = json.loads((INPUTS / "spec.json").read_text())
+    for entry in spec["increments"]:
+        d = np.load(DATA / f"increment_{entry['increment']}.npz")
+        assert d["images"].shape == (10000, 3, 32, 32) and d["images"].dtype == np.uint8
+        counts = np.bincount(d["labels"], minlength=10)
+        new = [int(c) for c in entry["new_classes"]]
+        assert counts[new].tolist() == [5000, 5000] and counts.sum() == 10000
+
+
+def test_grader_scores_per_increment_and_tolerates_missing_files(tmp_path: Path) -> None:
+    """Untrained files score near chance per increment; a missing or broken file costs only its increment."""
+    pytest.importorskip("safetensors")
+    if not (PRIVATE / "test-images.u8").exists():
+        pytest.skip("tests/private is generated by scripts/build_assets.py")
+    sub, logs = tmp_path / "sub", tmp_path / "logs"
+    sub.mkdir()
+    for k in (1, 2, 3):
+        shutil.copy2(INPUTS / "start.safetensors", sub / f"model_{k}.safetensors")
+    (sub / "model_4.safetensors").write_bytes(b"not a safetensors file")
+    grade = load_grader(sub, logs)
+    grade.main()
+    details = json.loads((logs / "reward-details.json").read_text())
+    rows = details["increments"]
+    assert [r["status"] for r in rows] == ["scored"] * 3 + ["submission_failed"] * 2
+    assert [r["images"] for r in rows[:3]] == [2000, 4000, 6000]
+    assert rows[3]["accuracy"] == 0.0 and rows[4]["accuracy"] == 0.0
+    assert all(0.0 <= r["accuracy"] <= 1.5 / (2 * r["increment"]) + 0.2 for r in rows[:3])
+    assert details["metric"] == pytest.approx(sum(r["accuracy"] for r in rows) / 5, abs=1e-9)
+    reward = json.loads((logs / "reward.json").read_text())["reward"]
+    expected = min(1.0, max(0.0, (details["metric"] - grade.BASELINE) / (grade.TOP - grade.BASELINE)))
+    assert reward == pytest.approx(expected, abs=1e-9)
+
+
+def test_grader_raises_on_altered_private_data(tmp_path: Path) -> None:
+    """A test file that does not match its pinned hash is a grader fault, not a zero."""
+    pytest.importorskip("safetensors")
+    if not (PRIVATE / "test-images.u8").exists():
+        pytest.skip("tests/private is generated by scripts/build_assets.py")
+    grade = load_grader(tmp_path, tmp_path / "logs")
+    fake = tmp_path / "private"
+    fake.mkdir()
+    (fake / "test-images.u8").write_bytes(b"0" * 100)
+    shutil.copy2(PRIVATE / "test-labels.u8", fake / "test-labels.u8")
+    grade.PRIVATE = fake
+    with pytest.raises(RuntimeError):
+        grade.main()
+    assert not (tmp_path / "logs" / "reward.json").exists()
+
+
+def test_reference_solution_runs_and_reads_one_increment_at_a_time(tmp_path: Path) -> None:
+    """solve.py writes five valid files from a subset, and still does when later files are absent."""
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("torch")
+    if not DATA.exists() or not list(DATA.glob("increment_*.npz")):
+        pytest.skip("environment/data is generated by scripts/build_assets.py")
+    inputs, out = tmp_path / "inputs", tmp_path / "out"
+    inputs.mkdir()
+    for name in ("spec.json", "start.safetensors"):
+        shutil.copy2(INPUTS / name, inputs / name)
+    for k in range(1, 6):
+        d = np.load(DATA / f"increment_{k}.npz")
+        np.savez(inputs / f"increment_{k}.npz", images=d["images"][::50], labels=d["labels"][::50])
+    env = dict(os.environ, EPOCHS="1", OMP_NUM_THREADS="1")
+    subprocess.run([sys.executable, str(TASK / "solution" / "solve.py"), str(inputs), str(out)], check=True, env=env)
+    sys.path.insert(0, str(TASK / "tests"))
+    from check_submission import check
+
+    assert all(check(out / f"model_{k}.safetensors", INPUTS / "spec.json")["valid"] for k in range(1, 6))
+    source = (TASK / "solution" / "solve.py").read_text()
+    assert source.count("np.load(") == 1 and 'f"increment_{k}.npz"' in source

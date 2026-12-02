@@ -3,41 +3,37 @@ artifacts = ["/app/submission"]
 
 [task]
 name = "abundant/swe-m2_ai-research_weight-space-class-addition"
-description = "Write a learner that keeps learning: class-incremental CIFAR-10 on a small CNN, scored against retraining from scratch and continual backpropagation."
+description = "Teach a small CNN the ten CIFAR-10 classes two at a time from random weights; each increment's weight file may use only the previous file and the two new classes' images."
 authors = [{ name = "QingyuanWuNothing", email = "qingyuanwu4work@gmail.com" }]
 
 [metadata]
 reward_type = "continuous"
-source = "https://www.nature.com/articles/s41586-024-07711-7"
+source = "https://www.benchflow.ai/weightbench/tasks/cifar10"
 
 [agent]
-timeout_sec = 21600
+timeout_sec = 7200
 network_mode = "no-network"
 
 [environment]
 network_mode = "allowlist"
-allowed_hosts = ["pypi.org", "files.pythonhosted.org"]
-build_timeout_sec = 3600
-cpus = 4
-memory_mb = 16384
-storage_mb = 30000
-gpus = 1
-gpu_types = ["L4"]
+allowed_hosts = ["pypi.org", "files.pythonhosted.org", "deb.debian.org", "download.pytorch.org", "download-r2.pytorch.org"]
+build_timeout_sec = 1200
+cpus = 2
+memory_mb = 4096
+storage_mb = 4096
 workdir = "/app"
 
 [verifier]
 environment_mode = "separate"
 network_mode = "no-network"
-timeout_sec = 28800
+timeout_sec = 1800
 user = "root"
 
 [verifier.environment]
 network_mode = "allowlist"
-allowed_hosts = ["pypi.org", "files.pythonhosted.org"]
-build_timeout_sec = 3600
-cpus = 4
-memory_mb = 16384
-storage_mb = 30000
-gpus = 1
-gpu_types = ["L4"]
+allowed_hosts = ["pypi.org", "files.pythonhosted.org", "deb.debian.org"]
+build_timeout_sec = 1200
+cpus = 2
+memory_mb = 4096
+storage_mb = 4096
 workdir = "/app"

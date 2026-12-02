@@ -31,11 +31,9 @@ def package(task: Path, out: Path) -> Path:
     Raises:
         FileNotFoundError: The generated private test files are missing; run build_assets.py.
     """
-    private = task / "tests" / "private" / "cifar10_test.npz"
+    private = task / "tests" / "private" / "test-images.u8"
     if not private.exists():
-        raise FileNotFoundError(
-            f"{private} is missing; run scripts/build_assets.py first"
-        )
+        raise FileNotFoundError(f"{private} is missing; run scripts/build_assets.py first")
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)

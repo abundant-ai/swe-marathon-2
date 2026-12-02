@@ -1,9 +1,25 @@
 {
-  "train_images": 50000,
-  "test_images": 10000,
+  "order": {
+    "1": "automobile",
+    "8": "ship",
+    "3": "cat",
+    "7": "horse",
+    "2": "bird",
+    "0": "airplane",
+    "5": "dog",
+    "9": "truck",
+    "4": "deer",
+    "6": "frog"
+  },
+  "seed_start": 20261207,
   "sha256": {
-    "environment/data/cifar10_train.npz": "69e4a92aabedb1dd3e0c84e581b8e86f50c560d7b97db2336c20291463ce9183",
-    "tests/private/cifar10_train.npz": "69e4a92aabedb1dd3e0c84e581b8e86f50c560d7b97db2336c20291463ce9183",
-    "tests/private/cifar10_test.npz": "f0af87a8a9f49a2afa5273786cb6887e59c1d2469a75111296c8135b01d9b8ed"
+    "tests/private/test-images.u8": "177777c33ba79825320efa646ad04a94bdc3c80e4ebe3bd21724f8cdfd4b9d56",
+    "tests/private/test-labels.u8": "cec8a24a1e92aa2ecaa0bbd3dbfa86bf6cd8759fbd209a832824c8cf0afca9d5",
+    "environment/data/increment_1.npz": "329ef41ef3479e3c85f691b83218d50639353c96681a30d3693589d099c7ce3f",
+    "environment/data/increment_2.npz": "745bd81f9dc9a3fdfa6597c52fc798594bd11f4628701d3a5c8d2d3ec6c90814",
+    "environment/data/increment_3.npz": "dbdca976cecbfd2cc38eb3c1d263c0b3db91adeefffdf6d92fdbfef24c987906",
+    "environment/data/increment_4.npz": "c53653d9cae09c8e2bc90ffdcd93e913870bc8ebad820f8eff212d4d9d53d8cf",
+    "environment/data/increment_5.npz": "5ca14cb19327a2c5740943072b35a9f63edb33f0680bba0fffb41f455cb43c48",
+    "environment/inputs/start.safetensors": "3a5629e886464163cb93cf44bbbf388890cd089496326c429c6c9f17b1c5a5f4"
   }
 }
