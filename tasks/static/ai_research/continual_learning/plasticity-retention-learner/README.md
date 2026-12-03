@@ -678,3 +678,25 @@ earlier help later tasks.
 
 Not done: one seed, one stream. `fashion-permuted-200` is still running. No
 stream or reward change has been made.
+
+### 2026-12-03 (eighteenth entry)
+
+Executed: trial `…-references-fashion-permuted-200-5acb6b92-0` (version 1,
+`nop`, Thunder), success, 37 minutes wall clock, 1,718 seconds of
+measurement. Stream `fashion-permuted-200`, one seed, plasticity only. Files
+in `experiment/oddish/p200-trial-0/`.
+
+| Step size | Tasks 1–40 | 41–80 | 81–120 | 121–160 | 161–200 |
+| --- | --- | --- | --- | --- | --- |
+| 0.003 | 0.582 | 0.719 | 0.744 | 0.727 | 0.749 |
+| 0.01 | 0.714 | 0.761 | 0.756 | 0.743 | 0.772 |
+| 0.03 | 0.741 | 0.755 | 0.755 | 0.735 | 0.758 |
+
+Fresh-network ceiling: 0.758.
+
+Finding: the same as on `cifar100-pairs-1000`. Plain SGD's accuracy is flat
+or rising over 200 tasks and sits at the fresh-network ceiling. Neither
+stream measured so far shows loss of plasticity.
+
+Not done: one seed per stream; four long streams unmeasured; no stream
+redesign tried.
