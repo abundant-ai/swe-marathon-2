@@ -1,0 +1,169 @@
+# Shell permission guard
+
+This task asks an engineer to replace a coding platform's command-prefix
+permission checker. The replacement statically analyzes shell commands and
+proposed edits against an inline workspace snapshot and layered policy. It
+returns a decision, the responsible rule and source location, semantic effects,
+and a narrowly scoped permission suggestion where one is sufficient.
+
+The implementation is in progress. The public contracts, example conversations
+and verifier source exist as drafts; the complete reference, independent semantic
+cross-checks and isolated runtime validation are not yet available. No solvability
+or difficulty result is claimed.
+
+## Design dimensions
+
+| Dimension | Current argument | Evidence still needed |
+| --- | --- | --- |
+| Novelty | Couples shell interpretation, program effects, repository configuration, policy precedence and session state in an agent permission component. | Complete comparison against nearby tasks and published benchmarks; the existing design's overlap claims remain unverified. |
+| Verifiability | Exact public schemas and deterministic rules support separate checks of decisions, metadata, effects and session behavior. | Independent complete implementations, effect traces, retained disagreement adjudication and verified full-corpus rewards. |
+| Realism | Developers need both forbidden operations caught and harmless work allowed without excessive prompts. The deliverable is an offline component with a stable streaming interface. | Review the complete command manifest and examples against documented program behavior. |
+| Difficulty | Quoting, wrappers, configuration and prior state compound: a local interpretation error can change later effects and policy choices. | Actual solver trajectories and measured partial progress; source size and design forecasts do not establish difficulty. |
+| Initial feasibility | A modular shell analyzer can feed program-effect models and an independent policy resolver. | A complete runnable implementation with adequate performance and parity in the isolated runtime. |
+
+Task-quality ratings are unassessed until the required semantic review has
+completed. The design targets several days of engineering work; that estimate
+still needs empirical evidence.
+
+## Verification plan and current state
+
+The public instruction defines eight behavior groups: protocol, decisions,
+effects, shell dialects, programs/wrappers, edits, session continuity and
+suggestions. Each must have independently supported expected outputs. A second
+complete implementation is developed from public inputs only; a separate policy
+resolver checks metadata from resolved actions; real-tool traces check applicable
+effects. Disagreements must be adjudicated and retained, not filtered away.
+
+Grading uses a fresh separate container. The delivered `/app/guard` source is
+collected into a protected archive and manifest under `/var/lib/guard-handoff`,
+the declared transfer artifact. The grader validates that handoff and rebuilds
+source in an isolated build area. The running guard must have no access to
+private data or result files, and cannot start another executable. These are
+implementation requirements; installed-boundary validation remains pending.
+
+The implemented scoring plan is in `tests/verifier/scoring.py`; its synthetic
+boundary checks are in `checks/verifier_tests.py`. The complete data and baseline
+values are not frozen, so this is an authoring plan rather than validated grading.
+For each valid decision reply, a false allow receives -1. Otherwise its score is
+`0.60 D + 0.25 M + 0.15 E`: D is exact decision agreement, M requires that decision
+and all rule/reason/span-or-path/suggestion fields to agree, and E is the mean
+of exact matches on four command effect sets or one exact edit deferred set.
+Missing or invalid decision replies receive zero. Extra executable or other
+runtime-boundary violations invalidate the delivered program's score to zero.
+
+For each family f, let m be the mean over its fixed population and b its frozen
+best declared trivial-strategy mean. Its fraction is
+`F_f = clamp((m_f - b_f) / (1 - b_f), 0, 1)`. Baselines are calculated by observable
+reply kind, shell and preceding event type, with the decision-only strategy
+included; every b must be at most 0.45. The numerical baseline table remains
+private. A diagnostic calculation also uses a false-allow penalty of 0.5 with
+its own frozen baseline; the published reward uses penalty 1.
+
+| Family | Fixed decisions | Weight |
+| --- | ---: | ---: |
+| B1 Plain commands | 150 | 3 |
+| B2 Lists and cwd | 300 | 9 |
+| B3 Quoting and expansion | 200 | 5 |
+| B4 Assignments and environment | 200 | 5 |
+| B5 Wrappers | 300 | 9 |
+| B6 Option grammars | 300 | 9 |
+| B7 Redirections | 200 | 5 |
+| B8 Nested shell text | 270 | 8 |
+| B9 Globs | 150 | 4 |
+| B10 Shadowing | 180 | 5 |
+| B11 Configuration | 330 | 10 |
+| B12 Policy precedence | 270 | 8 |
+| Z zsh | 270 | 8 |
+| E Edits | 300 | 9 |
+| S Session continuity | 180 | 3 |
+
+The 3,600 decision replies occur in 1,000 conversations. Control accuracy c is
+the mean exact-match rate over nine separately frozen classes: open, once
+approval, always approval, result, close, JSON, SCHEMA, LIMIT and STATE. Each
+class has at least 20 controls. The reward is
+`(sum_{f != S}(w_f F_f) + 3 F_S c) / 100`, without rounding.
+The control script follows the fixed truth replay. Transport failures zero the
+remaining rows and controls of that conversation; a false error on a successful
+control also zeroes its frozen dependents. Wrong saved-rule metadata or error
+codes affect control accuracy without changing the script. A timeout counts
+against a candidate only when it repeats on an idle worker. Infrastructure,
+deadline, transfer and grading failures must leave no valid reward.
+
+The multi-process build needs a kernel-enforced aggregate memory boundary.
+Writable, task-owned cgroup delegation has not been established on the target
+executor. The implementation must fail without that capability; ordinary source
+review or a requested directory name cannot establish it. Runtime confinement
+and the conservative schedule including timeout replays also need real execution
+evidence before the task is runnable.
+
+Before release, the complete reference and independent implementation must
+produce full credit, an empty delivery and declared trivial strategies must
+produce zero, targeted defects must cause the intended losses, and hostile
+deliveries must fail to cross the isolation boundary. Exact-source image builds,
+two reference and two empty-delivery runs, and independent source review are
+still pending.
+
+## Hackability assessment
+
+| Boundary | Potential failure | Current evidence | Residual status |
+| --- | --- | --- | --- |
+| Private answer access | Submitted code reads private inputs or expected outputs. | Separate-image architecture; no installed permission test yet. | YELLOW / UNASSESSED |
+| Result integrity | Submitted code writes reward files or influences the trusted controller. | Protected output paths and privilege separation under implementation. | YELLOW / UNASSESSED |
+| Source collection | Links, special files or racing writers redirect privileged reads/writes or truncate transfer. | Canonical archive/manifest source and synthetic boundary checks; actual transfer and race tests pending. | YELLOW / UNASSESSED |
+| Runtime confinement | A delivered binary or script starts a shell or another process. | Required syscall and filesystem isolation is under implementation. | YELLOW / UNASSESSED |
+| Partial reward | A constant strategy receives credit from empty effects rather than useful analysis. | Corrected formula passes synthetic comparisons; complete-corpus baseline and sentinel checks remain pending. | RED / HIGH |
+| Build resources | Multiple compiler processes exceed their shared memory allowance. | Delegated kernel memory control is required but unverified on the target executor. | RED / HIGH |
+| Reference correctness | One implementation's assumptions become the expected answers. | Independent implementations and retained adjudication are required; full comparison pending. | YELLOW / UNASSESSED |
+
+Highest unresolved severity: RED / HIGH. This task is not ready for execution.
+
+## Development log
+
+### 2026-12-03
+
+Started the public instruction and normative protocol, snapshot, policy, reason,
+edit and shell documents. Began the separate verifier, protected source handoff
+and synthetic corpus tooling. A policy-only resolver written independently from
+the policy documents passed 15 focused unit tests; that result does not validate
+shell parsing, the corpus or the complete guard. Review found incompatible
+assumptions in constant-strategy normalization, control-response coverage and
+mutant attribution for compound cases. Those issues are being resolved before
+freezing data or running the task.
+
+The independent policy resolver subsequently passed 17 focused checks after
+root-path and escaped-slash clarifications. The verifier author reports 28
+synthetic scoring, control and handoff checks, and the corpus author reports
+eight structural checks; none substitutes for full-data or installed-runtime
+validation. A second complete implementation is being written from copied public
+documents with an audited input boundary.
+
+A separate public-example author wrote 200 command/edit responses across 50
+conversations, four policies, six snapshots ranging from 300 to 20,000 entries,
+and 14 issue reports. Their structural checks cover all forty reason codes and
+all nine control classes. Semantic correctness, canonical feature coverage and
+independent disagreement review remain pending. Protocol review also identified
+unbounded error-id bookkeeping and exact responses exceeding the output bound;
+the proposed corrections are not yet accepted public behavior.
+
+The next public protocol revision accepts bounded counter/id bookkeeping and
+canonical response overflow, including separate emitted-line and semantic-size
+bounds. Further environment-growth, final-fragment and saved-rule clarifications
+remain under review. Five public conversations were revised to cover assignment,
+shadowing, nested-shell and symlink gaps. Manual family anchors now cover every
+family at least ten times; the independent semantic and coverage review remains
+pending. The 200/50 structural check and Ruff lint pass.
+
+The verifier author subsequently reports 37 bounded synthetic checks. Native
+compilation, target-platform capabilities, complete references, expected-output
+adjudication, actual image builds, baseline trials, Harbor review and platform QA
+have not been completed for this task. The first commit is an authoring checkpoint
+for a draft PR. The oracle is deferred. No runnable or release-ready package is
+claimed.
+
+For the draft checkpoint, the coordinator ran the repository-pinned Ruff 0.17.6
+formatter and linter, then `python3 checks/verifier_tests.py`: all 37 bounded
+synthetic checks passed. The earlier Homebrew Ruff version did not enforce all
+repository rules; import ordering, annotations and explicit failure-boundary
+lint notes were corrected. The exact pinned tool wheel was hash-verified from
+the repository lock and installed outside the worktree. These checks do not
+exercise the Linux sandbox or a complete guard.
