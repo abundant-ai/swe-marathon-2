@@ -44,9 +44,16 @@ class Node:
             p, local = "", value
         if p not in self.nsmap:
             if p == "":
+                # a document with no target namespace included into one with a target
+                # namespace takes that namespace for its unqualified references (chameleon)
+                if self.doc is not None and self.doc.get("chameleon"):
+                    return (self.doc["tns"], local)
                 return ("", local)
             raise EXIError("unbound prefix in schema: " + p)
-        return (self.nsmap[p], local)
+        uri = self.nsmap[p]
+        if uri == "" and p == "" and self.doc is not None and self.doc.get("chameleon"):
+            return (self.doc["tns"], local)
+        return (uri, local)
 
 
 def parse_tree(path, doc, data=None):
@@ -418,9 +425,11 @@ class SchemaSet:
         if root.tag != (XSD_NS, "schema"):
             raise EXIError("not a schema document: " + path)
         tns = root.get("targetNamespace")
+        chameleon = tns is None and bool(chameleon_ns)
         if tns is None:
             tns = chameleon_ns if chameleon_ns is not None else ""
         doc = {
+            "chameleon": chameleon,
             "path": path,
             "root": root,
             "tns": tns,

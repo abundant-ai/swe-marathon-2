@@ -95,9 +95,10 @@ def lock_app():
                 if stat.S_ISLNK(st.st_mode):
                     continue
                 os.chown(p, 0, 0)
+                # read for everyone, execute bits kept, no write, no set-id or sticky bits
                 os.chmod(
                     p,
-                    (st.st_mode & 0o7555)
+                    (st.st_mode & 0o555)
                     | 0o444
                     | (0o111 if stat.S_ISDIR(st.st_mode) else 0),
                 )
@@ -228,7 +229,11 @@ def run_case(case, user):
         elapsed = time.monotonic() - t0
         try:
             st = os.lstat(out)
-            if not stat.S_ISREG(st.st_mode):
+            if (
+                not stat.S_ISREG(st.st_mode)
+                or st.st_uid != user.pw_uid
+                or st.st_nlink != 1
+            ):
                 return None, status, elapsed
             with open(out, "rb") as f:
                 data = f.read(FSIZE_LIMIT)
@@ -474,7 +479,8 @@ def main():
     results = {}
     lock = threading.Lock()
     queue = list(cases)
-    queue.sort(key=lambda c: -c["limit"])
+    # popped from the end, so the cases with the longest limits start first
+    queue.sort(key=lambda c: c["limit"])
 
     def worker(user):
         while True:

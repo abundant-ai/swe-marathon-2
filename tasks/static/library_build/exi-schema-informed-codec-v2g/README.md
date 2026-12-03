@@ -64,7 +64,7 @@ compression. One wrong production, sort order or width changes every later bit. 
 (F3 30%, F4 20%) is on near-miss decisions: which event a strict encoder cannot represent and why,
 and the deviation productions a non-strict encoder must choose.
 
-**Initial feasibility.** The reference codec in `solution/` (about 3,900 lines of Python) was written
+**Initial feasibility.** The reference codec in `solution/` (about 4,400 lines of Python) was written
 from the Recommendation in one pass and reproduces every graded case. The Recommendation is
 complete and algorithmic, so a full solution is feasible inside one session; the difficulty is in
 getting all of it exact.
@@ -128,9 +128,16 @@ Implementation: `tests/verify.py` (`score_bits`, `score_channels`, `score_stream
   5. `xsi:nil` or `xsi:type` where only an `AT(*)` production could take it in strict mode (E uses
      the wildcard; EXI 8.5.4.4.1 forbids it);
   6. occasional context-dependent typing differences and Xerces stack overflows on large bounds.
-- **Not used from the design.** OpenEXI (no SVN client was available) and cbexigen spot checks were
-  not run; the design's agreement rule (E = O) became E = A plus the swap test. Self-contained
-  elements and `Preserve.dtd` are out of scope in the brief.
+- **Changes from the design:**
+  - OpenEXI (no SVN client was available here) and the cbexigen spot checks were not run; the
+    agreement rule E = O became E = A plus the swap test and the final re-check.
+  - Self-contained elements and `Preserve.dtd` are out of scope in the brief.
+  - The time limits are 20 s and 120 s, not 10 s and 60 s: the reference is pure Python, and the
+    limits are set at ten times its slowest case or more. F6 documents are 0.3 to 1.5 MB (the brief
+    states the limit for up to 2 MB).
+  - Canonical EXI is graded on documents whose values are already in canonical form (EXIficient
+    implements the header rules and the value forms the brief states, not every rule of the
+    Canonical EXI Recommendation).
 
 ## Hackability assessment
 
@@ -151,15 +158,15 @@ families; the generator's construct list is public through SCOPE.md).
 
 ## Estimates and registered kill rules
 
-From `DESIGN.md` §9 (registered before any model run): Opus 5.5 central 0.43 (0.30 to 0.65); the
+From the design (registered before any model run): frontier model central 0.43 (0.30 to 0.65);
 mid-tier model 0.03 to 0.10.
-- K1: the first Opus run of v1 reaches 0.60 with F0 and F1 both at 0.95 or more, or any run reaches
+- K1: the first frontier run of v1 reaches 0.60 with F0 and F1 both at 0.95 or more, or any run reaches
   1.0: kill.
-- K2: a v1 Opus mean of 0.50 to 0.60 brings one bundled v2 step (exact-only scoring outside F0,
+- K2: a v1 frontier mean of 0.50 to 0.60 brings one bundled v2 step (exact-only scoring outside F0,
   ten points from F1 and F2 to F3 with two to four interacting mutations, the EXI Profile as a new
   option family, larger F6 inputs, 24 visible cases with no near-miss examples); a v2 mean of 0.50
   or more: kill. No version past v3.
-- K3: an Opus self-stop under three hours with 0.50 or more counts as K1 evidence.
+- K3: a frontier self-stop under three hours with 0.50 or more counts as K1 evidence.
 - K4: the mid-tier model runs in the first batch; at 0 the next version adds 12 visible cases in
   the weakest family, moves F6's weight to F0 and gives prefix credit under 40 events.
 
@@ -167,9 +174,8 @@ mid-tier model 0.03 to 0.10.
 
 ### 2026-12-03
 
-- Built from the design in `harbor-lh/ops/swe-marathon-v2/spikes/new-library-exi-schema-informed-codec-v2g/`
-  under the owner's direction to build the real task and use the first platform runs as the
-  probe.
+- Built from the design notes (kept outside this repository), with the first platform runs
+  standing in for a separate calibration run.
 - Downloads (all logged before use): EXIficient sources at the pinned commits and its jars from
   Maven Central (author-side only), the ISO 15118-20 schemas, the W3C pages and RFC 1951. The
   Amendment 1 zip holds only the two DER schemas, so it is not used.
