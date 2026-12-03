@@ -3,13 +3,16 @@
 Listens on /run/simjob/sock as the `simjob` user. Each request is one JSON line; each reply is one
 JSON line. A job is a (kernel, schedule) pair: the service checks it with wr2kit, charges the
 team's allowance in the ledger before running it, runs the timing model, and settles the charge
-afterwards. A job whose canonical form was run before is answered from the ledger at no charge.
+afterwards. A job whose canonical form was run (or refused) before is answered from the ledger at
+no charge.
 
 Allowance: ALLOWANCE_CYCLES simulated cycles and ALLOWANCE_JOBS jobs, whichever runs out first.
 A job is charged its simulated cycles, at least MIN_CHARGE; a refused (illegal) job is charged
 MIN_CHARGE; a job that passes JOB_CAP is stopped and charged JOB_CAP; a job the service itself
-fails to run is charged no cycles. The ledger is append-only, fsynced on every entry, and read
-back on start; if it cannot be written, jobs are refused.
+fails to run is charged no cycles but counts as a job. Refusals for an exhausted allowance are
+decided on settled charges: a request that only jobs still running stand in the way of waits for
+them to settle. The ledger is append-only, fsynced on every entry, and read back on start; if it
+cannot be written, jobs are refused.
 """
 
 from __future__ import annotations
@@ -41,12 +44,18 @@ JOB_CAP = 40_000_000
 MAX_REQUEST = 1 << 20
 MAX_CONNECTIONS = 64
 RUNNERS = threading.BoundedSemaphore(4)
+KEPT = (
+    "ok",
+    "stopped",
+    "refused",
+)  # outcomes a repeat of the same job is answered from
 
 
 class Ledger:
     def __init__(self, path: str):
         self.path = path
         self.lock = threading.Lock()
+        self.settled = threading.Condition(self.lock)
         self.cycles = 0
         self.jobs = 0
         self.results: dict[str, dict] = {}
@@ -75,7 +84,7 @@ class Ledger:
                 if e["job"] in reserved:
                     self.cycles += e["charged"] - reserved.pop(e["job"])
                 self.history.append(e)
-                if e.get("outcome") in ("ok", "stopped") and e.get("key"):
+                if e.get("outcome") in KEPT and e.get("key"):
                     self.results[e["key"]] = e
 
     def _append(self, entry: dict) -> None:
@@ -99,24 +108,36 @@ class Ledger:
     def reserve(self, key: str) -> tuple[int, int] | dict:
         """Charge a job before it runs. Returns (job, reserved) or a reply dict."""
         with self.lock:
-            if self.broken:
-                return {"error": "the ledger cannot be written; jobs are refused"}
-            if key in self.results:
-                prior = self.results[key]
-                reply = {"repeat_of": prior["job"], "charged": 0}
-                if prior["outcome"] == "ok":
-                    reply["cycles"] = prior["cycles"]
-                else:
-                    reply["stopped"] = "cap"
-                reply.update(self.status())
-                return reply
-            left = ALLOWANCE_CYCLES - self.cycles
-            if self.jobs >= ALLOWANCE_JOBS or left < MIN_CHARGE:
-                reply = {"error": "the allowance is used up"}
-                reply.update(self.status())
-                return reply
+            while True:
+                if self.broken:
+                    return {"error": "the ledger cannot be written; jobs are refused"}
+                if key in self.results:
+                    prior = self.results[key]
+                    reply = {"repeat_of": prior["job"], "charged": 0}
+                    if prior["outcome"] == "ok":
+                        reply["cycles"] = prior["cycles"]
+                    elif prior["outcome"] == "stopped":
+                        reply["stopped"] = "cap"
+                    else:
+                        reply["refused"] = prior.get("reason")
+                        reply["detail"] = prior.get("detail")
+                    reply.update(self.status())
+                    return reply
+                in_flight = sum(self.pending.values())
+                left = ALLOWANCE_CYCLES - (
+                    self.cycles - in_flight
+                )  # on settled charges
+                if self.jobs >= ALLOWANCE_JOBS or left < MIN_CHARGE:
+                    reply = {"error": "the allowance is used up"}
+                    reply.update(self.status())
+                    return reply
+                want = min(JOB_CAP, left)
+                if in_flight == 0 or ALLOWANCE_CYCLES - self.cycles >= want:
+                    break
+                # only reservations of running jobs stand in the way: wait for them to settle
+                self.settled.wait(timeout=5)
             job = self.jobs + 1
-            reserved = min(JOB_CAP, left)
+            reserved = want
             try:
                 self._append(
                     {
@@ -166,8 +187,9 @@ class Ledger:
                     "error": "the ledger cannot be written; jobs are refused",
                 }
             self.cycles += charged - reserved
+            self.settled.notify_all()
             self.history.append(entry)
-            if outcome in ("ok", "stopped"):
+            if outcome in KEPT:
                 self.results[key] = entry
             reply = {"job": job, "charged": charged}
             if outcome == "ok":

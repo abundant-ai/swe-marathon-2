@@ -21,6 +21,10 @@ reasons in section 5.
 | `ksplit` | 1, 2, 4: partial PSUM accumulators per output | 1 | gemm, conv |
 | `sync` | 1, 2, 4: parts per splittable transfer and its consumers | 1 | all but attention |
 
+`preload` false, `ksplit` 1 and `sync` 1 are accepted on every family, and the normalised form of
+every schedule carries all three. Only a value other than these on a family it does not apply to
+is refused.
+
 Tile keys, allowed values, and loop letters (KERNEL-IR.md section 3):
 
 | Family | Tile keys and values | Loop letters |
@@ -91,7 +95,7 @@ the last slot ends at or below 16 MiB. `wr2kit.lower` returns every slot's base 
 | `sync-invalid` | a splittable stream's rows do not divide by `sync`, or `sync > 1` on attention |
 | `dma-map-invalid` | `dma.map` misses or adds a stream, or names a queue outside `dma.queues` |
 | `value-out-of-domain` | any other value outside its domain, or an unknown key |
-| `option-not-applicable` | `preload` or `ksplit` on a family it does not apply to |
+| `option-not-applicable` | `preload` true or `ksplit` other than 1 on a family it does not apply to |
 
 ## 6. Canonical form
 

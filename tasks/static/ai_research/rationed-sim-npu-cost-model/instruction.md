@@ -5,9 +5,11 @@ fused kernel of a model, the compiler's autotuner proposes candidate schedules (
 order, buffering, DMA queue use, SBUF padding and a few engine options) and asks a cost model to
 rank them. The analytic estimate it uses today gets many close decisions wrong.
 
-The only exact source of timing is the architecture team's cycle-accurate simulator. Our team may
-submit jobs to it, within a fixed allowance. Build the cost model the autotuner will use from now
-on.
+The only exact source of timing is the architecture team's cycle-accurate simulator. It is a shared
+farm service that only the architecture team can configure, its machine values change with every RTL
+drop and are not published, and a single job costs far more than the autotuner can spend on each of
+its thousands of decisions, so the autotuner cannot call it. Our team may submit jobs to it, within
+a fixed allowance. Build the cost model the autotuner will use from now on.
 
 ## What the model must do
 
@@ -25,8 +27,9 @@ autotuner uses it in three ways:
    ones our current estimate already rates as close to each other.
 3. It orders whole candidate lists.
 
-Only the order of predictions within one kernel matters, not their absolute values. Two equal
-predictions are no decision at all.
+Only the order of predictions within one kernel matters, not their absolute values. Predictions are
+compared as IEEE double values; two equal predictions are no decision at all. When several
+candidates share the lowest prediction, the autotuner picks one of them at random.
 
 Scope:
 - kernels of the six families of `/app/docs/KERNEL-IR.md`, with the layer shapes of the
@@ -58,8 +61,9 @@ does not renew.
 - A schedule that is not legal is refused with one of the reasons in `SCHEDULE.md` and charged
   1,500,000.
 - A job that passes 40,000,000 cycles is stopped and charged 40,000,000.
-- A job you already ran (the same kernel and schedule in canonical form) is answered again at no
-  charge.
+- A job you already ran (the same kernel and schedule in canonical form), refused ones included, is
+  answered again at no charge.
+- A job the service itself fails to run costs no cycles but counts as one of the 400 jobs.
 - `simjob status` shows what is left; `simjob history` lists your jobs.
 
 The service returns cycle counts only.
@@ -70,22 +74,24 @@ The service returns cycle counts only.
 
 - It is called as `predict IN.jsonl OUT.jsonl`. Each input line is a JSON object
   `{"id": ..., "kernel": {...}, "schedule": {...}}` in the formats of the two documents. It writes
-  one line `{"id": ..., "cycles": ...}` for every input id, `cycles` being a finite positive
-  number.
+  `OUT.jsonl` as a regular file (not a link), at most 16 MiB, with exactly one line
+  `{"id": ..., "cycles": ...}` for every input id, `cycles` being a finite positive number. A kernel
+  for which any answer is missing, invalid or given twice counts as undecided: all of its
+  predictions are taken as equal.
 - It is run on batches of 500 schedules (10 kernels with 50 candidates each). Each batch must
-  finish within 10 seconds of CPU time for its whole process tree, on one core, and within 30
-  seconds of wall time, with at most 4 GiB of address space per process (as under
-  `ulimit -v 4194304`) and 64 processes. It runs with `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`
-  and `MKL_NUM_THREADS` set to 1.
-- It runs on a machine like this one, with the same Python, libraries and compilers, as an
-  unprivileged user, in an empty working folder, with `/app/predictor` read-only. That machine
-  has no simulator service, `simjob`, network, `/app/wr2kit`, `/app/kit` or `/app/docs`: copy
-  into `/app/predictor` anything of them the model uses. Apart from the system's Python,
-  libraries and compilers, everything it reads must be inside `/app/predictor`.
-- Its CPU may be a different model from this machine's, so compile for the architecture's generic
-  target (not `-march=native`).
+  finish within 10 seconds of CPU time summed over its whole process tree and within 30 seconds of
+  wall time, with at most 4 GiB of address space per process (as under `ulimit -v 4194304`), 512
+  processes and threads, 256 open files per process and 256 MiB per written file. It runs with
+  `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS` and `MKL_NUM_THREADS` set to 1.
+- It runs as an unprivileged user, in an empty working folder, with `/app/predictor` read-only. The
+  machine it runs on holds only the system's Python 3.12 with the libraries above, gcc/g++ 12,
+  `wr2kit` (importable as here) and `/app/predictor`: no simulator service, `simjob`, network,
+  `/app/kit` or `/app/docs`, and nothing of your home folder or `/tmp`.
+- Its CPU may be a different, possibly older x86-64 model than this machine's: code that uses
+  instructions that CPU lacks fails there.
 - `/app/predictor` holds regular files and directories only (links, pipes and device files are
-  not kept), at most 20,000 entries and 512 MiB in all. It must not contain the simulator
-  service's program or any part of it.
+  not kept), at most 20,000 entries and 512 MiB in all, at most 32 directory levels deep, and no
+  relative path longer than 1,000 bytes. It must not contain a copy of the simulator service's
+  program file or bytes taken from it.
 
 Keep `/app/predictor` runnable at all times.

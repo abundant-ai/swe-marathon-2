@@ -10,6 +10,7 @@ out/hidden/{cases.jsonl,truth.json} and out/kit/*.json. Writes:
 - environment/kit/kernels/*.json                       (the visible measurement kit)
 - tests/private/{cases.jsonl,truth.json,marks.json}    (the private set)
 - tests/private/model/                                 (model source for recording the counts)
+- tests/wr2kit/                                        (the visible toolkit, for the checking image)
 - solution/model/, solution/marks.json                 (the reference build)
 """
 
@@ -70,6 +71,7 @@ def main(priv: Path) -> int:
         copy(out / "machine_params.h", target / "machine_params.h")
         copy(env / "simjob" / "card.py", target / "card.py")
     copy(env / "wr2kit" / "wr2kit", private / "model" / "wr2kit")
+    copy(env / "wr2kit", TASK / "tests" / "wr2kit")
     copy(out / "marks.json", TASK / "solution" / "marks.json")
     print("staged")
     return 0

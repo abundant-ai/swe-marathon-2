@@ -9,11 +9,11 @@ does, on 500-schedule batches within a CPU budget.
 
 The rest of this README is author notes. Nothing here ships in the task bundle.
 
-**Status (2026-12-03):** built and reviewed once (format and hygiene; fairness and difficulty);
-every finding of that review is answered in the second build pass below. The first platform build
-(v1) passed its reference and no-op runs; the reference's slowest batch there took 3.77 CPU-s, so
-the CPU budget moved from 8 to 10 s as registered (v2, development log). v2 passed its reference
-and no-op runs too; no agent run before the blind readers and the QA verdict on v2.
+**Status (2026-12-03): closed at v2, before any agent run.** v2 passed its reference and no-op
+runs on the platform. The zero-experiment reading registered for this design came out above its
+line: the model's exact structure with its open values fitted to the 200 kit counts alone, with no
+simulator job, scores 0.582 on the private set (development log, last entry). The fixes for the
+platform's v2 review that were already written are kept in this tree (not uploaded).
 
 | Document | What it holds |
 | --- | --- |
@@ -55,7 +55,8 @@ own history. `scripts/stage.py PRIVATE_DIR` copies them into the Git-ignored pat
 - **Determinism:** the simulator uses 64-bit integers only. The kit's 200 counts are re-measured
   by the working image's build, and the 10,000 private counts by the checking image's build; both
   builds fail on any difference.
-- **Partial credit:** three terms with fixed denominators (the pairs, 200 kernels).
+- **Partial credit:** three terms with fixed denominators (the pairs, 200 kernels; per kernel, the
+  candidate pairs whose true counts differ).
 
 **Realism.**
 - **Who needs it:** a compiler team bringing up an accelerator before silicon, whose autotuner
@@ -144,27 +145,34 @@ The generator shares no code with the kit's.
 | --- | --- | --- | --- |
 | N | `clip(2A - 1, 0, 1)`, A the mean over pairs of 1 (right order), 1/2 (equal predictions), 0 | the pairs (fixed at selection) | 0.7 |
 | T | `clip(sum_k (q(pick_k) - mean q_k) / sum_k (1 - mean q_k), 0, 1)`, `q = best / cycles`, a tie at the predicted minimum earns the tied mean | 200 kernels | 0.2 |
-| K | `clip(mean_k tau_b, 0, 1)`, tau-b 0 when either side is constant | 200 kernels | 0.1 |
+| K | `clip(mean_k (C_k - D_k) / P_k, 0, 1)`: concordant minus discordant candidate pairs over the pairs whose true counts differ; a tied prediction counts as neither | 200 kernels | 0.1 |
 
-Checking rules the brief states only as requirements:
-- A missing, non-numeric, non-finite, non-positive or out-of-float-range prediction is one
-  shared value slower than every valid prediction of its kernel.
-- A batch over 10 CPU-seconds (whole tree, one core) or 30 wall-seconds is rerun once; over again,
-  none of its answers count (its kernels become all-tied: 0 for that share of N, T, K).
+Checking rules (the brief states each as a requirement):
+- Predictions are compared as doubles. A kernel with any missing, non-numeric, non-finite,
+  non-positive, out-of-double-range or repeated answer is undecided: all its predictions tie (1/2
+  per pair, the mean pick for T, 0 for K). Leaving out the true fastest therefore gains nothing.
+- A batch over 10 CPU-seconds (whole process tree) or 30 wall-seconds (a child reaped after the
+  limit included) is rerun once; over again, none of its answers count. Batches not started after
+  1,500 s of predictor time count as unanswered.
 - A delivery the collect hook refused (over 20,000 entries or 512 MiB, deeper than 32, a path over
-  1,000 bytes), a missing or non-executable `predict`, or a predictor holding any of the three
-  service-build marks scores 0. Any failure while checking the delivery (everything after the
-  manifest is read comes from the agent) scores 0 with a note and the traceback in
-  `metrics.json`. A missing manifest is a lost run: no reward is written.
+  1,000 bytes), a missing or non-executable `predict`, a predictor whose exec fails for its own
+  reasons (no interpreter line, a missing interpreter, a binary for another machine), or a
+  predictor holding any of the three service-build marks scores 0; so does a delivered file that
+  cannot be copied or read.
+- No reward is written (a lost run, with the reason in `metrics.json`) when the result would not be
+  the delivery's own: the manifest is missing, a listed file did not arrive intact (`transfer`:
+  arrived or matching below listed), the collect step itself failed (`faults`), the checking
+  machine could not start the predictor twice in a row, or the checking program failed in its own
+  steps.
 - `metrics.json` reports pair accuracy by stratum (`stratum:flip` is the 42 roofline-flipped
-  pairs), by tag, knob and family, and the transfer record (`listed`, `arrived`, `matching`,
-  `unlisted` files against the manifest).
+  pairs), by tag, knob and family, the undecided kernels, the transfer record, the host's CPU model
+  and count, and what `/logs/artifacts` held before it was emptied.
 
 ## Validation (local, no Docker)
 
 | Check | Result |
 | --- | --- |
-| `checks/dry_run.py` (hand-made fixtures, expected values worked by hand) | 39 of 39 |
+| `checks/dry_run.py` (hand-made fixtures, expected values worked by hand) | 50 of 50 (after the v2 review fixes; 39 of 39 at v2) |
 | `checks/wording.py` (instruction size and ASCII; evaluation words in what the agent sees; infrastructure, model and author words in what ships) | 0 findings; instruction.md 5,270 bytes |
 | ruff 0.17.6 format and check (the repository's pin) | clean |
 | Kit re-measured by the service build (`kit_check.py`, `-DWR2_MARKS`, stripped) | 200 of 200 |
@@ -366,3 +374,32 @@ returned 7 must-fix and 17 should-fix items. Changes:
 - v2 (bundle `11c55fa0456d`): reference 1.0 twice, no-op 0.0 twice, isolation 24 of 24 closed;
   the slowest reference batch at 3.82 CPU-s. Next: the blind readers and the platform's QA
   verdict on v2 before any agent run.
+
+### 2026-12-03 (platform review of v2; the registered zero-experiment reading; closed)
+
+- The platform's review of v2 (17 findings) and an internal 20-pass review were answered in this
+  tree, not uploaded: verifier faults no longer score 0 (a lost transfer, a launch failure of the
+  checking machine or a fault of the checking program leaves no reward; launch failures reach the
+  parent through a close-on-exec pipe and are retried once); a fresh folder per batch; the wall
+  limit counts a child reaped just after it; no CPU pinning; 512 processes and threads; the
+  input file created exclusively; each batch's folder and the predictor's files in the shared
+  temporary folders removed; `/logs/artifacts` emptied and closed before anything delivered runs;
+  a 1,500 s predictor deadline and a 3,600 s verifier timeout; the scorer's undecided-kernel rule
+  and a fixed-denominator order term in place of tau-b; every enforced limit stated in the brief;
+  the brief's rules on the checking CPU, what the checking machine holds and what may not be
+  copied from the service restated as obligations the checker enforces; `wr2kit` installed in the
+  checking image as in the working one; the collect hook stops the session user first, opens
+  files without blocking and checks their type on the descriptor, and always writes its record;
+  the service decides refusals on settled charges (waiting for running jobs instead of refusing)
+  and answers repeated refusals free; the manual's refresh window, `sync` conflict waves, preload
+  base and attention PSUM tile stated exactly; neutral schedule fields stated as accepted
+  everywhere; packaging refuses differing copies of the model, values, card writer and toolkit and
+  prints the private files' digests. Bundle `5676ad37c7c0` (74 files), not uploaded.
+- The zero-experiment reading registered for this design (a second reading of 0.35 or more after
+  the one deepening step closes the task) was taken before building the next version: the model's
+  own source with its 33 open values set at run time, fitted by plain coordinate descent to the
+  200 kit counts only (no simulator job, 18 minutes of one CPU, stopped in a local optimum with
+  the queue table and all ten masks wrong), scores R = 0.582 (N 0.491, T 0.828, K 0.727) on the
+  private set with v2's scorer; the midpoint clone with no kit scores 0.342. The kit, measured on
+  the graded machine, carries most of the open values. The task is closed here, before any agent
+  run, as registered.

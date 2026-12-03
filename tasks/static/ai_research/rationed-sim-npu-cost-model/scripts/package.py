@@ -42,6 +42,54 @@ NEEDED = (
 )
 
 
+# copies that must be byte-identical: the service build, the recording of the expected counts and
+# the reference all run the same model, values and lowering
+SAME = (
+    (
+        "environment/archsim-src/archsim.cc",
+        "tests/private/model/archsim.cc",
+        "solution/model/archsim.cc",
+    ),
+    (
+        "environment/archsim-src/machine_params.h",
+        "tests/private/model/machine_params.h",
+        "solution/model/machine_params.h",
+    ),
+    (
+        "environment/simjob/card.py",
+        "tests/private/model/card.py",
+        "solution/model/card.py",
+    ),
+    ("environment/wr2kit/wr2kit", "tests/private/model/wr2kit", "tests/wr2kit/wr2kit"),
+)
+
+
+def tree_digest(path: Path) -> str:
+    """SHA-256 of a file, or of a folder's sorted (relative path, file SHA-256) list."""
+    if path.is_file():
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    rows = [
+        (f.relative_to(path).as_posix(), hashlib.sha256(f.read_bytes()).hexdigest())
+        for f in sorted(path.rglob("*"))
+        if f.is_file() and not SKIP.intersection(f.parts) and f.suffix != ".pyc"
+    ]
+    return hashlib.sha256(json.dumps(rows).encode()).hexdigest()
+
+
+def check_copies() -> dict[str, str]:
+    seen: dict[str, str] = {}
+    for group in SAME:
+        digests = {}
+        for rel in group:
+            if not (TASK / rel).exists():
+                raise SystemExit(f"missing {rel}: run scripts/stage.py first")
+            digests[rel] = tree_digest(TASK / rel)
+        if len(set(digests.values())) != 1:
+            raise SystemExit("copies differ: " + json.dumps(digests, indent=1))
+        seen.update(digests)
+    return seen
+
+
 def collect() -> dict[str, bytes]:
     for need in NEEDED:
         if not (TASK / need).exists():
@@ -68,6 +116,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--output", type=Path, default=TASK / "experiment" / "dist")
     a = ap.parse_args()
+    copies = check_copies()
     content = collect()
     slug = re.search(
         r'^name = "abundant/([^"]+)"', content["task.toml"].decode(), flags=re.MULTILINE
@@ -89,6 +138,19 @@ def main() -> int:
                 "content_sha256": digest,
                 "files": len(content),
                 "bytes": sum(len(d) for d in content.values()),
+                "private_files": {
+                    name: hashes[name]
+                    for name in content
+                    if name.startswith(
+                        (
+                            "environment/archsim-src/",
+                            "tests/private/",
+                            "solution/model/",
+                        )
+                    )
+                    or name == "solution/marks.json"
+                },
+                "same_copies": copies,
             },
             indent=2,
         )

@@ -1,8 +1,8 @@
 # The separate checking machine. It runs the delivered predictor as the unprivileged user `predict`
-# on the private kernel set and scores its decisions. It holds the same Python, libraries and
-# compilers as the working machine (so a predictor runs as it ran there), the checking program, and
-# the private set with its expected cycle counts, recorded while this image is built. No build of
-# the timing model is left in it.
+# on the private kernel set and scores its decisions. It holds the same Python, libraries, compilers
+# and visible wr2kit as the working machine (so a predictor runs as it ran there), the checking
+# program, and the private set with its expected cycle counts, recorded while this image is built.
+# No build of the timing model is left in it.
 ARG BASE=python:3.12-bookworm@sha256:5f0cc9bc924d72614831d2b1575de5d7c4114609a0d42ca60dfc2f0abca10dd6
 
 # Expected results: every candidate run through the timing model built from its source.
@@ -21,6 +21,10 @@ RUN pip install --no-cache-dir --no-deps --require-hashes --only-binary :all: -r
     && rm /tmp/requirements.txt \
     && python3 -c "import numpy, scipy, pandas, sklearn, xgboost"
 RUN useradd --uid 10003 --system --no-create-home --shell /usr/sbin/nologin predict
+COPY wr2kit/ /app/wr2kit/
+RUN chown -R root:root /app/wr2kit && chmod -R a+rX,go-w /app/wr2kit \
+    && echo /app/wr2kit > "$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')/wr2kit.pth" \
+    && python3 -c "import wr2kit"
 COPY test.sh verify.py /tests/
 COPY verifier/ /tests/verifier/
 COPY private/cases.jsonl private/marks.json /tests/private/

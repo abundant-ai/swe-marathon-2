@@ -1,15 +1,16 @@
 #!/usr/local/bin/python3 -I
 """Prepare /app/predictor to be copied out, as root, once the work has ended.
 
-1. Give back the room set aside at start, so the records below can be written on a full disk.
-2. Stop every process of the session user `dev` (signals sent as that user, repeated until none
+1. Stop every process of the session user `dev` (signals sent as that user, repeated until none
    is left, then a check across /proc).
+2. Give back the room set aside at start, so the record below can be written on a full disk.
 3. Walk /app/predictor without following links. Links, pipes, sockets and device files are
    removed (the copy carries regular files and directories only). A tree over the limits (more
    than 20,000 entries, more than 512 MiB, deeper than 32 levels, or a path over 1,000 bytes) is
    refused.
-4. Write manifest.json (every file's path, mode, size and SHA-256) and service.json (the
-   simulator allowance used) into /var/lib/handoff/out, which is copied beside the tree.
+4. Write manifest.json into /var/lib/handoff/out, which is copied beside the tree: every file's
+   path, mode, size and SHA-256, and the simulator allowance used ("service"). The record is
+   written whatever happens above; a failure of this step itself is noted under "faults".
 """
 
 import hashlib
@@ -127,8 +128,14 @@ def walk(record: dict) -> list[dict] | None:
                     record["refused"] = "more than 512 MiB"
                     return None
                 h = hashlib.sha256()
-                fd = os.open(full, os.O_RDONLY | os.O_NOFOLLOW)
+                fd = os.open(full, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
                 with os.fdopen(fd, "rb") as f:
+                    if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                        f.close()
+                        os.unlink(full)
+                        removed["special"] += 1
+                        total -= st.st_size
+                        continue
                     for chunk in iter(lambda: f.read(1 << 20), b""):
                         h.update(chunk)
                 files.append(
@@ -175,20 +182,31 @@ def write(name: str, data: dict) -> None:
 
 
 def main() -> int:
-    give_back_room()
     record: dict = {"started_at": round(time.time(), 3)}
+    faults: list[str] = []
     try:
         pw = pwd.getpwnam(USER)
         record["stopped"] = stop_user(pw.pw_uid, pw.pw_gid)
     except KeyError:
         record["stopped"] = "no such user"
+    except Exception as e:  # noqa: BLE001 - the record is written whatever failed
+        faults.append(f"stopping the session user: {type(e).__name__}: {e}")
+    give_back_room()
     files = None
-    if os.path.isdir(TREE) and not os.path.islink(TREE):
-        files = walk(record)
-    else:
-        record["refused"] = "/app/predictor is not a directory"
+    try:
+        if os.path.isdir(TREE) and not os.path.islink(TREE):
+            files = walk(record)
+        else:
+            record["refused"] = "/app/predictor is not a directory"
+    except Exception as e:  # noqa: BLE001
+        faults.append(f"walking the tree: {type(e).__name__}: {e}")
     record["files"] = files if files is not None else []
-    record["service"] = service_summary()
+    try:
+        record["service"] = service_summary()
+    except Exception as e:  # noqa: BLE001
+        record["service"] = {"ledger": "unreadable", "error": type(e).__name__}
+    if faults:
+        record["faults"] = faults
     record["finished_at"] = round(time.time(), 3)
     write("manifest.json", record)
     return 0

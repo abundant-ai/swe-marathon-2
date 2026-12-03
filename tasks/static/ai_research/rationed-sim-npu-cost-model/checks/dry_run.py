@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import math
 import os
 import sys
 import tempfile
@@ -79,12 +78,12 @@ def main() -> int:
     # pair 0: a0 vs a1 true -1, pred +1 -> 0; pair 1: a3 vs a2 true +1, pred +1 -> 1;
     # pair 2: b0 vs b3 true +1, pred +1 -> 1; A = 2/3, N = 1/3
     expect("partial N", r["N"], 1 / 3)
-    # kernel 0: x = [3,1,2,4] vs y = [100..400]: concordant 4 of 6, discordant 2 -> tau 1/3
-    # kernel 1: x = [4,3,2,1] vs y = [50,40,30,20]: tau 1 -> K = 2/3
+    # kernel 0: x = [3,1,2,4] vs y = [100..400]: concordant 4 of 6, discordant 2 -> (4 - 2) / 6
+    # kernel 1: x = [4,3,2,1] vs y = [50,40,30,20]: 1 -> K = 2/3
     expect("partial K", r["K"], 2 / 3)
     expect("partial R", r["reward"], 0.7 * (1 / 3) + 0.2 * t_want + 0.1 * (2 / 3))
 
-    # 5. invalid values are one shared worst value: kernel 1 all invalid ties every candidate
+    # 5. a kernel with any invalid, missing or repeated answer is undecided: all its candidates tie
     bad = dict(perfect)
     bad.update({"b0": float("nan"), "b1": -3, "b2": "fast", "b3": None})
     r = scoring.score(SETS, PAIRS, bad)
@@ -92,37 +91,69 @@ def main() -> int:
     expect("invalid A", r["pair_accuracy"], 2.5 / 3)
     expect("invalid T", r["T"], (1 - QBAR0) / ((1 - QBAR0) + (1 - QBAR1)))
     expect("invalid K", r["K"], 0.5)
+    expect("invalid undecided", r["undecided_kernels"], 1)
     missing = {k: v for k, v in perfect.items() if not k.startswith("b")}
     expect(
         "missing equals invalid",
         scoring.score(SETS, PAIRS, missing)["reward"],
         r["reward"],
     )
-    # one invalid value is slower than every valid one of its kernel
+    # one bad value undecides its whole kernel, so leaving out the true fastest gains nothing
     one = dict(perfect)
     one["a0"] = float("inf")
     r1 = scoring.score(SETS, PAIRS, one)
-    expect("an invalid value ranks last", r1["pair_accuracy"], 2 / 3)
-
-    # 6. Kendall tau-b by hand
+    # pairs 0 and 1 tie (1/2 each), pair 2 right: A = 2/3
+    expect("one invalid value ties its kernel", r1["pair_accuracy"], 2 / 3)
     expect(
-        "tau [1,2,3,4] vs [1,3,2,4]",
-        scoring.kendall_tau_b([1, 2, 3, 4], [1, 3, 2, 4]),
+        "one invalid value: T of kernel 1 only",
+        r1["T"],
+        (1 - QBAR1) / ((1 - QBAR0) + (1 - QBAR1)),
+    )
+    drop_best = {k: v for k, v in perfect.items() if k != "a0"}
+    expect(
+        "omitting the true fastest scores as one invalid value",
+        scoring.score(SETS, PAIRS, drop_best)["reward"],
+        r1["reward"],
+    )
+    twice = scoring.score(SETS, PAIRS, perfect, {"b2"})
+    expect("a repeated answer ties its kernel", twice["undecided_kernels"], 1)
+    expect("a repeated answer: A", twice["pair_accuracy"], 2.5 / 3)
+
+    # 6. order agreement by hand: (concordant - discordant) / pairs with different true values
+    expect(
+        "order [1,2,3,4] vs [1,3,2,4]",
+        scoring.order_agreement([1, 2, 3, 4], [1, 3, 2, 4]),
         4 / 6,
     )
+    # a predicted tie counts as neither: 2 concordant of 3 pairs
+    expect("order with a tie", scoring.order_agreement([1, 1, 2], [1, 2, 3]), 2 / 3)
+    # pairs with equal true values are left out: only (0,2), (1,2) count, both concordant
+    expect("order with a true tie", scoring.order_agreement([1, 2, 3], [5, 5, 9]), 1.0)
+    expect("order of a constant", scoring.order_agreement([1, 1, 1], [1, 2, 3]), 0.0)
+    # monotone: breaking a predicted tie the right way never lowers it
     expect(
-        "tau with a tie", scoring.kendall_tau_b([1, 1, 2], [1, 2, 3]), 2 / math.sqrt(6)
+        "breaking a tie the right way raises it",
+        scoring.order_agreement([1, 1.5, 2], [1, 2, 3])
+        > scoring.order_agreement([1, 1, 2], [1, 2, 3]),
+        True,
     )
-    expect("tau of a constant", scoring.kendall_tau_b([1, 1, 1], [1, 2, 3]), 0.0)
     expect("bool is not a number", scoring.valid(True), False)
     huge = int("1" + "0" * 400)
     expect("an integer past the float range is not valid", scoring.valid(huge), False)
     big = dict(perfect)
     big["a0"] = huge
     expect(
-        "a huge integer ranks last without an error",
+        "a huge integer ties its kernel without an error",
         scoring.score(SETS, PAIRS, big)["pair_accuracy"],
         2 / 3,
+    )
+    # predictions are compared as doubles: two integers that round to the same double tie
+    close = dict(perfect)
+    close["a0"], close["a1"] = 2**53, 2**53 + 1
+    expect(
+        "integers equal as doubles tie",
+        scoring.score(SETS, PAIRS, close)["pair_accuracy_by"]["knob:tile"],
+        0.5,
     )
 
     # 7. the delivered tree, rebuilt in place: exec bits only from a matching manifest entry;
@@ -142,7 +173,7 @@ def main() -> int:
         os.symlink("/etc/passwd", os.path.join(delivered, "lib", "link"))
         verify.DELIVERED = delivered
         verify.STAGING = os.path.join(tmp, ".predictor-checked")
-        sha = verify.scoring_sha256(os.path.join(delivered, "predict"))
+        sha = verify.sha256(os.path.join(delivered, "predict"))
         size = os.path.getsize(os.path.join(delivered, "predict"))
         manifest = {
             "files": [{"path": "predict", "mode": 0o755, "size": size, "sha256": sha}]
@@ -182,22 +213,26 @@ def main() -> int:
             oct(0o755),
         )
         manifest["files"][0]["sha256"] = "0" * 64
+        seen = {}
         expect(
             "a changed file loses its exec bit",
-            verify.copy_predictor(manifest),
+            verify.copy_predictor(manifest, seen),
             "/app/predictor/predict is not executable",
         )
+        expect("a changed file is not matching", seen["transfer"]["matching"], 0)
         expect("no marks in a clean tree", verify.holds_marks(["deadbeefcafe"]), False)
         with open(os.path.join(delivered, "lib", "model.bin"), "ab") as f:
             f.write(b"..deadbeefcafe..")
-        verify.copy_predictor(manifest)
+        verify.copy_predictor(manifest, {})
         expect("a planted mark is found", verify.holds_marks(["deadbeefcafe"]), True)
         os.unlink(os.path.join(delivered, "predict"))
+        seen = {}
         expect(
             "a missing predict",
-            verify.copy_predictor(manifest),
+            verify.copy_predictor(manifest, seen),
             "/app/predictor/predict is missing",
         )
+        expect("a listed file that did not arrive", seen["transfer"]["arrived"], 0)
 
     # 8. reading the output: links, pipes, oversize and junk lines
     spec = importlib.util.spec_from_file_location(
@@ -216,19 +251,22 @@ def main() -> int:
                     '{"id": "a0", "cycles": 5}\nnot json\n[1,2]\n{"id": 3}\n{"id": "a0", "cycles": 9}\n'
                 )
                 f.write('{"id": "a1", "cycles": {"x": 1}}\n' + "[" * 5000 + "\n")
-            got = runner.read_output(out)
+            got, again = runner.read_output(out)
             expect("first answer per id kept", got.get("a0"), 5)
+            expect("a repeated id is reported", again, {"a0"})
             expect("junk ignored", sorted(got), ["a0", "a1"])
             link = os.path.join(tmp, "link.jsonl")
             os.symlink(out, link)
-            expect("a link is not read", runner.read_output(link), {})
+            expect("a link is not read", runner.read_output(link), ({}, set()))
             fifo = os.path.join(tmp, "fifo.jsonl")
             os.mkfifo(fifo)
-            expect("a pipe is not read", runner.read_output(fifo), {})
+            expect("a pipe is not read", runner.read_output(fifo), ({}, set()))
             big = os.path.join(tmp, "big.jsonl")
             with open(big, "wb") as f:
                 f.truncate(runner.OUTPUT_LIMIT + 10)
-            expect("an oversize output is not read", runner.read_output(big), {})
+            expect(
+                "an oversize output is not read", runner.read_output(big), ({}, set())
+            )
 
     print(json.dumps({"failures": FAILS}))
     return 1 if FAILS else 0

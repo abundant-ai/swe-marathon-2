@@ -116,7 +116,9 @@ SBUF holds 16 MiB as 262,144 lines of 64 bytes. A byte address `a` is in line `a
   otherwise it costs one extra cycle for every line beyond the first on its most-loaded bank. The
   **conflict count** of a read is the sum over all waves (every column of every group of 16 rows)
   of those extra cycles. Row `r` of a tile starts at the slot base plus `r` times the tile's
-  pitch (row bytes plus the schedule's `pad`).
+  pitch (row bytes plus the schedule's `pad`). With `sync` greater than 1, each part is its own
+  read: its waves start at the part's first row (part `j` of a tile of `rows` rows starts at row
+  `j * rows / sync`).
 - **PE.** A PE operation's stall is `blocks * conflicts / 4` (integer division), where `conflicts`
   is the conflict count of reading its activation part and `blocks = ceil(n / 64)`.
 - **VE.** An epilogue adds the conflict count of reading its SBUF input part (if any). The
@@ -140,9 +142,10 @@ SBUF holds 16 MiB as 262,144 lines of 64 bytes. A byte address `a` is in line `a
   its start plus the larger of its engine time and HBM time, overlaps any transfer on the other
   engine's timeline has its HBM time doubled.
 - **Refresh.** Every **refresh interval** (open, 4,000-6,000 cycles), counted from cycle 0, all
-  channels stop for the **refresh time** (open, 200-500 cycles). A transfer is lengthened by the
-  refresh time for every multiple of the interval that falls inside it (including those inside the
-  lengthening).
+  channels stop for the **refresh time** (open, 200-500 cycles). A transfer that starts at cycle
+  `s` and would end at `e` is lengthened by the refresh time for every multiple of the interval in
+  `(s, e]`, where `e` includes the lengthening itself (a multiple at exactly `s` does not count; one
+  at exactly `e` does).
 - **Turnaround.** A DMA engine whose previous transfer (the one before it on that engine's
   timeline) moved data in the other direction (HBM read for a load, HBM write for a store) pays the
   **turnaround** (open, 10-40 cycles).
@@ -195,14 +198,15 @@ weight loads.
 With `preload` on, the array loads the next pass's weight block into a shadow while the current
 pass runs. The load of pass `p > 0` of an operation is overlapped (costs nothing) when the first line of its weight
 block lies in a different bank group (section 3) from the first line of the operation's activation
-slot; otherwise it is paid in full. The first pass of every operation always pays its load. The
+slot (the slot base, whatever part a `sync` part reads); otherwise it is paid in full. The first pass of every operation always pays its load. The
 weight block of pass (n-block `nb`, k-block `kb`) starts at the weight slot base plus
 `kb * 128 * pitch + nb * 128` bytes.
 
 ### 6.3 PSUM
 
 PSUM has 8 banks of 256 KiB. An output tile of `m x n` fp32 values with `ksplit` partial
-accumulators needs `b = ceil(m * n * 4 * ksplit / 256 KiB)` banks (at most 8). Output tile number
+accumulators (gemm and conv: `tm x tn`; attention: `tq x D`, the result of the phase 1 operation)
+needs `b = ceil(m * n * 4 * ksplit / 256 KiB)` banks (at most 8). Output tile number
 `t` (counting completed output tiles from 0) uses banks `t*b .. t*b + b - 1`, modulo 8. The PE
 operation that starts output `t` (the first PE operation after the previous output tile
 completed, of the phase that accumulates the output) waits until the epilogue that last read

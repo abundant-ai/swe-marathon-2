@@ -58,5 +58,6 @@ RUN chown -R simjob:simjob /opt/archsim /opt/simjob \
              p=$(dirname "$p"); done; \
          done) \
     && if [ -n "$bad" ]; then echo "writable by others on root's PATH: $bad" >&2; exit 1; fi \
-    && if [ -n "$(find / -xdev -type f -perm /6000 -print -quit)" ]; then echo "set-id files remain" >&2; exit 1; fi
+    && if [ -n "$(find / -xdev -type f -perm /6000 -print -quit)" ]; then echo "set-id files remain" >&2; exit 1; fi \
+    && test ! -e /src && test ! -e /check
 WORKDIR /app
