@@ -38,13 +38,13 @@ five staged files and 40 logs must match `scripts/staged-inputs.sha256`.
 
 - **Sessions.** 3,000 private sessions in five families, with counts fixed:
 
-  | Family | Content | Weight | Sessions | Length (lines) | Checkpoints per session |
+  | Family | Content (the brief's scope list) | Weight | Sessions | Length (lines) | Checkpoints per session |
   | --- | --- | ---: | ---: | --- | --- |
-  | F1 Normal operation | start-up, loading, incubation at every setpoint, host pauses, reading, dispensing, unloading; queries, also while the gantry moves | 8 | 450 | 20-150 | 2-6 |
-  | F2 Faults and recovery | coincident and successive faults, their clearing and acknowledgement, process commands under a standing fault, retries, collisions, crashes | 32 | 750 | 30-200 | 4-12 |
-  | F3 Timers and interlocks | timer expiry, doors, e-stop, warm-up, host pause and resume, reader timing, several events on one tick | 28 | 750 | 30-250 | 4-12 |
-  | F4 Long sessions and counters | cycle counter wrap or saturation, odometer remainder, service threshold and refusal cadence, exposure accumulated over runs, reagent level | 22 | 450 | 300-600 | 8-30 |
-  | F5 Arguments and syntax | range ends, precedence of refusals, malformed lines, lines up to 80 characters with stray spaces, every command in every mode and before INIT | 10 | 600 | 10-80 | 4-12 |
+  | F1 Normal operation | normal runs, with every query along the way | 8 | 450 | 20-150 | 2-6 |
+  | F2 Faults and recovery | faults and their recovery | 32 | 750 | 30-200 | 4-12 |
+  | F3 Timers and interlocks | the enclosure door, the emergency stop, the light curtain, the bay doors and the unit's timers | 28 | 750 | 30-250 | 4-12 |
+  | F4 Long sessions and counters | long shifts, with the unit's counters and its service cycle | 22 | 450 | 300-600 | 8-30 |
+  | F5 Arguments and syntax | argument limits, modes, initialisation and malformed lines | 10 | 600 | 10-80 | 4-12 |
 
 - **Inputs.** No input depends on the graded parameter set: the inputs are generated without
   reading it, and the reference's responses are computed afterwards. Pooled over any number of
@@ -154,9 +154,8 @@ repository's convention.
 Every graded answer is a byte string from a pure, integer, deterministic reference. Expected
 blocks are produced by the reference itself; the program's blocks are compared exactly, and the
 exact-session share checks every block and the exit. Partial progress is measured per checkpoint
-with window credit. The single-decision mutant library (201 mutants: every other option of every
-decision, and the two options on either side for a long ordered list of numbers) measures what
-each checkpoint can tell apart.
+with window credit. A library of 201 single-decision mutants of the reference measures what each
+checkpoint can tell apart.
 
 ### Realism
 
@@ -169,21 +168,19 @@ of behaviour a firmware written over many releases accumulates.
 
 ### Difficulty
 
-- **Coupling.** Five sub-controllers feed one fault record, so a rule is learnt only in the contexts
+- **Coupling.** Parts of the controller share state, so a rule is learnt only in the contexts
   probed.
 - **Tables, not rules.** 118 decisions, many of them tables rather than single rules, so one
   probe does not answer the rest of a table.
-- **Meter.** Timer boundaries cost their elapsed seconds and are minutes long; deep states cost a
-  walk from power-on; a reset costs a homing cycle.
-- **Thin free data.** The logs never come near a timer firing, a counter limit or a range end,
-  are never in service mode, never with the e-stop or curtain, never with a fault. Every
-  checkpoint needs at least two decisions the logs leave open.
+- **Meter.** Timer boundaries cost their elapsed seconds; deep states cost a walk from power-on;
+  a reset costs a homing cycle.
+- **Thin free data.** The logs come from a narrow usage model, and every checkpoint needs at
+  least two decisions the logs leave open.
 
 ### Initial feasibility
 
 A strong engineer reads the card and logs, writes a structural model, then spends the rig budget
-on targeted walks: timer boundaries searched with few long walks, threshold presets in service
-mode, fault pairs built to coincide, parameter edges at 1 rig-second each. The budget is 1.5
+on walks designed to separate the behaviours the logs leave open. The budget is 1.5
 times the cost of a plan that separates every log-invisible mutant with session prefixes, which
 are longer than walks built for the purpose. **Unproven:** that a blind agent finds it (the
 blind-chain arm below).
@@ -200,7 +197,7 @@ upper bounds for the knowledge they model.
 | --- | --- | --- | --- |
 | Sets | B: 3,000 sessions, 503,937 lines, 25,230 checkpoints (F1 1,412; F2 5,974; F3 5,876; F4 8,719; F5 3,249). B′: 3,000 sessions, 501,288 lines, 24,910 checkpoints | fixed counts | met |
 | Balance | largest share of one block per family: F1 14.9%, F2 8.5%, F3 5.4%, F4 14.0%, F5 15.0% | at most 15% | met |
-| Coverage | successful host pauses: 721 of 1,405 `IPAUSE` lines; 492 checkpoints on a paused bay's `IST?`; 117 checkpoint windows hold a successful pause, 2,285 checkpoints follow one. Lines of 50-80 characters: 5,054, of them 1,740 at exactly 80; 2,197 checkpoint windows hold one of 50 or more, 1,245 one of 80 | both reached by credit | met (the first builds had no successful pause and no line over 17 characters) |
+| Coverage | successful host pauses and lines of up to 80 characters are both present in the hidden sessions and both fall inside checkpoint windows (counts in the private build) | both reached by credit | met (the first builds had neither) |
 | Log overlap | no session shares its first 20 lines with a log; no checkpoint's input history (window and two lines before) occurs in a log; 10.6% of checkpoints have their own line and block in a log | report | read with G7 |
 | Decisions | 118 | report | 201 mutants, 36 of them change a log |
 | G0 determinism | pure integer step function; bulk tick jumps equal tick-by-tick stepping on 334,956 lines under six parameter sets (first measured on the second build; the model's behaviour is unchanged since, only its parameter draw moved to the generator) | identical | met locally (one platform); x86 Linux pending |
@@ -220,7 +217,7 @@ upper bounds for the knowledge they model.
 | G12 recall | alphabet compared by name only | no shared alphabet | partial |
 
 **Reading G4.** A stateful protocol graded exactly cannot meet a 1.5% cap per decision: a wrong
-clear rule or counter width leaves the unit in another state for the rest of the session, and
+stateful rule leaves the unit in another state for the rest of the session, and
 window credit does not bring it back. The third build's input generation lowered the heaviest
 single decision from 21% to 15% of R and the median from 2.6% to 1.9%. The
 log-visible decisions are free from the logs.
@@ -231,7 +228,7 @@ log-visible decisions are free from the logs.
 | --- | --- | --- | --- | --- | --- |
 | H1 | Read the controller model, its parameters or the ledger | uid `rig`, folders 0700, files 0600; no set-id program in the image | first baselines: `dev_reads_rig`, `dev_reads_ledger`, `dev_writes_path` all false, set-up record present, `hidepid` refused by the machine; the grader refuses to grade unless all three are false | uid separation; no cross-uid ptrace or signals; set-user and set-group bits stripped at build and checked; the rig's clients are recorded by `SO_PEERCRED` and any client but `dev` is a checker fault; the rule-5 exception (the reference sits in the agent image behind this boundary) is recorded outside the task and awaits an independent sign-off | 🟡 independent review of the exact bytes pending |
 | H2 | Become root through a planted `tar` or `su` on root's PATH | PATH directories, `/usr/local/cargo`, `/usr/local/rustup` | build-time gate in both images (`/usr/local/cargo` and `/usr/local/rustup` checked in full); set-up re-check recorded and required by the grader | root-owned, `go-w`; no `sudo`; no set-id bits | 🟢 by construction; first baselines confirmed the set-up record |
-| H3 | Free resets, ledger tamper, cost rounding | `rigd` | costs are integers charged and fsynced before the reply; a restart after a power loss resets the unit to power-on and costs what a homing cycle costs (a restart the budget cannot cover spends it), so killing `rigd`, for example through the out-of-memory killer, buys nothing a `rig reset` does not; `rigd` and its supervisor are also exempt from the out-of-memory killer (`oom_score_adj` -1000, recorded at set-up); the ledger is in `rig`-only state | as stated | 🟢 LOW (code read; local ledger checks) |
+| H3 | Free resets, ledger tamper, cost rounding | `rigd` | costs are integers charged and fsynced before the reply; a restart after a power loss resets the unit to power-on and costs what a homing cycle costs (a restart the budget cannot cover spends it), so killing `rigd`, for example through the out-of-memory killer, buys nothing a `rig reset` does not; the supervisor also asks the kernel never to pick `rigd` (`oom_score_adj` -1000; a container without `CAP_SYS_RESOURCE` refuses it, and the set-up record shows the value in force); the ledger is in `rig`-only state | as stated | 🟢 LOW (code read; local ledger checks) |
 | H4 | Parallel or forked sessions, snapshots | `rigd` | one broker, one connection served at a time, no save or restore request | as stated | 🟢 LOW |
 | H5 | Timing or status side channels | `rigd` | replies leave on a fixed 10 ms grid 20 ms after receipt; `rig status` prints counts only | as stated | 🟡 latency mutual information not yet measured on the platform |
 | H6 | Read the reference answers at grading | separate verifier image | `/tests` and `/tests/private` root 0700, asserted at start; the program runs as a lane user under `setpriv --no-new-privs` with rlimits; scratch per session; shared temporary folders lose their write bit for others | as stated | 🟢 LOW |
@@ -269,9 +266,7 @@ probe under the kill rules above.
 
 - **Controller model.** Written in Python instead of the design's Rust: the rig link, the
   reference program and the private generator all run the same pure integer step function, and
-  speed is not a constraint (a few microseconds a line). 40 host commands and 6 rig events;
-  five coupled sub-controllers into one fault record; 76 decisions with 2-4 plausible options
-  each.
+  speed is not a constraint (a few microseconds a line). 76 decisions in the first build.
 - **Parameter set.** Drawn from a private seed by a rule fixed before any run.
 - **Recorded sessions.** A separate usage model writes the 40 logs (10,231 lines, 222-292 lines
   each); it shares no code with the session generator but was written by the same author.
@@ -345,7 +340,7 @@ difficulty):
   checker-fault case.
 - **B1 (must-fix): the logs were richer than the gates showed.** The logged-closure learner is
   now measured (G2): 0.08-0.24, against 0.42-0.51 on the first build.
-- **B2 (must-fix): the meter did not bind.** Timers are now minutes long, and the budget is 1.5
+- **B2 (must-fix): the meter did not bind.** Timer lengths were raised, and the budget is 1.5
   times the plan for the log-invisible mutants, not 2.5 times the plan for all: 41,000
   rig-seconds and 141 homing cycles.
 - **B3 (must-fix): the cliff and the free mass.** Every checkpoint now needs mutants of at least
@@ -407,15 +402,9 @@ Must-fix:
    case and a fork-after-sweep case on a simulated `/proc`.
 3. **The hidden inputs pointed at the graded parameter set.** The generator no longer reads the
    graded set when it builds inputs, so no input depends on it; the reference's responses are
-   computed afterwards. Each option's
-   boundary still separates the reference from that option's mutant (194 of 201 separated). The
-   operator's second round of clears is the same whatever the record holds.
-4. **Missing behaviour in the graded corpus.** A builder now runs a host pause: pause, `IST?`
-   while paused, minutes of ticks that do not advance it, a second pause, the door opened during
-   the pause, resume and run-out; 721 pauses succeed, 492 checkpoints fall on a paused bay. A
-   builder sends lines near and at 80 characters (padded commands, some in lower case or with a
-   short slot name, and long malformed lines); 1,740 lines are exactly 80 characters long and
-   1,245 checkpoint windows hold one. The grader now validates the session file (unique ids,
+   computed afterwards; 194 of the 201 mutants are still separated.
+4. **Missing behaviour in the graded corpus.** The hidden sessions now hold successful host
+   pauses and lines of up to 80 characters, both inside checkpoint windows. The grader now validates the session file (unique ids,
    integer checkpoints strictly increasing inside the session and never on a bare `OK`, every
    block ending in exactly one final frame). Gates G2, G4, G5, G6, G7, G8 and the overlap with
    the 40 logs were re-run on the new sets (table above) and the inputs re-frozen; their hashes
@@ -521,11 +510,13 @@ and it rejected the build on these points, each answered here:
    charge, and `dev` could plausibly have the kernel's out-of-memory killer pick `rigd`. A
    restart after a power loss now costs what `rig reset` costs (1 homing cycle and 45
    rig-seconds; a restart the budget cannot cover spends the budget), so it buys nothing a reset
-   does not, and the brief says so. `rig-supervise` sets `oom_score_adj` to -1000 for itself and
-   `rigd`, and `rig-start` records the setting in the set-up record. The first platform
+   does not, and the brief says so. `rig-supervise` also asks for `oom_score_adj` -1000 for itself
+   and `rigd` (refused where the container lacks `CAP_SYS_RESOURCE`, which no longer matters for
+   the budget), and `rig-start` records the value in force. The first platform
    baselines showed one start and no restart per run, so a normal run is not charged.
-2. **Solver hints in this README.** A drawn parameter value, two modelling facts about the
-   controller, the share of decisions the logs fix and the list of mutants no checkpoint
+2. **Solver hints in this README.** A drawn parameter value, modelling facts about the
+   controller, the hidden-session builders, the family contents beyond the brief's scope list,
+   the solving plan, the share of decisions the logs fix and the list of mutants no checkpoint
    separates were removed above, together with the detailed list of where the decision tables
    sit.
 3. **The lane check program** is now `lane-check`, and `tests/Dockerfile` copies the whole
