@@ -19,7 +19,7 @@ previous file and new classes only; it measured forgetting). Its results are in 
 | Data per increment | all classes seen so far, 450 training and 50 validation images per class |
 | Training | 200 epochs per increment, batch 90, flip, shift up to 4 pixels, rotation up to 15 degrees; the best-validation weights of an increment start the next one |
 | Deliverable | `/app/submission/learner.py` with a class `Learner` (five methods; `environment/app/base_learner.py` is the base system: SGD 0.1 stepped down, momentum 0.9, weight decay 5e-4) |
-| Metric | mean over increments 11 to 20 of 100 x (test accuracy of the learner - test accuracy of from-scratch training), in points |
+| Metric | 100 x (test accuracy on all 100 classes after increment 20 - 0.752, the from-scratch test accuracy on 100 classes), in points |
 | Reward | `clip(metric / 2, 0, 1)`: 0 at the from-scratch level, 1 at 2 points above it |
 | Budget | one A100, 8 CPUs, 32 GB, 8 hours for the candidate; no network |
 
@@ -39,12 +39,11 @@ fault (missing data, unusable reference) exits non-zero and writes no reward.
   `lop-replication`, tasks `lop-c100-scratch-p0` to `p3`). They run from 0.848 on 5 classes through
   0.773 on 50 to 0.752 on 100.
 - **Anchors are provisional.** LOW is 0 points (the from-scratch level). HIGH is 2 points, an
-  approximate level for continual backpropagation over the second half of the paper's run, written
-  from memory of the paper's figure. We could not read the paper's numbers from this environment
+  placeholder. We could not read the paper's numbers from this environment
   (the arXiv version has no CIFAR-100 experiment and the Nature page could not be fetched). HIGH
-  should be replaced by the paper's value, or by our own continual-backpropagation run when it ends.
-- **Why increments 11 to 20.** Early in the run a warm-started network is ahead of a fresh one for
-  any learner; loss of plasticity shows in the later increments.
+  will be set to the 100-class gap of our own continual-backpropagation replication run when it ends.
+- **Only the final network is scored** (decided 2026-12-03). Earlier increments are run and logged
+  in `details.json` but do not enter the reward. A failed increment still zeroes the later ones.
 
 The from-scratch runs used the replication script (`../weight-space-class-addition/common/plasticity/launch/cifar100/train.py`),
 whose validation split differs slightly from `protocol.py`; the class order for seed 0 is the same.
@@ -134,3 +133,9 @@ rebuilt on the paper's protocol. The from-scratch reference comes from our repli
 A100 jobs, about 30 minutes each). The base, continual-backpropagation and Shrink and Perturb
 replication runs were still going at this time, so the HIGH anchor is a placeholder. No-op and
 oracle trials submitted as task version 3 on Oddish.
+
+### 2026-12-03 (06:35 UTC: reward anchored on the final network)
+
+Scoring changed from the mean gap over increments 11 to 20 to the gap on all 100 classes after the
+last increment: reward 0 at the from-scratch test accuracy 0.752, reward 1 at the accuracy of our
+continual-backpropagation replication run (still training; 2 points stands in until it ends).

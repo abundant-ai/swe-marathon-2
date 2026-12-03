@@ -54,8 +54,9 @@ def test_instruction_states_the_protocol_constants() -> None:
     assert base.LR == 0.1 and "starts at 0.1" in text
     assert [verify.increment_timeout(k) for k in (1, 20)] == [400, 2300] and "300 + 100 k seconds" in text
     assert verify.MAX_LEARNER_BYTES == 1_000_000 and "1,000,000 bytes" in text
-    assert (ref["first_scored_increment"], ref["low_points"], ref["high_points"]) == (11, 0.0, 2.0)
-    assert "increments 11 to 20" in text and "reward = clip(M / 2, 0, 1)" in text
+    assert (ref["first_scored_increment"], ref["low_points"], ref["high_points"]) == (20, 0.0, 2.0)
+    assert round(ref["scratch"][19], 3) == 0.752 and "`S` = 0.752" in text
+    assert "reward = clip(M / 2, 0, 1)" in text
     assert ref["status"] == "ready" and ref["epochs"] == protocol.EPOCHS and len(ref["scratch"]) == 20
     toml = (TASK / "task.toml").read_text()
     assert "timeout_sec = 28800" in toml and "8 hours" in text

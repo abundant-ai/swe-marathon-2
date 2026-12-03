@@ -5,8 +5,8 @@ arrive. The network sees five CIFAR-100 classes first, then ten, then fifteen, u
 hundred, and at each of these twenty increments it is trained again on all the classes
 available so far. A standard deep-learning recipe gradually loses its ability to learn under
 this kind of continued training: late in the run it does worse than the same network trained
-from scratch on the same data. Your learner should not. It is scored on the second half of the
-run against a network retrained from scratch at every increment.
+from scratch on the same data. Your learner should not. It is scored on the accuracy of the
+final network, after all hundred classes, against a network trained from scratch on them.
 
 ## The protocol
 
@@ -89,14 +89,13 @@ is graded; a missing file scores 0. Put a working learner there early and improv
 ## Scoring
 
 A separate verifier runs your learner through the full protocol (200 epochs per increment) on
-one class order. After each increment it loads the saved weights into a fresh network and
-measures accuracy on the CIFAR-100 test images of the available classes (100 per class). Let
-`A_k` be that accuracy after increment k and `S_k` the test accuracy of the base learner on a
-network re-initialised at the start of increment k. With `M` the mean of `100 * (A_k - S_k)`
-over increments 11 to 20, in percentage points:
+one class order. After the last increment it loads the saved weights into a fresh network and
+measures `A`, the accuracy on the 10,000 CIFAR-100 test images. `S` = 0.752 is the test
+accuracy of the base learner on a freshly initialised network trained once on all hundred
+classes. With `M = 100 * (A - S)`, in percentage points:
 
     reward = clip(M / 2, 0, 1)
 
-A learner that only matches retraining from scratch over the second half of the run scores 0,
-and one that is 2 points better on average scores 1. The setting follows Dohare et al., "Loss
-of plasticity in deep continual learning" (Nature 2024).
+A learner whose final network only matches training from scratch scores 0, and one that is 2
+points better scores 1. The setting follows Dohare et al., "Loss of plasticity in deep
+continual learning" (Nature 2024).
