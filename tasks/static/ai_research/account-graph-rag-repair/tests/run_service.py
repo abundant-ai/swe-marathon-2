@@ -25,6 +25,8 @@ SCRATCH = ("/tmp", "/var/tmp", "/dev/shm")
 DENY_ENV = ("KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL", "AUTH")
 NIGHTS = 3
 LIMITER = "/usr/local/lib/acct-grade/svc-limits"
+RUNUSER = "/usr/sbin/runuser"
+PYTHON = "/usr/local/bin/python3"
 LOG_KEEP = 256 << 10
 
 
@@ -204,8 +206,7 @@ def run_one(argv, user, wall, log, home):
         fh.write(("$ " + " ".join(argv) + "\n").encode())
     t0 = time.monotonic()
     p = subprocess.Popen(
-        ["runuser", "-u", user.pw_name, "--", "/usr/local/bin/python3", "-I", LIMITER]
-        + argv,
+        [RUNUSER, "-u", user.pw_name, "--", PYTHON, "-I", LIMITER] + argv,
         env=env,
         cwd=home,
         stdin=subprocess.DEVNULL,

@@ -263,3 +263,17 @@ rule all scored 1.0 on the grading draw.
 **Remaining:** Docker builds of both images from the bundle; upload; reference and no-op trials (2
 each) in separate mode; the platform's pre-trial audit; a difficulty probe by a fresh session that
 sees only the shipped files; a resolver written by someone who sees only the guide.
+
+**First platform run (version 1).** Both images built from the bundle and the artifacts arrived
+(the reference's 13 files, the working user stopped), but every reference and no-op run scored 0:
+the grader started `runuser` by bare name with the service user's `PATH`
+(`/usr/local/bin:/usr/bin:/bin`), and Debian keeps it in `/usr/sbin`, so the first command of
+every session failed. The local checks had used their own runner without the privilege drop and
+never reached that line.
+- **Fix:** `tests/run_service.py` starts `/usr/sbin/runuser` and `/usr/local/bin/python3` by
+  absolute path; `tests/Dockerfile` refuses to build unless both and `/bin/rm` exist.
+- **Checked locally:** `run_service.session` itself, with `runuser` and the limits wrapper as
+  pass-through shims and ownership changes, process sweeps and the whole-disk stray walk stubbed
+  (the only parts that need root or Linux): the reference scores 1.0 and the unchanged service
+  0.0, its twelve raw metrics equal to `anchors.json` to the last digit, with its three updates
+  stopped at their 120 s wall as before.

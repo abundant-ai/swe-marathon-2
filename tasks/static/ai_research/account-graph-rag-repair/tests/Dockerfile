@@ -18,7 +18,8 @@ COPY private/served/ /srv/draw/
 # Root runs programs by name while it checks and afterwards (it copies the logs out), so nothing on
 # its PATH, and no parent of a PATH directory, may be writable by another user; the last steps
 # check that and that nothing else on the disk is writable by every user.
-RUN mkdir -p /app /var/lib/acct-collect /logs/verifier /var/grade \
+RUN test -x /usr/sbin/runuser && test -x /usr/local/bin/python3 && test -x /bin/rm \
+ && mkdir -p /app /var/lib/acct-collect /logs/verifier /var/grade \
  && chown -R root:root /srv /tests /usr/local/lib/acct-grade && chmod -R go-rwx /srv/draw /tests && chmod 0700 /srv/draw /tests/test.sh \
  && chmod 0755 /usr/local/lib/acct-grade /usr/local/lib/acct-grade/svc-limits \
  && chmod 0711 /var/grade && chmod 0700 /var/lib/acct-collect \
