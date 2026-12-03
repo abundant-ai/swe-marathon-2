@@ -1,0 +1,69 @@
+schema_version = "1.4"
+artifacts = ["/app/plasticity_retention_learner", "/app/experiments"]
+
+[task]
+name = "abundant/swe-m2_ai-research_plasticity-retention-learner"
+description = "Build one continual learner for a fixed small network that keeps learning new tasks and keeps earlier ones."
+# Author name and email to be filled in by the author before packaging.
+authors = []
+
+[metadata]
+reward_type = "continuous"
+
+[agent]
+# 12 hours, the accepted exception to the five-day workload target. Debugging
+# runs override this with 3600.
+timeout_sec = 43200
+user = "candidate"
+network_mode = "allowlist"
+allowed_hosts = ["api.openai.com", "api.anthropic.com"]
+
+[environment]
+network_mode = "allowlist"
+allowed_hosts = [
+    "auth.docker.io",
+    "registry-1.docker.io",
+    "production.cloudflare.docker.com",
+    "ghcr.io",
+    "pkg-containers.githubusercontent.com",
+    "nvcr.io",
+    "archive.ubuntu.com",
+    "security.ubuntu.com",
+    "pypi.org",
+    "files.pythonhosted.org",
+]
+build_timeout_sec = 3600
+cpus = 8
+memory_mb = 65536
+storage_mb = 102400
+gpus = 1
+gpu_types = ["A100-80GB"]
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+user = "root"
+timeout_sec = 21600
+network_mode = "none"
+
+[verifier.environment]
+network_mode = "allowlist"
+allowed_hosts = [
+    "auth.docker.io",
+    "registry-1.docker.io",
+    "production.cloudflare.docker.com",
+    "ghcr.io",
+    "pkg-containers.githubusercontent.com",
+    "nvcr.io",
+    "archive.ubuntu.com",
+    "security.ubuntu.com",
+    "pypi.org",
+    "files.pythonhosted.org",
+]
+build_timeout_sec = 3600
+cpus = 8
+memory_mb = 65536
+storage_mb = 102400
+gpus = 1
+gpu_types = ["A100-80GB"]
+workdir = "/app"

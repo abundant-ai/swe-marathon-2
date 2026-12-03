@@ -1,0 +1,22 @@
+[
+  {"name": "mnist-permuted-short", "dataset": "mnist", "kind": "input_permutation",
+   "n_tasks": 20, "examples_per_task": 10000, "batch_size": 16,
+   "family": "mlp", "hidden_sizes": [256, 256], "seed": 11, "time_limit_seconds": 900},
+  {"name": "mnist-permuted-long", "dataset": "mnist", "kind": "input_permutation",
+   "n_tasks": 400, "examples_per_task": 5000, "batch_size": 16,
+   "family": "mlp", "hidden_sizes": [256, 256], "seed": 12, "time_limit_seconds": 2400},
+  {"name": "mnist-class-incremental", "dataset": "mnist", "kind": "class_incremental",
+   "n_tasks": 5, "classes_per_task": 2, "examples_per_task": 6000, "batch_size": 16,
+   "family": "mlp", "hidden_sizes": [256, 256], "seed": 13, "time_limit_seconds": 600},
+  {"name": "cifar10-class-incremental", "dataset": "cifar10", "kind": "class_incremental",
+   "n_tasks": 5, "classes_per_task": 2, "examples_per_task": 20000, "batch_size": 32,
+   "family": "cnn", "conv_channels": [32, 64, 128], "hidden_sizes": [256], "seed": 14,
+   "time_limit_seconds": 900},
+  {"name": "mnist-relabel-long", "dataset": "mnist", "kind": "label_reassignment",
+   "n_tasks": 400, "classes_per_task": 10, "examples_per_task": 5000, "batch_size": 16,
+   "family": "mlp", "hidden_sizes": [256, 256], "seed": 15, "time_limit_seconds": 2400},
+  {"name": "cifar10-pairs-long", "dataset": "cifar10", "kind": "label_reassignment",
+   "n_tasks": 500, "classes_per_task": 2, "examples_per_task": 3000, "batch_size": 32,
+   "family": "cnn", "conv_channels": [32, 64, 128], "hidden_sizes": [128], "seed": 16,
+   "time_limit_seconds": 2400}
+]

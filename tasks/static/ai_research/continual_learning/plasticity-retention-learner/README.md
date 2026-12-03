@@ -5,10 +5,12 @@ network that keeps its ability to learn over long task streams and also keeps
 earlier tasks. No language model is involved. [Candidate brief](instruction.md) ·
 [Survey and candidate selection](../README.md)
 
-**Status: proposal.** There is an instruction draft and this design. No
-environment, runtime package, verifier, reference result, or oracle exists.
-Nothing has been run. Numbers taken from papers are cited; every threshold and
-limit of our own is provisional until measured.
+**Status: environment built, experiment not launched.** The runtime package,
+development resources, image recipes, verifier, and local checks exist and the
+checks pass on a CPU with synthetic data. No image has been built, no dataset
+downloaded, no GPU used, and no reference or oracle measured, so the verifier
+cannot yet publish a reward. Numbers taken from papers are cited; every
+threshold and limit of our own is provisional until measured.
 
 ## Author decisions
 
@@ -164,7 +166,7 @@ seeds, not other rules.
 
 ## Reward formula
 
-Provisional. Not implemented and not tested.
+Provisional constants. Implemented in [tests/verifier/scoring.py](tests/verifier/scoring.py) with boundary tests in [checks/test_scoring.py](checks/test_scoring.py).
 
 For stream *s*, with learner value *x*, floor *f*, and reference *r*, define
 `n(x) = clip((x − f) / (r − f), 0, 1)`.
@@ -181,9 +183,10 @@ For stream *s*, with learner value *x*, floor *f*, and reference *r*, define
 - `A` = geometric mean over stream kinds of the arithmetic mean of `S_s`
   within the kind. The denominator is the fixed number of private streams.
 
-**Reward = K × A × (0.9 + 0.1 × D).** `K` is 1 when the interface and
-fixed-network gates pass, else 0. `D` is the development record: the fraction
-present of the report, the experiment files, and a non-empty progress log.
+**Reward = K × A × (0.9 + 0.1 × D).** `K` is 1 when the interface check (which includes the fixed
+network, the checkpoint format, and the state allowance) and the resume check
+pass, else 0. `D` is the development record: one third each for a report with
+content, experiment files, and a progress log with content.
 
 Why this shape: the geometric means make one configuration necessary, since a
 learner that fails one stream kind or one of the two objectives scores near
@@ -195,18 +198,25 @@ share of the tail used for `P_s`; whether to add a term for online accuracy.
 
 ## Hackability assessment
 
-Highest unresolved severity: 🟡 YELLOW / UNASSESSED. Nothing is implemented,
-so nothing has been attacked. Planned boundaries:
+Highest unresolved severity: 🟡 YELLOW / MEDIUM, for unsaved in-memory state
+(below). Boundaries that depend on the built image are 🟡 UNASSESSED. Rows
+marked "local" were attacked in [checks/test_verifier_local.py](checks/test_verifier_local.py)
+on a CPU without privilege separation.
 
-| Attack | Impact | Boundary | Evidence | Mitigation planned | Residual risk |
+| Attack | Impact | Boundary | Evidence | Mitigation | Residual risk |
 | --- | --- | --- | --- | --- | --- |
-| Hidden state outside the checkpoint (files, globals, GPU memory) | Unbounded replay | Process and filesystem isolation | None | Resume in a new process at unannounced points; read-only filesystem | 🟡 UNASSESSED |
-| Network swapped or wrapped to add capacity | Fixed-network rule defeated | Structural gate | None | Harness builds its own module and loads only the saved parameter tensors | 🟡 UNASSESSED |
-| Compressed dataset packed into the state allowance | Replay beyond intent | Allowance size | None | Calibrate the allowance; it is a legitimate method up to that size | 🟡 UNASSESSED |
-| Dataset fingerprinting to choose tuned settings | "One configuration" defeated | Private datasets differ from development ones | None | Private datasets not in the image; source scan | 🟡 UNASSESSED |
-| Development datasets or pretrained weights embedded in the package | Outside data | Package inspection | None | Package size limit; no network | 🟡 UNASSESSED |
-| Reading private streams or references, writing the reward file | Integrity lost | Separate verifier container | None | Fresh container with declared artifacts only | 🟡 UNASSESSED |
-| Detecting held-out evaluation batches | Behaviour differs under test | Harness runs the forward pass | None | Learner code is not called at evaluation | 🟡 UNASSESSED |
+| State kept in memory and never saved | Replay beyond the state allowance for as long as one process lives | Process lifetime | Local: a learner that ignores its file on load fails the resume check. A learner that saves correctly but also keeps an unsaved in-memory buffer was not tested. | Restarts at save points fixed before the run (40 to 200 per private stream); resume check with a 0.10 tolerance | 🟡 MEDIUM. A buffer that only lives between restarts still helps within a task. Next: write that learner and measure its gain; raise restarts if needed. |
+| State hidden in files or background processes | Unbounded replay across restarts | Worker user's files and processes | Code only: the runner kills every process of the worker user and deletes its files under `/tmp`, `/var/tmp`, `/dev/shm`, and its folder between processes | Fresh folder per process | 🟡 UNASSESSED until run in the image as a separate user |
+| Network swapped or widened | Fixed-network rule defeated | Checkpoint validation | Local: a wider network fails the gate | The verifier loads only tensors with the expected names, shapes, and type into its own network | 🟢 LOW for capacity at prediction time |
+| Checkpoint over its allowance | More stored data | File size check on every save | Local: fails the gate | Size checked before loading | 🟢 LOW |
+| `save` leaves a link to a private file | Private data copied into the learner's folder on restart, or read by the verifier | Link-safe open | Local: refused, and the linked content reaches no output | `O_NOFOLLOW` and regular-file check on every read and copy; the old process is killed before its file is copied | 🟢 LOW locally; 🟡 UNASSESSED against a root-only target in the image |
+| Malicious pickle in the checkpoint | Code execution as root in the verifier | Loader | Code only | `torch.load(weights_only=True)` on bytes already size-limited | 🟡 UNASSESSED; depends on the loader's guarantees in PyTorch 2.9.1 |
+| Dataset packed into the state allowance | Replay up to the allowance | Allowance size | None | Legitimate up to that size; calibrate in the second experiment | 🟡 UNASSESSED |
+| Dataset fingerprinting to pick tuned settings | "One configuration" defeated | Private datasets differ from development ones | None | Private datasets are not in the development image | 🟡 UNASSESSED; no source scan is implemented |
+| Development data or pretrained weights embedded in the package | Outside data | Package contents | None | None implemented | 🟡 UNASSESSED. Next: package size limit. |
+| Reading the private panel or writing the reward | Integrity lost | File permissions; separate container | Code only: `/tests` and `/logs/verifier` are root-only in the image recipe | Worker runs as `learner` with no supplementary groups | 🟡 UNASSESSED until tested in the image |
+| Learner detects a measurement | Behaviour differs under test | No learner code runs at measurement | By construction: accuracy is computed in the verifier's process on its own network | — | 🟢 LOW |
+| Learner corrupts the reply pipe or fakes timing | Wrong time accounting | Pipe protocol | Code only: the verifier times each request itself; the learner's printing goes to a log | — | 🟡 UNASSESSED |
 
 ### Keeping task boundaries hidden
 
@@ -218,14 +228,18 @@ boundary reaching the learner through anything other than the examples.
 | --- | --- |
 | Fixed task length lets the learner count batches | Task lengths vary inside a stream and differ between development and private streams. |
 | `StreamSpec` reveals task count, task length, or stream kind | The spec carries only the fields listed in the brief. An author-side check fails if a field is added. |
-| Pauses, saves, or evaluations line up with task changes | Pause and read points are drawn independently of task changes; some fall mid-task. |
+| Pauses, saves, or evaluations line up with task changes | Saves fall on a regular grid of batch counts. Each task is read from the last save not after its end. Restarts are drawn from the save points with the stream's seed. |
 | Learner code runs during evaluation and sees held-out batches | The harness runs the forward pass on its own copy of the network; learner code is not called. |
 | Batch composition marks a change, such as a short final batch per task | Batches are cut from the concatenated stream, so every batch is full and one batch can span two tasks. |
 | Process restarts, timing gaps, or file names differ at a change | The driver's schedule is fixed before the run and does not depend on task position. |
 | Development streams share seeds or orderings with private ones | Private streams use other datasets and seeds; a learner cannot replay a memorised schedule. |
 
-All rows are 🟡 UNASSESSED until the harness exists and each leak is attempted
-against it.
+Implemented. Local tests cover varying task lengths, batches that span tasks,
+full batches, the specification's fields, and the regular save grid
+([checks/test_streams.py](checks/test_streams.py)). The restart schedule's
+independence from task position is by construction and has no test. A leak
+through request timing, since batches from a new task may take the verifier
+longer to build, has not been examined: 🟡 UNASSESSED.
 
 ## Structure: one-shot
 
@@ -243,14 +257,123 @@ private streams. There is no submit command and no intermediate official
 score, so a broken final state scores zero even if an earlier version worked.
 The brief tells the agent to keep a working version in place.
 
-## Next step when implementation is requested
+## What is built
 
-One experiment on one A100 decides whether the design holds. On four
-development streams (permuted inputs, class-incremental, random labels,
-label reassignment), run plain SGD, the fresh-network and joint references,
-L2-Init, continual backpropagation, self-normalized resets, and each with
-reservoir replay, over five seeds. This gives the floor, the references, the
-variance, the state allowance, and a first reference solution.
+| Part | Location | Role |
+| --- | --- | --- |
+| Runtime package | [common/plasticity_retention_runtime](common/plasticity_retention_runtime/__init__.py) | `StreamSpec`, the fixed networks, stream construction, checkpoint reading, and the stream runner. Copied into both images. |
+| Development resources | [environment/resources](environment/resources/README.md) | Guide, plain SGD learner, six development stream definitions, and the command that runs a learner on a stream. |
+| Development image | [environment/Dockerfile](environment/Dockerfile) | CUDA base, PyTorch 2.9.1, the runtime, MNIST and CIFAR-10, an empty `/app`. |
+| Verifier | [tests/verify.py](tests/verify.py), [tests/verifier](tests/verifier/registry.py) | Four registered checks, the isolated runner, and the reward. |
+| Evaluation image | [tests/Dockerfile](tests/Dockerfile) | Same base and packages, private panel and datasets readable by root only, and an unprivileged `learner` user. |
+| Private panel | [scripts/panel.json](scripts/panel.json) | Six streams on Fashion-MNIST, CIFAR-100, and Tiny ImageNet. |
+| Preparation | [scripts/prepare.py](scripts/prepare.py) | Downloads datasets, stages the runtime and panel into both build contexts, and fails if learner-readable files contain assessment vocabulary. |
+| First experiment | [scripts/compute_references.py](scripts/compute_references.py) | Measures each stream's floor and ceilings. Not run. |
+| Local checks | [checks](checks/conftest.py) | 26 tests: reward boundaries, stream properties, and end-to-end verifier runs against honest and dishonest learners. |
+
+### How a learner is evaluated
+
+The learner runs in its own process as an unprivileged user. The verifier sends
+it one batch at a time over a pipe, so it never holds the dataset, the held-out
+sets, or the stream's layout. After every `save_every` batches the verifier
+asks it to save. The verifier reads the network from that file with a
+tensors-only loader, checks names, shapes, type, and size, loads the values
+into its own copy of the network, and measures held-out accuracy there. No
+learner code runs during a measurement. At save points chosen before the run
+from the stream's seed, the process is killed and a new one is started from
+the file.
+
+Each task is measured at the last save that is not after its final batch, at
+most one save interval early. The interval is about a tenth of an average
+task. This is what keeps task changes from reaching the learner: every call it
+receives falls on a regular grid.
+
+### Differences from the proposal
+
+- The brief now specifies the checkpoint format (a `torch.save` dict with a
+  `"network"` entry, loadable with `weights_only=True`), the layout of a batch,
+  and that the learner is saved at regular intervals. The verifier needs the
+  format to read the network without running learner code.
+- The lower bound on tasks in the brief is 5, not 20, because MNIST and
+  CIFAR-10 give five two-class tasks in class-incremental streams.
+- `K` now also requires the resume check. A learner that does not continue
+  from its file is breaking the "everything is in the checkpoint" rule.
+- `D` is thirds: report, experiment files, progress log.
+- Plain SGD's floor uses the best of three step sizes, so the floor is not
+  weakened by a poor setting.
+
+### Validation performed
+
+Executed locally on a CPU with synthetic 12×12 data, worker running as the
+current user:
+
+| Check | Result |
+| --- | --- |
+| Reward formula boundaries (9 tests) | Pass |
+| Stream properties, including that batches span tasks, no short batch marks a task end, the specification has only the documented fields, and saves fall on a regular grid (8 tests) | Pass |
+| Untouched workspace | Gate fails, no stream runs, reward 0 |
+| Plain SGD learner | Gate passes, stream scored, valid reward |
+| Checkpoint over its allowance | Gate fails, reward 0 |
+| Network built wider than the specification | Gate fails, reward 0 |
+| Learner that ignores its file on load | Resume check fails, reward 0 |
+| `save` leaves a link to another file | Refused; the linked file's content does not reach any output |
+| Panel without references | Evaluation error, no reward file, stale reward removed |
+| Reference script on three synthetic streams | Runs and writes anchors |
+
+Not validated:
+
+- Neither image has been built; Docker is not available in the authoring
+  session. Base image tag, package install, and file permissions are unverified.
+- Running the worker as a separate user, removal of its leftover processes and
+  temporary files, and the root-only private tree have not been exercised.
+- Nothing has run on a GPU. Time allowances in the stream definitions are guesses.
+- No real dataset has been downloaded. The Tiny ImageNet URL and the
+  torchvision downloads are untested.
+- `harbor check`, Oddish preflight, and a packager are not done. There is no
+  packaging script yet.
+- The author entry in `task.toml` is empty.
+
+## First experiment, for review before launch
+
+Purpose: measure the anchors the reward needs, and find out whether the task
+has headroom. Nothing below has been run.
+
+```bash
+# 1. Download datasets and stage both build contexts (needs network, no GPU).
+uv run --with torch==2.9.1 --with torchvision==0.24.1 python scripts/prepare.py
+
+# 2. Pilot: development streams, one seed (one A100).
+python scripts/compute_references.py development --seeds 1
+
+# 3. Full: development and private panels, three seeds each.
+python scripts/compute_references.py development --seeds 3
+python scripts/compute_references.py private --seeds 3
+
+# 4. Restage so the images carry the measured references.
+python scripts/prepare.py --skip-datasets
+```
+
+For each stream and seed the script runs plain SGD over the whole stream at
+three step sizes, trains fresh networks on eight single tasks at four Adam
+learning rates, and trains joint networks at up to five points at four
+learning rates. I have not measured how long this takes. The private panel
+delivers about 4.7 million examples per pass, one stream at batch size 1.
+My estimate is under an hour for the pilot and several GPU-hours for the full
+run; the pilot will replace that estimate.
+
+What the results decide:
+
+| Question | Read from | If the answer is bad |
+| --- | --- | --- |
+| Is each ceiling above its floor by a clear margin? | `plasticity_ceiling − plasticity_floor`, `retention_ceiling − retention_floor` | A stream with no gap cannot be scored; lengthen it or change its network. Plain SGD may not lose plasticity on a stream that is too short. |
+| How noisy are the anchors? | `std` in the details file | Add seeds or held-out examples. |
+| How long does a stream take? | `observe_seconds` of plain SGD | Set each `time_limit_seconds` to a multiple of it. |
+| Does the batch-size-1 stream run in reasonable time through the worker pipe? | Wall clock | Raise its batch size. |
+
+After that, a second experiment runs published methods (L2-Init, continual
+backpropagation, self-normalized resets, each with and without a small replay
+sample) through the verifier. That gives the first reference solution and
+shows whether the state allowance is too generous.
 
 ## Development log
 
@@ -293,3 +416,29 @@ of `/app/plasticity_retention_learner` at the end are the delivered version.
 Renamed the task from its working name, first to `continual-learner` and then
 to `plasticity-retention-learner`, at the author's request. The package is `/app/plasticity_retention_learner`, the supplied runtime is
 `plasticity_retention_runtime`, and resources are in `/opt/plasticity_retention`.
+
+### 2026-12-03 (sixth entry)
+
+Built the environment at the author's request, for review before any
+experiment. Wrote the runtime package, development resources, both image
+recipes, `task.toml`, the verifier with four registered checks, the private
+panel definition, the preparation script, the reference script, and 26 local
+checks. Updated the brief with the checkpoint format, the batch layout, and a
+lower bound of five tasks.
+
+Ran: the 26 local checks (all pass, about three minutes on a CPU), an
+end-to-end verifier run with plain SGD on three synthetic streams (gate
+passes; accuracy term 0 because SGD retains nothing on the class-incremental
+stream), the reference script on the same streams, `prepare.py
+--skip-datasets`, and Ruff 0.17.6 (clean).
+
+Finding: one worker restart costs about 2.5 seconds on a CPU, mostly importing
+PyTorch. Restart counts in the private panel were set with that in mind and
+need re-measuring with CUDA start-up.
+
+Residual risk recorded: between restarts a learner can hold state in memory
+that it never saves. Restarts and the resume check limit this; they do not
+remove it.
+
+Not done: image builds, privilege separation, GPU runs, dataset downloads,
+references, oracle, packager, `harbor check`, task rating.

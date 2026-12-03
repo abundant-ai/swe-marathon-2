@@ -1,0 +1,36 @@
+{
+  "note": "Author-only definition of the private panel. scripts/prepare.py copies it to tests/private/panel.json and scripts/compute_references.py fills in each stream's reference. Sizes are provisional until the first reference run.",
+  "datasets": {
+    "development": ["mnist", "cifar10"],
+    "private": ["fashion_mnist", "cifar100", "tiny_imagenet"]
+  },
+  "streams": [
+    {"config": {"name": "fashion-permuted-50", "dataset": "fashion_mnist", "kind": "input_permutation",
+                "n_tasks": 50, "examples_per_task": 10000, "batch_size": 16,
+                "family": "mlp", "hidden_sizes": [256, 256], "seed": 7101, "time_limit_seconds": 1800},
+     "tail_fraction": 0.2, "restarts": 100, "learner_seed": 1},
+    {"config": {"name": "fashion-permuted-200", "dataset": "fashion_mnist", "kind": "input_permutation",
+                "n_tasks": 200, "examples_per_task": 4000, "batch_size": 8,
+                "family": "mlp", "hidden_sizes": [512, 512, 512], "seed": 7102, "time_limit_seconds": 3600},
+     "tail_fraction": 0.2, "restarts": 200, "learner_seed": 2},
+    {"config": {"name": "cifar100-incremental-20", "dataset": "cifar100", "kind": "class_incremental",
+                "n_tasks": 20, "classes_per_task": 5, "examples_per_task": 12000, "batch_size": 32,
+                "family": "cnn", "conv_channels": [32, 64, 128], "hidden_sizes": [256],
+                "seed": 7201, "time_limit_seconds": 1800},
+     "tail_fraction": 0.2, "restarts": 40, "learner_seed": 3},
+    {"config": {"name": "tiny-incremental-40", "dataset": "tiny_imagenet", "kind": "class_incremental",
+                "n_tasks": 40, "classes_per_task": 5, "examples_per_task": 8000, "batch_size": 64,
+                "family": "cnn", "conv_channels": [32, 64, 128, 128], "hidden_sizes": [256],
+                "seed": 7202, "time_limit_seconds": 3600},
+     "tail_fraction": 0.2, "restarts": 80, "learner_seed": 4},
+    {"config": {"name": "cifar100-pairs-1000", "dataset": "cifar100", "kind": "label_reassignment",
+                "n_tasks": 1000, "classes_per_task": 2, "examples_per_task": 2000, "batch_size": 32,
+                "family": "cnn", "conv_channels": [32, 64, 128], "hidden_sizes": [128],
+                "seed": 7301, "time_limit_seconds": 3600},
+     "tail_fraction": 0.2, "restarts": 100, "learner_seed": 5},
+    {"config": {"name": "fashion-relabel-800", "dataset": "fashion_mnist", "kind": "label_reassignment",
+                "n_tasks": 800, "classes_per_task": 10, "examples_per_task": 1000, "batch_size": 1,
+                "family": "mlp", "hidden_sizes": [256, 256], "seed": 7302, "time_limit_seconds": 3600},
+     "tail_fraction": 0.2, "restarts": 100, "learner_seed": 6}
+  ]
+}

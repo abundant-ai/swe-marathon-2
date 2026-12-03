@@ -1,0 +1,98 @@
+"""Runs one learner in its own process and serves requests from a pipe."""
+
+from __future__ import annotations
+
+import dataclasses
+import importlib
+import json
+import os
+import struct
+import sys
+from pathlib import Path
+from typing import Any, BinaryIO
+
+import numpy as np
+import torch
+from plasticity_retention_runtime import StreamSpec
+
+
+def read_exact(stream: BinaryIO, count: int) -> bytes:
+    """Read exactly count bytes, or raise EOFError when the pipe closes."""
+    data = stream.read(count)
+    if data is None or len(data) != count:
+        raise EOFError
+    return data
+
+
+def read_request(stream: BinaryIO) -> tuple[dict[str, Any], list[bytes]]:
+    """Read one request: a length-prefixed JSON header and its byte payloads."""
+    (size,) = struct.unpack("<I", read_exact(stream, 4))
+    header = json.loads(read_exact(stream, size))
+    return header, [read_exact(stream, length) for length in header.get("payloads", [])]
+
+
+def make_spec(fields: dict[str, Any]) -> StreamSpec:
+    """Rebuild a StreamSpec from its JSON form."""
+    names = {f.name for f in dataclasses.fields(StreamSpec)}
+    values = {key: value for key, value in fields.items() if key in names}
+    for key in ("input_shape", "hidden_sizes", "conv_channels"):
+        values[key] = tuple(values[key])
+    return StreamSpec(**values)
+
+
+def serve(requests: BinaryIO, replies: BinaryIO, package: str) -> None:
+    """Create or restore a learner, then apply requests until told to exit.
+
+    Args:
+        requests: Pipe carrying requests.
+        replies: Pipe receiving one JSON line per request.
+        package: Importable name of the module that exports Learner.
+    """
+    learner: Any = None
+    spec: StreamSpec | None = None
+    while True:
+        header, payloads = read_request(requests)
+        operation = header["op"]
+        reply: dict[str, Any] = {"ok": True}
+        try:
+            if operation == "exit":
+                return
+            if operation in ("create", "load"):
+                spec = make_spec(header["spec"])
+                learner_class = importlib.import_module(package).Learner
+                if operation == "create":
+                    learner = learner_class(spec, header["seed"])
+                else:
+                    learner = learner_class.load(Path(header["path"]), spec)
+            elif operation == "observe":
+                shape = tuple(header["shape"])
+                inputs = torch.from_numpy(
+                    np.frombuffer(payloads[0], dtype=np.float32).reshape(shape).copy()
+                ).to(spec.device)
+                labels = torch.from_numpy(
+                    np.frombuffer(payloads[1], dtype=np.int64).copy()
+                ).to(spec.device)
+                learner.observe(inputs, labels)
+                if spec.device.startswith("cuda"):
+                    torch.cuda.synchronize()
+            elif operation == "save":
+                learner.save(Path(header["path"]))
+            else:
+                raise ValueError(f"Unknown request: {operation}")
+        except Exception as error:  # noqa: BLE001 - reported to the caller, whatever its type
+            reply = {"ok": False, "error": f"{type(error).__name__}: {error}"[:1000]}
+        replies.write((json.dumps(reply) + "\n").encode())
+        replies.flush()
+
+
+def main() -> int:
+    """Reserve the reply pipe, send the learner's own printing to stderr, and serve."""
+    replies = os.fdopen(os.dup(1), "wb")
+    os.dup2(2, 1)
+    sys.path.insert(0, sys.argv[1])
+    serve(sys.stdin.buffer, replies, sys.argv[2])
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

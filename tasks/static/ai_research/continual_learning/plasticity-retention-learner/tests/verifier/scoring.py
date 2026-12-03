@@ -1,0 +1,126 @@
+"""Turns measurements into the published reward. Pure functions only."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Reference:
+    """Method-independent anchors for one stream.
+
+    Attributes:
+        plasticity_floor: Plain SGD's mean accuracy on the measured tasks.
+        plasticity_ceiling: Mean accuracy of freshly initialised networks,
+            each trained on one measured task alone.
+        retention_floor: Plain SGD's mean accuracy on earlier tasks over the
+            retention reads, or None for a stream whose tasks contradict.
+        retention_ceiling: The same mean for networks trained jointly on the
+            tasks seen at each read, or None.
+    """
+
+    plasticity_floor: float
+    plasticity_ceiling: float
+    retention_floor: float | None
+    retention_ceiling: float | None
+
+
+def normalised(value: float, floor: float, ceiling: float) -> float:
+    """Place a value between a floor and a ceiling on a 0 to 1 scale.
+
+    Args:
+        value: The learner's measurement.
+        floor: Measurement that earns 0.
+        ceiling: Measurement that earns 1. Must exceed the floor.
+
+    Returns:
+        (value - floor) / (ceiling - floor), clipped to [0, 1].
+
+    Raises:
+        ValueError: The ceiling does not exceed the floor.
+    """
+    if ceiling <= floor:
+        raise ValueError("A reference ceiling must exceed its floor")
+    return min(1.0, max(0.0, (value - floor) / (ceiling - floor)))
+
+
+def stream_score(
+    current: Sequence[float],
+    earlier: Sequence[float],
+    reference: Reference,
+    failed: bool,
+) -> dict[str, float]:
+    """Score one stream from its measurements.
+
+    Args:
+        current: Accuracy on each measured task, as the task being taught.
+            A task that was not measured must be supplied as 0.
+        earlier: Mean accuracy on earlier tasks at each retention read. A
+            read that was not taken must be supplied as 0.
+        reference: The stream's anchors.
+        failed: The learner broke the stream's contract.
+
+    Returns:
+        "plasticity" (P), "retention" (R, or 1 when the stream has no
+        retention term), and "score": sqrt(P * R) for a stream with
+        compatible tasks, P otherwise, and 0 for a failed stream.
+    """
+    plasticity = normalised(
+        sum(current) / len(current),
+        reference.plasticity_floor,
+        reference.plasticity_ceiling,
+    )
+    if reference.retention_ceiling is None or reference.retention_floor is None:
+        retention = 1.0
+        score = plasticity
+    else:
+        retention = normalised(
+            sum(earlier) / len(earlier),
+            reference.retention_floor,
+            reference.retention_ceiling,
+        )
+        score = math.sqrt(plasticity * retention)
+    return {
+        "plasticity": plasticity,
+        "retention": retention,
+        "score": 0.0 if failed else score,
+    }
+
+
+def panel_score(scores: Mapping[str, float], kinds: Mapping[str, str]) -> float:
+    """Combine stream scores into A, the accuracy term of the reward.
+
+    Args:
+        scores: Score of every stream in the panel, by stream name.
+        kinds: Kind of every stream in the panel, by stream name. Its keys
+            fix the denominator; a stream missing from scores counts as 0.
+
+    Returns:
+        The geometric mean over kinds of the arithmetic mean of the stream
+        scores within each kind.
+    """
+    by_kind: dict[str, list[float]] = {}
+    for name, kind in kinds.items():
+        by_kind.setdefault(kind, []).append(scores.get(name, 0.0))
+    means = [sum(values) / len(values) for values in by_kind.values()]
+    if not means or min(means) <= 0.0:
+        return 0.0
+    return math.exp(sum(math.log(mean) for mean in means) / len(means))
+
+
+def final_reward(gate_passed: bool, accuracy: float, record_share: float) -> float:
+    """Compute the published reward, K x A x (0.9 + 0.1 x D).
+
+    Args:
+        gate_passed: K. Whether the learner follows the interface contract.
+        accuracy: A, from panel_score.
+        record_share: D. Fraction of the development record that is present.
+
+    Returns:
+        The reward in [0, 1].
+    """
+    if not gate_passed:
+        return 0.0
+    return accuracy * (0.9 + 0.1 * record_share)

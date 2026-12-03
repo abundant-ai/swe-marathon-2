@@ -12,7 +12,7 @@ The streams are image classification problems without any pretrained model. Each
 
 - **Dataset and input size.** Greyscale and colour images from 28×28 to 64×64 pixels.
 - **Network.** A multilayer perceptron or a small convolutional network, each with ReLU activations and one output head.
-- **Length.** From 20 to 2,000 tasks, with 1,000 to 60,000 examples per task and batch sizes from 1 to 128.
+- **Length.** From 5 to 2,000 tasks, with 1,000 to 60,000 examples per task and batch sizes from 1 to 128. Task lengths vary within a stream, and one batch can hold examples of two tasks.
 - **Kind of change.** Inputs are transformed differently in each task while labels keep their meaning; new classes arrive in each task and old classes stop appearing; or the labels of the same inputs are reassigned, so that a later task contradicts an earlier one.
 
 When tasks are compatible, the network should classify all of them at once. When a later task contradicts an earlier one, the later task wins. The learner is not told which kind of stream it is on.
@@ -53,15 +53,15 @@ class Learner:
 
 **The network is fixed.** `network` must be the module that `build_network(spec)` returns, with the same layers and parameter shapes for the whole stream. A prediction is the output of `network(inputs)` in evaluation mode and nothing else. You can set the parameter values in any way: gradient steps, resets, rescaling, or direct assignment. Do not add parameters, layers, or a second model at prediction time.
 
-**Everything the learner knows is in the checkpoint.** The file written by `save` must not exceed `spec.state_limit_bytes`. That allowance covers the network, optimizer statistics, and any stored examples, so a learner can keep only a small sample of what it has seen. A stream can be paused at any batch, saved, and resumed with `load` in a new process. The resumed learner must continue as an uninterrupted one would, with the same results up to floating-point noise. Keep no other state: no files, no global variables, no data gathered outside `observe`.
+**Everything the learner knows is in the checkpoint.** `save` writes one file with `torch.save`: a dict whose `"network"` entry is `network.state_dict()`, with any other learner state under other keys. The file must load with `torch.load(path, weights_only=True)`. It must not exceed `spec.state_limit_bytes`. That allowance covers the network, optimizer statistics, and any stored examples, so a learner can keep only a small sample of what it has seen. The learner is saved often, at regular intervals. A stream can be paused at any save and resumed with `load` in a new process. The resumed learner must continue as an uninterrupted one would, with the same results up to floating-point noise. Keep no other state: no files, no global variables, no data gathered outside `observe`.
 
-**Each stream has a time allowance.** Processing a whole stream, including every `observe` call, must finish within `spec.time_limit_seconds` on the supplied GPU.
+**Each stream has a time allowance.** The `observe` calls of a whole stream must take no more than `spec.time_limit_seconds` in total on the supplied GPU. `observe` receives inputs as float32 in `[0, 1]` with shape `(batch, C, H, W)` and labels as int64 output-unit indices, both on `spec.device`.
 
 **One configuration.** The same code and the same hyperparameters run on every stream. The learner can adapt to what it observes in the stream and to the fields of `StreamSpec`. It must not select settings from a dataset name or from a table of known streams.
 
 Use only the data that arrives through `observe`. Do not use pretrained weights, downloaded data, or the development datasets inside the learner.
 
-The network can be read at any batch. At that moment it should classify the task currently being taught and, on compatible streams, the tasks taught before it.
+The network is read from the saved files. At any save it should classify the task currently being taught and, on compatible streams, the tasks taught before it.
 
 ## Deliverables
 

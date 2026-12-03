@@ -1,0 +1,127 @@
+"""Harbor verifier entry point; only this trusted process publishes rewards."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import os
+import pwd
+import sys
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import torch
+from verifier.contracts import CheckResult, VerificationContext, VerificationResult
+from verifier.registry import REGISTRY
+from verifier.scoring import final_reward
+
+WORKER_USER = "learner"
+
+
+def write_json(path: Path, data: Any) -> None:
+    """Write JSON to a file through a temporary name, so a reader never sees half of it."""
+    temporary = path.with_suffix(path.suffix + ".part")
+    temporary.write_text(json.dumps(data, indent=2, sort_keys=True))
+    temporary.replace(path)
+
+
+def default_context() -> VerificationContext:
+    """Build the context for a run inside the verifier image.
+
+    Returns:
+        Paths under /app, /tests, and /logs, the unprivileged worker user,
+        and the GPU when one is attached.
+    """
+    user = pwd.getpwnam(WORKER_USER)
+    return VerificationContext(
+        submission=Path("/app/plasticity_retention_learner"),
+        experiments=Path("/app/experiments"),
+        private=Path("/tests/private"),
+        output=Path("/logs/verifier"),
+        sandbox=Path("/opt/submission"),
+        scratch=Path("/var/lib/learner"),
+        worker_uid=user.pw_uid,
+        worker_gid=user.pw_gid,
+        device="cuda" if torch.cuda.is_available() else "cpu",
+        python=sys.executable,
+        worker_script=Path("/opt/worker/worker_main.py"),
+    )
+
+
+def verify(context: VerificationContext) -> VerificationResult:
+    """Run registered requirement checks and aggregate their results.
+
+    The reward is K x A x (0.9 + 0.1 x D). K is 1 when the interface and
+    resume checks pass, A is the panel accuracy from the streams check, and
+    D is the development record's share.
+
+    Args:
+        context: Paths, worker user, and device for this evaluation.
+
+    Returns:
+        Every check's result and the metrics "gate", "accuracy",
+        "development_record", and "reward". A check whose prerequisite failed
+        is reported as skipped. An evaluation error propagates; the caller
+        must then publish no reward.
+    """
+    results: dict[str, CheckResult] = {}
+    for check in REGISTRY:
+        blocked = [
+            name for name in check.prerequisites if results[name].status != "passed"
+        ]
+        if blocked:
+            results[check.requirement] = CheckResult(
+                check.requirement, "skipped", f"Requires {', '.join(blocked)}"
+            )
+            continue
+        results[check.requirement] = check.run(context)
+    gate = all(results[name].status == "passed" for name in ("interface", "resume"))
+    accuracy = float(results["streams"].metrics.get("accuracy", 0.0))
+    record = float(results["development_record"].metrics.get("share", 0.0))
+    metrics = {
+        "gate": float(gate),
+        "accuracy": accuracy,
+        "development_record": record,
+        "reward": final_reward(gate, accuracy, record),
+    }
+    return VerificationResult(gate, tuple(results.values()), metrics)
+
+
+def publish(context: VerificationContext) -> int:
+    """Run the evaluation and write the report and reward atomically.
+
+    Args:
+        context: Paths, worker user, and device for this evaluation.
+
+    Returns:
+        Zero for a valid score, including a score of zero. An evaluation
+        error leaves a diagnostic file and no reward file, and propagates.
+    """
+    out = context.output
+    out.mkdir(parents=True, exist_ok=True)
+    target = out / "reward.json"
+    target.unlink(missing_ok=True)
+    try:
+        result = verify(context)
+    except Exception as error:
+        write_json(
+            out / "infrastructure-error.json",
+            {"type": type(error).__name__, "message": str(error)[:1500]},
+        )
+        raise
+    report = {
+        "metrics": dict(result.metrics),
+        "reward_formula": "gate x accuracy x (0.9 + 0.1 x development_record)",
+        "checks": [dataclasses.asdict(check) for check in result.checks],
+        "device": context.device,
+    }
+    write_json(out / "report.json", report)
+    write_json(target, {"reward": result.metrics["reward"]})
+    return 0
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    raise SystemExit(publish(default_context()))
