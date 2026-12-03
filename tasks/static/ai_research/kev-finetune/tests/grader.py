@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -79,6 +80,11 @@ def main(model: Path, out: Path) -> int:
             return 3
     for name in GRADED:
         code = benchmark(model, name, out / name)
+        if code > 0:
+            # A one-off fault (disk, CUDA) should not cost a usable checkpoint its score, so a failed
+            # run gets one fresh attempt; failing twice in a row is taken as the checkpoint's doing.
+            shutil.rmtree(out / name, ignore_errors=True)
+            code = benchmark(model, name, out / name)
         if code < 0:  # killed by a signal (out of memory, infrastructure): not the checkpoint's fault
             return 3
         if code != 0:

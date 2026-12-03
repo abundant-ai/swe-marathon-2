@@ -120,3 +120,7 @@ no reward. transfer-v4 development is no longer run (v17).
   raw.githubusercontent.com, and the graded suites are public files in the Kev repository at the pinned commit.
 - v21 (before any v19 trials). The agent budget doubles to twelve hours (`[agent] timeout_sec = 43200`). The
   instruction no longer states a wall-clock budget.
+- v22 (from the v21 pre-trial QA; v21 oracle 0.180, nop 0). The instruction no longer says the records are unscored;
+  it keeps only what `/app/train/` and `REPORT.md` must hold to be accepted. The grader gives a candidate benchmark
+  that exits with an error one fresh attempt before calling the checkpoint unusable, so a one-off disk or CUDA fault
+  does not cost a usable model its score.

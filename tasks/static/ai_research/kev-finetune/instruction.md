@@ -43,5 +43,4 @@ Use Kev's own training code and recipe.
   compare on the data you checked them with.
 
 The model is only accepted with a non-empty `/app/train/` and `/app/REPORT.md`. `/app/REPORT.md` must be a regular
-file and `/app/train/` must hold at least one regular file; symbolic links are not followed. They are records of your
-work for the people reviewing it and are not scored.
+file and `/app/train/` must hold at least one regular file; symbolic links are not followed.
