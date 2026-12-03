@@ -1,6 +1,6 @@
 """Stage the git-ignored parts of the task from their private source before packaging.
 
-Usage: python3 -I scripts/stage_private.py --private DIR [--current-archive DIR] [--replace]
+Usage: python3 -I scripts/stage_private.py --private DIR [--replace]
 
 From the private source DIR (outside every public repository):
 - gen/ and fonts/                    -> tests/private/gen/, tests/private/fonts/
@@ -8,9 +8,10 @@ From the private source DIR (outside every public repository):
 - anchors/anchors_<GPU>.json         -> tests/private/anchors/ (the folder always exists, empty until measured)
 - oracle/app/                        -> solution/app/
 
-From a rendered current archive (the generator's output for seed A, every self-check passed):
-- archive/, questions.jsonl, tables.jsonl -> environment/data/current/
-- answers.jsonl                           -> environment/data/current/answers.jsonl, with "slice" renamed "family"
+For today's archive, which the archive server's image draws in a build stage of its own:
+- gen/, fonts/, seeds/seed-a.txt     -> environment/draw/gen/, environment/draw/fonts/, environment/draw/seed-a.txt
+- tests/score.py (the counting code) -> environment/draw/score.py
+Next quarter's seed never goes to environment/.
 
 A destination that already exists is left alone unless --replace is given.
 """
@@ -18,7 +19,6 @@ A destination that already exists is left alone unless --replace is given.
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import shutil
 import sys
@@ -33,7 +33,7 @@ def _inside_task(dest: Path) -> Path:
     allowed = [
         TASK_ROOT / "tests" / "private",
         TASK_ROOT / "solution" / "app",
-        TASK_ROOT / "environment" / "data",
+        TASK_ROOT / "environment" / "draw",
     ]
     if not any(dest == a or a in dest.parents for a in allowed):
         raise SystemExit(f"refusing to write outside the staged folders: {dest}")
@@ -99,34 +99,15 @@ def stage_private(src: Path, replace: bool) -> list[str]:
     return out
 
 
-def stage_current(render: Path, replace: bool) -> list[str]:
-    if (render / "NOT_FINAL").exists():
-        raise SystemExit("the rendered current archive did not pass its self-checks")
-    checks = json.loads((render / "checks.json").read_text(encoding="utf-8"))
-    if not checks.get("all_pass"):
-        raise SystemExit("the rendered current archive did not pass its self-checks")
-    dest = _inside_task(TASK_ROOT / "environment/data/current")
-    if dest.exists():
-        if not replace:
-            return [f"kept {dest.relative_to(TASK_ROOT)}"]
-        shutil.rmtree(dest)
-    dest.mkdir(parents=True)
-    shutil.copytree(render / "archive", dest / "archive")
-    for f in ("questions.jsonl", "tables.jsonl"):
-        shutil.copyfile(render / f, dest / f)
-    with (
-        open(render / "answers.jsonl", encoding="utf-8") as fh,
-        open(dest / "answers.jsonl", "w", encoding="utf-8") as out,
-    ):
-        for line in fh:
-            if not line.strip():
-                continue
-            row = json.loads(line)
-            if "slice" in row:
-                row["family"] = row.pop("slice")
-            out.write(json.dumps(row, sort_keys=True) + "\n")
-    pdfs = len(list((dest / "archive").glob("*.pdf")))
-    return [f"staged {dest.relative_to(TASK_ROOT)} ({pdfs} documents)"]
+def stage_draw(src: Path, replace: bool) -> list[str]:
+    """Today's seed, the generator and the counting code, for the archive server's draw stage."""
+    draw = TASK_ROOT / "environment/draw"
+    return [
+        _replace_tree(src / "gen", draw / "gen", replace),
+        _replace_tree(src / "fonts", draw / "fonts", replace),
+        _replace_file(src / "seeds/seed-a.txt", draw / "seed-a.txt", replace, 0o644),
+        _replace_file(TASK_ROOT / "tests/score.py", draw / "score.py", True),
+    ]
 
 
 def main() -> int:
@@ -134,12 +115,10 @@ def main() -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     ap.add_argument("--private", required=True, type=Path)
-    ap.add_argument("--current-archive", type=Path)
     ap.add_argument("--replace", action="store_true")
     a = ap.parse_args()
     lines = stage_private(a.private.resolve(), a.replace)
-    if a.current_archive:
-        lines += stage_current(a.current_archive.resolve(), a.replace)
+    lines += stage_draw(a.private.resolve(), a.replace)
     print("\n".join(lines))
     return 0
 

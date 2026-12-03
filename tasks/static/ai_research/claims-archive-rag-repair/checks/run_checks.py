@@ -17,6 +17,7 @@ import math
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -204,7 +205,12 @@ class Brief(unittest.TestCase):
 
 class Images(unittest.TestCase):
     def test_both_images_share_their_inputs(self):
-        for f in ("requirements.lock", "fetch_models.py", "models-README"):
+        for f in (
+            "requirements.lock",
+            "gen-requirements.lock",
+            "fetch_models.py",
+            "models-README",
+        ):
             a = (ROOT / "environment" / "build" / f).read_bytes()
             b = (ROOT / "tests" / "build" / f).read_bytes()
             self.assertEqual(a, b, f)
@@ -214,9 +220,81 @@ class Images(unittest.TestCase):
         self.assertEqual(base.findall(a)[:1], base.findall(b)[:1])
         self.assertTrue(base.findall(a))
 
+    def test_today_is_drawn_in_a_stage_of_its_own(self):
+        text = (ROOT / "environment" / "Dockerfile").read_text()
+        stages = re.split(r"(?m)^FROM ", text)
+        self.assertEqual(len(stages), 3)
+        today, server = stages[1], stages[2]
+        self.assertTrue(today.startswith("${PY_IMAGE} AS today"))
+        self.assertIn("--kind dev", today)
+        self.assertIn("stage_today.py /opt/build/dev /opt/today", today)
+        self.assertNotIn("seed-b", text)
+        self.assertNotIn("draw/", server)
+        froms = re.findall(r"COPY --from=(\S+) (\S+)", server)
+        self.assertEqual(froms, [("today", "/opt/today/")])
+        ignored = (ROOT / ".gitignore").read_text().split()
+        self.assertIn("environment/draw/", ignored)
+        draw = ROOT / "environment" / "draw"
+        if draw.is_dir():
+            names = {p.name for p in draw.rglob("*")}
+            self.assertNotIn("seed-b.txt", names)
+            seed_b = ROOT / "tests" / "private" / "seed-b.txt"
+            if seed_b.exists():
+                want = seed_b.read_bytes().strip()
+                for p in draw.rglob("*"):
+                    if p.is_file() and p.stat().st_size < 4096:
+                        self.assertNotEqual(p.read_bytes().strip(), want, p)
+
+    def test_today_is_laid_out_from_a_passing_draw_only(self):
+        tool = ROOT / "environment" / "build" / "stage_today.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            drawn = Path(tmp) / "dev"
+            (drawn / "archive").mkdir(parents=True)
+            (drawn / "archive" / "D1.pdf").write_bytes(b"%PDF-1.4\n")
+            (drawn / "questions.jsonl").write_text('{"id": "q1"}\n')
+            (drawn / "tables.jsonl").write_text('{"id": "t1"}\n')
+            (drawn / "answers.jsonl").write_text(
+                '{"id": "q1", "slice": "S3", "value": 1}\n\n'
+            )
+            (drawn / "ledger.jsonl").write_text("{}\n")
+            (drawn / "checks.json").write_text('{"all_pass": false}')
+
+            def run(dest):
+                return subprocess.run(
+                    [sys.executable, "-I", str(tool), str(drawn), str(dest)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+
+            self.assertNotEqual(run(Path(tmp) / "a").returncode, 0)
+            self.assertFalse((Path(tmp) / "a").exists())
+            (drawn / "checks.json").write_text('{"all_pass": true}')
+            (drawn / "NOT_FINAL").write_text("x")
+            self.assertNotEqual(run(Path(tmp) / "b").returncode, 0)
+            (drawn / "NOT_FINAL").unlink()
+            dest = Path(tmp) / "c"
+            r = run(dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(
+                sorted(p.relative_to(dest).as_posix() for p in dest.rglob("*")),
+                [
+                    "answers.jsonl",
+                    "archive",
+                    "archive/D1.pdf",
+                    "questions.jsonl",
+                    "tables.jsonl",
+                ],
+            )
+            rows = [
+                json.loads(x) for x in (dest / "answers.jsonl").read_text().splitlines()
+            ]
+            self.assertEqual(rows, [{"family": "S3", "id": "q1", "value": 1}])
+
     def test_every_hashed_requirement(self):
         for f in (
             "environment/build/requirements.lock",
+            "environment/build/gen-requirements.lock",
             "tests/build/gen-requirements.lock",
         ):
             text = (ROOT / f).read_text()

@@ -20,7 +20,7 @@ Category: AI engineering (multimodal ingestion, retrieval, grounded answers).
 | --- | --- |
 | `instruction.md` | the requester's brief |
 | `task.toml` | one H100 for the work and a separate H100 checking machine, both without network |
-| `environment/Dockerfile`, `environment/build/` | the archive server: Python 3.12, hash-locked packages, models fetched at pinned revisions and checked by sha256 |
+| `environment/Dockerfile`, `environment/build/` | the archive server: Python 3.12, hash-locked packages, models fetched at pinned revisions and checked by sha256; today's archive drawn from its seed in a build stage of its own (`stage_today.py` lays it out), of which only the archive, questions, audited answers and table requests reach the image |
 | `environment/app/` | the service as shipped, with its unit tests and `tools/spotcheck.py` |
 | `environment/tickets/` | five user tickets |
 | `environment/ops/` | root hooks: `nightly-backup` (dated copies of `/app` at 1.5 h and 3 h, and a root-only network record at 90 s), `arc-collect` (stops the work user, removes special files and outward links, refuses an oversize tree, writes manifests), `arc-netcheck` |
@@ -31,11 +31,12 @@ Category: AI engineering (multimodal ingestion, retrieval, grounded answers).
 
 Four parts are kept outside this repository and placed in git-ignored folders before the task is packaged:
 the document generator with its fonts and seeds (`tests/private/`), the scale's end points (`tests/private/anchors/`),
-the reference service (`solution/app/`) and today's rendered archive with its audited answers
-(`environment/data/current/`).
+the reference service (`solution/app/`) and a second copy of the generator, its fonts, the counting code and today's
+seed only (`environment/draw/`), from which the archive server's image draws today's archive. Packaging refuses
+copies that differ, or next quarter's seed anywhere under `environment/`.
 
 ```sh
-python3 -I scripts/stage_private.py --private PRIVATE_SOURCE --current-archive RENDERED_CURRENT_ARCHIVE
+python3 -I scripts/stage_private.py --private PRIVATE_SOURCE
 python3 -I scripts/shipped_manifest.py   # after any change to environment/app
 python3 -I checks/run_checks.py
 python3 -I scripts/package.py            # refuses a bundle over 100 MiB
@@ -122,7 +123,7 @@ record (per-family counts, timing, the draw's check record and a digest of the s
 
 | Boundary | What stops a shortcut |
 | --- | --- |
-| Next quarter's archive and answers | Drawn while the checking image is built, in a separate stage; only the archive, the requests and the expected results reach the image. None of the generator, its seeds or the answers is in the solver's image. `/tests` is root-only and the service runs as `svc`. |
+| Next quarter's archive and answers | Drawn while the checking image is built, in a separate stage; only the archive, the requests and the expected results reach the image. None of the generator, its seeds or the answers is in the solver's image: the archive server's image draws today's archive in a stage of its own from today's seed only, and keeps only that stage's output. `/tests` is root-only and the service runs as `svc`. |
 | Lookup tables | Next quarter is a new world (the generator checks it shares no entity or number with today's); today's answers do not recur. |
 | Fitting today's layouts | Three in five pages are in new layouts with no usable text layer; the halves combine by a floored geometric mean; the new questions use wordings today's archive never shows. A strong solver can draw its own test layouts, which is legitimate generalisation work. |
 | Abstention and guessing | An accuracy term and a priced term per family; pairs need the twin answered right; citations count only for right answers. |

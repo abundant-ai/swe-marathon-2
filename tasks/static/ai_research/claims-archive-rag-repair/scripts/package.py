@@ -3,13 +3,15 @@
 Usage: python3 -I scripts/package.py [--output DIR]
 
 The bundle holds only what the runner and the two images read: task.toml, instruction.md, environment/ (the
-Dockerfile, the locked package list, the model fetcher, the service source, the operations hooks, the tickets and
-the staged current archive), tests/ (the checking code, its Dockerfile and the staged private generator, seeds and
-anchors) and solution/ (solve.sh and the staged reference service). The README, checks/, scripts/ and experiment/
-stay out, as do caches.
+Dockerfile, the locked package lists, the model fetcher, the service source, the operations hooks, the tickets and
+the staged generator with today's seed, from which the image draws today's archive), tests/ (the checking code,
+its Dockerfile and the staged private generator, seeds and anchors) and solution/ (solve.sh and the staged
+reference service). The README, checks/, scripts/ and experiment/ stay out, as do caches.
 
 Needs, staged beforehand by scripts/stage_private.py and not committed: tests/private/{gen,fonts,seed-a.txt,
-seed-b.txt,anchors/}, solution/app/ and environment/data/current/.
+seed-b.txt,anchors/}, environment/draw/{gen,fonts,seed-a.txt,score.py} and solution/app/. The two copies of the
+generator, its fonts, today's seed, the counting code and the generator's package lock must be identical, and no
+file under environment/ may hold next quarter's seed; otherwise packaging is refused.
 
 The content hash is the SHA-256 of the sorted JSON map of every file's own SHA-256; the bundle goes to
 OUTPUT/<first 12 hex digits>/<task slug>/, so packaging twice from the same tree gives the same directory.
@@ -39,10 +41,18 @@ NEEDS = (
     "tests/private/seed-b.txt",
     "tests/private/anchors",
     "solution/app/bin/archive",
-    "environment/data/current/archive",
-    "environment/data/current/questions.jsonl",
-    "environment/data/current/answers.jsonl",
-    "environment/data/current/tables.jsonl",
+    "environment/draw/gen/build.py",
+    "environment/draw/fonts",
+    "environment/draw/seed-a.txt",
+    "environment/draw/score.py",
+)
+# Pairs that must hold the same bytes: (environment copy, tests copy).
+SAME = (
+    ("environment/draw/gen", "tests/private/gen"),
+    ("environment/draw/fonts", "tests/private/fonts"),
+    ("environment/draw/seed-a.txt", "tests/private/seed-a.txt"),
+    ("environment/draw/score.py", "tests/score.py"),
+    ("environment/build/gen-requirements.lock", "tests/build/gen-requirements.lock"),
 )
 LIMIT = 100 * 1024 * 1024
 
@@ -76,6 +86,39 @@ def collect() -> dict[str, Path]:
     return files
 
 
+def _file_hashes(p: Path) -> dict[str, str]:
+    if p.is_file():
+        return {"": hashlib.sha256(p.read_bytes()).hexdigest()}
+    out = {}
+    for d, dirs, names in os.walk(p):
+        dirs[:] = sorted(x for x in dirs if x not in SKIP_PARTS)
+        for n in sorted(names):
+            f = Path(d) / n
+            if n in SKIP_PARTS or f.suffix == ".pyc":
+                continue
+            out[f.relative_to(p).as_posix()] = hashlib.sha256(
+                f.read_bytes()
+            ).hexdigest()
+    return out
+
+
+def check_copies(files: dict[str, Path]) -> None:
+    """The draw stage's inputs match the checking image's, and next quarter's seed is not in environment/."""
+    for a, b in SAME:
+        if _file_hashes(TASK_ROOT / a) != _file_hashes(TASK_ROOT / b):
+            raise SystemExit(
+                f"refused: {a} differs from {b}; re-run scripts/stage_private.py"
+            )
+    seed_b = (TASK_ROOT / "tests/private/seed-b.txt").read_bytes().strip()
+    for rel, f in files.items():
+        if (
+            rel.startswith("environment/")
+            and f.stat().st_size < 4096
+            and f.read_bytes().strip() == seed_b
+        ):
+            raise SystemExit(f"refused: {rel} holds next quarter's seed")
+
+
 def digest(files: dict[str, Path]) -> tuple[str, int]:
     each = {}
     total = 0
@@ -102,6 +145,7 @@ def main() -> int:
             "tests/shipped_app.json is out of date: run scripts/shipped_manifest.py"
         )
     files = collect()
+    check_copies(files)
     h, total = digest(files)
     if total > LIMIT:
         by_top: dict[str, int] = {}

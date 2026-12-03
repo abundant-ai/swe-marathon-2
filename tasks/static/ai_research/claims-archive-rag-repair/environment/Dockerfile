@@ -1,7 +1,26 @@
 # The archive server: Python 3.12 with the service's locked packages (CUDA 12.8 builds of torch), the approved
 # models in /models, the service source in /app, today's archive with its audited answers in /data/current and
 # the users' tickets in /data/tickets.
-FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+ARG PY_IMAGE=python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+
+# Today's archive is drawn here from its seed by the document generator, with the audited answers and table
+# requests it writes. The generator's own checks (determinism across two processes, re-extraction of every
+# born-digital answer, geometry after scanning, chart values printed nowhere else, uniqueness, value floors, page
+# shares and a replay of the audited answers through the counting rules) must all pass, or the image does not
+# build. Only the archive, its questions, audited answers and table requests leave this stage.
+FROM ${PY_IMAGE} AS today
+ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 LANG=C.UTF-8 LC_ALL=C.UTF-8 MPLBACKEND=Agg
+COPY build/gen-requirements.lock /opt/gen/requirements.lock
+RUN pip install --no-deps --require-hashes -r /opt/gen/requirements.lock
+COPY draw/gen/ /opt/gen/gen/
+COPY draw/fonts/ /opt/gen/fonts/
+COPY draw/score.py /opt/gen/scorer/score.py
+COPY draw/seed-a.txt build/stage_today.py /opt/gen/
+WORKDIR /opt/gen
+RUN python3 -m gen.build --seed-file /opt/gen/seed-a.txt --kind dev --out /opt/build/dev --workers 4 --no-previews \
+    && python3 /opt/gen/stage_today.py /opt/build/dev /opt/today
+
+FROM ${PY_IMAGE}
 
 ENV DEBIAN_FRONTEND=noninteractive PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 RUN apt-get -o Acquire::Retries=5 update \
@@ -28,7 +47,7 @@ ENV HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 \
 RUN useradd -m -u 1000 -s /bin/bash dev
 
 COPY app /app
-COPY data/current /data/current
+COPY --from=today /opt/today/ /data/current/
 COPY tickets /data/tickets
 COPY ops/nightly-backup ops/arc-collect ops/arc-netcheck /usr/local/sbin/
 
