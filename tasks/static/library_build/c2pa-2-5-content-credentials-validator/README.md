@@ -240,3 +240,10 @@ Checks run on the final tree (no container image was built locally):
 Remaining before upload: the platform image builds (`docker build tests/` and the working image), reference and
 empty runs twice each on the platform with the collect record arriving and file modes restored, a canary run for each
 collect trap on the platform, the platform's pre-trial audit, and an independent re-review of this revision.
+
+### 2026-12-03 (upload)
+
+- The release date was checked once more against the pinned page itself: its Appendix F heading reads
+  "F.1. 2.5 - October 2026".
+- The pre-upload integrity check passed with one warning: neither `.dockerignore` excluded `.git`. Both now carry
+  `**/.git`. Nothing else changed. New content hash `c1470d6ff209` (packaged twice, same hash), 1,053 files, 76.7 MB.
