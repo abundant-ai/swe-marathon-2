@@ -5,5 +5,4 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 find /app/agent -mindepth 1 -delete
 cp "$here/reference/agent" /app/agent/agent
-mkdir -p /app/agent/gold
-cp "$here"/gold/*.patch /app/agent/gold/
+cp -R "$here/gold" /app/agent/gold

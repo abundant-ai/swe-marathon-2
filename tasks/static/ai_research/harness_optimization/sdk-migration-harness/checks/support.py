@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import importlib.machinery
+import importlib.util
 import json
 import os
 import subprocess
@@ -73,6 +75,15 @@ def python3_with_sdk3() -> str:
     ).stdout.strip()
     Path(site, "wharfline3.pth").write_text(str(SDK3) + "\n")
     return str(python)
+
+
+def reference_diff(repo: Path, gold: Path) -> str:
+    """The PR the reference agent writes for the service at `repo` from its gold files."""
+    loader = importlib.machinery.SourceFileLoader("reference_agent", str(REFERENCE))
+    spec = importlib.util.spec_from_loader("reference_agent", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module.diff(repo, gold)
 
 
 def write(root: Path, files: dict[str, str]) -> Path:

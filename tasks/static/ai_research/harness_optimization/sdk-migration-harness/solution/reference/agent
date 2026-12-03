@@ -3,15 +3,17 @@
 
     agent migrate --repo DIR --out PATCH
 
-It carries the reviewed migration of every service of the fleet (gold/<fingerprint>.patch, one per
-service), recognises the service checked out at DIR by the SHA-256 fingerprint of its files, and
-writes that migration. It needs no model. A service it does not know gets an empty PR.
+It carries the reviewed migration of every service of the fleet (gold/<fingerprint>/, the files
+the migration changes, as they read on 3.0), recognises the service checked out at DIR by the
+SHA-256 fingerprint of its files, and writes the unified diff from DIR to those files. It needs no
+model. A service it does not know gets an empty PR.
 
 The fingerprint is the SHA-256 over the sorted relative paths, each followed by a NUL byte and the
 SHA-256 of the file's bytes; compiled-bytecode caches are left out.
 """
 
 import argparse
+import difflib
 import hashlib
 import os
 import pathlib
@@ -41,10 +43,29 @@ def main(argv):
     run.add_argument("--repo", required=True, type=pathlib.Path)
     run.add_argument("--out", required=True, type=pathlib.Path)
     args = parser.parse_args(argv)
-    gold = GOLD / (fingerprint(args.repo.resolve()) + ".patch")
-    args.out.write_text(gold.read_text(encoding="utf-8") if gold.is_file() else "",
-                        encoding="utf-8")
+    repo = args.repo.resolve()
+    gold = GOLD / fingerprint(repo)
+    args.out.write_text(diff(repo, gold) if gold.is_dir() else "", encoding="utf-8")
     return 0
+
+
+def diff(repo, gold):
+    """The unified diff that turns the files at `repo` into the migrated files under `gold`."""
+    out = []
+    files = sorted(p.relative_to(gold).as_posix() for p in gold.rglob("*") if p.is_file())
+    for rel in files:
+        old = repo / rel
+        before = old.read_text(encoding="utf-8") if old.is_file() else None
+        after = (gold / rel).read_text(encoding="utf-8")
+        if before == after:
+            continue
+        out += difflib.unified_diff(
+            [] if before is None else before.splitlines(keepends=True),
+            after.splitlines(keepends=True),
+            fromfile="/dev/null" if before is None else f"a/{rel}",
+            tofile=f"b/{rel}",
+        )
+    return "".join(out)
 
 
 if __name__ == "__main__":

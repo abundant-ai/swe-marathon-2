@@ -22,13 +22,13 @@ timeout_sec = 34560
 network_mode = "no-network"
 user = "dev"
 
+[[agent.setup_begin]]
+command = "/usr/local/bin/stagecell-serve"
+timeout_sec = 120
+
 [[agent.setup_complete]]
 command = "runuser -u dev -- /usr/local/bin/worker-serve"
 timeout_sec = 600
-
-[[agent.setup_complete]]
-command = "/usr/local/bin/stagecell-serve"
-timeout_sec = 120
 
 [environment]
 network_mode = "no-network"

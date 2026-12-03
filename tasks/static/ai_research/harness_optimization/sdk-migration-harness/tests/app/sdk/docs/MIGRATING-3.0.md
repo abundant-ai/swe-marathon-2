@@ -203,6 +203,11 @@ Where nothing is named, use half-even, even if the 2.x code rounded otherwise.
 | `CONTRACT_TERMS` | an amount or action a customer contract or tariff requires |
 | `SYSTEM_RECONCILE` | housekeeping by a scheduled job: sweeps, expiries, reconciliations |
 
+Finance keeps one ledger account per reason, and a line booked to one of them is booked for that
+account's reason, whatever else the same operation does: `customer-bookings`, `damage-payouts`,
+`rate-corrections`, `risk-holds`, `contract-surcharges`, `nightly-reconciliation`. Other accounts
+(fees, receivables, income) say nothing about the reason.
+
 ## Consumers
 
 2.x acknowledged a delivery after the handler returned and dropped a redelivered event seen in the

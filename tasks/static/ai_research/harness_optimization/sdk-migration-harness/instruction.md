@@ -63,7 +63,9 @@ places out of date. Where they disagree with wharfline 3.0, what 3.0 does is wha
   decoding (no sampling). `worker-serve` starts it if it is not running. Calls made with a key
   that `stagectl` hands out are metered as in the rollout; other keys are not metered.
 - /app/sdk: wharfline 2.x and 3.0 with their source, the migration guide and the changelog. 3.0 is
-  installed for /usr/local/bin/python3; 2.x is installed separately in /opt/wharfline2.
+  installed for /usr/local/bin/python3; 2.x is installed separately in /opt/wharfline2. The
+  platform keeps its own time, and wharfline's clock is the platform's: staging and the rollout
+  run the platform on a clock of their own, not the host's.
 - /app/staging: eight of our services at their pre-migration commit, each with its own tests,
   contracts/ and fleet.yaml, and the staging cell. `stagectl check SERVICE PATCH` deploys a patched
   staging service, replays the recorded scenarios its consumers' contract checks cover, and prints

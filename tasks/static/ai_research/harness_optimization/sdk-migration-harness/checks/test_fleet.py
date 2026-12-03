@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from support import EXPERIMENT, GOLD, PRIVATE, STAGING, TASK, review
+from support import EXPERIMENT, GOLD, PRIVATE, STAGING, TASK, reference_diff, review
 
 STAGING_CASES = sorted((STAGING / "cell").glob("*.json"))
 PRIVATE_CASES = sorted((PRIVATE / "cases").glob("*.json"))
@@ -74,10 +74,10 @@ def test_case_tree_and_gold_agree(case_path, tmp_path):
     fp = fingerprint(root)
     if "fingerprint" in case:
         assert fp == case["fingerprint"]
-    gold = GOLD / f"{fp}.patch"
+    patch = reference_diff(root, GOLD / fp)
     work = tmp_path / "svc"
     shutil.copytree(root, work)
-    changed = review.apply_pr(work, gold.read_text(), case["limit"])
+    changed = review.apply_pr(work, patch, case["limit"])
     assert 0 < changed <= case["limit"]
     assert review.platform_policy(work) == []
     ids = [s["id"] for s in case["scenarios"]]
@@ -202,7 +202,14 @@ def test_the_private_banks_are_large_and_disjoint_from_staging():
 
 
 def test_the_report_records_code_only_share():
-    report = json.loads((EXPERIMENT / "fleet-report-private.json").read_text())
-    sites = sum(r["decision_sites"] for r in report)
-    silent = sum(r["unstated_sites"] for r in report)
-    assert sites and 0.15 <= silent / sites <= 0.35
+    """Both fleets leave some intents to the code, the tests and the fleet files; the private
+    services state more of theirs in prose than staging does."""
+
+    def share(which):
+        report = json.loads((EXPERIMENT / f"fleet-report-{which}.json").read_text())
+        sites = sum(r["decision_sites"] for r in report)
+        return sum(r["unstated_sites"] for r in report) / sites
+
+    staging, private = share("staging"), share("private")
+    assert 0.15 <= staging <= 0.35
+    assert 0.08 <= private <= staging

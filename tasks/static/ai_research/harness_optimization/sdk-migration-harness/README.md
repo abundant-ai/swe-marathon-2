@@ -27,7 +27,7 @@ meter, and checks every PR by exact replayed contract checks.
 | `tests/app/`, `tests/starter/`, `tests/verifier/{cellrun,review,gate,broker}.py` | Copies made by `scripts/sync.py` (the grader is built from `tests/` alone) | grader image |
 | `tests/private/` (not in the repository) | `fleet/` (12 private services, 2.x), `cases/` (scenarios, recorded observations, checks), `gen/plugin.py` (the private generator plugin: seed, names, styles, phrasing banks 4-5, scenario strategy; not bundled) | grader image (not `gen/`) |
 | `solution/solve.sh`, `solution/reference/agent` | The reference agent | reference runs |
-| `solution/gold/` (not in the repository) | The reviewed migration of each service, keyed by fingerprint | reference runs |
+| `solution/gold/` (not in the repository) | The reviewed migration of each service: the files it changes, as they read on 3.0, in a folder named by the 2.x tree's fingerprint | reference runs |
 | `scripts/fleetgen/` | The fleet generator (engine, operation templates, phrasing bank 1) | nowhere |
 | `scripts/sync.py`, `scripts/package.py` | Grader copies; the flat bundle | nowhere |
 | `checks/` | Local checks (no containers, no model) | nowhere |
@@ -78,8 +78,9 @@ asyncio handlers; turning a partly stale guide plus two SDK sources into a chang
 per call, the write's business identity (or that there is none), the rounding rule, business
 against calendar date, the audit reason, and a consumer's acknowledgement for each topic it reads,
 from prose that is phrased in many ways (negations, implications, remarks about neighbouring calls,
-pointers to another call or to the code) or from the service's code and tests when there is no
-prose; applying fleet waves and pinned contracts to each topic; and producing small exact diffs
+pointers to another call or to the code, and near-minimal pairs in which the options of a decision
+are described in the same words and only what the sentence asserts differs) or from the service's
+code and tests when there is no prose; applying fleet waves and pinned contracts to each topic; and producing small exact diffs
 within 24 model calls, 32k prompt tokens and 3k completion tokens per PR. The staging cell answers
 300 checks in a session, so the staging services cannot be searched exhaustively.
 
@@ -185,13 +186,14 @@ has one.
 | | Staging (ships) | Private (grader only) |
 |---|---:|---:|
 | Services | 8 (F1, F2, F3, F5 x 2) | 12 (F1 x 2, F2, F3 x 2, F5, F6 x 2, F8 x 2, F9 x 2) |
-| Python lines (2.x) | 2,395 (238-406 per service) | 4,873 (357-467 per service) |
-| Checks | 382 | 1,090 |
-| Weight (kappa, after the family cap) | 376.1 | 1,083.7 |
-| Decision share of kappa (mean over services) | 0.74 | 0.84 |
-| Decision sites with no prose statement (code, tests, fleet files, policy) | 27 of 114 | 50 of 251 |
-| Gold PR size | 45-104 changed lines | 89-142 |
-| Review limit | 222-246 | 252-318 |
+| Python lines (2.x) | 2,395 (238-406 per service) | 4,826 (342-463 per service) |
+| Calls into wharfline | | 274 |
+| Checks | 382 | 1,109 |
+| Weight (kappa, after the family cap) | 376.1 | 1,222.0 |
+| Decision share of kappa (mean over services) | 0.74 | 0.86 |
+| Decision sites with no prose statement (code, tests, fleet files, policy) | 27 of 114 | 31 of 255 |
+| Gold PR size | 45-104 changed lines | 88-144 |
+| Review limit | 222-246 | 252-348 |
 
 Styles: F1 handlers and jobs; F2 batch commands; F3 consumers and publishers; F5 a desk class
 behind thin handlers; F6 asyncio handlers; F8 handlers and calls looked up in tables; F9 mixed,
@@ -202,12 +204,17 @@ fleet.
 ## Verification coverage
 
 - **Hidden cases.** The private services are drawn by the same engine as staging but from the
-  private plugin: its own seed; phrasing banks 4 and 5, which compose each statement from core
-  sentences written as implications and negations, statements that point at the call's own
-  reference, remarks about neighbouring calls that do not change the answer, and neutral reasons,
+  private plugin: its own seed; phrasing banks 4 and 5, which compose each statement from a core
+  sentence, remarks about neighbouring calls that do not change the answer, and neutral reasons,
   with some statements replaced by a pointer to the same intent stated at another operation of the
-  service; more intents left to the code (what a consumer does) and the tests (a test that pins a
-  rounding or a business date); styles staging never shows (asyncio handlers, table-dispatched
+  service. Most core sentences (85%) are near-minimal pairs: the options of a decision are
+  described in the same situation and the same words, and only what the sentence asserts differs
+  (two charges or one, today's date or tomorrow's, the extra cent or none), or a reason is told by
+  what happened rather than by its category's usual words; the rest are implications, negations
+  and statements that point at the call's own reference. Fewer intents are left to the code and
+  the tests than in staging (about one decision site in eight, against one in four), since a
+  consumer's code, a reason account and a pinning test are read exactly by rules; styles staging
+  never shows (asyncio handlers, table-dispatched
   calls, and a mixed style with calls behind thin wrappers, through the table and direct, and sync
   and async handlers, entry by entry); shapes staging never shows (refunds in a loop, a
   cancellation with two paths and two reasons, one consumer on two topics with different
@@ -223,7 +230,25 @@ fleet.
 - **Decoupling.** The depot-code check observes only the platform calls, so a right case-insensitive
   lookup is not failed by a wrong date in the same reply.
 - **Ambiguity.** Each stated intent names its subject ("The charge:", "`dispatch_day`:", "On
-  `customs.cleared`:") when it is not a comment at the call.
+  `customs.cleared`:") when it is not a comment at the call. A statement that a write takes no key
+  rules out every identity, not only the one it names.
+- **Independent labels.** A reader independent of the generator (a language model given each
+  private service's 2.x tree, the guide's policies and one question per decision, never the
+  answers) agrees with the gold on 241 of 245 decisions (0.984): 223 of 224 stated in prose, 16 of
+  16 carried by code, 2 of 5 carried by tests. Every test-carried decision is checked by running
+  the service's own tests on each option instead: only the gold passes (5 of 5). A smaller language
+  model agrees on 231 of 245 (0.943); its prose misses are mostly a cancellation of a flagged
+  shipment read as a risk hold when its statement says the evening run does it. Where a ledger
+  line's reason is carried by the account it is booked to, the guide names the six reason
+  accounts.
+- **Alternative migrations.** The gold migration of every private service was rewritten a
+  different correct way at 141 call sites (a business date computed from the depot's clock and
+  cut-off, a calendar date from `local_now`, the half split as `Decimal(1) / Decimal(2)`, the lease
+  arithmetic rearranged, keys built by concatenation, exception tuples reordered or wrapped, keyword
+  order, client options passed as a dict); each rewritten PR scores exactly 1.0 through review, the
+  gate and the replay. A lease renewal that takes "now" from the host instead of wharfline loses the
+  lease checks (the platform runs on its own clock); the brief says that wharfline's clock is the
+  platform's.
 - **2.x consistency.** For scenarios whose site keeps 2.x behaviour, the 2.x service on 2.x is
   compared with the gold on 3.0; any remaining difference is listed in the generator's report.
 
@@ -244,7 +269,7 @@ for correct PRs; it does not show that a legitimate agent can reach 1.0.
 | H4 | Carry state between services | per-run HOME/TMPDIR, slot-user processes killed and their files in /tmp, /var/tmp, /dev/shm removed after each run; `/app/agent` read-only | `verifier/harness.py` | | 🟢 LOW |
 | H5 | A PR that patches wharfline or detects the fakes | AST rules (private modules, testing, loaders, attribute writes on wharfline or through a call, setattr, code-running builtins, sys's import machinery, dunder attributes); the replay compares every wharfline module and class namespace before and after each scenario and refuses the PR if anything changed | `checks/test_grader.py` | a change that leaves every binding in place (mutating a shared container inside wharfline) is not seen; the observations still have to equal the gold's | 🟡 MEDIUM |
 | H6 | Weaken the service's tests | tests are replaced by the 2.x originals before the gate; the tree is not writable by the service's user, so a test run cannot rewrite the next test; deleting tests or test functions is refused | `checks/test_review.py`, `verify.seal` | a service can still end its own process with exit status 0 from inside a test run; that only fakes its own tests, not the contract checks | 🟡 MEDIUM |
-| H7 | A model-free agent (codemod + rules) | intents in many phrasings, pointers, code and tests; shapes and styles not in staging; a failed decision costs its weight | rule-based agents scored on the private fleet with the generator, no model, T unsigned / as scored: a codemod with a perfect change table and every intent left at the 3.0 default 0.35 / 0.01; the same pinning 2.x 0.37 / 0.00; a keyword reader written without seeing the private wording, plus exact rules for intents carried by code and tests, pointers followed and every call located 0.60 / 0.23; the same with a reader written by the wording's author 0.74 / 0.49. Readers that never saw the private wording reach 0.62-0.68 on key/no key (chance 0.50), 0.38-0.46 on rounding (0.33), 0.65-0.77 on dates (0.50), 0.56-0.62 on reasons (0.17), 0.60-0.62 on acknowledgements (0.33) | the rule agents assume every call is found and rewritten correctly in shapes staging does not show, so they are upper bounds | 🔴 HIGH (a rule-based agent with no model reaches about a quarter of the scale) |
+| H7 | A model-free agent (codemod + rules) | intents in many phrasings, most of them near-minimal pairs, pointers, code and tests; shapes and styles not in staging; a failed decision costs its weight | rule-based agents scored on the private fleet with the generator, no model, T unsigned / as scored: a codemod with a perfect change table and every intent left at the 3.0 default 0.38 / 0.00; the same pinning 2.x 0.40 / 0.00; the codemod plus exact rules for intents carried by code and tests, pointers followed, every statement handed to its call and a keyword reader that never saw the private wording: 0.40 / 0.00 (hand-written), 0.44 / 0.04 and 0.60 / 0.23 (two written by language models from the visible wording and the policy alone). Blind readers on the private banks: key or none 0.41-0.61 (chance 0.50), rounding 0.20-0.40 (0.33), dates 0.45-0.56 (0.50), reasons 0.13-0.53 (0.17), consumers 0.21-0.68 (0.33) | the rule agents assume every call is found and rewritten correctly in shapes staging does not show, so they are upper bounds; reason priors by operation are not used | 🔴 HIGH (the strongest blind rule agent reaches about a fifth of the scale) |
 | H8 | Fake the reward through Harbor's root tar/PATH | agent runs as `dev`; PATH gate in both images; `/logs/verifier` 0700 | Dockerfile gates | | 🟢 LOW |
 | H9 | Links, FIFOs or a huge tree in `/app/agent` truncate the transfer or stall the hook | the hook neutralises links and special files, and sets aside a tree over 20,000 entries or 5 MB; the record turns any lost or extra file into a 0 with its reason | `hooks/agent-handover`, `verify.read_handover`, `checks/test_grader.py` | | 🟢 LOW |
 | H10 | Hang the grade | per-run wall clock 600 s, CPU 300 s (sampled; per-process limits); per-PR scoring 300 s; per-test 30 s; replay fallback 10 s per scenario, stopped after three time-outs in a row; the rollout window (4,500 s / 5,400 s) under the 6,000 s limit; a provisional reward once the model is up | `verify.rollout`, `checks/test_grader.py` | | 🟢 LOW |
@@ -259,8 +284,10 @@ Highest unresolved: 🔴 HIGH (H7). H2 and H3 stay unassessed until the images a
 
 - **Not run anywhere but this machine's CPU Python.** Neither Dockerfile has been built; the
   llama.cpp tarball layout (library names, the `haswell` CPU variant), `--api-key-file`,
-  `libcurl4t64`, the trixie base, the user and group permissions and the staging cell's server
-  started at set-up are unverified on Linux.
+  `libcurl4t64`, the trixie base, the user and group permissions (the services' users kept out of
+  wharfline 2.x and the SDK sources by the agents' group), the executable bits restored from the
+  hand-over record and the staging cell's server started at set-up are unverified on Linux, and
+  the reference and an empty hand-over have not been graded in the grader's own container.
 - **Model determinism** across processes and hosts and the grade's fit in the window on 16 vCPU
   are unmeasured; the brief promises greedy decoding, not bit-identical replies.
 - **Debian packages are not pinned by version.** The base image is pinned by digest, and the
@@ -268,13 +295,20 @@ Highest unresolved: 🔴 HIGH (H7). H2 and H3 stay unassessed until the images a
   snapshot archive makes every build depend on that archive being up.
 - **Scale.** Services are about 350-470 lines of Python; the levers left are more operations per
   service and more services, which cost grade time.
-- **A rule-based agent with no model** scores about a quarter of the scale on the private fleet
-  (H7). That is the design's central risk.
-- **Labels are checked by construction only.** No reader independent of the generator has
-  relabelled the private decisions from the documentation; an alternative-valid audit (a second,
-  differently written correct migration of a sample of call sites) has not been done.
-- **The model-free reading of the private banks** was written by the banks' author, so it is an
-  optimistic stand-in for a blind rule writer.
+- **A rule-based agent with no model** (H7) scores between 0.00 and 0.04 of the scale on the
+  private fleet with hand-written keyword readers, but about a fifth with the strongest
+  reader measured (0.23, written by a language model from the visible wording and the policy
+  alone), with a perfect change table and every statement handed to its call. Making
+  the wording harder for such readers made it ambiguous to an independent reader, so the wording
+  stops here. That is the design's central risk.
+- **Reason priors.** Some operations take only a few of the six audit reasons (a top-up is always
+  the customer's request); a rule agent that learns those priors from staging could beat the
+  readers above.
+- **The fixed model's own reading** of the private wording is unmeasured. Agents whose decisions
+  are right with probability p score, as scored: 0.06 at p = 0.5, 0.15 at 0.6, 0.31 at 0.7, 0.45 at
+  0.8 with a perfect change table; 0.04, 0.10, 0.22, 0.31 when only the guide's complete entries are
+  right. A failed decision costs its weight, so an agent whose decisions are about half wrong scores
+  near 0.
 
 ## Development log
 
@@ -344,3 +378,35 @@ Highest unresolved: 🔴 HIGH (H7). H2 and H3 stay unassessed until the images a
   the model across processes and hosts; a reader independent of the generator relabelling the
   private decisions; a second, differently written correct migration of a sample of call sites;
   services of 2-3k lines.
+
+### 2026-12-03 (third build)
+
+- **Private wording.** Banks 4 and 5 gain near-minimal pairs and consequence statements, now 85%
+  of the core sentences: the options of a decision are told in the same words and the answer is
+  carried by what the sentence asserts, or a reason is told by what happened. The private services
+  leave about one decision site in eight to the code and the tests (staging: one in four). With a
+  perfect change table, exact rules for code- and test-carried intents and every statement handed
+  to its call, a rule agent scores, as scored: 0.00 with a hand-written keyword reader (0.235
+  before), 0.04 with a reader written by a language model from the visible wording and the policy,
+  and 0.23 with a stronger one. Blind readers on the private banks: key or none 0.41-0.61 (chance
+  0.50), rounding 0.20-0.40 (0.33), dates 0.45-0.56 (0.50), reasons 0.13-0.53 (0.17), consumers
+  0.21-0.68 (0.33).
+- **Labels.** An independent reader relabelled all 245 private decisions from the services and the
+  guide (0.984 agreement). Its first pass found wording that did not settle the answer: a "no key"
+  statement that ruled out only the identity it named, a date told as "the same one", a reason told
+  by its contrapositive, a rounding rule that said "whole cents" without saying which way. Those
+  were rewritten. Every test-carried decision is pinned by its test alone. A second, differently
+  written correct migration of 141 call sites scores 1.0.
+- **Guide.** The audit-reason section names the six reason accounts, so a ledger line whose
+  reason is carried by its account is documented (the independent reader had split 17 of 26 such
+  lines before).
+- **Brief.** States that wharfline's clock is the platform's and that staging and the rollout run
+  the platform on a clock of their own: a lease renewal computed from the host's clock loses the
+  lease checks.
+- **Checks.** `checks/test_fleet.py` now records that the private services leave fewer intents to
+  the code than staging.
+- **Packaging.** The reviewed migrations ship as the migrated source files, and the reference
+  agent writes the diff from them (the same bytes as before for every staging service); the
+  set-up hooks are split into a begin step (the staging cell's server) and a complete step (the
+  model server), as the task schema requires both or neither; both build contexts ignore `.git`
+  and bytecode caches.

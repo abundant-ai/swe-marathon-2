@@ -5,8 +5,8 @@
 
 Staging is drawn from a fixed public seed with phrasing bank 1. The private fleet comes from a
 plugin module (kept out of the repository) that supplies its seed, service names, styles, phrasing
-banks and scenario strategy. Both write every service's 2.x tree, the gold migration patch (into
-solution/gold/, keyed by the tree's fingerprint), the scenarios with what the gold migration does,
+banks and scenario strategy. Both write every service's 2.x tree, the files the gold migration
+changes (into solution/gold/<fingerprint>/, keyed by the 2.x tree's fingerprint), the scenarios with what the gold migration does,
 and the checks kept after mutation. A report of every service goes to experiment/.
 """
 
@@ -58,8 +58,13 @@ def emit(
     a check names only its scenario and observation."""
     write_tree(service_root / built.spec.name, built.v2)
     fp = fingerprint(built.v2)
-    gold_dir.mkdir(parents=True, exist_ok=True)
-    (gold_dir / f"{fp}.patch").write_text(built.patch, encoding="utf-8")
+    target = gold_dir / fp
+    if target.exists():
+        shutil.rmtree(target)
+    write_tree(
+        target,
+        {rel: text for rel, text in built.gold.items() if built.v2.get(rel) != text},
+    )
     cases = {
         "service": built.spec.name,
         "calls": built.report["calls"],
