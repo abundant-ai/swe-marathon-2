@@ -57,6 +57,13 @@ program wrote (`ls -l`, `head`, `cmp`).
 - Perform actions the same way in both programs: the same keys, and mouse drags and scrolls with
   `xdotool` at the same point of each 3D view with the same distances, so viewport values can be
   compared.
+- Keep the two programs in the same state. If an action goes wrong in one of them (a mis-click,
+  a collapsed group, a file opened or a key sent to only one), undo it there or repeat it in the
+  other before you go on, and check with a screenshot of both that they match again. If they
+  cannot be brought back into step, restart both on the same model. A difference you caused is
+  not a difference between the programs.
+- Before reading values in a panel, make sure the part you need is visible in both (expand
+  collapsed groups, scroll the same way).
 
 ## Budget
 

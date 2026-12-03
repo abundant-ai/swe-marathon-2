@@ -150,7 +150,7 @@ def cua() -> float:
     """The computer-use rubric (cua/cua_stage.sh). A grader failure raises."""
     if os.environ.get("OPENSCAD_CUA", "on") == "off":  # authoring runs only
         return float("nan")
-    p = subprocess.run(["bash", str(HERE / "cua/cua_stage.sh")], timeout=3 * 3600)
+    p = subprocess.run(["bash", str(HERE / "cua/cua_stage.sh")], timeout=4 * 3600)
     if p.returncode != 0:
         raise EvaluationError("CUA grader failed")
     return float(json.load(open(OUTPUT / "ux/reward.json"))["reward"])

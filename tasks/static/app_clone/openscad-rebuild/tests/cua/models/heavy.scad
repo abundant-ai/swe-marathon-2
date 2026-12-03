@@ -1,6 +1,6 @@
-// A deliberately heavy model (about 25 s to render on 16 cores; the holes dominate): a perforated sphere shell and rounded
+// A deliberately heavy model (about 22 s to render on 16 cores; the holes dominate): a perforated sphere shell and rounded
 // star-shaped fins (Minkowski sums of non-convex shapes are slow).
-N = 800; // [20:20:1000]
+N = 1000; // [20:20:1200]
 module star(n, r1, r2) polygon([for (i = [0:2 * n - 1]) let (a = i * 180 / n, r = i % 2 ? r2 : r1) [r * cos(a), r * sin(a)]]);
 difference() {
   sphere(r = 50, $fn = 200);

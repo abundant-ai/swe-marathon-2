@@ -20,8 +20,12 @@
    "view_controls"
   ],
   [
-   "editor",
-   "errors",
+   "editor"
+  ],
+  [
+   "errors"
+  ],
+  [
    "design_from_scratch"
   ],
   [
@@ -34,7 +38,9 @@
   ],
   [
    "docks",
-   "preferences",
+   "preferences"
+  ],
+  [
    "files_tabs"
   ],
   [
@@ -45,19 +51,20 @@
  ],
  "turns_per_criterion": {
   "default": 40,
-  "view_controls": 50,
-  "editor": 75,
-  "errors": 50,
-  "design_from_scratch": 60,
-  "customizer": 70,
+  "view_controls": 60,
+  "editor": 120,
+  "errors": 100,
+  "design_from_scratch": 90,
+  "customizer": 85,
   "two_d": 30,
-  "export": 150,
-  "preferences": 50,
+  "export": 185,
+  "preferences": 85,
   "design_windows": 35,
   "measurement": 30,
-  "heavy_render": 55,
-  "files_tabs": 60
+  "heavy_render": 65,
+  "files_tabs": 100,
+  "docks": 60
  },
  "turns_overhead": 15,
- "_comment_groups": "One Computer1 run per group, each with its own turn budget (sum over its criteria plus the overhead), so every criterion is tested; the reports are joined and judged once. Rubric v2: 16 criteria, 101 checks."
+ "_comment_groups": "One Computer1 run per group, each with its own turn budget (sum over its criteria plus the overhead), so every criterion is tested; the reports are joined and judged once. Rubric v2: 16 criteria, 101 checks. design_from_scratch and files_tabs run alone: in version 21 they came last in their sessions and ran out of turns."
 }

@@ -5,7 +5,9 @@ Author notes; not shipped. Draft task (PR #24). Opus 5.5 scored 0.857 on task ve
 makes the task harder (the geometry kernels banned, a timed performance family, dataset v4 with
 283 more command-line groups and 81 more GUI sessions), and version 21 grades the GUI with a
 16-criterion, 101-check CUA rubric. Version 21 baselines: oracle 0.982 / 0.998 / 0.995
-(deterministic 1.0 in all three), no-op 0; every planted GUI bug caught. Headroom on the harder
+(deterministic 1.0 in all three), no-op 0; every planted GUI bug caught. After four rounds of
+fixing CUA checks, version 25's oracles score 0.998, **1.0** and 0.996, with no check failing in
+two runs. Headroom on the harder
 task is not yet measured (no solver trial since version 16).
 
 A ProgramBench-style rebuild ([arXiv 2605.03546](https://arxiv.org/abs/2605.03546)) of
@@ -71,9 +73,9 @@ reward        = 0.8 * deterministic + 0.2 * ux          (continuous, as v2's app
   session that only opens a file and quits are dropped. A session is stopped after 300 s; its
   captures so far still count, its settings do not.
 - Replay stops starting steps after 3 hours; the rest fail. A submission that stalls every run
-  still gets a score (0) instead of an evaluation error: the verifier's limit (11.5 h) covers every
+  still gets a score (0) instead of an evaluation error: the verifier's limit (14.5 h) covers every
   stage at its own limit (build 2 h, replay 3 h plus the last runs, GUI 126 sessions x 300 s over
-  4 jobs, about 2.6 h, CUA 3 h).
+  4 jobs, about 2.6 h, performance 2 h, CUA 4 h; 14.5 h in all).
 - A build failure scores 0 everywhere and skips the CUA stage. A grader failure (dataset
   missing, a harness crash, the CUA model or judge failing) writes no reward.
 - Implementation: `tests/verify.py` (orchestration),
@@ -695,4 +697,45 @@ tasks judge a handful of criteria from one session; this rubric is finer and com
   0.918 (the judge not swayed; the extra console line fails two checks). Each is caught by a
   named check; the CUA scores of mutants also carry the agent's misses (the export mutant's
   editor session ran out of turns).
+- **Toward an oracle of exactly 1.0 (version 22)**: every version 21 miss was the CUA agent's,
+  either running out of turns (the last criterion of sessions 2 and 5 used 140-166 of 165 and
+  200 turns) or putting the two programs in different states (a file opened in one only, a group
+  collapsed by a mis-click). Design from scratch and files and tabs now run in their own
+  sessions (eight sessions, 1160 turns; budgets raised for view controls, editor, errors,
+  customizer, export and preferences), the CUA stage may take 4 h (measured about 2 h for 965
+  turns), and the instruction tells the agent to bring the programs back into step (undo or
+  repeat, or restart both) before it goes on, and to expand collapsed groups before reading.
+- **Version 22 baselines** (Archil): oracle 0.998, 0.986, 0.997 (deterministic 1.0 in all three,
+  CUA 0.990, 0.932, 0.984), no-op 0. heavy_render.3 failed twice: the agent started both renders
+  at once and cancelled them one after the other, so the reference had finished before it got
+  there. Other misses: heavy.scad fits in the editor, so "the editor scrolls" could not be shown;
+  errors.4-7 untested once (the editor used its session's turns); two one-off thoroughness slips.
+- **Version 23**: cancelling is tested in each program on its own, responsiveness by opening a
+  menu and moving the editor cursor, the heavy model has 1000 holes (17 s with 800 in the CUA
+  stage), and the editor and the errors criteria run in separate sessions (nine sessions, 1185
+  turns).
+- **Version 23 baselines** (Archil): oracle 0.989, 0.986, 0.998 (deterministic 1.0, CUA 0.946,
+  0.930, 0.988). errors.7 (the last errors check) was untested in all three: the errors session
+  still ran out of turns, as did the editor's in two. heavy_render: cancelling now worked in two
+  runs; in the third the agent saw the submission's progress count stay at 0 while the
+  reference's advanced, and one cancel that did not stop the render. Both builds use the same
+  cmake options and libraries: with Manifold a cancel stops the render only before the final
+  boolean, so a cancel about 3 s in can land either side, and the counts compared came from runs
+  started at different moments. The full render took 22 s in both programs.
+- **Version 24**: the cancel test flushes the caches first and cancels within one or two seconds
+  (repeated once if a render finishes anyway); the progress check compares the indicator, not its
+  count; editor 120 and errors 100 turns (1255 in all).
+- **Version 24 baselines** (Archil): oracle 0.986, 0.998 and **1.0** (deterministic 1.0, CUA
+  0.928, 0.992, 1.0). The heavy render passed in all three. main_window.3 failed twice the same
+  way: "the same tooltips on two of them" let the agent hover Preview only in the submission
+  (it had compared that tooltip on the editor toolbar). Trial 158's docks and preferences
+  session ran out of turns (5 checks), and two one-off slips.
+- **Version 25**: main_window.3 names the button (Render, hovered in each program); docks 60 and
+  preferences 85 turns (1300 in all).
+- **Version 25 baselines** (Archil): oracle 0.998, **1.0**, 0.996 (deterministic 1.0 in all
+  three, CUA 0.990, 1.0, 0.979). The misses: one F6 key press that did not reach the submission
+  (preview_render.3, passed in the twelve runs before), and animate.3-4 untested once (animation
+  comes last in its session). No check failed in two runs, which was the bar set for the CUA:
+  across versions 21-25 the deterministic score was 1.0 in all fifteen oracle runs, and every
+  check that failed twice was rewritten or given more turns.
 
