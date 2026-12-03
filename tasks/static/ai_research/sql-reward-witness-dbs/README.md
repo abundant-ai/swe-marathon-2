@@ -201,6 +201,24 @@ The same build made with one worker and with two (started under another hash see
 `score.py --check-cases` and `checks/test_rules_agree.py` passed on it, and packaging it twice gave the same bundle
 hash with no key, statistics or build record inside.
 
+v3, a build of 4 candidates per family (40) at full screening and filter settings with the certifying search and
+walk at half work (4,000 and 500), development key. It kept **1 reference of 40** (F20, a pool of 10 with one near
+miss): 31 candidates had fewer than 4 examined queries exposed by the reference databases, 5 fewer than 4 distinct
+behaviours, 3 fewer than 4 matching on the fixture and 1 fewer than 4 surviving the random databases (CPU 900 s, 22 s
+a candidate). `scripts/measure.py` on it, end to end:
+
+| Program | Reward | References valid |
+| --- | --- | --- |
+| Reference (`solve.sh` output) | 1.000 | 1 / 1 |
+| Stubs (`empty_db`, `null_row`, `one_row`) | 0.000 each | 1, 0, 1 / 1 |
+| The 5 s search alone | 0.000 | 1 / 1 |
+| Generic program at 2, 5 and 12 s | 0.000 each (K 0) | 1 / 1 |
+
+One reference says nothing about difficulty; the yield is the finding. At 1 in 40, 250 candidates a family would give
+about 6 references a family, several families none, against the 30 a family the selection asks for. The v2 entry's
+10-candidate check at full work pointed the same way (four references with exposable queries). `score.py
+--check-cases`, `checks/test_grader.py` and `checks/test_rules_agree.py` (with this build) pass.
+
 ## Dev log
 
 - **2026-12-03, v1 built.** Ported from the development kit: schema and reference generators, the edit operators,
@@ -307,6 +325,11 @@ hash with no key, statistics or build record inside.
     lines: reference 1.0, stubs 0, the generic program at 2 s and at 5 s at most 0.40, and the weakest generic
     program above 0 with at least 80% of references valid.
 - **Open before upload:**
+  0. A yield pilot on a large machine before the full build: `PY scripts/local_dev.py build KEY OUT --refs 20
+     --workers 16` with a development key at full settings (200 candidates, about 1.3 CPU-hours). The v3 build above
+     kept 1 of 40 at half certifying work; if the pilot keeps fewer than about 12% (30 of 250 a family), the full
+     build would leave most families short, and the filter size, the pool minimum or the certifying work must change
+     first (the v2 entry explains why the filter and the certification pull against each other).
   1. The graded build with the real key on a large machine, never a laptop (about 17 CPU-hours: `PY
      tests/grader/casegen.py tests/private/seed.key tests/private`), and its per-family yields (a family with too
      few references is dropped by the renormalisation rule).
