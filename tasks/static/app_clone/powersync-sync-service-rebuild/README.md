@@ -92,8 +92,10 @@ config the reference refuses is dropped, not kept).
   differ, and keeps every distinct answer without unmatched bucket labels.
 - **Checking:** `tests/verify.py` runs the delivered service as `fl0`..`fl3` (one per lane), each
   session on fresh databases, families in order (P1, P1c, P2, P3, P4 in parallel lanes, then P5
-  alone), each family under its own time cap (P1 1,500 s, P1c 1,200 s, P2 1,500 s, P3 1,500 s,
-  P4 900 s), each session capped (connect 120 s, barrier 60 s, session 600 s).
+  alone), each family under its own time cap (P1 1,500 s, P1c 1,000 s, P2 1,400 s, P3 1,400 s,
+  P4 800 s; a session also ends when its family's time is up), each session capped (connect
+  120 s, barrier 60 s, compaction 180 s, session 600 s). Worst case about 8,300 s of the
+  verifier's 9,000.
 - **Barriers:** a barrier asks for a checkpoint per open connection (`/write-checkpoint2.json`,
   or `/sync/checkpoint-request` in half the P3 sessions) and waits until the connection completes a
   checkpoint acknowledging it, so windows and states are taken at quiescence.
@@ -139,7 +141,8 @@ Highest unresolved severity: 🟡 YELLOW / UNASSESSED (no isolation attack has r
     its time.
   - Lab allowance 300 query units and 40 sessions (the design's tighter bundle, applied up front).
   - Every case is recorded at least twice, not five times; differing units keep every answer.
-- Local checks only (no Docker): ruff; `checks/test_scoring.py` (24 checks of the client model,
+- Local checks only (no Docker): the repository's ruff 0.17.6 (format and check, clean; the
+  harness starts accounts through `Popen(user=, group=, extra_groups=[])`, no `preexec_fn`); `checks/test_scoring.py` (24 checks of the client model,
   the bucket bijection, operation windows and every family's unit score, on hand-made sessions
   written from the protocol's rules, not from recorded output: 24 of 24 pass); the brief's size
   (2.6 KB) and character scan (ASCII only); a banned-word sweep of everything the agent sees; the

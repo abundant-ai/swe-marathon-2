@@ -30,7 +30,7 @@ GOLD = "/tests/private/gold.json"
 WORK = "/var/lib/flgrade"
 LANE_USERS = ["fl0", "fl1", "fl2", "fl3"]
 SEAL = re.compile(rb"//# fl-seal [0-9a-f]{32}")
-FAMILY_SECONDS = {"p1": 1500, "p1c": 1200, "p2": 1500, "p3": 1500, "p4": 900}
+FAMILY_SECONDS = {"p1": 1500, "p1c": 1000, "p2": 1400, "p3": 1400, "p4": 800}
 LIMITS = {"initial_s": 420.0, "lag_p95_s": 5.0, "rss_bytes": 2 << 30}
 CAPS = {
     "connect": 120.0,
@@ -192,7 +192,18 @@ def main():
     ]
     for lane in lane_objs:
         lane.setup()
-    caps = driver.Caps(**CAPS)
+
+    def caps_until(deadline):
+        """Session limits that also end the session when its family's time is up."""
+        left = max(10.0, deadline - time.monotonic())
+        return driver.Caps(
+            **dict(
+                CAPS,
+                connect=min(CAPS["connect"], left),
+                episode=min(CAPS["episode"], left),
+            )
+        )
+
     try:
         # P1: validate calls, one service per schema.
         t = time.monotonic()
@@ -235,7 +246,7 @@ def main():
                 lane_objs,
                 items,
                 lambda lane, case, dl: families.session(
-                    lane, case, mode=mode, capture=capture, caps=caps
+                    lane, case, mode=mode, capture=capture, caps=caps_until(dl)
                 ),
                 FAMILY_SECONDS[fam],
             )
