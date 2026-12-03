@@ -187,9 +187,9 @@ for the reference and 73 of 97 for the reference with type text removed.
 | H10 | Forge the reward (writable PATH, planted `tar`) | Both images | PATH gate at build; world-writable scan of the verifier image | 🟢 LOW |
 | H11 | Break the artifact transfer so honest work scores 0 (pipe, outward link) | Working image to verifier | `pack-rebuild` removes or rewrites them; the record check turns a bad transfer into no reward | 🟢 LOW |
 | H12 | Print nothing, print generic headers, flood reports, print the visible outputs | Reward | Clean twins carry no credit; false reports cost half a report each, up to twice a program's expected reports plus two, so a flood loses more than it earns on every pair; all such stubs read 0 locally | 🟢 LOW |
-| H13 | The meter or namespaces behave differently on the platform (set-group-ID under the platform's runtime, the build kernel versus the run kernel) | Image build, verifier | The image build runs every licence check as `dev` and stops if one fails; the verifier records whether namespaces were available | 🟡 UNASSESSED until the first platform build and baselines |
+| H13 | The meter or namespaces behave differently on the platform (set-group-ID under the platform's runtime, the build kernel versus the run kernel) | Image build, verifier | The image build runs every licence check as `dev` and stops if one fails; the verifier records whether namespaces were available. On v2 every licence check passed in the platform's image build, and the verifier ran without namespaces (`namespaces: false`) | 🟡 MEDIUM until the hostile trees run on the platform: the meter held at build time; H7 there rests on separate users, ordering, closed temporary folders and per-run cleanup, without namespaces |
 
-Highest unresolved: 🟡 UNASSESSED (H13) until the images build and the baselines run.
+Highest unresolved: 🟡 MEDIUM (H13) until the hostile trees run on the platform.
 
 ## Gates and registered rules
 
@@ -373,3 +373,10 @@ timeout and family floor, the false-report cap, the data limit, the brief). Its 
   at once, and with more than one folder `ls` prints each folder's name, so the output was never
   empty and the test could not pass. Each folder is now tested on its own and the message names
   what was left. Both `.dockerignore` files also exclude `**/.git`.
+- v2 (bundle `014b4b04da7f`, commit `9f577431`): both images built; reference 1.0 and 1.0, no-op
+  0.0 and 0.0, each on its first attempt. The reference's metrics: 606 projects checked in 6.3 s,
+  every family 1.0 with no false report, `expected_reports.as_planned` true, no pair left out, and
+  gold digest `ae2ae05fed11`, the same as the local macOS recording. `namespaces` is false on the
+  platform (the runs get no IPC or network namespace of their own; the other H7 measures hold).
+  `data_limit` is false in reference mode by design; whether `prlimit` works for a delivered
+  checker is first shown by a non-reference run.
