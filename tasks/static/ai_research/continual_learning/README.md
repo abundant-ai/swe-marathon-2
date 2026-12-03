@@ -385,6 +385,108 @@ First measurement, now sized for one A100: MEMIT, AlphaEdit, UltraEdit, and a
 LoRA-with-replay baseline on a 10K slice with the chosen model, scored by the
 probes above, next to in-context and retrieval ceilings.
 
+## Traditional candidates without language models (2026-12-03)
+
+The author asked for a lighter or more traditional research problem that does
+not use an LLM, on one A100 with a 6 to 12 hour limit. The language-model
+candidates above stay on record but are no longer the proposal. The author
+will choose among the four below.
+
+Literature read for this round, from search summaries only:
+
+| Area | Sources | State |
+| --- | --- | --- |
+| Loss of plasticity | [Dohare et al., Nature 2024](https://www.nature.com/articles/s41586-024-07711-7); [spectral collapse](https://arxiv.org/pdf/2509.22335); [attribution-based utility](https://arxiv.org/pdf/2605.06834); [barriers for learning](https://arxiv.org/pdf/2510.00304) (ICLR 2026); [replay with Transformers](https://www.researchgate.net/publication/390213378_Experience_Replay_Addresses_Loss_of_Plasticity_in_Continual_Learning); [theory](https://arxiv.org/pdf/2605.09044) | Networks trained continually stop being able to learn. Continual backpropagation, L2, and shrink-and-perturb each help on some benchmarks and fail on others: L2 is reported to fail on Continual ImageNet and continual backpropagation on Incremental CIFAR. No standard cross-method comparison was found. |
+| Analytic continual learning | [ACIL](https://arxiv.org/pdf/2205.14922v2.pdf); [AOCIL](https://arxiv.org/html/2403.15751v1); [REAL](https://arxiv.org/html/2403.13522v1); [AnaCP](https://arxiv.org/html/2511.13880v1) (NeurIPS 2025); RanPAC | A recursive least-squares classifier on frozen features gives the same result as training on all data at once. The backbone must stay frozen, and almost all results use a pretrained one. |
+| Exemplar-free class-incremental learning from scratch | [GATF](https://arxiv.org/html/2606.25347); [discrimination and consistency](https://www.ijcai.org/proceedings/2025/0715.pdf) (IJCAI 2025); [CVPR 2026](https://openaccess.thecvf.com/content/CVPR2026/papers/Zhang_Exemplar-Free_Class_Incremental_Learning_via_Preserving_Class-Discriminative_Structure_CVPR_2026_paper.pdf); [AMGC](https://arxiv.org/pdf/2409.13275) | Still active in 2026 on CIFAR-100, TinyImageNet, and ImageNet-100. I did not retrieve current accuracy tables. |
+| Budgeted online continual learning | [Real-time evaluation](https://arxiv.org/abs/2302.01047v3) (CVPR 2023); [computationally budgeted CL](https://arxiv.org/pdf/2303.11165.pdf) | Under a fixed compute budget, plain replay beats most published methods. |
+| Hypernetworks for continual learning | [von Oswald et al.](https://arxiv.org/pdf/1906.00695); [partial hypernetworks](https://arxiv.org/html/2306.10724v1); [HINT](https://arxiv.org/pdf/2405.15444) | Generate task weights from an embedding; mostly needs the task identity at test time. |
+
+| # | Candidate | Weight programming | Golden oracle | Open problem | Compute |
+| --- | --- | --- | --- | --- | --- |
+| T1 | One learner that neither forgets nor loses plasticity | Update rule plus direct weight operations (resets, shrinking, reinitialisation) | Ceiling known by construction: a fresh network per task for plasticity, joint training for retention. Reference: strongest published rule. | Yes; no published rule holds on all standard benchmarks | Small networks, minutes per run |
+| T2 | Single-pass, order-invariant learner from scratch | Weights written in closed form, no gradient descent required | Exact: recursive least squares on fixed features equals the all-data solution. Ceiling: joint backprop training. | Yes beyond a frozen linear head | Minutes per run |
+| T3 | Exemplar-free class-incremental learning from scratch | Training | Ceiling: joint training. Reference: strongest published method. | Yes, but crowded | About an hour per run |
+| T4 | Hand-built in-context continual learner (candidate B above) | Weights written by hand | Exact closed form | Narrow | Seconds per run |
+
+### T1. A learner that keeps learning and keeps what it learned
+
+**Request.** Deliver a learner (`init`, `update(batch)`, `predict`) for a fixed
+small architecture. It is run on long task sequences of several kinds, such as
+permuted inputs, changing label sets, and class-incremental image streams,
+with one configuration for all of them and no stored samples beyond a small
+cap.
+
+**Evidence.** On private sequences: accuracy on each new task compared with a
+freshly initialised network trained on that task alone, and accuracy on earlier
+tasks compared with joint training. Both references are computed by the author
+in advance and are independent of any submitted method.
+
+**Why it is hard.** Published fixes are benchmark-specific. Methods that keep
+plasticity (resets, perturbation) tend to erase old knowledge, and methods that
+protect old knowledge tend to freeze the network. A single setting must hold
+across sequence types the agent has not seen. Experiments are cheap, so the
+work is hypothesis, test, and revision, which is the research skill in
+question.
+
+**Nearest existing task.** FrontierSWE `optimizer-design` asks for an optimizer
+that converges faster on ten stationary workloads. It has no task sequence and
+measures neither forgetting nor plasticity.
+
+**Risks.** Replay within the sample cap may do well, so the cap needs
+calibration. "Any valid route" must exclude growing the network.
+
+### T2. Single-pass, order-invariant learner
+
+**Request.** Deliver a learner that sees each example once, in bounded memory,
+with no pretrained weights. Its final weights must not depend on the order in
+which classes or tasks arrive.
+
+**Evidence.** Feed the same data in several private orders, including
+class-by-class. Check that predictions agree across orders within a stated
+tolerance, then measure test accuracy.
+
+**Oracle.** Recursive least squares on fixed random features passes the
+invariance check exactly and gives a known accuracy. Joint backprop training
+gives the ceiling. The research question is how much of the gap can be closed
+while keeping exact invariance: layer-wise closed-form features, kernel
+approximations, and similar.
+
+**Why it is hard.** The invariance check rules out gradient training in the
+usual form, so repositories cannot be reused. Bounded memory rules out storing
+the data. Learning good features without backpropagation is an old, unsolved
+problem.
+
+**Risks.** A strong fixed feature map, such as large random convolutional
+features, may reach high accuracy on small images with little research. The
+memory and parameter caps set the difficulty and need measurement.
+
+### T3. Exemplar-free class-incremental learning from scratch
+
+**Request.** Train a fixed-size network on CIFAR-100 or TinyImageNet in 10 or
+20 class groups, storing no images, and classify among all classes seen.
+
+**Why it is weaker.** Public code libraries implement most methods, so reaching
+the published level is mostly engineering. Beating it is real research, but the
+margin over a cloned method would be a few points and noisy.
+
+### T4. Hand-built in-context continual learner
+
+As candidate B above: weights for a small transformer that runs a named online
+algorithm over a task stream, checked against the closed form on long streams.
+It has the cleanest oracle and the lowest importance.
+
+### Recommendation for this round
+
+**T1** if importance comes first: loss of plasticity together with forgetting
+is a recognised open problem, the ceilings are known without any oracle
+implementation, and every experiment fits in minutes on one GPU.
+
+**T2** if a provable oracle and literal weight writing come first.
+
+The 6 to 12 hour limit still conflicts with the five-day workload target in
+`resources/requirement.md`; that decision stays with the author.
+
 ## Development log
 
 ### 2026-12-03
@@ -419,3 +521,11 @@ read at abstract level only.
 Recorded the author's decisions: lightweight model, one A100, 6 to 12 hour
 limit, any route. Added the lightweight scope and the conflict with the
 five-day workload requirement. Nothing was run.
+
+### 2026-12-03 (fourth entry)
+
+The author asked for a traditional problem without an LLM and will choose the
+task. Ran five searches on plasticity loss, analytic continual learning,
+exemplar-free class-incremental learning, budgeted online learning, and
+hypernetworks; added candidates T1 to T4. Nothing was run, and accuracy figures
+for current methods were not retrieved.
