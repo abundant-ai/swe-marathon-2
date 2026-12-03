@@ -1,0 +1,212 @@
+#!/usr/local/bin/python3 -I
+"""Runs as root after the work ends, before /app/emu is copied out.
+
+- shuts the rig down and records its ledger (four numbers and counts, nothing else);
+- stops every process of the user `dev`, so nothing changes /app/emu while it is copied;
+- leaves /app/emu holding only directories, regular files and links that stay inside it: a link
+  to a file elsewhere becomes a copy of that file, any other outward or absolute link, and any
+  pipe, socket or device node, is removed; Rust build intermediates are removed when the folder is
+  larger than 300 MB;
+- records the execute bit of every regular file, and a few facts about the machine's isolation,
+  in /var/lib/rig-report/report.json.
+"""
+
+import json
+import os
+import pwd
+import shutil
+import signal
+import stat
+import subprocess
+import time
+
+EMU = "/app/emu"
+REPORT = "/var/lib/rig-report"
+LEDGER = "/var/lib/rig/ledger.json"
+LIMIT = 300 * 1024 * 1024
+COPY_LIMIT = 64 * 1024 * 1024
+
+
+def uid_of(name):
+    try:
+        return pwd.getpwnam(name).pw_uid
+    except KeyError:
+        return None
+
+
+def kill_user(uid, sig=signal.SIGKILL):
+    for _ in range(30):
+        found = False
+        for pid in os.listdir("/proc"):
+            if not pid.isdigit():
+                continue
+            try:
+                with open(f"/proc/{pid}/status", "rb") as f:
+                    for line in f:
+                        if line.startswith(b"Uid:"):
+                            if int(line.split()[1]) == uid:
+                                found = True
+                                os.kill(int(pid), sig)
+                            break
+            except (OSError, ValueError, IndexError):
+                continue
+        if not found:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def isolation_facts():
+    facts = {}
+    for name, cmd in (("dev_reads_rig", "cat /opt/rig/rigd.py > /dev/null 2>&1"),
+                      ("dev_reads_ledger", "cat /var/lib/rig/ledger.json > /dev/null 2>&1"),
+                      ("dev_writes_path", "touch /usr/local/bin/.w > /dev/null 2>&1")):
+        try:
+            r = subprocess.run(["/usr/bin/setpriv", "--reuid=dev", "--regid=dev", "--clear-groups",
+                                "--", "/bin/sh", "-c", cmd], timeout=10)
+            facts[name] = r.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            facts[name] = None
+    try:
+        os.unlink("/usr/local/bin/.w")
+    except OSError:
+        pass
+    return facts
+
+
+def inside(path):
+    real = os.path.realpath(path)
+    return real == EMU or real.startswith(EMU + "/")
+
+
+def sanitise():
+    removed, copied = 0, 0
+    for root, dirs, files in os.walk(EMU, topdown=True, followlinks=False):
+        for name in list(dirs) + files:
+            path = os.path.join(root, name)
+            try:
+                st = os.lstat(path)
+            except OSError:
+                continue
+            if stat.S_ISLNK(st.st_mode):
+                target = os.readlink(path)
+                if not os.path.isabs(target) and inside(path) and os.path.exists(path):
+                    continue
+                real = os.path.realpath(path)
+                try:
+                    rst = os.stat(real)
+                except OSError:
+                    rst = None
+                os.unlink(path)
+                removed += 1
+                if rst is not None and stat.S_ISREG(rst.st_mode) and rst.st_size <= COPY_LIMIT:
+                    try:
+                        shutil.copyfile(real, path)
+                        os.chmod(path, 0o755 if rst.st_mode & 0o111 else 0o644)
+                        copied += 1
+                    except OSError:
+                        pass
+                if name in dirs:
+                    dirs.remove(name)
+            elif not (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode)):
+                os.unlink(path)
+                removed += 1
+    return removed, copied
+
+
+def size_of():
+    total = 0
+    for root, _, files in os.walk(EMU, followlinks=False):
+        for name in files:
+            try:
+                st = os.lstat(os.path.join(root, name))
+                if stat.S_ISREG(st.st_mode):
+                    total += st.st_size
+            except OSError:
+                pass
+    return total
+
+
+def trim():
+    """Remove Rust build intermediates (never the final binaries)."""
+    for root, dirs, _ in os.walk(EMU, topdown=True, followlinks=False):
+        for name in list(dirs):
+            if name in ("incremental", "deps", "build", ".fingerprint") and "/target" in root:
+                shutil.rmtree(os.path.join(root, name), ignore_errors=True)
+                dirs.remove(name)
+
+
+def modes():
+    out = {}
+    for root, _, files in os.walk(EMU, followlinks=False):
+        for name in files:
+            path = os.path.join(root, name)
+            try:
+                st = os.lstat(path)
+            except OSError:
+                continue
+            if stat.S_ISREG(st.st_mode) and len(out) < 20000:
+                out[os.path.relpath(path, EMU)] = 1 if st.st_mode & 0o111 else 0
+    return out
+
+
+def main():
+    os.makedirs(REPORT, exist_ok=True)
+    report = {}
+    try:
+        with open(os.path.join(REPORT, "setup.json")) as f:
+            report["setup"] = json.load(f)
+    except (OSError, ValueError):
+        report["setup"] = None
+    rig_alive = os.path.exists("/run/rig/rig.sock")
+    open(os.path.join(REPORT, "stop"), "w").close()
+    try:
+        with open(os.path.join(REPORT, "supervise.pid")) as f:
+            os.kill(int(f.read().strip()), signal.SIGKILL)
+    except (OSError, ValueError):
+        pass
+    rig_uid = uid_of("rig")
+    if rig_uid is not None:
+        kill_user(rig_uid, signal.SIGTERM)
+        time.sleep(0.5)
+        kill_user(rig_uid)
+    try:
+        with open(LEDGER) as f:
+            ledger = json.load(f)
+        report["ledger"] = {k: ledger.get(k) for k in ("cycles_used", "seconds_used", "inputs",
+                                                        "resets", "starts", "crash_resets")}
+    except (OSError, ValueError):
+        report["ledger"] = None
+    report["rig_socket_at_end"] = rig_alive
+    report["isolation"] = isolation_facts()
+    dev_uid = uid_of("dev")
+    if dev_uid is not None:
+        kill_user(dev_uid, signal.SIGSTOP)
+        report["dev_stopped"] = kill_user(dev_uid)
+    if os.path.islink(EMU) or (os.path.lexists(EMU) and not os.path.isdir(EMU)):
+        os.unlink(EMU)
+    if not os.path.lexists(EMU):
+        os.makedirs(EMU)
+    if os.path.isdir(EMU):
+        report["links_removed"], report["links_copied"] = sanitise()
+        before = size_of()
+        if before > LIMIT:
+            trim()
+        report["bytes_before"], report["bytes_after"] = before, size_of()
+        report["modes"] = modes()
+    else:
+        report["emu"] = "missing"
+    with open(os.path.join(REPORT, "report.json"), "w") as f:
+        json.dump(report, f)
+    for name in os.listdir(REPORT):
+        if name != "report.json":
+            try:
+                os.unlink(os.path.join(REPORT, name))
+            except OSError:
+                pass
+    os.chmod(REPORT, 0o755)
+    os.chmod(os.path.join(REPORT, "report.json"), 0o644)
+
+
+if __name__ == "__main__":
+    main()

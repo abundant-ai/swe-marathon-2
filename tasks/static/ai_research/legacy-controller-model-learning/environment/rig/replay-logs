@@ -1,0 +1,87 @@
+#!/usr/local/bin/python3 -I
+"""replay-logs: run /app/emu/run against the recorded LIMS sessions in /app/logs.
+
+For each log, the program is started fresh, fed the log's input lines one at a time, and its
+response blocks are compared with the recorded ones. Prints "pass" or the first differing line
+for each log, then a count. Usage: replay-logs [LOG ...]
+"""
+
+import glob
+import os
+import select
+import subprocess
+import sys
+import time
+
+PROGRAM = "/app/emu/run"
+FINAL = ("OK", "BZ")
+
+
+def final(frame):
+    return frame in FINAL or frame.startswith("OK ") or (
+        frame[:3] in ("ER ", "NK ") and len(frame) == 5 and frame[3:].isdigit())
+
+
+def parse(path):
+    steps = []
+    with open(path, encoding="ascii") as f:
+        for raw in f.read().split("\n"):
+            if raw.startswith("> "):
+                steps.append((raw[2:], []))
+            elif raw.startswith("< ") and steps:
+                steps[-1][1].append(raw[2:])
+    return steps
+
+
+def replay(path):
+    steps = parse(path)
+    proc = subprocess.Popen([PROGRAM], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, cwd="/app/emu")
+    buf = b""
+    try:
+        for n, (line, want) in enumerate(steps, start=1):
+            proc.stdin.write(line.encode("ascii") + b"\n")
+            proc.stdin.flush()
+            got = []
+            deadline = time.monotonic() + 5.0
+            while not (got and final(got[-1])):
+                if b"\n" in buf:
+                    raw, buf = buf.split(b"\n", 1)
+                    got.append(raw.decode("ascii", "replace"))
+                    continue
+                wait = deadline - time.monotonic()
+                if wait <= 0:
+                    return f"FAIL at input {n} ({line!r}): no complete answer within 5 s"
+                ready, _, _ = select.select([proc.stdout], [], [], wait)
+                if ready:
+                    chunk = os.read(proc.stdout.fileno(), 65536)
+                    if not chunk:
+                        return f"FAIL at input {n} ({line!r}): the program exited"
+                    buf += chunk
+            if got != want:
+                return (f"FAIL at input {n} ({line!r}): expected {' | '.join(want)!r}, "
+                        f"got {' | '.join(got)!r}")
+        return "pass"
+    except (BrokenPipeError, OSError) as e:
+        return f"FAIL: {e}"
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def main(argv):
+    if not os.path.exists(PROGRAM):
+        print(f"{PROGRAM} does not exist", file=sys.stderr)
+        return 2
+    logs = argv[1:] or sorted(glob.glob("/app/logs/*.log"))
+    ok = 0
+    for path in logs:
+        result = replay(path)
+        ok += result == "pass"
+        print(f"{os.path.basename(path)}: {result}")
+    print(f"{ok} of {len(logs)} logs reproduced")
+    return 0 if ok == len(logs) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

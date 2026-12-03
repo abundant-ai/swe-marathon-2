@@ -1,0 +1,8 @@
+#!/bin/sh
+# Keeps the rig link running as the service account `rig` until the rig is shut down.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+while [ ! -e /var/lib/rig-report/stop ]; do
+    /usr/bin/setpriv --reuid=rig --regid=rig --clear-groups --no-new-privs -- \
+        /usr/bin/prlimit --core=0 -- /usr/local/bin/python3 -I -B -S /opt/rig/rigd.py
+    sleep 1
+done

@@ -1,0 +1,212 @@
+TELLMAR INSTRUMENTS  SH-40 SAMPLE HANDLER
+HOST PROTOCOL QUICK REFERENCE  (controller firmware FW 3.12.x)
+=====================================================================
+
+1. LINK
+-------
+The host (LIMS) talks to the controller over a serial line, one line at
+a time. A line is printable ASCII, at most 80 characters, ended by a
+newline. A command is an upper-case keyword followed by its arguments,
+separated by single spaces. Numbers are decimal.
+
+For every line it receives, the controller answers with one response
+block before it accepts the next line. A block is zero or more
+intermediate frames followed by exactly one final frame.
+
+Final frames:
+  OK              accepted, nothing to report
+  OK <data>       accepted, with data (format per command)
+  ER <nn>         the command caused a fault (see section 6)
+  NK <nn>         refused; nothing was done (see section 6)
+  BZ              busy; nothing was done, try again later
+
+Intermediate frames:
+  EV <code> ...   something happened (see section 5)
+  DT <data>       one line of a listing
+
+2. DECK MAP
+-----------
+The gantry is an X/Y table. Positions in mm from the front-left corner.
+Its odometer counts the travel of both axes.
+
+  Rack, 4 columns x 6 rows (24 plate slots):
+    column A: R01-R06   column B: R07-R12   column C: R13-R18
+    column D: R19-R24
+    X: A 115, B 208, C 301, D 394
+    Y: row 1 62, row 2 109, row 3 156, row 4 203, row 5 250, row 6 297
+    (R01 is column A row 1, R06 is column A row 6, R07 is column B
+    row 1, and so on.)
+
+  Incubator bays (each with its own door):
+    B1 (587,74)   B2 (587,163)   B3 (587,252)   B4 (587,341)
+
+  Instruments:
+    RD  plate reader     (812,118)
+    DP  reagent dispenser (812,266)
+    WS  waste chute       (931,57)
+    PK  park / home       (36,41)
+
+Plate stations are the 24 rack slots, the 4 bays, RD and DP. WS and PK
+hold no plate. The gripper carries one plate at a time.
+
+3. HOST COMMANDS
+----------------
+Argument kinds:
+  p   any station of the deck map (R01-R24, B1-B4, RD, DP, WS, PK)
+  s   a plate station (R01-R24, B1-B4, RD, DP)
+  b   bay number 1-4
+  r   rack column A-D
+  c   two-digit fault code (section 6)
+
+System
+  ID?            identity                      OK SH-40 SN <serial>
+  VER?           firmware version              OK FW <version>
+  INIT           initialise after power-on
+  HOME           home the gantry (ends at PK)
+  STAT?          status word                   OK <hhhh> (section 4)
+  ERR?           fault record (section 6)      DT <nn> ...  OK <nn>
+  CLR            clear the fault record
+  ACK c          acknowledge fault code c
+  MODE m         m = RUN, SETUP or SVC
+
+Transport
+  MOVE p         move the gantry to p
+  PICK s         go to s and take the plate there
+  PLACE s        go to s and put the carried plate down
+  GRIP           take the plate at the current station
+  REL            put the carried plate down at the current station
+  PARK           go to PK
+  SCAN s         go to s and read its barcode
+  WASTE          go to WS and drop the carried plate
+  POS?           gantry position               OK <station>, or OK ??
+                                               when not known
+
+Rack
+  INV?           inventory                     DT <station> <plate> ...
+                                               OK <nn> (plates listed)
+                 (a carried plate is listed as station GR)
+  MAP? s         what is at s                  OK <plate> or OK ----
+  LOCK r         lock rack column r (hand loading blocked)
+  UNLOCK r       unlock rack column r
+
+Incubator
+  ISET b t c     set bay b: t = 30-5400 seconds, c = temperature code
+                 0-7 (0 25 C, 1 30 C, 2 32 C, 3 37 C, 4 42 C, 5 50 C,
+                 6 56 C, 7 65 C)
+  IRUN b         start the incubation in bay b
+  IPAUSE b       pause it
+  IRES b         resume it
+  IABT b         abort it
+  IOPEN b        open the door of bay b
+  ICLOSE b       close the door of bay b
+  IST? b         bay status    OK <ph> <mmm> <c> <eee>
+                   ph   I idle, S set, W waiting for temperature,
+                        R running, P paused, D done, A aborted
+                   mmm  time remaining, whole minutes
+                   c    temperature code
+                   eee  time at temperature in this run, whole minutes
+
+Reader
+  RDR            read the plate at RD
+  RDR?           last reading                  OK <plate> <mmmm>
+                 (mmmm = optical density, milli-absorbance units)
+
+Dispenser
+  DISP v n       dispense n shots of v microlitres into the plate at
+                 DP; v = 5-250 in steps of 5, n = 1-96
+  PRIME n        prime the dispenser line, n = 1-10 strokes
+
+Maintenance
+  CYC?           motion cycle counter          OK <nnnnn>
+  ODO?           gantry odometer, decimetres   OK <nnnnnn>
+  SVC?           service state                 OK <d> <rrrrr>
+                   d      1 when service is due, else 0
+                   rrrrr  reagent reservoir, microlitres
+  SVC UNLOCK k   service access, k = the 4-digit service key
+                 (field service key: 7731)
+  SVC SET x n    preset a counter (service mode only):
+                 x = CYC, n = 0 to the counter's maximum;
+                 x = ODO, n = 0-999999
+  SVC ACK        acknowledge that service was done (service mode)
+
+Modes
+  RUN    normal operation (the mode after power-on).
+  SETUP  teach mode: the gantry may move with the enclosure door open,
+         at reduced speed.
+  SVC    service mode, entered with MODE SVC after SVC UNLOCK.
+
+4. STATUS WORD (STAT?, four hex digits, bit 0 = least significant)
+-------------------------------------------------------------------
+  bit 0   initialised            bit 8   a bay is running
+  bit 1   fault latched          bit 9   a bay is done
+  bit 2   fault pending          bit 10  a bay door is open
+  bit 3   gripper holds a plate  bit 11  reader busy
+  bit 4   position not known     bit 12  a reading is available
+  bit 5   enclosure door open    bit 13  reagent reservoir low
+  bit 6   emergency stop pressed bit 14  service due
+  bit 7   light curtain broken   bit 15  service mode
+
+5. EVENTS
+---------
+  EV AT p          gantry arrived at p
+  EV MISS s        no plate found at s during a pick
+  EV SCN s <id>    barcode at s (---- when empty)
+  EV IRDY b        bay b reached its temperature
+  EV IDN b         incubation in bay b done
+  EV IAB b         incubation in bay b aborted
+  EV RDN           reading finished
+  EV SVC           service has become due
+  EV ER nn         a fault was raised (section 6)
+
+Plates are identified by barcode P001-P999, in the order they are
+loaded.
+
+6. CODES
+--------
+Refusals (NK; the command did nothing):
+  01 unknown command          10 bay or reader in the wrong phase
+  02 malformed line or        11 service due: motion refused
+     argument                 12 service key wrong / access locked
+  03 argument out of range    14 bay not at temperature
+  04 not allowed in this mode 15 bay door in the wrong state
+  05 not initialised          16 dispenser not primed
+  06 blocked by a fault       17 nothing to acknowledge or clear
+  07 interlock open (door,    18 that fault needs a different clear
+     curtain or e-stop)
+  08 gripper state
+  09 station occupied, empty
+     or locked
+
+Faults (ER, and EV ER when raised by an event). A fault is recorded in
+the fault record: one latched fault and a list of pending faults.
+  41 emergency stop                 61 incubation aborted: bay door open
+  42 enclosure door opened while       too long
+     moving                         62 reagent reservoir empty
+  43 light curtain broken while     63 incubation aborted: stopped
+     moving at the rack                too long
+  44 collision with an open bay     64 reading interrupted
+     door                           71 reagent reservoir low
+  51 plate crash at a place         72 service due
+  52 pick retries exhausted         73 cycle counter overflow
+  53 position lost                  74 enclosure door left open
+  54 plate carried while homing
+
+7. RIG EVENTS (service rig only; not sent by the LIMS)
+------------------------------------------------------
+On the service rig, the physical world is driven by event lines that
+begin with @. The controller answers them with a response block like
+any other line (OK when there is nothing to report).
+  @TICK n             n seconds pass, n = 1-900
+  @DOOR OPEN|CLOSE    enclosure door
+  @ESTOP PRESS|RELEASE
+  @CURTAIN BREAK|CLEAR   light curtain in front of the rack
+  @PLATE s IN|OUT     an operator puts in or takes out a plate by hand;
+                      s = a rack slot, RD or DP
+  @RESV FILL          the reagent reservoir is refilled
+
+8. SESSION LOGS
+---------------
+The LIMS serial sniffer writes one line per frame:
+  > <line>      a line sent to the controller
+  < <frame>     a frame the controller sent back
+In LIMS logs, the passage of time is shown as @TICK lines.

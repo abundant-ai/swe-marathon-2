@@ -1,0 +1,63 @@
+schema_version = "1.4"
+artifacts = ["/app/emu", "/var/lib/rig-report"]
+
+[task]
+name = "abundant/swe-m2_ai-research_legacy-controller-model-learning"
+description = "Learn the exact host-protocol behaviour of a discontinued lab sample handler from a quick card, 40 recorded sessions and a metered service rig, and deliver a drop-in emulator of its controller."
+authors = [{ name = "Neel Harsola", email = "work.neelharsola@gmail.com" }]
+keywords = ["model-learning", "system-identification", "black-box", "extended-state-machine", "lab-automation", "experiment-design"]
+
+[metadata]
+category = "ai_research"
+domain = "AI research"
+field = "active model learning"
+subfield = "extended finite-state machine inference under a query budget"
+difficulty = "hard"
+tags = ["model-learning", "system-identification", "black-box", "extended-state-machine", "lab-automation", "experiment-design"]
+reward_type = "continuous"
+expert_time_estimate_hours = 40
+difficulty_explanation = "The controller is an extended state machine of five coupled sub-controllers (transport with retry counters, four incubator bays with warm-up and door timers, an interlock bus, a fault record with a latched fault, pending faults and per-class clearing rules, and maintenance counters with service thresholds), about 76 engineering decisions in all. The quick card gives syntax only; timings, counter sizes, fault priorities, clearing rules and rounding must be found on one working unit whose time is metered in homing cycles and rig-seconds, where only a paid homing cycle resets the unit and timer boundaries can only be reached by paying for the elapsed seconds. The recorded sessions cover only the everyday workflows. Most of the credit sits on exact fault, timer, counter and argument-limit decisions, so the work is experiment design (which few expensive walks expose which rule) followed by an exact generalisation."
+solution_explanation = "The reference program is the controller's own behaviour model: a pure, integer, deterministic step function of the controller state and one input line, with the unit's parameter set, run once per session as /app/emu/run."
+verification_explanation = "3,000 private sessions (450 normal operation, 750 faults and recovery, 750 timers and interlocks, 450 long sessions of 300-600 lines, 600 argument limits and line syntax) are fed to /app/emu/run in lockstep, one fresh process per session, and every response block is compared byte for byte with the reference controller's. A checkpoint is a step whose reference answer is decisive (anything but a bare OK) and that some single change to the controller's decisions answers differently; it earns credit only when its own block and the three blocks before it all match. A session scores its earned checkpoints over its fixed checkpoint count, and the reward is the weighted mean of family means with weights 15, 25, 25, 20 and 15 over fixed session counts."
+open_internet_justification = "No phase of the task has network access: the set-up, the work, the runs of the program and its checking have none. Only the two image builds fetch their pinned inputs: the Python and Rust base images and the C compiler package."
+
+[agent]
+timeout_sec = 34560
+network_mode = "no-network"
+user = "dev"
+
+[[agent.setup_begin]]
+command = "/usr/local/lib/rig/rig-start"
+timeout_sec = 120
+
+[[agent.setup_complete]]
+command = "/usr/local/lib/rig/rig-start"
+timeout_sec = 120
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 3600
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 5400
+user = "root"
+
+[[verifier.collect]]
+command = "/usr/local/lib/rig/rig-collect"
+user = "root"
+timeout_sec = 600
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 1800
+cpus = 8
+memory_mb = 16384
+storage_mb = 10240
+gpus = 0
