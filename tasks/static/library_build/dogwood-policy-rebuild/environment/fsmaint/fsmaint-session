@@ -1,0 +1,218 @@
+#!/usr/bin/python3 -I
+"""Note, as root, when the user's sessions begin and end, for fsmaint-sweep.
+
+Every LOOK seconds it reads the process table from /proc and writes STATE/sessions.json:
+- each exec session of the user: a process of the user that is not a zombie and whose parent is
+  not in this process table (ppid 0) or is a root process named in SESSION_PARENTS. For each, the
+  first and the last look that saw it alive and the first look that did not;
+- the first process: of the processes of the user whose parent is not one of the user's, the one
+  that began first at or after the work's start. A process counts only once two looks at least
+  CONFIRM seconds apart have both seen it alive with the same start, so a short command run
+  before the work begins never counts;
+- how many processes of the user it saw at most.
+
+Nothing here signals, limits or waits on the user's processes. Every failure (no room to write, no
+/proc, no memory) is skipped and the next look tried. SIGTERM ends it after one last look.
+"""
+
+import json
+import os
+import pwd
+import signal
+import time
+
+STATE = "/var/lib/fsmaint"
+USER = "dev"
+LOOK = 0.25
+CONFIRM = 1.0
+SAME_START = 0.5
+KEEP_SESSIONS = 64
+SESSION_PARENTS = ("su", "runuser", "sudo", "setpriv")
+STOP = []
+
+
+def write(record):
+    path = os.path.join(STATE, "sessions.json")
+    try:
+        with open(path + ".tmp", "w") as f:
+            json.dump(record, f)
+        os.replace(path + ".tmp", path)
+    except (OSError, ValueError, TypeError, MemoryError):
+        pass
+
+
+def status(pid):
+    """(real uid, parent pid, name, state) of a process; None when it cannot be read."""
+    try:
+        with open(f"/proc/{pid}/status", "rb") as f:
+            data = f.read(8192)
+        fields = {}
+        for line in data.split(b"\n"):
+            key, sep, value = line.partition(b":")
+            if sep and key not in fields:
+                fields[key] = value.strip()
+        return (
+            int(fields[b"Uid"].split()[0]),
+            int(fields[b"PPid"].split()[0]),
+            fields.get(b"Name", b"").decode("utf-8", "backslashreplace"),
+            (fields.get(b"State", b"?").split() or [b"?"])[0].decode("ascii", "replace"),
+        )
+    except (OSError, KeyError, ValueError, IndexError, MemoryError):
+        return None
+
+
+def table():
+    try:
+        names = os.listdir("/proc")
+    except (OSError, MemoryError):
+        return None
+    out = {}
+    for name in names:
+        if name.isdigit():
+            info = status(name)
+            if info is not None:
+                out[int(name)] = info
+    return out
+
+
+def started_at(pid):
+    """When a process began, in seconds since the epoch; None when it cannot be read."""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as f:
+            text = f.read(4096)
+        ticks = int(text[text.rindex(b")") + 2 :].split()[19])
+        with open("/proc/uptime") as f:
+            since_boot = float(f.read().split()[0])
+        return time.time() - since_boot + ticks / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError, MemoryError):
+        return None
+
+
+def work_started():
+    try:
+        with open(os.path.join(STATE, "work-started")) as f:
+            return float(f.read().split()[0])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def main():
+    signal.signal(signal.SIGTERM, lambda *_: STOP.append(1))
+    try:
+        uid = pwd.getpwnam(USER).pw_uid
+    except KeyError:
+        uid = None
+    record = {
+        "available": None,
+        "looks": 0,
+        "last_look": None,
+        "sessions": [],
+        "alive": [],
+        "first_process": None,
+        "passed_over": 0,
+        "user_processes_most": 0,
+    }
+    current, sighted, examined = {}, {}, set()
+    since = None
+    while True:
+        now = time.time()
+        try:
+            since = look(uid, record, current, sighted, examined, since, now)
+        except Exception:  # noqa: BLE001 - one look failed (no memory, say); try the next
+            record["failed_looks"] = record.get("failed_looks", 0) + 1
+        write(record)
+        if STOP:
+            return 0
+        time.sleep(LOOK)
+
+
+def look(uid, record, current, sighted, examined, since, now):
+    """One look at the process table; returns the work's start, once known."""
+    if since is None:
+        since = work_started()
+    procs = table() if uid is not None else None
+    if procs is None:
+        record.update(available=False, last_look=now, looks=record["looks"] + 1)
+    else:
+        alive = []
+        for pid, (owner, parent, _name, state) in procs.items():
+            if owner != uid or state in ("Z", "X"):
+                continue
+            above = procs.get(parent)
+            if parent == 0 or (
+                parent != 1
+                and above is not None
+                and above[0] == 0
+                and above[2] in SESSION_PARENTS
+            ):
+                alive.append(pid)
+        seen = {}
+        for pid in alive:
+            entry = current.get(pid)
+            if entry is None:
+                entry = {"pid": pid, "first_seen": now, "last_seen": now}
+                record["sessions"].append(entry)
+            entry["last_seen"] = now
+            seen[pid] = entry
+        for pid in current.keys() - seen.keys():
+            current[pid]["first_absent"] = now
+        current.clear()
+        current.update(seen)
+        if len(record["sessions"]) > KEEP_SESSIONS:
+            live = {id(e) for e in current.values()}
+            ended = sorted(
+                (e for e in record["sessions"] if id(e) not in live),
+                key=lambda e: e["last_seen"],
+            )
+            room = max(0, KEEP_SESSIONS - len(live))
+            keep = {id(e) for e in ended[len(ended) - room :]} if room else set()
+            record["sessions"] = [
+                e for e in record["sessions"] if id(e) in live or id(e) in keep
+            ]
+        if since is not None:
+            best = record["first_process"]
+            examined.intersection_update(procs)
+            for pid, (owner, parent, name, state) in procs.items():
+                if owner != uid or state in ("Z", "X") or pid in sighted or pid in examined:
+                    continue
+                examined.add(pid)
+                above = procs.get(parent)
+                if above is not None and above[0] == uid:
+                    continue
+                start = started_at(pid)
+                if start is None or start < since:
+                    continue
+                if best is not None and start >= best["start"]:
+                    continue
+                sighted[pid] = {"pid": pid, "start": start, "name": name, "seen": now}
+            for pid in sorted(sighted):
+                candidate = sighted[pid]
+                info = procs.get(pid)
+                if info is None or info[0] != uid or info[3] in ("Z", "X"):
+                    del sighted[pid]
+                    record["passed_over"] += 1
+                elif best is not None and candidate["start"] >= best["start"]:
+                    del sighted[pid]
+                elif now - candidate["seen"] >= CONFIRM:
+                    del sighted[pid]
+                    again = started_at(pid)
+                    if again is not None and abs(again - candidate["start"]) <= SAME_START:
+                        best = {k: candidate[k] for k in ("pid", "start", "name")}
+            record["first_process"] = best
+            if len(sighted) > 10_000:
+                sighted.clear()
+        mine = sum(
+            1 for owner, _p, _n, state in procs.values() if owner == uid and state not in ("Z", "X")
+        )
+        record.update(
+            available=True,
+            last_look=now,
+            looks=record["looks"] + 1,
+            alive=alive[:64],
+            user_processes_most=max(record["user_processes_most"], mine),
+        )
+    return since
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
