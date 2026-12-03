@@ -1,0 +1,49 @@
+read blk.fbd
+elty all he8
+mesh all
+seta s1 s s1
+comp s1 d
+seta s2 s s2
+comp s2 d
+seta b1 b b1
+comp b1 d
+seta both se s1 s2
+seta lin l l1 l2 l3
+seta lin2 l l1
+seta pt p p1 p2
+seta sh0 n 1 2 3
+sete s1 n min
+sete s1 e max
+sete s1 p strict
+sete lin2 l min
+sete lin l max
+sete s1 s min
+sete b1 b strict
+sete both se min
+sete pt p max
+sete s1 c min
+sete s1 sh min
+sete s1 L min
+sete s1 S max
+seti i1 n s1 b1
+seti i2 e s1 b1
+seti i3 p s1 b1
+seti i4 l lin lin2
+seti i5 s s1 b1
+seti i6 b b1 all
+seti i7 se both all
+seti i8 c s1 b1
+seti i9 L s1 b1
+seti i10 S s1 b1
+seti i11 sh s1 b1
+seti i12 f s1 b1
+seti i13 r s1 b1
+prnt se i*
+plot p all
+plus l all
+plus s all
+plus b all
+plus n s1
+plus e s2
+plus f s2
+prnt ve

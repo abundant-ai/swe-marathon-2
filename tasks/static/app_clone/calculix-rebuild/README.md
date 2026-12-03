@@ -655,15 +655,58 @@ the agent's typing never reached the reference in three instances (no mesh, no c
 now told to type through `/cua/bin/at`, which puts the pointer in the drawing area first, and to
 check the terminal. v23 carries both fixes.
 
+**v24** (2026-12-02, one rerun for missing evidence): do-nothing **0.0**. QA: **20 must-fix, 8
+should-fix** (v21: none must-fix). The audit changed at v22 (numbered checks T1-T11), and most
+findings concern grading code unchanged since v21. All were addressed in v25:
+
+| Finding | v25 |
+| --- | --- |
+| F1, F21: outputs over 64 MiB skipped, restart handoffs cut at 64 MiB | files read whole up to the 256 MiB write limit; the limit is in the instruction |
+| F2: 1 GiB per built file undisclosed | in the instruction |
+| F3: ARPACK/SPOOLES routine names reject a build | names only logged (`binary_notes`); linked libraries still reject |
+| F4: PROGRESS.md not graded | missing or without what works / how checked / what remains: score x 0.95 (disclosed) |
+| F5: one program enough for credit | both `bin/ccx` and `bin/cgx` required |
+| F6: GUI screenshots not compared | 272 stable screenshots per run compared (menus held open, after drags, final), at most 4 px beyond 2 % colour |
+| F7: extra user-facing files not checked | a file the gold does not write fails the case (logs, restart and `.eig` excepted; disclosed) |
+| F8: earlier runs of a multi-step case ignored | every run's exit code, stdout and stderr graded (`rc@k`, `stdout@k`, `stderr@k`) |
+| F9: modularity not reviewed | the instruction says the structure is not scored |
+| F10: ccx messages lose continuation lines | message blocks: the message line and its continuation lines |
+| F11: missing cases or sessions shrink the denominator | roster checks in `grade.py`, `gui_grade.py` and `verify.py`: a grader error |
+| F12: a 0.1 % block tolerance hides small components | per-column tolerance (0.1 % of the column's largest value) plus 1e-4 of the block's |
+| F13: GUI quit status unchecked | exit status after `quit` must equal the gold's |
+| F14: rating digest does not match `tests/cua/rubric.json` | it is the digest of the harbor check rubric (`resources/task-implementation.toml`); noted in `task.toml` |
+| F15: nested display start unbounded | Xephyr start checked and bounded; failure is a grader error |
+| F16, F17: action log and shot sampling drop evidence silently | larger limits, omissions named to the judge |
+| F18: `--report` replays the wrong batch | per-criterion evidence manifest in the report |
+| F19: unmeasured criteria scored as failures | up to two reruns; still unmeasured: out of the score; over 3 criteria or 15 % of the weight: grader error |
+| F20: the observer's shell runs as root | observer user `cuaobs` (uid 10002) with no credentials; a root broker starts the submission and saves shots; confinement checked at stage start |
+| F22: field alignment not checked | every token starts or ends in the gold's column |
+| F23: judge model ids per attempt | recorded per criterion and attempt |
+| F24: reference exemption by an artifact key | kept: only the key's digest ships, so a submission cannot claim it, and the reference must be built by the same path as any submission |
+| F25: dated recording note in `gui_sessions.json` | removed |
+| F26: binary `.frd` not graded | decoded (format flags 2 and 3) and compared like text `.frd` (about 670 outputs) |
+| F27: stdout and stderr merged | captured and graded separately; stated in the instruction |
+| F28: only whole-file copies caught | winnowed 40-token fingerprints of all upstream sources (LAPACK k-grams removed): 99 % of 30 % excerpts caught, 0 of 18,164 unrelated files rejected |
+
+**v25 dataset** (re-recorded 2026-12-03 with the new comparator, record task `52237cf5`): 8,885
+cases recorded, **8,742 graded**, now including `cgx_gap` (115 cases written to reach cgx code the
+grader missed: merged cgx line coverage 61.1 % -> 70.3 %). Outputs dropped: 490 differ with 4
+threads, 308 in the alternative build (-O3, Debian LAPACK), 447 binary files that do not decode or
+are private. The GUI screenshot table comes from two gold-vs-gold runs (throwaway task
+`guishots-db6faa1f`): 272 checkpoints kept, 56 unstable (all in `gui_animate_menu` once the animation
+runs); the oracle build passed 31/31 sessions, a menu-label mutant 26/31, a wrong quit status 0/31.
+
 ## What the copy and library screening can and cannot catch
 
 `tests/verifier/source.py` guards against the direct shortcuts, and
 `scripts/oracle/check_source_rules.sh` tests it:
-- upstream CalculiX, SPOOLES or arpack-ng C/Fortran sources under any file name, before and after
-  the build (token-stream fingerprints, so comments and spacing don't matter);
+- upstream CalculiX, SPOOLES or arpack-ng C/Fortran code under any file name, before and after
+  the build, whole or in part (winnowed 40-token fingerprints of the token stream, so comments,
+  spacing and Fortran spelling variants don't matter; `upstream.winnow.xz`);
 - prebuilt native files, which are deleted before the build;
 - the listed sparse and eigen solver libraries linked by any ELF file in the tree;
-- their entry points defined in any ELF file, stripped or not.
+- the installed programs' own bytes inside any ELF file. Their entry-point names are only
+  logged: a self-written routine may carry such a name.
 
 The reference solution is CalculiX itself and is exempt by its key, so the oracle validates the
 grading harness end to end, not that a clean-room rebuild is feasible; the self-test is the check

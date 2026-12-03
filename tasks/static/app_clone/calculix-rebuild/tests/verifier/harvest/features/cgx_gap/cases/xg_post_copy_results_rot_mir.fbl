@@ -1,0 +1,12 @@
+read cant.frd add
+ds 2 e 1
+ds 4 e 1
+copy all r90 rot z 90
+copy all m1 mir x
+ds 2 e 7
+ds 4 e 1
+prnt info
+seta out e all
+comp out do
+send out frd ds2
+send out frd ds4

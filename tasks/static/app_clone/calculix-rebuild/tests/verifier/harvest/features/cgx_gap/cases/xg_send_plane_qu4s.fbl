@@ -1,0 +1,13 @@
+read plate.fbd
+elty all qu4s
+mesh all
+seta ED l l2
+comp ED do
+comp ED f
+send ED abq pres 1.
+send ED abq film 300. 10.
+send ED abq rad 300. 0.5
+send ED abq dflux 2.
+send ED abq sur
+send all abq
+send all frd

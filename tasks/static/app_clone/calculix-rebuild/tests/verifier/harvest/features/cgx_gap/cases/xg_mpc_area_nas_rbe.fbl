@@ -1,0 +1,12 @@
+read xg_ind_pe15.inp
+read xg_dep_he8.inp add
+mata 1 all
+seta DA se DSURF
+seta DB se DSURF
+msg on
+send DA ISURF nas areampc 123 u1
+msg off
+asgn rbe 1.2e-5
+send DB ISURF nas areampc 123 u1000
+asgn mpc
+send all nas

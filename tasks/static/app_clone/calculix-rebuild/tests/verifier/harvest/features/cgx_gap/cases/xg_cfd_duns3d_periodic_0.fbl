@@ -1,0 +1,12 @@
+read xg_ch3d_0.fbd
+valu WallTemperature 320.
+valu temperature 288.
+valu pressure 1.e5
+valu stagnation-pressure 1.2e5
+valu stagnation-temperature 300.
+valu u-velocity 120.
+valu v-velocity 5.
+valu ini-velocity-factor 0.8
+elty all he8
+mesh all block
+send all duns subsonic-inflow in subsonic-outflow out inviscid-wall zlo periodic cyc0 periodic cyc1

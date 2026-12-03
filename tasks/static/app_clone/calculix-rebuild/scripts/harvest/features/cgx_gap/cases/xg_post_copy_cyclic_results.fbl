@@ -1,0 +1,14 @@
+read xg_read_frd_cyclic.frd add
+ds 1 e 1
+ds 3 e 7
+ds 5 e 1
+copy all seg1 rot x 30
+ds 1 e 2
+ds 2 e 2
+ds 3 e 1
+ds 4 e 1
+ds 5 e 4
+ds 6 e 1
+seta out e all
+comp out do
+send out frd ds

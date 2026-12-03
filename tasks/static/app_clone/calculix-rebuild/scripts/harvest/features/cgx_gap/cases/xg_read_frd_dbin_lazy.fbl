@@ -1,0 +1,7 @@
+read todb.frd
+ds 2 e 1
+ds 5 e 2
+ds 6 e 7
+seta out e all
+comp out do
+send out frd ds6

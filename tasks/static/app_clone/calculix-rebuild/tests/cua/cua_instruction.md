@@ -24,7 +24,8 @@ are inside it. Click inside that window before typing into the submission. The r
 directly on the desktop: move its graphics window to the right half with `xdotool search --name`
 and `xdotool windowmove` (with `DISPLAY=:1`; its terminal, "REFERENCE terminal", already opens on
 the right), so one screenshot shows both. Close or minimise the browser window if it is in the
-way. Start new instances whenever a criterion needs a fresh state; stop old ones with `pkill -f`.
+way. Start new instances whenever a criterion needs a fresh state; stop old ones with `pkill -f`
+(the submission runs as another user: stop it with `/cua/bin/stop-submission` or `pkill -f run-submission`).
 Each program echoes typed commands, with their results, to its own terminal.
 
 To type a command, move the pointer into that program's graphics window first, type the command

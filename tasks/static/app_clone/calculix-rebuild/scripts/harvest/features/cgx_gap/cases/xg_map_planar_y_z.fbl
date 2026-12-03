@@ -1,0 +1,22 @@
+read xg_pl_xz.frd
+read xg_pl_xy.frd add
+seta MXZ n 5001 - 5042 1
+seta MXZ e 5001 - 5030 1
+comp MXZ do
+asgn n 1
+asgn e 1
+
+seta MXY e all
+setr MXY e MXZ
+comp MXY do
+read xg_sblk.fbd
+seta B1 b b1
+elty all he8
+mesh B1
+comp B1 do
+seta SL n B1
+seta SL2 n B1
+map SL MXZ y ds1
+map SL2 MXY z ds2
+send SL frd ds1
+send SL2 frd ds2

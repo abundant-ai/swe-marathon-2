@@ -1,0 +1,14 @@
+read xg_geo_shq.inp
+seta sh e all
+swep sh top tra 0 0 0.5 2
+prnt in
+volu all
+seta ns n 1 2 3
+swep ns nl rot x 30 3
+prnt l
+prnt p
+seta s2 e QUADS
+swep s2 ring rot y 45 2 a
+prnt in
+prnt se
+send all abq

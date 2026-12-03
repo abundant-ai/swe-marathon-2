@@ -1,0 +1,18 @@
+read plate.fbd
+elty all qu8
+mesh all
+seta SH n all
+comp SH f
+send SH abq pres 1.
+send SH abq pres 1. -
+send SH abq film 300. 10.
+send SH abq film 300. 10. -
+send SH abq rad 300. 0.5
+send SH abq rad 300. 0.5 -
+send SH abq dflux 2.
+send SH abq dflux 2. -
+send SH abq sur
+send SH abq sur -
+send SH ans pres 1.
+send SH nas pres 1.
+send all stl

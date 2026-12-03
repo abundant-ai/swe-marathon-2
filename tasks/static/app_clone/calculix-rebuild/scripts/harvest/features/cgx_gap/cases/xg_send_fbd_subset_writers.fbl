@@ -1,0 +1,56 @@
+pnt c0 0 0 0
+pnt pa 1 0 0
+pnt pb 0 1 0
+pnt pc -1 0 0
+pnt s1 1.2 0.3 0
+pnt s2 1.5 0.7 0
+pnt s3 1.4 1.2 0
+pnt pe 1.0 1.6 0
+line arc1 pa pb c0 6
+line arc2 pb pc c0 6
+seqa SQ1 pnt s1 s2 s3
+line spl1 pa pe SQ1 8
+pnt q0 3 0 0
+pnt q1 3.5 0 0
+pnt q2 4 0 0
+pnt q3 4.5 0 0
+pnt q4 5 0 0
+pnt q5 5.5 0 0
+pnt q6 6 0 0
+pnt q7 6.5 0 0
+pnt q8 7 0 0
+pnt q9 7.5 0 0
+pnt q10 8 0 0
+line m1 q0 q1 2
+line m2 q1 q2 2
+line m3 q2 q3 2
+line m4 q3 q4 2
+line m5 q4 q5 2
+line m6 q5 q6 2
+line m7 q6 q7 2
+line m8 q7 q8 2
+line m9 q8 q9 2
+line m10 q9 q10 2
+lcmb LC + m1 + m2 + m3 + m4 + m5 + m6 + m7 + m8 + m9 + m10
+pnt h1 0 0 5
+pnt h2 0 0 8
+shpe CO con h1 h2 2. 1.
+shpe SP sph h1 1.5
+shpe TO tor h1 3. h2 0.5
+shpe CY cyl h1 h2 1.
+line bia1 pc c0 112
+seta LA l arc1
+elty LA be2
+mesh LA
+mshp arc2 l 11 0 1
+seqa NQ nod 1 2 3 4
+seta part l arc1 arc2 spl1 bia1
+seta part c LC
+seta part sh CO SP TO CY
+seta part se NQ
+send part fbd
+send all fbd
+send part fbd c
+send all bp
+send part bp c
+send NQ fbd

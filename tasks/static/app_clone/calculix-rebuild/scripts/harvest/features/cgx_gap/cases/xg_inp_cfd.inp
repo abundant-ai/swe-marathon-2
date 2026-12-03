@@ -1,0 +1,82 @@
+*HEADING
+cgx_gap cfd deck
+*NODE, NSET=Nall
+1, 0, 0, 0
+2, 1, 0, 0
+3, 2, 0, 0
+4, 3, 0, 0
+5, 0, 1, 0
+6, 1, 1, 0
+7, 2, 1, 0
+8, 3, 1, 0
+9, 0, 2, 0
+10, 1, 2, 0
+11, 2, 2, 0
+12, 3, 2, 0
+13, 0, 0, 1
+14, 1, 0, 1
+15, 2, 0, 1
+16, 3, 0, 1
+17, 0, 1, 1
+18, 1, 1, 1
+19, 2, 1, 1
+20, 3, 1, 1
+21, 0, 2, 1
+22, 1, 2, 1
+23, 2, 2, 1
+24, 3, 2, 1
+*ELEMENT, TYPE=F3D8, ELSET=Efluid
+1, 1, 2, 6, 5, 13, 14, 18, 17
+2, 2, 3, 7, 6, 14, 15, 19, 18
+3, 3, 4, 8, 7, 15, 16, 20, 19
+4, 5, 6, 10, 9, 17, 18, 22, 21
+5, 6, 7, 11, 10, 18, 19, 23, 22
+6, 7, 8, 12, 11, 19, 20, 24, 23
+*ELSET, ELSET=INLET
+1, 4
+*ELSET, ELSET=OUTLET
+3, 6
+*SURFACE, NAME=SWALL, TYPE=ELEMENT
+1, S3
+2, S3
+3, S3
+4, S5
+5, S5
+6, S5
+*MATERIAL, NAME=AIR
+*DENSITY
+1.2
+*FLUID SECTION, ELSET=Efluid, MATERIAL=AIR
+*INITIAL CONDITIONS, TYPE=FLUID VELOCITY
+Nall, 1, 1.
+Nall, 2, 0.
+Nall, 3, 0.
+*INITIAL CONDITIONS, TYPE=PRESSURE
+Nall, 1.
+*EQUATIONF
+2
+3, S4, 1, 1., 1, S6, 1, -1.
+2
+6, S4, 2, 1., 4, S6, 2, -1.
+*STEP
+*CFD
+*BOUNDARYF
+INLET, S6, 1, 1, 1.
+INLET, S6, 2, 3, 0.
+2, S1, 1, 3, 0.
+SWALL, , 1, 3, 0.
+OUTLET, S4, 8, 8, 1.
+5, S2, 11, 11, 300.
+*MASS FLOW
+INLET, M6, 0.5
+3, M4, -0.2
+SWALL, M, 0.
+*DFLUX
+2, S1, 10.
+INLET, BF, 5.
+*END STEP
+*STEP
+*CFD
+*BOUNDARYF
+INLET, S6, 1, 1, 2.
+*END STEP

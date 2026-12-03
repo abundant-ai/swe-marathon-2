@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""Launcher broker for the CUA stage: the few privileged things the observer agent may ask for.
+
+The observer agent's shell runs as an unprivileged user (cuaobs, uid 10002). Starting the
+submission as its own user (uid 10001) and saving screenshots into the root-only shot folder need
+root, so cua_stage.sh runs this broker as root:
+
+    cua_broker.py serve SOCKET UX_DIR
+
+and the /cua/bin launchers call it as the observer:
+
+    cua_broker.py call OP [ARG...]
+
+OPs: run-submission (cgx in an xterm on the submission's nested display), run-submission-ccx,
+shot NAME, stop-submission. The caller hands over its stdin/stdout/stderr (SCM_RIGHTS), so the
+program writes to the caller's terminal as if the caller had started it, and the call returns the
+program's exit status. When the caller dies (e.g. `pkill -f run-submission`), the broker kills the
+program it started for it.
+
+The submission's display (Xephyr :2) is started here, as root, the first time it is needed. If it
+does not come up, that is a grader failure, not the submission's: the broker writes
+UX_DIR/infra_error.txt (cua_verifier.py then stops with a grader failure) and refuses the launch.
+Only root and the observer's uid may connect (SO_PEERCRED). Standard library only."""
+from __future__ import annotations
+
+import array
+import json
+import os
+import re
+import select
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+SUB_UID = 10001
+OBS_UID = 10002
+SHOTS = "/cua/shots"
+SHOT_NAME = re.compile(r"^[a-z0-9_-]+$")
+XEPHYR_SOCKET = "/tmp/.X11-unix/X2"
+XEPHYR_TITLE = "SUBMISSION display"
+XEPHYR_START_SEC = 20
+WINDOW_SEARCH_SEC = 15
+
+# The submission's environment: nothing of the grader's (no credentials). Unchanged from the
+# launchers this broker replaces.
+SUB_ENV = ["PATH=/usr/bin:/bin", "HOME=/cua/home-sub", "LC_ALL=C.UTF-8", "LANG=C.UTF-8", "OMP_NUM_THREADS=1"]
+_ENTER = 'cd "$1" || { echo "cannot enter $1 as the submission'"'"'s user: start it from /cua/sub" >&2; exit 126; }; shift; exec "$@"'
+
+
+def as_submission(cwd: str, env: list[str], argv: list[str]) -> list[str]:
+    """argv run as the submission's user with only `env`, after it enters `cwd` itself (with its
+    own permissions, so a folder it may not read stays closed)."""
+    return ["setpriv", f"--reuid={SUB_UID}", f"--regid={SUB_UID}", "--clear-groups",
+            "env", "-i", *env, "/bin/sh", "-c", _ENTER, "sh", cwd, *argv]
+
+
+def submission_cgx_argv(cwd: str, args: list[str]) -> list[str]:
+    return as_submission(cwd, SUB_ENV + ["DISPLAY=:2"],
+                         ["xterm", "-geometry", "100x14+0+640", "-T", "SUBMISSION terminal",
+                          "-e", "/app/rebuild/bin/cgx", *args])
+
+
+def submission_ccx_argv(cwd: str, args: list[str]) -> list[str]:
+    return as_submission(cwd, SUB_ENV, ["/app/rebuild/bin/ccx", *args])
+
+
+def shot_path(name: str, folder: str = SHOTS) -> str:
+    """Free file name for a shot: a repeated name gets -2, -3, ..."""
+    f, n = f"{folder}/{name}.png", 2
+    while os.path.lexists(f):
+        f, n = f"{folder}/{name}-{n}.png", n + 1
+    return f
+
+
+# ---------------------------------------------------------------- server
+class Broker:
+    def __init__(self, ux: str) -> None:
+        self.ux = ux
+        self.xephyr: subprocess.Popen | None = None
+        self.lock = threading.Lock()
+
+    def infra_error(self, msg: str) -> None:
+        with open(os.path.join(self.ux, "infra_error.txt"), "a") as f:
+            f.write(f"{time.strftime('%H:%M:%S')} {msg}\n")
+        print(f"[cua-broker] infrastructure failure: {msg}", file=sys.stderr, flush=True)
+
+    def ensure_xephyr(self) -> str | None:
+        """Starts the submission's nested display if it is not running; None when it is up, else why
+        it is not (and the failure is recorded as the grader's)."""
+        with self.lock:
+            if self.xephyr and self.xephyr.poll() is None and os.path.exists(XEPHYR_SOCKET):
+                return None
+            if self.xephyr and self.xephyr.poll() is None:
+                self.xephyr.kill()
+            for p in (XEPHYR_SOCKET, "/tmp/.X2-lock"):
+                try:
+                    os.unlink(p)
+                except FileNotFoundError:
+                    pass
+            log = open("/tmp/xephyr.log", "ab")
+            self.xephyr = subprocess.Popen(
+                ["Xephyr", ":2", "-screen", "790x880", "-title", XEPHYR_TITLE, "-nolisten", "tcp", "-noreset"],
+                env={"PATH": "/usr/bin:/bin", "DISPLAY": ":1"}, stdin=subprocess.DEVNULL, stdout=log,
+                stderr=log, start_new_session=True)
+            log.close()
+            t0 = time.time()
+            while time.time() - t0 < XEPHYR_START_SEC:
+                if self.xephyr.poll() is not None:
+                    why = f"Xephyr exited with status {self.xephyr.returncode} (see /tmp/xephyr.log)"
+                    break
+                if os.path.exists(XEPHYR_SOCKET) and os.stat(XEPHYR_SOCKET).st_uid == 0:
+                    why = None
+                    break
+                time.sleep(0.25)
+            else:
+                why = f"Xephyr did not create {XEPHYR_SOCKET} within {XEPHYR_START_SEC} s"
+            if why is None:
+                r = subprocess.run(["timeout", str(WINDOW_SEARCH_SEC), "xdotool", "search", "--sync", "--name",
+                                    XEPHYR_TITLE, "windowmove", "0", "0"],
+                                   env={"PATH": "/usr/bin:/bin", "DISPLAY": ":1", "HOME": "/root"},
+                                   capture_output=True, text=True)
+                if r.returncode != 0:
+                    why = f"no '{XEPHYR_TITLE}' window on the desktop within {WINDOW_SEARCH_SEC} s"
+            if why is not None:
+                if self.xephyr.poll() is None:
+                    self.xephyr.kill()
+                self.infra_error(f"the submission's display could not be started: {why}")
+            return why
+
+    def handle(self, conn: socket.socket) -> None:
+        uid = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1]
+        if uid not in (0, OBS_UID):
+            conn.close()
+            return
+        fds = array.array("i")
+        msg, anc, _, _ = conn.recvmsg(65536, socket.CMSG_LEN(3 * fds.itemsize))
+        for level, typ, data in anc:
+            if level == socket.SOL_SOCKET and typ == socket.SCM_RIGHTS:
+                fds.frombytes(data[:len(data) - len(data) % fds.itemsize])
+        try:
+            if len(fds) != 3:
+                raise ValueError("expected three file descriptors")
+            req = json.loads(msg.decode())
+            rc = self.run(req, conn, *fds)
+        except Exception as e:  # noqa: BLE001 - reported to the caller
+            if len(fds) == 3:
+                os.write(fds[2], f"cua launcher: {e}\n".encode())
+            rc = 70
+        finally:
+            for fd in fds:
+                os.close(fd)
+        try:
+            conn.sendall(json.dumps({"rc": rc}).encode())
+        except OSError:
+            pass
+        conn.close()
+
+    def run(self, req: dict, conn: socket.socket, fin: int, fout: int, ferr: int) -> int:
+        op, args, cwd = req.get("op"), [str(a) for a in req.get("args", [])], str(req.get("cwd") or "/cua/sub")
+        if op == "shot":
+            name = args[0] if args else ""
+            if not SHOT_NAME.match(name):
+                os.write(ferr, b"usage: shot <criterion_id>-<label> (lower-case letters, digits, _ and -)\n")
+                return 2
+            f = shot_path(name)
+            r = subprocess.run(["import", "-window", "root", f], env={"PATH": "/usr/bin:/bin", "DISPLAY": ":1"},
+                               capture_output=True, timeout=60)
+            if r.returncode != 0 or not os.path.isfile(f):
+                os.write(ferr, b"screenshot failed\n")
+                return 1
+            os.write(fout, f"saved {f}\n".encode())
+            return 0
+        if op == "stop-submission":
+            subprocess.run(["pkill", "-KILL", "-u", str(SUB_UID)], capture_output=True)
+            os.write(fout, b"stopped the submission's programs\n")
+            return 0
+        if op == "run-submission":
+            why = self.ensure_xephyr()
+            if why:
+                os.write(ferr, f"the submission's display could not be started ({why}): grader failure\n".encode())
+                return 70
+            argv = submission_cgx_argv(cwd, args)
+        elif op == "run-submission-ccx":
+            argv = submission_ccx_argv(cwd, args)
+        else:
+            os.write(ferr, f"unknown operation {op!r}\n".encode())
+            return 2
+        proc = subprocess.Popen(argv, stdin=fin, stdout=fout, stderr=ferr, cwd="/", start_new_session=True,
+                                env={"PATH": "/usr/bin:/bin"})
+        # Wait for the program; if the caller goes away first, its program goes with it.
+        while proc.poll() is None:
+            r, _, _ = select.select([conn], [], [], 0.5)
+            if r:
+                try:
+                    gone = conn.recv(1, socket.MSG_PEEK) == b""
+                except OSError:
+                    gone = True
+                if gone:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    proc.wait()
+                    break
+        return proc.returncode if proc.returncode >= 0 else 128 - proc.returncode
+
+
+def serve(path: str, ux: str) -> None:
+    os.umask(0o022)
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(path)
+    os.chown(path, 0, OBS_UID)
+    os.chmod(path, 0o660)
+    srv.listen(16)
+    broker = Broker(ux)
+    print("[cua-broker] ready", flush=True)
+    while True:
+        conn, _ = srv.accept()
+        threading.Thread(target=broker.handle, args=(conn,), daemon=True).start()
+
+
+# ---------------------------------------------------------------- client
+def call(path: str, op: str, args: list[str]) -> int:
+    # The launchers put the program's name in the caller's command line (`pkill -f cgx` matches it).
+    if args[:1] in (["submission-cgx"], ["submission-ccx"]):
+        args = args[1:]
+    # The program name in the process list, so `pkill cgx` / `pkill -f cgx` also end the
+    # submission's cgx through its caller (the broker kills it when the caller dies).
+    if op == "run-submission":
+        try:
+            import ctypes
+            ctypes.CDLL(None).prctl(15, b"cgx", 0, 0, 0)   # PR_SET_NAME
+        except Exception:  # noqa: BLE001 - cosmetic
+            pass
+    fds = []
+    for fd in (0, 1, 2):
+        try:
+            os.fstat(fd)
+            fds.append(fd)
+        except OSError:
+            fds.append(os.open(os.devnull, os.O_RDWR))
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        s.connect(path)
+    except OSError as e:
+        print(f"cua launcher unavailable: {e}", file=sys.stderr)
+        return 70
+    try:
+        cwd = os.getcwd()
+    except OSError:
+        cwd = "/cua/sub"
+    s.sendmsg([json.dumps({"op": op, "args": args, "cwd": cwd}).encode()],
+              [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", fds).tobytes())])
+    buf = b""
+    while True:
+        chunk = s.recv(4096)
+        if not chunk:
+            break
+        buf += chunk
+    try:
+        return int(json.loads(buf.decode())["rc"])
+    except (ValueError, KeyError):
+        return 70
+
+
+SOCKET = "/cua/broker/sock"
+
+if __name__ == "__main__":
+    if len(sys.argv) >= 4 and sys.argv[1] == "serve":
+        serve(sys.argv[2], sys.argv[3])
+    elif len(sys.argv) >= 3 and sys.argv[1] == "call":
+        sys.exit(call(SOCKET, sys.argv[2], sys.argv[3:]))
+    else:
+        sys.exit(__doc__)

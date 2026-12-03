@@ -9,8 +9,9 @@ once multi-threaded (rt), each in the same fixed work directory.
 Inputs: a case's files are `<deck_dir>/<case.set>/<input>` (or `<deck_dir>/<input>` without a
 "set"), copied flat into `<workroot>/<id>` (a fixed path per case: cgx writes input paths into
 some outputs). Steps: {"job": name} runs `ccx -i name`; {"cgx": file} runs `cgx -bg file`;
-{"copy": [src, dst]} copies a file an earlier step wrote. The last step's exit code and output
-are the case's.
+{"copy": [src, dst]} copies a file an earlier step wrote. The last program run's exit code is the
+case's; its standard output and error are the outputs "stdout" and "stderr", and an earlier run
+at step k gives "stdout@k", "stderr@k" and "rc@k" (compare.py's stream names).
 
 Stored: `<out>/<id>/r1/` every file the run created, `stdout`, `rc`. For r2 and rt only what
 differs from r1 after masking (normalize.py) is kept, under `<out>/<id>/r2/` and `rt/`.
@@ -25,11 +26,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from normalize import masked  # noqa: E402
-from compare import compare as compare_tol, is_binary  # noqa: E402
+from compare import compare as compare_tol, gradable_binary, is_binary, is_stream, output_kind  # noqa: E402
 
 
-MAX_FILE = 256 * 2**20    # a run may not write a larger file (RLIMIT_FSIZE)
-MAX_READ = 64 * 2**20     # larger outputs are recorded by size only and never graded
+MAX_FILE = 256 * 2**20    # a run may not write a larger file (RLIMIT_FSIZE); every file is read whole
 
 
 def limiter(gb):
@@ -50,8 +50,11 @@ def run_once(case, a, threads):
         shutil.copy(src / f, work / Path(f).name)
     before = set(os.listdir(work))
     env = dict(os.environ, OMP_NUM_THREADS=str(threads), CCX_NPROC_EQUATION_SOLVER=str(threads))
-    rc, out, t0 = 0, b"", time.time()
-    for st in case.get("steps", [{"job": case["id"]}]):
+    rc, out, err, t0 = 0, b"", b"", time.time()
+    runs = {}   # earlier program runs: step index -> (rc, stdout, stderr)
+    steps = case.get("steps", [{"job": case["id"]}])
+    last = max(k for k, s in enumerate(steps) if "copy" not in s)
+    for k, st in enumerate(steps):
         if "copy" in st:
             s, t = st["copy"]
             if (work / s).exists():
@@ -66,16 +69,20 @@ def run_once(case, a, threads):
         try:
             p = subprocess.run(argv, cwd=work, capture_output=True, timeout=a.timeout, env=env,
                                preexec_fn=limiter(a.mem_gb))
-            rc, out = p.returncode, p.stdout + p.stderr
+            rc, out, err = p.returncode, p.stdout, p.stderr
         except subprocess.TimeoutExpired as e:
-            rc, out = 124, (e.stdout or b"") + (e.stderr or b"")
+            rc, out, err = 124, (e.stdout or b""), (e.stderr or b"")
+        if k != last:
+            runs[k] = (rc, out, err)
     dt = time.time() - t0
     files = {}
     for f in sorted(set(os.listdir(work)) - before):
         p = work / f
         if p.is_file():
-            # too large to keep in memory (16 workers): a marker that never compares equal
-            files[f] = p.read_bytes() if p.stat().st_size <= MAX_READ else b"\0too large %d" % p.stat().st_size
+            files[f] = p.read_bytes()
+    for k, (r, o, e) in runs.items():
+        files[f"stdout@{k}"], files[f"stderr@{k}"], files[f"rc@{k}"] = o, e, str(r).encode()
+    files["stderr"] = err
     files["stdout"] = out
     shutil.rmtree(work, ignore_errors=True)
     return rc, dt, files
@@ -89,17 +96,15 @@ def compare(f1, f2, rc1, rc2):
 
 
 def tolerance(case, f1, fx, rc1, rcx):
-    """compare.py verdicts (text outputs only) of another run against r1: {name: bool}."""
-    cgx = any("cgx" in s for s in case.get("steps", []))
+    """compare.py verdicts (text outputs and .frd files that decode) of another run against r1."""
     out = {"rc": rc1 == rcx}
     for n, b in f1.items():
-        if is_binary(b):
+        if is_binary(b) and not gradable_binary(n, b):
             continue
         if n not in fx:
             out[n] = False
             continue
-        kind = "text" if (n == "stdout" and cgx) else None
-        out[n] = compare_tol(n, b, fx[n], kind)[0]
+        out[n] = compare_tol(n, b, fx[n], output_kind(n, case))[0]
     return out
 
 
@@ -133,11 +138,14 @@ def record(case, a):
         rca, _, fa = run_once(case, alt, a.threads)
         extra["alt_tol"] = tolerance(case, f1, fa, rc1, rca)
     r = {"id": case["id"], "set": case.get("set"), "family": case.get("family"), "rc": rc1,
-         "time": round(t1, 3), "files": sorted(n for n in f1 if n != "stdout"), "stable": stable}
+         "time": round(t1, 3), "files": sorted(n for n in f1 if not is_stream(n)), "stable": stable}
     if threads is not None:
         r["threads"] = threads
     r.update(extra)
-    r["stdout_messages"] = not compare_tol("stdout", f1.get("stdout", b""), b"")[0]
+    r["stdout_messages"] = not compare_tol("stdout", f1.get("stdout", b""), b"", "ccx-stdout")[0]
+    r["empty"] = sorted(n for n, b in f1.items() if not is_stream(n) and not b.strip())
+    r["messages"] = {n: not compare_tol(n, b, b"", "ccx-stdout")[0] for n, b in f1.items()
+                     if n.split("@")[0] in ("stdout", "stderr")}
     return r
 
 

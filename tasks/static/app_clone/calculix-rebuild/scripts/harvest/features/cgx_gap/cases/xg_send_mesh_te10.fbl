@@ -1,0 +1,39 @@
+read xg_cube_te10.inp
+comp CZ1 f
+comp CX0 f
+mata 1 all
+send all abq
+send all ans
+send all nas
+send all ast
+send all sam
+send all tcg
+send all dyn
+send all frd
+send all frdm
+send all vtk
+send all vtu
+send all dar
+send all stl
+send all lst
+send all abq quadlin
+send all dolfyn INLE CX0 WALL CZ1
+send CE pat names
+send CE ans names
+send CE ast names
+send CE sam names
+send CZ1 abq sur
+send CZ1 abq sur -
+seta CZ#4 se CZ1
+send CZ#4 dyn sur
+send CZ1 frd sur
+send CZ1 abq pres 1.5
+send CZ1 ans pres 2.5
+send CZ1 nas pres 3.5
+send CZ1 abq film 300. 12.
+send CZ1 abq rad 300. 0.7
+send CZ1 abq dflux 0.4
+send CZ1 abq spc nor 0.05
+send CZ1 abq slide s
+send CZ1 abq slidef s
+send CZ1 ans slide s

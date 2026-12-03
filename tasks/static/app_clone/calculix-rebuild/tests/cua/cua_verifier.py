@@ -4,11 +4,17 @@ then a Pydantic AI judge rates its report against rubric.json.
 
 cua_verifier.py --config cua_config.json --out-dir /logs/verifier/ux
 
-Writes reward.json ({"reward": weighted mean of PASS=1, PARTIAL=0.5, FAIL=0}), the judge's
-verdicts and the agent's report. A grader failure (model or API error, no report, invalid judge
-output after retries) writes no reward and exits non-zero, so the trial errors instead of
-scoring 0. The agent's Computer1 environment (LocalEnvironment) follows the usual
-inline CUA verifier.
+Writes reward.json ({"reward": weighted mean of PASS=1, PARTIAL=0.5, FAIL=0 over the measured
+criteria}), the judge's verdicts and the agent's report. A criterion that is not PASS only because
+evidence is missing is run again in a new session, up to twice; one still missing evidence after
+that is unmeasured: left out of the score and listed in the report. A grader failure (model or
+API error, no report, invalid judge output after retries, the submission's display not starting,
+more than 3 criteria or 15 % of the weight unmeasured) writes no reward and exits non-zero, so the
+trial errors instead of scoring 0.
+
+The agent's Computer1 environment (LocalEnvironment) runs Computer1's own desktop commands as root
+and the agent's bash tool as the unprivileged observer user (cua_stage.sh creates it), with no
+credentials.
 """
 from __future__ import annotations
 
@@ -21,6 +27,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
@@ -52,8 +59,25 @@ def _clean_env() -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if not _SECRET.search(k)}
 
 
+OBSERVER = "cuaobs"          # Computer1's bash_user: the agent's shell commands
+OBSERVER_UID = 10002         # created by cua_stage.sh; no credentials, none of the grader's files
+OBSERVER_ENV = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/cua/home-obs", "USER": OBSERVER,
+                "DISPLAY": ":1", "LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"}
+
+
+def observer_argv(command: str, env: dict[str, str] | None = None) -> list[str]:
+    """The agent's shell command, run as the observer with only OBSERVER_ENV (plus the caller's
+    non-secret variables)."""
+    extra = {k: v for k, v in (env or {}).items() if not _SECRET.search(k)}
+    pairs = [f"{k}={v}" for k, v in {**OBSERVER_ENV, **extra}.items()]
+    return ["setpriv", f"--reuid={OBSERVER_UID}", f"--regid={OBSERVER_UID}", "--clear-groups", "--no-new-privs",
+            "env", "-i", *pairs, "/bin/sh", "-c", command]
+
+
 class LocalEnvironment:
-    """Runs Computer1's commands as local subprocesses."""
+    """Runs Computer1's commands as local subprocesses: its own (desktop, screenshots, input,
+    final answer) as this process (root); the agent's bash tool, which Computer1 runs with
+    user=bash_user (set to OBSERVER in run_agent), as the observer."""
 
     def __init__(self) -> None:
         self.default_user = None
@@ -64,9 +88,18 @@ class LocalEnvironment:
         if "/app/rebuild" in command or "rebuild/bin" in command:
             # the submission starts only through /cua/bin/run-submission (its own user, clean env)
             return _ExecResult("", "refused: start the submission with /cua/bin/run-submission\n", 126)
-        proc = await asyncio.create_subprocess_shell(
-            command, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, cwd=cwd,
-            env={**_clean_env(), **(env or {})})
+        if user == OBSERVER:
+            proc = await asyncio.create_subprocess_exec(
+                *observer_argv(command, env), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                stdin=asyncio.subprocess.DEVNULL, cwd=cwd or "/")
+        elif user is not None or cwd is not None:
+            # Computer1's own commands pass neither; only its bash tool passes a cwd. Anything else
+            # would run with the grader's identity: refuse it.
+            return _ExecResult("", f"refused: command for user {user!r} in {cwd!r}\n", 126)
+        else:
+            proc = await asyncio.create_subprocess_shell(
+                command, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                env={**_clean_env(), **(env or {})})
         try:
             out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout_sec)
         except asyncio.TimeoutError:
@@ -95,31 +128,98 @@ def rubric_rules(path: Path) -> str:
     return json.loads(path.read_text()).get("description", "")
 
 
-def action_log(out_dir: Path, limit: int = 150000) -> str:
-    """What the agent actually did, step by step, from Computer1's trajectory (tool calls and
-    their short results); screenshots are taken by every desktop action. Empty if absent."""
+ARG_CAP = 4000        # characters of one action's arguments shown to the judge
+RESULT_CAP = 14000    # of one result: above Computer1's own bash output cap (8192 + 4096), so whole
+LOG_LIMIT = 300000    # of the whole log; past it every entry is shortened evenly, none dropped
+
+
+def _content_text(content: Any) -> str:
+    """An observation's text; screenshots (image parts) become [screenshot]."""
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        out = []
+        for part in content:
+            if isinstance(part, dict) and part.get("type") == "text":
+                out.append(part.get("text") or "")
+            elif isinstance(part, dict) and part.get("type") == "image":
+                out.append("[screenshot]")
+            else:
+                out.append(part if isinstance(part, str) else json.dumps(part))
+        return "\n".join(x for x in out if x)
+    return json.dumps(content)
+
+
+def _clip(text: str, cap: int, what: str) -> str:
+    """text, or its head and tail with the number of characters left out named in between."""
+    if len(text) <= cap:
+        return text
+    head, tail = cap * 2 // 3, cap // 3
+    return (text[:head] + f" [... {len(text) - head - tail} characters of this {what} omitted ...] "
+            + text[len(text) - tail:])
+
+
+def log_entries(out_dir: Path) -> list[tuple[int, str, str]]:
+    """(step, kind, text) for each action (kind "action") and its result (kind "result")."""
     tj = out_dir / "trajectory.json"
     if not tj.is_file():
-        return ""
+        return []
     try:
         steps = json.loads(tj.read_text(errors="replace")).get("steps", [])
     except (ValueError, AttributeError):
-        return ""
-    lines = []
+        return []
+    entries = []
     for i, st in enumerate(steps, 1):
+        if not isinstance(st, dict):
+            continue
         calls = st.get("tool_calls") or st.get("actions") or []
         for c in calls if isinstance(calls, list) else [calls]:
+            if not isinstance(c, dict):
+                continue
             name = c.get("function_name") or c.get("name") or c.get("tool") or "action"
             args = c.get("arguments") or c.get("args") or c.get("input") or {}
-            a = json.dumps(args)
-            lines.append(f"step {i}: {name} {a[:400]}" + (f" [... {len(a) - 400} more characters]" if len(a) > 400 else ""))
+            if isinstance(args, dict):   # Computer1 lists every field of an action, mostly null
+                args = {k: v for k, v in args.items() if v is not None}
+            entries.append((i, "action", f"{name} {json.dumps(args)}"))
         obs = st.get("observation") or {}
         res = obs.get("results") if isinstance(obs, dict) else None
         if res:
-            txt = json.dumps(res)
-            lines.append(f"step {i}: result {txt[:300]}" + (f" [... {len(txt) - 300} more characters]" if len(txt) > 300 else ""))
-    out = "\n".join(lines)
-    if len(out) > limit:  # keep the most recent steps and say what was left out
+            txt = "\n".join(_content_text(r.get("content")) if isinstance(r, dict) else str(r)
+                            for r in (res if isinstance(res, list) else [res]))
+            if txt.strip():
+                entries.append((i, "result", txt))
+    return entries
+
+
+def render_log(entries: list[tuple[int, str, str]], arg_cap: int, result_cap: int) -> str:
+    return "\n".join(f"step {i}: " + (_clip(t, arg_cap, "action") if kind == "action"
+                                      else "result " + _clip(t, result_cap, "result"))
+                     for i, kind, t in entries)
+
+
+def action_log(out_dir: Path, limit: int = LOG_LIMIT) -> str:
+    """What the agent actually did, step by step, from Computer1's trajectory: every action and its
+    result (the bash tool's output in full, up to Computer1's own cap). Over `limit`, every entry is
+    shortened evenly (head and tail kept, the omission named) rather than any step dropped; only if
+    that is not enough are the earliest steps left out, and the log says so. Empty if absent."""
+    entries = log_entries(out_dir)
+    if not entries:
+        return ""
+    out = render_log(entries, ARG_CAP, RESULT_CAP)
+    if len(out) > limit:
+        lo, hi = 200, RESULT_CAP
+        while lo < hi:                 # the largest cap that fits
+            mid = (lo + hi + 1) // 2
+            if len(render_log(entries, min(ARG_CAP, mid), mid)) <= limit:
+                lo = mid
+            else:
+                hi = mid - 1
+        out = render_log(entries, min(ARG_CAP, lo), lo)
+        out = (f"[every action and result longer than {lo} characters is shortened below to fit the "
+               f"judge's input; each cut says how many characters it omits]\n" + out)
+    if len(out) > limit:
         cut = out[-limit:]
         cut = cut[cut.find("\n") + 1:]
         out = f"[... the first {len(out) - len(cut)} characters of the log (earliest steps) are omitted]\n" + cut
@@ -183,8 +283,9 @@ class CriterionVerdict(BaseModel):
     reason: str = Field(description="One to three sentences citing the evidence in the report.")
     cause: Literal["none", "difference_shown", "evidence_missing"] = Field(
         description="none for PASS. Otherwise: difference_shown when the shots, the log or the report's "
-                    "figures show the submission behaving differently from the reference (or not starting, or "
-                    "failing a step the reference completes); evidence_missing when no such difference is shown "
+                    "figures show the submission behaving differently from the reference (or not starting, "
+                    "crashing, hanging, showing nothing or a wrong picture, or failing a step the reference "
+                    "completes); evidence_missing when no such difference is shown "
                     "and the verdict is not PASS only because a step was not done, a shot is missing or unreadable, "
                     "the agent slipped, or the reference itself was not brought to the compared state.")
 
@@ -195,12 +296,17 @@ class Judgment(BaseModel):
 
 
 def render_judge_prompt(template: str, criteria: list[Criterion], report: str, rules: str = "",
-                        log: str = "", shots: list[str] | None = None) -> str:
+                        log: str = "", shots: list[str] | None = None, omitted: list[str] | None = None) -> str:
     # Inputs are JSON-escaped so the report and the log cannot open new prompt sections.
     crit = json.dumps([{"id": c.id, "label": c.label, "procedure": c.procedure,
                         "passing_definition": c.passing_definition} for c in criteria], indent=1)
     shot_text = ("\n".join(f"{i}. {n}" for i, n in enumerate(shots, 1)) if shots
                  else "(no shots were saved for this criterion)")
+    if omitted:
+        shot_text += (f"\n\nNot attached: the agent saved {len(omitted)} more shot(s) for this criterion, left out "
+                      f"to keep within {MAX_SHOTS} images (the attached ones are spread evenly over the session, "
+                      f"first and last included). Do not treat a state as unshown only because its shot is among "
+                      f"these: " + ", ".join(omitted))
     # one pass: text inside the report or the log can never be taken for another placeholder
     values = {"{rules}": rules, "{criteria}": crit, "{report}": json.dumps(report),
               "{action_log}": json.dumps(log) if log else "(no action log: judge the report alone)",
@@ -220,20 +326,35 @@ JUDGE_INSTRUCTIONS = "You are an impartial verifier judge."
 # claude-opus-5-5 takes no sampling parameters (temperature is refused); stability is measured by
 # repeated calibration runs instead.
 JUDGE_SETTINGS = {"max_tokens": 8192}
-MAX_SHOTS = 24          # per criterion; more are thinned evenly, keeping the first and last
+MAX_SHOTS = 40          # per criterion; more are thinned evenly, keeping the first and last, and the
+                        # judge is told the names of those left out
 SHOT_WIDTH = 1600       # the desktop's own width: the judge sees what the agent saw
 
 
-def criterion_shots(shot_dir: Path | None, cid: str) -> list[Path]:
-    """The shots the agent saved for this criterion (`<id>-<label>.png`), in the order taken."""
+def thin(items: list, k: int) -> tuple[list, list]:
+    """At most k of items, evenly spread with the first and last kept, and the ones left out (both in
+    order)."""
+    n = len(items)
+    if n <= k:
+        return list(items), []
+    if k <= 1:
+        return items[:k], items[k:]
+    keep = sorted({round(i * (n - 1) / (k - 1)) for i in range(k)})
+    ks = set(keep)
+    return [items[i] for i in keep], [items[i] for i in range(n) if i not in ks]
+
+
+def all_criterion_shots(shot_dir: Path | None, cid: str) -> list[Path]:
+    """Every shot the agent saved for this criterion (`<id>-<label>.png`), in the order taken."""
     if not shot_dir or not shot_dir.is_dir():
         return []
-    got = sorted((p for p in shot_dir.glob(f"{cid}-*.png") if p.is_file() and not p.is_symlink()),
-                 key=lambda p: (p.stat().st_mtime, p.name))
-    if len(got) > MAX_SHOTS:
-        step = (len(got) - 1) / (MAX_SHOTS - 1)
-        got = [got[round(i * step)] for i in range(MAX_SHOTS)]
-    return got
+    return sorted((p for p in shot_dir.glob(f"{cid}-*.png") if p.is_file() and not p.is_symlink()),
+                  key=lambda p: (p.stat().st_mtime, p.name))
+
+
+def criterion_shots(shot_dir: Path | None, cid: str) -> list[Path]:
+    """The shots the judge sees for this criterion (at most MAX_SHOTS, see thin)."""
+    return thin(all_criterion_shots(shot_dir, cid), MAX_SHOTS)[0]
 
 
 def shot_bytes(p: Path) -> bytes:
@@ -241,6 +362,15 @@ def shot_bytes(p: Path) -> bytes:
     r = subprocess.run(["convert", str(p), "-resize", f"{SHOT_WIDTH}x>", "-quality", "85", "jpeg:-"],
                        capture_output=True, timeout=60)
     return r.stdout if r.returncode == 0 and r.stdout else p.read_bytes()
+
+
+RATE_LIMIT_WAITS = (60, 120, 240, 300, 300, 300)   # seconds; the model API's rate limit or overload
+
+
+def rate_limited(err: BaseException) -> bool:
+    """The model API refused for load (rate limit, overload): worth waiting for, never a verdict."""
+    t = f"{type(err).__name__} {err}".lower()
+    return any(k in t for k in ("ratelimit", "rate_limit", "rate limit", "overloaded", "status_code: 529", " 529"))
 
 
 async def judge_one(model: str, prompt: str, criterion: Criterion, shots: list[Path],
@@ -259,7 +389,15 @@ async def judge_one(model: str, prompt: str, criterion: Criterion, shots: list[P
         content.append(BinaryContent(data=data, media_type="image/jpeg" if data[:2] == b"\xff\xd8" else "image/png"))
     last: Exception | None = None
     for _ in range(retries + 1):
-        res = await agent.run(content)
+        for wait in (*RATE_LIMIT_WAITS, None):
+            try:
+                res = await agent.run(content)
+                break
+            except Exception as e:  # noqa: BLE001
+                if wait is None or not rate_limited(e):
+                    raise
+                print(f"[cua] judge {criterion.id}: model API busy, waiting {wait} s", file=sys.stderr)
+                await asyncio.sleep(wait)
         try:
             resolved = next((m.model_name for m in reversed(res.all_messages())
                              if getattr(m, "model_name", None)), model)
@@ -269,27 +407,58 @@ async def judge_one(model: str, prompt: str, criterion: Criterion, shots: list[P
     raise RuntimeError(f"judge output invalid after retries ({criterion.id}): {last}")
 
 
-def judge_all(model: str, template: str, rules: str, items: list[dict], parallel: int = 4
-              ) -> tuple[dict[str, CriterionVerdict], str]:
-    """Judge each criterion on its own: items hold criterion, report, log and shot_dir."""
+def judge_detailed(model: str, template: str, rules: str, items: list[dict], parallel: int = 4
+                   ) -> dict[str, tuple[CriterionVerdict, str]]:
+    """Judge each criterion on its own (items hold criterion, report, log and shot_dir): its verdict
+    and the model the API reports for that call."""
     async def run() -> list[tuple[CriterionVerdict, str]]:
         sem = asyncio.Semaphore(parallel)
 
         async def one(it: dict) -> tuple[CriterionVerdict, str]:
             c = it["criterion"]
-            shots = criterion_shots(it.get("shot_dir"), c.id)
+            shots, omitted = thin(all_criterion_shots(it.get("shot_dir"), c.id), MAX_SHOTS)
             prompt = render_judge_prompt(template, [c], report_block(it["report"], c.id), rules, it.get("log", ""),
-                                         [p.stem for p in shots])
+                                         [p.stem for p in shots], [p.stem for p in omitted])
             async with sem:
                 return await judge_one(model, prompt, c, shots)
         return await asyncio.gather(*(one(it) for it in items))
-    res = asyncio.run(run())
-    return {v.id: v for v, _ in res}, res[0][1] if res else model
+    return {v.id: (v, r) for v, r in asyncio.run(run())}
 
 
-def aggregate(criteria: list[Criterion], verdicts: dict[str, CriterionVerdict]) -> float:
+def judge_all(model: str, template: str, rules: str, items: list[dict], parallel: int = 4
+              ) -> tuple[dict[str, CriterionVerdict], str]:
+    """judge_detailed's verdicts, and the model the API reported for the first criterion."""
+    res = judge_detailed(model, template, rules, items, parallel)
+    return {k: v for k, (v, _) in res.items()}, next((r for _, r in res.values()), model)
+
+
+def aggregate(criteria: list[Criterion], verdicts: dict[str, CriterionVerdict],
+              unmeasured: set[str] | frozenset[str] = frozenset()) -> float:
+    """Weighted mean score over the measured criteria (unmeasured ones are left out of both sums)."""
+    measured = [c for c in criteria if c.id not in unmeasured]
+    total = sum(c.weight for c in measured)
+    if total <= 0:
+        raise RuntimeError("no criterion was measured")
+    return sum(c.weight * SCORE[verdicts[c.id].verdict] for c in measured) / total
+
+
+def missing_evidence(v: CriterionVerdict) -> bool:
+    """Not PASS only because evidence is missing (rerun; unmeasured if it stays so)."""
+    return v.verdict != "PASS" and v.cause == "evidence_missing"
+
+
+MAX_UNMEASURED = 3            # criteria; more, or more than MAX_UNMEASURED_SHARE of the weight,
+MAX_UNMEASURED_SHARE = 0.15   # and the stage fails (grader failure) instead of scoring
+
+
+def too_many_unmeasured(criteria: list[Criterion], unmeasured: set[str]) -> str | None:
+    """Why the unmeasured criteria are too many for a score, or None."""
     total = sum(c.weight for c in criteria)
-    return sum(c.weight * SCORE[verdicts[c.id].verdict] for c in criteria) / total
+    share = sum(c.weight for c in criteria if c.id in unmeasured) / total if total else 1.0
+    if len(unmeasured) > MAX_UNMEASURED or share > MAX_UNMEASURED_SHARE:
+        return (f"{len(unmeasured)} criteria ({share:.0%} of the weight) unmeasured after reruns: "
+                f"{', '.join(sorted(unmeasured))}")
+    return None
 
 
 # ---------------------------------------------------------------- run
@@ -310,19 +479,41 @@ async def run_agent(cfg: dict, instruction: str, out_dir: Path, turns: int | Non
                       start_url="about:blank", env_io_dir=PurePosixPath(str(out_dir)),
                       provider=cfg["provider"], extra_tools=cfg["extra_tools"])
     await agent.setup(env)
+    use_observer(agent)
     await agent.run(instruction=instruction, environment=env, context=AgentContext())
     fa = out_dir / "final_answer.txt"
     return fa.read_text(errors="replace").strip() if fa.is_file() else ""
 
 
-SHOTS = Path("/cua/shots")      # written by /cua/bin/shot (root only)
+def use_observer(agent: Any) -> None:
+    """The agent's bash tool runs as the observer: Computer1's session passes its bash_user to
+    every bash command (and nothing else). Fails if this Computer1 has no such setting, rather than
+    letting the agent's commands run as root."""
+    session = getattr(agent, "_session", None)
+    if session is None or not hasattr(session, "_bash_user"):
+        raise RuntimeError("Computer1 session has no bash_user: cannot confine the agent's shell")
+    session._bash_user = OBSERVER
+
+
+SHOTS = Path("/cua/shots")      # written by the broker (root only) on /cua/bin/shot
 MODELS = Path("/cua/models")    # params.json from make_models.py
+INFRA_ERROR = "infra_error.txt"  # written by cua_broker.py when the submission's display fails
+
+
+def check_infra(out: Path) -> None:
+    """A failure of the stage's own machinery (the broker could not start the submission's display)
+    is the grader's: stop with an error, never score it."""
+    f = out / INFRA_ERROR
+    if f.is_file() and f.read_text(errors="replace").strip():
+        raise RuntimeError("grader infrastructure failure: " + f.read_text(errors="replace").strip().splitlines()[-1])
 
 
 def stop_programs() -> None:
-    """Ends the cgx and ccx instances an earlier session left running (both programs)."""
+    """Ends the cgx and ccx instances an earlier session left running (both programs, and anything
+    else the observer started)."""
     subprocess.run(["pkill", "-KILL", "-u", "10001"], capture_output=True)
-    subprocess.run(["pkill", "-KILL", "-f", "/opt/gold/bin/"], capture_output=True)
+    subprocess.run(["pkill", "-KILL", "-u", str(OBSERVER_UID)], capture_output=True)
+    subprocess.run(["pkill", "-KILL", "-f", "/cua/gold/bin/"], capture_output=True)
     subprocess.run(["pkill", "-f", "xterm -geometry"], capture_output=True)
 
 
@@ -339,19 +530,44 @@ def collect_shots(bdir: Path) -> Path:
     return dest
 
 
+def session_name(k: int, attempt: int) -> str:
+    """batchK, then batchK-rerun, batchK-rerun2, ..."""
+    return f"batch{k}" if attempt == 0 else f"batch{k}-rerun" + (str(attempt) if attempt > 1 else "")
+
+
+def session_items(sdir: Path, name: str, ids: list[str], byid: dict[str, Criterion], report: str) -> list[dict]:
+    log = f"[{name}: criteria {', '.join(ids)}]\n" + action_log(sdir)
+    return [{"criterion": byid[i], "report": report, "log": log, "shot_dir": sdir / "shots", "session": name}
+            for i in ids]
+
+
 def items_from_run(src: Path, criteria: list[Criterion], batches: list[list[str]]) -> tuple[list[dict], list[str]]:
-    """Judge inputs from a finished run's folder (batch*/final_answer.txt, trajectory.json, shots)."""
+    """Judge inputs from a finished run's folder (session folders with final_answer.txt,
+    trajectory.json and shots). Each criterion is judged from the session that supplied its final
+    verdict in the live run (cua_judge_report.json's "evidence"); batchK when the run has none."""
     byid = {c.id: c for c in criteria}
-    items, reports = [], []
+    rep = src / "cua_judge_report.json"
+    try:
+        evidence = (json.loads(rep.read_text()).get("evidence") or {}) if rep.is_file() else {}
+    except ValueError:
+        evidence = {}
+    groups: dict[str, list[str]] = {}
     for k, ids in enumerate(batches, 1):
-        bdir = src / f"batch{k}"
-        fa = bdir / "final_answer.txt"
+        for i in ids:
+            if i not in byid:
+                continue
+            name = (evidence.get(i) or {}).get("session") or session_name(k, 0)
+            if not re.fullmatch(r"batch\d+(-rerun\d*)?", name):
+                raise RuntimeError(f"bad session name {name!r} for {i} in {rep}")
+            groups.setdefault(name, []).append(i)
+    items, reports = [], []
+    for name, ids in groups.items():
+        fa = src / name / "final_answer.txt"
         r = fa.read_text(errors="replace").strip() if fa.is_file() else ""
         if not r:
-            raise RuntimeError(f"no report for batch {k} in {src}")
+            raise RuntimeError(f"no report for {name} in {src}")
         reports.append(r)
-        log = f"[batch {k}: criteria {', '.join(ids)}]\n" + action_log(bdir)
-        items += [{"criterion": byid[i], "report": r, "log": log, "shot_dir": bdir / "shots"} for i in ids]
+        items += session_items(src / name, name, ids, byid, r)
     return items, reports
 
 
@@ -359,8 +575,9 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default=str(HERE / "cua_config.json"))
     ap.add_argument("--out-dir", default="/logs/verifier/ux")
-    ap.add_argument("--report", help="judge an existing run (a folder with batch*/final_answer.txt, "
-                                     "batch*/trajectory.json, batch*/shots and params.json) instead of running the agent")
+    ap.add_argument("--report", help="judge an existing run (a folder with the session folders' "
+                                     "final_answer.txt, trajectory.json and shots, params.json and its "
+                                     "cua_judge_report.json) instead of running the agent")
     args = ap.parse_args()
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -389,84 +606,136 @@ def main() -> int:
         # its session's report, that session's action log and the shots saved for it.
         batches = cfg.get("batches") or [[c.id for c in criteria]]
         byid = {c.id: c for c in criteria}
-        items, reports = [], []
+        reports: list[str] = []
+        # attempts[cid]: every verdict the criterion got (initial session, each rerun), with the
+        # session it came from and the models asked for and reported; evidence[cid]: which one is final.
+        attempts: dict[str, list[dict]] = {c.id: [] for c in criteria}
+        evidence: dict[str, dict] = {}
+        verdicts: dict[str, CriterionVerdict] = {}
+
+        def judge_round(items: list[dict], attempt: int) -> None:
+            res = judge_detailed(cfg["judge_model"], judge_template, rules, items)
+            for it in items:
+                cid, name = it["criterion"].id, it["session"]
+                v, resolved = res[cid]
+                verdicts[cid] = v
+                attempts[cid].append({
+                    "attempt": attempt, "session": name, **v.model_dump(),
+                    "agent_model_requested": None if src else cfg["model"],
+                    "agent_model_resolved": agent_model_resolved((src or out) / name),
+                    "judge_model_requested": cfg["judge_model"], "judge_model_resolved": resolved,
+                    "shots_judged": [p.name for p in criterion_shots(it["shot_dir"], cid)],
+                    "shots_not_attached": [p.name for p in thin(all_criterion_shots(it["shot_dir"], cid), MAX_SHOTS)[1]]})
+                evidence[cid] = {"session": name, "attempt": attempt}
+
+        def session(k: int, ids: list[str], name: str) -> list[dict]:
+            """One agent session over these criteria; returns their judge inputs."""
+            part = [byid[i] for i in ids]
+            bdir = out / name
+            bdir.mkdir(parents=True, exist_ok=True)
+            collect_shots(bdir)          # nothing left over from before this session
+            shutil.rmtree(bdir / "shots", ignore_errors=True)
+            turns = batch_turns(cfg, ids)
+            instruction = ((HERE / cfg["instruction_path"]).read_text()
+                           .replace("{turns}", str(turns))
+                           .replace("{criteria}", criteria_text(part))
+                           .replace("{report_template}", report_template(part)))
+            r, err = "", None
+            failures, waits = 0, list(RATE_LIMIT_WAITS)
+            while True:   # one retry when the model API fails or no report comes back; waits when it is busy
+                stop_programs()        # each session starts with no program of an earlier one
+                try:
+                    r = asyncio.run(run_agent(cfg, instruction, bdir, turns))
+                    err = None if r else RuntimeError(f"Computer1 produced no report for {name}")
+                except Exception as e:  # noqa: BLE001
+                    err = e
+                check_infra(out)       # the submission's display failing is never retried or scored
+                if err is None:
+                    break
+                busy = rate_limited(err) and waits
+                if not busy:
+                    failures += 1
+                print(f"[cua] {name} attempt failed ({failures} failures): {type(err).__name__}: {err}", file=sys.stderr)
+                if failures >= 2:
+                    break
+                if busy:
+                    w = waits.pop(0)
+                    print(f"[cua] {name}: model API busy, waiting {w} s", file=sys.stderr)
+                    time.sleep(w)
+                keep = bdir.parent / f"{bdir.name}-failed"
+                shutil.rmtree(keep, ignore_errors=True)
+                shutil.move(str(bdir), keep)   # kept for the record, not judged
+                bdir.mkdir(parents=True)
+                collect_shots(bdir)
+                shutil.rmtree(bdir / "shots", ignore_errors=True)
+            if err is not None:
+                raise err
+            collect_shots(bdir)
+            reports.append(r)
+            return session_items(bdir, name, ids, byid, r)
+
+        reruns: list[list[str]] = []
         with span:
             if src:
                 items, reports = items_from_run(src, criteria, batches)
-            def session(k: int, ids: list[str], name: str) -> list[dict]:
-                """One agent session over these criteria; returns their judge inputs."""
-                part = [byid[i] for i in ids]
-                bdir = out / name
-                bdir.mkdir(parents=True, exist_ok=True)
-                collect_shots(bdir)          # nothing left over from before this session
-                shutil.rmtree(bdir / "shots", ignore_errors=True)
-                turns = batch_turns(cfg, ids)
-                instruction = ((HERE / cfg["instruction_path"]).read_text()
-                               .replace("{turns}", str(turns))
-                               .replace("{criteria}", criteria_text(part))
-                               .replace("{report_template}", report_template(part)))
-                r, err = "", None
-                for attempt in range(2):   # one retry when the model API fails or no report comes back
-                    stop_programs()        # each session starts with no program of an earlier one
-                    try:
-                        r = asyncio.run(run_agent(cfg, instruction, bdir, turns))
-                        err = None if r else RuntimeError(f"Computer1 produced no report for {name}")
-                    except Exception as e:  # noqa: BLE001
-                        err = e
-                    if err is None:
-                        break
-                    print(f"[cua] {name} attempt {attempt + 1} failed: {type(err).__name__}: {err}", file=sys.stderr)
-                    if attempt == 0:
-                        keep = bdir.parent / f"{bdir.name}-failed"
-                        shutil.rmtree(keep, ignore_errors=True)
-                        shutil.move(str(bdir), keep)   # kept for the record, not judged
-                        bdir.mkdir(parents=True)
-                        collect_shots(bdir)
-                        shutil.rmtree(bdir / "shots", ignore_errors=True)
-                if err is not None:
-                    raise err
-                shot_dir = collect_shots(bdir)
-                reports.append(r)
-                log = f"[{name}: criteria {', '.join(ids)}]\n" + action_log(bdir)
-                return [{"criterion": c, "report": r, "log": log, "shot_dir": shot_dir} for c in part]
-
-            for k, ids in enumerate([] if src else batches, 1):
-                items += session(k, ids, f"batch{k}")
-            verdicts, judge_resolved = judge_all(cfg["judge_model"], judge_template, rules, items)
-            # Second chance for the agent, not for the submission: a criterion that is not PASS only
-            # because evidence is missing (a step not done, a shot missing, an agent slip) gets one new
-            # session; its new verdict replaces the first. A shown difference is never rerun.
-            first = {k: v.model_dump() for k, v in verdicts.items()}
-            redo = [c.id for c in criteria if verdicts[c.id].verdict != "PASS" and verdicts[c.id].cause == "evidence_missing"]
-            if redo and not src and cfg.get("rerun_missing_evidence", True):
+                judge_round(items, 0)
+            else:
+                check_infra(out)
+                items = []
                 for k, ids in enumerate(batches, 1):
-                    again = [i for i in ids if i in redo]
-                    if again:
-                        print(f"[cua] rerun batch {k} for missing evidence: {', '.join(again)}", file=sys.stderr)
-                        new_items = session(k, again, f"batch{k}-rerun")
-                        items = [it for it in items if it["criterion"].id not in again] + new_items
-                        v2, _ = judge_all(cfg["judge_model"], judge_template, rules, new_items)
-                        verdicts.update(v2)
-        reward = aggregate(criteria, verdicts)
-        report = "\n\n".join(reports)
-        shots = {it["criterion"].id: [p.name for p in criterion_shots(it["shot_dir"], it["criterion"].id)] for it in items}
+                    items += session(k, ids, session_name(k, 0))
+                judge_round(items, 0)
+                # Another chance for the agent, not for the submission: a criterion that is not PASS
+                # only because evidence is missing (a step not done, a shot missing, an agent slip)
+                # gets a new session, up to max_reruns times; its new verdict replaces the earlier
+                # one. A shown difference is never rerun.
+                max_reruns = int(cfg.get("max_reruns", 2)) if cfg.get("rerun_missing_evidence", True) else 0
+                for attempt in range(1, max_reruns + 1):
+                    redo = [c.id for c in criteria if missing_evidence(verdicts[c.id])]
+                    if not redo:
+                        break
+                    reruns.append(redo)
+                    for k, ids in enumerate(batches, 1):
+                        again = [i for i in ids if i in redo]
+                        if again:
+                            name = session_name(k, attempt)
+                            print(f"[cua] {name}: rerun for missing evidence: {', '.join(again)}", file=sys.stderr)
+                            judge_round(session(k, again, name), attempt)
+        # Still missing evidence after the reruns: unmeasured, left out of the score. Too many and
+        # the stage has not measured the submission: a grader failure, not a score.
+        unmeasured = {c.id for c in criteria if missing_evidence(verdicts[c.id])}
+        too_many = too_many_unmeasured(criteria, unmeasured)
+        reward = None if too_many else aggregate(criteria, verdicts, unmeasured)
+        first = {cid: {k: a[0][k] for k in ("verdict", "reason", "cause")} for cid, a in attempts.items() if a}
         (out / "cua_judge_report.json").write_text(json.dumps({
             "reward": reward, "agent_model": cfg["model"],
             "agent_model_resolved": None if src else agent_model_resolved(out / "batch1"),
             "agent_settings": {k: cfg[k] for k in ("provider", "max_turns", "batches", "extra_tools", "desktop_width",
                                                    "desktop_height") if k in cfg},
             "judge_model": cfg["judge_model"],
-            "judge_model_resolved": judge_resolved, "judge_settings": JUDGE_SETTINGS,
+            "judge_model_resolved": next((a[-1]["judge_model_resolved"] for a in attempts.values() if a), None),
+            "judge_settings": JUDGE_SETTINGS,
             "judge_instructions": JUDGE_INSTRUCTIONS, "config": cfg, "params": params,
             "cua_instruction_sha256": hashlib.sha256((HERE / cfg["instruction_path"]).read_bytes()).hexdigest(),
             "judge_prompt_sha256": hashlib.sha256(judge_template.encode()).hexdigest(),
             "rubric_sha256": hashlib.sha256((HERE / cfg["rubric_path"]).read_bytes()).hexdigest(),
             "schema_sha256": hashlib.sha256(json.dumps(Judgment.model_json_schema(), sort_keys=True).encode()).hexdigest(),
-            "shots_judged": shots,
-            "first_verdicts": first if not src else None,
-            "rerun_for_missing_evidence": redo if not src else [],
-            "report": report,
-            "verdicts": {k: v.model_dump() for k, v in verdicts.items()}}, indent=1))
+            "replayed_from": str(src) if src else None,
+            "shots_judged": {cid: a[-1]["shots_judged"] for cid, a in attempts.items() if a},
+            "first_verdicts": first,
+            "rerun_for_missing_evidence": reruns,
+            "evidence": evidence,
+            "attempts": attempts,
+            "unmeasured": {cid: verdicts[cid].model_dump() for cid in sorted(unmeasured)},
+            "measured_weight": sum(c.weight for c in criteria if c.id not in unmeasured),
+            "total_weight": sum(c.weight for c in criteria),
+            "report": "\n\n".join(reports),
+            # measured criteria only: an unmeasured criterion has no verdict on the submission
+            "verdicts": {cid: v.model_dump() for cid, v in verdicts.items() if cid not in unmeasured}}, indent=1))
+        if too_many:
+            raise RuntimeError(too_many)
+        if unmeasured:
+            print(f"[cua] unmeasured (left out of the score): {', '.join(sorted(unmeasured))}", file=sys.stderr)
         (out / "reward.json").write_text(json.dumps({"reward": reward}) + "\n")
         print(f"[cua] reward {reward:.4f}")
         return 0

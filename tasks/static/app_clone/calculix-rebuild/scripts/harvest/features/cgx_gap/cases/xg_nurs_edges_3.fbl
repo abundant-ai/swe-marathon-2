@@ -1,0 +1,15 @@
+pnt q1 3 0 0
+pnt q2 5 0 0
+pnt q3 4 1.5 0
+line b1 q1 q2 4
+line b2 q2 q3 4
+line b3 q3 q1 4
+gsur S3 + BLEND + b1 + b2 + b3
+seta ns s S3
+nurs ! ns
+prnt S
+prnt s
+elty all tr3u
+mesh all
+prnt in
+send all abq

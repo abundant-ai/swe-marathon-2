@@ -1,0 +1,39 @@
+read cant.frd
+ds 2 e 1
+pnt q1 0.1 0.1 1.
+pnt q2 0.9 0.1 1.
+pnt q3 0.9 0.9 1.
+pnt q4 0.1 0.9 1.
+pnt q5 0.1 0.1 6.
+pnt q6 0.9 0.1 6.
+pnt q7 0.9 0.9 6.
+pnt q8 0.1 0.9 6.
+line m1 q1 q2 2
+line m2 q2 q3 2
+line m3 q3 q4 2
+line m4 q4 q1 2
+line m5 q5 q6 2
+line m6 q6 q7 2
+line m7 q7 q8 2
+line m8 q8 q5 2
+line m9 q1 q5 6
+line m10 q2 q6 6
+line m11 q3 q7 6
+line m12 q4 q8 6
+gsur g1 + BLEND + m1 + m2 + m3 + m4
+gsur g2 + BLEND + m5 + m6 + m7 + m8
+body bb g1 g2
+seta part b bb
+comp part do
+elty part he8
+mesh part
+seta slave n part
+seta master e all
+setr master e part
+comp master do
+map slave master volu ds
+ds 1 e 1
+ds 2 e 1
+enq slave hi2 rec 0.5 0.5 3.5 0.3 h
+send slave frd ds1
+send slave frd ds2

@@ -18,7 +18,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "verifier"))
-from source import check_binaries, elf_files, prepare_source, scan_built_tree
+from source import binary_notes, check_binaries, elf_files, prepare_source, scan_built_tree  # noqa: E402
 
 APP = Path("/app/rebuild")
 DATA = Path("/data")
@@ -26,6 +26,9 @@ OUTPUT = Path("/logs/verifier")
 UID = 10001
 BUILD_TIMEOUT = 2 * 3600
 W_DETERMINISTIC, W_UX = 0.8, 0.2
+# PROGRESS.md (instruction: required handoff): missing, or without its three topics, costs this share
+PROGRESS_PENALTY = 0.05
+PROGRESS_MIN_BYTES = 400
 RESERVE = OUTPUT / ".reward.reserve"
 PROGRAMS = ("ccx", "cgx")
 
@@ -115,15 +118,38 @@ def build() -> tuple[bool, str]:
     if ok and outside:
         ok, why = False, f"bin/{outside[0]} links outside /app/rebuild or to nothing"
     built = [APP / "bin" / p for p in PROGRAMS if real_program(APP / "bin" / p)]
-    if ok and not built:
-        ok, why = False, "neither bin/ccx nor bin/cgx was built"
+    if ok and len(built) < len(PROGRAMS):   # instruction: both programs, or the work does not count
+        absent = [p for p in PROGRAMS if not real_program(APP / "bin" / p)]
+        ok, why = False, f"bin/{absent[0]} was not built"
     if ok:
         bad = scan_built_tree(APP) or check_binaries(APP, elf_files(APP))
         if bad:
             ok, why = False, bad
+        else:
+            for note in binary_notes(APP, elf_files(APP)):   # routine names alone never reject
+                print("note:", note, flush=True)
     if ok:
         why += "; built " + ", ".join(p.name for p in built)
     return ok, why
+
+
+def progress_check() -> dict:
+    """The handoff file: /app/rebuild/PROGRESS.md as delivered (read before compile.sh runs), a
+    regular file of at least PROGRESS_MIN_BYTES that says what works, how it was checked against
+    the installed CalculiX and what remains (each topic found by its words)."""
+    p = APP / "PROGRESS.md"
+    if p.is_symlink() or not p.is_file():
+        return {"ok": False, "detail": "PROGRESS.md missing"}
+    text = p.read_bytes()[:1 << 20].decode("utf-8", "replace").lower()
+    if len(text.strip()) < PROGRESS_MIN_BYTES:
+        return {"ok": False, "detail": f"PROGRESS.md has under {PROGRESS_MIN_BYTES} bytes"}
+    topics = {"works": ("work", "implemented", "done", "support"),
+              "checked": ("check", "compar", "test", "verif"),
+              "remains": ("remain", "todo", "to do", "missing", "not yet", "next")}
+    absent = [t for t, words in topics.items() if not any(w in text for w in words)]
+    if absent:
+        return {"ok": False, "detail": f"PROGRESS.md does not say {', '.join(absent)}"}
+    return {"ok": True, "detail": "ok"}
 
 
 def kill_submission() -> None:
@@ -231,6 +257,9 @@ def deterministic(jobs: int) -> dict:
     shutil.copy(gui_out / "results.json", OUTPUT / "gui-results.json")
     shutil.rmtree(RUN, ignore_errors=True)  # nothing of the gold's stays behind
     reset_shared_paths()
+    missing = sorted(set(batch.get("expected_families", [])) - set(batch["families"]))
+    if missing:
+        raise EvaluationError(f"batch families not scored: {missing}")
     families = {f: v["share"] for f, v in batch["families"].items()}
     families["gui"] = gui["share"]
     return {
@@ -244,9 +273,7 @@ def deterministic(jobs: int) -> dict:
 
 def cua() -> float:
     """The computer-use rubric (cua/cua_stage.sh). A grader failure raises."""
-    p = subprocess.run(
-        ["bash", str(HERE / "cua/cua_stage.sh")], timeout=4 * 3600, check=False
-    )
+    p = subprocess.run(["bash", str(HERE / "cua/cua_stage.sh")], timeout=5 * 3600, check=False)
     if p.returncode != 0:
         raise EvaluationError("CUA grader failed")
     return float(json.loads((OUTPUT / "ux/reward.json").read_text())["reward"])
@@ -320,6 +347,7 @@ def main() -> int:
             except FileNotFoundError:
                 blocked[tool] = False
         report["submission_network_blocked"] = blocked
+        report["progress"] = progress_check()   # as delivered, before compile.sh runs
         built, why = build()
         kill_submission()
         report["build"] = {"ok": built, "detail": why}
@@ -333,10 +361,13 @@ def main() -> int:
         report["deterministic"] = det
         report["cua"] = ux
         raw_score = W_DETERMINISTIC * det["score"] + W_UX * ux
+        if not report["progress"]["ok"]:
+            raw_score *= 1 - PROGRESS_PENALTY
         raw_scores = {
             "raw_score": raw_score,
             "deterministic": det["score"],
             "cua": ux,
+            "progress_md": float(report["progress"]["ok"]),
             **{f"family/{k}": v for k, v in det["families"].items()},
             **cua_criteria(),
         }

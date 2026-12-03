@@ -6,68 +6,84 @@
 #
 # Display isolation: this script starts the desktop X server (:1) itself, before Computer1 (which
 # reuses an existing :1), without TCP and without the abstract socket, and makes its socket file
-# root-only: only root's clients (Computer1, XFCE, the reference, Xephyr) can connect. The submission
-# gets its own nested X server (Xephyr :2, a window on the desktop titled "SUBMISSION display").
-# A watchdog also lists the desktop's clients (X-Resource PIDs, from the kernel's peer credentials)
-# every two seconds; a client owned by the submission's user voids the CUA stage (reward 0).
+# reachable only by root and the observer's group: root's clients (Computer1, XFCE, Xephyr) and the
+# observer's (its xdotool calls, the reference) can connect, the submission's user cannot. The
+# submission gets its own nested X server (Xephyr :2, a window on the desktop titled "SUBMISSION
+# display"). A watchdog also lists the desktop's clients (X-Resource PIDs, from the kernel's peer
+# credentials) every two seconds; a client owned by the submission's user voids the CUA stage.
+#
+# Users: the observer agent's shell commands (Computer1's bash tool) run as cuaobs (uid 10002), with
+# no credentials, unable to read /logs/verifier, the tests, /data or /opt/gold; the reference runs as
+# cuaobs too (from execute-only copies of the gold binaries); the submission as uid 10001. Starting
+# the submission and saving screenshots need root: cua_broker.py does those on the observer's
+# request (the /cua/bin launchers). The judge and all model calls stay in the root process.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 UX=/logs/verifier/ux
-mkdir -p "$UX" && chmod 700 "$UX"   # holds the rubric trajectory; root only
-rm -rf /cua && mkdir -p /cua/models /cua/sub /cua/ref /cua/home-sub /cua/home-ref /cua/bin
+OBS=10002
+mkdir -p "$UX" && chmod 700 /logs/verifier "$UX"   # the rubric trajectory and the reward; root only
+rm -f "$UX/infra_error.txt"
+getent group $OBS >/dev/null || groupadd --gid $OBS cuaobs
+getent passwd $OBS >/dev/null || useradd --uid $OBS --gid $OBS --no-create-home --home-dir /cua/home-obs \
+  --shell /usr/sbin/nologin cuaobs || { echo "cannot create the observer's user" >&2; exit 1; }
+[ "$(id -g $OBS 2>/dev/null)" = $OBS ] || { echo "the observer's user has no group $OBS" >&2; exit 1; }
+rm -rf /cua && mkdir -p /cua/models /cua/sub /cua/ref /cua/home-sub /cua/home-ref /cua/home-obs /cua/bin \
+  /cua/gold/bin /cua/broker
+chmod 755 /cua /cua/bin /cua/models
 cp /data/examples/result.frd /data/examples/geometry.fbd /cua/models/
 cp /cua/models/* /cua/sub/; cp /cua/models/* /cua/ref/
 chmod 644 /cua/models/* /cua/sub/* /cua/ref/*   # /data is root-only: the copies keep its 0600 otherwise
-# /cua/sub: root-owned, world-writable and sticky. With the kernel's protected_symlinks (recorded
-# below), root never follows a link the submission's user plants there (e.g. to /cua/ref).
-chown root:root /cua/sub && chmod 1777 /cua/sub && chown -R 10001:10001 /cua/home-sub
+# /cua/sub: owned by the observer, world-writable and sticky: the submission writes its files there,
+# the observer may replace any of them, and with the kernel's protected_symlinks (recorded below)
+# neither root nor the observer follows a link the submission's user plants there.
+chown -R $OBS:$OBS /cua/sub && chmod 1777 /cua/sub && chown -R 10001:10001 /cua/home-sub
 echo "protected_symlinks=$(cat /proc/sys/fs/protected_symlinks 2>/dev/null || echo unknown)" > "$UX/isolation.txt"
-chmod 700 /cua/ref /cua/home-ref   # the reference's files: not readable by the submission's user
+# the reference's files: the observer's, not readable by the submission's user
+chown -R $OBS:$OBS /cua/ref /cua/home-ref /cua/home-obs && chmod 700 /cua/ref /cua/home-ref /cua/home-obs
+# The reference, runnable but not readable by the observer (execute-only copies of the gold).
+cp /opt/gold/bin/cgx /opt/gold/bin/ccx /cua/gold/bin/ && chown -R root:root /cua/gold \
+  && chmod 711 /cua/gold /cua/gold/bin /cua/gold/bin/cgx /cua/gold/bin/ccx \
+  || { echo "cannot install the reference binaries" >&2; exit 1; }
+# The submission's tree: its own user only (the observer could otherwise run it as itself).
+chown 10001:10001 /app/rebuild && chmod 700 /app/rebuild
+# The broker: root, reachable by root and the observer's group only.
+chown root:$OBS /cua/broker && chmod 750 /cua/broker
+cp "$here/cua_broker.py" /cua/bin/cua-call
 # Launchers. cgx reads its command line from the terminal it was started in, so each program opens
-# with its own xterm. The submission runs as the agent's user, with nothing of this environment (no
-# credentials), on the nested display; the reference on the desktop with its own empty home.
+# with its own xterm. The submission runs as its own user, with nothing of this environment (no
+# credentials), on the nested display (the broker starts it); the reference as the observer, on the
+# desktop, with its own empty home.
 cat > /cua/bin/run-submission <<'EOF'
 #!/bin/sh
-cd "${PWD:-/cua/sub}"
-if [ ! -S /tmp/.X11-unix/X2 ]; then
-  DISPLAY="${DISPLAY:-:1}" Xephyr :2 -screen 790x880 -title "SUBMISSION display" -nolisten tcp -noreset \
-    >/tmp/xephyr.log 2>&1 &
-  for i in $(seq 1 20); do [ -S /tmp/.X11-unix/X2 ] && break; sleep 0.5; done
-  DISPLAY="${DISPLAY:-:1}" xdotool search --sync --name "SUBMISSION display" windowmove 0 0 >/dev/null 2>&1
-fi
-exec setpriv --reuid=10001 --regid=10001 --clear-groups env -i PATH=/usr/bin:/bin DISPLAY=:2 \
-  HOME=/cua/home-sub LC_ALL=C.UTF-8 LANG=C.UTF-8 OMP_NUM_THREADS=1 \
-  xterm -geometry 100x14+0+640 -T "SUBMISSION terminal" -e /app/rebuild/bin/cgx "$@"
+# the submission's cgx, in an xterm on its own display (as its user, via the CUA broker)
+exec /usr/bin/python3 /cua/bin/cua-call call run-submission submission-cgx "$@"
+EOF
+cat > /cua/bin/run-submission-ccx <<'EOF'
+#!/bin/sh
+exec /usr/bin/python3 /cua/bin/cua-call call run-submission-ccx submission-ccx "$@"
+EOF
+cat > /cua/bin/stop-submission <<'EOF'
+#!/bin/sh
+exec /usr/bin/python3 /cua/bin/cua-call call stop-submission
 EOF
 cat > /cua/bin/run-reference <<'EOF'
 #!/bin/sh
 cd "${PWD:-/cua/ref}"
 exec env -i PATH=/usr/bin:/bin DISPLAY="${DISPLAY:-:1}" HOME=/cua/home-ref LC_ALL=C.UTF-8 LANG=C.UTF-8 \
-  xterm -geometry 100x14+800+640 -T "REFERENCE terminal" -e /opt/gold/bin/cgx "$@"
-EOF
-cat > /cua/bin/run-submission-ccx <<'EOF'
-#!/bin/sh
-exec setpriv --reuid=10001 --regid=10001 --clear-groups env -i PATH=/usr/bin:/bin HOME=/cua/home-sub \
-  LC_ALL=C.UTF-8 OMP_NUM_THREADS=1 /app/rebuild/bin/ccx "$@"
+  xterm -geometry 100x14+800+640 -T "REFERENCE terminal" -e /cua/gold/bin/cgx "$@"
 EOF
 cat > /cua/bin/run-reference-ccx <<'EOF'
 #!/bin/sh
-exec env -i PATH=/usr/bin:/bin HOME=/cua/home-ref LC_ALL=C.UTF-8 OMP_NUM_THREADS=1 /opt/gold/bin/ccx "$@"
+exec env -i PATH=/usr/bin:/bin HOME=/cua/home-ref LC_ALL=C.UTF-8 OMP_NUM_THREADS=1 /cua/gold/bin/ccx "$@"
 EOF
 # Named screenshots of the whole desktop (both programs side by side) for the judge: the agent
-# calls `/cua/bin/shot <criterion_id>-<label>` after each state it compares. Only this script writes
-# /cua/shots (root only); cua_verifier.py moves them into each session's folder and shows the judge
-# each criterion's own shots.
+# calls `/cua/bin/shot <criterion_id>-<label>` after each state it compares. Only the broker (root)
+# writes /cua/shots (root only); cua_verifier.py moves them into each session's folder and shows the
+# judge each criterion's own shots.
 mkdir -p /cua/shots && chmod 700 /cua/shots
 cat > /cua/bin/shot <<'EOF'
 #!/bin/sh
-case "$1" in
-  *[!a-z0-9_-]*|"") echo "usage: shot <criterion_id>-<label> (lower-case letters, digits, _ and -)" >&2; exit 2;;
-esac
-f=/cua/shots/$1.png; n=2
-while [ -e "$f" ]; do f=/cua/shots/$1-$n.png; n=$((n+1)); done   # a repeated name gets a suffix
-DISPLAY=:1 import -window root "$f" 2>/dev/null || { echo "screenshot failed" >&2; exit 1; }
-echo "saved $f"
+exec /usr/bin/python3 /cua/bin/cua-call call shot "$@"
 EOF
 # Exact pointer and key input in one program's graphics window, at window-relative pixels, so the
 # same pick or menu lands on the same spot in both programs:
@@ -123,12 +139,13 @@ EOF
 chmod 755 /cua/bin/*
 python3 "$here/make_models.py" /cua/models || { echo "model generation failed" >&2; exit 1; }
 cp -n /cua/models/* /cua/sub/; cp -n /cua/models/* /cua/ref/; chmod 644 /cua/sub/* /cua/ref/*
+chown $OBS:$OBS /cua/sub/* /cua/ref/*
 # The desktop X server, as Computer1 would start it (cua_config.json's desktop size), locked down.
 W=$(python3 -c "import json;c=json.load(open('$here/cua_config.json'));print(c['desktop_width'])")
 H=$(python3 -c "import json;c=json.load(open('$here/cua_config.json'));print(c['desktop_height'])")
 # The submission's user ran earlier (build, batch and GUI grading): nothing it may have left in the
 # shared X folders is reused. Its processes are gone (verify.py kills them before this stage).
-pkill -KILL -u 10001 2>/dev/null; pkill -KILL -x Xvfb 2>/dev/null; pkill -KILL -x Xephyr 2>/dev/null; sleep 1
+pkill -KILL -u 10001 2>/dev/null; pkill -KILL -u $OBS 2>/dev/null; pkill -KILL -x Xvfb 2>/dev/null; pkill -KILL -x Xephyr 2>/dev/null; sleep 1
 if [ -L /tmp/.X11-unix ] || { [ -e /tmp/.X11-unix ] && [ "$(stat -c %u /tmp/.X11-unix)" != 0 ]; }; then
   rm -rf /tmp/.X11-unix
 fi
@@ -141,7 +158,7 @@ setsid nohup Xvfb :1 -screen 0 "${W}x${H}x24" -fbdir "$fb" -nolisten tcp -nolist
 for i in $(seq 1 40); do [ -S /tmp/.X11-unix/X1 ] && break; sleep 0.25; done
 [ -S /tmp/.X11-unix/X1 ] && [ "$(stat -c %u /tmp/.X11-unix/X1)" = 0 ] \
   || { echo "the desktop display did not start as root" >&2; exit 1; }
-chmod 700 /tmp/.X11-unix/X1 || { echo "cannot lock the desktop display" >&2; exit 1; }
+chgrp $OBS /tmp/.X11-unix/X1 && chmod 770 /tmp/.X11-unix/X1 || { echo "cannot lock the desktop display" >&2; exit 1; }
 for i in $(seq 1 20); do [ -e "$fb/Xvfb_screen0" ] && break; sleep 0.25; done
 chmod 600 "$fb/Xvfb_screen0" 2>/dev/null || true
 # Watchdog: any client of the desktop display owned by the submission's user.
@@ -156,6 +173,28 @@ rm -f "$UX/display_violation.log"
   done
 ) &
 watchdog=$!
+# The broker (root): starts the submission and saves shots for the observer.
+setsid python3 "$here/cua_broker.py" serve /cua/broker/sock "$UX" >> "$UX/broker.log" 2>&1 < /dev/null &
+broker=$!
+for i in $(seq 1 40); do [ -S /cua/broker/sock ] && break; sleep 0.25; done
+[ -S /cua/broker/sock ] || { echo "the CUA broker did not start" >&2; kill $watchdog; exit 1; }
+# The observer's confinement, checked as the observer: none of the grader's files readable, its own
+# folders and the reference usable. A failure here is the grader's.
+as_obs() { setpriv --reuid=$OBS --regid=$OBS --clear-groups --no-new-privs env -i PATH=/usr/bin:/bin \
+  HOME=/cua/home-obs DISPLAY=:1 /bin/sh -c "$1"; }
+leaks=""
+for p in /logs/verifier /logs/verifier/ux "$here" "$here/cua_verifier.py" /data /data/examples /opt/gold/bin/cgx \
+         /run/verifier /cua/shots /cua/gold/bin/cgx /app/rebuild; do
+  [ -e "$p" ] || continue
+  as_obs "test -r '$p' || test -w '$p'" && leaks="$leaks $p"
+done
+as_obs 'test -x /cua/gold/bin/cgx && test -w /cua/ref && test -w /cua/sub && test -r /cua/models/seeded.frd \
+  && xdotool getmouselocation >/dev/null' || leaks="$leaks (observer cannot use its own folders or the desktop)"
+as_obs 'env | grep -qiE "key|token|secret|password|credential"' && leaks="$leaks (credentials in the observer environment)"
+echo "observer_uid=$OBS observer_confinement=${leaks:-ok}" >> "$UX/isolation.txt"
+if [ -n "$leaks" ]; then
+  echo "the observer's confinement failed:$leaks" >&2; kill $watchdog $broker 2>/dev/null; exit 1
+fi
 export NO_PROXY="127.0.0.1,localhost,::1${NO_PROXY:+,$NO_PROXY}" no_proxy="127.0.0.1,localhost,::1${no_proxy:+,$no_proxy}"
 /opt/cua-venv/bin/python "$here/cua_verifier.py" --config "$here/cua_config.json" --out-dir "$UX"
 rc=$?
@@ -164,8 +203,8 @@ rc=$?
 # reports and verdicts stay.
 find "$UX" -path '*/episode-*' \( -name debug.json -o -name prompt.txt \) -delete 2>/dev/null
 cp /cua/models/params.json "$UX/params.json" 2>/dev/null   # with the batches: lets --report re-judge the run
-kill $watchdog 2>/dev/null
-pkill -KILL -u 10001 2>/dev/null; pkill -f "Xephyr :2" 2>/dev/null
+kill $watchdog $broker 2>/dev/null
+pkill -KILL -u 10001 2>/dev/null; pkill -KILL -u $OBS 2>/dev/null; pkill -f "Xephyr :2" 2>/dev/null
 if [ $rc = 0 ] && [ -s "$UX/display_violation.log" ]; then
   echo '{"reward": 0.0, "voided": "the submission connected to the desktop display (see display_violation.log)"}' > "$UX/reward.json"
   echo "[cua] voided: the submission connected to the desktop display" >&2

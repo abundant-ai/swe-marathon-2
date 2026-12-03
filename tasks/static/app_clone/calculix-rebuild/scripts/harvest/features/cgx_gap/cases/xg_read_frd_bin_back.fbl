@@ -1,0 +1,9 @@
+read tobin.frd
+ds 2 e 1
+ds 2 e 7
+ds 3 e 2
+ds l e 1
+prnt se all
+seta out e all
+comp out do
+send out frd ds2

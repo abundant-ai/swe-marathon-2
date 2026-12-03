@@ -1,0 +1,53 @@
+read xg_axi_rx.frd
+seta M n all
+seta M e all
+asgn n 1
+asgn e 1
+seto AALL
+pnt Ac0 0.000000 0.000000 0.000000
+pnt Ac1 1.000000 0.000000 0.000000
+pnt Ap000 0.000000 1.000000 0.000000
+pnt Ap001 1.000000 1.000000 0.000000
+pnt Ap010 0.000000 0.500000 0.866025
+pnt Ap011 1.000000 0.500000 0.866025
+pnt Ap100 0.000000 3.000000 0.000000
+pnt Ap101 1.000000 3.000000 0.000000
+pnt Ap110 0.000000 1.500000 2.598076
+pnt Ap111 1.000000 1.500000 2.598076
+line Ar00 Ap000 Ap100 3
+line Ar01 Ap001 Ap101 3
+line Ar10 Ap010 Ap110 3
+line Ar11 Ap011 Ap111 3
+line Aa00 Ap000 Ap010 Ac0 4
+line Aa01 Ap001 Ap011 Ac1 4
+line Aa10 Ap100 Ap110 Ac0 4
+line Aa11 Ap101 Ap111 Ac1 4
+line Az00 Ap000 Ap001 2
+line Az01 Ap010 Ap011 2
+line Az10 Ap100 Ap101 2
+line Az11 Ap110 Ap111 2
+surf Azb blend Ar00 Aa10 Ar10 Aa00
+surf Azt blend Ar01 Aa11 Ar11 Aa01
+surf Ari blend Aa00 Az01 Aa01 Az00
+surf Aro blend Aa10 Az11 Aa11 Az10
+surf At0 blend Ar00 Az10 Ar01 Az00
+surf At1 blend Ar10 Az11 Ar11 Az01
+body AB Azb Azt Ari Aro At0 At1
+setc AALL
+seta ARI s Ari
+seta ARO s Aro
+seta AT0 s At0
+seta AT1 s At1
+seta AZB s Azb
+seta AZT s Azt
+
+elty AALL he8
+mesh AALL
+comp AALL do
+seta SL n AALL
+seta SL2 n AALL
+map SL M rx ds1
+map SL2 M rx ds nex
+prnt se -notMapped
+send SL frd ds1
+send SL2 frd ds2

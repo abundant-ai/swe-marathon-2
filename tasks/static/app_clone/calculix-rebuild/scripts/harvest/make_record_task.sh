@@ -17,7 +17,7 @@ cat >> "$out/environment/Dockerfile" <<'DOCKER'
 RUN apt-get update && apt-get install -y --no-install-recommends liblapack-dev libblas-dev \
     && rm -rf /var/lib/apt/lists/* && mkdir -p /out
 DOCKER
-cp "$task/solution/calculix-src.tar.xz" "$out/solution/"
+cp "$task/solution/upstream-sources.tar.xz" "$task/solution/rebuild/compile.sh" "$out/solution/"
 [ $# -ge 2 ] && cp "$2" "$out/solution/prior_records.jsonl"
 # harvest scripts and feature decks, without coverage traces, run outputs and caches
 rsync -a --exclude '__pycache__' --exclude '*trace*.json*' --exclude 'cov_mine*' --exclude '.mine_trace*' \
@@ -31,7 +31,7 @@ here=$(cd "$(dirname "$0")" && pwd); H=$here/harvest
 N=$(python3 -c 'import os; print(len(os.sched_getaffinity(0)))')   # not nproc: it honours OMP_NUM_THREADS
 { ccx -v; uname -m; echo "workers $N"; date -u; } > /out/version.txt 2>&1
 # Alternative build: CalculiX's own source, -O3 -march=native -ffp-contract=fast, Debian LAPACK.
-mkdir -p /tmp/alt && tar -xJf "$here/calculix-src.tar.xz" -C /tmp/alt
+mkdir -p /tmp/alt/rebuild && tar -xJf "$here/upstream-sources.tar.xz" -C /tmp/alt/rebuild && cp "$here/compile.sh" /tmp/alt/rebuild/
 sed -i 's/-O2 -I/-O3 -march=native -ffp-contract=fast -I/; s/FFLAGS="-w -O2/FFLAGS="-w -O3 -march=native -ffp-contract=fast/' /tmp/alt/rebuild/compile.sh
 ( cd /tmp/alt/rebuild && bash compile.sh ) > /out/alt_build.log 2>&1
 ls -l /tmp/alt/rebuild/bin >> /out/alt_build.log

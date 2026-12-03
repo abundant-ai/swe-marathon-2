@@ -3,16 +3,23 @@
 
 Rules (all after normalize.masked):
   .frd   Record structure must match line for line. Node coordinates (block 2C) and result
-         values (each -4 ... -3 dataset block) must be within TOL of the block's largest
-         absolute value; node, element and connectivity numbers, record codes and texts exact;
-         numbers inside header records (e.g. 100CL step value) within TOL relative to themselves.
-  text   (.dat, .sta, .cvg, cgx files and terminal, anything else that is text) Blocks are
-         separated by blank lines (upstream datcheck.pl). Same number of lines and tokens; words
-         and integers exact; real numbers within TOL of the block's largest absolute real.
-  stdout of ccx  only the message lines (containing ERROR, WARNING, or "*INFO"), in order, compared
-         as text lines.
-  binary files are not compared (they only need to work with the candidate's own programs).
-TOL is upstream's 0.1 %.
+         values (each -4 ... -3 dataset block) must be within TOL of their column's largest
+         absolute value in the block (a component's own scale), plus FLOOR of the block's largest
+         value (round-off of components that are zero in exact arithmetic); node, element and
+         connectivity numbers, record codes and texts exact; numbers inside header records (e.g.
+         100CL step value) within TOL relative to themselves. Binary .frd files (format flags 2
+         and 3) are decoded record by record into the same form and compared the same way.
+  text   (.dat, cgx files and terminal, anything else that is text) Blocks are separated by
+         blank lines (upstream datcheck.pl). Same number of lines and tokens, each token in the
+         same place on its line (its first or last column as in the gold: the layout); words and
+         integers exact; real numbers within TOL of the largest absolute real in the same token
+         position of the block (the column), plus FLOOR of the block's largest absolute real.
+  stdout of ccx  the message blocks: each line containing ERROR, WARNING or "*INFO" with the
+         lines that continue it (up to the next blank line or message, at most 12), in order,
+         compared as stripped lines.
+  other binary files are not compared (restart and .eig files only need to work with the
+         candidate's own programs).
+TOL is upstream's 0.1 %; FLOOR is 1e-4.
 
     compare.py <gold_file> <cand_file> [--kind frd|text|ccx-stdout]   (prints ok / the first difference)
 """
@@ -23,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from normalize import masked  # noqa: E402
 
 TOL = 1e-3
+FLOOR = 1e-4   # of the block's largest value: the allowance of components that are zero but for round-off
 ZERO = 1e-10   # a block whose largest |value| is at most this is numerical zero (upstream's rule)
 REAL = re.compile(r"^[-+]?(\d+\.\d*|\.\d+|\d+)([eEdD][-+]?\d+)?$")
 INT = re.compile(r"^[-+]?\d+$")
@@ -32,12 +40,56 @@ def is_binary(b: bytes) -> bool:
     return b"\0" in b[:65536]
 
 
+def gradable_binary(name: str, b: bytes) -> bool:
+    """A binary output that is compared: an .frd file that decodes."""
+    if not name.endswith(".frd"):
+        return False
+    try:
+        frd_binary_to_text(b)
+        return True
+    except FrdError:
+        return False
+
+
 def kind_of(name: str) -> str:
     if name == "stdout":
         return "ccx-stdout"
     if name.endswith(".frd"):
         return "frd"
     return "text"
+
+
+# Run outputs besides files: "stdout" and "stderr" of the case's last program run, and for each
+# earlier run (the index of its step in the case's "steps") "stdout@<k>", "stderr@<k>", "rc@<k>".
+STREAMS = ("stdout", "stderr")
+
+
+def is_stream(name: str) -> bool:
+    return name.split("@")[0] in STREAMS or name.startswith("rc@")
+
+
+def step_of(name: str, case: dict):
+    steps = case.get("steps", [{"job": case.get("id")}])
+    if "@" in name:
+        k = int(name.split("@")[1])
+        return steps[k] if 0 <= k < len(steps) else {}
+    runs = [s for s in steps if "copy" not in s]
+    return runs[-1] if runs else {}
+
+
+def output_kind(name: str, case: dict) -> str:
+    """How an output is compared: the graded case's "kinds" first, then the stream rules (a cgx
+    run's terminal output and command-line cases graded whole are text, ccx's output is graded on
+    its message blocks), then kind_of(name)."""
+    k = case.get("kinds", {}).get(name)
+    if k:
+        return k
+    if name.startswith("rc@"):
+        return "text"
+    if name.split("@")[0] in STREAMS:
+        st = step_of(name, case)
+        return "text" if ("cgx" in st or case.get("stdout_kind") == "text") else "ccx-stdout"
+    return kind_of(name)
 
 
 # ------------------------------------------------------------------ text
@@ -108,16 +160,33 @@ def _rows(lines, s, e):
     return rows
 
 
-def _close(a, b, scale):
-    """Within TOL of the block's scale; blocks of numerical zero (scale <= ZERO) only need
-    values of at most ZERO."""
+def _close(a, b, scale, block=None):
+    """Within TOL of the column's scale plus FLOOR of the block's (when given); blocks of
+    numerical zero (scale <= ZERO) only need values of at most ZERO."""
     if a != a:                      # NaN in the gold: the candidate must have NaN there too
         return b != b
     if scale != scale:              # a block containing NaN: compare the other values exactly-ish
         scale = abs(a)
+    if block is not None and block == block:
+        allow = TOL * scale + FLOOR * block
+        if block <= ZERO:
+            return abs(b) <= ZERO or a == b
+        return abs(a - b) <= allow or a == b
     if scale <= ZERO:
         return abs(b) <= ZERO or a == b
     return abs(a - b) <= TOL * scale or a == b
+
+
+def _spans(line):
+    return [(m.start(), m.end()) for m in re.finditer(r"\S+", line)]
+
+
+def _layout(i, a, b):
+    """Each token of the candidate's line starts or ends in the column the gold's does."""
+    for (s1, e1), (s2, e2) in zip(_spans(a), _spans(b)):
+        if s1 != s2 and e1 != e2:
+            return f"line {i + 1}: '{b[s2:e2]}' at columns {s2 + 1}-{e2}, gold '{a[s1:e1]}' at {s1 + 1}-{e1}"
+    return None
 
 
 def _modal_table(g, c, s, e, kind, clusters):
@@ -187,6 +256,9 @@ def compare_text(gold: bytes, cand: bytes):
                 tg, tc = _tokens(g[i]), _tokens(c[i])
                 if len(tg) != len(tc):
                     return False, f"line {i + 1}: token count differs"
+                bad = _layout(i, g[i], c[i])
+                if bad:
+                    return False, bad
                 if i in rows:
                     if tg[0] != tc[0]:
                         return False, f"line {i + 1}: mode {tc[0]} != gold {tg[0]}"
@@ -203,19 +275,27 @@ def compare_text(gold: bytes, cand: bytes):
             pass  # column headers between a section title and its rows
         else:
             section = None
-        xmax = max((abs(_to_float(t)) for l in g[s:e] for t in _tokens(l) if _is_real(t)), default=0.0)
+        xmax, col = 0.0, {}
+        for l in g[s:e]:
+            for k, t in enumerate(_tokens(l)):
+                if _is_real(t):
+                    v = abs(_to_float(t))
+                    xmax = max(xmax, v); col[k] = max(col.get(k, 0.0), v)
         for i in range(s, e):
             tg, tc = _tokens(g[i]), _tokens(c[i])
             if len(tg) != len(tc):
                 return False, f"line {i + 1}: {len(tc)} tokens != {len(tg)}"
-            for a, b in zip(tg, tc):
+            for k, (a, b) in enumerate(zip(tg, tc)):
                 if _is_real(a):
                     if not REAL.match(b):
                         return False, f"line {i + 1}: '{b}' is not a number (gold '{a}')"
-                    if not _close(_to_float(a), _to_float(b), xmax):
-                        return False, f"line {i + 1}: {b} vs gold {a} (block max {xmax:.4g})"
+                    if not _close(_to_float(a), _to_float(b), col[k], xmax):
+                        return False, f"line {i + 1}: {b} vs gold {a} (column max {col[k]:.4g}, block max {xmax:.4g})"
                 elif a != b:
                     return False, f"line {i + 1}: '{b}' != gold '{a}'"
+            bad = _layout(i, g[i], c[i])
+            if bad:
+                return False, bad
     return True, "ok"
 
 
@@ -299,7 +379,8 @@ def compare_frd(gold: bytes, cand: bytes):
         if a.startswith("    2C") or a.startswith(" -4"):
             name = a.split()[1] if a.startswith(" -4") else "NODES"
             cur = {"name": name, "modal": a.startswith(" -4") and ctx["modal"], "mode": ctx["mode"],
-                   "freq": ctx["freq"], "g": [], "c": [], "line": i}
+                   "freq": ctx["freq"], "g": [], "c": [], "k": [], "line": i}
+            col = 0
             blocks.append(cur); mode = "real"
         elif a.startswith("    3C"):
             mode = "exact"
@@ -316,6 +397,9 @@ def compare_frd(gold: bytes, cand: bytes):
                 cur["g"] += [float(x) for x in fa]; cur["c"] += [float(y) for y in fb]
             except ValueError:
                 return False, f"line {i + 1}: unreadable value"
+            if a.startswith(" -1"):
+                col = 0
+            cur["k"] += range(col, col + len(fa)); col += len(fa)
             continue
         ta, tb = a.split(), b.split()
         if len(ta) != len(tb):
@@ -326,6 +410,9 @@ def compare_frd(gold: bytes, cand: bytes):
                     return False, f"line {i + 1}: {y} vs gold {x}"
             elif x != y:
                 return False, f"line {i + 1}: '{b.strip()}' != gold '{a.strip()}'"
+        bad = _layout(i, a, b)
+        if bad:
+            return False, bad
     # non-modal blocks: values within TOL of the block's largest value
     modal = {}
     for blk in blocks:
@@ -333,9 +420,14 @@ def compare_frd(gold: bytes, cand: bytes):
         if blk["modal"]:
             modal.setdefault(blk["name"], []).append(blk)
             continue
-        for x, y in zip(blk["g"], blk["c"]):
-            if not _close(x, y, xmax):
-                return False, f"block {blk['name']} at line {blk['line'] + 1}: {y:.6g} vs gold {x:.6g} (max {xmax:.4g})"
+        cmax = {}
+        for k, v in zip(blk["k"], blk["g"]):
+            if v == v:
+                cmax[k] = max(cmax.get(k, 0.0), abs(v))
+        for k, x, y in zip(blk["k"], blk["g"], blk["c"]):
+            if not _close(x, y, cmax.get(k, xmax), xmax):
+                return False, (f"block {blk['name']} at line {blk['line'] + 1}: {y:.6g} vs gold {x:.6g} "
+                               f"(component {k + 1} max {cmax.get(k, 0.0):.4g}, block max {xmax:.4g})")
     # modal blocks: per mode up to sign; modes with equal frequencies as subspaces
     for name, bl in modal.items():
         groups, prev = [], None
@@ -363,24 +455,146 @@ def compare_frd(gold: bytes, cand: bytes):
 # ------------------------------------------------------------------ ccx stdout
 
 MSG = re.compile(r"ERROR|WARNING|\*INFO")
+MSG_LINES = 12   # a message and the lines that continue it, at most
+
+
+def _messages(text: bytes):
+    """Message blocks: a line with ERROR, WARNING or *INFO and the non-blank lines after it that
+    continue it (up to a blank line or the next message), as stripped lines."""
+    out, cur = [], None
+    for l in masked(text).decode("latin-1").splitlines():
+        if MSG.search(l):
+            cur = [l.strip()]
+            out.append(cur)
+        elif cur is not None and l.strip() and len(cur) < MSG_LINES:
+            cur.append(l.strip())
+        else:
+            cur = None
+    return out
 
 
 def compare_ccx_stdout(gold: bytes, cand: bytes):
-    g = [l.strip() for l in masked(gold).decode("latin-1").splitlines() if MSG.search(l)]
-    c = [l.strip() for l in masked(cand).decode("latin-1").splitlines() if MSG.search(l)]
-    if g != c:
-        for i, (a, b) in enumerate(zip(g, c)):
-            if a != b:
-                return False, f"message {i + 1}: '{b}' != gold '{a}'"
+    g, c = _messages(gold), _messages(cand)
+    for i, (a, b) in enumerate(zip(g, c)):
+        for k in range(max(len(a), len(b))):
+            x = a[k] if k < len(a) else "(nothing)"
+            y = b[k] if k < len(b) else "(nothing)"
+            if x != y:
+                return False, f"message {i + 1}, line {k + 1}: '{y}' != gold '{x}'"
+    if len(g) != len(c):
         return False, f"{len(c)} messages != {len(g)}"
     return True, "ok"
+
+
+# ------------------------------------------------------------------ binary frd
+
+_NPE = {1: 8, 2: 6, 3: 4, 4: 20, 5: 15, 6: 10, 7: 3, 8: 6, 9: 4, 10: 8, 11: 2, 12: 3}
+
+
+class FrdError(ValueError):
+    pass
+
+
+def frd_binary_to_text(data: bytes) -> bytes:
+    """Decode an .frd file with binary blocks (format flag 2 or 3 in columns 74-75 of a 2C, 3C or
+    100C record, as ccx and cgx write them) into the text form compare_frd reads: the records as
+    written, each binary node, element or result record as a -1 (and -2) line, and -3 after each
+    block. Raises FrdError when the file does not decode."""
+    import struct
+    out, pos, n = [], 0, len(data)
+
+    def line():
+        nonlocal pos
+        e = data.find(b"\n", pos)
+        if e < 0:
+            e = n
+        if e - pos > 4096:
+            raise FrdError(f"record at byte {pos} is not a text line")
+        l = data[pos:e].decode("latin-1").rstrip("\r")
+        pos = e + 1
+        return l
+
+    def take(fmt):
+        nonlocal pos
+        k = struct.calcsize(fmt)
+        if pos + k > n:
+            raise FrdError("file ends inside a binary block")
+        v = struct.unpack_from(fmt, data, pos)
+        pos += k
+        return v
+
+    def flag(l):
+        f = l[73:75].strip()
+        return int(f) if f.lstrip("-").isdigit() else 0
+
+    def count(l):
+        f = l[24:36].strip()
+        if not f.isdigit():
+            raise FrdError(f"no record count in '{l.strip()}'")
+        return int(f)
+
+    def vals(nr, v):
+        return f" -1{nr:10d}" + "".join(f"{x:12.5E}" for x in v)
+
+    while pos < n:
+        l = line()
+        out.append(l)
+        head = l[:6]
+        if head == "    2C" and flag(l) >= 2:
+            f = "<i3f" if flag(l) == 2 else "<i3d"
+            for _ in range(count(l)):
+                r = take(f)
+                out.append(vals(r[0], r[1:]))
+            out.append(" -3")
+        elif head == "    3C" and flag(l) == 2:
+            for _ in range(count(l)):
+                nr, typ, grp, mat = take("<4i")
+                if typ not in _NPE:
+                    raise FrdError(f"element {nr}: unknown type {typ}")
+                nodes = take(f"<{_NPE[typ]}i")
+                out.append(f" -1{nr:10d}{typ:5d}{grp:5d}{mat:5d}")
+                for k in range(0, len(nodes), 10):
+                    out.append(" -2" + "".join(f"{x:10d}" for x in nodes[k:k + 10]))
+            out.append(" -3")
+        elif head == "  100C" and flag(l) >= 2:
+            fl, nodes, ncomp, exist = flag(l), count(l), None, []
+            while True:   # the -4 record and its -5 component records, then the values
+                r = line()
+                out.append(r)
+                if r.startswith(" -4"):
+                    t = r.split()
+                    if len(t) < 3 or not t[2].isdigit():
+                        raise FrdError(f"bad -4 record '{r.strip()}'")
+                    ncomp = int(t[2])
+                elif r.startswith(" -5"):
+                    exist.append(r[33:38].strip())
+                elif not r.startswith(" -6"):
+                    raise FrdError(f"unexpected record '{r.strip()}' in a binary result header")
+                if ncomp is not None and len(exist) == ncomp:
+                    break
+            k = sum(1 for e in exist if e != "1") if fl == 2 else ncomp
+            f = f"<i{k}f" if fl == 2 else f"<i{k}d"
+            for _ in range(nodes):
+                r = take(f)
+                out.append(vals(r[0], r[1:]))
+            out.append(" -3")
+    return ("\n".join(out) + "\n").encode("latin-1")
 
 
 def compare(name: str, gold: bytes, cand: bytes, kind: str = None):
     """-> (ok, detail). Binary files compare as ok (not graded)."""
     kind = kind or kind_of(name)
     if is_binary(gold):
-        return True, "binary (not graded)"
+        if kind != "frd":
+            return True, "binary (not graded)"
+        try:
+            gold = frd_binary_to_text(gold)
+        except FrdError:
+            return True, "binary (not graded: the gold's file does not decode)"
+        try:
+            cand = frd_binary_to_text(cand) if is_binary(cand) else cand
+        except FrdError as e:
+            return False, f"binary .frd does not decode: {e}"
     if kind == "frd":
         return compare_frd(gold, cand)
     if kind == "ccx-stdout":

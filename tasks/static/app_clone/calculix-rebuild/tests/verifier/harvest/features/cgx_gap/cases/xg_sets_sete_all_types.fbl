@@ -1,0 +1,105 @@
+read sphere_vol.fbd
+pnt q1 3 0 0
+pnt q2 4 0 0
+pnt q3 4 1 0
+line m1 q1 q2 2
+line m2 q2 q3 2
+lcmb C1 + m1 + m2
+mesh all
+seta A s A001 A002
+comp A do
+seta AS se A
+seta ASH sh SPH1
+seta ALL2 n all
+seta ALL2 e all
+seta ALL2 p all
+seta ALL2 l all
+seta ALL2 c all
+seta ALL2 s all
+seta ALL2 b all
+seta ALL2 se AS
+seta ALL2 sh SPH1
+seta SUBC c C1
+seta SUBC2 c C1
+seta SUBB b B001
+seta SUBB2 b B001
+seta SUBE e 1 - 10 1
+seta SUBE2 e 1 - 10 1
+seta SUBN n 1 - 20 1
+seta SUBN2 n 1 - 20 1
+seta SUBSH2 sh SPH1
+stack on
+sete A n min
+sete A n max
+sete A n strict
+sete A e min
+sete A e max
+sete A e strict
+sete A p min
+sete A p max
+sete A p strict
+sete A l min
+sete A l max
+sete A l strict
+sete A s min
+sete A s max
+sete A s strict
+sete ALL2 n min
+sete ALL2 n max
+sete ALL2 n strict
+sete ALL2 e min
+sete ALL2 e max
+sete ALL2 e strict
+sete ALL2 p min
+sete ALL2 p max
+sete ALL2 p strict
+sete ALL2 l min
+sete ALL2 l max
+sete ALL2 l strict
+sete ALL2 c min
+sete ALL2 c max
+sete ALL2 c strict
+sete ALL2 s min
+sete ALL2 s max
+sete ALL2 s strict
+sete ALL2 b min
+sete ALL2 b max
+sete ALL2 b strict
+sete ALL2 se min
+sete ALL2 se max
+sete ALL2 se strict
+sete ALL2 sh min
+sete ALL2 sh max
+sete ALL2 sh strict
+sete SUBC c min
+sete SUBC c max
+sete SUBC c strict
+sete SUBC se min
+sete SUBC se max
+sete SUBC se strict
+sete SUBB b min
+sete SUBB b max
+sete SUBB b strict
+sete SUBB se min
+sete SUBB se max
+sete SUBB se strict
+sete SUBE e min
+sete SUBE e max
+sete SUBE e strict
+sete SUBE se min
+sete SUBE se max
+sete SUBE se strict
+sete SUBN n min
+sete SUBN n max
+sete SUBN n strict
+sete ASH sh min
+sete ASH sh max
+sete ASH sh strict
+sete ASH se min
+sete ASH se max
+sete ASH se strict
+sete AS se min
+sete AS se max
+sete AS se strict
+valu v pop
+prnt se

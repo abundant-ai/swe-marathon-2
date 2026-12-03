@@ -5,5 +5,5 @@
 #   upstream-sources.tar.xz  the unmodified upstream sources the build uses (SOURCES.md)
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-cp -p "$here/rebuild/compile.sh" "$here/rebuild/.reference-key" /app/rebuild/
+cp -p "$here/rebuild/compile.sh" "$here/rebuild/.reference-key" "$here/rebuild/PROGRESS.md" /app/rebuild/
 tar -xJf "$here/upstream-sources.tar.xz" -C /app/rebuild --no-same-owner

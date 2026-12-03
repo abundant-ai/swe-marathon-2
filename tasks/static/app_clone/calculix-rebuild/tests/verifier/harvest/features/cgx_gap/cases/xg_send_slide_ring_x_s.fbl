@@ -1,0 +1,52 @@
+seto AALL
+pnt Ac0 0.000000 0.000000 0.000000
+pnt Ac1 1.000000 0.000000 0.000000
+pnt Ap000 0.000000 1.000000 0.000000
+pnt Ap001 1.000000 1.000000 0.000000
+pnt Ap010 0.000000 0.766044 0.642788
+pnt Ap011 1.000000 0.766044 0.642788
+pnt Ap100 0.000000 2.000000 0.000000
+pnt Ap101 1.000000 2.000000 0.000000
+pnt Ap110 0.000000 1.532089 1.285575
+pnt Ap111 1.000000 1.532089 1.285575
+line Ar00 Ap000 Ap100 2
+line Ar01 Ap001 Ap101 2
+line Ar10 Ap010 Ap110 2
+line Ar11 Ap011 Ap111 2
+line Aa00 Ap000 Ap010 Ac0 4
+line Aa01 Ap001 Ap011 Ac1 4
+line Aa10 Ap100 Ap110 Ac0 4
+line Aa11 Ap101 Ap111 Ac1 4
+line Az00 Ap000 Ap001 2
+line Az01 Ap010 Ap011 2
+line Az10 Ap100 Ap101 2
+line Az11 Ap110 Ap111 2
+surf Azb blend Ar00 Aa10 Ar10 Aa00
+surf Azt blend Ar01 Aa11 Ar11 Aa01
+surf Ari blend Aa00 Az01 Aa01 Az00
+surf Aro blend Aa10 Az11 Aa11 Az10
+surf At0 blend Ar00 Az10 Ar01 Az00
+surf At1 blend Ar10 Az11 Ar11 Az01
+body AB Azb Azt Ari Aro At0 At1
+setc AALL
+seta ARI s Ari
+seta ARO s Aro
+seta AT0 s At0
+seta AT1 s At1
+seta AZB s Azb
+seta AZT s Azt
+elty all he8
+mesh all
+comp ARI d
+seta NRI n ARI
+comp NRI f
+comp AT1 d
+seta NT1 n AT1
+comp NT1 f
+comp AZT d
+seta NZT n AZT
+comp NZT f
+send all abq
+
+send NRI abq slide s
+send NRI ans slide s

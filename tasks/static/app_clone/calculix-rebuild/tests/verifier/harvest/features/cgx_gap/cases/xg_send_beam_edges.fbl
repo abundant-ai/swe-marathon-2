@@ -1,0 +1,10 @@
+read plate.fbd
+elty all be2
+mesh all
+send all stl
+send all abq
+send all ans
+send all nas
+send all frd
+seta BM e all
+send BM pat names

@@ -1,0 +1,55 @@
+nurs S1 DEFINE COMPACT 1 1 2 2 4 4
+nurs S1 CONTROL 1 1 0 0 0 1.
+nurs S1 CONTROL 1 2 0 2 0 1.
+nurs S1 CONTROL 2 1 2 0 0 1.
+nurs S1 CONTROL 2 2 2 2 0 1.
+nurs S1 KNOT U 1 0.
+nurs S1 KNOT U 2 0.
+nurs S1 KNOT U 3 1.
+nurs S1 KNOT U 4 1.
+nurs S1 KNOT V 1 0.
+nurs S1 KNOT V 2 0.
+nurs S1 KNOT V 3 1.
+nurs S1 KNOT V 4 1.
+nurs S1 END
+prnt S S1
+nurs S1 DEFINE COMPACT 2 1 3 2 6 4
+nurs S1 CONTROL 1 1 0 0 0 1.
+nurs S1 CONTROL 1 2 0 2 0 1.
+nurs S1 CONTROL 2 1 1 0 0.5 1.
+nurs S1 CONTROL 2 2 1 2 0.5 1.
+nurs S1 CONTROL 3 1 2 0 0 1.
+nurs S1 CONTROL 3 2 2 2 0 1.
+nurs S1 KNOT U 1 0.
+nurs S1 KNOT U 2 0.
+nurs S1 KNOT U 3 0.
+nurs S1 KNOT U 4 1.
+nurs S1 KNOT U 5 1.
+nurs S1 KNOT U 6 1.
+nurs S1 KNOT V 1 0.
+nurs S1 KNOT V 2 0.
+nurs S1 KNOT V 3 1.
+nurs S1 KNOT V 4 1.
+nurs S1 END
+prnt S S1
+pnt e1 0.2 0.2 0.1
+pnt e2 1.8 0.2 0.1
+pnt e3 1.8 1.8 0.1
+pnt e4 0.2 1.8 0.1
+line g1 e1 e2 4
+line g2 e2 e3 4
+line g3 e3 e4 4
+line g4 e4 e1 4
+gsur SN + S1 + g1 + g2 + g3 + g4
+seta SSN s SN
+elty SSN qu4
+mesh SSN
+prnt in
+send all abq
+del mesh
+elty SSN tr3u
+mesh SSN
+prnt in
+seta fs n all
+comp fs f
+area fs

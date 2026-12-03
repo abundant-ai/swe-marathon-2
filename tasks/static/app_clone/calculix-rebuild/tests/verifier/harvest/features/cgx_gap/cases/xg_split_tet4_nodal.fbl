@@ -1,0 +1,15 @@
+read xg_geo_tet4.inp
+pnt a1 1 0 0
+pnt a2 1 1 0
+pnt a3 1 0 1
+shpe HP pln a1 a2 a3
+seta tets e TETS
+split tets HP
+prnt se
+volu tsplit
+volu +etop
+volu +ebot
+seta fall n all
+comp fall f
+area fall
+send all abq

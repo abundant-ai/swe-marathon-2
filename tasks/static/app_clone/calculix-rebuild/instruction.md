@@ -37,8 +37,9 @@ displays them as fringe plots, deformed shapes, animations and graphs.
 
 Everything the installed CalculiX does:
 
-- `ccx`'s command line (`ccx -i <job>`, `ccx <job>`, `-v`), with the same output and exit codes,
-  including for decks that fail.
+- `ccx`'s command line (`ccx -i <job>`, `ccx <job>`, `-v`), with the same output on the same
+  stream (standard output or standard error) and the same exit codes, including for decks that
+  fail.
 - The input language: every keyword in the `ccx` manual with every parameter and data line,
   `*INCLUDE`, comments and continuation lines, and the warnings and errors `ccx` prints for bad
   input, worded as `ccx` words them.
@@ -56,10 +57,11 @@ Everything the installed CalculiX does:
   submodels, crack propagation, mesh refinement, model change and restarts.
 - Files written: `.dat` and `.frd` with every output request and option, and the other files
   `ccx` writes for the user (`.mtx`, view-factor, submodel and refined-mesh files, ...), with the
-  same layout, numbers and precision. Binary files (restart, `.eig`) only need to work with your
-  own `ccx`; the status and convergence logs (`.sta`, `.cvg`, and the CFD solver's `.fcv`), whose
-  iteration counts and residuals depend on your solvers, and the linear solver's own log files are
-  yours to write or not.
+  same layout, numbers and precision, in text or binary form as requested. Restart and `.eig`
+  files only need to work with your own `ccx`; the status and convergence logs (`.sta`, `.cvg`,
+  and the CFD solver's `.fcv`), whose iteration counts and residuals depend on your solvers, are
+  yours to write or not, and so is a linear solver log named `spooles.out`. Write no other files
+  that the installed program does not write.
 - `cgx`: its command line options and modes (`-a`, `-b`, `-bg`, `-c`, `-foam`, `-ng`, `-step`,
   `-stl`), every command in the `cgx` manual with its options (geometry, meshing with every
   element type except tetrahedra, sets, the stack, loops and conditions,
@@ -99,13 +101,17 @@ not survive the copy, so do not rely on them.
 Your programs will run where CalculiX is not installed, with one thread (`OMP_NUM_THREADS=1`), as
 a user that cannot write to `/app/rebuild`, with `HOME` set to a new directory and, for the GUI,
 `DISPLAY` set to an X server. Everything they need at run time must be in `/app/rebuild`.
-They should run about as fast as the installed programs; each run is stopped after 120 seconds.
+They should run about as fast as the installed programs; each run is stopped after 120 seconds,
+and no file a run writes may exceed 256 MiB. No file in `/app/rebuild` may exceed 1 GiB after
+`compile.sh` has run.
 
 Write highly modular code: the input parser, the element and material library, the procedures,
 the linear algebra, the result writers, and in `cgx` the command interpreter, the mesher, the
 readers and writers, the renderer and the GUI as separate parts with clear interfaces. You choose
-the languages, structure and names.
+the languages, structure and names. The structure is not scored; whoever continues the work
+depends on it.
 
 Keep `/app/rebuild/PROGRESS.md` up to date for whoever continues the work: which keywords,
 elements, procedures, commands and GUI features work, how you checked them against the installed
-CalculiX, and what remains.
+CalculiX, and what remains. A missing `PROGRESS.md`, or one that does not cover these three
+points, costs 5 % of the score.

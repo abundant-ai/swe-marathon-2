@@ -1,0 +1,52 @@
+seto SALL
+pnt Sc0 0.000000 0.000000 0.000000
+pnt Sc1 0.000000 0.000000 1.000000
+pnt Sp000 1.000000 0.000000 0.000000
+pnt Sp001 1.000000 0.000000 1.000000
+pnt Sp010 0.866025 0.500000 0.000000
+pnt Sp011 0.866025 0.500000 1.000000
+pnt Sp100 2.000000 0.000000 0.000000
+pnt Sp101 2.000000 0.000000 1.000000
+pnt Sp110 1.732051 1.000000 0.000000
+pnt Sp111 1.732051 1.000000 1.000000
+line Sr00 Sp000 Sp100 2
+line Sr01 Sp001 Sp101 2
+line Sr10 Sp010 Sp110 2
+line Sr11 Sp011 Sp111 2
+line Sa00 Sp000 Sp010 Sc0 3
+line Sa01 Sp001 Sp011 Sc1 3
+line Sa10 Sp100 Sp110 Sc0 3
+line Sa11 Sp101 Sp111 Sc1 3
+line Sz00 Sp000 Sp001 2
+line Sz01 Sp010 Sp011 2
+line Sz10 Sp100 Sp101 2
+line Sz11 Sp110 Sp111 2
+surf Szb blend Sr00 Sa10 Sr10 Sa00
+surf Szt blend Sr01 Sa11 Sr11 Sa01
+surf Sri blend Sa00 Sz01 Sa01 Sz00
+surf Sro blend Sa10 Sz11 Sa11 Sz10
+surf St0 blend Sr00 Sz10 Sr01 Sz00
+surf St1 blend Sr10 Sz11 Sr11 Sz01
+body SB Szb Szt Sri Sro St0 St1
+setc SALL
+seta SRI s Sri
+seta SRO s Sro
+seta ST0 s St0
+seta ST1 s St1
+seta SZB s Szb
+seta SZT s Szt
+elty all he20
+mesh all
+comp ST0 d
+seta DEP n ST0
+comp DEP f
+comp ST1 d
+seta IND n ST1
+comp IND f
+
+msg on
+send DEP IND abq cycmpc rz12 c
+send DEP IND abq cycmpcf rz12 c
+msg off
+send DEP IND abq cycmpcf tz12 u
+send all abq

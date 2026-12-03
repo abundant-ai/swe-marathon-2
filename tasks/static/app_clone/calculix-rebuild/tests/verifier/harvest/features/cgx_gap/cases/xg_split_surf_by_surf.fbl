@@ -1,0 +1,61 @@
+pnt P000 0 0 0
+pnt P010 0 1 0
+line L1 P000 P010 2
+pnt P110 1 1 0
+line L2 P010 P110 2
+pnt P100 1 0 0
+line L3 P100 P110 2
+line L4 P000 P100 2
+gsur S1 + BLEND + L1 + L2 - L3 - L4
+pnt P001 0 0 1
+pnt P101 1 0 1
+line L5 P001 P101 2
+pnt P111 1 1 1
+line L6 P101 P111 2
+pnt P011 0 1 1
+line L7 P011 P111 2
+line L8 P001 P011 2
+gsur S2 + BLEND + L5 + L6 - L7 - L8
+line L9 P100 P101 2
+line L10 P000 P001 2
+gsur S3 + BLEND + L4 + L9 - L5 - L10
+line L11 P110 P111 2
+gsur S4 + BLEND + L3 + L11 - L6 - L9
+line L12 P010 P011 2
+gsur S5 + BLEND - L2 + L12 + L7 - L11
+gsur S6 + BLEND - L1 + L10 + L8 - L12
+gbod B1 NORM + S1 + S2 + S3 + S4 + S5 + S6
+pnt P210 2 1 0
+line L13 P110 P210 2
+pnt P200 2 0 0
+line L14 P200 P210 2
+line L15 P100 P200 2
+gsur S7 + BLEND + L3 + L13 - L14 - L15
+pnt P201 2 0 1
+line L16 P101 P201 2
+pnt P211 2 1 1
+line L17 P201 P211 2
+line L18 P111 P211 2
+gsur S8 + BLEND + L16 + L17 - L18 - L6
+line L19 P200 P201 2
+gsur S9 + BLEND + L15 + L19 - L16 - L9
+line L20 P210 P211 2
+gsur S10 + BLEND + L14 + L20 - L17 - L19
+gsur S11 + BLEND - L13 + L11 + L18 - L20
+gbod B2 NORM + S7 + S8 + S9 + S10 + S11 + S4
+pnt q1 0.5 -0.5 -0.5
+pnt q2 1.5 -0.5 -0.5
+pnt q3 1.5 1.5 1.5
+pnt q4 0.5 1.5 1.5
+line n1 q1 q2 2
+line n2 q2 q3 2
+line n3 q3 q4 2
+line n4 q4 q1 2
+gsur KN + BLEND + n1 + n2 + n3 + n4
+seta knife s KN
+seta sf s S1 S2 S3 S4
+split sf knife
+prnt s
+prnt l
+prnt se
+send all fbd

@@ -7,8 +7,11 @@
 - Each case runs at the same fixed path (/work/<id>): first the gold (as root, from a directory
   only root can read), then the candidate (as --uid, with a clean environment). cgx writes input
   paths into some outputs, so the path must be the same for both.
-- A case passes when the candidate's exit code equals the gold's and every graded output (listed
-  in graded.jsonl, chosen by the dataset's stability filter) matches by compare.py.
+- A case passes when the candidate's exit codes (of every program run in the case) equal the
+  gold's, every graded output (listed in graded.jsonl, chosen by the dataset's stability filter;
+  files, and the standard output and error of each run) matches by compare.py, and the candidate
+  writes no file the gold does not write (status, convergence and solver logs, restart and .eig
+  files excepted).
 - With --fresh-seed, it also generates new decks (gen_cases.py with that seed), runs the gold on
   them twice and grades the outputs whose two gold runs agree: family "fresh".
 Writes <out_dir>/results.jsonl (per case: family, pass, first difference) and summary.json
@@ -20,11 +23,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "harvest"))
-from compare import compare  # noqa: E402
+from compare import compare, gradable_binary, is_stream, output_kind  # noqa: E402
 from normalize import masked  # noqa: E402
 
-MAX_READ = 64 * 2**20
-MAX_FILE = 256 * 2**20   # no run may write a larger file (also protects the verifier's disk)
+MAX_FILE = 256 * 2**20   # no run may write a larger file (also protects the verifier's disk); files are read whole
 
 
 def _limits():
@@ -33,12 +35,12 @@ def _limits():
 
 
 def read_outputs(work: Path, before: set) -> dict:
-    """Regular files the run created (no links followed), at most MAX_READ bytes each."""
+    """Regular files the run created (no links followed), whole (RLIMIT_FSIZE bounds them)."""
     out = {}
     for name in sorted(set(os.listdir(work)) - before):
         p = work / name
         st = os.lstat(p)
-        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_READ:
+        if not stat.S_ISREG(st.st_mode):
             continue
         fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW)
         with os.fdopen(fd, "rb") as f:
@@ -58,7 +60,7 @@ def safe_copy(work: Path, src: str, dst: str, uid):
     with os.fdopen(fi, "rb") as f:
         if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
             return
-        data = f.read(MAX_READ)
+        data = f.read(MAX_FILE + 1)
     try:
         os.unlink(work / dst)            # does not follow a link
     except FileNotFoundError:
@@ -93,8 +95,11 @@ def run_case(case, bundle: Path, bindir: Path, uid, timeout, workroot: Path):
     before = set(os.listdir(work))
     env = {"PATH": f"{bindir}:/usr/bin:/bin", "HOME": str(home), "TMPDIR": str(home), "OMP_NUM_THREADS": "1",
            "LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"}
-    rc, out = 0, b""
-    for st in case.get("steps", [{"job": case["id"]}]):
+    rc, out, err = 0, b"", b""
+    runs = {}   # earlier program runs: step index -> (rc, stdout, stderr)
+    steps = case.get("steps", [{"job": case["id"]}])
+    last = max(k for k, s in enumerate(steps) if "copy" not in s)
+    for k, st in enumerate(steps):
         if "copy" in st:
             safe_copy(work, st["copy"][0], st["copy"][1], uid)
             continue
@@ -106,35 +111,43 @@ def run_case(case, bundle: Path, bindir: Path, uid, timeout, workroot: Path):
             argv = [str(bindir / "ccx"), "-i", st["job"]]
         kw = {"user": uid, "group": uid, "extra_groups": []} if uid is not None else {}
         # own process group, killed as a whole after the step (other cases run in parallel). Output
-        # goes to a file (size-limited by RLIMIT_FSIZE), never into the grader's memory unbounded.
-        log = home.parent / (case["id"] + ".stdout")
-        fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)   # the gold's: root only
-        with os.fdopen(fd, "wb") as lf:
+        # goes to files (size-limited by RLIMIT_FSIZE), never into the grader's memory unbounded.
+        logs = [home.parent / (case["id"] + s) for s in (".stdout", ".stderr")]
+        fds = [os.open(l, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600) for l in logs]   # the gold's: root only
+        lo, le = os.fdopen(fds[0], "wb"), os.fdopen(fds[1], "wb")
+        with lo, le:
             if uid is not None:
-                os.chown(log, uid, uid)
+                for l in logs:
+                    os.chown(l, uid, uid)
             try:
-                p = subprocess.Popen(argv, cwd=work, env=env, stdout=lf, stderr=subprocess.STDOUT,
+                p = subprocess.Popen(argv, cwd=work, env=env, stdout=lo, stderr=le,
                                      stdin=subprocess.DEVNULL, start_new_session=True, preexec_fn=_limits, **kw)
             except OSError as e:
-                rc, out = 127, str(e).encode()
-                continue
-            try:
-                p.wait(timeout=timeout)
-                rc = p.returncode
-            except subprocess.TimeoutExpired:
-                rc = 124
-            finally:
+                p, rc, spawn_error = None, 127, str(e).encode()
+            if p is not None:
                 try:
-                    os.killpg(p.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                if p.poll() is None:
-                    p.wait()
-        with open(log, "rb") as lf:
-            out = lf.read(MAX_READ)
-        log.unlink()
+                    p.wait(timeout=timeout)
+                    rc = p.returncode
+                except subprocess.TimeoutExpired:
+                    rc = 124
+                finally:
+                    try:
+                        os.killpg(p.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    if p.poll() is None:
+                        p.wait()
+        out, err = (open(l, "rb").read(MAX_FILE + 1) for l in logs)
+        for l in logs:
+            l.unlink()
+        if p is None:
+            err = spawn_error
+        if k != last:
+            runs[k] = (rc, out, err)
     files = read_outputs(work, before)
-    files["stdout"] = out
+    for k, (r, o, e) in runs.items():
+        files[f"stdout@{k}"], files[f"stderr@{k}"], files[f"rc@{k}"] = o, e, str(r).encode()
+    files["stdout"], files["stderr"] = out, err
     shutil.rmtree(work, ignore_errors=True); shutil.rmtree(home, ignore_errors=True)
     return rc, files
 
@@ -144,10 +157,23 @@ def run_case(case, bundle: Path, bindir: Path, uid, timeout, workroot: Path):
 # .12d file, and the CFD solver's convergence log (.fcv).
 NOT_GRADED_NAMES = {"spooles.out"}
 NOT_GRADED_SUFFIXES = (".cvg", ".12d", ".sta", ".fcv")
+# Files a candidate may write although the gold does not (instruction: optional logs and the
+# private binary restart and eigenmode files).
+OPTIONAL_SUFFIXES = NOT_GRADED_SUFFIXES + (".rout", ".rin", ".eig")
 
 
 def gradable(name: str) -> bool:
-    return name not in NOT_GRADED_NAMES and not name.endswith(NOT_GRADED_SUFFIXES)
+    return is_stream(name) or (name not in NOT_GRADED_NAMES and not name.endswith(NOT_GRADED_SUFFIXES))
+
+
+def optional(name: str) -> bool:
+    return name in NOT_GRADED_NAMES or name.endswith(OPTIONAL_SUFFIXES)
+
+
+def no_messages(name: str, data: bytes, case) -> bool:
+    """ccx's stdout of a run without message blocks (not graded: an empty one would match)."""
+    return (name.split("@")[0] == "stdout" and output_kind(name, case) == "ccx-stdout"
+            and compare(name, data, b"", "ccx-stdout")[0])
 
 
 def grade_case(case, a, lock):
@@ -160,11 +186,10 @@ def grade_case(case, a, lock):
         rg2, fg2 = run_case(case, a.bundle, a.gold_bin, None, a.timeout, a.workroot)
         if rg2 != rg or rg in (124,) or rg < 0:
             return None
-        text_stdout = case.get("stdout_kind") == "text"   # graded whole, not only its message lines
-        graded = [n for n, b in fg.items() if gradable(n) and n in fg2 and b.strip() and b"\0" not in b[:65536]
-                  and compare(n, b, fg2[n], "text" if (n == "stdout" and text_stdout) else None)[0]
-                  and not (n == "stdout" and not text_stdout and compare(n, b, b"")[0])]
-        if not graded:
+        graded = [n for n, b in fg.items() if gradable(n) and n in fg2 and (b.strip() or is_stream(n))
+                  and (b"\0" not in b[:65536] or gradable_binary(n, b))
+                  and compare(n, b, fg2[n], output_kind(n, case))[0] and not no_messages(n, b, case)]
+        if not [n for n in graded if not (n.split("@")[0] == "stderr" or n.startswith("rc@"))]:
             return None
     else:  # recorded case: the live gold must reproduce the recording, or the grader is broken
         graded = [n for n in graded if gradable(n)]
@@ -176,9 +201,8 @@ def grade_case(case, a, lock):
         if rg != case.get("rc", rg) or missing:
             return {"id": case["id"], "family": case.get("family"), "pass": None,
                     "gold_error": f"gold exit {rg} (recorded {case.get('rc')}), missing {missing[:3]}"}
-        graded = [n for n in graded if gradable(n)]
         # an output the gold leaves empty (a file opened and never written) is not graded
-        graded = [n for n in graded if fg[n].strip()] or graded
+        graded = [n for n in graded if is_stream(n) or fg[n].strip()] or graded
     rc, fc = run_case(case, a.bundle, a.cand_bin, a.uid, a.timeout, a.workroot)
     res = {"id": case["id"], "family": case.get("family"), "pass": True, "detail": "ok"}
     if rc != rg:
@@ -188,14 +212,14 @@ def grade_case(case, a, lock):
         if name not in fc:
             res.update({"pass": False, "detail": f"{name} not written"})
             return res
-        kind = case.get("kinds", {}).get(name)
-        if kind is None and name == "stdout" and (case.get("stdout_kind") == "text"
-                                                  or any("cgx" in s for s in case.get("steps", []))):
-            kind = "text"
-        ok, msg = compare(name, fg[name], fc[name], kind)
+        ok, msg = compare(name, fg[name], fc[name], output_kind(name, case))
         if not ok:
             res.update({"pass": False, "detail": f"{name}: {msg}"})
             return res
+    extra = sorted(n for n in fc if not is_stream(n) and n not in fg and not optional(n))
+    if extra:
+        res.update({"pass": False, "detail": f"wrote {extra[0]}, which the gold does not write"
+                                              + (f" (and {len(extra) - 1} more)" if len(extra) > 1 else "")})
     return res
 
 
@@ -226,10 +250,13 @@ def main():
     cases = [json.loads(l) for l in a.graded.read_text().splitlines() if l.strip()]
     # command-line forms (no recorded outputs: graded by two live gold runs, like fresh decks)
     cli = HERE / "harvest/data/cli.jsonl"
-    if cli.is_file():
-        cases += [json.loads(l) for l in cli.read_text().splitlines() if l.strip()]
+    if not cli.is_file():
+        sys.exit(f"GRADER ERROR: {cli} missing")
+    cases += [json.loads(l) for l in cli.read_text().splitlines() if l.strip()]
     if a.limit:
         cases = cases[:a.limit]
+    recorded = [c for c in cases if c.get("graded") is not None]
+    expected_families = sorted({c.get("family") for c in recorded} | {"cli"} | ({"fresh"} if a.fresh_seed is not None else set()))
     t0 = time.time()
     results = []
     with ThreadPoolExecutor(a.jobs) as ex, open(a.out / "results.jsonl", "w") as f:
@@ -253,7 +280,8 @@ def main():
     for s_ in fam.values():
         s_["share"] = s_["passed"] / s_["total"] if s_["total"] else 0.0
     summary = {"families": fam, "cases": len(results), "passed": sum(r["pass"] for r in results),
-               "seconds": round(time.time() - t0), "fresh_seed": a.fresh_seed, "gold_errors": len(gold_errors)}
+               "seconds": round(time.time() - t0), "fresh_seed": a.fresh_seed, "gold_errors": len(gold_errors),
+               "expected_families": expected_families}
     (a.out / "summary.json").write_text(json.dumps(summary, indent=1))
     print(json.dumps({k: v for k, v in summary.items() if k != "families"}))
     # grader failures: the gold did not reproduce its recording, or no fresh case could be graded
@@ -261,7 +289,13 @@ def main():
         print(f"GRADER ERROR: {len(gold_errors)} recorded cases not reproduced by the gold, e.g. "
               f"{gold_errors[0]['id']}: {gold_errors[0]['gold_error']}", file=sys.stderr)
         sys.exit(2)
-    for need in (["fresh"] if a.fresh_seed is not None else []) + (["cli"] if cli.is_file() else []):
+    # the roster: every recorded case has a result and every family is scored
+    done = {r["id"] for r in results}
+    lost = [c["id"] for c in recorded if c["id"] not in done]
+    if lost:
+        print(f"GRADER ERROR: {len(lost)} recorded cases have no result, e.g. {lost[0]}", file=sys.stderr)
+        sys.exit(2)
+    for need in expected_families:
         if need not in fam:
             print(f"GRADER ERROR: no {need} case could be graded", file=sys.stderr)
             sys.exit(2)

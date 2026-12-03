@@ -1,12 +1,22 @@
 #!/usr/bin/env python3
 """Scripted cgx GUI sessions under Xvfb (xdotool), graded on what they write: cgx's terminal
-output (commands are echoed there with their results), files from `send`, and `hcpy png` images
-(compared by image metrics, not bytes). Screenshots are evidence only.
+output (commands are echoed there with their results), files from `send`, `hcpy png` images
+(compared by image metrics, not bytes), screenshots of the display at fixed checkpoints, and how
+cgx ends after `quit`.
 
     gui_sessions.py <session|all> <out_dir> [--cgx cgx] [--display :N] [--runs 2]
 
-cgx runs inside an xterm (its command line is the parent terminal); the graphics window is placed
-at (0, 0). Menus are GLUT pop-ups: hold the left button in the menu area, move to an entry,
+cgx runs without a terminal emulator or window manager (its output goes to terminal.log); the
+graphics window is placed at (0, 0) on a 1600x900x24 Xvfb screen, so a screenshot of the root
+window holds only cgx's windows (no clock, no pointer).
+
+Screenshots (checkpoints): shot-NN-open.png while a menu is held open on the entry about to be
+chosen, shot-NN.png after a menu choice or a drag (base sessions; the extra sessions also after
+clicks and wheel turns), shot-final.png after the last action. `status` is ok, no-window, or
+killed (cgx did not exit within QUIT_WAIT seconds of `quit`); `exit` holds cgx's exit status
+after `quit` (or "none").
+
+Menus are GLUT pop-ups: hold the left button in the menu area, move to an entry,
 release. Opened at (20, 20), main entry k sits at y = 29 + 13 k; a submenu's entry j sits at
 y = 31 + 13 (k + j) (measured on the reference cgx).
 """
@@ -18,6 +28,9 @@ EXAMPLES = Path(os.environ.get("CGX_EXAMPLES", "/src/CalculiX/cgx_2.24/examples"
 # that user, with a clean environment. Its terminal log is opened by the caller's shell.
 RUN_AS = os.environ.get("GUI_RUN_AS")
 MAX_COLLECT = 64 * 2**20
+QUIT_WAIT = 10   # seconds cgx has to exit after `quit`
+# cgx's GL is Mesa's software renderer on Xvfb for gold and candidate alike
+GL_ENV = "LIBGL_ALWAYS_SOFTWARE=1"
 
 
 def prepare_work(work: Path):
@@ -159,10 +172,11 @@ class Session:
         prog = f"{self.cgx} {' '.join(args)}"
         if RUN_AS:
             prog = (f"setpriv --reuid={RUN_AS} --regid={RUN_AS} --clear-groups env -i PATH=/usr/bin:/bin "
-                    f"HOME={self.work} DISPLAY={self.display} LC_ALL=C.UTF-8 OMP_NUM_THREADS=1 {prog}")
+                    f"HOME={self.work} DISPLAY={self.display} LC_ALL=C.UTF-8 OMP_NUM_THREADS=1 {GL_ENV} {prog}")
         cmd = f"cd {self.work} && exec {prog} > {self.log} 2>&1 < /dev/null"
         # cgx's own HOME is the work folder (it reads $HOME/.cgx); with RUN_AS it is set by setpriv
-        env = dict(self.env, OMP_NUM_THREADS="1", **({} if RUN_AS else {"HOME": str(self.work)}))
+        env = dict(self.env, OMP_NUM_THREADS="1", **dict([GL_ENV.split("=")]),
+                   **({} if RUN_AS else {"HOME": str(self.work)}))
         self.term = subprocess.Popen(["bash", "-c", cmd], env=env, stdout=subprocess.DEVNULL,
                                      stderr=subprocess.DEVNULL)
         for _ in range(40):
@@ -180,7 +194,7 @@ class Session:
         self.xdo("mousemove", 450, 300); self.xdo("type", "--delay", 20, text); self.xdo("key", "Return")
         time.sleep(wait)
 
-    def menu(self, main, sub):
+    def menu(self, main, sub, shot=None):
         # without datasets (cgx -b on geometry) the main menu has no Datasets entry: shift up one
         k = MAIN[main] - (0 if self.has_ds else 1)
         self.xdo("mousemove", 20, 20); self.xdo("mousedown", 1); time.sleep(0.4)
@@ -188,6 +202,8 @@ class Session:
         if sub is not None:
             j = VIEWING.index(sub) if isinstance(sub, str) else sub
             self.xdo("mousemove", 200, 31 + 13 * (k + j) + 6); time.sleep(0.5)
+        if shot:   # the menu (and submenu) as it is open, the chosen entry highlighted
+            self.shot(shot)
         self.xdo("mouseup", 1); time.sleep(1.2)
 
     def drag(self, button, x1, y1, x2, y2):
@@ -200,15 +216,24 @@ class Session:
         subprocess.run(["import", "-window", "root", str(path)], env=self.env, cwd=self.tools, capture_output=True)
 
     def close(self):
-        self.cmd("quit", 1)
+        """Type `quit` and wait up to QUIT_WAIT s for cgx to exit; then stop what is left.
+        Returns cgx's exit status, or None when it did not exit (it is then killed)."""
+        code = None
+        if self.term:
+            self.cmd("quit", 0)
+            for _ in range(QUIT_WAIT * 4):
+                if self.term.poll() is not None:
+                    code = self.term.returncode; break
+                time.sleep(0.25)
         for p in (self.term, self.xvfb):
-            if p:
+            if p and p.poll() is None:
                 p.terminate()
                 try:
                     p.wait(5)
                 except subprocess.TimeoutExpired:
                     p.kill()
         subprocess.run(["pkill", "-f", f"Xvfb {self.display}"], capture_output=True)
+        return code
 
 
 def run(name, out: Path, cgx, display):
@@ -239,7 +264,7 @@ def run(name, out: Path, cgx, display):
             if kind == "cmd":
                 s.cmd(act[1], act[2] if len(act) > 2 else 1.5)
             elif kind == "menu":
-                s.menu(act[1], act[2])
+                s.menu(act[1], act[2], shot=out / f"shot-{i:02d}-open.png")
             elif kind == "drag":
                 s.drag(*act[1:])
             elif kind == "keyat":  # a key pressed with the pointer at (x, y): picking
@@ -248,10 +273,13 @@ def run(name, out: Path, cgx, display):
                 s.cmd(f"hcpy png {act[1]}", 2)
             s.shot(out / f"shot-{i:02d}.png") if kind in ("menu", "drag") else None
         s.shot(out / "shot-final.png")
-    s.close()
+    code = s.close()
     shutil.rmtree(s.tools, ignore_errors=True)
+    if status == "ok" and code is None:
+        status = "killed"
     safe_collect(work, before, out)
     (out / "status").write_text(status + "\n")
+    (out / "exit").write_text(f"{'none' if code is None else code}\n")
     shutil.rmtree(work, ignore_errors=True)
     return status
 

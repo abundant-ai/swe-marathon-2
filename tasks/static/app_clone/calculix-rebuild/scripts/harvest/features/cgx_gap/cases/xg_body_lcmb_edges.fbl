@@ -1,0 +1,42 @@
+pnt p1 0 0 0
+pnt p2 2 0 0
+pnt p3 2 1 0
+pnt p4 0 1 0
+pnt p5 0 0 2
+pnt p6 2 0 2
+pnt p7 2 1 2
+pnt p8 0 1 2
+pnt m1 0 0 1
+pnt m2 2 0 1
+pnt m3 2 1 1
+pnt m4 0 1 1
+line l1 p1 p2 4
+line l2 p2 p3 2
+line l3 p3 p4 4
+line l4 p4 p1 2
+line l5 p5 p6 4
+line l6 p6 p7 2
+line l7 p7 p8 4
+line l8 p8 p5 2
+gsur S1 + BLEND + l1 + l2 + l3 + l4
+gsur S2 + BLEND + l5 + l6 + l7 + l8
+line v1 p1 m1 2
+line v2 m1 p5 2
+lcmb C1 + v1 + v2
+line v3 p2 m2 2
+line v4 m2 p6 2
+lcmb C2 + v3 + v4
+line v5 p3 m3 2
+line v6 m3 p7 2
+lcmb C3 + v5 + v6
+line v7 p4 m4 2
+line v8 m4 p8 2
+lcmb C4 + v7 + v8
+body B1 S1 S2
+prnt b B1
+prnt s
+elty all he20
+mesh all
+prnt in
+volu all
+send all abq

@@ -1,0 +1,24 @@
+read cant.frd
+ds 2 e 1
+trfm cyl x
+ds 2 e 1
+ds 2 e 6
+trfm rec x
+ds 2 e 1
+ds 6 e 1
+trfm cyl y
+trfm rec y
+ds 10 e 1
+trfm cyl z
+ds 10 e 4
+trfm rec z
+ds 14 e 1
+trfm cyl z 14 21
+trfm rec q
+prnt par
+seta out e all
+comp out do
+send out frd ds2
+send out frd ds6
+send out frd ds10
+send out frd ds14

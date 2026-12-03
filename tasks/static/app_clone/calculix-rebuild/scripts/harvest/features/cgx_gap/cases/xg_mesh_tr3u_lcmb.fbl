@@ -1,0 +1,28 @@
+asgn thrds 1
+pnt p1 0 0 0
+pnt p2 1 0 0
+pnt p3 2 0 0
+pnt p4 2 1 0
+pnt p5 0 1 0
+line l1 p1 p2 5
+line l2 p2 p3 3
+lcmb CB + l1 + l2
+line l3 p3 p4 4
+line l4 p4 p5 8
+line l5 p5 p1 4
+gsur PL + BLEND + CB + l3 + l4 + l5
+seta SPL s PL
+elty SPL tr3u
+mesh SPL
+prnt in
+seta fall n all
+comp fall f
+area fall
+del mesh
+elty SPL tr6u 0.7
+mesh SPL
+prnt in
+seta fall2 n all
+comp fall2 f
+area fall2
+send all abq

@@ -1,0 +1,4 @@
+read cant.frd
+seta todb e all
+comp todb do
+send todb frd dbin

@@ -33,6 +33,343 @@
   "prepro_mesh"
  ],
  "excluded": {
-  "gui_cut_menu": "unstable over two gold runs (recording 2026-11-27)"
- }
+  "gui_cut_menu": "unstable over two gold runs"
+ },
+ "screenshots": {
+  "gui_animate_menu": [
+   "shot-01-open.png",
+   "shot-01.png",
+   "shot-02-open.png",
+   "shot-02.png",
+   "shot-03-open.png",
+   "shot-03.png",
+   "shot-04-open.png",
+   "shot-04.png",
+   "shot-05-open.png",
+   "shot-05.png",
+   "shot-06-open.png",
+   "shot-06.png",
+   "shot-07-open.png",
+   "shot-07.png",
+   "shot-08-open.png",
+   "shot-08.png",
+   "shot-09-open.png",
+   "shot-09.png",
+   "shot-final.png"
+  ],
+  "gui_commandline": [
+   "shot-00-open.png",
+   "shot-00.png",
+   "shot-16-open.png",
+   "shot-16.png",
+   "shot-final.png"
+  ],
+  "gui_datasets_menu": [
+   "shot-00-open.png",
+   "shot-00.png",
+   "shot-01-open.png",
+   "shot-01.png",
+   "shot-03-open.png",
+   "shot-03.png",
+   "shot-05-open.png",
+   "shot-05.png",
+   "shot-06-open.png",
+   "shot-06.png",
+   "shot-08-open.png",
+   "shot-08.png",
+   "shot-10-open.png",
+   "shot-10.png",
+   "shot-11-open.png",
+   "shot-11.png",
+   "shot-13-open.png",
+   "shot-13.png",
+   "shot-14-open.png",
+   "shot-14.png",
+   "shot-final.png"
+  ],
+  "gui_frame_zoom_center_enquire": [
+   "shot-03-open.png",
+   "shot-03.png",
+   "shot-04.png",
+   "shot-05.png",
+   "shot-07-open.png",
+   "shot-07.png",
+   "shot-09-open.png",
+   "shot-09.png",
+   "shot-10.png",
+   "shot-12-open.png",
+   "shot-12.png",
+   "shot-13.png",
+   "shot-14-open.png",
+   "shot-14.png",
+   "shot-15.png",
+   "shot-16-open.png",
+   "shot-16.png",
+   "shot-17.png",
+   "shot-18-open.png",
+   "shot-18.png",
+   "shot-20-open.png",
+   "shot-20.png",
+   "shot-21-open.png",
+   "shot-21.png",
+   "shot-22.png",
+   "shot-final.png"
+  ],
+  "gui_graph_menu": [
+   "shot-04-open.png",
+   "shot-04.png",
+   "shot-05.png",
+   "shot-06.png",
+   "shot-07.png",
+   "shot-08.png",
+   "shot-10-open.png",
+   "shot-10.png",
+   "shot-11-open.png",
+   "shot-11.png",
+   "shot-12-open.png",
+   "shot-12.png",
+   "shot-13-open.png",
+   "shot-13.png",
+   "shot-14-open.png",
+   "shot-14.png",
+   "shot-15-open.png",
+   "shot-15.png",
+   "shot-16.png",
+   "shot-17.png",
+   "shot-18.png",
+   "shot-19-open.png",
+   "shot-19.png",
+   "shot-20.png",
+   "shot-21.png",
+   "shot-22-open.png",
+   "shot-22.png",
+   "shot-final.png"
+  ],
+  "gui_hardcopy_menu": [
+   "shot-01-open.png",
+   "shot-01.png",
+   "shot-03-open.png",
+   "shot-03.png",
+   "shot-05-open.png",
+   "shot-05.png",
+   "shot-07-open.png",
+   "shot-07.png",
+   "shot-10-open.png",
+   "shot-10.png",
+   "shot-12-open.png",
+   "shot-12.png",
+   "shot-final.png"
+  ],
+  "gui_help_menu": [
+   "shot-00-open.png",
+   "shot-00.png",
+   "shot-04-open.png",
+   "shot-04.png",
+   "shot-05-open.png",
+   "shot-05.png",
+   "shot-final.png"
+  ],
+  "gui_qdiv_qbia_qmsh": [
+   "shot-final.png"
+  ],
+  "gui_qline_ops": [
+   "shot-final.png"
+  ],
+  "gui_qmsh_surf": [
+   "shot-final.png"
+  ],
+  "gui_qnod_qmov": [
+   "shot-final.png"
+  ],
+  "gui_qpnt_qlin": [
+   "shot-final.png"
+  ],
+  "gui_qpost": [
+   "shot-final.png"
+  ],
+  "gui_qsets_geo": [
+   "shot-final.png"
+  ],
+  "gui_qsur_qbod": [
+   "shot-final.png"
+  ],
+  "gui_shell_flip": [
+   "shot-09-open.png",
+   "shot-09.png",
+   "shot-11-open.png",
+   "shot-11.png",
+   "shot-13-open.png",
+   "shot-13.png",
+   "shot-14-open.png",
+   "shot-14.png",
+   "shot-final.png"
+  ],
+  "gui_user_menu": [
+   "shot-00-open.png",
+   "shot-00.png",
+   "shot-01-open.png",
+   "shot-01.png",
+   "shot-03-open.png",
+   "shot-03.png",
+   "shot-05-open.png",
+   "shot-05.png",
+   "shot-07-open.png",
+   "shot-07.png",
+   "shot-final.png"
+  ],
+  "gui_viewing_more": [
+   "shot-01-open.png",
+   "shot-01.png",
+   "shot-02-open.png",
+   "shot-02.png",
+   "shot-04-open.png",
+   "shot-04.png",
+   "shot-05-open.png",
+   "shot-05.png",
+   "shot-06-open.png",
+   "shot-06.png",
+   "shot-07-open.png",
+   "shot-07.png",
+   "shot-09-open.png",
+   "shot-09.png",
+   "shot-11-open.png",
+   "shot-11.png",
+   "shot-12-open.png",
+   "shot-12.png",
+   "shot-13-open.png",
+   "shot-13.png",
+   "shot-15-open.png",
+   "shot-15.png",
+   "shot-16-open.png",
+   "shot-16.png",
+   "shot-18-open.png",
+   "shot-18.png",
+   "shot-20-open.png",
+   "shot-20.png",
+   "shot-22-open.png",
+   "shot-22.png",
+   "shot-24-open.png",
+   "shot-24.png",
+   "shot-26-open.png",
+   "shot-26.png",
+   "shot-28-open.png",
+   "shot-28.png",
+   "shot-31-open.png",
+   "shot-31.png",
+   "shot-35-open.png",
+   "shot-35.png",
+   "shot-37-open.png",
+   "shot-37.png",
+   "shot-38.png",
+   "shot-40.png",
+   "shot-42-open.png",
+   "shot-42.png",
+   "shot-44.png",
+   "shot-46.png",
+   "shot-48-open.png",
+   "shot-48.png",
+   "shot-51-open.png",
+   "shot-51.png",
+   "shot-52-open.png",
+   "shot-52.png",
+   "shot-53-open.png",
+   "shot-53.png",
+   "shot-55-open.png",
+   "shot-55.png",
+   "shot-57-open.png",
+   "shot-57.png",
+   "shot-final.png"
+  ],
+  "mode_auto": [
+   "shot-final.png"
+  ],
+  "mode_ccx": [
+   "shot-final.png"
+  ],
+  "mode_foam": [
+   "shot-final.png"
+  ],
+  "mode_netgen": [
+   "shot-final.png"
+  ],
+  "mode_step": [
+   "shot-final.png"
+  ],
+  "mode_stl": [
+   "shot-final.png"
+  ],
+  "mouse_view": [
+   "shot-01.png",
+   "shot-03.png",
+   "shot-05.png",
+   "shot-07-open.png",
+   "shot-07.png",
+   "shot-final.png"
+  ],
+  "orientation_menu": [
+   "shot-01-open.png",
+   "shot-01.png",
+   "shot-03-open.png",
+   "shot-03.png",
+   "shot-05-open.png",
+   "shot-05.png",
+   "shot-07-open.png",
+   "shot-07.png",
+   "shot-09-open.png",
+   "shot-09.png",
+   "shot-11-open.png",
+   "shot-11.png",
+   "shot-final.png"
+  ],
+  "picking": [
+   "shot-final.png"
+  ],
+  "post_commands": [
+   "shot-final.png"
+  ],
+  "post_menus": [
+   "shot-02-open.png",
+   "shot-02.png",
+   "shot-04-open.png",
+   "shot-04.png",
+   "shot-06-open.png",
+   "shot-06.png",
+   "shot-07-open.png",
+   "shot-07.png",
+   "shot-08-open.png",
+   "shot-08.png",
+   "shot-10-open.png",
+   "shot-10.png",
+   "shot-11-open.png",
+   "shot-11.png",
+   "shot-12-open.png",
+   "shot-12.png",
+   "shot-14-open.png",
+   "shot-14.png",
+   "shot-15-open.png",
+   "shot-15.png",
+   "shot-17-open.png",
+   "shot-17.png",
+   "shot-19-open.png",
+   "shot-19.png",
+   "shot-22-open.png",
+   "shot-22.png",
+   "shot-24-open.png",
+   "shot-24.png",
+   "shot-final.png"
+  ],
+  "prepro_build": [
+   "shot-final.png"
+  ],
+  "prepro_mesh": [
+   "shot-04-open.png",
+   "shot-04.png",
+   "shot-05-open.png",
+   "shot-05.png",
+   "shot-07-open.png",
+   "shot-07.png",
+   "shot-final.png"
+  ]
+ },
+ "screenshots_note": "checkpoints within tolerance in two gold-vs-gold gui_grade.py --all-shots runs on amd64 (scripts/harvest/gui_stability.py roster): 272 graded, 56 dropped (gui_animate_menu after the animation starts)"
 }

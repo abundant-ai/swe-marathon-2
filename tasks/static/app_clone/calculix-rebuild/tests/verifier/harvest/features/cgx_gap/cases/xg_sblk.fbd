@@ -1,0 +1,34 @@
+# block 2 x 1 x 1 with named faces
+pnt p1 0 0 0
+pnt p2 2 0 0
+pnt p3 2 1 0
+pnt p4 0 1 0
+pnt p5 0 0 1
+pnt p6 2 0 1
+pnt p7 2 1 1
+pnt p8 0 1 1
+line l12 p1 p2 4
+line l23 p2 p3 2
+line l34 p3 p4 4
+line l41 p4 p1 2
+line l56 p5 p6 4
+line l67 p6 p7 2
+line l78 p7 p8 4
+line l85 p8 p5 2
+line l15 p1 p5 2
+line l26 p2 p6 2
+line l37 p3 p7 2
+line l48 p4 p8 2
+surf sbot blend l12 l23 l34 l41
+surf stop blend l56 l67 l78 l85
+surf sx0 blend l41 l15 l85 l48
+surf sx2 blend l23 l37 l67 l26
+surf sy0 blend l12 l26 l56 l15
+surf sy1 blend l34 l48 l78 l37
+body b1 sbot stop sx0 sx2 sy0 sy1
+seta X0 s sx0
+seta X2 s sx2
+seta TOP s stop
+seta BOT s sbot
+seta Y0 s sy0
+seta Y1 s sy1
