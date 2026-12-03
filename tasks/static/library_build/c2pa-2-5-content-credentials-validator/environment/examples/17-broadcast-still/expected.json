@@ -1,0 +1,152 @@
+{
+ "asset": {
+  "activeManifest": "urn:c2pa:79aeefc2-07d8-4ae0-8edb-36968451e250",
+  "verdict": "Trusted"
+ },
+ "crjson": {
+  "@context": {
+   "@vocab": "https://c2pa.org/crjson/"
+  },
+  "jsonGenerator": {
+   "name": "c2pav",
+   "version": "1.0.0"
+  },
+  "manifests": [
+   {
+    "assertions": {
+     "c2pa.actions.v2": {
+      "actions": [
+       {
+        "action": "c2pa.created",
+        "digitalSourceType": "http://cv.iptc.org/newscodes/digitalsourcetype/digitalCapture",
+        "softwareAgent": {
+         "name": "Field Camera",
+         "version": "2.4"
+        },
+        "when": "2026-10-04T13:24:42Z"
+       },
+       {
+        "action": "c2pa.drawing"
+       },
+       {
+        "action": "c2pa.orientation"
+       }
+      ],
+      "allActionsIncluded": true
+     },
+     "c2pa.hash.data": {
+      "alg": "sha256",
+      "exclusions": [
+       {
+        "length": 5072,
+        "start": 20
+       }
+      ],
+      "hash": "b64'GocRGrhyVJxe+wR08pyrGSPokH4c0zNex1FGicq0Qlo='",
+      "name": "jumbf manifest",
+      "pad": "b64'AAAAAA=='"
+     },
+     "c2pa.thumbnail.claim.jpeg": {}
+    },
+    "claim.v2": {
+     "alg": "sha512",
+     "claim_generator_info": {
+      "name": "Provenance Workbench",
+      "specVersion": "2.5.0",
+      "version": "4.5.0"
+     },
+     "created_assertions": [
+      {
+       "hash": "b64'x5rQSCEOoilj6AWz/ACNtbn+6Jq6g3e1Aaz2GwkE7VPQ7MP5+EkzPDybDYvPVJYPd/TREZtKh69MqcA3apKQfQ=='",
+       "url": "self#jumbf=c2pa.assertions/c2pa.hash.data"
+      },
+      {
+       "hash": "b64'fxPybQiJzYGu4H7Y+mM3DRJgXRVc6OvKW8jsvdugG/Btnjc0BUOyfRjRhNZHNoWtI+AqRgcC3FVuJHM62wlISQ=='",
+       "url": "self#jumbf=c2pa.assertions/c2pa.thumbnail.claim.jpeg"
+      },
+      {
+       "hash": "b64'4hRNOUy0fhqypSNqLQsOq9JWswNPPky2j6mgELbWs/6n70hv2tIDza5tipsF2t3RigieXGrxwf5wn8cWuUG6bA=='",
+       "url": "self#jumbf=c2pa.assertions/c2pa.actions.v2"
+      }
+     ],
+     "gathered_assertions": [],
+     "instanceID": "xmp:iid:9d496e9d-fc34-47be-8e78-a591b8693731",
+     "redacted_assertions": [],
+     "signature": "self#jumbf=/c2pa/urn:c2pa:79aeefc2-07d8-4ae0-8edb-36968451e250/c2pa.signature"
+    },
+    "isCompressedManifest": false,
+    "isUpdateManifest": false,
+    "label": "urn:c2pa:79aeefc2-07d8-4ae0-8edb-36968451e250",
+    "signature": {
+     "algorithm": "PS256",
+     "certificateInfo": {
+      "issuer": {
+       "C": "US",
+       "CN": "Bluepine RSA Signing CA",
+       "O": "Bluepine Certification"
+      },
+      "serialNumber": "2919632366",
+      "subject": {
+       "C": "US",
+       "CN": "Studio Signer 27",
+       "O": "Riverside Gazette",
+       "OU": "Imaging"
+      },
+      "validity": {
+       "notAfter": "2031-01-01T00:00:00Z",
+       "notBefore": "2025-01-01T00:00:00Z"
+      }
+     }
+    },
+    "validationResults": {
+     "failure": [],
+     "informational": [
+      {
+       "code": "signingCredential.ocsp.skipped",
+       "url": "self#jumbf=/c2pa/urn:c2pa:79aeefc2-07d8-4ae0-8edb-36968451e250/c2pa.signature"
+      },
+      {
+       "code": "timeOfSigning.insideValidity",
+       "url": "self#jumbf=/c2pa/urn:c2pa:79aeefc2-07d8-4ae0-8edb-36968451e250/c2pa.signature"
+      }
+     ],
+     "specVersion": "2.5.0",
+     "success": [
+      {
+       "code": "assertion.dataHash.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:79aeefc2-07d8-4ae0-8edb-36968451e250/c2pa.assertions/c2pa.hash.data"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:79aeefc2-07d8-4ae0-8edb-36968451e250/c2pa.assertions/c2pa.actions.v2"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:79aeefc2-07d8-4ae0-8edb-36968451e250/c2pa.assertions/c2pa.hash.data"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:79aeefc2-07d8-4ae0-8edb-36968451e250/c2pa.assertions/c2pa.thumbnail.claim.jpeg"
+      },
+      {
+       "code": "claimSignature.insideValidity",
+       "url": "self#jumbf=/c2pa/urn:c2pa:79aeefc2-07d8-4ae0-8edb-36968451e250/c2pa.signature"
+      },
+      {
+       "code": "claimSignature.validated",
+       "url": "self#jumbf=/c2pa/urn:c2pa:79aeefc2-07d8-4ae0-8edb-36968451e250/c2pa.signature"
+      },
+      {
+       "code": "signingCredential.trusted",
+       "url": "self#jumbf=/c2pa/urn:c2pa:79aeefc2-07d8-4ae0-8edb-36968451e250/c2pa.signature"
+      }
+     ],
+     "validationTime": "2027-01-15T00:00:00Z"
+    }
+   }
+  ]
+ },
+ "states": {
+  "urn:c2pa:79aeefc2-07d8-4ae0-8edb-36968451e250": "Trusted"
+ }
+}

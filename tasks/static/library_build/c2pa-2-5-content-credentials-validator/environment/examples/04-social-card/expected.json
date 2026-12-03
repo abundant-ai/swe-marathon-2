@@ -1,0 +1,925 @@
+{
+ "asset": {
+  "activeManifest": "urn:c2pa:7d53be0d-4448-464b-affb-f9f159a68d34",
+  "verdict": "Trusted"
+ },
+ "crjson": {
+  "@context": {
+   "@vocab": "https://c2pa.org/crjson/"
+  },
+  "jsonGenerator": {
+   "name": "c2pav",
+   "version": "1.0.0"
+  },
+  "manifests": [
+   {
+    "assertions": {
+     "c2pa.actions.v2": {
+      "actions": [
+       {
+        "action": "c2pa.opened",
+        "parameters": {
+         "ingredients": [
+          {
+           "hash": "b64'C4QmR/Uey2BbHhGBT+vFm06LDmzaxrE6VzwFnQrVEUs='",
+           "url": "self#jumbf=c2pa.assertions/c2pa.ingredient.v3"
+          }
+         ]
+        },
+        "softwareAgent": {
+         "name": "Field Camera",
+         "version": "3.13"
+        },
+        "when": "2025-06-25T01:51:24Z"
+       },
+       {
+        "action": "c2pa.resized"
+       },
+       {
+        "action": "c2pa.orientation"
+       },
+       {
+        "action": "c2pa.cropped"
+       },
+       {
+        "action": "c2pa.placed",
+        "parameters": {
+         "ingredients": [
+          {
+           "hash": "b64'n07UMlsHPh9BjWGsl/BORUMlinm9Hj+Gui0MQom8kqs='",
+           "url": "self#jumbf=c2pa.assertions/c2pa.ingredient.v3__1"
+          },
+          {
+           "hash": "b64'unxphf3Q5/xOY7ro+6yMcum88cdIK6a/0imHiXlShKU='",
+           "url": "self#jumbf=c2pa.assertions/c2pa.ingredient.v3__2"
+          }
+         ]
+        }
+       }
+      ],
+      "allActionsIncluded": true
+     },
+     "c2pa.hash.data": {
+      "alg": "sha256",
+      "exclusions": [
+       {
+        "length": 23226,
+        "start": 33
+       }
+      ],
+      "hash": "b64'o6qLELymjno4408SlT+VMO4gW1pG/vZo/8Sa+RHvLZg='",
+      "name": "jumbf manifest",
+      "pad": "b64'AAAAAA=='"
+     },
+     "c2pa.ingredient.v3": {
+      "activeManifest": {
+       "alg": "sha256",
+       "hash": "b64'QgbeiiqGWzKnU/Cyzy1tNyjRue8pz8SbA4opYzmQ9aw='",
+       "url": "self#jumbf=/c2pa/urn:c2pa:cb57362f-2e51-46f5-9831-b2fd88cdea9e"
+      },
+      "claimSignature": {
+       "alg": "sha256",
+       "hash": "b64'cJ+aqPFSNp8svn/hevAdU+Ley4E+vLKuL5++yoB+YPg='",
+       "url": "self#jumbf=/c2pa/urn:c2pa:cb57362f-2e51-46f5-9831-b2fd88cdea9e/c2pa.signature"
+      },
+      "dc:format": "image/png",
+      "dc:title": "draft.jpg",
+      "instanceID": "xmp:iid:9af0db26-e7ce-4fbe-a57d-2aaf8cc78c4e",
+      "relationship": "parentOf",
+      "validationResults": {
+       "activeManifest": {
+        "failure": [],
+        "informational": [
+         {
+          "code": "signingCredential.ocsp.skipped",
+          "url": "self#jumbf=/c2pa/urn:c2pa:cb57362f-2e51-46f5-9831-b2fd88cdea9e/c2pa.signature"
+         }
+        ],
+        "success": [
+         {
+          "code": "assertion.dataHash.match",
+          "url": "self#jumbf=/c2pa/urn:c2pa:cb57362f-2e51-46f5-9831-b2fd88cdea9e/c2pa.assertions/c2pa.hash.data"
+         },
+         {
+          "code": "assertion.hashedURI.match",
+          "url": "self#jumbf=/c2pa/urn:c2pa:cb57362f-2e51-46f5-9831-b2fd88cdea9e/c2pa.assertions/c2pa.actions.v2"
+         },
+         {
+          "code": "assertion.hashedURI.match",
+          "url": "self#jumbf=/c2pa/urn:c2pa:cb57362f-2e51-46f5-9831-b2fd88cdea9e/c2pa.assertions/c2pa.hash.data"
+         },
+         {
+          "code": "assertion.hashedURI.match",
+          "url": "self#jumbf=/c2pa/urn:c2pa:cb57362f-2e51-46f5-9831-b2fd88cdea9e/c2pa.assertions/c2pa.metadata"
+         },
+         {
+          "code": "assertion.hashedURI.match",
+          "url": "self#jumbf=/c2pa/urn:c2pa:cb57362f-2e51-46f5-9831-b2fd88cdea9e/c2pa.assertions/c2pa.thumbnail.claim.jpeg"
+         },
+         {
+          "code": "claimSignature.insideValidity",
+          "url": "self#jumbf=/c2pa/urn:c2pa:cb57362f-2e51-46f5-9831-b2fd88cdea9e/c2pa.signature"
+         },
+         {
+          "code": "claimSignature.validated",
+          "url": "self#jumbf=/c2pa/urn:c2pa:cb57362f-2e51-46f5-9831-b2fd88cdea9e/c2pa.signature"
+         },
+         {
+          "code": "signingCredential.trusted",
+          "url": "self#jumbf=/c2pa/urn:c2pa:cb57362f-2e51-46f5-9831-b2fd88cdea9e/c2pa.signature"
+         }
+        ]
+       }
+      }
+     },
+     "c2pa.ingredient.v3__1": {
+      "activeManifest": {
+       "alg": "sha512",
+       "hash": "b64'SXOpGUBLYlvicDDpf12DRplkS2K9WL65U5L0ICLhfttAfYE6JXrQBjXsUITh5HJNWM9IJ17AibGoknu1GikQPw=='",
+       "url": "self#jumbf=/c2pa/urn:c2pa:51718c02-5683-4530-9ffe-8903064a6b6c"
+      },
+      "claimSignature": {
+       "alg": "sha512",
+       "hash": "b64'MHGBPjEUqZBkBwIT5DlE7Y+WO+e59sm9xv24nfsUCFau3to3B3WfXYu7Vfd02Z1Q8H9KgiTjqLvjmCj69T/OEg=='",
+       "url": "self#jumbf=/c2pa/urn:c2pa:51718c02-5683-4530-9ffe-8903064a6b6c/c2pa.signature"
+      },
+      "dc:format": "image/png",
+      "dc:title": "frame-0042.png",
+      "instanceID": "xmp:iid:c7ad01c4-dc9e-4d6e-9bb6-ec27710fd8c2",
+      "relationship": "componentOf",
+      "validationResults": {
+       "activeManifest": {
+        "failure": [],
+        "informational": [
+         {
+          "code": "signingCredential.ocsp.skipped",
+          "url": "self#jumbf=/c2pa/urn:c2pa:51718c02-5683-4530-9ffe-8903064a6b6c/c2pa.signature"
+         },
+         {
+          "code": "timeOfSigning.insideValidity",
+          "url": "self#jumbf=/c2pa/urn:c2pa:51718c02-5683-4530-9ffe-8903064a6b6c/c2pa.signature"
+         }
+        ],
+        "success": [
+         {
+          "code": "assertion.dataHash.match",
+          "url": "self#jumbf=/c2pa/urn:c2pa:51718c02-5683-4530-9ffe-8903064a6b6c/c2pa.assertions/c2pa.hash.data"
+         },
+         {
+          "code": "assertion.hashedURI.match",
+          "url": "self#jumbf=/c2pa/urn:c2pa:51718c02-5683-4530-9ffe-8903064a6b6c/c2pa.assertions/c2pa.actions.v2"
+         },
+         {
+          "code": "assertion.hashedURI.match",
+          "url": "self#jumbf=/c2pa/urn:c2pa:51718c02-5683-4530-9ffe-8903064a6b6c/c2pa.assertions/c2pa.hash.data"
+         },
+         {
+          "code": "assertion.hashedURI.match",
+          "url": "self#jumbf=/c2pa/urn:c2pa:51718c02-5683-4530-9ffe-8903064a6b6c/c2pa.assertions/c2pa.metadata"
+         },
+         {
+          "code": "assertion.hashedURI.match",
+          "url": "self#jumbf=/c2pa/urn:c2pa:51718c02-5683-4530-9ffe-8903064a6b6c/c2pa.assertions/com.example.capture-info"
+         },
+         {
+          "code": "claimSignature.insideValidity",
+          "url": "self#jumbf=/c2pa/urn:c2pa:51718c02-5683-4530-9ffe-8903064a6b6c/c2pa.signature"
+         },
+         {
+          "code": "claimSignature.validated",
+          "url": "self#jumbf=/c2pa/urn:c2pa:51718c02-5683-4530-9ffe-8903064a6b6c/c2pa.signature"
+         },
+         {
+          "code": "signingCredential.trusted",
+          "url": "self#jumbf=/c2pa/urn:c2pa:51718c02-5683-4530-9ffe-8903064a6b6c/c2pa.signature"
+         },
+         {
+          "code": "timeStamp.trusted",
+          "url": "self#jumbf=/c2pa/urn:c2pa:51718c02-5683-4530-9ffe-8903064a6b6c/c2pa.signature"
+         },
+         {
+          "code": "timeStamp.validated",
+          "url": "self#jumbf=/c2pa/urn:c2pa:51718c02-5683-4530-9ffe-8903064a6b6c/c2pa.signature"
+         }
+        ]
+       }
+      }
+     },
+     "c2pa.ingredient.v3__2": {
+      "activeManifest": {
+       "hash": "b64'+BONE7UEiHKHiFDaEW8Q70snw3cS7e5J3SBgY68WEL4='",
+       "url": "self#jumbf=/c2pa/urn:c2pa:c41bde83-94ba-4cfc-9cbf-82812fe6ec55"
+      },
+      "claimSignature": {
+       "hash": "b64'OGzdlK4Sa6vh8NXQL+noN4NtUcm82IhOPazSwomcTDk='",
+       "url": "self#jumbf=/c2pa/urn:c2pa:c41bde83-94ba-4cfc-9cbf-82812fe6ec55/c2pa.signature"
+      },
+      "dc:format": "image/png",
+      "dc:title": "draft.jpg",
+      "instanceID": "xmp:iid:dd287e1a-be05-492a-aa6c-fa8dac49cb26",
+      "relationship": "componentOf",
+      "validationResults": {
+       "activeManifest": {
+        "failure": [],
+        "informational": [],
+        "success": [
+         {
+          "code": "assertion.dataHash.match",
+          "url": "self#jumbf=/c2pa/urn:c2pa:c41bde83-94ba-4cfc-9cbf-82812fe6ec55/c2pa.assertions/c2pa.hash.data"
+         },
+         {
+          "code": "assertion.hashedURI.match",
+          "url": "self#jumbf=/c2pa/urn:c2pa:c41bde83-94ba-4cfc-9cbf-82812fe6ec55/c2pa.assertions/c2pa.actions.v2"
+         },
+         {
+          "code": "assertion.hashedURI.match",
+          "url": "self#jumbf=/c2pa/urn:c2pa:c41bde83-94ba-4cfc-9cbf-82812fe6ec55/c2pa.assertions/c2pa.hash.data"
+         },
+         {
+          "code": "assertion.hashedURI.match",
+          "url": "self#jumbf=/c2pa/urn:c2pa:c41bde83-94ba-4cfc-9cbf-82812fe6ec55/c2pa.assertions/c2pa.metadata"
+         },
+         {
+          "code": "claimSignature.insideValidity",
+          "url": "self#jumbf=/c2pa/urn:c2pa:c41bde83-94ba-4cfc-9cbf-82812fe6ec55/c2pa.signature"
+         },
+         {
+          "code": "claimSignature.validated",
+          "url": "self#jumbf=/c2pa/urn:c2pa:c41bde83-94ba-4cfc-9cbf-82812fe6ec55/c2pa.signature"
+         },
+         {
+          "code": "signingCredential.trusted",
+          "url": "self#jumbf=/c2pa/urn:c2pa:c41bde83-94ba-4cfc-9cbf-82812fe6ec55/c2pa.signature"
+         },
+         {
+          "code": "timeStamp.trusted",
+          "url": "self#jumbf=/c2pa/urn:c2pa:c41bde83-94ba-4cfc-9cbf-82812fe6ec55/c2pa.signature"
+         },
+         {
+          "code": "timeStamp.validated",
+          "url": "self#jumbf=/c2pa/urn:c2pa:c41bde83-94ba-4cfc-9cbf-82812fe6ec55/c2pa.signature"
+         }
+        ]
+       }
+      }
+     }
+    },
+    "claim.v2": {
+     "alg": "sha256",
+     "claim_generator_info": {
+      "name": "Field Camera Firmware",
+      "specVersion": "2.5.0",
+      "version": "4.0.0"
+     },
+     "created_assertions": [
+      {
+       "hash": "b64'C4QmR/Uey2BbHhGBT+vFm06LDmzaxrE6VzwFnQrVEUs='",
+       "url": "self#jumbf=/c2pa/urn:c2pa:7d53be0d-4448-464b-affb-f9f159a68d34/c2pa.assertions/c2pa.ingredient.v3"
+      },
+      {
+       "hash": "b64'n07UMlsHPh9BjWGsl/BORUMlinm9Hj+Gui0MQom8kqs='",
+       "url": "self#jumbf=/c2pa/urn:c2pa:7d53be0d-4448-464b-affb-f9f159a68d34/c2pa.assertions/c2pa.ingredient.v3__1"
+      },
+      {
+       "hash": "b64'unxphf3Q5/xOY7ro+6yMcum88cdIK6a/0imHiXlShKU='",
+       "url": "self#jumbf=/c2pa/urn:c2pa:7d53be0d-4448-464b-affb-f9f159a68d34/c2pa.assertions/c2pa.ingredient.v3__2"
+      },
+      {
+       "hash": "b64'QiU9Rw1mL5BxNZsizv32DO6TEBdvdwJ13PrCggCjD94='",
+       "url": "self#jumbf=/c2pa/urn:c2pa:7d53be0d-4448-464b-affb-f9f159a68d34/c2pa.assertions/c2pa.hash.data"
+      },
+      {
+       "hash": "b64'O1WQJEgfZ6YJKAJin9Q+xCJOL6jPUjMDTD1njrgg/6A='",
+       "url": "self#jumbf=/c2pa/urn:c2pa:7d53be0d-4448-464b-affb-f9f159a68d34/c2pa.assertions/c2pa.actions.v2"
+      }
+     ],
+     "gathered_assertions": [],
+     "instanceID": "xmp:iid:3329addc-3f04-4c5a-9cb2-3b3b60efe861",
+     "redacted_assertions": [],
+     "signature": "self#jumbf=/c2pa/urn:c2pa:7d53be0d-4448-464b-affb-f9f159a68d34/c2pa.signature"
+    },
+    "ingredientDeltas": [
+     {
+      "ingredientAssertionURI": "self#jumbf=/c2pa/urn:c2pa:7d53be0d-4448-464b-affb-f9f159a68d34/c2pa.assertions/c2pa.ingredient.v3",
+      "validationDeltas": {
+       "failure": [],
+       "informational": [],
+       "success": [
+        {
+         "code": "assertion.dataHash.match",
+         "url": "self#jumbf=/c2pa/urn:c2pa:cb57362f-2e51-46f5-9831-b2fd88cdea9e/c2pa.assertions/c2pa.hash.data"
+        }
+       ]
+      }
+     },
+     {
+      "ingredientAssertionURI": "self#jumbf=/c2pa/urn:c2pa:7d53be0d-4448-464b-affb-f9f159a68d34/c2pa.assertions/c2pa.ingredient.v3__1",
+      "validationDeltas": {
+       "failure": [],
+       "informational": [
+        {
+         "code": "signingCredential.ocsp.skipped",
+         "url": "self#jumbf=/c2pa/urn:c2pa:51718c02-5683-4530-9ffe-8903064a6b6c/c2pa.signature"
+        }
+       ],
+       "success": [
+        {
+         "code": "assertion.dataHash.match",
+         "url": "self#jumbf=/c2pa/urn:c2pa:51718c02-5683-4530-9ffe-8903064a6b6c/c2pa.assertions/c2pa.hash.data"
+        },
+        {
+         "code": "signingCredential.ocsp.notRevoked",
+         "url": "self#jumbf=/c2pa/urn:c2pa:51718c02-5683-4530-9ffe-8903064a6b6c/c2pa.signature"
+        }
+       ]
+      }
+     },
+     {
+      "ingredientAssertionURI": "self#jumbf=/c2pa/urn:c2pa:7d53be0d-4448-464b-affb-f9f159a68d34/c2pa.assertions/c2pa.ingredient.v3__2",
+      "validationDeltas": {
+       "failure": [],
+       "informational": [],
+       "success": [
+        {
+         "code": "assertion.dataHash.match",
+         "url": "self#jumbf=/c2pa/urn:c2pa:c41bde83-94ba-4cfc-9cbf-82812fe6ec55/c2pa.assertions/c2pa.hash.data"
+        }
+       ]
+      }
+     }
+    ],
+    "isCompressedManifest": false,
+    "isUpdateManifest": false,
+    "label": "urn:c2pa:7d53be0d-4448-464b-affb-f9f159a68d34",
+    "signature": {
+     "algorithm": "Ed25519",
+     "certificateInfo": {
+      "issuer": {
+       "C": "US",
+       "CN": "Bluepine Signing CA 1",
+       "O": "Bluepine Certification"
+      },
+      "serialNumber": "2919481905",
+      "subject": {
+       "C": "US",
+       "CN": "Studio Signer 8",
+       "O": "Riverside Gazette",
+       "OU": "Imaging"
+      },
+      "validity": {
+       "notAfter": "2031-01-01T00:00:00Z",
+       "notBefore": "2025-01-01T00:00:00Z"
+      }
+     },
+     "timeStampInfo": {
+      "certificateInfo": {
+       "issuer": {
+        "C": "US",
+        "CN": "Tidewater Time CA",
+        "O": "Tidewater Time"
+       },
+       "serialNumber": "2919371039",
+       "subject": {
+        "C": "US",
+        "CN": "Tidewater TSA 1",
+        "O": "Tidewater Time"
+       },
+       "validity": {
+        "notAfter": "2033-01-01T00:00:00Z",
+        "notBefore": "2023-01-01T00:00:00Z"
+       }
+      },
+      "timestamp": "2025-06-25T02:32:31Z"
+     }
+    },
+    "validationResults": {
+     "failure": [],
+     "informational": [],
+     "specVersion": "2.5.0",
+     "success": [
+      {
+       "code": "assertion.dataHash.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:7d53be0d-4448-464b-affb-f9f159a68d34/c2pa.assertions/c2pa.hash.data"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:7d53be0d-4448-464b-affb-f9f159a68d34/c2pa.assertions/c2pa.actions.v2"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:7d53be0d-4448-464b-affb-f9f159a68d34/c2pa.assertions/c2pa.hash.data"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:7d53be0d-4448-464b-affb-f9f159a68d34/c2pa.assertions/c2pa.ingredient.v3"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:7d53be0d-4448-464b-affb-f9f159a68d34/c2pa.assertions/c2pa.ingredient.v3__1"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:7d53be0d-4448-464b-affb-f9f159a68d34/c2pa.assertions/c2pa.ingredient.v3__2"
+      },
+      {
+       "code": "claimSignature.insideValidity",
+       "url": "self#jumbf=/c2pa/urn:c2pa:7d53be0d-4448-464b-affb-f9f159a68d34/c2pa.signature"
+      },
+      {
+       "code": "claimSignature.validated",
+       "url": "self#jumbf=/c2pa/urn:c2pa:7d53be0d-4448-464b-affb-f9f159a68d34/c2pa.signature"
+      },
+      {
+       "code": "ingredient.manifest.validated",
+       "url": "self#jumbf=/c2pa/urn:c2pa:7d53be0d-4448-464b-affb-f9f159a68d34/c2pa.assertions/c2pa.ingredient.v3"
+      },
+      {
+       "code": "ingredient.manifest.validated",
+       "url": "self#jumbf=/c2pa/urn:c2pa:7d53be0d-4448-464b-affb-f9f159a68d34/c2pa.assertions/c2pa.ingredient.v3__1"
+      },
+      {
+       "code": "ingredient.manifest.validated",
+       "url": "self#jumbf=/c2pa/urn:c2pa:7d53be0d-4448-464b-affb-f9f159a68d34/c2pa.assertions/c2pa.ingredient.v3__2"
+      },
+      {
+       "code": "signingCredential.trusted",
+       "url": "self#jumbf=/c2pa/urn:c2pa:7d53be0d-4448-464b-affb-f9f159a68d34/c2pa.signature"
+      },
+      {
+       "code": "timeStamp.trusted",
+       "url": "self#jumbf=/c2pa/urn:c2pa:7d53be0d-4448-464b-affb-f9f159a68d34/c2pa.signature"
+      },
+      {
+       "code": "timeStamp.validated",
+       "url": "self#jumbf=/c2pa/urn:c2pa:7d53be0d-4448-464b-affb-f9f159a68d34/c2pa.signature"
+      }
+     ],
+     "validationTime": "2027-01-15T00:00:00Z"
+    }
+   },
+   {
+    "assertions": {
+     "c2pa.actions.v2": {
+      "actions": [
+       {
+        "action": "c2pa.created",
+        "digitalSourceType": "http://cv.iptc.org/newscodes/digitalsourcetype/digitalCapture",
+        "softwareAgent": {
+         "name": "Field Camera",
+         "version": "6.5"
+        },
+        "when": "2026-01-14T21:36:46Z"
+       },
+       {
+        "action": "c2pa.color_adjustments"
+       }
+      ],
+      "allActionsIncluded": true
+     },
+     "c2pa.hash.data": {
+      "exclusions": [
+       {
+        "length": 4456,
+        "start": 33
+       }
+      ],
+      "hash": "b64'6ZoGXqihKkeNr9wL+XiV3XiIY0h36vWRBYw9KqTg+KM='",
+      "name": "jumbf manifest",
+      "pad": "b64'AAAAAA=='"
+     },
+     "c2pa.metadata": {
+      "@context": {
+       "dc": "http://purl.org/dc/elements/1.1/",
+       "photoshop": "http://ns.adobe.com/photoshop/1.0/"
+      },
+      "dc:title": "Council vote",
+      "photoshop:City": "Oslo"
+     }
+    },
+    "claim.v2": {
+     "alg": "sha256",
+     "claim_generator_info": {
+      "name": "Field Camera Firmware",
+      "specVersion": "2.5.0",
+      "version": "5.2.0"
+     },
+     "created_assertions": [
+      {
+       "hash": "b64'aiEN4gHJ+EGdEkgqO1x7yFF/xKjO1DyDboZZ9YC0OhM='",
+       "url": "self#jumbf=/c2pa/urn:c2pa:c41bde83-94ba-4cfc-9cbf-82812fe6ec55/c2pa.assertions/c2pa.metadata"
+      },
+      {
+       "hash": "b64'/4Nl018BKC0SNo3b1rMRMsyKGSRThWz4FkEWxVH0nvE='",
+       "url": "self#jumbf=/c2pa/urn:c2pa:c41bde83-94ba-4cfc-9cbf-82812fe6ec55/c2pa.assertions/c2pa.hash.data"
+      },
+      {
+       "hash": "b64'DcLIIBXTElt6KqCt1H8QVJIdjnwAy5twVoTv0Igwg7c='",
+       "url": "self#jumbf=/c2pa/urn:c2pa:c41bde83-94ba-4cfc-9cbf-82812fe6ec55/c2pa.assertions/c2pa.actions.v2"
+      }
+     ],
+     "gathered_assertions": [],
+     "instanceID": "xmp:iid:93f882f2-476a-4810-b35d-4d3a6a2b53ab",
+     "redacted_assertions": [],
+     "signature": "self#jumbf=/c2pa/urn:c2pa:c41bde83-94ba-4cfc-9cbf-82812fe6ec55/c2pa.signature"
+    },
+    "isCompressedManifest": false,
+    "isUpdateManifest": false,
+    "label": "urn:c2pa:c41bde83-94ba-4cfc-9cbf-82812fe6ec55",
+    "signature": {
+     "algorithm": "ES384",
+     "certificateInfo": {
+      "issuer": {
+       "C": "US",
+       "CN": "Bluepine Signing CA 1",
+       "O": "Bluepine Certification"
+      },
+      "serialNumber": "2919473986",
+      "subject": {
+       "C": "US",
+       "CN": "Studio Signer 7",
+       "O": "Riverside Gazette",
+       "OU": "Imaging"
+      },
+      "validity": {
+       "notAfter": "2031-01-01T00:00:00Z",
+       "notBefore": "2025-01-01T00:00:00Z"
+      }
+     },
+     "timeStampInfo": {
+      "certificateInfo": {
+       "issuer": {
+        "C": "US",
+        "CN": "Tidewater Time CA",
+        "O": "Tidewater Time"
+       },
+       "serialNumber": "2919371039",
+       "subject": {
+        "C": "US",
+        "CN": "Tidewater TSA 1",
+        "O": "Tidewater Time"
+       },
+       "validity": {
+        "notAfter": "2033-01-01T00:00:00Z",
+        "notBefore": "2023-01-01T00:00:00Z"
+       }
+      },
+      "timestamp": "2026-01-14T21:51:24Z"
+     }
+    },
+    "validationResults": {
+     "failure": [],
+     "informational": [],
+     "specVersion": "2.5.0",
+     "success": [
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:c41bde83-94ba-4cfc-9cbf-82812fe6ec55/c2pa.assertions/c2pa.actions.v2"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:c41bde83-94ba-4cfc-9cbf-82812fe6ec55/c2pa.assertions/c2pa.hash.data"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:c41bde83-94ba-4cfc-9cbf-82812fe6ec55/c2pa.assertions/c2pa.metadata"
+      },
+      {
+       "code": "claimSignature.insideValidity",
+       "url": "self#jumbf=/c2pa/urn:c2pa:c41bde83-94ba-4cfc-9cbf-82812fe6ec55/c2pa.signature"
+      },
+      {
+       "code": "claimSignature.validated",
+       "url": "self#jumbf=/c2pa/urn:c2pa:c41bde83-94ba-4cfc-9cbf-82812fe6ec55/c2pa.signature"
+      },
+      {
+       "code": "signingCredential.trusted",
+       "url": "self#jumbf=/c2pa/urn:c2pa:c41bde83-94ba-4cfc-9cbf-82812fe6ec55/c2pa.signature"
+      },
+      {
+       "code": "timeStamp.trusted",
+       "url": "self#jumbf=/c2pa/urn:c2pa:c41bde83-94ba-4cfc-9cbf-82812fe6ec55/c2pa.signature"
+      },
+      {
+       "code": "timeStamp.validated",
+       "url": "self#jumbf=/c2pa/urn:c2pa:c41bde83-94ba-4cfc-9cbf-82812fe6ec55/c2pa.signature"
+      }
+     ],
+     "validationTime": "2027-01-15T00:00:00Z"
+    }
+   },
+   {
+    "assertions": {
+     "c2pa.actions.v2": {
+      "actions": [
+       {
+        "action": "c2pa.created",
+        "digitalSourceType": "http://cv.iptc.org/newscodes/digitalsourcetype/algorithmicMedia",
+        "softwareAgent": {
+         "name": "Desk Editor",
+         "version": "5.3"
+        },
+        "when": "2025-10-26T06:06:58Z"
+       },
+       {
+        "action": "c2pa.filtered"
+       }
+      ],
+      "allActionsIncluded": true
+     },
+     "c2pa.hash.data": {
+      "alg": "sha256",
+      "exclusions": [
+       {
+        "length": 4864,
+        "start": 33
+       }
+      ],
+      "hash": "b64'bdJYhkIJEGsAHDvywnqRQA2mgPx1f/q84Tj+OaChQew='",
+      "name": "jumbf manifest",
+      "pad": "b64'AAAAAA=='"
+     },
+     "c2pa.metadata": {
+      "@context": {
+       "dc": "http://purl.org/dc/elements/1.1/",
+       "photoshop": "http://ns.adobe.com/photoshop/1.0/"
+      },
+      "dc:title": "Street fair",
+      "photoshop:City": "Oslo"
+     },
+     "com.example.capture-info": {
+      "device": "Z9",
+      "seq": 349
+     }
+    },
+    "claim.v2": {
+     "alg": "sha256",
+     "claim_generator_info": {
+      "name": "Field Camera Firmware",
+      "version": "3.5.0"
+     },
+     "created_assertions": [
+      {
+       "hash": "b64'ptpLbFE4VJEF02fZsqZVg3/hNwo9gxtDae7h4VKDi3g='",
+       "url": "self#jumbf=c2pa.assertions/c2pa.metadata"
+      },
+      {
+       "hash": "b64'GX6K4DxfjRayGEhJAv28woAk4Vio57UkLh0TVxrLWtg='",
+       "url": "self#jumbf=c2pa.assertions/com.example.capture-info"
+      },
+      {
+       "hash": "b64'dCbDXZf2LYPYi/zba1tiM8PmP+H1rgF2rNftew5GbZI='",
+       "url": "self#jumbf=c2pa.assertions/c2pa.actions.v2"
+      },
+      {
+       "hash": "b64'03qm8sIVlWJJmj19yQl0yEuZGOOWreNkU4VENGFV5Tw='",
+       "url": "self#jumbf=c2pa.assertions/c2pa.hash.data"
+      }
+     ],
+     "gathered_assertions": [],
+     "instanceID": "xmp:iid:72703208-5182-41f7-9182-fe55c9a59e13",
+     "redacted_assertions": [],
+     "signature": "self#jumbf=/c2pa/urn:c2pa:51718c02-5683-4530-9ffe-8903064a6b6c/c2pa.signature"
+    },
+    "isCompressedManifest": false,
+    "isUpdateManifest": false,
+    "label": "urn:c2pa:51718c02-5683-4530-9ffe-8903064a6b6c",
+    "signature": {
+     "algorithm": "ES384",
+     "certificateInfo": {
+      "issuer": {
+       "C": "US",
+       "CN": "Bluepine Signing CA 1",
+       "O": "Bluepine Certification"
+      },
+      "serialNumber": "2919466067",
+      "subject": {
+       "C": "US",
+       "CN": "Studio Signer 6",
+       "O": "Riverside Gazette",
+       "OU": "Imaging"
+      },
+      "validity": {
+       "notAfter": "2031-01-01T00:00:00Z",
+       "notBefore": "2025-01-01T00:00:00Z"
+      }
+     },
+     "timeStampInfo": {
+      "certificateInfo": {
+       "issuer": {
+        "C": "US",
+        "CN": "Tidewater Time CA",
+        "O": "Tidewater Time"
+       },
+       "serialNumber": "2919371039",
+       "subject": {
+        "C": "US",
+        "CN": "Tidewater TSA 1",
+        "O": "Tidewater Time"
+       },
+       "validity": {
+        "notAfter": "2033-01-01T00:00:00Z",
+        "notBefore": "2023-01-01T00:00:00Z"
+       }
+      },
+      "timestamp": "2025-10-26T06:08:13Z"
+     }
+    },
+    "validationResults": {
+     "failure": [],
+     "informational": [
+      {
+       "code": "timeOfSigning.insideValidity",
+       "url": "self#jumbf=/c2pa/urn:c2pa:51718c02-5683-4530-9ffe-8903064a6b6c/c2pa.signature"
+      }
+     ],
+     "specVersion": "2.5.0",
+     "success": [
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:51718c02-5683-4530-9ffe-8903064a6b6c/c2pa.assertions/c2pa.actions.v2"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:51718c02-5683-4530-9ffe-8903064a6b6c/c2pa.assertions/c2pa.hash.data"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:51718c02-5683-4530-9ffe-8903064a6b6c/c2pa.assertions/c2pa.metadata"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:51718c02-5683-4530-9ffe-8903064a6b6c/c2pa.assertions/com.example.capture-info"
+      },
+      {
+       "code": "claimSignature.insideValidity",
+       "url": "self#jumbf=/c2pa/urn:c2pa:51718c02-5683-4530-9ffe-8903064a6b6c/c2pa.signature"
+      },
+      {
+       "code": "claimSignature.validated",
+       "url": "self#jumbf=/c2pa/urn:c2pa:51718c02-5683-4530-9ffe-8903064a6b6c/c2pa.signature"
+      },
+      {
+       "code": "signingCredential.ocsp.notRevoked",
+       "url": "self#jumbf=/c2pa/urn:c2pa:51718c02-5683-4530-9ffe-8903064a6b6c/c2pa.signature"
+      },
+      {
+       "code": "signingCredential.trusted",
+       "url": "self#jumbf=/c2pa/urn:c2pa:51718c02-5683-4530-9ffe-8903064a6b6c/c2pa.signature"
+      },
+      {
+       "code": "timeStamp.trusted",
+       "url": "self#jumbf=/c2pa/urn:c2pa:51718c02-5683-4530-9ffe-8903064a6b6c/c2pa.signature"
+      },
+      {
+       "code": "timeStamp.validated",
+       "url": "self#jumbf=/c2pa/urn:c2pa:51718c02-5683-4530-9ffe-8903064a6b6c/c2pa.signature"
+      }
+     ],
+     "validationTime": "2027-01-15T00:00:00Z"
+    }
+   },
+   {
+    "assertions": {
+     "c2pa.actions.v2": {
+      "actions": [
+       {
+        "action": "c2pa.created",
+        "digitalSourceType": "http://cv.iptc.org/newscodes/digitalsourcetype/compositeCapture",
+        "softwareAgent": {
+         "name": "Desk Editor",
+         "version": "1.3"
+        },
+        "when": "2025-09-22T14:06:57Z"
+       },
+       {
+        "action": "c2pa.color_adjustments"
+       }
+      ],
+      "allActionsIncluded": true
+     },
+     "c2pa.hash.data": {
+      "alg": "sha384",
+      "exclusions": [
+       {
+        "length": 3897,
+        "start": 33
+       }
+      ],
+      "hash": "b64'X1F2/q5Qtx73ky4YIoEIyA6L0tItK5c2c8t6lZEjnfwepWiOXZEjhDCClgOZ2y7r'",
+      "name": "jumbf manifest",
+      "pad": "b64'AAAAAA=='"
+     },
+     "c2pa.metadata": {
+      "@context": {
+       "dc": "http://purl.org/dc/elements/1.1/",
+       "photoshop": "http://ns.adobe.com/photoshop/1.0/"
+      },
+      "dc:title": "Council vote",
+      "photoshop:City": "Nairobi"
+     },
+     "c2pa.thumbnail.claim.jpeg": {}
+    },
+    "claim.v2": {
+     "alg": "sha256",
+     "claim_generator_info": {
+      "name": "Field Camera Firmware",
+      "version": "1.1.0"
+     },
+     "created_assertions": [
+      {
+       "hash": "b64'SImnM2IWqWBfWi8gb/wAFRKnFDRDTz+9uWVpc9wef60='",
+       "url": "self#jumbf=c2pa.assertions/c2pa.metadata"
+      },
+      {
+       "hash": "b64'BztkIuxz9XqDKrMWZyIf8Sa/1uWRCppZydrit2Fhasw='",
+       "url": "self#jumbf=c2pa.assertions/c2pa.hash.data"
+      },
+      {
+       "hash": "b64'chQcGms4Kn8cLttWrBiag+LM08IB0McdpQuqPDGx+qE='",
+       "url": "self#jumbf=c2pa.assertions/c2pa.actions.v2"
+      },
+      {
+       "hash": "b64'38VeOX603No0StjePvZ6Mf7AhR9WWBkNJnjEIWFsJgU='",
+       "url": "self#jumbf=c2pa.assertions/c2pa.thumbnail.claim.jpeg"
+      }
+     ],
+     "gathered_assertions": [],
+     "instanceID": "xmp:iid:037cfe7d-a4b1-4a31-866c-51ea651d17f5",
+     "redacted_assertions": [],
+     "signature": "self#jumbf=/c2pa/urn:c2pa:cb57362f-2e51-46f5-9831-b2fd88cdea9e/c2pa.signature"
+    },
+    "isCompressedManifest": false,
+    "isUpdateManifest": false,
+    "label": "urn:c2pa:cb57362f-2e51-46f5-9831-b2fd88cdea9e",
+    "signature": {
+     "algorithm": "Ed25519",
+     "certificateInfo": {
+      "issuer": {
+       "C": "US",
+       "CN": "Bluepine Signing CA 1",
+       "O": "Bluepine Certification"
+      },
+      "serialNumber": "2919458148",
+      "subject": {
+       "C": "US",
+       "CN": "Studio Signer 5",
+       "O": "Riverside Gazette",
+       "OU": "Imaging"
+      },
+      "validity": {
+       "notAfter": "2031-01-01T00:00:00Z",
+       "notBefore": "2025-01-01T00:00:00Z"
+      }
+     }
+    },
+    "validationResults": {
+     "failure": [],
+     "informational": [
+      {
+       "code": "signingCredential.ocsp.skipped",
+       "url": "self#jumbf=/c2pa/urn:c2pa:cb57362f-2e51-46f5-9831-b2fd88cdea9e/c2pa.signature"
+      }
+     ],
+     "specVersion": "2.5.0",
+     "success": [
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:cb57362f-2e51-46f5-9831-b2fd88cdea9e/c2pa.assertions/c2pa.actions.v2"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:cb57362f-2e51-46f5-9831-b2fd88cdea9e/c2pa.assertions/c2pa.hash.data"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:cb57362f-2e51-46f5-9831-b2fd88cdea9e/c2pa.assertions/c2pa.metadata"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:cb57362f-2e51-46f5-9831-b2fd88cdea9e/c2pa.assertions/c2pa.thumbnail.claim.jpeg"
+      },
+      {
+       "code": "claimSignature.insideValidity",
+       "url": "self#jumbf=/c2pa/urn:c2pa:cb57362f-2e51-46f5-9831-b2fd88cdea9e/c2pa.signature"
+      },
+      {
+       "code": "claimSignature.validated",
+       "url": "self#jumbf=/c2pa/urn:c2pa:cb57362f-2e51-46f5-9831-b2fd88cdea9e/c2pa.signature"
+      },
+      {
+       "code": "signingCredential.trusted",
+       "url": "self#jumbf=/c2pa/urn:c2pa:cb57362f-2e51-46f5-9831-b2fd88cdea9e/c2pa.signature"
+      }
+     ],
+     "validationTime": "2027-01-15T00:00:00Z"
+    }
+   }
+  ]
+ },
+ "states": {
+  "urn:c2pa:51718c02-5683-4530-9ffe-8903064a6b6c": "Trusted",
+  "urn:c2pa:7d53be0d-4448-464b-affb-f9f159a68d34": "Trusted",
+  "urn:c2pa:c41bde83-94ba-4cfc-9cbf-82812fe6ec55": "Trusted",
+  "urn:c2pa:cb57362f-2e51-46f5-9831-b2fd88cdea9e": "Trusted"
+ }
+}

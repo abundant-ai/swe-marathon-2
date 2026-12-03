@@ -1,0 +1,117 @@
+#!/usr/local/bin/python3 -I
+"""Prepare /app/validator for transfer once the work session is over.
+
+Stops the session user's processes, removes entries that are not regular files or directories (symbolic links,
+FIFOs, sockets, device nodes), gives hard-linked files their own copy, and writes a listing of every remaining file
+(path, size, mode, SHA-256) to /var/lib/c2pa-collect/listing.json, a directory only root can write.
+"""
+
+import hashlib
+import json
+import os
+import pwd
+import shutil
+import signal
+import stat
+import sys
+import time
+
+ROOT = "/app/validator"
+OUT_DIR = "/var/lib/c2pa-collect"
+SESSION_USER = "dev"
+MAX_ENTRIES = 200000
+
+
+def stop_session_processes():
+    try:
+        uid = pwd.getpwnam(SESSION_USER).pw_uid
+    except KeyError:
+        return 0
+    stopped = 0
+    for _ in range(3):
+        for pid in os.listdir("/proc"):
+            if not pid.isdigit():
+                continue
+            try:
+                if os.stat(f"/proc/{pid}").st_uid == uid:
+                    os.kill(int(pid), signal.SIGSTOP)
+                    stopped += 1
+            except (FileNotFoundError, ProcessLookupError, PermissionError):
+                continue
+        time.sleep(0.2)
+    return stopped
+
+
+def sha256_of(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def main():
+    os.makedirs(OUT_DIR, mode=0o700, exist_ok=True)
+    os.chmod(OUT_DIR, 0o700)
+    stopped = stop_session_processes()
+    removed = []
+    files = []
+    note = {"stopped": stopped, "removed": removed, "files": files, "complete": False}
+    st = os.lstat(ROOT) if os.path.lexists(ROOT) else None
+    if st is None or not stat.S_ISDIR(st.st_mode):
+        if st is not None:
+            os.unlink(ROOT)
+            removed.append({"path": ".", "kind": "not a directory"})
+        note["complete"] = True
+        write(note)
+        return 0
+    count = 0
+    for dirpath, dirnames, filenames in os.walk(ROOT, topdown=True, followlinks=False):
+        for name in list(dirnames) + list(filenames):
+            count += 1
+            if count > MAX_ENTRIES:
+                write(note)
+                return 0
+            p = os.path.join(dirpath, name)
+            rel = os.path.relpath(p, ROOT)
+            try:
+                s = os.lstat(p)
+            except FileNotFoundError:
+                continue
+            if stat.S_ISDIR(s.st_mode):
+                os.chmod(p, (s.st_mode & 0o7777) | 0o700)
+                continue
+            if not stat.S_ISREG(s.st_mode):
+                os.unlink(p)
+                removed.append({"path": rel, "kind": "special"})
+                if name in dirnames:
+                    dirnames.remove(name)
+                continue
+            if s.st_nlink > 1:
+                tmp = p + ".collect-copy"
+                shutil.copyfile(p, tmp, follow_symlinks=False)
+                os.chmod(tmp, s.st_mode & 0o7777)
+                os.replace(tmp, p)
+                s = os.lstat(p)
+            files.append(
+                {
+                    "path": rel,
+                    "size": s.st_size,
+                    "mode": s.st_mode & 0o7777,
+                    "sha256": sha256_of(p),
+                }
+            )
+    note["complete"] = True
+    write(note)
+    return 0
+
+
+def write(note):
+    tmp = os.path.join(OUT_DIR, "listing.json.tmp")
+    with open(tmp, "w") as f:
+        json.dump(note, f)
+    os.replace(tmp, os.path.join(OUT_DIR, "listing.json"))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

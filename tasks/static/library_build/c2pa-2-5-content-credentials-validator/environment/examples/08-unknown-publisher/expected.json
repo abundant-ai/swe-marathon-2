@@ -1,0 +1,174 @@
+{
+ "asset": {
+  "activeManifest": "urn:c2pa:365e2ca9-cf07-469d-84e5-22f5e8e1aa1b",
+  "verdict": "Valid"
+ },
+ "crjson": {
+  "@context": {
+   "@vocab": "https://c2pa.org/crjson/"
+  },
+  "jsonGenerator": {
+   "name": "c2pav",
+   "version": "1.0.0"
+  },
+  "manifests": [
+   {
+    "assertions": {
+     "c2pa.actions.v2": {
+      "actions": [
+       {
+        "action": "c2pa.created",
+        "digitalSourceType": "http://cv.iptc.org/newscodes/digitalsourcetype/digitalCapture",
+        "softwareAgent": {
+         "name": "Clip Studio",
+         "version": "6.10"
+        },
+        "when": "2026-06-18T04:28:42Z"
+       },
+       {
+        "action": "c2pa.converted"
+       }
+      ],
+      "allActionsIncluded": true
+     },
+     "c2pa.hash.data": {
+      "exclusions": [
+       {
+        "length": 4324,
+        "start": 20
+       }
+      ],
+      "hash": "b64'ZRo0N3OQip04HHHV983AdYv0apkn8Y+xz1bwcZrdnpU='",
+      "name": "jumbf manifest",
+      "pad": "b64'AAAAAA=='"
+     },
+     "c2pa.metadata": {
+      "@context": {
+       "dc": "http://purl.org/dc/elements/1.1/",
+       "photoshop": "http://ns.adobe.com/photoshop/1.0/"
+      },
+      "dc:title": "Quarterly chart",
+      "photoshop:City": "Oslo"
+     }
+    },
+    "claim.v2": {
+     "alg": "sha256",
+     "claim_generator_info": {
+      "name": "Desk Editor",
+      "version": "5.2.0"
+     },
+     "created_assertions": [
+      {
+       "hash": "b64'J9H3O5wwSpm+VBMDI66QNZT1gpEnGryVSUL5l8qegyo='",
+       "url": "self#jumbf=/c2pa/urn:c2pa:365e2ca9-cf07-469d-84e5-22f5e8e1aa1b/c2pa.assertions/c2pa.hash.data"
+      },
+      {
+       "hash": "b64'LFBoOixk966fzM54DY5kaEE4Vq0aGKRRjlWLZTRsjlQ='",
+       "url": "self#jumbf=/c2pa/urn:c2pa:365e2ca9-cf07-469d-84e5-22f5e8e1aa1b/c2pa.assertions/c2pa.actions.v2"
+      },
+      {
+       "hash": "b64'6fMdppv+z3yaL/Wxb/rkR5ELUUElWblNaIu9oN5uvd0='",
+       "url": "self#jumbf=/c2pa/urn:c2pa:365e2ca9-cf07-469d-84e5-22f5e8e1aa1b/c2pa.assertions/c2pa.metadata"
+      }
+     ],
+     "gathered_assertions": [],
+     "instanceID": "xmp:iid:d3e26fda-b5b3-40cf-b50b-c0681941b187",
+     "redacted_assertions": [],
+     "signature": "self#jumbf=/c2pa/urn:c2pa:365e2ca9-cf07-469d-84e5-22f5e8e1aa1b/c2pa.signature"
+    },
+    "isCompressedManifest": false,
+    "isUpdateManifest": false,
+    "label": "urn:c2pa:365e2ca9-cf07-469d-84e5-22f5e8e1aa1b",
+    "signature": {
+     "algorithm": "ES256",
+     "certificateInfo": {
+      "issuer": {
+       "C": "US",
+       "CN": "Unlisted Issuing CA",
+       "O": "Unlisted Issuer"
+      },
+      "serialNumber": "2919529419",
+      "subject": {
+       "C": "US",
+       "CN": "Studio Signer 14",
+       "O": "Riverside Gazette",
+       "OU": "Imaging"
+      },
+      "validity": {
+       "notAfter": "2031-01-01T00:00:00Z",
+       "notBefore": "2025-01-01T00:00:00Z"
+      }
+     },
+     "timeStampInfo": {
+      "certificateInfo": {
+       "issuer": {
+        "C": "US",
+        "CN": "Tidewater Time CA",
+        "O": "Tidewater Time"
+       },
+       "serialNumber": "2919371039",
+       "subject": {
+        "C": "US",
+        "CN": "Tidewater TSA 1",
+        "O": "Tidewater Time"
+       },
+       "validity": {
+        "notAfter": "2033-01-01T00:00:00Z",
+        "notBefore": "2023-01-01T00:00:00Z"
+       }
+      },
+      "timestamp": "2026-06-18T05:26:48Z"
+     }
+    },
+    "validationResults": {
+     "failure": [
+      {
+       "code": "signingCredential.untrusted",
+       "url": "self#jumbf=/c2pa/urn:c2pa:365e2ca9-cf07-469d-84e5-22f5e8e1aa1b/c2pa.signature"
+      }
+     ],
+     "informational": [],
+     "specVersion": "2.5.0",
+     "success": [
+      {
+       "code": "assertion.dataHash.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:365e2ca9-cf07-469d-84e5-22f5e8e1aa1b/c2pa.assertions/c2pa.hash.data"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:365e2ca9-cf07-469d-84e5-22f5e8e1aa1b/c2pa.assertions/c2pa.actions.v2"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:365e2ca9-cf07-469d-84e5-22f5e8e1aa1b/c2pa.assertions/c2pa.hash.data"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:365e2ca9-cf07-469d-84e5-22f5e8e1aa1b/c2pa.assertions/c2pa.metadata"
+      },
+      {
+       "code": "claimSignature.insideValidity",
+       "url": "self#jumbf=/c2pa/urn:c2pa:365e2ca9-cf07-469d-84e5-22f5e8e1aa1b/c2pa.signature"
+      },
+      {
+       "code": "claimSignature.validated",
+       "url": "self#jumbf=/c2pa/urn:c2pa:365e2ca9-cf07-469d-84e5-22f5e8e1aa1b/c2pa.signature"
+      },
+      {
+       "code": "timeStamp.trusted",
+       "url": "self#jumbf=/c2pa/urn:c2pa:365e2ca9-cf07-469d-84e5-22f5e8e1aa1b/c2pa.signature"
+      },
+      {
+       "code": "timeStamp.validated",
+       "url": "self#jumbf=/c2pa/urn:c2pa:365e2ca9-cf07-469d-84e5-22f5e8e1aa1b/c2pa.signature"
+      }
+     ],
+     "validationTime": "2027-01-15T00:00:00Z"
+    }
+   }
+  ]
+ },
+ "states": {
+  "urn:c2pa:365e2ca9-cf07-469d-84e5-22f5e8e1aa1b": "Valid"
+ }
+}
