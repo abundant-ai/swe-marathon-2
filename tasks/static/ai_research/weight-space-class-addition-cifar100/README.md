@@ -222,3 +222,12 @@ Runs are limited to two per task from here on, at the user's request: the base l
 shrink-and-perturb jobs (`c100al-sp`, `c100al-scr1` to `scr3`) were cancelled; `c100al-base` and
 `c100al-cbp` continue and give the two anchors. `tests/reference.json`, `tests/verify.py`, the instruction
 and the checks change when both have finished; until then they still describe the c100-v2 anchors.
+
+### 2026-12-03 (11:17 UTC: c100-v2 oracle through the verifier)
+
+Trial 28 (the c100-v2 reference learner, graded by the verifier with the placeholder anchors it was
+uploaded with) finished: test accuracy 0.7448 on all 100 classes after increment 20, increment 20 took
+1,104 s of its 2,300 s limit. With the c100-v2 anchors that is (0.7448 - 0.7054) / 0.0467 = 0.84; the
+recorded reward of 0 comes from the placeholder anchors. The earlier stand-alone replication of the same
+learner gave 0.7398, so one run moves by about half a point. The three solver trials (30 to 32) are still
+in their agent phase. All of this is c100-v2; the aligned c100-v3 anchor runs are still training.

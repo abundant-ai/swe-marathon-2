@@ -114,3 +114,13 @@ Oddish (`cin-drive-probe`, https://www.oddish.app/experiments/649584ff) download
 and value range, which also settles the open question about input scaling.
 
 Runs are limited to two per task from here on, at the user's request: the base learner (the no-op baseline) and the continual-backpropagation reference learner (the oracle). The reward is redesigned on those two: `reward = clip((M - M_base) / (M_oracle - M_base), 0, 1)`, 0 at the unchanged base learner and 1 at the reference learner. Here `M` will be the mean test accuracy over the last tasks of the run.
+
+### 2026-12-03 (11:17 UTC: the official archive cannot be fetched from Oddish)
+
+Four probe runs tried to download the authors' Google Drive archive inside an Oddish sandbox with
+`drive.google.com`, `drive.usercontent.google.com` and `docs.google.com` allowed: `gdown` was redirected
+to a per-file `doc-*-docs.googleusercontent.com` host that the allowlist cannot name in advance; a direct
+request to `drive.usercontent.google.com` had its connection closed without a response, with Python and
+with curl. The development container's own network policy blocks Google Drive as well. No data was
+obtained, so the layout and value range of the official arrays are still unknown. The task stays blocked
+until the archive is available from a host a build can reach.
