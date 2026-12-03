@@ -199,12 +199,12 @@ upper bounds for the knowledge they model.
 | Balance | largest share of one block per family: F1 14.9%, F2 8.5%, F3 5.4%, F4 14.0%, F5 15.0% | at most 15% | met |
 | Coverage | successful host pauses and lines of up to 80 characters are both present in the hidden sessions and both fall inside checkpoint windows (counts in the private build) | both reached by credit | met (the first builds had neither) |
 | Log overlap | no session shares its first 20 lines with a log; no checkpoint's input history (window and two lines before) occurs in a log; 10.6% of checkpoints have their own line and block in a log | report | read with G7 |
-| Decisions | 118 | report | 201 mutants, 36 of them change a log |
+| Decisions | 118 | report | 201 single-decision mutants |
 | G0 determinism | pure integer step function; bulk tick jumps equal tick-by-tick stepping on 334,956 lines under six parameter sets (first measured on the second build; the model's behaviour is unchanged since, only its parameter draw moved to the generator) | identical | met locally (one platform); x86 Linux pending |
 | G1 baselines (local) | reference program through the lockstep runner: 300 of 300 sampled sessions score 1 (49,525 lines, about 14 s); empty program 0 | 1.0 / 0 | met locally; platform x2 each pending |
 | G2 passive bound | logged-closure learner (exact structure; every decision drawn from the options that leave all 40 logs unchanged; no rig use), 3 draws: R 0.172 / 0.108 / 0.264, F1 at most 0.572 | R at most 0.30, F1 at most 0.70 | **met** |
 | KR3 proxy | the same learner | below 0.40 | met; the model arm itself is still to run |
-| G4 mutants | 201 single-decision mutants. Separated by a checkpoint: 194. Killed by at least 3 checkpoints: 191. Log-invisible mutants (165): median cost 1.9% of R; the largest costs 15% of R (the second build: 21%) | each at most 1.5% of R and 4% of a family | **not met**; read below |
+| G4 mutants | 201 single-decision mutants. Separated by a checkpoint: 194. Killed by at least 3 checkpoints: 191. Log-invisible mutants: median cost 1.9% of R; the largest costs 15% of R (the second build: 21%) | each at most 1.5% of R and 4% of a family | **not met**; read below |
 | G5 plan | cheapest separating session prefix per log-invisible mutant, walks shared by session: 28,059 rig-s over 108 walks (B′: 29,615 over 116); all mutants: 31,664 over 131 | sets B | B = 1.5 × 28,059 rounded up to 1,000 = **43,000 rig-s**; cycles ⌈1.5 × 108⌉ = **162** |
 | G6 mid-tier floor | the logged-closure learner above: lowest draw 0.108, above 0 in every family | at least 0.03, above 0 in 4 families | met |
 | Structure only | exact structure, a parameter set drawn from the whole space: 0.070 / 0.046 / 0.044 | informational | the structure alone is worth little |
@@ -480,7 +480,7 @@ Should-fix:
    firmware is read-protected.
 9. The logs are `session-NN.txt`; an unused constant is gone; `checks/word_scan.py` assembles
    platform and model names instead of spelling them.
-10. A restart of the rig link after a power loss resets the unit without a charge, is counted and
+10. (Changed in the fourth build, which charges it.) A restart of the rig link after a power loss resets the unit without a charge, is counted and
    shown by `rig status`, and the brief says so; `rig-start` waits up to 60 s for the link and
    records how long it took.
 11. The second reading of the category is gone from this README; the box goes to a three-judge
