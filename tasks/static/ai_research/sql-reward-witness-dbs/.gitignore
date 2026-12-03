@@ -1,0 +1,6 @@
+# The private key the graded cases are drawn from lives in tests/private/ (kept outside this repository as well) and
+# goes only into the uploaded bundle. Bundles and run records go to experiment/.
+tests/private/
+experiment/
+**/__pycache__/
+solution/build/

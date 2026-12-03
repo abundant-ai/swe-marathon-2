@@ -1,0 +1,1 @@
+SELECT COUNT(*) AS n, COUNT(DISTINCT q.c2) AS d FROM (WITH q(c1, c2, c3, c4) AS (SELECT COUNT(*), MIN(guests), MAX(guests), AVG(guests) FROM orders WHERE guests <= 4) SELECT q.c3, COUNT(*) AS n FROM q GROUP BY q.c3) AS q(c1, c2)

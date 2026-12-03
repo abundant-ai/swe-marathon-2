@@ -1,0 +1,1 @@
+SELECT COUNT(*) AS n, COUNT(DISTINCT q.c3) AS d FROM (WITH totals AS (SELECT staff_id, SUM(hours) AS total, COUNT(*) AS n FROM shifts GROUP BY staff_id) SELECT s.id, t.total, t.n FROM staff s JOIN totals t ON t.staff_id = s.id WHERE t.n >= 1) AS q(c1, c2, c3)

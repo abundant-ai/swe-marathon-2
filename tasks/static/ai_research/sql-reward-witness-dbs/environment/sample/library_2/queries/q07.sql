@@ -1,0 +1,1 @@
+SELECT id, code FROM branches WHERE seats NOT BETWEEN 60 AND 150

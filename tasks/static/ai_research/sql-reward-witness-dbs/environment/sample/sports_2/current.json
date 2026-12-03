@@ -1,0 +1,371 @@
+{
+ "goals": [
+  {
+   "id": 1,
+   "match_id": 103,
+   "minute_no": 37,
+   "penalty": false,
+   "player_id": 18
+  },
+  {
+   "id": 4,
+   "match_id": 100,
+   "minute_no": 107,
+   "penalty": true,
+   "player_id": 14
+  },
+  {
+   "id": 5,
+   "match_id": 104,
+   "minute_no": 56,
+   "penalty": false,
+   "player_id": 9
+  },
+  {
+   "id": 7,
+   "match_id": 105,
+   "minute_no": 91,
+   "penalty": true,
+   "player_id": 9
+  },
+  {
+   "id": 10,
+   "match_id": 105,
+   "minute_no": 45,
+   "penalty": true,
+   "player_id": 9
+  },
+  {
+   "id": 13,
+   "match_id": 106,
+   "minute_no": 96,
+   "penalty": false,
+   "player_id": 12
+  },
+  {
+   "id": 14,
+   "match_id": 104,
+   "minute_no": 24,
+   "penalty": false,
+   "player_id": 11
+  },
+  {
+   "id": 16,
+   "match_id": 106,
+   "minute_no": 56,
+   "penalty": true,
+   "player_id": 11
+  }
+ ],
+ "injuries": [
+  {
+   "id": 1,
+   "player_id": 1,
+   "since_on": "2025-04-25",
+   "until_on": "2025-05-29"
+  },
+  {
+   "id": 2,
+   "player_id": 9,
+   "since_on": "2024-06-11",
+   "until_on": "2024-09-03"
+  },
+  {
+   "id": 3,
+   "player_id": 19,
+   "since_on": "2024-06-06",
+   "until_on": "2026-12-30"
+  },
+  {
+   "id": 4,
+   "player_id": 14,
+   "since_on": "2025-06-02",
+   "until_on": "2025-11-19"
+  },
+  {
+   "id": 5,
+   "player_id": null,
+   "since_on": "2025-05-21",
+   "until_on": "2026-09-22"
+  },
+  {
+   "id": 8,
+   "player_id": 15,
+   "since_on": "2024-07-11",
+   "until_on": "2026-12-28"
+  },
+  {
+   "id": 9,
+   "player_id": 4,
+   "since_on": "2024-02-15",
+   "until_on": "2026-08-21"
+  },
+  {
+   "id": 10,
+   "player_id": null,
+   "since_on": "2025-08-21",
+   "until_on": "2026-11-30"
+  },
+  {
+   "id": 13,
+   "player_id": 11,
+   "since_on": "2024-04-13",
+   "until_on": null
+  },
+  {
+   "id": 14,
+   "player_id": 16,
+   "since_on": "2024-11-05",
+   "until_on": "2026-09-22"
+  }
+ ],
+ "matches": [
+  {
+   "away_goals": 6,
+   "home_goals": 1,
+   "home_team_id": 9,
+   "id": 100,
+   "played_on": "2025-12-29",
+   "venue_id": null
+  },
+  {
+   "away_goals": 8,
+   "home_goals": 2,
+   "home_team_id": 4,
+   "id": 103,
+   "played_on": "2026-06-13",
+   "venue_id": 106
+  },
+  {
+   "away_goals": 5,
+   "home_goals": null,
+   "home_team_id": 3,
+   "id": 104,
+   "played_on": "2025-12-08",
+   "venue_id": null
+  },
+  {
+   "away_goals": 15,
+   "home_goals": 15,
+   "home_team_id": 3,
+   "id": 105,
+   "played_on": "2025-02-07",
+   "venue_id": 107
+  },
+  {
+   "away_goals": 14,
+   "home_goals": 2,
+   "home_team_id": 6,
+   "id": 106,
+   "played_on": "2024-02-18",
+   "venue_id": null
+  },
+  {
+   "away_goals": 10,
+   "home_goals": 7,
+   "home_team_id": 5,
+   "id": 107,
+   "played_on": "2024-11-18",
+   "venue_id": 103
+  }
+ ],
+ "players": [
+  {
+   "id": 1,
+   "line_role": "def",
+   "name": "Yuri",
+   "salary": "612133.00",
+   "shirt": 82,
+   "team_id": 4
+  },
+  {
+   "id": 4,
+   "line_role": "fwd",
+   "name": "Eli",
+   "salary": "153596.00",
+   "shirt": 19,
+   "team_id": 4
+  },
+  {
+   "id": 7,
+   "line_role": "def",
+   "name": "Ana",
+   "salary": "1307.00",
+   "shirt": 55,
+   "team_id": 6
+  },
+  {
+   "id": 9,
+   "line_role": "fwd",
+   "name": "Wen",
+   "salary": "102033.03",
+   "shirt": 90,
+   "team_id": null
+  },
+  {
+   "id": 10,
+   "line_role": "mid",
+   "name": "Ana",
+   "salary": "669137.00",
+   "shirt": 42,
+   "team_id": 1
+  },
+  {
+   "id": 11,
+   "line_role": "mid",
+   "name": "Fay",
+   "salary": "702184.00",
+   "shirt": 10,
+   "team_id": 4
+  },
+  {
+   "id": 12,
+   "line_role": "def",
+   "name": "Gus",
+   "salary": null,
+   "shirt": 62,
+   "team_id": null
+  },
+  {
+   "id": 14,
+   "line_role": "mid",
+   "name": "Zoe",
+   "salary": "518219.62",
+   "shirt": 33,
+   "team_id": 5
+  },
+  {
+   "id": 15,
+   "line_role": "gk",
+   "name": "Hal",
+   "salary": "670984.47",
+   "shirt": 64,
+   "team_id": 3
+  },
+  {
+   "id": 16,
+   "line_role": "fwd",
+   "name": "Ida",
+   "salary": "339492.00",
+   "shirt": 46,
+   "team_id": 1
+  },
+  {
+   "id": 18,
+   "line_role": "def",
+   "name": "Ben",
+   "salary": null,
+   "shirt": 69,
+   "team_id": 6
+  },
+  {
+   "id": 19,
+   "line_role": "mid",
+   "name": "Ola",
+   "salary": "783411.28",
+   "shirt": 66,
+   "team_id": 1
+  }
+ ],
+ "teams": [
+  {
+   "code": "TM-977",
+   "founded_on": "1985-01-15",
+   "home_id": 103,
+   "id": 1,
+   "name": "tango"
+  },
+  {
+   "code": "TM-424",
+   "founded_on": "1925-06-28",
+   "home_id": 101,
+   "id": 3,
+   "name": "pearl"
+  },
+  {
+   "code": "TM-259",
+   "founded_on": "1937-12-30",
+   "home_id": 102,
+   "id": 4,
+   "name": "onyx"
+  },
+  {
+   "code": "TM-933",
+   "founded_on": "2002-05-02",
+   "home_id": 100,
+   "id": 5,
+   "name": "zulu"
+  },
+  {
+   "code": null,
+   "founded_on": "1923-01-01",
+   "home_id": 102,
+   "id": 6,
+   "name": "coral"
+  },
+  {
+   "code": "TM-449",
+   "founded_on": "2018-08-22",
+   "home_id": 102,
+   "id": 9,
+   "name": "amber"
+  },
+  {
+   "code": "TM-485",
+   "founded_on": null,
+   "home_id": 106,
+   "id": 11,
+   "name": "pearl"
+  }
+ ],
+ "venues": [
+  {
+   "capacity": 36060,
+   "id": 100,
+   "indoor": false,
+   "name": "Cedar"
+  },
+  {
+   "capacity": 90000,
+   "id": 101,
+   "indoor": false,
+   "name": "Stone"
+  },
+  {
+   "capacity": 63030,
+   "id": 102,
+   "indoor": false,
+   "name": "Ridge"
+  },
+  {
+   "capacity": 100,
+   "id": 103,
+   "indoor": null,
+   "name": "Fern"
+  },
+  {
+   "capacity": 9090,
+   "id": 104,
+   "indoor": false,
+   "name": "Dale"
+  },
+  {
+   "capacity": null,
+   "id": 106,
+   "indoor": true,
+   "name": "Knoll"
+  },
+  {
+   "capacity": 30211,
+   "id": 107,
+   "indoor": true,
+   "name": "Glen"
+  },
+  {
+   "capacity": null,
+   "id": 110,
+   "indoor": true,
+   "name": "Pine"
+  }
+ ]
+}

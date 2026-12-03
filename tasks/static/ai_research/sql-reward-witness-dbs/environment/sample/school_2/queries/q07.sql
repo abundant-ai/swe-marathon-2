@@ -1,0 +1,1 @@
+SELECT COUNT(*) AS n, COUNT(DISTINCT q.c1) AS d FROM (SELECT t.id FROM teachers t WHERE (t.subject <> 'biology' AND t.subject <> 'art' OR t.subject = 'music') AND NOT EXISTS (SELECT 1 FROM courses x WHERE x.teacher_id = t.id AND x.credits <= 4 AND x.title LIKE 'ga%' AND x.title LIKE 'al%')) AS q(c1)

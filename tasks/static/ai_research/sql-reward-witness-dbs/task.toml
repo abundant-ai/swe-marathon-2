@@ -1,0 +1,44 @@
+schema_version = "1.4"
+artifacts = ["/app/witness", "/var/lib/witness-collect/out"]
+
+[task]
+name = "abundant/swe-m2_ai-research_sql-reward-witness-dbs"
+description = "Write a program that, for a schema, a reference SQL query and a fixture, writes at most three tiny valid databases on which every wrong query that the fixture lets through gives a different result from the reference, so an execution-match reward for text-to-SQL training stops paying for wrong queries."
+authors = [{ name = "Neel Harsola", email = "work.neelharsola@gmail.com" }]
+
+[metadata]
+reward_type = "continuous"
+open_internet_justification = "No phase of the task has network access: the set-up, the work and the checking have none. Only the two image builds fetch their pinned inputs: the Python base image by digest and the DuckDB 1.5.6 wheel from PyPI by SHA-256."
+
+[agent]
+timeout_sec = 34560
+network_mode = "no-network"
+user = "dev"
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 1800
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 3600
+user = "root"
+
+[[verifier.collect]]
+command = "/usr/local/bin/python3 -I -B /usr/local/lib/witness-collect/collect.py"
+user = "root"
+timeout_sec = 300
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 3600
+cpus = 8
+memory_mb = 16384
+storage_mb = 20480
+gpus = 0

@@ -1,0 +1,5 @@
+# The generators, the search and the grader build SQL text and messages with %-formatting throughout, and the
+# database generators skip any candidate that DuckDB or Python rejects by design; rewriting either would change
+# nothing they do. Those rules are not enforced here; every other rule is.
+[lint.per-file-ignores]
+"**" = ["UP031", "BLE001", "S110", "S112"]
