@@ -790,3 +790,38 @@ random-label streams have no held-out set by construction.
 
 Not done: no stream has been changed. The `passes` sweep trial is still
 running.
+
+### 2026-12-03 (twenty-second entry)
+
+Author decisions:
+
+- The mapping of published streams onto the three kinds of change is
+  approved: Permuted MNIST (inputs change); 5+1 CIFAR and class pairs (new
+  classes); Random Label MNIST and Random Label CIFAR (contradictory labels).
+- Plasticity is measured as the papers do: accuracy on the incoming stream.
+- Example streams use the published recipes on MNIST and CIFAR-10; hidden
+  streams use the same recipes on Fashion-MNIST, CIFAR-100, and Tiny ImageNet
+  with other seeds and lengths.
+- The Dohare et al. settings are also acceptable as a source. The 12-hour
+  limit stays.
+
+Open point from the last two decisions: Dohare et al.'s Continual ImageNet
+takes about 12 hours for one run on an A100 and their incremental CIFAR-100
+about 6 hours, per their README. An agent with 12 hours cannot develop on
+streams of that length, so they can enter only in shortened form.
+
+Executed: `scripts/reproduce_published.py` implements the five Kumar et al.
+streams with their plain Adam baseline and true online accuracy; each recipe
+ran for two tasks on a CPU. Submitted seven trials in parallel in collection
+`plasticity-retention-learner` (three seeds each; step sizes 1e-3 and 1e-4;
+the two random-label streams are split by step size because each is 1.5M
+steps per run).
+
+Deviations from the paper in this reproduction: class pairs use Tiny ImageNet
+at 32×32 with 1,000 images per task and recurring classes instead of ImageNet
+with 1,200 and no recurrence; pooling, stride, padding, sampling, and input
+scaling are unstated in the paper and were chosen here.
+
+Not done: no result yet. The runtime, example streams, hidden panel, and
+evaluation still use the old streams and the old plasticity measure. The
+`passes` sweep trial was still running at the last check.

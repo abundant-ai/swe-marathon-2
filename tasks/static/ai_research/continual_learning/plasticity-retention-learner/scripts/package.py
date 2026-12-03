@@ -47,6 +47,20 @@ done
 echo "{{\\"reward\\": 0.0}}" > /logs/verifier/reward.json
 exit "$status"
 """
+PUBLISHED_SCRIPT = """#!/usr/bin/env bash
+# Runs the plain baseline of one published stream and saves its accuracy.
+set -euo pipefail
+umask 077
+root=/tests/reference
+mkdir -p /logs/verifier/references
+nvidia-smi > /logs/verifier/references/gpu.txt 2>&1 || true
+status=0
+/opt/venv/bin/python "$root/scripts/reproduce_published.py" {options} \\
+  --datasets "$root/environment/data/datasets" /tests/private/datasets \\
+  --out /logs/verifier/references >> /logs/verifier/references/log.txt 2>&1 || status=1
+echo "{{\\"reward\\": 0.0}}" > /logs/verifier/reward.json
+exit "$status"
+"""
 IGNORED = shutil.ignore_patterns("__pycache__", "*.pyc", ".pytest_cache")
 
 
@@ -100,6 +114,7 @@ def add_reference_measurement(
     max_tasks: int | None = None,
     suffix: str = "",
     extra: str = "",
+    published: str = "",
 ) -> None:
     """Turn a bundle into the reference-measurement task.
 
@@ -115,10 +130,13 @@ def add_reference_measurement(
         suffix: Added to the task name, so that one stream can be a task of
             its own and several can run at the same time.
         extra: Further options passed to the measurement script unchanged.
+        published: When set, the options of scripts/reproduce_published.py;
+            the evaluation then runs that script instead.
     """
     root = target / "tests" / "reference"
     copies = (
         ("scripts/compute_references.py", "scripts/compute_references.py"),
+        ("scripts/reproduce_published.py", "scripts/reproduce_published.py"),
         ("scripts/panel.json", "scripts/panel.json"),
         ("common", "common"),
         ("tests/verifier", "tests/verifier"),
@@ -138,9 +156,12 @@ def add_reference_measurement(
     if max_tasks is not None:
         selection = f"--max-tasks {max_tasks} " + selection
     selection = f"{extra} {selection}".strip()
-    (target / "tests" / "test.sh").write_text(
-        REFERENCE_SCRIPT.format(seeds=seeds, only=selection)
+    script = (
+        PUBLISHED_SCRIPT.format(options=published)
+        if published
+        else REFERENCE_SCRIPT.format(seeds=seeds, only=selection)
     )
+    (target / "tests" / "test.sh").write_text(script)
     dockerfile = target / "tests" / "Dockerfile"
     dockerfile.write_text(
         dockerfile.read_text().rstrip()
@@ -200,6 +221,9 @@ def main() -> int:
     parser.add_argument("--max-tasks", type=int, default=None)
     parser.add_argument("--tag", default="", help="Added to the task name.")
     parser.add_argument(
+        "--published", default="", help="Options of reproduce_published.py."
+    )
+    parser.add_argument(
         "--measure-options", default="", help="Passed to compute_references.py."
     )
     parser.add_argument(
@@ -210,8 +234,10 @@ def main() -> int:
     args = parser.parse_args()
     if args.references is not None:
         groups = [[name] for name in args.only] if args.per_stream else [args.only]
+        if args.published:
+            groups = [["published"]]
         for group in groups:
-            suffix = f"-{group[0]}" if args.per_stream else ""
+            suffix = f"-{group[0]}" if args.per_stream or args.published else ""
             suffix += f"-{args.tag}" if args.tag else ""
             target = (
                 ROOT
@@ -229,6 +255,7 @@ def main() -> int:
                 args.max_tasks,
                 suffix,
                 args.measure_options,
+                args.published,
             )
             print(target)
         return 0
