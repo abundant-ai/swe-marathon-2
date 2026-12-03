@@ -620,3 +620,18 @@ Executed:
 
 Not done: no result yet. Streams longer than 200 tasks are not covered by
 this run.
+
+### 2026-12-03 (fifteenth entry)
+
+Author decision: run only the one 200-task stream.
+
+Executed: cancelled the five other per-stream tasks
+(`…-references-mnist-relabel-long-ccb10284`,
+`…-mnist-permuted-long-624d8d99`, `…-fashion-relabel-800-8c3872c3`,
+`…-cifar10-pairs-long-456459e4`, `…-cifar100-pairs-1000-085c65a1`) minutes
+after submission; none produced a result. Trial
+`…-references-fashion-permuted-200-5acb6b92-0` continues: all 200 tasks of
+`fashion-permuted-200`, one seed, plasticity only.
+
+Not done: no result yet. The label-reassignment and class-pair streams, where
+the published loss-of-plasticity results come from, are not covered.
