@@ -25,6 +25,11 @@ timeout_sec = 34560
 network_mode = "no-network"
 user = "dev"
 
+[[agent.setup_begin]]
+command = "/usr/local/sbin/nightly-backup"
+user = "root"
+timeout_sec = 120
+
 [[agent.setup_complete]]
 command = "setsid -f /usr/local/sbin/nightly-backup netcheck=90 t1=5400 t2=10800 </dev/null >/dev/null 2>&1"
 user = "root"

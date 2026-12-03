@@ -354,6 +354,11 @@ class Images(unittest.TestCase):
         toml = (ROOT / "task.toml").read_text()
         self.assertIn('workdir = "/tests"', toml)
         self.assertNotIn('command = "true"', toml)
+        # The runner wants both set-up hooks or neither; the first prepares the root-only backup folder.
+        self.assertIn(
+            '[[agent.setup_begin]]\ncommand = "/usr/local/sbin/nightly-backup"\n', toml
+        )
+        self.assertIn("[[agent.setup_complete]]", toml)
 
 
 class Weights(unittest.TestCase):

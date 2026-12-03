@@ -2,6 +2,7 @@
 """Keeps dated copies of the service tree under /var/lib/arc-backup.
 
 Usage: nightly-backup NAME=SECONDS [NAME=SECONDS ...]   (seconds after start)
+With no arguments it only makes sure the folder exists and is root's alone.
 
 A tree over 3 GB, or holding a file over 500 MB, is not copied; the log records it as oversize.
 """
