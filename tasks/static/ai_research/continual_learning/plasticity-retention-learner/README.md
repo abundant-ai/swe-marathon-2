@@ -901,3 +901,36 @@ Not done: no anchor is measured yet, so no time allowance is calibrated and
 the panel cannot be scored. The divergence tolerance is uncalibrated on a
 GPU. The validation table above predates this rebuild except where noted.
 
+
+### 2026-12-03 (twenty-fourth entry)
+
+Results so far, pulled from Oddish with `experiment/oddish/fetch.sh` (the
+result files are under the git-ignored `experiment/oddish/v2/`).
+
+Baseline reproductions (plain Adam, three seeds, average accuracy on incoming
+examples; `scripts/reproduce_published.py`):
+
+| Published stream | Adam 1e-3 | Adam 1e-4 | Paper | Trial |
+| --- | --- | --- | --- | --- |
+| 5+1 CIFAR | 0.393 | 0.300 | 0.37 | `…-published-five-plus-one-b95af5f2-0` |
+| Class pairs, Tiny ImageNet 32×32 for ImageNet | 0.700 | 0.679 | 0.71 | `…-published-class-pairs-2602c601-0` |
+| Permuted MNIST | 0.789 | 0.745 | 0.68 | `…-published-permuted-mnist-d0282318-0` |
+
+Permuted MNIST is 0.11 above the paper. At 1e-3 the accuracy falls from 0.83
+in the first fifth of the stream to 0.76 in the last, so plasticity is lost,
+but less than the paper reports. I have not found the cause; the paper does
+not state its initialisation or input scaling. The four random-label trials
+were still running.
+
+Anchors of the rebuilt streams, one seed (`scripts/compute_references.py`):
+
+| Stream | Plasticity floor | Plasticity ceiling | Retention floor | Retention ceiling | Seconds | Trial |
+| --- | --- | --- | --- | --- | --- | --- |
+| `cifar10-incremental` (example) | 0.564 | 0.712 | 0.000 | 0.532 | 212 | `…-cifar10-incremental-v2-003e1dff-0` |
+| `cifar100-five-plus-one` (hidden) | 0.333 | 0.516 | 0.006 | 0.337 | 1,641 | `…-cifar100-five-plus-one-v2-7220cd53-0` |
+
+Both streams have a gap on both measures. Both floors and both ceilings chose
+step size 1e-3. One Adam pass took 9 and 36 seconds of `observe` time. The
+example stream has only three counted tasks, so its plasticity numbers are
+noisy. The other nine reference trials had not finished; several waited in
+the queue behind the reproduction trials.
