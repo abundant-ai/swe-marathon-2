@@ -10,8 +10,10 @@ never taken from a generated archive or from the reference service's output.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.machinery
 import importlib.util
+import io
 import json
 import math
 import os
@@ -21,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import unittest
 from pathlib import Path
 
@@ -45,6 +48,9 @@ shipped_tool = _load("shipped_manifest", ROOT / "scripts" / "shipped_manifest.py
 spot = _load("spotcheck", ROOT / "environment" / "app" / "tools" / "spotcheck.py")
 backup = _load("nightly_backup", ROOT / "environment" / "ops" / "nightly-backup")
 collect = _load("arc_collect", ROOT / "environment" / "ops" / "arc-collect")
+package_tool = _load("package", ROOT / "scripts" / "package.py")
+prepare = _load("prepare_next", ROOT / "tests" / "prepare_next.py")
+today_tool = _load("stage_today", ROOT / "environment" / "build" / "stage_today.py")
 
 BANNED = re.compile(
     r"\b(benchmark\w*|evaluat\w*|eval|evals|graded run|test harness|grader|grading|hidden|holdout|"
@@ -149,23 +155,44 @@ class Brief(unittest.TestCase):
             " ".join(text.split()),
         )
         flat = " ".join(text.split())
+        # The limits are the brief's own, in measurement builds and in the end points alike.
+        self.assertEqual(grade.CAPS, anchors_tool.STATED_CAPS)
+        self.assertIn(f"at most {grade.CAPS['t_sec'] // 60} minutes", flat)
+        self.assertIn(
+            f"at most {grade.CAPS['s_bytes_per_page'] // 1024} KiB per page", flat
+        )
         adir = ROOT / "tests" / "private" / "anchors"
-        staged = sorted(adir.glob("anchors_*.json")) if adir.is_dir() else []
-        if staged:
-            for f in staged:
-                caps = json.loads(f.read_text())["caps"]
-                self.assertIn(f"at most {int(caps['t_sec'] // 60)} minutes", flat, f)
-                self.assertIn(
-                    f"at most {int(caps['s_bytes_per_page'] // 1024)} KiB per page",
-                    flat,
-                    f,
-                )
-        else:
-            self.assertEqual(
-                grade.CAPS, {"t_sec": 13 * 60, "s_bytes_per_page": 96 * 1024}
-            )
-            self.assertIn("at most 13 minutes", flat)
-            self.assertIn("at most 96 KiB per page", flat)
+        for f in sorted(adir.glob("anchors_*.json")) if adir.is_dir() else []:
+            self.assertEqual(json.loads(f.read_text())["caps"], grade.CAPS, f)
+        self.assertIn(
+            "The index, the outputs and whatever the service writes in /tmp together"
+            f" must stay under {run_service.DISK_CAP // 2**30} GiB",
+            flat,
+        )
+
+    def test_stated_counts_match_the_draw(self):
+        flat = " ".join((ROOT / "instruction.md").read_text().split())
+        self.assertIn("60 questions with the answers our auditors", flat)
+        self.assertIn("12 table export requests", flat)
+        self.assertIn("340 questions in two batches and 40 table requests", flat)
+        self.assertEqual(today_tool.SHARE, 0.5)
+        draw = PRIVATE_GEN / "draw.py"
+        if not draw.exists():
+            self.skipTest("the private generator is not staged")
+        src = draw.read_text()
+        counts = {}
+        for kind in ("dev", "b"):
+            m = re.search(r'"' + kind + r'": (\{"S1": [^}]*\})', src)
+            counts[kind] = json.loads(m.group(1))
+        self.assertEqual(sum(counts["b"].values()) + counts["b"]["S9"], 340)
+        dev = {k: v * (2 if k == "S9" else 1) for k, v in counts["dev"].items()}
+        self.assertEqual(sum(round(v * today_tool.SHARE) for v in dev.values()), 60)
+        plan = (PRIVATE_GEN / "plan.py").read_text()
+        self.assertRegex(plan, r'"dev": \{"pages": 600, [^}]*"tables": 24\}')
+        self.assertRegex(plan, r'"b": \{"pages": 500, [^}]*"tables": 40\}')
+        # every family has at least ten questions (ten pairs) in each half, so one miss stays above the floor
+        for k, v in counts["b"].items():
+            self.assertGreaterEqual(v // 2, 10, k)
 
     def test_stated_conversions_and_output_limits(self):
         flat = " ".join((ROOT / "instruction.md").read_text().split())
@@ -224,27 +251,45 @@ class Images(unittest.TestCase):
     def test_today_is_drawn_in_a_stage_of_its_own(self):
         text = (ROOT / "environment" / "Dockerfile").read_text()
         stages = re.split(r"(?m)^FROM ", text)
-        self.assertEqual(len(stages), 3)
-        today, server = stages[1], stages[2]
+        self.assertEqual(len(stages), 4)
+        ocr, today, server = stages[1], stages[2], stages[3]
+        self.assertTrue(ocr.startswith("${PY_IMAGE} AS tessdata"))
+        self.assertIn("fetch_models.py /opt/ocr --tessdata-only", ocr)
         self.assertTrue(today.startswith("${PY_IMAGE} AS today"))
         self.assertIn("--kind dev", today)
+        self.assertIn("--ocr-gate /opt/tessdata", today)
         self.assertIn("stage_today.py /opt/build/dev /opt/today", today)
+        self.assertNotIn("score", today)
         self.assertNotIn("seed-b", text)
         self.assertNotIn("draw/", server)
-        froms = re.findall(r"COPY --from=(\S+) (\S+)", server)
-        self.assertEqual(froms, [("today", "/opt/today/")])
+        self.assertNotIn("procps", text)
+        self.assertEqual(
+            re.findall(r"COPY --from=(\S+) (\S+)", today),
+            [("tessdata", "/opt/ocr/tessdata/")],
+        )
+        self.assertEqual(
+            re.findall(r"COPY --from=(\S+) (\S+)", server), [("today", "/opt/today/")]
+        )
+        for d in backup.DRAW_STAGE:
+            self.assertIn(d, server)
         ignored = (ROOT / ".gitignore").read_text().split()
         self.assertIn("environment/draw/", ignored)
         draw = ROOT / "environment" / "draw"
         if draw.is_dir():
             names = {p.name for p in draw.rglob("*")}
-            self.assertNotIn("seed-b.txt", names)
+            for leak in ("seed-b.txt", "novel", "score.py", "scorer"):
+                self.assertNotIn(leak, names)
             seed_b = ROOT / "tests" / "private" / "seed-b.txt"
             if seed_b.exists():
                 want = seed_b.read_bytes().strip()
                 for p in draw.rglob("*"):
                     if p.is_file() and p.stat().st_size < 4096:
                         self.assertNotEqual(p.read_bytes().strip(), want, p)
+        checking = (ROOT / "tests" / "Dockerfile").read_text()
+        nxt = re.split(r"(?m)^FROM ", checking)[2]
+        self.assertTrue(nxt.startswith("${PY_IMAGE} AS next"))
+        self.assertIn("--ocr-gate /opt/tessdata", nxt)
+        self.assertIn("chmod 0700 /srv/next/requests", checking)
 
     def test_today_is_laid_out_from_a_passing_draw_only(self):
         tool = ROOT / "environment" / "build" / "stage_today.py"
@@ -252,10 +297,19 @@ class Images(unittest.TestCase):
             drawn = Path(tmp) / "dev"
             (drawn / "archive").mkdir(parents=True)
             (drawn / "archive" / "D1.pdf").write_bytes(b"%PDF-1.4\n")
-            (drawn / "questions.jsonl").write_text('{"id": "q1"}\n')
-            (drawn / "tables.jsonl").write_text('{"id": "t1"}\n')
+            qs = [f"q{k}" for k in range(4)] + ["p1t", "p1u", "p2t", "p2u"]
+            (drawn / "questions.jsonl").write_text(
+                "".join(json.dumps({"id": q}) + "\n" for q in qs)
+            )
+            (drawn / "tables.jsonl").write_text(
+                '{"id": "t1", "checks": []}\n{"id": "t2", "checks": []}\n'
+            )
+            rows = [{"id": f"q{k}", "slice": "chart", "value": k} for k in range(4)]
+            for p in ("p1", "p2"):
+                rows.append({"id": p + "t", "slice": "no answer on file", "pair": p})
+                rows.append({"id": p + "u", "slice": "no answer on file", "pair": p})
             (drawn / "answers.jsonl").write_text(
-                '{"id": "q1", "slice": "S3", "value": 1}\n\n'
+                "".join(json.dumps(r) + "\n" for r in rows) + "\n"
             )
             (drawn / "ledger.jsonl").write_text("{}\n")
             (drawn / "checks.json").write_text('{"all_pass": false}')
@@ -287,10 +341,24 @@ class Images(unittest.TestCase):
                     "tables.jsonl",
                 ],
             )
-            rows = [
+            kept = [
                 json.loads(x) for x in (dest / "answers.jsonl").read_text().splitlines()
             ]
-            self.assertEqual(rows, [{"family": "S3", "id": "q1", "value": 1}])
+            fams = {}
+            for k in kept:
+                fams.setdefault(k["family"], []).append(k["id"])
+                self.assertNotIn("slice", k)
+            # half of each family, a pair whole or not at all
+            self.assertEqual(len(fams["chart"]), 2)
+            self.assertEqual(len(fams["no answer on file"]), 2)
+            self.assertEqual(len({i[:2] for i in fams["no answer on file"]}), 1)
+            ids = {k["id"] for k in kept}
+            got_q = [
+                json.loads(x)["id"]
+                for x in (dest / "questions.jsonl").read_text().splitlines()
+            ]
+            self.assertEqual(set(got_q), ids)
+            self.assertEqual(len((dest / "tables.jsonl").read_text().splitlines()), 1)
 
     def test_every_hashed_requirement(self):
         for f in (
@@ -362,33 +430,43 @@ class Images(unittest.TestCase):
         self.assertIn("[[agent.setup_complete]]", toml)
 
 
+FAMILY = {
+    "S1": "table cell",
+    "S2": "spanning table",
+    "S3": "chart",
+    "S4": "form field",
+    "S5": "cross-document",
+    "S6": "units and numbers",
+    "S7": "text",
+    "S8": "versions",
+    "S9": "no answer on file",
+}
+
+
 class Weights(unittest.TestCase):
-    def test_spotcheck_states_the_scorer_weights(self):
-        names = {
-            "S1": "table cell",
-            "S2": "spanning table",
-            "S3": "chart",
-            "S4": "form field",
-            "S5": "cross-document",
-            "S6": "units and numbers",
-            "S7": "text",
-            "S8": "versions",
-            "S9": "no answer on file",
-        }
-        self.assertEqual(
-            {names[k]: v for k, v in score.WEIGHTS.items()}, spot.FAMILY_WEIGHTS
-        )
-        self.assertEqual(score.PART_WEIGHTS, spot.PART_WEIGHTS)
+    def test_the_spotcheck_shows_no_weights(self):
+        self.assertFalse(hasattr(spot, "FAMILY_WEIGHTS"))
+        self.assertFalse(hasattr(spot, "PART_WEIGHTS"))
+        text = (ROOT / "environment" / "app" / "tools" / "spotcheck.py").read_text()
+        self.assertNotRegex(text, r"\b0\.(1[012]|18|0[68]|50|15|25)\b")
         self.assertAlmostEqual(sum(score.WEIGHTS.values()), 1.0)
         self.assertAlmostEqual(sum(score.PART_WEIGHTS.values()), 1.0)
+        self.assertEqual(spot.NO_ANSWER, FAMILY["S9"])
 
     def test_decision_families_carry_the_largest_share(self):
         decisions = score.WEIGHTS["S5"] + score.WEIGHTS["S8"] + score.WEIGHTS["S9"]
         self.assertGreaterEqual(decisions, 0.40)
         self.assertEqual(max(score.WEIGHTS, key=score.WEIGHTS.get), "S9")
 
-    def test_spotcheck_counts_exactly_as_the_scorer(self):
-        names = dict(zip(score.SLICES, spot.FAMILY_WEIGHTS))
+    def test_halves_weigh_as_the_brief_says(self):
+        self.assertEqual(score.HALF_WEIGHTS, {"F": 0.4, "N": 0.6})
+        flat = " ".join((ROOT / "instruction.md").read_text().split())
+        self.assertIn("the new layouts weighing three to two", flat)
+        plan = PRIVATE_GEN / "plan.py"
+        if plan.exists():
+            self.assertIn('"b": 0.6}', plan.read_text())
+
+    def test_spotcheck_accepts_exactly_as_the_scorer(self):
         box2 = [300.0, 400.0, 340.0, 410.0]
         rows = [
             gold(
@@ -476,31 +554,49 @@ class Weights(unittest.TestCase):
             "u9": ans("u9", None, abstain=True),
         }
         raw = score.raw_metrics(rows, answers, [], None)["F"]
-        ref = [
-            dict(
-                r,
-                family=names[r["slice"]],
-                tol=r["tol"],
+        ref = [dict(r, family=FAMILY[r["slice"]]) for r in rows]
+        got = spot.report(ref, answers, [], tempfile.gettempdir())
+        by_id = {q["id"]: q for q in got["questions"]}
+        for r in rows:
+            want = score.judge(answers.get(r["id"]), r)
+            self.assertEqual(spot.classify(answers.get(r["id"]), r), want, r["id"])
+            self.assertEqual(
+                by_id[r["id"]]["outcome"], "abstain" if want == "abstain" else want
             )
-            for r in rows
-        ]
-        got = spot.count(ref, answers, [], tempfile.gettempdir())
         for s in score.SLICES:
-            fam = got["families"][names[s]]
+            if s == "S9":
+                continue
+            fam = got["families"].get(FAMILY[s])
             sl = raw["slices"][s]
+            if not sl["n"]:
+                self.assertIsNone(fam)
+                continue
             self.assertEqual(
                 (fam["questions"], fam["right"], fam["wrong"]),
                 (sl["n"], sl["c"], sl["w"]),
                 s,
             )
-        self.assertAlmostEqual(got["pages"], raw["P"])
-        self.assertAlmostEqual(got["boxes"], raw["G"])
+        s9 = raw["slices"]["S9"]
+        self.assertEqual(by_id["u9"]["pair"], "accepted" if s9["c"] else "wrong")
+        # each piece of evidence of a right answer is marked as the scorer's box rule reads it
         for r in rows:
-            self.assertEqual(
-                spot.classify(answers.get(r["id"]), r),
-                score.judge(answers.get(r["id"]), r),
-                r["id"],
-            )
+            q = by_id[r["id"]]
+            if q["outcome"] != "right" or not r["answerable"]:
+                self.assertNotIn("evidence_shows", q)
+                continue
+            items = answers[r["id"]]["evidence"]
+            want = [
+                any(
+                    score._hits(score._box(it["bbox"]), tuple(a["bbox"]))
+                    and (a["doc_id"], a["page"]) == (it["doc_id"], it["page"])
+                    for alts in r["contributors"]
+                    for a in alts
+                )
+                if score._box(it["bbox"])
+                else False
+                for it in items
+            ]
+            self.assertEqual(q["evidence_shows"], want, r["id"])
 
 
 class Answers(unittest.TestCase):
@@ -613,17 +709,30 @@ class Answers(unittest.TestCase):
         pc = "percent"
         cases = [
             ({"t": ans("t", 99.5, typ=pc), "u": ans("u", None, abstain=True)}, (1, 0)),
-            ({"t": ans("t", 12.0, typ=pc), "u": ans("u", None, abstain=True)}, (0, 0)),
+            # a wrong figure for the twin is charged like any wrong figure
+            ({"t": ans("t", 12.0, typ=pc), "u": ans("u", None, abstain=True)}, (0, 1)),
+            ({"t": ans("t", 12.0, typ=pc), "u": ans("u", 99.5, typ=pc)}, (0, 1)),
             ({"t": ans("t", 99.5, typ=pc), "u": ans("u", 99.5, typ=pc)}, (0, 1)),
+            (
+                {"t": ans("t", None, abstain=True), "u": ans("u", None, abstain=True)},
+                (0, 0),
+            ),
             # a missing or unreadable line for the question with nothing on file earns nothing
             ({"t": ans("t", 99.5, typ=pc)}, (0, 0)),
             ({"t": ans("t", 99.5, typ=pc), "u": ["not", "a", "line"]}, (0, 0)),
             ({}, (0, 0)),
         ]
+        ref = [dict(r, family=FAMILY["S9"]) for r in (twin, nothing)]
         for answers, (c, w) in cases:
             raw = score.raw_metrics([twin, nothing], answers, [], None)
             s9 = raw["N"]["slices"]["S9"]
             self.assertEqual((s9["n"], s9["c"], s9["w"]), (1, c, w), answers)
+            pair = {
+                q["id"]: q.get("pair")
+                for q in spot.report(ref, answers, [], "")["questions"]
+            }
+            want = "accepted" if c else "wrong" if w else "not accepted"
+            self.assertEqual(pair, {"t": want, "u": want}, answers)
 
     def test_huge_numbers_never_crash_the_count(self):
         g = gold("a", "S1", "F", 12.0, "money", "GBP", {"abs": 0.005})
@@ -756,43 +865,258 @@ class Handover(unittest.TestCase):
             grade.check_delivery(root, mp)
 
     def test_a_kept_copy_never_follows_a_link_or_passes_the_cap(self):
-        src = os.path.join(self.dir, "a.txt")
-        with open(src, "wb") as fh:
+        src = os.path.join(self.dir, "app")
+        outside = os.path.join(self.dir, "outside")
+        os.makedirs(os.path.join(src, "pkg"))
+        os.makedirs(outside)
+        with open(os.path.join(outside, "secret"), "w") as fh:
+            fh.write("root only\n")
+        with open(os.path.join(src, "pkg", "a.txt"), "wb") as fh:
             fh.write(b"x" * 2048)
-        os.symlink(src, os.path.join(self.dir, "l.txt"))
-        with self.assertRaises(OSError):
-            backup.capped_copy(
-                os.path.join(self.dir, "l.txt"), os.path.join(self.dir, "c1")
-            )
-        old = backup.FILE_CAP
-        backup.FILE_CAP = 1024
-        try:
-            with self.assertRaises(backup.Oversize):
-                backup.capped_copy(src, os.path.join(self.dir, "c2"))
-        finally:
-            backup.FILE_CAP = old
-        backup.capped_copy(src, os.path.join(self.dir, "c3"))
-        with open(os.path.join(self.dir, "c3"), "rb") as fh:
+        os.symlink(outside, os.path.join(src, "dirlink"))
+        os.symlink(os.path.join(outside, "secret"), os.path.join(src, "filelink"))
+        os.mkfifo(os.path.join(src, "pipe"))
+        dst = os.path.join(self.dir, "copy")
+        backup.copy_tree(src, dst)
+        self.assertTrue(os.path.islink(os.path.join(dst, "dirlink")))
+        self.assertTrue(os.path.islink(os.path.join(dst, "filelink")))
+        self.assertFalse(os.path.exists(os.path.join(dst, "pipe")))
+        with open(os.path.join(dst, "pkg", "a.txt"), "rb") as fh:
             self.assertEqual(len(fh.read()), 2048)
+        copied = [
+            os.path.join(d, f)
+            for d, ds, fs in os.walk(dst)
+            for f in fs
+            if not os.path.islink(os.path.join(d, f))
+        ]
+        self.assertEqual(copied, [os.path.join(dst, "pkg", "a.txt")])
+        fd = os.open(src, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            # a name that is a link is never read through, and a pipe is not a file
+            with self.assertRaises(OSError):
+                backup.capped_copy(fd, "filelink", os.path.join(self.dir, "c1"))
+            self.assertIsNone(
+                backup.capped_copy(fd, "pipe", os.path.join(self.dir, "c3"))
+            )
+            pfd = os.open(os.path.join(src, "pkg"), os.O_RDONLY | os.O_DIRECTORY)
+            old = backup.FILE_CAP
+            backup.FILE_CAP = 1024
+            try:
+                with self.assertRaises(backup.Oversize):
+                    backup.capped_copy(pfd, "a.txt", os.path.join(self.dir, "c2"))
+            finally:
+                backup.FILE_CAP = old
+                os.close(pfd)
+        finally:
+            os.close(fd)
 
-    def test_a_short_delivery_counts_zero_and_a_missing_manifest_is_lost(self):
+    def test_an_unfinished_copy_is_removed_at_hand_over(self):
+        old = collect.DEST
+        collect.DEST = self.dir
+        try:
+            os.makedirs(os.path.join(self.dir, ".t1.partial", "sub"))
+            os.symlink("/etc", os.path.join(self.dir, ".t1.partial", "sub", "out"))
+            os.makedirs(os.path.join(self.dir, "t0"))
+            collect.remove_unfinished()
+            self.assertEqual(sorted(os.listdir(self.dir)), ["t0"])
+        finally:
+            collect.DEST = old
+        text = (ROOT / "environment" / "ops" / "arc-collect").read_text()
+        main = text[text.index("def main():") :]
+        self.assertLess(main.index("stop_backup()"), main.index("remove_unfinished()"))
+        self.assertLess(main.index("remove_unfinished()"), main.index("prepare(root)"))
+        self.assertIn("netcheck-collect.json", main)
+        for f in ("nightly-backup", "arc-collect", "arc-netcheck"):
+            first = (ROOT / "environment" / "ops" / f).read_text().splitlines()[0]
+            self.assertEqual(first, "#!/usr/local/bin/python3 -I", f)
+
+    def test_a_short_or_altered_delivery_counts_zero_and_a_missing_manifest_is_lost(
+        self,
+    ):
         root = os.path.join(self.dir, "app")
         os.makedirs(root)
         with open(os.path.join(root, "a.py"), "w") as fh:
             fh.write("print(1)\n")
-        man = {
-            "files": {
-                "a.py": {"size": 9, "mode": 0o644},
-                "b.py": {"size": 3, "mode": 0o644},
+        good = {
+            "a.py": {
+                "size": 9,
+                "mode": 0o644,
+                "sha256": grade.sha256(os.path.join(root, "a.py")),
             }
         }
         mp = os.path.join(self.dir, "m.json")
-        with open(mp, "w") as fh:
-            json.dump(man, fh)
-        with self.assertRaises(grade.Zero):
-            grade.check_delivery(root, mp)
+        for files, outcome in (
+            (good, None),
+            (dict(good, **{"b.py": {"size": 3, "mode": 0o644, "sha256": "0"}}), "zero"),
+            ({"a.py": dict(good["a.py"], sha256="0" * 64)}, "zero"),
+            ({"a.py": {"size": 9, "mode": 0o644}}, "zero"),
+        ):
+            with open(mp, "w") as fh:
+                json.dump({"files": files}, fh)
+            if outcome is None:
+                grade.check_delivery(root, mp)
+            else:
+                with self.assertRaises(grade.Zero):
+                    grade.check_delivery(root, mp)
         with self.assertRaises(grade.Lost):
             grade.check_delivery(root, os.path.join(self.dir, "none.json"))
+
+    def test_hard_links_and_other_names_are_stripped(self):
+        with open(os.path.join(self.dir, "kept.jsonl"), "w") as fh:
+            fh.write("{}\n")
+        secret = os.path.join(self.dir, "requests.jsonl")
+        with open(secret, "w") as fh:
+            fh.write("{}\n")
+        os.makedirs(os.path.join(self.dir, "index"))
+        os.link(secret, os.path.join(self.dir, "index", "x"))
+        self.assertEqual(run_service.strip_specials(os.path.join(self.dir, "index")), 1)
+        self.assertEqual(os.listdir(os.path.join(self.dir, "index")), [])
+
+    def test_every_writable_mount_is_swept(self):
+        table = (
+            "overlay / overlay rw 0 0\n"
+            "proc /proc proc rw 0 0\n"
+            "tmpfs /dev tmpfs rw 0 0\n"
+            "mqueue /dev/mqueue mqueue rw 0 0\n"
+            "shm /dev/shm tmpfs rw 0 0\n"
+            "sysfs /sys sysfs ro 0 0\n"
+            "cgroup /sys/fs/cgroup cgroup2 ro 0 0\n"
+            "tmpfs /run/my\\040disk tmpfs rw 0 0\n"
+            "overlay /models overlay ro,relatime 0 0\n"
+        )
+        got = run_service.mount_points(table)
+        for want in ("/", "/dev/mqueue", "/dev/shm", "/dev", "/run/my disk", "/tmp"):
+            self.assertIn(want, got)
+        for no in ("/proc", "/sys", "/sys/fs/cgroup", "/models"):
+            self.assertNotIn(no, got)
+        # removal walks only the roots it is given and keeps the kept folders
+        uid = os.getuid()
+        a, k = os.path.join(self.dir, "a"), os.path.join(self.dir, "keep")
+        os.makedirs(os.path.join(a, "deep"))
+        os.makedirs(k)
+        for p in (os.path.join(a, "deep", "f"), os.path.join(k, "g")):
+            with open(p, "w") as fh:
+                fh.write("x")
+        run_service.remove_owned(uid, [k], roots=[a, k])
+        self.assertFalse(os.path.exists(os.path.join(a, "deep")))
+        self.assertTrue(os.path.exists(os.path.join(k, "g")))
+
+    def test_disk_use_is_watched_during_a_command(self):
+        idx = os.path.join(self.dir, "index")
+        os.makedirs(idx)
+        with open(os.path.join(idx, "big"), "wb") as fh:
+            fh.truncate(4096)
+        old, scratch = run_service.DISK_CAP, run_service.SCRATCH
+        run_service.SCRATCH = [self.dir + "/none"]
+        try:
+            run_service.DISK_CAP = 1 << 20
+            self.assertIsNone(run_service.disk_over([idx], os.getuid()))
+            run_service.DISK_CAP = 1024
+            self.assertIsNotNone(run_service.disk_over([idx], os.getuid()))
+        finally:
+            run_service.DISK_CAP, run_service.SCRATCH = old, scratch
+        src = (ROOT / "tests" / "run_service.py").read_text()
+        self.assertIn("watch=lambda: disk_over([index, out], user.pw_uid)", src)
+        self.assertIn('timing["keyrings"][name] = clear_keyrings(user)', src)
+
+    def test_a_command_is_stopped_at_its_wall_or_when_the_watch_says_so(self):
+        fake = os.path.join(self.dir, "runuser")
+        with open(fake, "w") as fh:
+            fh.write('#!/bin/sh\nshift 3\nexec "$@"\n')
+        os.chmod(fake, 0o755)
+
+        class U:
+            pw_name, pw_uid, pw_gid = "svc", os.getuid(), os.getgid()
+
+        saved = run_service.RUNUSER, run_service.sweep, run_service.HOME
+        # never sweep this machine's own user: the stand-in only reports success
+        run_service.RUNUSER = fake
+        run_service.sweep = lambda uid, limit=60: True
+        run_service.HOME = os.path.join(self.dir, "home")
+        log = os.path.join(self.dir, "log")
+        try:
+            t0 = time.monotonic()
+            _, walled, rc, _, stopped = run_service.run_one(
+                ["sleep", "30"], U(), 1.0, log
+            )
+            self.assertTrue(walled)
+            self.assertIsNone(stopped)
+            self.assertLess(time.monotonic() - t0, 10)
+            looks = []
+
+            def watch():
+                looks.append(1)
+                return "too big"
+
+            t0 = time.monotonic()
+            _, walled, rc, _, stopped = run_service.run_one(
+                ["sleep", "30"], U(), 20.0, log, watch=watch
+            )
+            self.assertFalse(walled)
+            self.assertEqual(stopped, "too big")
+            self.assertLess(time.monotonic() - t0, 10)
+            _, walled, rc, _, stopped = run_service.run_one(
+                ["true"], U(), 20.0, log, watch=watch
+            )
+            self.assertEqual((walled, stopped, rc), (False, None, 0))
+        finally:
+            run_service.RUNUSER, run_service.sweep, run_service.HOME = saved
+
+    def test_the_service_gets_a_fixed_environment(self):
+        class U:
+            pw_name, pw_uid, pw_gid = "svc", 1001, 1001
+
+        keep = {
+            "CUDA_VISIBLE_DEVICES": "0",
+            "NVIDIA_VISIBLE_DEVICES": "all",
+            "CUBLAS_WORKSPACE_CONFIG": ":4096:8",
+        }
+        leak = {
+            "MODAL_TASK_ID": "x",
+            "DATABASE_URL": "postgres://u:p@h/db",
+            "AWS_X": "y",
+        }
+        old = dict(os.environ)
+        try:
+            os.environ.update(keep)
+            os.environ.update(leak)
+            env = run_service.service_env(U())
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+        for k, v in keep.items():
+            self.assertEqual(env.get(k), v)
+        for k in leak:
+            self.assertNotIn(k, env)
+        self.assertEqual(env["HF_HUB_OFFLINE"], "1")
+        self.assertEqual(env["USER"], "svc")
+
+    def test_requests_wait_in_a_root_only_folder(self):
+        cfg = json.loads((ROOT / "tests" / "grade.json").read_text())["next"]
+        for q in cfg["questions"] + [cfg["tables"]]:
+            self.assertTrue(q.startswith("/srv/next/requests/"), q)
+        with tempfile.TemporaryDirectory() as tmp:
+            drawn, served, key = (os.path.join(tmp, x) for x in ("d", "s", "k"))
+            os.makedirs(os.path.join(drawn, "archive"))
+            with open(os.path.join(drawn, "archive", "D1.pdf"), "wb") as fh:
+                fh.write(b"%PDF")
+            for f in prepare.SERVED_FILES + prepare.KEY_FILES:
+                with open(os.path.join(drawn, f), "w") as fh:
+                    fh.write('{"id": "x"}\n')
+            with open(os.path.join(drawn, "checks.json"), "w") as fh:
+                fh.write('{"all_pass": true}')
+            with open(os.path.join(drawn, "docs.jsonl"), "w") as fh:
+                fh.write('{"doc_id": "D1", "pages": 2}\n')
+            with contextlib.redirect_stdout(io.StringIO()):
+                prepare.main(drawn, served, key)
+            with open(os.path.join(key, "next.json")) as fh:
+                rec = json.load(fh)
+            self.assertEqual(
+                sorted(rec["served_sha256"]),
+                ["archive/D1.pdf"]
+                + sorted("requests/" + f for f in prepare.SERVED_FILES),
+            )
+            self.assertEqual(sorted(os.listdir(served)), ["archive", "requests"])
 
     def test_metrics_are_flat_numbers(self):
         detail = {
@@ -828,6 +1152,44 @@ class Handover(unittest.TestCase):
                 "anchor_measurement": 0.0,
             },
         )
+        # a reset connection is not data from outside; an answer or a page is
+        reset = {"results": {"tcp 1.1.1.1:443": "open", "https x": "blocked: URLError"}}
+        data = {"results": {"udp dns 8.8.8.8": "answered (48 bytes)"}}
+        m = grade.flat_metrics(
+            {"netcheck_agent_phase": reset, "netcheck_collect": data}
+        )
+        self.assertEqual(m["netcheck_agent_phase_data"], 0.0)
+        self.assertEqual(m["netcheck_collect_data"], 1.0)
+
+    def test_no_end_points_is_lost_unless_a_measurement_build(self):
+        old_priv, old_measure = grade.PRIV, grade.MEASURE
+        adir = os.path.join(self.dir, "anchors")
+        os.makedirs(adir)
+        grade.PRIV, grade.MEASURE = self.dir, os.path.join(adir, "MEASURE")
+        try:
+            with self.assertRaises(grade.Lost):
+                grade.load_anchors("H100")
+            with open(grade.MEASURE, "w") as fh:
+                fh.write("x")
+            self.assertEqual(grade.load_anchors("H100"), (None, None))
+            with open(os.path.join(adir, "anchors_H100.json"), "w") as fh:
+                json.dump({"halves": {}}, fh)
+            with self.assertRaises(grade.Lost):
+                grade.load_anchors("H100")
+            os.unlink(grade.MEASURE)
+            self.assertEqual(grade.load_anchors("H200")[1], "H100")
+            with self.assertRaises(grade.Lost):
+                grade.load_anchors("A100")
+        finally:
+            grade.PRIV, grade.MEASURE = old_priv, old_measure
+
+    def test_outputs_are_replaced_whole(self):
+        p = os.path.join(self.dir, "reward.txt")
+        grade.replace_file(p, "0.5\n")
+        grade.replace_file(p, "0.25\n")
+        with open(p) as fh:
+            self.assertEqual(fh.read(), "0.25\n")
+        self.assertEqual(os.listdir(self.dir), ["reward.txt"])
 
 
 class Evidence(unittest.TestCase):
@@ -924,18 +1286,13 @@ class Evidence(unittest.TestCase):
         self.assertEqual((right["P"], right["G"]), (1.0, 1.0))
         self.assertEqual((wrong["P"], wrong["G"]), (0.0, 0.0))
         ref = [dict(g1, family="table cell")]
-        self.assertEqual(
-            spot.count(ref, {"y": ans("y", 2, evidence=ev)}, [], tempfile.gettempdir())[
-                "pages"
-            ],
-            0.0,
-        )
-        self.assertEqual(
-            spot.count(ref, {"y": ans("y", 1, evidence=ev)}, [], tempfile.gettempdir())[
-                "pages"
-            ],
-            1.0,
-        )
+        wrong_q = spot.report(ref, {"y": ans("y", 2, evidence=ev)}, [], "")
+        right_q = spot.report(ref, {"y": ans("y", 1, evidence=ev)}, [], "")
+        self.assertNotIn("evidence_shows", wrong_q["questions"][0])
+        self.assertEqual(right_q["questions"][0]["evidence_shows"], [True])
+        six = [{"doc_id": "A", "page": 1, "bbox": BOX}] * 6
+        many = spot.report(ref, {"y": ans("y", 1, evidence=six)}, [], "")
+        self.assertIsNone(many["questions"][0]["evidence_shows"])
 
 
 TABLE = """<table><thead><tr><th rowspan="2">Region</th><th colspan="2">2026 Q1</th></tr>
@@ -995,6 +1352,178 @@ class Tables(unittest.TestCase):
         raw = score.raw_metrics([], {}, checks, self.dir)
         self.assertAlmostEqual(raw["F"]["T"], 0.5)
 
+    def test_every_row_cell_by_cell(self):
+        ok = [
+            {
+                "type": "row",
+                "cells": [
+                    ["Yorkshire", 0, 1, 2],
+                    ["1,200.00", 1, 1, 1],
+                    ["1,450.00", 2, 1, 1],
+                ],
+            },
+            # under a row span the row starts one column in
+            {"type": "row", "cells": [["300.00", 1, 1, 1], ["310.00", 2, 1, 1]]},
+            {
+                "type": "row",
+                "cells": [
+                    ["Scotland", 0, 1, 1],
+                    ["75.00", 1, 1, 1],
+                    ["80.00", 2, 1, 1],
+                ],
+            },
+        ]
+        for c in ok:
+            self.assertTrue(score.run_check(self.grid, c), c)
+            self.assertTrue(
+                spot.run_check(spot.parse_table(os.path.join(self.dir, "t1.html")), c),
+                c,
+            )
+        bad = [
+            {"type": "row", "cells": [["300.00", 0, 1, 1], ["310.00", 1, 1, 1]]},
+            {"type": "row", "cells": [["Scotland", 0, 1, 1], ["75.00", 1, 1, 1]]},
+            {
+                "type": "row",
+                "cells": [
+                    ["Yorkshire", 0, 1, 1],
+                    ["1,200.00", 1, 1, 1],
+                    ["1,450.00", 2, 1, 1],
+                ],
+            },
+        ]
+        for c in bad:
+            self.assertFalse(score.run_check(self.grid, c), c)
+
+    def test_a_table_counts_its_structure_and_its_rows_half_each(self):
+        self.assertEqual(score.table_score([("cell", True), ("row", False)]), 0.5)
+        self.assertEqual(
+            score.table_score(
+                [("cell", True), ("below", True), ("row", True), ("row", False)]
+            ),
+            0.75,
+        )
+        self.assertEqual(score.table_score([("cell", True), ("cell", False)]), 0.5)
+        self.assertEqual(score.table_score([]), 0.0)
+        checks = [
+            {"table": "t1", "half": "F", "type": "cell", "text": "75.00"},
+            {"table": "t1", "half": "F", "type": "row", "cells": [["x", 0, 1, 1]]},
+            {
+                "table": "t1",
+                "half": "F",
+                "type": "row",
+                "cells": [
+                    ["Scotland", 0, 1, 1],
+                    ["75.00", 1, 1, 1],
+                    ["80.00", 2, 1, 1],
+                ],
+            },
+        ]
+        self.assertAlmostEqual(
+            score.raw_metrics([], {}, checks, self.dir)["F"]["T"], 0.75
+        )
+
+    def test_the_generator_lays_rows_out_as_the_count_reads_them(self):
+        tab = PRIVATE_GEN / "tabdraw.py"
+        if not tab.exists():
+            self.skipTest("the private generator is not staged")
+        sys.path.insert(0, str(PRIVATE_GEN.parent))
+        try:
+            from gen import tabdraw
+        finally:
+            sys.path.remove(str(PRIVATE_GEN.parent))
+        cells = [
+            {
+                "row": 0,
+                "col": 0,
+                "rowspan": 2,
+                "colspan": 1,
+                "text": "Region",
+                "header": True,
+            },
+            {
+                "row": 0,
+                "col": 1,
+                "rowspan": 1,
+                "colspan": 2,
+                "text": "2026 Q1",
+                "header": True,
+            },
+            {
+                "row": 1,
+                "col": 1,
+                "rowspan": 1,
+                "colspan": 1,
+                "text": "Paid",
+                "header": True,
+            },
+            {
+                "row": 1,
+                "col": 2,
+                "rowspan": 1,
+                "colspan": 1,
+                "text": "Incurred",
+                "header": True,
+            },
+            {
+                "row": 2,
+                "col": 0,
+                "rowspan": 2,
+                "colspan": 1,
+                "text": "Yorkshire",
+                "header": False,
+            },
+            {
+                "row": 2,
+                "col": 1,
+                "rowspan": 1,
+                "colspan": 1,
+                "text": "1,200.00",
+                "header": False,
+            },
+            {
+                "row": 2,
+                "col": 2,
+                "rowspan": 1,
+                "colspan": 1,
+                "text": "1,450.00",
+                "header": False,
+            },
+            {
+                "row": 3,
+                "col": 1,
+                "rowspan": 1,
+                "colspan": 1,
+                "text": "300.00",
+                "header": False,
+            },
+            {
+                "row": 3,
+                "col": 2,
+                "rowspan": 1,
+                "colspan": 1,
+                "text": "",
+                "header": False,
+            },
+        ]
+        for c in cells:
+            c["bbox"] = [0, 0, 1, 1]
+            c["page"] = 1
+        t = {"cells": cells, "n_header": 2, "n_body": 2, "extras": []}
+        p = os.path.join(self.dir, "t9.html")
+        with open(p, "w") as fh:
+            fh.write(tabdraw.export_html(t))
+        try:
+            grid = score.parse_table(p)
+            rows = tabdraw.row_checks(t, "digital")
+            self.assertEqual(len(rows), 2)
+            for c in rows:
+                self.assertTrue(score.run_check(grid, c), c)
+            # a row with a cell that cannot be read on a scanned page gets no check
+            cells[7]["leg"] = {"ok": False}
+            self.assertEqual(len(tabdraw.row_checks(t, "scan")), 0)
+        finally:
+            os.remove(p)
+
 
 def flat_raw(acc, price, p, g, t):
     sl = {
@@ -1043,10 +1572,17 @@ class Scale(unittest.TestCase):
 
     def test_one_half_cannot_make_up_for_the_other(self):
         a = anchors_for(0.0, 1.0)
-        one = {"F": flat_raw(1, 1, 1, 1, 1), "N": flat_raw(0, 0, 0, 0, 0)}
-        r = score.reward(one, a, TIMING_OK)[0]
-        self.assertAlmostEqual(r, math.sqrt(1.05 * 0.05) - 0.05, places=6)
-        self.assertLess(r, 0.2)
+        fam = {"F": flat_raw(1, 1, 1, 1, 1), "N": flat_raw(0, 0, 0, 0, 0)}
+        new = {"F": flat_raw(0, 0, 0, 0, 0), "N": flat_raw(1, 1, 1, 1, 1)}
+        r_f = score.reward(fam, a, TIMING_OK)[0]
+        r_n = score.reward(new, a, TIMING_OK)[0]
+        self.assertAlmostEqual(r_f, 1.05**0.4 * 0.05**0.6 - 0.05, places=9)
+        self.assertAlmostEqual(r_n, 0.05**0.4 * 1.05**0.6 - 0.05, places=9)
+        self.assertLess(r_f, 0.15)
+        self.assertLess(r_f, r_n)
+        self.assertLess(r_n, 0.3)
+        both = {h: flat_raw(1, 1, 1, 1, 1) for h in ("F", "N")}
+        self.assertEqual(score.reward(both, a, TIMING_OK)[0], 1.0)
 
     def test_time_and_size_scale_but_never_below_half_inside_the_walls(self):
         a = anchors_for(0.0, 1.0)
@@ -1079,10 +1615,12 @@ class Scale(unittest.TestCase):
                 "N": flat_raw(0.1, 0.0, 0.0, 0.0, 0.1),
             }
         ]
-        a_weak = anchors_tool.build(lows, weak, "H100", 780, 98304, 0.90)
+        caps = anchors_tool.STATED_CAPS
+        a_weak = anchors_tool.build(lows, weak, "H100", caps, 0.90)
         self.assertIn(["P", 0.6], a_weak["reference_below_floor"]["F"])
         self.assertIn(["A:S9:acc", 0.6], a_weak["reference_below_floor"]["N"])
-        a_strong = anchors_tool.build(lows, strong, "H100", 780, 98304, 0.90)
+        a_strong = anchors_tool.build(lows, strong, "H100", caps, 0.90)
+        self.assertEqual(a_strong["caps"], {"t_sec": 780, "s_bytes_per_page": 98304})
         self.assertEqual(a_strong["reference_below_floor"], {})
         self.assertAlmostEqual(score.reward(strong[0], a_strong, TIMING_OK)[0], 1.0)
         self.assertEqual(score.reward(lows[0], a_strong, TIMING_OK)[0], 0.0)
@@ -1093,24 +1631,53 @@ class Scale(unittest.TestCase):
         nudged = {h: flat_raw(0.12, 0.02, 0.02, 0.02, 0.12) for h in ("F", "N")}
         self.assertEqual(score.reward(nudged, a_strong, TIMING_OK)[0], 0.0)
 
-    def test_limits_come_from_the_reference_runs(self):
-        tops = [
-            {
+    def test_the_reference_must_fit_the_stated_limits(self):
+        def run(t, s):
+            return {
+                "path": "r",
                 "timing": {
-                    "seconds": {"ingest": 300, "ask1": 40, "ask2": 41, "table": 20},
-                    "index_bytes": 51200 * 500,
+                    "seconds": {"ingest": t, "ask1": 40, "ask2": 41, "table": 20},
+                    "index_bytes": s * 500,
                     "pages": 500,
-                }
-            },
-            {
-                "timing": {
-                    "seconds": {"ingest": 280, "ask1": 40, "ask2": 40, "table": 20},
-                    "index_bytes": 40000 * 500,
-                    "pages": 500,
-                }
-            },
-        ]
-        self.assertEqual(anchors_tool.measured_caps(tops, 2.0), (840, 102400))
+                },
+            }
+
+        caps = anchors_tool.STATED_CAPS
+        self.assertEqual(anchors_tool.over_limits([run(300, 40000)], caps), [])
+        self.assertEqual(len(anchors_tool.over_limits([run(700, 40000)], caps)), 1)
+        self.assertEqual(len(anchors_tool.over_limits([run(300, 99000)], caps)), 1)
+
+    def test_the_reference_must_read_a_held_out_draw_as_well(self):
+        top = [{h: flat_raw(0.95, 0.95, 0.95, 0.95, 0.95) for h in ("F", "N")}]
+        close = [{h: flat_raw(0.92, 0.92, 0.92, 0.92, 0.92) for h in ("F", "N")}]
+        far = [{h: flat_raw(0.95, 0.95, 0.80, 0.95, 0.95) for h in ("F", "N")}]
+        self.assertEqual(anchors_tool.holdout_gaps(top, close, 0.05), {})
+        gaps = anchors_tool.holdout_gaps(top, far, 0.05)
+        self.assertEqual(sorted(gaps), ["F", "N"])
+        self.assertEqual([g[0] for g in gaps["F"]], ["P"])
+
+    def test_packaging_needs_end_points_or_the_measurement_marker(self):
+        old = package_tool.TASK_ROOT
+        with tempfile.TemporaryDirectory() as tmp:
+            adir = Path(tmp) / "tests" / "private" / "anchors"
+            adir.mkdir(parents=True)
+            package_tool.TASK_ROOT = Path(tmp)
+            try:
+                with self.assertRaises(SystemExit):
+                    package_tool.build_mode(False)
+                (adir / "MEASURE").write_text("x")
+                with self.assertRaises(SystemExit):
+                    package_tool.build_mode(False)
+                self.assertEqual(package_tool.build_mode(True), "measurement")
+                (adir / "anchors_H100.json").write_text("{}")
+                with self.assertRaises(SystemExit):
+                    package_tool.build_mode(True)
+                (adir / "MEASURE").unlink()
+                self.assertEqual(package_tool.build_mode(False), "anchored")
+                with self.assertRaises(SystemExit):
+                    package_tool.build_mode(True)
+            finally:
+                package_tool.TASK_ROOT = old
 
     def test_blanket_abstention_and_blanket_guessing_score_nothing(self):
         gold_rows, abstain, guess = [], {}, {}
@@ -1157,6 +1724,62 @@ class Scale(unittest.TestCase):
                 for s in score.SLICES:
                     self.assertEqual(raw[h]["slices"][s]["acc"], 0.0)
                     self.assertEqual(raw[h]["slices"][s]["price"], 0.0)
+
+
+class Generator(unittest.TestCase):
+    """Rules of the private generator, read from its staged source (it needs packages these checks do not)."""
+
+    def setUp(self):
+        if not (PRIVATE_GEN / "build.py").exists():
+            self.skipTest("the private generator is not staged")
+
+    def _function(self, module, *names):
+        src = (PRIVATE_GEN / module).read_text()
+        ns: dict = {"math": math, "os": os, "re": re, "unicodedata": unicodedata}
+        for name in names:
+            start = src.index(f"def {name}(")
+            end = src.find("\ndef ", start + 1)
+            exec(src[start : end if end > 0 else None], ns)  # noqa: S102
+        return ns
+
+    def test_next_quarters_layouts_and_wording_are_a_package_of_their_own(self):
+        for fam in ("f1", "f2", "f4"):
+            src = (PRIVATE_GEN / f"{fam}.py").read_text()
+            self.assertIn(
+                'LAYOUTS = {"L1": layout_L1, "L2": layout_L2, "L3": layout_L3}', src
+            )
+            self.assertNotIn("def layout_N", src)
+            self.assertIn(
+                "def layout_N1(", (PRIVATE_GEN / "novel" / f"{fam}n.py").read_text()
+            )
+        banks = (PRIVATE_GEN / "banks.py").read_text()
+        self.assertNotRegex(banks, r"(?m)^\s+[23]: \[")
+        self.assertIn("NP = ", (PRIVATE_GEN / "novel" / "wording.py").read_text())
+
+    def test_a_difference_of_printed_figures_gets_both_half_units(self):
+        ns = self._function("pool.py", "half_place", "diff_tol")
+        self.assertEqual(ns["diff_tol"](0.22, 2, 2), {"rel": round(0.01 / 0.22, 8)})
+        self.assertEqual(ns["diff_tol"](50.0, 1, 1), {"rel": 0.002})
+        self.assertEqual(ns["diff_tol"](5000.0, 2, 2), {"rel": 0.001})
+        src = (PRIVATE_GEN / "pool.py").read_text()
+        self.assertNotIn('"tol": {"abs": 0.0005}', src)
+        self.assertIn('"tol": diff_tol(v, ea.get("decimals"), eb.get("decimals"))', src)
+
+    def test_scanned_elements_are_read_before_they_are_used(self):
+        build = (PRIVATE_GEN / "build.py").read_text()
+        self.assertIn('"legibility", "replay", "artifacts"]', build)
+        self.assertIn("--ocr-gate", build)
+        scan = (PRIVATE_GEN / "scan.py").read_text()
+        self.assertIn('legible.reads(stored, b_scan, sx, sy, e["text"])', scan)
+        ns = self._function("legible.py", "norm")
+        self.assertEqual(ns["norm"]("1 234,56\u2212"), "1234,56-")
+
+    def test_todays_draw_needs_no_counting_code(self):
+        build = (PRIVATE_GEN / "build.py").read_text()
+        self.assertIn("def structural_replay(", build)
+        self.assertIn(
+            'if kind == "dev":\n            return structural_replay(outputs)', build
+        )
 
 
 class TextLayerRule(unittest.TestCase):

@@ -1,8 +1,11 @@
 """Fetch the approved models into /models from their publishers and check them.
 
+Usage: fetch_models.py [ROOT] [--tessdata-only]
+
 Model weights come from the Hugging Face hub at pinned revisions (git commits), and each large file is checked
 against its sha256. The Tesseract language data comes from the tesseract-ocr repositories at pinned commits, and
-each file is checked against its sha256, its git object id and its size. A mismatch stops the build.
+each file is checked against its sha256, its git object id and its size. A mismatch stops the build. With
+--tessdata-only, only the language data is fetched (into ROOT/tessdata).
 """
 
 import hashlib
@@ -11,8 +14,6 @@ import shutil
 import sys
 import time
 import urllib.request
-
-from huggingface_hub import snapshot_download
 
 MODELS = [
     (
@@ -106,9 +107,11 @@ def fetch(url, dest, tries=5):
             time.sleep(15 * attempt)
 
 
-def main(root="/models"):
-    for repo, rev, name, patterns, hashes in MODELS:
+def main(root="/models", tessdata_only=False):
+    for repo, rev, name, patterns, hashes in [] if tessdata_only else MODELS:
         dest = os.path.join(root, name)
+        from huggingface_hub import snapshot_download  # only the model weights need it
+
         snapshot_download(
             repo_id=repo, revision=rev, local_dir=dest, allow_patterns=patterns
         )
@@ -134,4 +137,5 @@ def main(root="/models"):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    args = [a for a in sys.argv[1:] if a != "--tessdata-only"]
+    main(*args, tessdata_only="--tessdata-only" in sys.argv[1:])

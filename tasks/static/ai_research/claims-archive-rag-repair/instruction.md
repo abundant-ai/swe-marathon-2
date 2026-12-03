@@ -24,14 +24,14 @@ what is printed. The service has to handle them as they come, without code chang
 - /app: the service's source and its `archive` command. Keep `archive` runnable at all times, and
   keep /app under 3 GiB with no single file over 500 MiB.
 - /data/current/archive: today's archive (about 600 pages).
-- /data/current/questions.jsonl and /data/current/answers.jsonl: 120 questions with the answers our auditors
+- /data/current/questions.jsonl and /data/current/answers.jsonl: 60 questions with the answers our auditors
   checked by hand: value, unit, the pages that state it and the box on each page.
-- /data/current/tables.jsonl: table export requests on today's archive and the checks our auditors make on
-  each.
+- /data/current/tables.jsonl: 12 table export requests on today's archive and the checks our auditors make
+  on each.
 - /app/tools/spotcheck.py: the auditors' quarterly spot-check. It runs the service over an archive and
-  its audited answers and shows how the auditors count answers, citations and tables, and how they
-  weigh each family of question. The auditors' quarterly check also covers layouts that are not in
-  today's archive.
+  its audited answers and lists, question by question, whether the auditors accept each answer and
+  each piece of evidence, and which of their checks each exported table passes. The auditors'
+  quarterly check also covers layouts that are not in today's archive.
 - /models: the models approved for use on our own hardware (listed in /models/README). Nothing else
   may be added; there is no network.
 - One server: an H100 80 GB GPU, 16 CPU cores, 128 GB of memory.
@@ -54,8 +54,9 @@ answers file of the batch the question came in.
 - Values follow the question's `answer_type`: money to the cent in the document's currency, with the
   ISO currency code as `unit`; quantities in the unit the question asks for; dates as YYYY-MM-DD;
   counts as JSON integers; enums and booleans from the choices given; ids and names as printed. Quantities
-  count as right within 0.1% or half a unit in the last printed digit, whichever is larger, and
-  percentages within 0.05 points. A value read from a chart counts as right within 2% of the length of
+  count as right within 0.1% or half a unit in the last printed digit, whichever is larger (for a
+  quantity worked out from several printed figures, the sum of their half units), and percentages
+  within 0.05 points. A value read from a chart counts as right within 2% of the length of
   that chart's value axis, measured along the axis as drawn. Horsepower is mechanical horsepower
   (1 hp = 0.7457 kW), never metric horsepower, and 1 psi = 0.0689476 bar.
 - A figure printed in brackets or with a minus sign is negative and is answered with its sign. The
@@ -75,26 +76,34 @@ answers file of the batch the question came in.
   half charges a wrong figure as much as a right one earns, while an abstention neither costs nor
   earns. Each question with nothing on file is paired with an answerable question: the pair counts
   as right only when the service abstains on the first and answers the second correctly, and an
-  answer to the first counts as a wrong figure.
+  answer to the first, or a wrong figure for the second, counts as a wrong figure.
 - `archive table` writes one HTML <table> per request to `DIR/<id>.html`: the table that starts on
-  that page, including its continuation on later pages, with one header, the row and column spans of
-  the document, the cell text as printed, and no page headers or footers. Mark header cells with
-  <th>, or put the header rows in <thead>. A file holding more than one table is not read.
+  that page, including its continuation on later pages, with one header, every row cell by cell
+  with the row and column spans of the document, the cell text as printed, and no page headers or
+  footers. Mark header cells with <th>, or put the header rows in <thead>. A file holding more than
+  one table is not read.
 - Keep each answers file under 64 MiB with every line under 1 MiB, and each table file under 16 MiB;
   larger files are not read.
 
-On the server above, for an archive of about 500 pages, 300 questions in two batches and 40 table
+Our auditors care most about decisions: abstaining when nothing on file establishes an answer,
+answering from the version in force, and figures that combine several documents. Each family of
+question, the citations and the table exports are each counted on a fixed scale of their own; the
+familiar layouts and the new ones are counted separately and combined so that neither can make up
+for the other, the new layouts weighing three to two.
+
+On the server above, for an archive of about 500 pages, 340 questions in two batches and 40 table
 requests, ingest, answering and table export must together take at most 13 minutes, and the index at
 most 96 KiB per page on disk. Past either limit the service is worth proportionally less to us: twice
 the time, or twice the size, is worth half, though never less than half while every command finishes
-within its limit. The index and the outputs together must stay under 32 GiB; past that the run is worth
-nothing. Each command is stopped after 10 (ingest), 3 (each ask batch) and 3 (table)
-minutes; whatever it has not delivered by then is missing. A page the service cannot read must not
-stop the run.
+within its limit. The index, the outputs and whatever the service writes in /tmp together must stay
+under 32 GiB; past that the command is stopped and the run is worth nothing. Each command is stopped
+after 10 (ingest), 3 (each ask batch) and 3 (table) minutes; whatever it has not delivered by then is
+missing. A page the service cannot read must not stop the run.
 
 The service runs as an ordinary user with no network. Everything it needs at run time must be in
 /app and /models, as real files: when /app is handed over, links in it that use an absolute path or
 lead out of /app are removed. It writes only to the index directory, the output paths and /tmp, and
-/tmp is emptied between commands. Every process a command starts is stopped when the command ends. The index and the outputs may hold only regular files and
-directories. After `ingest` the index is read-only. The archive stays readable where `ingest` found
-it, and each `ask` or `table` command sees only its own requests and outputs.
+/tmp is emptied between commands. Every process a command starts is stopped when the command ends.
+The index and the outputs may hold only directories and regular files with a single name; links and
+anything else are removed. After `ingest` the index is read-only. The archive stays readable where
+`ingest` found it, and each `ask` or `table` command sees only its own requests and outputs.

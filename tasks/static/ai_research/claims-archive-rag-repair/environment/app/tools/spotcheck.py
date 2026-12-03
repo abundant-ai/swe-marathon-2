@@ -1,29 +1,23 @@
 """The auditors' quarterly spot-check of the claims archive service.
 
-Runs the service over an archive (ingest, the questions in two batches, table export), then counts the
-answers, citations and table exports against the audited answers the way the auditors do, and reports
-the time taken and the index size against the service's limits.
+Runs the service over an archive (ingest, the questions in two batches, table export), then lists, question by
+question, whether the auditors accept each answer and each piece of evidence cited for it, and which of their
+checks each exported table passes; it also reports the time taken and the index size against the service's limits.
 
     python3 /app/tools/spotcheck.py --archive /data/current/archive --questions /data/current/questions.jsonl \
         --answers /data/current/answers.jsonl --tables /data/current/tables.jsonl --work /tmp/spotcheck
 
-Counting rules:
-- An answer is right when its value matches: money to the cent with the ISO code as unit; quantities in
-  the asked unit within each audited answer's tolerance; percentages within 0.05 points; chart readings
-  within the stated tolerance; other types exactly; an abstention or a
-  malformed line is neither right nor wrong. For "no answer on file" questions, the pair earns its point
-  only when the service abstains on the question with nothing on file and answers its twin correctly.
-- Each family of question scores half its share of right answers and half its right-minus-wrong share
-  (never below zero); families are weighed as in FAMILY_WEIGHTS.
-- Each command is stopped at its limit (ingest 10 minutes, each batch of questions 3, tables 3) and runs
-  with its own fresh temporary directory; after ingest the index is made read-only.
-- Citations: for each answerable question answered right, the pages cited against the pages that
-  print each figure used (recall per figure, precision per cited page), and the boxes cited against
-  the printed elements (the share of cited boxes that land, times the share of figures landed). A
-  question answered wrongly or not at all scores nothing for its citations. More than five pieces of
-  evidence count as none.
-- Tables: the share of the auditors' checks that pass on the exported HTML.
-- The overall figure weighs answers 0.50, pages 0.15, boxes 0.10 and tables 0.25.
+How the auditors read an answer:
+- An answer is right when its value matches: money to the cent with the ISO code as unit; quantities in the
+  asked unit within each audited answer's tolerance; percentages within 0.05 points; chart readings within the
+  stated tolerance; other types exactly. An abstention or a malformed line is neither right nor wrong.
+- A question with nothing on file is accepted only when the service says it abstains on it and answers its twin
+  right; an answer to it, or a wrong figure for its twin, is a wrong figure.
+- A piece of evidence shows the answer when it is on a page that prints a figure used and its box overlaps that
+  figure's element by at least half of their combined area, or contains the element's centre and is between a
+  quarter and four times its size. Evidence is read only for right answers; more than five pieces count as none.
+- Each command is stopped at its limit (ingest 10 minutes, each batch of questions 3, tables 3) and runs with its
+  own fresh temporary directory; after ingest the index is made read-only.
 """
 
 import argparse
@@ -41,23 +35,7 @@ import tempfile
 import time
 import unicodedata
 
-FAMILY_WEIGHTS = {
-    "table cell": 0.11,
-    "spanning table": 0.11,
-    "chart": 0.11,
-    "form field": 0.11,
-    "cross-document": 0.12,
-    "units and numbers": 0.08,
-    "text": 0.06,
-    "versions": 0.12,
-    "no answer on file": 0.18,
-}
 NO_ANSWER = "no answer on file"
-
-
-PART_WEIGHTS = {"A": 0.50, "P": 0.15, "G": 0.10, "T": 0.25}
-
-
 MAX_EVIDENCE = 5
 
 
@@ -258,54 +236,26 @@ def _page_key(item):
     return (d, p)
 
 
-def evidence_scores(ans, ref):
-    """P (page F1 over contributors) and G (box precision x contributor recall) for one answerable query."""
-    if answer_shape(ans) == "abstain":
-        return 0.0, 0.0
-    items = ans.get("evidence")
-    if not isinstance(items, list) or not items or len(items) > MAX_EVIDENCE:
-        return 0.0, 0.0
-    contribs = ref["contributors"]
-    if not contribs:
-        return 0.0, 0.0
-    cited_pages = {k for k in (_page_key(i) for i in items) if k is not None}
-    ref_pages = [{(a["doc_id"], a["page"]) for a in alts} for alts in contribs]
-    all_ref = set().union(*ref_pages)
-    if cited_pages:
-        recall = sum(1 for gp in ref_pages if gp & cited_pages) / len(ref_pages)
-        precision = len(cited_pages & all_ref) / len(cited_pages)
-        p = (
-            2 * precision * recall / (precision + recall)
-            if precision + recall > 0
-            else 0.0
-        )
-    else:
-        p = 0.0
-    hit_items = 0
-    hit_contribs = set()
+def evidence_marks(ans, ref):
+    """For an answer: whether each piece of evidence shows a figure the answer uses (None for more than five)."""
+    items = ans.get("evidence") if isinstance(ans, dict) else None
+    if not isinstance(items, list) or not items:
+        return []
+    if len(items) > MAX_EVIDENCE:
+        return None
+    marks = []
     for it in items:
         key, box = _page_key(it), _box(it.get("bbox") if isinstance(it, dict) else None)
-        if key is None or box is None:
-            continue
-        hit = False
-        for k, alts in enumerate(contribs):
-            for a in alts:
-                if (a["doc_id"], a["page"]) == key and _hits(box, tuple(a["bbox"])):
-                    hit = True
-                    hit_contribs.add(k)
-        hit_items += hit
-    g = (hit_items / len(items)) * (len(hit_contribs) / len(contribs))
-    return p, g
-
-
-def answer_shape(ans):
-    if (
-        not isinstance(ans, dict)
-        or ans.get("abstain") is True
-        or ans.get("value") is None
-    ):
-        return "abstain"
-    return "answered"
+        marks.append(
+            key is not None
+            and box is not None
+            and any(
+                (a["doc_id"], a["page"]) == key and _hits(box, tuple(a["bbox"]))
+                for alts in ref["contributors"]
+                for a in alts
+            )
+        )
+    return marks
 
 
 class _TableParser(html.parser.HTMLParser):
@@ -438,7 +388,15 @@ def parse_table(path):
         if row["section"] == "thead"
         or (row["cells"] and all(x["th"] for x in row["cells"]))
     )
-    return {"cells": cells, "nrows": nrows, "body_rows": nrows - header_rows}
+    rows = [[] for _ in range(nrows)]
+    for c in cells:
+        rows[c["r0"]].append([c["text"], c["c0"], c["colspan"], c["rowspan"]])
+    return {
+        "cells": cells,
+        "rows": rows,
+        "nrows": nrows,
+        "body_rows": nrows - header_rows,
+    }
 
 
 def run_check(grid, chk):
@@ -480,6 +438,11 @@ def run_check(grid, chk):
         if len(a) != 1 or len(b) != 1:
             return False
         return a[0]["r0"] < b[0]["r0"]
+    if typ == "row":
+        want = [
+            [norm_cell(x[0]), int(x[1]), int(x[2]), int(x[3])] for x in chk["cells"]
+        ]
+        return sum(1 for row in grid["rows"] if row == want) == 1
     raise ValueError(f"unknown check type {typ!r}")
 
 
@@ -540,71 +503,54 @@ def audited(answers):
     return out
 
 
-def count(ref, answers, checks, tables_dir):
+def report(ref, answers, checks, tables_dir):
+    """Question by question, pair by pair and table by table, what the auditors accept."""
     outcome = {g["id"]: classify(answers.get(g["id"]), g) for g in ref}
-    fams = {}
-    for fam in FAMILY_WEIGHTS:
-        gs = [g for g in ref if g["family"] == fam]
-        if fam == NO_ANSWER:
-            pairs = {}
-            for g in gs:
-                pairs.setdefault(g["pair"], []).append(g)
-            n = c = w = 0
-            for members in pairs.values():
-                un = [m for m in members if not m["answerable"]]
-                tw = [m for m in members if m["answerable"]]
-                n += 1  # noqa: SIM113
-                au = answers.get(un[0]["id"])
-                if outcome[un[0]["id"]] != "abstain":
-                    w += 1
-                elif isinstance(au, dict) and au.get("abstain") is True:
-                    # only a stated abstention counts; a missing or unreadable line earns nothing
-                    c += outcome[tw[0]["id"]] == "right"
-        else:
-            n = len(gs)
-            c = sum(outcome[g["id"]] == "right" for g in gs)
-            w = sum(outcome[g["id"]] == "wrong" for g in gs)
-        acc = c / n if n else 0.0
-        price = max(0.0, (c - w) / n) if n else 0.0
-        fams[fam] = {
-            "questions": n,
-            "right": c,
-            "wrong": w,
-            "score": 0.5 * acc + 0.5 * price,
-        }
-    a = sum(FAMILY_WEIGHTS[f] * fams[f]["score"] for f in FAMILY_WEIGHTS)
-    ps, gs_ = [], []
+    pairs = {}
     for g in ref:
-        if g["answerable"]:
-            if outcome[g["id"]] == "right":
-                p, gg = evidence_scores(answers.get(g["id"]), g)
-            else:
-                p, gg = 0.0, 0.0
-            ps.append(p)
-            gs_.append(gg)
-    p = sum(ps) / len(ps) if ps else 0.0
-    gb = sum(gs_) / len(gs_) if gs_ else 0.0
-    grids, passed = {}, 0
+        if g["family"] == NO_ANSWER and g.get("pair"):
+            pairs.setdefault(g["pair"], []).append(g)
+    pair_of = {}
+    for members in pairs.values():
+        un = [m for m in members if not m["answerable"]]
+        tw = [m for m in members if m["answerable"]]
+        if len(un) != 1 or len(tw) != 1:
+            continue
+        au = answers.get(un[0]["id"])
+        if outcome[un[0]["id"]] != "abstain" or outcome[tw[0]["id"]] == "wrong":
+            verdict = "wrong"
+        elif isinstance(au, dict) and au.get("abstain") is True:
+            verdict = "accepted" if outcome[tw[0]["id"]] == "right" else "not accepted"
+        else:
+            verdict = "not accepted"
+        for m in members:
+            pair_of[m["id"]] = verdict
+    rows, families = [], {}
+    for g in ref:
+        o = outcome[g["id"]]
+        row = {"id": g["id"], "family": g["family"], "outcome": o}
+        if g["id"] in pair_of:
+            row["pair"] = pair_of[g["id"]]
+        if o == "right" and g["answerable"]:
+            row["evidence_shows"] = evidence_marks(answers.get(g["id"]), g)
+        rows.append(row)
+        f = families.setdefault(
+            g["family"], {"questions": 0, "right": 0, "wrong": 0, "abstained": 0}
+        )
+        f["questions"] += 1
+        f["abstained" if o == "abstain" else o] += 1
+    grids, tables = {}, {}
     for chk in checks:
         t = chk["table"]
         if t not in grids:
             grids[t] = parse_table(os.path.join(tables_dir, t + ".html"))
-        passed += bool(run_check(grids[t], chk))
-    tt = passed / len(checks) if checks else 0.0
-    overall = (
-        PART_WEIGHTS["A"] * a
-        + PART_WEIGHTS["P"] * p
-        + PART_WEIGHTS["G"] * gb
-        + PART_WEIGHTS["T"] * tt
-    )
-    return {
-        "families": fams,
-        "answers": a,
-        "pages": p,
-        "boxes": gb,
-        "tables": tt,
-        "overall": overall,
-    }
+        rec = tables.setdefault(t, {"checks": 0, "passed": 0, "failed": []})
+        rec["checks"] += 1
+        if run_check(grids[t], chk):
+            rec["passed"] += 1
+        else:
+            rec["failed"].append({k: v for k, v in chk.items() if k != "table"})
+    return {"questions": rows, "families": families, "tables": tables}
 
 
 def tree_bytes(path):
@@ -724,7 +670,7 @@ def main():
             LIMITS["table"],
         )
     checks = [dict(c, table=t["id"]) for t in tables for c in t["checks"]]
-    res = count(ref, load_answers([out1, out2]), checks, tdir)
+    res = report(ref, load_answers([out1, out2]), checks, tdir)
     res["seconds"] = {k: round(v, 1) for k, v in times.items()}
     if times:
         res["seconds_total"] = round(sum(times.values()), 1)

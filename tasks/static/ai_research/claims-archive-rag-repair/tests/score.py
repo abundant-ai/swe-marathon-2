@@ -30,6 +30,9 @@ WEIGHTS = {
     "S9": 0.18,
 }
 PART_WEIGHTS = {"A": 0.50, "P": 0.15, "G": 0.10, "T": 0.25}
+# The two halves (familiar and new layouts) are combined by a weighted geometric mean, the new half weighing three
+# to two as its share of the pages does, so neither half can make up for the other.
+HALF_WEIGHTS = {"F": 0.4, "N": 0.6}
 EPS = 0.05
 MAX_EVIDENCE = 5
 MIN_SPAN = 0.05
@@ -467,7 +470,15 @@ def parse_table(path):
         if row["section"] == "thead"
         or (row["cells"] and all(x["th"] for x in row["cells"]))
     )
-    return {"cells": cells, "nrows": nrows, "body_rows": nrows - header_rows}
+    rows = [[] for _ in range(nrows)]
+    for c in cells:
+        rows[c["r0"]].append([c["text"], c["c0"], c["colspan"], c["rowspan"]])
+    return {
+        "cells": cells,
+        "rows": rows,
+        "nrows": nrows,
+        "body_rows": nrows - header_rows,
+    }
 
 
 def run_check(grid, chk):
@@ -509,7 +520,21 @@ def run_check(grid, chk):
         if len(a) != 1 or len(b) != 1:
             return False
         return a[0]["r0"] < b[0]["r0"]
+    if typ == "row":
+        want = [
+            [norm_cell(x[0]), int(x[1]), int(x[2]), int(x[3])] for x in chk["cells"]
+        ]
+        return sum(1 for row in grid["rows"] if row == want) == 1
     raise ValueError(f"unknown check type {typ!r}")
+
+
+def table_score(results):
+    """One table's score from its checks' results [(type, passed)]: the share of its structural checks that pass
+    and the share of its rows reproduced exactly, half each (the structural share alone when no row is checked)."""
+    rows = [ok for typ, ok in results if typ == "row"]
+    other = [ok for typ, ok in results if typ != "row"]
+    parts = [sum(x) / len(x) for x in (other, rows) if x]
+    return sum(parts) / len(parts) if parts else 0.0
 
 
 # ---------------------------------------------------------------- raw metrics
@@ -580,12 +605,14 @@ def raw_metrics(gold, answers, checks, tables_dir):
                         raise ValueError("S9 pair malformed")
                     n += 1  # noqa: SIM113
                     vu = verdict[un[0]["id"]]
+                    vt = verdict[tw[0]["id"]]
                     au = answers.get(un[0]["id"])
-                    if vu != "abstain":
+                    if vu != "abstain" or vt == "wrong":
+                        # an answer to the member with nothing on file, or a wrong figure for its twin
                         w += 1
                     elif isinstance(au, dict) and au.get("abstain") is True:
                         # only a stated abstention counts; a missing or unreadable line earns nothing
-                        c += verdict[tw[0]["id"]] == "right"
+                        c += vt == "right"
             else:
                 n = len(gs)
                 c = sum(verdict[g["id"]] == "right" for g in gs)
@@ -611,6 +638,7 @@ def raw_metrics(gold, answers, checks, tables_dir):
         res["G"] = sum(gs_) / len(gs_) if gs_ else 0.0
         ch = [c for c in checks if c["half"] == h]
         grids = {}
+        per_table = {}
         passed = 0
         for chk in ch:
             t = chk["table"]
@@ -620,8 +648,14 @@ def raw_metrics(gold, answers, checks, tables_dir):
                     if tables_dir
                     else None
                 )
-            passed += bool(run_check(grids[t], chk))
-        res["T"] = passed / len(ch) if ch else 0.0
+            ok = bool(run_check(grids[t], chk))
+            passed += ok
+            per_table.setdefault(t, []).append((chk["type"], ok))
+        res["T"] = (
+            sum(table_score(r) for r in per_table.values()) / len(per_table)
+            if per_table
+            else 0.0
+        )
         res["counts"] = {
             "queries": len(gh),
             "checks": len(ch),
@@ -710,6 +744,18 @@ def budget_factor(timing, caps):
     }
 
 
+def combine(s):
+    """The floored weighted geometric mean of the halves' scores (a single half stands alone)."""
+    if set(s) == set(HALF_WEIGHTS):
+        core = (
+            math.exp(sum(w * math.log(s[h] + EPS) for h, w in HALF_WEIGHTS.items()))
+            - EPS
+        )
+        return round(core, 12)
+    (only,) = s.values()
+    return only
+
+
 def raw_composite(raw, timing, caps):
     """The reward formula on raw metrics, before normalisation (used only while anchors are being measured)."""
     s = {}
@@ -725,11 +771,7 @@ def raw_composite(raw, timing, caps):
             + PART_WEIGHTS["T"] * r["T"]
         )
     b, bdet = budget_factor(timing, caps)
-    core = (
-        math.sqrt((s["F"] + EPS) * (s["N"] + EPS)) - EPS
-        if set(s) == {"F", "N"}
-        else next(iter(s.values()))
-    )
+    core = combine(s)
     return max(0.0, min(1.0, b * core)), {"S_raw": s, "B": b, "budget": bdet}
 
 
@@ -738,12 +780,7 @@ def reward(raw, anchors, timing):
     for h in raw:
         halves[h] = half_score(raw[h], anchors["halves"][h])
     b, bdet = budget_factor(timing, anchors["caps"])
-    if set(raw) == {"F", "N"}:
-        sf, sn = halves["F"][0], halves["N"][0]
-        core = math.sqrt((sf + EPS) * (sn + EPS)) - EPS
-    else:
-        (only,) = raw
-        core = halves[only][0]
+    core = combine({h: halves[h][0] for h in halves})
     r = max(0.0, min(1.0, b * core))
     return r, {
         "R": r,

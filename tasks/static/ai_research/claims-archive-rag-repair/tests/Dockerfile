@@ -3,17 +3,24 @@
 # the delivered service over that archive as an unprivileged user and counts the results.
 ARG PY_IMAGE=python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
 
+# The Tesseract language data the generator reads scanned pages with (the same pinned files as /models/tessdata).
+FROM ${PY_IMAGE} AS tessdata
+COPY build/fetch_models.py /opt/build/fetch_models.py
+RUN python3 /opt/build/fetch_models.py /opt/ocr --tessdata-only
+
 # Next quarter's archive is drawn here from its private seed by the document generator: the claims world, every
 # document in its layout and page mode, the ledger of printed facts, the questions with their expected answers and
-# the table checks. The generator's own checks (determinism across two processes, re-extraction of every
-# born-digital answer, geometry after scanning, chart values printed nowhere else, uniqueness, value floors, page
-# shares, no text layer on the new layouts, a replay of the expected answers through the counting code, and a new
-# world disjoint from today's) must all pass, or the image does not build. Only the archive, the questions and the
-# expected results leave this stage.
+# the table checks. An element on a scanned page carries a question or a table check only if Tesseract reads its
+# printed text off the stored page. The generator's own checks (determinism across two processes, re-extraction of
+# every born-digital answer, geometry after scanning, chart values printed nowhere else, uniqueness, value floors,
+# page shares, no text layer on the new layouts, the reading test on every scanned element, a replay of the expected
+# answers through the counting code, and a new world disjoint from today's) must all pass, or the image does not
+# build. Only the archive, the requests and the expected results leave this stage.
 FROM ${PY_IMAGE} AS next
-ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 LANG=C.UTF-8 LC_ALL=C.UTF-8 MPLBACKEND=Agg
+ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 LANG=C.UTF-8 LC_ALL=C.UTF-8 MPLBACKEND=Agg OMP_THREAD_LIMIT=1
 COPY build/gen-requirements.lock /opt/gen/requirements.lock
 RUN pip install --no-deps --require-hashes -r /opt/gen/requirements.lock
+COPY --from=tessdata /opt/ocr/tessdata/ /opt/tessdata/
 COPY private/gen/ /opt/gen/gen/
 COPY private/fonts/ /opt/gen/fonts/
 COPY score.py /opt/gen/scorer/score.py
@@ -24,6 +31,7 @@ RUN mkdir -p /opt/build/dev \
 w = World(int(open('/opt/gen/seed-a.txt').read().strip()), 'dev').to_json(); \
 open('/opt/build/dev/world.json', 'w', encoding='utf-8').write(json.dumps(w, ensure_ascii=False, indent=1, sort_keys=True))" \
     && python3 -m gen.build --seed-file /opt/gen/seed-b.txt --kind b --out /opt/build/b --workers 4 --no-previews \
+       --ocr-gate /opt/tessdata \
     && python3 /opt/gen/prepare_next.py /opt/build/b /opt/srv/next /opt/key
 
 FROM ${PY_IMAGE}
@@ -50,17 +58,19 @@ RUN useradd -M -d /nonexistent -u 1001 -s /usr/sbin/nologin svc \
  && test -x /usr/bin/ipcrm && test -x /usr/bin/timeout
 
 COPY test.sh grade.py run_service.py netcheck.py score.py grade.json shipped_app.json /tests/
+# The scale's end points (anchors_<GPU>.json), or the marker of a measurement build (MEASURE), never both.
 COPY private/anchors/ /tests/private/anchors/
 COPY --from=next /opt/key/ /tests/private/
 COPY --from=next /opt/srv/next/ /srv/next/
 
-# The archive is readable by the service user; the question batches and table requests are root's alone and are
-# handed to each command in a folder of its own. Root runs programs by name while it checks and afterwards (it
+# The archive is readable by the service user; the question batches and table requests wait in a folder only root
+# can enter (so they cannot be reached even by name) and are handed to each command in a folder of its own. Root runs programs by name while it checks and afterwards (it
 # copies the logs out), so nothing on its PATH, and no parent of a PATH directory, may be writable by another
 # user; the last steps check that and that nothing else on the disk is writable by every user.
 RUN mkdir -p /app /var/lib/arc-backup /logs/verifier /var/grade \
  && chown -R root:root /srv /models /tests && chmod -R a+rX,go-w /models \
  && chmod -R go-rwx /srv && chmod 0755 /srv /srv/next && chmod -R a+rX /srv/next/archive \
+ && chmod 0700 /srv/next/requests && chmod 0600 /srv/next/requests/* \
  && chmod -R go-rwx /tests && chmod 0700 /tests /tests/test.sh \
  && chmod 0711 /var/grade \
  && ln -sf /app/bin/archive /usr/local/bin/archive \

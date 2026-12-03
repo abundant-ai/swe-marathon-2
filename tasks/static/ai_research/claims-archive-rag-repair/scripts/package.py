@@ -1,6 +1,6 @@
 """Package the task as the flat single-step bundle that is uploaded, and print its content hash and size.
 
-Usage: python3 -I scripts/package.py [--output DIR]
+Usage: python3 -I scripts/package.py [--output DIR] [--measure]
 
 The bundle holds only what the runner and the two images read: task.toml, instruction.md, environment/ (the
 Dockerfile, the locked package lists, the model fetcher, the service source, the operations hooks, the tickets and
@@ -9,9 +9,12 @@ its Dockerfile and the staged private generator, seeds and anchors) and solution
 reference service). The README, checks/, scripts/ and experiment/ stay out, as do caches.
 
 Needs, staged beforehand by scripts/stage_private.py and not committed: tests/private/{gen,fonts,seed-a.txt,
-seed-b.txt,anchors/}, environment/draw/{gen,fonts,seed-a.txt,score.py} and solution/app/. The two copies of the
-generator, its fonts, today's seed, the counting code and the generator's package lock must be identical, and no
-file under environment/ may hold next quarter's seed; otherwise packaging is refused.
+seed-b.txt,anchors/}, environment/draw/{gen,fonts,seed-a.txt} and solution/app/. The archive server's copy of the
+generator must be the checking machine's without gen/novel/ (next quarter's layouts and wording); its fonts,
+today's seed and the generator's package lock must be identical; nothing under environment/ may hold next
+quarter's seed, the counting code or gen/novel/; and tests/private/anchors/ must hold either the scale's end points
+or the measurement marker (MEASURE), not both and not neither. Otherwise packaging is refused. --measure must be
+given to package a measurement build.
 
 The content hash is the SHA-256 of the sorted JSON map of every file's own SHA-256; the bundle goes to
 OUTPUT/<first 12 hex digits>/<task slug>/, so packaging twice from the same tree gives the same directory.
@@ -44,15 +47,17 @@ NEEDS = (
     "environment/draw/gen/build.py",
     "environment/draw/fonts",
     "environment/draw/seed-a.txt",
-    "environment/draw/score.py",
 )
-# Pairs that must hold the same bytes: (environment copy, tests copy).
+# Pairs that must hold the same bytes: (environment copy, tests copy), the second without the listed folders.
 SAME = (
-    ("environment/draw/gen", "tests/private/gen"),
-    ("environment/draw/fonts", "tests/private/fonts"),
-    ("environment/draw/seed-a.txt", "tests/private/seed-a.txt"),
-    ("environment/draw/score.py", "tests/score.py"),
-    ("environment/build/gen-requirements.lock", "tests/build/gen-requirements.lock"),
+    ("environment/draw/gen", "tests/private/gen", ("novel",)),
+    ("environment/draw/fonts", "tests/private/fonts", ()),
+    ("environment/draw/seed-a.txt", "tests/private/seed-a.txt", ()),
+    (
+        "environment/build/gen-requirements.lock",
+        "tests/build/gen-requirements.lock",
+        (),
+    ),
 )
 LIMIT = 100 * 1024 * 1024
 
@@ -86,12 +91,16 @@ def collect() -> dict[str, Path]:
     return files
 
 
-def _file_hashes(p: Path) -> dict[str, str]:
+def _file_hashes(p: Path, leave_out: tuple = ()) -> dict[str, str]:
     if p.is_file():
         return {"": hashlib.sha256(p.read_bytes()).hexdigest()}
     out = {}
     for d, dirs, names in os.walk(p):
-        dirs[:] = sorted(x for x in dirs if x not in SKIP_PARTS)
+        dirs[:] = sorted(
+            x
+            for x in dirs
+            if x not in SKIP_PARTS and not (Path(d) == p and x in leave_out)
+        )
         for n in sorted(names):
             f = Path(d) / n
             if n in SKIP_PARTS or f.suffix == ".pyc":
@@ -103,20 +112,43 @@ def _file_hashes(p: Path) -> dict[str, str]:
 
 
 def check_copies(files: dict[str, Path]) -> None:
-    """The draw stage's inputs match the checking image's, and next quarter's seed is not in environment/."""
-    for a, b in SAME:
-        if _file_hashes(TASK_ROOT / a) != _file_hashes(TASK_ROOT / b):
+    """The draw stage's inputs match the checking image's (less next quarter's layouts and wording), and neither
+    next quarter's seed, its layouts nor the counting code is in environment/."""
+    for a, b, leave_out in SAME:
+        if _file_hashes(TASK_ROOT / a) != _file_hashes(TASK_ROOT / b, leave_out):
             raise SystemExit(
                 f"refused: {a} differs from {b}; re-run scripts/stage_private.py"
             )
     seed_b = (TASK_ROOT / "tests/private/seed-b.txt").read_bytes().strip()
+    score = (TASK_ROOT / "tests/score.py").read_bytes()
     for rel, f in files.items():
-        if (
-            rel.startswith("environment/")
-            and f.stat().st_size < 4096
-            and f.read_bytes().strip() == seed_b
-        ):
-            raise SystemExit(f"refused: {rel} holds next quarter's seed")
+        if not rel.startswith("environment/"):
+            continue
+        if "/novel/" in rel or rel.endswith("/score.py"):
+            raise SystemExit(f"refused: {rel} is next quarter's or the counting code")
+        data = f.read_bytes()
+        if data == score or (len(data) < 4096 and data.strip() == seed_b):
+            raise SystemExit(
+                f"refused: {rel} holds the counting code or next quarter's seed"
+            )
+
+
+def build_mode(measure: bool) -> str:
+    """'anchored' or 'measurement', from tests/private/anchors/; refused when it does not match --measure."""
+    adir = TASK_ROOT / "tests/private/anchors"
+    anchored = bool(sorted(adir.glob("anchors_*.json")))
+    marker = (adir / "MEASURE").exists()
+    if anchored == marker:
+        raise SystemExit(
+            "refused: tests/private/anchors/ must hold the end points or the measurement marker, one of them"
+        )
+    if marker != measure:
+        raise SystemExit(
+            "refused: this is a measurement build; package it with --measure"
+            if marker
+            else "refused: --measure given but end points are staged"
+        )
+    return "measurement" if marker else "anchored"
 
 
 def digest(files: dict[str, Path]) -> tuple[str, int]:
@@ -134,6 +166,7 @@ def main() -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     ap.add_argument("--output", type=Path, default=TASK_ROOT / "experiment" / "bundle")
+    ap.add_argument("--measure", action="store_true")
     a = ap.parse_args()
     sys.path.insert(0, str(TASK_ROOT / "scripts"))
     import shipped_manifest
@@ -146,6 +179,7 @@ def main() -> int:
         )
     files = collect()
     check_copies(files)
+    mode = build_mode(a.measure)
     h, total = digest(files)
     if total > LIMIT:
         by_top: dict[str, int] = {}
@@ -168,6 +202,7 @@ def main() -> int:
             {
                 "bundle": str(dest),
                 "content_sha256": h,
+                "build": mode,
                 "files": len(files),
                 "bytes": total,
                 "limit": LIMIT,

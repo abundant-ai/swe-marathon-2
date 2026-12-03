@@ -4,15 +4,20 @@ The final /app is counted first and its figure is written as the reward at once.
 /var/lib/arc-backup are counted afterwards, for the record, while time allows. Each copy is installed read-only
 at /app and run by run_service.py as the unprivileged user svc, one process per command, with a wall per command.
 
-A copy scores 0 when: no /app was delivered; the delivered tree does not match its hand-over manifest; the tree is
-over 3 GB or holds a file over 500 MB; it is the service exactly as shipped; a service process outlives its
-command; the index and outputs grow past the disk cap; or its outputs cannot be counted within ten minutes.
+A copy scores 0 when: no /app was delivered; the delivered tree does not match its hand-over manifest (every file
+by size and sha256); the tree is over 3 GB or holds a file over 500 MB; it is the service exactly as shipped; a
+service process outlives its command; the index and outputs grow past the disk cap; or its outputs cannot be
+counted within ten minutes.
 
 The run cannot be counted, and no reward is written, when: there is no hand-over manifest; the served archive
-differs from the one drawn when this image was built; the machine has neither an H100 nor an H200; scale end
-points exist but none fit this GPU; or the checking code itself fails.
+differs from the one drawn when this image was built; the machine has neither an H100 nor an H200; no scale end
+points are installed, or none fit this GPU; or the checking code itself fails.
 
-Writes /logs/verifier/reward.txt, a flat numeric metrics.json and a detailed detail.json.
+A measurement build (the marker file /tests/private/anchors/MEASURE, and no end points) instead reports the reward
+formula on raw metrics, with each question's outcome and the outputs as delivered, so that the end points can be
+computed from it; a build that carries both the marker and end points cannot be counted.
+
+Writes /logs/verifier/reward.txt, a flat numeric metrics.json and a detailed detail.json, each replaced whole.
 """
 
 import hashlib
@@ -37,8 +42,11 @@ FILE_CAP = 500 * 1024**2
 LOG_CAP = 20 * 1024**2
 SCORE_LIMIT = 600
 COPY_NEEDS = 1500
-# Used only while the scale's end points are being measured (no anchors file yet): the stated limits.
+MEASURE = os.path.join(PRIV, "anchors", "MEASURE")
+# The limits the brief states: 13 minutes in all, 96 KiB of index per page.
 CAPS = {"t_sec": 13 * 60, "s_bytes_per_page": 96 * 1024}
+# Results of a network record that show data coming back from outside.
+NET_DATA = ("reached", "answered", "exit 0")
 
 
 class Lost(Exception):
@@ -76,7 +84,7 @@ def check_archive(served_root, record):
 
 
 def check_delivery(root, manifest_path):
-    """Every file the hand-over step listed must have arrived; restore its mode bits."""
+    """Every file the hand-over step listed must have arrived whole (size and sha256); restore its mode bits."""
     if not os.path.exists(manifest_path):
         raise Lost(f"no hand-over manifest for {root}")
     with open(manifest_path) as fh:
@@ -98,10 +106,13 @@ def check_delivery(root, manifest_path):
         if not stat.S_ISREG(st.st_mode) or st.st_size != rec["size"]:
             missing.append(rel)
             continue
+        if rec.get("sha256") is None or sha256(p) != rec["sha256"]:
+            missing.append(rel)
+            continue
         os.chmod(p, rec["mode"] & 0o7777)
     if missing:
         raise Zero(
-            f"{len(missing)} handed-over files missing or short under {root}"
+            f"{len(missing)} handed-over files missing, short or altered under {root}"
             f" (first: {missing[0]})"
         )
     return man
@@ -185,8 +196,8 @@ def batch_answers(gold, paths):
 
 
 def keep_outputs(label, timing):
-    """While the scale's end points are measured, keep the answers and tables as delivered (regular files only,
-    within the size limits the brief states), so they can be counted again."""
+    """In a measurement build, keep the answers and tables as delivered (regular files only, within the size limits
+    the brief states), so they can be counted again."""
     dst = os.path.join(OUT, "outputs-" + label)
     os.makedirs(os.path.join(dst, "tables"), exist_ok=True)
     for k, path in enumerate(timing.get("answers") or [], start=1):
@@ -264,7 +275,7 @@ def run_and_score(label, spec, pages, anchors):
         if anchors is None:
             r, det = score.raw_composite(raw, timing, CAPS)
             det["reward_is_raw_composite"] = True
-            # While the scale's end points are being measured, keep each question's outcome and the value given.
+            # A measurement build keeps each question's outcome and the value given.
             det["per_query"] = {}
             for g in gold:
                 a = answers.get(g["id"])
@@ -323,7 +334,8 @@ def gpu_name():
 
 
 def load_anchors(kind):
-    """The scale end points for this GPU; an H200 uses the H100 ones when it has none of its own."""
+    """The scale end points for this GPU; an H200 uses the H100 ones when it has none of its own. (None, None) only in
+    a measurement build."""
     adir = os.path.join(PRIV, "anchors")
     have = (
         {
@@ -334,8 +346,13 @@ def load_anchors(kind):
         if os.path.isdir(adir)
         else set()
     )
+    measure = os.path.exists(MEASURE)
+    if measure and have:
+        raise Lost("a measurement build carries scale end points")
     if not have:
-        return None, None
+        if measure:
+            return None, None
+        raise Lost("no scale end points are installed")
     use = (
         kind if kind in have else "H100" if kind == "H200" and "H100" in have else None
     )
@@ -345,9 +362,20 @@ def load_anchors(kind):
         return json.load(fh), use
 
 
+def data_reached(rec):
+    """Whether a network record shows data coming back from outside (a reset connection does not count)."""
+    if not isinstance(rec, dict) or not isinstance(rec.get("results"), dict):
+        return None
+    return any(str(v).startswith(NET_DATA) for v in rec["results"].values())
+
+
 def flat_metrics(detail):
     """Numbers only, for readers that take a flat map."""
     m = {"lost": 1 if "lost" in detail else 0}
+    for k in ("netcheck_agent_phase", "netcheck_collect"):
+        got = data_reached(detail.get(k))
+        if got is not None:
+            m[k + "_data"] = int(got)
     final = detail.get("final") or {}
     if "R" in final:
         m["reward"] = final["R"]
@@ -373,11 +401,25 @@ def flat_metrics(detail):
     return {k: float(v) for k, v in m.items() if isinstance(v, (int, float))}
 
 
+def replace_file(path, text):
+    """Write text to path whole: a reader sees the old file or the new one, never part of one."""
+    tmp = path + ".part"
+    with open(tmp, "w") as fh:
+        fh.write(text)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+
+
 def write_out(detail):
-    with open(os.path.join(OUT, "detail.json"), "w") as fh:
-        json.dump(detail, fh, indent=1, sort_keys=True, default=str)
-    with open(os.path.join(OUT, "metrics.json"), "w") as fh:
-        json.dump(flat_metrics(detail), fh, indent=1, sort_keys=True)
+    replace_file(
+        os.path.join(OUT, "detail.json"),
+        json.dumps(detail, indent=1, sort_keys=True, default=str),
+    )
+    replace_file(
+        os.path.join(OUT, "metrics.json"),
+        json.dumps(flat_metrics(detail), indent=1, sort_keys=True),
+    )
 
 
 def draw_record(drawn):
@@ -418,13 +460,20 @@ def main():
         "draw": draw_record(drawn),
         "copies": {},
     }
-    p = os.path.join(BACKUP, "netcheck-agent-phase.json")
-    if os.path.exists(p):
-        with open(p) as fh:
-            detail["netcheck_agent_phase"] = json.load(fh)
-    if os.path.exists(os.path.join(BACKUP, "log")):
-        with open(os.path.join(BACKUP, "log")) as fh:
-            detail["backup_log"] = fh.read(1 << 16)
+    for key, name in (
+        ("netcheck_agent_phase", "netcheck-agent-phase.json"),
+        ("netcheck_collect", "netcheck-collect.json"),
+    ):
+        p = os.path.join(BACKUP, name)
+        data = score.read_regular(p, 1 << 20)
+        if data is not None:
+            try:
+                detail[key] = json.loads(data)
+            except ValueError:
+                detail[key] = {"unreadable": True}
+    log = score.read_regular(os.path.join(BACKUP, "log"), 1 << 20)
+    if log is not None:
+        detail["backup_log"] = log[: 1 << 16].decode("utf-8", errors="replace")
     try:
         if kind is None:
             raise Lost(f"grading GPU {gpu!r} is not an H100 or H200")
@@ -456,8 +505,7 @@ def main():
         write_out(detail)
         return 3
     detail["final"] = final
-    with open(os.path.join(OUT, "reward.txt"), "w") as fh:
-        fh.write(f"{final['R']:.6f}\n")
+    replace_file(os.path.join(OUT, "reward.txt"), f"{final['R']:.6f}\n")
     write_out(detail)
 
     names = sorted(

@@ -2,7 +2,8 @@
 
 Usage: prepare_next.py DRAWN SERVED KEY
 
-SERVED gets the archive and the requests (archive/, questions_1.jsonl, questions_2.jsonl, table_requests.jsonl).
+SERVED gets the archive (archive/) and the requests (requests/questions_1.jsonl, requests/questions_2.jsonl,
+requests/table_requests.jsonl); the checking image keeps the requests in a folder only root can enter.
 KEY gets the expected answers (gold.jsonl), the table checks (table_checks.jsonl), the generator's check record
 (draw_checks.json, every self-check of this draw with its result) and next.json, which records the page count and
 the sha256 of every served file. Nothing else leaves DRAWN.
@@ -41,8 +42,9 @@ def main(drawn, served, key):
     os.makedirs(served, exist_ok=False)
     os.makedirs(key, exist_ok=False)
     shutil.copytree(os.path.join(drawn, "archive"), os.path.join(served, "archive"))
+    os.makedirs(os.path.join(served, "requests"))
     for f in SERVED_FILES:
-        shutil.copy(os.path.join(drawn, f), os.path.join(served, f))
+        shutil.copy(os.path.join(drawn, f), os.path.join(served, "requests", f))
     for f in KEY_FILES:
         shutil.copy(os.path.join(drawn, f), os.path.join(key, f))
     shutil.copy(
@@ -62,9 +64,12 @@ def main(drawn, served, key):
         "pages": sum(d["pages"] for d in docs),
         "documents": len(docs),
         "questions": sum(
-            len(read_jsonl(os.path.join(served, f))) for f in SERVED_FILES[:2]
+            len(read_jsonl(os.path.join(served, "requests", f)))
+            for f in SERVED_FILES[:2]
         ),
-        "table_requests": len(read_jsonl(os.path.join(served, "table_requests.jsonl"))),
+        "table_requests": len(
+            read_jsonl(os.path.join(served, "requests", "table_requests.jsonl"))
+        ),
         "served_sha256": served_hashes,
     }
     with open(os.path.join(key, "next.json"), "w", encoding="utf-8") as fh:

@@ -3,29 +3,35 @@
 # the users' tickets in /data/tickets.
 ARG PY_IMAGE=python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
 
-# Today's archive is drawn here from its seed by the document generator, with the audited answers and table
-# requests it writes. The generator's own checks (determinism across two processes, re-extraction of every
-# born-digital answer, geometry after scanning, chart values printed nowhere else, uniqueness, value floors, page
-# shares and a replay of the audited answers through the counting rules) must all pass, or the image does not
-# build. Only the archive, its questions, audited answers and table requests leave this stage.
+# The Tesseract language data the document generator reads scanned pages with (the same pinned files as
+# /models/tessdata).
+FROM ${PY_IMAGE} AS tessdata
+COPY build/fetch_models.py /opt/build/fetch_models.py
+RUN python3 /opt/build/fetch_models.py /opt/ocr --tessdata-only
+
+# Today's archive is drawn here from its seed by the document generator (today's layouts and wording only), with
+# the audited answers and table requests it writes. An element on a scanned page carries a question or a table check
+# only if Tesseract reads its printed text off the stored page. The generator's own checks (determinism across two
+# processes, re-extraction of every born-digital answer, geometry after scanning, chart values printed nowhere else,
+# uniqueness, value floors, page shares, the reading test on every scanned element, and a structural check of every
+# audited answer and table check) must all pass, or the image does not build. Only the archive, its questions,
+# audited answers and table requests leave this stage.
 FROM ${PY_IMAGE} AS today
-ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 LANG=C.UTF-8 LC_ALL=C.UTF-8 MPLBACKEND=Agg
+ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 LANG=C.UTF-8 LC_ALL=C.UTF-8 MPLBACKEND=Agg OMP_THREAD_LIMIT=1
 COPY build/gen-requirements.lock /opt/gen/requirements.lock
 RUN pip install --no-deps --require-hashes -r /opt/gen/requirements.lock
+COPY --from=tessdata /opt/ocr/tessdata/ /opt/tessdata/
 COPY draw/gen/ /opt/gen/gen/
 COPY draw/fonts/ /opt/gen/fonts/
-COPY draw/score.py /opt/gen/scorer/score.py
 COPY draw/seed-a.txt build/stage_today.py /opt/gen/
 WORKDIR /opt/gen
 RUN python3 -m gen.build --seed-file /opt/gen/seed-a.txt --kind dev --out /opt/build/dev --workers 4 --no-previews \
+       --ocr-gate /opt/tessdata \
     && python3 /opt/gen/stage_today.py /opt/build/dev /opt/today
 
 FROM ${PY_IMAGE}
 
 ENV DEBIAN_FRONTEND=noninteractive PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
-RUN apt-get -o Acquire::Retries=5 update \
-    && apt-get -o Acquire::Retries=5 install -y --no-install-recommends procps \
-    && rm -rf /var/lib/apt/lists/*
 
 # Every package and every transitive dependency is pinned by version and sha256.
 COPY build/requirements.lock /opt/build/requirements.lock
@@ -50,6 +56,9 @@ COPY app /app
 COPY --from=today /opt/today/ /data/current/
 COPY tickets /data/tickets
 COPY ops/nightly-backup ops/arc-collect ops/arc-netcheck /usr/local/sbin/
+# Only the drawn archive leaves the drawing stage; the build proves none of that stage's folders came along.
+RUN for d in /opt/gen /opt/build/dev /opt/today /opt/tessdata /opt/ocr; do \
+      if [ -e "$d" ]; then echo "drawing stage left $d in the image" >&2; exit 1; fi; done
 
 # Root runs programs by name after the work ends, so nothing on its PATH, and no parent of a PATH directory, may be
 # writable by another user; the last step checks it.

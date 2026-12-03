@@ -1,4 +1,4 @@
-#!/usr/local/bin/python3
+#!/usr/local/bin/python3 -I
 """Record whether this container can reach anything outside: sockets to address literals, DNS, HTTPS,
 package indexes and model hubs. Every attempt has a short timeout; the result is written as JSON."""
 

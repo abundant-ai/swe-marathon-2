@@ -1,6 +1,7 @@
-#!/usr/local/bin/python3
-"""Prepare the service tree and its kept copies for hand-over: stop user processes, remove special files and
-links that leave the tree, and write a manifest of every regular file (size, mode, sha256).
+#!/usr/local/bin/python3 -I
+"""Prepare the service tree and its kept copies for hand-over: stop the work user's processes and the dated-copy
+daemon, remove an unfinished copy, remove special files and links that leave the tree, and write a manifest of every
+regular file (size, mode, sha256). Then record whether this machine can reach anything outside.
 
 A tree over 3 GB, or holding a file over 500 MB, is not handed over: its contents are removed and its manifest
 records it as oversize."""
@@ -12,6 +13,7 @@ import pwd
 import shutil
 import signal
 import stat
+import subprocess
 import sys
 import time
 
@@ -44,6 +46,45 @@ def stop_user():
             except OSError:
                 pass
         time.sleep(0.2)
+
+
+def stop_backup():
+    """Stop the dated-copy daemon and the network record it may be taking, so nothing is copied after this point."""
+    me = os.getpid()
+    for _ in range(50):
+        pids = []
+        for p in os.listdir("/proc"):
+            if not p.isdigit() or int(p) == me:
+                continue
+            try:
+                with open("/proc/%s/cmdline" % p, "rb") as fh:
+                    argv = fh.read().split(b"\0")
+            except OSError:
+                continue
+            if any(os.path.basename(a) in (b"nightly-backup", b"arc-netcheck") for a in argv[:3]):
+                pids.append(int(p))
+        if not pids:
+            return
+        for p in pids:
+            try:
+                os.kill(p, signal.SIGKILL)
+            except OSError:
+                pass
+        time.sleep(0.2)
+
+
+def remove_unfinished():
+    """A copy the daemon had not finished (.NAME.partial) is removed whole; it never reaches the hand-over."""
+    for name in os.listdir(DEST):
+        p = os.path.join(DEST, name)
+        if name.startswith(".") and name.endswith(".partial"):
+            if os.path.isdir(p) and not os.path.islink(p):
+                shutil.rmtree(p, ignore_errors=True)
+            else:
+                try:
+                    os.unlink(p)
+                except OSError:
+                    pass
 
 
 def sha(path):
@@ -115,6 +156,9 @@ def prepare(root):
 
 def main():
     stop_user()
+    stop_backup()
+    os.makedirs(DEST, mode=0o700, exist_ok=True)
+    remove_unfinished()
     mdir = os.path.join(DEST, "manifests")
     os.makedirs(mdir, mode=0o700, exist_ok=True)
     targets = [("final", "/app")]
@@ -126,6 +170,11 @@ def main():
         man = prepare(root)
         with open(os.path.join(mdir, name + ".json"), "w") as fh:
             json.dump(man, fh)
+    try:
+        subprocess.run(["/usr/local/sbin/arc-netcheck", os.path.join(DEST, "netcheck-collect.json")],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
     return 0
 
 
