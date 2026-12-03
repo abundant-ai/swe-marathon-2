@@ -15,7 +15,7 @@ COPY private/plasticity_retention_runtime/ /opt/venv/lib/python3.12/site-package
 # the submitted package, and write only in the folder it is given.
 RUN useradd --uid 10002 --create-home learner \
     && mkdir -p /opt/worker /opt/submission /var/lib/learner /app /logs/verifier \
-    && chmod 700 /var/lib/learner /logs/verifier
+    && chmod 711 /var/lib/learner && chmod 700 /logs/verifier
 COPY verifier/worker_main.py /opt/worker/worker_main.py
 RUN chmod 755 /opt/worker && chmod 644 /opt/worker/worker_main.py
 # Private streams, references, datasets, and the evaluation code are readable by root only.

@@ -137,6 +137,10 @@ class Worker:
         folder.mkdir(parents=True, exist_ok=True)
         if context.worker_uid is not None:
             os.chown(folder, context.worker_uid, context.worker_gid or 0)
+            # The worker must be able to pass through the folders above its
+            # own, but not list them or read the held files beside it.
+            for above in (folder.parent, context.scratch):
+                above.chmod(0o711)
         logs = context.output / "workers"
         logs.mkdir(parents=True, exist_ok=True)
         self.log = (logs / f"{folder.parent.name}-{folder.name}.log").open("ab")

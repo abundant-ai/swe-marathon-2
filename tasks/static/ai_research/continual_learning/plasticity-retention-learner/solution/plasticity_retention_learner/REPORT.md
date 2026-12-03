@@ -16,3 +16,17 @@ initial weights are rebuilt from the saved seed, so they cost no state.
 This is a first reference, not a tuned method. No ablation has been run.
 Known weakness: on streams where later tasks contradict earlier ones, the
 replayed labels are stale and work against the task being taught.
+
+# Measured so far
+
+`/app/experiments/compare_short_streams.py`, one seed, CPU, short streams:
+
+| Stream | Learner | Incoming accuracy | Earlier-task accuracy |
+| --- | --- | --- | --- |
+| 12 permuted-MNIST tasks of 4,000 | plain Adam | 0.762 | 0.746 |
+| 12 permuted-MNIST tasks of 4,000 | this learner | 0.782 | 0.860 |
+| 6 random-label tasks, 600 images, 20 passes | plain Adam | 0.413 | n/a |
+| 6 random-label tasks, 600 images, 20 passes | this learner | 0.470 | n/a |
+
+These streams are far shorter than the example streams, so they say little
+about loss of plasticity.

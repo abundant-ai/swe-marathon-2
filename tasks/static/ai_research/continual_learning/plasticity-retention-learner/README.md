@@ -1005,3 +1005,37 @@ Observation: uploading the full-length bundle created version 2 of Oddish
 task `…-a1115958`, and Oddish started one `claude-code` trial on
 `relace/glm-5.3-flash` per version that was not requested. They were left
 running.
+
+### 2026-12-03 (twenty-eighth entry)
+
+First runs on the built evaluation image, task `…-a1115958`:
+
+| Trial | Agent | Reward | Finding |
+| --- | --- | --- | --- |
+| `-5` | `nop` | 0.0 | As designed: no learner package. |
+| `-4` | `oracle` | 0.0 | Evaluation defect, not the solution. |
+
+Defect: the interface check failed with "save failed: Parent directory
+/var/lib/learner/interface/process-0 does not exist". The learner process
+runs as the unprivileged `learner` user. Its own folder was handed to it,
+but `/var/lib/learner` had mode 700 and the per-run folder above its own was
+created under umask 077, so it could not pass through either. Local tests
+run the worker as the current user and could not show this.
+
+Fix: `/var/lib/learner` is 711 in [tests/Dockerfile](tests/Dockerfile), and
+`Worker` sets 711 on the two folders above the learner's own. With 711 the
+learner can pass through but cannot list the folders, and the held
+checkpoints beside its folder stay owned by root with mode 600.
+
+The same trial reported `experiment_files=False`: the solution shipped only
+a progress log. Added `solution/experiments/compare_short_streams.py` and
+its result file (CPU, one seed: 0.782 against plain Adam's 0.762 on incoming
+examples and 0.860 against 0.746 on earlier tasks over 12 permuted-MNIST
+tasks; 0.470 against 0.413 over six random-label tasks).
+
+Resubmitted `oracle` (`-7`) and `nop` (`-8`) on version 3 of the task.
+
+Consequence: the two `codex` debugging trials (`-0`, `-1`) run on version 1
+and will hit the same defect at scoring, so their reward will be 0 whatever
+the agent wrote. Their agent logs are still useful; the scored debugging run
+has to be repeated on the fixed version.
