@@ -116,7 +116,7 @@ This version's generator:
 - **Inference.** Outside F7, each top-level function the edits leave alone loses its annotation
   with probability 0.4, the same in both programs (except templates that need theirs). An edited
   definition loses its annotations with probability 0.75 when its variant was measured on the
-  release build to give the same report at the same place without them (42 variants). New
+  release build to give the same report at the same place without them (41 variants). New
   templates chain two or three unannotated functions over open records, arithmetic `where` clauses
   and inferred tag unions.
 - **Contexts.** Each start rule of C2 occurs in at least five syntactic contexts (for example a
@@ -560,7 +560,7 @@ edit's marker, title, path, line and column.
 
 **The difficulty step (owner's rule: every version a measured step).** Opus was predicted at about
 0.55 on v2. This version bundles: the licence charged by volume (above); edited definitions
-unannotated wherever the release build gives the same report without their annotations (42
+unannotated wherever the release build gives the same report without their annotations (41
 variants measured, each in every instance tried); unannotated chains of two and three functions
 (rows, `where` clauses, tag unions); F4 and F5 rebuilt from shapes that need inference or come in
 several forms; filler from constructs the problem templates do not use; every start rule in at
