@@ -988,3 +988,20 @@ Executed:
 Limits: the solution is untuned and has no ablation. On contradictory
 streams its replayed labels are stale and should hurt. It is a starting
 point for the oracle, not a claim that the task is solved.
+
+### 2026-12-03 (twenty-seventh entry)
+
+Author decision: the ceilings are the performance oracle (score 1 by
+definition) and are reported separately from the reference solution in
+`solution/`, which is the best honest learner available and is expected to
+score below 1. No privileged solution that bypasses the learner interface
+will be built. Reason: each ceiling uses information a learner is not given
+(task starts; all tasks at once), and neither procedure reaches the other
+ceiling, so no single program is known to reach both.
+
+Consequence for review: an `oracle` trial of this task does not score 1.0.
+
+Observation: uploading the full-length bundle created version 2 of Oddish
+task `…-a1115958`, and Oddish started one `claude-code` trial on
+`relace/glm-5.3-flash` per version that was not requested. They were left
+running.
