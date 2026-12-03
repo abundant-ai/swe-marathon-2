@@ -215,10 +215,13 @@ refused "an app header split by a comment" "$W/header-comment/main.roc"
 as_dev mkdir -p "$W/dash"
 as_dev cp "$W/two/main.roc" "$W/dash/--main=x.roc"
 refused "a file name that starts with -" "$W/dash/--main=x.roc"
+# The soft limit is lowered first: a hard limit below the current soft one is refused (EINVAL), and
+# the caller exits 99 unless its hard limit really is one block when the meter starts.
 set +e
-as_dev sh -c "ulimit -H -f 1; ulimit -S -f 1; '$REF' check --no-color '$W/two/main.roc'" > /dev/null 2>&1
+as_dev sh -c "ulimit -S -f 1 && ulimit -H -f 1 && [ \"\$(ulimit -H -f)\" = 1 ] || exit 99; '$REF' check --no-color '$W/two/main.roc'" > /dev/null 2>&1
 code=$?
 set -e
+[ "$code" != 99 ] || fail "the caller's hard file-size limit could not be set to one block"
 [ "$code" = 64 ] || fail "a caller with a hard file-size limit of one block: exit $code, not 64"
 as_dev mkdir -p "$W/soft" "$W/hard" "$W/pipe" "$W/many" "$W/long" /home/dev/.licence-check
 as_dev cp "$W/two/main.roc" "$W/soft/main.roc"

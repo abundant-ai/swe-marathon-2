@@ -305,10 +305,10 @@ These are fixed before any run on the platform. A copy is in the harbor-lh decis
 1. `python3 checks/test_scoring.py`, `python3 checks/test_delivery.py` and the repository's
    `ruff check` / `ruff format --check` (local, no Docker).
 2. `python3 -I scripts/package.py --private <private folder>` prints the bundle hash (packaging
-   twice gives the same hash). This version: `efbffe118fa6` (152 files, 15.6 MB; private
+   twice gives the same hash). This version: `7b963cccaf4a` (152 files, 15.6 MB; private
    cases `ab5e7e3a6c40`, local gold `6bbdc8ed6ed3`). Earlier: `3dc36b16c219` (review round 1),
    `c7b5ecefa8fa` (v1, its working image did not build), `014b4b04da7f` (v2, rejected by the QA
-   verdict).
+   verdict), `efbffe118fa6` (v3, its working image did not build).
 3. Build both images from the exact bundle, run the reference and an empty submission twice each
    (1.0 and 0.0), and read the verifier build's `record.py` summary and the reference's
    `expected_reports` metrics.
@@ -586,3 +586,20 @@ stopped runs, the false-report cap and positional block matching are stated rule
 rounds would let a surviving channel compare a broken program with its twin, so broken programs
 still run first. E4 is not pre-applied (it would make the task easier for Opus). The example
 overlap measure was not re-taken against the new programs.
+
+### 2026-12-04, v3 on the platform: the working image did not build; v4
+
+- v3 (bundle `efbffe118fa6`, commit `78fa0d9c`): reference x2 and no-op x2 all failed in the
+  working image's build, both attempts each, before any agent or check ran. Every licence check up
+  to the new file-size one passed on the platform (the build's permissions, the volume charges, the
+  wide record, every refused import and header form, the `-` file name). The file-size check then
+  read exit 1, not 64. Cause (reproduced with dash locally): it ran `ulimit -H -f 1` first, while
+  the soft limit was still unlimited; a hard limit below the soft one is refused (EINVAL), dash
+  carries on, and the following `ulimit -S -f 1` left the hard limit unlimited, so the meter
+  lowered it to its own and ran the program normally (the build's exit 1 for two problems). The
+  meter was right; the check never set up the case it meant to test. It now lowers the soft limit
+  first, then the hard one, and exits 99 with its own message unless the hard limit really is one
+  block when the meter starts. Nothing else changed.
+- v4 (bundle `7b963cccaf4a`): to be run on the platform: reference x2 and no-op x2, then the
+  verdict. The checking image (the Linux recording against the pinned gold digest, the graded-run
+  recording, the 3 s recording limit) has not yet been built on the platform for v3's cases.
