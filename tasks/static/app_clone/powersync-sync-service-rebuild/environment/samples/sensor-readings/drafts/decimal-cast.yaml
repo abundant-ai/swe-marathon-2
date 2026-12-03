@@ -1,7 +1,0 @@
-config:
-  edition: 3
-
-streams:
-  station_readings:
-    auto_subscribe: true
-    query: SELECT id, CAST(pressure AS decimal) AS pressure FROM readings

@@ -30,13 +30,18 @@ working directory and only these settings in its environment (plus `PATH`, `HOME
   service's storage (section 8) and exits with status 0 when it is done.
 - The service is one process tree, opens no network connection beyond 127.0.0.1, and creates its
   own replication slot on the source database (the name is yours). It is started many times,
-  each time on fresh databases.
+  each time on fresh databases, under an account of its own with at most 2,048 processes,
+  16,384 open files and 4 GiB per file.
 - `/app/fieldline` is read-only while the service runs: it writes only under
   `FIELDLINE_STORAGE_DIR` (and `/tmp`).
 - `start.sh` builds nothing and installs nothing: ship what it runs in `/app/fieldline`. Where it
   runs, the runtimes are Node.js 22 (with the packages of `/opt/kit/node/node_modules`) and
   Python 3.11 (`/opt/kit/py/bin/python`, with the packages of that environment); `bash`, the usual
   Debian tools and the Postgres 17 client tools are on `PATH`. Nothing else is installed there.
+- `/app/fieldline` is copied to the machines that run it as files, folders and links. A relative
+  link that stays inside `/app/fieldline` is kept; an absolute link to a place inside it is
+  rewritten as the same link, relative; every other link, and any pipe, socket or device file, is
+  dropped. File modes are kept.
 
 ## 2. Sync configs
 
@@ -47,7 +52,7 @@ In scope: `streams` with `query` or `queries`, `with` (per stream and global), `
 `storage_version`, `timestamp_max_precision` and `fixed_booleans_in_json`; wildcard table names
 and wildcard schemas. Out of scope: `event_definitions`, `source_table_options` and
 `unstable_sqlite_expression_engine` (a config using them is still validated as in section 3).
-A config the service is started with is always valid.
+Our configs run to 40 streams and 32 KB. A config the service is started with is always valid.
 
 ## 3. Validation: `POST /api/admin/v1/validate`
 
@@ -73,9 +78,11 @@ the answer points at. Request: `Authorization: Bearer <FIELDLINE_ADMIN_TOKEN>` (
   Unicode NFC and collapsing runs of whitespace, and its offsets), and the table listing
   (schema, name, pattern, replication_id, data_queries, parameter_queries, and each table's
   problems). They ignore the order of diagnostics and of tables, `ts`, `slot_name` and the other
-  fields of the connection entry.
-- For text whose YAML does not parse, or whose SQL does not parse, our editor only uses the level
-  and start offset of each diagnostic: the message and the end offset are yours.
+  fields of the connection entry. A config with one problem usually has others: every one of them
+  counts, and a diagnostic PowerSync would not give counts against the answer.
+- A diagnostic that reports YAML, or SQL, that does not parse is used by our editor for its level
+  and start offset only: its message and its end offset are yours. Every other diagnostic of the
+  same config is used in full.
 
 ## 4. Client tokens
 
@@ -84,7 +91,8 @@ with header `kid` equal to `FIELDLINE_JWT_KID`, signed with the bytes of the bas
 `FIELDLINE_JWT_SECRET`; has `sub`, `iat`, `exp` and an `aud` (string or array) that includes
 `FIELDLINE_JWT_AUDIENCE`; has not expired; and lives at most 86,400 s (`exp - iat`). Other tokens
 get 401. `auth.user_id()` is `sub`; `auth.parameter(name)` is the claim `name` (JSON arrays and
-objects included); `auth.parameters()` is the whole payload as JSON.
+objects included, some of them with hundreds of entries); `auth.parameters()` is the whole payload
+as JSON.
 
 ## 5. The sync stream: `POST /sync/stream`
 
@@ -106,11 +114,14 @@ keepalive, as PowerSync sends them (the protocol page lists their fields).
 ### 5.1 Buckets
 
 - Which buckets a connection gets, under its token's claims, its client parameters and its
-  subscriptions, and what each bucket holds, is what PowerSync gives it.
+  subscriptions, and what each bucket holds, is what PowerSync gives it, including when a
+  connection asks for more buckets than PowerSync serves one connection.
 - Each bucket entry of a checkpoint carries `checksum`, `count`, `priority` (the stream's, or the
   subscription's `override_priority`) and `subscriptions`: why the connection has the bucket, as
   `{"default": i}` (index into the checkpoint's `streams`) or `{"sub": i}` (index into the
-  request's `subscriptions`).
+  request's `subscriptions`). `count` is the number of operations the bucket holds up to the
+  checkpoint: every PUT, REMOVE, MOVE and CLEAR still in its history, as compaction (section 8)
+  leaves it.
 - A full `checkpoint` line carries `streams`: every stream the connection is subscribed to, with
   `name`, `is_default` and `errors` (`[{"subscription": "default" | index, "message"}]` for
   subscriptions that could not be resolved, as PowerSync words them).
@@ -139,7 +150,11 @@ keepalive, as PowerSync sends them (the protocol page lists their fields).
 - Data is sent in priority order, with a `partial_checkpoint_complete` between priorities, as
   PowerSync does (`sync/streams/prioritized-sync.mdx`); a checkpoint of priority-0 buckets only
   gets no partial complete. Every checkpoint the client completes ends with `checkpoint_complete`.
-- A checkpoint never holds part of a source transaction.
+- A checkpoint never holds part of a source transaction, and a client never completes a
+  checkpoint older than one it completed before.
+- Every checkpoint a connection completes holds at least everything committed in the source
+  before the connection was opened, and, once a checkpoint request of that user and client has
+  been acknowledged (5.4), everything committed before the request.
 - A change of claims (a new token) or of the rows the config looks up to decide buckets takes the
   data away at the first checkpoint after it.
 
@@ -165,16 +180,17 @@ initial snapshot of every table the config reads, in commit order afterwards, pr
 
 | Area | Share |
 |---|---:|
-| Config diagnostics (section 3): verdict, offsets and table listing | 30% |
+| Config diagnostics (section 3): verdict, offsets and table listing | 34% |
 | Config diagnostics: message wording | 7% |
-| Bucket assignment (5.1), per user | 18% |
-| Client consistency through whole sessions: what each installed client holds at every checkpoint it completes, acknowledgements, revocations | 12% |
+| Bucket assignment (5.1), per user | 21% |
+| Client consistency through whole sessions: what each installed client holds at every checkpoint it completes, acknowledgements, revocations | 8% |
 | Operation streams (5.2, 5.3, 8): the lines each client gets after each change | 16% |
-| Type conversion (9) | 12% |
+| Type conversion (9) | 9% |
 | Scale (10) | 5% |
 
-Each area counts our real configs and sessions at their real size: many streams per config, many
-users and subscriptions, long sessions with many writers, every combination.
+Each area counts our real configs and sessions at their real size: configs of up to 40 streams
+with several problems each, users whose tokens and subscriptions carry hundreds of values, long
+sessions with several writers, every combination.
 
 ## 8. Compaction
 
@@ -200,14 +216,34 @@ ranges and composite types), with booleans inside JSON structures, arrays and co
 
 ## 10. Scale
 
-A source of about 400,000 rows in 8 tables, with a config whose streams serve 4,000 users by
-membership: a client's first `checkpoint_complete`, holding all of its rows, arrives within 420
-seconds of the service's start. Then, under 20 committed transactions of 10 rows per second for
-60 seconds, the 95th percentile of the time from a commit to the first `checkpoint_complete`
-holding it is at most 5 seconds, and the resident memory of the service's process tree stays at
-or under 2 GiB.
+A source of about 1,000,000 rows in 8 tables, with a config whose streams serve 10,000 people in
+1,000 teams by membership. 150 of them connect at once as soon as the service answers its
+liveness probe: within 600 seconds of the service's start, each of them has completed a
+checkpoint holding all of its rows. Then, while 50 transactions of 10 rows are committed per
+second for 120 seconds, the 95th percentile, over every (transaction, connected member of its
+team) pair, of the time from the commit to the first `checkpoint_complete` holding all of the
+transaction's rows is at most 5 seconds; and the memory of the service's process tree (shared
+pages counted once) stays at or under 2 GiB from the start to the end.
 
-## 11. Not needed
+## 11. How our sign-off runs
+
+Our sign-off runs each area's configs and sessions back to back, on four machines at once, each
+with its own Postgres and its own start of the service. Every area has a time window, and what a
+slow service has not reached when its window closes counts as not done:
+
+| Area | Window |
+|---|---:|
+| Config diagnostics | 1,500 s |
+| Bucket assignment | 1,200 s |
+| Client consistency | 1,200 s |
+| Operation streams | 1,500 s |
+| Type conversion | 600 s |
+
+Within a session: a validation answer within 20 s; a connection's first checkpoint within 120 s
+of opening it; a checkpoint request acknowledged within 60 s; `start.sh compact` done within
+180 s; a whole session within 600 s.
+
+## 12. Not needed
 
 Sources other than Postgres; MongoDB storage; RSocket and WebSocket transports and BSON lines;
 editions below 3 and `bucket_definitions` (beyond the diagnostics section 3 gives for them);

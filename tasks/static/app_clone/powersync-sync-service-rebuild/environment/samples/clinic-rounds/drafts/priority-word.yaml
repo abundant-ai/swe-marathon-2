@@ -1,8 +1,0 @@
-config:
-  edition: 3
-
-streams:
-  ward_patients:
-    auto_subscribe: true
-    priority: urgent
-    query: SELECT * FROM patients WHERE ward_id IN (SELECT ward_id FROM ward_staff WHERE clinician_id = auth.user_id())

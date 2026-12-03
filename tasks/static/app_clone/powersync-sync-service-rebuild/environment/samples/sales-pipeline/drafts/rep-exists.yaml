@@ -1,0 +1,9 @@
+config:
+  edition: 3
+
+streams:
+  my_book:
+    auto_subscribe: true
+    queries:
+      - SELECT * FROM deals WHERE owner = auth.user_id()
+      - SELECT * FROM accounts WHERE EXISTS (SELECT 1 FROM territory_reps WHERE territory_reps.territory_id = accounts.territory_id AND rep = auth.user_id())

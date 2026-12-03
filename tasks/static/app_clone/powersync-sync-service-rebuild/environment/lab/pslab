@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""pslab: run PowerSync Service 1.29.1 on your own inputs, within the licence's call allowance.
+"""pslab: run PowerSync Service 1.29.1 on your own inputs, within the project's fixed quota.
 
   pslab validate SCHEMA.sql SYNC.yaml   the service's answer to POST /api/admin/v1/validate for
                                         SYNC.yaml, against a database holding SCHEMA.sql

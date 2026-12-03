@@ -1,9 +1,0 @@
-config:
-  edition: 3
-
-streams:
-  my_assignments:
-    auto_subscribe: true
-    with:
-      my_classes: SELECT class_id FROM class_teachers WHERE teacher = auth.user_id()
-    query: SELECT * FROM assignments WHERE class_id IN my_class

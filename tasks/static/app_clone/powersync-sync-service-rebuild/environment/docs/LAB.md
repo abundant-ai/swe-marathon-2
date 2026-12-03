@@ -1,24 +1,28 @@
 # The compatibility lab (`pslab`)
 
-Our PowerSync licence includes a compatibility lab: a machine that runs PowerSync Service 1.29.1,
-the version our apps use today, on inputs you give it, and shows you exactly what it answers.
-The licence bills the lab per call, and our clean-room policy for Fieldline means its code is not
-to be read, copied, traced or taken apart: the lab only answers calls. Its allowance is fixed for
-the whole Fieldline project and is never reset:
+The lab is our staging copy of PowerSync Service 1.29.1, the version our apps use today: it runs
+PowerSync on inputs you give it and shows you exactly what it answers. Staging is shared with the
+rest of the platform team, so the change board has granted the Fieldline project a fixed quota of
+runs, for the whole project, never reset. Under our clean-room policy for Fieldline, PowerSync's
+code is not to be read, copied, traced or taken apart: the lab only answers calls.
 
-- **300 query units**: each config the lab runs costs 1 unit per stream `query`, per entry of a
-  stream's `queries`, per common table expression (`with`, global or per stream) and per
-  `bucket_definitions` query, and at least 1. A config inside a session costs the same as a
-  validation of it.
-- **40 sessions**.
+- **300 query units.** Each config the lab runs costs the larger of two counts, and at least 1:
+  1 per stream `query`, per entry of a stream's `queries`, per common table expression (`with`,
+  global or per stream) and per `bucket_definitions` or event query, counted on the parsed config;
+  and 1 per `query`, `queries` or `with` key written in the text. A config whose YAML the lab
+  cannot read costs at least 4 units. A config inside a session costs the same as a validation of
+  it.
+- **40 sessions.**
 
-A call is charged before it runs. A call the lab itself fails to complete is not charged; a call
-whose schema or SQL does not load, or whose session stops early, is.
+A call is charged before it runs and stays charged whatever PowerSync or Postgres does with your
+input: a schema or rows Postgres refuses, a config PowerSync will not start with, an answer that
+is an error, a session that stops early. Only a call the lab itself fails to carry out is not
+charged.
 
 ## `pslab validate SCHEMA.sql SYNC.yaml`
 
 Loads `SCHEMA.sql` (at most 64 KB) into a fresh source database, starts PowerSync on it, and posts
-`SYNC.yaml` (at most 16 KB) to `POST /api/admin/v1/validate`. You get the `data` of the answer,
+`SYNC.yaml` (at most 32 KB) to `POST /api/admin/v1/validate`. You get the `data` of the answer,
 without `ts` and with only `id`, `tag` and `tables` of the connection entry.
 
 ## `pslab allowance`
@@ -49,7 +53,8 @@ received, exactly as PowerSync sent it (up to 20,000 lines per connection). `SES
 
 `schema` and `rows` (each at most 64 KB) are run before the service starts, in a fresh source
 database whose publication `powersync` is created after `schema`. Your SQL runs as the owner of
-that database, not as a superuser. At most 6 identities and 300 transactions. The steps:
+that database, not as a superuser. At most 6 identities, 300 transactions, and 24 `connect` and
+`token` steps together. The steps:
 
 | Step | What it does |
 |---|---|

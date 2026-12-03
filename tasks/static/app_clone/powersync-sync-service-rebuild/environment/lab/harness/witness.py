@@ -3,11 +3,13 @@
 It applies checkpoint, checkpoint_diff, data, partial_checkpoint_complete and checkpoint_complete
 lines; it checks bucket checksums as the client does (the sum, modulo 2^32, of the checksums of
 every operation it holds since the bucket's last CLEAR); and it records, at every complete
-checkpoint, the rows it then holds and the write checkpoint it was given.
+checkpoint, the rows it then holds and the write checkpoint it was given. A watched object type
+records when each of its rows was first held at a complete checkpoint.
 """
 
 import hashlib
 import json
+import time
 
 MASK = 0xFFFFFFFF
 NUM = "\u0000n"
@@ -19,16 +21,18 @@ def _num(text):
 
 def canon_json(value):
     """A row's data as canonical text: keys sorted, strings decoded, numbers kept as written."""
-    if isinstance(value, str):
-        try:
+    try:
+        if isinstance(value, str):
             obj = json.loads(
                 value, parse_float=_num, parse_int=_num, parse_constant=_num
             )
-        except ValueError:
-            return "!" + value
-    else:
-        obj = value
-    return json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        else:
+            obj = value
+        return json.dumps(
+            obj, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+        )
+    except (ValueError, TypeError, RecursionError):
+        return "!" + str(value)
 
 
 def as_int(value):
@@ -63,6 +67,11 @@ class Witness:
         self.completes = 0
         self.failures = []
         self.snapshots = []
+        self.keep_snapshots = True
+        self.watch_type = None
+        self.pending = set()
+        self.arrived = {}
+        self.first_complete_at = None
 
     def resume_request(self):
         return [
@@ -163,7 +172,15 @@ class Witness:
                     del self.buckets[name]
             self.complete_wc = self.wc
             self.completes += 1
-            self.snapshots.append((pos, self.wc, self.state_key()))
+            now = time.monotonic()
+            if self.first_complete_at is None:
+                self.first_complete_at = now
+            if self.pending:
+                for oid in self.pending:
+                    self.arrived.setdefault(oid, now)
+                self.pending = set()
+            if self.keep_snapshots:
+                self.snapshots.append((pos, self.wc, self.state_key()))
             return True
         self._fail("unknown line kind " + kind)
         return False
@@ -185,6 +202,8 @@ class Witness:
         if kind == "PUT":
             b.rows[key] = op.get("data")
             b.csum = (b.csum + csum) & MASK
+            if self.watch_type is not None and key[0] == self.watch_type:
+                self.pending.add(key[1])
         elif kind == "REMOVE":
             b.rows.pop(key, None)
             b.csum = (b.csum + csum) & MASK
@@ -207,6 +226,14 @@ class Witness:
             for (otype, oid, _), data in b.rows.items():
                 out.add((otype, oid, canon_json(data)))
         return sorted(out)
+
+    def objects_digest(self):
+        """(number of distinct (object_type, object_id) held, sha256 of their sorted list)."""
+        objs = sorted(
+            {(otype, oid) for b in self.buckets.values() for (otype, oid, _) in b.rows}
+        )
+        text = json.dumps(objs, ensure_ascii=False, separators=(",", ":"))
+        return len(objs), hashlib.sha256(text.encode("utf-8")).hexdigest()
 
     def state_key(self):
         return hashlib.sha256(

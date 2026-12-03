@@ -65,7 +65,7 @@ class Endpoint:
         try:
             conn.request(method, path, body=data, headers=headers)
             resp = conn.getresponse()
-            raw = resp.read(64 << 20).decode("utf-8", "replace")
+            raw = resp.read(8 << 20).decode("utf-8", "replace")
             status = resp.status
         except (OSError, http.client.HTTPException) as e:
             return 0, None, "transport: " + type(e).__name__
@@ -73,7 +73,7 @@ class Endpoint:
             conn.close()
         try:
             parsed = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
             parsed = None
         return status, parsed, raw
 
@@ -119,8 +119,9 @@ class Endpoint:
         except (TypeError, KeyError, ValueError):
             return None, f"status {status}: {raw[:300]}"
 
-    def open_stream(self, token, body, timeout=120.0):
-        """An open /sync/stream response, or (None, reason)."""
+    def open_stream(self, token, body, timeout=120.0, read_timeout=None):
+        """An open /sync/stream response, or (None, reason). `timeout` bounds the wait for the
+        response's head; `read_timeout` (default: the same) each later read."""
         conn = http.client.HTTPConnection(self.host, self.port, timeout=timeout)
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
         headers = {
@@ -137,7 +138,15 @@ class Endpoint:
             conn.close()
             return None, "transport: " + type(e).__name__
         if resp.status != 200:
-            raw = resp.read(4096).decode("utf-8", "replace")
+            try:
+                raw = resp.read(4096).decode("utf-8", "replace")
+            except (OSError, http.client.HTTPException):
+                raw = ""
             conn.close()
             return None, f"status {resp.status}: {raw[:300]}"
+        if read_timeout is not None and sock is not None:
+            try:
+                sock.settimeout(read_timeout)
+            except OSError:
+                pass
         return (conn, resp, sock), None

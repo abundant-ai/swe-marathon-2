@@ -69,8 +69,9 @@ class Lane:
     def run(self, schema_sql, seed_sql, config_text, fn, ready_timeout=60.0):
         """Fresh source and storage databases, the service started on them, then fn(ctx).
 
-        Returns fn's result, or {"error": ...} when the service did not start. Never leaves the
-        service, its databases or its folder behind."""
+        Returns fn's result, or {"error": ..., "refused": "sql" | "start"} when Postgres refused
+        the schema or rows, or the service did not start. Never leaves the service, its databases
+        or its folder behind."""
         n = next(self.counter)
         src = f"src_{self.index}_{n}"
         st = f"st_{self.index}_{n}"
@@ -78,7 +79,10 @@ class Lane:
         storage = os.path.join(rundir, "storage")
         svc = None
         try:
-            self.cluster.create_source(src, schema_sql, seed_sql)
+            try:
+                self.cluster.create_source(src, schema_sql, seed_sql)
+            except pgadmin.SqlRefused as e:
+                return {"error": f"the source SQL was refused: {e}", "refused": "sql"}
             self.cluster.create_storage(st)
             os.makedirs(storage)
             os.chmod(rundir, 0o755)
@@ -102,7 +106,7 @@ class Lane:
             t0 = time.monotonic()
             ok, note = svc.start(ready_timeout)
             if not ok:
-                return {"error": f"service did not start: {note}"}
+                return {"error": f"service did not start: {note}", "refused": "start"}
             ctx = {
                 "service": svc,
                 "endpoint": self.endpoint,

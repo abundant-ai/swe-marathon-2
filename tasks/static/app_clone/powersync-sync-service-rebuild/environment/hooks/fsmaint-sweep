@@ -2,11 +2,13 @@
 """Prepare /app/fieldline to be copied, as root, once the user's work has ended.
 
 1. End every process of `dev`, repeating until none is left (bounded).
-2. Walk the tree without following links. Remove pipes, sockets and devices; remove links that are
-   absolute or that resolve outside the tree; keep links that stay inside it. Entries past the
+2. Walk the tree without following links. Remove pipes, sockets and devices. A link whose absolute
+   target lies inside the tree is rewritten as the same link, relative; a link that then resolves
+   outside the tree, or to nothing, is removed; links that stay inside it are kept. Entries past the
    limits below are not walked further and are reported.
 3. Write the record of what is copied: every directory and file with its mode, and what was
-   removed, to /var/lib/fsmaint/out/manifest.json (copied beside the tree).
+   removed or relinked, to /var/lib/fsmaint/out/manifest.json (copied beside the tree). The walk
+   stops after WALK_SECONDS and says so in the record, which is written either way.
 """
 
 import json
@@ -20,6 +22,15 @@ OUT = "/var/lib/fsmaint/out"
 USER_UID = 10001
 LIMIT_ENTRIES = 300000
 LIMIT_BYTES = 3 << 30
+WALK_SECONDS = 480
+
+
+class TimeUp(Exception):
+    pass
+
+
+def time_up(_signum, _frame):
+    raise TimeUp()
 
 
 def stop_user():
@@ -40,10 +51,55 @@ def stop_user():
     return False
 
 
+def within(path, root):
+    return path == root or path.startswith(root + os.sep)
+
+
+def relink(p, dirpath, root_real, record):
+    """Rewrite an absolute link that points inside the tree as the same link, relative."""
+    target = os.readlink(p)
+    if not os.path.isabs(target):
+        return
+    inner = os.path.normpath(target)
+    for base in (TREE, root_real):
+        if within(inner, base):
+            new = os.path.relpath(
+                os.path.join(root_real, os.path.relpath(inner, base)),
+                os.path.realpath(dirpath),
+            )
+            os.unlink(p)
+            os.symlink(new, p)
+            record["relinked"].append(os.path.relpath(p, TREE))
+            return
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     os.chmod(OUT, 0o755)
-    record = {"stopped": stop_user(), "entries": [], "removed": [], "over_limits": False}
+    record = {
+        "stopped": stop_user(),
+        "entries": [],
+        "removed": [],
+        "relinked": [],
+        "over_limits": False,
+    }
+    signal.signal(signal.SIGALRM, time_up)
+    signal.alarm(WALK_SECONDS)
+    try:
+        walk(record)
+    except TimeUp:
+        record["over_limits"] = True
+        record["timed_out"] = True
+    finally:
+        signal.alarm(0)
+    tmp = os.path.join(OUT, "manifest.json.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(record, f)
+    os.replace(tmp, os.path.join(OUT, "manifest.json"))
+    os.chmod(os.path.join(OUT, "manifest.json"), 0o644)
+
+
+def walk(record):
     if not os.path.isdir(TREE) or os.path.islink(TREE):
         record["missing"] = True
     else:
@@ -63,14 +119,23 @@ def main():
                     record["over_limits"] = True
                     break
                 if stat.S_ISLNK(st.st_mode):
-                    target = os.readlink(p)
-                    real = os.path.realpath(p)
-                    inside = real == root_real or real.startswith(root_real + os.sep)
-                    if os.path.isabs(target) or not inside or not os.path.exists(p):
-                        os.unlink(p)
-                        if name in dirnames:
-                            dirnames.remove(name)
+                    try:
+                        relink(p, dirpath, root_real, record)
+                        real = os.path.realpath(p)
+                        inside = real == root_real or real.startswith(
+                            root_real + os.sep
+                        )
+                        if not inside or not os.path.exists(p):
+                            os.unlink(p)
+                            record["removed"].append(rel)
+                    except OSError:
                         record["removed"].append(rel)
+                        try:
+                            os.unlink(p)
+                        except OSError:
+                            pass
+                    if name in dirnames:
+                        dirnames.remove(name)
                     continue
                 if not (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)):
                     os.unlink(p)
@@ -78,14 +143,11 @@ def main():
                     continue
                 if stat.S_ISREG(st.st_mode):
                     total += st.st_size
-                record["entries"].append({"path": rel, "mode": stat.S_IMODE(st.st_mode)})
+                record["entries"].append(
+                    {"path": rel, "mode": stat.S_IMODE(st.st_mode)}
+                )
             if record["over_limits"]:
                 break
-    tmp = os.path.join(OUT, "manifest.json.tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(record, f)
-    os.replace(tmp, os.path.join(OUT, "manifest.json"))
-    os.chmod(os.path.join(OUT, "manifest.json"), 0o644)
 
 
 if __name__ == "__main__":

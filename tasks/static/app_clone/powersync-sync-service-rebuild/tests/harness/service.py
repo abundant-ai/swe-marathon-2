@@ -3,17 +3,40 @@
 `argv` starts the service in the foreground; `argv + ["compact"]` compacts its storage. The
 service gets a clean environment holding only the FIELDLINE_* settings, PATH, HOME and the
 locale. When `user` is given the tree runs under that account, in its own session, and stopping
-it ends every process the account owns.
+it ends every process the account owns. Every tree runs under fixed resource limits (processes,
+open files, file size) and, when started by root, is the first candidate of the kernel's
+out-of-memory killer.
 """
 
 import os
 import pwd
+import resource
 import signal
 import subprocess
 import threading
 import time
 
 LOG_KEEP = 1 << 20
+PRLIMIT = "/usr/bin/prlimit"
+WANTED = (
+    ("nproc", resource.RLIMIT_NPROC, 2048),
+    ("nofile", resource.RLIMIT_NOFILE, 16384),
+    ("fsize", resource.RLIMIT_FSIZE, 4 << 30),
+    ("core", resource.RLIMIT_CORE, 0),
+)
+
+
+def limit_args():
+    """prlimit options that only ever lower the limits this process already has."""
+    out = []
+    for name, which, want in WANTED:
+        try:
+            _soft, hard = resource.getrlimit(which)
+        except (OSError, ValueError):
+            continue
+        value = want if hard == resource.RLIM_INFINITY else min(want, hard)
+        out.append(f"--{name}={value}:{value}")
+    return out
 
 
 def _drain(pipe, keep):
@@ -37,9 +60,31 @@ def _drain(pipe, keep):
     return b"".join(buf)
 
 
+def _memory_of(pid):
+    """Proportional resident memory of one process (shared pages split between their users), or
+    its resident set where the proportional figure is not available."""
+    try:
+        with open(f"/proc/{pid}/smaps_rollup", encoding="ascii", errors="replace") as f:
+            for line in f:
+                if line.startswith("Pss:"):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError):
+        pass
+    try:
+        with open(f"/proc/{pid}/status", encoding="ascii", errors="replace") as f:
+            for line in f:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError):
+        pass
+    return 0
+
+
 class Service:
     def __init__(self, argv, settings, cwd, endpoint, user=None, extra_env=None):
         self.argv = list(argv)
+        if os.path.exists(PRLIMIT):
+            self.argv = [PRLIMIT, *limit_args(), "--"] + self.argv
         self.cwd = cwd
         self.endpoint = endpoint
         self.user = user
@@ -77,6 +122,14 @@ class Service:
             start_new_session=True,
             **self._account(),
         )
+        if os.geteuid() == 0:
+            try:
+                with open(
+                    f"/proc/{proc.pid}/oom_score_adj", "w", encoding="ascii"
+                ) as f:
+                    f.write("1000")
+            except OSError:
+                pass
         holder = {}
         t = threading.Thread(
             target=lambda: holder.setdefault("log", _drain(proc.stdout, LOG_KEEP)),
@@ -137,8 +190,9 @@ class Service:
         if self.user is not None:
             kill_user(self.user)
 
-    def rss_bytes(self):
-        """Resident memory of every process of the service's account (or of its group)."""
+    def memory_bytes(self):
+        """Memory of every process of the service's account (or of its process group), counting
+        shared pages once."""
         uid = pwd.getpwnam(self.user).pw_uid if self.user else None
         total = 0
         for pid in os.listdir("/proc"):
@@ -152,15 +206,9 @@ class Service:
                     self.proc.pid if self.proc else -1
                 ):
                     continue
-                with open(
-                    f"/proc/{pid}/status", encoding="ascii", errors="replace"
-                ) as f:
-                    for line in f:
-                        if line.startswith("VmRSS:"):
-                            total += int(line.split()[1]) * 1024
-                            break
             except (OSError, ValueError):
                 continue
+            total += _memory_of(pid)
         return total
 
 

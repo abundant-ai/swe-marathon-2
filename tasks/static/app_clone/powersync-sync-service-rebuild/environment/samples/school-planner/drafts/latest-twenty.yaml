@@ -1,7 +1,0 @@
-config:
-  edition: 3
-
-streams:
-  my_assignments:
-    auto_subscribe: true
-    query: "SELECT * FROM assignments WHERE class_id IN (SELECT class_id FROM class_teachers WHERE teacher = auth.user_id()) LIMIT 20"

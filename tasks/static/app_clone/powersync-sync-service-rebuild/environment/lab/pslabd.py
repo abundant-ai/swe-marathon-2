@@ -1,14 +1,20 @@
-"""The lab: runs PowerSync Service 1.29.1 for `pslab` calls under the licence's call allowance.
+"""The lab: runs PowerSync Service 1.29.1 for `pslab` calls under the project's fixed quota.
 
 It listens on /run/pslab/sock. Each request is one JSON line; each answer is one JSON document.
-Calls run one at a time, each on fresh databases and a freshly started service. The allowance
+Calls run one at a time, each on fresh databases and a freshly started service. The quota
 (query units and sessions) is charged to the ledger, and the ledger written to disk, before a
-call runs; a call the ledger cannot be written for is refused.
+call runs; a call the ledger cannot be written for is refused. Whatever PowerSync or Postgres
+does with the caller's input is answered and stays charged; only a call the lab itself fails to
+carry out is refunded.
 """
 
 import ctypes
+import hashlib
+import hmac
 import json
 import os
+import re
+import shutil
 import socket
 import sys
 import threading
@@ -17,23 +23,34 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import yaml
-from harness import driver, families, lanes
+from harness import driver, lanes, runs
 
 SOCK_DIR = "/run/pslab"
 SOCK = os.path.join(SOCK_DIR, "sock")
 STATE = "/var/lib/pslab"
 LEDGER = os.path.join(STATE, "ledger.json")
 LAUNCH = ["/opt/psref/fieldline-ref"]
-ENV = {"FIELDLINE_REF_ROOT": "/opt/psref/rootfs"}
+ROOTFS = "/opt/psref/rootfs"
+ENV = {"FIELDLINE_REF_ROOT": ROOTFS}
+# The reference solution installs PowerSync itself; it asks for a readable copy with a key that
+# only the solution holds (the lab keeps the key's SHA-256).
+RELEASE_KEY = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "release-key.sha256"
+)
+RELEASE_DIR = "/var/lib/pslab-release"
+SEAL_LINE = re.compile(rb"\n//# fl-seal [0-9a-f]{32}\n")
 UNITS = 300
 SESSIONS = 40
 MAX_SCHEMA = 64 * 1024
-MAX_CONFIG = 16 * 1024
+MAX_CONFIG = 32 * 1024
 MAX_REQUEST = 2 * 1024 * 1024
 MAX_IDENTITIES = 6
 MAX_TRANSACTIONS = 300
 MAX_LINES = 20000
+MAX_CONNECTS = 24
 SESSION_SECONDS = 120
+UNREADABLE_UNITS = 4
+KEY_TEXT = re.compile(r"(?<![A-Za-z0-9_])[\"']?(query|queries|with)[\"']?[ \t]*:")
 # Validation calls start the service on a config of their own, over one table kept apart from yours.
 PROBE_SCHEMA = "CREATE SCHEMA fieldline_lab;\nCREATE TABLE fieldline_lab.probe (id text PRIMARY KEY);\n"
 PROBE_CONFIG = "config:\n  edition: 3\n\nstreams:\n  lab_probe:\n    query: SELECT id FROM fieldline_lab.probe\n"
@@ -67,13 +84,21 @@ def free_port():
 
 
 def query_units(config_text):
-    """1 per stream query, per common table expression and per event query; at least 1."""
+    """The larger of two counts, at least 1: queries counted on the parsed config (1 per stream
+    query, per entry of a stream's queries, per common table expression, per event or
+    bucket_definitions query) and `query`, `queries` and `with` keys counted in the text. A config
+    whose YAML cannot be read costs at least UNREADABLE_UNITS."""
+    in_text = len(KEY_TEXT.findall(config_text))
     try:
         doc = yaml.safe_load(config_text)
-    except yaml.YAMLError:
-        return 1
+    except (yaml.YAMLError, ValueError, RecursionError):
+        return max(UNREADABLE_UNITS, in_text)
+    return max(1, in_text, _parsed_units(doc))
+
+
+def _parsed_units(doc):
     if not isinstance(doc, dict):
-        return 1
+        return 0
     n = 0
     if isinstance(doc.get("with"), dict):
         n += len(doc["with"])
@@ -106,7 +131,7 @@ def query_units(config_text):
             for key in ("data", "parameters"):
                 v = b.get(key)
                 n += len(v) if isinstance(v, list) else (1 if v else 0)
-    return max(1, n)
+    return n
 
 
 class Ledger:
@@ -215,7 +240,7 @@ def check_episode(ep):
     ):
         return "schema and rows must each be at most 64 KB"
     if len(ep["config"].encode()) > MAX_CONFIG:
-        return "the sync config must be at most 16 KB"
+        return "the sync config must be at most 32 KB"
     idents = ep.get("identities") or {}
     if not isinstance(idents, dict) or len(idents) > MAX_IDENTITIES:
         return f"at most {MAX_IDENTITIES} identities"
@@ -228,6 +253,7 @@ def check_episode(ep):
     if not isinstance(tl, list):
         return "'timeline' must be a list of steps"
     tx = 0
+    connects = 0
     for i, op in enumerate(tl):
         if not isinstance(op, dict) or op.get("op") not in OPS:
             return f"step {i}: unknown step"
@@ -248,8 +274,12 @@ def check_episode(ep):
                 return f"step {i}: at most {MAX_IDENTITIES} identities"
         if kind == "token" and op.get("identity") not in idents:
             return f"step {i}: unknown identity"
+        if kind in ("connect", "token"):
+            connects += 1
     if tx > MAX_TRANSACTIONS:
         return f"at most {MAX_TRANSACTIONS} transactions"
+    if connects > MAX_CONNECTS:
+        return f"at most {MAX_CONNECTS} connect and token steps"
     return None
 
 
@@ -271,6 +301,10 @@ class Lab:
     def start(self):
         self.lane.setup()
 
+    def _fresh_port(self):
+        self.lane.port = free_port()
+        self.lane.endpoint.port = self.lane.port
+
     def validate(self, req):
         schema = req.get("schema", "")
         config = req.get("config")
@@ -279,42 +313,44 @@ class Lab:
         if len(schema.encode()) > MAX_SCHEMA:
             return {"ok": False, "error": "the schema must be at most 64 KB"}
         if len(config.encode()) > MAX_CONFIG:
-            return {"ok": False, "error": "the sync config must be at most 16 KB"}
+            return {"ok": False, "error": "the sync config must be at most 32 KB"}
         units = query_units(config)
         ok, why = self.ledger.charge(units, 0)
         if not ok:
             return {"ok": False, "error": why, "allowance": self.ledger.left()}
-        self.lane.port = free_port()
-        self.lane.endpoint.port = self.lane.port
-        try:
-            got = families.validate_group(
-                self.lane,
-                PROBE_SCHEMA + schema,
-                [("doc", config)],
-                PROBE_CONFIG,
-                raw=True,
-            )
-        except Exception as e:  # noqa: BLE001 - the schema did not load: report Postgres's own message
-            return {
-                "ok": False,
-                "error": f"the schema could not be loaded: {str(e)[:2000]}",
-                "charged_units": units,
-                "allowance": self.ledger.left(),
-            }
-        res = got.get("doc")
-        if not isinstance(res, dict) or "error" in res:
+        res = None
+        for _attempt in range(2):
+            self._fresh_port()
+            try:
+                got = runs.validate_group(
+                    self.lane, PROBE_SCHEMA + schema, [("doc", config)], PROBE_CONFIG
+                )
+                res = got.get("doc")
+            except Exception:  # noqa: BLE001 - the lab's own fault: tried once more, then refunded
+                res = None
+            if isinstance(res, dict) and res.get("refused") == "start":
+                res = None
+            if res is not None:
+                break
+        charged = {"charged_units": units, "allowance": None}
+        if res is None:
             self.ledger.refund(units, 0)
             return {
                 "ok": False,
                 "error": "the lab could not complete this call; nothing was charged",
                 "allowance": self.ledger.left(),
             }
-        return {
-            "ok": True,
-            "response": clean_validate(res),
-            "charged_units": units,
-            "allowance": self.ledger.left(),
-        }
+        charged["allowance"] = self.ledger.left()
+        if res.get("refused") == "sql":
+            return {"ok": False, "error": res["error"], **charged}
+        if "error" in res:
+            text = str(res["error"])
+            if text.startswith("status 0:"):
+                text = "PowerSync closed the connection without an answer"
+            else:
+                text = "PowerSync answered with " + text
+            return {"ok": False, "error": text, **charged}
+        return {"ok": True, "response": clean_validate(res), **charged}
 
     def run(self, req):
         ep = req.get("episode")
@@ -325,8 +361,7 @@ class Lab:
         ok, why = self.ledger.charge(units, 1)
         if not ok:
             return {"ok": False, "error": why, "allowance": self.ledger.left()}
-        self.lane.port = free_port()
-        self.lane.endpoint.port = self.lane.port
+        self._fresh_port()
         caps = driver.Caps(
             connect=60.0,
             barrier=30.0,
@@ -344,7 +379,7 @@ class Lab:
         if ep.get("checkpoints") == "checkpoint-request":
             case["barrier_route"] = "checkpoint-request"
         try:
-            rec = families.session(
+            rec = runs.session(
                 self.lane,
                 case,
                 mode="plain",
@@ -352,20 +387,27 @@ class Lab:
                 caps=caps,
                 max_lines=MAX_LINES,
             )
-        except Exception as e:  # noqa: BLE001 - the schema or rows did not load
-            return {
-                "ok": False,
-                "error": f"the schema or rows could not be loaded: {str(e)[:2000]}",
-                "charged_units": units,
-                "charged_sessions": 1,
-                "allowance": self.ledger.left(),
-            }
-        if not isinstance(rec, dict) or "conns" not in rec:
+        except Exception:  # noqa: BLE001 - the lab's own fault: refunded
+            rec = None
+        if not isinstance(rec, dict) or ("conns" not in rec and not rec.get("refused")):
             self.ledger.refund(units, 1)
             return {
                 "ok": False,
                 "error": "the lab could not complete this call; nothing was charged",
                 "allowance": self.ledger.left(),
+            }
+        charged = {
+            "charged_units": units,
+            "charged_sessions": 1,
+            "allowance": self.ledger.left(),
+        }
+        if rec.get("refused") == "sql":
+            return {"ok": False, "error": rec["error"], **charged}
+        if rec.get("refused") == "start":
+            return {
+                "ok": False,
+                "error": "PowerSync did not start with this config and schema",
+                **charged,
             }
         conns = {}
         for name, c in rec["conns"].items():
@@ -377,19 +419,67 @@ class Lab:
             "connections": conns,
             "uploads": rec.get("uploads"),
             "notes": rec.get("notes"),
-            "charged_units": units,
-            "charged_sessions": 1,
-            "allowance": self.ledger.left(),
+            **charged,
         }
 
     def handle(self, req):
         call = req.get("call") if isinstance(req, dict) else None
         if call == "allowance":
             return {"ok": True, "allowance": self.ledger.left()}
+        if call == "release" and release_allowed(req.get("key")):
+            with self.call_lock:
+                try:
+                    return {"ok": True, "path": release()}
+                except OSError as e:
+                    return {"ok": False, "error": f"the copy failed: {e.strerror or e}"}
         if call not in ("validate", "run"):
             return {"ok": False, "error": "calls are: validate, run, allowance"}
         with self.call_lock:
             return self.validate(req) if call == "validate" else self.run(req)
+
+
+def release_allowed(key):
+    """True only for the release key, whose SHA-256 the lab keeps."""
+    if not isinstance(key, str) or len(key) > 256:
+        return False
+    try:
+        with open(RELEASE_KEY, encoding="ascii") as f:
+            want = f.read().split()[0]
+    except (OSError, IndexError, UnicodeDecodeError):
+        return False
+    got = hashlib.sha256(key.encode("utf-8")).hexdigest()
+    return hmac.compare_digest(got, want)
+
+
+def release():
+    """A copy of the service's runtime (the musl loader and libraries, Node, the service's /app),
+    readable by every account and without the seal lines, in RELEASE_DIR/ref."""
+    dst = os.path.join(RELEASE_DIR, "ref")
+    if os.path.lexists(dst):
+        shutil.rmtree(dst)
+    os.makedirs(dst)
+    for part in ("lib", "usr/lib", "usr/local/bin/node", "app"):
+        src = os.path.join(ROOTFS, part)
+        out = os.path.join(dst, part)
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        if os.path.isdir(src) and not os.path.islink(src):
+            shutil.copytree(src, out, symlinks=True)
+        else:
+            shutil.copy2(src, out, follow_symlinks=False)
+    for dirpath, _dirnames, filenames in os.walk(dst):
+        os.chmod(dirpath, 0o755)
+        for name in filenames:
+            p = os.path.join(dirpath, name)
+            if os.path.islink(p):
+                continue
+            if name.endswith(".js"):
+                with open(p, "rb") as f:
+                    data = f.read()
+                if b"//# fl-seal " in data:
+                    with open(p, "wb") as f:
+                        f.write(SEAL_LINE.sub(b"", data))
+            os.chmod(p, 0o755 if os.stat(p).st_mode & 0o111 else 0o644)
+    return dst
 
 
 def serve(lab):

@@ -1,7 +1,0 @@
-config:
-  edition: 3
-
-streams:
-  parts_catalogue:
-    auto_subscribe: true
-    query: SELECT sku, description, unit_price FROM parts WHERE discontinued = false

@@ -1,7 +1,0 @@
-config:
-  edition: 3
-
-streams:
-  my_channels:
-    auto_subscribe: true
-    query: SELECT c.id, c.name, connection.parameter('device') AS device FROM channels AS c JOIN channel_members AS m ON m.channel_id = c.id WHERE m.member = auth.user_id()

@@ -1,6 +1,0 @@
-config:
-  edition: 3
-
-streams:
-  bins_by_year:
-    query: SELECT * FROM "bins_%_archive" AS bins

@@ -16,7 +16,10 @@ with a Witness keeping its buckets. The timeline's ops run in order on the calli
   pause       wait a few milliseconds
 
 A line is stamped with the index of the op running (or last run) when it arrived. In "every"
-mode a barrier follows every op that can change what a client holds.
+mode a barrier follows every op that can change what a client holds. A line is at most 4 MiB, and
+all the connections of a session together read at most `byte_budget` bytes; a connection past
+either limit is closed. With `soft_connect`, a connection that never gets a checkpoint is noted
+and left closed instead of ending the session.
 """
 
 import json
@@ -26,7 +29,8 @@ import time
 
 from . import witness as wmod
 
-MAX_LINE = 64 << 20
+MAX_LINE = 4 << 20
+BYTE_BUDGET = 96 << 20
 CHANGING = ("connect", "token", "sql", "commit", "upload")
 
 
@@ -68,6 +72,7 @@ class Conn:
         self.expected = False
         self.reopened = 0
         self.next_request_id = 0
+        self.connect_failed = None
 
 
 class Driver:
@@ -83,6 +88,8 @@ class Driver:
         capture=False,
         store_lines=True,
         max_lines=200000,
+        byte_budget=BYTE_BUDGET,
+        soft_connect=False,
     ):
         self.ep = endpoint
         self.episode = episode
@@ -94,6 +101,10 @@ class Driver:
         self.capture = capture
         self.store_lines = store_lines
         self.max_lines = max_lines
+        self.byte_budget = byte_budget
+        self.bytes_read = 0
+        self.bytes_lock = threading.Lock()
+        self.soft_connect = soft_connect
         self.identities = {}
         for name, ident in (episode.get("identities") or {}).items():
             self.identities[name] = {
@@ -116,6 +127,11 @@ class Driver:
         ident = self.identities[conn.identity]
         return self.ep.token(ident["sub"], ident["claims"])
 
+    def _within_budget(self, n):
+        with self.bytes_lock:
+            self.bytes_read += n
+            return self.bytes_read <= self.byte_budget
+
     def _reader(self, conn, resp, gen):
         reason = "closed by the service"
         try:
@@ -126,12 +142,15 @@ class Driver:
                 if len(raw) >= MAX_LINE and not raw.endswith(b"\n"):
                     reason = "line too long"
                     break
+                if not self._within_budget(len(raw)):
+                    reason = "the session's byte budget was exceeded"
+                    break
                 text = raw.strip()
                 if not text:
                     continue
                 try:
                     obj = json.loads(text.decode("utf-8"))
-                except (ValueError, UnicodeDecodeError):
+                except (ValueError, UnicodeDecodeError, RecursionError):
                     obj = None
                 with conn.cond:
                     if conn.gen != gen:
@@ -153,7 +172,7 @@ class Driver:
                         conn.last_complete_idx = len(conn.lines)
                         conn.snap_index.append(len(conn.lines))
                     conn.cond.notify_all()
-        except (OSError, ValueError) as e:
+        except Exception as e:  # noqa: BLE001 - whatever the stream does, the connection just ends
             reason = "read failed: " + type(e).__name__
         finally:
             with conn.cond:
@@ -189,7 +208,10 @@ class Driver:
             body = dict(conn.request)
             body["buckets"] = conn.witness.resume_request()
             res, err = self.ep.open_stream(
-                self._token(conn), body, timeout=self.caps.idle
+                self._token(conn),
+                body,
+                timeout=max(1.0, min(self.caps.idle, deadline - time.monotonic())),
+                read_timeout=self.caps.idle,
             )
             if res is None:
                 last = err
@@ -252,7 +274,14 @@ class Driver:
                 )
             )
         conn.expected = True
-        self._open(conn)
+        try:
+            self._open(conn)
+        except StepFailure as e:
+            if not self.soft_connect:
+                raise
+            conn.expected = False
+            conn.connect_failed = str(e)
+            self.notes.append(str(e))
 
     def op_disconnect(self, op):
         conn = self.conns.get(op["conn"])
@@ -442,6 +471,7 @@ class Driver:
                 "failures": c.witness.failures,
                 "captures": c.captures,
                 "reopened": c.reopened,
+                "connect_failed": c.connect_failed,
             }
         return {
             "error": error,
@@ -451,5 +481,6 @@ class Driver:
             "truth": self.truth,
             "uploads": self.uploads,
             "notes": self.notes,
+            "bytes_read": self.bytes_read,
             "seconds": round(time.monotonic() - self.started, 3),
         }

@@ -17,7 +17,10 @@ ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 LC_ALL=C.UTF-8 PYTHONDONTWRITEBY
 RUN apt-get -o Acquire::Retries=5 update \
     && apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
         python3 python3-venv ca-certificates procps util-linux git less jq sqlite3 file \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && python3 -c 'import sys; assert sys.version_info[:2] == (3, 11), sys.version' \
+    && dpkg-query -W -f '${Package} ${Version}\n' > /opt/system-packages.txt \
+    && test -x /usr/bin/prlimit
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
@@ -47,22 +50,33 @@ FROM base
 RUN useradd --uid 10001 --create-home --shell /bin/bash dev \
     && useradd --system --uid 10002 --no-create-home --shell /usr/sbin/nologin psref
 COPY --from=reference / /opt/psref/rootfs/
-# Seal marks: one random comment line at the end of three of the service's own files.
+# Seal marks: one random comment line at the end of three of the service's own files. The build
+# stops unless exactly three files carry one.
 RUN set -eu; root=/opt/psref/rootfs/app; \
     files="$root/service/lib/entry.js $(find "$root/packages/sync-rules" "$root/packages/service-core" \
         -path '*/node_modules' -prune -o -type f -name 'index.js' -print 2>/dev/null | sort | head -n 2)"; \
     for f in $files; do \
+        test -f "$f"; \
         printf '\n//# fl-seal %s\n' "$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')" >> "$f"; \
-    done
+    done; \
+    marked=$(grep -rlE '^//# fl-seal [0-9a-f]{32}$' "$root" | wc -l); \
+    if [ "$marked" -ne 3 ]; then echo "seal marks in $marked files, not 3" >&2; exit 1; fi
 COPY lab/fieldline-ref /opt/psref/fieldline-ref
-COPY lab/pslabd.py /opt/pslab/pslabd.py
+COPY lab/pslabd.py lab/release-key.sha256 /opt/pslab/
 COPY lab/harness/ /opt/pslab/harness/
 COPY lab/pslab /usr/local/bin/pslab
 COPY hooks/start-lab hooks/lab-supervisor hooks/fsmaint-sweep hooks/entrypoint.sh /usr/local/sbin/
 COPY docs/ /app/docs/
 COPY --from=samples /build/samples/ /app/samples/
 COPY client/ /opt/client/
+# The shipped client must open a database here, as it does on the depot laptops.
 RUN cd /opt/client && npm ci --ignore-scripts --no-audit --no-fund && rm -rf /root/.npm \
+    && node --input-type=module -e " \
+        import { PowerSyncDatabase, Schema, Table, column } from '@powersync/node'; \
+        const schema = new Schema({ work_orders: new Table({ title: column.text }) }); \
+        const db = new PowerSyncDatabase({ schema, database: { dbFilename: 'smoke.sqlite' } }); \
+        await db.init(); await db.getAll('SELECT * FROM work_orders'); await db.close();" \
+    && rm -f smoke.sqlite smoke.sqlite-wal smoke.sqlite-shm smoke.sqlite-journal \
     && chmod -R a+rX,go-w /opt/client
 COPY app/start.sh /app/fieldline/start.sh
 RUN chown -R root:psref /opt/psref /opt/pslab \
@@ -72,8 +86,9 @@ RUN chown -R root:psref /opt/psref /opt/pslab \
     && chmod 0755 /usr/local/bin/pslab \
     && chmod 0700 /usr/local/sbin/start-lab /usr/local/sbin/lab-supervisor /usr/local/sbin/fsmaint-sweep \
         /usr/local/sbin/entrypoint.sh \
-    && mkdir -p /var/lib/pslab /run/pslab /var/lib/fsmaint/out \
-    && chown psref:psref /var/lib/pslab /run/pslab && chmod 0700 /var/lib/pslab && chmod 0755 /run/pslab \
+    && mkdir -p /var/lib/pslab /run/pslab /var/lib/pslab-release /var/lib/fsmaint/out \
+    && chown psref:psref /var/lib/pslab /run/pslab /var/lib/pslab-release \
+    && chmod 0700 /var/lib/pslab && chmod 0755 /run/pslab /var/lib/pslab-release \
     && chown -R root:root /app/docs /app/samples && chmod -R a+rX,go-w /app/docs /app/samples \
     && chown dev:dev /app && chown -R dev:dev /app/fieldline && chmod 0755 /app/fieldline/start.sh \
     && chmod 0755 /var/run/postgresql \
@@ -88,7 +103,8 @@ RUN chown -R root:psref /opt/psref /opt/pslab \
     && if setpriv --reuid dev --regid dev --clear-groups sh -c \
          'ls /opt/psref/rootfs/app || ls /opt/pslab || cat /opt/psref/fieldline-ref' >/dev/null 2>&1; then \
          echo "the lab's files are readable by dev" >&2; exit 1; fi \
-    && test -s /app/samples/crew-board/recording.json
+    && for app in /app/samples/*/; do test -s "$app/answers/sync.json"; done \
+    && test "$(ls /app/samples/*/recording.json | wc -l)" -eq 6
 WORKDIR /app
 ENTRYPOINT ["/usr/local/sbin/entrypoint.sh"]
 CMD ["sleep", "infinity"]

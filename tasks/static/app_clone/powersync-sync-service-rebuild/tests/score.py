@@ -1,22 +1,54 @@
-"""Unit scores per family, against the recorded expected results. Pure functions, no I/O."""
+"""Unit scores per family, against the recorded expected results. Pure functions, no I/O.
+
+Every unit is scored on its own: a unit whose comparison fails for any reason scores 0 and is
+listed, and the rest of its family is still scored.
+"""
 
 import collections
 import json
 
 from harness import canon, gold
 
-WEIGHTS = {"p1a": 30, "p1b": 7, "p1c": 18, "p2": 12, "p3": 16, "p4": 12, "p5": 5}
+WEIGHTS = {"p1a": 34, "p1b": 7, "p1c": 21, "p2": 8, "p3": 16, "p4": 9, "p5": 5}
+KEEP_FAILURES = 200
 
 
-def _key(e, parse):
-    return (e[0], e[1]) if parse else (e[0], e[1], e[2])
+def _note(failures, item):
+    if len(failures) < KEEP_FAILURES:
+        failures.append(item)
 
 
-def p1a_unit(g, c, parse):
+def _match(g, c):
+    """Pair candidate diagnostics with expected ones: (number matched, candidates left over).
+    A free expected diagnostic (text that does not parse) is matched on level and start offset,
+    any other on level, start and end offset. Each candidate diagnostic is used once."""
+    free = g.get("free") or [False] * len(g["errors"])
+    pool = collections.Counter(tuple(e[:3]) for e in c["errors"])
+    matched = 0
+    loose = []
+    for e, f in zip(g["errors"], free):
+        if f:
+            loose.append(e)
+            continue
+        k = tuple(e[:3])
+        if pool[k] > 0:
+            pool[k] -= 1
+            matched += 1
+    for e in loose:
+        for k in list(pool):
+            if pool[k] > 0 and k[0] == e[0] and k[1] == e[1]:
+                pool[k] -= 1
+                matched += 1
+                break
+    return matched, sum(pool.values())
+
+
+def p1a_unit(g, c):
     """0.25 for the verdict with its anchor, 1.0 when every diagnostic and the table listing match."""
-    if not isinstance(c, dict) or "errors" not in c:
+    if not isinstance(c, dict) or not isinstance(c.get("errors"), list):
         return 0.0
-    g_fatal = [e for e in g["errors"] if e[0] == "fatal"]
+    free = g.get("free") or [False] * len(g["errors"])
+    g_fatal = [(e, f) for e, f in zip(g["errors"], free) if e[0] == "fatal"]
     c_fatal = [e for e in c["errors"] if e[0] == "fatal"]
     if bool(g_fatal) != bool(c_fatal):
         return 0.0
@@ -24,24 +56,39 @@ def p1a_unit(g, c, parse):
     if not g_fatal:
         anchored = tables_ok
     else:
-        spans = {_key(e, parse) for e in g_fatal}
-        anchored = any(_key(e, parse) in spans for e in c_fatal)
+        anchored = any(
+            ce[1] == ge[1] and (f or ce[2] == ge[2])
+            for ge, f in g_fatal
+            for ce in c_fatal
+        )
     if not anchored:
         return 0.0
-    exact = tables_ok and collections.Counter(
-        _key(e, parse) for e in g["errors"]
-    ) == collections.Counter(_key(e, parse) for e in c["errors"])
+    matched, extra = _match(g, c)
+    exact = tables_ok and matched == len(g["errors"]) and extra == 0
     return 1.0 if exact else 0.25
 
 
 def p1b_matches(g, c):
-    """How many of the expected diagnostics have a candidate diagnostic with the same level, span
-    and normalised message (each candidate diagnostic used once)."""
-    if not isinstance(c, dict) or "errors" not in c:
+    """How many of the expected diagnostics outside the free ones have a candidate diagnostic with
+    the same level, span and normalised message (each candidate diagnostic used once)."""
+    if not isinstance(c, dict) or not isinstance(c.get("errors"), list):
         return 0
+    free = g.get("free") or [False] * len(g["errors"])
     have = collections.Counter(tuple(e) for e in c["errors"])
-    want = collections.Counter(tuple(e) for e in g["errors"])
-    return sum(min(n, have[k]) for k, n in want.items())
+    n = 0
+    for e, f in zip(g["errors"], free):
+        if f:
+            continue
+        k = tuple(e)
+        if have[k] > 0:
+            have[k] -= 1
+            n += 1
+    return n
+
+
+def p1b_denominator(g):
+    free = g.get("free") or [False] * len(g["errors"])
+    return sum(1 for f in free if not f)
 
 
 def score_p1(gold_p1, cand_p1):
@@ -49,18 +96,20 @@ def score_p1(gold_p1, cand_p1):
     b_total = 0
     b_den = 0
     failures = []
-    for doc_id, entry in sorted(gold_p1.items()):
-        variants = entry["variants"]
-        parse = entry["parse"]
+    for doc_id, g in sorted(gold_p1.items()):
+        b_den += p1b_denominator(g)
         cand = cand_p1.get(doc_id)
-        a = max(p1a_unit(v, cand, parse) for v in variants)
+        try:
+            a = p1a_unit(g, cand)
+            b = p1b_matches(g, cand)
+        except Exception as e:  # noqa: BLE001 - an answer that cannot be compared scores 0
+            a, b = 0.0, 0
+            _note(failures, {"unit": doc_id, "score": 0.0, "fault": type(e).__name__})
         a_total += a
-        if not parse:
-            den = len(variants[0]["errors"])
-            b_den += den
-            b_total += min(den, max(p1b_matches(v, cand) for v in variants))
-        if a < 1.0 and len(failures) < 200:
-            failures.append({"unit": doc_id, "score": a})
+        b_total += b
+        if a < 1.0:
+            why = cand.get("error") if isinstance(cand, dict) else None
+            _note(failures, {"unit": doc_id, "score": a, "error": why})
     return {"p1a": (a_total, len(gold_p1)), "p1b": (float(b_total), b_den)}, failures
 
 
@@ -74,42 +123,48 @@ def score_labelled(fam, gold_fam, cand_recs, partial=None):
         den += len(units)
         rec = cand_recs.get(case_id)
         if not isinstance(rec, dict) or "conns" not in rec:
-            failures.append(
+            _note(
+                failures,
                 {
                     "unit": case_id,
-                    "error": (rec or {}).get("error")
-                    if isinstance(rec, dict)
-                    else None,
-                }
+                    "error": rec.get("error") if isinstance(rec, dict) else None,
+                },
             )
             continue
-        tprof = gold.load_profile(entry["profile"])
-        lab = canon.labels(tprof, canon.profile(rec))[1]
-        got = gold.session_units(fam, None, rec, lab)
-        for u, variants in sorted(units.items()):
-            t = got.get(u)
+        try:
+            tprof = gold.load_profile(entry["profile"])
+            lab = canon.labels(tprof, canon.profile(rec))[1]
+            got = gold.session_units(fam, None, rec, lab)
+        except Exception as e:  # noqa: BLE001 - a session that cannot be read scores 0
+            _note(failures, {"unit": case_id, "fault": type(e).__name__})
+            continue
+        for u, want in sorted(units.items()):
             s = 0.0
-            if t is not None and t in variants:
-                s = 1.0
-            elif t is not None and partial is not None and partial(t, variants):
-                s = 0.3
+            try:
+                t = got.get(u)
+                if t is not None and t == want:
+                    s = 1.0
+                elif t is not None and partial is not None and partial(t, want):
+                    s = 0.3
+            except Exception:  # noqa: BLE001 - a unit that cannot be compared scores 0
+                s = 0.0
             total += s
-            if s < 1.0 and len(failures) < 200:
-                failures.append(
+            if s < 1.0:
+                _note(
+                    failures,
                     {
                         "unit": f"{case_id}/{u}",
                         "score": s,
                         "session_error": rec.get("error"),
-                    }
+                    },
                 )
     return (total, den), failures
 
 
-def p1c_partial(t, variants):
+def p1c_partial(t, want):
     try:
-        u = gold.p1c_union(t)
-        return any(gold.p1c_union(v) == u for v in variants)
-    except (ValueError, KeyError):
+        return gold.p1c_union(t) == gold.p1c_union(want)
+    except (ValueError, KeyError, TypeError):
         return False
 
 
@@ -122,22 +177,25 @@ def score_p4(gold_p4, cand_recs, cases):
         den += len(units)
         rec = cand_recs.get(case_id)
         if not isinstance(rec, dict) or "conns" not in rec:
-            failures.append(
+            _note(
+                failures,
                 {
                     "unit": case_id,
-                    "error": (rec or {}).get("error")
-                    if isinstance(rec, dict)
-                    else None,
-                }
+                    "error": rec.get("error") if isinstance(rec, dict) else None,
+                },
             )
             continue
-        case = cases[case_id]
-        got = gold.p4_units(rec, case["table"], case["columns"])
-        for u, variants in sorted(units.items()):
-            s = 1.0 if got.get(u) in variants else 0.0
+        try:
+            case = cases[case_id]
+            got = gold.p4_units(rec, case["table"], case["columns"])
+        except Exception as e:  # noqa: BLE001 - a session that cannot be read scores 0
+            _note(failures, {"unit": case_id, "fault": type(e).__name__})
+            continue
+        for u, want in sorted(units.items()):
+            s = 1.0 if got.get(u) == want else 0.0
             total += s
-            if s < 1.0 and len(failures) < 200:
-                failures.append({"unit": f"{case_id}/{u}"})
+            if s < 1.0:
+                _note(failures, {"unit": f"{case_id}/{u}"})
     return (total, den), failures
 
 
@@ -146,7 +204,9 @@ def p2_unit(truth, conn_rec, uploads):
     every earlier one, no later than the session had got to, never before the client's latest
     (re)connection nor before an acknowledged upload, with no checksum or protocol fault, and the
     final state is right; 0.4 when only the final state is right."""
-    T = {int(p): set(keys) for p, keys in truth.items()}
+    T = {}
+    for p, key in truth.items():
+        T.setdefault(int(p), set()).add(key)
     if not T or not isinstance(conn_rec, dict):
         return 0.0, "no states"
     final_pos = max(T)
@@ -190,16 +250,20 @@ def score_p2(gold_p2, cand_recs):
             if not isinstance(rec, dict) or "conns" not in rec:
                 s, why = (
                     0.0,
-                    (rec or {}).get("error") if isinstance(rec, dict) else "no session",
+                    rec.get("error") if isinstance(rec, dict) else "no session",
                 )
             else:
-                crec = dict(rec["conns"].get(conn) or {})
-                crec["barrier_states"] = (rec.get("truth") or {}).get(conn) or []
-                ups = [u for u in rec.get("uploads") or [] if u.get("conn") == conn]
-                s, why = p2_unit(truth, crec, ups)
+                try:
+                    crec = dict(rec["conns"].get(conn) or {})
+                    crec["barrier_states"] = (rec.get("truth") or {}).get(conn) or []
+                    ups = [u for u in rec.get("uploads") or [] if u.get("conn") == conn]
+                    s, why = p2_unit(truth, crec, ups)
+                except Exception as e:  # noqa: BLE001 - a client that cannot be read scores 0
+                    s, why = 0.0, "unreadable: " + type(e).__name__
             total += s
-            if s < 1.0 and len(failures) < 200:
-                failures.append(
+            if s < 1.0:
+                _note(
+                    failures,
                     {
                         "unit": f"{case_id}/{conn}",
                         "score": s,
@@ -207,20 +271,25 @@ def score_p2(gold_p2, cand_recs):
                         "session_error": rec.get("error")
                         if isinstance(rec, dict)
                         else None,
-                    }
+                    },
                 )
     return (total, den), failures
 
 
 def score_p5(res, limits):
+    """Two targets: every user's whole share held within the initial limit; and the commit lag's
+    95th percentile within its limit with the service's memory within its limit throughout."""
+    res = res if isinstance(res, dict) else {}
     initial_ok = (
         res.get("initial_s") is not None and res["initial_s"] <= limits["initial_s"]
     )
     lag = res.get("lag_p95_s")
+    rss = res.get("rss_max") or 0
     lag_ok = (
-        lag is not None
+        initial_ok
+        and lag is not None
         and lag <= limits["lag_p95_s"]
-        and 0 < res.get("rss_max", 0) <= limits["rss_bytes"]
+        and 0 < rss <= limits["rss_bytes"]
     )
     return (float(initial_ok) + float(lag_ok), 2), [
         {"initial_ok": initial_ok, "lag_ok": lag_ok, **res}

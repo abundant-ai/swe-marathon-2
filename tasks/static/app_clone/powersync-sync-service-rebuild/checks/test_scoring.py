@@ -217,7 +217,7 @@ def main():
         )
     )
     entry = {
-        "units": {u: [t] for u, t in tw.items()},
+        "units": dict(tw),
         "profile": gold.dump_profile(tprof),
     }
     part, _ = score.score_labelled("p3", {"s": entry}, {"s": off})
@@ -227,27 +227,37 @@ def main():
     g = {
         "errors": [["fatal", 10, 20, "Unknown column"], ["warning", 30, 35, "Odd"]],
         "tables": [],
+        "free": [False, False],
     }
-    results.append(check("p1a: exact", score.p1a_unit(g, g, False) == 1.0))
+    results.append(check("p1a: exact", score.p1a_unit(g, g) == 1.0))
     near = {
         "errors": [["fatal", 10, 21, "Unknown column"], ["warning", 30, 35, "Odd"]],
         "tables": [],
     }
+    results.append(check("p1a: wrong end, no anchor", score.p1a_unit(g, near) == 0.0))
+    gfree = dict(g, free=[True, False])
     results.append(
-        check("p1a: wrong end, no anchor", score.p1a_unit(g, near, False) == 0.0)
+        check(
+            "p1a: a free diagnostic ignores its end", score.p1a_unit(gfree, near) == 1.0
+        )
     )
     results.append(
-        check("p1a: parse class ignores the end", score.p1a_unit(g, near, True) == 1.0)
+        check(
+            "p1b: free diagnostics are not counted",
+            score.p1b_denominator(gfree) == 1 and score.p1b_matches(gfree, near) == 1,
+        )
     )
     extra = {"errors": g["errors"] + [["warning", 1, 2, "x"]], "tables": []}
     results.append(
-        check("p1a: anchored but not exact", score.p1a_unit(g, extra, False) == 0.25)
+        check("p1a: anchored but not exact", score.p1a_unit(g, extra) == 0.25)
     )
-    valid = {"errors": [], "tables": [["public", "t", None, ["id"], True, False, []]]}
-    results.append(
-        check("p1a: valid with tables", score.p1a_unit(valid, valid, False) == 1.0)
-    )
-    results.append(check("p1a: verdict wrong", score.p1a_unit(g, valid, False) == 0.0))
+    valid = {
+        "errors": [],
+        "tables": [["public", "t", None, ["id"], True, False, []]],
+        "free": [],
+    }
+    results.append(check("p1a: valid with tables", score.p1a_unit(valid, valid) == 1.0))
+    results.append(check("p1a: verdict wrong", score.p1a_unit(g, valid) == 0.0))
     reworded = {
         "errors": [["fatal", 10, 20, "unknown column"], ["warning", 30, 35, "Odd"]],
         "tables": [],
@@ -255,11 +265,38 @@ def main():
     results.append(
         check("p1b: wording counts per diagnostic", score.p1b_matches(g, reworded) == 1)
     )
+    table_level = {
+        "errors": [
+            ["warning", None, None, "Table x not found"],
+            ["fatal", 3, 9, "Bad"],
+        ],
+        "tables": [],
+        "free": [False, True],
+    }
+    odd = {
+        "errors": [["fatal", 3, None, "x"], ["warning", None, None, "y"]],
+        "tables": [],
+    }
+    odder = {"errors": odd["errors"] + [["warning", None, None, "z"]], "tables": []}
+    results.append(
+        check(
+            "p1a: diagnostics without a location compare without fault",
+            score.p1a_unit(table_level, odd) == 1.0
+            and score.p1a_unit(table_level, odder) == 0.25
+            and score.p1a_unit(table_level, table_level) == 1.0,
+        )
+    )
+    parts, _ = score.score_p1({"d": g}, {"d": {"errors": "not a list"}})
+    results.append(
+        check(
+            "p1: an unreadable answer scores 0 without fault", parts["p1a"] == (0.0, 1)
+        )
+    )
     resp = {
         "errors": [
             {
                 "level": "fatal",
-                "message": "Á  b",
+                "message": "\u00c1  b",
                 "location": {"start_offset": 1, "end_offset": 3},
                 "ts": "x",
             }
@@ -268,12 +305,32 @@ def main():
     results.append(
         check(
             "validate canon: NFC and whitespace",
-            canon.canon_validate(resp)["errors"] == [["fatal", 1, 3, "Á b"]],
+            canon.canon_validate(resp)["errors"] == [["fatal", 1, 3, "\u00c1 b"]],
+        )
+    )
+    results.append(
+        check(
+            "parse class: library wording is free, compiler wording is not",
+            gold.free_flags(
+                [
+                    [
+                        "fatal",
+                        1,
+                        2,
+                        "Nested mappings are not allowed in compact mappings",
+                    ],
+                    ["fatal", 5, 9, "Unexpected scalar at node end"],
+                    ["fatal", 7, 8, "Sync streams can only select from actual tables"],
+                    ["fatal", 9, 9, "Strange token 'x' near 4"],
+                ],
+                {gold.message_shape("Strange token 'y' near 12")},
+            )
+            == [True, True, False, True],
         )
     )
 
     # Client consistency.
-    T = {"0": ["A"], "2": ["B"], "5": ["C"]}
+    T = {"0": "A", "2": "B", "5": "C"}
     crec = {
         "snapshots": [[1, None, "A", 3], [3, None, "B", 9], [6, None, "C", 12]],
         "barrier_states": [[5, "C"]],
@@ -301,6 +358,64 @@ def main():
     crec5 = dict(crec, barrier_states=[[5, "B"]])
     results.append(
         check("p2: final state wrong", score.p2_unit(T, crec5, [])[0] == 0.0)
+    )
+
+    # Self-consistent checksums of REMOVE, MOVE and CLEAR of any value are accepted.
+    v = witness.Witness()
+    ops = [put(1, "t", "a", {"id": "a"}), put(2, "t", "b", {"id": "b"})]
+    variant = [
+        {
+            "op_id": "3",
+            "op": "REMOVE",
+            "object_type": "t",
+            "object_id": "a",
+            "subkey": "s-a",
+            "checksum": 991,
+        },
+        {"op_id": "4", "op": "MOVE", "checksum": 4000000000},
+    ]
+    total = (ck(ops) + 991 + 4000000000) & 0xFFFFFFFF
+    v.feed(
+        {
+            "checkpoint": {
+                "last_op_id": "4",
+                "buckets": [
+                    {"bucket": "x", "checksum": total, "count": 4, "priority": 3}
+                ],
+            }
+        },
+        0,
+    )
+    v.feed({"data": {"bucket": "x", "data": ops + variant}}, 0)
+    v.feed({"checkpoint_complete": {"last_op_id": "4"}}, 0)
+    results.append(
+        check(
+            "witness: variant REMOVE and MOVE checksums, self-consistent, are accepted",
+            not v.failures and [r[1] for r in v.rows()] == ["b"],
+        )
+    )
+    results.append(
+        check(
+            "witness: hostile row data does not raise",
+            witness.canon_json("[" * 100000 + "]" * 100000).startswith("!"),
+        )
+    )
+
+    # Scale targets.
+    lim = {"initial_s": 600.0, "lag_p95_s": 5.0, "rss_bytes": 2 << 30}
+    good = {"initial_s": 100.0, "lag_p95_s": 1.0, "rss_max": 1 << 30}
+    results.append(check("p5: both targets", score.score_p5(good, lim)[0] == (2.0, 2)))
+    results.append(
+        check(
+            "p5: lag needs the initial load",
+            score.score_p5(dict(good, initial_s=None), lim)[0] == (0.0, 2),
+        )
+    )
+    results.append(
+        check(
+            "p5: memory over the limit",
+            score.score_p5(dict(good, rss_max=3 << 30), lim)[0] == (1.0, 2),
+        )
     )
 
     # Weights.

@@ -42,6 +42,11 @@ datestyle = 'iso, mdy'
 lc_messages = 'C'
 """
 
+
+class SqlRefused(Exception):
+    """Postgres refused the SQL a case or a lab user supplied (its schema or its rows)."""
+
+
 HBA = """
 local all all trust
 host all {role} 127.0.0.1/32 scram-sha-256
@@ -233,6 +238,8 @@ class Cluster:
         try:
             w.run([schema_sql] if schema_sql.strip() else [], commit=True)
             w.run([seed_sql] if seed_sql.strip() else [], commit=True)
+        except psycopg2.Error as e:
+            raise SqlRefused(str(e).strip()[:2000]) from None
         finally:
             w.close()
         conn = self.admin(db)
