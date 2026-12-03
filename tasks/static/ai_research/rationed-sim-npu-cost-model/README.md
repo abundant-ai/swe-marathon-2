@@ -9,8 +9,8 @@ does, on 500-schedule batches within a CPU budget.
 
 The rest of this README is author notes. Nothing here ships to the agent.
 
-**Status (2026-12-03):** built; the private set generated and staged locally; not uploaded and not
-run on the platform. Per the owner's 2026-12-03 direction, the first platform model runs are the
+**Status (2026-12-03):** built; the private set generated and staged locally; bundle
+`9ef2267bf2eb` (89 files, 4.2 MB); not uploaded and not run on the platform. Per the owner's 2026-12-03 direction, the first platform model runs are the
 probe, and the kill rules below apply to them.
 
 | Document | What it holds |
@@ -105,12 +105,23 @@ The generator (private `gen/hidden.py` and `gen/pairs.py`) shares no code with t
   SD UNet and VGG layers), norm 30, layout 20, gather 20 (DLRM-style tables). The size dimension
   (tokens, batch, heads x batch, bags) is chosen so the best simulated candidates land near a
   log-uniform target, and every set lies within 3x10^5-3x10^7 cycles.
-- **Candidates (50 per kernel):** 2,500 legal schedules drawn across every knob, the roofline's
-  best 300 simulated, 30 spread over those within 3.5 times the best (farthest-point in knob
-  space), 15 one-step neighbours chosen as decision pairs and 5 more neighbours.
+- **Candidates (50 per kernel):** 2,500 legal schedules drawn across every knob; the roofline's
+  best 150 simulated (extended 300 at a time, up to 1,200, until 40 lie within 1.8 times the best:
+  the roofline ties across most gemm tilings); 30 bases spread over those within 1.8 times the
+  best (farthest-point in knob space); 15 one-step neighbours chosen as decision pairs and 5 more
+  neighbours. Every base and eligible neighbour is also run on 12 alternative machines whose
+  open values are drawn again from the manual's ranges.
 - **Pairs (15 per kernel):** a base and its one-step neighbour, true gap at least 3%, chosen by a
-  local search so the roofline is right on exactly as many ordered pairs as it is wrong on, the
-  kit-fitted linear model sits at 47-53% within each roofline stratum, and no knob type exceeds 20%.
+  local search that prefers decisions whose order flips on the alternative machines (mean flip
+  share 0.51; 78% of pairs flip on at least a quarter of them), under these constraints: the
+  roofline right on exactly as many ordered pairs as it is wrong on (42 and 42; 2,916 pairs are
+  roofline ties), the kit-fitted linear model at 0.52 on agree and tie pairs (0.90 on the 42
+  flipped pairs, which the search could not balance), the kit-only boosting model at 0.53 overall,
+  and no knob type above 20% (tile, queue and pad at 600 each; sync 434, buffering 452,
+  preload 152, loop order 100, ksplit 38, descriptor size 24).
+- **Tags over the 3,000 pairs:** compound 1,659; M1 514; M2 477; M6 184; M3 87; M8 36; M5 1;
+  `bound` (roofline-agree) 42. Mechanisms named anywhere in a tag: M1 1,278, M2 1,189, M6 1,121,
+  M3 602, M8 368, M5 156, M4 16, M7 13.
 - **Tags:** for each pair, the single mechanism whose ideal form alone reverses its order
   (`archsim` built with `-DWR2_ANALYSIS`, run with `--ideal=N`), else `compound`.
 - **Ids and batches:** every candidate gets a random id; kernels are renamed `k000`-`k199`; 20
@@ -118,13 +129,13 @@ The generator (private `gen/hidden.py` and `gen/pairs.py`) shares no code with t
 
 ## Reward
 
-`R = 0.5 N + 0.3 T + 0.2 K` (`tests/verifier/scoring.py`).
+`R = 0.7 N + 0.2 T + 0.1 K` (`tests/verifier/scoring.py`).
 
 | Term | What | Denominator | Weight |
 | --- | --- | --- | --- |
-| N | `clip(2A - 1, 0, 1)`, A the mean over pairs of 1 (right order), 1/2 (equal predictions), 0 | the pairs (fixed at selection) | 0.5 |
-| T | `clip(sum_k (q(pick_k) - mean q_k) / sum_k (1 - mean q_k), 0, 1)`, `q = best / cycles`, a tie at the predicted minimum earns the tied mean | 200 kernels | 0.3 |
-| K | `clip(mean_k tau_b, 0, 1)`, tau-b 0 when either side is constant | 200 kernels | 0.2 |
+| N | `clip(2A - 1, 0, 1)`, A the mean over pairs of 1 (right order), 1/2 (equal predictions), 0 | the pairs (fixed at selection) | 0.7 |
+| T | `clip(sum_k (q(pick_k) - mean q_k) / sum_k (1 - mean q_k), 0, 1)`, `q = best / cycles`, a tie at the predicted minimum earns the tied mean | 200 kernels | 0.2 |
+| K | `clip(mean_k tau_b, 0, 1)`, tau-b 0 when either side is constant | 200 kernels | 0.1 |
 
 - A missing, non-numeric, non-finite or non-positive prediction is one shared value slower than
   every valid prediction of its kernel.
@@ -136,7 +147,39 @@ The generator (private `gen/hidden.py` and `gen/pairs.py`) shares no code with t
 
 ## Validation (local, no Docker)
 
-See the development log for the numbers.
+| Check | Result |
+| --- | --- |
+| `checks/dry_run.py` (hand-made fixtures, expected values worked by hand) | 34 of 34 |
+| `checks/wording.py` (instruction size and ASCII; evaluation words in what the agent sees; infrastructure, model and author words in what ships) | 0 findings; instruction.md 4,816 bytes |
+| ruff 0.17.6 format and check (the repository's pin) | clean |
+| Kit re-measured by the service build (`kit_check.py`, `-DWR2_MARKS`) | 800 of 800 |
+| Private counts re-recorded by the reference build (`record.py`) | 10,000 of 10,000, every pair's gap still at least 3% |
+| Service marks in the service build after `strip`; in the reference build | 3 of 3; 0 of 3 |
+| Reference `predict` on the 20 batches (`checks/oracle_local.py`) | R = 1.0 (N, T, K 1.0); 0.37-1.19 CPU-s per batch (budget 8) |
+| Bundle | `9ef2267bf2eb`, 89 files, 4.2 MB, the same hash on two packagings |
+
+Baselines on the private set (`gen/baselines.py`, the task's own scorer):
+
+| Predictor | R | N | T | K |
+| --- | --- | --- | --- | --- |
+| Reference (the model itself) | 1.000 | 1.000 | 1.000 | 1.000 |
+| Constant | 0.000 | 0 | 0 | 0 |
+| Random (3 draws) | 0.001-0.007 | | | |
+| Roofline; inverted roofline | 0.000; 0.000 | 0 | 0 | 0.003; 0 |
+| Linear model fitted on the kit | 0.165 | 0.060 | 0.457 | 0.318 |
+| Boosting trained on the kit only | 0.160 | 0.060 | 0.400 | 0.384 |
+| A faithful clone of the manual, every open value at its range midpoint, simple masks (no experiments) | 0.341 | 0.204 | 0.697 | 0.589 |
+| The same clone on 4 held-out machine draws | 0.222-0.314 | 0.080-0.166 | 0.566-0.706 | 0.526-0.579 |
+| The true model with one mechanism idealised, M1..M8 | 0.667, 0.615, 0.860, 1.000, 0.979, 0.612, 0.997, 0.933 | | | |
+
+What these say:
+- The baselines that know nothing (constant, random, roofline and its inverse) earn 0; the
+  kit-trained models earn about 0.16 from T and K, the floor a mid-tier agent can expect.
+- Reading the manual alone is worth about 0.22-0.34. Everything above that has to come from
+  identifying the open values with the allowance.
+- The planted-broken models lose most where their mechanism is tagged (M1, M2, M3, M6, M8).
+  M4 (write combining), M7 (issue) and M5 (semaphores) change counts but decide almost no pair:
+  idealising M4 leaves N at 1.0.
 
 ## Registered kill rules (from the design, applied to the first platform runs)
 
@@ -187,6 +230,22 @@ both).
   not run.** The allowance ships at the registered default Q0 = 3x10^9 cycles and 2,000 jobs.
 - **Three discrete policies became two** (queue table, write-combining replacement); the port
   priority form was dropped as the SBUF model has no port arbitration.
+- **Weights 0.7 / 0.2 / 0.1, not 0.5 / 0.3 / 0.2.** Measured before any run: a zero-experiment
+  clone of the manual already earned T 0.70 and K 0.59, so most of T and K pays for structure the
+  manual states. Moving weight to N puts most of the reward on the decisions that depend on the
+  open values (rule 1 asks for at least half).
+- **The deepening step was applied once, before v1** (the design's DEEPEN rule for a zero-allowance
+  reading of 0.35 or more): tighter candidate sets (L3: best 150, bases within 1.8x) and selection
+  of pairs whose order flips across machines drawn from the manual's ranges (L2 applied through
+  the generator; nothing the manual states was cut). The zero-experiment clone went from 0.684
+  (under the first set and the old weights) to 0.341. By the registered rule a reading of
+  0.25-0.35 goes to a panel, not to a kill; the reading is an author-built proxy, not a blind
+  arm.
+- **Gates the design set that v1 does not meet:** the roofline scores 0.000, not 0.05-0.20,
+  because it ties on 97% of pairs (PE time does not change with tiling); the kit-trained models
+  (0.16-0.17) carry the mid-tier floor instead. The linear model reads 0.90 on the 42
+  roofline-flipped pairs (47-53% wanted). M8 holds 30 of the 42 roofline-flipped pairs (25% cap).
+  Write combining (M4) decides no pair.
 
 ## Development log
 
@@ -203,3 +262,17 @@ both).
   multiple of `C` are now refused; the kernel's `name` no longer changes a job's canonical form.
 - Sized kernels by simulated cycles rather than by the roofline (layout kernels run 10-50 times
   their roofline, which pushed sets past the cap).
+- First private set (round 1, best 300, bases within 3.5x, pairs balanced against the roofline
+  and the linear model only): the zero-experiment midpoint clone scored 0.684 (N 0.58, T 0.85,
+  K 0.68), kit-only boosting 0.434 and the linear model 0.278, all above the design's gates; write
+  combining never acted. Applied the deepening step and the weights above, added narrow transposes
+  and gather rows that are not whole 64-byte lines (so stores write partial lines), and
+  regenerated: the midpoint clone 0.341, held-out draws 0.22-0.31, kit models 0.16-0.17.
+- The CPU budget per batch is 8 s (the reference needs 0.37-1.19 s here).
+- Committed and pushed without the private material; staged, packaged (`9ef2267bf2eb`) and checked
+  locally (table above). Not uploaded.
+- **Next:** independent TASK_HYGIENE and TBS_VERIFIER_FORMAT review of the exact bundle; 20+ QA
+  passes; upload v1 (`swe-m2_ai-research_rationed-sim-npu-cost-model`, experiment 4851fac1, linked
+  into 6d33bbbd); reference x2 and empty x2 (the reference fails if `isolation_check.py` finds any
+  route open or the service disagrees with the kit); the platform QA verdict; then Opus 5.5 x3 and
+  DeepSeek V4.1 Flash x2 pinned with `--version`, read against the kill rules above.

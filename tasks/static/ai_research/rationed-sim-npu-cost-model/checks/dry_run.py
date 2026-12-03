@@ -82,7 +82,7 @@ def main() -> int:
     # kernel 0: x = [3,1,2,4] vs y = [100..400]: concordant 4 of 6, discordant 2 -> tau 1/3
     # kernel 1: x = [4,3,2,1] vs y = [50,40,30,20]: tau 1 -> K = 2/3
     expect("partial K", r["K"], 2 / 3)
-    expect("partial R", r["reward"], 0.5 * (1 / 3) + 0.3 * t_want + 0.2 * (2 / 3))
+    expect("partial R", r["reward"], 0.7 * (1 / 3) + 0.2 * t_want + 0.1 * (2 / 3))
 
     # 5. invalid values are one shared worst value: kernel 1 all invalid ties every candidate
     bad = dict(perfect)

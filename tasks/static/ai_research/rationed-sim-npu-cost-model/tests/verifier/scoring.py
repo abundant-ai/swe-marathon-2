@@ -1,6 +1,6 @@
 """Reward from predicted and true cycle counts.
 
-R = 0.5 N + 0.3 T + 0.2 K, every term in [0, 1], with fixed denominators:
+R = 0.7 N + 0.2 T + 0.1 K, every term in [0, 1], with fixed denominators:
 - N, decisions between two schedules of one kernel one setting apart: per pair 1 when the
   predicted order matches the true order, 1/2 when the two predictions are equal, 0 otherwise;
   A is the mean over all pairs and N = clip(2A - 1, 0, 1).
@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import math
 
-WEIGHTS = {"N": 0.5, "T": 0.3, "K": 0.2}
+WEIGHTS = {"N": 0.7, "T": 0.2, "K": 0.1}
 
 
 def valid(v) -> bool:
@@ -107,7 +107,7 @@ def score(sets: list[dict], pairs: list[dict], pred: dict) -> dict:
         f["tau"].append(tau)
     T = min(1.0, max(0.0, gain / room)) if room > 0 else 0.0
     K = min(1.0, max(0.0, sum(taus) / len(taus)))
-    R = WEIGHTS["N"] * N + WEIGHTS["T"] * T + WEIGHTS["K"] * K
+    R = round(WEIGHTS["N"] * N + WEIGHTS["T"] * T + WEIGHTS["K"] * K, 9)
     return {
         "reward": R,
         "N": N,

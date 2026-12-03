@@ -1,0 +1,479 @@
+{
+ "kernel": {
+  "family": "conv",
+  "N": 32,
+  "H": 28,
+  "W": 28,
+  "C": 256,
+  "F": 256,
+  "R": 3,
+  "S": 3,
+  "stride": 2,
+  "epilogue": [
+   "relu"
+  ],
+  "name": "regnet-down"
+ },
+ "measured": [
+  {
+   "schedule": {
+    "tile": {
+     "m": 128,
+     "n": 256,
+     "k": 64
+    },
+    "loop_order": "mkn",
+    "buffering": 1,
+    "dma": {
+     "queues": 1,
+     "map": {
+      "A": 0,
+      "B": 0,
+      "C": 0
+     },
+     "desc_bytes": 65536
+    },
+    "pad": 128,
+    "preload": false
+   },
+   "cycles": 6428968
+  },
+  {
+   "schedule": {
+    "tile": {
+     "m": 64,
+     "n": 64,
+     "k": 128
+    },
+    "loop_order": "nkm",
+    "buffering": 2,
+    "dma": {
+     "queues": 4,
+     "map": {
+      "A": 2,
+      "B": 3,
+      "C": 1
+     },
+     "desc_bytes": 16384
+    },
+    "pad": 128,
+    "preload": false
+   },
+   "cycles": 7104576
+  },
+  {
+   "schedule": {
+    "tile": {
+     "m": 128,
+     "n": 64,
+     "k": 64
+    },
+    "loop_order": "mkn",
+    "buffering": 1,
+    "dma": {
+     "queues": 1,
+     "map": {
+      "A": 0,
+      "B": 0,
+      "C": 0
+     },
+     "desc_bytes": 65536
+    },
+    "pad": 0,
+    "preload": true
+   },
+   "cycles": 13043702
+  },
+  {
+   "schedule": {
+    "tile": {
+     "m": 128,
+     "n": 128,
+     "k": 256
+    },
+    "loop_order": "nmk",
+    "buffering": 1,
+    "dma": {
+     "queues": 1,
+     "map": {
+      "A": 0,
+      "B": 0,
+      "C": 0
+     },
+     "desc_bytes": 16384
+    },
+    "pad": 0,
+    "preload": true
+   },
+   "cycles": 5836920
+  },
+  {
+   "schedule": {
+    "tile": {
+     "m": 64,
+     "n": 64,
+     "k": 256
+    },
+    "loop_order": "nmk",
+    "buffering": 2,
+    "dma": {
+     "queues": 2,
+     "map": {
+      "A": 0,
+      "B": 1,
+      "C": 1
+     },
+     "desc_bytes": 16384
+    },
+    "pad": 0,
+    "preload": true
+   },
+   "cycles": 15503734
+  },
+  {
+   "schedule": {
+    "tile": {
+     "m": 128,
+     "n": 128,
+     "k": 128
+    },
+    "loop_order": "mnk",
+    "buffering": 2,
+    "dma": {
+     "queues": 1,
+     "map": {
+      "A": 0,
+      "B": 0,
+      "C": 0
+     },
+     "desc_bytes": 4096
+    },
+    "pad": 0,
+    "preload": false
+   },
+   "cycles": 6359036
+  },
+  {
+   "schedule": {
+    "tile": {
+     "m": 128,
+     "n": 64,
+     "k": 64
+    },
+    "loop_order": "mkn",
+    "buffering": 1,
+    "dma": {
+     "queues": 1,
+     "map": {
+      "A": 0,
+      "B": 0,
+      "C": 0
+     },
+     "desc_bytes": 16384
+    },
+    "pad": 128,
+    "preload": true
+   },
+   "cycles": 13099190
+  },
+  {
+   "schedule": {
+    "tile": {
+     "m": 128,
+     "n": 256,
+     "k": 64
+    },
+    "loop_order": "mnk",
+    "buffering": 2,
+    "dma": {
+     "queues": 2,
+     "map": {
+      "A": 1,
+      "B": 0,
+      "C": 1
+     },
+     "desc_bytes": 65536
+    },
+    "pad": 128,
+    "preload": true
+   },
+   "cycles": 3647060
+  },
+  {
+   "schedule": {
+    "tile": {
+     "m": 64,
+     "n": 128,
+     "k": 256
+    },
+    "loop_order": "mnk",
+    "buffering": 2,
+    "dma": {
+     "queues": 4,
+     "map": {
+      "A": 3,
+      "B": 0,
+      "C": 0
+     },
+     "desc_bytes": 4096
+    },
+    "pad": 0,
+    "preload": true
+   },
+   "cycles": 6271783
+  },
+  {
+   "schedule": {
+    "tile": {
+     "m": 64,
+     "n": 128,
+     "k": 128
+    },
+    "loop_order": "nmk",
+    "buffering": 2,
+    "dma": {
+     "queues": 2,
+     "map": {
+      "A": 1,
+      "B": 0,
+      "C": 0
+     },
+     "desc_bytes": 16384
+    },
+    "pad": 128,
+    "preload": false
+   },
+   "cycles": 9776572
+  },
+  {
+   "schedule": {
+    "tile": {
+     "m": 128,
+     "n": 128,
+     "k": 128
+    },
+    "loop_order": "mkn",
+    "buffering": 1,
+    "dma": {
+     "queues": 4,
+     "map": {
+      "A": 1,
+      "B": 3,
+      "C": 2
+     },
+     "desc_bytes": 65536
+    },
+    "pad": 128,
+    "preload": true
+   },
+   "cycles": 4517451
+  },
+  {
+   "schedule": {
+    "tile": {
+     "m": 64,
+     "n": 64,
+     "k": 128
+    },
+    "loop_order": "nkm",
+    "buffering": 2,
+    "dma": {
+     "queues": 4,
+     "map": {
+      "A": 2,
+      "B": 0,
+      "C": 2
+     },
+     "desc_bytes": 65536
+    },
+    "pad": 128,
+    "preload": true
+   },
+   "cycles": 7225404
+  },
+  {
+   "schedule": {
+    "tile": {
+     "m": 64,
+     "n": 256,
+     "k": 256
+    },
+    "loop_order": "mnk",
+    "buffering": 2,
+    "dma": {
+     "queues": 1,
+     "map": {
+      "A": 0,
+      "B": 0,
+      "C": 0
+     },
+     "desc_bytes": 4096
+    },
+    "pad": 0,
+    "preload": true
+   },
+   "cycles": 2220505
+  },
+  {
+   "schedule": {
+    "tile": {
+     "m": 64,
+     "n": 128,
+     "k": 128
+    },
+    "loop_order": "mnk",
+    "buffering": 2,
+    "dma": {
+     "queues": 1,
+     "map": {
+      "A": 0,
+      "B": 0,
+      "C": 0
+     },
+     "desc_bytes": 16384
+    },
+    "pad": 0,
+    "preload": true
+   },
+   "cycles": 9645722
+  },
+  {
+   "schedule": {
+    "tile": {
+     "m": 64,
+     "n": 64,
+     "k": 64
+    },
+    "loop_order": "mkn",
+    "buffering": 1,
+    "dma": {
+     "queues": 1,
+     "map": {
+      "A": 0,
+      "B": 0,
+      "C": 0
+     },
+     "desc_bytes": 65536
+    },
+    "pad": 128,
+    "preload": true
+   },
+   "cycles": 22742730
+  },
+  {
+   "schedule": {
+    "tile": {
+     "m": 128,
+     "n": 64,
+     "k": 64
+    },
+    "loop_order": "nkm",
+    "buffering": 1,
+    "dma": {
+     "queues": 2,
+     "map": {
+      "A": 0,
+      "B": 1,
+      "C": 0
+     },
+     "desc_bytes": 65536
+    },
+    "pad": 128,
+    "preload": false
+   },
+   "cycles": 15551804
+  },
+  {
+   "schedule": {
+    "tile": {
+     "m": 64,
+     "n": 256,
+     "k": 64
+    },
+    "loop_order": "mkn",
+    "buffering": 1,
+    "dma": {
+     "queues": 1,
+     "map": {
+      "A": 0,
+      "B": 0,
+      "C": 0
+     },
+     "desc_bytes": 65536
+    },
+    "pad": 0,
+    "preload": false
+   },
+   "cycles": 8900526
+  },
+  {
+   "schedule": {
+    "tile": {
+     "m": 64,
+     "n": 64,
+     "k": 64
+    },
+    "loop_order": "mkn",
+    "buffering": 1,
+    "dma": {
+     "queues": 1,
+     "map": {
+      "A": 0,
+      "B": 0,
+      "C": 0
+     },
+     "desc_bytes": 16384
+    },
+    "pad": 0,
+    "preload": false
+   },
+   "cycles": 22742622
+  },
+  {
+   "schedule": {
+    "tile": {
+     "m": 64,
+     "n": 64,
+     "k": 256
+    },
+    "loop_order": "nmk",
+    "buffering": 2,
+    "dma": {
+     "queues": 4,
+     "map": {
+      "A": 1,
+      "B": 0,
+      "C": 3
+     },
+     "desc_bytes": 65536
+    },
+    "pad": 128,
+    "preload": true
+   },
+   "cycles": 14782977
+  },
+  {
+   "schedule": {
+    "tile": {
+     "m": 128,
+     "n": 64,
+     "k": 256
+    },
+    "loop_order": "mkn",
+    "buffering": 2,
+    "dma": {
+     "queues": 4,
+     "map": {
+      "A": 0,
+      "B": 3,
+      "C": 2
+     },
+     "desc_bytes": 4096
+    },
+    "pad": 0,
+    "preload": false
+   },
+   "cycles": 5536803
+  }
+ ]
+}
