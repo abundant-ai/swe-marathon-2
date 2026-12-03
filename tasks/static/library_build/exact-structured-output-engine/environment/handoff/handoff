@@ -1,0 +1,118 @@
+#!/usr/bin/python3 -I
+"""Prepare /app/engine to be copied to the build machine, as root, once the session has ended.
+
+1. Stop every process of the session user, so nothing changes the tree while it is copied.
+2. Keep only what a source tree holds: regular files and folders. Links, pipes, sockets and devices
+   are removed, as are Rust `target/` and Python `__pycache__` folders (the build machine rebuilds
+   with build.sh), names that are not UTF-8, and entries nested more than 32 folders deep.
+3. A tree of more than 50,000 files or 1 GiB is not handed over: it is emptied.
+4. Write the manifest of the files handed over (path -> [size, sha256]) to OUT/manifest.json, so
+   the build machine can tell a complete copy from a damaged one.
+"""
+
+import hashlib
+import json
+import os
+import shutil
+import stat
+import subprocess
+import time
+
+TREE = "/app/engine"
+OUT = "/var/lib/ssm-handoff/out"
+USER = "dev"
+DROP_DIRS = {"target", "__pycache__"}
+MAX_FILES = 50000
+MAX_BYTES = 1 << 30
+MAX_DEPTH = 32
+
+
+def stop_user():
+    for _ in range(20):
+        r = subprocess.run(["/usr/bin/pkill", "-KILL", "-u", USER], capture_output=True)
+        if r.returncode == 1:
+            return
+        time.sleep(0.25)
+
+
+def remove(path):
+    st = os.lstat(path)
+    if stat.S_ISDIR(st.st_mode):
+        shutil.rmtree(path, ignore_errors=True)
+    else:
+        os.unlink(path)
+
+
+def clean():
+    removed = 0
+    files = {}
+    total = 0
+    stack = [(TREE, 0)]
+    while stack:
+        d, depth = stack.pop()
+        try:
+            names = os.listdir(os.fsencode(d))
+        except OSError:
+            continue
+        for raw in names:
+            p = os.path.join(os.fsencode(d), raw)
+            try:
+                name = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                remove(p)
+                removed += 1
+                continue
+            path = os.path.join(d, name)
+            st = os.lstat(path)
+            if stat.S_ISDIR(st.st_mode):
+                if name in DROP_DIRS or depth + 1 > MAX_DEPTH:
+                    remove(path)
+                    removed += 1
+                else:
+                    stack.append((path, depth + 1))
+            elif stat.S_ISREG(st.st_mode):
+                files[os.path.relpath(path, TREE)] = st.st_size
+                total += st.st_size
+            else:
+                remove(path)
+                removed += 1
+    return files, total, removed
+
+
+def digest(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def main():
+    os.makedirs(OUT, exist_ok=True)
+    os.chmod(os.path.dirname(OUT), 0o755)
+    os.chmod(OUT, 0o755)
+    stop_user()
+    record = {"tree": TREE}
+    if not os.path.isdir(TREE) or os.path.islink(TREE):
+        record["state"] = "no folder"
+        files = {}
+    else:
+        files, total, removed = clean()
+        record["removed"] = removed
+        if len(files) > MAX_FILES or total > MAX_BYTES:
+            record["state"] = "over the size limits: emptied"
+            for name in os.listdir(TREE):
+                remove(os.path.join(TREE, name))
+            files = {}
+        else:
+            record["state"] = "handed over"
+    manifest = {"files": {rel: [size, digest(os.path.join(TREE, rel))] for rel, size in sorted(files.items())},
+                "record": record}
+    tmp = os.path.join(OUT, "manifest.json.tmp")
+    with open(tmp, "w") as f:
+        json.dump(manifest, f)
+    os.replace(tmp, os.path.join(OUT, "manifest.json"))
+
+
+if __name__ == "__main__":
+    main()

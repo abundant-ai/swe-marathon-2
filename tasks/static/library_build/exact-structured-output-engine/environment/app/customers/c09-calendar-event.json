@@ -1,0 +1,30 @@
+{
+  "type": "object",
+  "required": ["title", "start"],
+  "properties": {
+    "title": {
+      "type": "string"
+    },
+    "start": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "end": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "attendees": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "format": "email"
+      }
+    },
+    "all_day": {
+      "type": "boolean"
+    }
+  },
+  "dependentRequired": {
+    "end": ["start"]
+  }
+}

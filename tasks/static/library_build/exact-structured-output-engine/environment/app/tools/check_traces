@@ -1,0 +1,148 @@
+#!/usr/bin/python3
+"""Replay the recorded customer traces against an engine and report where its answers differ.
+
+usage: check_traces [--engine /app/engine/bin/ssm] [--app /app] [TRACE.json ...]
+
+Each trace (/app/traces) names a customer schema (/app/customers), a vocabulary (/app/vocab), a whitespace
+mode, and a series of requests with the answers an exact engine gives: the compile answer, then for every
+mask its SHA-256 (over the raw mask bytes), the number of tokens allowed and, when there are few, the
+allowed or refused ids, and the `accepting` answer. Every trace runs in a fresh engine
+process. For the first difference in a trace, the tokens that differ are listed when the trace has them.
+"""
+
+import argparse
+import glob
+import hashlib
+import json
+import os
+import statistics
+import subprocess
+import sys
+import time
+
+APP = "/app"
+
+
+def show(vocab_bytes, ids):
+    out = []
+    for t in ids[:12]:
+        b = vocab_bytes.get(t)
+        out.append("%d %r" % (t, b) if b is not None else "%d (special)" % t)
+    more = " and %d more" % (len(ids) - 12) if len(ids) > 12 else ""
+    return ", ".join(out) + more
+
+
+def load_bytes(path):
+    out = {}
+    with open(path, encoding="ascii") as f:
+        for _ in range(4):
+            f.readline()
+        for line in f:
+            i, k, hx = line.rstrip("\n").split("\t")
+            if k == "t":
+                out[int(i)] = bytes.fromhex(hx)
+    return out
+
+
+def run(engine, path, cache):
+    tr = json.load(open(path))
+    vpath = os.path.join(APP, "vocab", tr["vocab"] + ".vocab")
+    p = subprocess.Popen([engine, "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+
+    def req(line):
+        p.stdin.write(line + "\n")
+        p.stdin.flush()
+        t0 = time.perf_counter()
+        ans = p.stdout.readline()
+        return ans.rstrip("\n"), time.perf_counter() - t0
+
+    times = []
+    try:
+        size = int(open(vpath).read(200).split("\n")[2].split()[1])
+        ans, _ = req("vocab " + vpath)
+        if ans != "ok %d" % size:
+            return False, "vocab answer %r" % ans, times
+        ans, _ = req("compile %s %s" % (tr["mode"], os.path.join(APP, "customers", tr["schema"])))
+        if ans.split(" ")[0] != tr["compile"]:
+            return False, "compile answered %r, expected %s" % (ans, tr["compile"]), times
+        nb = (size + 7) // 8
+        for i, st in enumerate(tr["steps"]):
+            if "advance" in st:
+                ans, _ = req("advance %d" % st["advance"])
+                if ans != "ok":
+                    return False, "step %d: advance %d answered %r" % (i, st["advance"], ans), times
+            elif "rollback" in st:
+                ans, _ = req("rollback %d" % st["rollback"])
+                if ans != "ok":
+                    return False, "step %d: rollback %d answered %r" % (i, st["rollback"], ans), times
+            else:
+                ans, dt = req("mask")
+                times.append(dt)
+                if not ans.startswith("mask ") or len(ans) != 5 + 2 * nb:
+                    return False, "step %d: mask answer malformed (%d characters)" % (i, len(ans)), times
+                raw = bytes.fromhex(ans[5:])
+                m = st["mask"]
+                if hashlib.sha256(raw).hexdigest() != m["sha256"]:
+                    mine = int.from_bytes(raw, "little")
+                    n = bin(mine).count("1")
+                    msg = "step %d: mask differs: you allow %d tokens, %d expected" % (i, n, m["allowed"])
+                    if vpath not in cache:
+                        cache[vpath] = load_bytes(vpath)
+                    vb = cache[vpath]
+                    if "ids" in m:
+                        want = set(m["ids"])
+                        got = {t for t in range(size) if mine >> t & 1}
+                        if got - want:
+                            msg += "\n    allowed but should not be: " + show(vb, sorted(got - want))
+                        if want - got:
+                            msg += "\n    refused but should be allowed: " + show(vb, sorted(want - got))
+                    elif "refused" in m:
+                        want = set(m["refused"])
+                        got = {t for t in range(size) if not mine >> t & 1}
+                        if got - want:
+                            msg += "\n    refused but should be allowed: " + show(vb, sorted(got - want))
+                        if want - got:
+                            msg += "\n    allowed but should not be: " + show(vb, sorted(want - got))
+                    return False, msg, times
+                ans, _ = req("accepting")
+                if (ans == "yes") != st["accepting"] or ans not in ("yes", "no"):
+                    return False, "step %d: accepting answered %r" % (i, ans), times
+        return True, "", times
+    finally:
+        try:
+            p.stdin.write("quit\n")
+            p.stdin.flush()
+        except OSError:
+            pass
+        try:
+            p.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            p.kill()
+
+
+def main():
+    global APP
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--engine", default=None)
+    ap.add_argument("--app", default=APP, help="the folder that holds customers/, traces/ and vocab/")
+    ap.add_argument("traces", nargs="*")
+    a = ap.parse_args()
+    APP = a.app
+    if a.engine is None:
+        a.engine = os.path.join(APP, "engine", "bin", "ssm")
+    paths = a.traces or sorted(glob.glob(os.path.join(APP, "traces", "*.json")))
+    ok = 0
+    cache = {}
+    all_times = []
+    for path in paths:
+        good, msg, times = run(a.engine, path, cache)
+        all_times.extend(times)
+        ok += good
+        print("%-40s %s" % (os.path.basename(path), "ok" if good else "DIFFERS: " + msg))
+    med = statistics.median(all_times) * 1000 if all_times else 0.0
+    print("%d of %d traces match; median mask time %.1f ms" % (ok, len(paths), med))
+    return 0 if ok == len(paths) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

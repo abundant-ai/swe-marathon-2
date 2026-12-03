@@ -1,0 +1,44 @@
+schema_version = "1.4"
+artifacts = ["/app/engine", "/var/lib/ssm-handoff/out"]
+
+[task]
+name = "abundant/swe-m2_ai-engineering_exact-structured-output-engine"
+description = "Build an exact JSON Schema structured-output engine for LLM serving: token masks over vocabularies of up to 262,144 tokens that allow exactly the tokens after which a response can still become a valid document, with compile verdicts, rollback and stated latency limits."
+authors = [{ name = "Neel Harsola", email = "work.neelharsola@gmail.com" }]
+
+[metadata]
+reward_type = "continuous"
+open_internet_justification = "No phase of the task has network access: the work, the later build of the engine and its runs have none. Only the two image builds fetch their pinned inputs: system packages and three published tokenizer files, each pinned by revision and sha256."
+
+[agent]
+timeout_sec = 34560
+network_mode = "no-network"
+user = "dev"
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 3600
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 9000
+user = "root"
+
+[[verifier.collect]]
+command = "/usr/local/lib/ssm-handoff/handoff"
+user = "root"
+timeout_sec = 600
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 3600
+cpus = 8
+memory_mb = 16384
+storage_mb = 20480
+gpus = 0
