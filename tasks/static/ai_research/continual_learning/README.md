@@ -529,3 +529,7 @@ task. Ran five searches on plasticity loss, analytic continual learning,
 exemplar-free class-incremental learning, budgeted online learning, and
 hypernetworks; added candidates T1 to T4. Nothing was run, and accuracy figures
 for current methods were not retrieved.
+
+### 2026-12-03 (fifth entry)
+
+The author chose T1. Its brief and design are in [evergreen](evergreen/README.md).
