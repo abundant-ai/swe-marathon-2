@@ -91,7 +91,7 @@ Highest unresolved severity: 🟢 LOW.
   graded answer of the first version's sessions. The documents settled every value, and the task was far too easy
   for its category, so the second version adds a measured difficulty step (below).
 
-### 2026-12-04
+### 2026-12-03, version 2
 
 Version 2: a difficulty step, every open review and platform finding, and the coverage gaps, in one version.
 
@@ -119,6 +119,12 @@ Version 2: a difficulty step, every open review and platform finding, and the co
   appended behind it; every HTTP method reaches the router, so an unlisted one gets `404 route.not.found`.
 - **Collect hook:** an outward link inside a folder the user made read-only is now copied (the folder is made
   writable for the change and its mode put back).
+- **Clean-room check of version 2:** a fresh session given only the brief, the two documents and the six examples
+  built a service (1,962 lines) and stopped on its own after 28 minutes; it matched 24,344 of the 24,359 units. The
+  15 it missed came from two rules the API reference left unsettled, now stated: a name made only of white space is
+  refused for every kind of name, and an unknown product switches off every application rule but the one on
+  `expectedDisbursementOn`. The documents settle everything else, and the difficulty step did not make the task
+  harder for that reader.
 - **Kept, with reasons:** `task.toml` `authors` follows the repository's accepted tasks; a tree without the collect
   hook's manifest stays an error rather than a score, because the hook runs as root after the work for every tree;
   the six examples stay as they were, with only the new default fields added to their answers.

@@ -24,6 +24,8 @@ requests, the checks made on them and the shape of every answer.
   of its kind in that tenant. A tenant's identifier is a string of 1 to 40 ASCII characters, each a letter `A`-`Z` or
   `a`-`z`, a digit `0`-`9` or an underscore.
 - A field shown as `null` in an answer is JSON `null`, never omitted.
+- A **name** (of a holiday, a charge, a product or a client) is a JSON string of 1 to 100 characters that is not made
+  only of white space; any other value is `field.invalid`.
 
 ## 2. Errors
 
@@ -101,7 +103,7 @@ the same date again is accepted. Answer: `200` as for `GET`.
 
 | Field | Type | Rule |
 |---|---|---|
-| `name` | text, required | 1 to 100 characters, not only spaces |
+| `name` | text, required | a name |
 | `fromDate` | date, required | first day of the holiday |
 | `toDate` | date, required | last day of the holiday |
 
@@ -120,7 +122,7 @@ A charge type that products and loans can use.
 
 | Field | Type | Rule |
 |---|---|---|
-| `name` | text, required | 1 to 100 characters |
+| `name` | text, required | a name |
 | `kind` | text, required | `FEE` or `PENALTY` |
 | `timing` | text, required | `SPECIFIED_DATE`, `INSTALLMENT` or `OVERDUE` |
 | `calculation` | text, required | `FLAT` or `PERCENT` |
@@ -142,7 +144,7 @@ digits, a percentage with four decimals), `graceDays` (integer, or `null` unless
 
 | Field | Type | Rule |
 |---|---|---|
-| `name` | text, required | |
+| `name` | text, required | a name |
 | `currency` | object, required | as for charges |
 | `minPrincipal` | decimal, required | |
 | `maxPrincipal` | decimal, required | |
@@ -196,7 +198,7 @@ decimals, `recalculationBasis` and `maxTranches` with their defaults when absent
 
 | Field | Type | Rule |
 |---|---|---|
-| `name` | text, required | |
+| `name` | text, required | a name |
 
 `201 {"id": 4, "name": "..."}`.
 
@@ -221,7 +223,9 @@ A loan's status is one of `SUBMITTED`, `APPROVED`, `ACTIVE`, `CLOSED`, `OVERPAID
 
 Value rules:
 - `clientId` unknown: `client.not.found`.
-- `productId` unknown: `product.not.found`. The product rules below then do not apply.
+- `productId` unknown: `product.not.found`. The rules below on `principal`, `numberOfRepayments`, `interestRate`,
+  `firstRepaymentOn` and `rateSteps` then do not apply, not even those that do not use the product; the rule on
+  `expectedDisbursementOn` still does.
 - `principal`: the common amount rules in the product's currency; outside the product's `minPrincipal` to
   `maxPrincipal` (inclusive): `loan.principal.out.of.range`.
 - `numberOfRepayments` outside `minRepayments` to `maxRepayments`, or not above `principalGrace`:
