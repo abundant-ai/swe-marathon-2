@@ -274,6 +274,37 @@ def outputs(v):
         )
 
 
+def watch(v):
+    """The batch watch stops a batch for its own memory or disk use, not for the disk's state."""
+    w = v.Watch(1, 99999)
+    w.base_memory = None
+    v._account_memory = lambda uid: 1 << 30
+    w.base_disk = 10 << 30
+    v._free_disk = lambda: 300 << 20
+    check(w.over() == "disk", "a batch that wrote nearly 10 GiB is stopped for disk")
+    w.base_disk = 310 << 20
+    check(
+        w.over() is None, "a disk already nearly full before the batch does not stop it"
+    )
+    w.base_disk = 3 << 30
+    v._free_disk = lambda: 900 << 20
+    check(w.over() == "disk", "more than 2 GiB written in one batch is stopped")
+    v._free_disk = lambda: 3 << 30
+    v._account_memory = lambda uid: 4 << 30
+    check(w.over() == "memory", "more than 3 GiB of the account's memory is stopped")
+    w.base_memory = 100 << 20
+    v._cgroup_memory = lambda: (100 << 20) + (2 << 30)
+    check(
+        w.over() is None,
+        "2 GiB over the machine's memory at the batch's start is allowed",
+    )
+    v._cgroup_memory = lambda: (100 << 20) + (4 << 30)
+    check(
+        w.over() == "memory",
+        "4 GiB over the machine's memory at the batch's start is stopped",
+    )
+
+
 def make_tree(base):
     tree = base / "app" / "counter"
     (tree / "sub").mkdir(parents=True)
@@ -559,6 +590,7 @@ def main():
     weighting(v)
     staging(v)
     outputs(v)
+    watch(load("verify_watch", TASK / "tests" / "verify.py"))
     sweep_rules()
     sweep_refusals()
     reference_through_staging(load("verify_ref", TASK / "tests" / "verify.py"))

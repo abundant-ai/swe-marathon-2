@@ -432,11 +432,11 @@ class Watch(threading.Thread):
         elif _account_memory(self.uid) > MEMORY_BYTES:
             return "memory"
         free = _free_disk()
-        if free is not None and (
-            free < DISK_FLOOR
-            or (self.base_disk is not None and self.base_disk - free > DISK_BYTES)
-        ):
-            return "disk"
+        if free is not None and self.base_disk is not None:
+            used = self.base_disk - free
+            # the batch's own writes: more than the stated room, or the disk nearly full by them
+            if used > DISK_BYTES or (free < DISK_FLOOR and used > DISK_FLOOR // 8):
+                return "disk"
         return None
 
     def run(self):

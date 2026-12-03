@@ -174,9 +174,9 @@ any difference stops the build.
 | Independent implementation (own scanner and tables) against the recorded counts | 2,500 of 2,500 |
 | Hand-worked rule cases | 51 of 51 |
 | Fuzzed requests, reference against independent implementation | 300,000 requests (1,170,989 texts), 0 differences; 20,000 at build |
-| `checks/dry_run.py` | 53 checks pass |
+| `checks/dry_run.py` | 59 checks pass |
 | Count service from a copy: the 40 sample counts, meter, free refusals, reply time | all correct; replies 115-135 ms; one 800-code-point count takes at most 4.2 ms of CPU (p99 3.3 ms), inside the 50 ms padded slice |
-| Bundle | 37 files, 21.15 MB, content hash `43d4190c7a31`, packaged twice to the same hash |
+| Bundle | 37 files, 21.15 MB, content hash `7bd2984159d8`, packaged twice to the same hash |
 | Image builds, reference and empty runs in separate mode | not run here |
 
 | Counter | Exact requests | Reward |
