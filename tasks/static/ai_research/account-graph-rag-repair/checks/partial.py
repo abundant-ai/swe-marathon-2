@@ -99,6 +99,89 @@ C = [
         return tier, [a["contract"]]
 """,
     ),
+    (
+        GRAPH,
+        """    def contracts_of(self, node, day):
+        out = []
+        for r in self.nodes.get(node, []):
+            no = self.contract_of_row.get(r)
+            if no and self.contracts[no]["start"] <= day <= self.contracts[no]["end"]:
+                out.append(no)
+        return sorted(out)
+""",
+        """    def terms_on(self, no, day):
+        if not hasattr(self, "_ams"):
+            self._ams = {}
+            for am in sorted(self.t["amendments"].values(), key=lambda x: (x["effective"], x["amendment_no"])):
+                self._ams.setdefault(am["contract_no"], []).append(am)
+        c = self.t["contracts"][no]
+        out = {"end": c["end"], "fee": fee(c["monthly_fee"])}
+        for am in self._ams.get(no, []):
+            if am["effective"] > day:
+                break
+            if am["change"] == "end":
+                out["end"] = am["value"]
+            elif am["change"] == "fee":
+                out["fee"] = fee(am["value"])
+        return out
+
+    def contracts_of(self, node, day):
+        out = []
+        for r in self.nodes.get(node, []):
+            no = self.contract_of_row.get(r)
+            if no and self.contracts[no]["start"] <= day <= self.terms_on(no, day)["end"]:
+                out.append(no)
+        return sorted(out)
+
+    def owner_on(self, sid, day):
+        if sid not in self.services or day < self.services[sid]["since"]:
+            return None, None
+        best = (self.services[sid]["owner_team"], sid)
+        for eff, mid, s, tid in self._moves:
+            if s == sid and eff <= day:
+                best = (tid, mid)
+        return best
+""",
+    ),
+    (
+        GRAPH,
+        "        for _eff, mid, sid, tid in sorted(moves):\n",
+        "        self._moves = sorted(moves)\n        for _eff, mid, sid, tid in sorted(moves):\n",
+    ),
+    (
+        ASK,
+        """    def k_monthly_fees(self, a):
+        nos = self.g.contracts_of(self.node_of(a["crm_id"]), a["on"])
+        total = sum(self.g.contracts[n]["fee"] for n in nos)
+        return f"{total:.2f}", nos[:5]
+
+    def k_owner(self, a):
+        team, src = self.g.owner_of[a["service"]]
+        return team, [src]
+
+    def k_on_call(self, a):
+        emp, src, rid = self.g.on_call(a["service"], a["at"])
+        return emp, [x for x in (src, rid) if x]
+""",
+        """    def k_monthly_fees(self, a):
+        nos = self.g.contracts_of(self.node_of(a["crm_id"]), a["on"])
+        total = sum(self.g.terms_on(n, a["on"])["fee"] for n in nos)
+        return f"{total:.2f}", nos[:5]
+
+    def k_owner(self, a):
+        team, src = self.g.owner_on(a["service"], a["on"])
+        if team is None:
+            raise KeyError(a["service"])
+        return team, [src]
+
+    def k_on_call(self, a):
+        team, src = self.g.owner_on(a["service"], a["at"][:10])
+        rows = [(s, rid, emp) for s, e, rid, emp in self.g.rota.get(team, []) if s <= a["at"] < e]
+        if team is None or not rows:
+            raise KeyError(a["service"])
+        return max(rows)[2], [src, max(rows)[1]]
+""",
+    ),
 ]
 D = [
     (
@@ -240,10 +323,19 @@ def main():
     ap.add_argument("anchors")
     ap.add_argument("work")
     ap.add_argument("--python", default=sys.executable)
+    ap.add_argument(
+        "--only",
+        help="steps to run, e.g. cde; the others are read from WORK_DIR/results.json",
+    )
     a = ap.parse_args()
     os.makedirs(a.work, exist_ok=True)
     out = {}
+    if a.only:
+        with open(os.path.join(a.work, "results.json")) as f:
+            out = {k: v for k, v in json.load(f)["partial"].items() if k not in a.only}
     for name, patch in STEPS.items():
+        if a.only and name not in a.only:
+            continue
         app = build(a.work, name, patch)
         got = json.loads(
             subprocess.run(

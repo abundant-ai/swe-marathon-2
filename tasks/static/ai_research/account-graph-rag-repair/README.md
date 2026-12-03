@@ -78,8 +78,8 @@ unmerge, erasure or deletion did. The guide states the business facts; how they 
 of merges, numbers, web sites and names, what a merge holds when its records are later deleted or
 put back, the ties between dated facts) is shown only by the rulings, so the agent has to read the
 rules off decided cases. The grading draw is dense in the cases where plausible readings differ, and
-more than half of every request set, and a quarter of the reward, is aimed at the records they place
-differently. At the stated size each night carries about 1,800 CRM merges, and working the customers
+more than half of every request set, and almost a third of the reward, is aimed at the records they
+place differently. At the stated size each night carries about 1,800 CRM merges, and working the customers
 out again from all records at each merge does not finish within the update's two minutes, so the
 index has to keep enough structure to decide each change from the records it touches. Codenames are
 bound when they arrive, unmerges need the merged-away record as it was, and key-addressed changes
@@ -129,8 +129,8 @@ Reward: `R = Σ w_m n(x_m)` with `n(x) = clip((x - b_m - 0.01) / (1 - b_m - 0.01
 is the best result on that metric of the unchanged service and of six trivial deliveries (nothing,
 blanket abstention, one constant answer, every record alone with and without blanket abstention,
 one customer holding every record), recorded in `tests/private/anchors.json`; only the expected
-result scores 1. Weights: priced 0.04, 0.05, 0.06, 0.06, 0.07, 0.07; E 0.08; G_er 0.05;
-G_er_contested 0.25; G_tr 0.07; S 0.20. A metric whose span `1 - b - 0.01` is under 0.05 would be
+result scores 1. Weights: priced 0.03, 0.04, 0.05, 0.05, 0.06, 0.07; E 0.06; G_er 0.07;
+G_er_contested 0.32; G_tr 0.05; S 0.20. A metric whose span `1 - b - 0.01` is under 0.05 would be
 left out; `scripts/stage.py` stops if any is.
 
 A delivery the grader cannot run safely scores 0: a process of `svc` that outlives its command,
@@ -200,7 +200,7 @@ on version 2. Every change of this version is bundled here:
   files are deleted before the manifest is written, so a full disk cannot lose it.
 - *Counting.* One unclipped priced term per request set (the brief prices a wrong answer as much as
   a right one; `acc` never charged for it). Keyed B-cubed with records not on file and records
-  missing counted; a contested-record B-cubed term carries 0.25 of the reward. Edges are scored per
+  missing counted; a contested-record B-cubed term carries 0.32 of the reward (edges drop to 0.05 and the priced terms to 0.30 in all). Edges are scored per
   type. Survival `merge` checks need the exact records and key, `moved` checks need the edges, and
   `gone` checks only cover records that could ever show. Anchors are the best of the unchanged
   service and six trivial deliveries; the records-only delivery that scored 0.064 on version 2 now
@@ -223,3 +223,83 @@ on version 2. Every change of this version is bundled here:
   the rules had not yet been applied to. The generator now applies the rules between the two. One
   ruling (a record added after a merge) was redrawn so that the added record actually reaches the
   merged customer.
+
+**Checks run locally on version 3 (no Docker, no platform):**
+- Repository ruff (0.17.6, the commit hook's): check and format clean. The E402 findings of the review
+  came from an older ruff; the pinned one does not enable E402 and flags `# noqa: E402` as unused, so the
+  imports after `sys.path` edits carry none.
+- `checks/test_score.py`: 43 of 43 on hand-made fixtures (keyed B-cubed, contested term, per-type
+  edges, survival families, unclipped pricing, objects).
+- `checks/identity_check.py fuzz`: 3,000 random tables with merges, unmerges, erasures by key,
+  deletions, records put back and the odd typed forms, 0 disagreements among the reference service,
+  the second reading and the generator.
+- `scripts/stage.py`: 38 rendering forms and 6 feed operations of the grading draw all shown at
+  least twice in today's data; 57 rulings in 23 families, each at least twice; every reading of the
+  identity rules equals the generator's customers after both stages of today's data and all six
+  stages of the grading draw; the reference reproduces today's 250 checked answers and graph
+  exactly and scores 1.0 on every metric of the grading draw.
+- Grading draw: about 42,600 CRM records in the export (41,490 prospect records at the end, 29,257 prospect
+  customers beside 784 core customers), nights of 3,631-3,676 changes (9,082 CRM merges in all, about
+  1,800 a night; 104 unmerges, 61 erasures and 28 contract moves by key), 2,400 requests in six sets, aimed share per set 0.63-0.72,
+  single-source kinds 3.7% of requests; records each misreading places differently per stage in the
+  author notes (all at least 100 where the misreading applies, except merges-last after nights 1
+  and 2: 54 and 96).
+- Reference seconds per command: ingest 1.5, each ask 1.0-1.8, first update 5.9 (on a machine
+  then at about half its CPU; 2.6 s on an idle one), later updates 1.0-1.3, export 1.4.
+- Unchanged service: its ingest is stopped at the 300 s wall on this machine (about 190 s of CPU
+  while the machine was half busy; it matches typed names against every one of about 45,000 aliases),
+  so it delivers nothing and every later command fails at once; its raw metrics are those of an empty
+  delivery. On an idle machine the ingest may finish, but each ask and the export rebuild the same
+  graph and stop at their walls, so it still delivers nothing.
+- Anchors (best result of the unchanged service and the trivial deliveries, per metric): 0 for every
+  priced term, E, G_tr and S; G_er 0.625 and G_er_contested 0.281, both from exporting every record
+  alone. No metric is left out (the smallest span is G_er's, 0.365).
+- Trivial deliveries (`checks/stubs.py`): nothing, blanket abstention, one constant answer, every
+  record alone with and without blanket abstention, one customer for every record: reward 0 and S 0
+  for each (version 2's records-only delivery earned 0.064).
+- Defects and misreadings put back into the reference (`checks/mutants.py`, grading draw, rewards
+  under the final weights):
+
+| Defect or misreading | Reward |
+| --- | --- |
+| no identity resolution (each record alone, merges kept) | 0.238 |
+| a name-and-postcode group with two numbered customers joined | 0.398 |
+| identity steps 1 and 2 only (merges and numbers) | 0.381 |
+| deletions ignored | 0.557 |
+| merges taken after the whole night | 0.622 |
+| a name and postcode taken one record at a time | 0.745 |
+| merges taken after the other identity steps | 0.761 |
+| a merge forgotten once its winner is deleted | 0.761 |
+| a shared web site not refused | 0.774 |
+| unmerges ignored | 0.851 |
+| ambiguous names answered | 0.901 |
+| amendments applied regardless of date | 0.952 |
+| a key-addressed change acting on any record's customer | 0.975 |
+| codenames ignored | 0.996 |
+| codenames read again from the records when asked | 0.999 |
+| a full identity recompute at every merge (stopped at the update wall on all five nights) | 0.132 |
+
+  The mutants first ran under weights with G_er_contested at 0.25, where no identity resolution scored
+  0.278, over its gate; the contested term was raised to 0.32 (from the edges, evidence and priced
+  terms) and every mutant was counted again from its outputs. Three levers of this version measure
+  weak: unmerges (0.851), key-addressed changes (0.975) and codenames bound on arrival (0.999) touch
+  few requests on this draw. Gates: no identity resolution at most 0.25, the median single misreading at most 0.80, identity
+  steps 1 and 2 only above 0, a full recompute at every merge stopped at the update wall every
+  night: all four met (median misreading 0.761).
+- Part-way repairs of the shipped service (`checks/partial.py`, each building on the one before,
+  final weights): (a) one build per night with deletions applied 0.0 and (b) with the answer cache
+  dropped 0.0 (the ingest still matches every typed name against about 45,000 aliases and stops at
+  its wall); (c) names matched exactly with abstention, and request dates honoured for contract
+  terms, owners and the rota, 0.058; (d) customers made of merges and registration numbers 0.168;
+  (e) both ticket tools and the contact, web site, typed name route 0.184. The rewards never fall from
+  (a) to (e); (c) stays under the 0.08 that was asked of it, because without identity resolution its
+  customers stay below what exporting every record alone earns, which the anchors take as nothing.
+
+**Remaining before version 3 is uploaded:** an independent review of these exact bytes against the
+task policies; a difficulty probe by a fresh session that sees only the shipped files (it must
+stay at or under 0.5 with work left after three hours); a second implementation of the identity,
+name, codename, amendment, memo, rota and export rules written only from `RECORDS.md`, `RULINGS.md`
+and `REQUESTS.md` and checked against both draws; a three-judge decision that the task belongs in
+AI Engineering; a side-by-side read against RSI-bench rg, lc and drg. Not reached in this version:
+the reference service is about 1,400 lines (the target was 5,000), `expert_time_estimate_hours` is a
+component estimate, and merges-last places fewer than 100 records differently after nights 1 and 2.

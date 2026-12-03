@@ -127,13 +127,13 @@ def resolve(crm: dict, groups: list, sig: dict | None = None) -> dict:
     for c in sorted(after3):
         if c in done or not links[c]:
             continue
-        group, todo = set(), [c]
-        while todo:
-            x = todo.pop()
+        group, stack = set(), [c]
+        while stack:
+            x = stack.pop()
             if x in group:
                 continue
             group.add(x)
-            todo.extend(links[x] - group)
+            stack.extend(links[x] - group)
         done |= group
         if len(group & with_number) <= 1:
             first, *rest = sorted(group)
@@ -200,18 +200,18 @@ class Links:
     def component(self, seeds):
         """Every record on file linked to the seeds, directly or through others, and the merges in
         force among them."""
-        seen, todo, merges = set(), [r for r in seeds if r in self.crm], set()
-        while todo:
-            r = todo.pop()
+        seen, stack, merges = set(), [r for r in seeds if r in self.crm], set()
+        while stack:
+            r = stack.pop()
             if r in seen:
                 continue
             seen.add(r)
             for k in self.keys_of(self.sig[r]):
-                todo.extend(x for x in self.by.get(k, ()) if x not in seen)
+                stack.extend(x for x in self.by.get(k, ()) if x not in seen)
             for i in self.in_merges.get(r, ()):
                 if i not in merges:
                     merges.add(i)
-                    todo.extend(
+                    stack.extend(
                         x
                         for x in self.merges[i]["group"]
                         if x in self.crm and x not in seen

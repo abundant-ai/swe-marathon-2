@@ -42,16 +42,16 @@ from decimal import Decimal, InvalidOperation
 
 SETS = (1, 2, 3, 4, 5, 6)
 WEIGHTS = {
-    "priced_1": 0.04,
-    "priced_2": 0.05,
-    "priced_3": 0.06,
-    "priced_4": 0.06,
-    "priced_5": 0.07,
+    "priced_1": 0.03,
+    "priced_2": 0.04,
+    "priced_3": 0.05,
+    "priced_4": 0.05,
+    "priced_5": 0.06,
     "priced_6": 0.07,
-    "E": 0.08,
-    "G_er": 0.05,
-    "G_er_contested": 0.25,
-    "G_tr": 0.07,
+    "E": 0.06,
+    "G_er": 0.07,
+    "G_er_contested": 0.32,
+    "G_tr": 0.05,
     "S": 0.20,
 }
 EDGE_WEIGHTS = {
