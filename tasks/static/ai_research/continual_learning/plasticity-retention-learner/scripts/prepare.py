@@ -16,6 +16,7 @@ import io
 import json
 import re
 import shutil
+import tarfile
 import zipfile
 from pathlib import Path
 from urllib.request import urlopen
@@ -26,7 +27,11 @@ ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / "experiment" / "source"
 REFERENCES = ROOT / "experiment" / "references"
 RUNTIME = ROOT / "common" / "plasticity_retention_runtime"
-TINY_IMAGENET_URL = "http://cs231n.stanford.edu/tiny-imagenet-200.zip"
+TINY_IMAGENET_URL = "https://cs231n.stanford.edu/tiny-imagenet-200.zip"
+# The original CIFAR host serves about 80 KB/s. This mirror holds the same
+# images as PNG files in one folder per class and serves them in seconds.
+CIFAR_MIRROR = "https://s3.amazonaws.com/fast-ai-imageclas/{name}.tgz"
+CIFAR_COUNTS = {"cifar10": (10, 50_000, 10_000), "cifar100": (100, 50_000, 10_000)}
 # Words that describe assessment and must not appear in files a learner can read.
 ASSESSMENT_WORDS = re.compile(
     r"\b(verifier|judge|reward|grading|graded|grader|candidate|submission|oddish|harbor|benchmark|leaderboard|marathon|abundant|contestant|competition)\b",
@@ -78,6 +83,62 @@ def torchvision_arrays(name: str) -> dict[str, np.ndarray]:
     }
 
 
+def download(url: str, target: Path) -> None:
+    """Fetch a file into the cache unless it is already there."""
+    if target.exists():
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.with_suffix(target.suffix + ".part")
+    with urlopen(url, timeout=120) as response, partial.open("wb") as out:
+        shutil.copyfileobj(response, out)
+    partial.rename(target)
+
+
+def cifar_mirror_arrays(name: str) -> dict[str, np.ndarray]:
+    """Download CIFAR-10 or CIFAR-100 from the PNG mirror and return its arrays.
+
+    Labels follow the alphabetical order of the class folder names, which is
+    the label order of the original archives. Images are ordered by path.
+
+    Args:
+        name: "cifar10" or "cifar100".
+
+    Returns:
+        train_x, train_y, test_x, and test_y in the archive layout.
+
+    Raises:
+        ValueError: The mirror's class or image counts differ from the
+            dataset's published ones.
+    """
+    from PIL import Image
+
+    archive_path = CACHE / "mirror" / f"{name}.tgz"
+    download(CIFAR_MIRROR.format(name=name), archive_path)
+    images: dict[str, list[tuple[str, str, np.ndarray]]] = {"train": [], "test": []}
+    with tarfile.open(archive_path) as archive:
+        for member in archive:
+            parts = member.name.split("/")
+            if not member.isfile() or not member.name.endswith(".png"):
+                continue
+            if parts[1] not in images:
+                continue
+            with Image.open(archive.extractfile(member)) as picture:
+                pixels = np.asarray(picture.convert("RGB"), dtype=np.uint8)
+            images[parts[1]].append((parts[-2], member.name, pixels))
+    classes = sorted({label for label, _, _ in images["train"]})
+    n_classes, n_train, n_test = CIFAR_COUNTS[name]
+    found = (len(classes), len(images["train"]), len(images["test"]))
+    if found != (n_classes, n_train, n_test):
+        raise ValueError(f"{name} mirror holds {found}, expected {CIFAR_COUNTS[name]}")
+    index = {label: number for number, label in enumerate(classes)}
+    arrays: dict[str, np.ndarray] = {}
+    for split in ("train", "test"):
+        rows = sorted(images[split], key=lambda row: row[1])
+        arrays[f"{split}_x"] = as_channels_first(np.stack([r[2] for r in rows]))
+        arrays[f"{split}_y"] = np.array([index[r[0]] for r in rows], dtype=np.int64)
+    return arrays
+
+
 def tiny_imagenet_arrays() -> dict[str, np.ndarray]:
     """Download Tiny ImageNet and return its arrays.
 
@@ -91,13 +152,7 @@ def tiny_imagenet_arrays() -> dict[str, np.ndarray]:
     from PIL import Image
 
     archive_path = CACHE / "tiny-imagenet-200.zip"
-    if not archive_path.exists():
-        CACHE.mkdir(parents=True, exist_ok=True)
-        with (
-            urlopen(TINY_IMAGENET_URL, timeout=120) as response,
-            archive_path.open("wb") as out,
-        ):
-            shutil.copyfileobj(response, out)
+    download(TINY_IMAGENET_URL, archive_path)
     with zipfile.ZipFile(archive_path) as archive:
         base = "tiny-imagenet-200/"
         class_ids = archive.read(base + "wnids.txt").decode().split()
@@ -137,9 +192,12 @@ def write_dataset(name: str, folder: Path) -> None:
     if target.exists():
         return
     folder.mkdir(parents=True, exist_ok=True)
-    arrays = (
-        tiny_imagenet_arrays() if name == "tiny_imagenet" else torchvision_arrays(name)
-    )
+    if name == "tiny_imagenet":
+        arrays = tiny_imagenet_arrays()
+    elif name in CIFAR_COUNTS:
+        arrays = cifar_mirror_arrays(name)
+    else:
+        arrays = torchvision_arrays(name)
     np.savez_compressed(target, **arrays)
 
 
