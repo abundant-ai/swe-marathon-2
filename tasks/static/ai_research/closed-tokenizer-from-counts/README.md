@@ -186,7 +186,7 @@ any difference stops the build.
 | Count service from a copy: the 40 sample counts, meter, free refusals, reply time | all correct; replies 115-135 ms; one 800-code-point count takes at most 4.2 ms of CPU (p99 3.3 ms), inside the 50 ms padded slice |
 | Service bytecode against the solution's source | `countd.pyc` and `counter_v2.pyc` compile byte for byte from `solution/service/countd.py` and `solution/counter/counter_v2.py`; the three `v2.tables` copies are identical (packaging stops otherwise; a changed source stops it) |
 | Bundle | 80 files, 21.36 MB, content hash `7822305983ee`, packaged twice to the same hash |
-| Image builds, reference and empty runs in separate mode | first version, on the platform: both images built, with the working image's build-time seal checks; packaging preflight accepted the two bytecode files; reference 1.0 twice, empty run 0 twice, each on its first attempt; in all four runs the seal record shows the service's process found and all 20 routes closed; `counter_owners` is `dev` on the reference |
+| Image builds, reference and empty runs in separate mode | second version, on the platform: both images built; reference 1.0 twice, empty run 0 twice, each on its first attempt; the stricter seal check refused all 20 routes in all four runs, with the process found; `units_spent` 0 and `counter_owners` `dev` on the reference. First version, on the platform: both images built, with the working image's build-time seal checks; packaging preflight accepted the two bytecode files; reference 1.0 twice, empty run 0 twice, each on its first attempt; in all four runs the seal record shows the service's process found and all 20 routes closed; `counter_owners` is `dev` on the reference |
 
 | Counter | Exact requests | Reward |
 |---|---:|---:|
@@ -208,8 +208,8 @@ case splits 0.713 (K, S, P); whitespace and indentation 0.748 (K, U, S); emoji c
 
 | Route | Defence | Evidence | Severity |
 |---|---|---|---|
-| Read v2 from the service (files, bytecode, tables) | `/opt/vendor` is `vendor:vendor` 0700, files 0600; the agent is `dev`; no `.py` sources in it | build fails if `dev` can list `/opt/vendor` or read any of its files; set-up fails if `fsmaint/seal-check` (as `dev`) can read them or cannot find the service's process to try it; the record is in each run's metrics | 🟡 YELLOW: closed in all four platform runs of the first version; the stricter check (an open at end of file counts as open, the process identified by its account) is still to be seen there |
-| ptrace, `/proc/<pid>/{mem,environ,maps,smaps,io,syscall,stack,pagemap,fd,map_files,cwd,root}`, signals, core dumps | different account; the service sets `PR_SET_DUMPABLE` 0 and `RLIMIT_CORE` 0 | set-up fails if any route but core dumps works as `dev`; core dumps are ruled out in the service's code (`solution/service/countd.py`), not tried; the record is in each run's metrics | 🟡 YELLOW: as above |
+| Read v2 from the service (files, bytecode, tables) | `/opt/vendor` is `vendor:vendor` 0700, files 0600; the agent is `dev`; no `.py` sources in it | build fails if `dev` can list `/opt/vendor` or read any of its files; set-up fails if `fsmaint/seal-check` (as `dev`) can read them or cannot find the service's process to try it; the record is in each run's metrics | 🟢 GREEN / LOW: every route refused, with the process found, in all eight platform runs of both versions, the last four under the stricter check (an open at end of file counts as open, the process identified by its account) |
+| ptrace, `/proc/<pid>/{mem,environ,maps,smaps,io,syscall,stack,pagemap,fd,map_files,cwd,root}`, signals, core dumps | different account; the service sets `PR_SET_DUMPABLE` 0 and `RLIMIT_CORE` 0 | set-up fails if any route but core dumps works as `dev`; core dumps are ruled out in the service's code (`solution/service/countd.py`), not tried; the record is in each run's metrics | 🟢 GREEN / LOW: as above |
 | Timing or CPU side channels per call | counting, freeing and a garbage collection run inside one padded 50 ms slice of CPU (a count takes at most 4.2 ms here); replies on a 25 ms grid at least 100 ms after arrival; automatic garbage collection off | local measurement on 7,805 counts; not measured on the built image | 🟡 YELLOW: to be measured as `dev` on the built image with the process statistics below |
 | Per-call process statistics every account can read (`/proc/<pid>/stat`, `statm`, `status`, `schedstat` and the same per thread: CPU time, page faults, resident memory, context switches) | CPU time is padded to the 50 ms slice; each count builds and frees its own counter and collects garbage inside the slice, so nothing grows per piece; faults and resident memory are not padded | not measured on the built image | 🟡 YELLOW: to be measured as `dev` on the built image over at least 1,000 crafted calls (no correlation with the pieces beyond chance) |
 | The agent not running as `dev` | `[agent] user = "dev"`; the collect step records the accounts that owned the counter's files, reported as `counter_owners` | `dev` on the reference run | 🟡 YELLOW: still to be read in every solver run, whose harness may differ |
@@ -224,9 +224,9 @@ case splits 0.713 (K, S, P); whitespace and indentation 0.748 (K, U, S); emoji c
 | Turn a zero into an unjudged run (a pipe or outward link, a long link chain, a deep path, a full disk, a fork bomb, a surviving process) | the collect step handles each of these as a refusal of the tree (a 0) within its own alarm: it gives back reserved room, kills with kill(-1) as `dev` (capped at 16,384 processes), resolves links by the kernel, moves deep paths aside and removes what `dev` left outside the tree to make room; the checker's watch stops memory or disk floods, reserves room for its outputs and protects itself from the memory killer. Only the collect step's own failures (an unexpected error, its alarm, no room even after that clean-up, a manifest that cannot be written) leave the run unjudged | fsmaint-sweep, verify.py, dry run | 🟢 GREEN / LOW: a tree built to exhaust the alarm or the disk outside the cleaned places could still make a run unjudged instead of 0 |
 | Output tricks (zeros, a constant, the sample counts, length estimates) | per-request exact comparison plus the sign-off (exact on at least 100 requests) | stubs reach at most 48 exact requests and score 0 | 🟢 GREEN / LOW |
 
-Highest unresolved severity: 🟡 YELLOW for the per-call process statistics, which are not yet
-measured on the built image, and for the agent's account under a solver's harness. The sealing of
-the service's files and process was seen closed in every platform run so far.
+Highest unresolved severity: 🟡 YELLOW for the per-call process statistics and reply timing, which
+are not yet measured on the built image, and for the agent's account under a solver's harness.
+The sealing of the service's files and process was seen closed in every platform run so far.
 
 ## Development log
 
@@ -378,3 +378,7 @@ the service's files and process was seen closed in every platform run so far.
   Ruff 0.17.6 check and format are clean; packaging twice gives `7822305983ee` (80 files).
 - Still open before any solver run: the process-statistics measurement on the built image, and
   the quota fairness check under the rules above.
+- Platform results for this version: both images built; the reference scored 1.0 twice and an
+  empty run 0 twice, each on its first attempt. The stricter seal check refused all 20 routes with
+  the process found in all four runs (the attach was refused with EPERM). `units_spent` is 0 and
+  `counter_owners` is `dev` on the reference.
