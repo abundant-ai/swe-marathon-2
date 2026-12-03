@@ -245,4 +245,6 @@ million cutoff for an integer printed with a decimal point. Still open, for a re
 reference solution is OpenFOAM's own source admitted by the reference key, and the copy check
 sees only files left in `/app/rebuild`, as in ProgramBench.
 
-Version 24 (experiment `64717358`): oracle 1.0, no-op 0.0.
+Version 24 (experiment `64717358`): oracle 1.0, no-op 0.0; QA found nothing (0 of 134
+checks). Claude Code with Opus 5.5, 12 hours: 0.369, judged a fair failure (snappyHexMesh and
+the compressible solvers were not written). Oddish verdict: accept.
