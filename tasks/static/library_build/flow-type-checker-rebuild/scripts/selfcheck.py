@@ -617,6 +617,71 @@ def check_record_and_verify(work):
     try:
         sys.argv = ["record.py", toy, pool_path, codes_path, out, "2"]
         record.main()
+        runs = out + "-runs"
+        for i in range(3):
+            sys.argv = ["record.py", "--shard", f"{i}/3", toy, pool_path, runs, "2"]
+            record.main()
+        sys.argv = [
+            "record.py",
+            "--choose",
+            toy,
+            pool_path,
+            codes_path,
+            out + "-split",
+            runs,
+        ]
+        record.main()
+        with (
+            open(os.path.join(out, "gold.json"), "rb") as a,
+            open(os.path.join(out + "-split", "gold.json"), "rb") as b,
+        ):
+            check(
+                "three shards and --choose give the same checked set as one recording",
+                a.read() == b.read(),
+            )
+        os.rename(
+            os.path.join(runs, "runs-1-of-3.json"),
+            os.path.join(work, "runs-1-of-3.json"),
+        )
+        try:
+            sys.argv = [
+                "record.py",
+                "--choose",
+                toy,
+                pool_path,
+                codes_path,
+                out + "-x",
+                runs,
+            ]
+            record.main()
+            refused = False
+        except SystemExit:
+            refused = True
+        check("--choose refuses when a shard is missing", refused)
+        os.rename(
+            os.path.join(work, "runs-1-of-3.json"),
+            os.path.join(runs, "runs-1-of-3.json"),
+        )
+        shutil.copy(
+            os.path.join(runs, "runs-1-of-3.json"),
+            os.path.join(runs, "runs-1-of-3b.json"),
+        )
+        try:
+            sys.argv = [
+                "record.py",
+                "--choose",
+                toy,
+                pool_path,
+                codes_path,
+                out + "-y",
+                runs,
+            ]
+            record.main()
+            refused = False
+        except SystemExit:
+            refused = True
+        check("--choose refuses a run recorded twice", refused)
+        os.unlink(os.path.join(runs, "runs-1-of-3b.json"))
         with open(codes_path, "w") as h:
             json.dump({"codes": [c for c in every if c != "unused-promise"]}, h)
         record.FLOOR = 0

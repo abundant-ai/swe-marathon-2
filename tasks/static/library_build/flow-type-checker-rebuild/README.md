@@ -80,6 +80,10 @@ months of work; a useful partial checker is days.
    grader does. Unstable, unparsable, over-5 s or over-1.5 GB projects are dropped, as are pairs
    whose clean project is not clean, whose counterpart does not have exactly one error (or, for
    the larger kind, exactly its parts' errors), or whose counterpart shows a code no example shows.
+   The work is split over three build stages that run side by side, each recording every third
+   pair (`record.py --shard`); `record.py --choose` reads the three shares, refuses a missing share
+   or a run that is missing or recorded twice, and chooses exactly as one recording would. The
+   examples' codes (step 2) are learned in a fourth stage beside them.
 4. **Choice (same build).** `flowcheck.rules.choose` with `FINAL_LIMITS`, which depends only on
    the pool and the recorded results, so every build of the same bytes chooses the same pairs:
    - the brief's named features first (two pairs each where possible);
@@ -192,6 +196,21 @@ Highest unresolved: 🟡 UNASSESSED (H12) until the images build and the baselin
 - The brief names only the settings the pool uses (`exact_by_default`, `pattern_matching`,
   `casting_syntax`, `use_unknown_in_catch_variables`, `experimental.ts_void` and `[version]`
   are out), and no `version` command, since nothing would check it.
+
+### 2026-12-03, v1 on the platform and the third build
+
+- **v1 (bundle `4fbe457f8ace`):** the working image built in about 16.5 minutes (examples
+  recorded on Linux), the oracle unpacked the release and the collect step delivered its
+  `/app/rebuild`; then the checking image's build ran past 3,600 s and every baseline stopped
+  with "Verifier environment start timed out after 3600.0 seconds". Harbor bounds the start of a
+  separate checking image by `[environment] build_timeout_sec`, not by
+  `[verifier.environment] build_timeout_sec`, and inside a build step `/dev/shm` is 64 MB, so the
+  recorder ran two at a time: about 3,450 runs at roughly 1 s each.
+- **Fix:** both build timeouts are 5,400 s, and the pool recording is split over three build
+  stages that run side by side (two runs at a time each, as in the working image), with the
+  examples' codes in a fourth; `--choose` gives exactly the checked set one recording gives
+  (a new self-check compares the two, and checks a missing or doubled share is refused). The
+  expected results, the choice rules and the grader are unchanged.
 
 ### 2026-12-03, second build
 

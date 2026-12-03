@@ -1,6 +1,13 @@
 """Record the expected results with Flow 0.343.0's release build, while the checking image is built.
 
 usage: python3 -I record.py REFERENCE POOL EXAMPLE_CODES OUT [JOBS]
+       python3 -I record.py --shard I/N REFERENCE POOL OUT [JOBS]
+       python3 -I record.py --choose REFERENCE POOL EXAMPLE_CODES OUT RUNS_DIR
+
+The first form records the whole pool and chooses. The image build splits the same work: N
+build stages that run side by side each record one share of the pool's pairs (--shard writes
+OUT/runs-I-of-N.json), and --choose reads every share from RUNS_DIR, refuses a missing share or
+a run that is missing or recorded twice, and chooses exactly as the first form does.
 
 REFERENCE is the launcher (`flow`) with the release build beside it in `flow-0.343.0/`, the same
 launcher the reference implementation installs. POOL is the private pool of candidate pairs
@@ -102,11 +109,137 @@ def run_reference(reference, files, variant, scratch):
         shutil.rmtree(top, ignore_errors=True)
 
 
+def load_pool(pool_path):
+    pool = []
+    with open(pool_path, encoding="utf-8") as h:
+        for line in h:
+            if line.strip():
+                pool.append(json.loads(line))
+    return pool
+
+
+def pool_tasks(pool, shard=None):
+    """Every project of the pool, twice. With shard (i, n), only the pairs at positions i, i + n,
+    i + 2n, ... of the pool."""
+    return [
+        (p["id"], twin, variant)
+        for k, p in enumerate(pool)
+        if shard is None or k % shard[1] == shard[0]
+        for twin in ("clean", "broken")
+        for variant in (1, 2)
+    ]
+
+
+def record_runs(reference, pool, tasks, jobs, scratch):
+    by_id = {p["id"]: p for p in pool}
+
+    def one(task):
+        pid, twin, variant = task
+        return run_reference(reference, by_id[pid][twin], variant, scratch)
+
+    return run_all(one, tasks, jobs, DEADLINE, "pool")
+
+
+def parse_shard(text):
+    try:
+        i, n = (int(x) for x in text.split("/"))
+    except ValueError:
+        sys.exit(f"--shard takes I/N, not {text!r}")
+    if not 0 <= i < n:
+        sys.exit(f"--shard {text}: I must be from 0 to N - 1")
+    return i, n
+
+
+def load_shards(runs_dir, pool):
+    """The runs the shards recorded. Refuses a missing shard, a run recorded twice and any run
+    that is not one of the pool's."""
+    results, shards, count = {}, [], None
+    for name in sorted(os.listdir(runs_dir)):
+        if not (name.startswith("runs-") and name.endswith(".json")):
+            continue
+        with open(os.path.join(runs_dir, name), encoding="utf-8") as h:
+            doc = json.load(h)
+        i, n = doc["shard"]
+        if count is None:
+            count = n
+        if n != count or doc["pool_pairs"] != len(pool):
+            sys.exit(f"{name} was recorded for another split or another pool")
+        shards.append(
+            {
+                "shard": i,
+                "jobs": doc["jobs"],
+                "seconds": doc["seconds"],
+                "runs": len(doc["runs"]),
+            }
+        )
+        for pid, twin, variant, got in doc["runs"]:
+            key = (pid, twin, variant)
+            if key in results:
+                sys.exit(f"{name}: run {key!r} was recorded twice")
+            results[key] = got
+    if count is None or sorted(s["shard"] for s in shards) != list(range(count)):
+        sys.exit(f"the shards in {runs_dir} are not all there: {shards!r}")
+    if set(results) != set(pool_tasks(pool)):
+        sys.exit("the shards' runs are not exactly the pool's runs")
+    return results, shards
+
+
 def main():
-    reference, pool_path, codes_path, out = sys.argv[1:5]
-    jobs = jobs_for(int(sys.argv[5]) if len(sys.argv) > 5 else 3)
+    args = sys.argv[1:]
+    if args[:1] == ["--shard"]:
+        shard = parse_shard(args[1])
+        reference, pool_path, out = args[2:5]
+        jobs = jobs_for(int(args[5]) if len(args) > 5 else 3)
+        os.makedirs(out, exist_ok=True)
+        scratch = tempfile.mkdtemp(prefix="record-")
+        pool = load_pool(pool_path)
+        tasks = pool_tasks(pool, shard)
+        t0 = time.monotonic()
+        results = record_runs(reference, pool, tasks, jobs, scratch)
+        doc = {
+            "shard": list(shard),
+            "jobs": jobs,
+            "seconds": round(time.monotonic() - t0),
+            "pool_pairs": len(pool),
+            "runs": [[*task, results[task]] for task in tasks],
+        }
+        name = f"runs-{shard[0]}-of-{shard[1]}.json"
+        with open(os.path.join(out, name), "w", encoding="utf-8") as h:
+            json.dump(doc, h, sort_keys=True)
+        print(
+            f"pool shard {shard[0]} of {shard[1]}: {len(tasks)} runs in {doc['seconds']} s "
+            f"with {jobs} at a time",
+            flush=True,
+        )
+        shutil.rmtree(scratch, ignore_errors=True)
+        return
+    if args[:1] == ["--choose"]:
+        reference, pool_path, codes_path, out, runs_dir = args[1:6]
+        os.makedirs(out, exist_ok=True)
+        scratch = tempfile.mkdtemp(prefix="record-")
+        pool = load_pool(pool_path)
+        results, shards = load_shards(runs_dir, pool)
+        timing = {
+            "jobs": sum(s["jobs"] for s in shards),
+            "seconds": max(s["seconds"] for s in shards),
+            "shards": shards,
+        }
+        choose_and_write(reference, pool, results, codes_path, out, scratch, timing)
+        return
+    reference, pool_path, codes_path, out = args[0:4]
+    jobs = jobs_for(int(args[4]) if len(args) > 4 else 3)
     os.makedirs(out, exist_ok=True)
     scratch = tempfile.mkdtemp(prefix="record-")
+    pool = load_pool(pool_path)
+    t0 = time.monotonic()
+    results = record_runs(reference, pool, pool_tasks(pool), jobs, scratch)
+    timing = {"jobs": jobs, "seconds": round(time.monotonic() - t0)}
+    choose_and_write(reference, pool, results, codes_path, out, scratch, timing)
+
+
+def choose_and_write(reference, pool, results, codes_path, out, scratch, timing):
+    """Check the recorded runs, choose the checked pairs and write gold.json, lib/ and
+    report.json."""
     build = os.path.join(
         os.path.dirname(os.path.abspath(reference)), "flow-0.343.0", "flow"
     )
@@ -114,26 +247,7 @@ def main():
     with open(codes_path, encoding="utf-8") as h:
         example_codes = json.load(h)
     shown = set(example_codes["codes"])
-
-    pool = []
-    with open(pool_path, encoding="utf-8") as h:
-        for line in h:
-            if line.strip():
-                pool.append(json.loads(line))
-    tasks = [
-        (p["id"], twin, variant)
-        for p in pool
-        for twin in ("clean", "broken")
-        for variant in (1, 2)
-    ]
     by_id = {p["id"]: p for p in pool}
-    t0 = time.monotonic()
-
-    def one(task):
-        pid, twin, variant = task
-        return run_reference(reference, by_id[pid][twin], variant, scratch)
-
-    results = run_all(one, tasks, jobs, DEADLINE, "pool")
 
     drops = {}
     singles, multis = [], []
@@ -214,9 +328,8 @@ def main():
             for x in c["features"]:
                 feats[x] = feats.get(x, 0) + 1
     report = {
-        "runs": len(tasks),
-        "jobs": jobs,
-        "seconds": round(time.monotonic() - t0),
+        "runs": len(results),
+        **timing,
         "library": lib,
         "examples": {
             "sha256": example_codes.get("examples_sha256"),

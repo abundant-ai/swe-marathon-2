@@ -4,14 +4,14 @@
 # (checked against its published digest). The release build itself is not kept in it.
 ARG BASE_IMAGE=rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126
 
-# Expected results. First the working machine's example projects are checked once each and
-# chosen the same way as there, to learn which error codes the examples show
-# (record_examples.py --codes, the same program and candidates the working image uses). Then
-# every pool project is checked twice by the release build, through the same launcher the
-# reference implementation installs, and the pairs are chosen among those whose error codes the
-# examples show (record.py).
-FROM ${BASE_IMAGE} AS record
-ARG RECORD_JOBS=3
+# Expected results. The working machine's example projects are checked once each and chosen
+# the same way as there, to learn which error codes the examples show (record_examples.py
+# --codes, the same program and candidates the working image uses). Every pool project is
+# checked twice by the release build, through the same launcher the reference implementation
+# installs, in three stages that run side by side, each taking every third pair of the pool
+# (record.py --shard). The pairs are then chosen among those whose error codes the examples show
+# (record.py --choose), exactly as one recording of the whole pool would choose them.
+FROM ${BASE_IMAGE} AS prep
 RUN apt-get -o Acquire::Retries=5 update \
     && apt-get -o Acquire::Retries=5 install -y --no-install-recommends python3 \
     && rm -rf /var/lib/apt/lists/*
@@ -27,11 +27,39 @@ RUN chmod 0755 /record/reference/flow \
         /record/reference/flow-0.343.0/flow \
     && useradd --system --create-home --shell /usr/sbin/nologin recorder \
     && mkdir /record/out && chown recorder /record/out
+
+FROM prep AS codes
+ARG RECORD_JOBS=3
 USER recorder
 RUN python3 -I -B /record/record_examples.py --codes /record/reference/flow \
-        /record/example-candidates.json /record/out "${RECORD_JOBS}" \
-    && python3 -I -B /record/record.py /record/reference/flow /record/private/pool.jsonl \
-        /record/out/examples-codes.json /record/out "${RECORD_JOBS}"
+        /record/example-candidates.json /record/out "${RECORD_JOBS}"
+
+FROM prep AS pool0
+ARG RECORD_JOBS=3
+USER recorder
+RUN python3 -I -B /record/record.py --shard 0/3 /record/reference/flow \
+        /record/private/pool.jsonl /record/out "${RECORD_JOBS}"
+
+FROM prep AS pool1
+ARG RECORD_JOBS=3
+USER recorder
+RUN python3 -I -B /record/record.py --shard 1/3 /record/reference/flow \
+        /record/private/pool.jsonl /record/out "${RECORD_JOBS}"
+
+FROM prep AS pool2
+ARG RECORD_JOBS=3
+USER recorder
+RUN python3 -I -B /record/record.py --shard 2/3 /record/reference/flow \
+        /record/private/pool.jsonl /record/out "${RECORD_JOBS}"
+
+FROM prep AS record
+COPY --from=codes /record/out/examples-codes.json /record/codes/examples-codes.json
+COPY --from=pool0 /record/out/runs-0-of-3.json /record/runs/
+COPY --from=pool1 /record/out/runs-1-of-3.json /record/runs/
+COPY --from=pool2 /record/out/runs-2-of-3.json /record/runs/
+USER recorder
+RUN python3 -I -B /record/record.py --choose /record/reference/flow \
+        /record/private/pool.jsonl /record/codes/examples-codes.json /record/out /record/runs
 USER root
 
 # The checking machine. Root runs programs by name from its PATH while the check works and after
