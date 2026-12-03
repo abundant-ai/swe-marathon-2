@@ -90,12 +90,12 @@ is graded; a missing file scores 0. Put a working learner there early and improv
 
 A separate verifier runs your learner through the full protocol (200 epochs per increment) on
 one class order. After the last increment it loads the saved weights into a fresh network and
-measures `A`, the accuracy on the 10,000 CIFAR-100 test images. `S` = 0.752 is the test
-accuracy of the base learner on a freshly initialised network trained once on all hundred
-classes. With `M = 100 * (A - S)`, in percentage points:
+measures `A`, the accuracy on the 10,000 CIFAR-100 test images. Two measured accuracies anchor
+the reward: `B` = 0.7054, the base learner run through the same twenty increments, and `S` =
+0.7521, the base learner on a freshly initialised network trained once on all hundred classes.
 
-    reward = clip(M / 2, 0, 1)
+    reward = clip((A - B) / (S - B), 0, 1)
 
-A learner whose final network only matches training from scratch scores 0, and one that is 2
-points better scores 1. The setting follows Dohare et al., "Loss of plasticity in deep
-continual learning" (Nature 2024).
+The base learner scores 0. A learner whose final network is as good as one trained from
+scratch scores 1. The setting follows Dohare et al., "Loss of plasticity in deep continual
+learning" (Nature 2024).

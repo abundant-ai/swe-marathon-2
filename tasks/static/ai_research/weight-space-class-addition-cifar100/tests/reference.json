@@ -25,10 +25,11 @@
     0.7521
   ],
   "first_scored_increment": 20,
-  "low_points": 0.0,
-  "high_points": 2.0,
+  "low_points": -4.67,
+  "high_points": 0.0,
   "provenance": {
     "scratch": "Oddish experiment lop-replication, tasks lop-c100-scratch-p0..p3, seed 0: test accuracy of a freshly initialised ResNet-18 trained 200 epochs on the classes available at each increment",
-    "high_points": "provisional: approximate level of continual backpropagation over the second half of the run in Dohare et al. (Nature 2024, class-incremental CIFAR-100); to be replaced by a measured value"
+    "high_points": "the from-scratch level itself",
+    "low_points": "base learner through the twenty increments, seed 0 (Oddish task lop-c100-a100-base): 100-class test accuracy 0.7054, 4.67 points below from-scratch 0.7521"
   }
 }

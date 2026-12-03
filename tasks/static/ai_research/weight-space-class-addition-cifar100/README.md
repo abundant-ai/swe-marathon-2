@@ -20,7 +20,7 @@ previous file and new classes only; it measured forgetting). Its results are in 
 | Training | 200 epochs per increment, batch 90, flip, shift up to 4 pixels, rotation up to 15 degrees; the best-validation weights of an increment start the next one |
 | Deliverable | `/app/submission/learner.py` with a class `Learner` (five methods; `environment/app/base_learner.py` is the base system: SGD 0.1 stepped down, momentum 0.9, weight decay 5e-4) |
 | Metric | 100 x (test accuracy on all 100 classes after increment 20 - 0.752, the from-scratch test accuracy on 100 classes), in points |
-| Reward | `clip(metric / 2, 0, 1)`: 0 at the from-scratch level, 1 at 2 points above it |
+| Reward | `clip((A - 0.7054) / (0.7521 - 0.7054), 0, 1)`: 0 at the base learner's final accuracy, 1 at the from-scratch level |
 | Budget | one A100, 8 CPUs, 32 GB, 8 hours for the candidate; no network |
 
 ## Verification and reward
@@ -38,10 +38,10 @@ fault (missing data, unusable reference) exits non-zero and writes no reward.
   ResNet-18 trained 200 epochs on the classes of each increment, seed 0 (Oddish experiment
   `lop-replication`, tasks `lop-c100-scratch-p0` to `p3`). They run from 0.848 on 5 classes through
   0.773 on 50 to 0.752 on 100.
-- **Anchors are provisional.** LOW is 0 points (the from-scratch level). HIGH is 2 points, an
-  placeholder. We could not read the paper's numbers from this environment
-  (the arXiv version has no CIFAR-100 experiment and the Nature page could not be fetched). HIGH
-  will be set to the 100-class gap of our own continual-backpropagation replication run when it ends.
+- **Anchors are measured** (seed 0, one run each). LOW is the base learner after twenty increments,
+  0.7054 on 100 classes, 4.67 points below from-scratch. HIGH is the from-scratch level, 0.7521. On this
+  scale our continual-backpropagation replication run (0.7398) scores 0.74 and Shrink and Perturb
+  (0.7489) scores 0.93. A learner must beat from-scratch to be clipped at 1.
 - **Only the final network is scored** (decided 2026-12-03). Earlier increments are run and logged
   in `details.json` but do not enter the reward. A failed increment still zeroes the later ones.
 
@@ -146,3 +146,8 @@ Our continual-backpropagation replication run ended at 0.740 on 100 classes, 1.2
 from-scratch (0.752), so it cannot be the reward-1 level of a reward that is 0 at from-scratch. The
 base learner ended at 0.705 and Shrink and Perturb at 0.749. `reference.json` still holds the
 2-point placeholder. Solver trials are on hold until the anchors are decided.
+
+### 2026-12-03 (08:25 UTC: anchors set, solver trials started)
+
+Reward is now 0 at the base learner's 100-class accuracy (0.7054) and 1 at from-scratch (0.7521).
+Uploaded as a new task version and started one trial each of GPT-6.2 Sol, Gemini 4 Neon and DeepSeek.
