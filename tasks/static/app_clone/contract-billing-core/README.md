@@ -313,3 +313,9 @@ this one round; the operations notes hold the findings and their answers (`qa/co
   independent re-check of this round, then upload, the exact-source image builds, oracle ×2 and nop ×2 in separate
   verifier mode, the hostile canaries H1-H7, the platform audit, and only then DeepSeek ×2 and Opus ×3 against the
   registered kill rules.
+
+### 2026-12-03, version 1 upload
+
+- The platform's preflight on `679dce6f6e10` passed with one warning: no `.dockerignore` excluded `.git` from the
+  image contexts. Both `environment/.dockerignore` and `tests/.dockerignore` now hold `**/.git` (nothing else changed;
+  neither image copies a checkout today). Bundle `f8dac9933a92` (54 files, 16.2 MB), packaged twice to the same hash.
