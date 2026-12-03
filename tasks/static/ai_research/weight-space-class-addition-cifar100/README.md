@@ -405,3 +405,8 @@ in their agent phase. All of this is c100-v2; the aligned c100-v3 anchor runs ar
   (0.610 to 0.631), not above them.
 - Round 3 submitted on the same task: CutMix across real and synthetic images, freezing the first four or six
   blocks, label smoothing, weight decay, distillation weights 0 and 0.3, and 14 minutes of synthesis.
+
+### 2026-12-03 17:41 UTC (other runs)
+
+- c100-v2 trial 32 (DeepSeek) finished with reward 1.0; trial 31 (Gemini) is still running. Informational only.
+- Permuted MNIST (200 tasks) and Ant replications finished; results are in their own READMEs.

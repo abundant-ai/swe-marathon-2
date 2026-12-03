@@ -113,3 +113,18 @@ The user chose the official network and hyperparameters with fewer tasks. `TASKS
 (about 5.5 A100-hours). Whether the base learner degrades enough over 200 tasks to anchor a reward is the
 question this run answers. Experiment: https://www.oddish.app/experiments/82e88266
 
+
+### 2026-12-03 (17:41 UTC: 200-task result)
+
+`pmnist-al-200-69dd5eaa` finished (seed 0; online accuracy per task, mean over the task's examples):
+
+| Learner | Tasks 1-10 | Tasks 96-105 | Tasks 191-200 | All 200 |
+| --- | --- | --- | --- | --- |
+| Base (backpropagation) | 0.9498 | 0.9472 | 0.9453 | 0.9474 |
+| Continual backpropagation | 0.9490 | 0.9519 | 0.9519 | 0.9515 |
+
+The base learner loses 0.0045 over 200 tasks and the gap to continual backpropagation at the end is 0.0066.
+That is a real effect of the expected sign, but with one seed and a gap this small it cannot anchor a reward:
+seed noise has not been measured and is likely of the same order. A usable task needs either more tasks (the
+paper shows the large loss at 800 tasks, about four times this run's 5.5 A100-hours) or a configuration that
+degrades faster (larger step size). No verifier is built on these numbers.

@@ -54,7 +54,7 @@ No task ratings yet: `harbor check` has not been run.
 
 | Version | Task Definition | Key Changes | Experiment Link | QA Results |
 | --- | --- | --- | --- | --- |
-| ant-v0 (draft) | PPO on MuJoCo Ant with friction redrawn every segment; candidate writes `learner.py`; reward planned as late-run return between measured anchors | Protocol, base learner, reference learner (L2 + continual backpropagation), replication bundle | [ant-lop-replication](https://www.oddish.app/experiments/5f18ae12) (running) | none |
+| ant-v0 (draft) | PPO on MuJoCo Ant with friction redrawn every segment; candidate writes `learner.py`; reward planned as late-run return between measured anchors | Protocol, base learner, reference learner (L2 + continual backpropagation), replication bundle | [ant-lop-replication](https://www.oddish.app/experiments/5f18ae12), `ant-off-b` (https://www.oddish.app/experiments/642a08ba) | Replication: base collapses (median return 592 in segment 8, negative after), reference keeps 2800 to 5800. No verifier, no QA. |
 
 ### 2026-12-03 (08:20 UTC: draft and replication)
 
@@ -155,3 +155,29 @@ to build a dependency from source when the PyTorch index is the only index). The
 `torch==2.1.0+cpu` with the PyTorch index as an extra index. Resubmitted as `ant-off-b`: base and
 continual backpropagation, seeds 0 to 3, 10 segments of 2,000,000 steps. No results yet.
 
+
+### 2026-12-03 (17:41 UTC: replication result)
+
+`ant-off-b-37574856` finished after 7 h 11 min (eight runs on eight cores; 10 segments of 2,000,000 steps).
+Mean episode return per segment:
+
+| Learner | Seed | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Base | 0 | 2724 | 2609 | 1581 | 1528 | 663 | 1232 | 256 | 355 | -2291 | 146 |
+| Base | 1 | 2837 | 2563 | 1423 | 1428 | 1265 | 1060 | 1103 | 1235 | 1197 | 236 |
+| Base | 2 | 554 | 1302 | 1223 | 1092 | 514 | -17416 | -49150 | -5839 | -77817 | -264483 |
+| Base | 3 | 1841 | 3132 | 2064 | 2526 | 1083 | 1030 | 951 | 829 | -3027 | -2859 |
+| CBP | 0 | 3142 | 5621 | 3457 | 5779 | 5326 | 5716 | 2591 | 2764 | 3315 | 2775 |
+| CBP | 1 | 3764 | 4621 | 5105 | 6315 | 5218 | 5243 | 4659 | 6843 | 6969 | 4734 |
+| CBP | 2 | 818 | 4188 | 4364 | 5746 | 5200 | 5371 | 5249 | 2747 | 3663 | 5452 |
+| CBP | 3 | 3301 | 6080 | 3575 | 5635 | 5795 | 1281 | 2526 | 2800 | 4355 | 2113 |
+
+Median over seeds: base 2283, 2586, 1502, 1478, 873, 1045, 603, 592, -2659, -1357; reference 3222, 5121, 3970,
+5763, 5272, 5307, 3625, 2782, 4009, 3754. The paper's result reproduces on the official stack: PPO degrades and
+then collapses, the reference learner keeps walking. The learners already separate in segments 2 and 3
+(every reference run above every base run), so a shorter protocol can carry the signal.
+
+Open design point: one full run costs about 7 core-hours, too long for a candidate to iterate inside a trial.
+Options are a three-segment protocol (about 2 core-hours per run) or shorter segments; either needs its own
+anchors and a seed-variance measurement before the verifier is built. Base returns include divergent values
+(seed 2), so the reward metric should clip returns or use a rank or median statistic.
