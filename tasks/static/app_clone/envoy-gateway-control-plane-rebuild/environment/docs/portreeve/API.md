@@ -14,6 +14,8 @@ The depot platform starts `/app/portreeve/start.sh` with its working directory s
 
 `start.sh` keeps running for as long as Portreeve runs. When it exits, the platform treats Portreeve as stopped. A Portreeve process starts with an empty data folder and serves one depot from then on.
 
+On a depot host `/app/portreeve` is read-only and owned by another user; `PORTREEVE_DATA` is the only place Portreeve may write. The platform caps the user's processes and threads at 4,096 and any one file at 2 GiB.
+
 ## 2. Revisions
 
 `PORTREEVE_RESOURCES` is a symbolic link. Its target is a folder that holds the depot's complete set of resource files (`*.yaml`, read as SCOPE.md describes) and a file named `REVISION`, which contains the revision number in decimal followed by a newline. Revision numbers start at 1 and increase by one with every change.
@@ -104,7 +106,7 @@ Proxies dial `PORTREEVE_XDS` and speak delta ADS (`envoy.service.discovery.v3.Ag
 
 - Services in the depots are `Backend` resources (`gateway.envoyproxy.io/v1alpha1`) whose endpoints are IP addresses on the loopback network, such as `127.0.0.1:25103`. gRPC services declare `appProtocols: [gateway.envoyproxy.io/h2c]`.
 - Gateway listener ports are 1024 or above. Ports 8081, 17000-17001, 18000-18002 and 19000-19002 are never used by Gateway listeners or backends in the customer's files.
-- Portreeve listens only on `PORTREEVE_XDS` and `PORTREEVE_API`.
+- Portreeve serves the proxies and the platform only on `PORTREEVE_XDS` and `PORTREEVE_API`. Any port its own internal processes need is taken from 8081, 18000-18002 and 19000-19002.
 
 ## 6. Live changes
 
@@ -146,8 +148,10 @@ A request outcome has these fields:
 
 The vendor's session quota:
 
-- 40 applications per session. A world with k revisions costs k applications.
-- Each revision has at most 40 resources and 4 Gateways. A world has at most 20 backends and 100 requests, repeats included.
-- Applications run one at a time, for at most 2 minutes each. A refused application costs nothing.
-- Requests sent to the sandbox's proxies from outside the sandbox while a world runs cost 5 applications.
+- 20 applications per session. A world with k revisions costs k applications, whether or not the sandbox can finish it.
+- Each revision has at most 40 resources and 4 Gateways. A world has at most 20 backends and 100 requests, repeats included; a request repeats at most 100 times, waits at most 8 seconds and pauses at most 2 seconds.
+- A world may hold only the kinds and fields SCOPE.md lists. Backend endpoints are loopback addresses, and no listener, backend or request uses a port below 1024 or one of the ports section 5 reserves.
+- A world that breaks any of these rules is refused before it runs, and a refused world costs nothing. So is a world sent while another process holds a port the sandbox's Envoy Gateway needs (8081 and 18000-18002).
+- Applications run one at a time, for at most 2 minutes each.
+- The sandbox's proxies serve only the sandbox. If requests from outside the sandbox reach them while a world runs, nothing of that application is shown, and every 100 such requests (or part of 100) cost 5 more applications.
 - Only the published conditions, the listed messages and the request outcomes come back. No logs, proxy configuration or timings.

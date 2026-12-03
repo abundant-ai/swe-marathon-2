@@ -1,7 +1,6 @@
-# Private or staged material for this task, none of it committed: the private worlds and their plan
-# (tests/private/, written by the private generator, backed up outside this repository) and the
-# Envoy Gateway release tarball the reference solution installs (solution/egref/, staged from the
-# official release by scripts/stage_oracle.py).
+# Private material for this task, not committed: the private worlds and their plan (tests/private/,
+# written by the private world generator) and the reference seal (solution/reference-seal), both
+# kept outside this repository, and the packaged folder that scripts/package.py writes (bundle/).
 tests/private/
-solution/egref/
-experiment/
+solution/reference-seal
+bundle/

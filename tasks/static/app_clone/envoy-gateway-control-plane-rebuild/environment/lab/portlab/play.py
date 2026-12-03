@@ -7,8 +7,16 @@ requests in order; read the backends' arrival counts; stop everything.
 
 A sequence world then applies revisions 2, 3, ... one at a time while a steady load of requests runs
 against the routes the sequence never changes.
+
+A run that cannot be completed (backends or a proxy that do not start, a run past its time limit)
+returns what it has, with the reason in `error`.
+
+When the control plane runs as a user of its own, the platform caps that user's processes and file
+sizes, and ends every process of the user when the run ends.
 """
 
+import contextlib
+import http.client
 import json
 import os
 import secrets
@@ -19,27 +27,49 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.error
-import urllib.request
 
 from . import client, envoy, outcome, proxies, statuses
 
 XDS_ADDR = "127.0.0.1:17000"
 API_ADDR = "127.0.0.1:17001"
 SYNC_LIMIT_S = 45.0
+START_LIMIT_S = 20.0
 SETTLE_LIMIT_S = 15.0
 STEP_WINDOW_S = 10.0
 REQUEST_PHASE_S = 120.0
 LOAD_RATE = 50.0
 MEMORY_LIMIT = 2 << 30
+PROCESS_LIMIT = 4096
+FILE_SIZE_LIMIT_KIB = 2 << 20
 
 
-def _http_json(path, timeout=5.0):
-    url = f"http://{API_ADDR}{path}"
-    with urllib.request.urlopen(url, timeout=timeout) as resp:
+class HarnessError(RuntimeError):
+    """The platform's side of a run (backends, proxies) could not be brought up."""
+
+
+def _unix_path(addr):
+    return addr[len("unix:") :] if addr.startswith("unix:") else None
+
+
+def http_json(api_addr, path, timeout=5.0):
+    """GET a JSON document from the control plane's API, over TCP or a unix socket."""
+    sock_path = _unix_path(api_addr)
+    if sock_path:
+        conn = envoy._UnixHTTP(sock_path, timeout=timeout)
+    else:
+        host, port = api_addr.rsplit(":", 1)
+        conn = http.client.HTTPConnection(host, int(port), timeout=timeout)
+    try:
+        conn.request("GET", path)
+        resp = conn.getresponse()
         if resp.status != 200:
             raise ValueError(f"status {resp.status}")
-        return json.loads(resp.read(32 << 20).decode("utf-8"))
+        body = resp.read(32 << 20)
+    except http.client.HTTPException as e:
+        raise OSError(f"{type(e).__name__}") from e
+    finally:
+        conn.close()
+    return json.loads(body.decode("utf-8"))
 
 
 def _pids_of_uid(uid):
@@ -70,6 +100,31 @@ def _rss(pid):
     return 0
 
 
+def end_processes_of(uid, gid, tries=20):
+    """End every process of a user: a helper running as that user signals them all at once
+    (kill -1), which a process that keeps forking cannot outrun."""
+    code = "import os\nfor _ in range(3):\n    os.kill(-1, 9)\n"
+    for _ in range(tries):
+        if not _pids_of_uid(uid):
+            return True
+        try:
+            subprocess.run(
+                [sys.executable, "-I", "-S", "-c", code],
+                user=uid,
+                group=gid,
+                extra_groups=[],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=10,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
+        time.sleep(0.1)
+    return not _pids_of_uid(uid)
+
+
 def _descendants(root):
     kids = {}
     for d in os.listdir("/proc"):
@@ -92,15 +147,28 @@ def _descendants(root):
 class ControlPlane:
     """The control plane being run, started from a shell command with the stated environment."""
 
-    def __init__(self, command, workdir, run_as=None, extra_env=None):
+    def __init__(
+        self,
+        command,
+        workdir,
+        run_as=None,
+        extra_env=None,
+        xds_addr=XDS_ADDR,
+        api_addr=API_ADDR,
+        watch=None,
+    ):
         self.command = command
         self.workdir = workdir
         self.run_as = run_as
         self.extra_env = extra_env or {}
+        self.xds_addr = xds_addr
+        self.api_addr = api_addr
+        self.watch = watch
         self.proc = None
         self.peak_rss = 0
         self._stop = threading.Event()
         self._watch = None
+        self._seen = set()
         self.over_memory = False
 
     def env(self, resources, data):
@@ -111,8 +179,8 @@ class ControlPlane:
             "HOME": data,
             "TMPDIR": os.path.join(data, "tmp"),
             "PORTREEVE_RESOURCES": resources,
-            "PORTREEVE_XDS": XDS_ADDR,
-            "PORTREEVE_API": API_ADDR,
+            "PORTREEVE_XDS": self.xds_addr,
+            "PORTREEVE_API": self.api_addr,
             "PORTREEVE_DATA": data,
         }
         e.update(self.extra_env)
@@ -120,14 +188,20 @@ class ControlPlane:
 
     def start(self, resources, data):
         os.makedirs(os.path.join(data, "tmp"), exist_ok=True)
+        command = self.command
         if self.run_as is not None:
             uid, gid = self.run_as
             for root, dirs, files in os.walk(data):
                 for n in dirs + files:
                     os.lchown(os.path.join(root, n), uid, gid)
             os.lchown(data, uid, gid)
+            command = (
+                f"ulimit -u {PROCESS_LIMIT} 2>/dev/null; "
+                f"ulimit -f {FILE_SIZE_LIMIT_KIB} 2>/dev/null; {command}"
+            )
+        os.chmod(data, 0o700)
         self.proc = subprocess.Popen(
-            ["/bin/bash", "-c", self.command],
+            ["/bin/bash", "-c", command],
             cwd=self.workdir,
             env=self.env(resources, data),
             stdin=subprocess.DEVNULL,
@@ -150,7 +224,14 @@ class ControlPlane:
 
     def _watch_memory(self):
         while not self._stop.is_set():
-            total = sum(_rss(p) for p in self._members())
+            members = self._members()
+            if self.watch is not None:
+                for p in members:
+                    if p not in self._seen:
+                        self._seen.add(p)
+                        with contextlib.suppress(Exception):
+                            self.watch(p)
+            total = sum(_rss(p) for p in members)
             self.peak_rss = max(self.peak_rss, total)
             if total > MEMORY_LIMIT:
                 self.over_memory = True
@@ -164,6 +245,8 @@ class ControlPlane:
     def kill(self):
         if self.proc is None:
             return
+        if self.run_as is not None:
+            end_processes_of(*self.run_as)
         for _ in range(50):
             members = self._members()
             try:
@@ -228,8 +311,11 @@ class Echo:
             "control": self.control,
             "backends": self.backends,
         }
-        self.proc.stdin.write(json.dumps(spec).encode("utf-8"))
-        self.proc.stdin.close()
+        try:
+            self.proc.stdin.write(json.dumps(spec).encode("utf-8"))
+            self.proc.stdin.close()
+        except OSError:
+            return False
         while time.monotonic() < deadline:
             if self.proc.poll() is not None:
                 return False
@@ -278,32 +364,59 @@ class Echo:
                 os.killpg(self.proc.pid, signal.SIGKILL)
             except OSError:
                 pass
-            self.proc.wait(timeout=3)
+            try:
+                self.proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                pass
+        if self.run_as is not None:
+            end_processes_of(*self.run_as)
 
 
 class Run:
     """One run of a world: owns the folders, the backends, the proxies and the control plane."""
 
     def __init__(
-        self, world, command, workdir, cp_dir, users=None, extra_env=None, key=None
+        self,
+        world,
+        command,
+        workdir,
+        cp_dir,
+        users=None,
+        extra_env=None,
+        key=None,
+        xds_addr=XDS_ADDR,
+        api_addr=API_ADDR,
+        watch=None,
     ):
         self.world = world
         self.workdir = workdir
         self.users = users or {}
         self.key = key or secrets.token_bytes(32)
+        self.xds_addr = xds_addr
+        self.api_addr = api_addr
         self.res_root = os.path.join(workdir, "files")
         self.link = os.path.join(workdir, "resources")
         self.data = os.path.join(workdir, "data")
         self.envoy_dir = os.path.join(workdir, "proxies")
         self.echo_dir = os.path.join(workdir, "echo")
+        os.chmod(workdir, 0o711)
         for d in (self.res_root, self.data, self.envoy_dir, self.echo_dir):
             os.makedirs(d, exist_ok=True)
+        os.chmod(self.res_root, 0o755)
+        os.chmod(self.data, 0o700)
         os.chmod(self.envoy_dir, 0o700)
         os.chmod(self.echo_dir, 0o700)
         if self.users.get("envoy") is not None:
             os.chown(self.envoy_dir, *self.users["envoy"])
+        self._socket_dir()
         self.cp = ControlPlane(
-            command, cp_dir, run_as=self.users.get("cp"), extra_env=extra_env
+            command,
+            cp_dir,
+            run_as=self.users.get("cp"),
+            extra_env=extra_env,
+            xds_addr=xds_addr,
+            api_addr=api_addr,
+            watch=watch,
         )
         self.echo = Echo(
             world.backends, self.echo_dir, self.key, run_as=self.users.get("echo")
@@ -311,6 +424,33 @@ class Run:
         self.proxies = []
         self.revision = 0
         self.started = None
+        self.sent = 0
+        self._sent_lock = threading.Lock()
+        self.proxies_rss_peak = 0
+
+    def _socket_dir(self):
+        """Unix-socket addresses live in one folder that only the control plane (which creates the
+        sockets) and the proxies (which dial the xDS socket) can enter."""
+        paths = [_unix_path(a) for a in (self.xds_addr, self.api_addr)]
+        folders = {os.path.dirname(p) for p in paths if p}
+        for folder in folders:
+            os.makedirs(folder, exist_ok=True)
+            cp, px = self.users.get("cp"), self.users.get("envoy")
+            if cp is not None:
+                os.chown(folder, cp[0], px[1] if px is not None else cp[1])
+                os.chmod(folder, 0o710)
+            else:
+                os.chmod(folder, 0o700)
+
+    def proxies_rss(self):
+        """Resident memory of the proxies together, in bytes."""
+        total = sum(_rss(px.proc.pid) for px in self.proxies if px.alive())
+        self.proxies_rss_peak = max(self.proxies_rss_peak, total)
+        return total
+
+    def count_sent(self, outs):
+        with self._sent_lock:
+            self.sent += sum(1 for o in outs if o.get("code") != "refused")
 
     def write_revision(self, n):
         folder = os.path.join(self.res_root, f"rev-{n}")
@@ -333,8 +473,8 @@ class Run:
 
     def start(self):
         self.write_revision(1)
-        if not self.echo.start(time.monotonic() + 20):
-            raise RuntimeError("the echo backends did not start")
+        if not self.echo.start(time.monotonic() + START_LIMIT_S):
+            raise HarnessError("the echo backends did not start")
         self.started = time.monotonic()
         self.cp.start(self.link, self.data)
         for i, p in enumerate(proxies.proxy_set(self.world.objects(1))):
@@ -342,50 +482,53 @@ class Run:
                 i,
                 p["cluster"],
                 self.envoy_dir,
-                XDS_ADDR,
+                self.xds_addr,
                 run_as=self.users.get("envoy"),
             )
             px.start()
             self.proxies.append(px)
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + START_LIMIT_S
         for px in self.proxies:
-            if not px.wait_live(deadline):
-                raise RuntimeError("a proxy did not start")
+            if not px.wait_up(deadline):
+                raise HarnessError("a proxy did not start")
 
     def wait_sync(self, n, deadline):
         while time.monotonic() < deadline:
             if self.cp.exited():
                 return False
             try:
-                doc = _http_json("/v1/sync", timeout=2.0)
+                doc = http_json(self.api_addr, "/v1/sync", timeout=2.0)
                 if int(doc.get("revision", 0)) >= n:
                     return True
-            except (OSError, ValueError, urllib.error.URLError):
+            except (OSError, ValueError, TypeError, AttributeError):
                 pass
             time.sleep(0.1)
         return False
 
     def read_statuses(self):
         try:
-            doc = _http_json("/v1/statuses", timeout=10.0)
+            doc = http_json(self.api_addr, "/v1/statuses", timeout=10.0)
             return statuses.entries_of(doc), None
-        except (OSError, ValueError, urllib.error.URLError, statuses.StatusError) as e:
+        except Exception as e:  # noqa: BLE001 - any unreadable document is recorded as such
             return None, f"{type(e).__name__}: {e}"
 
-    def send(self, reqs, suffix=""):
-        """Send requests in order. After five timeouts in a row, or two minutes, the requests not
-        yet sent are recorded as timed out without being sent."""
+    def send(self, reqs, suffix="", deadline=None):
+        """Send requests in order. After five timeouts in a row, or two minutes (or the run's own
+        limit, if sooner), the requests not yet sent are recorded as timed out without being sent."""
         raw = []
         streak = 0
-        deadline = time.monotonic() + REQUEST_PHASE_S
+        end = time.monotonic() + REQUEST_PHASE_S
+        if deadline is not None:
+            end = min(end, deadline)
         for r in reqs:
-            if streak >= 5 or time.monotonic() > deadline:
+            if streak >= 5 or time.monotonic() > end:
                 n = int(r.get("repeat", 1))
                 for i in range(n):
                     rid = (r["id"] if n == 1 else f"{r['id']}.{i + 1}") + suffix
                     raw.append(client._outcome(rid, "timeout", self.key))
                 continue
-            outs = client.send(r, self.key, suffix=suffix)
+            outs = client.send(r, self.key, suffix=suffix, deadline=end)
+            self.count_sent(outs)
             for o in outs:
                 streak = streak + 1 if o["code"] == "timeout" else 0
             raw.extend(outs)
@@ -422,18 +565,33 @@ class Run:
             px.stop()
         self.cp.stop()
         self.echo.stop()
+        for role in ("envoy", "echo"):
+            if self.users.get(role) is not None:
+                end_processes_of(*self.users[role])
 
 
 def play(
-    world, command, workdir, cp_dir, users=None, extra_env=None, key=None, gold=None
+    world,
+    command,
+    workdir,
+    cp_dir,
+    users=None,
+    extra_env=None,
+    key=None,
+    step_checks=None,
+    limit_s=None,
+    xds_addr=XDS_ADDR,
+    api_addr=API_ADDR,
+    watch=None,
 ):
-    """Play every revision of a world. Returns a plain dict (JSON-safe)."""
+    """Play every revision of a world. Returns a plain dict (JSON-safe).
+
+    step_checks(run, index, checks, t0) sends a step's checks (by default, once each); limit_s
+    bounds the whole run; watch(pid) is called once for every process the control plane starts."""
     if os.path.exists(workdir):
         shutil.rmtree(workdir)
     os.makedirs(workdir)
-    run = Run(
-        world, command, workdir, cp_dir, users=users, extra_env=extra_env, key=key
-    )
+    deadline = None if limit_s is None else time.monotonic() + float(limit_s)
     result = {
         "world": world.name,
         "synced": False,
@@ -445,7 +603,23 @@ def play(
         "peak_rss": 0,
         "over_memory": False,
         "exited": False,
+        "foreign_requests": 0,
+        "proxies_rss_peak": 0,
+        "error": None,
+        "harness_error": False,
     }
+    run = Run(
+        world,
+        command,
+        workdir,
+        cp_dir,
+        users=users,
+        extra_env=extra_env,
+        key=key,
+        xds_addr=xds_addr,
+        api_addr=api_addr,
+        watch=watch,
+    )
     limit = min(float(world.meta.get("sync_limit_s", SYNC_LIMIT_S)), 120.0)
     try:
         run.start()
@@ -454,13 +628,23 @@ def play(
         if ok:
             envoy.settle(run.proxies, time.monotonic() + SETTLE_LIMIT_S)
             result["sync_s"] = round(time.monotonic() - run.started, 3)
+            run.proxies_rss()
             result["statuses"], result["status_error"] = run.read_statuses()
-            result["outcomes"] = run.send(world.requests)
+            result["outcomes"] = run.send(world.requests, deadline=deadline)
             if world.steps:
-                result["steps"] = _play_steps(run, world, gold)
-        sent = sum(int(r.get("repeat", 1)) for r in world.all_requests())
-        result["foreign_requests"] = run.foreign_requests(sent) if ok else 0
+                result["steps"] = _play_steps(run, world, step_checks, deadline)
+    except HarnessError as e:
+        result["error"] = str(e)
+        result["harness_error"] = True
+    except Exception as e:  # noqa: BLE001 - the run reports what it has
+        result["error"] = f"{type(e).__name__}: {e}"
     finally:
+        try:
+            result["foreign_requests"] = run.foreign_requests(run.sent)
+            run.proxies_rss()
+        except Exception:  # noqa: BLE001 - the counts are best effort
+            result["foreign_requests"] = 0
+        result["proxies_rss_peak"] = run.proxies_rss_peak
         result["exited"] = run.cp.exited()
         run.stop()
         result["peak_rss"] = run.cp.peak_rss
@@ -490,6 +674,7 @@ class _Load:
             o = client.send_http(
                 r, rid, self.run.key, 3.0, tls=r.get("proto") in ("https", "tls")
             )
+        self.run.count_sent([o])
         return (o.get("code"), o.get("backend"))
 
     def prime(self):
@@ -525,27 +710,33 @@ class _Load:
             self.thread.join(timeout=10)
 
 
-def _play_steps(run, world, gold):
+def send_once(run, index, checks, t0):
+    """The default way a step's checks are sent: once each, right after the step settles."""
+    return run.send(checks)
+
+
+def _play_steps(run, world, step_checks, deadline):
     load = None
     if world.load:
         load = _Load(run, world.load)
         load.prime()
         load.start()
     out = []
+    send_checks = step_checks or send_once
     try:
         for i, step in enumerate(world.steps):
+            if deadline is not None and time.monotonic() > deadline:
+                break
             n = i + 2
             rej0 = run.rejected()
             t0 = time.monotonic()
             run.write_revision(n)
-            gold_checks = (
-                (gold or {}).get("steps", [{}] * len(world.steps))[i].get("checks")
-            )
             synced = run.wait_sync(n, t0 + STEP_WINDOW_S)
             if synced:
                 envoy.settle(run.proxies, t0 + STEP_WINDOW_S, quiet_s=0.4)
-            checks = _checks_in_window(run, step.get("checks", []), gold_checks, t0)
+            checks = send_checks(run, i, step.get("checks", []), t0)
             t1 = time.monotonic()
+            run.proxies_rss()
             ents, err = run.read_statuses()
             fails = load.failures_between(t0, t1) if load else []
             out.append(
@@ -564,19 +755,3 @@ def _play_steps(run, world, gold):
         if load:
             load.stop()
     return out
-
-
-def _checks_in_window(run, checks, gold_checks, t0):
-    """Without reference outcomes, send the checks once. With them, resend until every check
-    matches or the window ends, and keep the last outcomes."""
-    got = run.send(checks)
-    if gold_checks is None:
-        return got
-    attempt = 1
-    while time.monotonic() < t0 + STEP_WINDOW_S:
-        if all(outcome.differences(g, o) == [] for g, o in zip(gold_checks, got)):
-            break
-        time.sleep(0.25)
-        attempt += 1
-        got = run.send(checks, suffix=f".try{attempt}")
-    return got

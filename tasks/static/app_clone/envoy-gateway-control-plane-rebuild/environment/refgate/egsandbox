@@ -4,21 +4,22 @@
     egsandbox apply WORLD [--out FILE]   run WORLD (the same folder layout `lab run` takes)
     egsandbox status                     show how many applications are left this session
 
-An application is one revision: a world with revisions/1..3 costs 1 to 3. Each revision holds at most
-40 resources and 4 Gateways; a world sends at most 100 requests (repeats count) and names at most 20
-backends. What comes back is what `lab run` prints, with condition messages shown only where they
-are among the messages listed in STATUS.md. A refused application costs nothing.
+A session has 20 applications. An application is one revision: a world with revisions/1..3 costs 1
+to 3, whether or not the sandbox can finish it. Each revision holds at most 40 resources and 4
+Gateways, of the kinds and fields SCOPE.md lists; a world sends at most 100 requests (repeats count)
+and names at most 20 backends. What comes back is what `lab run` prints, with condition messages
+shown only where they are among the messages listed in STATUS.md. A world refused before it runs
+costs nothing; API.md, section 9, has the rules.
 """
 
 import argparse
 import json
-import os
 import socket
 import sys
 
 sys.path.insert(0, "/opt/lab")
 
-from portlab import world  # noqa: E402
+from portlab import world
 
 SOCK = "/run/egsandbox/sock"
 
@@ -40,33 +41,40 @@ def ask(req, timeout):
 
 def show(resp):
     if not resp.get("ok"):
-        print("refused: %s" % resp.get("refused"))
+        print("refused: {}".format(resp.get("refused")))
+        if "left" in resp:
+            print(f"{resp['left']} applications left")
         return 1
     if "statuses" not in resp:
-        print("%d of %d applications left" % (resp["left"], resp["quota"]))
+        print(f"{resp['left']} of {resp['quota']} applications left")
         return 0
-    print("charged %d, %d left; synced=%s" % (resp["charged"], resp["left"], resp["synced"]))
+    print(f"charged {resp['charged']}, {resp['left']} left; synced={resp['synced']}")
     for key, ent in sorted(resp["statuses"].items()):
-        print("  %s" % key)
+        print(f"  {key}")
         for t, s, r in ent["conditions"]:
             msg = ent["messages"].get(t)
-            print("      %s=%s %s%s" % (t, s, r, (": " + msg) if msg else ""))
+            print("      {}={} {}{}".format(t, s, r, (": " + msg) if msg else ""))
         if "kinds" in ent:
-            print("      supportedKinds=%s attachedRoutes=%d" % (ent["kinds"], ent["attached"]))
+            print(
+                f"      supportedKinds={ent['kinds']} attachedRoutes={ent['attached']}"
+            )
     for o in resp["outcomes"]:
         print(json.dumps(o, sort_keys=True))
     for i, st in enumerate(resp["steps"]):
-        print("revision %d: synced=%s" % (i + 2, st["synced"]))
+        print(f"revision {i + 2}: synced={st['synced']}")
         for key, ent in sorted(st["statuses"].items()):
-            print("  %s %s" % (key, json.dumps(ent["conditions"])))
+            print("  {} {}".format(key, json.dumps(ent["conditions"])))
         for o in st["checks"]:
             print("    " + json.dumps(o, sort_keys=True))
     return 0
 
 
 def main():
-    ap = argparse.ArgumentParser(prog="egsandbox", description=__doc__,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(
+        prog="egsandbox",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     sub = ap.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("apply")
     a.add_argument("world")
@@ -84,10 +92,10 @@ def main():
                 json.dump(resp, h, indent=1, sort_keys=True)
         return show(resp)
     except world.WorldError as e:
-        print("egsandbox: %s" % e, file=sys.stderr)
+        print(f"egsandbox: {e}", file=sys.stderr)
         return 2
     except OSError as e:
-        print("egsandbox: the sandbox is not reachable (%s)" % e, file=sys.stderr)
+        print(f"egsandbox: the sandbox is not reachable ({e})", file=sys.stderr)
         return 2
 
 

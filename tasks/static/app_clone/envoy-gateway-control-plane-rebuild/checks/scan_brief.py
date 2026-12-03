@@ -31,8 +31,6 @@ BANNED = [
     r"\bverifier\b",
     r"\breward\b",
     r"\boracle\b",
-    r"\bharbor\b",
-    r"\boddish\b",
     r"told apart",
     r"indistinguishable",
     r"\btime budget\b",

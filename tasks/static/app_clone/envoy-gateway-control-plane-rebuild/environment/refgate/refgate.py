@@ -3,26 +3,32 @@
 /run/egsandbox/sock, within the session quota, and answers with the reduced lab output.
 
     refgate start      start the service in the background (root)
-    refgate mark       record the moment the work begins (root)
     refgate stop       end the service and every process it started (root)
 
-Each application plays the world in a network namespace of its own when the kernel allows it, so the
-reference's proxies and backends are reachable from nothing else. Where it does not, the world runs
-on the shared loopback, and any request the reference's proxies receive beyond those the sandbox sent
-costs five more applications.
+A world is checked before it runs: it may hold only the kinds and fields SCOPE.md lists, its Backends
+point at loopback addresses, and none of its ports is one the platform keeps for itself. A refused
+world costs nothing; a world that starts costs one application per revision.
 
-The service also keeps dated copies of /app/portreeve, taken 90, 120 and 180 minutes after the work
-began, under /var/lib/refgate/snap.
+Each application plays the world in a network namespace of its own when the kernel allows it, so the
+reference's proxies and backends are reachable from nothing else. Where it does not, the reference
+serves its proxies and its API on unix sockets in a folder that only the sandbox's own users can
+enter, and the proxies' listeners stay on the shared loopback: if they receive requests beyond those
+the sandbox sent, the application's output is withheld and every hundred such requests cost five
+more applications.
+
+The reference runs as `egref`, its proxies as `egenvoy` and the echo backends as `labecho`.
 """
 
+import contextlib
+import ipaddress
 import json
+import math
 import os
 import pwd
 import secrets
 import shutil
 import signal
 import socket
-import stat
 import subprocess
 import sys
 import threading
@@ -37,24 +43,76 @@ SOCK = os.path.join(SOCK_DIR, "sock")
 STATE = "/var/lib/refgate"
 QUOTA_FILE = os.path.join(STATE, "quota.json")
 PID_FILE = os.path.join(STATE, "refgate.pid")
-T0_FILE = os.path.join(STATE, "t0")
 SNAP = os.path.join(STATE, "snap")
 RUNS = os.path.join(STATE, "runs")
-APP_TREE = "/app/portreeve"
 ADAPTER = "/opt/egref/adapter/portreeve_eg.py"
 EG_BIN = "/opt/egref/bin/envoy-gateway"
+USERS = ("egref", "egenvoy", "labecho")
 
-QUOTA = 40
+QUOTA = 20
 MAX_RESOURCES = 40
 MAX_GATEWAYS = 4
 MAX_REQUESTS = 100
 MAX_REVISIONS = 3
 MAX_BACKENDS = 20
 MAX_BYTES = 4 << 20
-APPLY_LIMIT_S = 120
+SYNC_LIMIT_S = 45.0
+PLAY_LIMIT_S = 130
+APPLY_LIMIT_S = 150
 FOREIGN_PENALTY = 5
-SNAP_AT = ((5400, "at-090m"), (7200, "at-120m"), (10800, "at-180m"))
-SNAP_LIMIT = 500 << 20
+FOREIGN_BATCH = 100
+# Ports Envoy Gateway itself binds; on the shared loopback they must be free before a world runs.
+REFERENCE_PORTS = (8081, 18000, 18001, 18002)
+RESERVED_PORTS = frozenset(
+    {8081, 9443, 17000, 17001, 18000, 18001, 18002, 19000, 19001, 19002}
+)
+
+GW = "gateway.networking.k8s.io"
+EG = "gateway.envoyproxy.io"
+VERSIONS = {
+    "": ("v1",),
+    GW: ("v1", "v1beta1", "v1alpha2", "v1alpha3"),
+    EG: ("v1alpha1",),
+}
+# Kinds of SCOPE.md, with the spec fields taken for the Envoy Gateway kinds.
+SCOPE = {
+    ("", "Namespace"): None,
+    ("", "Secret"): None,
+    ("", "ConfigMap"): None,
+    (GW, "GatewayClass"): None,
+    (GW, "Gateway"): None,
+    (GW, "HTTPRoute"): None,
+    (GW, "GRPCRoute"): None,
+    (GW, "TLSRoute"): None,
+    (GW, "TCPRoute"): None,
+    (GW, "ReferenceGrant"): None,
+    (EG, "EnvoyProxy"): {"mergeGateways", "mergeBackends"},
+    (EG, "Backend"): {"endpoints", "appProtocols"},
+    (EG, "HTTPRouteFilter"): {"directResponse", "urlRewrite", "backendPriority"},
+    (EG, "BackendTrafficPolicy"): {
+        "targetRefs",
+        "mergeType",
+        "retry",
+        "timeout",
+        "rateLimit",
+        "faultInjection",
+        "responseOverride",
+        "loadBalancer",
+    },
+    (EG, "ClientTrafficPolicy"): {"targetRefs", "headers", "path", "clientIPDetection"},
+    (EG, "SecurityPolicy"): {
+        "targetRefs",
+        "cors",
+        "basicAuth",
+        "apiKeyAuth",
+        "authorization",
+        "jwt",
+    },
+}
+
+
+class Refused(ValueError):
+    pass
 
 
 def _uidgid(name):
@@ -65,8 +123,9 @@ def _uidgid(name):
 def _load_quota():
     try:
         with open(QUOTA_FILE, encoding="utf-8") as h:
-            return json.load(h)
-    except (OSError, ValueError):
+            q = json.load(h)
+        return {"used": int(q.get("used", 0)), "flagged": int(q.get("flagged", 0))}
+    except (OSError, ValueError, TypeError, AttributeError):
         return {"used": 0, "flagged": 0}
 
 
@@ -95,51 +154,153 @@ def reduce_entries(entries):
     return out
 
 
+def _port_ok(port):
+    return (
+        isinstance(port, int)
+        and not isinstance(port, bool)
+        and 1024 <= port <= 65535
+        and port not in RESERVED_PORTS
+    )
+
+
+def check_object(o):
+    """Refuse anything outside SCOPE.md, and anything that would reach the platform's own ports."""
+    api = o.get("apiVersion")
+    kind = o.get("kind")
+    if not isinstance(api, str) or not isinstance(kind, str):
+        raise Refused("every object names its apiVersion and kind")
+    group, _, version = api.rpartition("/")
+    if version not in VERSIONS.get(group, ()) or (group, kind) not in SCOPE:
+        raise Refused(f"{api} {kind} is outside the scope of the customer's files")
+    meta = o.get("metadata")
+    if not isinstance(meta, dict) or not isinstance(meta.get("name"), str):
+        raise Refused("every object has metadata with a name")
+    spec = o.get("spec") if isinstance(o.get("spec"), dict) else {}
+    fields = SCOPE[(group, kind)]
+    if fields is not None:
+        extra = sorted(set(spec) - fields)
+        if extra:
+            raise Refused(f"{kind} field(s) outside the scope: {', '.join(extra)}")
+    if kind == "Secret" and o.get("type") not in (None, "Opaque", "kubernetes.io/tls"):
+        raise Refused("Secrets are of type kubernetes.io/tls or Opaque")
+    if kind == "Gateway":
+        for lst in spec.get("listeners") or []:
+            if not isinstance(lst, dict) or not _port_ok(lst.get("port")):
+                raise Refused(
+                    "listener ports are 1024 or above and not the platform's own"
+                )
+    if kind == "Backend":
+        for ep in spec.get("endpoints") or []:
+            ip = ep.get("ip") if isinstance(ep, dict) else None
+            if (
+                not isinstance(ep, dict)
+                or set(ep) != {"ip"}
+                or not isinstance(ip, dict)
+            ):
+                raise Refused("Backend endpoints are ip endpoints")
+            try:
+                loopback = ipaddress.ip_address(str(ip.get("address"))).is_loopback
+            except ValueError:
+                loopback = False
+            if not loopback or not _port_ok(ip.get("port")):
+                raise Refused(
+                    "Backend endpoints are loopback addresses on ports of 1024 or above "
+                    "that are not the platform's own"
+                )
+    if kind == "SecurityPolicy":
+        jwt = spec.get("jwt") or {}
+        for p in (jwt.get("providers") or []) if isinstance(jwt, dict) else []:
+            if not isinstance(p, dict) or "remoteJWKS" in p:
+                raise Refused("JWT providers use localJWKS")
+    if kind == "BackendTrafficPolicy":
+        rl = spec.get("rateLimit")
+        if rl is not None and (not isinstance(rl, dict) or rl.get("type") != "Local"):
+            raise Refused("rate limits are local")
+
+
+def _bounded(r, key, default, lo, hi, kind=int):
+    v = r.get(key, default)
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        raise Refused(f"{key} is a number")
+    v = kind(v)
+    if not lo <= v <= hi:
+        raise Refused(f"{key} is between {lo} and {hi}")
+    return v
+
+
 def check_request(req):
     if not isinstance(req, dict):
-        raise TypeError("a request is a JSON object")
+        raise Refused("a request is a JSON object")
     if req.get("op") != "apply":
-        raise ValueError("unknown request")
+        raise Refused("unknown request")
     revs = req.get("revisions")
     if not isinstance(revs, list) or not 1 <= len(revs) <= MAX_REVISIONS:
-        raise ValueError(f"a bundle holds 1 to {MAX_REVISIONS} revisions")
+        raise Refused(f"a bundle holds 1 to {MAX_REVISIONS} revisions")
     for files in revs:
         if not isinstance(files, dict) or not files:
-            raise ValueError("a revision is a non-empty map of file names to text")
-        for name in files:
+            raise Refused("a revision is a non-empty map of file names to text")
+        for name, text in files.items():
             if (
-                "/" in name
+                not isinstance(name, str)
+                or not isinstance(text, str)
+                or "/" in name
+                or "\0" in name
                 or name.startswith(".")
                 or not name.endswith((".yaml", ".yml"))
             ):
-                raise ValueError("file names are plain *.yaml names")
+                raise Refused("file names are plain *.yaml names and files are text")
         objs = world.objects_of(files)
         if len(objs) > MAX_RESOURCES:
-            raise ValueError(f"at most {MAX_RESOURCES} resources per revision")
+            raise Refused(f"at most {MAX_RESOURCES} resources per revision")
         if sum(1 for _, o in objs if o.get("kind") == "Gateway") > MAX_GATEWAYS:
-            raise ValueError(f"at most {MAX_GATEWAYS} Gateways per revision")
+            raise Refused(f"at most {MAX_GATEWAYS} Gateways per revision")
+        for _, o in objs:
+            check_object(o)
     meta = req.get("world")
     if not isinstance(meta, dict):
-        raise TypeError("world.json is missing or not an object")
-    if len(meta.get("backends", [])) > MAX_BACKENDS:
-        raise ValueError(f"at most {MAX_BACKENDS} backends")
-    reqs = list(meta.get("requests", []))
-    for s in meta.get("steps", []):
-        reqs.extend(s.get("checks", []))
-    if sum(int(r.get("repeat", 1)) for r in reqs) > MAX_REQUESTS:
-        raise ValueError(f"at most {MAX_REQUESTS} requests per application")
-    if len(meta.get("steps", [])) != len(revs) - 1:
-        raise ValueError("a bundle of n revisions has n-1 steps")
+        raise Refused("world.json is missing or not an object")
+    backends = meta.get("backends", [])
+    if not isinstance(backends, list) or len(backends) > MAX_BACKENDS:
+        raise Refused(f"at most {MAX_BACKENDS} backends")
+    for b in backends:
+        if not isinstance(b, dict) or not _port_ok(b.get("port")):
+            raise Refused("backend ports are 1024 or above and not the platform's own")
+    steps = meta.get("steps", [])
+    if not isinstance(steps, list) or len(steps) != len(revs) - 1:
+        raise Refused("a bundle of n revisions has n-1 steps")
     if meta.get("load"):
-        raise ValueError("the sandbox does not run steady load")
+        raise Refused("the sandbox does not run steady load")
+    reqs = meta.get("requests", [])
+    if not isinstance(reqs, list):
+        raise Refused("requests is a list")
+    reqs = list(reqs)
+    for s in steps:
+        checks = s.get("checks", []) if isinstance(s, dict) else None
+        if not isinstance(checks, list):
+            raise Refused("a step holds a list of checks")
+        reqs.extend(checks)
+    total = 0
     for r in reqs:
-        if float(r.get("timeout_s", 8)) > 8 or int(r.get("gap_ms", 0)) > 2000:
-            raise ValueError("request timeouts are at most 8 s and gaps at most 2 s")
+        if not isinstance(r, dict):
+            raise Refused("a request is an object")
+        total += _bounded(r, "repeat", 1, 1, MAX_REQUESTS)
+        _bounded(r, "timeout_s", 8, 0.1, 8, float)
+        _bounded(r, "gap_ms", 0, 0, 2000)
+        _bounded(r, "wait_ms", 0, 0, 2000)
+        if not _port_ok(r.get("port")):
+            raise Refused("request ports are 1024 or above and not the platform's own")
+    if total > MAX_REQUESTS:
+        raise Refused(f"at most {MAX_REQUESTS} requests per application")
+    meta = dict(meta)
+    meta["sync_limit_s"] = min(
+        _bounded(meta, "sync_limit_s", SYNC_LIMIT_S, 1, 120, float), SYNC_LIMIT_S
+    )
     return revs, meta
 
 
 def _write_world(folder, revs, meta):
     os.makedirs(folder)
+    os.chmod(folder, 0o711)
     if len(revs) == 1:
         targets = [os.path.join(folder, "resources")]
     else:
@@ -166,15 +327,23 @@ def _bring_up_loopback():
 
 
 def _child(folder, out_path, isolated):
-    """Runs in a forked child: optionally enters a new network namespace, plays, writes JSON."""
+    """Runs in a forked child: enters a network namespace of its own when it can, plays, writes
+    JSON."""
     try:
+        addrs = {}
         if isolated:
             os.unshare(os.CLONE_NEWNET)
             _bring_up_loopback()
+        else:
+            sock = os.path.join(folder, "run", "sock")
+            addrs = {
+                "xds_addr": "unix:" + os.path.join(sock, "xds.sock"),
+                "api_addr": "unix:" + os.path.join(sock, "api.sock"),
+            }
         w = world.World(folder)
         users = {
             "cp": _uidgid("egref"),
-            "envoy": _uidgid("egref"),
+            "envoy": _uidgid("egenvoy"),
             "echo": _uidgid("labecho"),
         }
         res = play.play(
@@ -184,6 +353,8 @@ def _child(folder, out_path, isolated):
             "/opt/egref",
             users=users,
             extra_env={"PORTREEVE_EG_BIN": EG_BIN},
+            limit_s=PLAY_LIMIT_S,
+            **addrs,
         )
         with open(out_path, "w", encoding="utf-8") as h:
             json.dump(res, h)
@@ -209,6 +380,28 @@ def _netns_works():
     return os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
 
 
+def _busy_ports():
+    busy = []
+    for port in REFERENCE_PORTS:
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(("0.0.0.0", port))
+        except OSError:
+            busy.append(port)
+        finally:
+            s.close()
+    return busy
+
+
+def _end_users():
+    for name in USERS:
+        try:
+            play.end_processes_of(*_uidgid(name))
+        except KeyError:
+            pass
+
+
 class Service:
     def __init__(self):
         self.lock = threading.Lock()
@@ -217,6 +410,15 @@ class Service:
     def apply(self, req):
         revs, meta = check_request(req)
         cost = len(revs)
+        busy = [] if self.isolated else _busy_ports()
+        if busy:
+            return {
+                "ok": False,
+                "refused": "port(s) {} that the sandbox's Envoy Gateway needs are in use by "
+                "another process; nothing was charged".format(
+                    ", ".join(str(p) for p in busy)
+                ),
+            }
         with self.lock:
             q = _load_quota()
             if q["used"] + cost > QUOTA:
@@ -226,6 +428,17 @@ class Service:
                 }
             folder = os.path.join(RUNS, secrets.token_hex(12))
             _write_world(folder, revs, meta)
+            try:
+                world.World(folder)
+            except (
+                world.WorldError,
+                ValueError,
+                KeyError,
+                TypeError,
+                AttributeError,
+            ) as e:
+                shutil.rmtree(folder, ignore_errors=True)
+                return {"ok": False, "refused": str(e) or "malformed world"}
             out_path = folder + ".out"
             pid = os.fork()
             if pid == 0:
@@ -244,8 +457,7 @@ class Service:
                 except OSError:
                     pass
                 os.waitpid(pid, 0)
-            for name in ("egref", "labecho"):
-                _kill_uid(_uidgid(name)[0])
+            _end_users()
             try:
                 with open(out_path, encoding="utf-8") as h:
                     res = json.load(h)
@@ -256,22 +468,34 @@ class Service:
                 os.unlink(out_path)
             except OSError:
                 pass
-            if "error" in res:
-                return {
-                    "ok": False,
-                    "refused": "the sandbox could not run this world ({}); "
-                    "nothing was charged".format(res["error"]),
-                }
             extra = 0
-            if not self.isolated and res.get("foreign_requests", 0) > 0:
-                extra = FOREIGN_PENALTY
-                q["flagged"] = q.get("flagged", 0) + 1
+            if not self.isolated:
+                foreign = int(res.get("foreign_requests") or 0)
+                if foreign > 0 or not done:
+                    extra = FOREIGN_PENALTY * max(1, math.ceil(foreign / FOREIGN_BATCH))
+                    q["flagged"] = q.get("flagged", 0) + 1
             q["used"] = min(QUOTA, q["used"] + cost + extra)
             _save_quota(q)
+        left = QUOTA - q["used"]
+        if extra:
+            return {
+                "ok": False,
+                "refused": "requests from outside the sandbox reached its proxies during "
+                f"this application; nothing is shown, and {cost + extra} applications were "
+                "charged",
+                "left": left,
+            }
+        if res.get("error"):
+            return {
+                "ok": False,
+                "refused": "the sandbox could not finish this world ({}); {} application(s) "
+                "were charged".format(res["error"], cost),
+                "left": left,
+            }
         return {
             "ok": True,
-            "charged": cost + extra,
-            "left": QUOTA - q["used"],
+            "charged": cost,
+            "left": left,
             "synced": res["synced"],
             "statuses": reduce_entries(res["statuses"]),
             "outcomes": res["outcomes"],
@@ -296,17 +520,19 @@ class Service:
                         break
                     data += chunk
                     if len(data) > MAX_BYTES:
-                        raise ValueError("the request is too large")
+                        raise Refused("the request is too large")
                 req = json.loads(data.decode("utf-8"))
                 if isinstance(req, dict) and req.get("op") == "status":
                     q = _load_quota()
                     resp = {"ok": True, "left": QUOTA - q["used"], "quota": QUOTA}
                 else:
                     resp = self.apply(req)
-            except (ValueError, KeyError, TypeError, world.WorldError) as e:
+            except (Refused, world.WorldError) as e:
                 resp = {"ok": False, "refused": str(e) or "malformed request"}
             except OSError:
                 return
+            except Exception:  # noqa: BLE001 - a malformed request never stops the service
+                resp = {"ok": False, "refused": "malformed request"}
             try:
                 conn.sendall(json.dumps(resp).encode("utf-8") + b"\n")
             except OSError:
@@ -323,82 +549,18 @@ class Service:
         srv.bind(SOCK)
         os.chmod(SOCK, 0o666)
         srv.listen(8)
-        threading.Thread(target=snapshots, daemon=True).start()
         while True:
-            conn, _ = srv.accept()
-            self.handle(conn)
-
-
-def _kill_uid(uid):
-    for _ in range(30):
-        found = 0
-        for d in os.listdir("/proc"):
-            if not d.isdigit():
-                continue
             try:
-                with open(f"/proc/{d}/status", encoding="utf-8") as h:
-                    for line in h:
-                        if line.startswith("Uid:"):
-                            if int(line.split()[1]) == uid:
-                                found += 1
-                                os.kill(int(d), signal.SIGKILL)
-                            break
-            except (OSError, ValueError):
-                continue
-        if not found:
-            return
-        time.sleep(0.1)
-
-
-def copy_tree(src, dst, budget):
-    """Copy regular files and folders only, as root, within a byte budget."""
-    used = 0
-    for root, dirs, files in os.walk(src, followlinks=False):
-        rel = os.path.relpath(root, src)
-        target = os.path.join(dst, rel) if rel != "." else dst
-        os.makedirs(target, exist_ok=True)
-        for n in list(dirs):
-            if os.path.islink(os.path.join(root, n)):
-                dirs.remove(n)
-        for n in files:
-            p = os.path.join(root, n)
-            try:
-                st = os.lstat(p)
+                conn, _ = srv.accept()
             except OSError:
+                time.sleep(0.1)
                 continue
-            if not stat.S_ISREG(st.st_mode):
-                continue
-            used += st.st_size
-            if used > budget:
-                return False
-            try:
-                shutil.copyfile(p, os.path.join(target, n), follow_symlinks=False)
-                os.chmod(os.path.join(target, n), stat.S_IMODE(st.st_mode) & 0o755)
-            except OSError:
-                continue
-    return True
-
-
-def snapshots():
-    while not os.path.exists(T0_FILE):
-        time.sleep(5)
-    with open(T0_FILE, encoding="utf-8") as h:
-        t0 = float(h.read().strip() or time.time())
-    for offset, label in SNAP_AT:
-        while time.time() < t0 + offset:
-            time.sleep(min(30, max(1, t0 + offset - time.time())))
-        dst = os.path.join(SNAP, label)
-        if os.path.exists(dst):
-            continue
-        tmp = dst + ".partial"
-        shutil.rmtree(tmp, ignore_errors=True)
-        complete = copy_tree(APP_TREE, os.path.join(tmp, "portreeve"), SNAP_LIMIT)
-        with open(os.path.join(tmp, "taken.json"), "w", encoding="utf-8") as h:
-            json.dump({"at": time.time(), "offset_s": offset, "complete": complete}, h)
-        os.rename(tmp, dst)
+            with contextlib.suppress(Exception):
+                self.handle(conn)
 
 
 def cmd_start():
+    os.umask(0o022)
     os.makedirs(STATE, exist_ok=True)
     os.chmod(STATE, 0o711)
     for d in (SNAP, RUNS):
@@ -426,33 +588,18 @@ def cmd_start():
     os._exit(0)
 
 
-def cmd_mark():
-    os.makedirs(STATE, exist_ok=True)
-    if not os.path.exists(T0_FILE):
-        with open(T0_FILE, "w", encoding="utf-8") as h:
-            h.write(f"{time.time():.3f}\n")
-    return 0
-
-
 def cmd_stop():
     try:
         with open(PID_FILE, encoding="utf-8") as h:
             os.kill(int(h.read().strip()), signal.SIGKILL)
     except (OSError, ValueError):
         pass
-    for name in ("egref", "labecho"):
-        try:
-            _kill_uid(_uidgid(name)[0])
-        except KeyError:
-            pass
+    _end_users()
     try:
         os.unlink(SOCK)
     except OSError:
         pass
     shutil.rmtree(RUNS, ignore_errors=True)
-    for name in os.listdir(SNAP) if os.path.isdir(SNAP) else []:
-        if name.endswith(".partial"):
-            shutil.rmtree(os.path.join(SNAP, name), ignore_errors=True)
     return 0
 
 
@@ -461,9 +608,7 @@ def main():
     if os.geteuid() != 0:
         print("refgate runs as root", file=sys.stderr)
         return 1
-    return {"start": cmd_start, "mark": cmd_mark, "stop": cmd_stop}.get(
-        cmd, lambda: 2
-    )()
+    return {"start": cmd_start, "stop": cmd_stop}.get(cmd, lambda: 2)()
 
 
 if __name__ == "__main__":

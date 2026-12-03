@@ -1,5 +1,6 @@
 """Recording a world from the reference: play it several times, each from a fresh start, and keep it
-only when every run agrees and every status record was read.
+only when every run agrees, every status record was read, and the record holds every entry Envoy
+Gateway always publishes (see record_gaps).
 
     python3 -m portlab.recorder SRC_WORLDS OUT_DIR [--replays N]
 
@@ -13,7 +14,7 @@ import os
 import shutil
 import sys
 
-from . import catalogue, play, proxies, world
+from . import catalogue, play, proxies, statuses, world
 
 REFERENCE = "exec /usr/local/bin/python3 -I -B %s"
 STATUS_KINDS = (
@@ -29,6 +30,8 @@ STATUS_KINDS = (
     "Backend",
 )
 BAD_CODES = ("timeout", "bad-response")
+ROUTE_KINDS = ("HTTPRoute", "GRPCRoute", "TLSRoute", "TCPRoute")
+GW_GROUP = "gateway.networking.k8s.io"
 
 
 def parse_errors(workdir):
@@ -78,8 +81,66 @@ def silent_resources(objs, entries):
     return sorted(set(out))
 
 
+def _accepted(entry):
+    return entry is not None and ["Accepted", "True", "Accepted"] in entry["conditions"]
+
+
+def record_gaps(objs, entries):
+    """Entries Envoy Gateway always publishes that a record lacks. Every Gateway of an accepted
+    class of this controller has its own conditions and one entry per listener, and every route has
+    one parent entry for each parentRef that names such a Gateway."""
+    classes = set()
+    for _, o in objs:
+        meta = o.get("metadata") or {}
+        if (
+            o.get("kind") == "GatewayClass"
+            and (o.get("spec") or {}).get("controllerName") == proxies.CONTROLLER
+            and _accepted(entries.get("GatewayClass//{}".format(meta.get("name", ""))))
+        ):
+            classes.add(meta.get("name"))
+    gateways = {}
+    for _, o in objs:
+        spec = o.get("spec") or {}
+        meta = o.get("metadata") or {}
+        if o.get("kind") == "Gateway" and spec.get("gatewayClassName") in classes:
+            ns = meta.get("namespace") or proxies.DEFAULT_NAMESPACE
+            gateways[(ns, meta.get("name", ""))] = [
+                lst.get("name", "") for lst in spec.get("listeners") or []
+            ]
+    gaps = []
+    for (ns, name), listeners in sorted(gateways.items()):
+        base = f"Gateway/{ns}/{name}"
+        if base not in entries:
+            gaps.append(base)
+        gaps.extend(
+            f"{base}#listener={lst}"
+            for lst in listeners
+            if f"{base}#listener={lst}" not in entries
+        )
+    for _, o in objs:
+        if o.get("kind") not in ROUTE_KINDS:
+            continue
+        meta = o.get("metadata") or {}
+        ns = meta.get("namespace") or proxies.DEFAULT_NAMESPACE
+        for ref in (o.get("spec") or {}).get("parentRefs") or []:
+            if (ref.get("group") or GW_GROUP) != GW_GROUP:
+                continue
+            if (ref.get("kind") or "Gateway") != "Gateway":
+                continue
+            if ((ref.get("namespace") or ns), ref.get("name", "")) not in gateways:
+                continue
+            key = "{}/{}/{}#parent={}".format(
+                o["kind"], ns, meta.get("name", ""), statuses._ref_key(ref, ns, True)
+            )
+            if key not in entries:
+                gaps.append(key)
+    return gaps
+
+
 def problems(w, res, workdir):
     """Why a single run cannot serve as a record, or None."""
+    if res.get("error"):
+        return "the lab could not run the world"
     if not res["synced"]:
         return "not synced"
     if res["statuses"] is None:
@@ -88,12 +149,18 @@ def problems(w, res, workdir):
         return "a status record could not be read"
     if not res["statuses"]:
         return "no status was published"
+    if record_gaps(w.objects(1), res["statuses"]):
+        return "the record lacks an entry Envoy Gateway always publishes"
     for o in res["outcomes"]:
         if o["code"] in BAD_CODES:
             return "a request had no definite outcome"
-    for s in res["steps"]:
+    if len(res["steps"]) != len(w.steps):
+        return "a step did not run"
+    for i, s in enumerate(res["steps"]):
         if not s["synced"] or s["statuses"] is None:
             return "a step did not sync"
+        if record_gaps(w.objects(i + 2), s["statuses"]):
+            return "the record lacks an entry Envoy Gateway always publishes"
         for o in s["checks"]:
             if o["code"] in BAD_CODES:
                 return "a check had no definite outcome"
@@ -113,7 +180,7 @@ def record_world(w, adapter, eg_bin, workdir, replays):
                 os.path.dirname(adapter),
                 extra_env={"PORTREEVE_EG_BIN": eg_bin},
             )
-        except (OSError, RuntimeError) as e:
+        except Exception as e:  # noqa: BLE001 - any failure leaves the world out
             shutil.rmtree(wd, ignore_errors=True)
             return None, f"the lab could not run the world ({type(e).__name__})"
         why = problems(w, res, wd)

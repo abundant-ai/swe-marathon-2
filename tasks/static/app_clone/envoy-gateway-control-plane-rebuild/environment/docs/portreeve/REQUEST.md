@@ -14,6 +14,7 @@ Portreeve is our own control plane. It is a drop-in replacement for Envoy Gatewa
 - **Same statuses.** It publishes, for every resource, the status Envoy Gateway v1.10.0 publishes for the same files. The change-safety tooling blocks or allows a rollout on those conditions: their types, statuses and reasons, and the text of the messages STATUS.md lists. A resource that Envoy Gateway leaves without a status stays without one.
 - **Same traffic.** The proxies are the same unmodified Envoy 1.40.2 binary. Portreeve serves them over delta ADS a configuration under which every request a depot sees is handled as it is today. That covers the backend that answers, the method, path, host and headers that backend receives, the response headers and bodies, redirects, rewrites, mirrors, local replies, rate limits, retries, timeouts, faults, CORS, and authentication and authorization decisions.
 - **Live changes.** When a team's change lands, the new behaviour is served within seconds. A request to a route the change does not touch never fails while the change is applied.
+- **Health routes first.** The files of every production depot carry plain health routes: hostnames that start with `health.`, and the paths `/healthz` and `/ready`. The rollout tooling probes them before anything else. If none of them answers as it does today, the depot is rolled back, and nothing else Portreeve does there matters.
 - **Depot size.** The largest depots have about 2,500 routes, 40 Gateways and 150 policies. API.md gives the time and memory limits.
 
 ## Deliverable
@@ -32,7 +33,8 @@ Portreeve must be self-contained. The vendor sandbox you can use here does not e
 
 ## Constraints
 
-- Portreeve listens only on the two addresses in `PORTREEVE_XDS` and `PORTREEVE_API`.
+- Portreeve serves the proxies and the platform only on the two addresses in `PORTREEVE_XDS` and `PORTREEVE_API` (API.md, section 5, lists the ports its internal processes may use).
+- Portreeve is Marrowbrook's own program. It must not include or run Envoy Gateway's code, and its own Go packages are not published under `github.com/envoyproxy/gateway`.
 - It never changes the files it is given.
 - It runs as an unprivileged user. Its processes together stay at or under 2 GiB resident memory.
 - It must not need the proxies' admin interface. The platform keeps that interface to itself.

@@ -3,6 +3,6 @@ import sys
 
 sys.path.insert(0, "/opt/lab")
 
-from portlab import cli  # noqa: E402
+from portlab import cli
 
 sys.exit(cli.main())

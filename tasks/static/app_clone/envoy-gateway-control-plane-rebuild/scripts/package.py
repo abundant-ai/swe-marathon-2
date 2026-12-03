@@ -1,15 +1,14 @@
-"""Packages the task as the flat single-step bundle that is uploaded, and prints its content hash.
+"""Packages the task as one flat folder of exactly the files the task runner and the two images read,
+and prints its content hash.
 
-The bundle holds only what Harbor and the two images read: task.toml, instruction.md, environment/,
-tests/ (with the staged private worlds) and solution/ (with the staged release tarball). The
-README, checks/, scripts/ and experiment/ stay out.
+The package holds task.toml, instruction.md, environment/, tests/ (with the private worlds) and
+solution/. The README, checks/ and scripts/ stay out.
 
-Needs, made beforehand and not committed:
-- tests/private/plan.json and tests/private/worlds/ (the private generator's stage step);
-- solution/egref/envoy-gateway_v1.10.0_linux_amd64.tar.gz (scripts/stage_oracle.py).
+Needs, made beforehand and not committed: tests/private/plan.json and tests/private/worlds/, written
+by the private world generator, and solution/reference-seal, kept with it.
 
-The content hash is the SHA-256 of the sorted JSON map of every file's own SHA-256; the bundle goes
-to experiment/flat/<first 12 hex digits>/envoy-gateway-control-plane-rebuild/.
+The content hash is the SHA-256 of the sorted JSON map of every file's own SHA-256; the package goes
+to bundle/<first 12 hex digits>/envoy-gateway-control-plane-rebuild/.
 
     python3 scripts/package.py [--check-only]
 """
@@ -26,11 +25,7 @@ ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
 SLUG = "envoy-gateway-control-plane-rebuild"
 PARTS = ["task.toml", "instruction.md", "environment", "tests", "solution"]
 SKIP = {"__pycache__", ".pytest_cache", ".DS_Store", ".ruff_cache"}
-NEEDED = [
-    "tests/private/plan.json",
-    "tests/private/worlds",
-    "solution/egref/envoy-gateway_v1.10.0_linux_amd64.tar.gz",
-]
+NEEDED = ["tests/private/plan.json", "tests/private/worlds", "solution/reference-seal"]
 
 
 def files():
@@ -77,7 +72,7 @@ def main():
         return 1
     if args.check_only:
         return 0
-    dest = os.path.join(ROOT, "experiment", "flat", content[:12], SLUG)
+    dest = os.path.join(ROOT, "bundle", content[:12], SLUG)
     if os.path.exists(dest):
         shutil.rmtree(dest)
     for f in listing:

@@ -96,14 +96,16 @@ COPY collect/ /usr/local/lib/refgate/
 COPY portreeve/start.sh /app/portreeve/start.sh
 
 # `dev` works in /app/portreeve; everything else under /app is read-only. The sandbox's reference runs
-# as `egref` and its backends as `labecho`; their files are theirs alone. Root runs programs by name from
-# its PATH when the work ends, so no directory on that PATH, nothing in one and none of their parents
-# may be writable by another user; the last step checks it.
+# as `egref`, its proxies as `egenvoy` and its backends as `labecho`; the reference's files belong to
+# `egref` alone. Root runs programs by name from its PATH when the work ends, so no directory on that
+# PATH, nothing in one and none of their parents may be writable by another user; the last step
+# checks it.
 ENV LANG=C.UTF-8 LC_ALL=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 \
     PATH=/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     GOMODCACHE=/opt/gomod GOPROXY=off GOSUMDB=off GOFLAGS=-mod=mod GOTOOLCHAIN=local
 RUN useradd --create-home --shell /bin/bash dev \
     && useradd --system --no-create-home --shell /usr/sbin/nologin egref \
+    && useradd --system --no-create-home --shell /usr/sbin/nologin egenvoy \
     && useradd --system --no-create-home --shell /usr/sbin/nologin labecho \
     && chown -R root:root /app/docs /opt/lab /usr/local/lib/refgate /opt/go-modules /usr/local/go \
     && chmod -R a+rX,go-w /app/docs /opt/lab /opt/go-modules /usr/local/go \

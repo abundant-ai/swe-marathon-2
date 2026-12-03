@@ -59,9 +59,7 @@ static_resources:
       - lb_endpoints:
         - endpoint:
             address:
-              socket_address:
-                address: {xds_host}
-                port_value: {xds_port}
+{xds_address}
     typed_extension_protocol_options:
       envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
         "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
@@ -87,13 +85,21 @@ def node_id_for(index, cluster):
 
 
 def render_bootstrap(node_id, cluster, admin_sock, xds_addr):
-    host, port = xds_addr.rsplit(":", 1)
+    """xds_addr is `host:port`, or `unix:<path>` for a control plane on a unix socket."""
+    pad = " " * 14
+    if xds_addr.startswith("unix:"):
+        address = f"{pad}pipe:\n{pad}  path: {xds_addr[len('unix:') :]}"
+    else:
+        host, port = xds_addr.rsplit(":", 1)
+        address = (
+            f"{pad}socket_address:\n{pad}  address: {host}\n"
+            f"{pad}  port_value: {int(port)}"
+        )
     return BOOTSTRAP.format(
         node_id=node_id,
         cluster=f'"{cluster}"',
         admin_sock=admin_sock,
-        xds_host=host,
-        xds_port=int(port),
+        xds_address=address,
     )
 
 
@@ -177,16 +183,20 @@ class Proxy:
             conn.request("GET", path)
             resp = conn.getresponse()
             return resp.status, resp.read().decode("utf-8", "replace")
+        except http.client.HTTPException as e:
+            raise OSError(f"admin endpoint: {type(e).__name__}") from e
         finally:
             conn.close()
 
-    def wait_live(self, deadline):
+    def wait_up(self, deadline):
+        """Wait until the proxy runs and its admin endpoint answers. A proxy stays in its
+        initialising state until the control plane has served it, which is not waited for here."""
         while time.monotonic() < deadline:
             if not self.alive():
                 return False
             try:
-                code, body = self.admin_get("/ready", timeout=1.0)
-                if code == 200 and "LIVE" in body:
+                code, _ = self.admin_get("/ready", timeout=1.0)
+                if code in (200, 503):
                     return True
             except OSError:
                 pass
@@ -235,13 +245,14 @@ class Proxy:
         if code == 200:
             for line in body.splitlines():
                 name, _, value = line.partition(": ")
-                if (
+                value = value.strip()
+                if value.isdigit() and (
                     name.startswith("http.")
                     and name.endswith("downstream_rq_total")
                     or name.startswith("tcp.")
                     and name.endswith("downstream_cx_total")
                 ):
-                    total += int(value.strip() or 0)
+                    total += int(value)
         return total
 
     def stop(self):
@@ -259,7 +270,10 @@ class Proxy:
                     os.killpg(self.proc.pid, 9)
                 except OSError:
                     pass
-                self.proc.wait(timeout=3)
+                try:
+                    self.proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    pass
 
 
 def settle(proxies, deadline, quiet_s=0.6):

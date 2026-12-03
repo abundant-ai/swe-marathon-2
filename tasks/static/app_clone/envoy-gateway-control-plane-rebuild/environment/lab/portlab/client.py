@@ -258,14 +258,25 @@ def send_grpc(req, rid, key, timeout_s):
     return out
 
 
-def send(req, key, timeout_s=8.0, suffix=""):
-    """Send one request spec (possibly repeated) and return the list of outcomes."""
+def send(req, key, timeout_s=8.0, suffix="", deadline=None):
+    """Send one request spec (possibly repeated) and return the list of outcomes. Past `deadline`,
+    or after five timeouts in a row, the remaining repeats are recorded as timed out unsent."""
     proto = req.get("proto", "http")
     n = int(req.get("repeat", 1))
     outs = []
+    streak = 0
     for i in range(n):
         rid = (req["id"] if n == 1 else f"{req['id']}.{i + 1}") + suffix
         t = float(req.get("timeout_s", timeout_s))
+        if deadline is not None:
+            left = deadline - time.monotonic()
+            if left <= 0 or streak >= 5:
+                outs.append(_outcome(rid, "timeout", key))
+                continue
+            t = max(0.1, min(t, left))
+        elif streak >= 5:
+            outs.append(_outcome(rid, "timeout", key))
+            continue
         if proto == "http":
             outs.append(send_http(req, rid, key, t))
         elif proto in ("https", "tls"):
@@ -274,6 +285,7 @@ def send(req, key, timeout_s=8.0, suffix=""):
             outs.append(send_grpc(req, rid, key, t))
         elif proto == "tcp":
             outs.append(send_tcp(req, rid, key, t))
+        streak = streak + 1 if outs and outs[-1]["code"] == "timeout" else 0
         gap = req.get("gap_ms")
         if gap:
             time.sleep(int(gap) / 1000.0)

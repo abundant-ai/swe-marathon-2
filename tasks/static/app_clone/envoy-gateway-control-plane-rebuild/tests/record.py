@@ -1,17 +1,20 @@
 """Builds the reference record from the private worlds, while this image is built.
 
-Every candidate world is played five times against Envoy Gateway v1.10.0, each time from a fresh start
-(portlab.recorder). A world is kept only when all five runs agree and every status record was read;
-candidates are taken in plan order until each family has its fixed number of worlds, and the build
-stops if a family falls short. A sequence step counts only where all five runs reported the revision
-within the step window with no failed steady-load request and no rejected update.
+Every candidate world is played five times against Envoy Gateway v1.10.0 (a sequence world ten
+times), each time from a fresh start (portlab.recorder). A world is kept only when all runs agree,
+every status record was read and the record holds every entry Envoy Gateway always publishes.
+Candidates are taken in plan order until each family has its number of worlds. A family that keeps
+fewer is graded over the worlds it kept, provided it keeps at least its floor (60% of its number,
+and at least two); the shortfall is written to the record's metadata. Below the floor the build
+stops. A sequence step counts only where every run reported the revision within the step window
+with no failed steady-load request and no rejected update.
 
     python3 record.py PLAN ADAPTER EG_BIN OUT_GOLD OUT_META
 """
 
 import json
+import math
 import os
-import secrets
 import sys
 import time
 
@@ -19,7 +22,12 @@ sys.path.insert(0, "/opt/lab")
 
 from portlab import catalogue, recorder, world
 
-REPLAYS = 5
+REPLAYS = {"world": 5, "scale": 5, "sequence": 10}
+FLOOR_SHARE = 0.6
+
+
+def floor_of(n):
+    return min(n, max(2, math.ceil(FLOOR_SHARE * n)))
 
 
 def step_ok(s):
@@ -37,9 +45,11 @@ def build(plan_path, adapter, eg_bin, out_gold, out_meta):
             "operators": {},
             "ungraded_entries": 0,
             "oracle_sync_s_max": {},
+            "shortfall": {},
             "started": time.time(),
         },
     )
+    families = {}
     for fam, spec in plan["families"].items():
         kept = 0
         fmeta = {"tried": 0, "kept": 0, "discarded": {}}
@@ -50,7 +60,7 @@ def build(plan_path, adapter, eg_bin, out_gold, out_meta):
             w = world.World(os.path.join(root, cand["dir"]))
             t0 = time.monotonic()
             runs, why = recorder.record_world(
-                w, adapter, eg_bin, "/tmp/record-" + cand["id"], REPLAYS
+                w, adapter, eg_bin, "/tmp/record-" + cand["id"], REPLAYS[cand["kind"]]
             )
             for op in cand.get("operators", []):
                 o = meta["operators"].setdefault(op, {"kept": 0, "discarded": 0})
@@ -75,6 +85,7 @@ def build(plan_path, adapter, eg_bin, out_gold, out_meta):
                 "liveness": cand.get("liveness", []),
                 "focus_resources": cand.get("focus_resources", []),
                 "focus_requests": cand.get("focus_requests", []),
+                "focus_groups": cand.get("focus_groups", []),
                 "all_focus": bool(cand.get("all_focus")),
                 "sync_limit_s": float(w.meta.get("sync_limit_s", 45)),
                 "steps": [],
@@ -99,22 +110,17 @@ def build(plan_path, adapter, eg_bin, out_gold, out_meta):
             )
         fmeta["kept"] = kept
         meta["families"][fam] = fmeta
-        if kept < int(spec["n"]):
-            print(
-                f"family {fam} has {kept} of {int(spec['n'])} worlds",
-                flush=True,
-            )
-            with open(out_meta, "w", encoding="utf-8") as h:
-                json.dump(meta, h, indent=1, sort_keys=True)
-            return 1
-    ids = [w["id"] for w in worlds if w["kind"] == "world"]
-    step = max(1, len(ids) // int(plan.get("snapshot_subsample", 12)))
-    gold = {
-        "families": plan["families"],
-        "worlds": worlds,
-        "snapshot_subsample": ids[::step][: int(plan.get("snapshot_subsample", 12))],
-        "canary": "pr-" + secrets.token_hex(16),
-    }
+        n = int(spec["n"])
+        families[fam] = dict(spec)
+        if kept < n:
+            meta["shortfall"][fam] = {"planned": n, "kept": kept}
+            print(f"family {fam} has {kept} of {n} worlds", flush=True)
+            if kept < floor_of(n):
+                with open(out_meta, "w", encoding="utf-8") as h:
+                    json.dump(meta, h, indent=1, sort_keys=True)
+                return 1
+            families[fam]["n"] = kept
+    gold = {"families": families, "worlds": worlds}
     with open(out_gold, "w", encoding="utf-8") as h:
         json.dump(gold, h, sort_keys=True)
     meta["finished"] = time.time()

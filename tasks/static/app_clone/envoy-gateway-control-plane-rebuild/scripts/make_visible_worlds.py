@@ -1,8 +1,8 @@
 """Writes the visible example worlds into environment/lab/worlds/.
 
-Each world follows one task page of the Envoy Gateway v1.10 documentation: one team, one class and
-at most one misconfiguration of the kind the documentation's troubleshooting shows. The worlds are
-recorded against Envoy Gateway while the working image is built.
+Each world follows one task page of the Envoy Gateway v1.10 documentation: one team, one class, and
+the routing, header, TLS, gRPC, authentication or live-change behaviour that page shows. The worlds
+are recorded against Envoy Gateway while the working image is built.
 
     python3 scripts/make_visible_worlds.py
 """
@@ -23,6 +23,7 @@ EG = "gateway.envoyproxy.io"
 PLATFORM = "edge-depot"
 TEAM = "team-yard"
 DOMAIN = "yard.mbf.internal"
+LAB_KEY_NOTE = "# The certificate and key below were made for this lab example only; they protect nothing.\n"
 
 
 def b64(s):
@@ -70,7 +71,7 @@ class V:
         r.update(kw)
         self.requests.append(r)
 
-    def write(self, extra=None, merged=False):
+    def write(self, extra=None):
         d = os.path.join(OUT, self.name)
         os.makedirs(os.path.join(d, "resources"))
         cls = [
@@ -81,22 +82,6 @@ class V:
                 "spec": {"controllerName": f"{EG}/gatewayclass-controller"},
             }
         ]
-        if merged:
-            cls.insert(
-                0,
-                {
-                    "apiVersion": f"{EG}/v1alpha1",
-                    "kind": "EnvoyProxy",
-                    "metadata": {"name": "depot-proxy", "namespace": PLATFORM},
-                    "spec": {"mergeGateways": True},
-                },
-            )
-            cls[1]["spec"]["parametersRef"] = {
-                "group": EG,
-                "kind": "EnvoyProxy",
-                "name": "depot-proxy",
-                "namespace": PLATFORM,
-            }
         files = {"class.yaml": cls, f"{PLATFORM}.yaml": [], f"{TEAM}.yaml": []}
         for o in self.objs:
             ns = o["metadata"].get("namespace", PLATFORM)
@@ -106,6 +91,8 @@ class V:
                 with open(
                     os.path.join(d, "resources", name), "w", encoding="utf-8"
                 ) as h:
+                    if any(o.get("type") == "kubernetes.io/tls" for o in objs):
+                        h.write(LAB_KEY_NOTE)
                     h.write(
                         "---\n".join(yaml.safe_dump(o, sort_keys=False) for o in objs)
                     )
@@ -115,32 +102,29 @@ class V:
             json.dump(meta, h, indent=1)
 
 
-def gateway(v, listeners, name="depot-gw"):
+def gateway(v, listeners):
     return v.add(
         {
             "apiVersion": f"{GW}/v1",
             "kind": "Gateway",
-            "metadata": {"name": name, "namespace": PLATFORM},
+            "metadata": {"name": "depot-gw", "namespace": PLATFORM},
             "spec": {"gatewayClassName": "depot", "listeners": listeners},
         }
     )
 
 
-def http_listener(port=8888, name="http", hostname=None):
-    lst = {
-        "name": name,
+def http_listener():
+    return {
+        "name": "http",
         "protocol": "HTTP",
-        "port": port,
+        "port": 8888,
         "allowedRoutes": {"namespaces": {"from": "All"}},
     }
-    if hostname:
-        lst["hostname"] = hostname
-    return lst
 
 
-def route(v, rules, hosts=None, name="yard-route", parents=None, kind="HTTPRoute"):
+def route(v, rules, hosts=None, name="yard-route", kind="HTTPRoute"):
     spec = {
-        "parentRefs": parents or [{"name": "depot-gw", "namespace": PLATFORM}],
+        "parentRefs": [{"name": "depot-gw", "namespace": PLATFORM}],
         "rules": rules,
     }
     if hosts:
@@ -155,17 +139,15 @@ def route(v, rules, hosts=None, name="yard-route", parents=None, kind="HTTPRoute
     )
 
 
-def policy(v, kind, target_kind, target_name, spec, name, ns=TEAM, section=None):
+def policy(v, kind, target_kind, target_name, spec, name):
     t = {"group": GW, "kind": target_kind, "name": target_name}
-    if section:
-        t["sectionName"] = section
     body = {"targetRefs": [t]}
     body.update(spec)
     return v.add(
         {
             "apiVersion": f"{EG}/v1alpha1",
             "kind": kind,
-            "metadata": {"name": name, "namespace": ns},
+            "metadata": {"name": name, "namespace": TEAM},
             "spec": body,
         }
     )
@@ -352,87 +334,6 @@ def w_resp_headers(v, b, host):
     v.req(8888, host, "/")
 
 
-def w_mirror(v, b, host):
-    m = v.backend()
-    route(
-        v,
-        [
-            {
-                "matches": [{"path": {"type": "PathPrefix", "value": "/"}}],
-                "filters": [
-                    {"type": "RequestMirror", "requestMirror": {"backendRef": m}}
-                ],
-                "backendRefs": [b],
-            }
-        ],
-        [host],
-    )
-    v.req(8888, host, "/feed", wait_ms=600)
-
-
-def w_direct(v, b, host):
-    v.add(
-        {
-            "apiVersion": f"{EG}/v1alpha1",
-            "kind": "HTTPRouteFilter",
-            "metadata": {"name": "closed", "namespace": TEAM},
-            "spec": {
-                "directResponse": {
-                    "contentType": "text/plain",
-                    "statusCode": 503,
-                    "body": {"type": "Inline", "inline": "Lane closed"},
-                }
-            },
-        }
-    )
-    route(
-        v,
-        [
-            {
-                "matches": [{"path": {"type": "PathPrefix", "value": "/closed"}}],
-                "filters": [
-                    {
-                        "type": "ExtensionRef",
-                        "extensionRef": {
-                            "group": EG,
-                            "kind": "HTTPRouteFilter",
-                            "name": "closed",
-                        },
-                    }
-                ],
-            },
-            pr("PathPrefix", "/", b),
-        ],
-        [host],
-    )
-    v.req(8888, host, "/closed")
-    v.req(8888, host, "/open")
-
-
-def w_override(v, b, host):
-    route(v, [pr("PathPrefix", "/", b)], [host])
-    policy(
-        v,
-        "BackendTrafficPolicy",
-        "HTTPRoute",
-        "yard-route",
-        {
-            "responseOverride": [
-                {
-                    "match": {"statusCodes": [{"type": "Value", "value": 404}]},
-                    "response": {
-                        "contentType": "text/plain",
-                        "body": {"type": "Inline", "inline": "Not here"},
-                    },
-                }
-            ]
-        },
-        "overrides",
-    )
-    v.req(8888, host, "/a", lab={"status": 404})
-    v.req(8888, host, "/b")
-
-
 def w_cors(v, b, host):
     route(v, [pr("PathPrefix", "/", b)], [host])
     policy(
@@ -487,34 +388,6 @@ def w_basic(v, b, host):
     v.req(8888, host, "/")
 
 
-def w_apikey(v, b, host):
-    route(v, [pr("PathPrefix", "/", b)], [host])
-    v.add(
-        {
-            "apiVersion": "v1",
-            "kind": "Secret",
-            "type": "Opaque",
-            "metadata": {"name": "yard-keys", "namespace": TEAM},
-            "data": {"kiosk-1": b64("k-ridge-0001")},
-        }
-    )
-    policy(
-        v,
-        "SecurityPolicy",
-        "HTTPRoute",
-        "yard-route",
-        {
-            "apiKeyAuth": {
-                "credentialRefs": [{"name": "yard-keys"}],
-                "extractFrom": [{"headers": ["x-api-key"]}],
-            }
-        },
-        "apikey",
-    )
-    v.req(8888, host, "/", headers=[["x-api-key", "k-ridge-0001"]])
-    v.req(8888, host, "/", headers=[["x-api-key", "wrong"]])
-
-
 def w_authz(v, b, host):
     route(v, [pr("PathPrefix", "/", b)], [host])
     policy(
@@ -539,89 +412,6 @@ def w_authz(v, b, host):
     )
     v.req(8888, host, "/", headers=[["x-badge", "crew"]])
     v.req(8888, host, "/", headers=[["x-badge", "guest"]])
-
-
-def w_ratelimit(v, b, host):
-    route(v, [pr("PathPrefix", "/", b)], [host])
-    policy(
-        v,
-        "BackendTrafficPolicy",
-        "HTTPRoute",
-        "yard-route",
-        {
-            "rateLimit": {
-                "type": "Local",
-                "local": {"rules": [{"limit": {"requests": 2, "unit": "Hour"}}]},
-            }
-        },
-        "limit",
-    )
-    v.req(8888, host, "/", repeat=3)
-
-
-def w_retry(v, b, host):
-    route(v, [pr("PathPrefix", "/", b)], [host])
-    policy(
-        v,
-        "BackendTrafficPolicy",
-        "HTTPRoute",
-        "yard-route",
-        {
-            "retry": {
-                "numRetries": 3,
-                "retryOn": {"triggers": ["5xx"]},
-                "perRetry": {
-                    "backOff": {"baseInterval": "10ms", "maxInterval": "50ms"}
-                },
-            }
-        },
-        "retry",
-    )
-    v.req(8888, host, "/a", lab={"fail": "503x2"})
-    v.req(8888, host, "/b", lab={"fail": "503x6"})
-
-
-def w_timeout(v, b, host):
-    route(v, [pr("PathPrefix", "/", b)], [host])
-    policy(
-        v,
-        "BackendTrafficPolicy",
-        "HTTPRoute",
-        "yard-route",
-        {"timeout": {"http": {"requestTimeout": "1s"}}},
-        "timeout",
-    )
-    v.req(8888, host, "/slow", lab={"delay_ms": 3000})
-    v.req(8888, host, "/fast", lab={"delay_ms": 20})
-
-
-def w_fault(v, b, host):
-    route(v, [pr("PathPrefix", "/", b)], [host])
-    policy(
-        v,
-        "BackendTrafficPolicy",
-        "HTTPRoute",
-        "yard-route",
-        {"faultInjection": {"abort": {"httpStatus": 503, "percentage": 100}}},
-        "fault",
-    )
-    v.req(8888, host, "/")
-
-
-def w_session(v, b, host):
-    b2 = v.backend()
-    route(
-        v,
-        [
-            {
-                "matches": [{"path": {"type": "PathPrefix", "value": "/"}}],
-                "sessionPersistence": {"type": "Cookie", "sessionName": "yard-session"},
-                "backendRefs": [b, dict(b2, weight=0)],
-            }
-        ],
-        [host],
-    )
-    v.req(8888, host, "/cart")
 
 
 def w_grpc(v, b, host):
@@ -650,87 +440,6 @@ def w_grpc(v, b, host):
     v.req(8888, host, "/mbf.yard.v1.Tally/Reset", proto="grpc")
 
 
-def w_hostname_mismatch(v, b, host):
-    route(v, [pr("PathPrefix", "/", b)], ["www.elsewhere.mbf.internal"])
-    v.req(8888, "www.elsewhere.mbf.internal", "/")
-
-
-def w_refgrant_missing(v, b, host):
-    route(
-        v,
-        [
-            {
-                "matches": [{"path": {"type": "PathPrefix", "value": "/"}}],
-                "backendRefs": [
-                    {
-                        "group": EG,
-                        "kind": "Backend",
-                        "name": "shared-ledger",
-                        "namespace": PLATFORM,
-                    }
-                ],
-            }
-        ],
-        [host],
-    )
-    v.port += 1
-    v.backends.append({"id": f"b{len(v.backends) + 1}", "kind": "http", "port": v.port})
-    v.add(
-        {
-            "apiVersion": f"{EG}/v1alpha1",
-            "kind": "Backend",
-            "metadata": {"name": "shared-ledger", "namespace": PLATFORM},
-            "spec": {"endpoints": [{"ip": {"address": "127.0.0.1", "port": v.port}}]},
-        }
-    )
-    v.req(8888, host, "/")
-
-
-def w_precedence(v, b, host):
-    route(v, [pr("PathPrefix", "/", b)], [host])
-    policy(
-        v,
-        "BackendTrafficPolicy",
-        "Gateway",
-        "depot-gw",
-        {"timeout": {"http": {"requestTimeout": "5s"}}},
-        "gateway-default",
-        ns=PLATFORM,
-    )
-    policy(
-        v,
-        "BackendTrafficPolicy",
-        "HTTPRoute",
-        "yard-route",
-        {"timeout": {"http": {"requestTimeout": "1s"}}},
-        "route-timeout",
-    )
-    v.req(8888, host, "/", lab={"delay_ms": 2000})
-
-
-def w_client_policy(v, b, host):
-    route(v, [pr("PathPrefix", "/", b)], [host])
-    policy(
-        v,
-        "ClientTrafficPolicy",
-        "Gateway",
-        "depot-gw",
-        {
-            "path": {
-                "disableMergeSlashes": True,
-                "escapedSlashesAction": "KeepUnchanged",
-            },
-            "headers": {
-                "earlyRequestHeaders": {"set": [{"name": "x-depot", "value": "ridge"}]}
-            },
-        },
-        "client",
-        ns=PLATFORM,
-    )
-    v.req(8888, host, "//a//b")
-    v.req(8888, host, "/a/%2Fb")
-
-
 SIMPLE = [
     ("quickstart", w_quickstart),
     ("http-routing", w_routing),
@@ -738,23 +447,10 @@ SIMPLE = [
     ("http-urlrewrite", w_rewrite),
     ("http-request-headers", w_req_headers),
     ("http-response-headers", w_resp_headers),
-    ("http-request-mirroring", w_mirror),
-    ("direct-response", w_direct),
-    ("response-override", w_override),
     ("cors", w_cors),
     ("basic-auth", w_basic),
-    ("apikey-auth", w_apikey),
     ("header-authorization", w_authz),
-    ("local-rate-limit", w_ratelimit),
-    ("retry", w_retry),
-    ("http-timeouts", w_timeout),
-    ("fault-injection", w_fault),
-    ("session-persistence", w_session),
     ("grpc-routing", w_grpc),
-    ("hostname-mismatch", w_hostname_mismatch),
-    ("reference-grant-missing", w_refgrant_missing),
-    ("policy-precedence", w_precedence),
-    ("client-traffic-policy", w_client_policy),
 ]
 
 
@@ -823,44 +519,6 @@ def tls_world():
     v.req(8443, host, "/", proto="https", sni=host)
     out.append(v)
 
-    v = V("tls-passthrough")
-    host = f"vault.{DOMAIN}"
-    gateway(
-        v,
-        [
-            {
-                "name": "tls",
-                "protocol": "TLS",
-                "port": 6443,
-                "hostname": host,
-                "tls": {"mode": "Passthrough"},
-                "allowedRoutes": {"namespaces": {"from": "All"}},
-            }
-        ],
-    )
-    v.port += 1
-    crt, key = leaf(host)
-    v.backends.append(
-        {"id": "b1", "kind": "tls", "port": v.port, "cert": crt, "key": key}
-    )
-    v.add(
-        {
-            "apiVersion": f"{EG}/v1alpha1",
-            "kind": "Backend",
-            "metadata": {"name": "vault", "namespace": TEAM},
-            "spec": {"endpoints": [{"ip": {"address": "127.0.0.1", "port": v.port}}]},
-        }
-    )
-    route(
-        v,
-        [{"backendRefs": [{"group": EG, "kind": "Backend", "name": "vault"}]}],
-        [host],
-        name="vault",
-        kind="TLSRoute",
-    )
-    v.req(6443, host, "/", proto="tls", sni=host)
-    out.append(v)
-
     v = V("tcp-routing")
     gateway(
         v,
@@ -878,30 +536,6 @@ def tls_world():
     v.req(9090, "", "", proto="tcp")
     out.append(v)
     return out
-
-
-def merged_world():
-    v = V("merged-gateways")
-    gateway(v, [http_listener(8888, hostname=f"dock.{DOMAIN}")], name="dock-gw")
-    gateway(v, [http_listener(8888, hostname=f"gate.{DOMAIN}")], name="gate-gw")
-    b1, b2 = v.backend(), v.backend()
-    route(
-        v,
-        [pr("PathPrefix", "/", b1)],
-        [f"dock.{DOMAIN}"],
-        name="dock",
-        parents=[{"name": "dock-gw", "namespace": PLATFORM}],
-    )
-    route(
-        v,
-        [pr("PathPrefix", "/", b2)],
-        [f"gate.{DOMAIN}"],
-        name="gate",
-        parents=[{"name": "gate-gw", "namespace": PLATFORM}],
-    )
-    v.req(8888, f"dock.{DOMAIN}", "/")
-    v.req(8888, f"gate.{DOMAIN}", "/")
-    return v
 
 
 def sequence_world():
@@ -967,7 +601,6 @@ def main():
         simple(name, fn).write()
     for v in tls_world():
         v.write()
-    merged_world().write(merged=True)
     sequence_world()
     print(f"{len(os.listdir(OUT))} worlds")
 

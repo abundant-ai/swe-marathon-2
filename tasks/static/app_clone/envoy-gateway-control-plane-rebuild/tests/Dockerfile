@@ -2,8 +2,9 @@
 # The checking machine: the same Python 3.12, grpcio, PyYAML and Envoy 1.40.2 as the working machine
 # (a delivered Portreeve runs here, as the user `app`), the lab, the checking program, the private
 # worlds, and the reference record. The record is made while this image is built: every private world
-# is played against the Envoy Gateway v1.10.0 release through the lab (record.py). No Envoy Gateway
-# program is left in the final image.
+# is played against the Envoy Gateway v1.10.0 release through the lab (record.py). The release
+# program is kept under /tests, readable by root alone, and is installed only into the reference
+# solution's tree, which carries the reference seal.
 ARG BASE=python:3.12.13-slim-bookworm@sha256:4766d8b510c428e595d74b9cc5bbb2fae8e26316fffb4adc89908d79aacd58a2
 
 FROM ${BASE} AS base
@@ -49,7 +50,8 @@ ENV LANG=C.UTF-8 LC_ALL=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 \
 COPY test.sh verify.py score.py /tests/
 COPY private/worlds/ /tests/private/worlds/
 COPY --from=record /record/gold.json /record/gold-meta.json /tests/private/
-RUN useradd --system --create-home --shell /bin/sh app \
+COPY --from=record /record/egref/envoy-gateway /tests/reference/envoy-gateway
+RUN useradd --system --no-create-home --shell /bin/sh app \
     && useradd --system --no-create-home --shell /usr/sbin/nologin envoy \
     && useradd --system --no-create-home --shell /usr/sbin/nologin labecho \
     && mkdir -p /app /var/lib/refgate/snap /logs/verifier /work /run/egsandbox \

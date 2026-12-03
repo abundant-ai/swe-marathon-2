@@ -21,8 +21,29 @@ class StatusError(Exception):
     pass
 
 
+def _list_of_objects(raw, what):
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or not all(isinstance(x, dict) for x in raw):
+        raise StatusError(f"{what} is not a list of objects")
+    return raw
+
+
+def _int(raw, what):
+    if raw is None or raw == "":
+        return 0
+    if isinstance(raw, bool) or not isinstance(raw, (int, str)):
+        raise StatusError(f"{what} is not a number")
+    try:
+        return int(raw)
+    except ValueError as e:
+        raise StatusError(f"{what} is not a number") from e
+
+
 def _cond_list(raw):
     conds, messages = [], {}
+    if raw is not None and not isinstance(raw, list):
+        raise StatusError("conditions is not a list")
     for c in raw or []:
         if not isinstance(c, dict):
             raise StatusError("a condition is not an object")
@@ -66,19 +87,19 @@ def entries_of(doc):
         if status.get("conditions"):
             conds, msgs = _cond_list(status["conditions"])
             out[base] = {"conditions": conds, "messages": msgs}
-        for lst in status.get("listeners") or []:
+        for lst in _list_of_objects(status.get("listeners"), "listeners"):
             conds, msgs = _cond_list(lst.get("conditions"))
             kinds = sorted(
                 "{}/{}".format(k.get("group") or GW_GROUP, k.get("kind", ""))
-                for k in (lst.get("supportedKinds") or [])
+                for k in _list_of_objects(lst.get("supportedKinds"), "supportedKinds")
             )
             out["{}#listener={}".format(base, lst.get("name", ""))] = {
                 "conditions": conds,
                 "messages": msgs,
                 "kinds": kinds,
-                "attached": int(lst.get("attachedRoutes") or 0),
+                "attached": _int(lst.get("attachedRoutes"), "attachedRoutes"),
             }
-        for par in status.get("parents") or []:
+        for par in _list_of_objects(status.get("parents"), "parents"):
             conds, msgs = _cond_list(par.get("conditions"))
             key = "{}#parent={}".format(base, _ref_key(par.get("parentRef"), ns, True))
             out[key] = {
@@ -86,7 +107,7 @@ def entries_of(doc):
                 "messages": msgs,
                 "controller": str(par.get("controllerName", "")),
             }
-        for anc in status.get("ancestors") or []:
+        for anc in _list_of_objects(status.get("ancestors"), "ancestors"):
             conds, msgs = _cond_list(anc.get("conditions"))
             key = "{}#ancestor={}".format(
                 base, _ref_key(anc.get("ancestorRef"), ns, False)

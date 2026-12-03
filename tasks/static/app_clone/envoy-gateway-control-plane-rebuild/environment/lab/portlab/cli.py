@@ -35,6 +35,8 @@ def _print_result(res):
             res["peak_rss"] / 1048576.0,
         )
     )
+    if res.get("error"):
+        print("the run stopped early: {}".format(res["error"]))
     if res["status_error"]:
         print("statuses: unreadable ({})".format(res["status_error"]))
     for key, ent in sorted((res["statuses"] or {}).items()):

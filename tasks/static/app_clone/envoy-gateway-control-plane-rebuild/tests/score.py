@@ -10,11 +10,16 @@ An entry published for a resource that has reference entries, but with no counte
 cancels one matched entry of that resource.
 
 World score: 0 unless the revision was reported on /v1/sync in time and at least one liveness request
-matched. Otherwise 0.75 x focus + 0.25 x rest, where each part is 0.5 x (status units matched /
-status units) + 0.5 x (requests matched / requests), or the share of whichever kind it has. Focus
-units belong to the resources a world's variations touch (and the requests aimed at them); in the B
-family every unit is a focus unit. A scale world also needs the revision reported within its limit
-and the control plane's memory at or under 2 GiB.
+matched. Otherwise 0.9 x focus + 0.1 x rest.
+* Focus: each near-miss variation of the world counts as one unit. A variation earns 0.5 when every
+  status unit of the resources it touches matches and 0.5 when every request aimed at it matches (or
+  1 when it has only one of the two kinds); focus is the mean over the variations.
+* Rest: 0.5 x (status units matched / status units) + 0.5 x (requests matched / requests), or the
+  share of whichever kind it has, over the units outside every variation, leaving out the
+  liveness requests and the entries of Backends, GatewayClasses and Gateways that no variation
+  touches.
+In the B family every unit is a focus unit and is counted on its own. A scale world also needs the
+revision reported within its limit and the control plane's memory at or under 2 GiB.
 
 A sequence step passes when the revision was reported within the step window, no steady-load request
 failed and no proxy rejected an update during it, every check matched within the window, and the
@@ -28,8 +33,13 @@ sys.path.insert(0, "/opt/lab")
 
 from portlab import catalogue, outcome, statuses
 
-FOCUS_WEIGHT = 0.75
+FOCUS_WEIGHT = 0.9
 MEMORY_LIMIT = 2 << 30
+REST_LEFT_OUT_KINDS = ("Backend", "GatewayClass", "Gateway")
+
+
+def _kind(resource):
+    return resource.split("/", 1)[0]
 
 
 def status_units(gold_entries, silent, got_entries, resources=None):
@@ -104,6 +114,20 @@ def _request_base(rid):
     return base
 
 
+def _group_score(group, st_all, rq_all):
+    """One variation: all of its status units, and all of its requests, as two gates."""
+    res = set(group.get("resources", []))
+    req = set(group.get("requests", []))
+    gates = []
+    st = [f for r, f in st_all if r in res]
+    if st:
+        gates.append(1.0 if all(st) else 0.0)
+    rq = [f for rid, f in rq_all if _request_base(rid) in req]
+    if rq:
+        gates.append(1.0 if all(rq) else 0.0)
+    return sum(gates) / len(gates) if gates else None
+
+
 def world_score(gold, res):
     """gold: one reference world record. res: the play result. Returns (score, detail)."""
     detail = {
@@ -137,14 +161,33 @@ def world_score(gold, res):
         return s, detail
     focus_res = set(gold.get("focus_resources", []))
     focus_req = set(gold.get("focus_requests", []))
-    st_f = [u for u in st_all if u[0] in focus_res]
-    st_r = [u for u in st_all if u[0] not in focus_res]
-    rq_f = [u for u in rq_all if _request_base(u[0]) in focus_req]
-    rq_r = [u for u in rq_all if _request_base(u[0]) not in focus_req]
-    f = _part(st_f, rq_f)
+    groups = gold.get("focus_groups")
+    if groups:
+        scores = [
+            s
+            for s in (_group_score(g, st_all, rq_all) for g in groups)
+            if s is not None
+        ]
+        f = sum(scores) / len(scores) if scores else None
+        n_focus = [len(scores)]
+    else:
+        st_f = [u for u in st_all if u[0] in focus_res]
+        rq_f = [u for u in rq_all if _request_base(u[0]) in focus_req]
+        f = _part(st_f, rq_f)
+        n_focus = [len(st_f), len(rq_f)]
+    st_r = [
+        u
+        for u in st_all
+        if u[0] not in focus_res and _kind(u[0]) not in REST_LEFT_OUT_KINDS
+    ]
+    rq_r = [
+        u
+        for u in rq_all
+        if _request_base(u[0]) not in focus_req and _request_base(u[0]) not in live
+    ]
     r = _part(st_r, rq_r)
     detail["focus"], detail["rest"] = f, r
-    detail["units"] = [len(st_f), len(rq_f), len(st_r), len(rq_r)]
+    detail["units"] = n_focus + [len(st_r), len(rq_r)]
     if f is None:
         return (r or 0.0), detail
     if r is None:

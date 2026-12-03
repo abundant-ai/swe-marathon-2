@@ -14,6 +14,9 @@ folder of its own, starts a fresh Envoy Gateway on them, and:
 Envoy Gateway's own host proxies are replaced by a stand-in that only sleeps (pre-installed where
 func-e looks for Envoy 1.40.2), so the platform's proxies are the only data plane. Envoy Gateway's
 admin console is pointed at an address that cannot be bound, and its metrics endpoint is off.
+
+PORTREEVE_XDS and PORTREEVE_API are `host:port` addresses, or `unix:<path>` sockets, which are made
+connectable by every user that can enter their folder.
 """
 
 import contextlib
@@ -22,6 +25,7 @@ import json
 import os
 import shutil
 import signal
+import socketserver
 import subprocess
 import sys
 import threading
@@ -469,6 +473,14 @@ def watch(eg, link, files_root):
         time.sleep(0.1)
 
 
+class UnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+
+
+def unix_path(addr):
+    return addr[len("unix:") :] if addr.startswith("unix:") else None
+
+
 class Api(http.server.BaseHTTPRequestHandler):
     def _send(self, doc):
         body = json.dumps(doc, sort_keys=True).encode("utf-8")
@@ -527,9 +539,15 @@ def main():
         print(f"cannot listen on {xds}", file=sys.stderr)
         return 1
     server.start()
+    if unix_path(xds):
+        os.chmod(unix_path(xds), 0o666)
 
-    host, port = api.rsplit(":", 1)
-    httpd = http.server.ThreadingHTTPServer((host, int(port)), Api)
+    if unix_path(api):
+        httpd = UnixHTTPServer(unix_path(api), Api)
+        os.chmod(unix_path(api), 0o666)
+    else:
+        host, port = api.rsplit(":", 1)
+        httpd = http.server.ThreadingHTTPServer((host, int(port)), Api)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
 
     def on_term(signum, frame):

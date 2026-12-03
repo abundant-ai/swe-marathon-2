@@ -2,18 +2,24 @@
 """Prepares /app/portreeve to be copied, as root, once the work has ended.
 
 1. Gives back the room pr-reserve set aside, and stops the sandbox service.
-2. Ends every process of the user `dev`, from root, until none is left.
-3. Makes the folder plain files and folders: a link to a regular file inside the folder becomes a copy of that
-   file; any other link, and every pipe, socket or device, is removed; a file with other hard links becomes a file
-   of its own; a name that is not UTF-8, an entry nested deeper than 32 folders or a path longer than 1,024
-   bytes is removed. A folder over 100,000 entries or 1 GiB is refused and moved aside.
-4. Writes manifest.json into /var/lib/refgate/snap, which is copied beside the folder: every folder and file,
-   with its size, mode and sha256, and what step 3 changed.
+2. Ends every process of the user `dev`.
+3. A child process that has become `dev` (and first ends any process of `dev` left, all at once)
+   makes the folder plain files and folders, with no more rights than `dev` has: a link whose real
+   path is a regular file inside the folder becomes a copy of that file; any other link, and every
+   pipe, socket or device, is removed; a file with other hard links becomes a file of its own; a
+   name that is not UTF-8, an entry nested deeper than 32 folders or a path longer than 1,024 bytes
+   is removed. A folder over 100,000 entries or 1 GiB is refused and moved aside.
+4. Root then walks the folder without following anything, takes each file's size, mode and sha256,
+   and writes manifest.json into /var/lib/refgate/snap, which is copied beside the folder, with what
+   step 3 changed. Anything other than a plain file or folder at this point refuses the folder.
 Every step runs under one alarm; when it fires, the folder is refused and moved aside.
 """
+
 import hashlib
 import json
 import os
+import pwd
+import secrets
 import shutil
 import signal
 import stat
@@ -30,7 +36,9 @@ MAX_ENTRIES = 100_000
 MAX_BYTES = 1 << 30
 MAX_DEPTH = 32
 MAX_PATH = 1024
+MAX_REMOVED_NOTES = 200
 ALARM_S = 540
+OPEN_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
 
 
 class Refused(Exception):
@@ -51,7 +59,7 @@ def refuse(why):
     try:
         if os.path.lexists(TREE):
             os.makedirs(ASIDE, exist_ok=True)
-            os.rename(TREE, os.path.join(ASIDE, "portreeve-%d" % int(time.time())))
+            os.rename(TREE, os.path.join(ASIDE, f"portreeve-{int(time.time())}"))
         os.makedirs(TREE, exist_ok=True)
     finally:
         write_manifest({"tree": False, "refused": why})
@@ -61,11 +69,6 @@ def on_alarm(signum, frame):
     raise Refused("the folder could not be prepared in time")
 
 
-def uid_of(name):
-    import pwd
-    return pwd.getpwnam(name).pw_uid
-
-
 def end_user(uid):
     for _ in range(50):
         found = 0
@@ -73,7 +76,7 @@ def end_user(uid):
             if not pid.isdigit():
                 continue
             try:
-                with open("/proc/%s/status" % pid, encoding="utf-8") as h:
+                with open(f"/proc/{pid}/status", encoding="utf-8") as h:
                     for line in h:
                         if line.startswith("Uid:"):
                             if int(line.split()[1]) == uid:
@@ -87,41 +90,64 @@ def end_user(uid):
         time.sleep(0.1)
 
 
-def sha256(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
+# --- step 3, run as `dev` ------------------------------------------------------------------------
 
 
-def inside(path):
-    real = os.path.normpath(path)
-    return real == TREE or real.startswith(TREE + os.sep)
+def note(removed, rel, why):
+    if len(removed) < MAX_REMOVED_NOTES:
+        removed.append({"path": rel, "why": why})
 
 
-def own_copy(path, src):
-    tmp = path + ".pr-copy"
-    shutil.copyfile(src, tmp)
-    os.chmod(tmp, stat.S_IMODE(os.lstat(src).st_mode) & 0o755)
-    os.replace(tmp, path)
-
-
-def remove(path, st, removed, why):
+def remove(path, st):
     if stat.S_ISDIR(st.st_mode):
         shutil.rmtree(path)
     else:
         os.unlink(path)
-    if len(removed) < 200:
-        removed.append({"path": os.path.relpath(path, TREE), "why": why})
 
 
-def sweep():
-    entries, removed = [], []
-    total = 0
+def copy_regular(src, dst_dir):
+    """Copy the regular file `src` into a new file in `dst_dir`, never following a link and never
+    opening anything but a regular file; returns the new file's path."""
+    fd = os.open(src, OPEN_FLAGS)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError("not a regular file")
+        tmp = os.path.join(dst_dir, f".pr-{secrets.token_hex(8)}")
+        out = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        try:
+            while True:
+                chunk = os.read(fd, 1 << 20)
+                if not chunk:
+                    break
+                os.write(out, chunk)
+            os.fchmod(out, stat.S_IMODE(st.st_mode) & 0o755)
+        finally:
+            os.close(out)
+        return tmp
+    finally:
+        os.close(fd)
+
+
+def inside(real):
+    return real == TREE or real.startswith(TREE + os.sep)
+
+
+def open_up(d):
+    """A folder of `dev` that `dev` cannot list or change is given back its owner's rights."""
+    st = os.lstat(d)
+    if st.st_uid == os.getuid() and stat.S_IMODE(st.st_mode) & 0o700 != 0o700:
+        os.chmod(d, stat.S_IMODE(st.st_mode) | 0o700)
+
+
+def mutate():
+    """Returns (removed notes, refusal or None)."""
+    removed = []
+    count, total = 0, 0
     stack = [(TREE, 0)]
     while stack:
         d, depth = stack.pop()
+        open_up(d)
         with os.scandir(d) as it:
             names = sorted(e.name for e in it)
         for name in names:
@@ -131,50 +157,169 @@ def sweep():
             try:
                 rel.encode("utf-8")
             except UnicodeEncodeError:
-                remove(p, st, removed, "a name that is not UTF-8")
+                remove(p, st)
+                note(
+                    removed,
+                    rel.encode("utf-8", "replace").decode("utf-8"),
+                    "a name that is not UTF-8",
+                )
                 continue
             if depth + 1 > MAX_DEPTH or len(rel.encode("utf-8")) > MAX_PATH:
-                remove(p, st, removed, "nested too deep or a path too long")
+                remove(p, st)
+                note(removed, rel[:200], "nested too deep or a path too long")
                 continue
             if stat.S_ISLNK(st.st_mode):
-                target = os.readlink(p)
-                dest = os.path.normpath(target if os.path.isabs(target) else os.path.join(d, target))
-                ok = False
-                if inside(dest):
-                    try:
-                        tst = os.lstat(dest)
-                        ok = stat.S_ISREG(tst.st_mode)
-                    except OSError:
-                        ok = False
-                if ok:
-                    own_copy(p + ".pr-link", dest)
+                replaced = False
+                try:
+                    real = os.path.realpath(p, strict=True)
+                    if inside(real) and stat.S_ISREG(os.lstat(real).st_mode):
+                        tmp = copy_regular(real, d)
+                        os.rename(tmp, p)
+                        replaced = True
+                except OSError:
+                    replaced = False
+                if not replaced:
                     os.unlink(p)
-                    os.rename(p + ".pr-link", p)
-                    st = os.lstat(p)
-                    if len(removed) < 200:
-                        removed.append({"path": rel, "why": "a link to a file of the folder, replaced by a copy"})
-                else:
-                    remove(p, st, removed, "a link to a folder, out of the folder or to nothing")
+                    note(
+                        removed,
+                        rel,
+                        "a link to a folder, out of the folder or to nothing",
+                    )
                     continue
+                note(removed, rel, "a link to a file of the folder, replaced by a copy")
+                st = os.lstat(p)
             if stat.S_ISDIR(st.st_mode):
-                entries.append({"path": rel, "type": "dir", "mode": stat.S_IMODE(st.st_mode)})
                 stack.append((p, depth + 1))
             elif stat.S_ISREG(st.st_mode):
                 if st.st_nlink > 1:
-                    own_copy(p, p)
+                    try:
+                        os.rename(copy_regular(p, d), p)
+                    except OSError:
+                        os.unlink(p)
+                        note(
+                            removed,
+                            rel,
+                            "a file with other links that could not be read",
+                        )
+                        continue
                     st = os.lstat(p)
                 total += st.st_size
-                entries.append({"path": rel, "type": "file", "size": st.st_size,
-                                "mode": stat.S_IMODE(st.st_mode), "sha256": None})
             else:
-                remove(p, st, removed, "a pipe, socket or device")
+                os.unlink(p)
+                note(removed, rel, "a pipe, socket or device")
                 continue
+            count += 1
+            if count > MAX_ENTRIES or total > MAX_BYTES:
+                return removed, "over the copy limits (100,000 entries, 1 GiB)"
+    return removed, None
+
+
+def run_as_dev(uid, gid):
+    """Fork a child that becomes `dev`, ends every other process of `dev` and runs mutate()."""
+    r, w = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        try:
+            os.close(r)
+            os.setgroups([])
+            os.setresgid(gid, gid, gid)
+            os.setresuid(uid, uid, uid)
+            for _ in range(3):
+                try:
+                    os.kill(-1, signal.SIGKILL)
+                except OSError:
+                    pass
+            removed, refused = mutate()
+            doc = {"removed": removed, "refused": refused}
+        except BaseException as e:  # noqa: BLE001 - the child always reports
+            doc = {
+                "removed": [],
+                "refused": f"the folder could not be prepared ({type(e).__name__})",
+            }
+        data = json.dumps(doc).encode("utf-8")
+        while data:
+            data = data[os.write(w, data) :]
+        os._exit(0)
+    os.close(w)
+    chunks = []
+    try:
+        while True:
+            chunk = os.read(r, 1 << 16)
+            if not chunk:
+                break
+            chunks.append(chunk)
+    except BaseException:
+        # The alarm fired while the child worked: end it before waiting for it.
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+        raise
+    finally:
+        os.close(r)
+        try:
+            os.waitpid(pid, 0)
+        except ChildProcessError:
+            pass
+    try:
+        return json.loads(b"".join(chunks).decode("utf-8"))
+    except ValueError:
+        return {"removed": [], "refused": "the folder could not be prepared"}
+
+
+# --- step 4, as root, following nothing ----------------------------------------------------------
+
+
+def sha256_of(path):
+    fd = os.open(path, OPEN_FLAGS)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise Refused("the folder changed while it was prepared")
+        h = hashlib.sha256()
+        while True:
+            chunk = os.read(fd, 1 << 20)
+            if not chunk:
+                break
+            h.update(chunk)
+        return h.hexdigest(), st
+    finally:
+        os.close(fd)
+
+
+def survey():
+    entries, total = [], 0
+    stack = [TREE]
+    while stack:
+        d = stack.pop()
+        with os.scandir(d) as it:
+            names = sorted(e.name for e in it)
+        for name in names:
+            p = os.path.join(d, name)
+            st = os.lstat(p)
+            rel = os.path.relpath(p, TREE)
+            if stat.S_ISDIR(st.st_mode):
+                entries.append(
+                    {"path": rel, "type": "dir", "mode": stat.S_IMODE(st.st_mode)}
+                )
+                stack.append(p)
+            elif stat.S_ISREG(st.st_mode):
+                digest, fst = sha256_of(p)
+                total += fst.st_size
+                entries.append(
+                    {
+                        "path": rel,
+                        "type": "file",
+                        "size": fst.st_size,
+                        "mode": stat.S_IMODE(fst.st_mode),
+                        "sha256": digest,
+                    }
+                )
+            else:
+                raise Refused("the folder changed while it was prepared")
             if len(entries) > MAX_ENTRIES or total > MAX_BYTES:
                 raise Refused("over the copy limits (100,000 entries, 1 GiB)")
-    for e in entries:
-        if e["type"] == "file":
-            e["sha256"] = sha256(os.path.join(TREE, e["path"]))
-    return entries, removed, total
+    return entries, total
 
 
 def main():
@@ -185,28 +330,45 @@ def main():
             os.unlink(os.path.join(STATE, "room"))
         except OSError:
             pass
-        subprocess.run(["/usr/local/lib/refgate/refgate.py", "stop"], timeout=60,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(
+            ["/usr/local/lib/refgate/refgate.py", "stop"],
+            check=False,
+            timeout=60,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
         os.makedirs(OUT, exist_ok=True)
-        end_user(uid_of(USER_NAME))
+        pw = pwd.getpwnam(USER_NAME)
+        end_user(pw.pw_uid)
         st = os.lstat(TREE) if os.path.lexists(TREE) else None
         if st is None or not stat.S_ISDIR(st.st_mode):
             if st is not None:
                 os.makedirs(ASIDE, exist_ok=True)
-                os.rename(TREE, os.path.join(ASIDE, "portreeve-%d" % int(time.time())))
+                os.rename(TREE, os.path.join(ASIDE, f"portreeve-{int(time.time())}"))
             os.makedirs(TREE, exist_ok=True)
             write_manifest({"tree": False, "refused": None})
             return 0
-        entries, removed, total = sweep()
+        done = run_as_dev(pw.pw_uid, pw.pw_gid)
+        end_user(pw.pw_uid)
+        if done.get("refused"):
+            raise Refused(done["refused"])
+        entries, total = survey()
         signal.alarm(0)
-        write_manifest({"tree": True, "entries": entries, "removed": removed, "bytes": total,
-                        "count": len(entries)})
+        write_manifest(
+            {
+                "tree": True,
+                "entries": entries,
+                "removed": done.get("removed", []),
+                "bytes": total,
+                "count": len(entries),
+            }
+        )
     except Refused as e:
         signal.alarm(0)
         refuse(str(e))
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - any failure refuses the folder
         signal.alarm(0)
-        refuse("the folder could not be prepared (%s)" % type(e).__name__)
+        refuse(f"the folder could not be prepared ({type(e).__name__})")
     return 0
 
 
