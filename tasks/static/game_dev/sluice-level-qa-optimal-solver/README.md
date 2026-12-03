@@ -331,3 +331,27 @@ clean.
 Remaining: the Docker builds of both images and the reference and empty runs on the build
 service; the 20 adversarial passes and an independent re-check of this version; the full search
 for games combining these mechanics; larger levels with a stronger reference.
+
+### 2026-12-03, upload v1
+
+Uploaded as `swe-m2_game-development_sluice-level-qa-optimal-solver-00486630` v1 (bundle
+`46121333a91b`, commit `ae94d517`). Both images built on the build service from the exact
+bundle. Results, all on v1, first attempt, Modal:
+
+| Trial | Run | Reward | Notes |
+|---|---|---:|---|
+| -1 | reference | 1.0 | 130 of 130 levels exited, every family 1.0, exact par on every winnable level, 9 levels above F/2, rating 3.8 s |
+| -2 | reference | 1.0 | |
+| -3 | empty | 0.0 | no `/app/audit.wasm` delivered |
+| -4 | empty | 0.0 | |
+
+The platform's pre-trial audit of v1 rejects with 10 open findings (9 high, 1 low): the
+host's wall-time check ignores nanoseconds, so a run can end up to 1 s before 120 s;
+`verification_explanation` describes how the answers were made; 12 of 24 variant pairs differ
+in no grid tile or in two (a crate added, a target moved), not in one tile as the brief says;
+a huge integer in an ignored feature entry voids the whole report; the collect step turns an
+in-`/app` link into a file although the brief says "not a link"; no won-at-start level and no
+par above 53; the brief states the release set's counts, weights and formula; the reward is
+written with 6 decimals, so a very long plan's tiny credit can round to 0; a level not started
+before the deadline counts as a normal 0; a host killed on the one-fuel start run zeroes every
+level as an ordinary result. No model run before a version's verdict accepts.
