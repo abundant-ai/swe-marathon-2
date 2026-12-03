@@ -4,6 +4,9 @@ Values are drawn per column from the reference's constants and their neighbours,
 fixture's own values, date edges (month ends, leap days, week starts, year ends), case variants on NOCASE columns and
 NULLs; rows respect primary keys, UNIQUE columns, foreign keys and column-order CHECKs, and a share of tables gets a
 duplicated row to make ties, peers and duplicate groups.
+
+Three styles of database: random_db (values from the lists above), from_fixture (a subsample of current.json with a
+few edits) and small_domain_db (each column restricted to one to three values, plus NULL).
 """
 
 import datetime
@@ -406,8 +409,11 @@ class Gen:
             if sizes and t in sizes:
                 n = sizes[t]
             else:
-                n = rng.choice(
-                    [0, 1, 2, 3, 3, 4, 4, 5, 6, 8] if touched else [0, 0, 1, 2, 3]
+                n = min(
+                    rules.MAX_ROWS,
+                    rng.choice(
+                        [0, 1, 2, 3, 3, 4, 4, 5, 6, 6] if touched else [0, 0, 1, 2, 3]
+                    ),
                 )
             for c, par in s.parents[t].items():
                 if not s.info[(t, c)]["nullable"] and not ids.get(par):
@@ -458,6 +464,63 @@ class Gen:
             ids[t] = [r[s.schema.pk[t][0]] for r in rows] if s.schema.pk[t] else []
         return obj
 
+    def small_domain_db(self):
+        """A database whose values come from a tiny domain per column (one to three values of the column's list, plus
+        NULL where the column allows it), with row counts drawn uniformly from 0 to MAX_ROWS, so duplicate values,
+        ties, NULL groups and empty tables are common."""
+        s, rng = self.s, self.rng
+        dom = {}
+        for key in sorted(s.info):
+            info = s.info[key]
+            vals = list(self.pool.get(key) or [])
+            if vals:
+                pick = rng.sample(vals, min(len(vals), rng.choice([1, 2, 2, 3])))
+            else:
+                pick = [self._random(info, info["type"])]
+            if info["nullable"]:
+                pick.append(None)
+            dom[key] = pick
+        obj, ids = {}, {}
+        for t in s.schema.order:
+            n = rng.randint(0, rules.MAX_ROWS)
+            for c, par in s.parents[t].items():
+                if not s.info[(t, c)]["nullable"] and not ids.get(par):
+                    n = 0
+            rows = []
+            used = {c: set() for c in s.schema.columns[t]}
+            for i in range(n):
+                r = {}
+                for c in s.schema.columns[t]:
+                    if s.schema.pk[t] == [c]:
+                        r[c] = i + 1
+                    elif c in s.parents[t]:
+                        opts = list(ids.get(s.parents[t][c], []))
+                        if s.info[(t, c)]["nullable"]:
+                            opts.append(None)
+                        r[c] = rng.choice(opts) if opts else None
+                    else:
+                        r[c] = rng.choice(dom[(t, c)])
+                    if [c] in s.unique[t]:
+                        for _ in range(20):
+                            key = (
+                                r[c].lower()
+                                if (isinstance(r[c], str) and s.info[(t, c)]["nocase"])
+                                else r[c]
+                            )
+                            if r[c] is None or key not in used[c]:
+                                break
+                            r[c] = self.value(t, c)
+                        used[c].add(
+                            r[c].lower()
+                            if (isinstance(r[c], str) and s.info[(t, c)]["nocase"])
+                            else r[c]
+                        )
+                self._fix_le(t, r)
+                rows.append(r)
+            obj[t] = rows
+            ids[t] = [r[s.schema.pk[t][0]] for r in rows] if s.schema.pk[t] else []
+        return obj
+
     def _fix_le(self, t, r):
         for a, b in self.s.le[t]:
             if r.get(a) is not None and r.get(b) is not None:
@@ -487,7 +550,7 @@ class Gen:
                 rows[b][c] = rows[a][c]
 
     def from_fixture(self, edits=3):
-        """A subsample of current.json (at most 8 rows a table, foreign keys kept) with a few random edits."""
+        """A subsample of current.json (at most MAX_ROWS rows a table, foreign keys kept) with a few random edits."""
         s, rng = self.s, self.rng
         obj = {}
         kept = {}
@@ -505,7 +568,11 @@ class Gen:
                 if good:
                     ok.append(r)
             rng.shuffle(ok)
-            ok = ok[: rng.randint(min(len(ok), 3), min(len(ok), 8))] if ok else []
+            ok = (
+                ok[: rng.randint(min(len(ok), 3), min(len(ok), rules.MAX_ROWS))]
+                if ok
+                else []
+            )
             ok.sort(key=lambda r: r.get(s.schema.pk[t][0], 0) if s.schema.pk[t] else 0)
             obj[t] = ok
             kept[t] = {r[s.schema.pk[t][0]] for r in ok} if s.schema.pk[t] else set()
@@ -543,7 +610,7 @@ class Gen:
             else:
                 r[c] = self.value(t, c)
                 self._fix_le(t, r)
-        elif kind < 0.8 and len(rows) < 8 and pk:
+        elif kind < 0.8 and len(rows) < rules.MAX_ROWS and pk:
             base = (
                 dict(rng.choice(rows))
                 if rows
@@ -596,12 +663,11 @@ class Evaluator:
     kills() looks at the given row order only; full_check() checks validity and differences under every load order in
     `orders`."""
 
-    def __init__(self, schema, ref, queries, orders, salt=""):
+    def __init__(self, schema, ref, queries, orders):
         self.schema = schema
         self.ref = ref
         self.queries = list(queries)
         self.orders = orders
-        self.salt = salt
         self.ordered = rules.outer_ordered(ref)
         self.db = rules.Database(schema)
         self.loads = 0
@@ -671,14 +737,14 @@ class Evaluator:
     def full_check(self, obj, alive_idx):
         """Validity over every load order, and the queries whose result differs under every order."""
         valid, _why, _ref, _db, bound = rules.check_database(
-            self.schema, self.ref, obj, orders=self.orders, salt=self.salt, db=self.db
+            self.schema, self.ref, obj, orders=self.orders, db=self.db
         )
         if not valid:
             return False, set()
         apart = set(alive_idx)
         refs = []
         for o in self.orders:
-            self.db.load(bound, o, self.salt)
+            self.db.load(bound, o)
             refs.append(self.db.run(self.ref))
             for i in list(apart):
                 if rules.results_match(

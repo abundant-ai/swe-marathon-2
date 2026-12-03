@@ -113,6 +113,12 @@ def _key(v):
     return (0, v, "")
 
 
+CTE_NAMES = ["totals", "per_parent", "sums", "child_totals"]
+CTE_ALIASES = ["tot", "agg", "acc"]
+WRAP_NAMES = ["q", "w", "sub", "src", "inner_q", "r0", "base", "x"]
+WRAP_STEMS = ["c", "col", "f", "v"]
+
+
 def alias(t, used=()):
     a = "".join(w[0] for w in t.name.split("_"))[:2]
     k = 1
@@ -548,10 +554,30 @@ def f06_a(ctx):
     ch, fk, par = e
     n = ctx.pick(ctx.cols(ch, ("int", "money")))
     b = alias(par)
+    # The CTE's alias has three letters, so it never equals a table alias from alias(), which has at most two.
+    cte = ctx.pick(CTE_NAMES)
+    a = ctx.pick(CTE_ALIASES)
     return (
-        "WITH totals AS (SELECT %s, SUM(%s) AS total, COUNT(*) AS n FROM %s GROUP BY %s) "
-        "SELECT %s.id, t.total, t.n FROM %s %s JOIN totals t ON t.%s = %s.id WHERE t.n >= 1"
-        % (fk.name, n.name, ch.name, fk.name, b, par.name, b, fk.name, b)
+        "WITH %s AS (SELECT %s, SUM(%s) AS total, COUNT(*) AS n FROM %s GROUP BY %s) "
+        "SELECT %s.id, %s.total, %s.n FROM %s %s JOIN %s %s ON %s.%s = %s.id WHERE %s.n >= 1"
+        % (
+            cte,
+            fk.name,
+            n.name,
+            ch.name,
+            fk.name,
+            b,
+            a,
+            a,
+            par.name,
+            b,
+            cte,
+            a,
+            a,
+            fk.name,
+            b,
+            a,
+        )
     )
 
 
@@ -1615,13 +1641,17 @@ TEMPLATES = {
 
 
 def wrap(sql, fxdb, rng):
-    """Nest a reference one level deeper (depth 1-3). Needs the fixture loaded in fxdb."""
+    """Nest a reference one level deeper (depth 1-3). Needs the fixture loaded in fxdb. The wrapper's name and its
+    column names are drawn from short lists, leaving out any name of a table in the schema."""
     try:
         desc = fxdb.con.execute("DESCRIBE " + sql).fetchall()
     except Exception:
         return None
     k = len(desc)
-    names = ["c%d" % (i + 1) for i in range(k)]
+    tables = {t.lower() for t in fxdb.schema.columns}
+    q = rng.choice([w for w in WRAP_NAMES if w not in tables])
+    stem = rng.choice(WRAP_STEMS)
+    names = ["%s%d" % (stem, i + 1) for i in range(k)]
     types = [d[1] for d in desc]
     res = fxdb.run(sql)
     if res.status != "ok" or not res.rows:
@@ -1630,9 +1660,11 @@ def wrap(sql, fxdb, rng):
     form = rng.choice(["count", "filter", "group", "filter"])
     if form == "count":
         j = rng.randrange(k)
-        return "SELECT COUNT(*) AS n, COUNT(DISTINCT q.%s) AS d FROM (%s) AS q%s" % (
+        return "SELECT COUNT(*) AS n, COUNT(DISTINCT %s.%s) AS d FROM (%s) AS %s%s" % (
+            q,
             names[j],
             sql,
+            q,
             cols,
         )
     numeric = [
@@ -1650,22 +1682,31 @@ def wrap(sql, fxdb, rng):
             return None
         v = vals[rng.randrange(len(vals) - 1)]
         lit = v[1] if v[0] == "num" else "DATE '%s'" % v[1]
-        keep = ", ".join("q.%s" % n for n in names)
-        return "SELECT %s FROM (%s) AS q%s WHERE q.%s %s %s" % (
+        keep = ", ".join("%s.%s" % (q, n) for n in names)
+        return "SELECT %s FROM (%s) AS %s%s WHERE %s.%s %s %s" % (
             keep,
             sql,
+            q,
             cols,
+            q,
             names[j],
             rng.choice([">", ">=", "<="]),
             lit,
         )
     if form == "group":
         j = rng.randrange(k)
-        return "WITH q%s AS (%s) SELECT q.%s, COUNT(*) AS n FROM q GROUP BY q.%s" % (
-            cols,
-            sql,
-            names[j],
-            names[j],
+        return (
+            "WITH %s%s AS (%s) SELECT %s.%s, COUNT(*) AS n FROM %s GROUP BY %s.%s"
+            % (
+                q,
+                cols,
+                sql,
+                q,
+                names[j],
+                q,
+                q,
+                names[j],
+            )
         )
     return None
 

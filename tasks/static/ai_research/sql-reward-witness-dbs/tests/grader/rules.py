@@ -3,9 +3,14 @@
 A database is a JSON object {table: [row, ...]}; a table left out is empty. Each row is an object with exactly one
 key per column. Integers are JSON numbers within +-10^9, DECIMAL values are strings with no more fraction digits than
 the column's scale, VARCHAR values are printable ASCII strings of at most 32 characters, DATE is "YYYY-MM-DD" and
-TIMESTAMP "YYYY-MM-DD HH:MM:SS" with years 1900-2100, BOOLEAN is true or false, null is NULL. At most 8 rows per
-table. The database must load under the schema with every constraint enforced, every "--@assert" query must return
-TRUE, and the reference must run without error and give the same result whatever order the rows are loaded in.
+TIMESTAMP "YYYY-MM-DD HH:MM:SS" with years 1900-2100, BOOLEAN is true or false, null is NULL. At most 6 rows per
+table and at most 2 databases per reference. The database must load under the schema with every constraint
+enforced, every "--@assert" query must return TRUE, and the reference must run without error and give the same result
+whatever order the rows are loaded in.
+
+Load orders: "given", "reverse", and ("shuffle", k) for k = 1 .. SHUFFLES, where shuffle k permutes each table's rows
+with a generator seeded by the table name and k alone, so every copy of these rules loads the same rows in the same
+order for the same k.
 
 Two results match when they have the same number of columns (names are ignored) and the same rows: in order if the
 reference's outermost level has ORDER BY, otherwise as multisets. NULL matches NULL; numbers match by value (3 matches
@@ -32,12 +37,17 @@ sys.modules.setdefault("pandas", None)
 
 import duckdb
 
-MAX_ROWS = 8
+MAX_ROWS = 6
+MAX_DBS = 2
 MAX_INT = 10**9
 MAX_TEXT = 32
 QUERY_SECONDS = 2.0
-DB_NAMES = ("db1.json", "db2.json", "db3.json")
+DB_NAMES = ("db1.json", "db2.json")
 MAX_DB_BYTES = 1024 * 1024
+SHUFFLES = 64
+ALL_ORDERS = ("given", "reverse") + tuple(
+    ("shuffle", k) for k in range(1, SHUFFLES + 1)
+)
 CONFIG = {
     "threads": 1,
     "enable_external_access": False,
@@ -45,9 +55,11 @@ CONFIG = {
     "autoload_known_extensions": False,
 }
 ASSERT_RE = re.compile(r"^--@assert\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(.+?)\s*$")
-DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
-TS_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$")
-DEC_RE = re.compile(r"^-?(0|[1-9][0-9]*)(\.[0-9]+)?$")
+DATE_RE = re.compile(r"\A([0-9]{4})-([0-9]{2})-([0-9]{2})\Z", re.ASCII)
+TS_RE = re.compile(
+    r"\A([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2})\Z", re.ASCII
+)
+DEC_RE = re.compile(r"\A-?(0|[1-9][0-9]*)(\.[0-9]+)?\Z", re.ASCII)
 DECTYPE_RE = re.compile(r"^DECIMAL\((\d+),\s*(\d+)\)$")
 INT_TYPES = {"INTEGER", "BIGINT", "SMALLINT", "TINYINT"}
 
@@ -246,14 +258,14 @@ def check_object(schema, obj, max_rows=MAX_ROWS):
     return True, "", out
 
 
-def permute(rows, order, salt=""):
+def permute(rows, order, table):
     rows = list(rows)
     if order == "given":
         return rows
     if order == "reverse":
         return rows[::-1]
-    kind, seed = order
-    rng = random.Random("%s|%s|%d" % (salt, kind, seed))
+    kind, k = order
+    rng = random.Random("%s|%s|%d" % (table, kind, k))
     rng.shuffle(rows)
     return rows
 
@@ -267,7 +279,7 @@ class _Watchdog:
     def __init__(self, con):
         self.con = con
         self.cv = threading.Condition()
-        self.deadline = None
+        self.due = None
         self.fired = False
         self.alive = True
         self.th = threading.Thread(target=self._loop, daemon=True)
@@ -276,13 +288,13 @@ class _Watchdog:
     def _loop(self):
         with self.cv:
             while self.alive:
-                if self.deadline is None:
+                if self.due is None:
                     self.cv.wait()
                     continue
-                left = self.deadline - time.monotonic()
+                left = self.due - time.monotonic()
                 if left <= 0:
                     self.fired = True
-                    self.deadline = None
+                    self.due = None
                     try:
                         self.con.interrupt()
                     except Exception:
@@ -293,12 +305,12 @@ class _Watchdog:
     def arm(self, seconds):
         with self.cv:
             self.fired = False
-            self.deadline = time.monotonic() + seconds
+            self.due = time.monotonic() + seconds
             self.cv.notify()
 
     def disarm(self):
         with self.cv:
-            self.deadline = None
+            self.due = None
             fired = self.fired
             self.fired = False
             return fired
@@ -407,8 +419,8 @@ class Database:
         self.dog.stop()
         self.con.close()
 
-    def load(self, bound, order, salt=""):
-        """Returns (ok, reason). Rows are inserted parents first, each table in the given row order."""
+    def load(self, bound, order):
+        """Returns (ok, reason). Rows are inserted parents first, each table in the load order's row order."""
         s = self.schema
         try:
             for t in reversed(s.order):
@@ -417,7 +429,7 @@ class Database:
             self.close()
             self.__init__(s)
         for t in s.order:
-            rows = permute(bound.get(t, []), order, salt + "|" + t)
+            rows = permute(bound.get(t, []), order, t)
             if not rows:
                 continue
             cols = s.columns[t]
@@ -470,7 +482,7 @@ class Database:
         return Result("ok", ncols, [tuple(canon_value(v) for v in r) for r in raw])
 
 
-def check_database(schema, query, obj, orders, salt="", db=None):
+def check_database(schema, query, obj, orders, db=None):
     """Validity of one database for one reference under every load order.
 
     Returns (valid, reason, the reference's Result, Database, bound rows). The Database is open (close it) unless the
@@ -483,7 +495,7 @@ def check_database(schema, query, obj, orders, salt="", db=None):
     ordered = outer_ordered(query)
     first = None
     for i, order in enumerate(orders):
-        ok, why = db.load(bound, order, salt)
+        ok, why = db.load(bound, order)
         if not ok:
             return _fail(own, db, "constraint failed: " + why)
         if i == 0:
@@ -512,7 +524,7 @@ def _fail(own, db, why):
     return False, why, None, None, None
 
 
-def judge(schema, query, objs, queries, orders, salt=""):
+def judge(schema, query, objs, queries, orders):
     """Returns (valid, reason, apart): every database must be valid for the reference, and apart[i] is True when
     query i's result differs from the reference's under every load order on at least one of the databases."""
     ordered = outer_ordered(query)
@@ -520,14 +532,12 @@ def judge(schema, query, objs, queries, orders, salt=""):
     db = Database(schema)
     try:
         for n, obj in enumerate(objs):
-            valid, why, _, _, bound = check_database(
-                schema, query, obj, orders, salt=salt, db=db
-            )
+            valid, why, _, _, bound = check_database(schema, query, obj, orders, db=db)
             if not valid:
                 return False, "db%d: %s" % (n + 1, why), [False] * len(queries)
             same = [False] * len(queries)
             for o in orders:
-                db.load(bound, o, salt)
+                db.load(bound, o)
                 r0 = db.run(query)
                 for i, q in enumerate(queries):
                     if (
@@ -548,32 +558,40 @@ def judge(schema, query, objs, queries, orders, salt=""):
 
 
 def read_outputs(outdir):
-    """Returns (ok, reason, [objects]). Exactly db1.json .. dbk.json, k = 1..3, regular files, valid JSON."""
+    """Returns (ok, reason, [objects]). Exactly db1.json, or db1.json and db2.json: regular files of valid JSON.
+
+    Any failure to read or decode a file (deep nesting, a file that vanishes, memory) makes the output invalid; it
+    never raises."""
     try:
         names = sorted(os.listdir(outdir))
-    except OSError as e:
-        return False, "cannot list the output folder: %s" % e, None
+    except Exception as e:
+        return False, "cannot list the output folder: %s" % type(e).__name__, None
     if not names:
         return False, "no database written", None
     k = len(names)
-    if k > 3 or names != list(DB_NAMES[:k]):
+    if k > MAX_DBS or names != list(DB_NAMES[:k]):
         return (
             False,
-            "the output folder must hold exactly db1.json .. dbk.json with k from 1 to 3",
+            "the output folder must hold exactly db1.json, or db1.json and db2.json",
             None,
         )
     objs = []
     for n in names:
         p = os.path.join(outdir, n)
-        if os.path.islink(p) or not os.path.isfile(p):
-            return False, "%s is not a regular file" % n, None
-        if os.path.getsize(p) > MAX_DB_BYTES:
-            return False, "%s is larger than 1 MB" % n, None
         try:
+            if os.path.islink(p) or not os.path.isfile(p):
+                return False, "%s is not a regular file" % n, None
+            if os.path.getsize(p) > MAX_DB_BYTES:
+                return False, "%s is larger than 1 MB" % n, None
             with open(p, "rb") as h:
                 objs.append(json.loads(h.read().decode("utf-8")))
-        except (ValueError, UnicodeDecodeError) as e:
-            return False, "%s is not valid JSON: %s" % (n, str(e)[:100]), None
+        except Exception as e:
+            return (
+                False,
+                "%s could not be read as JSON: %s: %s"
+                % (n, type(e).__name__, str(e)[:100]),
+                None,
+            )
     return True, "", objs
 
 

@@ -1,1 +1,1 @@
-SELECT COUNT(*) AS n, COUNT(DISTINCT q.c3) AS d FROM (WITH totals AS (SELECT home_team_id, SUM(home_goals) AS total, COUNT(*) AS n FROM matches GROUP BY home_team_id) SELECT t.id, t.total, t.n FROM teams t JOIN totals t ON t.home_team_id = t.id WHERE t.n >= 1) AS q(c1, c2, c3)
+SELECT COUNT(*) AS n, COUNT(DISTINCT q.c3) AS d FROM (WITH totals AS (SELECT home_team_id, SUM(home_goals) AS total, COUNT(*) AS n FROM matches GROUP BY home_team_id) SELECT t.id, tot.total, tot.n FROM teams t JOIN totals tot ON tot.home_team_id = t.id WHERE tot.n >= 1) AS q(c1, c2, c3)

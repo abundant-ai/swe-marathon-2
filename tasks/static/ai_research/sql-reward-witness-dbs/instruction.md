@@ -3,12 +3,12 @@
 We train a model to write SQL for our analysts. During training, our reward runs each query the model writes on one
 fixture database per schema and pays when its result matches the result of the reference query our analysts wrote.
 That reward also pays for wrong queries that happen to give the right answer on the fixture, and the model learns
-them. We want a program that, given a schema, a reference query and today's fixture, writes at most three small
+them. We want a program that, given a schema, a reference query and today's fixture, writes at most two small
 databases on which a query can match the reference only if it gives the reference's answer on every valid database.
 
 The reward runs every sampled query on each of these databases at every training step, so they have to be small. Our
-training budget allows at most three databases per reference, at most eight rows in any table, and at most 5 seconds
-of CPU to make them.
+training budget allows at most two databases per reference, at most six rows in any table, and at most 5 seconds of
+CPU to make them.
 
 ## What you have
 
@@ -22,7 +22,8 @@ of CPU to make them.
   SCHEMA.sql QUERY.sql CURRENT.json` runs a program twice under the limits below and reports its CPU time, whether
   both runs wrote the same bytes, whether each database is valid and the reference's result on it.
   `python3 /app/tools/check.py compare SCHEMA.sql A.sql B.sql OUTDIR` runs any two queries on the databases in
-  OUTDIR and says on which of them the two results differ. `python3 /app/tools/check.py` lists every command.
+  OUTDIR and says on which of them the two results differ. `python3 /app/tools/check.py` lists every command; add
+  `--all-orders` to any of them to try every load order described below.
 - `/app/witness/` is empty. Your program goes there.
 
 ## What to deliver
@@ -31,7 +32,7 @@ of CPU to make them.
 
     python3 witness.py SCHEMA.sql QUERY.sql CURRENT.json OUTDIR
 
-It writes `OUTDIR/db1.json` and, if it wants, `db2.json` and `db3.json`, and nothing else. Each file is one JSON
+It writes `OUTDIR/db1.json` and, if it wants, `db2.json`, and nothing else. Each file is one JSON
 object `{table: [row, ...]}`; a table left out is empty. Each row is a JSON object with exactly one key per column of
 its table. Values:
 
@@ -95,32 +96,36 @@ DuckDB 1.5.6, as installed and as documented in `/app/docs/`, decides what every
 
 ### A valid database
 
-- Every value fits its column as described above, and no table has more than eight rows.
+- Every value fits its column as described above, and no table has more than six rows.
 - It loads under the schema with every constraint enforced (rows are inserted parents first), and every `--@assert`
   query returns TRUE.
-- The reference runs on it without error and gives the same result whatever order the rows are loaded in.
-  (`/app/tools/check.py` tries the given order, the reverse and four shuffles.)
+- The reference runs on it without error and gives the same result whatever order the rows are loaded in. The
+  load orders are the given order, the reverse and 64 shuffles, defined in `/app/tools/check.py`; for each
+  reference our reward tries the given order, the reverse and four of the 64 shuffles, chosen per reference. By
+  default `check.py` tries the given order, the reverse and the first four shuffles, and all 66 orders with
+  `--all-orders`.
 
 ### The requirement
 
 For every query in the subset above whose result differs from the reference's on some valid database, at least one of
 your databases must give that query a different result from the reference's, whatever order its rows are loaded in.
 A query that differs from the reference only on data that breaks the schema's constraints or assertions does not
-count, because our reward never sees such data. For each reference, the more of those queries your databases expose
-the better, and a reference is fully protected only when all of them are exposed. Every database written for a
-reference must be valid: one invalid database spoils that reference.
+count, because our reward never sees such data. Nor does a query whose result already differs from the reference's
+on `CURRENT.json`, because the fixture catches it already. For each reference, the more of those queries your
+databases expose the better, and a reference is fully protected only when all of them are exposed. Every database
+written for a reference must be valid: one invalid database spoils that reference.
 
 ### Limits
 
-- One to three databases per reference.
-- At most 5 seconds of CPU and 2 GB of memory per reference, and at most 10 seconds from start to finish. The
+- One or two databases per reference.
+- At most 5 seconds of CPU and 2 GB of memory per reference, and at most 20 seconds from start to finish. The
   program runs on one CPU core; it may use threads or start other processes, and all of their CPU time counts.
 - Byte-identical output for identical input. Each run starts in a new, empty working folder with new, empty HOME and
   TMPDIR folders and PYTHONHASHSEED=0, and may write only into those folders and OUTDIR; all of them are removed
   after the run, so nothing carries over from one reference to the next. `/app/witness` is read-only while it runs.
 - No network.
 - Pure Python, using only the standard library and `duckdb`; nothing is installed at run time.
-- Only regular files and folders in `/app/witness`: no links and no compiled or native code, at most 10,000 files
-  and 200 MB in all.
+- Only regular files and folders in `/app/witness`: no links and no compiled or native code whatever a file is
+  called, at most 10,000 files and 200 MB in all.
 
 Keep `/app/witness/witness.py` runnable at all times.

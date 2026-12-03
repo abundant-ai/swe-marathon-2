@@ -1,16 +1,20 @@
-"""Small local runs of the case builder and the grader, for development on a machine without the grading image.
+"""Small local runs of the case builder and the grader, for development on a machine without the checking image.
 
-usage: PY local_dev.py build KEYFILE OUTDIR --families F01,F16 --refs 3
+usage: PY local_dev.py build KEYFILE OUTDIR [--families F01,F16] [--refs 3] [--workers 1] [--set NAME=VALUE ...]
        PY local_dev.py score OUTDIR PROGRAM_DIR
+       PY local_dev.py same OUTDIR_A OUTDIR_B
 
-PY is a Python 3.12 with duckdb 1.5.6. The case builder runs in one process here, on a few families and references.
-The grading image runs each program as its own unprivileged user, pinned to one core, with limits read from /proc;
-none of that exists here, so scoring replaces runner.run with a version that runs the program as the current user
-under `ulimit -t` and measures it with getrusage. Everything else (generators, pools, judging, aggregation) is the
-shipped code.
+PY is a Python 3.12 with duckdb 1.5.6; the script restarts itself with PYTHONHASHSEED=0 when needed. `build` runs
+the shipped case builder (tests/grader/casegen.py) on a few families and references; --set overrides one of the
+builder's work counts (casegen.TUNABLE) for a quick run of every step, and the build records what it used.
+`same` says whether two builds wrote identical case files.
+The checking image runs each program as its own unprivileged user, pinned to one core, with limits read from /proc;
+none of that exists here, so `score` replaces runner.run with a version that runs the program as the current user
+under `ulimit -t` and measures it with getrusage. Everything else (judging, aggregation) is the shipped code.
 """
 
 import concurrent.futures
+import hashlib
 import json
 import os
 import resource
@@ -27,6 +31,8 @@ import casegen
 import rules
 import runner
 import score
+
+CASE_FILES = ("cases.json", "schemas.json", "gold.json", "answers.json")
 
 
 def local_run(prog_dir, user, ddl, query, current_text, core=None):
@@ -70,7 +76,7 @@ def local_run(prog_dir, user, ddl, query, current_text, core=None):
         before = resource.getrusage(resource.RUSAGE_CHILDREN)
         t0 = time.monotonic()
         p = subprocess.run(
-            cmd, env=env, cwd=work, capture_output=True, timeout=30, check=False
+            cmd, env=env, cwd=work, capture_output=True, timeout=60, check=False
         )
         after = resource.getrusage(resource.RUSAGE_CHILDREN)
         cpu = (after.ru_utime - before.ru_utime) + (after.ru_stime - before.ru_stime)
@@ -80,6 +86,7 @@ def local_run(prog_dir, user, ddl, query, current_text, core=None):
             "wall": round(time.monotonic() - t0, 3),
             "peak_rss": 0,
             "returncode": p.returncode,
+            "left": 0,
         }
         if cpu > runner.CPU_SECONDS:
             return dict(info, ok=False, why="CPU time over 5 s", objs=None, digest=None)
@@ -109,71 +116,17 @@ def _init_local():
     score._SLOT["core"] = None
 
 
-def build(key_path, outdir, families, refs):
-    casegen.FAMILIES = families
-    casegen.REFS_PER_FAMILY = refs
+def build(key_path, outdir, families, refs, workers):
     key = casegen.read_key(key_path)
-    os.makedirs(outdir, exist_ok=True)
-    sets = casegen.make_sets(key)
-    qs = casegen.gen_refs(key, sets, 1)
-    print("references", len(qs), flush=True)
-    by_sid = {
-        s["sid"]: {"ddl": s["ddl"], "fixture": s["fixture"], "domain": s["domain"]}
-        for s in sets
-    }
-    jobs = [{"key": key.hex(), "q": q, "schema": by_sid[q["sid"]]} for q in qs]
-    results = []
-    for j in jobs:
-        t0 = time.process_time()
-        r = casegen.pool_one(j)
-        r["stats"]["build_cpu"] = round(time.process_time() - t0, 2)
-        results.append(r)
-        print(r["qid"], len(r["pool"]), r["dropped"], r["stats"], flush=True)
-    chosen = [
-        x for x in results if not x["dropped"] and len(x["pool"]) >= casegen.MIN_NE
-    ]
-    total_w = sum(casegen.WEIGHTS[f] for f in families)
-    cases = {
-        "canary": casegen.canary_of(key),
-        "orders": [list(o) if isinstance(o, tuple) else o for o in casegen.ORDERS],
-        "weights": {f: casegen.WEIGHTS[f] / total_w for f in families},
-        "questions": [
-            {
-                k: x[k]
-                for k in (
-                    "qid",
-                    "family",
-                    "sid",
-                    "template",
-                    "query",
-                    "salt",
-                    "pool",
-                    "eq",
-                )
-            }
-            for x in chosen
-        ],
-    }
-    with open(os.path.join(outdir, "cases.json"), "w") as h:
-        json.dump(cases, h, indent=1, sort_keys=True)
-    with open(os.path.join(outdir, "schemas.json"), "w") as h:
-        json.dump(by_sid, h, indent=1, sort_keys=True)
-    with open(os.path.join(outdir, "results.json"), "w") as h:
-        json.dump(results, h, indent=1, sort_keys=True)
-    answers = {
-        casegen.answer_key(by_sid[x["sid"]]["ddl"], x["query"]): x["gold"]
-        for x in chosen
-    }
-    with open(os.path.join(outdir, "answers.json"), "w") as h:
-        json.dump(answers, h, sort_keys=True)
+    chosen = casegen.build(key, outdir, families=families, n_refs=refs, workers=workers)
     print("selected", len(chosen))
 
 
 def score_local(cases_dir, prog):
-    cases, schemas, orders = score.load_cases(cases_dir)
+    cases, schemas = score.load_cases(cases_dir)
     ok, why = runner.static_check(prog, canary=cases["canary"])
     if not ok:
-        print({"reward": 0.0, "static_check": why})
+        print(json.dumps({"reward": 0.0, "static_check": why}))
         return
     _init_local()
     twice = score.twice_sample(cases)
@@ -184,7 +137,6 @@ def score_local(cases_dir, prog):
             "schema": schemas[q["sid"]],
             "program": prog,
             "twice": q["qid"] in twice,
-            "orders": orders,
         }
         for q in cases["questions"]
     ]
@@ -203,17 +155,48 @@ def score_local(cases_dir, prog):
     print(json.dumps(score.aggregate(rows, cases["weights"]), indent=1))
 
 
+def _sha(path):
+    with open(path, "rb") as h:
+        return hashlib.sha256(h.read()).hexdigest()
+
+
+def same(a, b):
+    diff = []
+    for name in CASE_FILES:
+        ha, hb = (_sha(os.path.join(d, name)) for d in (a, b))
+        print(name, ha[:12], hb[:12], "same" if ha == hb else "DIFFERENT")
+        if ha != hb:
+            diff.append(name)
+    return 1 if diff else 0
+
+
+def _opt(a, name, default):
+    return a[a.index(name) + 1] if name in a else default
+
+
 if __name__ == "__main__":
     a = sys.argv
+    if sys.flags.hash_randomization:
+        os.environ["PYTHONHASHSEED"] = "0"
+        os.execv(sys.executable, [sys.executable, "-s", "-B", *a])
     if len(a) >= 4 and a[1] == "build":
-        fams = (
-            a[a.index("--families") + 1].split(",")
-            if "--families" in a
-            else casegen.FAMILIES
+        for i, x in enumerate(a):
+            if x == "--set":
+                name, _, value = a[i + 1].partition("=")
+                if name not in casegen.TUNABLE:
+                    sys.exit("not a work count of the builder: %s" % name)
+                setattr(casegen, name, type(getattr(casegen, name))(value))
+        fams = _opt(a, "--families", None)
+        build(
+            a[2],
+            a[3],
+            fams.split(",") if fams else None,
+            int(_opt(a, "--refs", 2)),
+            int(_opt(a, "--workers", 1)),
         )
-        n = int(a[a.index("--refs") + 1]) if "--refs" in a else 2
-        build(a[2], a[3], fams, n)
     elif len(a) == 4 and a[1] == "score":
         score_local(a[2], os.path.abspath(a[3]))
+    elif len(a) == 4 and a[1] == "same":
+        sys.exit(same(a[2], a[3]))
     else:
         sys.exit(__doc__)

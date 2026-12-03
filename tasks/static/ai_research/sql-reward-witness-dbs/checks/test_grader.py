@@ -19,14 +19,7 @@ import rules
 import runner
 import score
 
-ORDERS = (
-    "given",
-    "reverse",
-    ("shuffle", 1),
-    ("shuffle", 2),
-    ("shuffle", 3),
-    ("shuffle", 4),
-)
+ORDERS = rules.ALL_ORDERS[:6]
 DDL = """CREATE TABLE t (
     id INTEGER PRIMARY KEY,
     x INTEGER CHECK (x BETWEEN 0 AND 100),
@@ -64,45 +57,52 @@ def main():
     db_five = {"t": [row_t(1, 5)]}
     db_six_null = {"t": [row_t(1, 6), row_t(2, None)]}
 
-    ok, why, apart = rules.judge(schema, ref, [db_five], pool, ORDERS, "s")
+    ok, why, apart = rules.judge(schema, ref, [db_five], pool, ORDERS)
     check("x = 5 exposes only the >= edit", ok and apart == [True, False, False])
-    ok, why, apart = rules.judge(schema, ref, [db_five, db_six_null], pool, ORDERS, "s")
+    ok, why, apart = rules.judge(schema, ref, [db_five, db_six_null], pool, ORDERS)
     check("two databases expose all three edits", ok and apart == [True, True, True])
-    ok, why, apart = rules.judge(
-        schema, ref, [{"t": [row_t(1, 50)]}], pool, ORDERS, "s"
-    )
+    ok, why, apart = rules.judge(schema, ref, [{"t": [row_t(1, 50)]}], pool, ORDERS)
     check(
         "a database with no edge value exposes nothing",
         ok and apart == [False, False, False],
     )
 
     bad_check = {"t": [row_t(1, 101)]}
-    ok, why, _ = rules.judge(schema, ref, [db_five, bad_check], pool, ORDERS, "s")
+    ok, why, _ = rules.judge(schema, ref, [db_five, bad_check], pool, ORDERS)
     check("a CHECK violation spoils the reference", not ok and "constraint" in why)
-    nine = {"t": [row_t(i, 7) for i in range(1, 10)]}
-    ok, why, _ = rules.judge(schema, ref, [nine], pool, ORDERS, "s")
-    check("nine rows in a table is invalid", not ok and "at most 8" in why)
+    six = {"t": [row_t(i, 7) for i in range(1, 7)]}
+    ok, why, _ = rules.judge(schema, ref, [six], pool, ORDERS)
+    check("six rows in a table is valid", ok)
+    seven = {"t": [row_t(i, 7) for i in range(1, 8)]}
+    ok, why, _ = rules.judge(schema, ref, [seven], pool, ORDERS)
+    check("seven rows in a table is invalid", not ok and "at most 6" in why)
     orphan = {"t": [row_t(1, 7)], "c": [{"id": 1, "t_id": 2, "v": 1}]}
-    ok, why, _ = rules.judge(schema, ref, [orphan], pool, ORDERS, "s")
+    ok, why, _ = rules.judge(schema, ref, [orphan], pool, ORDERS)
     check("a child row without its parent is invalid", not ok)
     heavy = {"t": [row_t(1, 7)], "c": [{"id": 1, "t_id": 1, "v": 51}]}
-    ok, why, _ = rules.judge(schema, ref, [heavy], pool, ORDERS, "s")
+    ok, why, _ = rules.judge(schema, ref, [heavy], pool, ORDERS)
     check("a false assertion is invalid", not ok and "assertion" in why)
     extra_key = {"t": [dict(row_t(1, 7), extra=1)]}
-    ok, why, _ = rules.judge(schema, ref, [extra_key], pool, ORDERS, "s")
+    ok, why, _ = rules.judge(schema, ref, [extra_key], pool, ORDERS)
     check("a row with an unknown column is invalid", not ok)
     scale = {"t": [row_t(1, 7, amount="1.005")]}
-    ok, why, _ = rules.judge(schema, ref, [scale], pool, ORDERS, "s")
+    ok, why, _ = rules.judge(schema, ref, [scale], pool, ORDERS)
     check(
         "a DECIMAL with too many fraction digits is invalid", not ok and "scale" in why
     )
     non_ascii = {"t": [row_t(1, 7, name="café")]}
-    ok, why, _ = rules.judge(schema, ref, [non_ascii], pool, ORDERS, "s")
+    ok, why, _ = rules.judge(schema, ref, [non_ascii], pool, ORDERS)
     check("non-ASCII text is invalid", not ok)
+    for v in ("2024-01-31\n", "\u0662\u0660\u0662\u0664-01-01"):
+        check("%r is not a date" % v, not rules.check_value("DATE", v)[0])
+    check(
+        "a decimal with a trailing newline is invalid",
+        not rules.check_value("DECIMAL(10,2)", "1.00\n")[0],
+    )
 
     tie_ref = "SELECT id FROM t ORDER BY x LIMIT 1"
     tie = {"t": [row_t(1, 3), row_t(2, 3)]}
-    ok, why, _ = rules.judge(schema, tie_ref, [tie], [], ORDERS, "s")
+    ok, why, _ = rules.judge(schema, tie_ref, [tie], [], ORDERS)
     check(
         "a tie at the LIMIT makes the reference order-dependent",
         not ok and "order" in why,
@@ -114,7 +114,6 @@ def main():
         [no_tie],
         ["SELECT id FROM t ORDER BY x DESC LIMIT 1"],
         ORDERS,
-        "s",
     )
     check(
         "without a tie the reference is valid and DESC differs", ok and apart == [True]
@@ -127,7 +126,6 @@ def main():
         [{"t": [row_t(1, 1, name="AB")]}],
         ["SELECT COUNT(*) FROM t WHERE name = 'zz'"],
         ORDERS,
-        "s",
     )
     check("NOCASE equality matches case variants", ok and apart == [True])
 
@@ -185,9 +183,18 @@ def main():
         with open(os.path.join(out, "db1.json"), "w") as h:
             h.write("{}")
         check("db1.json and db2.json are read", rules.read_outputs(out)[0])
+        with open(os.path.join(out, "db3.json"), "w") as h:
+            h.write("{}")
+        check("a third database is refused", not rules.read_outputs(out)[0])
+        os.remove(os.path.join(out, "db3.json"))
         with open(os.path.join(out, "notes.txt"), "w") as h:
             h.write("x")
         check("any other file is refused", not rules.read_outputs(out)[0])
+        os.remove(os.path.join(out, "notes.txt"))
+        with open(os.path.join(out, "db2.json"), "w") as h:
+            h.write("[" * 900000)
+        ok, why, _ = rules.read_outputs(out)
+        check("deeply nested JSON is refused without an exception", not ok)
 
         prog = os.path.join(d, "prog")
         os.mkdir(prog)
@@ -201,6 +208,14 @@ def main():
             h.write(b"\x7fELF\x02\x01")
         check("an ELF file fails the static check", not runner.static_check(prog)[0])
         os.remove(os.path.join(prog, "blob.bin"))
+        for name in ("helper.py", "notes.txt", "data.json"):
+            with open(os.path.join(prog, name), "wb") as h:
+                h.write(b"\x7fELF\x02\x01")
+            check(
+                "an ELF file named %s fails the static check" % name,
+                not runner.static_check(prog)[0],
+            )
+            os.remove(os.path.join(prog, name))
         os.symlink("/etc/passwd", os.path.join(prog, "link.py"))
         check("a link fails the static check", not runner.static_check(prog)[0])
         os.remove(os.path.join(prog, "link.py"))
@@ -248,9 +263,43 @@ def main():
             score.check_manifest(man, prog)[0] == "lost",
         )
         check(
-            "no record means the check is skipped",
-            score.check_manifest(os.path.join(d, "none.json"), prog)[0] == "absent",
+            "no record means the folder was not delivered",
+            score.check_manifest(os.path.join(d, "none.json"), prog)[0] == "lost",
         )
+        with open(man, "w") as h:
+            h.write("{")
+        check(
+            "an unreadable record means the folder was not delivered",
+            score.check_manifest(man, prog)[0] == "lost",
+        )
+
+    def boom(*a, **k):
+        raise RecursionError("maximum recursion depth exceeded")
+
+    real = runner.run
+    runner.run = boom
+    score._SLOT.update(user="nobody", core=None)
+    try:
+        r = score.score_one(
+            {
+                "q": {
+                    "qid": "F01-000",
+                    "family": "F01",
+                    "query": ref,
+                    "orders": list(ORDERS),
+                    "pool": [{"sql": pool[0]}],
+                },
+                "schema": {"ddl": DDL, "fixture": {}},
+                "program": "/nonexistent",
+                "twice": False,
+            }
+        )
+    finally:
+        runner.run = real
+    check(
+        "an exception while checking one reference scores it 0 and is recorded",
+        r["v"] == 0 and r.get("check_error") and "RecursionError" in r["reason"],
+    )
 
     rows = [
         {

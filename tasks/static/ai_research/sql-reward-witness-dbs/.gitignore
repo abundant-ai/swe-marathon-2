@@ -1,6 +1,8 @@
-# The private key the graded cases are drawn from lives in tests/private/ (kept outside this repository as well) and
-# goes only into the uploaded bundle. Bundles and run records go to experiment/.
+# The private key the graded cases are drawn from, and the case build made from it, live in tests/private/ (the key
+# is kept outside this repository as well); the case files go only into the uploaded bundle. Bundles and run records
+# go to experiment/.
 tests/private/
 experiment/
-**/__pycache__/
 solution/build/
+**/__pycache__/
+.ruff_cache/

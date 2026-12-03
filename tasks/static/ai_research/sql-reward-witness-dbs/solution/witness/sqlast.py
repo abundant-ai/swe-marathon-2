@@ -1517,22 +1517,26 @@ def _mutants(sql, which, limit, order2, rng, order2_from):
             break
     if order2 and rng is not None and trees:
         base = [x for x in trees if order2_from is None or x[2] in order2_from] or trees
-        firsts = []
-        for name, t, s in base:
-            firsts.append((name, t))
-        tries = 0
-        added = 0
-        grown = {}
-        while added < order2 and tries < order2 * 6:
-            tries += 1
-            j = rng.randrange(len(firsts))
-            n1, t1 = firsts[j]
-            if j not in grown:
-                grown[j] = list(_first_order(t1, which))
-            opts = grown[j]
-            if not opts:
-                continue
-            n2, t2 = rng.choice(opts)
+        out += _grow([(n, t) for n, t, _ in base], which, order2, rng, seen, "2:")
+    return out
+
+
+PER_BASE = 4
+
+
+def _grow(bases, which, n, rng, seen, prefix):
+    """Up to n mutants, each one operator applied to a base (name, tree) drawn with rng: a drawn base gives up to
+    PER_BASE of its operator results before the next base is drawn, so only one base's results are held at a time.
+    Unique by canonical form against seen, which is updated."""
+    out = []
+    draws = 0
+    while len(out) < n and bases and draws < n * 2:
+        draws += 1
+        n1, t1 = bases[rng.randrange(len(bases))]
+        opts = list(_first_order(t1, which))
+        if not opts:
+            continue
+        for n2, t2 in rng.sample(opts, min(PER_BASE, len(opts))):
             try:
                 s2 = unparse(t2)
             except Exception:
@@ -1541,9 +1545,30 @@ def _mutants(sql, which, limit, order2, rng, order2_from):
             if k in seen:
                 continue
             seen.add(k)
-            out.append(("2:%s+%s" % (n1, n2), s2))
-            added += 1
+            out.append(("%s%s+%s" % (prefix, n1, n2), s2))
+            if len(out) >= n:
+                break
     return out
+
+
+def grow(ref, bases, n, rng, schema=None, which=("g", "a"), seen=None):
+    """Up to n mutants of the reference ref made by one more operator on queries from bases (sql texts, for example
+    second-order mutants), unique by canonical form against the reference, the bases and seen."""
+    global _NN
+    seen = set() if seen is None else seen
+    seen.add(canonical(ref))
+    trees = []
+    for b in sorted(set(bases)):
+        seen.add(canonical(b))
+        try:
+            trees.append(("", parse(b)))
+        except ValueError:
+            continue
+    _NN = Resolver(parse(ref), schema) if schema is not None else None
+    try:
+        return _grow(trees, which, n, rng, seen, "3:")
+    finally:
+        _NN = None
 
 
 # ------------------------------------------------------------------------------------------- sound rewrites

@@ -1,21 +1,29 @@
 """Grade a witness program on every graded reference and write the reward.
 
 usage: python3 score.py CASES_DIR PROGRAM_DIR LOG_DIR MANIFEST
+       python3 score.py --check-cases CASES_DIR
 
 Per reference q:
-  - the program runs under the limits in runner.py; it must exit 0 and write 1-3 files db1.json .. db3.json of valid
-    JSON, else v_q = 0;
-  - every database must be valid for the reference under the six load orders, else v_q = 0;
+  - the program runs under the limits in runner.py; it must exit 0 and write db1.json, or db1.json and db2.json, of
+    valid JSON, else v_q = 0;
+  - every database must be valid for the reference under the reference's six load orders (the given order, the
+    reverse and four of the 64 shuffles in rules.py, chosen per reference), else v_q = 0;
   - a seeded 10% of the references are run a second time in new folders, and different bytes make v_q = 0;
   - pool member c is exposed when, on some database, its result differs from the reference's under every load order;
   - k_q = (members exposed) / (pool size) when v_q = 1, else 0; p_q = 1 when v_q = 1 and k_q = 1, else 0.
+Anything that goes wrong while one reference's output is read or judged makes v_q = 0 for that reference, with the
+reason recorded.
 P = sum over families f of w_f * mean p_q and K = sum over f of w_f * mean k_q, with the fixed family weights w_f.
 reward = 0.9 P + 0.1 K, to 4 decimals.
 
 MANIFEST is the record the collection step wrote of the program folder at the end of the work: the size and SHA-256
-of every regular file, and any entry that was not a regular file or folder. A file listed there that did not arrive
-intact means the folder was not delivered; no reward is written then. An entry that was not a regular file or folder
-makes the program invalid (reward 0).
+of every regular file, and any entry that was not a regular file or folder. A missing or unreadable record, or a file
+listed there that did not arrive intact, means the folder was not delivered; no reward is written then. An entry that
+was not a regular file or folder makes the program invalid (reward 0). Before any reference is graded, a known
+program is run through the same machinery once; if that fails, no reward is written either.
+
+--check-cases loads the case files, checks their structure, and checks that the reference databases in gold.json are
+valid and expose every pool member and no sound rewrite of each reference.
 """
 
 import concurrent.futures
@@ -25,8 +33,10 @@ import multiprocessing
 import os
 import random
 import re
+import shutil
 import statistics
 import sys
+import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -36,9 +46,20 @@ import rules
 import runner
 
 INSTALLED = "/var/lib/witness-prog"
+SELF_TEST_PROGRAM = "/var/lib/witness-selftest"
 DET_SHARE = 0.10
 P_SHARE = 0.9
 _SLOT = {}
+# Writes one empty database: valid for any reference whose result on empty tables does not depend on row order.
+_SELF_TEST = (
+    "import os, sys\n"
+    "with open(os.path.join(sys.argv[4], 'db1.json'), 'w') as h:\n"
+    "    h.write('{}')\n"
+)
+
+
+def _orders(q):
+    return tuple(tuple(o) if isinstance(o, list) else o for o in q["orders"])
 
 
 def load_cases(cases_dir):
@@ -46,8 +67,7 @@ def load_cases(cases_dir):
         cases = json.load(h)
     with open(os.path.join(cases_dir, "schemas.json"), encoding="utf-8") as h:
         schemas = json.load(h)
-    orders = tuple(tuple(o) if isinstance(o, list) else o for o in cases["orders"])
-    return cases, schemas, orders
+    return cases, schemas
 
 
 def twice_sample(cases):
@@ -62,31 +82,42 @@ def _init(slots, cores):
     i = slots.get()
     _SLOT["user"] = "witness%d" % i
     _SLOT["core"] = cores[i % len(cores)] if cores else None
+    runner.become_subreaper()
 
 
-def score_one(job):
-    q, sch, prog, twice, orders = (
-        job["q"],
-        job["schema"],
-        job["program"],
-        job["twice"],
-        job["orders"],
-    )
-    schema = rules.Schema(sch["ddl"])
-    cur = json.dumps(sch["fixture"], indent=1) + "\n"
-    r = runner.run(prog, _SLOT["user"], sch["ddl"], q["query"], cur, core=_SLOT["core"])
-    out = {
+def _row(q, r=None):
+    return {
         "qid": q["qid"],
         "family": q["family"],
-        "cpu": r["cpu"],
-        "wall": r["wall"],
+        "cpu": r["cpu"] if r else 0.0,
+        "wall": r["wall"] if r else 0.0,
         "v": 0,
         "k": 0.0,
         "p": 0,
         "reason": "",
-        "n_db": len(r["objs"] or []),
+        "n_db": len((r or {}).get("objs") or []),
         "eq_defects": [],
     }
+
+
+def score_one(job):
+    try:
+        return _score_one(job)
+    except Exception as e:
+        out = _row(job["q"])
+        out["reason"] = "checking stopped: %s: %s" % (type(e).__name__, str(e)[:120])
+        out["check_error"] = True
+        return out
+
+
+def _score_one(job):
+    q, sch, prog, twice = job["q"], job["schema"], job["program"], job["twice"]
+    orders = _orders(q)
+    schema = rules.Schema(sch["ddl"])
+    cur = json.dumps(sch["fixture"], indent=1) + "\n"
+    r = runner.run(prog, _SLOT["user"], sch["ddl"], q["query"], cur, core=_SLOT["core"])
+    out = _row(q, r)
+    out["left"] = r.get("left", 0)
     if not r["ok"]:
         out["reason"] = "run: " + str(r["why"])[:160]
         return out
@@ -99,16 +130,14 @@ def score_one(job):
             out["reason"] = "the second run wrote different bytes"
             return out
     pool = [m["sql"] for m in q["pool"]]
-    valid, why, apart = rules.judge(
-        schema, q["query"], r["objs"], pool, orders, q["salt"]
-    )
+    valid, why, apart = rules.judge(schema, q["query"], r["objs"], pool, orders)
     if not valid:
         out["reason"] = "invalid " + why[:200]
         return out
     eqs = q.get("eq", [])
     if eqs:
         _, _, eq_apart = rules.judge(
-            schema, q["query"], r["objs"], [e["sql"] for e in eqs], orders, q["salt"]
+            schema, q["query"], r["objs"], [e["sql"] for e in eqs], orders
         )
         out["eq_defects"] = [e["name"] for e, a in zip(eqs, eq_apart) if a]
     out["v"] = 1
@@ -152,31 +181,65 @@ def aggregate(rows, weights):
         "cpu_median": round(statistics.median(cpus), 3) if cpus else None,
         "cpu_max": round(cpus[-1], 3) if cpus else None,
         "eq_defects": sum(len(r["eq_defects"]) for r in rows),
+        "check_errors": sum(1 for r in rows if r.get("check_error")),
+        "processes_left": sum(r.get("left", 0) for r in rows),
     }
 
 
 def check_manifest(manifest_path, prog):
-    """Returns (status, detail): "absent", "ok", "special" (a non-regular entry was removed) or "lost"."""
-    if not os.path.isfile(manifest_path):
-        return "absent", ""
-    with open(manifest_path, encoding="utf-8") as h:
-        man = json.load(h)
-    if man.get("removed"):
+    """Returns (status, detail): "ok", "special" (a non-regular entry was removed) or "lost" (no record, an unreadable
+    record, or a listed file that did not arrive intact)."""
+    try:
+        with open(manifest_path, encoding="utf-8") as h:
+            man = json.load(h)
+        files = man["files"]
+        removed = man.get("removed") or []
+    except FileNotFoundError:
+        return "lost", "no record of the program folder arrived"
+    except Exception as e:
+        return "lost", "the record of the program folder is unreadable: %s" % type(
+            e
+        ).__name__
+    if removed:
         return "special", "not a regular file or folder: %s" % ", ".join(
-            sorted(man["removed"])[:5]
+            sorted(str(x) for x in removed)[:5]
         )
-    for rel, meta in sorted(man.get("files", {}).items()):
+    for rel, meta in sorted(files.items()):
         p = os.path.join(prog, rel)
         if os.path.islink(p) or not os.path.isfile(p):
             return "lost", "%s did not arrive" % rel
-        with open(p, "rb") as h:
-            data = h.read()
-        if (
-            len(data) != meta["size"]
-            or hashlib.sha256(data).hexdigest() != meta["sha256"]
-        ):
+        h = hashlib.sha256()
+        size = 0
+        with open(p, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+                size += len(chunk)
+        if size != meta["size"] or h.hexdigest() != meta["sha256"]:
             return "lost", "%s arrived changed" % rel
     return "ok", ""
+
+
+def self_test(cases, schemas, core):
+    """Run a known program through the run machinery on the first reference. Returns "" or what went wrong."""
+    q = cases["questions"][0]
+    sch = schemas[q["sid"]]
+    try:
+        if os.path.isdir(SELF_TEST_PROGRAM):
+            shutil.rmtree(SELF_TEST_PROGRAM)
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "witness.py"), "w") as h:
+                h.write(_SELF_TEST)
+            runner.install_program(d, SELF_TEST_PROGRAM)
+        runner.become_subreaper()
+        cur = json.dumps(sch["fixture"], indent=1) + "\n"
+        r = runner.run(
+            SELF_TEST_PROGRAM, "witness0", sch["ddl"], q["query"], cur, core=core
+        )
+    except Exception as e:
+        return "%s: %s" % (type(e).__name__, str(e)[:200])
+    if not r["ok"] or r["objs"] != [{}]:
+        return "the known program did not run cleanly: %s" % r.get("why")
+    return ""
 
 
 def write(log_dir, reward, metrics):
@@ -188,12 +251,69 @@ def write(log_dir, reward, metrics):
             h.write("%.4f\n" % reward)
 
 
+def _check_one(job):
+    q, sch, gold = job["q"], job["schema"], job["gold"]
+    schema = rules.Schema(sch["ddl"])
+    orders = _orders(q)
+    if not q["pool"] or not 1 <= len(gold) <= rules.MAX_DBS:
+        return q["qid"] + ": empty pool or wrong number of reference databases"
+    valid, why, apart = rules.judge(
+        schema, q["query"], gold, [m["sql"] for m in q["pool"]], orders
+    )
+    if not valid:
+        return q["qid"] + ": reference database invalid: " + why
+    if not all(apart):
+        return q["qid"] + ": %d pool members not exposed" % apart.count(False)
+    if q.get("eq"):
+        _, _, eq_apart = rules.judge(
+            schema, q["query"], gold, [e["sql"] for e in q["eq"]], orders
+        )
+        if any(eq_apart):
+            return q["qid"] + ": a sound rewrite differs on a reference database"
+    return ""
+
+
+def check_cases(cases_dir):
+    cases, schemas = load_cases(cases_dir)
+    with open(os.path.join(cases_dir, "gold.json"), encoding="utf-8") as h:
+        gold = json.load(h)
+    qs = cases["questions"]
+    if not qs or not re.fullmatch(r"[0-9a-f]{32}", cases.get("canary", "")):
+        sys.exit("cases.json: no references or no marker")
+    fams = {q["family"] for q in qs}
+    if not fams <= set(cases["weights"]):
+        sys.exit("cases.json: a family without a weight")
+    for q in qs:
+        o = _orders(q)
+        if (
+            len(o) != 6
+            or o[:2] != ("given", "reverse")
+            or any(x not in rules.ALL_ORDERS for x in o)
+        ):
+            sys.exit("%s: load orders malformed" % q["qid"])
+    jobs = [{"q": q, "schema": schemas[q["sid"]], "gold": gold[q["qid"]]} for q in qs]
+    workers = max(1, min(8, os.cpu_count() or 1))
+    ctx = multiprocessing.get_context("spawn")
+    with concurrent.futures.ProcessPoolExecutor(
+        max_workers=workers, mp_context=ctx
+    ) as ex:
+        bad = [m for m in ex.map(_check_one, jobs, chunksize=4) if m]
+    for m in bad:
+        print(m, file=sys.stderr)
+    if bad:
+        sys.exit("%d of %d references failed the case check" % (len(bad), len(qs)))
+    print("cases ok: %d references, %d families" % (len(qs), len(fams)))
+    return 0
+
+
 def main(argv):
+    if len(argv) == 3 and argv[1] == "--check-cases":
+        return check_cases(argv[2])
     if len(argv) != 5:
         sys.exit(__doc__)
     cases_dir, prog, log_dir, manifest = argv[1:5]
     t0 = time.time()
-    cases, schemas, orders = load_cases(cases_dir)
+    cases, schemas = load_cases(cases_dir)
     status, detail = check_manifest(manifest, prog)
     if status == "lost":
         write(log_dir, None, {"delivery": status, "detail": detail})
@@ -207,9 +327,14 @@ def main(argv):
     if not ok:
         write(log_dir, 0.0, dict(base, reward=0.0, static_check=why))
         return 0
+    cores = sorted(os.sched_getaffinity(0))
+    trouble = self_test(cases, schemas, cores[0] if cores else None)
+    if trouble:
+        write(log_dir, None, dict(base, infrastructure=trouble))
+        print("the run machinery failed its self-test: " + trouble, file=sys.stderr)
+        return 2
     runner.install_program(prog, INSTALLED)
     twice = twice_sample(cases)
-    cores = sorted(os.sched_getaffinity(0))
     workers = max(1, min(6, len(cores)))
     ctx = multiprocessing.get_context("spawn")
     slots = ctx.Queue()
@@ -221,7 +346,6 @@ def main(argv):
             "schema": schemas[q["sid"]],
             "program": INSTALLED,
             "twice": q["qid"] in twice,
-            "orders": orders,
         }
         for q in cases["questions"]
     ]

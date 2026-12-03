@@ -2,11 +2,18 @@
 
 Usage: python3 -I package.py [--output DIR]
 
+The graded cases are built once, before packaging, with
+    PY tests/grader/casegen.py tests/private/seed.key tests/private
+(PY: Python 3.12 with duckdb 1.5.6), which writes cases.json, schemas.json, gold.json, answers.json, stats.json and
+build.json into tests/private/ (git-ignored, like the key). This script refuses to package unless build.json says the
+cases were built from this key and from the builder sources exactly as they are now.
+
 The bundle holds only what Harbor and the two images read: task.toml, instruction.md, environment/, tests/ (with
-the private key in tests/private/seed.key, which is not committed) and solution/. solution/build/ is added to the
-bundle only: the case builder from tests/grader/ and the same key, which solve.sh runs to work out the reference
-databases. The modules shared by solution/witness/ and tests/grader/ must be byte-identical. Development folders
-(checks/, scripts/, experiment/), the README and caches stay out.
+tests/private/ holding only cases.json, schemas.json and gold.json) and solution/, plus solution/build/answers.json,
+the reference databases solve.sh installs. The key itself is not shipped. Development folders (checks/, scripts/,
+experiment/), the README and caches stay out. Before packaging it also checks that the modules shared by
+solution/witness/ and tests/grader/ are byte-identical, and that every rule definition environment/tools/check.py
+shares with tests/grader/rules.py is identical in source.
 
 The content hash is the SHA-256 of the sorted JSON map of every file's own SHA-256; the bundle goes to
 OUTPUT/<first 12 hex digits>/<task slug>/, so packaging twice from the same tree gives the same directory.
@@ -21,18 +28,58 @@ import sys
 from pathlib import Path
 
 TASK_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(TASK_ROOT / "checks"))
+
+import shared_rules
+
 SKIP_PARTS = {"__pycache__", ".pytest_cache", ".DS_Store", ".git", ".ruff_cache"}
 EXECUTABLE = {"tests/test.sh", "solution/solve.sh"}
 SHARED = ("rules.py", "dbgen.py", "sqlast.py", "search.py")
+SHIPPED_CASES = ("cases.json", "schemas.json", "gold.json")
+
+
+def _sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def check_cases(private, grader):
+    key = private / "seed.key"
+    if not key.is_file():
+        raise SystemExit("missing tests/private/seed.key")
+    text = key.read_text()
+    if not re.fullmatch(r"[0-9a-f]{64}\n?", text):
+        raise SystemExit("tests/private/seed.key must hold 64 hex digits")
+    rec_path = private / "build.json"
+    if not rec_path.is_file():
+        raise SystemExit(
+            "no case build in tests/private/ (run tests/grader/casegen.py first)"
+        )
+    rec = json.loads(rec_path.read_text())
+    if rec.get("key_sha256") != _sha(text.strip().encode()):
+        raise SystemExit("the cases in tests/private/ were built from another key")
+    now = {p.name: _sha(p.read_bytes()) for p in sorted(grader.glob("*.py"))}
+    if rec.get("sources") != now:
+        changed = sorted(
+            set(now) ^ set(rec.get("sources", {}))
+            | {k for k in now if rec.get("sources", {}).get(k) != now[k]}
+        )
+        raise SystemExit(
+            "the builder changed since the cases were built: %s" % ", ".join(changed)
+        )
+    if rec.get("references_per_family") is None or rec.get("families") is None:
+        raise SystemExit("build.json is incomplete")
+    for name, digest in rec.get("outputs", {}).items():
+        if _sha((private / name).read_bytes()) != digest:
+            raise SystemExit("tests/private/%s changed after the build" % name)
+    for name in (*SHIPPED_CASES, "answers.json"):
+        if name not in rec.get("outputs", {}):
+            raise SystemExit("build.json does not list %s" % name)
 
 
 def collect():
-    key = TASK_ROOT / "tests" / "private" / "seed.key"
-    if not key.is_file():
-        raise SystemExit("missing tests/private/seed.key")
-    if not re.fullmatch(r"[0-9a-f]{64}\n?", key.read_text()):
-        raise SystemExit("tests/private/seed.key must hold 64 hex digits")
+    private = TASK_ROOT / "tests" / "private"
     grader = TASK_ROOT / "tests" / "grader"
+    check_cases(private, grader)
     for name in SHARED:
         if (TASK_ROOT / "solution" / "witness" / name).read_bytes() != (
             grader / name
@@ -40,6 +87,11 @@ def collect():
             raise SystemExit(
                 "solution/witness/%s differs from tests/grader/%s" % (name, name)
             )
+    diff = shared_rules.differences(
+        grader / "rules.py", TASK_ROOT / "environment" / "tools" / "check.py"
+    )
+    if diff:
+        raise SystemExit("check.py and rules.py differ in: %s" % ", ".join(diff))
     content = {
         "task.toml": (TASK_ROOT / "task.toml").read_bytes(),
         "instruction.md": (TASK_ROOT / "instruction.md").read_bytes(),
@@ -51,13 +103,13 @@ def collect():
                 continue
             if path.is_symlink():
                 raise SystemExit("%s is a link; the bundle holds files only" % rel)
-            if rel.parts[:2] == ("tests", "private") and rel.name != "seed.key":
+            if rel.parts[:2] == ("tests", "private") and rel.name not in SHIPPED_CASES:
+                continue
+            if rel.parts[:2] == ("solution", "build"):
                 continue
             if path.is_file():
                 content[rel.as_posix()] = path.read_bytes()
-    for path in sorted(grader.glob("*.py")):
-        content["solution/build/" + path.name] = path.read_bytes()
-    content["solution/build/seed.key"] = key.read_bytes()
+    content["solution/build/answers.json"] = (private / "answers.json").read_bytes()
     return dict(sorted(content.items()))
 
 
@@ -69,8 +121,8 @@ def main():
     slug = re.search(
         r'^name = "abundant/([^"]+)"', content["task.toml"].decode(), flags=re.MULTILINE
     ).group(1)
-    digests = {k: hashlib.sha256(v).hexdigest() for k, v in content.items()}
-    h = hashlib.sha256(json.dumps(digests, sort_keys=True).encode()).hexdigest()
+    digests = {k: _sha(v) for k, v in content.items()}
+    h = _sha(json.dumps(digests, sort_keys=True).encode())
     out = a.output / h[:12] / slug
     if out.exists():
         shutil.rmtree(out)

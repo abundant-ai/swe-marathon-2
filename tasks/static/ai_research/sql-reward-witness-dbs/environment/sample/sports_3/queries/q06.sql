@@ -1,1 +1,1 @@
-SELECT q.c1, q.c2, q.c3 FROM (WITH totals AS (SELECT team_id, SUM(shirt) AS total, COUNT(*) AS n FROM players GROUP BY team_id) SELECT t.id, t.total, t.n FROM teams t JOIN totals t ON t.team_id = t.id WHERE t.n >= 1) AS q(c1, c2, c3) WHERE q.c3 >= 2
+SELECT q.c1, q.c2, q.c3 FROM (WITH totals AS (SELECT team_id, SUM(shirt) AS total, COUNT(*) AS n FROM players GROUP BY team_id) SELECT t.id, tot.total, tot.n FROM teams t JOIN totals tot ON tot.team_id = t.id WHERE tot.n >= 1) AS q(c1, c2, c3) WHERE q.c3 >= 2

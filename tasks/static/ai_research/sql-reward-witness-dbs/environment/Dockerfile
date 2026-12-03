@@ -16,7 +16,7 @@ RUN set -eu; \
     pip install --no-index --no-deps --no-compile /tmp/wheels/duckdb-*.whl; \
     rm -rf /tmp/wheels /root/.cache; \
     python3 -c "import duckdb; assert duckdb.__version__ == '1.5.6'"; \
-    command -v taskset prlimit >/dev/null; \
+    test -x /usr/bin/taskset; test -x /usr/bin/prlimit; \
     useradd --create-home --shell /bin/bash dev; \
     bad=$(for d in $(echo "$PATH" | tr : ' '); do \
            [ -d "$d" ] || continue; \
@@ -32,12 +32,17 @@ COPY sample/ /app/sample/
 COPY tools/check.py /app/tools/check.py
 COPY collect/collect.py /usr/local/lib/witness-collect/collect.py
 
+# The folders writable by the working user are its home, /app/witness and the shared temporary folders (/tmp,
+# /var/tmp, /dev/shm and /run/lock, which carry the sticky bit); the last step refuses any other folder that every user
+# may write to.
 RUN set -eu; \
     mkdir -p /app/witness; \
     chown -R root:root /app /usr/local/lib/witness-collect; \
     chmod -R a+rX,go-w /app /usr/local/lib/witness-collect; \
     chown dev:dev /app/witness; \
     chmod 0755 /app/witness; \
-    mkdir -p -m 0700 /var/lib/witness-collect
+    mkdir -p -m 0700 /var/lib/witness-collect; \
+    open=$(find / -xdev -type d -perm -0002 ! -path /tmp ! -path /var/tmp ! -path /dev/shm ! -path /run/lock -print); \
+    if [ -n "$open" ]; then echo "folders writable by every user: $open" >&2; exit 1; fi
 
 WORKDIR /app

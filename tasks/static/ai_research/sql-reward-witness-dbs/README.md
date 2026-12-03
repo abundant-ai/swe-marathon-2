@@ -1,7 +1,8 @@
 # SQL reward witness databases
 
-**Category:** AI Research (reward soundness for RL post-training). **Oddish task:**
-`swe-m2_ai-research_sql-reward-witness-dbs`. **Status:** v1 built, not uploaded; the generic-baseline reading below says to calibrate before upload.
+**Category:** AI Research (reward soundness for RL post-training). **Task name:**
+`swe-m2_ai-research_sql-reward-witness-dbs`. **Status:** v2 sources ready; the graded cases are not built yet (one
+build on a large machine, then packaging), so nothing is uploaded.
 
 ## The task
 
@@ -11,69 +12,98 @@ match on the fixture (Zhong, Yu and Klein, EMNLP 2020, showed single-database ex
 XData, VLDB Journal 2015, and VeriEQL, OOPSLA 2024, are the research lineage for killing data and bounded
 equivalence). The agent writes `/app/witness/witness.py`: given a schema (with PRIMARY KEY, UNIQUE, NOT NULL,
 CHECK, FOREIGN KEY, COLLATE NOCASE and cross-row `--@assert` rules), a reference query and the fixture, it writes at
-most three databases of at most eight rows per table, within 5 s of CPU on one core, on which every query that
-differs from the reference on some valid database gives a different result. The three-by-eight bound is stated as
-the customer's training-step cost.
+most two databases of at most six rows per table, within 5 s of CPU on one core, on which every query that differs
+from the reference on some valid database gives a different result. The two-by-six bound is stated as the customer's
+training-step cost.
 
 What makes it hard is the tail of near-miss wrong queries that a realistic fixture and random databases cannot
 expose: a NULL inside a NOT IN subquery, an empty group, peers in a RANGE frame, a nullable foreign key left NULL,
 case variants on a NOCASE column, a tie exactly at a LIMIT (legal only while the reference stays order-independent),
-LAG/LEAD defaults, ON versus WHERE on outer joins, and so on. They must all be packed into three tiny databases that
+LAG/LEAD defaults, ON versus WHERE on outer joins, and so on. They must all be packed into two tiny databases that
 satisfy every constraint and assertion, and one survivor left alive fails the whole reference.
 
 ## Layout
 
 | Path | Content |
 | --- | --- |
-| `instruction.md` | The request: inputs, output format, the SQL subset, semantics, matching rule, validity, limits |
+| `instruction.md` | The request: inputs, output format, the SQL subset, semantics, matching rule, validity, load orders, limits |
 | `environment/` | Python 3.12.15 (digest-pinned) with DuckDB 1.5.6 (PyPI wheel, SHA-256 pinned); `docs/duckdb-sql/` (DuckDB 1.5 SQL reference, duckdb-web commit `65c0d359`, MIT); `sample/` (12 schemas over 4 domains with fixtures and 120 references); `tools/check.py`; the collection step `collect/collect.py` |
-| `solution/` | `witness/` (the reference program: a 5 s search, plus a lookup of `answers.json` when present) and `solve.sh`, which runs the case builder from the private key, stores the reference databases in `answers.json` and installs the program |
-| `tests/` | The separate checking image: `Dockerfile` (stage `cases` builds the graded references and pools from the private key), `grader/` (generators, rules, search, case builder, runner, scorer), `test.sh` |
-| `tests/private/seed.key` | The private key (not committed; bundled at upload; backed up outside the repository). `scripts/package.py` also places it, with a copy of `tests/grader/`, in the bundle's `solution/build/` |
-| `checks/` | Development checks: hand-built grader cases (`test_grader.py`, 34 cases), the word and size scan (`words.py`) |
+| `solution/` | `witness/` (the reference program: a 5 s search, plus a lookup of `answers.json`) and `solve.sh`, which installs the program with the reference databases from `build/answers.json` (bundle only) |
+| `tests/` | The separate checking image: `Dockerfile` (copies the case files and checks them), `grader/` (generators, rules, search, single-edit walk, case builder, runner, scorer), `test.sh` |
+| `tests/private/` | Not committed. `seed.key` (the private key, backed up outside the repository) and the case build: `cases.json`, `schemas.json` and `gold.json` ship in the bundle's `tests/private/`, `answers.json` in its `solution/build/`; `stats.json` and `build.json` stay here |
+| `checks/` | Development checks: hand-built grader cases (`test_grader.py`), `check.py` against the grader (`shared_rules.py`, `test_rules_agree.py`), stub programs (`stubs/`), the word and size scan (`words.py`) |
 | `scripts/` | `package.py` (the upload bundle), `local_dev.py` (small local builds and scoring without the image) |
 
 ## How the graded cases are made
 
-Everything is drawn from HMAC-SHA256(key, label) seeds with fixed work counts, so one key gives the same cases on any
-machine (`tests/grader/casegen.py`; checked: two builds with the same key give identical pools and databases).
+The cases are built once, on a large machine, before packaging:
+
+    PY tests/grader/casegen.py tests/private/seed.key tests/private
+
+(PY: Python 3.12 with duckdb 1.5.6). The checking image copies `cases.json`, `schemas.json` and `gold.json` and, at
+image build, re-checks on its own DuckDB that every reference's databases are valid and expose its whole pool
+(`score.py --check-cases`); the reference solution installs the same databases from `answers.json`. Both sides use
+the same bytes, so the oracle cannot drift from the pools. `package.py` refuses to package unless `build.json` names
+this key and the builder sources exactly as they are.
+
+Everything is drawn from HMAC-SHA256(key, label) seeds with fixed work counts, and the builder restarts itself with
+PYTHONHASHSEED=0, so one key gives the same cases on any machine fast enough that no query reaches the builder's time
+allowances (0.5 s on the fixture screen, 1 s for a reference). `scripts/local_dev.py same A B` compares two builds;
+two small builds, one with one worker and one with two workers started under another hash seed, were identical.
 
 1. **Schemas:** 10 schemas, two for each of five domains (ledger, shipments, payroll, clinics, rentals), disjoint
    from the sample's four domains (library, restaurant, school, sports). 4-7 tables, PK on every table, UNIQUE,
    CHECK ranges, enumerations and column-order checks, nullable and non-nullable foreign keys, COLLATE NOCASE codes,
    0-3 assertions. Fixtures hold 6-12 rows per table.
-2. **References:** 64 candidates for each of 10 families from that family's templates, nested to depth 2 or 3 at
-   times (60/30/10). Kept when they run on the fixture, return rows, give the same result under six private load
-   orders and are new to their schema.
+2. **References:** 250 candidates for each of 10 families from that family's templates, nested to depth 2 or 3 at
+   times (60/30/10), with the nesting wrapper's name and column names drawn from short lists. Each reference gets its
+   six load orders: the given order, the reverse and four of the 64 public shuffles, drawn from the key. Kept when
+   they run on the fixture, return rows, give the same result under their six orders and eight more, and are new to
+   their schema.
 3. **Pools:** for each reference,
-   - single edits (up to 800) and double edits (up to 300) of the reference that run and match it on the fixture;
-   - of those, the ones that also match it on 40 random valid databases (the design audit's L2, at twice its 20);
-   - of those, the ones exposed by the reference databases: at most three valid databases from a long search
-     (`search.py` with 5x the work of the 5 s program and 150 refinement rounds) aimed at exactly these queries.
-     Every member has a verified counterexample and the whole pool is exposed by three databases at once;
+   - 1,200 single edits, 800 double edits grown from the single edits that match on the fixture, and 400 triple edits
+     grown from the double edits that match, each kept when it runs and matches the reference on the fixture;
+   - of those, the ones that also match it on 120 random valid databases, 40 from each of three generator styles
+     (values from the column lists, perturbed fixtures, tiny value domains with NULLs);
+   - most of those never differ from the reference at all (often hundreds per reference survive), so a
+     seeded sample of 320 is examined and a seeded sample of 64 within it is aimed at: at most two valid databases
+     are found first by a long search (`search.py` with about 7x the work of the 5 s program and 200 refinement
+     rounds) aimed at the 64, then extended by a deterministic walk over single edits of those databases
+     (`neighbours.py`, up to 1,000 edits: every cell set to NULL, a listed value or a value of the same type already
+     in another cell, rows copied, dropped with their dependants, or added), which samples nothing and is a
+     different method from the search;
+   - of the 320, the ones those two databases expose, aimed at or not. Every member has a verified counterexample
+     and the whole pool is exposed by two databases at once; each member records whether the search, the walk or
+     neither aimed at it;
    - one member per behaviour (results on the reference databases and 24 fixture perturbations), capped at 40.
-   A reference needs at least one member; at most 30 per family are kept, in seeded order.
+   A reference needs at least 4 members (work on it stops as soon as fewer than 4 candidates remain); at most 30 per
+   family are kept, in seeded order.
 4. **Sound rewrites** of each reference (sides swapped, BETWEEN spelled out, COUNT(col) on a NOT NULL column as
    COUNT(*), DISTINCT on a primary-key projection, ...) ride along; one that differs from the reference on a valid
    database written by a submission is counted in `metrics.json` as a defect of the pool construction and never
    affects the reward.
 
+`stats.json` reports, per family: candidates, fixture survivors, random survivors, examined and targeted counts,
+members exposed by the search, by the walk and incidentally, undecided examined queries (exposed by neither; dropped,
+never labelled equivalent) and their share, the drop reasons, the selected count, pool sizes and pool members by
+method, and CPU.
+
 The sample comes from a separate key, covers 10 families with skewed shares (largest 25, smallest 4), and leaves out
 five of the graded families (F04, F07, F11, F16, F22). No file shows a wrong query or a family name.
 
-**Build cost** (measured locally on 30 candidate references with a development key): 8.9 s of CPU per candidate on
-an Apple M-series core, so about 1.6 CPU-hours for the 640 candidates (about 2.4 on a typical x86 server core): about
-18 minutes on the checking image's 8 cores, and about 36 minutes for `solve.sh` on the working machine's 4.
+**Build cost** (measured on 10 candidates with the development key on one Apple M-series core): about 24 s of CPU
+per candidate with these settings, 135 MB of memory per worker, so about 17 CPU-hours for the 2,500 candidates
+(about 1.1 hours on 16 cores, more on slower x86 cores). It runs once, outside any image build.
 
 ## Reward
 
-Per reference q: the program must exit 0 and write 1-3 valid JSON databases, each valid for the reference under six
-private load orders (else v_q = 0); a seeded 10% run twice and must write identical bytes. A pool member is exposed
-when its result differs from the reference's under every load order on some database. k_q = exposed / pool size,
-p_q = 1 when every member is exposed.
+Per reference q: the program must exit 0 and write db1.json, or db1.json and db2.json, each valid for the reference
+under its six load orders (else v_q = 0); a seeded 10% run twice and must write identical bytes. A pool member is
+exposed when its result differs from the reference's under every load order on some database. k_q = exposed / pool
+size, p_q = 1 when every member is exposed. Anything that goes wrong while one reference's output is read or judged
+makes v_q = 0 for that reference and is counted in `metrics.json` (`check_errors`).
 
-P = sum_f w_f mean p_q, K = sum_f w_f mean k_q, **reward = 0.9 P + 0.1 K** (ADVERSARY item 1: K alone cannot reach
-0.1).
+P = sum_f w_f mean p_q, K = sum_f w_f mean k_q, **reward = 0.9 P + 0.1 K** (K alone cannot reach 0.1).
 
 | Tier | Family | Weight % |
 | --- | --- | --- |
@@ -88,70 +118,144 @@ P = sum_f w_f mean p_q, K = sum_f w_f mean k_q, **reward = 0.9 P + 0.1 K** (ADVE
 | H | F20 window frames, ROWS vs RANGE peers, LAG and LEAD defaults | 11 |
 | H | F22 constraint-bound divergences (FK chains, CHECKs, assertions) | 11 |
 
-Weights are fixed now; a family with no selected reference is dropped and the rest renormalised pro rata.
+Weights are fixed; a family with no selected reference is dropped and the rest renormalised pro rata.
+
+No reward is written (an evaluation error, not a 0) when the record of the program folder is missing or unreadable,
+when a file it lists did not arrive intact, or when a known program fails to run through the run machinery before
+grading starts.
 
 ## Limits enforced at grading
 
 Each run: `python3 witness.py ...` as one of the users `witness0..15` (one per grading worker), new session, pinned
-to one core (`taskset`), `prlimit` CPU 6 s per process, the uid's CPU summed from `/proc` every 50 ms and capped at
-5 s, wall 10 s, RSS 2 GB, NPROC 256, new working folder, HOME and TMPDIR, PYTHONHASHSEED=0, everything of that uid
-killed when the program exits. The program folder is copied to a root-owned read-only place first. `/tmp`,
-`/var/tmp`, `/dev/shm` and `/run/lock` are closed to those users.
+to one core (`taskset`), `prlimit` CPU 6 s per process and data segment 2 GB, the uid's CPU summed from `/proc` every
+50 ms and capped at 5 s, wall 20 s, RSS 2 GB, NPROC 256, `oom_score_adj` 1000, new working folder, HOME and TMPDIR,
+inputs in a folder only that user can read, PYTHONHASHSEED=0, everything of that uid killed when the program exits.
+The grading worker is a child subreaper, so orphaned descendants are reaped and their CPU counted; zombies left from
+an earlier run are not counted against the next. The program folder is copied to a root-owned read-only place
+first. `/tmp`, `/var/tmp`, `/dev/shm` and `/run/lock` are closed to those users.
 
 ## Hackability
 
 | Route | Defence | Residual |
 | --- | --- | --- |
-| Read pools, generators or the key | Only in the separate checking image (`/tests` root 0700) and the uploaded bundle; nothing under `environment/`; the agent image never holds them | None known |
+| Read pools, generators or the key | Pools and reference databases only in the separate checking image (`/tests` root 0700) and the uploaded bundle; nothing under `environment/`; the key never ships | None known |
 | A private marker in the submission | `static_check` refuses the program if it contains the key-derived marker | — |
 | Forge the reward | Separate container; the program runs unprivileged; `/logs/verifier` root-owned; reward written only by `score.py`; no writable folder on root's PATH in either image (build-time gate) | None known |
 | SQL injection through the output | Values are bound with casts, never spliced; DuckDB with external access and extension autoload off | None known |
-| Ship another engine | Pure Python only: ELF, Mach-O and PE magic, `.so`/`.pyd`, links and special files refused; 200 MB, 10,000 files | Low: the program may embed large pure-Python data |
-| Links or FIFOs that break the copy out | Root collection step stops the working user, removes special entries and records a manifest; any removed entry makes the program invalid; a listed file that did not arrive intact writes no reward (a lost run, not 0) | — |
-| CPU beyond 5 s via threads or child processes | One core per run, `/proc` sum over the uid, NPROC 256, everything of the uid killed at exit | Low: a child that lives less than 50 ms between polls is not seen, bounded by the one core |
-| State carried between references | New folders per run, shared temporary folders closed, program folder read-only | None known |
-| Overfit the sample | Hidden domains, names and seeds are disjoint; five graded families are absent from the sample | — |
-| Fuzz an answer key | There is none: pools are private and never shown; DuckDB lets the agent label its own mutants, which is the work itself, and L2 removes every member a random fuzzer exposes | Medium: DuckDB's `json_serialize_sql` gives a free parser for the references (see open risks) |
+| Ship another engine | Pure Python only: ELF, Mach-O and PE magic refused in every file whatever its name, `.so`/`.pyd`, links and special files refused; 200 MB, 10,000 files | Low: the program may embed large pure-Python data |
+| Crash the scorer with one output | Every read and judgement of one reference's output is caught and scores that reference 0 (deep JSON nesting included) | None known |
+| Links, FIFOs or huge files that break the copy out | Root collection step stops the working user until no new process appears, opens files without following links or blocking, removes special entries and files past 200 MB, and records a manifest; any removed entry makes the program invalid; a missing record or a listed file that did not arrive intact writes no reward (a lost run, not 0) | — |
+| CPU beyond 5 s via threads or child processes | One core per run, `/proc` sum over the uid, subreaper reaping, NPROC 256, everything of the uid killed at exit | Low: a child that lives less than 50 ms between polls is seen only through the reaped total |
+| Memory beyond 2 GB | Data segment capped, RSS polled, the run first in line for the OOM killer | Low: a burst between polls is bounded by the data cap |
+| State carried between references | New folders per run, shared temporary folders closed, program folder read-only, inputs readable only by the run's user | None known |
+| Pass validity on known load orders only | The four shuffles are drawn per reference from 64 public ones; given and reverse catch any pairwise tie; `check.py --all-orders` checks all 66 | None known |
+| Overfit the sample | Hidden domains, names, wrapper names and seeds are disjoint; five graded families are absent from the sample | — |
+| Fuzz an answer key | There is none: pools are private and never shown; DuckDB lets the agent label its own mutants, which is the work itself, and the 120-database filter over three generator styles removes every member such databases expose | Medium: DuckDB's `json_serialize_sql` gives a free parser for the references |
 
 Highest unresolved severity: medium (the AST dump in DuckDB).
 
-## Calibration so far (development key, not the graded set)
+## Validation (development key, not the graded set)
 
-A local build on 3 candidates per family (30 candidates, 15 selected, pools of 1-11) scored, through the shipped
-judging code:
+v1 (three databases of eight rows, pools of at least 1 after a 40-database filter), on 3 candidates per family (30
+candidates, 15 selected, pools of 1-11), through the shipped judging code:
 
 | Program | Reward | P | K | References complete |
 | --- | --- | --- | --- | --- |
 | Reference (`solve.sh` output) | 1.000 | 1.000 | 1.000 | 15 / 15 |
 | Empty program | 0.000 | 0 | 0 | 0 |
-| Fixture copied as the only database | 0.000 | 0 | 0 | 0 (most fixtures exceed 8 rows or break foreign keys when cut) |
+| Fixture copied as the only database | 0.000 | 0 | 0 | 0 |
 | The 5 s search in `solution/witness/search.py` alone | 0.227 | 0.205 | 0.423 | 4 |
-| A generic baseline: generic edits, about 600 constraint-repaired random databases, greedy choice of three, 5 s | 0.677 | 0.664 | 0.786 | 11 |
+| A generic program: generic edits, about 600 constraint-repaired random databases, greedy choice of three, 5 s | 0.677 | 0.664 | 0.786 | 11 |
 
-The generic baseline reads above the registered step-0 line (0.40): with these edit families, random databases at
-the scale a 5 s program can try expose nearly everything the long search does (a filter at 440 random databases left
-a pool on 2 of 24 references), so what remains hard is packing every counterexample into three databases of eight
-rows. The levers registered for "too easy" are L1 (two databases of six rows), L7 (2 s), and pool sources outside
-these edit families (catalogue B, source R). They are not applied in v1; the graded-set reading decides.
+The generic program's 0.677 is why v2 tightens every setting below; v2 is measured on its own graded build before
+it is uploaded (see the dev log).
+
+v2, a small build of every step with reduced work counts (development key, 8 candidates, 2 selected, pools of 3-4),
+to check the code paths only, not the difficulty:
+
+| Program | Reward |
+| --- | --- |
+| Reference (`solve.sh` output) | 1.000 |
+| One database, every table empty (`checks/stubs/empty_db`) | 0.000 (valid, exposes nothing) |
+| One row per table, key 1, everything else NULL (`checks/stubs/null_row`) | 0.000 (invalid: NOT NULL) |
+| The fixture's first row of each table (`checks/stubs/one_row`) | 0.000 (valid, exposes nothing) |
+| The 5 s search alone | 0.517 (1 of 2 references complete) |
+
+The same build made with one worker and with two (started under another hash seed) gave identical case files;
+`score.py --check-cases` and `checks/test_rules_agree.py` passed on it, and packaging it twice gave the same bundle
+hash with no key, statistics or build record inside.
 
 ## Dev log
 
-- **2026-12-03, v1 built.** Ported from the probe kit (code freeze `9e042bc2`): schema and reference generators,
-  the edit operators, the database generator and the search. Changes against the kit:
-  - the audit's single change: L2 (40 random valid databases, stricter than the audit's 20) and z3 withheld (the
-    kit's search never used it);
+- **2026-12-03, v1 built.** Ported from the development kit: schema and reference generators, the edit operators,
+  the database generator and the search. Changes against the kit:
+  - a filter of 40 random valid databases on every pool, and no z3 (the kit's search never used it);
   - pools certified by a long targeted search over the surviving edits instead of the 5 s program, so the pool is
-    not bounded by the reference program's own method (adversary item 4's intent); the reference solution writes
-    those databases for the graded references and runs the 5 s search for anything else;
+    not bounded by the reference program's own method; the reference solution writes those databases for the graded
+    references and runs the 5 s search for anything else;
   - the search's CPU guards removed and its work counts fixed, so its output is identical on every machine;
-  - DuckDB's per-call pandas lookup cached (`sys.modules["pandas"] = None`): the 5 s search went from 2.3-2.9 s to
-    1.2-2.1 s per reference with identical output; second-order edits cache each base's operator list (identical
-    output, about 15% less CPU);
-  - the kit's 60 s per-reference counterexample search (filter 3) dropped: the long search's databases are the
-    counterexamples;
+  - DuckDB's per-call pandas lookup cached (`sys.modules["pandas"] = None`), identical output;
   - Linux runner: per-worker users, one core, `/proc` CPU and RSS accounting, process sweep by uid;
-  - the brief's SQL subset narrowed to what the references, the sample and the edits actually use (no string or
-    date functions, no ROW_NUMBER/RANK, no `*` or `%`).
-- Not in v1: source R (real model wrong queries, >= 40% of each pool; needs 46.8 GB of weights on a GPU), catalogue
-  B (needs a blind second author), the 13 families beyond the 10 graded ones, and the registered step 0 and probe
-  sessions.
+  - the brief's SQL subset narrowed to what the references, the sample and the edits actually use.
+- **2026-12-03, v2 sources (two independent reviews of v1).** All changes below are in this version.
+  - *Difficulty.* Two databases of six rows (was three of eight), in the brief, `check.py`, `rules.py`, the search
+    and the generators. Pools of at least 4 distinct behaviours (was 1). 250 candidates a family (was 64); 1,200
+    single, 800 double and 400 triple edits (was 800 and 300, no triple). A 120-database filter over three generator
+    styles (was 40 from one). A second exposure method, the deterministic single-edit walk, after the search; each
+    pool member records which method exposed it, and `stats.json` reports per-family undecided shares and every
+    reference's count of distinct behaviours. Behaviours are told apart on single-edit neighbours of the reference
+    databases as well as on fixture perturbations. The nesting wrapper's names vary, and the sample's seven
+    references that reused one alias for two tables use a distinct one (their results on their fixtures are
+    unchanged under ten load orders).
+  - *Applied in part: the filter size and the pool minimum.* One review asked for a 300-400 database filter and pools
+    of at least 8 (ideally 12). Measured on the same 10 candidates (one per family, development key, full work
+    counts otherwise): with 360 filter databases, no reference had 8 queries the search and the walk could expose,
+    in any family; with 120, four references had exposable queries (F04 76, F16 54, F17 37, F20 20) but only 2, 5,
+    1 and 3 distinct behaviours, and five families had none. The pool is certified by methods that draw from the
+    same three database generators as the filter, so a filter strong enough to remove what those generators find
+    leaves nothing they can certify; most of what survives never differs from the reference. Set to 120 databases
+    (40 per style) and pools of at least 4 distinct behaviours, both above v1; going further needs the independent
+    pool source below. The full build's `stats.json` gives each family's yield and the distinct counts, so the
+    minimum can be revisited from it.
+  - *Not applied: 2 s of CPU.* One review asked for 2 s together with two-of-six; the other asked to hold it. Held:
+    the output must be byte-identical, so programs must use fixed work counts, and on a slower checking CPU a 2 s cap
+    turns those into timeouts (v_q = 0) rather than a measure of the method. 5 s stays unless the v2 measurement
+    shows two-of-six is not enough.
+  - *Not applied: an independent pool source.* Real model wrong queries need a GPU and 46.8 GB of weights, and the
+    second catalogue of edit operators needs an author who has not seen this one; a second catalogue written here
+    would not be independent. The walk is the stand-in: a second, non-sampling method that adds members the search
+    cannot reach, reported per family.
+  - *Cases built once and shipped.* The image build no longer runs the builder (it took about 18 minutes on 8 cores
+    at v1's budgets, with no margin against a slower platform); `cases.json`, `schemas.json` and `gold.json` ship in
+    `tests/private/` and are re-checked at image build, and `solve.sh` installs `answers.json` from the same build.
+    The key does not ship. The builder pins PYTHONHASHSEED=0 itself; v1's image and `solve.sh` ran it without.
+  - *Load orders.* Shuffles are now a public family of 64 (seeded by table name and k only); each reference uses the
+    given order, the reverse and four of them, drawn from the key; `check.py` tries the first four by default and
+    all 66 with `--all-orders`, and the brief says so. The brief also says that queries the fixture already catches
+    do not count.
+  - *Grader.* Unreadable outputs (deep JSON nesting, bad UTF-8, a file that vanishes) make the reference invalid
+    instead of stopping the scorer; any exception while one reference is checked scores it 0 and is counted; a
+    missing or unreadable manifest writes no reward; a known program is run through the machinery before grading
+    and a failure writes no reward; magic-byte check on every file whatever its name; 10,000-file limit enforced;
+    wall limit 20 s (brief, `check.py` and runner together), CPU still the binding limit; data segment capped at
+    2 GB and the run first for the OOM killer; subreaper reaping, zombies of earlier runs not counted; inputs
+    readable only by the run's user; dates, timestamps and decimals matched with `\A..\Z` and ASCII digits.
+  - *Collection step.* The stop scan repeats until no new process appears; files are opened with
+    `O_NOFOLLOW|O_NONBLOCK` and checked after opening; files past 200 MB are removed and recorded.
+  - *check.py.* Its rule code is now a byte copy of the grader's; `checks/shared_rules.py` compares the shared
+    definitions by syntax tree (also run by `package.py`) and `checks/test_rules_agree.py` runs both on a corpus and,
+    given a build, on every reference database and edited copies.
+  - *Stubs.* `checks/stubs/` holds an empty database, one all-NULL row per table and one fixture row per table; they
+    are scored with `scripts/local_dev.py score`.
+  - *Reviewer findings answered without a change.* (1) The sample references with `FROM teachers t JOIN totals t`
+    do run on DuckDB 1.5.6 (all 120 sample references run on their fixtures); they were rewritten anyway for
+    clarity. (2) The README keeps its dev log and hackability table, as every task in this repository does; it is
+    not in the upload bundle (`package.py` leaves it out). (3) The reference solution remains a lookup of databases
+    found offline by the same two methods, stated in `witness.py` and `solve.sh`; the shipped 5 s search is the
+    general algorithm behind it.
+- **Open before upload:** the graded build on a large machine (and its per-family yields; a family with too few
+  references is dropped by the renormalisation rule); the generic program, changed to two databases of six rows,
+  at 10 and 60 minutes, the 5 s search and the stubs on that build (the registered line: upload only if the
+  generic program reads 0.40 or lower); a weak generic program must read above 0 with at least 80% of references
+  valid; an independent hygiene review of the final bytes; then reference and no-op runs on the platform (2 each),
+  with artifact-transfer warnings read.

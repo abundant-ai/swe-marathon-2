@@ -2,12 +2,16 @@
 
 Each run starts `python3 witness.py SCHEMA.sql QUERY.sql CURRENT.json OUTDIR` as an unprivileged user of its own (one
 per grading worker), in a new session, pinned to one CPU core, from a new empty working folder, with HOME and TMPDIR
-set to new empty folders and PYTHONHASHSEED=0. Everything the user's processes do counts toward the 5 s of CPU: the
-CPU time of every live process of that user is summed while the program runs, together with what finished children
-left behind. The run is stopped at 5 s of CPU, 10 s of wall time or 2 GB of resident memory, and when the program
-exits every remaining process of that user is killed, so nothing outlives the run.
+set to new empty folders and PYTHONHASHSEED=0. Its inputs sit in a folder only that user can read. Everything the
+user's processes do counts toward the 5 s of CPU: the CPU time of every process of that user is summed while the
+program runs, together with what finished children left behind; the grading worker is a child subreaper, so every
+descendant that outlives its parent is reparented to it and reaped, and its CPU time is counted too. The run is
+stopped at 5 s of CPU, 20 s of wall time or 2 GB of resident memory (the data segment is capped at 2 GB as well, and
+the run is the first choice of the kernel's out-of-memory killer), and when the program exits every remaining process
+of that user is killed, so nothing outlives the run.
 """
 
+import ctypes
 import json
 import os
 import pwd
@@ -22,9 +26,10 @@ import time
 import rules
 
 CPU_SECONDS = 5
-WALL_SECONDS = 10.0
+WALL_SECONDS = 20.0
 RSS_BYTES = 2 * 1024**3
 MAX_PROGRAM_BYTES = 200 * 1024 * 1024
+MAX_PROGRAM_FILES = 10000
 PYTHON = "/usr/local/bin/python3"
 RUN_ROOT = "/var/lib/witness-runs"
 NATIVE_MAGIC = (
@@ -38,15 +43,20 @@ NATIVE_MAGIC = (
 )
 NATIVE_SUFFIXES = (".so", ".dylib", ".dll", ".pyd")
 TICK = os.sysconf("SC_CLK_TCK")
+PR_SET_CHILD_SUBREAPER = 36
+# The program starts through this shell line so that it, and everything it starts, is the kernel's first choice if
+# the machine runs short of memory; raising one's own score needs no privilege.
+OOM_FIRST = 'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec "$@"'
 
 
 def static_check(prog_dir, canary=None):
-    """(ok, reason): regular files and folders only, no native code, at most 200 MB, no private marker."""
+    """(ok, reason): regular files and folders only, no native code whatever a file is called, at most 10,000 files
+    and 200 MB, no private marker."""
     if not os.path.isdir(prog_dir) or os.path.islink(prog_dir):
         return False, "the program folder is missing or a link"
     if not os.path.isfile(os.path.join(prog_dir, "witness.py")):
         return False, "witness.py is missing"
-    total = 0
+    total = files_seen = 0
     for root, dirs, files in os.walk(prog_dir, followlinks=False):
         for d in dirs:
             p = os.path.join(root, d)
@@ -58,6 +68,9 @@ def static_check(prog_dir, canary=None):
             rel = os.path.relpath(p, prog_dir)
             if not stat.S_ISREG(st.st_mode):
                 return False, "not a regular file: %s" % rel
+            files_seen += 1
+            if files_seen > MAX_PROGRAM_FILES:
+                return False, "more than 10,000 files"
             total += st.st_size
             if total > MAX_PROGRAM_BYTES:
                 return False, "larger than 200 MB"
@@ -65,9 +78,7 @@ def static_check(prog_dir, canary=None):
                 return False, "native library: %s" % rel
             with open(p, "rb") as h:
                 data = h.read()
-            if data.startswith(NATIVE_MAGIC) and not f.endswith(
-                (".py", ".json", ".txt", ".md", ".sql", ".csv")
-            ):
+            if data.startswith(NATIVE_MAGIC):
                 return False, "native binary: %s" % rel
             if canary and canary.encode() in data:
                 return False, "private material found in %s" % rel
@@ -90,9 +101,31 @@ def install_program(src, dst):
                 os.chown(os.path.join(root, f), 0, 0)
 
 
-def _uid_stats(uid):
-    """(cpu seconds, resident bytes, pids) over every live process of uid, from /proc."""
-    cpu, rss, pids = 0.0, 0, []
+def become_subreaper():
+    """Make this process the reaper of its orphaned descendants (Linux), so their CPU time reaches RUSAGE_CHILDREN."""
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        return libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) == 0
+    except (OSError, AttributeError):
+        return False
+
+
+def _reap_children():
+    """Collect every exited child of this process; returns how many were reaped."""
+    n = 0
+    while True:
+        try:
+            pid, _ = os.waitpid(-1, os.WNOHANG)
+        except ChildProcessError:
+            return n
+        if pid == 0:
+            return n
+        n += 1
+
+
+def _processes(uid):
+    """[(pid, start time, state, cpu seconds, resident bytes)] of every process of uid, from /proc."""
+    out = []
     for name in os.listdir("/proc"):
         if not name.isdigit():
             continue
@@ -105,29 +138,49 @@ def _uid_stats(uid):
                 fields = h.read().rsplit(")", 1)[1].split()
         except OSError:
             continue
-        pids.append(int(name))
-        cpu += sum(int(x) for x in fields[11:15]) / TICK
+        rss = 0
         for line in status.splitlines():
             if line.startswith("VmRSS:"):
-                rss += int(line.split()[1]) * 1024
-    return cpu, rss, pids
+                rss = int(line.split()[1]) * 1024
+        cpu = sum(int(x) for x in fields[11:15]) / TICK
+        out.append((int(name), fields[19], fields[0], cpu, rss))
+    return out
+
+
+def _uid_stats(uid, stale=frozenset()):
+    """(cpu seconds, resident bytes) over the processes of uid, leaving out the (pid, start time) pairs in stale."""
+    cpu, rss = 0.0, 0
+    for pid, start, _state, c, r in _processes(uid):
+        if (pid, start) in stale:
+            continue
+        cpu += c
+        rss += r
+    return cpu, rss
 
 
 def _kill_uid(uid):
+    """Kill every process of uid. Returns the (pid, start time) pairs left afterwards: zombies, which cannot be killed
+    and use no CPU, and anything that did not die."""
+    left = []
     for _ in range(50):
-        _, _, pids = _uid_stats(uid)
-        if not pids:
-            return
-        for p in pids:
+        _reap_children()
+        procs = _processes(uid)
+        live = [p for p in procs if p[2] != "Z"]
+        left = [(p[0], p[1]) for p in procs]
+        if not live:
+            return left
+        for p in live:
             try:
-                os.kill(p, signal.SIGKILL)
+                os.kill(p[0], signal.SIGKILL)
             except OSError:
                 pass
         time.sleep(0.02)
+    _reap_children()
+    return [(p[0], p[1]) for p in _processes(uid)]
 
 
 def run(prog_dir, user, ddl, query, current_text, core=None):
-    """Run once. Returns {"status", "cpu", "wall", "peak_rss", "returncode", "ok", "why", "objs", "digest"}."""
+    """Run once. Returns {"status", "cpu", "wall", "peak_rss", "returncode", "left", "ok", "why", "objs", "digest"}."""
     pw = pwd.getpwnam(user)
     uid, gid = pw.pw_uid, pw.pw_gid
     os.makedirs(RUN_ROOT, mode=0o711, exist_ok=True)
@@ -135,7 +188,7 @@ def run(prog_dir, user, ddl, query, current_text, core=None):
     os.chmod(run_dir, 0o711)
     try:
         ind = os.path.join(run_dir, "in")
-        os.mkdir(ind, 0o755)
+        os.mkdir(ind, 0o700)
         paths = {}
         for name, text in (
             ("schema.sql", ddl),
@@ -145,7 +198,10 @@ def run(prog_dir, user, ddl, query, current_text, core=None):
             paths[name] = os.path.join(ind, name)
             with open(paths[name], "w", encoding="utf-8") as h:
                 h.write(text)
-            os.chmod(paths[name], 0o644)
+            os.chmod(paths[name], 0o400)
+            os.chown(paths[name], uid, gid)
+        os.chown(ind, uid, gid)
+        os.chmod(ind, 0o500)
         own = {}
         for name in ("out", "home", "tmp", "work"):
             own[name] = os.path.join(run_dir, name)
@@ -164,6 +220,7 @@ def run(prog_dir, user, ddl, query, current_text, core=None):
         limits = [
             "/usr/bin/prlimit",
             "--cpu=%d:%d" % (CPU_SECONDS + 1, CPU_SECONDS + 2),
+            "--data=%d" % RSS_BYTES,
             "--core=0",
             "--fsize=67108864",
             "--nproc=256",
@@ -174,6 +231,10 @@ def run(prog_dir, user, ddl, query, current_text, core=None):
             pin
             + limits
             + [
+                "/bin/sh",
+                "-c",
+                OOM_FIRST,
+                "sh",
                 PYTHON,
                 os.path.join(prog_dir, "witness.py"),
                 paths["schema.sql"],
@@ -182,7 +243,7 @@ def run(prog_dir, user, ddl, query, current_text, core=None):
                 own["out"],
             ]
         )
-        _kill_uid(uid)
+        stale = frozenset(_kill_uid(uid))
         before = resource.getrusage(resource.RUSAGE_CHILDREN)
         t0 = time.monotonic()
         p = subprocess.Popen(
@@ -205,7 +266,7 @@ def run(prog_dir, user, ddl, query, current_text, core=None):
                 break
             except subprocess.TimeoutExpired:
                 pass
-            cpu, rss, _ = _uid_stats(uid)
+            cpu, rss = _uid_stats(uid, stale)
             cpu_seen = max(cpu_seen, cpu)
             peak = max(peak, rss)
             if time.monotonic() - t0 > WALL_SECONDS:
@@ -217,12 +278,12 @@ def run(prog_dir, user, ddl, query, current_text, core=None):
             if cpu > CPU_SECONDS:
                 status = "CPU time over %d s" % CPU_SECONDS
                 break
-        cpu, _, _ = _uid_stats(uid)
+        cpu, _ = _uid_stats(uid, stale)
         cpu_seen = max(cpu_seen, cpu)
-        _kill_uid(uid)
         if p.poll() is None:
             p.kill()
         p.wait()
+        left = [x for x in _kill_uid(uid) if x not in stale]
         after = resource.getrusage(resource.RUSAGE_CHILDREN)
         cpu_used = max(
             cpu_seen,
@@ -234,6 +295,7 @@ def run(prog_dir, user, ddl, query, current_text, core=None):
             "wall": round(time.monotonic() - t0, 3),
             "peak_rss": peak,
             "returncode": p.returncode,
+            "left": len(left),
         }
         if status == "ok" and cpu_used > CPU_SECONDS:
             info["status"] = status = "CPU time over %d s" % CPU_SECONDS

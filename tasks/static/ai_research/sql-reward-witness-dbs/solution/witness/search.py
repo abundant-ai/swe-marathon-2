@@ -1,5 +1,5 @@
 """Witness search: mutate the reference, keep the mutants whose result matches it on the fixture, then look for at
-most three small valid databases on which as many of them as possible give a different result.
+most two small valid databases on which as many of them as possible give a different result.
 
 search() can also be given the wrong queries to aim at and a larger work count, for a slower and more thorough search.
 Every step draws from a random generator seeded by the inputs, and every loop has a fixed work count, so the same
@@ -15,14 +15,7 @@ import dbgen
 import rules
 import sqlast
 
-ORDERS = (
-    "given",
-    "reverse",
-    ("shuffle", 11),
-    ("shuffle", 23),
-    ("shuffle", 37),
-    ("shuffle", 41),
-)
+ORDERS = rules.ALL_ORDERS[:6]
 FIRST_ORDER = 500
 SECOND_ORDER = 80
 REFINE_ROUNDS = 60
@@ -95,9 +88,16 @@ def survivors_on_fixture(schema, query, fixture, muts):
 
 
 def search(
-    schema, query, fixture, targets=None, work=WORK, refine_rounds=REFINE_ROUNDS
+    schema,
+    query,
+    fixture,
+    targets=None,
+    work=WORK,
+    refine_rounds=REFINE_ROUNDS,
+    orders=ORDERS,
 ):
-    """Returns the chosen database objects (at most three). Without targets, the search aims at its own mutants."""
+    """Returns the chosen database objects (at most MAX_DBS), each valid under every load order in orders. Without
+    targets, the search aims at its own mutants."""
     rng = random.Random(_seed(schema.ddl, query, json.dumps(fixture, sort_keys=True)))
     if targets is None:
         muts = own_mutants(query, schema, fixture)
@@ -107,7 +107,7 @@ def search(
         alive = list(range(len(muts)))
     space = dbgen.Space(schema, query, fixture)
     gen = dbgen.Gen(space, rng)
-    ev = dbgen.Evaluator(schema, query, muts, ORDERS)
+    ev = dbgen.Evaluator(schema, query, muts, orders)
     try:
         # Mutants that a few random valid databases already expose are not where the effort is needed; the search
         # aims at the ones those databases leave alive.
@@ -166,7 +166,7 @@ def _greedy(cands, alive, ev, schema):
     covered = set()
     pool = sorted(cands, key=lambda x: -len(x[0]))
     tried = 0
-    while len(chosen) < 3 and pool and tried < 8:
+    while len(chosen) < rules.MAX_DBS and pool and tried < 8:
         pool.sort(key=lambda x: (-len(x[0] - covered), -len(x[0])))
         ks, obj = pool.pop(0)
         if chosen and not (ks - covered):
@@ -193,7 +193,7 @@ def _refine(chosen, kills, cands, alive, ev, gen, rng, rounds):
     for _ in range(rounds):
         if not left:
             break
-        if len(chosen) < 3:
+        if len(chosen) < rules.MAX_DBS:
             best = max(cands, key=lambda x: len(x[0] & left), default=None)
             if best and best[0] & left:
                 valid, apart = ev.full_check(best[1], list(best[0]))
@@ -228,7 +228,7 @@ def _refine(chosen, kills, cands, alive, ev, gen, rng, rounds):
 
 
 def write(outdir, objs):
-    for i, obj in enumerate(objs[:3]):
+    for i, obj in enumerate(objs[: rules.MAX_DBS]):
         with open(
             os.path.join(outdir, "db%d.json" % (i + 1)), "w", encoding="utf-8"
         ) as h:

@@ -1,32 +1,36 @@
 """Load and check the databases a witness program writes, under the same rules as the reward.
 
-Usage (python3 is the interpreter with duckdb installed):
+Usage (python3 is the interpreter with duckdb installed). Add --all-orders after the command name to check every
+load order instead of the first six (see "Load orders" below).
 
   python3 /app/tools/check.py run PROGRAM SCHEMA.sql QUERY.sql CURRENT.json
       Runs `python3 PROGRAM SCHEMA.sql QUERY.sql CURRENT.json OUTDIR` twice, each time from a new empty working
       folder with new HOME and TMPDIR folders and PYTHONHASHSEED=0, pinned to one CPU core, under the limits (5 s of
-      CPU for everything it starts, 10 s wall, 2 GB), then reports: CPU time, whether both runs wrote the same bytes,
+      CPU for everything it starts, 20 s wall, 2 GB), then reports: CPU time, whether both runs wrote the same bytes,
       and for each database whether it is valid and the query's result on it.
 
   python3 /app/tools/check.py validate SCHEMA.sql QUERY.sql OUTDIR
-      Checks the databases already in OUTDIR (db1.json .. db3.json) and prints the query's result on each.
+      Checks the databases already in OUTDIR (db1.json and db2.json) and prints the query's result on each.
 
   python3 /app/tools/check.py compare SCHEMA.sql A.sql B.sql OUTDIR
-      Runs two queries on every valid database in OUTDIR, loaded in six row orders, and says on which databases
-      their results differ under every order.
+      Runs two queries on every valid database in OUTDIR, loaded in every checked row order, and says on which
+      databases their results differ under every order.
 
   python3 /app/tools/check.py show SCHEMA.sql QUERY.sql DB.json
       Prints the query's result on one database, loaded in its given order (current.json works too).
 
-Rules implemented here (the same as the request):
+Rules implemented here (the same as the request, in the same code as the reward):
 - A database is a JSON object {table: [row, ...]}; a table left out is empty. Each row is an object with exactly one
   key per column. Integers are JSON numbers within +-10^9, DECIMAL values are strings with no more fraction digits
   than the column's scale, VARCHAR values are printable ASCII strings of at most 32 characters, DATE is
   "YYYY-MM-DD" and TIMESTAMP "YYYY-MM-DD HH:MM:SS" with years 1900-2100, BOOLEAN is true or false, null is NULL.
-  At most 8 rows per table.
+  At most 6 rows per table, and one or two databases.
 - The database must load under the schema with every constraint enforced, every "--@assert" query must return
   TRUE, and the query must run without error and give the same result whatever order the rows are loaded in.
-  This tool loads the rows in their given order, reversed, and in four shuffled orders.
+- Load orders: the rows as given, reversed, and shuffle k for k = 1 .. 64, where shuffle k permutes each table's
+  rows with Python's random.Random seeded by the string "<table>|shuffle|<k>". This tool checks the given order,
+  the reverse and shuffles 1-4 by default, and all 66 orders with --all-orders. The reward checks the given order,
+  the reverse and four of the 64 shuffles, chosen per reference.
 - Two results match when they have the same number of columns (names are ignored) and the same rows: in order if
   the query's outermost level has ORDER BY, otherwise as multisets. NULL matches NULL; numbers match by value
   (3 matches 3.00), with DOUBLE values first rounded half-even to 6 decimal places; text matches byte for byte;
@@ -51,21 +55,19 @@ import time
 
 import duckdb
 
-MAX_ROWS = 8
+CPU_SECONDS = 5
+WALL_SECONDS = 20
+RSS_BYTES = 2 * 1024**3
+MAX_ROWS = 6
+MAX_DBS = 2
 MAX_INT = 10**9
 MAX_TEXT = 32
 QUERY_SECONDS = 2.0
-CPU_SECONDS = 5
-WALL_SECONDS = 10
-RSS_BYTES = 2 * 1024**3
-DB_NAMES = ("db1.json", "db2.json", "db3.json")
-PUBLIC_ORDERS = (
-    "given",
-    "reverse",
-    ("shuffle", 11),
-    ("shuffle", 23),
-    ("shuffle", 37),
-    ("shuffle", 41),
+DB_NAMES = ("db1.json", "db2.json")
+MAX_DB_BYTES = 1024 * 1024
+SHUFFLES = 64
+ALL_ORDERS = ("given", "reverse") + tuple(
+    ("shuffle", k) for k in range(1, SHUFFLES + 1)
 )
 CONFIG = {
     "threads": 1,
@@ -74,9 +76,11 @@ CONFIG = {
     "autoload_known_extensions": False,
 }
 ASSERT_RE = re.compile(r"^--@assert\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(.+?)\s*$")
-DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
-TS_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$")
-DEC_RE = re.compile(r"^-?(0|[1-9][0-9]*)(\.[0-9]+)?$")
+DATE_RE = re.compile(r"\A([0-9]{4})-([0-9]{2})-([0-9]{2})\Z", re.ASCII)
+TS_RE = re.compile(
+    r"\A([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2})\Z", re.ASCII
+)
+DEC_RE = re.compile(r"\A-?(0|[1-9][0-9]*)(\.[0-9]+)?\Z", re.ASCII)
 DECTYPE_RE = re.compile(r"^DECIMAL\((\d+),\s*(\d+)\)$")
 INT_TYPES = {"INTEGER", "BIGINT", "SMALLINT", "TINYINT"}
 
@@ -275,14 +279,14 @@ def check_object(schema, obj, max_rows=MAX_ROWS):
     return True, "", out
 
 
-def permute(rows, order, salt=""):
+def permute(rows, order, table):
     rows = list(rows)
     if order == "given":
         return rows
     if order == "reverse":
         return rows[::-1]
-    kind, seed = order
-    rng = random.Random("%s|%s|%d" % (salt, kind, seed))
+    kind, k = order
+    rng = random.Random("%s|%s|%d" % (table, kind, k))
     rng.shuffle(rows)
     return rows
 
@@ -291,7 +295,7 @@ def permute(rows, order, salt=""):
 
 
 class _Watchdog:
-    """Interrupts the running query of a connection after QUERY_SECONDS."""
+    """Interrupts the running query of a connection after its time allowance."""
 
     def __init__(self, con):
         self.con = con
@@ -391,22 +395,6 @@ class Result:
             tuple(self.rows) if ordered else tuple(sorted(self.rows, key=repr)),
         )
 
-    def show(self, limit=20):
-        if self.status != "ok":
-            return "%s: %s" % (self.status, self.detail)
-        lines = ["%d column(s), %d row(s)" % (self.ncols, len(self.rows))]
-        for r in self.rows[:limit]:
-            lines.append("  " + ", ".join(_fmt(x) for x in r))
-        if len(self.rows) > limit:
-            lines.append("  ...")
-        return "\n".join(lines)
-
-
-def _fmt(cv):
-    if cv[0] == "null":
-        return "NULL"
-    return str(cv[1]) if len(cv) == 2 else str(cv[1:])
-
 
 def results_match(a, b, ordered):
     if a.status != "ok" or b.status != "ok":
@@ -419,9 +407,8 @@ _ORDERED = {}
 
 def outer_ordered(sql):
     """True when the outermost query level has ORDER BY."""
-    if sql in _ORDERED:
-        return _ORDERED[sql]
-    _ORDERED[sql] = _outer_ordered(sql)
+    if sql not in _ORDERED:
+        _ORDERED[sql] = _outer_ordered(sql)
     return _ORDERED[sql]
 
 
@@ -441,7 +428,7 @@ def _outer_ordered(sql):
 
 
 class Database:
-    """One connection holding the schema; rows are reloaded per order."""
+    """One connection holding the schema; rows are reloaded for every load order."""
 
     def __init__(self, schema):
         self.schema = schema
@@ -453,8 +440,8 @@ class Database:
         self.dog.stop()
         self.con.close()
 
-    def load(self, bound, order, salt=""):
-        """Returns (ok, reason). Rows are inserted parents first, each table in the given row order."""
+    def load(self, bound, order):
+        """Returns (ok, reason). Rows are inserted parents first, each table in the load order's row order."""
         s = self.schema
         try:
             for t in reversed(s.order):
@@ -463,7 +450,7 @@ class Database:
             self.close()
             self.__init__(s)
         for t in s.order:
-            rows = permute(bound.get(t, []), order, salt + "|" + t)
+            rows = permute(bound.get(t, []), order, t)
             if not rows:
                 continue
             cols = s.columns[t]
@@ -509,17 +496,18 @@ class Database:
                 "error",
                 detail="%s: %s" % (type(e).__name__, str(e).splitlines()[0][:160]),
             )
-        except Exception as e:  # conversion of an unusual value
+        except Exception as e:  # a value DuckDB cannot hand back to Python
             self.dog.disarm()
             return Result("error", detail="%s: %s" % (type(e).__name__, str(e)[:160]))
         self.dog.disarm()
         return Result("ok", ncols, [tuple(canon_value(v) for v in r) for r in raw])
 
 
-def check_database(schema, query, obj, orders=PUBLIC_ORDERS, salt="", db=None):
-    """Validity of one database for one query. Returns (valid, reason, reference Result, Database).
+def check_database(schema, query, obj, orders, db=None):
+    """Validity of one database for one reference under every load order.
 
-    The returned Database is open (close it) unless the caller passed one in."""
+    Returns (valid, reason, the reference's Result, Database, bound rows). The Database is open (close it) unless the
+    caller passed one in."""
     ok, why, bound = check_object(schema, obj)
     if not ok:
         return False, why, None, None, None
@@ -528,7 +516,7 @@ def check_database(schema, query, obj, orders=PUBLIC_ORDERS, salt="", db=None):
     ordered = outer_ordered(query)
     first = None
     for i, order in enumerate(orders):
-        ok, why = db.load(bound, order, salt)
+        ok, why = db.load(bound, order)
         if not ok:
             return _fail(own, db, "constraint failed: " + why)
         if i == 0:
@@ -537,14 +525,16 @@ def check_database(schema, query, obj, orders=PUBLIC_ORDERS, salt="", db=None):
                 return _fail(own, db, why)
         r = db.run(query)
         if r.status != "ok":
-            return _fail(own, db, "the query fails on this database (%s)" % r.detail)
+            return _fail(
+                own, db, "the reference fails on this database (%s)" % r.detail
+            )
         if first is None:
             first = r
         elif not results_match(first, r, ordered):
             return _fail(
                 own,
                 db,
-                "the query's result depends on the order the rows are loaded in",
+                "the reference's result depends on the order the rows are loaded in",
             )
     return True, "", first, db, bound
 
@@ -555,21 +545,86 @@ def _fail(own, db, why):
     return False, why, None, None, None
 
 
-def results_differ(
-    db, bound, query_a, query_b, orders=PUBLIC_ORDERS, salt="", ref_results=None
-):
+# ----------------------------------------------------------------------------------------------------- outputs
+
+
+def read_outputs(outdir):
+    """Returns (ok, reason, [objects]). Exactly db1.json, or db1.json and db2.json: regular files of valid JSON.
+
+    Any failure to read or decode a file (deep nesting, a file that vanishes, memory) makes the output invalid; it
+    never raises."""
+    try:
+        names = sorted(os.listdir(outdir))
+    except Exception as e:
+        return False, "cannot list the output folder: %s" % type(e).__name__, None
+    if not names:
+        return False, "no database written", None
+    k = len(names)
+    if k > MAX_DBS or names != list(DB_NAMES[:k]):
+        return (
+            False,
+            "the output folder must hold exactly db1.json, or db1.json and db2.json",
+            None,
+        )
+    objs = []
+    for n in names:
+        p = os.path.join(outdir, n)
+        try:
+            if os.path.islink(p) or not os.path.isfile(p):
+                return False, "%s is not a regular file" % n, None
+            if os.path.getsize(p) > MAX_DB_BYTES:
+                return False, "%s is larger than 1 MB" % n, None
+            with open(p, "rb") as h:
+                objs.append(json.loads(h.read().decode("utf-8")))
+        except Exception as e:
+            return (
+                False,
+                "%s could not be read as JSON: %s: %s"
+                % (n, type(e).__name__, str(e)[:100]),
+                None,
+            )
+    return True, "", objs
+
+
+def folder_digest(outdir):
+    h = hashlib.sha256()
+    for n in sorted(os.listdir(outdir)):
+        h.update(n.encode() + b"\0")
+        with open(os.path.join(outdir, n), "rb") as f:
+            h.update(f.read() + b"\0")
+    return h.hexdigest()
+
+
+# ----------------------------------------------------------------------------------------------------- tool
+
+CHECK_ORDERS = ALL_ORDERS[:6]
+
+
+def show_result(r, limit=20):
+    if r.status != "ok":
+        return "%s: %s" % (r.status, r.detail)
+    lines = ["%d column(s), %d row(s)" % (r.ncols, len(r.rows))]
+    for row in r.rows[:limit]:
+        lines.append("  " + ", ".join(_fmt(x) for x in row))
+    if len(r.rows) > limit:
+        lines.append("  ...")
+    return "\n".join(lines)
+
+
+def _fmt(cv):
+    if cv[0] == "null":
+        return "NULL"
+    return str(cv[1]) if len(cv) == 2 else str(cv[1:])
+
+
+def results_differ(db, bound, query_a, query_b, orders):
     """True when A's and B's results differ under every load order."""
     ordered = outer_ordered(query_a)
-    for i, order in enumerate(orders):
-        db.load(bound, order, salt)
-        ra = ref_results[i] if ref_results else db.run(query_a)
-        rb = db.run(query_b)
-        if results_match(ra, rb, ordered):
+    for order in orders:
+        db.load(bound, order)
+        if results_match(db.run(query_a), db.run(query_b), ordered):
             return False
     return True
-
-
-# ----------------------------------------------------------------------------------------------------- running
 
 
 def run_program(program, schema_path, query_path, current_path, outdir, cwd, home, tmp):
@@ -590,11 +645,12 @@ def run_program(program, schema_path, query_path, current_path, outdir, cwd, hom
         "LC_ALL": "C.UTF-8",
     }
     cmd = [
-        "taskset",
+        "/usr/bin/taskset",
         "--cpu-list",
         str(core),
-        "prlimit",
+        "/usr/bin/prlimit",
         "--cpu=%d:%d" % (CPU_SECONDS + 1, CPU_SECONDS + 2),
+        "--data=%d" % RSS_BYTES,
         "--",
         sys.executable,
         program,
@@ -686,46 +742,6 @@ def _killgroup(p):
         pass
 
 
-def read_outputs(outdir):
-    """Returns (ok, reason, [objects]). Exactly db1.json .. dbk.json, k = 1..3, regular files, valid JSON."""
-    try:
-        names = sorted(os.listdir(outdir))
-    except OSError as e:
-        return False, "cannot list the output folder: %s" % e, None
-    if not names:
-        return False, "no database written", None
-    k = len(names)
-    if k > 3 or names != list(DB_NAMES[:k]):
-        return (
-            False,
-            "the output folder must hold exactly db1.json .. dbk.json with k from 1 to 3, found %s"
-            % names,
-            None,
-        )
-    objs = []
-    for n in names:
-        p = os.path.join(outdir, n)
-        if os.path.islink(p) or not os.path.isfile(p):
-            return False, "%s is not a regular file" % n, None
-        if os.path.getsize(p) > 1024 * 1024:
-            return False, "%s is larger than 1 MB" % n, None
-        try:
-            with open(p, "rb") as h:
-                objs.append(json.loads(h.read().decode("utf-8")))
-        except (ValueError, UnicodeDecodeError) as e:
-            return False, "%s is not valid JSON: %s" % (n, str(e)[:100]), None
-    return True, "", objs
-
-
-def folder_digest(outdir):
-    h = hashlib.sha256()
-    for n in sorted(os.listdir(outdir)):
-        h.update(n.encode() + b"\0")
-        with open(os.path.join(outdir, n), "rb") as f:
-            h.update(f.read() + b"\0")
-    return h.hexdigest()
-
-
 # ----------------------------------------------------------------------------------------------------- CLI
 
 
@@ -734,16 +750,16 @@ def _read(p):
         return h.read()
 
 
-def _validate_dir(schema, query, outdir):
+def _validate_dir(schema, query, outdir, orders):
     ok, why, objs = read_outputs(outdir)
     if not ok:
         print("output: INVALID (%s)" % why)
         return False
     all_ok = True
     for n, obj in zip(DB_NAMES, objs):
-        valid, why, ref, db, _ = check_database(schema, query, obj)
+        valid, why, ref, db, _ = check_database(schema, query, obj, orders)
         if valid:
-            print("%s: valid; the query's result:\n%s" % (n, ref.show()))
+            print("%s: valid; the query's result:\n%s" % (n, show_result(ref)))
             db.close()
         else:
             print("%s: INVALID (%s)" % (n, why))
@@ -752,6 +768,11 @@ def _validate_dir(schema, query, outdir):
 
 
 def main(argv):
+    argv = list(argv)
+    orders = CHECK_ORDERS
+    if "--all-orders" in argv:
+        argv.remove("--all-orders")
+        orders = ALL_ORDERS
     if len(argv) < 2 or argv[1] not in ("run", "validate", "compare", "show"):
         print(__doc__)
         return 2
@@ -798,7 +819,7 @@ def main(argv):
             ok = os.path.isdir(out) and os.listdir(out)
             digests.append((folder_digest(out) if ok else None, info["cpu"]))
             if i == 1:
-                _validate_dir(schema, query, out)
+                _validate_dir(schema, query, out, orders)
             shutil.rmtree(work, ignore_errors=True)
         print(
             "same bytes on both runs:",
@@ -807,7 +828,7 @@ def main(argv):
         return 0
     if cmd == "validate" and len(argv) == 5:
         schema, query = Schema(_read(argv[2])), _read(argv[3])
-        return 0 if _validate_dir(schema, query, argv[4]) else 1
+        return 0 if _validate_dir(schema, query, argv[4], orders) else 1
     if cmd == "compare" and len(argv) == 6:
         schema = Schema(_read(argv[2]))
         qa, qb = _read(argv[3]), _read(argv[4])
@@ -817,11 +838,11 @@ def main(argv):
             return 1
         differ = False
         for n, obj in zip(DB_NAMES, objs):
-            valid, why, ref, db, bound = check_database(schema, qa, obj)
+            valid, why, ref, db, bound = check_database(schema, qa, obj, orders)
             if not valid:
                 print("%s: INVALID for A (%s)" % (n, why))
                 continue
-            t = results_differ(db, bound, qa, qb)
+            t = results_differ(db, bound, qa, qb, orders)
             db.load(bound, "given")
             rb = db.run(qb)
             db.close()
@@ -833,8 +854,8 @@ def main(argv):
                     "results differ"
                     if t
                     else "results do not differ under every order",
-                    ref.show(5).replace("\n", "\n     "),
-                    rb.show(5).replace("\n", "\n     "),
+                    show_result(ref, 5).replace("\n", "\n     "),
+                    show_result(rb, 5).replace("\n", "\n     "),
                 )
             )
         print("results differ on at least one database:", differ)
@@ -855,7 +876,7 @@ def main(argv):
             db.close()
             return 1
         ok, why = db.assertions_hold()
-        print(db.run(query).show(50))
+        print(show_result(db.run(query), 50))
         if not ok:
             print("note: %s" % why)
         if big:

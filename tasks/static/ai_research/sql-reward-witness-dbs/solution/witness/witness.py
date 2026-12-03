@@ -1,11 +1,14 @@
-"""Write at most three small valid databases on which wrong queries that match the reference on the fixture give a
+"""Write at most two small valid databases on which wrong queries that match the reference on the fixture give a
 different result from it.
 
 usage: python3 witness.py SCHEMA.sql QUERY.sql CURRENT.json OUTDIR
 
-answers.json, when present beside this file, holds databases worked out ahead of time for known (schema, reference)
-pairs by the same search run with far more work per reference (see solve.sh); for those pairs it writes them. Any
-other input gets the search below, within the 5 s limit.
+For any input, the program runs the search in search.py within the 5 s limit.
+
+answers.json, when present beside this file, stands in for a much longer run of the same method on known (schema,
+reference) pairs: databases worked out ahead of time by the search with far more work per reference, then extended by
+a deterministic walk over single edits, keyed by the SHA-256 of the schema text, a NUL byte and the reference text.
+For a pair it lists, the program writes those databases instead of searching.
 """
 
 import hashlib
