@@ -1,6 +1,7 @@
 """Stage the git-ignored parts of the task from their private source before packaging.
 
-Usage: python3 -I scripts/stage_private.py --private DIR [--replace] [--measure] [--draw b|c] [--solution oracle|reach]
+Usage: python3 -I scripts/stage_private.py --private DIR [--replace] [--measure] [--draw b|c]
+                                          [--solution oracle|reach|boundary]
 
 From the private source DIR (outside every public repository):
 - gen/ and fonts/                    -> tests/private/gen/, tests/private/fonts/
@@ -10,8 +11,9 @@ From the private source DIR (outside every public repository):
                                         held-out draw
 - anchors/anchors_<GPU>.json         -> tests/private/anchors/, or with --measure only the marker
                                         tests/private/anchors/MEASURE (a measurement build carries no end points)
-- <solution>/app/                    -> solution/app/ (the reference service, or with --solution reach the generic
-                                        service whose reach is measured on the same scale)
+- <solution>/app/                    -> solution/app/ (the reference service; with --solution reach the generic
+                                        service whose reach is measured on the same scale; with --solution boundary a
+                                        service that reports what one command can leave for the next)
 
 For today's archive, which the archive server's image draws in a build stage of its own:
 - gen/ without gen/novel/ (next quarter's layouts and wording), fonts/, seeds/seed-a.txt
@@ -150,7 +152,9 @@ def main() -> int:
     ap.add_argument("--replace", action="store_true")
     ap.add_argument("--measure", action="store_true")
     ap.add_argument("--draw", choices=["b", "c"], default="b")
-    ap.add_argument("--solution", choices=["oracle", "reach"], default="oracle")
+    ap.add_argument(
+        "--solution", choices=["oracle", "reach", "boundary"], default="oracle"
+    )
     a = ap.parse_args()
     lines = stage_private(a.private.resolve(), a.replace, a.measure, a.draw, a.solution)
     lines += stage_draw(a.private.resolve(), a.replace)

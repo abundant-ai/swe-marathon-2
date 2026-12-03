@@ -45,8 +45,8 @@ python3 -I scripts/package.py            # refuses a bundle over 100 MiB
 
 A measurement build, from which the end points are computed, is staged with `--measure` (the marker
 `tests/private/anchors/MEASURE` instead of end points) and packaged with `package.py --measure`; `--draw c` stages a
-second seed whose draw checks the reference's reading, and `--solution reach` a generic service whose reach is read on
-the scale.
+second seed whose draw checks the reference's reading, `--solution reach` a generic service whose reach is read on
+the scale, and `--solution boundary` a service that reports what one command can still see of another's.
 
 ## How it is scored
 
