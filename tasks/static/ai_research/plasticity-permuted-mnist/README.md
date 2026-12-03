@@ -9,7 +9,7 @@ last. The candidate writes the learning algorithm; the network, the data stream 
 
 | | |
 | --- | --- |
-| Stream | 800 tasks, as in the paper; each is MNIST under a new pixel permutation, 60,000 images once each in random order |
+| Stream | 200 tasks (the paper uses 800; shortened so one run takes about 5 hours); each is MNIST under a new pixel permutation, 60,000 images once each in random order |
 | Updates | one image per update; no mini-batches, no second pass |
 | Network | 784 -> 100 -> 100 -> 100 -> 10, ReLU, Kaiming-uniform weights (the paper's main network has 2,000 units per layer; 100 is one of its sizes) |
 | Deliverable (planned) | `learner.py` with a class `Learner`; `update(x, y)` is called for every image |
@@ -92,7 +92,7 @@ Runs are limited to two per task from here on, at the user's request: the base l
 the runs are in. The 100-unit runs (`pmnist-lop-a`) were cancelled. The three-task probe at the official
 size is still running.
 
-### 2026-12-03 (09:58 UTC: speed at the official size)
+### 2026-12-03 (09:54 UTC: speed at the official size)
 
 `pmnist-al-probe` finished (A100, base and continual backpropagation sharing the GPU, three tasks, seed 0):
 
@@ -105,4 +105,11 @@ At 800 tasks that is about 18.5 hours for the base learner and 21 hours for cont
 about 21 A100-hours with both on one GPU. The time is per-image overhead (one image per step), not
 arithmetic. A verifier that re-runs a submission at this size would also take about 18 hours. The
 800-task run has not been submitted; this needs the task owner's decision.
+
+### 2026-12-03 (10:00 UTC: 200 tasks)
+
+The user chose the official network and hyperparameters with fewer tasks. `TASKS` is 200. Submitted
+`pmnist-al-200`: base and continual backpropagation, seed 0, sharing one A100, about 5.5 hours
+(about 5.5 A100-hours). Whether the base learner degrades enough over 200 tasks to anchor a reward is the
+question this run answers. Experiment: https://www.oddish.app/experiments/82e88266
 

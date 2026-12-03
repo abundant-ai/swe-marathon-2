@@ -2,7 +2,7 @@
 
 The setting is the Online Permuted MNIST experiment of Dohare et al., "Loss of plasticity in deep continual
 learning" (Nature 2024), following the authors' code (github.com/shibhansh/loss-of-plasticity,
-lop/permuted_mnist): 800 tasks, a network with three hidden layers of 2,000 ReLU units.
+lop/permuted_mnist), with 200 tasks instead of 800: a network with three hidden layers of 2,000 ReLU units.
 
 A run is a sequence of tasks. Every task is MNIST with one fixed random permutation of the 784 pixels, new
 for each task. Within a task the 60,000 training images arrive once each, in random order, one at a time.
@@ -28,7 +28,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-TASKS = 800
+TASKS = 200
 EXAMPLES = 60_000
 HIDDEN = 2000
 PIXELS, CLASSES = 784, 10
