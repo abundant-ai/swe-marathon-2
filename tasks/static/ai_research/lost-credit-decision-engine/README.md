@@ -179,7 +179,7 @@ engine are reparented to the checking program and reaped; zombies are not waited
 | Expected results under Python 3.13 | byte-identical |
 | Local checks | `checks/selfcheck.py --full` 103/103 |
 | Reference through the scoring, locally | reward 1.0; empty delivery 0.0 |
-| Bundle | 33 files, 27.0 MB, content hash `ba48d45b85dc` (packaged twice to the same hash) |
+| Bundle | 33 files, 27.0 MB, content hash `4a113719a71c` (packaged twice to the same hash; `ba48d45b85dc` before both `.dockerignore` files gained `**/.git`) |
 
 ## Hackability assessment
 
@@ -324,3 +324,9 @@ only in the archive; every scorecard cell a private file uses has at least 3 log
 
 **Not done.** No image built, no run in the separate verifier image, no independent review of
 this build yet.
+
+### 2026-12-03 (packaging)
+
+- Both `.dockerignore` files now also exclude `**/.git`, as every other task of this repository
+  does; nothing in either build context matches it, so the images, data, scoring and reference
+  are unchanged. Bundle 33 files, 27.0 MB, content hash `4a113719a71c` (twice the same).
