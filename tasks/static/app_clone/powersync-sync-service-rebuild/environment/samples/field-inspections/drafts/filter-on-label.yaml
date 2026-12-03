@@ -1,0 +1,11 @@
+config:
+  edition: 3
+
+streams:
+  district_inspections:
+    auto_subscribe: true
+    query: |
+      SELECT id, address, checklist ->> '$.items_open' AS items_open
+      FROM inspections
+      WHERE items_open > 0
+        AND district_id IN (SELECT district_id FROM inspectors WHERE id = auth.user_id())

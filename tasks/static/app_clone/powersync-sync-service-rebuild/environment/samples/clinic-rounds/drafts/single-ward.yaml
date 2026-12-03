@@ -1,0 +1,10 @@
+config:
+  edition: 3
+
+streams:
+  ward_patients:
+    auto_subscribe: true
+    priority: 1
+    query: >-
+      SELECT * FROM patients
+      WHERE ward_id = (SELECT ward_id FROM ward_staff WHERE clinician_id = auth.user_id())
