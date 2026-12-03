@@ -1,0 +1,34 @@
+{
+  "status": "ready",
+  "epochs": 200,
+  "seed": 0,
+  "scratch": [
+    0.848,
+    0.875,
+    0.848667,
+    0.864,
+    0.85,
+    0.825,
+    0.816286,
+    0.79975,
+    0.782889,
+    0.7734,
+    0.775273,
+    0.775333,
+    0.771692,
+    0.769143,
+    0.768667,
+    0.760875,
+    0.762235,
+    0.757889,
+    0.756316,
+    0.7521
+  ],
+  "first_scored_increment": 11,
+  "low_points": 0.0,
+  "high_points": 2.0,
+  "provenance": {
+    "scratch": "Oddish experiment lop-replication, tasks lop-c100-scratch-p0..p3, seed 0: test accuracy of a freshly initialised ResNet-18 trained 200 epochs on the classes available at each increment",
+    "high_points": "provisional: approximate level of continual backpropagation over the second half of the run in Dohare et al. (Nature 2024, class-incremental CIFAR-100); to be replaced by a measured value"
+  }
+}

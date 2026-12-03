@@ -1,8 +1,5 @@
 #!/usr/bin/env bash
-# Computes the ten weight files in the sandbox from the starting weights and the increment files.
+# Reference solution: continual backpropagation as the submitted learner.
 set -euo pipefail
-here="$(cd "$(dirname "$0")" && pwd)"
-mkdir -p /app/submission/code
-cp "$here/solve.py" /app/submission/code/solve.py
-python3 "$here/solve.py" /app/inputs /app/submission
-python3 /app/tools/check_submission.py
+mkdir -p /app/submission
+cp "$(cd "$(dirname "$0")" && pwd)/learner.py" /app/submission/learner.py

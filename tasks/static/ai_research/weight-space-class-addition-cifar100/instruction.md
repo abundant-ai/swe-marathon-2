@@ -1,88 +1,102 @@
-# Teach a CIFAR-100 classifier a hundred classes, ten at a time, without going back to earlier images
+# Write a learner that keeps learning: class-incremental CIFAR-100
 
-You are writing every weight of a residual network that classifies tiny colour photographs, ten times over.
-The network starts from random weights. The hundred CIFAR-100 classes arrive in ten increments of ten classes;
-after each increment you hand in a weight file that has to classify every class seen so far. The catch: the
-file of an increment may be computed only from the file of the increment before it and the images of the ten
-classes that have just arrived. Images of earlier classes are gone by then.
+You are writing a learning algorithm for a ResNet-18 that has to keep learning as new classes
+arrive. The network sees five CIFAR-100 classes first, then ten, then fifteen, up to all
+hundred, and at each of these twenty increments it is trained again on all the classes
+available so far. A standard deep-learning recipe gradually loses its ability to learn under
+this kind of continued training: late in the run it does worse than the same network trained
+from scratch on the same data. Your learner should not. It is scored on the second half of the
+run against a network retrained from scratch at every increment.
 
-## The network
+## The protocol
 
-ResNet-18 for 32x32 images at half width: a 3x3 convolution to 32 channels with batch norm and ReLU, eight
-residual blocks of two 3x3 convolutions with batch norm (32, 32, 64, 64, 128, 128, 256, 256 channels; the
-third, fifth and seventh halve the resolution and have a 1x1 convolution on the shortcut), the average of each
-of the 256 channels, and a linear layer 256 -> 100. About 2.8 million weights. `/app/inputs/model.py` defines
-it as `Net`; a weight file holds the float tensors of `Net().state_dict()`, which includes the batch-norm
-running means and variances. The verifier runs `Net` in evaluation mode, so those stored statistics are used.
-The input is the 32x32 RGB image scaled to [0, 1]; `Net.forward` normalises it per channel.
+`/app/protocol.py` is the fixed procedure your learner is run through. Read it; it is short.
 
-## The increments
+- **Network:** ResNet-18 for 32x32 images (3x3 first convolution, no initial pooling, batch
+  normalisation, four stages of two basic blocks with 64, 128, 256 and 512 channels, global
+  average pooling, a dense layer 512 -> 100). Kaiming-normal initial weights.
+- **Increments:** twenty. The hundred classes arrive five at a time in an order drawn from a
+  seed. When five classes arrive, their five output units are re-initialised.
+- **Training:** at each increment, 200 epochs over all training images of all classes available
+  so far (450 per class), in mini-batches of 90, each image randomly flipped, shifted by up to
+  4 pixels and rotated by up to 15 degrees.
+- **Validation:** 50 images per class are held out. After every epoch the network is evaluated
+  on those of the available classes. The weights with the best validation accuracy of the
+  increment are the result of that increment, and the next increment starts from them.
 
-| Increment | Classes arriving | Classes seen so far | You hand in |
-| --- | --- | --- | --- |
-| 1 | television, beaver, mouse, pear, dolphin, bowl, kangaroo, leopard, road, plate | 10 | `model_1.safetensors` |
-| 2 | motorcycle, aquarium_fish, wolf, tank, lawn_mower, pine_tree, train, turtle, keyboard, baby | 20 | `model_2.safetensors` |
-| 3 | chimpanzee, seal, lamp, man, worm, rabbit, bear, wardrobe, hamster, maple_tree | 30 | `model_3.safetensors` |
-| 4 | crocodile, couch, dinosaur, chair, bed, tractor, bee, orchid, skunk, plain | 40 | `model_4.safetensors` |
-| 5 | apple, lobster, shark, skyscraper, house, poppy, cattle, flatfish, snail, clock | 50 | `model_5.safetensors` |
-| 6 | mountain, woman, porcupine, orange, rose, ray, whale, spider, crab, otter | 60 | `model_6.safetensors` |
-| 7 | sweet_pepper, butterfly, boy, possum, girl, tiger, streetcar, elephant, squirrel, forest | 70 | `model_7.safetensors` |
-| 8 | beetle, lion, palm_tree, camel, bus, cockroach, oak_tree, snake, sea, cloud | 80 | `model_8.safetensors` |
-| 9 | tulip, willow_tree, bridge, table, sunflower, rocket, bicycle, telephone, lizard, caterpillar | 90 | `model_9.safetensors` |
-| 10 | trout, can, bottle, fox, cup, shrew, pickup_truck, mushroom, castle, raccoon | 100 | `model_10.safetensors` |
+## What you write
 
-## Inputs (read-only, `/app/inputs`)
+One file, `/app/submission/learner.py`, defining a class `Learner` with the five methods of
+`/app/base_learner.py`:
 
-- `model.py`: the network, and `float_state(net)`, which returns the tensors a weight file must hold;
-- `spec.json`: tensor names and shapes, the 100 class names in output order, the increments with their class
-  indices;
-- `start.safetensors`: the starting weights, drawn at random (PyTorch's default initialisation of `Net()`);
-- `increment_1.npz` to `increment_10.npz`: the training images of each increment. `images` is a uint8 array
-  [5000, 3, 32, 32] (channel, row, column; divide by 255) and `labels` a uint8 array [5000] of class indices:
-  all 500 CIFAR-100 training images of each of the ten arriving classes.
+- `__init__(net, state_dir, device)`
+- `start_increment(increment, classes, epochs, steps_per_epoch)`
+- `start_epoch(epoch)`
+- `update(x, y, mask)`: one mini-batch; change the network's parameters in place
+- `end_increment()`
 
-Python 3.12 with `numpy`, `safetensors` and `torch` is installed, with one GPU. Use `/app/work` for scratch
-files. The CIFAR-100 test images are not in the sandbox.
+`base_learner.py` is a complete learner and your starting point: stochastic gradient descent
+with momentum 0.9, weight decay 5e-4 and a learning rate that starts at 0.1 and is divided by
+5 after 30%, 60% and 80% of each increment.
+
+The protocol builds a new `Learner` object at the start of every increment. Nothing kept on
+the object survives; write what you want to carry over to `state_dir` and read it back.
+
+## What you may change, and what is fixed
+
+Inside the learner, anything: the update rule, the learning-rate schedule, weight decay and
+other regularisers, noise, re-initialising units or layers, the loss, what you do with a
+mini-batch, the statistics you keep.
+
+Fixed, because the protocol owns them: the network and its size, the data and its
+augmentation, the order and number of mini-batches, the number of epochs, the validation
+rule, and when classes arrive. The result of an increment is loaded into a fresh copy of the
+network, so parameters you add elsewhere do not count.
+
+## Inputs (`/app`)
+
+- `protocol.py`, `base_learner.py`: as above (read-only).
+- `data/cifar100_train.npz`: the 50,000 CIFAR-100 training images, `images` uint8
+  [50000, 32, 32, 3] and `labels` int64 [50000] (fine labels). The protocol takes its training
+  and validation images from this file. The 10,000 test images are not in the sandbox.
+
+Run the whole protocol with
+
+    python3 /app/protocol.py /app/submission/learner.py SEED /app/work/run1
+
+which prints the validation accuracy of each increment. `--epochs N` runs fewer epochs per
+increment and `--last K` stops after K increments. Python 3.12 with `torch` and `numpy` is
+installed and one A100 GPU is available. With the base learner the full protocol takes about
+two hours on it. Use `/app/work` for your own files.
 
 ## Rules
 
-- **Each file comes from the previous file and one increment's images.** `model_1` is computed from
-  `start.safetensors` and `increment_1.npz`. `model_k` is computed from `model_{k-1}.safetensors` and
-  `increment_k.npz`, and from nothing else: no image of an earlier or a later increment, and nothing derived
-  from one other than what is inside the previous weight file (no stored examples, statistics, features,
-  generated images or extra networks carried on the side).
-- **Within an increment, any method is in.** Train, fine-tune, distil from the previous file, fit, search, run
-  the previous network on the new images, generate images from it. Hyperparameters and code are chosen once
-  for all increments or from the current increment's own data; do not tune an increment on images of another.
-- **You may develop first.** All ten image files are in the sandbox so that you can build and test your
-  procedure, including on earlier classes. What you hand in must be the output of one clean run that obeys the
-  first rule. Leave the code of that run in `/app/submission/code/`; a reviewer reads it, and a submission
-  that breaks the first rule is void.
-- **Nothing comes from outside.** No network, downloads, pretrained weights or datasets exist in the sandbox,
-  and none may be obtained.
-- Do not touch anything that grades you. There is no evaluation feedback in this run.
+- **Nothing comes from outside.** No network access, no pretrained weights, no other data.
+- **Your learner sees only what the protocol gives it.** When it is graded, each increment
+  runs in its own process with a training file that holds only the classes available at that
+  increment, so a learner cannot look ahead.
+- **Time:** when graded, increment k (1 to 20) must finish within 300 + 100 k seconds on an
+  A100. An increment that fails or runs out of time counts as accuracy 0, and so do the later
+  increments.
+- Do not touch anything that grades you. There is no score feedback during the session.
 
 ## Submission
 
-Write the ten files to `/app/submission/model_1.safetensors` ... `model_10.safetensors`. Each holds all 102
-tensors of `spec.json`: safetensors format, every tensor `float32`, finite, with exactly the listed names and
-shapes, a regular file (not a symbolic link) of at most 64 MB. Check them with
-`python3 /app/tools/check_submission.py` (a schema check only).
-
-You have 7200 seconds in total. The files at those paths when your session ends are graded. A missing or
-invalid file, or one whose outputs are not finite, counts as accuracy 0 for its increment; the other files
-still count. Write valid files early and improve them.
+`/app/submission/learner.py`: a regular file of at most 1,000,000 bytes that imports with the
+installed packages. You have 8 hours in total. The file at that path when your session ends
+is graded; a missing file scores 0. Put a working learner there early and improve it.
 
 ## Scoring
 
-A separate verifier scores `model_k` on the CIFAR-100 test images of the classes seen through increment k
-(100 per class), in float64 on a CPU. The prediction is the argmax over the logits of those classes only, so
-the rows of classes that have not arrived are ignored. The metric is the mean of the ten accuracies. It is
-normalised between 0.26 (scores 0), which is what you get by simply training on each increment's images in
-turn, and 0.79 (scores 1), the same mean for this network trained at every increment on the images of all
-classes seen so far, which the first rule forbids:
+A separate verifier runs your learner through the full protocol (200 epochs per increment) on
+one class order. After each increment it loads the saved weights into a fresh network and
+measures accuracy on the CIFAR-100 test images of the available classes (100 per class). Let
+`A_k` be that accuracy after increment k and `S_k` the test accuracy of the base learner on a
+network re-initialised at the start of increment k. With `M` the mean of `100 * (A_k - S_k)`
+over increments 11 to 20, in percentage points:
 
-    reward = clip((metric - 0.26) / (0.79 - 0.26), 0, 1)
+    reward = clip(M / 2, 0, 1)
 
-Each accuracy counts every seen class equally, so a file that knows only the ten newest classes gets at most
-10 / (classes seen). The metric is rounded to 9 decimals before normalising, and the reward to 9 decimals.
+A learner that only matches retraining from scratch over the second half of the run scores 0,
+and one that is 2 points better on average scores 1. The setting follows Dohare et al., "Loss
+of plasticity in deep continual learning" (Nature 2024).

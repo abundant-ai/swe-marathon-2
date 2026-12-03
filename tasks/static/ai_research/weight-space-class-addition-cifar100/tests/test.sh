@@ -1,3 +1,5 @@
-#!/bin/sh
-# Writes /logs/verifier/reward.json and reward-details.json; a grading error exits nonzero without a reward.
-exec /usr/local/bin/python3 -I /verifier/grade.py
+#!/usr/bin/env bash
+# Thin adapter: verify.py writes the reward, or exits non-zero and writes none.
+set -euo pipefail
+cd /tests
+exec python3 -B /tests/verify.py
