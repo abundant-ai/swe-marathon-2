@@ -82,3 +82,5 @@ RUN chown -R rig:rig /opt/rig /var/lib/rig && chmod 0700 /opt/rig /var/lib/rig \
     && python3 -I -c 'import json; json.load(open("/usr/local/lib/rig/build-receipt.json"))' \
     && su dev -c 'cargo --version && rustc --version && cc --version' > /dev/null
 WORKDIR /app
+# The work runs as `dev`; the set-up and collect hooks declare root themselves.
+USER dev

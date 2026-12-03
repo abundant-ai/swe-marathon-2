@@ -6,7 +6,7 @@ response blocks are compared with the recorded ones. Prints "pass" or the first 
 for each log, then a count. Usage: replay-logs [LOG ...]
 
 The program is started the way the controller host starts it: from /app/emu, with only PATH,
-HOME, TMPDIR and LANG set (HOME and TMPDIR an empty folder of its own), and with the host's
+HOME, TMPDIR, LANG and LC_ALL set (HOME and TMPDIR an empty folder of its own), and with the host's
 limits on address space, processes and threads, file size and open files. A warning is printed
 when a replay changed anything under /app/emu, which the host does not allow.
 """

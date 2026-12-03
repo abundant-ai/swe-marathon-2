@@ -28,7 +28,6 @@ sys.path.insert(0, "/opt/rig")
 
 from machine import Machine, theta_from_json
 
-SOCK_DIR = "/run/rig"
 SOCK = "/run/rig/rig.sock"
 STATE = "/var/lib/rig"
 LEDGER = os.path.join(STATE, "ledger.json")

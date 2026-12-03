@@ -526,3 +526,26 @@ and it rejected the build on these points, each answered here:
 
 The `authors` field keeps the repository's convention (most tasks here carry a name and email).
 Nothing in the sessions, the parameter set, the scoring or the rest of the grader changed.
+
+### 2026-12-04 (fifth build, after three more independent reviews)
+
+Three more independent reviews read the fourth build. Two accepted the reference-in-image
+exception and passed the separate-verifier format on the bytes; the last rejected the exception
+because the boundary rested on the platform running the work as `dev` with nothing in the bytes
+enforcing or detecting it, and found dead code in the shipped model. Answered here:
+
+1. **The work runs as `dev` by default.** The agent image ends with `USER dev`; both set-up hooks
+   declare `user = "root"` (the collect hook already did), so a platform that ignored the hooks'
+   user would fail at set-up instead of running the work as root. The grader now raises a checker
+   fault when any entry of `/app/emu` belongs to anyone but `dev` (it accepted root before).
+2. **Dead code.** Unused constants and helpers were removed from the controller model (the rig's
+   and the reference's copies) and from `rigd.py`. All 3,000 hidden sessions and the 40 logs
+   replay unchanged under the edited model; `scripts/staged-inputs.sha256` records the new model
+   hash, and every other staged input is unchanged.
+3. **Smaller points.** The supervisor's comment says the out-of-memory request can be refused;
+   `replay-logs` names `LC_ALL` among the variables it sets; the collect hook records an entry of
+   a mounted `/logs/artifacts` it could not delete in time instead of failing on the timeout
+   (the hook still ends with an error when the folder cannot be emptied).
+
+The `authors` field still follows this repository's guide ("actual authors"); the reviews ask for
+the owner's direct confirmation, which is recorded outside this repository when given.

@@ -13,8 +13,9 @@ fresh temporary files.
 A fault in the checker's own inputs or machinery ends with a non-zero status and no reward:
 a missing or inconsistent session file; a missing rig report, or one showing that the working
 user could read the rig link's files, could read its ledger or could write a directory on root's
-PATH, that another user drove the rig, that the working user's processes were not all stopped,
-or that the collect hook failed; a working image built on another C library release; /app/emu
+PATH, that another user drove the rig, that an entry of /app/emu belongs to anyone but the
+working user, that the working user's processes were not all stopped, or that the collect hook
+failed; a working image built on another C library release; /app/emu
 arriving different from the collect hook's record of it; a lane that cannot run its check program
 or a session even on a second try; or sessions left unrun when the grading time is used up. The
 one stop that scores the rest as 0: the program answers nothing in the first 200 sessions.
@@ -252,9 +253,7 @@ def check_report(report) -> dict:
     if any(u != DEV_UID for u in clients):
         raise CheckerFault(f"rig report: the rig was driven by user ids {clients!r}")
     owners = report.get("emu_owners")
-    if not isinstance(owners, list) or any(
-        u not in (ROOT_UID, DEV_UID) for u in owners
-    ):
+    if not isinstance(owners, list) or any(u != DEV_UID for u in owners):
         raise CheckerFault(f"rig report: /app/emu entries owned by {owners!r}")
     if not isinstance(report.get("manifest"), dict):
         raise CheckerFault("rig report: no record of /app/emu")

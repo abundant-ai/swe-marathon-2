@@ -28,10 +28,12 @@ user = "dev"
 
 [[agent.setup_begin]]
 command = "/usr/local/lib/rig/rig-start"
+user = "root"
 timeout_sec = 120
 
 [[agent.setup_complete]]
 command = "/usr/local/lib/rig/rig-start"
+user = "root"
 timeout_sec = 120
 
 [environment]

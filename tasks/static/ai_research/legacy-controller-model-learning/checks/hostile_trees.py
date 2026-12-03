@@ -776,6 +776,19 @@ def test_grader(work: str):
                 emu, {"run": (lookup, 0o755)}, report=rep, no_report=rep is None
             )
             check(f"{label}: checker fault, no reward", status == 1 and r is None)
+        # here root and the working user share one id, so give root its own for this record
+        saved_root = verify.ROOT_UID
+        verify.ROOT_UID = 0 if os.getuid() != 0 else 1
+        try:
+            verify.check_report(
+                dict(good_report(), manifest={}, emu_owners=[verify.ROOT_UID])
+            )
+            owned = False
+        except verify.CheckerFault as e:
+            owned = "owned by" in str(e)
+        finally:
+            verify.ROOT_UID = saved_root
+        check("an /app/emu entry owned by root: checker fault", owned)
         rep = dict(good_report())
         rep["manifest"] = AUTO
         status, r = grade(
