@@ -40,8 +40,9 @@ DELTA = (
 )
 EG_XDS = "127.0.0.1:18000"
 STATUS_PREFIX = "Got new status for "
+UPDATE_MSG = "received a status update"
 MAX_MSG = 256 << 20
-QUIET_S = 1.0
+QUIET_S = 2.0
 MIN_UP_S = 1.5
 SETTLE_LIMIT_S = 100.0
 
@@ -178,6 +179,7 @@ class State:
         self.nodes_seen = set()
         self.last_response = 0.0
         self.next_stream = 0
+        self.wait_reason = ""
 
 
 STATE = State()
@@ -187,7 +189,7 @@ class Stream:
     def __init__(self, generation):
         self.generation = generation
         self.node = None
-        self.outstanding = set()
+        self.outstanding = {}
 
 
 def relay_handler(creds, server_name):
@@ -219,7 +221,7 @@ def relay_handler(creds, server_name):
                         st.node = req["node"]
                         STATE.nodes_seen.add(req["node"])
                     if req["nonce"]:
-                        st.outstanding.discard(req["nonce"])
+                        st.outstanding.pop(req["nonce"], None)
                 yield raw
 
         try:
@@ -227,7 +229,7 @@ def relay_handler(creds, server_name):
                 resp = parse_response(raw)
                 with STATE.lock:
                     if resp["nonce"]:
-                        st.outstanding.add(resp["nonce"])
+                        st.outstanding[resp["nonce"]] = resp["type"]
                     STATE.last_response = time.monotonic()
                 yield raw
         except grpc.RpcError:
@@ -370,6 +372,11 @@ class EnvoyGateway:
             except ValueError:
                 continue
             msg = rec.get("msg", "") if isinstance(rec, dict) else ""
+            if msg == UPDATE_MSG:
+                with STATE.lock:
+                    if generation == STATE.generation:
+                        STATE.last_record = time.monotonic()
+                continue
             if not msg.startswith(STATUS_PREFIX):
                 continue
             head, _, body = msg.partition("\n")
@@ -421,31 +428,59 @@ def read_revision(link):
         return 0, None
 
 
+def wait_reason(rev, now):
+    """Why revision `rev` is not reported yet, or None once it is. The caller holds STATE.lock.
+
+    Envoy Gateway must have started, sent at least one status update (statuses are what it
+    publishes first), gone quiet for QUIET_S, and every relayed stream must belong to this start,
+    have acknowledged every response and include every proxy seen so far."""
+    if STATE.revision != rev or STATE.eg_started == 0.0:
+        return "revision not started"
+    up = now - STATE.eg_started
+    if up >= SETTLE_LIMIT_S:
+        return None
+    if up < MIN_UP_S:
+        return "starting"
+    if not STATE.last_record:
+        return "no status update yet"
+    if now - STATE.last_record < QUIET_S:
+        return "status updates not quiet"
+    live = list(STATE.streams.values())
+    old = sum(1 for s in live if s.generation != STATE.generation)
+    if old:
+        return f"{old} stream(s) from an earlier start"
+    waiting = sorted({t for s in live for t in s.outstanding.values()})
+    if waiting:
+        return "unacknowledged: " + ", ".join(w.rsplit(".", 1)[-1] for w in waiting)
+    if STATE.last_response and now - STATE.last_response < 0.5:
+        return "responses not quiet"
+    missing = STATE.nodes_seen - {s.node for s in live if s.node}
+    if missing:
+        return "not connected: " + ", ".join(sorted(missing))
+    return None
+
+
 def ready_for(rev):
     now = time.monotonic()
     with STATE.lock:
-        if STATE.revision != rev or STATE.eg_started == 0.0:
-            return False
-        up = now - STATE.eg_started
-        if up >= SETTLE_LIMIT_S:
-            return True
-        if up < MIN_UP_S:
-            return False
-        quiet_since = STATE.last_record or STATE.eg_started
-        if now - quiet_since < QUIET_S:
-            return False
-        live = list(STATE.streams.values())
-        if any(s.generation != STATE.generation for s in live):
-            return False
-        if any(s.outstanding for s in live):
-            return False
-        if STATE.last_response and now - STATE.last_response < 0.5:
-            return False
-        live_nodes = {s.node for s in live if s.node}
-        return STATE.nodes_seen <= live_nodes
+        why = wait_reason(rev, now)
+        STATE.wait_reason = why or ""
+        return why is None
+
+
+def note_wait(path, last):
+    """Keeps the current reason for waiting in a file, for whoever runs this program."""
+    with STATE.lock:
+        why = STATE.wait_reason
+    if why != last:
+        with contextlib.suppress(OSError), open(path, "w", encoding="utf-8") as h:
+            h.write(why + "\n")
+    return why
 
 
 def watch(eg, link, files_root):
+    wait_file = os.path.join(os.path.dirname(files_root), "sync-wait")
+    last_wait = None
     while True:
         rev, target = read_revision(link)
         if rev and rev != STATE.revision and target:
@@ -470,6 +505,7 @@ def watch(eg, link, files_root):
         ):
             with STATE.lock:
                 STATE.synced = STATE.revision
+        last_wait = note_wait(wait_file, last_wait)
         time.sleep(0.1)
 
 

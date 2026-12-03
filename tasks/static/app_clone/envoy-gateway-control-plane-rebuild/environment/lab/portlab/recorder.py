@@ -167,16 +167,23 @@ def problems(w, res, workdir):
     return None
 
 
-EXPLAIN_LIMIT = 4
-_explained = [0]
+EXPLAIN_LIMIT = 2
+_explained = {}
+
+
+def _explain_turn(why):
+    """True for the first EXPLAIN_LIMIT runs left out for each reason."""
+    n = _explained.get(why, 0)
+    _explained[why] = n + 1
+    return n < EXPLAIN_LIMIT
 
 
 def explain(w, res, workdir, why):
-    """Prints, for the first few left-out runs only, what the run saw: the missing entries, the
-    entries published, and the end of Envoy Gateway's log. Bounded, so a build log stays short."""
-    if _explained[0] >= EXPLAIN_LIMIT:
+    """Prints, for the first few left-out runs of each reason only, what the run saw: the missing
+    entries, the entries published, why the reference had not reported the revision, and the end of
+    Envoy Gateway's log. Bounded, so a build log stays short."""
+    if not _explain_turn(why):
         return
-    _explained[0] += 1
     lines = [
         f"  [{w.name}] {why}; error={res.get('error')!r} sync_s={res.get('sync_s')}"
     ]
@@ -185,6 +192,13 @@ def explain(w, res, workdir, why):
         gaps = record_gaps(w.objects(1), entries)
         lines.append(f"  missing {len(gaps)}: {gaps[:4]}")
         lines.append(f"  published {len(entries)}: {sorted(entries)[:6]}")
+    try:
+        with open(
+            os.path.join(workdir, "data", "eg", "sync-wait"), encoding="utf-8"
+        ) as h:
+            lines.append(f"  reference waiting on: {h.read().strip()!r}")
+    except OSError:
+        pass
     log = os.path.join(workdir, "data", "eg", "envoy-gateway.log")
     try:
         with open(log, encoding="utf-8", errors="replace") as h:
@@ -228,8 +242,7 @@ def record_world(w, adapter, eg_bin, workdir, replays):
         if why:
             return None, why
         if runs and fingerprint(res) != fingerprint(runs[0]):
-            if _explained[0] < EXPLAIN_LIMIT:
-                _explained[0] += 1
+            if _explain_turn("runs disagree"):
                 a, b = runs[0], res
                 keys = sorted(
                     k

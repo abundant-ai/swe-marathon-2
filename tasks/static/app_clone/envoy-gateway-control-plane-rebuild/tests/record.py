@@ -1,8 +1,8 @@
 """Builds the reference record from the private worlds, while this image is built.
 
-Every candidate world is played five times against Envoy Gateway v1.10.0 (a sequence world ten
-times), each time from a fresh start (portlab.recorder). A world is kept only when all runs agree,
-every status record was read and the record holds every entry Envoy Gateway always publishes.
+Every candidate world is played five times against Envoy Gateway v1.10.0, each time from a fresh
+start (portlab.recorder). A world is kept only when all runs agree, every status record was read
+and the record holds every entry Envoy Gateway always publishes.
 Candidates are taken in plan order until each family has its number of worlds. A family that keeps
 fewer is graded over the worlds it kept, provided it keeps at least its floor (60% of its number,
 and at least two); the shortfall is written to the record's metadata. Below the floor the build
@@ -22,7 +22,7 @@ sys.path.insert(0, "/opt/lab")
 
 from portlab import catalogue, recorder, world
 
-REPLAYS = {"world": 5, "scale": 5, "sequence": 10}
+REPLAYS = {"world": 5, "scale": 5, "sequence": 5}
 FLOOR_SHARE = 0.6
 
 

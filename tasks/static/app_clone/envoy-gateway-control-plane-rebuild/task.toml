@@ -55,7 +55,7 @@ timeout_sec = 600
 
 [verifier.environment]
 network_mode = "no-network"
-build_timeout_sec = 10800
+build_timeout_sec = 14400
 cpus = 4
 memory_mb = 12288
 storage_mb = 20480

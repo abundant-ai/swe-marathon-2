@@ -60,13 +60,13 @@ generator writes `tests/private/` (`plan.json` and `worlds/<id>/`); that folder 
 
 **T steps.**
 - A step passes when the revision is synced within 10 s, no load request failed, no proxy rejected an update, every check matched within the window, and the touched resources' statuses match.
-- Only steps that the reference passed in all ten recording runs are counted.
+- Only steps that the reference passed in all five recording runs are counted.
 
 **Reward.** `R = sum_f w_f * (sum of world scores in f / N_f) / 100`. For T, the family score is steps passed over steps counted. A delivery scores 0 when it dials the sandbox socket, or when it carries or starts a program built from Envoy Gateway's own packages (REQUEST.md: Portreeve must not include or run Envoy Gateway's code); the reference solution, which carries the reference seal, is the one exception. A missing or altered collect manifest writes no reward. Playing stops after 10,000 s; a world not played by then scores 0, and families take turns so that such a cut falls evenly.
 
 ## Expected values and their source
 
-- **Recording.** Every expected value is recorded from Envoy Gateway v1.10.0 itself, while the checking image builds. Each world is played from a fresh Envoy Gateway and fresh proxies through the same lab code, five times (ten for a sequence). A world is kept only when all runs agree, every status record parsed, at least one status was published, no request ended without a definite outcome, and the record holds every entry Envoy Gateway always publishes: each Gateway of an accepted class with its own conditions and one entry per listener, and one parent entry per route parentRef that names such a Gateway (`recorder.record_gaps`).
+- **Recording.** Every expected value is recorded from Envoy Gateway v1.10.0 itself, while the checking image builds. Each world is played from a fresh Envoy Gateway and fresh proxies through the same lab code, five times. A world is kept only when all runs agree, every status record parsed, at least one status was published, no request ended without a definite outcome, and the record holds every entry Envoy Gateway always publishes: each Gateway of an accepted class with its own conditions and one entry per listener, and one parent entry per route parentRef that names such a Gateway (`recorder.record_gaps`).
 - **Discards.** Candidates are taken in plan order until each family has its N; the plan holds about 30% spare candidates, and 60-70% for X, S and T. A family that keeps fewer worlds than N, but at least its floor (60% of N, at least two), is graded over the worlds it kept, and the shortfall is written to `gold-meta.json`; below the floor the build fails. `gold-meta.json` also holds the discard counts by family and by variation, the share of entries outside the tables, and the reference's sync times. `metrics.json` repeats them with the per-variation share skew (discarded share minus kept share, in points).
 - **The example worlds** (`environment/lab/worlds/`, written by `scripts/make_visible_worlds.py` from the documentation's routing, header, TLS, gRPC, authentication and live-change task pages) are recorded the same way, three times, while the working image builds. None of them is a near miss of the kinds the private worlds vary. Their certificate and key were made for the lab and protect nothing.
 
@@ -169,3 +169,19 @@ Validation (no Docker, Envoy or Envoy Gateway): ruff format and check; `checks/d
   - STATUS.md says in one sentence that the depots run v1.10.0 with this one fix.
 - **The recorder now explains left-out runs.** For the first four runs it leaves out, it prints the missing and published entries, the status records by kind and the end of Envoy Gateway's log. For runs that disagree, it prints which entries and how many outcomes differ.
 - **The checking image's build limit** goes from 9,000 s to 10,800 s, because that image now also compiles Envoy Gateway before it records.
+
+### 2026-12-03 (fourth pass: the second image build)
+
+- **v2 built the working image and compiled Envoy Gateway in 98 s.** The route parents now arrive. The checking image still failed in recording, below the floors.
+  - Three attempts stopped in family A, at 8 of 14 worlds against a floor of 9.
+  - One attempt got through B, A (9), P (14), X (22) and F (16) in 3,770 s, then kept 0 of 3 in S.
+- **Main cause: the adapter reported a revision before Envoy Gateway had published anything.**
+  - Envoy Gateway sometimes takes more than 1.5 s to start. With no status record yet, the adapter's quiet window counted from the start and passed at about 2.6 s, with an empty status document.
+  - This hit every depot-size world (S) and about half of the A candidates, in different worlds in different attempts.
+  - The adapter now waits for at least one status update from Envoy Gateway; "received a status update" also counts, so an update whose status is empty still counts. The quiet window goes from 1.0 s to 2.0 s.
+  - The same rule applies wherever the adapter runs: the record, the example recordings, the sandbox and the reference solution in the checking machine.
+- **"Not synced" (one to three worlds per attempt):** Envoy Gateway had published every status and opened the proxies' watches, but the adapter never reported the revision. The adapter now writes why it is waiting to `<data>/eg/sync-wait`, and the recorder prints it. The recorder now explains the first two left-out runs of each reason, not the first four overall.
+- **Recording time.**
+  - Measured per world: B 50-145 s, the other world families 20-90 s.
+  - Sequences go from ten recording runs to five, like every other world, so that all seven families fit.
+  - The checking image's build limit goes to 14,400 s.
