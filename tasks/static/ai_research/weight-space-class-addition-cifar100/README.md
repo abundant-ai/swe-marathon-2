@@ -19,8 +19,8 @@ c100-v3 replicated; those versions were replaced because a tuned training recipe
 | Limits | autograd off; 120 s per increment on 8 CPU cores; state directory at most 16 MiB; `editor.py` at most 200,000 bytes |
 | Deliverable | `/app/submission/editor.py` |
 | Metric | test accuracy over all 100 classes after increment 10, measured by the verifier on a private instance |
-| Scores 0 | L_ANCHOR: the private start checkpoint unchanged |
-| Scores 1 | H_ANCHOR: the network trained on all 100 classes at once (not reachable by design) |
+| Scores 0 | 0.4114: the private start checkpoint unchanged |
+| Scores 1 | 0.7551: the network trained on all 100 classes at once (not reachable by design) |
 | Budget | 8 CPUs, no GPU, 4 hours, no network |
 
 ## What is fixed and what the candidate controls
@@ -87,6 +87,7 @@ A100, about four minutes each). They are 45 MB each and git-ignored with the dat
 | c100-v1 | CIFAR-10 v9's format on CIFAR-100: half-width ResNet-18 from random weights, ten increments of ten classes, ten weight files; `model_k` may use only `model_{k-1}` and the 5,000 training images of the ten arriving classes. Reward: clip((metric − 0.26) / (0.79 − 0.26), 0, 1), metric = mean accuracy of the ten files on the classes seen so far. One L4, 120 minutes. | New task. PyTorch grader with batch-norm statistics in the weight file; anchors from a GPU lab; reference solution is distillation plus weight aligning. | https://www.oddish.app/experiments/891995a4 (lab: https://www.oddish.app/experiments/cdf4786f) | With placeholder anchors (0 and 1): nop 0, reference solution metric 0.520 in 12.5 minutes. With the real anchors: nop 0 (trial 4); oracle 0.490 (trial 5, metric 0.520, 12 minutes); GPT-6.2 Sol 0.652 / 0.614 / 0.653 (trials 6 to 8); Gemini 4 Neon 0.652 / 0.473 / 0 (trials 9 to 11; the last wrote no file in time); DeepSeek v4.1 Flash 0.136 (trial 14), three more trials failed on a provider error. No final run reads another increment's images. Frozen-feature oracle variants score 0.01 to 0.32, below the reference solution. Author checks: 8 passed. No QA yet. |
 | c100-v2 | Nature-paper protocol: full ResNet-18, twenty increments of five classes, 200 epochs on all seen data, candidate writes `learner.py`; reward is test accuracy relative to from-scratch training over increments 11 to 20 | New task in the same directory. Learner interface, fixed protocol, per-increment unprivileged grading, A100 for candidate and verifier, measured from-scratch reference (seed 0), provisional anchors 0 and 2 points | [c100-v2-baseline](https://www.oddish.app/experiments/ca2c1bd0) (no-op, oracle), [c100-v2-solvers](https://www.oddish.app/experiments/3c40ebb9) (one trial per agent; running) | none yet |
 | c100-v3 | c100-v2 with the protocol, base learner and reference learner aligned to the paper's code release; reward formula unchanged, anchors `B` and `S` to be re-measured | Convolution biases, the release's initialisation, validation split, augmentation and no output reset in `protocol.py`; momentum carried across increments in the base learner; reference learner is a port of the release's `ResGnT`; shrink-and-perturb reference learner added | [c100-aligned-replication](https://www.oddish.app/experiments/e6fceea6) (base, continual backpropagation, shrink-and-perturb, from scratch; running) | none yet |
+| c100-v4 | Training-free class addition: ResNet-18 trained on 50 classes, 50 more in ten increments of five; candidate writes `editor.py`, run per increment with autograd off, 120 s on 8 CPU cores, 16 MiB of state, no labelled old data. Reward: clip((A − 0.4114) / (0.7551 − 0.4114), 0, 1), A = test accuracy over 100 classes after increment 10 on a private instance. 8 CPUs, no GPU, 4 hours. | Replaces c100-v3 at the user's decision after GPT-6.2 Sol scored 1 on c100-v2 with a tuned recipe. WeightBench form: 0 = start checkpoint unchanged, 1 = joint training. New protocol, base editor, verifier with per-increment unprivileged processes and cleanup, reference solution (linear discriminant head), sandbox and grading instances on different class orders. | [swe-m2_ai-research_lop_cifar_100](https://www.oddish.app/experiments/f22dbe3d) (lab: https://www.oddish.app/experiments/5b5eef4a) | Lab: see the log. Author checks: 10 passed. nop and oracle running. No QA yet. |
 
 ### 2026-12-02 (task built)
 
@@ -255,3 +256,37 @@ in their agent phase. All of this is c100-v2; the aligned c100-v3 anchor runs ar
   increments of five with no gradients. Measured: unchanged start weights, class-mean rows, LDA head with
   and without a grid-searched calibration, LDA on frozen features with all data (forbidden ceiling of
   head-only methods), and joint training on 100 classes. Result pending.
+
+### 2026-12-03 12:32 UTC (c100-v4: training-free class addition replaces c100-v3)
+
+- User decisions: adopt the WeightBench form for the reward (top of the scale is a reference the candidate
+  cannot reach) and replace c100-v3 with the training-free version. The c100-v3 coding-agent trials were
+  not run. The c100-v3 replication runs (`c100al-base`, `c100al-cbp`) were left to finish; no task uses them.
+- Lab results (`scripts/replication/tf_lab.py`, one A100 each, test accuracy over 100 classes after the last
+  increment; the editor-side methods ran on the GPU there):
+
+  | | Sandbox instance (seed 0, `c100tf-lab-a7d4dd1a-0`) | Grading instance (seed 1, `c100tf-lab-s1-17ed9dab-0`) |
+  | --- | --- | --- |
+  | Start checkpoint on its 50 classes | 0.780 | 0.823 |
+  | Start checkpoint unchanged, 100 classes (reward 0) | 0.390 | 0.4114 |
+  | Class-mean rows (the base editor) | 0.325 | 0.341 |
+  | Linear discriminant head (the reference solution) | 0.523 | 0.527 |
+  | Same head with a grid-searched scale and offset per increment | 0.056 | 0.060 |
+  | Same head fitted with every labelled training image (forbidden) | 0.533 | 0.540 |
+  | Joint training on 100 classes, 100 epochs (reward 1) | 0.750 | 0.7551 |
+
+  The reference solution is expected to score about (0.527 − 0.4114) / (0.7551 − 0.4114) = 0.34. A
+  head-only method stops near 0.37; the rest of the scale needs the convolutional features changed
+  without gradients.
+- Timing on 4 CPU cores (this development container): one forward pass over 2,250 images 12.7 s; an epoch
+  of backpropagation about 43 s; the reference solution 13 to 23 s per increment. The limit is 120 s on 8
+  cores.
+- Built: `environment/app/protocol.py` (network kept from c100-v3; instance helpers, child process,
+  `run_stream` shared by the sandbox runner and the verifier), `base_editor.py`, `tests/verify.py`,
+  `solution/editor.py`, instruction, task.toml (no GPU), checks (10 passed locally). Removed: the learner
+  interface, base and reference learners, `scripts/replication/mkbundle.py` and `run_reference.py`; they
+  are at commit `ed9571aa`.
+- Not verified locally: the verifier's drop to the unprivileged user (this container's Python is not
+  readable by `nobody`). The Oddish oracle trial is its first run.
+- Submitted nop and oracle: task `swe-m2_ai-research_weight-space-class-addition-cifar100-85d17530` (new
+  version of the same Oddish task), experiment https://www.oddish.app/experiments/f22dbe3d.

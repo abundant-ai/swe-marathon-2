@@ -100,8 +100,8 @@ A separate verifier runs your editor through the ten increments of another insta
 different class order, and the start checkpoint trained on that order's first 50 classes. It
 has the same limits and the same kind of machine. After the last increment it loads the saved
 weights into a fresh network and measures `A`, the accuracy on the 10,000 CIFAR-100 test
-images. Two accuracies measured on that instance anchor the reward: `L` = {LOW}, the start
-checkpoint left unchanged, and `H` = {HIGH}, the same network trained on all 100 classes at
+images. Two accuracies measured on that instance anchor the reward: `L` = 0.4114, the start
+checkpoint left unchanged, and `H` = 0.7551, the same network trained on all 100 classes at
 once.
 
     reward = clip((A - L) / (H - L), 0, 1)
