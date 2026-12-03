@@ -2,9 +2,10 @@
 
 One client is served at a time, in arrival order. Every input is charged to the rig ledger, and
 the ledger is written and synced before the controller's answer is released. Answers leave on a
-fixed cadence. Nothing resets the controller except a homing cycle, which is charged, or a restart
-of the rig link after a power loss, which is counted (and shown by STATUS) but not charged. The
-ledger also records the user id of every client that connects.
+fixed cadence. Nothing resets the controller except a homing cycle or a restart of the rig link
+after a power loss, and both are charged alike: one homing cycle and RESET_SECONDS (a restart the
+budget cannot cover spends the budget). Restarts are counted and shown by STATUS. The ledger
+also records the user id of every client that connects.
 
 Requests (one line each):
   SEND <line>   one host command or rig event; answered with the response block
@@ -95,8 +96,19 @@ class Ledger:
             self.data["first_start"] = time.time()
         self.data["starts"] += 1
         if crashed:
-            # the unit lost power: it comes back in its power-on state; counted, not charged
-            self.data["crash_resets"] += 1
+            # the unit lost power and comes back in its power-on state, which costs what a homing
+            # cycle costs; a restart the budget cannot cover spends the budget
+            d = self.data
+            d["crash_resets"] += 1
+            if (
+                d["cycles_used"] + 1 <= self.cycles_total
+                and d["seconds_used"] + RESET_SECONDS <= self.seconds_total
+            ):
+                d["cycles_used"] += 1
+                d["seconds_used"] += RESET_SECONDS
+            else:
+                d["cycles_used"] = max(d["cycles_used"], self.cycles_total)
+                d["seconds_used"] = max(d["seconds_used"], self.seconds_total)
         self.data["running"] = True
         self.save()
 

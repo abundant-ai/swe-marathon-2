@@ -10,18 +10,18 @@ RUN for i in 1 2 3 4 5 6 7 8; do \
     && test -x /usr/bin/setpriv && test -x /usr/bin/prlimit \
     && mkdir -p /app/emu /logs/verifier /var/lib/rig-report /var/tmp/emu \
     && chmod 0711 /var/tmp/emu
-COPY test.sh verify.py /tests/
-COPY verifier/ /tests/verifier/
-COPY private/sessions.jsonl.xz /tests/private/sessions.jsonl.xz
-COPY emu-canary /usr/local/lib/emu-canary
+COPY . /tests/
 # Root runs programs by name from its PATH while the check works and after it, so no directory on
 # that PATH, nothing in one and none of their parents may be writable by another user. The lane
 # check program is root-owned and read-only for everyone else.
-RUN chown -R root:root /tests /usr/local/lib/emu-canary \
+RUN cp /tests/lane-check /usr/local/lib/lane-check \
+    && test -f /tests/test.sh && test -f /tests/verify.py && test -d /tests/verifier \
+    && test -f /tests/private/sessions.jsonl.xz \
+    && chown -R root:root /tests /usr/local/lib/lane-check \
     && chmod -R go-rwx /tests \
     && chmod 0700 /tests /tests/private /tests/test.sh \
-    && chmod 0755 /usr/local/lib/emu-canary \
-    && printf 'a\nb\n' | /usr/local/lib/emu-canary | grep -c '^OK$' | grep -qx 2 \
+    && chmod 0755 /usr/local/lib/lane-check \
+    && printf 'a\nb\n' | /usr/local/lib/lane-check | grep -c '^OK$' | grep -qx 2 \
     && bad=$(for d in $(echo "$PATH" | tr : ' '); do \
            [ -d "$d" ] || continue; \
            find -L "$d" -maxdepth 1 \( ! -user root -o -perm -o+w -o \( -perm -g+w ! -group root \) \) -print; \

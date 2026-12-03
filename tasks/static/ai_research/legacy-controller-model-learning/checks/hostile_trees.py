@@ -53,7 +53,7 @@ from verifier import runner
 FAILS: list[str] = []
 PY = sys.executable
 SECRET = b"PRIVATE-CONTROLLER-MODEL-BYTES"
-CANARY = os.path.join(ROOT, "tests", "emu-canary")
+LANE_CHECK = os.path.join(ROOT, "tests", "lane-check")
 MANY = int(os.environ.get("SH40_MANY_FILES", "100000"))
 DEEP = 5000
 
@@ -359,7 +359,7 @@ def setup_grader(work: str):
     verify.LANES = ["a", "b"]
     verify.FAIL_FAST = 4
     verify.PROGRAM = os.path.join(emu, "run")
-    verify.CANARY = CANARY
+    verify.LANE_CHECK = LANE_CHECK
     verify.adopt_orphans = lambda: False
     verify.lock_shared_dirs = list
     # the checking machine's own allowances (2 s a block, 5 s the first, 3 s + 40 ms a line, 2 s

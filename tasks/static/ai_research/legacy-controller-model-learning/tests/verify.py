@@ -49,7 +49,7 @@ PRIVATE_DIRS = ("/tests", "/tests/private")
 EMU = "/app/emu"
 PROGRAM = "/app/emu/run"
 REPORT = "/var/lib/rig-report/report.json"
-CANARY = "/usr/local/lib/emu-canary"
+LANE_CHECK = "/usr/local/lib/lane-check"
 LANES = [f"emu{i}" for i in range(1, 9)]
 DEV_UID = 10001
 ROOT_UID = 0
@@ -417,7 +417,7 @@ def check_lanes(lanes: list[Lane], metrics: dict):
         for attempt in (1, 2):
             try:
                 answered, end = lane.run(
-                    ["ID?", "STAT?"], program=CANARY, keep_stderr=True
+                    ["ID?", "STAT?"], program=LANE_CHECK, keep_stderr=True
                 )
             except Exception as e:  # noqa: BLE001 - the lane's own fault
                 seen = f"try {attempt}: {type(e).__name__}: {e}"

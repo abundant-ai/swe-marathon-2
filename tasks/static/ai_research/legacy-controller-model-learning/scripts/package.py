@@ -46,7 +46,7 @@ EXECUTABLE = {
     "solution/solve.sh",
     "solution/emu/run",
     "tests/test.sh",
-    "tests/emu-canary",
+    "tests/lane-check",
 }
 
 

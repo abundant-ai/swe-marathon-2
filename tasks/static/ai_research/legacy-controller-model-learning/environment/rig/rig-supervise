@@ -1,6 +1,8 @@
 #!/bin/sh
-# Keeps the rig link running as the service account `rig` until the rig is shut down.
+# Keeps the rig link running as the service account `rig` until the rig is shut down. The kernel's
+# out-of-memory killer is told never to pick it (the setting passes to every program started here).
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
+{ echo -1000 > /proc/self/oom_score_adj; } 2>/dev/null
 while [ ! -e /var/lib/rig-report/stop ]; do
     /usr/bin/setpriv --reuid=rig --regid=rig --clear-groups --no-new-privs -- \
         /usr/bin/prlimit --core=0 -- /usr/local/bin/python3 -I -B -S /opt/rig/rigd.py

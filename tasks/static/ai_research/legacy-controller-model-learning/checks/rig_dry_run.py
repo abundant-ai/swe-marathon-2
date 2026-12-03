@@ -5,8 +5,8 @@ Run from the repository root after packaging has staged environment/rig/machine.
 
 Checks: costs per line class, the ledger written before each reply, the fixed reply cadence, the
 refusal once the budget is spent, reset as a charged homing cycle, rejected lines at no cost,
-the user id of every client in the ledger, and that a restart after a power loss is counted and
-shown, not charged.
+the user id of every client in the ledger, and that a restart after a power loss is counted,
+shown and charged like a homing cycle (spending the budget when it cannot be covered).
 """
 
 from __future__ import annotations
@@ -154,11 +154,27 @@ def main() -> int:
     )
     ledger2 = rigd.Ledger({"homing_cycles": 3, "rig_seconds": 1000})
     check(
-        "a restart after a power loss is counted and shown, not charged",
-        ledger2.data["cycles_used"] == before["cycles_used"]
-        and ledger2.data["seconds_used"] == before["seconds_used"]
+        "a restart after a power loss is counted, shown and charged like a homing cycle",
+        ledger2.data["cycles_used"] == before["cycles_used"] + 1
+        and ledger2.data["seconds_used"] == before["seconds_used"] + rigd.RESET_SECONDS
         and ledger2.data["crash_resets"] == 1
         and ledger2.status().endswith("restarts after a power loss 1"),
+    )
+    ledger3 = rigd.Ledger({"homing_cycles": 3, "rig_seconds": 1000})
+    check(
+        "a restart the budget cannot cover spends the budget",
+        ledger3.data["cycles_used"] == 3
+        and ledger3.data["seconds_used"] == 1000
+        and ledger3.data["crash_resets"] == 2
+        and not ledger3.charge(1)
+        and not ledger3.charge(rigd.RESET_SECONDS, 1),
+    )
+    ledger3.data["running"] = False
+    ledger3.save()
+    ledger4 = rigd.Ledger({"homing_cycles": 3, "rig_seconds": 1000})
+    check(
+        "a clean stop and start is not a restart after a power loss",
+        ledger4.data["crash_resets"] == 2 and ledger4.data["cycles_used"] == 3,
     )
     check(
         "a peer the kernel does not name is recorded as -1",

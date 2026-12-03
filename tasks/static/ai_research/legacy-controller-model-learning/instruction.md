@@ -61,8 +61,9 @@ The rig is the only working unit we can spare, and its time is booked. The budge
 
 - The unit keeps its state between `rig` commands. Only a homing cycle (`rig reset`) brings it back
   to its power-on state, and there is no way to save or restore its state.
-- If the rig's link restarts after a power loss, the unit comes back in its power-on state at no
-  charge; `rig status` counts these restarts.
+- If the rig's link restarts after a power loss, the unit comes back in its power-on state and the
+  restart costs what `rig reset` costs (when the budget cannot cover it, the budget is spent);
+  `rig status` counts these restarts.
 - The rig serves one client at a time.
 - The rig client refuses, at no cost, a line that is not printable ASCII or is longer than 80
   characters.

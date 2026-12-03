@@ -28,7 +28,7 @@ from verifier import runner, score
 
 PY = sys.executable
 FAILS: list[str] = []
-CANARY = os.path.join(os.path.abspath(TESTS), "emu-canary")
+LANE_CHECK = os.path.join(os.path.abspath(TESTS), "lane-check")
 
 
 def check(name: str, cond: bool):
@@ -295,7 +295,7 @@ def test_runner(work: str):
     except runner.LaneFault:
         raised = True
     check("a lane wrapper that cannot start raises a lane fault, not a 0", raised)
-    ans, end = LocalLane(good, work).run(["ID?", "STAT?"], program=CANARY)
+    ans, end = LocalLane(good, work).run(["ID?", "STAT?"], program=LANE_CHECK)
     check(
         f"the lane check program answers OK per line and exits ({end})",
         ans == [["OK"], ["OK"]] and end == "eof-clean",
@@ -348,7 +348,7 @@ def test_verify(work: str):
     verify.FAMILY_SIZES = {f: 2 for f in ("F1", "F2", "F3", "F4", "F5")}
     verify.LANES = ["a", "b"]
     verify.FAIL_FAST = 4
-    verify.CANARY = CANARY
+    verify.LANE_CHECK = LANE_CHECK
     # the working machine's report, the delivered folder's record, the orphan adoption and the
     # folder locking are covered by checks/hostile_trees.py; here they are out of the way
     verify.check_report = lambda report: {}

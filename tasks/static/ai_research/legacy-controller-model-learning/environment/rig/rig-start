@@ -3,7 +3,8 @@
 # It prepares the rig's state folders, tries to hide other users' processes from /proc listings,
 # refuses to go on if the user `dev` could read the rig link's files, starts the rig link (rigd,
 # as the service account `rig`) under a supervisor that restarts it if it ever stops, waits up to
-# 60 s for it, and records the set-up facts and how long the rig link took to come up.
+# 60 s for it, and records the set-up facts, the supervisor's out-of-memory setting and how long
+# the rig link took to come up.
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 REPORT=/var/lib/rig-report
 umask 022
@@ -42,7 +43,8 @@ if [ ! -S /run/rig/rig.sock ]; then
 fi
 if [ "$first" = yes ]; then
     ms=$(( ($(date +%s%N) - t0) / 1000000 ))
-    printf '{"hidepid": "%s", "path_writable": "%s", "setup_at": %s, "rig_start_ms": %s}\n' \
-        "$hp" "$bad" "$(date -u +%s)" "$ms" > "$REPORT/setup.json"
+    oom=$(cat "/proc/$(cat "$REPORT/supervise.pid")/oom_score_adj" 2>/dev/null | tr -cd '0-9-')
+    printf '{"hidepid": "%s", "path_writable": "%s", "setup_at": %s, "rig_start_ms": %s, "rig_oom_score_adj": "%s"}\n' \
+        "$hp" "$bad" "$(date -u +%s)" "$ms" "${oom:-unknown}" > "$REPORT/setup.json"
 fi
 exit 0

@@ -41,8 +41,8 @@ five staged files and 40 logs must match `scripts/staged-inputs.sha256`.
   | Family | Content | Weight | Sessions | Length (lines) | Checkpoints per session |
   | --- | --- | ---: | ---: | --- | --- |
   | F1 Normal operation | start-up, loading, incubation at every setpoint, host pauses, reading, dispensing, unloading; queries, also while the gantry moves | 8 | 450 | 20-150 | 2-6 |
-  | F2 Faults and recovery | coincident and successive faults, latch and pending record, pre-emption, promotion, per-code clear and acknowledge rules, re-latch, process commands under a standing fault, retry exhaustion and decay per station class, collisions, crashes, the check order of each motion command | 32 | 750 | 30-200 | 4-12 |
-  | F3 Timers and interlocks | expiry on the boundary tick, per-bay door limits, e-stop pause limit, warm-up per setpoint and re-warm, host pause and resume, reader timing, door warning, several events on one tick, minute rounding | 28 | 750 | 30-250 | 4-12 |
+  | F2 Faults and recovery | coincident and successive faults, their clearing and acknowledgement, process commands under a standing fault, retries, collisions, crashes | 32 | 750 | 30-200 | 4-12 |
+  | F3 Timers and interlocks | timer expiry, doors, e-stop, warm-up, host pause and resume, reader timing, several events on one tick | 28 | 750 | 30-250 | 4-12 |
   | F4 Long sessions and counters | cycle counter wrap or saturation, odometer remainder, service threshold and refusal cadence, exposure accumulated over runs, reagent level | 22 | 450 | 300-600 | 8-30 |
   | F5 Arguments and syntax | range ends, precedence of refusals, malformed lines, lines up to 80 characters with stray spaces, every command in every mode and before INIT | 10 | 600 | 10-80 | 4-12 |
 
@@ -79,7 +79,7 @@ five staged files and 40 logs must match `scripts/staged-inputs.sha256`.
   entries owned by another user, or without the record of `/app/emu`; a working image on another
   glibc release; `/app/emu` arriving different from that record (a missing or extra file, folder
   or link, a link with another target, or no folder while the record lists entries); a lane that
-  cannot run the root-owned check program `/usr/local/lib/emu-canary` through its full wrapper,
+  cannot run the root-owned check program `/usr/local/lib/lane-check` through its full wrapper,
   or a session, on a second try (a launch failure of the wrapper is the lane's, never a 0);
   sessions left unrun when the grading time (5,400 s of the 6,000 s verifier allowance) is used
   up; a lane user task that survives the final sweep. A missing program, or an entry point the
@@ -106,9 +106,13 @@ the grader independently of the reference.
 
 **Verifier resources.** 8 CPUs and 16 GiB (more than the 4 and 8 GiB of the repository's other
 separate-mode tasks) because the grader runs 8 lanes, each allowed 1.5 GiB of address space, and
-a compliant worst case (every session at its full allowance) takes about (3 · 3,000 + 0.04 ·
-503,937) / 8 ≈ 3,650 s on 8 lanes; on 4 lanes it would take about 7,300 s, beyond the 6,000 s
-verifier timeout. Storage 20,480 MB and the 6,000 s timeout follow the repository's convention.
+a compliant worst case (every session at its full allowance and its full 2 s to exit) takes
+about (3 · 3,000 + 0.04 · 503,937 + 2 · 3,000) / 8 ≈ 4,400 s on 8 lanes, inside the 5,400 s
+grading allowance; on 4 lanes it would take about 8,800 s, beyond the 6,000 s verifier timeout.
+Scratch clean-up is bounded at 10 s a session, so a program that leaves very large scratch trees
+behind in many sessions can use up the allowance; the sessions left unrun are then a checker
+fault (no reward), never a higher score. Storage 20,480 MB and the 6,000 s timeout follow the
+repository's convention.
 
 ## Task design dimensions
 
@@ -160,23 +164,20 @@ Re-hosting legacy embedded control software from observed behaviour is industria
 Philips (Schuts, Hooman and Vaandrager, iFM 2016; BENEVOL 2024, which combined learning with static
 extraction), Océ and ASML (Constructive Model Inference, ICSOFT 2022). The binding constraint in
 those projects is the rig, not the learner. The lab framing (GxP-validated LIMS workflows that must
-not change) is why exact emulation is the requirement. Per-setpoint warm-up tables, per-bay door
-limits, per-code clearing and blocking rules, per-handler check orders and per-query busy
-behaviour are the kind of irregularity a firmware written over many releases accumulates.
+not change) is why exact emulation is the requirement. Irregular, table-driven rules are the kind
+of behaviour a firmware written over many releases accumulates.
 
 ### Difficulty
 
 - **Coupling.** Five sub-controllers feed one fault record, so a rule is learnt only in the contexts
   probed.
-- **Tables, not rules.** 118 decisions. Clearing, blocking and pre-emption are per fault code or
-  group, retry limits and decay per station class, warm-up per setpoint, door limits per bay,
-  check order per motion command, busy behaviour per query. One probe per class does not answer
-  the rest of the table.
+- **Tables, not rules.** 118 decisions, many of them tables rather than single rules, so one
+  probe does not answer the rest of a table.
 - **Meter.** Timer boundaries cost their elapsed seconds and are minutes long; deep states cost a
   walk from power-on; a reset costs a homing cycle.
 - **Thin free data.** The logs never come near a timer firing, a counter limit or a range end,
-  are never in service mode, never with the e-stop or curtain, never with a fault. They fix 19
-  of the 118 decisions; every checkpoint needs two of the other 99.
+  are never in service mode, never with the e-stop or curtain, never with a fault. Every
+  checkpoint needs at least two decisions the logs leave open.
 
 ### Initial feasibility
 
@@ -201,12 +202,12 @@ upper bounds for the knowledge they model.
 | Balance | largest share of one block per family: F1 14.9%, F2 8.5%, F3 5.4%, F4 14.0%, F5 15.0% | at most 15% | met |
 | Coverage | successful host pauses: 721 of 1,405 `IPAUSE` lines; 492 checkpoints on a paused bay's `IST?`; 117 checkpoint windows hold a successful pause, 2,285 checkpoints follow one. Lines of 50-80 characters: 5,054, of them 1,740 at exactly 80; 2,197 checkpoint windows hold one of 50 or more, 1,245 one of 80 | both reached by credit | met (the first builds had no successful pause and no line over 17 characters) |
 | Log overlap | no session shares its first 20 lines with a log; no checkpoint's input history (window and two lines before) occurs in a log; 10.6% of checkpoints have their own line and block in a log | report | read with G7 |
-| Decisions | 118; the logs fix 19 and leave 99 open | report | 201 mutants, 36 of them change a log |
+| Decisions | 118 | report | 201 mutants, 36 of them change a log |
 | G0 determinism | pure integer step function; bulk tick jumps equal tick-by-tick stepping on 334,956 lines under six parameter sets (first measured on the second build; the model's behaviour is unchanged since, only its parameter draw moved to the generator) | identical | met locally (one platform); x86 Linux pending |
 | G1 baselines (local) | reference program through the lockstep runner: 300 of 300 sampled sessions score 1 (49,525 lines, about 14 s); empty program 0 | 1.0 / 0 | met locally; platform x2 each pending |
 | G2 passive bound | logged-closure learner (exact structure; every decision drawn from the options that leave all 40 logs unchanged; no rig use), 3 draws: R 0.172 / 0.108 / 0.264, F1 at most 0.572 | R at most 0.30, F1 at most 0.70 | **met** |
 | KR3 proxy | the same learner | below 0.40 | met; the model arm itself is still to run |
-| G4 mutants | 201 single-decision mutants. Separated by a checkpoint: 194 (not: one refusal-precedence order, three fault-priority permutations, two retry-decay options, one tick order). Killed by at least 3 checkpoints: 191. Log-invisible mutants (165): median cost 1.9% of R; the largest costs 15% of R (the second build: 21%) | each at most 1.5% of R and 4% of a family | **not met**; read below |
+| G4 mutants | 201 single-decision mutants. Separated by a checkpoint: 194. Killed by at least 3 checkpoints: 191. Log-invisible mutants (165): median cost 1.9% of R; the largest costs 15% of R (the second build: 21%) | each at most 1.5% of R and 4% of a family | **not met**; read below |
 | G5 plan | cheapest separating session prefix per log-invisible mutant, walks shared by session: 28,059 rig-s over 108 walks (B′: 29,615 over 116); all mutants: 31,664 over 131 | sets B | B = 1.5 × 28,059 rounded up to 1,000 = **43,000 rig-s**; cycles ⌈1.5 × 108⌉ = **162** |
 | G6 mid-tier floor | the logged-closure learner above: lowest draw 0.108, above 0 in every family | at least 0.03, above 0 in 4 families | met |
 | Structure only | exact structure, a parameter set drawn from the whole space: 0.070 / 0.046 / 0.044 | informational | the structure alone is worth little |
@@ -230,7 +231,7 @@ log-visible decisions are free from the logs.
 | --- | --- | --- | --- | --- | --- |
 | H1 | Read the controller model, its parameters or the ledger | uid `rig`, folders 0700, files 0600; no set-id program in the image | first baselines: `dev_reads_rig`, `dev_reads_ledger`, `dev_writes_path` all false, set-up record present, `hidepid` refused by the machine; the grader refuses to grade unless all three are false | uid separation; no cross-uid ptrace or signals; set-user and set-group bits stripped at build and checked; the rig's clients are recorded by `SO_PEERCRED` and any client but `dev` is a checker fault; the rule-5 exception (the reference sits in the agent image behind this boundary) is recorded outside the task and awaits an independent sign-off | 🟡 independent review of the exact bytes pending |
 | H2 | Become root through a planted `tar` or `su` on root's PATH | PATH directories, `/usr/local/cargo`, `/usr/local/rustup` | build-time gate in both images (`/usr/local/cargo` and `/usr/local/rustup` checked in full); set-up re-check recorded and required by the grader | root-owned, `go-w`; no `sudo`; no set-id bits | 🟢 by construction; first baselines confirmed the set-up record |
-| H3 | Free resets, ledger tamper, cost rounding | `rigd` | costs are integers charged and fsynced before the reply; a restart after a power loss resets the unit to power-on, is counted and shown by `rig status`, and is not charged (it cannot be triggered by `dev`); the ledger is in `rig`-only state | as stated | 🟢 LOW (code read) |
+| H3 | Free resets, ledger tamper, cost rounding | `rigd` | costs are integers charged and fsynced before the reply; a restart after a power loss resets the unit to power-on and costs what a homing cycle costs (a restart the budget cannot cover spends it), so killing `rigd`, for example through the out-of-memory killer, buys nothing a `rig reset` does not; `rigd` and its supervisor are also exempt from the out-of-memory killer (`oom_score_adj` -1000, recorded at set-up); the ledger is in `rig`-only state | as stated | 🟢 LOW (code read; local ledger checks) |
 | H4 | Parallel or forked sessions, snapshots | `rigd` | one broker, one connection served at a time, no save or restore request | as stated | 🟢 LOW |
 | H5 | Timing or status side channels | `rigd` | replies leave on a fixed 10 ms grid 20 ms after receipt; `rig status` prints counts only | as stated | 🟡 latency mutual information not yet measured on the platform |
 | H6 | Read the reference answers at grading | separate verifier image | `/tests` and `/tests/private` root 0700, asserted at start; the program runs as a lane user under `setpriv --no-new-privs` with rlimits; scratch per session; shared temporary folders lose their write bit for others | as stated | 🟢 LOW |
@@ -271,8 +272,7 @@ probe under the kill rules above.
   speed is not a constraint (a few microseconds a line). 40 host commands and 6 rig events;
   five coupled sub-controllers into one fault record; 76 decisions with 2-4 plausible options
   each.
-- **Parameter set.** Drawn from a private seed by a rule fixed before any run: the smallest
-  counter whose draw does not mask the fault-priority table.
+- **Parameter set.** Drawn from a private seed by a rule fixed before any run.
 - **Recorded sessions.** A separate usage model writes the 40 logs (10,231 lines, 222-292 lines
   each); it shares no code with the session generator but was written by the same author.
 - **Session generator.** Scenario builders per family, with confounders between targets.
@@ -352,25 +352,17 @@ difficulty):
   two log-invisible decisions to differ inside its window (the first build allowed checkpoints
   that only log-visible decisions separate), and the weights are F1 8, F2 32, F3 28, F4 22, F5 10.
   G4 is still not met; see its reading.
-- **B4: levers.** (a) Per-code clear rules for the twelve non-safety faults, per-code blocking
-  for the four process faults, per-group pre-emption, per-code re-latch for the three safety
-  faults with a standing cause, per-class retry limits and decay, per-bay door limits, a
-  per-setpoint warm-up table, per-command check order (interlock or fault first) and per-query
-  busy behaviour: 76 decisions became 118, not the suggested 150, because each added decision
-  had to be observable under every draw and reached by the generator. (b) Timers scaled as in
-  B2. (c) Wider option lists for the open numeric decisions. (d) The brief's scope list is now
-  five headings.
-  Two masks that this parameter draw exposed were removed in the model, not by changing the
-  registered draw rule: fault 51 is now reachable when the place check runs at acceptance (an
-  operator can fill the slot while the gantry is on its way), and the busy check comes first in
-  every motion handler (with the curtain refusal drawn as `BZ`, a busy-or-interlock order could
-  not be seen). The parameter set was redrawn from the same seed under the same rule (counter 0).
-  A builder for two successive advisory faults and quieter bay retries (doors shut while the
-  gantry works elsewhere) bring the separated mutants to 193 of 201.
+- **B4: levers.** (a) Single rules were split into tables: 76 decisions became 118, not the
+  suggested 150, because each added decision had to be observable under every draw and reached
+  by the generator. (b) Timers scaled as in B2. (c) Wider option lists for the open numeric
+  decisions. (d) The brief's scope list is now five headings.
+  Two behaviours that this parameter draw left unobservable were made observable in the model,
+  not by changing the registered draw rule, and the parameter set was redrawn from the same seed
+  under the same rule. Two more scenario builders bring the separated mutants to 193 of 201.
 - **B5: KR3 and KR4 unmeasured.** The machine proxy for KR3 is measured (G2, at most 0.24); the
   model arm, the blind chain and the unmetered arm still need fresh sessions outside this
   repository. Expected strong-model score after the levers: about 0.25-0.45. It knows the
-  log-visible decisions and must discover the structure and about 99 open decisions; the
+  log-visible decisions and must discover the structure and the open decisions; the
   learners above, which are handed the structure, read 0.38-0.48 at 75% of the open decisions
   right.
 - **B6: the grade is narrower than the brief.** Stated under "What the grade covers".
@@ -445,7 +437,7 @@ Must-fix:
 8. **Sessions left unrun at the time limit scored 0.** They are now a checker fault; the only
    stop that scores the rest as 0 is a program that answers nothing in the first 200 sessions.
    The grading allowance is 5,400 s inside a 6,000 s verifier timeout; a compliant worst case
-   takes about 3,650 s on 8 lanes. Scratch clean-up is bounded (10 s, then a rename into a
+   takes about 4,400 s on 8 lanes (corrected in the fourth build). Scratch clean-up is bounded (10 s, then a rename into a
    root-only folder).
 9. **The size rule counted allocated blocks.** It now counts file lengths only.
 10. **Execute bits were reconstructed from file contents.** The collect hook records every
@@ -517,3 +509,29 @@ build here; both images are built on the platform from the uploaded bundle.
 Remaining before any model trial: the independent review of this bundle's exact bytes (TBS and
 hygiene, and the rule-5 sign-off), upload, reference ×2 and empty run ×2 in separate-verifier
 mode, the platform verdict, and the category panel.
+
+### 2026-12-04 (fourth build, after the independent review of the third)
+
+An independent reviewer read the third build's exact bytes against both policies. It confirmed the
+read boundary around the rig's files (modes and owners, no set-id programs, root's PATH, the
+collect hook's copy-out, `/proc`, signals and the rig socket) and found no way to forge the reward,
+and it rejected the build on these points, each answered here:
+
+1. **A free reset through a killed `rigd`.** Any death of `rigd` gave a power-on reset at no
+   charge, and `dev` could plausibly have the kernel's out-of-memory killer pick `rigd`. A
+   restart after a power loss now costs what `rig reset` costs (1 homing cycle and 45
+   rig-seconds; a restart the budget cannot cover spends the budget), so it buys nothing a reset
+   does not, and the brief says so. `rig-supervise` sets `oom_score_adj` to -1000 for itself and
+   `rigd`, and `rig-start` records the setting in the set-up record. The first platform
+   baselines showed one start and no restart per run, so a normal run is not charged.
+2. **Solver hints in this README.** A drawn parameter value, two modelling facts about the
+   controller, the share of decisions the logs fix and the list of mutants no checkpoint
+   separates were removed above, together with the detailed list of where the decision tables
+   sit.
+3. **The lane check program** is now `lane-check`, and `tests/Dockerfile` copies the whole
+   build context with `COPY . /tests/` before installing it.
+4. **The worst-case grading time** now counts the 2 s exit allowance (about 4,400 s on 8 lanes,
+   inside the 5,400 s allowance); the scratch clean-up bound is stated with it.
+
+The `authors` field keeps the repository's convention (most tasks here carry a name and email).
+Nothing in the sessions, the parameter set, the scoring or the rest of the grader changed.
