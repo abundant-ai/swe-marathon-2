@@ -43,7 +43,7 @@ workdir = "/app"
 environment_mode = "separate"
 user = "root"
 timeout_sec = 21600
-network_mode = "none"
+network_mode = "no-network"
 
 [verifier.environment]
 network_mode = "allowlist"
