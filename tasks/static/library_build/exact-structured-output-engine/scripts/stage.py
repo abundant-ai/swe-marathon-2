@@ -1,7 +1,9 @@
 """Stage the private parts of the bundle from tests/private (neither is committed):
 
 - solution/engine/: the reference engine as an engine tree (build.sh, bin/ssm, ssm/);
-- tests/private/shipped/: a copy of environment/app/engine-current, which the recording runs.
+- tests/private/shipped/: a copy of environment/app/engine-current, which the recording runs;
+- tests/private/indep.py: a copy of checks/brute.py, the independent validator the recording's witness
+  checks use.
 
 usage: python3 -I scripts/stage.py
 """
@@ -66,7 +68,10 @@ def main():
         shipped,
         ignore=ignore,
     )
-    print("staged", eng, "and", shipped)
+    shutil.copyfile(
+        os.path.join(TASK, "checks", "brute.py"), os.path.join(PRIVATE, "indep.py")
+    )
+    print("staged", eng, "and", shipped, "and indep.py")
 
 
 if __name__ == "__main__":

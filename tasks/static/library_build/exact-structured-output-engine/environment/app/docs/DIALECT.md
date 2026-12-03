@@ -141,7 +141,9 @@ not name are ignored.
 - Otherwise `unsat` when no document of the output language (LEXICAL.md) is valid under it. That takes
   the output language's limits into account: `{"type": "number", "minimum": 1000000000000}` is unsat,
   because no number with at most 12 integer digits reaches it, and so is
-  `{"type": "number", "multipleOf": 0.000000001, "exclusiveMinimum": 0, "exclusiveMaximum": 0.00000001}`.
+  `{"type": "number", "multipleOf": 0.000000007, "minimum": 0.00000001, "maximum": 0.00000006}`
+  (numbers have at most 8 fraction digits, so the window holds only 0.00000001 to 0.00000006, and none of
+  them is a multiple of 0.000000007).
 - Otherwise `ok`.
 
 ## Sizes

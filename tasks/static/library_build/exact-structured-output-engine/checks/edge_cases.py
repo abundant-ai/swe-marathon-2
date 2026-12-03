@@ -135,33 +135,33 @@ EX = [
     ),
     (
         "A window with one value",
-        '{"type": "number", "exclusiveMinimum": 0.13, "exclusiveMaximum": 0.15, "multipleOf": 0.07}',
+        '{"type": "number", "exclusiveMinimum": 0.41, "exclusiveMaximum": 0.43, "multipleOf": 0.06}',
         "compact",
-        b"0.1",
+        b"0.4",
         [
             (
-                b"4",
+                b"2",
                 True,
-                "0.14 is the only number in the window that is a multiple of 0.07",
+                "0.42 is the only number in the window that is a multiple of 0.06",
             ),
             (
-                b"3",
+                b"1",
                 False,
-                "0.13 and every 0.13... are at or below the minimum, or not multiples",
+                "0.41 and every 0.41... are at or below the minimum, or not multiples",
             ),
-            (b"5", False, "0.15 and above are outside the window"),
+            (b"3", False, "0.43 and above are outside the window"),
         ],
     ),
     (
         "Trailing zeros keep the value",
-        '{"type": "number", "exclusiveMinimum": 0.13, '
-        '"exclusiveMaximum": 0.15, "multipleOf": 0.07}',
+        '{"type": "number", "exclusiveMinimum": 0.41, '
+        '"exclusiveMaximum": 0.43, "multipleOf": 0.06}',
         "compact",
-        b"0.14",
+        b"0.42",
         [
-            (b"0", True, "0.140 is the value 0.14"),
-            (b"1", False, "0.141 is not a multiple of 0.07"),
-            (None, True, "0.14 is valid"),
+            (b"0", True, "0.420 is the value 0.42"),
+            (b"1", False, "0.421 is not a multiple of 0.06"),
+            (None, True, "0.42 is valid"),
         ],
     ),
     (
@@ -358,14 +358,14 @@ EX = [
     ),
     (
         "Patterns and lengths together",
-        '{"allOf": [{"pattern": "^[ab]*$"}, {"pattern": "ab"}, {"minLength": 3},'
+        '{"allOf": [{"pattern": "^[xy]*$"}, {"pattern": "yx"}, {"minLength": 3},'
         ' {"maxLength": 3}]}',
         "compact",
-        b'"b',
+        b'"x',
         [
-            (b"b", False, "neither bba nor bbb has ab"),
-            (b'ab"', True, "bab"),
-            (b'"', False, "b is too short"),
+            (b"x", False, "neither xxx nor xxy has yx"),
+            (b'yx"', True, "xyx"),
+            (b'"', False, "x is too short"),
         ],
     ),
     (

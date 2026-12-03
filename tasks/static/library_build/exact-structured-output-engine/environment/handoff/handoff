@@ -1,117 +1,199 @@
 #!/usr/bin/python3 -I
 """Prepare /app/engine to be copied to the build machine, as root, once the session has ended.
 
-1. Stop every process of the session user, so nothing changes the tree while it is copied.
+1. Stop every process of the session user, so nothing changes the tree while it is copied. If some
+   still run after that, the tree is not handed over.
 2. Keep only what a source tree holds: regular files and folders. Links, pipes, sockets and devices
-   are removed, as are Rust `target/` and Python `__pycache__` folders (the build machine rebuilds
-   with build.sh), names that are not UTF-8, and entries nested more than 32 folders deep.
-3. A tree of more than 50,000 files or 1 GiB is not handed over: it is emptied.
-4. Write the manifest of the files handed over (path -> [size, sha256]) to OUT/manifest.json, so
-   the build machine can tell a complete copy from a damaged one.
+   are removed, as are Cargo build folders (a `target/` folder holding Cargo's CACHEDIR.TAG or
+   .rustc_info.json) and Python `__pycache__` folders (the build machine rebuilds with build.sh), names
+   that are not UTF-8, and entries nested more than 32 folders deep. Every removed path is recorded.
+3. A tree of more than 50,000 files or 1 GiB is not handed over.
+4. Write the manifest of what is handed over to OUT/manifest.json: each file's size, SHA-256 and
+   execute bit, the folders, and a record of what was removed and why, so the build machine can tell a
+   complete copy from a damaged one and restore the execute bits.
+
+A tree that is not handed over is set aside and an empty /app/engine left in its place. The whole hook
+ends within its own time limit; past it, the tree is not handed over.
 """
 
 import hashlib
 import json
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import time
 
 TREE = "/app/engine"
+ASIDE = "/app/.engine-not-handed-over"
 OUT = "/var/lib/ssm-handoff/out"
 USER = "dev"
-DROP_DIRS = {"target", "__pycache__"}
+CARGO_MARKS = (b"CACHEDIR.TAG", b".rustc_info.json")
 MAX_FILES = 50000
 MAX_BYTES = 1 << 30
 MAX_DEPTH = 32
+MAX_RECORDED = 200
+TIME_LIMIT_S = 480
+
+
+class OutOfTime(Exception):
+    pass
+
+
+def alarm(_sig, _frame):
+    raise OutOfTime()
+
+
+def user_processes():
+    r = subprocess.run(["/usr/bin/pgrep", "-u", USER], capture_output=True, text=True)
+    return r.stdout.split()
 
 
 def stop_user():
-    for _ in range(20):
-        r = subprocess.run(["/usr/bin/pkill", "-KILL", "-u", USER], capture_output=True)
-        if r.returncode == 1:
-            return
+    """True when no process of the session user is left."""
+    for _ in range(40):
+        subprocess.run(["/usr/bin/pkill", "-KILL", "-u", USER], capture_output=True)
         time.sleep(0.25)
+        if not user_processes():
+            return True
+    return not user_processes()
 
 
 def remove(path):
-    st = os.lstat(path)
-    if stat.S_ISDIR(st.st_mode):
-        shutil.rmtree(path, ignore_errors=True)
+    """Remove a file or a whole folder; links inside are removed, never followed."""
+    if stat.S_ISDIR(os.lstat(path).st_mode):
+        shutil.rmtree(path)
     else:
         os.unlink(path)
 
 
+def is_cargo_target(path):
+    return any(os.path.lexists(os.path.join(path, m)) for m in CARGO_MARKS)
+
+
 def clean():
-    removed = 0
-    files = {}
+    """Walk the tree once: drop what a source tree does not hold, list the rest."""
+    files, dirs, removed = {}, [], []
     total = 0
-    stack = [(TREE, 0)]
+    stack = [(os.fsencode(TREE), 0)]
     while stack:
         d, depth = stack.pop()
         try:
-            names = os.listdir(os.fsencode(d))
+            names = sorted(os.listdir(d))
         except OSError:
             continue
         for raw in names:
-            p = os.path.join(os.fsencode(d), raw)
+            p = os.path.join(d, raw)
+            rel = os.path.relpath(p, os.fsencode(TREE)).decode(
+                "utf-8", "backslashreplace"
+            )
             try:
-                name = raw.decode("utf-8")
+                raw.decode("utf-8")
             except UnicodeDecodeError:
                 remove(p)
-                removed += 1
+                removed.append([rel, "name is not UTF-8"])
                 continue
-            path = os.path.join(d, name)
-            st = os.lstat(path)
+            st = os.lstat(p)
             if stat.S_ISDIR(st.st_mode):
-                if name in DROP_DIRS or depth + 1 > MAX_DEPTH:
-                    remove(path)
-                    removed += 1
+                if raw == b"__pycache__":
+                    why = "Python cache"
+                elif raw == b"target" and is_cargo_target(p):
+                    why = "Cargo build folder"
+                elif depth + 1 > MAX_DEPTH:
+                    why = "nested too deep"
                 else:
-                    stack.append((path, depth + 1))
+                    dirs.append(rel)
+                    stack.append((p, depth + 1))
+                    continue
+                remove(p)
+                removed.append([rel, why])
             elif stat.S_ISREG(st.st_mode):
-                files[os.path.relpath(path, TREE)] = st.st_size
+                files[rel] = st.st_size
                 total += st.st_size
             else:
-                remove(path)
-                removed += 1
-    return files, total, removed
+                remove(p)
+                removed.append([rel, "not a regular file or folder"])
+    return files, sorted(dirs), total, removed
 
 
 def digest(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
+    """(sha256, executable) of a regular file, read without following links or blocking on pipes; None
+    when the path is no longer a regular file."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        h = hashlib.sha256()
+        while True:
+            chunk = os.read(fd, 1 << 20)
+            if not chunk:
+                break
             h.update(chunk)
-    return h.hexdigest()
+        return h.hexdigest(), 1 if st.st_mode & 0o111 else 0, st.st_size
+    finally:
+        os.close(fd)
+
+
+def set_aside():
+    """Move the tree out of the way and leave an empty /app/engine (both on the same file system)."""
+    if os.path.lexists(ASIDE):
+        remove(ASIDE)
+    if os.path.lexists(TREE):
+        os.rename(TREE, ASIDE)
+    os.mkdir(TREE, 0o755)
+
+
+def write(manifest):
+    tmp = os.path.join(OUT, "manifest.json.tmp")
+    with open(tmp, "w") as f:
+        json.dump(manifest, f)
+    os.replace(tmp, os.path.join(OUT, "manifest.json"))
 
 
 def main():
     os.makedirs(OUT, exist_ok=True)
     os.chmod(os.path.dirname(OUT), 0o755)
     os.chmod(OUT, 0o755)
-    stop_user()
+    signal.signal(signal.SIGALRM, alarm)
+    signal.alarm(TIME_LIMIT_S)
     record = {"tree": TREE}
-    if not os.path.isdir(TREE) or os.path.islink(TREE):
-        record["state"] = "no folder"
-        files = {}
-    else:
-        files, total, removed = clean()
-        record["removed"] = removed
-        if len(files) > MAX_FILES or total > MAX_BYTES:
-            record["state"] = "over the size limits: emptied"
-            for name in os.listdir(TREE):
-                remove(os.path.join(TREE, name))
-            files = {}
+    files, dirs = {}, []
+    try:
+        if not stop_user():
+            record["state"] = "processes of the session user could not be stopped"
+        elif not os.path.isdir(TREE) or os.path.islink(TREE):
+            record["state"] = "no folder"
         else:
-            record["state"] = "handed over"
-    manifest = {"files": {rel: [size, digest(os.path.join(TREE, rel))] for rel, size in sorted(files.items())},
-                "record": record}
-    tmp = os.path.join(OUT, "manifest.json.tmp")
-    with open(tmp, "w") as f:
-        json.dump(manifest, f)
-    os.replace(tmp, os.path.join(OUT, "manifest.json"))
+            listed, dirs, total, removed = clean()
+            record["removed"] = len(removed)
+            record["removed_paths"] = removed[:MAX_RECORDED]
+            if len(listed) > MAX_FILES or total > MAX_BYTES:
+                record["state"] = "over the size limits"
+            else:
+                for rel in sorted(listed):
+                    d = digest(os.path.join(TREE, rel))
+                    if d is None:
+                        remove(os.path.join(TREE, rel))
+                        record["removed"] += 1
+                        record["removed_paths"].append(
+                            [rel, "changed while handed over"]
+                        )
+                        continue
+                    files[rel] = [d[2], d[0], d[1]]
+                record["state"] = "handed over"
+    except OutOfTime:
+        record["state"] = "the hand-off ran out of time"
+    signal.alarm(0)
+    if record["state"] != "handed over":
+        files, dirs = {}, []
+        if record["state"] != "no folder":
+            set_aside()
+    write({"files": files, "dirs": dirs, "record": record})
 
 
 if __name__ == "__main__":

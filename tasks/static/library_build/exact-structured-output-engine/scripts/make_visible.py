@@ -1,11 +1,13 @@
 """Write environment/app/customers/*.json and environment/app/traces/*.json with the reference engine.
 
 usage: python3 -I scripts/make_visible.py PUBLIC_VOCAB_DIR
+       python3 -I scripts/make_visible.py --thin     (apply the id-list rule to the existing traces)
 
 Every customer schema gets two canonical traces (a whole valid response, split greedily into tokens) on a
 public vocabulary; ten more get a trace in a ws:k mode, ten a boundary trace, ten a rollback trace. A trace
-records every mask's SHA-256 and popcount, with the allowed ids (or the refused ones) when there are at
-most 2,000 of them. The seed here is fixed and public; nothing of the graded sessions is used.
+records every mask's SHA-256 and popcount; every fourth mask (the first included) also lists the allowed
+ids (or the refused ones) when there are at most 2,000 of them. The seed here is fixed and public;
+nothing of the graded sessions is used.
 """
 
 import json
@@ -17,16 +19,37 @@ TASK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(TASK, "tests", "private"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import gen
-import record
-from customers import CUSTOMERS
-from ssm import engine as ref
-
 OUT = os.path.join(TASK, "environment", "app")
 LIST_MAX = 2000
+LIST_EVERY = 4
+
+
+def thin(steps):
+    """Keep the id lists on every LIST_EVERY-th mask only."""
+    n = 0
+    for st in steps:
+        if "mask" in st:
+            if n % LIST_EVERY:
+                st["mask"].pop("ids", None)
+                st["mask"].pop("refused", None)
+            n += 1
+    return steps
+
+
+def thin_existing():
+    d = os.path.join(OUT, "traces")
+    for name in sorted(os.listdir(d)):
+        p = os.path.join(d, name)
+        with open(p) as f:
+            t = json.load(f)
+        thin(t["steps"])
+        with open(p, "w") as f:
+            json.dump(t, f, separators=(",", ":"))
 
 
 def pretty(v, ind=0):
+    import gen
+
     pad = "  " * (ind + 1)
     if isinstance(v, dict) and v:
         items = [
@@ -46,6 +69,8 @@ def pretty(v, ind=0):
 
 
 def mask_entry(m, v):
+    import record
+
     d, pc = record.digest(m, v.nbytes)
     e = {"sha256": d, "allowed": pc}
     if pc <= LIST_MAX:
@@ -57,6 +82,8 @@ def mask_entry(m, v):
 
 
 def trace(eng, v, rec, kind, canon, r):
+    import record
+
     eng.reset()
     steps = []
 
@@ -105,6 +132,13 @@ def trace(eng, v, rec, kind, canon, r):
 
 
 def main():
+    if sys.argv[1:] == ["--thin"]:
+        thin_existing()
+        return
+    import record
+    from customers import CUSTOMERS
+    from ssm import engine as ref
+
     pub = sys.argv[1]
     names = ["qwen3", "o200k", "tekken"]
     vocabs = {n: ref.Vocab(os.path.join(pub, n + ".vocab")) for n in names}
@@ -171,7 +205,7 @@ def main():
             while doc is None:
                 doc = sampler.sample()
             canon = record.greedy_tokens(doc, recs[vn].index, recs[vn].maxlen)
-            steps = trace(eng, v, recs[vn], k, canon, random.Random(r.random()))
+            steps = thin(trace(eng, v, recs[vn], k, canon, random.Random(r.random())))
             with open(os.path.join(OUT, "traces", f"{name}-{j}.json"), "w") as f:
                 json.dump(
                     {

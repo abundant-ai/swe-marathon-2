@@ -5,8 +5,8 @@ usage: check_traces [--engine /app/engine/bin/ssm] [--app /app] [TRACE.json ...]
 
 Each trace (/app/traces) names a customer schema (/app/customers), a vocabulary (/app/vocab), a whitespace
 mode, and a series of requests with the answers an exact engine gives: the compile answer, then for every
-mask its SHA-256 (over the raw mask bytes), the number of tokens allowed and, when there are few, the
-allowed or refused ids, and the `accepting` answer. Every trace runs in a fresh engine
+mask its SHA-256 (over the raw mask bytes), the number of tokens allowed and, on some steps when there
+are few, the allowed or refused ids, and the `accepting` answer. Every trace runs in a fresh engine
 process. For the first difference in a trace, the tokens that differ are listed when the trace has them.
 """
 

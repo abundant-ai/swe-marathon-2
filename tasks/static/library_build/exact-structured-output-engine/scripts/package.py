@@ -29,6 +29,7 @@ NEED = [
     "tests/private/secret",
     "tests/private/gen.py",
     "tests/private/record.py",
+    "tests/private/indep.py",
     "tests/private/ssm/engine.py",
     "tests/private/shipped/bin/ssm",
     "solution/engine/build.sh",

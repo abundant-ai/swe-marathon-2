@@ -3,12 +3,12 @@
 ## Build
 
 `/app/engine` is the engine's source tree. Our build machine receives it as it stands at hand-over, as
-regular files and folders (the copy holds no links, pipes or other special files, and no Rust `target/` or
-Python `__pycache__` folders), and runs `./build.sh` from inside it, as an unprivileged user, with no
-network, for at most 15 minutes. The build must leave the executable `bin/ssm` in the tree. After the build
-the tree is read-only. The build machine has the same Rust toolchain, C++ compiler and Python as `/app`'s
-machine, and no crates, packages or libraries beyond them. The tree must stay under 50,000 files and
-1 GiB.
+regular files and folders, with their execute bits (the copy holds no links, pipes or other special
+files, and no Cargo build folders or Python `__pycache__` folders), and runs `./build.sh` from inside it,
+as an unprivileged user, with no network, for at most 15 minutes. The build must leave the executable
+`bin/ssm` in the tree. After the build the tree is read-only. The build machine has the same Rust
+toolchain, C++ compiler and Python as `/app`'s machine, and no crates, packages or libraries beyond them.
+The tree must stay under 50,000 files and 1 GiB.
 
 ## Serving
 

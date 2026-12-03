@@ -12,9 +12,9 @@ The engine we run today is in `/app/engine-current`. Customers' complaints about
 
 ## What to build
 
-Build the new engine in `/app/engine`, in Rust, C++ or Python, with the standard library only. The
-machine has no network and no crates, packages, regular-expression engines or JSON Schema libraries beyond
-what is installed; the build machine has exactly the same. `/app/docs` is the specification:
+Build the new engine in `/app/engine`, in Rust, C++ or Python. The machine has no network, and nothing
+is installed beyond the three toolchains and their standard libraries: no crates, packages or JSON Schema
+libraries. The build machine has exactly the same. `/app/docs` is the specification:
 
 - `DIALECT.md`: the schemas we accept, what every keyword means, and which schemas the engine must
   report as `unsupported` (out of our dialect) or `unsat` (satisfiable by no document).
@@ -48,9 +48,9 @@ The requirements, in short:
 - `/app/tickets`: twelve customer tickets, each with the schema and the response or token involved.
 - `/app/customers`: thirty schemas from our customers' products.
 - `/app/traces`: recorded sessions on those schemas: for each step, the request, and the answer an exact
-  engine gives (each mask as a SHA-256 digest with its token count, and the allowed or refused token ids
-  when there are few). `/app/tools/check_traces` replays them against an engine and shows where it
-  differs.
+  engine gives (each mask as a SHA-256 digest with its token count; on some steps also the allowed or
+  refused token ids, when there are few). `/app/tools/check_traces` replays them against an engine and
+  shows where it differs.
 - `/app/vocab`, `/app/docs`, `/app/bin/calibrate`.
 
 ## How it goes live

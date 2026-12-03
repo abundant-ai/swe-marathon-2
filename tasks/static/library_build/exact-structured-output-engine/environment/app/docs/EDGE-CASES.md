@@ -92,19 +92,19 @@ Schema `{"type": "number", "multipleOf": 0.1}`, mode `compact`, response so far:
 
 ## E13. A window with one value
 
-Schema `{"type": "number", "exclusiveMinimum": 0.13, "exclusiveMaximum": 0.15, "multipleOf": 0.07}`, mode `compact`, response so far: `0.1`
+Schema `{"type": "number", "exclusiveMinimum": 0.41, "exclusiveMaximum": 0.43, "multipleOf": 0.06}`, mode `compact`, response so far: `0.4`
 
-- `4`: allowed. 0.14 is the only number in the window that is a multiple of 0.07.
-- `3`: refused. 0.13 and every 0.13... are at or below the minimum, or not multiples.
-- `5`: refused. 0.15 and above are outside the window.
+- `2`: allowed. 0.42 is the only number in the window that is a multiple of 0.06.
+- `1`: refused. 0.41 and every 0.41... are at or below the minimum, or not multiples.
+- `3`: refused. 0.43 and above are outside the window.
 
 ## E14. Trailing zeros keep the value
 
-Schema `{"type": "number", "exclusiveMinimum": 0.13, "exclusiveMaximum": 0.15, "multipleOf": 0.07}`, mode `compact`, response so far: `0.14`
+Schema `{"type": "number", "exclusiveMinimum": 0.41, "exclusiveMaximum": 0.43, "multipleOf": 0.06}`, mode `compact`, response so far: `0.42`
 
-- `0`: allowed. 0.140 is the value 0.14.
-- `1`: refused. 0.141 is not a multiple of 0.07.
-- eos: allowed. 0.14 is valid.
+- `0`: allowed. 0.420 is the value 0.42.
+- `1`: refused. 0.421 is not a multiple of 0.06.
+- eos: allowed. 0.42 is valid.
 
 ## E15. Enums compare values
 
@@ -245,11 +245,11 @@ Schema `{"type": "string", "pattern": "^a+$"}`, mode `compact`, response so far:
 
 ## E34. Patterns and lengths together
 
-Schema `{"allOf": [{"pattern": "^[ab]*$"}, {"pattern": "ab"}, {"minLength": 3}, {"maxLength": 3}]}`, mode `compact`, response so far: `"b`
+Schema `{"allOf": [{"pattern": "^[xy]*$"}, {"pattern": "yx"}, {"minLength": 3}, {"maxLength": 3}]}`, mode `compact`, response so far: `"x`
 
-- `b`: refused. Neither bba nor bbb has ab.
-- `ab"`: allowed. Bab.
-- `"`: refused. B is too short.
+- `x`: refused. Neither xxx nor xxy has yx.
+- `yx"`: allowed. Xyx.
+- `"`: refused. X is too short.
 
 ## E35. Calendar dates
 

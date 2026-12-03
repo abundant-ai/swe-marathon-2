@@ -29,18 +29,27 @@ RUN mkdir /out \
 
 # Root runs programs by name from its PATH when the session ends (the hand-off, and the copy of
 # /app/engine), so no directory on that PATH, nothing in one and none of their parents may be writable by
-# another user: the Rust image leaves /usr/local/cargo, its bin directory and the `rustup` program its
-# entries link to writable by everyone, and they are closed here and checked. The user builds with its
-# own CARGO_HOME.
+# another user: the Rust image leaves /usr/local/cargo and /usr/local/rustup writable by everyone, and
+# they are closed here and checked, exactly as on the build machine. The user builds with its own
+# CARGO_HOME; a small Rust crate, a C++ file and a Python line are built and run as `dev`, offline, so the
+# toolchains are known to work for an unprivileged user with the toolchain folders closed.
 FROM ${RUST_IMAGE}
 RUN apt-get -o Acquire::Retries=5 update \
-    && apt-get -o Acquire::Retries=5 install -y --no-install-recommends python3 g++ procps \
+    && apt-get -o Acquire::Retries=5 install -y --no-install-recommends python3 g++ procps util-linux \
     && rm -rf /var/lib/apt/lists/*
 ENV CARGO_HOME=/home/dev/.cargo CARGO_NET_OFFLINE=true LANG=C.UTF-8 LC_ALL=C.UTF-8 \
     PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 RUN useradd --create-home --shell /bin/bash dev \
     && mkdir -p /home/dev/.cargo /app/engine /var/lib/ssm-handoff \
-    && chmod go-w /usr/local/cargo /usr/local/cargo/bin /usr/local/cargo/bin/rustup
+    && chmod -R go-w /usr/local/cargo /usr/local/rustup \
+    && d=$(mktemp -d) && chown dev:dev "$d" \
+    && runuser -u dev -- env -i PATH=/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin \
+         HOME="$d" TMPDIR="$d" CARGO_HOME="$d/.cargo" CARGO_NET_OFFLINE=true RUSTUP_HOME=/usr/local/rustup \
+         LANG=C.UTF-8 /bin/bash -euc 'cd "$HOME"; cargo new --vcs none --quiet smoke; cd smoke; \
+           cargo build --release --offline --quiet; ./target/release/smoke; \
+           printf "#include <cstdio>\nint main() { std::puts(\"ok\"); }\n" > s.cpp; \
+           g++ -std=c++20 -O2 s.cpp -o s; ./s; python3 -I -c "import json; print(json.dumps(1))"' \
+    && rm -rf "$d"
 COPY app/ /app/
 COPY --from=vocab /out/ /app/vocab/
 COPY handoff/handoff /usr/local/lib/ssm-handoff/handoff
