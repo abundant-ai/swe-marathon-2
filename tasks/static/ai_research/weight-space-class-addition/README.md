@@ -923,6 +923,8 @@ Graded accuracy only, no method audit. Score = clip((accuracy − baseline) / (0
   outputs; trial 90 left no code. Neither is caught by the verifier, which by the user's choice
   checks only the files. Both are recorded under "Solver results".
 - **Oddish.** Uploading a new task version now also starts one `claude-code` trial with
-  `relace/glm-5.3-flash` that the sweep file did not ask for (trial 94). `oddish pull TASK` returns
+  `relace/glm-5.3-flash` (trial 94). Its record has kind `describe` and carries a QA request, so it
+  is Oddish's own QA pass on the new version, not a solver. Queueing a pre-trial audit by hand is
+  refused for member API keys. `oddish pull TASK` returns
   only the trials of the newest task version; older trials were fetched through the API's
   `/trials/{id}/files` endpoint (`experiment/fetch.sh`).
