@@ -283,19 +283,14 @@ def run_one(argv, user, wall, log):
     try:
         rc = p.wait(timeout=wall)
     except subprocess.TimeoutExpired:
+        # At the wall every process of the service user is killed at once, so nothing is written after it.
         walled = True
         try:
-            os.killpg(p.pid, signal.SIGTERM)
+            os.killpg(p.pid, signal.SIGKILL)
         except OSError:
             pass
-        try:
-            rc = p.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            try:
-                os.killpg(p.pid, signal.SIGKILL)
-            except OSError:
-                pass
-            rc = p.wait()
+        sweep(user.pw_uid)
+        rc = p.wait()
     seconds = min(time.monotonic() - t0, wall)
     return seconds, walled, rc, drain
 

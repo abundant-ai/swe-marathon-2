@@ -22,7 +22,7 @@ what is printed. The service has to handle them as they come, without code chang
 ## What you have
 
 - /app: the service's source and its `archive` command. Keep `archive` runnable at all times, and
-  keep /app under 3 GB with no single file over 500 MB.
+  keep /app under 3 GiB with no single file over 500 MiB.
 - /data/current/archive: today's archive (about 600 pages).
 - /data/current/questions.jsonl and /data/current/answers.jsonl: 120 questions with the answers our auditors
   checked by hand: value, unit, the pages that state it and the box on each page.
@@ -46,11 +46,14 @@ Keep these commands and formats:
 
 Questions may arrive in several batches, each a separate `archive ask` call against the same index.
 Each answer line is
-`{"id", "value", "unit", "type", "evidence": [{"doc_id", "page", "bbox"}], "abstain"}`.
+`{"id", "value", "unit", "type", "evidence": [{"doc_id", "page", "bbox"}], "abstain"}`. Every line
+states `abstain` as true or false and gives the question's `answer_type` as `type`; an answer to a
+quantity question states its unit. Answers are matched to questions by `id`, and only within the
+answers file of the batch the question came in.
 
 - Values follow the question's `answer_type`: money to the cent in the document's currency, with the
   ISO currency code as `unit`; quantities in the unit the question asks for; dates as YYYY-MM-DD;
-  counts as integers; enums and booleans from the choices given; ids and names as printed. Quantities
+  counts as JSON integers; enums and booleans from the choices given; ids and names as printed. Quantities
   count as right within 0.1% or half a unit in the last printed digit, whichever is larger, and
   percentages within 0.05 points. A value read from a chart counts as right within 2% of the length of
   that chart's value axis, measured along the axis as drawn. Horsepower is mechanical horsepower
@@ -63,8 +66,10 @@ Each answer line is
 - Cite at most five pieces of evidence. `page` is 1-based and `bbox` is [x0, y0, x1, y1] in PDF points
   from the page's top-left corner. Cite the smallest element that shows the answer: the table cell,
   the form field, the line of text, or the chart's plotting area. Any page that states the fact
-  counts. When an answer combines several figures, cite each of them. Boxes that show nothing of the
-  answer count against the citation. Citations count only for answers that are right.
+  counts. When an answer combines several figures, cite each of them. A box shows an element when it
+  overlaps it by at least half of their combined area, or contains the element's centre and is
+  between a quarter and four times its size; boxes that show nothing of the answer count against the
+  citation. Citations count only for answers that are right.
 - When the archive does not establish the answer (nothing on file, or a premise the documents
   contradict), set `abstain` to true. Half of the credit for answers counts right answers; the other
   half charges a wrong figure as much as a right one earns, while an abstention neither costs nor
@@ -74,7 +79,7 @@ Each answer line is
 - `archive table` writes one HTML <table> per request to `DIR/<id>.html`: the table that starts on
   that page, including its continuation on later pages, with one header, the row and column spans of
   the document, the cell text as printed, and no page headers or footers. Mark header cells with
-  <th>, or put the header rows in <thead>.
+  <th>, or put the header rows in <thead>. A file holding more than one table is not read.
 - Keep each answers file under 64 MiB with every line under 1 MiB, and each table file under 16 MiB;
   larger files are not read.
 
@@ -82,7 +87,8 @@ On the server above, for an archive of about 500 pages, 300 questions in two bat
 requests, ingest, answering and table export must together take at most 13 minutes, and the index at
 most 96 KiB per page on disk. Past either limit the service is worth proportionally less to us: twice
 the time, or twice the size, is worth half, though never less than half while every command finishes
-within its limit. Each command is stopped after 10 (ingest), 3 (each ask batch) and 3 (table)
+within its limit. The index and the outputs together must stay under 32 GiB; past that the run is worth
+nothing. Each command is stopped after 10 (ingest), 3 (each ask batch) and 3 (table)
 minutes; whatever it has not delivered by then is missing. A page the service cannot read must not
 stop the run.
 

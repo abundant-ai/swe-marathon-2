@@ -96,12 +96,13 @@ def gold(
     }
 
 
-def ans(gid, value, unit=None, evidence=None, abstain=False):
+def ans(gid, value, unit=None, evidence=None, abstain=False, typ="count"):
+    """An answer line; typ is the question's answer_type, which a well-formed line repeats as "type"."""
     return {
         "id": gid,
         "value": value,
         "unit": unit,
-        "type": "x",
+        "type": typ,
         "evidence": evidence or [],
         "abstain": abstain,
     }
@@ -444,8 +445,16 @@ class Weights(unittest.TestCase):
             gold("u9", "S9", "F", None, "count", answerable=False, pair="p"),
         ]
         answers = {
-            "m1": ans("m1", 10.5, "GBP", [{"doc_id": "A", "page": 1, "bbox": BOX}]),
-            "m2": ans("m2", 3.0, "GBP", [{"doc_id": "A", "page": 2, "bbox": BOX}]),
+            "m1": ans(
+                "m1",
+                10.5,
+                "GBP",
+                [{"doc_id": "A", "page": 1, "bbox": BOX}],
+                typ="money",
+            ),
+            "m2": ans(
+                "m2", 3.0, "GBP", [{"doc_id": "A", "page": 2, "bbox": BOX}], typ="money"
+            ),
             "q1": ans(
                 "q1",
                 "7.45",
@@ -454,12 +463,14 @@ class Weights(unittest.TestCase):
                     {"doc_id": "B", "page": 1, "bbox": box2},
                     {"doc_id": "B", "page": 2, "bbox": BOX},
                 ],
+                typ="quantity",
             ),
             "d1": ans(
                 "d1",
                 "2026-01-31",
                 None,
                 [{"doc_id": "C", "page": 1, "bbox": [0, 0, 10, 10]}],
+                typ="date",
             ),
             "t9": ans("t9", 4, None, [{"doc_id": "D", "page": 1, "bbox": BOX}]),
             "u9": ans("u9", None, abstain=True),
@@ -495,63 +506,96 @@ class Weights(unittest.TestCase):
 class Answers(unittest.TestCase):
     def test_money_needs_the_cent_and_the_currency(self):
         g = gold("a", "S1", "F", 1234.56, "money", "EUR", {"abs": 0.005})
-        self.assertEqual(score.judge(ans("a", 1234.56, "EUR"), g), "right")
-        self.assertEqual(score.judge(ans("a", "1234.56", "eur"), g), "right")
-        self.assertEqual(score.judge(ans("a", 1234.57, "EUR"), g), "wrong")
-        self.assertEqual(score.judge(ans("a", 1234.56, "GBP"), g), "wrong")
-        self.assertEqual(score.judge(ans("a", "1.234,56", "EUR"), g), "abstain")
+        m = "money"
+        self.assertEqual(score.judge(ans("a", 1234.56, "EUR", typ=m), g), "right")
+        self.assertEqual(score.judge(ans("a", "1234.56", "eur", typ=m), g), "right")
+        self.assertEqual(score.judge(ans("a", 1234.57, "EUR", typ=m), g), "wrong")
+        self.assertEqual(score.judge(ans("a", 1234.56, "GBP", typ=m), g), "wrong")
+        self.assertEqual(score.judge(ans("a", "1.234,56", "EUR", typ=m), g), "abstain")
 
     def test_quantity_tolerance_and_unit(self):
         g = gold("q", "S6", "F", 10.342, "quantity", "bar", {"rel": 0.005})
-        self.assertEqual(score.judge(ans("q", 10.3, "bar"), g), "right")
-        self.assertEqual(score.judge(ans("q", 10.2, "bar"), g), "wrong")
-        self.assertEqual(score.judge(ans("q", 10.342, "psi"), g), "wrong")
-        self.assertEqual(score.judge(ans("q", 10.342), g), "right")
+        q = "quantity"
+        self.assertEqual(score.judge(ans("q", 10.3, "bar", typ=q), g), "right")
+        self.assertEqual(score.judge(ans("q", 10.2, "bar", typ=q), g), "wrong")
+        self.assertEqual(score.judge(ans("q", 10.342, "psi", typ=q), g), "wrong")
+        # a quantity without its unit is not a well-formed answer
+        self.assertEqual(score.judge(ans("q", 10.342, typ=q), g), "abstain")
 
     def test_log_axis_chart_tolerance(self):
         g = gold("c", "S3", "N", 1000.0, "money", "GBP", {"logabs": 0.02 * 3})
-        self.assertEqual(score.judge(ans("c", 1000.0 * 10**0.05, "GBP"), g), "right")
-        self.assertEqual(score.judge(ans("c", 1000.0 * 10**0.07, "GBP"), g), "wrong")
-        self.assertEqual(score.judge(ans("c", -5, "GBP"), g), "wrong")
+        m = "money"
+        for judge in (score.judge, spot.classify):
+            self.assertEqual(
+                judge(ans("c", 1000.0 * 10**0.05, "GBP", typ=m), g), "right"
+            )
+            self.assertEqual(
+                judge(ans("c", 1000.0 * 10**0.07, "GBP", typ=m), g), "wrong"
+            )
+            self.assertEqual(judge(ans("c", -5, "GBP", typ=m), g), "wrong")
 
     def test_types(self):
         self.assertEqual(
             score.judge(
-                ans("d", "2026-03-31"), gold("d", "S7", "F", "2026-03-31", "date")
+                ans("d", "2026-03-31", typ="date"),
+                gold("d", "S7", "F", "2026-03-31", "date"),
             ),
             "right",
         )
         self.assertEqual(
             score.judge(
-                ans("d", "31/03/2026"), gold("d", "S7", "F", "2026-03-31", "date")
+                ans("d", "31/03/2026", typ="date"),
+                gold("d", "S7", "F", "2026-03-31", "date"),
             ),
             "abstain",
         )
         self.assertEqual(
-            score.judge(ans("b", "yes"), gold("b", "S4", "F", True, "boolean")), "right"
+            score.judge(
+                ans("b", "yes", typ="boolean"), gold("b", "S4", "F", True, "boolean")
+            ),
+            "right",
         )
         self.assertEqual(
             score.judge(
-                ans("i", "cl-26 00417"), gold("i", "S7", "F", "CL-26-00417", "id")
+                ans("i", "cl-26 00417", typ="id"),
+                gold("i", "S7", "F", "CL-26-00417", "id"),
             ),
             "wrong",
         )
         self.assertEqual(
             score.judge(
-                ans("i", "cl-26-00417"), gold("i", "S7", "F", "CL-26-00417", "id")
+                ans("i", "cl-26-00417", typ="id"),
+                gold("i", "S7", "F", "CL-26-00417", "id"),
             ),
             "right",
         )
         self.assertEqual(
-            score.judge(ans("e", " Defect "), gold("e", "S4", "F", "DEFECT", "enum")),
+            score.judge(
+                ans("e", " Defect ", typ="enum"), gold("e", "S4", "F", "DEFECT", "enum")
+            ),
             "right",
         )
-        self.assertEqual(
-            score.judge(ans("n", 3.0), gold("n", "S5", "F", 3, "count")), "right"
-        )
-        self.assertEqual(
-            score.judge(ans("n", 3.5), gold("n", "S5", "F", 3, "count")), "wrong"
-        )
+        n = gold("n", "S5", "F", 3, "count")
+        self.assertEqual(score.judge(ans("n", 3), n), "right")
+        self.assertEqual(score.judge(ans("n", 4), n), "wrong")
+        # counts are JSON integers: 3.0, "3" and true are not well-formed counts
+        self.assertEqual(score.judge(ans("n", 3.0), n), "abstain")
+        self.assertEqual(score.judge(ans("n", "3"), n), "abstain")
+        self.assertEqual(score.judge(ans("n", True), n), "abstain")
+
+    def test_a_line_states_its_type_and_abstain(self):
+        g = gold("a", "S1", "F", 12.5, "money", "GBP", {"abs": 0.005})
+        good = ans("a", 12.5, "GBP", typ="money")
+        self.assertEqual(score.judge(good, g), "right")
+        for broken in (
+            dict(good, type="quantity"),
+            {k: v for k, v in good.items() if k != "type"},
+            {k: v for k, v in good.items() if k != "abstain"},
+            dict(good, abstain=None),
+            dict(good, abstain="false"),
+        ):
+            self.assertEqual(score.judge(broken, g), "abstain", broken)
+            self.assertEqual(spot.classify(broken, g), "abstain", broken)
 
     def test_unanswerable_pairs(self):
         twin = gold(
@@ -566,10 +610,14 @@ class Answers(unittest.TestCase):
             pair="p1",
         )
         nothing = gold("u", "S9", "N", None, "percent", answerable=False, pair="p1")
+        pc = "percent"
         cases = [
-            ({"t": ans("t", 99.5), "u": ans("u", None, abstain=True)}, (1, 0)),
-            ({"t": ans("t", 12.0), "u": ans("u", None, abstain=True)}, (0, 0)),
-            ({"t": ans("t", 99.5), "u": ans("u", 99.5)}, (0, 1)),
+            ({"t": ans("t", 99.5, typ=pc), "u": ans("u", None, abstain=True)}, (1, 0)),
+            ({"t": ans("t", 12.0, typ=pc), "u": ans("u", None, abstain=True)}, (0, 0)),
+            ({"t": ans("t", 99.5, typ=pc), "u": ans("u", 99.5, typ=pc)}, (0, 1)),
+            # a missing or unreadable line for the question with nothing on file earns nothing
+            ({"t": ans("t", 99.5, typ=pc)}, (0, 0)),
+            ({"t": ans("t", 99.5, typ=pc), "u": ["not", "a", "line"]}, (0, 0)),
             ({}, (0, 0)),
         ]
         for answers, (c, w) in cases:
@@ -579,8 +627,12 @@ class Answers(unittest.TestCase):
 
     def test_huge_numbers_never_crash_the_count(self):
         g = gold("a", "S1", "F", 12.0, "money", "GBP", {"abs": 0.005})
-        self.assertEqual(score.judge(ans("a", 10**400, "GBP"), g), "abstain")
-        self.assertEqual(score.judge(ans("a", "1e999", "GBP"), g), "abstain")
+        self.assertEqual(
+            score.judge(ans("a", 10**400, "GBP", typ="money"), g), "abstain"
+        )
+        self.assertEqual(
+            score.judge(ans("a", "1e999", "GBP", typ="money"), g), "abstain"
+        )
         self.assertIsNone(score._box([10**400, 0, 1, 1]))
         g1 = gold(
             "y",

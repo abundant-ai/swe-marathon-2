@@ -49,8 +49,8 @@ class Zero(Exception):
     """The delivered service is worth 0 for the stated reason."""
 
 
-class ScoringTimeout(Exception):
-    pass
+class ScoringTimeout(BaseException):
+    """Raised by the counting alarm; a BaseException so no handler inside the counting code can absorb it."""
 
 
 def sha256(path):
@@ -172,6 +172,39 @@ def copy_log(src, dst):
         pass
 
 
+def batch_answers(gold, paths):
+    """Each question's answer line, read only from the answers file of the batch the question was asked in;
+    within a file, lines are matched to questions by id."""
+    files = [score.load_answers([p]) for p in paths]
+    out = {}
+    for g in gold:
+        k = int(g.get("batch") or 1) - 1
+        if 0 <= k < len(files) and g["id"] in files[k]:
+            out[g["id"]] = files[k][g["id"]]
+    return out
+
+
+def keep_outputs(label, timing):
+    """While the scale's end points are measured, keep the answers and tables as delivered (regular files only,
+    within the size limits the brief states), so they can be counted again."""
+    dst = os.path.join(OUT, "outputs-" + label)
+    os.makedirs(os.path.join(dst, "tables"), exist_ok=True)
+    for k, path in enumerate(timing.get("answers") or [], start=1):
+        data = score.read_regular(path, score.ANSWERS_CAP)
+        if data is not None:
+            with open(os.path.join(dst, f"answers_{k}.jsonl"), "wb") as fh:
+                fh.write(data)
+    tdir = timing.get("tables_dir")
+    names = sorted(os.listdir(tdir)) if tdir and os.path.isdir(tdir) else []
+    for name in names[:1000]:
+        if not name.endswith(".html") or "/" in name:
+            continue
+        data = score.read_regular(os.path.join(tdir, name), score.TABLE_CAP)
+        if data is not None:
+            with open(os.path.join(dst, "tables", name), "wb") as fh:
+                fh.write(data)
+
+
 def _alarm(signum, frame):
     raise ScoringTimeout()
 
@@ -223,19 +256,28 @@ def run_and_score(label, spec, pages, anchors):
     old = signal.signal(signal.SIGALRM, _alarm)
     signal.alarm(SCORE_LIMIT)
     try:
+        gold = score.load_jsonl(spec["gold"])
+        answers = batch_answers(gold, timing["answers"])
         raw = score.raw_metrics(
-            score.load_jsonl(spec["gold"]),
-            score.load_answers(timing["answers"]),
-            score.load_jsonl(spec["checks"]),
-            timing["tables_dir"],
+            gold, answers, score.load_jsonl(spec["checks"]), timing["tables_dir"]
         )
         if anchors is None:
             r, det = score.raw_composite(raw, timing, CAPS)
             det["reward_is_raw_composite"] = True
+            # While the scale's end points are being measured, keep each question's outcome and the value given.
+            det["per_query"] = {}
+            for g in gold:
+                a = answers.get(g["id"])
+                v = a.get("value") if isinstance(a, dict) else None
+                det["per_query"][g["id"]] = [score.judge(a, g), str(v)[:80]]
+            try:
+                keep_outputs(label, timing)
+            except OSError as e:
+                det["outputs_kept"] = repr(e)
         else:
             r, det = score.reward(raw, anchors, timing)
     except ScoringTimeout:
-        raise Zero("the outputs could not be counted within ten minutes") from None
+        raise Lost("the outputs could not be counted within ten minutes") from None
     finally:
         signal.alarm(0)
         signal.signal(signal.SIGALRM, old)
@@ -389,6 +431,8 @@ def main():
         check_archive(cfg["served_root"], drawn)
         anchors, anchors_from = load_anchors(kind)
         detail["anchor_measurement"] = anchors is None
+        if anchors is None:
+            detail["draw"]["served_sha256"] = drawn["served_sha256"]
         detail["anchors_from"] = anchors_from
         final_manifest = os.path.join(BACKUP, "manifests", "final.json")
         if not os.path.exists(final_manifest):

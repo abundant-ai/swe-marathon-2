@@ -164,7 +164,9 @@ _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 def well_formed(v, t):
     """Whether a value has the shape its answer type needs; a malformed value counts as an abstention."""
-    if t in ("money", "quantity", "percent", "count"):
+    if t == "count":
+        return isinstance(v, int) and not isinstance(v, bool)
+    if t in ("money", "quantity", "percent"):
         return as_number(v) is not None
     if t == "boolean":
         return as_bool(v) is not None
@@ -185,19 +187,21 @@ def judge(ans, gold):
     if v is None:
         return "abstain"
     t, g, tol = gold["answer_type"], gold["value"], gold.get("tol") or {}
+    # An answer line states "abstain": false and the question's type; a quantity states its unit.
+    if ans.get("abstain") is not False or ans.get("type") != t:
+        return "abstain"
     if not well_formed(v, t):
+        return "abstain"
+    if t == "quantity" and not norm_unit(ans.get("unit")):
         return "abstain"
     if not gold["answerable"]:
         return "wrong"
     if t in ("money", "quantity", "percent"):
         x = as_number(v)
-        if t == "money":
-            if norm_unit(ans.get("unit")) != norm_unit(gold["unit"]):
-                return "wrong"
-        elif t == "quantity":
-            u = norm_unit(ans.get("unit"))
-            if u and u != norm_unit(gold["unit"]):
-                return "wrong"
+        if t in ("money", "quantity") and norm_unit(ans.get("unit")) != norm_unit(
+            gold["unit"]
+        ):
+            return "wrong"
         if "logabs" in tol:
             if x <= 0 or g <= 0:
                 return "wrong"
@@ -260,7 +264,7 @@ def _hits(cited, gold_box):
         return True
     cx, cy = (gold_box[0] + gold_box[2]) / 2, (gold_box[1] + gold_box[3]) / 2
     inside = cited[0] <= cx <= cited[2] and cited[1] <= cy <= cited[3]
-    return inside and _area(cited) <= 4 * _area(gold_box)
+    return inside and _area(gold_box) / 4 <= _area(cited) <= 4 * _area(gold_box)
 
 
 def _page_key(item):
@@ -328,12 +332,14 @@ def judge_shape(ans):
 
 
 class _TableParser(html.parser.HTMLParser):
-    """Collects the first top-level <table> under HTML table rules (implied cell and row ends)."""
+    """Collects the first top-level <table> under HTML table rules (implied cell and row ends), and notes
+    whether a second top-level <table> follows it."""
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.depth = 0
         self.done = False
+        self.extra = False
         self.rows = []
         self.section = None
         self.cell = None
@@ -347,6 +353,7 @@ class _TableParser(html.parser.HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         if self.done:
+            self.extra = self.extra or tag == "table"
             return
         if tag == "table":
             self.depth += 1
@@ -407,10 +414,11 @@ def _span(v, cap):
 
 
 def parse_table(path):
-    """Return the expanded grid model of the first <table>: list of cells with row/col ranges.
+    """Return the expanded grid model of the file's one <table>: list of cells with row/col ranges.
 
     None (every check on it fails) when the file is not a regular file of at most TABLE_CAP bytes, does not
-    parse, or holds more than CELL_CAP cells or a grid larger than GRID_CAP positions."""
+    parse, holds more than one top-level <table>, or holds more than CELL_CAP cells or a grid larger than
+    GRID_CAP positions."""
     raw = read_regular(path, TABLE_CAP)
     if raw is None:
         return None
@@ -422,7 +430,7 @@ def parse_table(path):
     except Exception:  # noqa: BLE001
         return None
     p._close_cell()
-    if not p.rows or sum(len(row["cells"]) for row in p.rows) > CELL_CAP:
+    if p.extra or not p.rows or sum(len(row["cells"]) for row in p.rows) > CELL_CAP:
         return None
     occupied = set()
     cells = []
@@ -572,10 +580,12 @@ def raw_metrics(gold, answers, checks, tables_dir):
                         raise ValueError("S9 pair malformed")
                     n += 1  # noqa: SIM113
                     vu = verdict[un[0]["id"]]
-                    if vu == "abstain":
-                        c += verdict[tw[0]["id"]] == "right"
-                    else:
+                    au = answers.get(un[0]["id"])
+                    if vu != "abstain":
                         w += 1
+                    elif isinstance(au, dict) and au.get("abstain") is True:
+                        # only a stated abstention counts; a missing or unreadable line earns nothing
+                        c += verdict[tw[0]["id"]] == "right"
             else:
                 n = len(gs)
                 c = sum(verdict[g["id"]] == "right" for g in gs)

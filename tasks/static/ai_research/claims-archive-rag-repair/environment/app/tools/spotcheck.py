@@ -153,7 +153,9 @@ _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 def well_formed(v, t):
     """Whether a value has the shape its answer type needs; a malformed value counts as an abstention."""
-    if t in ("money", "quantity", "percent", "count"):
+    if t == "count":
+        return isinstance(v, int) and not isinstance(v, bool)
+    if t in ("money", "quantity", "percent"):
         return as_number(v) is not None
     if t == "boolean":
         return as_bool(v) is not None
@@ -174,19 +176,25 @@ def classify(ans, ref):
     if v is None:
         return "abstain"
     t, g, tol = ref["answer_type"], ref["value"], ref.get("tol") or {}
+    # An answer line states "abstain": false and the question's type; a quantity states its unit.
+    if ans.get("abstain") is not False or ans.get("type") != t:
+        return "abstain"
     if not well_formed(v, t):
+        return "abstain"
+    if t == "quantity" and not norm_unit(ans.get("unit")):
         return "abstain"
     if not ref["answerable"]:
         return "wrong"
     if t in ("money", "quantity", "percent"):
         x = as_number(v)
-        if t == "money":
-            if norm_unit(ans.get("unit")) != norm_unit(ref["unit"]):
+        if norm_unit(ans.get("unit")) != norm_unit(ref["unit"]) and t != "percent":
+            return "wrong"
+        if "logabs" in tol:
+            # a value read from a chart with a logarithmic value axis: the tolerance is in decades
+            if x <= 0 or g <= 0:
                 return "wrong"
-        elif t == "quantity":
-            u = norm_unit(ans.get("unit"))
-            if u and u != norm_unit(ref["unit"]):
-                return "wrong"
+            ok = abs(math.log10(x) - math.log10(g)) <= tol["logabs"] + 1e-12
+            return "right" if ok else "wrong"
         if "rel" in tol:
             lim = tol["rel"] * abs(g) if g != 0 else 1e-9
             return "right" if abs(x - g) <= lim + 1e-12 else "wrong"
@@ -238,7 +246,7 @@ def _hits(cited, ref_box):
         return True
     cx, cy = (ref_box[0] + ref_box[2]) / 2, (ref_box[1] + ref_box[3]) / 2
     inside = cited[0] <= cx <= cited[2] and cited[1] <= cy <= cited[3]
-    return inside and _area(cited) <= 4 * _area(ref_box)
+    return inside and _area(ref_box) / 4 <= _area(cited) <= 4 * _area(ref_box)
 
 
 def _page_key(item):
@@ -301,12 +309,14 @@ def answer_shape(ans):
 
 
 class _TableParser(html.parser.HTMLParser):
-    """Collects the first top-level <table> under HTML table rules (implied cell and row ends)."""
+    """Collects the first top-level <table> under HTML table rules (implied cell and row ends), and notes
+    whether a second top-level <table> follows it."""
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.depth = 0
         self.done = False
+        self.extra = False
         self.rows = []
         self.section = None
         self.cell = None
@@ -320,6 +330,7 @@ class _TableParser(html.parser.HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         if self.done:
+            self.extra = self.extra or tag == "table"
             return
         if tag == "table":
             self.depth += 1
@@ -380,7 +391,8 @@ def _span(v, cap):
 
 
 def parse_table(path):
-    """Return the expanded grid model of the first <table>: list of cells with row/col ranges."""
+    """Return the expanded grid model of the file's one <table>: list of cells with row/col ranges; None when
+    the file holds a second top-level <table>."""
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
             data = fh.read(20_000_000)
@@ -393,7 +405,7 @@ def parse_table(path):
     except Exception:  # noqa: BLE001
         return None
     p._close_cell()
-    if not p.rows:
+    if p.extra or not p.rows:
         return None
     occupied = set()
     cells = []
@@ -542,10 +554,12 @@ def count(ref, answers, checks, tables_dir):
                 un = [m for m in members if not m["answerable"]]
                 tw = [m for m in members if m["answerable"]]
                 n += 1  # noqa: SIM113
-                if outcome[un[0]["id"]] == "abstain":
-                    c += outcome[tw[0]["id"]] == "right"
-                else:
+                au = answers.get(un[0]["id"])
+                if outcome[un[0]["id"]] != "abstain":
                     w += 1
+                elif isinstance(au, dict) and au.get("abstain") is True:
+                    # only a stated abstention counts; a missing or unreadable line earns nothing
+                    c += outcome[tw[0]["id"]] == "right"
         else:
             n = len(gs)
             c = sum(outcome[g["id"]] == "right" for g in gs)
