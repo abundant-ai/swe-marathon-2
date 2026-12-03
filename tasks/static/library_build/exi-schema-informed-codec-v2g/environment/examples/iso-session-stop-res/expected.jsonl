@@ -1,0 +1,15 @@
+{"e": "SD"}
+{"e": "SE", "uri": "urn:iso:std:iso:15118:-20:CommonMessages", "local": "SessionStopRes"}
+{"e": "SE", "uri": "urn:iso:std:iso:15118:-20:CommonTypes", "local": "Header"}
+{"e": "SE", "uri": "urn:iso:std:iso:15118:-20:CommonTypes", "local": "SessionID"}
+{"e": "CH", "v": {"x": "4a1f0c3355b2e901"}}
+{"e": "EE"}
+{"e": "SE", "uri": "urn:iso:std:iso:15118:-20:CommonTypes", "local": "TimeStamp"}
+{"e": "CH", "v": {"i": "1764766801"}}
+{"e": "EE"}
+{"e": "EE"}
+{"e": "SE", "uri": "urn:iso:std:iso:15118:-20:CommonTypes", "local": "ResponseCode"}
+{"e": "CH", "v": {"e": "OK"}}
+{"e": "EE"}
+{"e": "EE"}
+{"e": "ED"}

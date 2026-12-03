@@ -1,0 +1,1 @@
+<d:fleet xmlns:d="urn:example:fleet" xmlns:v="urn:example:vehicle"><v:car v:id="17">bus</v:car><d:car>van</d:car></d:fleet>

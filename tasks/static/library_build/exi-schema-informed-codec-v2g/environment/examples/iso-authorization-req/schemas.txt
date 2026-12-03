@@ -1,0 +1,1 @@
+/app/schemas/iso15118-20/V2G_CI_CommonMessages.xsd

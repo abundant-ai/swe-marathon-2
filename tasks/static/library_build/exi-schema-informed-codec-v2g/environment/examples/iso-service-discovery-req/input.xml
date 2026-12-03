@@ -1,0 +1,1 @@
+<ServiceDiscoveryReq xmlns="urn:iso:std:iso:15118:-20:CommonMessages" xmlns:ct="urn:iso:std:iso:15118:-20:CommonTypes"><ct:Header><ct:SessionID>4A1F0C3355B2E901</ct:SessionID><ct:TimeStamp>1764763205</ct:TimeStamp></ct:Header><SupportedServiceIDs><ServiceID>1</ServiceID><ServiceID>2</ServiceID><ServiceID>3</ServiceID></SupportedServiceIDs></ServiceDiscoveryReq>

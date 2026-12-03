@@ -1,0 +1,1 @@
+<SessionSetupRes xmlns="urn:iso:std:iso:15118:-20:CommonMessages" xmlns:ct="urn:iso:std:iso:15118:-20:CommonTypes"><ct:Header><ct:SessionID>4A1F0C3355B2E901</ct:SessionID><ct:TimeStamp>1764763200</ct:TimeStamp></ct:Header><ct:ResponseCode>OK_NewSessionEstablished</ct:ResponseCode><EVSEID>DE*ABC*E1234*5</EVSEID></SessionSetupRes>

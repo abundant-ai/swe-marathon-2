@@ -1,0 +1,139 @@
+#!/usr/bin/python3 -I
+"""Prepare /app to be copied, as root, once the user's work has ended.
+
+1. End every process of the user `dev`, repeating until none is left (bounded in time).
+2. Walk /app without following links. Pipes, sockets and devices are removed, and so are links
+   that are absolute or point outside /app, and entries whose names are not UTF-8: the copy of
+   the tree cannot carry them. Every other entry stays as it is.
+3. Record the mode of every regular file in /var/lib/exi-collect/out/modes.json, so that the
+   execute bits can be restored if a stored copy of the tree has lost them.
+"""
+
+import json
+import os
+import pwd
+import signal
+import stat
+import sys
+import time
+
+TREE = b"/app"
+OUT = "/var/lib/exi-collect/out"
+USER = "dev"
+LIMIT_ENTRIES = 500_000
+SECONDS = 300
+
+
+def user_pids(uid):
+    pids = []
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            if os.stat("/proc/" + name).st_uid == uid:
+                pids.append(int(name))
+        except OSError:
+            pass
+    return pids
+
+
+def stop_user(deadline):
+    try:
+        uid = pwd.getpwnam(USER).pw_uid
+    except KeyError:
+        return 0
+    rounds = 0
+    while time.monotonic() < deadline:
+        pids = user_pids(uid)
+        if not pids:
+            return rounds
+        for pid in pids:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        rounds += 1
+        time.sleep(0.2)
+    return -1
+
+
+def inside(base, path):
+    base = os.path.normpath(base)
+    path = os.path.normpath(path)
+    return path == base or path.startswith(base + b"/")
+
+
+def sweep(deadline):
+    modes = {}
+    removed = {"special": 0, "link": 0, "name": 0}
+    stack = [TREE]
+    count = 0
+    while stack:
+        if time.monotonic() > deadline:
+            break
+        d = stack.pop()
+        try:
+            entries = list(os.scandir(d))
+        except OSError:
+            continue
+        for e in entries:
+            count += 1
+            if count > LIMIT_ENTRIES:
+                return modes, removed, "too many entries"
+            p = e.path
+            try:
+                p.decode("utf-8")
+            except UnicodeDecodeError:
+                _remove(p)
+                removed["name"] += 1
+                continue
+            try:
+                st = os.lstat(p)
+            except OSError:
+                continue
+            if stat.S_ISLNK(st.st_mode):
+                try:
+                    target = os.readlink(p)
+                except OSError:
+                    continue
+                resolved = os.path.join(os.path.dirname(p), target)
+                if target.startswith(b"/") or not inside(TREE, resolved):
+                    _remove(p)
+                    removed["link"] += 1
+                continue
+            if stat.S_ISDIR(st.st_mode):
+                stack.append(p)
+                continue
+            if stat.S_ISREG(st.st_mode):
+                modes[os.path.relpath(p, TREE).decode("utf-8")] = stat.S_IMODE(st.st_mode)
+                continue
+            _remove(p)
+            removed["special"] += 1
+    return modes, removed, None
+
+
+def _remove(p):
+    try:
+        os.unlink(p)
+    except IsADirectoryError:
+        pass
+    except OSError:
+        pass
+
+
+def main():
+    deadline = time.monotonic() + SECONDS
+    os.makedirs(OUT, exist_ok=True)
+    os.chmod(OUT, 0o755)
+    rounds = stop_user(deadline)
+    modes, removed, problem = sweep(deadline)
+    with open(os.path.join(OUT, "modes.json"), "w", encoding="utf-8") as f:
+        json.dump(modes, f, sort_keys=True)
+    with open(os.path.join(OUT, "record.json"), "w", encoding="utf-8") as f:
+        json.dump({"stop_rounds": rounds, "removed": removed, "problem": problem,
+                   "files": len(modes)}, f, sort_keys=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

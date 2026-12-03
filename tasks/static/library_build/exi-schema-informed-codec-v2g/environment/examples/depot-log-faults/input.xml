@@ -1,0 +1,1 @@
+<ShiftLog xmlns="urn:example:depot:log:1" charger="DC-07"><Depot>North Yard</Depot><Opened>2026-11-30T13:00:00+01:00</Opened><Entry seq="7" severity="fault"><Connector>3</Connector><Fault>IM104</Fault><CabinetTemp>-12</CabinetTemp></Entry><Entry seq="8" severity="warning"><Connector>3</Connector><Fault>IM104</Fault></Entry><Closed>2026-11-30T21:00:00+01:00</Closed></ShiftLog>

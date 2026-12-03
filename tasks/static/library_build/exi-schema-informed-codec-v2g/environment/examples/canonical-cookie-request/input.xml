@@ -1,0 +1,1 @@
+<Passport xmlns="urn:example:battery:passport:2" version="2.1"><PackSerial>0A3F-00012345</PackSerial><Chemistry>LFP</Chemistry><NominalVoltage>12.50</NominalVoltage><Manufactured>2026-03</Manufactured><Module position="1"><Serial>0A3F-10000001</Serial><Cells>96</Cells><Capacity>1500</Capacity></Module></Passport>
