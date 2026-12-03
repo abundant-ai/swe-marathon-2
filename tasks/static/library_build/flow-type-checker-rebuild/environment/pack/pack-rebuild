@@ -9,7 +9,7 @@
 4. If the folder then holds over 100,000 entries or over 500 MB of file data, it is moved aside
    and an empty folder takes its place, and the record says why.
 5. Write the record of the folder as it is to be copied (OUT/manifest.json): each entry's path
-   and type, a file's size, digest and mode, and a link's target.
+   and type, a file's size, digest, mode and modification time, and a link's target.
 """
 
 import hashlib
@@ -130,6 +130,7 @@ def record():
                         "type": "file",
                         "size": st.st_size,
                         "mode": st.st_mode & 0o7777,
+                        "mtime_ns": st.st_mtime_ns,
                     }
                 )
             if len(entries) > LIMIT_ENTRIES:

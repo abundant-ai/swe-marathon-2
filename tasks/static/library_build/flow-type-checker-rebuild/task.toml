@@ -3,7 +3,7 @@ artifacts = ["/app/rebuild", "/var/lib/rebuild-pack/out"]
 
 [task]
 name = "abundant/swe-m2_software-engineering_flow-type-checker-rebuild"
-description = "Write, clean-room, a JavaScript type checker that reports exactly the errors and primary locations Flow 0.343.0 reports, from Flow's documentation, its library definitions and recorded outputs of the release build."
+description = "Write a JavaScript type checker that reports the errors, error codes and primary locations Flow 0.343.0 reports, on projects of up to eight files, from Flow's documentation, its library definitions and recorded outputs of the official build, with no Flow build at hand."
 authors = [{ name = "Neel Harsola", email = "work.neelharsola@gmail.com" }]
 
 [metadata]

@@ -4,8 +4,12 @@
 # (checked against its published digest). The release build itself is not kept in it.
 ARG BASE_IMAGE=rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126
 
-# Expected results: every pool project checked twice by the release build, through the same
-# launcher the reference implementation installs; then the pairs are chosen (record.py).
+# Expected results. First the working machine's example projects are checked once each and
+# chosen the same way as there, to learn which error codes the examples show
+# (record_examples.py --codes, the same program and candidates the working image uses). Then
+# every pool project is checked twice by the release build, through the same launcher the
+# reference implementation installs, and the pairs are chosen among those whose error codes the
+# examples show (record.py).
 FROM ${BASE_IMAGE} AS record
 ARG RECORD_JOBS=3
 RUN apt-get -o Acquire::Retries=5 update \
@@ -14,7 +18,7 @@ RUN apt-get -o Acquire::Retries=5 update \
 ADD --checksum=sha256:efed5e0bba8a764cc444742ad78694d1419298fc0c1cc873c3a1e92c9b9e241a \
     https://github.com/meta/flow/releases/download/v0.343.0/flow-linux64-v0.343.0.zip \
     /record/flow-linux64-v0.343.0.zip
-COPY unpack_release.py record.py /record/
+COPY unpack_release.py record.py record_examples.py example-candidates.json /record/
 COPY flow-launcher /record/reference/flow
 COPY flowcheck/ /record/flowcheck/
 COPY private/pool.jsonl /record/private/pool.jsonl
@@ -24,8 +28,10 @@ RUN chmod 0755 /record/reference/flow \
     && useradd --system --create-home --shell /usr/sbin/nologin recorder \
     && mkdir /record/out && chown recorder /record/out
 USER recorder
-RUN python3 -I -B /record/record.py /record/reference/flow /record/private/pool.jsonl /record/out \
-        "${RECORD_JOBS}"
+RUN python3 -I -B /record/record_examples.py --codes /record/reference/flow \
+        /record/example-candidates.json /record/out "${RECORD_JOBS}" \
+    && python3 -I -B /record/record.py /record/reference/flow /record/private/pool.jsonl \
+        /record/out/examples-codes.json /record/out "${RECORD_JOBS}"
 USER root
 
 # The checking machine. Root runs programs by name from its PATH while the check works and after
@@ -33,10 +39,17 @@ USER root
 # another user; the Rust image's toolchain folders are closed here and checked. The delivered
 # program runs as one of three unprivileged users that own nothing in the image; the last step
 # checks that nothing on the disk is writable by every user but the shared temporary folders.
+# The system packages follow Debian 12's current versions, as in the working image; the checking
+# program needs Python 3.11 or later (it starts programs as another user) and util-linux's ipcrm,
+# and both are checked here.
 FROM ${BASE_IMAGE}
 RUN apt-get -o Acquire::Retries=5 update \
     && apt-get -o Acquire::Retries=5 install -y --no-install-recommends python3 golang-go g++ \
-    && rm -rf /var/lib/apt/lists/*
+    && { test -x /usr/bin/ipcrm \
+         || apt-get -o Acquire::Retries=5 install -y --no-install-recommends util-linux-extra; } \
+    && rm -rf /var/lib/apt/lists/* \
+    && python3 -I -c 'import sys; sys.exit(sys.version_info < (3, 11))' \
+    && test -x /usr/bin/ipcrm
 ENV PYTHONDONTWRITEBYTECODE=1 LANG=C.UTF-8 LC_ALL=C.UTF-8 \
     PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 RUN for u in fc-run1 fc-run2 fc-run3; do \
@@ -55,6 +68,7 @@ COPY lib-licenses/ /app/lib/
 COPY test.sh verify.py /tests/
 COPY flowcheck/ /tests/flowcheck/
 COPY --from=record /record/out/gold.json /tests/private/gold.json
+COPY --from=record /record/out/report.json /tests/private/report.json
 RUN mkdir -p /app/rebuild /logs/verifier \
     && mkdir -p -m 0700 /var/lib/rebuild-pack /var/lib/rebuild-pack/out \
     && chown -R root:root /tests /app/lib \

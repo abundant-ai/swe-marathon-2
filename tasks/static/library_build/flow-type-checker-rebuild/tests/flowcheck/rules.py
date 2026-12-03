@@ -1,6 +1,9 @@
 """Areas, weights and the choice of the checked project pairs.
 
-A pair is a project that checks clean and a counterpart one edit away that has exactly one error.
+A pair is a project that checks clean and a counterpart that differs from it in a few places.
+Most counterparts are one edit away and have exactly one error. A larger kind (`multi`) joins two
+to four such projects of one area, each in its own folder, with clean modules beside them: six to
+eight files, where every joined part keeps its own error, so the counterpart has two to four.
 A pair counts when both projects come out exactly as Flow 0.343.0 printed them. Each pair belongs
 to one area (F0-F10): F0 is a syntax slip in a core-subset script; otherwise the area is the one
 of the counterpart's error code (the table below), and a generic code such as
@@ -15,15 +18,15 @@ import re
 
 FAMILIES = ["F0", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10"]
 
-# Points out of 100: F0 fixed at 10; F1-F10 share 90 by the frequency of their error codes in
-# Flow's own upstream checks.
+# Points out of 100: F0 fixed at 7; F1-F10 share 93 by the frequency of their error codes in
+# Flow's own upstream checks, with objects (F2) and unions and refinements (F5) weighted up.
 POINTS = {
-    "F0": 10,
+    "F0": 7,
     "F1": 12,
-    "F2": 15,
+    "F2": 16,
     "F3": 9,
     "F4": 10,
-    "F5": 13,
+    "F5": 15,
     "F6": 6,
     "F7": 6,
     "F8": 8,
@@ -83,15 +86,19 @@ PREFIX_FAMILY = [
 # Choice limits for the checked set (the pool the images record from uses looser ones).
 FINAL_LIMITS = {
     "per_family": PAIRS_PER_FAMILY,
-    "upstream": 25,  # pairs reduced from Flow's own upstream checks, per area
+    # pairs reduced from Flow's own upstream checks, per area; generics, unions and classes keep
+    # more because few other sources reach their codes
+    "upstream": {"default": 15, "F4": 25, "F5": 25, "F6": 25},
     "code": 7,  # one error code per area
     "lifted_code": 20,  # incompatible-* and prop-missing per area
-    "shallow": 15,  # scope, lint and hook-rule codes together, per area F1-F9
+    "shallow": 10,  # scope, lint and hook-rule codes together, per area F1-F9
     "template": 2,  # pairs written from one template
     "base": 2,  # pairs sharing one clean project (with different codes)
     "signature": 6,  # counterparts with the same error signature, over all areas
     "feature": 2,  # pairs using each feature the brief names, over all areas
+    "multi": 10,  # larger pairs (several errors, six to eight files), per area F2-F9
 }
+MULTI_FAMILIES = ["F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9"]
 
 SCOPE_CODES = {
     "cannot-resolve-name",
@@ -208,20 +215,43 @@ def pair_family(source, topic, code):
     return code_family(code.split(",")[0]) or topic
 
 
-def eligible(clean_sig, broken_sig):
-    return (
-        clean_sig is not None
-        and broken_sig is not None
-        and clean_sig["passed"] is True
-        and clean_sig["exit"] == 0
-        and not clean_sig["errors"]
-        and broken_sig["exit"] == 2
-        and len(broken_sig["errors"]) == 1
-    )
+def eligible(clean_sig, broken_sig, parts=None):
+    """A clean project with no error and a counterpart with exactly one error, or, for the larger
+    kind, exactly the errors of its parts: `parts` is the list of their codes, matched as a
+    multiset against the counterpart's errors."""
+    if (
+        clean_sig is None
+        or broken_sig is None
+        or clean_sig["passed"] is not True
+        or clean_sig["exit"] != 0
+        or clean_sig["errors"]
+        or broken_sig["exit"] != 2
+        or broken_sig["passed"] is not False
+    ):
+        return False
+    if parts is None:
+        return len(broken_sig["errors"]) == 1
+    got = sorted(",".join(e[0]) for e in broken_sig["errors"])
+    return len(parts) >= 2 and got == sorted(parts)
 
 
 def broken_code(broken_sig):
     return ",".join(broken_sig["errors"][0][0])
+
+
+def broken_codes(broken_sig):
+    """Every error code the counterpart reports ("" for an error without a code)."""
+    out = set()
+    for e in broken_sig["errors"]:
+        out.update(e[0] or [""])
+    return out
+
+
+def upstream_cap(limits, family):
+    cap = limits["upstream"]
+    if isinstance(cap, dict):
+        return cap.get(family, cap["default"])
+    return cap
 
 
 def choose(cands, limits):
@@ -249,7 +279,9 @@ def choose(cands, limits):
                 and shallow_used.get(f, 0) >= limits["shallow"]
             ):
                 return False
-        if p["source"] == "upstream" and upstream_used.get(f, 0) >= limits["upstream"]:
+        if p["source"] == "upstream" and upstream_used.get(f, 0) >= upstream_cap(
+            limits, f
+        ):
             return False
         if p["template"] and tmpl_used.get(p["template"], 0) >= limits["template"]:
             return False
@@ -300,6 +332,17 @@ def choose(cands, limits):
                         take(p)
                         turns -= 1
                         progress = True
+    return chosen
+
+
+def choose_multi(cands, cap):
+    """The larger pairs: per area F2-F9, the first `cap` by (prio, id). Their parts never appear
+    in any other pair, so no other limit applies. Returns {family: [pair, ...]}."""
+    chosen = {f: [] for f in FAMILIES}
+    for p in sorted(cands, key=lambda p: (p["prio"], p["id"])):
+        f = p["family"]
+        if f in MULTI_FAMILIES and len(chosen[f]) < cap:
+            chosen[f].append(p)
     return chosen
 
 

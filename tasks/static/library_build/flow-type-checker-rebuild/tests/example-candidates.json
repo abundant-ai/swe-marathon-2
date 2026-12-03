@@ -1,0 +1,3991 @@
+[
+ {
+  "area": "F7",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const one: any = 1;\none();\n"
+  },
+  "id": "cli-coverage-1",
+  "page": "cli/coverage.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const one: any = 1;\none(;\n"
+  },
+  "id": "cli-coverage-1-slip",
+  "page": "cli/coverage.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F7",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "declare const arr: Array<any>;\narr.forEach(x => {});\n"
+  },
+  "id": "cli-coverage-2",
+  "page": "cli/coverage.md"
+ },
+ {
+  "area": "F7",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "let x: number | any = 1;\nx = \"a\";\n"
+  },
+  "id": "cli-coverage-3",
+  "page": "cli/coverage.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "let x= number | any = 1;\nx = \"a\";\n"
+  },
+  "id": "cli-coverage-3-slip",
+  "page": "cli/coverage.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F7",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function add(one: any, two: any): number {\n  return one + two;\n}\n\nadd(1, 2);\n"
+  },
+  "id": "cli-coverage-4",
+  "page": "cli/coverage.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function add(one: any, two: any): number {\n  return one + two;\n}\n\nadd(1, 2;\n"
+  },
+  "id": "cli-coverage-4-slip",
+  "page": "cli/coverage.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F7",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function f(x: 'a' | 'b') {\n  if (x === 'a') {\n    // ...\n  } else if (x === 'b') {\n    // ...\n  } else {\n    x;\n  }\n}\n"
+  },
+  "id": "cli-coverage-5",
+  "page": "cli/coverage.md"
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "logger.js": "class Logger {\n  log(message: string): void {}\n}\n\nexport function install(): void {\n  Logger = class {\n    log(message: string): void {}\n  };\n}\n"
+  },
+  "id": "codes-cannot-reassign",
+  "page": ""
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "totals.js": "type Extras = {[key: string]: number};\ntype Base = {base: number};\n\nexport type Totals = {...Base, ...Extras};\n"
+  },
+  "id": "codes-cannot-spread-indexer",
+  "page": ""
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "ready.js": "// @flow\nfunction isReady(): boolean {\n  return true;\n}\n\nexport function status(): string {\n  if (isReady) {\n    return 'ready';\n  }\n  return 'waiting';\n}\n"
+  },
+  "id": "codes-constant-condition",
+  "page": ""
+ },
+ {
+  "area": "F6",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "temperature.js": "// @flow\nexport class Temperature {\n  celsius: number = 0;\n  get kelvin(): number {\n    return this.celsius + 273.15;\n  }\n  get kelvin(): number {\n    return this.celsius + 273;\n  }\n}\n"
+  },
+  "id": "codes-duplicate-class-member",
+  "page": ""
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "style.js": "// @flow\ntype Size = {size: 'small'} | {size: 'large'};\ntype Tone = {tone: 'light'} | {tone: 'dark'};\ntype Edge = {edge: 'round'} | {edge: 'square'};\ntype Weight = {weight: 'thin'} | {weight: 'bold'};\ntype Speed = {speed: 'slow'} | {speed: 'fast'};\ntype Layer = {layer: 'top'} | {layer: 'bottom'};\ntype Align = {align: 'left'} | {align: 'right'};\ntype Fill = {fill: 'solid'} | {fill: 'empty'};\n\ndeclare const size: Size;\ndeclare const tone: Tone;\ndeclare const edge: Edge;\ndeclare const weight: Weight;\ndeclare const speed: Speed;\ndeclare const layer: Layer;\ndeclare const align: Align;\ndeclare const fill: Fill;\n\nexport const style = {...size, ...tone, ...edge, ...weight, ...speed, ...layer, ...align, ...fill};\n"
+  },
+  "id": "codes-exponential-spread",
+  "page": ""
+ },
+ {
+  "area": "F4",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "stack.js": "// @flow\nclass Stack<T> {\n  items: Array<T> = [];\n  push(item: T): void {\n    this.items.push(item);\n  }\n}\n\nexport const names: Stack<string, number> = new Stack();\n"
+  },
+  "id": "codes-extra-type-arg",
+  "page": ""
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "article.js": "// @flow\ndeclare const field: string;\n\nexport type Article = {\n  [field]: string,\n  body: string,\n};\n"
+  },
+  "id": "codes-illegal-key",
+  "page": ""
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "describe.js": "// @flow\nexport function describe(value: unknown): string {\n  if (typeof value === 'integer') {\n    return 'whole number';\n  }\n  return 'something else';\n}\n"
+  },
+  "id": "codes-illegal-typeof",
+  "page": ""
+ },
+ {
+  "area": "F4",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "words.js": "// @flow\nfunction countWords(text: string): number {\n  return text.split(' ').length;\n}\n\nfunction sumAll(table: {[name: string]: number}): number {\n  let total = 0;\n  for (const key in table) {\n    total += table[key];\n  }\n  return total;\n}\n\nexport const n: number = sumAll(countWords);\n"
+  },
+  "id": "codes-incompatible-function-indexer",
+  "page": ""
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "lookup.js": "// @flow\nexport function lookup(): {count: number} {\n  const counts: {[key: string]: number} = {};\n  counts.count = 1;\n  return counts;\n}\n"
+  },
+  "id": "codes-incompatible-indexer",
+  "page": ""
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "ids.js": "// @flow\nexport function sameId(left: number, right: string): boolean {\n  return left == right;\n}\n"
+  },
+  "id": "codes-invalid-compare",
+  "page": ""
+ },
+ {
+  "area": "F6",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "point.js": "// @flow\nconst makePoint = (x: number, y: number): {x: number, y: number} => ({x, y});\n\nnew makePoint(0, 0);\n"
+  },
+  "id": "codes-invalid-constructor",
+  "page": ""
+ },
+ {
+  "area": "F9",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "direction.js": "// @flow\nexport enum Direction of string {\n  Up = 'up',\n  Down = 2,\n}\n"
+  },
+  "id": "codes-invalid-enum",
+  "page": ""
+ },
+ {
+  "area": "F9",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "weekday.js": "// @flow\nenum Weekday {\n  Monday,\n  Friday,\n}\n\nexport function byName(key: string): Weekday | void {\n  return Weekday[key];\n}\n"
+  },
+  "id": "codes-invalid-enum-access",
+  "page": ""
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "flags.js": "// @flow\nexport function hasFlag(flags: boolean): boolean {\n  return 'debug' in flags;\n}\n"
+  },
+  "id": "codes-invalid-in-rhs",
+  "page": ""
+ },
+ {
+  "area": "F3",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "point.js": "// @flow\ntype Point3 = [number, number, number];\n\nexport function depth(p: Point3): number {\n  return p[3];\n}\n"
+  },
+  "id": "codes-invalid-tuple-index",
+  "page": ""
+ },
+ {
+  "area": "F9",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "size.js": "// @flow\nexport function size(code: 's' | 'm' | 'l'): number {\n  return match (code) {\n    _ => 0,\n    'l' => 3,\n  };\n}\n"
+  },
+  "id": "codes-match-unused-pattern",
+  "page": ""
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "rows.js": "// @flow\nfunction emptyRows() {\n  const rows = [];\n  return rows;\n}\n\nexport const count: number = emptyRows().length;\n"
+  },
+  "id": "codes-missing-empty-array-annot",
+  "page": ""
+ },
+ {
+  "area": "F3",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "events.js": "// @flow\nexport type Listener = (event, detail: string) => void;\n"
+  },
+  "id": "codes-missing-function-type-param-name",
+  "page": ""
+ },
+ {
+  "area": "F4",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "clock.js": "// @flow\nfunction now(): number {\n  return 0;\n}\n\nexport const t: number = now<number>();\n"
+  },
+  "id": "codes-nonpolymorphic-type-arg",
+  "page": ""
+ },
+ {
+  "area": "F8",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "page.js": "// @flow\nimport * as React from 'react';\n\nconst Header = {title: 'Welcome'};\n\nexport const page: React.Node = <Header />;\n"
+  },
+  "id": "codes-not-a-component",
+  "page": ""
+ },
+ {
+  "area": "F3",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "settings.js": "// @flow\nconst settings = {retries: 3, label: 'sync'};\n\nexport const label: string = settings.label();\n"
+  },
+  "id": "codes-not-a-function",
+  "page": ""
+ },
+ {
+  "area": "F3",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "total.js": "// @flow\nfunction total(...amounts: number): number {\n  return 0;\n}\n\nexport const t: number = total(1, 2);\n"
+  },
+  "id": "codes-not-an-array",
+  "page": ""
+ },
+ {
+  "area": "F8",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "counter.js": "// @flow\nimport * as React from 'react';\nimport {useRef} from 'react';\n\nexport component Counter() {\n  const renders = useRef<number>(0);\n  renders.current = renders.current + 1;\n  return <span>counted</span>;\n}\n"
+  },
+  "id": "codes-react-rule-unsafe-ref",
+  "page": ""
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "retry.js": "// @flow\nexport function retry(limit: number): number {\n  const attempts = 0;\n  if (limit > 0) {\n    attempts = limit;\n  }\n  return limit;\n}\n"
+  },
+  "id": "codes-reassign-const",
+  "page": ""
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "greeting.js": "// @flow\nexport function greeting(name: string): string {\n  const text = prefix + name;\n  const prefix = 'Hello, ';\n  return text;\n}\n"
+  },
+  "id": "codes-reference-before-declaration",
+  "page": ""
+ },
+ {
+  "area": "F6",
+  "files": {
+   ".flowconfig": "[options]\n\n[lints]\nuninitialized-instance-property=error\n",
+   "session.js": "// @flow\nexport class Session {\n  token: string;\n  user: string = 'guest';\n  constructor(user: string) {\n    this.user = user;\n  }\n}\n"
+  },
+  "id": "codes-uninitialized-instance-property",
+  "page": ""
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "sign.js": "// @flow\nexport function sign(n: number): number {\n  if (n < 0) {\n    return -1;\n  } else {\n    return 1;\n  }\n  return 0;\n}\n"
+  },
+  "id": "codes-unreachable-code",
+  "page": ""
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "area.js": "// @flow\nexport function area(rect: {| width: number, height: number |}): number {\n  return rect.width * rect.height;\n}\n"
+  },
+  "id": "codes-unsupported-exact-object-type",
+  "page": ""
+ },
+ {
+  "area": "F7",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "try {\n} catch (e) {}\n"
+  },
+  "id": "config-options-1",
+  "page": "config/options.md"
+ },
+ {
+  "area": "F7",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type O1 = {foo: number}; // exact\ntype O3 = {foo: number, ...}; // inexact (explicit `...`)\n"
+  },
+  "id": "config-options-2",
+  "page": "config/options.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "export function isLeapYear(year: number) boolean {\n  return year % 4 == 0; // yeah, this is approximate\n}\n"
+  },
+  "id": "declarations-index-1-slip",
+  "page": "declarations/index.md",
+  "slip": "missing colon before a return type"
+ },
+ {
+  "area": "F9",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "enum Status {\n  Active = 1,\n  Paused = 0,\n  Off = -1,\n}\n"
+  },
+  "id": "enums-defining-enums-11",
+  "page": "enums/defining-enums.md"
+ },
+ {
+  "area": "F9",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "enum Status of boolean {\n  Active = true,\n  Off = false,\n}\n"
+  },
+  "id": "enums-defining-enums-13",
+  "page": "enums/defining-enums.md"
+ },
+ {
+  "area": "F9",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "enum Status {\n  Active = 'active',\n  Paused = 'paused',\n  Off, // Error: you must specify a value for all members (or none of the members)\n}\n"
+  },
+  "id": "enums-defining-enums-7",
+  "page": "enums/defining-enums.md"
+ },
+ {
+  "area": "F9",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "enum Status of string {\n  Active,\n  Paused,\n  Off,\n}\n"
+  },
+  "id": "enums-defining-enums-8",
+  "page": "enums/defining-enums.md"
+ },
+ {
+  "area": "F9",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "enum Status {\n  Active = 1,\n  Paused = 2,\n  Off = 3,\n}\n"
+  },
+  "id": "enums-defining-enums-9",
+  "page": "enums/defining-enums.md"
+ },
+ {
+  "area": "F9",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "enum Status {\n  Active = 1,\n  Paused = 2,\n  Off = 3,\n}\n"
+  },
+  "id": "enums-index-3",
+  "page": "enums/index.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Status =\n  | 'Active'\n  | 'Paused'\n  | 'Off';\n\nconst x= Status = 'Active';\n"
+  },
+  "id": "enums-index-6-slip",
+  "page": "enums/index.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F9",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "enum Status {Active, Paused, Off}\ndeclare const status: Status;\ndeclare function f(): number;\ndeclare function g(): number;\n\nswitch (status) {\n  case Status.Active: {\n    const x = f();\n    break;\n  }\n  case Status.Paused: {\n    const x = g();\n    break;\n  }\n  case Status.Off: {\n    const y = 3;\n    break;\n  }\n}\n"
+  },
+  "id": "enums-using-enums-19",
+  "page": "enums/using-enums.md"
+ },
+ {
+  "area": "F9",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "enum Status {Active, Paused, Off}\ndeclare const status: Status;\n\n// All members checked:\nmatch (status) {\n  Status.Active => {}\n  Status.Paused => {}\n  Status.Off => {}\n}\n\n// Using a wildcard `_` to match all members not checked so far:\nmatch (status) {\n  Status.Active => {}\n  _ => {} // When `Status.Paused` or `Status.Off`\n}\n\n// Checking multiple enum members in one `match` case:\nmatch (status) {\n  Status.Active | Status.Paused => {}\n  Status.Off => {}\n}\n"
+  },
+  "id": "enums-using-enums-20",
+  "page": "enums/using-enums.md"
+ },
+ {
+  "area": "F9",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "enum Status {\n  Active = 1,\n  Paused = 2,\n  Off = 3,\n  ...\n}\nconst status: Status = Status.Active;\n\n// flowlint-next-line require-explicit-enum-switch-cases:error\nswitch (status) { // Error\n  case Status.Active:\n    break;\n  case Status.Paused:\n    break;\n  default:\n    break;\n}\n\n// flowlint-next-line require-explicit-enum-checks:error\nmatch (status) { // Error\n  Status.Active => {}\n  Status.Paused => {}\n  _ => {}\n}\n"
+  },
+  "id": "enums-using-enums-24",
+  "page": "enums/using-enums.md"
+ },
+ {
+  "area": "F9",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "enum Status {Active, Paused, Off}\ndeclare const status: ?Status;\n\nif (status != null) {\n  status as Status; // 'status' is refined to 'Status' at this point\n  switch (status) {\n    case Status.Active: break;\n    case Status.Paused: break;\n    case Status.Off: break;\n  }\n}\n"
+  },
+  "id": "enums-using-enums-30",
+  "page": "enums/using-enums.md"
+ },
+ {
+  "area": "F9",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "enum Status {Active, Paused, Off}\ndeclare const val: Status | number;\n\n// 'Status' is a string enum\nif (typeof val === 'string') {\n  val as Status; // 'val' is refined to 'Status' at this point\n  switch (val) {\n    case Status.Active: break;\n    case Status.Paused: break;\n    case Status.Off: break;\n  }\n}\n"
+  },
+  "id": "enums-using-enums-31",
+  "page": "enums/using-enums.md"
+ },
+ {
+  "area": "F9",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "enum Status {Active, Paused, Off}\n\nStatus as Enum<>; // OK\nStatus as Enum<Status>; // OK\nStatus as Enum<EnumValue<string>>; // OK\n"
+  },
+  "id": "enums-using-enums-39",
+  "page": "enums/using-enums.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const LegacyStatus = Object.freeze({\n  Active: 'Active',\n  Paused: 'Paused',\n  Off: 'Off',\n});\nconst o = {\n  [LegacyStatus.Active]: \"hi\",\n  [LegacyStatus.Off]: 1,\n};\nconst x= string = o[LegacyStatus.Active]; // OK\nconst y: number = o[LegacyStatus.Off]; // OK\nconst z: boolean = o[LegacyStatus.Active]; // Error - as expected\n"
+  },
+  "id": "enums-using-enums-42-slip",
+  "page": "enums/using-enums.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F9",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Action =\n  | {type: 'Upload', data: string}\n  | {type: 'Delete', id: number};\n"
+  },
+  "id": "enums-using-enums-43",
+  "page": "enums/using-enums.md"
+ },
+ {
+  "area": "F10",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "// $FlowFixMe[incompatible-type]\n3 as string;\n"
+  },
+  "id": "errors-index-1",
+  "page": "errors/index.md"
+ },
+ {
+  "area": "F10",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "// $FlowFixMe[prop-missing]\n3 as string; // Error\n"
+  },
+  "id": "errors-index-2",
+  "page": "errors/index.md"
+ },
+ {
+  "area": "F10",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "let y: number | {x : number}  = 1;\n\n// $FlowFixMe[incompatible-type]\n// $FlowFixMe[prop-missing]\ny.x as string;\n"
+  },
+  "id": "errors-index-3",
+  "page": "errors/index.md"
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const fn = (obj: {a: string | number}) => {\n  obj.a = 123; // Oops! {a: string} was passed in - now inaccurate\n  return obj;\n};\n\nconst object: {a: string} = {a: 'str' };\n\nfn(object); // Error!\n"
+  },
+  "id": "faq-11",
+  "page": "faq.md"
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "export const add = a => a + 1; // Error\n"
+  },
+  "id": "faq-15",
+  "page": "faq.md"
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const add = (first: number, second: number) => first + second;\nconst val: string | number = 1;\n// Return annotation updated:\nconst isNumber = (x: unknown): x is number => typeof x === 'number';\nif (isNumber(val)) {\n  add(val, 2);\n}\n"
+  },
+  "id": "faq-8",
+  "page": "faq.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "// Flow:\nconst counter = {\n  count: 0,\n  incr(): number {\n    return ++counter.count;\n  } // Use object name directly instead of `this`\n};\nconst tick = counter.incr; // Extraction allowed: no `this` in the function\ntick(; // OK\n"
+  },
+  "id": "flow-vs-typescript-13-slip",
+  "page": "flow-vs-typescript.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "// Flow:\nfunction markFree(p: {\n  price: number | string,\n}) {\n  p.price = \"Free!\";\n}\nconst item: {price: number} = {\n  price: 9.99,\n};\nmarkFree(item); // ERROR: property `price` is invariantly typed\n"
+  },
+  "id": "flow-vs-typescript-16",
+  "page": "flow-vs-typescript.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "// Flow:\nfunction markFree(p: {\n  price: number | string,\n}) {\n  p.price = \"Free!\";\n}\nconst item: {price: number} = {\n  price: 9.99,\n};\nmarkFree(item; // ERROR: property `price` is invariantly typed\n"
+  },
+  "id": "flow-vs-typescript-16-slip",
+  "page": "flow-vs-typescript.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "// Flow:\nfunction logPrice(\n  p: Readonly<{price: number | string}>,\n) {}\nconst item: {price: number} = {\n  price: 9.99,\n};\nlogPrice(item); // OK\n"
+  },
+  "id": "flow-vs-typescript-17",
+  "page": "flow-vs-typescript.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "// Flow:\nfunction f(obj: {value: number}) {\n  obj.value = 99;\n}\nconst o: {readonly value: number} = {\n  value: 1,\n};\nf(o; // ERROR: [incompatible-variance]\n"
+  },
+  "id": "flow-vs-typescript-18-slip",
+  "page": "flow-vs-typescript.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "// Flow:\nfunction f(\n  obj: {readonly value: number},\n) {}\nconst o: {readonly value: number} = {\n  value: 1,\n};\nf(o; // OK\n"
+  },
+  "id": "flow-vs-typescript-19-slip",
+  "page": "flow-vs-typescript.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "// Flow:\nfunction appendError(\n  es: Array<string | Error>,\n) {\n  es.push(new Error(\"oops\"));\n}\nconst errors: Array<string> = [];\nappendError(errors); // ERROR: `Array<string>` is invariantly typed\n"
+  },
+  "id": "flow-vs-typescript-20",
+  "page": "flow-vs-typescript.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "// Flow:\ntype StringComparator = {\n  compare(a: string, b: string): number,\n};\ntype Comparator = {\n  compare(\n    a: string | number,\n    b: string | number,\n  ): number,\n};\n\nfunction callCompare(c: Comparator) {}\nconst stringComparator: StringComparator = {\n  compare(a, b) {\n    return a.localeCompare(b;\n  }\n};\ncallCompare(stringComparator); // ERROR\n"
+  },
+  "id": "flow-vs-typescript-23-slip",
+  "page": "flow-vs-typescript.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "// Flow:\nfunction f() undefined {\n  return undefined; // OK\n}\n"
+  },
+  "id": "flow-vs-typescript-25-slip",
+  "page": "flow-vs-typescript.md",
+  "slip": "missing colon before a return type"
+ },
+ {
+  "area": "",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "// Flow:\nfunction f(x: ?number) {}\nf(null);      // OK\nf(undefined); // OK\nf();          // OK - Flow permits omission because `?T` includes `undefined`\n"
+  },
+  "id": "flow-vs-typescript-27",
+  "page": "flow-vs-typescript.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "// Flow:\ntype Settings = {\n  volume: number,\n  brightness: number,\n};\nconst raw = {\n  volume: 0.5,\n  brightness: 0.8,\n  theme: \"dark\",\n};\nconst settings= Settings = raw; // ERROR\n"
+  },
+  "id": "flow-vs-typescript-3-slip",
+  "page": "flow-vs-typescript.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "// Flow:\nconst o= {x: number} = {x: 1};\n// $FlowFixMe[prop-missing] - intentional for demo\nconst y = o.nonexistent;\n"
+  },
+  "id": "flow-vs-typescript-33-slip",
+  "page": "flow-vs-typescript.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "// Flow:\ntype Action =\n  | {type: 'add', text: string}\n  | {type: 'toggle', id: string}\n  | {type: 'remove', id: string}\n  | {type: 'filter', mode: 'all' | 'active' | 'done'};\n\ndeclare const action: Action;\n\nconst description: string = match (action) {\n  {type: 'add', const text} =>\n    `Add: ${text}`,\n  {type: 'toggle', const id} =>\n    `Toggle ${id}`,\n  {type: 'remove', const id} =>\n    `Remove ${id}`,\n  {type: 'filter', mode: 'all'} =>\n    'Show all',\n  {type: 'filter', mode: 'active'} =>\n    'Show active',\n  {type: 'filter', mode: 'done'} =>\n    'Show done',\n};\n"
+  },
+  "id": "flow-vs-typescript-38",
+  "page": "flow-vs-typescript.md"
+ },
+ {
+  "area": "",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "// Flow:\ntype Action =\n  | {type: 'add', text: string}\n  | {type: 'toggle', id: string}\n  | {type: 'remove', id: string}\n  | {type: 'filter', mode: 'all' | 'active' | 'done'};\n\ndeclare const action: Action;\n\nconst description: string = match (action) { // ERROR: missing `{type: 'filter', mode: 'done'}`\n  {type: 'add', const text} =>\n    `Add: ${text}`,\n  {type: 'toggle', const id} =>\n    `Toggle ${id}`,\n  {type: 'remove', const id} =>\n    `Remove ${id}`,\n  {type: 'filter', mode: 'all'} =>\n    'Show all',\n  {type: 'filter', mode: 'active'} =>\n    'Show active',\n};\n"
+  },
+  "id": "flow-vs-typescript-39",
+  "page": "flow-vs-typescript.md"
+ },
+ {
+  "area": "",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "// Flow:\ntype FormField =\n  | {kind: 'text', value: string}\n  | {kind: 'number', value: number};\n\ndeclare const field: FormField;\nmatch (field) {\n  {kind: 'text', const value} => {\n    const s: string = value;\n  }\n  {kind: 'number', const value} => {\n    const n: number = value;\n  }\n}\n"
+  },
+  "id": "flow-vs-typescript-47",
+  "page": "flow-vs-typescript.md"
+ },
+ {
+  "area": "",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "// Flow:\ntype LogEntry = {\n  id: string,\n  timestamp: string,\n};\ntype WithUnixTime = {\n  id: string,\n  timestamp?: number,\n};\n\ndeclare const e: LogEntry;\n\n// Literal Flow translation: fails at the forget step because `{id: string}` is exact.\nconst baseExact: {id: string} = e; // ERROR\n\n// Modeled with inexact target: forget step passes, but re-introduction fails.\nconst baseInexact: {id: string, ...} = e;     // OK\nconst widened: WithUnixTime = baseInexact;    // ERROR\n"
+  },
+  "id": "flow-vs-typescript-5",
+  "page": "flow-vs-typescript.md"
+ },
+ {
+  "area": "",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "// Flow:\nfunction logAll(\n  items: Iterable<string>,\n) {\n  for (const x of items) console.log(x);\n}\nconst msgs = \"foo\";\nlogAll(msgs); // ERROR: `string` is not a subtype of `Iterable<string>`\n"
+  },
+  "id": "flow-vs-typescript-8",
+  "page": "flow-vs-typescript.md"
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function square(n: number): number {\n  return n * n;\n}\n\nsquare(\"2\"); // Error!\n"
+  },
+  "id": "getting-started-1",
+  "page": "getting-started.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function square(n: number): number {\n  return n * n;\n}\n\nsquare(\"2\"; // Error!\n"
+  },
+  "id": "getting-started-1-slip",
+  "page": "getting-started.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F3",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "class WrappedString {\n  data: string;\n  getString(x: string) { // Error\n    return this.data;\n  }\n}\n"
+  },
+  "id": "lang-annotation-requirement-10",
+  "page": "lang/annotation-requirement.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function foo() { // Error\n  return bar(;\n}\n\nfunction bar() {\n  return foo();\n}\n"
+  },
+  "id": "lang-annotation-requirement-11-slip",
+  "page": "lang/annotation-requirement.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F3",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "declare function map<T, U>(\n  f: (x: T) => U,\n  array: ReadonlyArray<T>,\n): Array<U>;\n\nmap(x => x + 1, [1, 2, 3]);\n"
+  },
+  "id": "lang-annotation-requirement-12",
+  "page": "lang/annotation-requirement.md"
+ },
+ {
+  "area": "F3",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "import {useState} from 'react';\n\ncomponent Example() {\n  const [str, setStr] = useState<?string>(\"\");\n  return null;\n}\n"
+  },
+  "id": "lang-annotation-requirement-17",
+  "page": "lang/annotation-requirement.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "// Works: Flow can build a signature from the annotations\nexport function getLength(x: string) number {\n  return x.length;\n}\n\nexport function getLength2(x) { // Error: Flow cannot determine the parameter or return type\n  return x.length;\n}\n"
+  },
+  "id": "lang-annotation-requirement-18-slip",
+  "page": "lang/annotation-requirement.md",
+  "slip": "missing colon before a return type"
+ },
+ {
+  "area": "F3",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "let lastSeen; // Error: only initialized in a generic context\nfunction remember<T>(value: T): T {\n  lastSeen = value;\n  return value;\n}\nconsole.log(lastSeen);\n"
+  },
+  "id": "lang-annotation-requirement-20",
+  "page": "lang/annotation-requirement.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function getLength(x) { // Error\n  return x.length;\n}\n\nconst n = getLength(1; // no error since getLength's parameter type is 'any'\n"
+  },
+  "id": "lang-annotation-requirement-3-slip",
+  "page": "lang/annotation-requirement.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F3",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function getLength(x: string) {\n  return x.length;\n}\n"
+  },
+  "id": "lang-annotation-requirement-4",
+  "page": "lang/annotation-requirement.md"
+ },
+ {
+  "area": "F3",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const fn2: unknown = x => x + 1; // Error\n"
+  },
+  "id": "lang-annotation-requirement-8",
+  "page": "lang/annotation-requirement.md"
+ },
+ {
+  "area": "F6",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type FuncType = (input: string) => void;\nfunction func(input: string) { /* ... */ }\nlet test: FuncType = func; // Works!\n"
+  },
+  "id": "lang-nominal-structural-1",
+  "page": "lang/nominal-structural.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type ObjType = {property: string};\nlet obj = {property: \"value\"};\nlet test= ObjType = obj; // Works\n"
+  },
+  "id": "lang-nominal-structural-2-slip",
+  "page": "lang/nominal-structural.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F6",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "class Foo { method(input: string) { /* ... */ } }\nclass Bar { method(input: string) { /* ... */ } }\nlet test: Foo = new Bar(); // Error!\n"
+  },
+  "id": "lang-nominal-structural-3",
+  "page": "lang/nominal-structural.md"
+ },
+ {
+  "area": "F6",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "// B.js \u2014 when imported, type aliases are transparent but opaque types are not\ntype MyTypeAlias = string;\ndeclare opaque type MyOpaqueType;\n\nconst x: MyTypeAlias = \"hi\"; // Works\nconst y: MyOpaqueType = \"hi\"; // Error! `MyOpaqueType` is not interchangeable with `string`\n"
+  },
+  "id": "lang-nominal-structural-6",
+  "page": "lang/nominal-structural.md"
+ },
+ {
+  "area": "F5",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "declare function sideEffect(): void;\n\nfunction localCase(x: ?number) {\n  if (x != null) {\n    sideEffect(); // bare call does NOT drop the refinement on a local\n    const a: number = x; // OK\n  }\n}\n"
+  },
+  "id": "lang-refinements-15",
+  "page": "lang/refinements.md"
+ },
+ {
+  "area": "F5",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function otherFunc() { /* ... */ }\n\nfunction func(value: {prop?: string}) {\n  if (value.prop) {\n    const prop = value.prop;\n    otherFunc();\n    prop.charAt(0);\n  }\n}\n"
+  },
+  "id": "lang-refinements-17",
+  "page": "lang/refinements.md"
+ },
+ {
+  "area": "F5",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Row = {kind: 'row', cols: number};\ntype Grid = {kind: 'grid', rows: number, cols: number};\ntype Layout = Row | Grid;\n\nfunction updateLayout(\n  layout: Layout,\n  setLayout: (value: Layout) => void,\n): void {\n  if (layout.kind === 'row') {\n    setLayout({kind: 'row', cols: 3});\n  }\n}\n"
+  },
+  "id": "lang-refinements-22",
+  "page": "lang/refinements.md"
+ },
+ {
+  "area": "F5",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function func(value: ?string) {\n  if (value != null) {\n    value as string;\n  } else {\n    value as null | undefined;\n  }\n}\n"
+  },
+  "id": "lang-refinements-7",
+  "page": "lang/refinements.md"
+ },
+ {
+  "area": "F5",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type A = {type: \"A\", s: string};\ntype B = {type: \"B\", n: number};\n\nfunction func(value: A | B) {\n  if (value.type === \"A\") {\n    // `value` is A\n    value.s as string; // Works\n  } else {\n    // `value` is B\n    value.n as number; // Works\n  }\n}\n"
+  },
+  "id": "lang-refinements-8",
+  "page": "lang/refinements.md"
+ },
+ {
+  "area": "F4",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function f(param: 1 | 2 | 3 | 4 | 5) {\n  // ...\n}\n\ndeclare const oneOrTwo: 1 |  2; // Subset of the input parameters type.\ndeclare const fiveOrSix: 5 | 6; // Not a subset of the input parameters type.\n\nf(oneOrTwo); // Works!\nf(fiveOrSix); // Error!\n"
+  },
+  "id": "lang-subtypes-4",
+  "page": "lang/subtypes.md"
+ },
+ {
+  "area": "F3",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "1234 as number;\n\"hi\" as string;\ntrue as boolean;\n[1, 2] as Array<number>;\n({prop: \"value\"}) as {prop: string};\n(function func(s: string) {}) as (s: string) => void;\n"
+  },
+  "id": "lang-types-and-expressions-1",
+  "page": "lang/types-and-expressions.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "1 + 2;\n\"foo\" + \"bar\";\n!true;\n[1, 2].push(3;\nconst obj = {prop: \"s\"};\nlet value = obj.prop;\nobj.prop = \"value\";\nfunction func(s: string) {}\nfunc(\"value\");\n"
+  },
+  "id": "lang-types-and-expressions-2-slip",
+  "page": "lang/types-and-expressions.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "let num= number = 1 + 2;\nlet str: string = \"foo\" + \"bar\";\n"
+  },
+  "id": "lang-types-and-expressions-3-slip",
+  "page": "lang/types-and-expressions.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "var varVariable = 1;\nlet letVariable = 1;\nconst constVariable = 1;\n\nvarVariable = 2;   // Works!\nletVariable = 2;   // Works!\nconstVariable = 2; // Error!\n"
+  },
+  "id": "lang-variables-1",
+  "page": "lang/variables.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const foo /* : number */ = 1;\nconst bar= number = 2;\n"
+  },
+  "id": "lang-variables-2-slip",
+  "page": "lang/variables.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "let foo: number = 1;\nfoo = 2; // Works!\nfoo = '3'; // Error!\n"
+  },
+  "id": "lang-variables-3",
+  "page": "lang/variables.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "let foo= number = 1;\nfoo = 2; // Works!\nfoo = '3'; // Error!\n"
+  },
+  "id": "lang-variables-3-slip",
+  "page": "lang/variables.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "import * as React from 'react';\n\nlet product: number | string = 1;\nlet Component: unknown = null; // No good type to represent this! Consider restructuring\nlet element: React.Node = <div />;\n"
+  },
+  "id": "lang-variables-5",
+  "page": "lang/variables.md"
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function findIDValue<T>(dict: {[key: string]: T}): T {\n  let idVal = null; // initialized as `null`\n  for (const key in dict) {\n    if (key === 'ID') {\n      idVal = dict[key]; // Infer that `idVal` has type `null | T`\n    }\n  }\n  if (idVal === null) {\n    throw new Error('No entry for ID!');\n  }\n  return idVal;\n}\n"
+  },
+  "id": "lang-variables-9",
+  "page": "lang/variables.md"
+ },
+ {
+  "area": "F7",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "declare function foo(a: number): string;\n"
+  },
+  "id": "libdefs-creation-1",
+  "page": "libdefs/creation.md"
+ },
+ {
+  "area": "F7",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "declare class URL {\n  constructor(urlStr: string): void;\n  toString(): string;\n\n  static compare(url1: URL, url2: URL): boolean;\n}\n"
+  },
+  "id": "libdefs-creation-2",
+  "page": "libdefs/creation.md"
+ },
+ {
+  "area": "F7",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "declare const PI: number;\n"
+  },
+  "id": "libdefs-creation-3",
+  "page": "libdefs/creation.md"
+ },
+ {
+  "area": "F7",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "declare type UserID = number;\n"
+  },
+  "id": "libdefs-creation-4",
+  "page": "libdefs/creation.md"
+ },
+ {
+  "area": "F7",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "declare namespace Foo {\n  declare const bar: string;\n  type Baz = number;\n}\n\nFoo.bar as Foo.Baz; // error\n"
+  },
+  "id": "libdefs-creation-5",
+  "page": "libdefs/creation.md"
+ },
+ {
+  "area": "F7",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "declare namespace Foo {\n  declare const bar: string;\n  type Baz = number;\n}\n"
+  },
+  "id": "libdefs-creation-6",
+  "page": "libdefs/creation.md"
+ },
+ {
+  "area": "F7",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "declare namespace TypeOnlyFoo {\n  type Baz = number;\n}\n\nTypeOnlyFoo; // error\ntype T = TypeOnlyFoo.Baz; // ok\n"
+  },
+  "id": "libdefs-creation-7",
+  "page": "libdefs/creation.md"
+ },
+ {
+  "area": "F10",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n\n[lints]\nline=error\nnext-line=error\nsketchy-null=error\n",
+   "example.js": "// flowlint sketchy-null:error\nconst x: ?number = 0;\n\nif (x) {} // Error\n\n// flowlint-next-line sketchy-null:off\nif (x) {} // No Error\n\nif (x) {} /* flowlint-line sketchy-null:off */ // No Error\n\n// flowlint sketchy-null:off\nif (x) {} // No Error\nif (x) {} // No Error\n"
+  },
+  "id": "linting-index-1",
+  "page": "linting/index.md"
+ },
+ {
+  "area": "F10",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n\n[lints]\nambiguous-object-type=error\n",
+   "example.js": "// flowlint ambiguous-object-type:error\n\ntype A = {x: number}; // Error\ntype B = {x: number, ...} // Ok\n"
+  },
+  "id": "linting-rule-reference-1",
+  "page": "linting/rule-reference.md"
+ },
+ {
+  "area": "F10",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n\n[lints]\nsketchy-null=error\n",
+   "example.js": "// flowlint sketchy-null:error\n\nconst x: ?number = 5;\nif (x) {} // Error: sketchy because x could be either null or 0.\n\nconst y: number = 5;\nif (y) {} // not sketchy because y can't be null, only 0.\n\nconst z: ?{foo: number} = {foo: 5};\nif (z) {} // not sketchy, because z can't be falsey, only null/undefined.\n"
+  },
+  "id": "linting-rule-reference-2",
+  "page": "linting/rule-reference.md"
+ },
+ {
+  "area": "F10",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n\n[lints]\nsketchy-null=error\n",
+   "example.js": "// flowlint sketchy-null:error, sketchy-null-bool:off\nconst x: ?(number | boolean) = 0;\nif (x) {} // Error\n"
+  },
+  "id": "linting-rule-reference-3",
+  "page": "linting/rule-reference.md"
+ },
+ {
+  "area": "F10",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n\n[lints]\nunclear-type=error\n",
+   "example.js": "// flowlint unclear-type:error\n\ndeclare const a: any; // Error\ndeclare const c: Object; // OK\ndeclare const d: Function; // OK\n"
+  },
+  "id": "linting-rule-reference-4",
+  "page": "linting/rule-reference.md"
+ },
+ {
+  "area": "F10",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n\n[lints]\nunnecessary-assertion=error\n",
+   "example.js": "// flowlint unnecessary-assertion:error\ndeclare function invariant(condition: unknown): asserts condition;\n\ndeclare const x: Array<string>; // Array is truthy\ninvariant(x); // Error\n"
+  },
+  "id": "linting-rule-reference-5",
+  "page": "linting/rule-reference.md"
+ },
+ {
+  "area": "F10",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n\n[lints]\nunnecessary-optional-chain=error\n",
+   "example.js": "// flowlint unnecessary-optional-chain:error\ntype Foo = {\n  bar: number\n}\n\ndeclare const foo: Foo;\nfoo?.bar; // Error\n"
+  },
+  "id": "linting-rule-reference-6",
+  "page": "linting/rule-reference.md"
+ },
+ {
+  "area": "F10",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n\n[lints]\nunnecessary-optional-chain=error\n",
+   "example.js": "// flowlint unnecessary-optional-chain:error\ntype Foo = {\n  bar: {\n    baz: number\n  }\n}\n\ndeclare const foo: ?Foo;\nfoo?.bar?.baz; // Error\n"
+  },
+  "id": "linting-rule-reference-7",
+  "page": "linting/rule-reference.md"
+ },
+ {
+  "area": "F10",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n\n[lints]\nunsafe-getters-setters=error\n",
+   "example.js": "// flowlint unsafe-getters-setters:error\nlet a = 1;\nconst o = {\n  get a() { return a; }, // Error: unsafe-getters-setters\n  set b(x: number) { a = x; }, // Error: unsafe-getters-setters\n  c: 10,\n};\n"
+  },
+  "id": "linting-rule-reference-8",
+  "page": "linting/rule-reference.md"
+ },
+ {
+  "area": "F10",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n\n[lints]\nunused-promise=error\n",
+   "example.js": "// flowlint unused-promise:error\ndeclare function foo(): Promise<void>;\n\nasync function bar() {\n  await foo(); // ok\n  foo(); // error, we forgot to await!\n}\n\nfunction baz() {\n  foo().catch(err => {console.log(err)}); // ok\n  foo(); // error\n}\n"
+  },
+  "id": "linting-rule-reference-9",
+  "page": "linting/rule-reference.md"
+ },
+ {
+  "area": "F9",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "enum Status {Active, Paused, Off}\ndeclare const status: Status;\n\nconst {color, size} = match (status) {\n  Status.Active => {color: 'green', size: 2},\n  Status.Paused => {color: 'yellow', size: 1},\n  Status.Off => {color: 'red', size: 0},\n};\n"
+  },
+  "id": "match-index-3",
+  "page": "match/index.md"
+ },
+ {
+  "area": "F9",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "declare const result: {type: 'ok', value: number} | {type: 'error'};\n\nmatch (result) { // ERROR\n  {type: 'error'} => {}\n}\n"
+  },
+  "id": "match-index-5",
+  "page": "match/index.md"
+ },
+ {
+  "area": "F9",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function getStyle(\n  align: 'start' | 'end',\n  position: 'above' | 'below',\n) {\n  return match ([align, position]) { // ERROR\n    ['start', 'above'] => 0,\n    ['start', 'below'] => 1,\n    ['end', 'above'] => 2,\n  };\n}\n"
+  },
+  "id": "match-index-6",
+  "page": "match/index.md"
+ },
+ {
+  "area": "F9",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "declare const action: 'delete' | 'remove' | 'add' | 'show';\ndeclare const data: Array<number>;\ndeclare function show(data: Array<number>): void;\n\n// Before\nswitch (action) {\n  case 'delete':\n  case 'remove':\n    data.pop();\n    break;\n  case 'add':\n    data.push(1);\n    break;\n  default:\n    show(data);\n}\n\n// After\nmatch (action) {\n  'delete' | 'remove' => {\n    data.pop();\n  }\n  'add' => {\n    data.push(1);\n  }\n  _ => {\n    show(data);\n  }\n}\n"
+  },
+  "id": "match-migration-1",
+  "page": "match/migration.md"
+ },
+ {
+  "area": "F9",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "declare const colorScheme: 'darker' | 'light' | 'unset';\ndeclare const colorSchemeDarker: string;\ndeclare const colorSchemeLight: string;\ndeclare const colorSchemeDefault: string;\n\n// Before\n{\n  let colorSchemeStyles;\n  switch (colorScheme) {\n    case 'darker':\n      colorSchemeStyles = colorSchemeDarker;\n      break;\n    case 'light':\n      colorSchemeStyles = colorSchemeLight;\n      break;\n    case 'unset':\n      colorSchemeStyles = colorSchemeDefault;\n      break;\n  }\n}\n\n// After\n{\n  const colorSchemeStyles = match (colorScheme) {\n    'darker' => colorSchemeDarker,\n    'light' => colorSchemeLight,\n    'unset' => colorSchemeDefault,\n  };\n}\n"
+  },
+  "id": "match-migration-3",
+  "page": "match/migration.md"
+ },
+ {
+  "area": "F9",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "declare const obj:\n  | {type: 'a', foo: number}\n  | {type: 'b', bar: string}\n  | null;\n\n// Before\nconst a =\n  obj === null\n    ? 0\n    : obj.type === 'a'\n      ? obj.foo\n      : obj.bar.length;\n\n// After\nconst b = match (obj) {\n  {type: 'a', const foo} => foo,\n  {type: 'b', const bar} => bar.length,\n  null => 0,\n};\n"
+  },
+  "id": "match-migration-5",
+  "page": "match/migration.md"
+ },
+ {
+  "area": "F9",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type OK = {type: 'ok', value: number};\ntype Err = {type: 'error', error: Error}\ntype Result = OK | Err;\n\ndeclare const result: Result;\n\nmatch (result) {\n  {type: 'ok', const value} => {\n    console.log(value);\n  }\n  {type: 'error', ...} as err => { // Using `as`\n    throw processError(err);\n  }\n}\n\ndeclare function processError(err: Err): Error;\n"
+  },
+  "id": "match-migration-9",
+  "page": "match/migration.md"
+ },
+ {
+  "area": "F9",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "declare const color: [0, 0, 0] | [255, 0, 0, 1] | [0, 0, 255, 0.5];\n\nconst css = match (color) {\n  [0, 0, 0] => 'black',\n  [255, 0, 0, ...] => 'opaque red',\n  [0, 0, 255, ...const rest] => `blue at ${rest[0]} alpha`,\n};\n"
+  },
+  "id": "match-patterns-11",
+  "page": "match/patterns.md"
+ },
+ {
+  "area": "F9",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "declare const username: string;\n\nmatch (username) {\n  _ => {}\n}\n"
+  },
+  "id": "match-patterns-2",
+  "page": "match/patterns.md"
+ },
+ {
+  "area": "F9",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "class Shape {\n  area(): number {\n    return 0;\n  }\n}\nclass Circle extends Shape {\n  radius: number;\n}\nclass Square extends Shape {\n  side: number;\n}\n\ndeclare const shape: Circle | Square;\n\nconst out = match (shape) {\n  Shape {...} => shape.area(), // a superclass pattern matches any subclass instance\n};\n"
+  },
+  "id": "match-patterns-8",
+  "page": "match/patterns.md"
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "old.js": "function shout(text: string): string {\n  return text.toUpperCase();\n}\n\nshout(7);\n"
+  },
+  "id": "multifile-all-checks-every-file",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "config.js": "// @flow\nexports.host = 'localhost';\nexports.port = 8080;\n",
+   "server.js": "// @flow\nconst config = require('./config');\n\nconst where: string = config.host + ':' + String(config.prot);\nmodule.exports = where;\n"
+  },
+  "id": "multifile-commonjs-exports-property",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "index.js": "// @flow\nconst {next, START} = require('./lib/counter');\n\nconst first: number = next(START);\nmodule.exports = first;\n",
+   "lib/counter.js": "// @flow\nfunction next(n: number): number {\n  return n + 1;\n}\n\nmodule.exports = {next, START: 0};\n"
+  },
+  "id": "multifile-commonjs-require",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "index.js": "// @flow\nconst counter = require('./lib/counter');\n\nconst label: string = counter.next(1);\nmodule.exports = label;\n",
+   "lib/counter.js": "// @flow\nfunction next(n: number): number {\n  return n + 1;\n}\n\nmodule.exports = {next};\n"
+  },
+  "id": "multifile-commonjs-wrong-type",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "format.js": "export function pad(text, width) {\n  return text.length >= width ? text : text + ' '.repeat(width - text.length);\n}\n",
+   "format.js.flow": "// @flow\ndeclare export function pad(text: string, width: number): string;\n",
+   "table.js": "// @flow\nimport {pad} from './format';\n\nexport function row(cells: Array<string>): string {\n  return cells.map(c => pad(c, 8)).join('|');\n}\n"
+  },
+  "id": "multifile-declaration-file",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "clock.js": "module.exports = {now: () => Date.now()};\n",
+   "clock.js.flow": "// @flow\ndeclare module.exports: {now(): number};\n",
+   "timer.js": "// @flow\nconst clock = require('./clock');\n\nexport function elapsed(since: number): number {\n  return clock.now() - since;\n}\n"
+  },
+  "id": "multifile-declaration-file-commonjs",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "format.js": "export function pad(text, width) {\n  return String(text).padEnd(width);\n}\n",
+   "format.js.flow": "// @flow\ndeclare export function pad(text: string, width: number): string;\n",
+   "report.js": "// @flow\nimport {pad} from './format';\n\nexport const cell: string = pad(42, 8);\n"
+  },
+  "id": "multifile-declaration-file-mismatch",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "Point.js": "export default class Point {\n  x: number;\n  y: number;\n  constructor(x: number, y: number) {\n    this.x = x;\n    this.y = y;\n  }\n}\n",
+   "origin.js": "import Point from './Point';\n\nexport const origin: Point = new Point(0, 0);\nexport const label: string = origin.z;\n"
+  },
+  "id": "multifile-default-export",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "src/cart.js": "// @flow\nimport {toCents, FREE} from './money';\nimport type {Cents} from './money';\n\nexport function lineTotal(price: number, quantity: number): Cents {\n  if (quantity === 0) {\n    return FREE;\n  }\n  return toCents(price) * quantity;\n}\n",
+   "src/money.js": "// @flow\nexport type Cents = number;\n\nexport function toCents(dollars: number): Cents {\n  return Math.round(dollars * 100);\n}\n\nexport const FREE: Cents = 0;\n"
+  },
+  "id": "multifile-esm-imports",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "lib/strings.js": "// @flow\nexport function trimAll(items: Array<string>): Array<string> {\n  return items.map(s => s.trim());\n}\n",
+   "main.js": "// @flow\nimport {trimAll, padAll} from './lib/strings';\n\nexport const cleaned: Array<string> = trimAll([' a ', 'b ']);\nexport const padded: Array<string> = padAll(['a']);\n"
+  },
+  "id": "multifile-esm-missing-export",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "measure.js": "// @flow\nimport {Shape} from './shapes';\n\nexport function size(shape: Shape): number {\n  return shape.size;\n}\n",
+   "shapes.js": "// @flow\nexport type Shape = {kind: string, size: number};\n"
+  },
+  "id": "multifile-esm-type-as-value",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "measure.js": "// @flow\nimport type {Shape} from './shapes';\n\nexport function area(shape: Shape): number {\n  if (shape.kind === 'circle') {\n    return Math.PI * shape.radius * shape.radius;\n  }\n  return shape.side * shape.side;\n}\n",
+   "shapes.js": "// @flow\nexport type Circle = {kind: 'circle', radius: number};\nexport type Square = {kind: 'square', side: number};\nexport type Shape = Circle | Square;\n"
+  },
+  "id": "multifile-esm-type-import",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "app.js": "// @flow\nimport {render} from './view/render';\n\nexport function start(): void {\n  render();\n}\n",
+   "view/index.js": "// @flow\nexport const VIEW_NAME = 'main';\n"
+  },
+  "id": "multifile-esm-unresolved",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "src/checkout.js": "// @flow\nimport {toCents} from './money';\n\nconst entered: string = '12.50';\nexport const charged: number = toCents(entered);\n",
+   "src/money.js": "// @flow\nexport function toCents(dollars: number): number {\n  return Math.round(dollars * 100);\n}\n"
+  },
+  "id": "multifile-esm-wrong-argument",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "math.js": "// @flow\nexport function half(n: number) {\n  return n / 2;\n}\n",
+   "use.js": "// @flow\nimport {half} from './math';\n\nexport const quarter: number = half(half(1));\n"
+  },
+  "id": "multifile-export-annotation",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "old.js": "// @flow\nfunction shout(text: string): string {\n  return text.toUpperCase();\n}\n\nshout(7);\n"
+  },
+  "id": "multifile-header-checked",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\ncomponent_syntax=true\n",
+   "Switch.js": "// @flow\nimport * as React from 'react';\nimport {useToggle} from './useToggle';\n\nexport component Switch() {\n  const [on, toggle] = useToggle(false);\n  return <button onClick={toggle}>{on ? 'on' : 'off'}</button>;\n}\n",
+   "useToggle.js": "// @flow\nimport {useState} from 'react';\n\nexport hook useToggle(initial: boolean): [boolean, () => void] {\n  const [on, setOn] = useState(initial);\n  return [on, () => setOn(!on)];\n}\n"
+  },
+  "id": "multifile-hooks-across-files",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n\n[lints]\nsketchy-null-string=error\n",
+   "greet.js": "// @flow\nexport function greet(nickname: ?string): string {\n  if (nickname) {\n    return 'Hi ' + nickname;\n  }\n  return 'Hi there';\n}\n"
+  },
+  "id": "multifile-lints-error",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n\n[lints]\nuntyped-import=error\n",
+   "theme.js": "// @flow\nimport {RED} from './vendor/colors';\n\nexport const accent = RED;\n",
+   "vendor/colors.js": "export const RED = '#f00';\n"
+  },
+  "id": "multifile-lints-untyped-import",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n\n[lints]\nsketchy-null-number=warn\n",
+   "stock.js": "// @flow\nexport function label(count: ?number): string {\n  if (count) {\n    return String(count) + ' left';\n  }\n  return 'none';\n}\n"
+  },
+  "id": "multifile-lints-warning-only",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "describe.js": "// @flow\nimport {meters} from './units';\nimport type {Meters} from './units';\n\nexport function band(m: Meters): string {\n  const n: number = m;\n  return match (n > 100) {\n    true => 'far',\n    false => 'near',\n  };\n}\n\nexport const here: string = band(meters(3));\n",
+   "units.js": "// @flow\nexport opaque type Meters: number = number;\n\nexport function meters(n: number): Meters {\n  return n;\n}\n"
+  },
+  "id": "multifile-match-and-opaque",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "a/store.js": "// @flow\nimport type {Item} from './types';\n\nconst items: Array<Item> = [];\n\nexport function add(item: Item): number {\n  items.push(item);\n  return items.length;\n}\n",
+   "a/types.js": "// @flow\nexport type Item = {id: number, name: string};\n",
+   "b/service.js": "// @flow\nimport {add} from '../a/store';\n\nexport function create(name: string): number {\n  return add({id: Date.now(), name});\n}\n",
+   "index.js": "// @flow\nimport {create} from './b/service';\n\nconst first: number = create('first');\nexport default first;\n"
+  },
+  "id": "multifile-module-chain",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "a/store.js": "// @flow\nimport type {Item} from './types';\n\nexport function add(item: Item): number {\n  return item.id;\n}\n",
+   "a/types.js": "// @flow\nexport type Item = {id: number, name: string};\n",
+   "b/service.js": "// @flow\nimport {add} from '../a/store';\n\nexport function create(name: string): number {\n  return add({id: Date.now(), title: name});\n}\n"
+  },
+  "id": "multifile-module-chain-wrong-field",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "new.js": "// @flow\nexport function whisper(text: string): string {\n  return text.toLowerCase();\n}\n",
+   "old.js": "function shout(text: string): string {\n  return text.toUpperCase();\n}\n\nshout(7);\n"
+  },
+  "id": "multifile-no-header",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\ncomponent_syntax=true\n",
+   "badge.js": "// @flow\nimport * as React from 'react';\n\nexport component Badge(label: string, count: number = 0) {\n  return (\n    <span>\n      {label}: {count}\n    </span>\n  );\n}\n",
+   "page.js": "// @flow\nimport * as React from 'react';\nimport {Badge} from './badge';\n\nexport const page: React.Node = <Badge label=\"Inbox\" count={3} />;\n"
+  },
+  "id": "multifile-option-component-syntax",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\ncomponent_syntax=false\n",
+   "badge.js": "// @flow\nimport * as React from 'react';\n\nexport component Badge(label: string) {\n  return <span>{label}</span>;\n}\n"
+  },
+  "id": "multifile-option-component-syntax-off",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\nenums=true\n",
+   "level.js": "// @flow\nexport enum Level {\n  Low,\n  High,\n}\n\nexport function weight(level: Level): number {\n  switch (level) {\n    case Level.Low:\n      return 1;\n    case Level.High:\n      return 5;\n  }\n}\n"
+  },
+  "id": "multifile-option-enums",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\nreact.runtime=automatic\n",
+   "title.js": "// @flow\nimport type {Node} from 'react';\n\nexport function Title(props: {text: string}): Node {\n  return <h1>{props.text}</h1>;\n}\n"
+  },
+  "id": "multifile-option-react-runtime-automatic",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\nreact.runtime=classic\n",
+   "title.js": "// @flow\nimport type {Node} from 'react';\n\nexport function Title(props: {text: string}): Node {\n  return <h1>{props.text}</h1>;\n}\n"
+  },
+  "id": "multifile-option-react-runtime-classic",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\nno_unchecked_indexed_access=true\n",
+   "readings.js": "// @flow\nexport function best(values: Array<number>): number {\n  const first: number = values[0];\n  return first;\n}\n"
+  },
+  "id": "multifile-option-unchecked-index",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\nno_unchecked_indexed_access=true\n",
+   "readings.js": "// @flow\nexport function best(values: Array<number>): number {\n  const first = values[0];\n  if (first === undefined) {\n    return 0;\n  }\n  return first;\n}\n"
+  },
+  "id": "multifile-option-unchecked-index-refined",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "ids.js": "// @flow strict\nexport opaque type UserId = string;\n\nexport function userId(raw: string): UserId {\n  return raw;\n}\n",
+   "users.js": "// @flow strict\nimport {userId} from './ids';\nimport type {UserId} from './ids';\n\nexport const admin: UserId = userId('root');\n"
+  },
+  "id": "multifile-strict-files",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n\n[strict]\nnonstrict-import\nunclear-type\n",
+   "legacy.js": "// @flow\nexport const RETRIES = 3;\n",
+   "policy.js": "// @flow strict\nimport {RETRIES} from './legacy';\n\nexport function attempts(): number {\n  return RETRIES + 1;\n}\n"
+  },
+  "id": "multifile-strict-nonstrict-dependency",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n\n[strict]\nunclear-type\n",
+   "loose.js": "// @flow\nexport function parseLoose(body: string): any {\n  return JSON.parse(body);\n}\n",
+   "parse.js": "// @flow strict\nexport function parseBody(body: string): any {\n  return JSON.parse(body);\n}\n"
+  },
+  "id": "multifile-strict-unclear-type",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "check.js": "function double(n: number): number {\n  return n * 2;\n}\n\n// $FlowExpectedError[incompatible-type]\ndouble('two');\n"
+  },
+  "id": "multifile-suppression-expected-error",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "legacy.js": "// @flow\nexport function width(el: {width: number}): number {\n  // $FlowFixMe[incompatible-type] the old field still holds a string\n  const w: number = String(el.width);\n  return w;\n}\n"
+  },
+  "id": "multifile-suppression-used",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "legacy.js": "// @flow\nexport function height(el: {height: number}): number {\n  // $FlowFixMe[prop-missing]\n  const h: number = String(el.height);\n  return h;\n}\n"
+  },
+  "id": "multifile-suppression-wrong-code",
+  "page": ""
+ },
+ {
+  "area": "F8",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "import * as React from 'react';\n\ncomponent Introduction(name: string, age: number) {\n  return <h1>My name is {name} and I am {age} years old</h1>\n}\n"
+  },
+  "id": "react-component-syntax-1",
+  "page": "react/component-syntax.md"
+ },
+ {
+  "area": "F8",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "import * as React from 'react';\n\ncomponent OptionalAndDefaults(\n  color: string = \"blue\",\n  extraMessage?: string,\n) {\n  let message = `My favorite color is ${color}.`;\n  if (extraMessage != null) {\n    message += `\\n${extraMessage}`;\n  }\n  return <p>{message}</p>\n}\n\n<OptionalAndDefaults /> // No error, all of the parameters are optional!\n"
+  },
+  "id": "react-component-syntax-8",
+  "page": "react/component-syntax.md"
+ },
+ {
+  "area": "F8",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "import * as React from 'react';\n\ncomponent Destructuring(\n  config as {color, height}: Readonly<{color: number, height: number}>,\n) { return <div /> }\n"
+  },
+  "id": "react-component-syntax-9",
+  "page": "react/component-syntax.md"
+ },
+ {
+  "area": "F8",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "import * as React from 'react';\n\ncomponent Foo() { return null }\ntype ComponentWithRenders = component() renders Foo;\n\ndeclare const Component: ComponentWithRenders;\n<Component /> as renders Foo; // OK!\n"
+  },
+  "id": "react-component-types-4",
+  "page": "react/component-types.md"
+ },
+ {
+  "area": "F8",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "import React from 'react';\n\ntype Props = {\n  foo?: number, // foo is optional to pass in.\n  bar: string, // bar is required.\n};\n\nfunction MyComponent({foo = 42, bar}: Props) {\n  // Flow knows that foo is not null or undefined\n  const baz = foo + 1;\n  return <div>{bar}: {baz}</div>;\n}\n\n// And we don't need to include foo.\n<MyComponent bar={\"abc\"} />;\n"
+  },
+  "id": "react-function-and-class-components-2",
+  "page": "react/function-and-class-components.md"
+ },
+ {
+  "area": "F8",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "import React from 'react';\n\ntype Props = {\n  foo: number,\n  bar?: string,\n};\n\nclass MyComponent extends React.Component<Props> {\n  render(): React.Node {\n    this.props.doesNotExist; // Error! You did not define a `doesNotExist` prop.\n\n    return <div>{this.props.bar}</div>;\n  }\n}\n\n<MyComponent foo={42} />;\n"
+  },
+  "id": "react-function-and-class-components-4",
+  "page": "react/function-and-class-components.md"
+ },
+ {
+  "area": "F8",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "import React from 'react';\n\ntype Props = { /* ... */ };\n\ntype State = {\n  count: number,\n};\n\nclass MyComponent extends React.Component<Props, State> {\n  state: State = {\n    count: 0,\n  };\n\n  componentDidMount() {\n    setInterval(() => {\n      this.setState(prevState => ({\n        count: prevState.count + 1,\n      }));\n    }, 1000);\n  }\n\n  render(): React.Node {\n    return <div>Count: {this.state.count}</div>;\n  }\n}\n\n<MyComponent />;\n"
+  },
+  "id": "react-function-and-class-components-5",
+  "page": "react/function-and-class-components.md"
+ },
+ {
+  "area": "F8",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type DefaultProps = {\n  foo: number,\n};\n"
+  },
+  "id": "react-function-and-class-components-7",
+  "page": "react/function-and-class-components.md"
+ },
+ {
+  "area": "F8",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "import * as React from 'react';\n\nfunction trivialHOC<Config extends {...}>(\n  Component: component(...Config),\n): component(...Config) {\n  return Component;\n}\n"
+  },
+  "id": "react-hoc-1",
+  "page": "react/hoc.md"
+ },
+ {
+  "area": "F8",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "import {useState, useEffect} from 'react';\n\nhook useOnlineStatus(initial: boolean): boolean {\n  const [isOnline, setIsOnline] = useState(initial);\n  useEffect(() => {\n    // ...\n  }, []);\n  return isOnline;\n}\n"
+  },
+  "id": "react-hook-syntax-1",
+  "page": "react/hook-syntax.md"
+ },
+ {
+  "area": "F8",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "declare function experiment(name: string): boolean;\ndeclare hook useOnlineStatus(x: boolean): boolean;\ndeclare hook useAlwaysOnlineStatus(x: boolean): boolean;\n\nexport const useGKOnlineStatus: hook (x: boolean) => boolean =\n  experiment('show_online_status')\n  ? useOnlineStatus\n  : useAlwaysOnlineStatus\n"
+  },
+  "id": "react-hook-syntax-4",
+  "page": "react/hook-syntax.md"
+ },
+ {
+  "area": "F8",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "hook useHook() { return null }\n\nfunction regularJavascript() {\n  const x = useHook(); // Error: cannot call a hook outside of a component or hook\n}\n\ncomponent Component() { \n  const renamedHook = useHook;\n  renamedHook(); // Error: cannot call a hook whose name does not begin with `use`\n\n  return null;\n}\n"
+  },
+  "id": "react-hook-syntax-9",
+  "page": "react/hook-syntax.md"
+ },
+ {
+  "area": "F8",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "import {useRef} from 'react';\nimport * as React from 'react';\n\ncomponent MyComponent() {\n  const buttonRef = useRef<null | HTMLButtonElement>(null);\n  return <button ref={buttonRef}>Toggle</button>;\n}\n"
+  },
+  "id": "react-refs-1",
+  "page": "react/refs.md"
+ },
+ {
+  "area": "F8",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "import {useRef} from 'react';\nimport * as React from 'react';\n\nfunction focusInput(ref: React.RefObject<null | HTMLInputElement>) {\n  if (ref.current != null) {\n    ref.current.focus();\n  }\n}\n\ncomponent MyComponent() {\n  const inputRef = useRef<null | HTMLInputElement>(null);\n  return <input ref={inputRef} onClick={() => focusInput(inputRef)} />;\n}\n"
+  },
+  "id": "react-refs-2",
+  "page": "react/refs.md"
+ },
+ {
+  "area": "F8",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "import * as React from 'react';\n\ncomponent Header(size: string, color: string) { return <div /> }\n\ncomponent LargeHeader(color: string) renders Header {\n  return <Header size=\"large\" color={color} />; // Ok!\n}\n"
+  },
+  "id": "react-render-types-1",
+  "page": "react/render-types.md"
+ },
+ {
+  "area": "F8",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "import * as React from 'react';\n\ncomponent DesignSystemCardFooter() {\n  return <div>Footer Content</div>;\n}\n\ncomponent DesignSystemCard(\n  children: React.Node,\n  footer: renders? DesignSystemCardFooter,\n) {\n  return <div>{children}{footer}</div>;\n}\n\n// With these definitions, all of the following work:\n\n<DesignSystemCard footer={<DesignSystemCardFooter />}>Card</DesignSystemCard>;\n<DesignSystemCard footer={null}>Card</DesignSystemCard>;\n<DesignSystemCard footer={undefined}>Card</DesignSystemCard>;\n<DesignSystemCard footer={false}>Card</DesignSystemCard>;\n\ncomponent ProductFooter(hasFooter?: boolean) renders? DesignSystemCardFooter {\n  return hasFooter && <DesignSystemCardFooter />;\n}\n\n<DesignSystemCard footer={<ProductFooter />}>Card</DesignSystemCard>;\n"
+  },
+  "id": "react-render-types-5",
+  "page": "react/render-types.md"
+ },
+ {
+  "area": "F8",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "import * as React from 'react';\n\ncomponent Header(text: string) {\n  return <h1>{text}</h1>;\n}\ncomponent InstagramHeader() renders Header {\n  return <Header text=\"Instagram\" />;\n}\ncomponent Layout(\n  header: renders Header,\n) {\n  return <div>{header}</div>;\n}\n\nfunction FunctionHeader(): renders Header {\n  return <InstagramHeader />;\n}\n\nfunction InstagramPage() {\n  return <Layout header={<FunctionHeader />} />; // OK!\n}\n"
+  },
+  "id": "react-render-types-8",
+  "page": "react/render-types.md"
+ },
+ {
+  "area": "F8",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "import * as React from 'react';\n\ndeclare const Comp: React.ComponentType<{foo: number}>;\n\n<Comp foo={3} />; // OK\n<Comp />; // ERROR: `foo` is required\n"
+  },
+  "id": "react-types-10",
+  "page": "react/types.md"
+ },
+ {
+  "area": "F8",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "import * as React from 'react';\n\ncomponent Button() {\n  return <button />;\n}\n\nconst intrinsic: React.ElementType = 'div'; // OK: a JSX intrinsic\nconst custom: React.ElementType = Button; // OK: a component\n"
+  },
+  "id": "react-types-12",
+  "page": "react/types.md"
+ },
+ {
+  "area": "F8",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "import * as React from 'react';\n\ncomponent TextInput(ref: React.RefSetter<HTMLInputElement>) {\n  return <input ref={ref} />;\n}\n"
+  },
+  "id": "react-types-15",
+  "page": "react/types.md"
+ },
+ {
+  "area": "F8",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type RefSetter<in T> =\n  | { writeonly current: T | null, ... }\n  | ((instance: T | null) => unknown)\n  | null\n  | undefined;\n"
+  },
+  "id": "react-types-16",
+  "page": "react/types.md"
+ },
+ {
+  "area": "F8",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "import * as React from 'react';\n\ncomponent TextInput(ref: React.RefSetter<HTMLInputElement>) {\n  return <input ref={ref} />;\n}\n\n// Forward a ref of the same instance type that `TextInput` exposes.\ncomponent LabeledInput(ref: React.RefSetter<React.RefOf<TextInput>>) {\n  return <TextInput ref={ref} />;\n}\n"
+  },
+  "id": "react-types-17",
+  "page": "react/types.md"
+ },
+ {
+  "area": "F8",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "import * as React from 'react';\n\ncomponent TextInput(ref: React.RefSetter<HTMLInputElement>) {\n  return <input ref={ref} />;\n}\n\n// The instance type a component exposes via its ref.\ndeclare const instance: React.ElementRef<typeof TextInput>;\ninstance as HTMLInputElement | null; // OK\n\n// For a JSX intrinsic you get the DOM instance directly.\ndeclare const div: React.ElementRef<'div'>;\ndiv as HTMLDivElement; // OK\n"
+  },
+  "id": "react-types-18",
+  "page": "react/types.md"
+ },
+ {
+  "area": "F8",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "import * as React from 'react';\n\ncomponent MyComponent(foo: number = 42) {\n  return foo;\n}\n\n// `foo` is optional because it has a default value.\n({}) as React.ComponentProps<typeof MyComponent>; // OK\n"
+  },
+  "id": "react-types-20",
+  "page": "react/types.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const React = require('react';\n"
+  },
+  "id": "react-types-3-slip",
+  "page": "react/types.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F8",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "import type {Node} from 'react';\n"
+  },
+  "id": "react-types-4",
+  "page": "react/types.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type ID = number;\nconst userId= ID = 42;\n"
+  },
+  "id": "types-aliases-1-slip",
+  "page": "types/aliases.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type NumberAlias = number;\ntype ObjectAlias = {\n  property: string,\n  method(): number,\n};\ntype UnionAlias = 1 | 2 | 3;\ntype AliasAlias = ObjectAlias;\n"
+  },
+  "id": "types-aliases-2",
+  "page": "types/aliases.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Tree = {\n  value: number,\n  children: Array<Tree>,\n};\n\nconst t: Tree = {\n  value: 1,\n  children: [\n    {value: 2 children: []},\n    {value: 3, children: [{value: 4, children: []}]},\n  ],\n};\n"
+  },
+  "id": "types-aliases-5-slip",
+  "page": "types/aliases.md",
+  "slip": "missing comma between parameters"
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Doc  = {nodes: Array<Node>};\ntype Node =\n  | {kind: \"text\",  text: string}\n  | {kind: \"group\", doc: Doc};\n"
+  },
+  "id": "types-aliases-6",
+  "page": "types/aliases.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Doc  = {nodes: Array<Node>;\ntype Node =\n  | {kind: \"text\",  text: string}\n  | {kind: \"group\", doc: Doc};\n"
+  },
+  "id": "types-aliases-6-slip",
+  "page": "types/aliases.md",
+  "slip": "missing closing brace of an object type"
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Status = \"ok\" | \"error\";\n\nconst s: Status = \"ok\"; // Works!\nconst v = Status;       // Error\n"
+  },
+  "id": "types-aliases-7",
+  "page": "types/aliases.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Status = \"ok\" | \"error\";\n\nconst s= Status = \"ok\"; // Works!\nconst v = Status;       // Error\n"
+  },
+  "id": "types-aliases-7-slip",
+  "page": "types/aliases.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "let x= any = 42;\nx.foo.bar; // No error \u2014 type checking is disabled\n"
+  },
+  "id": "types-any-1-slip",
+  "page": "types/any.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function add(one: any, two: any): number {\n  return one + two;\n}\n\nadd(1, 2;     // Works.\nadd(\"1\", \"2\"); // Works.\nadd({}, []);   // Works.\n"
+  },
+  "id": "types-any-2-slip",
+  "page": "types/any.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function getNestedProperty(obj: any) {\n  return obj.foo.bar.baz;\n}\n\ngetNestedProperty({};\n"
+  },
+  "id": "types-any-3-slip",
+  "page": "types/any.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function fn(obj: any) {\n  let foo = obj.foo;\n  let bar = foo * 2;\n  return bar; // Results in `any` type\n}\n\nlet bar = fn({ foo: 2 }; // Results in `any` type\nlet baz = \"baz:\" + bar; // Results in `any` type\n"
+  },
+  "id": "types-any-6-slip",
+  "page": "types/any.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function fn(obj: any) {\n  let foo: number = obj.foo;\n}\n"
+  },
+  "id": "types-any-7",
+  "page": "types/any.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function fn(obj: any) {\n  let foo= number = obj.foo;\n}\n"
+  },
+  "id": "types-any-7-slip",
+  "page": "types/any.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F3",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const arr: Array<number> = [1, 2, 3];\n"
+  },
+  "id": "types-arrays-1",
+  "page": "types/arrays.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const arr= Array<number> = [1, 2, 3];\n"
+  },
+  "id": "types-arrays-1-slip",
+  "page": "types/arrays.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const arr3 = [];\narr3.push(42; // arr3 is inferred as Array<number>\narr3.push(\"abc\"); // Error!\n"
+  },
+  "id": "types-arrays-11-slip",
+  "page": "types/arrays.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F3",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const arr5 = [];\nfunction f() {\n  arr5.push(42); // Error!\n}\nf();\narr5.push(\"abc\"); // This assignment wins. arr5 is inferred as Array<string>\narr5.push(1); // Error!\n"
+  },
+  "id": "types-arrays-13",
+  "page": "types/arrays.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const arr5 = [];\nfunction f() {\n  arr5.push(42; // Error!\n}\nf();\narr5.push(\"abc\"); // This assignment wins. arr5 is inferred as Array<string>\narr5.push(1); // Error!\n"
+  },
+  "id": "types-arrays-13-slip",
+  "page": "types/arrays.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F3",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const array: Array<number> = [0, 1, 2];\nconst value: number = array[3]; // Works\n                         // ^ undefined\n"
+  },
+  "id": "types-arrays-14",
+  "page": "types/arrays.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const array= Array<number> = [0, 1, 2];\nconst value: number = array[3]; // Works\n                         // ^ undefined\n"
+  },
+  "id": "types-arrays-14-slip",
+  "page": "types/arrays.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const array= Array<number> = [];\n\narray[0] = 0;\narray[2] = 2;\n\nconst value: number = array[1]; // Works\n                         // ^ undefined\n"
+  },
+  "id": "types-arrays-15-slip",
+  "page": "types/arrays.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const array= Array<number> = [0, 1, 2];\nconst value: number | undefined = array[1];\n\nif (value !== undefined) {\n  // number\n}\n"
+  },
+  "id": "types-arrays-16-slip",
+  "page": "types/arrays.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const arr= number[] = [0, 1, 2, 3];\n"
+  },
+  "id": "types-arrays-17-slip",
+  "page": "types/arrays.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F3",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const arr: Array<number> = [1, 2, 3];\n"
+  },
+  "id": "types-arrays-2",
+  "page": "types/arrays.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const arr= Array<number> = [1, 2, 3];\n"
+  },
+  "id": "types-arrays-2-slip",
+  "page": "types/arrays.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const arr1= Array<boolean> = [true, false, true];\nconst arr2: Array<string> = [\"A\", \"B\", \"C\"];\nconst arr3: Array<unknown> = [1, true, \"three\"];\n"
+  },
+  "id": "types-arrays-3-slip",
+  "page": "types/arrays.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F3",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const someOperation = (arr: ReadonlyArray<number | string>) => {\n  // Nothing can be added to `arr`\n}\n\nconst array: Array<number> = [1];\nsomeOperation(array); // Works\n"
+  },
+  "id": "types-arrays-7",
+  "page": "types/arrays.md"
+ },
+ {
+  "area": "F3",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function assertString(value: unknown): asserts value is string {\n  if (typeof value !== 'string') {\n    throw new Error('Expected a string');\n  }\n}\n\nfunction uppercase(value: unknown): string {\n  assertString(value);\n  value as number; // ERROR: value is now a string\n  return value.toUpperCase();\n}\n"
+  },
+  "id": "types-assertion-functions-1",
+  "page": "types/assertion-functions.md"
+ },
+ {
+  "area": "F3",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function missingCheck(value: unknown): asserts value is string {} // ERROR\n\nfunction incompleteCheck(value: unknown, skip: boolean): asserts value is string {\n  if (skip) {\n    return; // ERROR: value has not been narrowed\n  }\n  if (typeof value !== 'string') {\n    throw new Error('Expected a string');\n  }\n}\n\nfunction missingTruthyCheck(value: ?string): asserts value {} // ERROR\n"
+  },
+  "id": "types-assertion-functions-3",
+  "page": "types/assertion-functions.md"
+ },
+ {
+  "area": "F3",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "declare function assertString(value: unknown): asserts value is string;\n\nfunction check(value: unknown) {\n  const result = assertString(value);\n  result as void; // OK\n  value as string; // ERROR: this call did not narrow value\n\n  assertString(value);\n  value as string; // OK\n}\n"
+  },
+  "id": "types-assertion-functions-5",
+  "page": "types/assertion-functions.md"
+ },
+ {
+  "area": "F3",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "declare function invariant(condition?: unknown, message?: string): asserts condition;\n\nfunction check(value: ?string): string {\n  invariant(value != null);\n  return value; // OK: value is a string\n}\n"
+  },
+  "id": "types-assertion-functions-9",
+  "page": "types/assertion-functions.md"
+ },
+ {
+  "area": "",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Lookup = {readonly [key: string]: string};\nconst source = {home: '/', settings: '/settings'};\nconst widened = source as Lookup;\nconst annotated: Lookup = source;\nconst checked = source satisfies Lookup;\n\nwidened.missing as string; // OK statically, but the runtime property is absent\nannotated.missing as string; // OK statically for the same reason\nchecked.home as string; // OK\nchecked.missing; // ERROR: not one of the known keys\n"
+  },
+  "id": "types-casting-10",
+  "page": "types/casting.md"
+ },
+ {
+  "area": "",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function cloneObject(obj: any) {\n  const clone: {[key: string]: unknown} = {};\n\n  Object.keys(obj).forEach(key => {\n    clone[key] = obj[key];\n  });\n\n  return clone;\n}\n"
+  },
+  "id": "types-casting-13",
+  "page": "types/casting.md"
+ },
+ {
+  "area": "",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "1 === 1 as boolean; // Error!\n// Above same as `1 === (1 as boolean)\n\n(1 === 1) as boolean; // Works!\n"
+  },
+  "id": "types-casting-3",
+  "page": "types/casting.md"
+ },
+ {
+  "area": "",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const value = 42;\n\nvalue as 42;     // Works!\nvalue as number; // Works!\n\nlet newValue = value as number;\n\nnewValue as 42;     // Error!\nnewValue as number; // Works!\n"
+  },
+  "id": "types-casting-6",
+  "page": "types/casting.md"
+ },
+ {
+  "area": "",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const source = {port: 8080} as const;\nconst widened = source as {readonly port: number};\nconst checked = source satisfies {readonly port: number};\n\nwidened.port as 8080; // ERROR: the result property type is number\nchecked.port as 8080; // OK: the operand's literal type is retained\n"
+  },
+  "id": "types-casting-8",
+  "page": "types/casting.md"
+ },
+ {
+  "area": "",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Transport =\n  | {readonly kind: 'http', readonly port: number}\n  | {readonly kind: 'socket', readonly path: string};\nconst config = {kind: 'http', port: 8080} as const satisfies Transport;\n\nconfig.kind as 'http'; // OK: the specific union arm is retained\nconfig.port as 8080; // OK\nconfig.port = 3000; // ERROR: read-only property\n"
+  },
+  "id": "types-casting-9",
+  "page": "types/casting.md"
+ },
+ {
+  "area": "F6",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "class MyClassFixed {\n  foo(): number { // Works!\n    return this.bar();\n  }\n  bar(): number { // Works!\n    return 1;\n  }\n}\n"
+  },
+  "id": "types-classes-10",
+  "page": "types/classes.md"
+ },
+ {
+  "area": "F6",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "class MyClass {\n  prop: number;\n  method() {\n    this.prop = 42;\n  }\n}\n"
+  },
+  "id": "types-classes-12",
+  "page": "types/classes.md"
+ },
+ {
+  "area": "F6",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "class Base {\n  x: number;\n}\n\nclass MyClass extends Base {\n  y: string;\n}\n"
+  },
+  "id": "types-classes-18",
+  "page": "types/classes.md"
+ },
+ {
+  "area": "F6",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "abstract class Shape {\n  abstract area(): number;\n  abstract label(): string;\n}\n\nabstract class Polygon extends Shape {\n  abstract sides(): number;\n  label(): string {\n    return String(this.sides()) + '-sided polygon';\n  }\n}\n\nclass Square extends Polygon { // OK: inherits `label` from `Polygon`\n  area(): number {\n    return 1;\n  }\n  sides(): number {\n    return 4;\n  }\n}\n\nclass UnitSquare extends Square {} // OK: inherits every implementation\n\nclass Triangle extends Polygon { // Error! `area` is not implemented\n  sides(): number {\n    return 3;\n  }\n}\n\nnew UnitSquare().label() as string; // OK\nnew Polygon(); // Error!\n"
+  },
+  "id": "types-classes-23",
+  "page": "types/classes.md"
+ },
+ {
+  "area": "F6",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "class Counter {\n  count: number = 0;\n  get label(): string {\n    return String(this.count);\n  }\n  set label(value: string): void {\n    this.count = Number(value);\n  }\n}\n\nclass NamedCounter extends Counter {\n  override count: number = 1; // OK\n  override get label(): string {\n    return 'Count: ' + String(this.count);\n  }\n  override set label(value: string): void {\n    this.count = Number(value);\n  }\n}\n\nnew NamedCounter().label as string; // OK\n"
+  },
+  "id": "types-classes-26",
+  "page": "types/classes.md"
+ },
+ {
+  "area": "F6",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "class Formatter {\n  format(value: string | number): string {\n    return String(value);\n  }\n}\n\nclass StringFormatter extends Formatter {\n  override format(value: string): string { // Error! Cannot narrow the parameter\n    return value.toUpperCase();\n  }\n}\n\nclass UppercaseFormatter extends Formatter {\n  override format(value: string | number): string { // OK\n    return String(value).toUpperCase();\n  }\n}\n"
+  },
+  "id": "types-classes-28",
+  "page": "types/classes.md"
+ },
+ {
+  "area": "F6",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "abstract class Animal {\n  abstract speak(): string;\n}\n\nabstract class Pet extends Animal {\n  abstract override speak(): string; // OK: still an obligation\n}\n\nclass Dog extends Pet {\n  override speak(): string {\n    return 'woof';\n  }\n}\n\nnew Dog().speak() as string; // OK\n"
+  },
+  "id": "types-classes-29",
+  "page": "types/classes.md"
+ },
+ {
+  "area": "F6",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "class MyClass {\n  x: number;\n}\nconst foo: {x: number, ...} = new MyClass(); // Error!\n"
+  },
+  "id": "types-classes-3",
+  "page": "types/classes.md"
+ },
+ {
+  "area": "F6",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "class MyClass<A, B, C> {\n  constructor(arg1: A, arg2: B, arg3: C) {\n    // ...\n  }\n}\n\nconst val: MyClass<number, boolean, string> = new MyClass(1, true, 'three');\n"
+  },
+  "id": "types-classes-34",
+  "page": "types/classes.md"
+ },
+ {
+  "area": "F6",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "class MyClass {\n  method(value: string): number {\n    return 0;\n  }\n}\n"
+  },
+  "id": "types-classes-5",
+  "page": "types/classes.md"
+ },
+ {
+  "area": "F6",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "class MyClass {\n  method() {}\n}\n\nconst a = new MyClass();\na.method = function() {}; // Error!\n"
+  },
+  "id": "types-classes-7",
+  "page": "types/classes.md"
+ },
+ {
+  "area": "F6",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "class MyClass {\n  foo() { // Error!\n    return this.bar();\n  }\n  bar() { // Error!\n    return 1;\n  }\n}\n"
+  },
+  "id": "types-classes-9",
+  "page": "types/classes.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "/*::\ntype MyAlias = {\n  foo: number,\n  bar: boolean,\n  baz: string,\n};\n*/\n\nfunction method(value /*: MyAlias */) /*: boolean */ {\n  return value.bar;\n}\n\nmethod({foo: 1, bar: true, baz: [\"oops\"]}; // Error\n"
+  },
+  "id": "types-comments-1-slip",
+  "page": "types/comments.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "/*flow-include\ntype MyAlias = {\n  foo: number,\n  bar: boolean,\n  baz: string,\n};\n*/\n\nclass MyClass {\n  /*flow-include prop: string; */\n}\n"
+  },
+  "id": "types-comments-5",
+  "page": "types/comments.md"
+ },
+ {
+  "area": "",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function method(param /*: string */) /*: number */ {\n  return 1;\n}\n"
+  },
+  "id": "types-comments-6",
+  "page": "types/comments.md"
+ },
+ {
+  "area": "F4",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type ElementIfNumeric<T> = T extends Array<infer X extends number> ? X : false;\n\ntype A = ElementIfNumeric<Array<number>>; // evaluates to number\ntype B = ElementIfNumeric<Array<string>>; // string violates the bound, so evaluates to false\n1 as A; // OK\n1 as B; // ERROR: number is not false\n"
+  },
+  "id": "types-conditional-10",
+  "page": "types/conditional.md"
+ },
+ {
+  "area": "F4",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type DataName<S extends string> = S extends `data-${infer Name}` ? Name : empty;\n\n'name' as DataName<'data-name'>; // OK\n'name' as DataName<'name'>; // ERROR: no match, so the result is empty\n"
+  },
+  "id": "types-conditional-9",
+  "page": "types/conditional.md"
+ },
+ {
+  "area": "",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const x = 42 as const;           // type is 42, not number\nconst a = [1, 2] as const;       // type is Readonly<[1, 2]>, not Array<number>\nconst o = {x: 1} as const;       // type is Readonly<{x: 1}>, not {x: number}\n"
+  },
+  "id": "types-const-expression-1",
+  "page": "types/const-expression.md"
+ },
+ {
+  "area": "",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "42 as const; // inferred type is 42\n\n\"hello\" as const; // inferred type is \"hello\"\n"
+  },
+  "id": "types-const-expression-2",
+  "page": "types/const-expression.md"
+ },
+ {
+  "area": "",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const o1 = {f: 42} as const; // {readonly f: 42}\n\nconst t1 = [42, \"hello\"] as const; // Readonly<[42, \"hello\"]>\n\nconst o2 = {f: {g: 42}} as const; // {readonly f: {readonly g: 42}}\n"
+  },
+  "id": "types-const-expression-3",
+  "page": "types/const-expression.md"
+ },
+ {
+  "area": "",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const nonConstObject = { g: 42 };\nconst constObject = { f: nonConstObject } as const;\n"
+  },
+  "id": "types-const-expression-4",
+  "page": "types/const-expression.md"
+ },
+ {
+  "area": "F3",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function concat(a: string, b: string): string {\n  return a + b;\n}\n\nconcat(\"foo\", \"bar\"); // Works!\nconcat(true, false);  // Error!\n"
+  },
+  "id": "types-functions-1",
+  "page": "types/functions.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function concat(a: string, b: string): string {\n  return a + b;\n}\n\nconcat(\"foo\", \"bar\"; // Works!\nconcat(true, false);  // Error!\n"
+  },
+  "id": "types-functions-1-slip",
+  "page": "types/functions.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function func() number {\n  return 1;\n}\n"
+  },
+  "id": "types-functions-15-slip",
+  "page": "types/functions.md",
+  "slip": "missing colon before a return type"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function func() boolean { // Error\n  if (Math.random() > 0.5) {\n    return true;\n  }\n}\n"
+  },
+  "id": "types-functions-16-slip",
+  "page": "types/functions.md",
+  "slip": "missing colon before a return type"
+ },
+ {
+  "area": "F3",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function isString(x: unknown): x is string {\n  return typeof x === 'string';\n}\n"
+  },
+  "id": "types-functions-18",
+  "page": "types/functions.md"
+ },
+ {
+  "area": "F3",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "[1, 2, 3].map(x => x * x);\n"
+  },
+  "id": "types-functions-2",
+  "page": "types/functions.md"
+ },
+ {
+  "area": "F3",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function instantiate<T, Args extends ReadonlyArray<unknown>>(\n  C: new (...args: Args) => T,\n  ...args: Args\n): T {\n  return new C(...args);\n}\n\nclass Point {\n  x: number;\n  label: string;\n  constructor(x: number, label: string) {\n    this.x = x;\n    this.label = label;\n  }\n}\n\ninstantiate(Point, 1, 'start').x as number; // OK\ninstantiate(Point, 'bad', 'start'); // Error! The first argument must be a number\n"
+  },
+  "id": "types-functions-23",
+  "page": "types/functions.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function func(param1: string param2: boolean) {\n  // ...\n}\n"
+  },
+  "id": "types-functions-9-slip",
+  "page": "types/functions.md",
+  "slip": "missing comma between parameters"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function identity(val: string): string {\n  return val;\n}\n\nlet foo: 'foo' = 'foo';           // Works!\nlet bar: 'bar' = identity('bar'; // Error!\n"
+  },
+  "id": "types-generics-21-slip",
+  "page": "types/generics.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F4",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function identity<T extends string>(val: T): T {\n  let str: string = val; // Works!\n  let bar: 'bar'  = val; // Error!\n  return val;\n}\n\nidentity('bar');\n"
+  },
+  "id": "types-generics-23",
+  "page": "types/generics.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function concat(a: string, b: string) {\n  return a + b;\n}\n\nconcat(\"A\", \"B\"; // Works!\nconcat(1, 2); // Error!\n"
+  },
+  "id": "types-index-3-slip",
+  "page": "types/index.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Person = {name: string age: number};\ntype Age = Person['age']; // number\n"
+  },
+  "id": "types-indexed-access-1-slip",
+  "page": "types/indexed-access.md",
+  "slip": "missing comma between parameters"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Cat = {\n  name: string,\n  age: number,\n  hungry: boolean,\n};\n\ntype Hungry = Cat['hungry']; // type Hungry = boolean\nconst isHungry= Hungry = true; // OK - `Hungry` is an alias for `boolean`\n\n// The index can be a type, not just a literal:\ntype AgeProp = 'age';\ntype Age = Cat[AgeProp]; // type Age = number\nconst catAge: Age = 6; // OK - `Age` is an alias for `number`\n"
+  },
+  "id": "types-indexed-access-2-slip",
+  "page": "types/indexed-access.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F4",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type CatNames = Array<string>;\n\ntype CatName = CatNames[number]; // type CatName = string\nconst myCatsName: CatName = 'whiskers'; // OK - `CatName` is an alias for `string`\n"
+  },
+  "id": "types-indexed-access-4",
+  "page": "types/indexed-access.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type CatNames = Array<string>;\n\ntype CatName = CatNames[number]; // type CatName = string\nconst myCatsName= CatName = 'whiskers'; // OK - `CatName` is an alias for `string`\n"
+  },
+  "id": "types-indexed-access-4-slip",
+  "page": "types/indexed-access.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Cat = {\n  name: string,\n  age: number,\n  hungry: boolean,\n  personality: {\n    friendly: boolean,\n    hungerLevel: number,\n  }\n};\n\ntype Friendly = Cat['personality']['friendly']; // type Friendly = boolean\nconst isFriendly= Friendly = true; // Pet the cat\n"
+  },
+  "id": "types-indexed-access-8-slip",
+  "page": "types/indexed-access.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F6",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "interface MyInterface {\n  property?: string;\n}\n"
+  },
+  "id": "types-interfaces-10",
+  "page": "types/interfaces.md"
+ },
+ {
+  "area": "F6",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "interface MyInterface {\n  [key: string]: number;\n}\n"
+  },
+  "id": "types-interfaces-11",
+  "page": "types/interfaces.md"
+ },
+ {
+  "area": "F6",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "interface MyInterface<A, B, C> {\n  foo: A;\n  bar: B;\n  baz: C;\n}\n\nconst val: MyInterface<number, boolean, string> = {\n  foo: 1,\n  bar: true,\n  baz: 'three',\n};\n"
+  },
+  "id": "types-interfaces-13",
+  "page": "types/interfaces.md"
+ },
+ {
+  "area": "F6",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "interface MyInterface {\n  readonly readOnly: number | string;\n}\n"
+  },
+  "id": "types-interfaces-17",
+  "page": "types/interfaces.md"
+ },
+ {
+  "area": "F6",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "interface Invariant {\n  property: number | string;\n}\ninterface Covariant {\n  readonly readOnly: number | string;\n}\n\nconst x: {property: number} = {property: 42};\nconst y: {readOnly: number} = {readOnly: 42};\n\nconst value1: Invariant = x; // Error!\nconst value2: Covariant = y; // Works\n"
+  },
+  "id": "types-interfaces-18",
+  "page": "types/interfaces.md"
+ },
+ {
+  "area": "F6",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "interface Invariant {\n  property: number;\n}\ninterface Contravariant {\n  writeonly writeOnly: number;\n}\n\nconst numberOrString = Math.random() > 0.5 ? 42 : 'forty-two';\n\nconst value1: Invariant     = {property: numberOrString};  // Error!\nconst value2: Contravariant = {writeOnly: numberOrString}; // Works!\n"
+  },
+  "id": "types-interfaces-21",
+  "page": "types/interfaces.md"
+ },
+ {
+  "area": "F6",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "interface Bar {}\ninterface Baz {}\n\nclass Foo implements Bar, Baz {\n  // ...\n}\n"
+  },
+  "id": "types-interfaces-4",
+  "page": "types/interfaces.md"
+ },
+ {
+  "area": "F6",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "class Foo {\n  a: number;\n}\n\nfunction getNumber(o: interface {a: number}): number {\n  return o.a;\n}\n\ngetNumber(new Foo()); // Works!\n"
+  },
+  "id": "types-interfaces-6",
+  "page": "types/interfaces.md"
+ },
+ {
+  "area": "F6",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "interface MyInterface {\n  method(value: string): number;\n}\n"
+  },
+  "id": "types-interfaces-7",
+  "page": "types/interfaces.md"
+ },
+ {
+  "area": "F6",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "interface MyInterface {\n  property: string;\n}\n"
+  },
+  "id": "types-interfaces-9",
+  "page": "types/interfaces.md"
+ },
+ {
+  "area": "F5",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function fn(x: unknown) {\n  if (x === \"string\") { return \"\"; }\n  else if (x === \"number\") { return 0; }\n  else { return null; }\n}\n"
+  },
+  "id": "types-intersections-6",
+  "page": "types/intersections.md"
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function acceptsTwo(value: 2) { /* ... */ }\n\nacceptsTwo(2);   // Works!\nacceptsTwo(3);   // Error!\n"
+  },
+  "id": "types-literals-1",
+  "page": "types/literals.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function acceptsTwo(value: 2) { /* ... */ }\n\nacceptsTwo(2;   // Works!\nacceptsTwo(3);   // Error!\n"
+  },
+  "id": "types-literals-1-slip",
+  "page": "types/literals.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F4",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type PickStrings<T> = {\n  [K in keyof T as T[K] extends string ? K : empty]: T[K]\n};\ntype Labels = PickStrings<{count: number, name: string, description: string}>;\n\ndeclare const labels: Labels;\nlabels.name as string; // OK\nlabels.description as string; // OK\nlabels.count; // ERROR: the number-valued property was filtered out\n"
+  },
+  "id": "types-mapped-types-10",
+  "page": "types/mapped-types.md"
+ },
+ {
+  "area": "F4",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Source = {count: number, label: string};\ntype Combined = {[K in keyof Source as 'value']: Source[K]};\n\ndeclare const combined: Combined;\ncombined.value as number | string; // OK\ncombined.value as number; // ERROR: the value can also be a string\n"
+  },
+  "id": "types-mapped-types-12",
+  "page": "types/mapped-types.md"
+ },
+ {
+  "area": "F4",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type ReadOnly<T> = {+readonly [K in keyof T]: T[K]};\ntype Mutable<T> = {-readonly [K in keyof T]: T[K]};\ntype Settings = {volume: number};\n\ndeclare const readOnly: ReadOnly<Settings>;\nreadOnly.volume as number; // OK\nreadOnly.volume = 1; // ERROR: the property is read-only\n\ndeclare const mutable: Mutable<ReadOnly<Settings>>;\nmutable.volume as number; // OK\nmutable.volume = 1; // OK: readonly was removed\n"
+  },
+  "id": "types-mapped-types-17",
+  "page": "types/mapped-types.md"
+ },
+ {
+  "area": "F4",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type MutableRequired<T> = {-readonly [K in keyof T as K]-?: T[K]};\ntype Settings = {readonly volume?: number};\n\ndeclare const settings: MutableRequired<Settings>;\nsettings.volume as number; // OK: the property is required\nsettings.volume = 1; // OK: the property is mutable\n({}) as MutableRequired<Settings>; // ERROR: volume is now required\n"
+  },
+  "id": "types-mapped-types-18",
+  "page": "types/mapped-types.md"
+ },
+ {
+  "area": "F4",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Mutable<T> = {-readonly [K in keyof T]: T[K]};\ntype Output = {writeonly value: number};\n\ndeclare const output: Mutable<Output>; // ERROR: T[K] cannot read the input property\noutput.value as number; // ERROR: the property is still write-only\noutput.value = 1; // OK: writes remain allowed\n"
+  },
+  "id": "types-mapped-types-19",
+  "page": "types/mapped-types.md"
+ },
+ {
+  "area": "F4",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Tuple = [readonly a: number, b?: string];\ntype MappedTuple = {[K in keyof Tuple]: Tuple[K] extends number ? boolean : string};\nconst a: MappedTuple[0] = true;\nconst b: MappedTuple[1] = '';\n'' as MappedTuple[0] // error\nfalse as MappedTuple[1] // error\ndeclare const mapped: MappedTuple;\nmapped[0] = true; // error: cannot-write\n"
+  },
+  "id": "types-mapped-types-24",
+  "page": "types/mapped-types.md"
+ },
+ {
+  "area": "F4",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Events = {mark: number, measure: string};\ntype Handlers = {\n  [K in keyof Events as `on${K}`]: (event: Events[K]) => void\n};\n\ndeclare const handlers: Handlers;\nhandlers.onmark(1); // OK\nhandlers.onmeasure('start'); // OK\nhandlers.onmark('start'); // ERROR: the original mark value type is number\nhandlers.mark; // ERROR: the key is now onmark\n"
+  },
+  "id": "types-mapped-types-9",
+  "page": "types/mapped-types.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function acceptsNull(value: number | null) {\n  // ...\n}\n\nacceptsNull(42;   // Works!\nacceptsNull(null); // Works!\nacceptsNull();     // Error! Argument is required.\n"
+  },
+  "id": "types-maybe-2-slip",
+  "page": "types/maybe.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F5",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function acceptsMaybeNumber(value: ?number): number {\n  if (value !== null && value !== undefined) {\n    return value * 2;\n  }\n  return 0;\n}\n"
+  },
+  "id": "types-maybe-4",
+  "page": "types/maybe.md"
+ },
+ {
+  "area": "F5",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function acceptsMaybeNumber(value: ?number): number {\n  if (value != null) {\n    return value * 2;\n  }\n  return 0;\n}\n"
+  },
+  "id": "types-maybe-5",
+  "page": "types/maybe.md"
+ },
+ {
+  "area": "F5",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function acceptsMaybeNumber(value: ?number): number {\n  if (typeof value === 'number') {\n    return value * 2;\n  }\n  return 0;\n}\n"
+  },
+  "id": "types-maybe-6",
+  "page": "types/maybe.md"
+ },
+ {
+  "area": "F7",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "export default class MyClass {};\nexport type MyObject = { /* ... */ };\nexport interface MyInterface { /* ... */ };\n"
+  },
+  "id": "types-modules-1",
+  "page": "types/modules.md"
+ },
+ {
+  "area": "F7",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const myNumber = 42;\nexport default myNumber;\nexport class MyClass { /* ... */ };\n"
+  },
+  "id": "types-modules-2",
+  "page": "types/modules.md"
+ },
+ {
+  "area": "F7",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "import typeof {useState} from 'react';\n\nhook useCounter(useStateNum: useState<number>): number {\n  const [count, setCount] = useStateNum(0);\n  setCount(c => c + 1);\n  return count;\n}\n"
+  },
+  "id": "types-modules-3",
+  "page": "types/modules.md"
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const obj: {foo: number, bar: boolean} = {foo: 1, bar: true};\n"
+  },
+  "id": "types-objects-1",
+  "page": "types/objects.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const obj: {foo: number bar: boolean} = {foo: 1, bar: true};\n"
+  },
+  "id": "types-objects-1-slip",
+  "page": "types/objects.md",
+  "slip": "missing comma between parameters"
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const a = {\n  foo: function () { return 3; }\n};\nconst b = {\n  foo() { return 3; }\n}\n"
+  },
+  "id": "types-objects-10",
+  "page": "types/objects.md"
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const b = {\n  foo() { return 3; }\n}\nb.foo = () => { return 2; } // Error!\n"
+  },
+  "id": "types-objects-11",
+  "page": "types/objects.md"
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const a = {\n  x: 3,\n  foo() { return this.x; } // Error!\n}\nconst b = {\n  x: 3,\n  foo(): number { return b.x; } // Works!\n}\n"
+  },
+  "id": "types-objects-12",
+  "page": "types/objects.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const obj = {\n  foo: 1,\n  bar: true,\n};\n\nconst n= number  = obj.foo; // Works!\nconst b: boolean = obj.bar; // Works!\n\nobj.UNKNOWN; // Error - prop `UNKNOWN` is not in the object value\nobj.foo = true; // Error - `foo` is of type `number`\n"
+  },
+  "id": "types-objects-14-slip",
+  "page": "types/objects.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const obj: {\n  foo: number | string,\n} = {\n  foo: 1,\n};\n\nconst foo: number | string = obj.foo; // Works!\nobj.foo = \"hi\"; // Works!\n"
+  },
+  "id": "types-objects-16",
+  "page": "types/objects.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const obj= {\n  foo: number | string,\n} = {\n  foo: 1,\n};\n\nconst foo: number | string = obj.foo; // Works!\nobj.foo = \"hi\"; // Works!\n"
+  },
+  "id": "types-objects-16-slip",
+  "page": "types/objects.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const dict: {[key: string]: number} = {}; // Works!\n"
+  },
+  "id": "types-objects-17",
+  "page": "types/objects.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const dict= {[key: string]: number} = {}; // Works!\n"
+  },
+  "id": "types-objects-17-slip",
+  "page": "types/objects.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const Utils = { // Error\n  foo() {\n    return Utils.bar();\n  },\n  bar() {\n    return 1;\n  }\n};\n\nconst FixedUtils = { // Works!\n  foo(): number {\n    return FixedUtils.bar();\n  },\n  bar(): number {\n    return 1;\n  }\n};\n"
+  },
+  "id": "types-objects-18",
+  "page": "types/objects.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const Utils = { // Error\n  foo() {\n    return Utils.bar(;\n  },\n  bar() {\n    return 1;\n  }\n};\n\nconst FixedUtils = { // Works!\n  foo(): number {\n    return FixedUtils.bar();\n  },\n  bar(): number {\n    return 1;\n  }\n};\n"
+  },
+  "id": "types-objects-18-slip",
+  "page": "types/objects.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function method(obj: {foo: string, ...}) { /* ... */ }\n\nmethod({foo: \"test\", bar: 42}); // Works!\n"
+  },
+  "id": "types-objects-19",
+  "page": "types/objects.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const obj = {foo: \"bar\";\nobj.bar; // Error!\n"
+  },
+  "id": "types-objects-2-slip",
+  "page": "types/objects.md",
+  "slip": "missing closing brace of an object type"
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function method(obj: {foo: string}) { /* ... */ }\n\nmethod({foo: \"test\", bar: 42}); // Error!\n"
+  },
+  "id": "types-objects-20",
+  "page": "types/objects.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function method(obj: {foo: string}) { /* ... */ }\n\nmethod({foo: \"test\", bar: 42}; // Error!\n"
+  },
+  "id": "types-objects-20-slip",
+  "page": "types/objects.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type ObjA = {\n  a: number,\n  b: string,\n};\n\nconst x: ObjA = {a: 1, b: \"hi\"};\n\ntype ObjB = {\n  ...ObjA,\n  c: boolean,\n};\n\nconst y: ObjB = {a: 1, b: 'hi', c: true}; // Works!\nconst z: ObjB = {...x, c: true}; // Works!\n"
+  },
+  "id": "types-objects-22",
+  "page": "types/objects.md"
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "interface Iface {\n  a: number;\n  b: string;\n}\n\ntype ObjB = {\n  c: boolean,\n  ...Iface,\n};\n\nconst x: ObjB = {a: 1, b: 'hi', c: true};\n"
+  },
+  "id": "types-objects-25",
+  "page": "types/objects.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const o= {[key: string]: number} = {};\no[\"foo\"] = 0;\no[\"bar\"] = 1;\nconst foo: number = o[\"foo\"];\n"
+  },
+  "id": "types-objects-28-slip",
+  "page": "types/objects.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const obj= {[user_id: number]: string} = {};\nobj[1] = \"Julia\";\nobj[2] = \"Camille\";\nobj[3] = \"Justin\";\nobj[4] = \"Mark\";\n"
+  },
+  "id": "types-objects-29-slip",
+  "page": "types/objects.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const obj: {foo?: boolean} = {};\n\nobj.foo = true;    // Works!\nobj.foo = 'hello'; // Error!\n"
+  },
+  "id": "types-objects-3",
+  "page": "types/objects.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const obj= {[key: number]: string} = {};\nobj[42].length; // No type error, but will throw at runtime\n"
+  },
+  "id": "types-objects-30-slip",
+  "page": "types/objects.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const obj: {\n  size: number,\n  [id: number]: string\n} = {\n  size: 0\n};\n\nfunction add(id: number, name: string) {\n  obj[id] = name;\n  obj.size++;\n}\n"
+  },
+  "id": "types-objects-31",
+  "page": "types/objects.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const obj: {\n  size: number,\n  [id: number]: string\n} = {\n  size: 0\n};\n\nfunction add(id: number name: string) {\n  obj[id] = name;\n  obj.size++;\n}\n"
+  },
+  "id": "types-objects-31-slip",
+  "page": "types/objects.md",
+  "slip": "missing comma between parameters"
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type ReadOnly = {readonly [key: string]: number};\ntype WriteOnly = {writeonly [key: string]: number};\n"
+  },
+  "id": "types-objects-32",
+  "page": "types/objects.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type ReadOnly = {readonly [key: string]: number;\ntype WriteOnly = {writeonly [key: string]: number};\n"
+  },
+  "id": "types-objects-32-slip",
+  "page": "types/objects.md",
+  "slip": "missing closing brace of an object type"
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Obj = {\n  foo: string,\n  bar: number,\n};\n\ntype T = keyof Obj;\n\nfunction acceptsKeys(k: T) { /* ... */ }\n\nacceptsKeys('foo'); // Works!\nacceptsKeys('bar'); // Works!\nacceptsKeys('hi'); // Error!\n"
+  },
+  "id": "types-objects-34",
+  "page": "types/objects.md"
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Obj = {\n  foo: string,\n  bar: number,\n};\n\ntype T = Values<Obj>;\n\nfunction acceptsValues(v: T) { /* ... */ }\n\nacceptsValues(2); // Works!\nacceptsValues('hi'); // Works!\nacceptsValues(true); // Error!\n"
+  },
+  "id": "types-objects-35",
+  "page": "types/objects.md"
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Obj = {\n  foo: string,\n  bar: number,\n};\n\ntype T = Obj['foo'];\n\nfunction acceptsStr(x: T) { /* ... */ }\n\nacceptsStr('hi'); // Works!\nacceptsStr(1); // Error!\n"
+  },
+  "id": "types-objects-36",
+  "page": "types/objects.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Obj = {\n  foo: string,\n  bar: number,\n};\n\ntype T = Obj['foo'];\n\nfunction acceptsStr(x: T) { /* ... */ }\n\nacceptsStr('hi'; // Works!\nacceptsStr(1); // Error!\n"
+  },
+  "id": "types-objects-36-slip",
+  "page": "types/objects.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function func(obj: {...}) {\n  // ...\n}\n\nfunc({}); // Works!\nfunc({a: 1, b: \"foo\"}); // Works!\n"
+  },
+  "id": "types-objects-37",
+  "page": "types/objects.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function func(obj: {readonly [key: string]: unknown}) {\n  const x: unknown = obj['bar'];\n}\n\nfunc({}; // Works!\nfunc({a: 1, b: \"foo\"}); // Works!\n"
+  },
+  "id": "types-objects-39-slip",
+  "page": "types/objects.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function acceptsObject(value: {foo?: string}) { /* ... */ }\n\nacceptsObject({foo: \"bar\"});     // Works!\nacceptsObject({foo: undefined}); // Works!\nacceptsObject({});               // Works!\n\nacceptsObject({foo: null});      // Error!\n"
+  },
+  "id": "types-objects-4",
+  "page": "types/objects.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const obj = {a: 1 b: 2};\n\nconst key: string = \"a\";\nobj[key]; // Error! Can't use string to index into an object with known keys.\n"
+  },
+  "id": "types-objects-40-slip",
+  "page": "types/objects.md",
+  "slip": "missing comma between parameters"
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const obj = {a: 1, b: 2};\n\nfunction getVal(key: keyof typeof obj): number {\n  return obj[key]; // Works!\n}\n"
+  },
+  "id": "types-objects-41",
+  "page": "types/objects.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const obj: {[key: string]: number} = {a: 1 b: 2};\n\nconst key: string = \"a\";\nobj[key]; // Works!\n"
+  },
+  "id": "types-objects-42-slip",
+  "page": "types/objects.md",
+  "slip": "missing comma between parameters"
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "declare const cond1: boolean;\ndeclare const cond2: boolean;\ndeclare const cond3: boolean;\n\n// Each conditional spread doubles the number of possible types\nconst obj = {\n  ...cond1 ? {a: 1} : {},\n  ...cond2 ? {b: 2} : {}, // Error: too many combinations to reason about\n  ...cond3 ? {c: 3} : {},\n  // Flow must consider 2^3 = 8 possible object types\n};\n"
+  },
+  "id": "types-objects-43",
+  "page": "types/objects.md"
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Flags = {\n  a?: number,\n  b?: number,\n  c?: number,\n};\n\ndeclare const cond1: boolean;\ndeclare const cond2: boolean;\n\nconst flags1: Flags = cond1 ? {a: 1} : {};\nconst flags2: Flags = cond2 ? {b: 2} : {};\nconst obj: Flags = {...flags1, ...flags2};\n"
+  },
+  "id": "types-objects-44",
+  "page": "types/objects.md"
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Obj = {\n  foo: string,\n};\n\ntype PartialObj = Partial<Obj>; // Same as `{foo?: string}`\n"
+  },
+  "id": "types-objects-5",
+  "page": "types/objects.md"
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Obj = {\n  readonly foo: string,\n};\n\nfunction func(o: Obj) {\n  const x: string = o.foo; // Works!\n  o.foo = 'hi'; // Error!\n}\n"
+  },
+  "id": "types-objects-7",
+  "page": "types/objects.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Obj = {\n  readonly foo: string,\n};\n\nfunction func(o: Obj) {\n  const x= string = o.foo; // Works!\n  o.foo = 'hi'; // Error!\n}\n"
+  },
+  "id": "types-objects-7-slip",
+  "page": "types/objects.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Obj = {\n  foo: string,\n};\n\ntype ReadOnlyObj = Readonly<Obj>; // Same as `{readonly foo: string}`\n"
+  },
+  "id": "types-objects-8",
+  "page": "types/objects.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Obj = {\n  writeonly foo: string,\n};\n\nfunction func(o: Obj) {\n  const x= string = o.foo; // Error!\n  o.foo = 'hi'; // Works!\n}\n"
+  },
+  "id": "types-objects-9-slip",
+  "page": "types/objects.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F9",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "declare opaque type Foo;\ndeclare opaque type PositiveNumber: number;\n"
+  },
+  "id": "types-opaque-types-12",
+  "page": "types/opaque-types.md"
+ },
+ {
+  "area": "F9",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "export type TransparentID = string;\n\nexport opaque type OpaqueID = string;\nexport function makeOpaqueID(s: string): OpaqueID { return s; }\n"
+  },
+  "id": "types-opaque-types-2",
+  "page": "types/opaque-types.md"
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function acceptsNumber(value: number) { /* ... */ }\n\nacceptsNumber(42);       // Works!\nacceptsNumber(3.14);     // Works!\nacceptsNumber(NaN);      // Works!\nacceptsNumber(Infinity); // Works!\n\nacceptsNumber(\"foo\");    // Error!\nacceptsNumber(123n);     // Error!\n"
+  },
+  "id": "types-primitives-10",
+  "page": "types/primitives.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function acceptsNumber(value: number) { /* ... */ }\n\nacceptsNumber(42;       // Works!\nacceptsNumber(3.14);     // Works!\nacceptsNumber(NaN);      // Works!\nacceptsNumber(Infinity); // Works!\n\nacceptsNumber(\"foo\");    // Error!\nacceptsNumber(123n);     // Error!\n"
+  },
+  "id": "types-primitives-10-slip",
+  "page": "types/primitives.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function acceptsNull(value: null) { /* ... */ }\n\nacceptsNull(null;      // Works!\nacceptsNull(undefined); // Error!\n\nfunction acceptsUndefined(value: undefined) { /* ... */ }\n\nacceptsUndefined(undefined); // Works!\nacceptsUndefined(null);      // Error!\n"
+  },
+  "id": "types-primitives-16-slip",
+  "page": "types/primitives.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function acceptsNull(value: null) { /* ... */ }\n\nfunction func(value: unknown) {\n  if (value === null) {\n    acceptsNull(value); // Works: `value` is `null`\n  }\n}\n"
+  },
+  "id": "types-primitives-17",
+  "page": "types/primitives.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function acceptsNull(value: null) { /* ... */ }\n\nfunction func(value: unknown) {\n  if (value === null) {\n    acceptsNull(value; // Works: `value` is `null`\n  }\n}\n"
+  },
+  "id": "types-primitives-17-slip",
+  "page": "types/primitives.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function acceptsUndefined(value: undefined) { /* ... */ }\n\nfunction func(value: unknown) {\n  if (value === undefined) {\n    acceptsUndefined(value; // Works: `value` is `undefined`\n  }\n}\n"
+  },
+  "id": "types-primitives-18-slip",
+  "page": "types/primitives.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function acceptsMaybeString(value: ?string) { /* ... */ }\n\nacceptsMaybeString(\"bar\");     // Works!\nacceptsMaybeString(undefined); // Works!\nacceptsMaybeString(null);      // Works!\nacceptsMaybeString();          // Works!\n"
+  },
+  "id": "types-primitives-19",
+  "page": "types/primitives.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function acceptsOptionalString(value: string = \"foo\") { /* ... */ }\n\nacceptsOptionalString(\"bar\";     // Works!\nacceptsOptionalString(undefined); // Works!\nacceptsOptionalString();          // Works!\n\nacceptsOptionalString(null);      // Error!\n"
+  },
+  "id": "types-primitives-24-slip",
+  "page": "types/primitives.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function acceptsSymbol(value: symbol) { /* ... */ }\n\nacceptsSymbol(Symbol()); // Works!\nacceptsSymbol(Symbol.isConcatSpreadable; // Works!\n\nacceptsSymbol(false); // Error!\n"
+  },
+  "id": "types-primitives-25-slip",
+  "page": "types/primitives.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function acceptsSymbol(value: symbol) { /* ... */ }\n\nfunction func(value: unknown) {\n  if (typeof value === 'symbol') {\n    acceptsSymbol(value); // Works: `value` is `symbol`\n  }\n}\n"
+  },
+  "id": "types-primitives-26",
+  "page": "types/primitives.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const key = Symbol(;\nconst general: symbol = Symbol();\nlet rebindable = Symbol();\nconst holder = {key: Symbol()};\n\nconst a = {[key]: 1}; // Works\nconst b = {[general]: 1}; // Error!\nconst c = {[rebindable]: 1}; // Error!\nconst d = {[holder.key]: 1}; // Error!\n"
+  },
+  "id": "types-primitives-28-slip",
+  "page": "types/primitives.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const inferred = Symbol(;\nconst annotated: unique symbol = Symbol();\n\nconst holder = {inferred, annotated};\nholder.inferred = Symbol(); // Works: the property widened to `symbol`\nholder.annotated = Symbol(); // Error!\n"
+  },
+  "id": "types-primitives-29-slip",
+  "page": "types/primitives.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function func(a: number, b: string, c: boolean, d: bigint) { /* ... */ }\n\nfunc(3.14, \"hello\", true, 3n;\n"
+  },
+  "id": "types-primitives-3-slip",
+  "page": "types/primitives.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const first = Symbol.for('app');\nconst second = Symbol.for('app');\nsecond as typeof first; // Error!\n"
+  },
+  "id": "types-primitives-30",
+  "page": "types/primitives.md"
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function acceptsBigInt(value: bigint) { /* ... */ }\n\nacceptsBigInt(42n); // Works!\nacceptsBigInt(42); // Error!\n"
+  },
+  "id": "types-primitives-34",
+  "page": "types/primitives.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function acceptsBigInt(value: bigint) { /* ... */ }\n\nacceptsBigInt(42n; // Works!\nacceptsBigInt(42); // Error!\n"
+  },
+  "id": "types-primitives-34-slip",
+  "page": "types/primitives.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function acceptsBigInt(value: bigint) { /* ... */ }\n\nfunction func(value: unknown) {\n  if (typeof value === 'bigint') {\n    acceptsBigInt(value); // Works: `value` is `bigint`\n  }\n}\n"
+  },
+  "id": "types-primitives-35",
+  "page": "types/primitives.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function acceptTwo(x: 2) { /* ... */ }\n\nacceptTwo(2; // Works!\nacceptTwo(1); // Error!\n"
+  },
+  "id": "types-primitives-4-slip",
+  "page": "types/primitives.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function acceptsBoolean(value: boolean) { /* ... */ }\n\nacceptsBoolean(true;  // Works!\nacceptsBoolean(false); // Works!\n\nacceptsBoolean(\"foo\"); // Error!\n"
+  },
+  "id": "types-primitives-7-slip",
+  "page": "types/primitives.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function acceptsBoolean(value: boolean) { /* ... */ }\n\nacceptsBoolean(0;          // Error!\n\nacceptsBoolean(Boolean(0)); // Works!\nacceptsBoolean(!!0);        // Works!\n"
+  },
+  "id": "types-primitives-8-slip",
+  "page": "types/primitives.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function acceptsBoolean(value: boolean) { /* ... */ }\n\nfunction func(value: unknown) {\n  if (typeof value === 'boolean') {\n    acceptsBoolean(value); // Works: `value` is `boolean`\n  }\n}\n"
+  },
+  "id": "types-primitives-9",
+  "page": "types/primitives.md"
+ },
+ {
+  "area": "",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Label = `${'item'}-${0xff}`;\ntype State = `enabled:${true | false}`;\ntype Id = `id:${42n}`;\ntype Missing = `${null | undefined}`;\n\n'item-255' as Label; // OK\n'enabled:false' as State; // OK\n'id:42' as Id; // OK\n'undefined' as Missing; // OK\n'item-0xff' as Label; // ERROR: the number's value is 255\n"
+  },
+  "id": "types-template-literal-types-2",
+  "page": "types/template-literal-types.md"
+ },
+ {
+  "area": "",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type DataKey = `data-${string}`;\ntype NumericId = `item-${number}`;\ntype IntegerId = `item-${bigint}`;\n\n'data-name' as DataKey; // OK\n'item-1.5' as NumericId; // OK\n'item-42' as IntegerId; // OK\n'other-name' as DataKey; // ERROR: wrong prefix\n'item-many' as NumericId; // ERROR: not numeric text\n'item-1.5' as IntegerId; // ERROR: not integer text\n'item-42n' as IntegerId; // ERROR: the placeholder does not include n\n\ndeclare const key: DataKey;\nkey as string; // OK\n"
+  },
+  "id": "types-template-literal-types-4",
+  "page": "types/template-literal-types.md"
+ },
+ {
+  "area": "",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type NumericText = `${number}`;\n\n'1e3' as NumericText; // OK\n'0xff' as NumericText; // OK\n' ' as NumericText; // OK\n'NaN' as NumericText; // ERROR\n'Infinity' as NumericText; // ERROR\n'1_000' as NumericText; // ERROR\n"
+  },
+  "id": "types-template-literal-types-5",
+  "page": "types/template-literal-types.md"
+ },
+ {
+  "area": "",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "declare function stripPrefix<T extends string>(key: `data-${T}`): T;\n\nstripPrefix('data-name') as 'name'; // OK\nstripPrefix('data-name') as 'email'; // ERROR\n"
+  },
+  "id": "types-template-literal-types-6",
+  "page": "types/template-literal-types.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const array= Array<number> = [1, 2];\n\nconst tuple: [number, number] = array; // Error!\n"
+  },
+  "id": "types-tuples-10-slip",
+  "page": "types/tuples.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const tuple= [number, number] = [1, 2];\n\nconst array: Array<number> = tuple; // Error!\n"
+  },
+  "id": "types-tuples-11-slip",
+  "page": "types/tuples.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F3",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const tuple: [number, number] = [1, 2];\n\nconst array: ReadonlyArray<number> = tuple; // Works!\n"
+  },
+  "id": "types-tuples-12",
+  "page": "types/tuples.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const tuple: [number, number] = [1, 2];\ntuple.join(', '; // Works!\n\ntuple.push(3); // Error!\n"
+  },
+  "id": "types-tuples-13-slip",
+  "page": "types/tuples.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Union = [number, string] | [boolean];\nfunction f(x: Union) {\n  if (x.length === 2) {\n    // `x` is `[number, string]`\n    const n= number = x[0]; // OK\n    const s: string = x[1]; // OK\n  } else {\n    // `x` is `[boolean]`\n    const b: boolean = x[0];\n  }\n}\n"
+  },
+  "id": "types-tuples-14-slip",
+  "page": "types/tuples.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Range = [x: number y: number];\n"
+  },
+  "id": "types-tuples-15-slip",
+  "page": "types/tuples.md",
+  "slip": "missing comma between parameters"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function f(readOnlyTuple: [readonly foo: number, readonly bar: string]) {\n  const n= number = readOnlyTuple[0]; // OK to read\n  readOnlyTuple[1] = 1; // ERROR! Cannot write\n}\n"
+  },
+  "id": "types-tuples-17-slip",
+  "page": "types/tuples.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const arr= Array<number> = [1, 2, 3]; // As an array type\nconst tup: [number, number, number] = [1, 2, 3]; // As a tuple type\n"
+  },
+  "id": "types-tuples-2-slip",
+  "page": "types/tuples.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F3",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type T = [foo?: number, bar?: number | undefined];\ndeclare const x: T;\nx[0] = undefined; // ERROR\n[undefined] as T; // ERROR\n\nx[1] = undefined; // OK: we've added `| undefined` to the element type\n"
+  },
+  "id": "types-tuples-20",
+  "page": "types/tuples.md"
+ },
+ {
+  "area": "F3",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type A = [number, string];\ntype T = [...A, boolean]; // Same as `[number, string, boolean]`\n[1, \"s\", true] as T; // OK\n"
+  },
+  "id": "types-tuples-22",
+  "page": "types/tuples.md"
+ },
+ {
+  "area": "F3",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "declare const x: [number, ...];\nconst y = [0, ...x];\ny as [number, number]; // ERROR: it's inexact\ny as [number, number, ...]; // OK\n\n[...x, 2]; // ERROR: can't have element after inexact spread\n"
+  },
+  "id": "types-tuples-25",
+  "page": "types/tuples.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const tuple1= [number] = [1];\nconst tuple2: [number, boolean] = [1, true];\nconst tuple3: [number, boolean, string] = [1, true, \"three\"];\n"
+  },
+  "id": "types-tuples-3-slip",
+  "page": "types/tuples.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const tuple= [number, boolean, string] = [1, true, \"three\"];\n\nconst num: number = tuple[0]; // Works!\nconst bool: boolean = tuple[1]; // Works!\nconst str: string  = tuple[2]; // Works!\n"
+  },
+  "id": "types-tuples-4-slip",
+  "page": "types/tuples.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const tuple= [number, boolean, string] = [1, true, \"three\"];\n\nconst none = tuple[3]; // Error!\n"
+  },
+  "id": "types-tuples-5-slip",
+  "page": "types/tuples.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F3",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const tuple: [number, boolean, string] = [1, true, \"three\"];\n\nfunction getItem(n: number) {\n  const val: number | boolean | string = tuple[n];\n  // ...\n}\n"
+  },
+  "id": "types-tuples-6",
+  "page": "types/tuples.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const tuple= [number, boolean, string] = [1, true, \"three\"];\n\nfunction getItem(n: number) {\n  const val: number | boolean | string = tuple[n];\n  // ...\n}\n"
+  },
+  "id": "types-tuples-6-slip",
+  "page": "types/tuples.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const tuple= [number, boolean, string] = [1, true, \"three\"];\n\ntuple[0] = 2;     // Works!\ntuple[1] = false; // Works!\ntuple[2] = \"foo\"; // Works!\n\ntuple[0] = \"bar\"; // Error!\ntuple[1] = 42;    // Error!\ntuple[2] = false; // Error!\n"
+  },
+  "id": "types-tuples-7-slip",
+  "page": "types/tuples.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const tuple1= [number, boolean] = [1, true];\n\nconst tuple2: [number, boolean, undefined] = tuple1; // Error!\n"
+  },
+  "id": "types-tuples-8-slip",
+  "page": "types/tuples.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const tuple1= [number, boolean, undefined] = [1, true, undefined];\n\nconst tuple2: [number, boolean] = tuple1; // Error!\n"
+  },
+  "id": "types-tuples-9-slip",
+  "page": "types/tuples.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type A = { type: \"A\"; data: string ;\ntype B = { type: \"B\"; data: number };\ntype AorB = A | B;\n\nfunction isA(value: AorB): value is A {\n  return value.type === \"A\";\n}\n"
+  },
+  "id": "types-type-guards-1-slip",
+  "page": "types/type-guards.md",
+  "slip": "missing closing brace of an object type"
+ },
+ {
+  "area": "F5",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Success = Readonly<{type: 'success', value: 23}>;\ntype Error = Readonly<{type: 'error', error: string}>;\n\ntype Response =\n  | Success\n  | Error\n\nfunction filterSuccess(response: Array<Response>): Array<Success> {\n  return response.filter(\n    (response): response is Success => response.type === 'success'\n  );\n}\n\nfunction filterError1(response: Array<Response>): Array<Error> {\n  const result = response.filter(\n    (response): response is Success => response.type === 'success'\n  );\n  return result; // Error\n}\n\nfunction filterError2(response: Array<Response>): Array<Error> {\n  const result = response.filter(\n    (response): response is Error => response.type === 'success' // Error\n  );\n  return result;\n}\n"
+  },
+  "id": "types-type-guards-11",
+  "page": "types/type-guards.md"
+ },
+ {
+  "area": "F5",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function isNumberNoReturn(x: string): x is string {} // Error\n"
+  },
+  "id": "types-type-guards-17",
+  "page": "types/type-guards.md"
+ },
+ {
+  "area": "F5",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function nonMaybe<V extends {...}>(x: ?V): x is V {\n  return !!x;\n}\n"
+  },
+  "id": "types-type-guards-19",
+  "page": "types/type-guards.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type A = { type: \"A\"; data: string };\ntype B = { type: \"B\"; data: number };\ntype AorB = A | B;\n\nfunction isA(value: AorB): value is A {\n  return value.type === \"A\";\n}\n\nfunction test(x: AorB) {\n  if (isA(x)) {\n    // `x` has now been refined to type A.\n    // We can assign it variables of type A ...\n    const y= A = x;\n    // ...and access A's properties through `x`\n    const stringData: string = x.data;\n\n    // As a sanity check, the following assignment to B will error\n    const error: B = x; // Error\n  }\n}\n"
+  },
+  "id": "types-type-guards-2-slip",
+  "page": "types/type-guards.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F5",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function numOrStrError(x: unknown): x is number | string {\n  return (typeof x === \"number\" || typeof x === \"boolean\"); // Error [incompatible-type-guard]\n}\n"
+  },
+  "id": "types-type-guards-21",
+  "page": "types/type-guards.md"
+ },
+ {
+  "area": "F5",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function isPosNum(x: unknown): x is number {\n    return typeof x === 'number' && x > 0; // Error [incompatible-type-guard]\n}\n"
+  },
+  "id": "types-type-guards-23",
+  "page": "types/type-guards.md"
+ },
+ {
+  "area": "F5",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function isNumber(x: unknown): x is number {\n  const reset = () => { x = 1; }; // OK - never invoked\n  return typeof x === \"number\";\n}\n"
+  },
+  "id": "types-type-guards-26",
+  "page": "types/type-guards.md"
+ },
+ {
+  "area": "F5",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function isPositiveUnsound(n: ?number): n is number {\n  return n != null && n > 0; // Error\n}\n\ndeclare const n: ?number;\nif (isPositiveUnsound(n)) {\n  // n is number here\n} else {\n  // n would be inferred as null | undefined, but could actually be a non-negative number\n}\n"
+  },
+  "id": "types-type-guards-4",
+  "page": "types/type-guards.md"
+ },
+ {
+  "area": "F5",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function isPositive(n: ?number): implies n is number {\n  return n != null && n > 0;\n}\n"
+  },
+  "id": "types-type-guards-5",
+  "page": "types/type-guards.md"
+ },
+ {
+  "area": "F5",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "declare class Shape {\n  isCircle(): this is Circle;\n  isSquare(): this is Square;\n}\n\ndeclare class Circle {\n  radius: number;\n}\n\ndeclare class Square {\n  side: number;\n}\n"
+  },
+  "id": "types-type-guards-7",
+  "page": "types/type-guards.md"
+ },
+ {
+  "area": "F5",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "class Shape {\n  isCircle(): this is Circle {\n    return this instanceof Circle; // OK\n  }\n\n  isCircleWithRadius(): implies this is Circle {\n    return this.isCircle() && this.name === 'circle'; // OK\n  }\n\n  isSquare(): this is Square {\n    return true; // Error: Shape is not compatible with Square\n  }\n\n  name: string;\n}\n\nclass Circle extends Shape { radius: number }\nclass Square extends Shape { side: number }\n"
+  },
+  "id": "types-type-guards-9",
+  "page": "types/type-guards.md"
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "let num1 = 42;\nlet num2: typeof num1 = 3.14;     // Works!\nlet num3: typeof num1 = 'world';  // Error!\n\nlet bool1 = true;\nlet bool2: typeof bool1 = false;  // Works!\nlet bool3: typeof bool1 = 42;     // Error!\n\nlet str1 = 'hello';\nlet str2: typeof str1 = 'world'; // Works!\nlet str3: typeof str1 = false;   // Error!\n"
+  },
+  "id": "types-typeof-2",
+  "page": "types/typeof.md"
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "class MyClass {\n  method(val: number) { /* ... */ }\n}\n\nclass YourClass {\n  method(val: number) { /* ... */ }\n}\n\nlet test1: typeof MyClass = YourClass; // Error!\nlet test2: typeof MyClass = MyClass;   // Works!\n"
+  },
+  "id": "types-typeof-6",
+  "page": "types/typeof.md"
+ },
+ {
+  "area": "F5",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function size(value: number | string): number {\n  return typeof value === 'number' ? value : value.length;\n}\n\nsize(1);       // Works!\nsize('three'); // Works!\nsize(true);    // Error!\n"
+  },
+  "id": "types-unions-1",
+  "page": "types/unions.md"
+ },
+ {
+  "area": "F5",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type PayloadMap = {\n  PING: string,\n  PONG: number,\n};\n\nfunction handle<T extends keyof PayloadMap>(\n  type: T,\n  payload: PayloadMap[T],\n) {\n  if (type === 'PING') {\n    payload as string; // Error! payload is still PayloadMap[T]\n  }\n}\n"
+  },
+  "id": "types-unions-10",
+  "page": "types/unions.md"
+ },
+ {
+  "area": "F5",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Message =\n  | {type: 'PING', payload: string}\n  | {type: 'PONG', payload: number};\n\nfunction handle(message: Message) {\n  if (message.type === 'PING') {\n    message.payload as string; // Works!\n  }\n}\n"
+  },
+  "id": "types-unions-11",
+  "page": "types/unions.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Success = {success: true value: boolean};\ntype Failed  = {error: true, message: string};\n\ntype Response = Success | Failed;\n\nfunction handleResponse(response: Response) {\n  if (response.success) {\n    const value: boolean = response.value;\n  } else {\n    const message: string = response.message;\n  }\n}\n"
+  },
+  "id": "types-unions-14-slip",
+  "page": "types/unions.md",
+  "slip": "missing comma between parameters"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Response =\n  | ['success', number]\n  | ['error', string];\n\nfunction handleResponse(response: Response) {\n  if (response[0] === 'success') {\n    const value= number = response[1]; // Works!\n  } else {\n    const error: string = response[1]; // Works!\n  }\n}\n"
+  },
+  "id": "types-unions-15-slip",
+  "page": "types/unions.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F5",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function maybeString(x: ?string) { /* ... */ }\nmaybeString('hi'); // Works!\nmaybeString(null); // Works!\nmaybeString(undefined); // Works!\n"
+  },
+  "id": "types-unions-3",
+  "page": "types/unions.md"
+ },
+ {
+  "area": "F5",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function toStringPrimitives(value: number | boolean | string): string {\n  if (typeof value === 'number') {\n    return String(value);\n  } else if (typeof value === 'boolean') {\n    return String(value);\n  }\n  return value; // If we got here, it's a `string`!\n}\n"
+  },
+  "id": "types-unions-6",
+  "page": "types/unions.md"
+ },
+ {
+  "area": "F5",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Response = {\n  type: 'success' | 'error',\n  value?: number,\n  error?: string\n};\n\nfunction handleResponse(response: Response) {\n  if (response.type === 'success') {\n    const value: number = response.value; // Error!\n  } else {\n    const error: string = response.error; // Error!\n  }\n}\n"
+  },
+  "id": "types-unions-8",
+  "page": "types/unions.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Response =\n  | {type: 'success', value: number}\n  | {type: 'error', error: string};\n\nfunction handleResponse(response: Response) {\n  if (response.type === 'success') {\n    const value= number = response.value; // Works!\n  } else {\n    const error: string = response.error; // Works!\n  }\n}\n"
+  },
+  "id": "types-unions-9-slip",
+  "page": "types/unions.md",
+  "slip": "equals sign instead of colon in an annotation"
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function square(n: number) {\n  return n * n;\n}\n"
+  },
+  "id": "types-unknown-1",
+  "page": "types/unknown.md"
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function getTypeOf(value: unknown): string {\n  return typeof value;\n}\n"
+  },
+  "id": "types-unknown-4",
+  "page": "types/unknown.md"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function stringify(value: unknown) {\n  // ...\n}\n\nstringify(\"foo\";\nstringify(3.14);\nstringify(null);\nstringify({});\n"
+  },
+  "id": "types-unknown-5-slip",
+  "page": "types/unknown.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "function stringify(value: unknown) {\n  return \"\" + value; // Error!\n}\n\nstringify(\"foo\";\n"
+  },
+  "id": "types-unknown-6-slip",
+  "page": "types/unknown.md",
+  "slip": "missing closing parenthesis of a call"
+ },
+ {
+  "area": "F4",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type NumberRecord = Record<'foo' | 'bar', number>;\ntype IndexedObject = {[key: 'foo' | 'bar']: number};\n\n// Record uses explicit fields, which means they are all required\nconst rec: NumberRecord = {}; // error\n// Indexers do not have this same requirement\nconst idx: IndexedObject = {}; // no error\n"
+  },
+  "id": "types-utilities-21",
+  "page": "types/utilities.md"
+ },
+ {
+  "area": "F4",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type T = Exclude<1 | 2 | 3 | 4, 1 | 3>; // evaluates to 2 | 4\n1 as T; // error\n2 as T; // ok\n3 as T; // error\n4 as T; // ok\n"
+  },
+  "id": "types-utilities-22",
+  "page": "types/utilities.md"
+ },
+ {
+  "area": "F4",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Response = Awaited<Promise<string>>; // Evaluates to string\n'hello' as Response; // OK\n42 as Response; // Error: number is not string\n"
+  },
+  "id": "types-utilities-34",
+  "page": "types/utilities.md"
+ },
+ {
+  "area": "F4",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type MaybeName = ?string;\ntype Name = NonNullable<MaybeName>;\n\n'Gabriel' as MaybeName; // Works\nnull as MaybeName; // Works\n'Gabriel' as Name; // Works\nnull as Name; // Error! `null` can't be annotated as Name because Name is not a maybe type\n"
+  },
+  "id": "types-utilities-37",
+  "page": "types/utilities.md"
+ },
+ {
+  "area": "F4",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "declare function filter<T>(\n  items: Array<T>,\n  predicate: (item: NoInfer<T>) => boolean,\n): Array<T>;\n\nconst numbers: Array<number> = [1, 2, 3];\nfilter(numbers, (item) => item > 1); // OK\n"
+  },
+  "id": "types-utilities-41",
+  "page": "types/utilities.md"
+ },
+ {
+  "area": "F4",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "// Strings with a data- prefix.\ntype DataProp = `data-${string}`;\n'data-name' as DataProp; // OK\n'other-name' as DataProp; // ERROR: wrong prefix\n\n// Strings with an ! suffix.\ntype Exclaim = `${string}!`;\n'yay!' as Exclaim; // OK\n'yay' as Exclaim; // ERROR: missing suffix\n"
+  },
+  "id": "types-utilities-45",
+  "page": "types/utilities.md"
+ },
+ {
+  "area": "F4",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type DataProp = StringPrefix<'data-'>;\n'data-foo' as DataProp; // OK\n'data-bar' as DataProp; // OK\n'random string' as DataProp; // ERROR\n"
+  },
+  "id": "types-utilities-46",
+  "page": "types/utilities.md"
+ },
+ {
+  "area": "F4",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Price = StringPrefix<'$', '1' | '2'>;\n'$1' as Price; // OK\n'$2' as Price; // OK\n'$999' as Price; // ERROR\n"
+  },
+  "id": "types-utilities-49",
+  "page": "types/utilities.md"
+ },
+ {
+  "area": "F4",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Greeting = Uppercase<'hello'>; // 'HELLO'\n'HELLO' as Greeting; // OK\n'hello' as Greeting; // ERROR\n"
+  },
+  "id": "types-utilities-50",
+  "page": "types/utilities.md"
+ },
+ {
+  "area": "F4",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Name = Capitalize<'flow'>; // 'Flow'\n'Flow' as Name; // OK\n'flow' as Name; // ERROR\n'FLOW' as Name; // ERROR\n"
+  },
+  "id": "types-utilities-52",
+  "page": "types/utilities.md"
+ },
+ {
+  "area": "F4",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "// Construct handler names from each event.\ntype Event = 'click' | 'change';\ntype EventName = `on${Capitalize<Event>}`;\n\n'onClick' as EventName; // OK\n'onChange' as EventName; // OK\n'onclick' as EventName; // ERROR: wrong capitalization\n"
+  },
+  "id": "types-utilities-57",
+  "page": "types/utilities.md"
+ },
+ {
+  "area": "F4",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "const obj = Object.freeze({\n  foo: 1,\n  bar: 2,\n});\n\nfunction acceptsValues(x: Values<typeof obj>) { /* ... */ }\n\nacceptsValues(1); // Works\nacceptsValues(3); // Error! Because the type was interpreted as `1 | 2`.\n"
+  },
+  "id": "types-utilities-6",
+  "page": "types/utilities.md"
+ },
+ {
+  "area": "F4",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "example.js": "type Props = {\n  name: string,\n  age: number,\n};\n\ntype ReadOnlyProps = Readonly<Props>;\n\nfunction render(props: ReadOnlyProps) {\n  const {name, age} = props;  // Works\n  props.age = 42;             // Error!\n}\n"
+  },
+  "id": "types-utilities-9",
+  "page": "types/utilities.md"
+ }
+]

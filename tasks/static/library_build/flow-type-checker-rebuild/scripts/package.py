@@ -5,9 +5,9 @@ usage: python3 -I scripts/package.py [--output DIR] [--check-only]
 The bundle holds only what Harbor and the two images read: `task.toml`, `instruction.md`,
 `environment/` (its Dockerfile, the docs, the library licences, the example candidates and their
 recorder, the examples runner and the pack step), `tests/` (the grader, its Dockerfile, the
-recorder and the private pool it records) and `solution/` (`solve.sh`, the launcher and the
-staged release archive). The README, `scripts/`, the private authoring tools and `experiment/`
-stay out.
+recorders, a copy of the example candidates and the private pool it records) and `solution/`
+(`solve.sh`, the launcher and the staged release archive). The README, `scripts/`, the private
+authoring tools and `experiment/` stay out.
 
 Needs, made beforehand and not committed: tests/private/pool.jsonl (the private pool) and
 solution/release/flow-linux64-v0.343.0.zip (scripts/stage_oracle.py). With --check-only, the
@@ -41,7 +41,10 @@ EXECUTABLE = {
 }
 SAME = [
     ("solution/flow", "tests/flow-launcher", "environment/examples-src/flow-launcher"),
-    ("tests/flowcheck/signature.py", "environment/examples-src/signature.py"),
+    ("tests/flowcheck/signature.py", "environment/examples-src/flowcheck/signature.py"),
+    ("tests/flowcheck/__init__.py", "environment/examples-src/flowcheck/__init__.py"),
+    ("tests/record_examples.py", "environment/examples-src/record_examples.py"),
+    ("tests/example-candidates.json", "environment/examples-src/candidates.json"),
     ("tests/unpack_release.py", "environment/examples-src/unpack_release.py"),
     ("environment/lib-licenses/LICENSE", "tests/lib-licenses/LICENSE"),
     ("environment/lib-licenses/LICENSE-APACHE", "tests/lib-licenses/LICENSE-APACHE"),

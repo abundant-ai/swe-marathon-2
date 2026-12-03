@@ -75,6 +75,267 @@
   "page": "cli/coverage.md"
  },
  {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "logger.js": "class Logger {\n  log(message: string): void {}\n}\n\nexport function install(): void {\n  Logger = class {\n    log(message: string): void {}\n  };\n}\n"
+  },
+  "id": "codes-cannot-reassign",
+  "page": ""
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "totals.js": "type Extras = {[key: string]: number};\ntype Base = {base: number};\n\nexport type Totals = {...Base, ...Extras};\n"
+  },
+  "id": "codes-cannot-spread-indexer",
+  "page": ""
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "ready.js": "// @flow\nfunction isReady(): boolean {\n  return true;\n}\n\nexport function status(): string {\n  if (isReady) {\n    return 'ready';\n  }\n  return 'waiting';\n}\n"
+  },
+  "id": "codes-constant-condition",
+  "page": ""
+ },
+ {
+  "area": "F6",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "temperature.js": "// @flow\nexport class Temperature {\n  celsius: number = 0;\n  get kelvin(): number {\n    return this.celsius + 273.15;\n  }\n  get kelvin(): number {\n    return this.celsius + 273;\n  }\n}\n"
+  },
+  "id": "codes-duplicate-class-member",
+  "page": ""
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "style.js": "// @flow\ntype Size = {size: 'small'} | {size: 'large'};\ntype Tone = {tone: 'light'} | {tone: 'dark'};\ntype Edge = {edge: 'round'} | {edge: 'square'};\ntype Weight = {weight: 'thin'} | {weight: 'bold'};\ntype Speed = {speed: 'slow'} | {speed: 'fast'};\ntype Layer = {layer: 'top'} | {layer: 'bottom'};\ntype Align = {align: 'left'} | {align: 'right'};\ntype Fill = {fill: 'solid'} | {fill: 'empty'};\n\ndeclare const size: Size;\ndeclare const tone: Tone;\ndeclare const edge: Edge;\ndeclare const weight: Weight;\ndeclare const speed: Speed;\ndeclare const layer: Layer;\ndeclare const align: Align;\ndeclare const fill: Fill;\n\nexport const style = {...size, ...tone, ...edge, ...weight, ...speed, ...layer, ...align, ...fill};\n"
+  },
+  "id": "codes-exponential-spread",
+  "page": ""
+ },
+ {
+  "area": "F4",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "stack.js": "// @flow\nclass Stack<T> {\n  items: Array<T> = [];\n  push(item: T): void {\n    this.items.push(item);\n  }\n}\n\nexport const names: Stack<string, number> = new Stack();\n"
+  },
+  "id": "codes-extra-type-arg",
+  "page": ""
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "article.js": "// @flow\ndeclare const field: string;\n\nexport type Article = {\n  [field]: string,\n  body: string,\n};\n"
+  },
+  "id": "codes-illegal-key",
+  "page": ""
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "describe.js": "// @flow\nexport function describe(value: unknown): string {\n  if (typeof value === 'integer') {\n    return 'whole number';\n  }\n  return 'something else';\n}\n"
+  },
+  "id": "codes-illegal-typeof",
+  "page": ""
+ },
+ {
+  "area": "F4",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "words.js": "// @flow\nfunction countWords(text: string): number {\n  return text.split(' ').length;\n}\n\nfunction sumAll(table: {[name: string]: number}): number {\n  let total = 0;\n  for (const key in table) {\n    total += table[key];\n  }\n  return total;\n}\n\nexport const n: number = sumAll(countWords);\n"
+  },
+  "id": "codes-incompatible-function-indexer",
+  "page": ""
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "lookup.js": "// @flow\nexport function lookup(): {count: number} {\n  const counts: {[key: string]: number} = {};\n  counts.count = 1;\n  return counts;\n}\n"
+  },
+  "id": "codes-incompatible-indexer",
+  "page": ""
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "ids.js": "// @flow\nexport function sameId(left: number, right: string): boolean {\n  return left == right;\n}\n"
+  },
+  "id": "codes-invalid-compare",
+  "page": ""
+ },
+ {
+  "area": "F6",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "point.js": "// @flow\nconst makePoint = (x: number, y: number): {x: number, y: number} => ({x, y});\n\nnew makePoint(0, 0);\n"
+  },
+  "id": "codes-invalid-constructor",
+  "page": ""
+ },
+ {
+  "area": "F9",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "direction.js": "// @flow\nexport enum Direction of string {\n  Up = 'up',\n  Down = 2,\n}\n"
+  },
+  "id": "codes-invalid-enum",
+  "page": ""
+ },
+ {
+  "area": "F9",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "weekday.js": "// @flow\nenum Weekday {\n  Monday,\n  Friday,\n}\n\nexport function byName(key: string): Weekday | void {\n  return Weekday[key];\n}\n"
+  },
+  "id": "codes-invalid-enum-access",
+  "page": ""
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "flags.js": "// @flow\nexport function hasFlag(flags: boolean): boolean {\n  return 'debug' in flags;\n}\n"
+  },
+  "id": "codes-invalid-in-rhs",
+  "page": ""
+ },
+ {
+  "area": "F3",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "point.js": "// @flow\ntype Point3 = [number, number, number];\n\nexport function depth(p: Point3): number {\n  return p[3];\n}\n"
+  },
+  "id": "codes-invalid-tuple-index",
+  "page": ""
+ },
+ {
+  "area": "F9",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "size.js": "// @flow\nexport function size(code: 's' | 'm' | 'l'): number {\n  return match (code) {\n    _ => 0,\n    'l' => 3,\n  };\n}\n"
+  },
+  "id": "codes-match-unused-pattern",
+  "page": ""
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "rows.js": "// @flow\nfunction emptyRows() {\n  const rows = [];\n  return rows;\n}\n\nexport const count: number = emptyRows().length;\n"
+  },
+  "id": "codes-missing-empty-array-annot",
+  "page": ""
+ },
+ {
+  "area": "F3",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "events.js": "// @flow\nexport type Listener = (event, detail: string) => void;\n"
+  },
+  "id": "codes-missing-function-type-param-name",
+  "page": ""
+ },
+ {
+  "area": "F4",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "clock.js": "// @flow\nfunction now(): number {\n  return 0;\n}\n\nexport const t: number = now<number>();\n"
+  },
+  "id": "codes-nonpolymorphic-type-arg",
+  "page": ""
+ },
+ {
+  "area": "F8",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "page.js": "// @flow\nimport * as React from 'react';\n\nconst Header = {title: 'Welcome'};\n\nexport const page: React.Node = <Header />;\n"
+  },
+  "id": "codes-not-a-component",
+  "page": ""
+ },
+ {
+  "area": "F3",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "settings.js": "// @flow\nconst settings = {retries: 3, label: 'sync'};\n\nexport const label: string = settings.label();\n"
+  },
+  "id": "codes-not-a-function",
+  "page": ""
+ },
+ {
+  "area": "F3",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "total.js": "// @flow\nfunction total(...amounts: number): number {\n  return 0;\n}\n\nexport const t: number = total(1, 2);\n"
+  },
+  "id": "codes-not-an-array",
+  "page": ""
+ },
+ {
+  "area": "F8",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "counter.js": "// @flow\nimport * as React from 'react';\nimport {useRef} from 'react';\n\nexport component Counter() {\n  const renders = useRef<number>(0);\n  renders.current = renders.current + 1;\n  return <span>counted</span>;\n}\n"
+  },
+  "id": "codes-react-rule-unsafe-ref",
+  "page": ""
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "retry.js": "// @flow\nexport function retry(limit: number): number {\n  const attempts = 0;\n  if (limit > 0) {\n    attempts = limit;\n  }\n  return limit;\n}\n"
+  },
+  "id": "codes-reassign-const",
+  "page": ""
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "greeting.js": "// @flow\nexport function greeting(name: string): string {\n  const text = prefix + name;\n  const prefix = 'Hello, ';\n  return text;\n}\n"
+  },
+  "id": "codes-reference-before-declaration",
+  "page": ""
+ },
+ {
+  "area": "F6",
+  "files": {
+   ".flowconfig": "[options]\n\n[lints]\nuninitialized-instance-property=error\n",
+   "session.js": "// @flow\nexport class Session {\n  token: string;\n  user: string = 'guest';\n  constructor(user: string) {\n    this.user = user;\n  }\n}\n"
+  },
+  "id": "codes-uninitialized-instance-property",
+  "page": ""
+ },
+ {
+  "area": "F1",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "sign.js": "// @flow\nexport function sign(n: number): number {\n  if (n < 0) {\n    return -1;\n  } else {\n    return 1;\n  }\n  return 0;\n}\n"
+  },
+  "id": "codes-unreachable-code",
+  "page": ""
+ },
+ {
+  "area": "F2",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "area.js": "// @flow\nexport function area(rect: {| width: number, height: number |}): number {\n  return rect.width * rect.height;\n}\n"
+  },
+  "id": "codes-unsupported-exact-object-type",
+  "page": ""
+ },
+ {
   "area": "F7",
   "files": {
    ".flowconfig": "[options]\nall=true\n",
@@ -975,6 +1236,369 @@
   },
   "id": "match-patterns-8",
   "page": "match/patterns.md"
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "old.js": "function shout(text: string): string {\n  return text.toUpperCase();\n}\n\nshout(7);\n"
+  },
+  "id": "multifile-all-checks-every-file",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "config.js": "// @flow\nexports.host = 'localhost';\nexports.port = 8080;\n",
+   "server.js": "// @flow\nconst config = require('./config');\n\nconst where: string = config.host + ':' + String(config.prot);\nmodule.exports = where;\n"
+  },
+  "id": "multifile-commonjs-exports-property",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "index.js": "// @flow\nconst {next, START} = require('./lib/counter');\n\nconst first: number = next(START);\nmodule.exports = first;\n",
+   "lib/counter.js": "// @flow\nfunction next(n: number): number {\n  return n + 1;\n}\n\nmodule.exports = {next, START: 0};\n"
+  },
+  "id": "multifile-commonjs-require",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "index.js": "// @flow\nconst counter = require('./lib/counter');\n\nconst label: string = counter.next(1);\nmodule.exports = label;\n",
+   "lib/counter.js": "// @flow\nfunction next(n: number): number {\n  return n + 1;\n}\n\nmodule.exports = {next};\n"
+  },
+  "id": "multifile-commonjs-wrong-type",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "format.js": "export function pad(text, width) {\n  return text.length >= width ? text : text + ' '.repeat(width - text.length);\n}\n",
+   "format.js.flow": "// @flow\ndeclare export function pad(text: string, width: number): string;\n",
+   "table.js": "// @flow\nimport {pad} from './format';\n\nexport function row(cells: Array<string>): string {\n  return cells.map(c => pad(c, 8)).join('|');\n}\n"
+  },
+  "id": "multifile-declaration-file",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "clock.js": "module.exports = {now: () => Date.now()};\n",
+   "clock.js.flow": "// @flow\ndeclare module.exports: {now(): number};\n",
+   "timer.js": "// @flow\nconst clock = require('./clock');\n\nexport function elapsed(since: number): number {\n  return clock.now() - since;\n}\n"
+  },
+  "id": "multifile-declaration-file-commonjs",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "format.js": "export function pad(text, width) {\n  return String(text).padEnd(width);\n}\n",
+   "format.js.flow": "// @flow\ndeclare export function pad(text: string, width: number): string;\n",
+   "report.js": "// @flow\nimport {pad} from './format';\n\nexport const cell: string = pad(42, 8);\n"
+  },
+  "id": "multifile-declaration-file-mismatch",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "Point.js": "export default class Point {\n  x: number;\n  y: number;\n  constructor(x: number, y: number) {\n    this.x = x;\n    this.y = y;\n  }\n}\n",
+   "origin.js": "import Point from './Point';\n\nexport const origin: Point = new Point(0, 0);\nexport const label: string = origin.z;\n"
+  },
+  "id": "multifile-default-export",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "src/cart.js": "// @flow\nimport {toCents, FREE} from './money';\nimport type {Cents} from './money';\n\nexport function lineTotal(price: number, quantity: number): Cents {\n  if (quantity === 0) {\n    return FREE;\n  }\n  return toCents(price) * quantity;\n}\n",
+   "src/money.js": "// @flow\nexport type Cents = number;\n\nexport function toCents(dollars: number): Cents {\n  return Math.round(dollars * 100);\n}\n\nexport const FREE: Cents = 0;\n"
+  },
+  "id": "multifile-esm-imports",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "lib/strings.js": "// @flow\nexport function trimAll(items: Array<string>): Array<string> {\n  return items.map(s => s.trim());\n}\n",
+   "main.js": "// @flow\nimport {trimAll, padAll} from './lib/strings';\n\nexport const cleaned: Array<string> = trimAll([' a ', 'b ']);\nexport const padded: Array<string> = padAll(['a']);\n"
+  },
+  "id": "multifile-esm-missing-export",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "measure.js": "// @flow\nimport {Shape} from './shapes';\n\nexport function size(shape: Shape): number {\n  return shape.size;\n}\n",
+   "shapes.js": "// @flow\nexport type Shape = {kind: string, size: number};\n"
+  },
+  "id": "multifile-esm-type-as-value",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "measure.js": "// @flow\nimport type {Shape} from './shapes';\n\nexport function area(shape: Shape): number {\n  if (shape.kind === 'circle') {\n    return Math.PI * shape.radius * shape.radius;\n  }\n  return shape.side * shape.side;\n}\n",
+   "shapes.js": "// @flow\nexport type Circle = {kind: 'circle', radius: number};\nexport type Square = {kind: 'square', side: number};\nexport type Shape = Circle | Square;\n"
+  },
+  "id": "multifile-esm-type-import",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "app.js": "// @flow\nimport {render} from './view/render';\n\nexport function start(): void {\n  render();\n}\n",
+   "view/index.js": "// @flow\nexport const VIEW_NAME = 'main';\n"
+  },
+  "id": "multifile-esm-unresolved",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "src/checkout.js": "// @flow\nimport {toCents} from './money';\n\nconst entered: string = '12.50';\nexport const charged: number = toCents(entered);\n",
+   "src/money.js": "// @flow\nexport function toCents(dollars: number): number {\n  return Math.round(dollars * 100);\n}\n"
+  },
+  "id": "multifile-esm-wrong-argument",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "math.js": "// @flow\nexport function half(n: number) {\n  return n / 2;\n}\n",
+   "use.js": "// @flow\nimport {half} from './math';\n\nexport const quarter: number = half(half(1));\n"
+  },
+  "id": "multifile-export-annotation",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "old.js": "// @flow\nfunction shout(text: string): string {\n  return text.toUpperCase();\n}\n\nshout(7);\n"
+  },
+  "id": "multifile-header-checked",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\ncomponent_syntax=true\n",
+   "Switch.js": "// @flow\nimport * as React from 'react';\nimport {useToggle} from './useToggle';\n\nexport component Switch() {\n  const [on, toggle] = useToggle(false);\n  return <button onClick={toggle}>{on ? 'on' : 'off'}</button>;\n}\n",
+   "useToggle.js": "// @flow\nimport {useState} from 'react';\n\nexport hook useToggle(initial: boolean): [boolean, () => void] {\n  const [on, setOn] = useState(initial);\n  return [on, () => setOn(!on)];\n}\n"
+  },
+  "id": "multifile-hooks-across-files",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n\n[lints]\nsketchy-null-string=error\n",
+   "greet.js": "// @flow\nexport function greet(nickname: ?string): string {\n  if (nickname) {\n    return 'Hi ' + nickname;\n  }\n  return 'Hi there';\n}\n"
+  },
+  "id": "multifile-lints-error",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n\n[lints]\nuntyped-import=error\n",
+   "theme.js": "// @flow\nimport {RED} from './vendor/colors';\n\nexport const accent = RED;\n",
+   "vendor/colors.js": "export const RED = '#f00';\n"
+  },
+  "id": "multifile-lints-untyped-import",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n\n[lints]\nsketchy-null-number=warn\n",
+   "stock.js": "// @flow\nexport function label(count: ?number): string {\n  if (count) {\n    return String(count) + ' left';\n  }\n  return 'none';\n}\n"
+  },
+  "id": "multifile-lints-warning-only",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "describe.js": "// @flow\nimport {meters} from './units';\nimport type {Meters} from './units';\n\nexport function band(m: Meters): string {\n  const n: number = m;\n  return match (n > 100) {\n    true => 'far',\n    false => 'near',\n  };\n}\n\nexport const here: string = band(meters(3));\n",
+   "units.js": "// @flow\nexport opaque type Meters: number = number;\n\nexport function meters(n: number): Meters {\n  return n;\n}\n"
+  },
+  "id": "multifile-match-and-opaque",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "a/store.js": "// @flow\nimport type {Item} from './types';\n\nconst items: Array<Item> = [];\n\nexport function add(item: Item): number {\n  items.push(item);\n  return items.length;\n}\n",
+   "a/types.js": "// @flow\nexport type Item = {id: number, name: string};\n",
+   "b/service.js": "// @flow\nimport {add} from '../a/store';\n\nexport function create(name: string): number {\n  return add({id: Date.now(), name});\n}\n",
+   "index.js": "// @flow\nimport {create} from './b/service';\n\nconst first: number = create('first');\nexport default first;\n"
+  },
+  "id": "multifile-module-chain",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "a/store.js": "// @flow\nimport type {Item} from './types';\n\nexport function add(item: Item): number {\n  return item.id;\n}\n",
+   "a/types.js": "// @flow\nexport type Item = {id: number, name: string};\n",
+   "b/service.js": "// @flow\nimport {add} from '../a/store';\n\nexport function create(name: string): number {\n  return add({id: Date.now(), title: name});\n}\n"
+  },
+  "id": "multifile-module-chain-wrong-field",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "new.js": "// @flow\nexport function whisper(text: string): string {\n  return text.toLowerCase();\n}\n",
+   "old.js": "function shout(text: string): string {\n  return text.toUpperCase();\n}\n\nshout(7);\n"
+  },
+  "id": "multifile-no-header",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\ncomponent_syntax=true\n",
+   "badge.js": "// @flow\nimport * as React from 'react';\n\nexport component Badge(label: string, count: number = 0) {\n  return (\n    <span>\n      {label}: {count}\n    </span>\n  );\n}\n",
+   "page.js": "// @flow\nimport * as React from 'react';\nimport {Badge} from './badge';\n\nexport const page: React.Node = <Badge label=\"Inbox\" count={3} />;\n"
+  },
+  "id": "multifile-option-component-syntax",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\ncomponent_syntax=false\n",
+   "badge.js": "// @flow\nimport * as React from 'react';\n\nexport component Badge(label: string) {\n  return <span>{label}</span>;\n}\n"
+  },
+  "id": "multifile-option-component-syntax-off",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\nenums=true\n",
+   "level.js": "// @flow\nexport enum Level {\n  Low,\n  High,\n}\n\nexport function weight(level: Level): number {\n  switch (level) {\n    case Level.Low:\n      return 1;\n    case Level.High:\n      return 5;\n  }\n}\n"
+  },
+  "id": "multifile-option-enums",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\nreact.runtime=automatic\n",
+   "title.js": "// @flow\nimport type {Node} from 'react';\n\nexport function Title(props: {text: string}): Node {\n  return <h1>{props.text}</h1>;\n}\n"
+  },
+  "id": "multifile-option-react-runtime-automatic",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\nreact.runtime=classic\n",
+   "title.js": "// @flow\nimport type {Node} from 'react';\n\nexport function Title(props: {text: string}): Node {\n  return <h1>{props.text}</h1>;\n}\n"
+  },
+  "id": "multifile-option-react-runtime-classic",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\nno_unchecked_indexed_access=true\n",
+   "readings.js": "// @flow\nexport function best(values: Array<number>): number {\n  const first: number = values[0];\n  return first;\n}\n"
+  },
+  "id": "multifile-option-unchecked-index",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\nno_unchecked_indexed_access=true\n",
+   "readings.js": "// @flow\nexport function best(values: Array<number>): number {\n  const first = values[0];\n  if (first === undefined) {\n    return 0;\n  }\n  return first;\n}\n"
+  },
+  "id": "multifile-option-unchecked-index-refined",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "ids.js": "// @flow strict\nexport opaque type UserId = string;\n\nexport function userId(raw: string): UserId {\n  return raw;\n}\n",
+   "users.js": "// @flow strict\nimport {userId} from './ids';\nimport type {UserId} from './ids';\n\nexport const admin: UserId = userId('root');\n"
+  },
+  "id": "multifile-strict-files",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n\n[strict]\nnonstrict-import\nunclear-type\n",
+   "legacy.js": "// @flow\nexport const RETRIES = 3;\n",
+   "policy.js": "// @flow strict\nimport {RETRIES} from './legacy';\n\nexport function attempts(): number {\n  return RETRIES + 1;\n}\n"
+  },
+  "id": "multifile-strict-nonstrict-dependency",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n\n[strict]\nunclear-type\n",
+   "loose.js": "// @flow\nexport function parseLoose(body: string): any {\n  return JSON.parse(body);\n}\n",
+   "parse.js": "// @flow strict\nexport function parseBody(body: string): any {\n  return JSON.parse(body);\n}\n"
+  },
+  "id": "multifile-strict-unclear-type",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "check.js": "function double(n: number): number {\n  return n * 2;\n}\n\n// $FlowExpectedError[incompatible-type]\ndouble('two');\n"
+  },
+  "id": "multifile-suppression-expected-error",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "legacy.js": "// @flow\nexport function width(el: {width: number}): number {\n  // $FlowFixMe[incompatible-type] the old field still holds a string\n  const w: number = String(el.width);\n  return w;\n}\n"
+  },
+  "id": "multifile-suppression-used",
+  "page": ""
+ },
+ {
+  "area": "MF",
+  "files": {
+   ".flowconfig": "[options]\n",
+   "legacy.js": "// @flow\nexport function height(el: {height: number}): number {\n  // $FlowFixMe[prop-missing]\n  const h: number = String(el.height);\n  return h;\n}\n"
+  },
+  "id": "multifile-suppression-wrong-code",
+  "page": ""
  },
  {
   "area": "F8",
