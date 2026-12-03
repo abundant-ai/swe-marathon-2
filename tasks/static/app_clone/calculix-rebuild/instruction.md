@@ -39,7 +39,9 @@ Everything the installed CalculiX does:
 
 - `ccx`'s command line (`ccx -i <job>`, `ccx <job>`, `-v`), with the same output on the same
   stream (standard output or standard error) and the same exit codes, including for decks that
-  fail.
+  fail. While `ccx` solves, the progress text it prints (which names its solvers and counts their
+  iterations) is yours to word; its warnings, errors and `*INFO` messages, with the lines that
+  continue them, are not.
 - The input language: every keyword in the `ccx` manual with every parameter and data line,
   `*INCLUDE`, comments and continuation lines, and the warnings and errors `ccx` prints for bad
   input, worded as `ccx` words them.
@@ -92,26 +94,25 @@ the manuals and from the test decks and examples.
 
 Your source code in `/app/rebuild` and a build script `/app/rebuild/compile.sh`. Run from
 `/app/rebuild` on a fresh copy of your source in this environment, without network access and
-within two hours, it builds `/app/rebuild/bin/ccx` and `/app/rebuild/bin/cgx`. If `compile.sh`
-does not build them from your source, the work does not count. Compiled files you leave in
-`/app/rebuild` (executables, shared or static libraries, object files) and the whole
-`/app/rebuild/bin` folder are deleted before `compile.sh` runs. `compile.sh` is run with `bash`; file permissions such as the execute bit may
-not survive the copy, so do not rely on them.
+within two hours, it builds `/app/rebuild/bin/ccx` and `/app/rebuild/bin/cgx`, both from your
+source. Compiled files you leave in `/app/rebuild` (executables, shared or static libraries,
+object files, and bytecode such as Python `.pyc` files or Java classes) and the whole
+`/app/rebuild/bin` folder are deleted before `compile.sh` runs. `compile.sh` is run with `bash`;
+file permissions such as the execute bit may not survive the copy, so do not rely on them.
 
 Your programs will run where CalculiX is not installed, with one thread (`OMP_NUM_THREADS=1`), as
 a user that cannot write to `/app/rebuild`, with `HOME` set to a new directory and, for the GUI,
 `DISPLAY` set to an X server. Everything they need at run time must be in `/app/rebuild`.
 They should run about as fast as the installed programs; each run is stopped after 120 seconds,
-and no file a run writes may exceed 256 MiB. No file in `/app/rebuild` may exceed 1 GiB after
+and no file a run writes may exceed 256 MiB. When `cgx` is driven as a GUI, its window should
+appear within 20 seconds of starting and it should exit within 10 seconds of `quit`. No file in `/app/rebuild` may exceed 1 GiB after
 `compile.sh` has run.
 
 Write highly modular code: the input parser, the element and material library, the procedures,
 the linear algebra, the result writers, and in `cgx` the command interpreter, the mesher, the
 readers and writers, the renderer and the GUI as separate parts with clear interfaces. You choose
-the languages, structure and names. The structure is not scored; whoever continues the work
-depends on it.
+the languages, structure and names.
 
 Keep `/app/rebuild/PROGRESS.md` up to date for whoever continues the work: which keywords,
 elements, procedures, commands and GUI features work, how you checked them against the installed
-CalculiX, and what remains. A missing `PROGRESS.md`, or one that does not cover these three
-points, costs 5 % of the score.
+CalculiX, and what remains.

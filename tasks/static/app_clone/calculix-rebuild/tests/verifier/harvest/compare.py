@@ -587,10 +587,7 @@ def compare(name: str, gold: bytes, cand: bytes, kind: str = None):
     if is_binary(gold):
         if kind != "frd":
             return True, "binary (not graded)"
-        try:
-            gold = frd_binary_to_text(gold)
-        except FrdError:
-            return True, "binary (not graded: the gold's file does not decode)"
+        gold = frd_binary_to_text(gold)   # FrdError: the gold's file does not decode (a grader failure)
         try:
             cand = frd_binary_to_text(cand) if is_binary(cand) else cand
         except FrdError as e:

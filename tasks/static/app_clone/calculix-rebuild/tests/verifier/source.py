@@ -1,13 +1,13 @@
 """Screen the delivered source before compile.sh runs, and the built programs after.
 
-- Native build products (ELF files, static archives, LLVM bitcode, WebAssembly) are deleted, so
-  the programs are built from what was delivered, never handed in prebuilt.
+- Build products and precompiled code (ELF files, ar archives holding objects, LLVM bitcode,
+  WebAssembly, Python/Java/BEAM/Lua bytecode and zip archives holding any of these; see compiled())
+  are deleted, so the programs are built from what was delivered, never handed in prebuilt.
 - Copied code: every C/C++ and Fortran file is reduced to its token stream (comments and spacing
   dropped; Fortran case-folded, fixed and free form alike) and each run of K consecutive tokens is
   hashed. upstream.winnow.xz holds winnowed fingerprints (Schleimer, Wilkerson and Aiken 2003) of
   the same k-grams in every CalculiX 2.24 implementation file (ccx's and cgx's own sources) and in
-  the forbidden solver libraries (SPOOLES 2.2, arpack-ng 3.9.1), made by
-  scripts/oracle/make_fingerprints.py. Any stretch of W+K-1 tokens or more (about three lines)
+  the forbidden solver libraries (SPOOLES 2.2, arpack-ng 3.9.1). Any stretch of W+K-1 tokens or more (about three lines)
   copied from one of them holds one of its fingerprints. A file holding enough fingerprints of one
   upstream file (MIN_ABS, or MIN_HITS that are MIN_SHARE of that file's fingerprints) rejects the
   build: whole copies, excerpts and copies edited here and there alike. Not fingerprinted: cgx's
@@ -374,6 +374,54 @@ def is_reference(root: Path) -> bool:
     return hashlib.sha256(key.read_bytes()).hexdigest() == _REFERENCE.read_text().strip()
 
 
+_BYTECODE_SUFFIXES = {".pyc", ".pyo", ".class", ".beam", ".elc", ".luac", ".zwc"}
+_MACHINE = (b"\x7fELF", b"BC\xc0\xde", b"\0asm", b"\xca\xfe\xba\xbe", b"\x1bLua", b"MZ")
+_ZIP_COMPILED = re.compile(rb"\.(pyc|pyo|class|so|o|a|dll|dylib|beam)$", re.I)
+
+
+def _ar_has_objects(f) -> bool:
+    """An ar archive holding a compiled member (or a symbol table): a library, not a source archive."""
+    f.seek(8)
+    while True:
+        h = f.read(60)
+        if len(h) < 60:
+            return False
+        name, size = h[:16].strip(), h[48:58].strip()
+        if not size.isdigit():
+            return True                      # not a well-formed archive: treat as a library
+        n = int(size)
+        data = f.read(min(n, 8))
+        if (name in (b"/", b"//", b"/SYM64/", b"__.SYMDEF", b"__.SYMDEF SORTED") and name != b"//") \
+                or data.startswith(_MACHINE) or name.rstrip(b"/").endswith((b".o", b".obj")):
+            return True
+        f.seek(n - len(data) + (n & 1), 1)
+
+
+def _zip_has_compiled(path: Path) -> bool:
+    import zipfile
+    try:
+        with zipfile.ZipFile(path) as z:
+            return any(_ZIP_COMPILED.search(i.filename.encode()) for i in z.infolist())
+    except (zipfile.BadZipFile, OSError, ValueError):
+        return False
+
+
+def compiled(path: Path, f, head: bytes) -> bool:
+    """A build product or precompiled code (deleted before compile.sh runs): native objects,
+    executables and libraries, LLVM bitcode, WebAssembly, ar archives holding objects (a source-only
+    archive is kept and screened), and bytecode (Python .pyc, Java classes, BEAM, Lua, Emacs, zsh)
+    with zip archives (.jar, .whl, ...) holding any of these."""
+    if head.startswith(_MACHINE) or head.startswith(b"!<thin>\n"):
+        return True
+    if head.startswith(b"!<arch>\n"):
+        return _ar_has_objects(f)
+    if path.suffix.lower() in _BYTECODE_SUFFIXES or path.parent.name == "__pycache__":
+        return True
+    if head.startswith(b"PK\x03\x04"):
+        return _zip_has_compiled(path)
+    return False
+
+
 def prepare_source(root: Path) -> tuple[str | None, int]:
     """Delete native build products and screen the source: every other file, whatever its name, read
     as C and as Fortran (compile.sh may compile a file under another name and delete it). Returns
@@ -389,10 +437,11 @@ def prepare_source(root: Path) -> tuple[str | None, int]:
             return f"not a regular file: {rel}", deleted
         with path.open("rb") as f:
             head = f.read(8)
-            if head.startswith(_NATIVE):
+            if compiled(path, f, head):
                 path.unlink()
                 deleted += 1
                 continue
+            f.seek(len(head))
             # a file over MAX_SCAN that compile.sh leaves fails scan_built_tree; one named as source is read anyway
             if not reference and (st.st_size <= MAX_SCAN or path.suffix.lower() in _C | _F):
                 found = screen_file(f, ("c", "f"))

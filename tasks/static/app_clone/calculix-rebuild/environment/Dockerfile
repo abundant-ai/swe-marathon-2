@@ -12,7 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libgl-dev libglu1-mesa-dev libx11-dev libxi-dev libxmu-dev libxext-dev libxt-dev \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /dl
-# Official CalculiX 2.24 sources (sha256 pinned; downloaded 2026-11-27 from www.dhondt.de).
+# Official CalculiX 2.24 sources (sha256 pinned, from www.dhondt.de).
 # LAPACK and arpack-ng come from GitHub release archives (dependencies, no git history), hence provenance-okay.
 RUN curl -fsSLO http://www.dhondt.de/ccx_2.24.src.tar.bz2 \
  && curl -fsSLO http://www.dhondt.de/ccx_2.24.test.tar.bz2 \

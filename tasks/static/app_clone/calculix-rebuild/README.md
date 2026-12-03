@@ -688,6 +688,30 @@ findings concern grading code unchanged since v21. All were addressed in v25:
 | F27: stdout and stderr merged | captured and graded separately; stated in the instruction |
 | F28: only whole-file copies caught | winnowed 40-token fingerprints of all upstream sources (LAPACK k-grams removed): 99 % of 30 % excerpts caught, 0 of 18,164 unrelated files rejected |
 
+**v25** (2026-12-03): do-nothing **0.0**. QA: **15 must-fix, 1 should-fix**, all new (none of
+v24's came back). Addressed in v26:
+- PROGRESS.md judged on substance by the judge model (`tests/progress_judge.py`: what works, how
+  it was checked, what remains), no length or keyword rule; the instruction no longer states the
+  deduction, the "not scored" note on structure or "the work does not count".
+- The verifier image has `/app/docs` and `/app/tests` exactly as the agent's (compile.sh may read
+  them), and the same `xz-utils` and `vim-tiny`.
+- Instruction: the GUI's 20 s window and 10 s quit deadlines; ccx's progress text while solving
+  is the submission's to word (messages are not).
+- Every file the gold writes must be written, also those not compared; an undecodable gold `.frd`
+  is a grader error.
+- Bytecode (`.pyc`, `__pycache__`, Java classes, BEAM, Lua, zip archives holding compiled members)
+  deleted before the build; ar archives only when they hold objects (source-only archives kept).
+- CUA: any criterion still unmeasured after two reruns is a grader error; the reference binaries
+  are executable by the observer's group only and `/app/rebuild` stays root's (group 10001 may enter
+  it), both checked as uid 10001 at stage start; the broker runs the submission under the 256 MiB
+  file limit; a missing provider model id is recorded as null.
+- GUI: cgx runs under the 256 MiB file limit; files it writes under the harness's names are not
+  collected and fail the session, as does any file the gold does not write.
+- Restart-file copies and output reads open non-blocking and check the opened file's type.
+- Shipped files no longer narrate how the archive, fingerprints or screenshot list were made.
+- Not changed: ccx's 12-line message blocks (the recorded graded set uses them) and extra files in
+  the CUA session (the session is judged on behaviour).
+
 **v25 CUA stage.** The observer agent's bash tool runs as `cuaobs` (uid 10002) with no credentials;
 the reference runs as `cuaobs` from execute-only copies of the gold; a root broker
 (`tests/cua/cua_broker.py`, socket reachable by root and `cuaobs` only) starts the submission as

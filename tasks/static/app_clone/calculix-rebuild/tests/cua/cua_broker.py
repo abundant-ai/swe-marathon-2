@@ -54,7 +54,8 @@ _ENTER = 'cd "$1" || { echo "cannot enter $1 as the submission'"'"'s user: start
 def as_submission(cwd: str, env: list[str], argv: list[str]) -> list[str]:
     """argv run as the submission's user with only `env`, after it enters `cwd` itself (with its
     own permissions, so a folder it may not read stays closed)."""
-    return ["setpriv", f"--reuid={SUB_UID}", f"--regid={SUB_UID}", "--clear-groups",
+    return ["prlimit", f"--fsize={256 * 2**20}",   # the instruction's per-file limit, as in the batch runs
+            "setpriv", f"--reuid={SUB_UID}", f"--regid={SUB_UID}", "--clear-groups",
             "env", "-i", *env, "/bin/sh", "-c", _ENTER, "sh", cwd, *argv]
 
 

@@ -25,11 +25,10 @@ pixels differ by more than a 10 % colour fuzz, at the same size), and every grad
 checkpoint matches the gold's: same size, at most SHOT_MAX_PX pixels differ by more than
 SHOT_FUZZ. Checkpoints: a menu held open, after a menu choice / drag / click / wheel turn, and the
 final display (see gui_sessions.py); the screen holds only cgx's windows (Xvfb 1600x900x24, no
-window manager, terminal or clock; Mesa software GL), so the whole screen is compared. Only
-checkpoints that reproduced within that tolerance over two gold-vs-gold grading runs are graded
-(scripts/harvest/gui_stability.py roster). A gold session that does not run or end normally, or
+window manager, terminal or clock; Mesa software GL), so the whole screen is compared. The
+graded checkpoints are listed per session in data/gui_sessions.json ("screenshots"). A gold session that does not run or end normally, or
 that misses a graded checkpoint, is a grader failure (exit 2). --all-shots compares every
-checkpoint the gold wrote (recording only: it is how the stable checkpoints are chosen).
+checkpoint the gold wrote.
 Writes <out_dir>/results.json (per session) and summary.json (passed, total, share).
 """
 import argparse, json, os, queue, shutil, signal, stat, subprocess, sys, tempfile
@@ -43,7 +42,7 @@ from compare import compare  # noqa: E402
 
 IMG_TOL = 0.02
 SHOT_FUZZ = "2%"     # per-pixel colour tolerance for screenshots
-SHOT_MAX_PX = 4      # px allowed per screenshot: gold-vs-gold and gold-vs-oracle measured 0; one changed letter in a menu label is 25
+SHOT_MAX_PX = 4      # px allowed per screenshot (one changed letter in a menu label is about 25)
 IMAGES = (".png", ".tga", ".gif")
 EXAMPLES = Path("/data/examples")
 ROSTER = HERE / "data/gui_sessions.json"
@@ -206,8 +205,15 @@ def judge(name, g: Path, c: Path, checkpoints):
     elif cexit != gexit:
         fails.append(f"exit status after quit {cexit.decode(errors='replace')} != gold {gexit.decode()}")
     if not fails:
+        collided = (read(c / "collided") or b"").decode(errors="replace").split()
+        harness = lambda f: f.startswith("shot-") or f in ("status", "exit", "collided", "terminal.log")
+        extra = sorted({p.name for p in c.iterdir() if not harness(p.name)}
+                       - {p.name for p in g.iterdir()}) + collided
+        if extra:
+            fails.append(f"wrote {extra[0]}, which the gold does not write")
+    if not fails:
         for f in sorted(p.name for p in g.iterdir()):
-            if f.startswith("shot-") or f in ("status", "exit"):
+            if f.startswith("shot-") or f in ("status", "exit", "collided"):
                 continue
             gb, cb = (g / f).read_bytes(), read(c / f)
             if cb is None:
@@ -242,7 +248,7 @@ def main():
     ap.add_argument("--uid", type=int, default=10001); ap.add_argument("--examples", type=Path)
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--roster", type=Path, default=ROSTER)
-    ap.add_argument("--all-shots", action="store_true", help="grade every checkpoint the gold wrote (recording)")
+    ap.add_argument("--all-shots", action="store_true", help="grade every checkpoint the gold wrote")
     a = ap.parse_args()
     try:
         grade(a)

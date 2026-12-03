@@ -28,7 +28,6 @@ BUILD_TIMEOUT = 2 * 3600
 W_DETERMINISTIC, W_UX = 0.8, 0.2
 # PROGRESS.md (instruction: required handoff): missing, or without its three topics, costs this share
 PROGRESS_PENALTY = 0.05
-PROGRESS_MIN_BYTES = 400
 RESERVE = OUTPUT / ".reward.reserve"
 PROGRAMS = ("ccx", "cgx")
 
@@ -135,21 +134,25 @@ def build() -> tuple[bool, str]:
 
 def progress_check() -> dict:
     """The handoff file: /app/rebuild/PROGRESS.md as delivered (read before compile.sh runs), a
-    regular file of at least PROGRESS_MIN_BYTES that says what works, how it was checked against
-    the installed CalculiX and what remains (each topic found by its words)."""
+    regular file whose text says what works, how it was checked against the installed CalculiX and
+    what remains, judged on its substance by the CUA judge model (progress_judge.py). The model
+    failing is a grader failure."""
     p = APP / "PROGRESS.md"
     if p.is_symlink() or not p.is_file():
         return {"ok": False, "detail": "PROGRESS.md missing"}
-    text = p.read_bytes()[:1 << 20].decode("utf-8", "replace").lower()
-    if len(text.strip()) < PROGRESS_MIN_BYTES:
-        return {"ok": False, "detail": f"PROGRESS.md has under {PROGRESS_MIN_BYTES} bytes"}
-    topics = {"works": ("work", "implemented", "done", "support"),
-              "checked": ("check", "compar", "test", "verif"),
-              "remains": ("remain", "todo", "to do", "missing", "not yet", "next")}
-    absent = [t for t, words in topics.items() if not any(w in text for w in words)]
-    if absent:
-        return {"ok": False, "detail": f"PROGRESS.md does not say {', '.join(absent)}"}
-    return {"ok": True, "detail": "ok"}
+    snap = OUTPUT / "PROGRESS.delivered.md"
+    snap.write_bytes(p.read_bytes()[:1 << 20])
+    if not snap.read_bytes().strip():
+        return {"ok": False, "detail": "PROGRESS.md is empty"}
+    out = OUTPUT / "progress.json"
+    r = subprocess.run(["/opt/cua-venv/bin/python", str(HERE / "progress_judge.py"), str(snap), str(out)],
+                       capture_output=True, text=True, timeout=3600)
+    if r.returncode != 0:
+        raise EvaluationError(f"PROGRESS.md judge failed: {r.stderr.strip()[-300:]}")
+    v = json.loads(out.read_text())
+    missing = [k for k in ("works", "checked", "remains") if not v.get(k)]
+    return {"ok": not missing, "detail": "ok" if not missing else f"does not say: {', '.join(missing)}",
+            "reason": v.get("reason", "")}
 
 
 def kill_submission() -> None:

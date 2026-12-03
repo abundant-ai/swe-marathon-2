@@ -23,7 +23,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "harvest"))
-from compare import compare, gradable_binary, is_stream, output_kind  # noqa: E402
+from compare import FrdError, compare, gradable_binary, is_stream, output_kind  # noqa: E402
 from normalize import masked  # noqa: E402
 
 MAX_FILE = 256 * 2**20   # no run may write a larger file (also protects the verifier's disk); files are read whole
@@ -42,7 +42,13 @@ def read_outputs(work: Path, before: set) -> dict:
         st = os.lstat(p)
         if not stat.S_ISREG(st.st_mode):
             continue
-        fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError:
+            continue
+        if not stat.S_ISREG(os.fstat(fd).st_mode):   # replaced since lstat
+            os.close(fd)
+            continue
         with os.fdopen(fd, "rb") as f:
             out[name] = f.read()
     return out
@@ -53,8 +59,8 @@ def safe_copy(work: Path, src: str, dst: str, uid):
     the source is opened with O_NOFOLLOW, the target is unlinked and created with O_EXCL."""
     if "/" in src or "/" in dst:
         return
-    try:
-        fi = os.open(work / src, os.O_RDONLY | os.O_NOFOLLOW)
+    try:   # non-blocking: a named pipe planted under the name must not stall the grader
+        fi = os.open(work / src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
         return
     with os.fdopen(fi, "rb") as f:
@@ -208,11 +214,20 @@ def grade_case(case, a, lock):
     if rc != rg:
         res.update({"pass": False, "detail": f"exit code {rc}, gold {rg}"})
         return res
+    # every file the gold writes must be written (also those not compared: unstable values)
+    absent = sorted(n for n in fg if not is_stream(n) and not optional(n) and n not in fc)
+    if absent:
+        res.update({"pass": False, "detail": f"{absent[0]} not written"})
+        return res
     for name in graded:
         if name not in fc:
             res.update({"pass": False, "detail": f"{name} not written"})
             return res
-        ok, msg = compare(name, fg[name], fc[name], output_kind(name, case))
+        try:
+            ok, msg = compare(name, fg[name], fc[name], output_kind(name, case))
+        except FrdError as e:
+            return {"id": case["id"], "family": case.get("family"), "pass": None,
+                    "gold_error": f"the gold's {name} does not decode: {e}"}
         if not ok:
             res.update({"pass": False, "detail": f"{name}: {msg}"})
             return res

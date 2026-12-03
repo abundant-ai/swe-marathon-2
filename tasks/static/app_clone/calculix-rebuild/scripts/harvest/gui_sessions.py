@@ -27,7 +27,15 @@ EXAMPLES = Path(os.environ.get("CGX_EXAMPLES", "/src/CalculiX/cgx_2.24/examples"
 # GUI_RUN_AS=<uid>: the harness (X server, xterm, xdotool) stays with the caller; only cgx runs as
 # that user, with a clean environment. Its terminal log is opened by the caller's shell.
 RUN_AS = os.environ.get("GUI_RUN_AS")
-MAX_COLLECT = 64 * 2**20
+MAX_FILE = 256 * 2**20   # cgx may not write a larger file (RLIMIT_FSIZE, as in the batch runs)
+MAX_COLLECT = MAX_FILE
+# The harness's own observations in a session's result folder; a file cgx writes under one of these
+# names is not collected but listed in "collided" (the judge fails the session for it).
+HARNESS = {"terminal.log", "status", "exit", "collided"}
+
+
+def harness_name(f: str) -> bool:
+    return f in HARNESS or f.startswith("shot-")
 QUIT_WAIT = 10   # seconds cgx has to exit after `quit`
 # cgx's GL is Mesa's software renderer on Xvfb for gold and candidate alike
 GL_ENV = "LIBGL_ALWAYS_SOFTWARE=1"
@@ -41,15 +49,27 @@ def prepare_work(work: Path):
 
 
 def safe_collect(work: Path, before: set, out: Path):
-    """Copy the regular files cgx created (never following links, at most MAX_COLLECT bytes each)."""
+    """Copy the regular files cgx created (never following links, non-blocking, at most MAX_COLLECT
+    bytes each) next to the harness's observations; a name the harness uses is listed in
+    `collided` instead. Call after the harness's own files are written, before `status` and `exit`."""
     import stat
+    collided = []
     for f in sorted(set(os.listdir(work)) - before):
         p = work / f
         st = os.lstat(p)
         if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_COLLECT:
             continue
-        with os.fdopen(os.open(p, os.O_RDONLY | os.O_NOFOLLOW), "rb") as src:
-            (out / f).write_bytes(src.read())
+        if harness_name(f) or (out / f).exists():
+            collided.append(f)
+            continue
+        try:
+            fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError:
+            continue
+        with os.fdopen(fd, "rb") as src:
+            if stat.S_ISREG(os.fstat(src.fileno()).st_mode):
+                (out / f).write_bytes(src.read(MAX_COLLECT + 1))
+    (out / "collided").write_text("".join(f + "\n" for f in collided))
 MAIN = {"Datasets": 0, "Viewing": 1, "Animate": 2, "Frame": 3, "Zoom": 4, "Center": 5, "Enquire": 6,
         "Cut": 7, "Graph": 8, "Orientation": 9, "Hardcopy": 10, "Help": 11, "Toggle CommandLine": 12}
 VIEWING = ["Show All Elements With Light", "Show Bad Elements", "FILL", "LINES", "DOTS", "Flip shell elements",
@@ -171,7 +191,7 @@ class Session:
         # other program of the caller's user is on the session's display while cgx runs.
         prog = f"{self.cgx} {' '.join(args)}"
         if RUN_AS:
-            prog = (f"setpriv --reuid={RUN_AS} --regid={RUN_AS} --clear-groups env -i PATH=/usr/bin:/bin "
+            prog = (f"prlimit --fsize={MAX_FILE} setpriv --reuid={RUN_AS} --regid={RUN_AS} --clear-groups env -i PATH=/usr/bin:/bin "
                     f"HOME={self.work} DISPLAY={self.display} LC_ALL=C.UTF-8 OMP_NUM_THREADS=1 {GL_ENV} {prog}")
         cmd = f"cd {self.work} && exec {prog} > {self.log} 2>&1 < /dev/null"
         # cgx's own HOME is the work folder (it reads $HOME/.cgx); with RUN_AS it is set by setpriv

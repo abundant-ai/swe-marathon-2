@@ -370,6 +370,5 @@
    "shot-07.png",
    "shot-final.png"
   ]
- },
- "screenshots_note": "checkpoints within tolerance in two gold-vs-gold gui_grade.py --all-shots runs on amd64 (scripts/harvest/gui_stability.py roster): 272 graded, 56 dropped (gui_animate_menu after the animation starts)"
+ }
 }

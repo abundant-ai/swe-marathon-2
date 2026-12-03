@@ -9,7 +9,7 @@ criteria}), the judge's verdicts and the agent's report. A criterion that is not
 evidence is missing is run again in a new session, up to twice; one still missing evidence after
 that is unmeasured: left out of the score and listed in the report. A grader failure (model or
 API error, no report, invalid judge output after retries, the submission's display not starting,
-more than 3 criteria or 15 % of the weight unmeasured) writes no reward and exits non-zero, so the
+any criterion still unmeasured) writes no reward and exits non-zero, so the
 trial errors instead of scoring 0.
 
 The agent's Computer1 environment (LocalEnvironment) runs Computer1's own desktop commands as root
@@ -323,8 +323,7 @@ def validate(j: Judgment, criteria: list[Criterion]) -> dict[str, CriterionVerdi
 
 
 JUDGE_INSTRUCTIONS = "You are an impartial verifier judge."
-# claude-opus-5-5 takes no sampling parameters (temperature is refused); stability is measured by
-# repeated calibration runs instead.
+# claude-opus-5-5 takes no sampling parameters (temperature is refused).
 JUDGE_SETTINGS = {"max_tokens": 8192}
 MAX_SHOTS = 40          # per criterion; more are thinned evenly, keeping the first and last, and the
                         # judge is told the names of those left out
@@ -400,7 +399,7 @@ async def judge_one(model: str, prompt: str, criterion: Criterion, shots: list[P
                 await asyncio.sleep(wait)
         try:
             resolved = next((m.model_name for m in reversed(res.all_messages())
-                             if getattr(m, "model_name", None)), model)
+                             if getattr(m, "model_name", None)), None)   # None: the API named no model
             return validate(res.output, [criterion])[criterion.id], resolved
         except ValueError as e:
             last = e
@@ -447,8 +446,8 @@ def missing_evidence(v: CriterionVerdict) -> bool:
     return v.verdict != "PASS" and v.cause == "evidence_missing"
 
 
-MAX_UNMEASURED = 3            # criteria; more, or more than MAX_UNMEASURED_SHARE of the weight,
-MAX_UNMEASURED_SHARE = 0.15   # and the stage fails (grader failure) instead of scoring
+MAX_UNMEASURED = 0            # criteria; more, or more than MAX_UNMEASURED_SHARE of the weight, and
+MAX_UNMEASURED_SHARE = 0.0    # the stage fails (grader failure: the grade would be incomplete) instead of scoring
 
 
 def too_many_unmeasured(criteria: list[Criterion], unmeasured: set[str]) -> str | None:

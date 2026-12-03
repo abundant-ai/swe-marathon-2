@@ -41,11 +41,13 @@ echo "protected_symlinks=$(cat /proc/sys/fs/protected_symlinks 2>/dev/null || ec
 # the reference's files: the observer's, not readable by the submission's user
 chown -R $OBS:$OBS /cua/ref /cua/home-ref /cua/home-obs && chmod 700 /cua/ref /cua/home-ref /cua/home-obs
 # The reference, runnable but not readable by the observer (execute-only copies of the gold).
-cp /opt/gold/bin/cgx /opt/gold/bin/ccx /cua/gold/bin/ && chown -R root:root /cua/gold \
-  && chmod 711 /cua/gold /cua/gold/bin /cua/gold/bin/cgx /cua/gold/bin/ccx \
+# Execute permission for the observer's group only: the submission's user cannot run them.
+cp /opt/gold/bin/cgx /opt/gold/bin/ccx /cua/gold/bin/ && chown -R root:$OBS /cua/gold \
+  && chmod 710 /cua/gold /cua/gold/bin /cua/gold/bin/cgx /cua/gold/bin/ccx \
   || { echo "cannot install the reference binaries" >&2; exit 1; }
-# The submission's tree: its own user only (the observer could otherwise run it as itself).
-chown 10001:10001 /app/rebuild && chmod 700 /app/rebuild
+# The submission's tree stays root's and unwritable; only the submission's group may enter it (the
+# observer could otherwise run the submission as itself).
+chown root:10001 /app/rebuild && chmod 750 /app/rebuild
 # The broker: root, reachable by root and the observer's group only.
 chown root:$OBS /cua/broker && chmod 750 /cua/broker
 cp "$here/cua_broker.py" /cua/bin/cua-call
@@ -191,6 +193,11 @@ done
 as_obs 'test -x /cua/gold/bin/cgx && test -w /cua/ref && test -w /cua/sub && test -r /cua/models/seeded.frd \
   && xdotool getmouselocation >/dev/null' || leaks="$leaks (observer cannot use its own folders or the desktop)"
 as_obs 'env | grep -qiE "key|token|secret|password|credential"' && leaks="$leaks (credentials in the observer environment)"
+# and as the submission's user: the reference not runnable, its own tree not writable
+as_sub() { setpriv --reuid=10001 --regid=10001 --clear-groups --no-new-privs env -i PATH=/usr/bin:/bin /bin/sh -c "$1"; }
+as_sub 'test -x /cua/gold/bin/cgx || test -x /cua/gold/bin/ccx || test -r /cua/gold/bin/cgx' && leaks="$leaks (the reference runnable by the submission)"
+as_sub 'test -w /app/rebuild || test -w /app/rebuild/bin' && leaks="$leaks (/app/rebuild writable by the submission)"
+as_sub 'test -x /app/rebuild/bin/cgx' || leaks="$leaks (the submission cannot run its own cgx)"
 echo "observer_uid=$OBS observer_confinement=${leaks:-ok}" >> "$UX/isolation.txt"
 if [ -n "$leaks" ]; then
   echo "the observer's confinement failed:$leaks" >&2; kill $watchdog $broker 2>/dev/null; exit 1
