@@ -322,7 +322,11 @@ Fairness, correctness and difficulty review:
 Checks run for this version (local, no Docker): ruff 0.17.6 clean; `checks/check_task.py`
 0 problems; `checks/verify_dryrun.py` all checks pass; `checks/collect_cases.py` 13 of 13;
 `checks/sim_diff.py` 0 differences; `checks/full_run.py` on the release set:
-reference 1.000000 twice with identical per-level fuel, the starting plugin, always `unsolvable`/`needed`, a foreign import and no module 0. Bundle `adcdfc13b0f6` (196 files, 299 KB).
+reference 1.000000 twice with identical per-level fuel, the starting plugin, always `unsolvable`/`needed`, a foreign import and no module 0. Bundle `adcdfc13b0f6` (196 files, 299 KB). Before the
+upload, a `.dockerignore` holding `**/.git` was added to both build contexts (the platform's
+preflight asks for it; nothing in either context matches, so images, data and scoring are
+unchanged): bundle `46121333a91b` (198 files), the same hash over two packagings, preflight
+clean.
 
 Remaining: the Docker builds of both images and the reference and empty runs on the build
 service; the 20 adversarial passes and an independent re-check of this version; the full search
