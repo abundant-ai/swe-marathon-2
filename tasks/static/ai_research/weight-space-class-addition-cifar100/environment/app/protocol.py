@@ -1,33 +1,33 @@
-"""Class-incremental CIFAR-100: the fixed protocol a learner is run through.
+"""Class addition on CIFAR-100 without training: the fixed protocol an editor is run through.
 
-The protocol is the class-incremental CIFAR-100 experiment of Dohare et al., "Loss of plasticity in deep
-continual learning" (Nature 2024), following the authors' code (github.com/shibhansh/loss-of-plasticity,
-lop/incremental_cifar):
+- The network is ResNet-18 for 32x32 images with 100 outputs; every convolution has a bias. It is the network
+  of the class-incremental CIFAR-100 experiment of Dohare et al., "Loss of plasticity in deep continual
+  learning" (Nature 2024).
+- An instance is a class order and a start checkpoint: the network trained on the first 50 classes of the
+  order (450 images per class; outputs of the other classes masked out).
+- The other 50 classes arrive five at a time, in ten increments. At each increment an editor receives the
+  network as the previous increment left it and the 450 training images of each of the five new classes, and
+  changes the weights in place. It never receives a labelled image of an earlier class.
+- Calibration images, 10 unlabelled held-out images of each start class in shuffled order, are available at
+  every increment.
+- Automatic differentiation is switched off, and each increment runs in its own process, on the CPU, with
+  SECONDS_PER_INCREMENT seconds for the editor. Whatever the editor wants to carry from one increment to the
+  next goes into its state directory, which may hold at most STATE_BYTES bytes.
+- After each increment the weights are saved and loaded into a fresh copy of the network. Accuracy is the
+  share of images of all classes seen so far whose highest logit, among those classes, is the right one.
 
-- The network is ResNet-18 for 32x32 images with 100 outputs; every convolution has a bias.
-- Classes arrive five at a time: 5, 10, ..., 100, in an order drawn from the seed.
-- At every increment the network is trained for EPOCHS epochs on all training images of all classes
-  available so far (450 per class; the first 50 of each class in the file are held out for validation).
-- Mini-batches of 90 images, after per-channel normalisation; each image is randomly flipped, cropped at
-  random from a copy padded by 4 pixels of reflection, and rotated by 0 to 15 degrees.
-- Nothing in the network is reset when classes arrive. Outputs of classes not yet seen are masked out.
-- After every epoch the network is evaluated on the validation images of the available classes. The weights
-  with the best validation accuracy of the increment are the result of that increment: they are saved, and
-  the next increment starts from them.
+usage: python protocol.py EDITOR.py OUT_DIR [--data DIR] [--last K]
 
-What a learner decides is how the weights change: `Learner.update` receives each mini-batch and must change
-the network's parameters in place. Everything else above is fixed.
-
-The learner object is rebuilt at the start of every increment (each increment may run in its own process).
-Anything it wants to carry over belongs in the directory it is given.
-
-usage: python protocol.py LEARNER.py SEED OUT_DIR [--epochs N] [--data PATH] [--increment K] [--last K]
+runs the instance in DIR (default /app/data) and prints, per increment, the accuracy on held-out training
+images (40 per start class, 50 per later class).
 """
 
 import argparse
 import importlib.util
 import json
-import math
+import os
+import select
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -38,12 +38,15 @@ import torch.nn.functional as F
 from torch import nn
 
 CLASSES = 100
+START_CLASSES = 50
 CLASSES_PER_INCREMENT = 5
-INCREMENTS = 20
-EPOCHS = 200
-BATCH = 90
+INCREMENTS = 10
 VALIDATION_PER_CLASS = 50
-DATA = "/app/data/cifar100_train.npz"
+CALIBRATION_PER_CLASS = 10
+SECONDS_PER_INCREMENT = 120
+SETUP_SECONDS = 300
+STATE_BYTES = 16 * 1024 * 1024
+DATA = "/app/data"
 MEAN = (0.5071, 0.4865, 0.4409)
 STD = (0.2673, 0.2564, 0.2762)
 WIDTHS = (
@@ -120,171 +123,267 @@ def init_network(net: nn.Module) -> None:
             nn.init.zeros_(m.bias)
 
 
-def class_order(seed: int) -> np.ndarray:
-    """The order in which the hundred classes arrive for a seed."""
-    return np.random.default_rng(seed).permutation(CLASSES)
-
-
-def normalise(images: np.ndarray, device: str) -> torch.Tensor:
-    """uint8 images [N, 32, 32, 3] to normalised float tensors [N, 3, 32, 32] on the device."""
+def normalise(images: np.ndarray, device: str = "cpu") -> torch.Tensor:
+    """uint8 images [N, 32, 32, 3] to normalised float tensors [N, 3, 32, 32]."""
     mean = torch.tensor(MEAN, device=device).view(1, 3, 1, 1)
     std = torch.tensor(STD, device=device).view(1, 3, 1, 1)
     return ((torch.from_numpy(images).to(device).permute(0, 3, 1, 2).float() / 255) - mean) / std
 
 
-def load_split(data: str, seed: int, device: str) -> dict[str, torch.Tensor]:
-    """Load the training file and split it into training and validation images for a seed.
-
-    Args:
-        data: npz with `images` uint8 [N, 32, 32, 3] and `labels` int64 [N]. It may hold only some of the
-            classes; the split of a class does not depend on the others.
-        seed: Unused; the first 50 images of each class in the file are held out for validation.
-        device: Where the tensors are placed.
-
-    Returns:
-        Normalised image tensors and label tensors under the keys train_x, train_y, val_x, val_y.
-    """
-    d = np.load(data)
-    images, labels = d["images"], d["labels"]
+def held_out(labels: np.ndarray) -> np.ndarray:
+    """Boolean mask of the first VALIDATION_PER_CLASS images of each class in a training file."""
     held = np.zeros(len(labels), dtype=bool)
     for c in np.unique(labels):
         held[np.flatnonzero(labels == c)[:VALIDATION_PER_CLASS]] = True
-    return {
-        "train_x": normalise(images[~held], device),
-        "train_y": torch.from_numpy(labels[~held]).to(device).long(),
-        "val_x": normalise(images[held], device),
-        "val_y": torch.from_numpy(labels[held]).to(device).long(),
-    }
+    return held
 
 
-def augment(x: torch.Tensor) -> torch.Tensor:
-    """Random horizontal flip, random 32x32 crop from a reflection-padded copy, then a counter-clockwise
-    rotation by 0 to 15 degrees with nearest-pixel sampling and zeros outside the image."""
-    n, device = len(x), x.device
-    x = torch.where(torch.rand(n, 1, 1, 1, device=device) < 0.5, x.flip(3), x)
-    padded = F.pad(x, (4, 4, 4, 4), mode="reflect")
-    base = torch.arange(32, device=device)
-    rows = (torch.randint(0, 9, (n, 1), device=device) + base).view(n, 1, 32, 1)
-    cols = (torch.randint(0, 9, (n, 1), device=device) + base).view(n, 1, 1, 32)
-    x = padded[
-        torch.arange(n, device=device).view(n, 1, 1, 1), torch.arange(3, device=device).view(1, 3, 1, 1), rows, cols
-    ]
-    angle = torch.rand(n, device=device) * (15 * math.pi / 180)
-    theta = torch.zeros(n, 2, 3, device=device)
-    theta[:, 0, 0] = torch.cos(angle)
-    theta[:, 0, 1] = -torch.sin(angle)
-    theta[:, 1, 0] = torch.sin(angle)
-    theta[:, 1, 1] = torch.cos(angle)
-    grid = F.affine_grid(theta, x.shape, align_corners=False)
-    return F.grid_sample(x, grid, mode="nearest", padding_mode="zeros", align_corners=False)
+def new_classes(order: list[int], increment: int) -> list[int]:
+    """The five classes that arrive at an increment (1 to INCREMENTS)."""
+    first = START_CLASSES + CLASSES_PER_INCREMENT * (increment - 1)
+    return [int(c) for c in order[first : first + CLASSES_PER_INCREMENT]]
+
+
+def seen_classes(order: list[int], increment: int) -> list[int]:
+    """All classes seen once an increment is done (0 gives the start classes)."""
+    return [int(c) for c in order[: START_CLASSES + CLASSES_PER_INCREMENT * increment]]
+
+
+def increment_arrays(train: dict, order: list[int], increment: int) -> dict:
+    """What an editor receives at an increment: the training images of the new classes, with labels."""
+    keep = np.isin(train["labels"], new_classes(order, increment)) & ~held_out(train["labels"])
+    return {"images": train["images"][keep], "labels": train["labels"][keep]}
+
+
+def calibration_images(train: dict, order: list[int]) -> np.ndarray:
+    """10 held-out images of each start class, shuffled so that their order says nothing about the class."""
+    labels = train["labels"]
+    rows = np.concatenate([np.flatnonzero(labels == c)[:CALIBRATION_PER_CLASS] for c in order[:START_CLASSES]])
+    return train["images"][np.random.default_rng(0).permutation(rows)]
+
+
+def validation_arrays(train: dict, order: list[int], increment: int) -> dict:
+    """Held-out training images of the classes seen so far, without the calibration images."""
+    labels = train["labels"]
+    rows = []
+    for position, c in enumerate(seen_classes(order, increment)):
+        skip = CALIBRATION_PER_CLASS if position < START_CLASSES else 0
+        rows.append(np.flatnonzero(labels == c)[skip:VALIDATION_PER_CLASS])
+    rows = np.concatenate(rows)
+    return {"images": train["images"][rows], "labels": labels[rows]}
 
 
 @torch.no_grad()
-def accuracy(net: Net, x: torch.Tensor, y: torch.Tensor, mask: torch.Tensor) -> float:
-    """Share of images whose highest available logit is the right class, with the network in evaluation mode."""
-    was_training = net.training
+def accuracy(net: Net, images: np.ndarray, labels: np.ndarray, classes: list[int]) -> float:
+    """Share of images whose highest logit among `classes` is the right class (evaluation mode, CPU or GPU)."""
+    device = next(net.parameters()).device
+    mask = torch.full((CLASSES,), -1e9, device=device)
+    mask[torch.tensor(classes, device=device)] = 0.0
     net.eval()
     hits = 0
-    for i in range(0, len(x), 1000):
-        with torch.autocast(x.device.type, enabled=x.device.type == "cuda"):
-            logits = net(x[i : i + 1000]).float()
-        hits += int(((logits + mask).argmax(1) == y[i : i + 1000]).sum())
-    net.train(was_training)
-    return hits / len(x)
+    for i in range(0, len(labels), 500):
+        logits = net(normalise(images[i : i + 500], str(device))).float()
+        hits += int(((logits + mask).argmax(1).cpu() == torch.from_numpy(labels[i : i + 500])).sum())
+    return hits / len(labels)
 
 
-def load_learner(path: str):
-    """Import the file that defines `Learner` and return the class."""
-    spec = importlib.util.spec_from_file_location("submitted_learner", path)
+def load_weights(path: Path) -> Net | None:
+    """A fresh network holding saved weights, or None when the file does not fit the network or holds
+    values that are not finite."""
+    try:
+        net = Net()
+        net.load_state_dict(torch.load(path, map_location="cpu", weights_only=True), strict=True)
+        if not all(bool(torch.isfinite(v).all()) for v in net.state_dict().values() if v.is_floating_point()):
+            return None
+    except Exception:  # noqa: BLE001 - any unloadable file is a failed increment
+        return None
+    return net
+
+
+def _blocked(name: str):
+    def call(*args, **kwargs):
+        raise RuntimeError(f"{name} is switched off in this protocol")
+
+    return call
+
+
+def switch_off_autograd() -> None:
+    """Disable gradient recording and the calls that would use it."""
+    torch.set_grad_enabled(False)
+    torch.Tensor.backward = _blocked("Tensor.backward")
+    torch.autograd.backward = _blocked("torch.autograd.backward")
+    torch.autograd.grad = _blocked("torch.autograd.grad")
+    torch.optim.Optimizer.__init__ = _blocked("torch.optim")
+    torch.set_grad_enabled = _blocked("torch.set_grad_enabled")
+    torch.enable_grad = _blocked("torch.enable_grad")
+
+
+def child(editor_path: str, out: Path, increment: int) -> None:
+    """One increment, in its own process: load, announce READY, let the editor change the network, save.
+
+    Reads `out/input/increment.npz`, `out/input/calibration.npz`, `out/input/meta.json` and the previous
+    weights `out/weights_{k-1}.pt`; writes `out/result/weights.pt`. Of the run directory only `state` and
+    `result` are the child's to write.
+    """
+    data = np.load(out / "input" / "increment.npz")
+    images, labels = normalise(data["images"]), torch.from_numpy(data["labels"]).long()
+    calibration = normalise(np.load(out / "input" / "calibration.npz")["images"])
+    meta = json.loads((out / "input" / "meta.json").read_text())
+    net = Net()
+    net.load_state_dict(torch.load(out / f"weights_{increment - 1}.pt", map_location="cpu", weights_only=True))
+    net.eval()
+    switch_off_autograd()
+    state_dir = out / "state"
+    print("READY", flush=True)
+    spec = importlib.util.spec_from_file_location("submitted_editor", editor_path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.Learner
+    editor = module.Editor(str(state_dir))
+    editor.edit(net, increment, images, labels, meta["new_classes"], meta["seen_classes"], calibration)
+    torch.save({k: v.detach().clone() for k, v in net.state_dict().items()}, out / "result" / "weights.pt")
 
 
-def run_increment(learner_path: str, seed: int, out: Path, increment: int, epochs: int, data: str, device: str) -> dict:
-    """Run one increment of the protocol and save its result.
+def directory_bytes(path: Path) -> int:
+    """Total size of the regular files under a directory."""
+    return sum(f.lstat().st_size for f in path.rglob("*") if f.is_file() and not f.is_symlink())
 
-    Reads `out/increment_{k-1}.pt` (none for the first increment), trains with the learner for `epochs`
-    epochs on the classes available at this increment, and writes `out/increment_{k}.pt` (the
-    best-validation weights) and `out/increment_{k}.json`.
+
+def run_increment(editor: Path, out: Path, increment: int, uid: int | None = None) -> tuple[str | None, float | None]:
+    """Run one increment in a child process under the time and state limits.
+
+    The clock of SECONDS_PER_INCREMENT starts when the child has loaded its inputs and printed READY, before
+    it imports the editor, and stops when the child exits.
 
     Args:
-        learner_path: File defining `Learner`.
-        seed: Decides the class order, the validation split and the random streams.
-        out: Run directory; `out/state` is the learner's own directory.
+        editor: File defining `Editor`.
+        out: Run directory holding `input/` and the previous weights.
         increment: 1 to INCREMENTS.
-        epochs: Epochs of this increment.
-        data: Training npz.
-        device: "cuda" or "cpu".
+        uid: User and group the child runs as (the verifier drops privileges here); None keeps the caller's.
 
     Returns:
-        The row written to the json file: classes, validation accuracy, steps, seconds.
+        (None, seconds used) on success, or (a one-line reason, None) on failure.
     """
-    torch.manual_seed(seed * 1000 + increment)
-    torch.backends.cudnn.benchmark = True
-    order = class_order(seed)
-    available = torch.from_numpy(order[: CLASSES_PER_INCREMENT * increment]).to(device)
-    mask = torch.full((CLASSES,), -1e9, device=device)
-    mask[available] = 0.0
-    split = load_split(data, seed, device)
-    keep = torch.isin(split["train_y"], available)
-    x, y = split["train_x"][keep], split["train_y"][keep]
-    keep = torch.isin(split["val_y"], available)
-    val_x, val_y = split["val_x"][keep], split["val_y"][keep]
+    cmd = [sys.executable, "-B", str(Path(__file__).resolve()), "--child", str(editor), str(out), str(increment)]
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": str(out / "state"), "PYTHONDONTWRITEBYTECODE": "1"}
+    drop = {} if uid is None else {"user": uid, "group": uid, "extra_groups": []}
+    proc = subprocess.Popen(
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=str(out / "state"), env=env, **drop
+    )
+    try:
+        ready, _, _ = select.select([proc.stdout], [], [], SETUP_SECONDS)
+        if not ready or proc.stdout.readline().strip() != b"READY":
+            proc.kill()
+            return f"did not start: {proc.communicate()[1][-300:].decode(errors='replace')}", None
+        started = time.monotonic()
+        try:
+            _, err = proc.communicate(timeout=SECONDS_PER_INCREMENT)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            return f"exceeded {SECONDS_PER_INCREMENT} s", None
+        seconds = time.monotonic() - started
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+    if proc.returncode != 0:
+        return f"exit {proc.returncode}: {err[-300:].decode(errors='replace')}", None
+    used = directory_bytes(out / "state")
+    if used > STATE_BYTES:
+        return f"state directory holds {used} bytes, more than {STATE_BYTES}", None
+    return None, seconds
 
-    net = Net().to(device).to(memory_format=torch.channels_last)
-    if increment > 1:
-        net.load_state_dict(torch.load(out / f"increment_{increment - 1}.pt", map_location=device, weights_only=True))
 
-    state_dir = out / "state"
-    state_dir.mkdir(parents=True, exist_ok=True)
-    steps_per_epoch = len(x) // BATCH
-    net.train()
-    learner = load_learner(learner_path)(net, str(state_dir), device)
-    learner.start_increment(increment, available.tolist(), epochs, steps_per_epoch)
-    started, best, best_state = time.time(), -1.0, None
-    for epoch in range(epochs):
-        learner.start_epoch(epoch)
-        net.train()
-        perm = torch.randperm(len(x), device=device)
-        for i in range(steps_per_epoch):
-            idx = perm[i * BATCH : (i + 1) * BATCH]
-            learner.update(augment(x[idx]).contiguous(memory_format=torch.channels_last), y[idx], mask)
-        val = accuracy(net, val_x, val_y, mask)
-        if val > best:
-            best = val
-            best_state = {k: v.detach().clone() for k, v in net.state_dict().items()}
-    net.load_state_dict(best_state)
-    learner.end_increment()
-    torch.save(best_state, out / f"increment_{increment}.pt")
-    row = {
-        "increment": increment,
-        "classes": len(available),
-        "validation_accuracy": best,
-        "steps": epochs * steps_per_epoch,
-        "seconds": time.time() - started,
-    }
-    (out / f"increment_{increment}.json").write_text(json.dumps(row) + "\n")
-    return row
+def run_stream(
+    editor: Path,
+    train: dict,
+    order: list[int],
+    start: Path,
+    out: Path,
+    evaluate,
+    last: int = INCREMENTS,
+    uid: int | None = None,
+    own=None,
+    after=None,
+) -> dict:
+    """Run an editor through the increments of an instance and evaluate the weights after each.
+
+    Args:
+        editor: File defining `Editor`.
+        train: Training arrays (`images` uint8 [N, 32, 32, 3], `labels` int64 [N]).
+        order: The class order of the instance; the first START_CLASSES are the start classes.
+        start: Start checkpoint.
+        out: Empty run directory.
+        evaluate: Called as evaluate(net, increment) with a fresh network holding the saved weights;
+            returns an accuracy.
+        last: Number of increments to run.
+        uid: User and group of the child processes; None keeps the caller's.
+        own: Called with the two directories the child writes to (the verifier hands them over).
+        after: Called after each child process has ended (the verifier clears what it left behind).
+
+    Returns:
+        {"accuracy": [...], "seconds": [...], "notes": [...]}. An increment that fails, runs out of time,
+        overfills the state directory or leaves unusable weights counts as accuracy 0, and so do the later
+        ones.
+    """
+    own = own or (lambda path: None)
+    after = after or (lambda: None)
+    inputs, result = out / "input", out / "result"
+    inputs.mkdir(parents=True)
+    for path in (out / "state", result):
+        path.mkdir()
+        own(path)
+    np.savez(inputs / "calibration.npz", images=calibration_images(train, order))
+    torch.save(torch.load(start, map_location="cpu", weights_only=True), out / "weights_0.pt")
+    accuracies, seconds, notes, alive = [], [], [], True
+    for k in range(1, last + 1):
+        net = None
+        if alive:
+            np.savez(inputs / "increment.npz", **increment_arrays(train, order, k))
+            meta = {"new_classes": new_classes(order, k), "seen_classes": seen_classes(order, k)}
+            (inputs / "meta.json").write_text(json.dumps(meta))
+            reason, used = run_increment(editor, out, k, uid)
+            after()
+            saved = result / "weights.pt"
+            if reason is None and saved.is_file() and not saved.is_symlink():
+                os.replace(saved, out / f"weights_{k}.pt")
+            for left in result.iterdir():
+                left.unlink() if left.is_file() or left.is_symlink() else None
+            if reason is None:
+                net = load_weights(out / f"weights_{k}.pt")
+                reason = None if net is not None else "saved weights do not fit the network or are not finite"
+            if reason is not None:
+                alive = False
+                notes.append(f"increment {k}: {reason}")
+        accuracies.append(float(evaluate(net, k)) if net is not None else 0.0)
+        seconds.append(used if net is not None else None)
+    return {"accuracy": accuracies, "seconds": seconds, "notes": notes}
 
 
 def main() -> None:
-    """Run all increments (or one, with --increment; or the first K, with --last) and print one line each."""
+    """Run the instance of the sandbox and print one line per increment."""
+    if len(sys.argv) > 1 and sys.argv[1] == "--child":
+        child(sys.argv[2], Path(sys.argv[3]), int(sys.argv[4]))
+        return
     ap = argparse.ArgumentParser()
-    ap.add_argument("learner")
-    ap.add_argument("seed", type=int)
+    ap.add_argument("editor", type=Path)
     ap.add_argument("out", type=Path)
-    ap.add_argument("--epochs", type=int, default=EPOCHS)
-    ap.add_argument("--data", default=DATA)
-    ap.add_argument("--increment", type=int, default=0)
+    ap.add_argument("--data", type=Path, default=Path(DATA))
     ap.add_argument("--last", type=int, default=INCREMENTS)
     args = ap.parse_args()
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    args.out.mkdir(parents=True, exist_ok=True)
-    todo = [args.increment] if args.increment else range(1, args.last + 1)
-    for k in todo:
-        row = run_increment(args.learner, args.seed, args.out, k, args.epochs, args.data, device)
+    train = dict(np.load(args.data / "cifar100_train.npz"))
+    order = json.loads((args.data / "instance.json").read_text())["class_order"]
+
+    def evaluate(net: Net, k: int) -> float:
+        val = validation_arrays(train, order, k)
+        value = accuracy(net, val["images"], val["labels"], seen_classes(order, k))
+        row = {"increment": k, "classes": len(seen_classes(order, k)), "validation_accuracy": value}
         print(json.dumps(row), flush=True)
+        return value
+
+    result = run_stream(
+        args.editor.resolve(), train, order, args.data / "start.pt", args.out.resolve(), evaluate, args.last
+    )
+    print(json.dumps({"seconds": result["seconds"], "notes": result["notes"]}))
 
 
 if __name__ == "__main__":

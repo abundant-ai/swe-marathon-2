@@ -1,78 +1,84 @@
-# Class-incremental CIFAR-100: a learner that keeps learning
+# Class addition on CIFAR-100 without training
 
 Author notes. Candidates see `instruction.md` and what the agent image puts in `/app`.
 
-Version c100-v3 (c100-v2 with the protocol aligned to the paper's code; anchors are being re-measured). The task follows the class-incremental CIFAR-100 experiment of Dohare et al.,
-"Loss of plasticity in deep continual learning" (Nature 2024). A ResNet-18 is trained on five
-classes, then ten, up to all hundred. At each of the twenty increments it trains on all images of
-all classes seen so far, so nothing has to be remembered without data. What is tested is whether the
-network can still learn late in the run as well as a freshly initialised one. The candidate writes
-the learning algorithm; the network, data, augmentation and schedule of increments are fixed.
-
-The directory name is kept from c100-v1, which was a different task (ten weight files, each from the
-previous file and new classes only; it measured forgetting). Its results are in the development log.
+Version c100-v4. A ResNet-18 trained on 50 CIFAR-100 classes receives the other 50 five at a time. The
+candidate writes an editor that changes the weights at each increment from the images of the five new
+classes alone: no labelled image of an earlier class, no automatic differentiation, and CPU time for about
+ten forward passes. The form follows WeightBench (the top of the scale is a network trained with everything
+the candidate is denied) and the zero-gradient editor task `wsp-continual-image-classification`. The network
+is the one of the class-incremental CIFAR-100 experiment of Dohare et al. (Nature 2024), which c100-v2 and
+c100-v3 replicated; those versions were replaced because a tuned training recipe saturated their reward.
 
 | | |
 | --- | --- |
-| Network | ResNet-18 for 32x32 images, full width (64 to 512 channels), a bias on every convolution, linear 512 -> 100; `environment/app/protocol.py` |
-| Increments | twenty of five classes; order `numpy.random.default_rng(seed).permutation(100)`; nothing is reset when classes arrive |
-| Data per increment | all classes seen so far, 450 training and 50 validation images per class (the first 50 of each class in the file) |
-| Training | 200 epochs per increment, batch 90, flip, random crop from a reflection-padded copy (4 pixels), rotation by 0 to 15 degrees; the best-validation weights of an increment start the next one |
-| Deliverable | `/app/submission/learner.py` with a class `Learner` (five methods; `environment/app/base_learner.py` is the base system: SGD 0.1 stepped down, momentum 0.9 carried across increments, weight decay 5e-4) |
-| Metric | 100 x (test accuracy on all 100 classes after increment 20 - 0.752, the from-scratch test accuracy on 100 classes), in points |
-| Reward | `clip((A - 0.7054) / (0.7521 - 0.7054), 0, 1)`: 0 at the base learner's final accuracy, 1 at the from-scratch level |
-| Budget | one A100, 8 CPUs, 32 GB, 8 hours for the candidate; no network |
+| Network | ResNet-18 for 32x32 images, convolution biases, 100 outputs (11.2 M weights) |
+| Instance | a class order and the network trained on its first 50 classes (450 images each, 100 epochs) |
+| Increments | ten, five new classes each, 450 training images per class |
+| Editor sees | previous weights, the 2,250 new images with labels, 500 unlabelled calibration images of the start classes, its state directory |
+| Limits | autograd off; 120 s per increment on 8 CPU cores; state directory at most 16 MiB; `editor.py` at most 200,000 bytes |
+| Deliverable | `/app/submission/editor.py` |
+| Metric | test accuracy over all 100 classes after increment 10, measured by the verifier on a private instance |
+| Scores 0 | L_ANCHOR: the private start checkpoint unchanged |
+| Scores 1 | H_ANCHOR: the network trained on all 100 classes at once (not reachable by design) |
+| Budget | 8 CPUs, no GPU, 4 hours, no network |
+
+## What is fixed and what the candidate controls
+
+Fixed: the network, the start checkpoint, the class order, what each increment's process can read, the
+limits, the accuracy rule. The candidate controls everything inside `Editor.edit` and what it keeps in the
+state directory. In the sandbox the candidate may do anything, including gradient training, to design the
+editor; only the editor file is graded, and it runs on an instance it has not seen.
+
+## How the limits are enforced
+
+- Each increment is a new process started by `protocol.run_increment`. The verifier runs it as `nobody`.
+  The run directory is root-owned except `state/` and `result/`; test images, the reference and the
+  grader are root-only.
+- The clock starts when the trusted part of the child has loaded its inputs and printed `READY`, before the
+  editor file is imported, and the parent kills the child after 120 s.
+- After each increment the verifier kills every process of `nobody` and deletes its files under `/tmp`,
+  `/var/tmp` and `/dev/shm`, so only `state/` carries over; its size is checked.
+- The saved weights are loaded strictly into a fresh network by the root process and tested there.
+- Autograd is switched off by replacing the entry points in the child. Code running in that process can
+  undo this, so it is a statement of the setting and not a barrier. The barrier is time: on 8 cores one
+  forward pass over the new images takes about 10 s and one epoch of backpropagation several times that.
+- Known gaps: the private instance uses the public CIFAR-100 images, so an editor can carry up to 200 kB of
+  anything computed in the sandbox from them (for example class statistics for some generic feature
+  extractor). It cannot carry weights fitted to the private start checkpoint, which it has never seen.
 
 ## Verification and reward
 
-`tests/verify.py` runs the submitted learner through the same `protocol.py` at 200 epochs on the
-grading seed (0). Each increment runs in its own process as an unprivileged user, with a training
-file holding only the classes available at that increment and a limit of 300 + 100 k seconds. The
-verifier then loads the saved weights into a fresh network and tests them on the 100 test images per
-available class. A failed or late increment counts as accuracy 0, and so do the later ones. A grader
-fault (missing data, unusable reference) exits non-zero and writes no reward.
+`tests/verify.py` runs the editor through `tests/protocol.py` (byte-identical to the candidate's copy) on
+`tests/private/` (class order of seed 1 and its start checkpoint) and tests the weights after every
+increment on the test images of the classes seen so far.
 
-`tests/reference.json` holds the from-scratch test accuracy per increment and the two anchors.
+    reward = clip((A - L) / (H - L), 0, 1)        A = test accuracy over 100 classes after increment 10
 
-- **From-scratch accuracies** were measured, not taken from the paper: a freshly initialised
-  ResNet-18 trained 200 epochs on the classes of each increment, seed 0 (Oddish experiment
-  `lop-replication`, tasks `lop-c100-scratch-p0` to `p3`). They run from 0.848 on 5 classes through
-  0.773 on 50 to 0.752 on 100.
-- **Anchors are measured** (seed 0, one run each). LOW is the base learner after twenty increments,
-  0.7054 on 100 classes, 4.67 points below from-scratch. HIGH is the from-scratch level, 0.7521. On this
-  scale our continual-backpropagation replication run (0.7398) scores 0.74 and Shrink and Perturb
-  (0.7489) scores 0.93. A learner must beat from-scratch to be clipped at 1.
-- **Only the final network is scored** (decided 2026-12-03). Earlier increments are run and logged
-  in `details.json` but do not enter the reward. A failed increment still zeroes the later ones.
-
-The from-scratch runs used the replication script (`../weight-space-class-addition/common/plasticity/launch/cifar100/train.py`),
-whose validation split differs slightly from `protocol.py`; the class order for seed 0 is the same.
-One grading seed means the reward carries single-run noise. We have not measured it yet.
+A failed increment counts as accuracy 0 together with all later ones. A grader fault exits non-zero and
+writes no reward.
 
 ## Reference solution
 
-`solution/learner.py` is continual backpropagation for ResNet-18. It keeps a running utility for the
-units of nine groups (the inner convolution of each of the eight blocks, and the 512 pooled
-features): mean absolute activation times summed absolute outgoing weight, decay 0.99. Mature units
-(1,000 steps) with the lowest utility are re-initialised at rate 1e-5 per unit per step, with their
-outgoing weights and momentum set to zero. `scripts/reference_learners/scratch_learner.py` is the
-base learner on a re-initialised network.
+`solution/editor.py`: the convolutional layers are untouched and the dense layer is rewritten at every
+increment as a linear discriminant classifier over all classes seen so far. Means and the pooled covariance
+of the start classes come from the calibration images, labelled by the start network. The state is the
+class means and one 512 x 512 scatter matrix. It scores well below 1; see the log for the measured value.
+A head-only method cannot do much better: the same classifier fitted with every labelled training image of
+all 100 classes reaches 0.533 on the sandbox instance, where the reference solution reaches 0.523.
 
 ## Status
 
-- Nine author-side checks pass (`checks/`), including a two-increment CPU run of all three learners.
-- Verifier smoke-tested locally on CPU with one epoch and two increments.
-- No-op and oracle trials are running on Oddish (experiment `c100-v2-baseline`). No oracle reward yet.
-- No solver trials yet. One trial needs up to 8 A100-hours for the candidate and about 2 to 5 for
-  the verifier.
-- No Oddish audit, no `harbor check`, no task ratings for this version.
+See the last entries of the development log.
 
 ## Building and packaging
 
-    python scripts/build_assets.py /path/to/cifar-100-python.tar.gz
-    python scripts/package.py          # bundle under experiment/dist/
+    python scripts/build_assets.py /path/to/cifar-100-python.tar.gz SANDBOX_START.pt GRADING_START.pt
+    python scripts/package.py            # experiment/dist/<task name>/
 
-Upload with the pinned wrapper (`experiment/oddish_pin.py`), which is needed for GPU tasks.
+The two start checkpoints are the `start_s0.pt` and `start_s1.pt` artifacts of the lab trials
+`c100tf-lab-a7d4dd1a-0` and `c100tf-lab-s1-17ed9dab-0` (`scripts/replication/tf_lab.py`, 100 epochs, one
+A100, about four minutes each). They are 45 MB each and git-ignored with the data.
 
 ## Development log
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Reference solution: continual backpropagation as the submitted learner.
+# Reference solution: a linear discriminant head on the frozen features as the submitted editor.
 set -euo pipefail
 mkdir -p /app/submission
-cp "$(cd "$(dirname "$0")" && pwd)/learner.py" /app/submission/learner.py
+cp "$(cd "$(dirname "$0")" && pwd)/editor.py" /app/submission/editor.py

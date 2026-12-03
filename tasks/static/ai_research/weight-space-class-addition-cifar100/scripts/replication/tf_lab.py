@@ -1,7 +1,7 @@
 """Author-only lab for a training-free variant: start from a network trained on 50 classes, add 50 classes in
 ten increments without gradients, and measure candidate anchors.
 
-usage: python tf_lab.py OUT_JSON [EPOCHS]
+usage: python tf_lab.py OUT_JSON [EPOCHS] [SEED]
 """
 
 import json
@@ -11,22 +11,22 @@ import sys
 import time
 
 import numpy as np
+import protocol as P
 import torch
 import torch.nn.functional as F
 
-import protocol as P
-
 out_path = sys.argv[1]
 epochs = int(sys.argv[2]) if len(sys.argv) > 2 else 100
+seed = int(sys.argv[3]) if len(sys.argv) > 3 else 0
 P.DATA = os.environ.get("TF_DATA", P.DATA)
 out_dir = os.path.dirname(out_path)
 dev = "cuda" if torch.cuda.is_available() else "cpu"
-torch.manual_seed(0)
-order = torch.from_numpy(P.class_order(0)).to(dev)
+torch.manual_seed(seed)
+order = torch.from_numpy(P.class_order(seed)).to(dev)
 split = P.load_split(P.DATA, 0, dev)
 t = np.load(P.DATA.replace("train", "test"))
 test_x, test_y = P.normalise(t["images"], dev), torch.from_numpy(t["labels"]).to(dev).long()
-res = {"epochs": epochs}
+res = {"epochs": epochs, "seed": seed}
 
 
 def mask_for(classes):
@@ -83,7 +83,7 @@ start = train(base_classes)
 res["start_seconds"] = time.time() - t0
 res["start_acc_base50"] = acc(start, base_classes)
 res["nop_acc_100"] = acc(start, order)
-torch.save(start.state_dict(), os.path.join(out_dir, "start.pt"))
+torch.save(start.state_dict(), os.path.join(out_dir, f"start_s{seed}.pt"))
 print(res, flush=True)
 
 # unlabelled calibration images of the base classes: 10 per class from the held-out split
@@ -134,7 +134,7 @@ def run(method):
             if method == "lda_cal":
                 # gradient-free scale and offset for the new rows of this increment, tuned on calibration
                 # images (pseudo-labelled) and an equal number of images of the classes seen after the start
-                later = seen[50:]
+                seen[50:]
                 idx = torch.randperm(len(f), device=dev)[:500]
                 vf = torch.cat([cal_f, f[idx]])
                 vy = torch.cat([cal_pseudo, y[idx]])

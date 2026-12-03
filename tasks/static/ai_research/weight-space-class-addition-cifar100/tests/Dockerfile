@@ -1,4 +1,4 @@
-# Verifier: one GPU, no network. Runs the submitted learner through the protocol as an unprivileged user and
+# Verifier: CPU only, no network. Runs the submitted editor through the protocol as an unprivileged user and
 # tests the saved weights itself. The protocol is world-readable; the data, the reference and the grader are
 # root-only.
 FROM python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df

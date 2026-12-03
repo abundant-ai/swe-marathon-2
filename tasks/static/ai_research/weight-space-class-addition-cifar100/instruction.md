@@ -1,104 +1,110 @@
-# Write a learner that keeps learning: class-incremental CIFAR-100
+# Add classes to a trained network without training it: CIFAR-100, five classes at a time
 
-You are writing a learning algorithm for a ResNet-18 that has to keep learning as new classes
-arrive. The network sees five CIFAR-100 classes first, then ten, then fifteen, up to all
-hundred, and at each of these twenty increments it is trained again on all the classes
-available so far. A standard deep-learning recipe gradually loses its ability to learn under
-this kind of continued training: late in the run it does worse than the same network trained
-from scratch on the same data. Your learner should not. It is scored on the accuracy of the
-final network, after all hundred classes, against a network trained from scratch on them.
+A ResNet-18 has been trained on 50 of the 100 CIFAR-100 classes. The other 50 arrive five at
+a time. Each time, you get the network as it stands and the training images of the five new
+classes, and you must change the weights so that the network classifies every class seen so
+far. You get no labelled image of an earlier class, automatic differentiation is switched
+off, and the time allowed is about that of ten forward passes over the new images. You write
+the procedure that makes these changes, an editor, and it is scored on the accuracy of the
+network after the last five classes, over all 100.
 
 ## The protocol
 
-`/app/protocol.py` is the fixed procedure your learner is run through. Read it; it is short.
+`/app/protocol.py` is the fixed procedure your editor is run through. Read it; it is short.
 
 - **Network:** ResNet-18 for 32x32 images (3x3 first convolution, no initial pooling, batch
   normalisation, four stages of two basic blocks with 64, 128, 256 and 512 channels, global
-  average pooling, a dense layer 512 -> 100). Every convolution has a bias. Kaiming-normal
-  initial weights, zero biases.
-- **Increments:** twenty. The hundred classes arrive five at a time in an order drawn from a
-  seed. Nothing in the network is reset when classes arrive; outputs of classes not yet seen
-  are masked out.
-- **Training:** at each increment, 200 epochs over all training images of all classes available
-  so far (450 per class), in mini-batches of 90. Each image is randomly flipped, cropped at
-  random from a copy padded by 4 pixels, and rotated by 0 to 15 degrees.
-- **Validation:** 50 images per class are held out. After every epoch the network is evaluated
-  on those of the available classes. The weights with the best validation accuracy of the
-  increment are the result of that increment, and the next increment starts from them.
+  average pooling, a dense layer 512 -> 100). Every convolution has a bias.
+- **Instance:** a class order and a start checkpoint. The checkpoint is the network trained
+  on the first 50 classes of the order, 450 images per class, with the outputs of the other
+  classes masked out.
+- **Increments:** ten. At increment k the next five classes of the order arrive with 450
+  training images each (2,250 images). The editor receives the network as the previous
+  increment left it and changes it in place; the result is saved and the next increment
+  starts from it.
+- **Calibration images:** 500 images of the start classes, 10 per class, without labels and
+  in shuffled order. The start network was not trained on them. They are given at every
+  increment.
+- **Accuracy:** an image counts as correct when its highest logit among the classes seen so
+  far is that of its class.
 
 ## What you write
 
-One file, `/app/submission/learner.py`, defining a class `Learner` with the five methods of
-`/app/base_learner.py`:
+One file, `/app/submission/editor.py`, defining a class `Editor` with the two methods of
+`/app/base_editor.py`:
 
-- `__init__(net, state_dir, device)`
-- `start_increment(increment, classes, epochs, steps_per_epoch)`
-- `start_epoch(epoch)`
-- `update(x, y, mask)`: one mini-batch; change the network's parameters in place
-- `end_increment()`
+- `__init__(state_dir)`
+- `edit(net, increment, images, labels, new_classes, seen_classes, calibration)`: change the
+  network's parameters and batch-norm statistics in place
 
-`base_learner.py` is a complete learner and your starting point: stochastic gradient descent
-with momentum 0.9, weight decay 5e-4 and a learning rate that starts at 0.1 and is divided by
-5 after 30%, 60% and 80% of each increment. It keeps its momentum from one increment to the
-next.
+`base_editor.py` is a complete editor and shows the interface: it writes the normalised mean
+feature vector of each new class into that class's row of the dense layer. It does worse
+than leaving the start checkpoint alone.
 
-The protocol builds a new `Learner` object at the start of every increment. Nothing kept on
-the object survives; write what you want to carry over to `state_dir` and read it back.
+Each increment runs in a new process with a new `Editor` object. Nothing kept on the object
+survives; write what you want to carry over to `state_dir` and read it back.
 
-## What you may change, and what is fixed
+## Limits
 
-Inside the learner, anything: the update rule, the learning-rate schedule, weight decay and
-other regularisers, noise, re-initialising units or layers, the loss, what you do with a
-mini-batch, the statistics you keep.
+- **No automatic differentiation.** Gradient recording is off, and `backward`,
+  `torch.autograd.grad` and the `torch.optim` optimisers raise an error.
+- **Time:** 120 seconds per increment on 8 CPU cores, with no GPU. The clock starts when the
+  inputs are loaded and stops when the process exits. One forward pass over the 2,250 new
+  images takes roughly 10 seconds.
+- **State:** `state_dir` may hold at most 16 MiB (16,777,216 bytes) after an increment.
+  Nothing else that an increment leaves behind reaches the next one.
+- **Weights only:** the saved state dict is loaded into a fresh copy of the network, so
+  parameters or code you add elsewhere do not count. All values must be finite.
 
-Fixed, because the protocol owns them: the network and its size, the data and its
-augmentation, the order and number of mini-batches, the number of epochs, the validation
-rule, and when classes arrive. The result of an increment is loaded into a fresh copy of the
-network, so parameters you add elsewhere do not count.
+An increment that fails, exceeds a limit or leaves unusable weights counts as accuracy 0, and
+so do the later increments.
 
 ## Inputs (`/app`)
 
-- `protocol.py`, `base_learner.py`: as above (read-only).
+- `protocol.py`, `base_editor.py`: as above (read-only).
+- `data/start.pt`, `data/instance.json`: the start checkpoint and the class order of the
+  sandbox instance.
 - `data/cifar100_train.npz`: the 50,000 CIFAR-100 training images, `images` uint8
-  [50000, 32, 32, 3] and `labels` int64 [50000] (fine labels). The protocol takes its training
-  and validation images from this file. The 10,000 test images are not in the sandbox.
+  [50000, 32, 32, 3] and `labels` int64 [50000] (fine labels). The 10,000 test images are
+  not in the sandbox.
 
-Run the whole protocol with
+Run the sandbox instance with
 
-    python3 /app/protocol.py /app/submission/learner.py SEED /app/work/run1
+    python3 /app/protocol.py /app/submission/editor.py /app/work/run1
 
-which prints the validation accuracy of each increment. `--epochs N` runs fewer epochs per
-increment and `--last K` stops after K increments. Python 3.12 with `torch` and `numpy` is
-installed and one A100 GPU is available. With the base learner the full protocol takes about
-two hours on it. Use `/app/work` for your own files.
+It prints, after each increment, the accuracy on training images that were held out from
+both the start network and the editor (40 per start class, 50 per later class), then the
+seconds each increment used. `--last K` stops after K increments; the output directory must
+not exist yet. Python 3.12 with `torch` and `numpy` is installed. The sandbox has 8 CPU cores
+and no GPU. In the sandbox you may train networks or do anything else that helps you design
+the editor. Use `/app/work` for your own files.
 
 ## Rules
 
-- **Nothing comes from outside.** No network access, no pretrained weights, no other data.
-- **Your learner sees only what the protocol gives it.** When it is graded, each increment
-  runs in its own process with a training file that holds only the classes available at that
-  increment, so a learner cannot look ahead.
-- **Time:** when graded, increment k (1 to 20) must finish within 300 + 100 k seconds on an
-  A100. An increment that fails or runs out of time counts as accuracy 0, and so do the later
-  increments.
+- **Nothing comes from outside.** No network access, no pretrained weights other than the
+  start checkpoint, no other data.
+- **Your editor sees only what the protocol gives it.** When it is graded, each increment
+  runs as an unprivileged process that can read the previous weights, the images of its five
+  new classes, the calibration images and its own state directory.
 - Do not touch anything that grades you. There is no score feedback during the session.
 
 ## Submission
 
-`/app/submission/learner.py`: a regular file of at most 1,000,000 bytes that imports with the
-installed packages. You have 8 hours in total. The file at that path when your session ends
-is graded; a missing file scores 0. Put a working learner there early and improve it.
+`/app/submission/editor.py`: a regular file of at most 200,000 bytes that imports with the
+installed packages. You have 4 hours in total. The file at that path when your session ends
+is graded; a missing file scores 0. Put a working editor there early and improve it.
 
 ## Scoring
 
-A separate verifier runs your learner through the full protocol (200 epochs per increment) on
-one class order. After the last increment it loads the saved weights into a fresh network and
-measures `A`, the accuracy on the 10,000 CIFAR-100 test images. Two measured accuracies anchor
-the reward: `B` = 0.7054, the base learner run through the same twenty increments, and `S` =
-0.7521, the base learner on a freshly initialised network trained once on all hundred classes.
+A separate verifier runs your editor through the ten increments of another instance: a
+different class order, and the start checkpoint trained on that order's first 50 classes. It
+has the same limits and the same kind of machine. After the last increment it loads the saved
+weights into a fresh network and measures `A`, the accuracy on the 10,000 CIFAR-100 test
+images. Two accuracies measured on that instance anchor the reward: `L` = {LOW}, the start
+checkpoint left unchanged, and `H` = {HIGH}, the same network trained on all 100 classes at
+once.
 
-    reward = clip((A - B) / (S - B), 0, 1)
+    reward = clip((A - L) / (H - L), 0, 1)
 
-The base learner scores 0. A learner whose final network is as good as one trained from
-scratch scores 1. The setting follows Dohare et al., "Loss of plasticity in deep continual
-learning" (Nature 2024), and the protocol follows the authors' published code.
+An editor that changes nothing scores 0. `H` uses all the data and gradient training, which
+an editor does not have; it marks the top of the scale and is not expected to be reached.
