@@ -22,7 +22,7 @@ for d in ("environment", "tests", "solution"):
     "ENV PIP_NO_CACHE_DIR=1 PYTHONDONTWRITEBYTECODE=1 DEBIAN_FRONTEND=noninteractive\n"
     "RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev libosmesa6-dev"
     " libgl1-mesa-dev libglew-dev patchelf && rm -rf /var/lib/apt/lists/*\n"
-    "RUN pip install torch==2.1.0 --index-url https://download.pytorch.org/whl/cpu\n"
+    "RUN pip install torch==2.1.0+cpu --extra-index-url https://download.pytorch.org/whl/cpu\n"
     "RUN pip install setuptools==44.0.0 numpy==1.24.1 gym==0.23.1 free-mujoco-py==2.1.6\n"
     'RUN python -W ignore -c "import mujoco_py, gym; gym.make(\'Ant-v3\').reset()"\n'
     "RUN install -d -m 1777 /app/out\nWORKDIR /app\n"

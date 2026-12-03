@@ -145,3 +145,13 @@ Runs are limited to two per task from here on, at the user's request: the base l
 are in. `ant-al-a` and `ant-al-b` (four learners, old stack) were cancelled. Running now: `ant-off-a`
 (base and continual backpropagation, seeds 0 to 3, 10 segments of 2,000,000 steps) and a short probe of
 the image build (`ant-off-probe`). Experiment: https://www.oddish.app/experiments/642a08ba
+
+### 2026-12-03 (10:20 UTC: image build fixed, runs resubmitted)
+
+`ant-off-a` never started: the image build failed. A probe that installs the stack in the agent phase
+(`ant-build-probe`) showed that the system packages, gym 0.23.1 and free-mujoco-py 2.1.6 install and
+`Ant-v3` runs, and that `pip install torch==2.1.0 --index-url .../whl/cpu` is the failing step (pip tries
+to build a dependency from source when the PyTorch index is the only index). The bundle now installs
+`torch==2.1.0+cpu` with the PyTorch index as an extra index. Resubmitted as `ant-off-b`: base and
+continual backpropagation, seeds 0 to 3, 10 segments of 2,000,000 steps. No results yet.
+
