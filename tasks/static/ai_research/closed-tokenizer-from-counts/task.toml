@@ -1,0 +1,62 @@
+schema_version = "1.4"
+artifacts = ["/app/counter", "/var/lib/fsmaint/out"]
+
+[task]
+name = "abundant/swe-m2_ai-research_closed-tokenizer-from-counts"
+description = "Build an exact offline token counter for a vendor's unpublished BPE tokenizer, v2, from its published predecessor, a corpus and a metered count endpoint that returns one integer per request."
+authors = [{ name = "Neel Harsola", email = "work.neelharsola@gmail.com" }]
+
+[metadata]
+reward_type = "continuous"
+difficulty = "hard"
+category = "ai_research"
+domain = "AI research"
+field = "natural language processing"
+subfield = "tokenization"
+tags = ["tokenizer", "bpe", "unicode", "reverse-engineering", "active-learning"]
+difficulty_explanation = "v2 differs from the fully documented v1 by a set of small, interacting changes to normalisation-adjacent rules (combining marks, digit grouping, letter-digit joins, case splits, whitespace and indentation, emoji clusters, case markers in more scripts, conversation framing) and by about 32,000 vocabulary entries v1 lacks. The only window on v2 is an endpoint that returns a single count per request, under a fixed budget charged per call and per character, so every rule edge and every missing merge must be inferred from counts. Requests are real pages, source files, tables and conversations of up to 8,000 tokens, where one wrong piece loses the exact match."
+solution_explanation = "The reference is the vendor's own v2 counter: NFC and CR LF normalisation, framing of turns with joined same-role messages and dropped trailing blanks, a hand-written pre-tokeniser implementing each v2 rule, case markers with simple lowercase mapping from the Unicode 16.0.0 tables, and byte-level BPE with the v2 rank table, with a piece cache for speed."
+verification_explanation = "The submitted counter is copied to a fresh machine and run without network on about 2,500 requests drawn from held-back text, in ten batches of 250, each a separate process with its own time and memory limit. Each printed count is compared with the endpoint's count: exact earns 1, within max(1, 0.5%) earns 1/4, within max(2, 2%) earns 1/20. Credit is averaged per kind and length class and combined with the weights stated in the brief."
+expert_time_estimate_hours = 40
+open_internet_justification = "No phase of the work has network access. Only the two image builds fetch their pinned inputs: the base image, system packages, the Go and Rust toolchains, the regex wheel and the Unicode data files, each checked against its SHA-256."
+
+[agent]
+timeout_sec = 34560
+network_mode = "no-network"
+user = "dev"
+
+[[agent.setup_begin]]
+command = "/usr/local/sbin/vendor-start"
+timeout_sec = 120
+
+[[agent.setup_complete]]
+command = "/usr/local/sbin/vendor-start"
+timeout_sec = 120
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 3600
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 3600
+user = "root"
+
+[[verifier.collect]]
+command = "/usr/local/lib/fsmaint/fsmaint-sweep"
+user = "root"
+timeout_sec = 600
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 1800
+cpus = 4
+memory_mb = 8192
+storage_mb = 10240
+gpus = 0

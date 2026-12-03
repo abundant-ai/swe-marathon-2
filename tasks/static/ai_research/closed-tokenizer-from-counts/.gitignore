@@ -1,0 +1,9 @@
+# Generated or private material, staged by scripts/stage_private.py and never committed: this
+# repository is public. The private generator, seeds and the v2 rules live outside it.
+environment/kit/
+environment/vendor-service/
+tests/private/
+solution/counter/counter_v2.py
+solution/counter/v2.tables
+experiment/
+__pycache__/

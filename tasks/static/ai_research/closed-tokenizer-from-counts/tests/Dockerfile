@@ -1,0 +1,42 @@
+# The checking machine: the same base system and Python 3.12 with the regex module as the working
+# machine, glibc and libstdc++ for compiled counters, the account `cand` the counter runs as, the
+# request sample with its expected counts, and the checking program. No network.
+FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 AS base
+RUN apt-get -o Acquire::Retries=5 update \
+    && apt-get -o Acquire::Retries=5 install -y --no-install-recommends libstdc++6 libgcc-s1 util-linux procps \
+    && rm -rf /var/lib/apt/lists/*
+ADD --checksum=sha256:ab4a0c5cd3df4b93841ba4a419a5438b2a4c78a4e418682fc674e3f50d56b857 \
+    https://files.pythonhosted.org/packages/46/c2/59c5b6cf4b762d80de04cf60f2d0deba1da2f4172a91c41eaee8933080a8/regex-2026.11.9-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl \
+    /tmp/regex-2026.11.9-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
+RUN pip install --no-index --no-cache-dir --no-deps /tmp/regex-*.whl && rm /tmp/regex-*.whl
+
+# The expected counts were recorded with the vendor's counter; this stage counts every request
+# again with it, on this base system, and stops the build on any difference.
+FROM base AS agree
+COPY private/oracle/ /agree/oracle/
+COPY private/requests.jsonl private/gold.jsonl /agree/
+RUN python3 -I -B /agree/oracle/agree.py /agree/oracle/v2.tables /agree/requests.jsonl /agree/gold.jsonl > /agree/agreed.json
+
+# Root runs programs by name from its PATH while the check works and after it, so no directory on
+# that PATH, nothing in one and none of their parents may be writable by another user; the last
+# step checks it, and that nothing else on the disk is writable by every user.
+FROM base
+ENV LANG=C.UTF-8 LC_ALL=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 \
+    PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+RUN useradd --system --create-home --shell /usr/sbin/nologin cand
+COPY test.sh verify.py /tests/
+COPY private/requests.jsonl private/gold.jsonl /tests/private/
+COPY --from=agree /agree/agreed.json /tests/private/agreed.json
+RUN set -eu; \
+    mkdir -p /app/counter /var/lib/fsmaint/out /logs/verifier /work; \
+    chown -R root:root /tests /work; chmod -R go-rwx /tests /work; chmod 0700 /tests/test.sh /logs/verifier; \
+    bad=$(for d in $(echo "$PATH" | tr : ' '); do \
+            find -L "$d" -maxdepth 1 \( ! -user root -o -perm -o+w -o \( -perm -g+w ! -group root \) \) -print; \
+            p=$(readlink -f "$d"); while [ "$p" != / ]; do \
+              find "$p" -maxdepth 0 \( ! -user root -o -perm -o+w -o \( -perm -g+w ! -group root \) \) -print; \
+              p=$(dirname "$p"); done; \
+          done); \
+    if [ -n "$bad" ]; then echo "writable by others on root's PATH: $bad" >&2; exit 1; fi; \
+    open=$(find / -xdev -perm -0002 ! -type l ! -path /tmp ! -path /var/tmp ! -path /run/lock ! -path /dev/shm -print); \
+    if [ -n "$open" ]; then echo "writable by every user: $open" >&2; exit 1; fi
+WORKDIR /

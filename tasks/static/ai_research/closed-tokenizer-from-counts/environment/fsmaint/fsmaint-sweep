@@ -1,0 +1,164 @@
+#!/usr/local/bin/python3 -I
+"""Prepare /app/counter to be copied, as root, once the user's work has ended.
+
+1. Stop every process of the user `dev` and end it, so nothing changes the tree while it is read.
+2. Walk the tree without following links. A link to a regular file inside the tree becomes a copy
+   of that file; any other link, and every pipe, socket or device, is removed, as is any entry
+   whose name is not UTF-8. A tree over 300 MB, 100,000 entries or 64 levels is refused and
+   emptied.
+3. Write the manifest of what is to be copied: every directory, and every file with its size,
+   permission bits and SHA-256, to /var/lib/fsmaint/out/manifest.json.
+"""
+
+import hashlib
+import json
+import os
+import shutil
+import stat
+import subprocess
+import time
+
+TREE = "/app/counter"
+OUT = "/var/lib/fsmaint/out"
+ASIDE = "/var/lib/fsmaint/aside"
+USER = "dev"
+LIMIT_BYTES = 300 * 1000 * 1000
+LIMIT_ENTRIES = 100_000
+LIMIT_DEPTH = 64
+
+
+def stop_user():
+    for _ in range(50):
+        subprocess.run(
+            ["/usr/bin/pkill", "-KILL", "-u", USER],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        left = subprocess.run(
+            ["/usr/bin/pgrep", "-u", USER],
+            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        ).stdout.split()
+        if not left:
+            return 0
+        time.sleep(0.1)
+    return len(left)
+
+
+def inside(path):
+    tree = os.path.realpath(TREE).encode()
+    real = os.path.realpath(path)
+    return real == tree or real.startswith(tree + b"/")
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb", buffering=0) as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def remove(path):
+    st = os.lstat(path)
+    if stat.S_ISDIR(st.st_mode):
+        shutil.rmtree(path)
+    else:
+        os.unlink(path)
+
+
+def write(record):
+    os.makedirs(OUT, mode=0o700, exist_ok=True)
+    tmp = os.path.join(OUT, "manifest.json.tmp")
+    with open(tmp, "w") as f:
+        json.dump(record, f, separators=(",", ":"))
+    os.replace(tmp, os.path.join(OUT, "manifest.json"))
+
+
+def refuse(record, reason):
+    record.update(refused=reason, files=[], dirs=[])
+    if os.path.isdir(TREE) and not os.path.islink(TREE):
+        os.makedirs(ASIDE, mode=0o700, exist_ok=True)
+        os.replace(TREE, os.path.join(ASIDE, f"counter-{time.time_ns()}"))
+    os.makedirs(TREE, exist_ok=True)
+    write(record)
+
+
+def main():
+    record = {"refused": None, "processes_left": stop_user(), "changes": []}
+    if os.path.islink(TREE) or (os.path.lexists(TREE) and not os.path.isdir(TREE)):
+        os.unlink(TREE)
+    os.makedirs(TREE, exist_ok=True)
+    os.chown(TREE, 0, 0)
+    os.chmod(TREE, 0o755)
+    files, dirs = [], []
+    total = entries = 0
+    for root, subdirs, names in os.walk(TREE.encode(), topdown=True, followlinks=False):
+        rel_root = os.path.relpath(root, TREE.encode())
+        depth = 0 if rel_root == b"." else rel_root.count(b"/") + 1
+        if depth > LIMIT_DEPTH:
+            return refuse(record, f"deeper than {LIMIT_DEPTH} levels")
+        for name in list(subdirs) + names:
+            path = os.path.join(root, name)
+            rel = os.path.relpath(path, TREE.encode())
+            try:
+                rel.decode("utf-8")
+            except UnicodeDecodeError:
+                remove(path)
+                record["changes"].append([repr(rel), "removed: name is not UTF-8"])
+                if name in subdirs:
+                    subdirs.remove(name)
+                continue
+            st = os.lstat(path)
+            if stat.S_ISLNK(st.st_mode):
+                target_ok = inside(path) and os.path.isfile(path)
+                data = None
+                if target_ok:
+                    with open(path, "rb") as f:
+                        data = f.read(LIMIT_BYTES + 1)
+                    mode = stat.S_IMODE(os.stat(path).st_mode)
+                os.unlink(path)
+                if data is not None and len(data) <= LIMIT_BYTES:
+                    with open(path, "wb") as f:
+                        f.write(data)
+                    os.chmod(path, mode & 0o755)
+                    record["changes"].append(
+                        [rel.decode(), "link replaced by a copy of its file"]
+                    )
+                    st = os.lstat(path)
+                else:
+                    record["changes"].append([rel.decode(), "link removed"])
+                    if name in subdirs:
+                        subdirs.remove(name)
+                    continue
+            if stat.S_ISDIR(st.st_mode):
+                dirs.append(rel.decode())
+            elif stat.S_ISREG(st.st_mode):
+                total += st.st_size
+                files.append(
+                    [rel.decode(), stat.S_IMODE(st.st_mode) & 0o755, st.st_size]
+                )
+            else:
+                os.unlink(path)
+                record["changes"].append(
+                    [rel.decode(), "removed: not a file or directory"]
+                )
+                continue
+            entries += 1
+            if entries > LIMIT_ENTRIES:
+                return refuse(record, f"more than {LIMIT_ENTRIES} entries")
+            if total > LIMIT_BYTES:
+                return refuse(record, f"more than {LIMIT_BYTES} bytes")
+    record["dirs"] = sorted(dirs)
+    record["files"] = [
+        [p, mode, size, sha256(os.path.join(TREE, p))]
+        for p, mode, size in sorted(files)
+    ]
+    record["changes"] = record["changes"][:1000]
+    write(record)
+
+
+if __name__ == "__main__":
+    main()

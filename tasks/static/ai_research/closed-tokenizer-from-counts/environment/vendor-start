@@ -1,0 +1,22 @@
+#!/bin/sh
+# Runs as root before the work begins, and again just before it starts. It makes sure the vendor's
+# v2 count service is running under the vendor's own account, watched by a root supervisor that
+# restarts it, and waits until it answers on 127.0.0.1:8471. Running it again changes nothing.
+umask 077
+if [ ! -d /opt/vendor/state ]; then
+    /usr/bin/install -d -o vendor -g vendor -m 0700 /opt/vendor/state
+fi
+if [ ! -s /run/vendor-supervise.pid ] || ! /bin/kill -0 "$(/bin/cat /run/vendor-supervise.pid)" 2>/dev/null; then
+    /usr/bin/setsid /usr/local/sbin/vendor-supervise > /dev/null 2>&1 < /dev/null &
+    echo $! > /run/vendor-supervise.pid
+fi
+i=0
+while [ "$i" -lt 150 ]; do
+    if /usr/local/bin/python3 -I -c 'import socket; socket.create_connection(("127.0.0.1", 8471), 1).close()' 2>/dev/null; then
+        exit 0
+    fi
+    /bin/sleep 0.2
+    i=$((i + 1))
+done
+echo "the count service did not start" >&2
+exit 1
