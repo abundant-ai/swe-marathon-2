@@ -1,0 +1,52 @@
+schema_version = "1.4"
+artifacts = ["/app/fieldline", "/var/lib/fsmaint/out"]
+
+[task]
+name = "abundant/swe-m2_software-engineering_powersync-sync-service-rebuild"
+description = "Write, clean-room, a replacement for PowerSync Service 1.29.1 (Sync Streams, edition 3, Postgres source) that installed offline-first apps and config tooling keep using unchanged, from its documentation and a metered lab that runs the original."
+authors = [{ name = "Neel Harsola", email = "work.neelharsola@gmail.com" }]
+
+[metadata]
+reward_type = "continuous"
+open_internet_justification = "No phase of the task has network access: the set-up, the work, and the runs of the delivered service have none. Only the two image builds fetch their pinned inputs: Debian packages, three images by digest (Postgres 17.11, Node.js 22.23.4 and PowerSync Service 1.29.1), hash-locked Python wheels and lockfile-pinned npm packages."
+
+[agent]
+timeout_sec = 34560
+network_mode = "no-network"
+user = "dev"
+
+[[agent.setup_begin]]
+command = "/usr/local/sbin/start-lab"
+timeout_sec = 300
+
+[[agent.setup_complete]]
+command = "/usr/local/sbin/start-lab"
+timeout_sec = 300
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 3600
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 9000
+user = "root"
+
+[[verifier.collect]]
+command = "/usr/local/sbin/fsmaint-sweep"
+user = "root"
+timeout_sec = 600
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 5400
+cpus = 8
+memory_mb = 16384
+storage_mb = 30720
+gpus = 0

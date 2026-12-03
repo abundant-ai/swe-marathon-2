@@ -1,0 +1,9 @@
+config:
+  edition: 3
+
+streams:
+  my_depot_stock:
+    auto_subscribe: true
+    query: |
+      SELECT * FROM depot_stock
+      WHERE depot_id IN (SELECT * FROM depots WHERE city = auth.parameter('city'))

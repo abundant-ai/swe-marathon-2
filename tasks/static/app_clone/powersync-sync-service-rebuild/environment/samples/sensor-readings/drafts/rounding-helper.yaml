@@ -1,0 +1,7 @@
+config:
+  edition: 3
+
+streams:
+  station_readings:
+    auto_subscribe: true
+    query: SELECT id, round_to(flow, 2) AS flow FROM readings

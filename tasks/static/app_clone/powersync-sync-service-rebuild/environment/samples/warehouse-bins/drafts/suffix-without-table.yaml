@@ -1,0 +1,6 @@
+config:
+  edition: 3
+
+streams:
+  bins_by_year:
+    query: SELECT *, table_suffix() AS year FROM "bins_%" AS bins

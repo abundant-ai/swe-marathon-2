@@ -1,0 +1,7 @@
+config:
+  edition: 3
+
+streams:
+  vessel_containers:
+    auto_subscribe: true
+    query: SELECT * FROM containers WHERE vessel_id = auth.parameter('vessels')

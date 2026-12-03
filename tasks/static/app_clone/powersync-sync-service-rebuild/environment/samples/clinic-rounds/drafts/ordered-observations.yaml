@@ -1,0 +1,10 @@
+config:
+  edition: 3
+
+streams:
+  ward_observations:
+    auto_subscribe: true
+    query: >-
+      SELECT * FROM observations
+      WHERE ward_id IN (SELECT ward_id FROM ward_staff WHERE clinician_id = auth.user_id())
+      ORDER BY taken_at DESC

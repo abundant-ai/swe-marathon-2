@@ -1,0 +1,7 @@
+# Private material for this task. None of it is committed: the cases and their expected results
+# are generated from private seeds outside this repository and staged into tests/private/ at
+# packaging time; experiment/ holds local runs and bundles.
+tests/private/
+experiment/
+**/__pycache__/
+.ruff_cache/

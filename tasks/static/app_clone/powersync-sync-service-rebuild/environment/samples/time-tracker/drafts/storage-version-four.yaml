@@ -1,0 +1,8 @@
+config:
+  edition: 3
+  storage_version: 4
+
+streams:
+  my_projects:
+    auto_subscribe: true
+    query: SELECT * FROM projects WHERE id IN (SELECT project_id FROM project_members WHERE person = auth.user_id())

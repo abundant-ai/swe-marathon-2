@@ -1,0 +1,8 @@
+config:
+  edition: 3
+
+streams:
+  my_book:
+    auto_subscribe: true
+   queries:
+      - SELECT * FROM deals WHERE owner = auth.user_id()

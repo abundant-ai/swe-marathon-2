@@ -1,0 +1,7 @@
+config:
+  edition: 3
+
+streams:
+  vessel_manifests:
+    auto_subscribe: true
+    query: SELECT id, manifest_no, voyage FROM manifests WHERE vessel_id IN (SELECT value FROM json_each(auth.parameter('vessels')))

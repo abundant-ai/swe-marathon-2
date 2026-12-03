@@ -1,0 +1,8 @@
+config:
+  edition: 3
+  timestamp_max_precision: minutes
+
+streams:
+  fortnight:
+    auto_subscribe: true
+    query: SELECT * FROM time_entries WHERE person = auth.user_id()

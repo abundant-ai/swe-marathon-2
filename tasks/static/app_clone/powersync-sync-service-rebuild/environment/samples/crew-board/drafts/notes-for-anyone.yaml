@@ -1,0 +1,6 @@
+config:
+  edition: 3
+
+streams:
+  job_notes:
+    query: SELECT * FROM job_notes WHERE job_id = subscription.parameter('job_id')

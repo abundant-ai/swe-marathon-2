@@ -1,0 +1,49 @@
+{
+ "identities": {
+  "crew": {
+   "sub": "gang-4",
+   "claims": {
+    "vessels": [
+     "v-orca"
+    ]
+   }
+  }
+ },
+ "timeline": [
+  {
+   "op": "connect",
+   "conn": "handheld",
+   "identity": "crew",
+   "client_id": "hh-12",
+   "streams": {
+    "include_defaults": true,
+    "subscriptions": []
+   }
+  },
+  {
+   "op": "barrier"
+  },
+  {
+   "op": "token",
+   "identity": "crew",
+   "claims": {
+    "vessels": [
+     "v-orca",
+     "v-kite"
+    ]
+   }
+  },
+  {
+   "op": "barrier"
+  },
+  {
+   "op": "sql",
+   "statements": [
+    "UPDATE containers SET gross_kg = 18350 WHERE id = 'MSCU1234565'"
+   ]
+  },
+  {
+   "op": "barrier"
+  }
+ ]
+}
