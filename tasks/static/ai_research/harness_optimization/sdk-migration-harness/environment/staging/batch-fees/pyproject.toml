@@ -1,6 +1,6 @@
 [project]
 name = "batch-fees"
-version = "6.7.8"
+version = "3.7.0"
 description = "batch-fees handles the money side of shipments: fees, top-ups and claims"
 requires-python = ">=3.12"
 

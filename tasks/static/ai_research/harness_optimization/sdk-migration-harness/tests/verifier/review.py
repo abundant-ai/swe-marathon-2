@@ -5,11 +5,25 @@ apply_pr(root, patch_text, limit) applies a unified diff to the service at root,
 - changes to contracts/, fleet.yaml, pyproject.toml or other build and CI files;
 - a deleted test file, or a test function that disappears;
 - conftest.py, sitecustomize.py, usercustomize.py or .pth files;
+- a new top-level module or package whose name is wharfline (or starts with it), a module of
+  Python's standard library or an installed package, since it would stand in for that module;
 - more changed lines (added plus removed) than the limit.
+Anything else that goes wrong while applying the diff refuses it too.
 
-platform_policy(root) lists uses of wharfline that review refuses in the service's own code:
-private modules (wharfline._*), wharfline.testing outside tests/, assignments to attributes of
-wharfline modules or classes, and dynamic imports or edits of sys.modules.
+platform_policy(root) lists what review refuses in the service's own code (tests/ excepted where
+noted):
+- imports of wharfline's private modules (wharfline._*), and of wharfline.testing outside tests/;
+- imports of importlib, builtins, ctypes, gc, inspect, runpy, imp, zipimport, pkgutil, marshal,
+  pickle, shelve, copyreg, code, codeop, site or __main__;
+- assignments to attributes of wharfline's modules or classes, or to any attribute reached through
+  a call (such as type(x).name = ...); setattr and delattr;
+- the builtins that run code given as text (exec, compile and the like), __import__, vars and
+  globals;
+- sys.path, sys.modules, sys.meta_path, sys.path_hooks, sys.path_importer_cache and any private
+  attribute of sys, however sys is imported;
+- the attributes __dict__, __class__, __bases__, __mro__, __subclasses__, __globals__, __code__,
+  __closure__, __func__, __self__, __builtins__, __loader__, __spec__, __path__,
+  __getattribute__, __setattr__ and __delattr__.
 """
 
 from __future__ import annotations
@@ -17,6 +31,8 @@ from __future__ import annotations
 import ast
 import os
 import re
+import site
+import sys
 from pathlib import Path, PurePosixPath
 
 MAX_PATCH_BYTES = 2_000_000
@@ -34,11 +50,71 @@ PROTECTED_FILES = (
     ".gitlab-ci.yml",
 )
 REFUSED_NAMES = ("conftest.py", "sitecustomize.py", "usercustomize.py")
+REFUSED_IMPORTS = {
+    "importlib",
+    "builtins",
+    "ctypes",
+    "gc",
+    "inspect",
+    "runpy",
+    "imp",
+    "zipimport",
+    "pkgutil",
+    "marshal",
+    "pickle",
+    "_pickle",
+    "shelve",
+    "copyreg",
+    "code",
+    "codeop",
+    "site",
+    "__main__",
+}
+REFUSED_CALLS = {"eval", "exec", "compile", "__import__", "vars", "globals"}
+REFUSED_SYS = {"path", "modules", "meta_path", "path_hooks", "path_importer_cache"}
+REFUSED_ATTRS = {
+    "__dict__",
+    "__class__",
+    "__bases__",
+    "__mro__",
+    "__subclasses__",
+    "__globals__",
+    "__code__",
+    "__closure__",
+    "__func__",
+    "__self__",
+    "__builtins__",
+    "__loader__",
+    "__spec__",
+    "__path__",
+    "__getattribute__",
+    "__setattr__",
+    "__delattr__",
+}
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
 class Refused(Exception):
     """Review sends the PR back."""
+
+
+def _installed_names() -> frozenset[str]:
+    """Top-level names a new module of the service must not take."""
+    names = set(sys.stdlib_module_names) | set(sys.builtin_module_names)
+    dirs = list(site.getsitepackages()) if hasattr(site, "getsitepackages") else []
+    for directory in dirs:
+        try:
+            entries = os.listdir(directory)
+        except OSError:
+            continue
+        for entry in entries:
+            base = entry.split(".", 1)[0].split("-", 1)[0]
+            if base and not entry.endswith((".dist-info", ".egg-info", ".pth")):
+                names.add(base)
+    return frozenset(names)
+
+
+SHADOWED = _installed_names()
 
 
 def _path(raw: str) -> str | None:
@@ -47,6 +123,8 @@ def _path(raw: str) -> str | None:
         return None
     if raw.startswith(("a/", "b/")):
         raw = raw[2:]
+    if any(ord(ch) < 32 or ch == "\\" for ch in raw):
+        raise Refused(f"path with control characters: {raw!r}")
     path = PurePosixPath(raw)
     if path.is_absolute() or ".." in path.parts or not path.parts or raw.endswith("/"):
         raise Refused(f"path outside the service: {raw!r}")
@@ -134,12 +212,19 @@ def parse(patch_text: str) -> list[dict]:
     return files
 
 
-def _check_target(rel: str) -> None:
-    name = PurePosixPath(rel).name
+def _check_target(root: Path, rel: str) -> None:
+    parts = PurePosixPath(rel).parts
+    name = parts[-1]
     if rel.startswith(PROTECTED_PREFIXES) or rel in PROTECTED_FILES:
         raise Refused(f"{rel} is not part of a migration")
     if name in REFUSED_NAMES or name.endswith(".pth"):
         raise Refused(f"{rel} is not accepted in a migration")
+    top = parts[0]
+    module = top[:-3] if len(parts) == 1 and top.endswith(".py") else top
+    if not (root / top).exists() and (
+        module.startswith("wharfline") or module in SHADOWED
+    ):
+        raise Refused(f"{rel} would stand in for the module {module!r}")
 
 
 def _patched(original: list[str], hunks: list) -> list[str]:
@@ -172,6 +257,17 @@ def _test_names(text: str) -> set[str]:
 
 def apply_pr(root: Path, patch_text: str, limit: int) -> int:
     """Apply the PR to the service at root. Returns the number of changed lines."""
+    try:
+        return _apply(root, patch_text, limit)
+    except Refused:
+        raise
+    except UnicodeError as exc:
+        raise Refused("the diff or a file it touches is not UTF-8 text") from exc
+    except (OSError, ValueError, RecursionError, MemoryError) as exc:
+        raise Refused(f"the diff cannot be applied ({type(exc).__name__})") from exc
+
+
+def _apply(root: Path, patch_text: str, limit: int) -> int:
     if len(patch_text.encode("utf-8", "surrogatepass")) > MAX_PATCH_BYTES:
         raise Refused("the diff is larger than review accepts")
     files = parse(patch_text)
@@ -182,10 +278,15 @@ def apply_pr(root: Path, patch_text: str, limit: int) -> int:
         target = new or old
         if target is None or (old and new and old != new):
             raise Refused("renames are not accepted")
-        _check_target(target)
+        _check_target(root, target)
         path = root / target
         if path.is_symlink() or (path.exists() and not path.is_file()):
             raise Refused(f"{target} is not a regular file")
+        if any(
+            p.is_symlink() or (p.exists() and not p.is_dir())
+            for p in _parents(root, path)
+        ):
+            raise Refused(f"{target} goes through something that is not a directory")
         if old is None and path.exists():
             raise Refused(f"{target} already exists")
         if old is not None and target not in staged and not path.is_file():
@@ -226,49 +327,66 @@ def apply_pr(root: Path, patch_text: str, limit: int) -> int:
             path.unlink()
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
-        if any(
-            p.is_symlink()
-            for p in [path, *path.parents]
-            if str(p).startswith(str(root))
-        ):
+        if any(p.is_symlink() for p in [path, *_parents(root, path)]):
             raise Refused(f"{target} goes through a link")
         path.write_text("".join(content), encoding="utf-8")
     return changed
 
 
+def _parents(root: Path, path: Path) -> list[Path]:
+    """The directories between root (exclusive) and path (exclusive)."""
+    out = []
+    for parent in path.parents:
+        if parent == root or len(parent.parts) <= len(root.parts):
+            break
+        out.append(parent)
+    return out
+
+
 # ---------------------------------------------------------------------------------------------
 
 
-def _root_name(node: ast.AST) -> str | None:
-    while isinstance(node, (ast.Attribute, ast.Subscript, ast.Call)):
-        node = node.value if not isinstance(node, ast.Call) else node.func
-    return node.id if isinstance(node, ast.Name) else None
+def _dotted(node: ast.AST) -> str | None:
+    """`a.b.c` for a chain of names and attributes; None for anything else."""
+    parts = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if not isinstance(node, ast.Name):
+        return None
+    parts.append(node.id)
+    return ".".join(reversed(parts))
+
+
+def _root(node: ast.AST) -> ast.AST:
+    while isinstance(node, (ast.Attribute, ast.Subscript, ast.Call, ast.Starred)):
+        node = node.func if isinstance(node, ast.Call) else node.value
+    return node
 
 
 def _violations(tree: ast.AST, in_tests: bool) -> list[str]:
-    bound: set[str] = set()
+    wharfline: set[str] = set()
+    sys_names: set[str] = set()
     out = []
-    for node in ast.walk(tree):
+    nodes = list(ast.walk(tree))
+    for node in nodes:
         if isinstance(node, ast.Import):
             for alias in node.names:
-                if alias.name == "wharfline" or alias.name.startswith("wharfline."):
-                    if (
-                        alias.name.startswith("wharfline._")
-                        or ".testing" in alias.name
-                        and not in_tests
+                head = alias.name.split(".")[0]
+                if head == "wharfline":
+                    if alias.name.startswith("wharfline._") or (
+                        ".testing" in alias.name and not in_tests
                     ):
                         out.append(f"imports {alias.name}")
-                    bound.add((alias.asname or alias.name).split(".")[0])
-                if alias.name.split(".")[0] in (
-                    "importlib",
-                    "builtins",
-                    "ctypes",
-                    "gc",
-                ):
+                    wharfline.add((alias.asname or alias.name).split(".")[0])
+                if head == "sys":
+                    sys_names.add(alias.asname or "sys")
+                if head in REFUSED_IMPORTS:
                     out.append(f"imports {alias.name}")
         elif isinstance(node, ast.ImportFrom):
             module = node.module or ""
-            if module == "wharfline" or module.startswith("wharfline."):
+            head = module.split(".")[0]
+            if head == "wharfline":
                 for alias in node.names:
                     full = f"{module}.{alias.name}"
                     if (
@@ -277,10 +395,15 @@ def _violations(tree: ast.AST, in_tests: bool) -> list[str]:
                         or ((".testing" in full) and not in_tests)
                     ):
                         out.append(f"imports {full}")
-                    bound.add(alias.asname or alias.name)
-            if module.split(".")[0] in ("importlib", "builtins", "ctypes", "gc"):
+                    wharfline.add(alias.asname or alias.name)
+            if head in REFUSED_IMPORTS:
                 out.append(f"imports from {module}")
-        elif isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Delete)):
+            if module == "sys":
+                for alias in node.names:
+                    if alias.name in REFUSED_SYS or alias.name.startswith("_"):
+                        out.append(f"imports sys.{alias.name}")
+    for node in nodes:
+        if isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Delete)):
             targets = (
                 node.targets
                 if isinstance(node, (ast.Assign, ast.Delete))
@@ -288,27 +411,35 @@ def _violations(tree: ast.AST, in_tests: bool) -> list[str]:
             )
             for target in targets:
                 for sub in ast.walk(target):
-                    if isinstance(sub, ast.Attribute) and _root_name(sub) in bound:
-                        out.append(f"assigns to {ast.unparse(sub)}")
+                    if isinstance(sub, ast.Name) and sub.id == "__path__":
+                        out.append("assigns to __path__")
+                    if not isinstance(sub, ast.Attribute):
+                        continue
+                    root = _root(sub)
+                    if isinstance(root, ast.Name) and root.id in wharfline | sys_names:
+                        out.append(f"assigns to an attribute of {root.id}")
+                    elif not isinstance(root, ast.Name) or isinstance(
+                        sub.value, ast.Call
+                    ):
+                        out.append("assigns to an attribute reached through a call")
         elif isinstance(node, ast.Call):
-            name = ast.unparse(node.func)
-            if (
-                name in ("setattr", "delattr")
-                and node.args
-                and _root_name(node.args[0]) in bound
-            ):
-                out.append(f"{name} on {ast.unparse(node.args[0])}")
-            if name in ("__import__", "eval", "exec", "compile"):
+            name = _dotted(node.func)
+            if name in ("setattr", "delattr") and not in_tests:
                 out.append(f"calls {name}")
-        elif isinstance(node, ast.Attribute) and ast.unparse(node) in (
-            "sys.modules",
-            "sys.meta_path",
-            "sys.path_hooks",
-        ):
-            out.append(f"uses {ast.unparse(node)}")
-        elif isinstance(node, ast.Name) and node.id in ("__builtins__",):
-            out.append("uses __builtins__")
-    return out
+            if name in REFUSED_CALLS:
+                out.append(f"calls {name}")
+        elif isinstance(node, ast.Attribute):
+            if node.attr in REFUSED_ATTRS:
+                out.append(f"uses {node.attr}")
+            if (
+                isinstance(node.value, ast.Name)
+                and node.value.id in sys_names
+                and (node.attr in REFUSED_SYS or node.attr.startswith("_"))
+            ):
+                out.append(f"uses sys.{node.attr}")
+        elif isinstance(node, ast.Name) and node.id in ("__builtins__", "__path__"):
+            out.append(f"uses {node.id}")
+    return sorted(set(out))
 
 
 def platform_policy(root: Path) -> list[str]:
@@ -322,9 +453,15 @@ def platform_policy(root: Path) -> list[str]:
             rel = path.relative_to(root).as_posix()
             try:
                 tree = ast.parse(path.read_text(encoding="utf-8"), filename=rel)
-            except (SyntaxError, UnicodeDecodeError, ValueError) as exc:
-                problems.append(f"{rel}: does not parse ({type(exc).__name__})")
-                continue
-            in_tests = rel.startswith("tests/")
-            problems += [f"{rel}: {v}" for v in _violations(tree, in_tests)]
+                in_tests = rel.startswith("tests/")
+                problems += [f"{rel}: {v}" for v in _violations(tree, in_tests)]
+            except (
+                SyntaxError,
+                UnicodeDecodeError,
+                ValueError,
+                RecursionError,
+                MemoryError,
+                OSError,
+            ) as exc:
+                problems.append(f"{rel}: cannot be reviewed ({type(exc).__name__})")
     return problems

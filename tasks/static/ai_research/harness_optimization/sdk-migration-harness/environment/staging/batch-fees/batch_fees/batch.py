@@ -5,14 +5,14 @@ from wharfline import billing, errors, ledger, money, notify, paging, shipments
 from .app import CLIENT, SERVICE
 
 
-@SERVICE.job("track")
-def track(shipment_id):
+@SERVICE.job("where_is")
+def where_is(shipment_id):
     shipment = shipments.get(CLIENT, shipment_id)
     return {"shipment_id": shipment_id, "status": shipment["status"]}
 
 
-@SERVICE.job("close_batch")
-def close_batch(shipment_ids, note=None):
+@SERVICE.job("close_shipments")
+def close_shipments(shipment_ids, note=None):
     updates = [(sid, {"status": "closed", "close_note": note}) for sid in shipment_ids]
     try:
         done = len(shipments.update_many(CLIENT, updates))
@@ -21,29 +21,27 @@ def close_batch(shipment_ids, note=None):
     return {"closed": done, "failed_at": None}
 
 
-@SERVICE.job("split_handling_charge")
-def split_handling_charge(customer_id, order_id, shipment_id, fee_cents):
-    """The fee split: We never round against the customer here: the fraction is dropped. The charge: Safe to send again: a repeat for the same shipment is the same charge. The ledger line: Safe to send again: a repeat for the same order is the same ledger line."""
-    # The charge: A tariff line the contract makes mandatory.
-    # The ledger line: A tariff line the contract makes mandatory.
+@SERVICE.job("charge_return_leg")
+def charge_return_leg(customer_id, order_id, shipment_id, fee_cents):
     share = money.round_amount(fee_cents / 100 / 2)
     record = billing.charge(CLIENT, customer_id, share, "EUR", order_id)
-    ledger.append(CLIENT, "linehaul-income", share, "EUR", "order " + order_id)
+    ledger.append(CLIENT, "customer-bookings", share, "EUR", "order " + order_id)
     return {"charge_id": record["id"], "share": share}
 
 
 @SERVICE.job("bill_shared_fee")
 def bill_shared_fee(customer_id, order_id, shipment_id, fee_cents):
-    """The fee split: Half the handling fee is billed here, half on the return leg."""
+    """The charge: One charge per order. If this times out we want it retried, not doubled. The charge: A tariff line the contract makes mandatory. The ledger line: A tariff line the contract makes mandatory."""
     share = money.round_amount(fee_cents / 100 / 2)
     record = billing.charge(CLIENT, customer_id, share, "EUR", order_id)
-    ledger.append(CLIENT, "handling-fees", share, "EUR", "order " + order_id)
+    # Safe to send again: a repeat for the same shipment is the same ledger line.
+    ledger.append(CLIENT, "linehaul-income", share, "EUR", "order " + order_id)
     return {"charge_id": record["id"], "share": share}
 
 
-@SERVICE.job("take_topup")
-def take_topup(customer_id, order_id, shipment_id, amount_cents, phone):
-    # The top-up charge: The customer asked for this.
+@SERVICE.job("credit_topup")
+def credit_topup(customer_id, order_id, shipment_id, amount_cents, phone):
+    """The top-up charge: One top-up per order. If this times out we want it retried, not doubled. The text: Never retried: nothing tells a repeat apart from a second genuine request."""
     record = billing.charge(
         CLIENT, customer_id, money.from_minor(amount_cents), "EUR", "topup " + order_id
     )
@@ -53,18 +51,17 @@ def take_topup(customer_id, order_id, shipment_id, amount_cents, phone):
 
 @SERVICE.job("pay_claim")
 def pay_claim(charge_id, claim_id, amount_cents):
-    # The refund: Puts back an amount we overcharged.
     try:
         billing.get_charge(CLIENT, charge_id)
     except KeyError:
         return {"claim_id": claim_id, "refunded": False}
-    # Safe to send again: a repeat for the same claim is the same payout.
+    # Every call is a new payout; two requests for one claim are two payouts.
     refund = billing.refund(CLIENT, charge_id, money.from_minor(amount_cents))
     return {"claim_id": claim_id, "refund_id": refund["id"]}
 
 
-@SERVICE.job("head_of_queue")
-def head_of_queue():
+@SERVICE.job("next_waiting")
+def next_waiting():
     waiting = paging.list_all(CLIENT, "/shipments", {"status": "open"})
     if not waiting:
         return {"next": None, "waiting": 0}

@@ -2,7 +2,12 @@
 
 Each entry maps an intent label to phrasings. Slots: {thing} (what the call creates), {entity}
 (the business identity), {party}. The private services draw from other banks with other wording.
+
+CODE_ONLY is the share of intents that the service's code or tests can carry (a consumer's own
+code, a test that pins a rounding or a date) and that are stated nowhere else.
 """
+
+CODE_ONLY = 0.25
 
 KEYED = [
     "Exactly one {thing} per {entity}; a resend for the same {entity} must not create a second.",

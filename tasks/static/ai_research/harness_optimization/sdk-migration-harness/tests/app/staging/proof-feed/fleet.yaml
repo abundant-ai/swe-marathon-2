@@ -4,7 +4,7 @@ publishes:
   proof.status:
     - consumer: notify-hub
       sdk_major: {wave1: 2, wave2: 2, wave3: 3}
-    - consumer: finance-feed
+    - consumer: customer-portal
       sdk_major: {wave1: 2, wave2: 3, wave3: 3}
   proof.updates:
     - consumer: invoice-runner

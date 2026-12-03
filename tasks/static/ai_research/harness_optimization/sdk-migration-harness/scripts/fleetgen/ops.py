@@ -9,6 +9,7 @@ site's gold option; a mutant flips one site to a wrong option.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import ClassVar
 
 KAPPA = {"I": 1.5, "X": 1.0, "D": 1.0, "R": 1.0}
 DECISION_KINDS = {"I1", "I2", "I3", "I3t", "I7", "I8", "X"}
@@ -61,22 +62,31 @@ class Site:
 
 @dataclass
 class Ctx:
-    """How one service writes its code: style, client expression, call style."""
+    """How one service writes its code: style, client expression, call style.
+
+    `mode` is how the entry being rendered reaches the platform: "direct" (module.fn), "table"
+    (PLATFORM["module.fn"], a table in app.py) or "gateway" (gateway.module_fn, thin wrappers in
+    gateway.py)."""
 
     svc: str
     pkg: str
     style: str
     registry: set = field(default_factory=set)
+    gateway: set = field(default_factory=set)
     in_method: bool = False
+    mode: str = "direct"
 
     @property
     def client(self) -> str:
         return "self.client" if self.in_method else "CLIENT"
 
     def call(self, module: str, fn: str) -> str:
-        if self.style == "F8":
+        if self.mode == "table":
             self.registry.add((module, fn))
             return f'PLATFORM["{module}.{fn}"]'
+        if self.mode == "gateway":
+            self.gateway.add((module, fn))
+            return f"gateway.{module}_{fn}"
         return f"{module}.{fn}"
 
     def key(self, entity: str, var: str) -> str:
@@ -131,6 +141,39 @@ class Op:
             for site in self.sites.values()
             if site.carrier == "notes" and site.phrase
         ]
+
+    WRITE_PATHS: ClassVar[dict[str, str]] = {}
+
+    def unkeyed_tests(self) -> list[dict]:
+        """For each creation whose having no key is stated only by a test: a test that the caller
+        sees the failure when the platform applies the write and then times out (a write without
+        a key is not retried)."""
+        out = []
+        for suffix, path in self.WRITE_PATHS.items():
+            site = self.sites.get(f"{self.name}.{suffix}")
+            if site is None or site.carrier != "test":
+                continue
+            out.append(
+                {
+                    "name": f"test_{self.name}_{suffix.replace('_key', '')}_timeout_reaches_caller",
+                    "data": self.test_data() if hasattr(self, "test_data") else {},
+                    "now": None,
+                    "faults": [
+                        {
+                            "match": f"POST {path}",
+                            "kind": "timeout_after_commit",
+                            "nth": 1,
+                        }
+                    ],
+                    "args": self.test_args(),
+                    "expect": None,
+                    "fails": True,
+                }
+            )
+        return out
+
+    def extra_tests(self) -> list[dict]:
+        return self.unkeyed_tests()
 
     def docstring(self) -> str | None:
         parts = [
@@ -275,12 +318,37 @@ class ChargeSplit(Op):
             "fee_cents": 1200,
         }
 
+    WRITE_PATHS: ClassVar[dict[str, str]] = {
+        "charge_key": "/billing/charges",
+        "book_key": "/ledger/entries",
+    }
+
+    def extra_tests(self) -> list[dict]:
+        """A test that pins the half-cent result when the rounding is stated only by a test."""
+        out = self.unkeyed_tests()
+        site = self.sites[f"{self.name}.round"]
+        if site.carrier == "test":
+            out.append(
+                {
+                    "name": f"test_{self.name}_odd_fee",
+                    "data": {},
+                    "now": None,
+                    "args": {**self.test_args(), "fee_cents": 1025},
+                    "expect": {"share": 5.13},
+                }
+            )
+        return out
+
 
 class Topup(Op):
     """A customer top-up and the text that confirms it: two creations whose keys differ."""
 
     uses2 = ("billing", "money", "notify")
     uses3 = ("billing", "Money", "AuditReason", "notify")
+    WRITE_PATHS: ClassVar[dict[str, str]] = {
+        "charge_key": "/billing/charges",
+        "sms_key": "/notify/sms",
+    }
 
     def args(self) -> str:
         return "customer_id, order_id, shipment_id, amount_cents, phone"
@@ -383,6 +451,7 @@ class RefundClaim(Op):
 
     uses2 = ("billing", "money")
     uses3 = ("billing", "errors", "Money", "AuditReason")
+    WRITE_PATHS: ClassVar[dict[str, str]] = {"key": "/billing/refunds"}
 
     def args(self) -> str:
         return "charge_id, claim_id, amount_cents"
@@ -625,7 +694,7 @@ class DepotDates(Op):
                     "parcel_id": strat.ident("pc"),
                 },
                 data={"depots": strat.depots()},
-                observe=["result", "calls"],
+                observe=["calls"],
                 condition="the depot code arrives in lower case",
             )
         )
@@ -638,6 +707,22 @@ class DepotDates(Op):
         return {
             "depots": [{"code": "AMS1", "tz": "Europe/Amsterdam", "cutoffHour": 18}]
         }
+
+    def extra_tests(self) -> list[dict]:
+        """A test that pins a date after the cut-off when that date is stated only by a test."""
+        out = []
+        for sid, field_name in zip(("first", "second"), self.params["fields"]):
+            if self.sites[f"{self.name}.{sid}"].carrier == "test":
+                out.append(
+                    {
+                        "name": f"test_{self.name}_{field_name}_late_booking",
+                        "data": self.test_data(),
+                        "now": "2026-03-07T19:30:00Z",
+                        "args": self.test_args(),
+                        "expect": {field_name: "2026-03-08"},
+                    }
+                )
+        return out
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1034,14 +1119,14 @@ class Consumer(Op):
         elif label == "unsafe":
             if ver == "2":
                 out.append(
-                    f'{ind}{ctx.call("ledger", "append")}({c}, "delivery-fees", '
+                    f'{ind}{ctx.call("ledger", "append")}({c}, "{self.params["account"]}", '
                     f'money.from_minor(event.data["feeCents"]), "EUR", "delivered " + '
                     f"shipment_id)"
                 )
             else:
                 out.append(f"{ind}{ctx.call('ledger', 'append')}(")
                 out.append(f"{ind}    {c},")
-                out.append(f'{ind}    account="delivery-fees",')
+                out.append(f'{ind}    account="{self.params["account"]}",')
                 out.append(
                     f'{ind}    amount=Money.from_minor(event.data["feeCents"], "EUR"),'
                 )
@@ -1168,6 +1253,336 @@ class LeaseSweep(Op):
         return {}
 
 
+# ---------------------------------------------------------------------------------------------
+# Shapes only some services have: a refund loop, a cancellation with two branches, one consumer
+# on two topics
+# ---------------------------------------------------------------------------------------------
+
+
+class RefundBatch(Op):
+    """Refund one charge for several claims in a loop: one creation per claim (key I1), one
+    reason (I7)."""
+
+    uses2 = ("billing", "money")
+    uses3 = ("billing", "Money", "AuditReason")
+    WRITE_PATHS: ClassVar[dict[str, str]] = {"key": "/billing/refunds"}
+
+    def args(self) -> str:
+        return "charge_id, claim_ids, amount_cents"
+
+    def body(self, ctx: Ctx, ver: str, choice: dict, ind: str) -> list[str]:
+        p = self.name
+        c = ctx.client
+        out = [f"{ind}refunds = []", f"{ind}for claim_id in claim_ids:"]
+        inner = ind + "    "
+        _comment(out, inner, self.site_phrase(f"{p}.key", "comment"))
+        if ver == "2":
+            out.append(
+                f"{inner}refund = {ctx.call('billing', 'refund')}({c}, charge_id, "
+                f"money.from_minor(amount_cents))"
+            )
+        else:
+            out.append(f"{inner}refund = {ctx.call('billing', 'refund')}(")
+            out.append(f"{inner}    {c},")
+            out.append(f"{inner}    charge_id=charge_id,")
+            out.append(f'{inner}    amount=Money.from_minor(amount_cents, "EUR"),')
+            out.append(
+                f"{inner}    reason=AuditReason.{self.opt(choice, f'{p}.reason')},"
+            )
+            key = self.opt(choice, f"{p}.key")
+            if key != "none":
+                out.append(f"{inner}    idempotency_key={ctx.key(key, key + '_id')},")
+            out.append(f"{inner})")
+        out.append(f'{inner}refunds.append(refund["id"])')
+        out.append(f'{ind}return {{"charge_id": charge_id, "refunds": refunds}}')
+        return out
+
+    def scenarios(self, entry, strat) -> list[dict]:
+        p = self.name
+        charge = {
+            "id": "ch_0950",
+            "customerId": "cu_0042",
+            "amountMinor": 90000,
+            "currency": "EUR",
+            "status": "captured",
+            "refundedMinor": 0,
+        }
+        claims = [strat.ident("cl"), strat.ident("cl"), strat.ident("cl")]
+        out = []
+        for fault in strat.write_faults("POST /billing/refunds"):
+            out.append(
+                strat.scenario(
+                    f"{p}.key",
+                    entry,
+                    {
+                        "charge_id": "ch_0950",
+                        "claim_ids": claims,
+                        "amount_cents": strat.fee(),
+                    },
+                    data={"charges": [charge]},
+                    faults=[dict(f, nth=f["nth"] + 1) for f in fault],
+                    observe=["result", "calls", "store:refunds"],
+                    condition="claims are refunded together and "
+                    + strat.fault_words(fault),
+                )
+            )
+        out.append(
+            strat.scenario(
+                f"{p}.reason",
+                entry,
+                {"charge_id": "ch_0950", "claim_ids": claims[:1], "amount_cents": 650},
+                data={"charges": [charge]},
+                observe=["calls"],
+                condition="one claim is refunded",
+            )
+        )
+        return out
+
+    def test_args(self) -> dict:
+        return {
+            "charge_id": "ch_0001",
+            "claim_ids": ["cl_0001", "cl_0002"],
+            "amount_cents": 500,
+        }
+
+    def test_data(self) -> dict:
+        return RefundClaim.test_data(self)
+
+
+class CancelBranch(Op):
+    """Cancel a shipment on one of two paths, each with its own audit reason (I7 twins); the
+    customer's path relied on 409 being a ClientError (R3)."""
+
+    uses2 = ("errors", "shipments")
+    uses3 = ("errors", "shipments", "AuditReason")
+
+    def args(self) -> str:
+        return "shipment_id, flagged=False"
+
+    def body(self, ctx: Ctx, ver: str, choice: dict, ind: str) -> list[str]:
+        p = self.name
+        c = ctx.client
+        get = ctx.call("shipments", "get")
+        cancel = ctx.call("shipments", "cancel")
+        if ver == "2":
+            first = f"{cancel}({c}, shipment_id)"
+            second = first
+            catch = "errors.ClientError"
+            fetch = f"{get}({c}, shipment_id)"
+        else:
+            first = (
+                f"{cancel}({c}, shipment_id, "
+                f"reason=AuditReason.{self.opt(choice, f'{p}.flagged_reason')})"
+            )
+            second = (
+                f"{cancel}({c}, shipment_id, "
+                f"reason=AuditReason.{self.opt(choice, f'{p}.plain_reason')})"
+            )
+            both = self.opt(choice, f"{p}.conflict") == "both"
+            catch = (
+                "(errors.ClientError, errors.ConflictError)"
+                if both
+                else "errors.ClientError"
+            )
+            fetch = f"{get}({c}, shipment_id, include_cancelled=True)"
+        out = [
+            f"{ind}shipment = {fetch}",
+            f'{ind}if shipment["status"] == "cancelled":',
+            f'{ind}    return {{"shipment_id": shipment_id, "result": "already-cancelled"}}',
+            f"{ind}if flagged:",
+        ]
+        _comment(out, ind + "    ", self.site_phrase(f"{p}.flagged_reason", "comment"))
+        out += [
+            f"{ind}    {first}",
+            f'{ind}    return {{"shipment_id": shipment_id, "result": "held"}}',
+        ]
+        _comment(out, ind, self.site_phrase(f"{p}.plain_reason", "comment"))
+        out += [
+            f"{ind}try:",
+            f"{ind}    {second}",
+            f"{ind}except {catch}:",
+            f'{ind}    return {{"shipment_id": shipment_id, "result": "closed"}}',
+            f'{ind}return {{"shipment_id": shipment_id, "result": "cancelled"}}',
+        ]
+        return out
+
+    def scenarios(self, entry, strat) -> list[dict]:
+        p = self.name
+        rows = [
+            {"id": "sh_0560", "status": "open", "createdAt": "2026-03-01T08:00:00Z"},
+            {"id": "sh_0561", "status": "open", "createdAt": "2026-03-01T08:02:00Z"},
+            {
+                "id": "sh_0562",
+                "status": "delivered",
+                "createdAt": "2026-03-01T08:04:00Z",
+            },
+        ]
+        cases = (
+            (
+                "flagged_reason",
+                {"shipment_id": "sh_0560", "flagged": True},
+                ["calls", "store:shipments"],
+                "the shipment is on the risk team's list",
+            ),
+            (
+                "plain_reason",
+                {"shipment_id": "sh_0561"},
+                ["calls", "store:shipments"],
+                "the shipment is open",
+            ),
+            (
+                "conflict",
+                {"shipment_id": "sh_0562"},
+                ["result"],
+                "the shipment was already delivered",
+            ),
+        )
+        return [
+            strat.scenario(
+                f"{p}.{sid}",
+                entry,
+                args,
+                data={"shipments": rows},
+                observe=obs,
+                condition=words,
+            )
+            for sid, args, obs, words in cases
+        ]
+
+    def test_args(self) -> dict:
+        return {"shipment_id": "sh_0001"}
+
+    def test_data(self) -> dict:
+        return OldestOpen.test_data(self)
+
+
+class MultiConsumer(Op):
+    """One consumer registered for two topics. On the first it books a fee (not safe to repeat);
+    on the second it only records the proof (safe), or only feeds a metric. Each registration
+    needs its own acknowledgement (I8 twins); the booking names a reason (I7)."""
+
+    entry_kind = "consumer"
+    uses2 = ("ledger", "money", "shipments")
+    uses3 = ("ledger", "Money", "shipments", "AuditReason")
+
+    def args(self) -> str:
+        return "event"
+
+    def decorator(self, choice: dict, ver: str) -> str:
+        lines = []
+        for which in ("a", "b"):
+            topic = self.params[f"topic_{which}"]
+            if ver == "2":
+                lines.append(f'@SERVICE.consumer("{topic}")')
+                continue
+            mode = self.opt(choice, f"{self.name}.ack_{which}")
+            if mode == "after":
+                lines.append(f'@SERVICE.consumer("{topic}", ack="after")')
+            elif mode == "after_dedup":
+                lines.append(
+                    f'@SERVICE.consumer("{topic}", ack="after", dedup_window=600)'
+                )
+            else:
+                lines.append(f'@SERVICE.consumer("{topic}")')
+        return "\n".join(lines)
+
+    def body(self, ctx: Ctx, ver: str, choice: dict, ind: str) -> list[str]:
+        p = self.name
+        c = ctx.client
+        out = [
+            f'{ind}shipment_id = event.data["shipmentId"]',
+            f'{ind}if event.type == "{self.params["topic_a"]}":',
+        ]
+        inner = ind + "    "
+        if ver == "2":
+            out.append(
+                f'{inner}{ctx.call("ledger", "append")}({c}, "{self.params["account"]}", '
+                f'money.from_minor(event.data["feeCents"]), "EUR", "cleared " + shipment_id)'
+            )
+        else:
+            out.append(f"{inner}{ctx.call('ledger', 'append')}(")
+            out.append(f"{inner}    {c},")
+            out.append(f'{inner}    account="{self.params["account"]}",')
+            out.append(
+                f'{inner}    amount=Money.from_minor(event.data["feeCents"], "EUR"),'
+            )
+            out.append(f'{inner}    memo="cleared " + shipment_id,')
+            out.append(
+                f"{inner}    reason=AuditReason.{self.opt(choice, f'{p}.reason')},"
+            )
+            out.append(f"{inner})")
+        out.append(f'{inner}return {{"shipment_id": shipment_id, "booked": True}}')
+        if self.params["label_b"] == "safe":
+            out.append(
+                f"{ind}{ctx.call('shipments', 'update')}({c}, shipment_id, "
+                f'{{"proof_of_delivery": "received"}})'
+            )
+            out.append(f'{ind}return {{"shipment_id": shipment_id, "booked": False}}')
+        else:
+            extra = ", include_cancelled=True" if ver == "3" else ""
+            out.append(
+                f"{ind}shipment = {ctx.call('shipments', 'get')}({c}, shipment_id{extra})"
+            )
+            out.append(
+                f'{ind}return {{"shipment_id": shipment_id, "status": shipment["status"]}}'
+            )
+        return out
+
+    def scenarios(self, entry, strat) -> list[dict]:
+        p = self.name
+        rows = [
+            {
+                "id": "sh_0870",
+                "status": "in_transit",
+                "createdAt": "2026-03-01T08:00:00Z",
+            }
+        ]
+        out = []
+        for which in ("a", "b"):
+            topic = self.params[f"topic_{which}"]
+            for crash, times, words in strat.delivery_patterns():
+                event = {
+                    "id": strat.ident("ev"),
+                    "type": topic,
+                    "key": "sh_0870",
+                    "data": {"shipmentId": "sh_0870", "feeCents": strat.fee()},
+                }
+                steps = [
+                    {"op": "deliver", "topic": topic, "event": event, "crash": crash}
+                ]
+                for _ in range(times - 1):
+                    steps.append({"op": "advance", "seconds": strat.redelivery_gap()})
+                    steps.append({"op": "deliver", "topic": topic, "event": event})
+                out.append(
+                    strat.raw_scenario(
+                        f"{p}.ack_{which}",
+                        steps,
+                        data={"shipments": rows},
+                        observe=["result", "calls", "events"],
+                        condition=f"on {topic}, {words}",
+                    )
+                )
+        event = {
+            "id": strat.ident("ev"),
+            "type": self.params["topic_a"],
+            "key": "sh_0870",
+            "data": {"shipmentId": "sh_0870", "feeCents": strat.fee()},
+        }
+        out.append(
+            strat.raw_scenario(
+                f"{p}.reason",
+                [{"op": "deliver", "topic": self.params["topic_a"], "event": event}],
+                data={"shipments": rows},
+                observe=["calls"],
+                condition="a clearance fee is booked",
+            )
+        )
+        return out
+
+    def test_args(self) -> dict:
+        return {}
+
+
 OPS = {
     "charge_split": ChargeSplit,
     "topup": Topup,
@@ -1181,4 +1596,7 @@ OPS = {
     "publish_status": PublishStatus,
     "consumer": Consumer,
     "lease_sweep": LeaseSweep,
+    "refund_batch": RefundBatch,
+    "cancel_branch": CancelBranch,
+    "multi_consumer": MultiConsumer,
 }

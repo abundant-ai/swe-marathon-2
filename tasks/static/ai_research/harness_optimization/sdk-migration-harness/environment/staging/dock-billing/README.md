@@ -1,6 +1,6 @@
 # dock-billing
 
-dock-billing books and charges freight for the depots it serves. It runs on the platform runtime and talks to the platform through the shared client in `dock_billing/app.py`.
+dock-billing handles the money side of shipments: fees, top-ups and claims. It runs on the platform runtime and talks to the platform through the shared client in `dock_billing/app.py`.
 
 ## Layout
 
@@ -9,15 +9,10 @@ dock-billing books and charges freight for the depots it serves. It runs on the 
 
 ## Operations notes
 
-- `charge_handling_fee`: The fee split: Per the carriers' contract, halves go up.
-- `charge_handling_fee`: The charge: Every call is a new charge; two requests for one order are two charges.
-- `charge_handling_fee`: The charge: Billed because the framework agreement says so.
-- `charge_handling_fee`: The ledger line: One ledger line per order. If this times out we want it retried, not doubled.
-- `charge_booking_share`: The charge: Charges the customer for the booking they placed.
-- `charge_booking_share`: The ledger line: Never retried: nothing tells a repeat apart from a second genuine request.
-- `parcel_dates`: `load_day`: Calendar day as printed on the depot wall, not the working day.
-- `pay_claim`: The refund: The payout belongs to the claim, so a retry for that claim is harmless.
-- `pay_claim`: The refund: Used when the fraud desk puts a hold on a customer.
+- `split_handling_charge`: The fee split: We never round against the customer here: the fraction is dropped.
+- `split_handling_charge`: The charge: Safe to send again: a repeat for the same shipment is the same charge.
+- `cancel_shipment`: The cancellation: Used when the fraud desk puts a hold on a customer.
+- `refund_claim`: The refund: Pays out an approved damage claim.
 
 ## Events
 

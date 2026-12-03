@@ -1,10 +1,10 @@
 """Tariff bands and input checks for linehaul-events. No platform calls here."""
 
 WEIGHT_BANDS = [
-    (14, 14.79),
-    (20, 10.55),
-    (31, 19.82),
-    (48, 5.25),
+    (6, 22.26),
+    (51, 12.87),
+    (53, 3.73),
+    (55, 14.97),
 ]
 
 

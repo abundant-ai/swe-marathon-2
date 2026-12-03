@@ -1,10 +1,10 @@
 """Tariff bands and input checks for booking-desk. No platform calls here."""
 
 WEIGHT_BANDS = [
-    (1, 18.15),
-    (23, 24.06),
-    (26, 3.75),
-    (52, 18.72),
+    (7, 14.22),
+    (11, 6.53),
+    (29, 5.25),
+    (39, 19.19),
 ]
 
 
@@ -19,7 +19,7 @@ def band_rate(weight_kg):
 
 def label_for(parcel_id, depot_code):
     """The text printed on a parcel label."""
-    return "DK-" + depot_code.upper() + "-" + parcel_id.split("_")[-1]
+    return "WL-" + depot_code.upper() + "-" + parcel_id.split("_")[-1]
 
 
 def check_reference(reference):

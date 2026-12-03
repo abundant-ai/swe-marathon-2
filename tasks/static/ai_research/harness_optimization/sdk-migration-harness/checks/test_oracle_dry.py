@@ -68,12 +68,15 @@ def roll_out(case_path, agent, tmp_path, patch=None):
     assert review.platform_policy(root) == []
     shutil.rmtree(root / "tests")
     shutil.copytree(original / "tests", root / "tests")
-    problems = gate.check(root, python=python3_with_sdk3())
-    if problems:
-        return 0.0, problems
+    stood = gate.check(root, python=python3_with_sdk3())
+    if gate.passing_share(stood) < 1:
+        return 0.0, stood["problems"]
     inputs = [
         {k: v for k, v in s.items() if k != "condition"} for s in case["scenarios"]
     ]
+    if case_path.parent.name == "cell":
+        # The staging cell carries no weights: every check counts the same.
+        case = {**case, "checks": [{**c, "kappa": 1.0} for c in case["checks"]]}
     return verify.score_checks(case, replay(root, inputs, SDK3))[0], []
 
 

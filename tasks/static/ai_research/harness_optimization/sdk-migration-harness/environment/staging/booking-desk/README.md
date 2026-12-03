@@ -1,6 +1,6 @@
 # booking-desk
 
-booking-desk handles the money side of shipments: fees, top-ups and claims. It runs on the platform runtime and talks to the platform through the shared client in `booking_desk/app.py`.
+booking-desk books and charges freight for the depots it serves. It runs on the platform runtime and talks to the platform through the shared client in `booking_desk/app.py`.
 
 ## Layout
 
@@ -9,8 +9,6 @@ booking-desk handles the money side of shipments: fees, top-ups and claims. It r
 
 ## Operations notes
 
-- `credit_topup`: The top-up charge: Safe to send again: a repeat for the same order is the same top-up.
-- `credit_topup`: The top-up charge: Charges the customer for the booking they placed.
-- `credit_topup`: The text: Safe to send again: a repeat for the same shipment is the same text.
-- `charge_handling_fee`: The charge: Exactly one charge per order; a resend for the same order must not create a second.
-- `charge_handling_fee`: The charge: Charges the customer for the booking they placed.
+- `refund_claim`: The refund: One payout per claim. If this times out we want it retried, not doubled.
+- `record_wallet_topup`: The top-up charge: The customer asked for this.
+- `record_wallet_topup`: The text: The text belongs to the order, so a retry for that order is harmless.

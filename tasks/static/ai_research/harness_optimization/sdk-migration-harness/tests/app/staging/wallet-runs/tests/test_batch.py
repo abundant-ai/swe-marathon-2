@@ -4,7 +4,7 @@ from wallet_runs.service import SERVICE
 from wharfline import testing
 
 
-def test_track():
+def test_shipment_status():
     platform = testing.Platform(
         data={
             "shipments": [
@@ -13,11 +13,11 @@ def test_track():
         }
     )
     with testing.installed(platform):
-        response = testing.run_job(SERVICE, "track", shipment_id="sh_0001")
+        response = testing.run_job(SERVICE, "shipment_status", shipment_id="sh_0001")
     assert response.status == 200, response.body
 
 
-def test_close_batch():
+def test_close_shipments():
     platform = testing.Platform(
         data={
             "shipments": [
@@ -27,17 +27,17 @@ def test_close_batch():
     )
     with testing.installed(platform):
         response = testing.run_job(
-            SERVICE, "close_batch", shipment_ids=["sh_0001"], note="end of season"
+            SERVICE, "close_shipments", shipment_ids=["sh_0001"], note="end of season"
         )
     assert response.status == 200, response.body
 
 
-def test_split_handling_charge():
+def test_bill_shared_fee():
     platform = testing.Platform(data={})
     with testing.installed(platform):
         response = testing.run_job(
             SERVICE,
-            "split_handling_charge",
+            "bill_shared_fee",
             customer_id="cu_0001",
             order_id="o_1001",
             shipment_id="sh_2001",
@@ -46,12 +46,27 @@ def test_split_handling_charge():
     assert response.status == 200, response.body
 
 
-def test_bill_split_fee():
+def test_bill_shared_fee_odd_fee():
     platform = testing.Platform(data={})
     with testing.installed(platform):
         response = testing.run_job(
             SERVICE,
-            "bill_split_fee",
+            "bill_shared_fee",
+            customer_id="cu_0001",
+            order_id="o_1001",
+            shipment_id="sh_2001",
+            fee_cents=1025,
+        )
+    assert response.status == 200, response.body
+    assert response.body["share"] == 5.13
+
+
+def test_charge_return_leg():
+    platform = testing.Platform(data={})
+    with testing.installed(platform):
+        response = testing.run_job(
+            SERVICE,
+            "charge_return_leg",
             customer_id="cu_0001",
             order_id="o_1001",
             shipment_id="sh_2001",
@@ -60,12 +75,12 @@ def test_bill_split_fee():
     assert response.status == 200, response.body
 
 
-def test_credit_topup():
+def test_take_topup():
     platform = testing.Platform(data={})
     with testing.installed(platform):
         response = testing.run_job(
             SERVICE,
-            "credit_topup",
+            "take_topup",
             customer_id="cu_0001",
             order_id="o_1001",
             shipment_id="sh_2001",
@@ -75,7 +90,7 @@ def test_credit_topup():
     assert response.status == 200, response.body
 
 
-def test_settle_claim():
+def test_refund_claim():
     platform = testing.Platform(
         data={
             "charges": [
@@ -93,7 +108,7 @@ def test_settle_claim():
     with testing.installed(platform):
         response = testing.run_job(
             SERVICE,
-            "settle_claim",
+            "refund_claim",
             charge_id="ch_0001",
             claim_id="cl_0001",
             amount_cents=500,
@@ -101,7 +116,7 @@ def test_settle_claim():
     assert response.status == 200, response.body
 
 
-def test_head_of_queue():
+def test_next_waiting():
     platform = testing.Platform(
         data={
             "shipments": [
@@ -110,5 +125,5 @@ def test_head_of_queue():
         }
     )
     with testing.installed(platform):
-        response = testing.run_job(SERVICE, "head_of_queue")
+        response = testing.run_job(SERVICE, "next_waiting")
     assert response.status == 200, response.body

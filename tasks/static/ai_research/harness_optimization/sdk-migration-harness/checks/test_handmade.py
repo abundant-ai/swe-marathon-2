@@ -150,7 +150,7 @@ def score(tmp_path, migrated: str) -> float:
     root = write(tmp_path / "svc", FILES)
     review.apply_pr(root, diff(OLD, migrated), CASE["limit"])
     assert review.platform_policy(root) == []
-    assert gate.check(root, python=python3_with_sdk3()) == []
+    assert gate.check(root, python=python3_with_sdk3())["problems"] == []
     seen = replay(root, CASE["scenarios"], SDK3)
     return verify.score_checks(CASE, seen)[0]
 
@@ -173,7 +173,8 @@ def test_wrong_migrations_lose_what_they_get_wrong(tmp_path, migrated, expected)
 
 def test_the_unmigrated_service_does_not_start_on_3x(tmp_path):
     root = write(tmp_path / "svc", FILES)
-    assert gate.check(root, python=python3_with_sdk3())
+    stood = gate.check(root, python=python3_with_sdk3())
+    assert not stood["starts"] and gate.passing_share(stood) == 0
 
 
 def test_on_2x_the_service_answers_as_recorded(tmp_path):

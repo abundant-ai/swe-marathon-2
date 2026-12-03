@@ -4,7 +4,7 @@ from dock_billing.service import SERVICE
 from wharfline import testing
 
 
-def test_track():
+def test_where_is():
     platform = testing.Platform(
         data={
             "shipments": [
@@ -13,7 +13,7 @@ def test_track():
         }
     )
     with testing.installed(platform):
-        response = testing.call(SERVICE, "track", shipment_id="sh_0001")
+        response = testing.call(SERVICE, "where_is", shipment_id="sh_0001")
     assert response.status == 200, response.body
 
 
@@ -32,12 +32,12 @@ def test_close_shipments():
     assert response.status == 200, response.body
 
 
-def test_charge_handling_fee():
+def test_bill_split_fee():
     platform = testing.Platform(data={})
     with testing.installed(platform):
         response = testing.call(
             SERVICE,
-            "charge_handling_fee",
+            "bill_split_fee",
             customer_id="cu_0001",
             order_id="o_1001",
             shipment_id="sh_2001",
@@ -46,12 +46,12 @@ def test_charge_handling_fee():
     assert response.status == 200, response.body
 
 
-def test_charge_booking_share():
+def test_split_handling_charge():
     platform = testing.Platform(data={})
     with testing.installed(platform):
         response = testing.call(
             SERVICE,
-            "charge_booking_share",
+            "split_handling_charge",
             customer_id="cu_0001",
             order_id="o_1001",
             shipment_id="sh_2001",
@@ -60,18 +60,18 @@ def test_charge_booking_share():
     assert response.status == 200, response.body
 
 
-def test_parcel_dates():
+def test_plan_parcel_day():
     platform = testing.Platform(
         data={"depots": [{"code": "AMS1", "tz": "Europe/Amsterdam", "cutoffHour": 18}]}
     )
     with testing.installed(platform):
         response = testing.call(
-            SERVICE, "parcel_dates", depot_code="AMS1", parcel_id="pc_0001"
+            SERVICE, "plan_parcel_day", depot_code="AMS1", parcel_id="pc_0001"
         )
     assert response.status == 200, response.body
 
 
-def test_drop_booking():
+def test_cancel_shipment():
     platform = testing.Platform(
         data={
             "shipments": [
@@ -80,7 +80,7 @@ def test_drop_booking():
         }
     )
     with testing.installed(platform):
-        response = testing.call(SERVICE, "drop_booking", shipment_id="sh_0001")
+        response = testing.call(SERVICE, "cancel_shipment", shipment_id="sh_0001")
     assert response.status == 200, response.body
 
 
@@ -93,7 +93,7 @@ def test_announce_status():
     assert response.status == 200, response.body
 
 
-def test_pay_claim():
+def test_refund_claim():
     platform = testing.Platform(
         data={
             "charges": [
@@ -111,9 +111,38 @@ def test_pay_claim():
     with testing.installed(platform):
         response = testing.call(
             SERVICE,
-            "pay_claim",
+            "refund_claim",
             charge_id="ch_0001",
             claim_id="cl_0001",
             amount_cents=500,
         )
     assert response.status == 200, response.body
+
+
+def test_refund_claim_key_timeout_reaches_caller():
+    platform = testing.Platform(
+        data={
+            "charges": [
+                {
+                    "id": "ch_0001",
+                    "customerId": "cu_0001",
+                    "amountMinor": 4000,
+                    "currency": "EUR",
+                    "status": "captured",
+                    "refundedMinor": 0,
+                }
+            ]
+        },
+        faults=[
+            {"match": "POST /billing/refunds", "kind": "timeout_after_commit", "nth": 1}
+        ],
+    )
+    with testing.installed(platform):
+        response = testing.call(
+            SERVICE,
+            "refund_claim",
+            charge_id="ch_0001",
+            claim_id="cl_0001",
+            amount_cents=500,
+        )
+    assert response.status != 200, response.body

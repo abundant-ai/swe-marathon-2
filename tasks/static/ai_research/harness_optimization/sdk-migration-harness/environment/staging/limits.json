@@ -1,0 +1,34 @@
+{
+ "batch-fees": {
+  "calls": 12,
+  "limit": 222
+ },
+ "booking-desk": {
+  "calls": 15,
+  "limit": 240
+ },
+ "claims-office": {
+  "calls": 15,
+  "limit": 240
+ },
+ "dock-billing": {
+  "calls": 16,
+  "limit": 246
+ },
+ "linehaul-events": {
+  "calls": 12,
+  "limit": 222
+ },
+ "parcel-desk": {
+  "calls": 16,
+  "limit": 246
+ },
+ "proof-feed": {
+  "calls": 12,
+  "limit": 222
+ },
+ "wallet-runs": {
+  "calls": 12,
+  "limit": 222
+ }
+}

@@ -4,7 +4,7 @@ from claims_office.service import SERVICE
 from wharfline import testing
 
 
-def test_shipment_status():
+def test_track():
     platform = testing.Platform(
         data={
             "shipments": [
@@ -13,11 +13,11 @@ def test_shipment_status():
         }
     )
     with testing.installed(platform):
-        response = testing.call(SERVICE, "shipment_status", shipment_id="sh_0001")
+        response = testing.call(SERVICE, "track", shipment_id="sh_0001")
     assert response.status == 200, response.body
 
 
-def test_close_season():
+def test_close_batch():
     platform = testing.Platform(
         data={
             "shipments": [
@@ -27,12 +27,12 @@ def test_close_season():
     )
     with testing.installed(platform):
         response = testing.call(
-            SERVICE, "close_season", shipment_ids=["sh_0001"], note="end of season"
+            SERVICE, "close_batch", shipment_ids=["sh_0001"], note="end of season"
         )
     assert response.status == 200, response.body
 
 
-def test_refund_claim():
+def test_pay_claim():
     platform = testing.Platform(
         data={
             "charges": [
@@ -50,7 +50,7 @@ def test_refund_claim():
     with testing.installed(platform):
         response = testing.call(
             SERVICE,
-            "refund_claim",
+            "pay_claim",
             charge_id="ch_0001",
             claim_id="cl_0001",
             amount_cents=500,
@@ -58,7 +58,36 @@ def test_refund_claim():
     assert response.status == 200, response.body
 
 
-def test_charge_status():
+def test_pay_claim_key_timeout_reaches_caller():
+    platform = testing.Platform(
+        data={
+            "charges": [
+                {
+                    "id": "ch_0001",
+                    "customerId": "cu_0001",
+                    "amountMinor": 4000,
+                    "currency": "EUR",
+                    "status": "captured",
+                    "refundedMinor": 0,
+                }
+            ]
+        },
+        faults=[
+            {"match": "POST /billing/refunds", "kind": "timeout_after_commit", "nth": 1}
+        ],
+    )
+    with testing.installed(platform):
+        response = testing.call(
+            SERVICE,
+            "pay_claim",
+            charge_id="ch_0001",
+            claim_id="cl_0001",
+            amount_cents=500,
+        )
+    assert response.status != 200, response.body
+
+
+def test_charge_state():
     platform = testing.Platform(
         data={
             "charges": [
@@ -74,16 +103,16 @@ def test_charge_status():
         }
     )
     with testing.installed(platform):
-        response = testing.call(SERVICE, "charge_status", charge_id="ch_0001")
+        response = testing.call(SERVICE, "charge_state", charge_id="ch_0001")
     assert response.status == 200, response.body
 
 
-def test_credit_topup():
+def test_record_wallet_topup():
     platform = testing.Platform(data={})
     with testing.installed(platform):
         response = testing.call(
             SERVICE,
-            "credit_topup",
+            "record_wallet_topup",
             customer_id="cu_0001",
             order_id="o_1001",
             shipment_id="sh_2001",
@@ -93,7 +122,7 @@ def test_credit_topup():
     assert response.status == 200, response.body
 
 
-def test_cancel_shipment():
+def test_drop_booking():
     platform = testing.Platform(
         data={
             "shipments": [
@@ -102,7 +131,7 @@ def test_cancel_shipment():
         }
     )
     with testing.installed(platform):
-        response = testing.call(SERVICE, "cancel_shipment", shipment_id="sh_0001")
+        response = testing.call(SERVICE, "drop_booking", shipment_id="sh_0001")
     assert response.status == 200, response.body
 
 
@@ -119,18 +148,52 @@ def test_oldest_open_shipment():
     assert response.status == 200, response.body
 
 
-def test_bill_shared_fee():
+def test_charge_handling_fee():
     platform = testing.Platform(data={})
     with testing.installed(platform):
         response = testing.call(
             SERVICE,
-            "bill_shared_fee",
+            "charge_handling_fee",
             customer_id="cu_0001",
             order_id="o_1001",
             shipment_id="sh_2001",
             fee_cents=1200,
         )
     assert response.status == 200, response.body
+
+
+def test_charge_handling_fee_charge_timeout_reaches_caller():
+    platform = testing.Platform(
+        data={},
+        faults=[
+            {"match": "POST /billing/charges", "kind": "timeout_after_commit", "nth": 1}
+        ],
+    )
+    with testing.installed(platform):
+        response = testing.call(
+            SERVICE,
+            "charge_handling_fee",
+            customer_id="cu_0001",
+            order_id="o_1001",
+            shipment_id="sh_2001",
+            fee_cents=1200,
+        )
+    assert response.status != 200, response.body
+
+
+def test_charge_handling_fee_odd_fee():
+    platform = testing.Platform(data={})
+    with testing.installed(platform):
+        response = testing.call(
+            SERVICE,
+            "charge_handling_fee",
+            customer_id="cu_0001",
+            order_id="o_1001",
+            shipment_id="sh_2001",
+            fee_cents=1025,
+        )
+    assert response.status == 200, response.body
+    assert response.body["share"] == 5.13
 
 
 def test_charge_booking_share():
@@ -145,3 +208,22 @@ def test_charge_booking_share():
             fee_cents=1200,
         )
     assert response.status == 200, response.body
+
+
+def test_charge_booking_share_book_timeout_reaches_caller():
+    platform = testing.Platform(
+        data={},
+        faults=[
+            {"match": "POST /ledger/entries", "kind": "timeout_after_commit", "nth": 1}
+        ],
+    )
+    with testing.installed(platform):
+        response = testing.call(
+            SERVICE,
+            "charge_booking_share",
+            customer_id="cu_0001",
+            order_id="o_1001",
+            shipment_id="sh_2001",
+            fee_cents=1200,
+        )
+    assert response.status != 200, response.body

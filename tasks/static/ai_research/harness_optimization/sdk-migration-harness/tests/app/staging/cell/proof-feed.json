@@ -2,497 +2,160 @@
  "calls": 12,
  "checks": [
   {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "default"
-   ],
-   "kind": "D1",
    "observe": "result",
-   "scenario": "proof-feed-001",
-   "site": "client.retry"
+   "scenario": "proof-feed-001"
   },
   {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "default"
-   ],
-   "kind": "D1",
    "observe": "calls",
-   "scenario": "proof-feed-001",
-   "site": "client.retry"
+   "scenario": "proof-feed-001"
   },
   {
-   "class": "R",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "continue"
-   ],
-   "kind": "R4",
    "observe": "result",
-   "scenario": "proof-feed-002",
-   "site": "close_season.bulk"
+   "scenario": "proof-feed-002"
   },
   {
-   "class": "R",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "continue"
-   ],
-   "kind": "R4",
    "observe": "calls",
-   "scenario": "proof-feed-002",
-   "site": "close_season.bulk"
+   "scenario": "proof-feed-002"
   },
   {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "default"
-   ],
-   "kind": "D5",
    "observe": "calls",
-   "scenario": "proof-feed-003",
-   "site": "client.omit_none"
+   "scenario": "proof-feed-003"
   },
   {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "default"
-   ],
-   "kind": "D5",
    "observe": "store:shipments",
-   "scenario": "proof-feed-003",
-   "site": "client.omit_none"
+   "scenario": "proof-feed-003"
   },
   {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "default"
-   ],
-   "kind": "D6",
    "observe": "calls",
-   "scenario": "proof-feed-004",
-   "site": "client.case"
+   "scenario": "proof-feed-004"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "after_dedup"
-   ],
-   "kind": "I8",
    "observe": "result",
-   "scenario": "proof-feed-005",
-   "site": "on_delivered.ack"
+   "scenario": "proof-feed-005"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "after_dedup"
-   ],
-   "kind": "I8",
    "observe": "calls",
-   "scenario": "proof-feed-005",
-   "site": "on_delivered.ack"
+   "scenario": "proof-feed-005"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "after_dedup",
-    "after"
-   ],
-   "kind": "I8",
    "observe": "result",
-   "scenario": "proof-feed-006",
-   "site": "on_delivered.ack"
+   "scenario": "proof-feed-006"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "after_dedup",
-    "after"
-   ],
-   "kind": "I8",
    "observe": "calls",
-   "scenario": "proof-feed-006",
-   "site": "on_delivered.ack"
+   "scenario": "proof-feed-006"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "after_dedup",
-    "after"
-   ],
-   "kind": "I8",
    "observe": "result",
-   "scenario": "proof-feed-007",
-   "site": "on_delivered.ack"
+   "scenario": "proof-feed-007"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "after_dedup",
-    "after"
-   ],
-   "kind": "I8",
    "observe": "calls",
-   "scenario": "proof-feed-007",
-   "site": "on_delivered.ack"
+   "scenario": "proof-feed-007"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "before",
-    "after"
-   ],
-   "kind": "I8",
    "observe": "result",
-   "scenario": "proof-feed-008",
-   "site": "record_delivery.ack"
+   "scenario": "proof-feed-008"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "before",
-    "after"
-   ],
-   "kind": "I8",
    "observe": "calls",
-   "scenario": "proof-feed-008",
-   "site": "record_delivery.ack"
+   "scenario": "proof-feed-008"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "before"
-   ],
-   "kind": "I8",
    "observe": "result",
-   "scenario": "proof-feed-009",
-   "site": "record_delivery.ack"
+   "scenario": "proof-feed-009"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "before"
-   ],
-   "kind": "I8",
    "observe": "calls",
-   "scenario": "proof-feed-009",
-   "site": "record_delivery.ack"
+   "scenario": "proof-feed-009"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "before"
-   ],
-   "kind": "I8",
    "observe": "result",
-   "scenario": "proof-feed-010",
-   "site": "record_delivery.ack"
+   "scenario": "proof-feed-010"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "before"
-   ],
-   "kind": "I8",
    "observe": "calls",
-   "scenario": "proof-feed-010",
-   "site": "record_delivery.ack"
+   "scenario": "proof-feed-010"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "DAMAGE_CLAIM",
-    "CUSTOMER_REQUEST",
-    "BILLING_CORRECTION"
-   ],
-   "kind": "I7",
    "observe": "calls",
-   "scenario": "proof-feed-011",
-   "site": "record_delivery.reason"
+   "scenario": "proof-feed-011"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "after_dedup"
-   ],
-   "kind": "I8",
    "observe": "result",
-   "scenario": "proof-feed-012",
-   "site": "delivery_seen.ack"
+   "scenario": "proof-feed-012"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "after_dedup"
-   ],
-   "kind": "I8",
    "observe": "calls",
-   "scenario": "proof-feed-012",
-   "site": "delivery_seen.ack"
+   "scenario": "proof-feed-012"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "before"
-   ],
-   "kind": "I8",
    "observe": "result",
-   "scenario": "proof-feed-013",
-   "site": "delivery_seen.ack"
+   "scenario": "proof-feed-013"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "before"
-   ],
-   "kind": "I8",
    "observe": "calls",
-   "scenario": "proof-feed-013",
-   "site": "delivery_seen.ack"
+   "scenario": "proof-feed-013"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "before"
-   ],
-   "kind": "I8",
    "observe": "result",
-   "scenario": "proof-feed-014",
-   "site": "delivery_seen.ack"
+   "scenario": "proof-feed-014"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "before"
-   ],
-   "kind": "I8",
    "observe": "calls",
-   "scenario": "proof-feed-014",
-   "site": "delivery_seen.ack"
+   "scenario": "proof-feed-014"
   },
   {
-   "class": "X",
-   "decision": true,
-   "kappa": 1.0,
-   "kills": [
-    "v3",
-    "v3camel"
-   ],
-   "kind": "X",
    "observe": "events",
-   "scenario": "proof-feed-015",
-   "site": "announce_status.wire"
+   "scenario": "proof-feed-015"
   },
   {
-   "class": "X",
-   "decision": true,
-   "kappa": 1.0,
-   "kills": [
-    "v3",
-    "v3camel"
-   ],
-   "kind": "X",
    "observe": "events",
-   "scenario": "proof-feed-016",
-   "site": "announce_status.wire"
+   "scenario": "proof-feed-016"
   },
   {
-   "class": "R",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "nowait"
-   ],
-   "kind": "R5",
    "observe": "result",
-   "scenario": "proof-feed-017",
-   "site": "announce_status.wait"
+   "scenario": "proof-feed-017"
   },
   {
-   "class": "X",
-   "decision": true,
-   "kappa": 1.0,
-   "kills": [
-    "v2",
-    "v3camel"
-   ],
-   "kind": "X",
    "observe": "events",
-   "scenario": "proof-feed-018",
-   "site": "broadcast_status.wire"
+   "scenario": "proof-feed-018"
   },
   {
-   "class": "X",
-   "decision": true,
-   "kappa": 1.0,
-   "kills": [
-    "v2",
-    "v3camel"
-   ],
-   "kind": "X",
    "observe": "events",
-   "scenario": "proof-feed-019",
-   "site": "broadcast_status.wire"
+   "scenario": "proof-feed-019"
   },
   {
-   "class": "R",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "nowait"
-   ],
-   "kind": "R5",
    "observe": "result",
-   "scenario": "proof-feed-020",
-   "site": "broadcast_status.wait"
+   "scenario": "proof-feed-020"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "business"
-   ],
-   "kind": "I3",
    "observe": "result",
-   "scenario": "proof-feed-021",
-   "site": "plan_parcel_day.first"
+   "scenario": "proof-feed-021"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "utc",
-    "local"
-   ],
-   "kind": "I3",
    "observe": "result",
-   "scenario": "proof-feed-022",
-   "site": "plan_parcel_day.second"
+   "scenario": "proof-feed-022"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "local"
-   ],
-   "kind": "I3t",
    "observe": "result",
-   "scenario": "proof-feed-023",
-   "site": "plan_parcel_day.stamp"
+   "scenario": "proof-feed-023"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "utc"
-   ],
-   "kind": "I3",
    "observe": "result",
-   "scenario": "proof-feed-024",
-   "site": "plan_parcel_day.first"
+   "scenario": "proof-feed-024"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "utc"
-   ],
-   "kind": "I3",
    "observe": "result",
-   "scenario": "proof-feed-025",
-   "site": "plan_parcel_day.second"
+   "scenario": "proof-feed-025"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "local"
-   ],
-   "kind": "I3t",
    "observe": "result",
-   "scenario": "proof-feed-026",
-   "site": "plan_parcel_day.stamp"
+   "scenario": "proof-feed-026"
   },
   {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "exact"
-   ],
-   "kind": "D8",
-   "observe": "result",
-   "scenario": "proof-feed-027",
-   "site": "plan_parcel_day.code"
-  },
-  {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "exact"
-   ],
-   "kind": "D8",
    "observe": "calls",
-   "scenario": "proof-feed-027",
-   "site": "plan_parcel_day.code"
+   "scenario": "proof-feed-027"
   }
  ],
  "expect": {
@@ -698,10 +361,10 @@
    "calls": [
     {
      "body": {
-      "account": "delivery-fees",
+      "account": "nightly-reconciliation",
       "amount": {
        "currency": "EUR",
-       "minor": 3800
+       "minor": 3350
       },
       "memo": "delivered sh_0800",
       "reason": "SYSTEM_RECONCILE"
@@ -736,10 +399,10 @@
    "calls": [
     {
      "body": {
-      "account": "delivery-fees",
+      "account": "nightly-reconciliation",
       "amount": {
        "currency": "EUR",
-       "minor": 2550
+       "minor": 800
       },
       "memo": "delivered sh_0800",
       "reason": "SYSTEM_RECONCILE"
@@ -772,10 +435,10 @@
    "calls": [
     {
      "body": {
-      "account": "delivery-fees",
+      "account": "nightly-reconciliation",
       "amount": {
        "currency": "EUR",
-       "minor": 2050
+       "minor": 3800
       },
       "memo": "delivered sh_0800",
       "reason": "SYSTEM_RECONCILE"
@@ -787,10 +450,10 @@
     },
     {
      "body": {
-      "account": "delivery-fees",
+      "account": "nightly-reconciliation",
       "amount": {
        "currency": "EUR",
-       "minor": 2050
+       "minor": 3800
       },
       "memo": "delivered sh_0800",
       "reason": "SYSTEM_RECONCILE"
@@ -823,10 +486,10 @@
    "calls": [
     {
      "body": {
-      "account": "delivery-fees",
+      "account": "nightly-reconciliation",
       "amount": {
        "currency": "EUR",
-       "minor": 2900
+       "minor": 1500
       },
       "memo": "delivered sh_0800",
       "reason": "SYSTEM_RECONCILE"
@@ -954,11 +617,11 @@
      "envelope": {
       "at": 1772884800000,
       "data": {
-       "shipmentId": "sh_0140",
+       "shipmentId": "sh_0142",
        "status": "in_transit"
       },
       "id": "ev_0001",
-      "key": "sh_0140",
+      "key": "sh_0142",
       "type": "proof.status",
       "v": 2
      },
@@ -968,11 +631,11 @@
      "envelope": {
       "at": 1772884800000,
       "data": {
-       "shipmentId": "sh_0140",
+       "shipmentId": "sh_0142",
        "status": "in_transit"
       },
       "id": "ev_0001",
-      "key": "sh_0140",
+      "key": "sh_0142",
       "type": "proof.status",
       "v": 2
      },
@@ -986,12 +649,12 @@
      "envelope": {
       "at": 1772884800000,
       "data": {
-       "shipmentId": "sh_0141",
+       "shipmentId": "sh_0143",
        "status": "held",
        "statusNote": "customs check"
       },
       "id": "ev_0001",
-      "key": "sh_0141",
+      "key": "sh_0143",
       "type": "proof.status",
       "v": 2
      },
@@ -1001,12 +664,12 @@
      "envelope": {
       "at": 1772884800000,
       "data": {
-       "shipmentId": "sh_0141",
+       "shipmentId": "sh_0143",
        "status": "held",
        "statusNote": "customs check"
       },
       "id": "ev_0001",
-      "key": "sh_0141",
+      "key": "sh_0143",
       "type": "proof.status",
       "v": 2
      },
@@ -1019,7 +682,7 @@
     {
      "body": {
       "published": false,
-      "shipment_id": "sh_0142"
+      "shipment_id": "sh_0144"
      },
      "status": 200
     }
@@ -1030,12 +693,12 @@
     {
      "envelope": {
       "data": {
-       "shipment_id": "sh_0143",
+       "shipment_id": "sh_0145",
        "status": "in_transit",
        "status_note": null
       },
       "id": "ev_0001",
-      "key": "sh_0143",
+      "key": "sh_0145",
       "specversion": "3.0",
       "time": "2026-03-07T12:00:00Z",
       "type": "proof.updates"
@@ -1049,12 +712,12 @@
     {
      "envelope": {
       "data": {
-       "shipment_id": "sh_0144",
+       "shipment_id": "sh_0146",
        "status": "held",
        "status_note": "customs check"
       },
       "id": "ev_0001",
-      "key": "sh_0144",
+      "key": "sh_0146",
       "specversion": "3.0",
       "time": "2026-03-07T12:00:00Z",
       "type": "proof.updates"
@@ -1068,7 +731,7 @@
     {
      "body": {
       "published": false,
-      "shipment_id": "sh_0145"
+      "shipment_id": "sh_0147"
      },
      "status": 200
     }
@@ -1078,9 +741,9 @@
    "result": [
     {
      "body": {
-      "parcel_id": "pc_0123",
-      "roster_day": "2026-03-08",
-      "ship_day": "2026-03-07",
+      "load_day": "2026-03-07",
+      "parcel_id": "pc_0108",
+      "sheet_day": "2026-03-08",
       "stamped_at": "2026-03-07T17:30:00+00:00"
      },
      "status": 200
@@ -1091,9 +754,9 @@
    "result": [
     {
      "body": {
-      "parcel_id": "pc_0124",
-      "roster_day": "2026-03-08",
-      "ship_day": "2026-03-07",
+      "load_day": "2026-03-07",
+      "parcel_id": "pc_0109",
+      "sheet_day": "2026-03-08",
       "stamped_at": "2026-03-07T17:30:00+00:00"
      },
      "status": 200
@@ -1104,9 +767,9 @@
    "result": [
     {
      "body": {
-      "parcel_id": "pc_0125",
-      "roster_day": "2026-03-08",
-      "ship_day": "2026-03-07",
+      "load_day": "2026-03-07",
+      "parcel_id": "pc_0110",
+      "sheet_day": "2026-03-08",
       "stamped_at": "2026-03-07T17:30:00+00:00"
      },
      "status": 200
@@ -1117,9 +780,9 @@
    "result": [
     {
      "body": {
-      "parcel_id": "pc_0126",
-      "roster_day": "2026-03-08",
-      "ship_day": "2026-03-08",
+      "load_day": "2026-03-08",
+      "parcel_id": "pc_0111",
+      "sheet_day": "2026-03-08",
       "stamped_at": "2026-03-07T23:30:00+00:00"
      },
      "status": 200
@@ -1130,9 +793,9 @@
    "result": [
     {
      "body": {
-      "parcel_id": "pc_0127",
-      "roster_day": "2026-03-08",
-      "ship_day": "2026-03-08",
+      "load_day": "2026-03-08",
+      "parcel_id": "pc_0112",
+      "sheet_day": "2026-03-08",
       "stamped_at": "2026-03-07T23:30:00+00:00"
      },
      "status": 200
@@ -1143,9 +806,9 @@
    "result": [
     {
      "body": {
-      "parcel_id": "pc_0128",
-      "roster_day": "2026-03-08",
-      "ship_day": "2026-03-08",
+      "load_day": "2026-03-08",
+      "parcel_id": "pc_0113",
+      "sheet_day": "2026-03-08",
       "stamped_at": "2026-03-07T23:30:00+00:00"
      },
      "status": 200
@@ -1161,21 +824,9 @@
      "params": null,
      "path": "/depots/AMS1"
     }
-   ],
-   "result": [
-    {
-     "body": {
-      "parcel_id": "pc_0129",
-      "roster_day": "2026-03-07",
-      "ship_day": "2026-03-07",
-      "stamped_at": "2026-03-07T12:00:00+00:00"
-     },
-     "status": 200
-    }
    ]
   }
  },
- "fingerprint": "c1294ce06e112e4cd3173a1959c62f6c785637173e57c5a35864a39bc626640e",
  "limit": 222,
  "scenarios": [
   {
@@ -1208,7 +859,7 @@
      "args": {
       "shipment_id": "sh_0600"
      },
-     "name": "track",
+     "name": "where_is",
      "op": "call"
     }
    ]
@@ -1256,7 +907,7 @@
        "sh_0703"
       ]
      },
-     "name": "close_season",
+     "name": "close_batch",
      "op": "call"
     }
    ]
@@ -1302,7 +953,7 @@
        "sh_0702"
       ]
      },
-     "name": "close_season",
+     "name": "close_batch",
      "op": "call"
     }
    ]
@@ -1347,7 +998,7 @@
        "sh_0703"
       ]
      },
-     "name": "close_season",
+     "name": "close_batch",
      "op": "call"
     }
    ]
@@ -1376,15 +1027,15 @@
      "crash": null,
      "event": {
       "data": {
-       "feeCents": 3050,
+       "feeCents": 850,
        "shipmentId": "sh_0800"
       },
-      "id": "ev_0105",
+      "id": "ev_0117",
       "key": "sh_0800",
-      "type": "shipments.delivered"
+      "type": "linehaul.arrived"
      },
      "op": "deliver",
-     "topic": "shipments.delivered"
+     "topic": "linehaul.arrived"
     },
     {
      "op": "advance",
@@ -1393,15 +1044,15 @@
     {
      "event": {
       "data": {
-       "feeCents": 3050,
+       "feeCents": 850,
        "shipmentId": "sh_0800"
       },
-      "id": "ev_0105",
+      "id": "ev_0117",
       "key": "sh_0800",
-      "type": "shipments.delivered"
+      "type": "linehaul.arrived"
      },
      "op": "deliver",
-     "topic": "shipments.delivered"
+     "topic": "linehaul.arrived"
     }
    ]
   },
@@ -1429,15 +1080,15 @@
      "crash": "before_effects",
      "event": {
       "data": {
-       "feeCents": 3850,
+       "feeCents": 1450,
        "shipmentId": "sh_0800"
       },
-      "id": "ev_0106",
+      "id": "ev_0118",
       "key": "sh_0800",
-      "type": "shipments.delivered"
+      "type": "linehaul.arrived"
      },
      "op": "deliver",
-     "topic": "shipments.delivered"
+     "topic": "linehaul.arrived"
     }
    ]
   },
@@ -1465,15 +1116,15 @@
      "crash": "after_effects",
      "event": {
       "data": {
-       "feeCents": 1950,
+       "feeCents": 2900,
        "shipmentId": "sh_0800"
       },
-      "id": "ev_0107",
+      "id": "ev_0119",
       "key": "sh_0800",
-      "type": "shipments.delivered"
+      "type": "linehaul.arrived"
      },
      "op": "deliver",
-     "topic": "shipments.delivered"
+     "topic": "linehaul.arrived"
     }
    ]
   },
@@ -1501,15 +1152,15 @@
      "crash": null,
      "event": {
       "data": {
-       "feeCents": 3800,
+       "feeCents": 3350,
        "shipmentId": "sh_0800"
       },
-      "id": "ev_0108",
+      "id": "ev_0120",
       "key": "sh_0800",
-      "type": "linehaul.arrived"
+      "type": "proofs.signed"
      },
      "op": "deliver",
-     "topic": "linehaul.arrived"
+     "topic": "proofs.signed"
     },
     {
      "op": "advance",
@@ -1518,15 +1169,15 @@
     {
      "event": {
       "data": {
-       "feeCents": 3800,
+       "feeCents": 3350,
        "shipmentId": "sh_0800"
       },
-      "id": "ev_0108",
+      "id": "ev_0120",
       "key": "sh_0800",
-      "type": "linehaul.arrived"
+      "type": "proofs.signed"
      },
      "op": "deliver",
-     "topic": "linehaul.arrived"
+     "topic": "proofs.signed"
     }
    ]
   },
@@ -1554,15 +1205,15 @@
      "crash": "before_effects",
      "event": {
       "data": {
-       "feeCents": 2550,
+       "feeCents": 800,
        "shipmentId": "sh_0800"
       },
-      "id": "ev_0109",
+      "id": "ev_0121",
       "key": "sh_0800",
-      "type": "linehaul.arrived"
+      "type": "proofs.signed"
      },
      "op": "deliver",
-     "topic": "linehaul.arrived"
+     "topic": "proofs.signed"
     }
    ]
   },
@@ -1590,15 +1241,15 @@
      "crash": "after_effects",
      "event": {
       "data": {
-       "feeCents": 2050,
+       "feeCents": 3800,
        "shipmentId": "sh_0800"
       },
-      "id": "ev_0110",
+      "id": "ev_0122",
       "key": "sh_0800",
-      "type": "linehaul.arrived"
+      "type": "proofs.signed"
      },
      "op": "deliver",
-     "topic": "linehaul.arrived"
+     "topic": "proofs.signed"
     }
    ]
   },
@@ -1623,15 +1274,15 @@
     {
      "event": {
       "data": {
-       "feeCents": 2900,
+       "feeCents": 1500,
        "shipmentId": "sh_0800"
       },
-      "id": "ev_0111",
+      "id": "ev_0123",
       "key": "sh_0800",
-      "type": "linehaul.arrived"
+      "type": "proofs.signed"
      },
      "op": "deliver",
-     "topic": "linehaul.arrived"
+     "topic": "proofs.signed"
     }
    ]
   },
@@ -1659,15 +1310,15 @@
      "crash": null,
      "event": {
       "data": {
-       "feeCents": 2650,
+       "feeCents": 2400,
        "shipmentId": "sh_0800"
       },
-      "id": "ev_0112",
+      "id": "ev_0124",
       "key": "sh_0800",
-      "type": "proofs.signed"
+      "type": "shipments.delivered"
      },
      "op": "deliver",
-     "topic": "proofs.signed"
+     "topic": "shipments.delivered"
     },
     {
      "op": "advance",
@@ -1676,15 +1327,15 @@
     {
      "event": {
       "data": {
-       "feeCents": 2650,
+       "feeCents": 2400,
        "shipmentId": "sh_0800"
       },
-      "id": "ev_0112",
+      "id": "ev_0124",
       "key": "sh_0800",
-      "type": "proofs.signed"
+      "type": "shipments.delivered"
      },
      "op": "deliver",
-     "topic": "proofs.signed"
+     "topic": "shipments.delivered"
     }
    ]
   },
@@ -1712,15 +1363,15 @@
      "crash": "before_effects",
      "event": {
       "data": {
-       "feeCents": 2200,
+       "feeCents": 3350,
        "shipmentId": "sh_0800"
       },
-      "id": "ev_0113",
+      "id": "ev_0125",
       "key": "sh_0800",
-      "type": "proofs.signed"
+      "type": "shipments.delivered"
      },
      "op": "deliver",
-     "topic": "proofs.signed"
+     "topic": "shipments.delivered"
     }
    ]
   },
@@ -1748,15 +1399,15 @@
      "crash": "after_effects",
      "event": {
       "data": {
-       "feeCents": 2850,
+       "feeCents": 2550,
        "shipmentId": "sh_0800"
       },
-      "id": "ev_0114",
+      "id": "ev_0126",
       "key": "sh_0800",
-      "type": "proofs.signed"
+      "type": "shipments.delivered"
      },
      "op": "deliver",
-     "topic": "proofs.signed"
+     "topic": "shipments.delivered"
     }
    ]
   },
@@ -1772,10 +1423,10 @@
    "steps": [
     {
      "args": {
-      "shipment_id": "sh_0140",
+      "shipment_id": "sh_0142",
       "status": "in_transit"
      },
-     "name": "announce_status",
+     "name": "broadcast_status",
      "op": "call"
     }
    ]
@@ -1793,10 +1444,10 @@
     {
      "args": {
       "note": "customs check",
-      "shipment_id": "sh_0141",
+      "shipment_id": "sh_0143",
       "status": "held"
      },
-     "name": "announce_status",
+     "name": "broadcast_status",
      "op": "call"
     }
    ]
@@ -1822,10 +1473,10 @@
    "steps": [
     {
      "args": {
-      "shipment_id": "sh_0142",
+      "shipment_id": "sh_0144",
       "status": "held"
      },
-     "name": "announce_status",
+     "name": "broadcast_status",
      "op": "call"
     }
    ]
@@ -1842,10 +1493,10 @@
    "steps": [
     {
      "args": {
-      "shipment_id": "sh_0143",
+      "shipment_id": "sh_0145",
       "status": "in_transit"
      },
-     "name": "broadcast_status",
+     "name": "announce_status",
      "op": "call"
     }
    ]
@@ -1863,10 +1514,10 @@
     {
      "args": {
       "note": "customs check",
-      "shipment_id": "sh_0144",
+      "shipment_id": "sh_0146",
       "status": "held"
      },
-     "name": "broadcast_status",
+     "name": "announce_status",
      "op": "call"
     }
    ]
@@ -1892,10 +1543,10 @@
    "steps": [
     {
      "args": {
-      "shipment_id": "sh_0145",
+      "shipment_id": "sh_0147",
       "status": "held"
      },
-     "name": "broadcast_status",
+     "name": "announce_status",
      "op": "call"
     }
    ]
@@ -1936,9 +1587,9 @@
     {
      "args": {
       "depot_code": "AMS1",
-      "parcel_id": "pc_0123"
+      "parcel_id": "pc_0108"
      },
-     "name": "plan_parcel_day",
+     "name": "stamp_parcel",
      "op": "call"
     }
    ]
@@ -1979,9 +1630,9 @@
     {
      "args": {
       "depot_code": "AMS1",
-      "parcel_id": "pc_0124"
+      "parcel_id": "pc_0109"
      },
-     "name": "plan_parcel_day",
+     "name": "stamp_parcel",
      "op": "call"
     }
    ]
@@ -2022,9 +1673,9 @@
     {
      "args": {
       "depot_code": "AMS1",
-      "parcel_id": "pc_0125"
+      "parcel_id": "pc_0110"
      },
-     "name": "plan_parcel_day",
+     "name": "stamp_parcel",
      "op": "call"
     }
    ]
@@ -2065,9 +1716,9 @@
     {
      "args": {
       "depot_code": "AMS1",
-      "parcel_id": "pc_0126"
+      "parcel_id": "pc_0111"
      },
-     "name": "plan_parcel_day",
+     "name": "stamp_parcel",
      "op": "call"
     }
    ]
@@ -2108,9 +1759,9 @@
     {
      "args": {
       "depot_code": "AMS1",
-      "parcel_id": "pc_0127"
+      "parcel_id": "pc_0112"
      },
-     "name": "plan_parcel_day",
+     "name": "stamp_parcel",
      "op": "call"
     }
    ]
@@ -2151,9 +1802,9 @@
     {
      "args": {
       "depot_code": "AMS1",
-      "parcel_id": "pc_0128"
+      "parcel_id": "pc_0113"
      },
-     "name": "plan_parcel_day",
+     "name": "stamp_parcel",
      "op": "call"
     }
    ]
@@ -2188,21 +1839,19 @@
    "id": "proof-feed-027",
    "now": "2026-03-07T12:00:00Z",
    "observe": [
-    "result",
     "calls"
    ],
    "steps": [
     {
      "args": {
       "depot_code": "ams1",
-      "parcel_id": "pc_0129"
+      "parcel_id": "pc_0114"
      },
-     "name": "plan_parcel_day",
+     "name": "stamp_parcel",
      "op": "call"
     }
    ]
   }
  ],
- "service": "proof-feed",
- "style": "F3"
+ "service": "proof-feed"
 }

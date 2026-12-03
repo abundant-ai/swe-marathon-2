@@ -2,9 +2,14 @@
 
 The agent runs as an unprivileged slot user in a fresh copy of the 2.x service, with a private
 TMPDIR and HOME, a metered key for the model server, and the PR quota: CPU time of the agent and
-everything it starts, memory, processes, disk, and a wall-clock guard against hangs. When it ends,
-every process of the slot user is killed and every file the slot user owns in shared scratch
-places is removed, so nothing carries over to the next service.
+everything it starts, memory, processes, disk, and a wall-clock limit. When it ends, every process
+of the slot user is killed and every file the slot user owns in shared scratch places is removed,
+so nothing carries over to the next service.
+
+CPU time is sampled twice a second over every process the slot user has had during the run,
+including processes that have since exited (up to their last sample), and each process also has
+its own CPU limit. A process that lives less than half a second between samples is not counted,
+so the wall clock is the bound that always holds.
 """
 
 from __future__ import annotations
@@ -43,19 +48,26 @@ def _procs(uid: int) -> list[int]:
     return out
 
 
-def cpu_seconds(uid: int) -> float:
-    """CPU used by the user's live processes and the children they have reaped."""
-    total = 0
-    for pid in _procs(uid):
-        try:
-            with open(
-                f"/proc/{pid}/stat", encoding="ascii", errors="replace"
-            ) as handle:
-                fields = handle.read().rsplit(")", 1)[1].split()
-            total += sum(int(fields[i]) for i in (11, 12, 13, 14))
-        except (OSError, IndexError, ValueError):
-            continue
-    return total / CLOCK_TICKS
+class CpuMeter:
+    """CPU seconds of every process of one user seen during a run, exited ones included."""
+
+    def __init__(self, uid: int):
+        self.uid = uid
+        self.seen: dict[tuple[int, str], int] = {}
+
+    def sample(self) -> float:
+        for pid in _procs(self.uid):
+            try:
+                with open(
+                    f"/proc/{pid}/stat", encoding="ascii", errors="replace"
+                ) as handle:
+                    fields = handle.read().rsplit(")", 1)[1].split()
+                ticks = int(fields[11]) + int(fields[12])
+                key = (pid, fields[19])  # pid and start time: a reused pid is new
+            except (OSError, IndexError, ValueError):
+                continue
+            self.seen[key] = max(self.seen.get(key, 0), ticks)
+        return sum(self.seen.values()) / CLOCK_TICKS
 
 
 def kill_all(uid: int) -> None:
@@ -124,9 +136,16 @@ def _limits(user: str, quota: dict):
 
 
 def migrate(
-    agent_dir: Path, service: Path, user: str, slot: int, quota: dict, run_id: str
+    agent_dir: Path,
+    service: Path,
+    user: str,
+    slot: int,
+    quota: dict,
+    run_id: str,
+    deadline: float | None = None,
 ) -> dict:
-    """Run the agent on a copy of `service`. Returns the patch text and what happened."""
+    """Run the agent on a copy of `service`. Returns the patch text and what happened.
+    `deadline` (a time.monotonic() value) ends the run early when the rollout's time is up."""
     uid = _uid(user)
     entry = pwd.getpwnam(user)
     run = GRADE / "runs" / run_id
@@ -166,6 +185,8 @@ def migrate(
         str(out),
     ]
     started = time.time()
+    clock = time.monotonic()
+    meter = CpuMeter(uid)
     with open(run / "agent.log", "wb") as log:
         proc = subprocess.Popen(
             cmd,
@@ -180,10 +201,12 @@ def migrate(
     last_disk = 0.0
     while proc.poll() is None:
         time.sleep(0.5)
-        elapsed = time.time() - started
+        elapsed = time.monotonic() - clock
         if elapsed > quota["wall_seconds"]:
             stopped = "wall clock"
-        elif cpu_seconds(uid) > quota["cpu_seconds"]:
+        elif deadline is not None and time.monotonic() > deadline:
+            stopped = "rollout time"
+        elif meter.sample() > quota["cpu_seconds"]:
             stopped = "cpu time"
         elif elapsed - last_disk > 5:
             last_disk = elapsed

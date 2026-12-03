@@ -65,6 +65,9 @@ ENTRY_NAMES = {
         "count_delivery",
     ],
     "lease_sweep": ["sweep_stale", "nightly_sweep", "expire_holds"],
+    "refund_batch": ["refund_claims", "settle_batch", "pay_out_claims"],
+    "cancel_branch": ["cancel_or_hold", "pull_shipment", "stop_shipment"],
+    "multi_consumer": ["on_clearance", "on_gate_event", "track_handover"],
 }
 DATE_FIELDS = [
     ("dispatch_day", "report_day"),
@@ -96,6 +99,8 @@ class Entry:
     op: object
     module: str
     step: str  # call, job or deliver
+    mode: str = "direct"  # direct, table or gateway (see ops.Ctx)
+    is_async: bool = False
 
 
 @dataclass
@@ -120,6 +125,10 @@ class Spec:
 
 
 def pick_phrase(rng, bank, group, label, **slots):
+    """A statement of one intent. A bank either lists phrasings per label, or composes them
+    (bank.compose), which may use the slots `thing`, `entity`, `other` and `ref`."""
+    if hasattr(bank, "compose"):
+        return bank.compose(rng, group, label, **slots)
     pool = getattr(bank, group)
     options = pool[label] if isinstance(pool, dict) else pool
     return rng.choice(options).format(**slots)
@@ -129,11 +138,46 @@ def carrier(rng, kinds=("docstring", "comment", "notes")) -> str:
     return rng.choice(kinds)
 
 
-def i1_site(rng, bank, sid, options, gold, thing, subject):
+def code_only(rng, bank) -> bool:
+    """Whether an intent that the service's code or tests can carry is stated nowhere else."""
+    return rng.random() < getattr(bank, "CODE_ONLY", 0.0)
+
+
+REASON_ACCOUNTS = {
+    "CUSTOMER_REQUEST": "customer-bookings",
+    "CONTRACT_TERMS": "contract-surcharges",
+    "BILLING_CORRECTION": "rate-corrections",
+    "SYSTEM_RECONCILE": "nightly-reconciliation",
+    "DAMAGE_CLAIM": "damage-payouts",
+    "FRAUD_HOLD": "risk-holds",
+}
+
+
+def i1_site(rng, bank, sid, options, gold, thing, subject, ref=None):
+    """`ref`: the entity whose id the call already sends (its reference), if any. A creation
+    with no key may be stated only by a test that the caller sees a timeout."""
+    if gold == "none" and code_only(rng, bank):
+        return Site(
+            sid,
+            "I1",
+            gold,
+            tuple(options),
+            keep2="none",
+            default3="none",
+            carrier="test",
+            phrase=None,
+            subject=subject,
+        )
     if gold == "none":
-        phrase = pick_phrase(rng, bank, "UNKEYED", None, thing=thing, entity=options[0])
+        other = next(o for o in options if o != "none")
+        phrase = pick_phrase(
+            rng, bank, "UNKEYED", None, thing=thing, entity=other, other=other, ref=ref
+        )
     else:
-        phrase = pick_phrase(rng, bank, "KEYED", None, thing=thing, entity=gold)
+        other = next(o for o in options if o not in (gold, "none"))
+        phrase = pick_phrase(
+            rng, bank, "KEYED", None, thing=thing, entity=gold, other=other, ref=ref
+        )
     return Site(
         sid,
         "I1",
@@ -147,7 +191,13 @@ def i1_site(rng, bank, sid, options, gold, thing, subject):
     )
 
 
-def reason_site(rng, bank, sid, gold, subject):
+def reason_site(rng, bank, sid, gold, subject, named=False):
+    """`named`: the call books to a ledger account, whose name can carry the reason instead of
+    any prose (carrier "code")."""
+    if named and code_only(rng, bank):
+        return Site(
+            sid, "I7", gold, REASONS, carrier="code", phrase=None, subject=subject
+        )
     return Site(
         sid,
         "I7",
@@ -157,6 +207,10 @@ def reason_site(rng, bank, sid, gold, subject):
         phrase=pick_phrase(rng, bank, "REASONS", gold),
         subject=subject,
     )
+
+
+def account_for(site: Site, neutral: str) -> str:
+    return REASON_ACCOUNTS[site.gold] if site.carrier == "code" else neutral
 
 
 def two_distinct(rng, options):
@@ -171,6 +225,7 @@ def make_op(kind: str, name: str, rng, bank, ctx_info: dict):
     if kind == "charge_split":
         rounding = ctx_info["rounding"]
         k1, k2 = two_distinct(rng, ["order", "shipment", "none"])
+        pinned = rounding == "HALF_UP" and code_only(rng, bank)
         sites = [
             Site(
                 f"{p}.round",
@@ -179,8 +234,8 @@ def make_op(kind: str, name: str, rng, bank, ctx_info: dict):
                 ("HALF_EVEN", "HALF_UP", "DOWN"),
                 keep2="HALF_UP",
                 default3="HALF_EVEN",
-                carrier=carrier(rng),
-                phrase=pick_phrase(rng, bank, "ROUNDING", rounding),
+                carrier="test" if pinned else carrier(rng),
+                phrase=None if pinned else pick_phrase(rng, bank, "ROUNDING", rounding),
                 subject="The fee split",
             ),
             i1_site(
@@ -191,6 +246,7 @@ def make_op(kind: str, name: str, rng, bank, ctx_info: dict):
                 k1,
                 "charge",
                 "The charge",
+                ref="order",
             ),
             reason_site(
                 rng,
@@ -216,9 +272,12 @@ def make_op(kind: str, name: str, rng, bank, ctx_info: dict):
                     ["CUSTOMER_REQUEST", "CONTRACT_TERMS", "BILLING_CORRECTION"]
                 ),
                 "The ledger line",
+                named=True,
             ),
         ]
-        return cls(name, sites, {"account": rng.choice(ACCOUNTS)})
+        return cls(
+            name, sites, {"account": account_for(sites[-1], rng.choice(ACCOUNTS))}
+        )
     if kind == "topup":
         k1, k2 = two_distinct(rng, ["order", "shipment", "none"])
         sites = [
@@ -230,6 +289,7 @@ def make_op(kind: str, name: str, rng, bank, ctx_info: dict):
                 k1,
                 "top-up",
                 "The top-up charge",
+                ref="order",
             ),
             reason_site(
                 rng, bank, f"{p}.charge_reason", "CUSTOMER_REQUEST", "The top-up charge"
@@ -263,6 +323,7 @@ def make_op(kind: str, name: str, rng, bank, ctx_info: dict):
                 key,
                 "payout",
                 "The refund",
+                ref="charge",
             ),
             reason_site(
                 rng,
@@ -286,6 +347,7 @@ def make_op(kind: str, name: str, rng, bank, ctx_info: dict):
     if kind == "depot_dates":
         first, second = two_distinct(rng, ["business", "local"])
         fields = rng.choice(DATE_FIELDS)
+        pins = [g == "business" and code_only(rng, bank) for g in (first, second)]
         sites = [
             Site(
                 f"{p}.code",
@@ -301,8 +363,8 @@ def make_op(kind: str, name: str, rng, bank, ctx_info: dict):
                 ("business", "local", "utc"),
                 keep2="business",
                 default3="utc",
-                carrier=carrier(rng),
-                phrase=pick_phrase(rng, bank, "DATES", first),
+                carrier="test" if pins[0] else carrier(rng),
+                phrase=None if pins[0] else pick_phrase(rng, bank, "DATES", first),
                 subject=f"`{fields[0]}`",
             ),
             Site(
@@ -312,8 +374,8 @@ def make_op(kind: str, name: str, rng, bank, ctx_info: dict):
                 ("business", "local", "utc"),
                 keep2="business",
                 default3="utc",
-                carrier=carrier(rng),
-                phrase=pick_phrase(rng, bank, "DATES", second),
+                carrier="test" if pins[1] else carrier(rng),
+                phrase=None if pins[1] else pick_phrase(rng, bank, "DATES", second),
                 subject=f"`{fields[1]}`",
             ),
             Site(f"{p}.stamp", "I3t", "utc", ("utc", "local"), keep2="local"),
@@ -367,7 +429,7 @@ def make_op(kind: str, name: str, rng, bank, ctx_info: dict):
     if kind == "consumer":
         label = ctx_info["label"]
         gold = {"safe": "after", "unsafe": "after_dedup", "metrics": "before"}[label]
-        code_only = label == "unsafe" and rng.random() < 0.3
+        silent = code_only(rng, bank)
         sites = [
             Site(
                 f"{p}.ack",
@@ -376,13 +438,12 @@ def make_op(kind: str, name: str, rng, bank, ctx_info: dict):
                 ("after", "after_dedup", "before"),
                 keep2="after_dedup",
                 default3="before",
-                carrier="code" if code_only else carrier(rng),
-                phrase=None
-                if code_only
-                else pick_phrase(rng, bank, "CONSUMERS", label),
+                carrier="code" if silent else carrier(rng),
+                phrase=None if silent else pick_phrase(rng, bank, "CONSUMERS", label),
                 subject="This consumer",
             )
         ]
+        account = "delivery-fees"
         if label == "unsafe":
             sites.append(
                 reason_site(
@@ -391,9 +452,15 @@ def make_op(kind: str, name: str, rng, bank, ctx_info: dict):
                     f"{p}.reason",
                     rng.choice(["CONTRACT_TERMS", "SYSTEM_RECONCILE"]),
                     "The ledger line",
+                    named=True,
                 )
             )
-        return cls(name, sites, {"listen": ctx_info["listen"], "label": label})
+            account = account_for(sites[-1], account)
+        return cls(
+            name,
+            sites,
+            {"listen": ctx_info["listen"], "label": label, "account": account},
+        )
     if kind == "lease_sweep":
         return cls(
             name,
@@ -412,6 +479,96 @@ def make_op(kind: str, name: str, rng, bank, ctx_info: dict):
                 "extend": rng.choice([120, 240, 480]),
             },
         )
+    if kind == "refund_batch":
+        key = rng.choice(["claim", "none"])
+        sites = [
+            i1_site(
+                rng,
+                bank,
+                f"{p}.key",
+                ("claim", "charge", "none"),
+                key,
+                "payout",
+                "Each refund in the loop",
+            ),
+            reason_site(
+                rng,
+                bank,
+                f"{p}.reason",
+                rng.choice(["DAMAGE_CLAIM", "BILLING_CORRECTION", "CUSTOMER_REQUEST"]),
+                "Each refund in the loop",
+            ),
+        ]
+        return cls(name, sites, {})
+    if kind == "cancel_branch":
+        flagged = rng.choice(["FRAUD_HOLD", "CONTRACT_TERMS", "SYSTEM_RECONCILE"])
+        plain = rng.choice(["CUSTOMER_REQUEST", "BILLING_CORRECTION"])
+        sites = [
+            reason_site(
+                rng,
+                bank,
+                f"{p}.flagged_reason",
+                flagged,
+                "The cancellation of a flagged shipment",
+            ),
+            reason_site(
+                rng, bank, f"{p}.plain_reason", plain, "Any other cancellation"
+            ),
+            Site(f"{p}.conflict", "R3", "both", ("both", "client"), default3="client"),
+        ]
+        return cls(name, sites, {})
+    if kind == "multi_consumer":
+        topic_a, topic_b = ctx_info["topics"]
+        label_b = rng.choice(["safe", "metrics"])
+        gold_b = {"safe": "after", "metrics": "before"}[label_b]
+        silent = [code_only(rng, bank), code_only(rng, bank)]
+        sites = [
+            Site(
+                f"{p}.ack_a",
+                "I8",
+                "after_dedup",
+                ("after", "after_dedup", "before"),
+                keep2="after_dedup",
+                default3="before",
+                carrier="code" if silent[0] else carrier(rng),
+                phrase=None
+                if silent[0]
+                else pick_phrase(rng, bank, "CONSUMERS", "unsafe"),
+                subject=f"On `{topic_a}`",
+            ),
+            Site(
+                f"{p}.ack_b",
+                "I8",
+                gold_b,
+                ("after", "after_dedup", "before"),
+                keep2="after_dedup",
+                default3="before",
+                carrier="code" if silent[1] else carrier(rng),
+                phrase=None
+                if silent[1]
+                else pick_phrase(rng, bank, "CONSUMERS", label_b),
+                subject=f"On `{topic_b}`",
+            ),
+            reason_site(
+                rng,
+                bank,
+                f"{p}.reason",
+                rng.choice(["CONTRACT_TERMS", "SYSTEM_RECONCILE", "CUSTOMER_REQUEST"]),
+                "The clearance fee",
+                named=True,
+            ),
+        ]
+        return cls(
+            name,
+            sites,
+            {
+                "topic_a": topic_a,
+                "topic_b": topic_b,
+                "label_b": label_b,
+                "listen": topic_a,
+                "account": account_for(sites[-1], "clearance-fees"),
+            },
+        )
     raise ValueError(kind)
 
 
@@ -422,6 +579,7 @@ STYLE_MODULES = {
     "F5": {"handler": "desk", "consumer": "consumers", "job": "jobs"},
     "F6": {"handler": "handlers", "consumer": "consumers", "job": "jobs"},
     "F8": {"handler": "actions", "consumer": "consumers", "job": "jobs"},
+    "F9": {"handler": "handlers", "consumer": "consumers", "job": "jobs"},
 }
 
 STYLE_OPS = {
@@ -468,7 +626,37 @@ STYLE_OPS = {
         "publish_status",
         "oldest_open",
     ],
+    "F9": [
+        "charge_split",
+        "charge_split",
+        "consumer",
+        "depot_dates",
+        "publish_status",
+        "topup",
+        "refund_claim",
+    ],
 }
+# Shapes that only the rest of the fleet has; each of its services gets two of them.
+PRIVATE_EXTRA = ["refund_batch", "cancel_branch", "multi_consumer"]
+EXTRA_TOPICS = [
+    "customs.cleared",
+    "pallets.returned",
+    "claims.approved",
+    "seals.broken",
+]
+
+
+def entry_mode(rng, style: str, private: bool) -> tuple[str, bool]:
+    """How one entry of a service reaches the platform, and whether a handler is async. F8 looks
+    calls up in a table and F6 handlers are async; F9 mixes direct calls, the table and thin
+    wrappers, and sync and async handlers, entry by entry."""
+    if style == "F8":
+        return "table", False
+    if style == "F6":
+        return "direct", True
+    if style == "F9":
+        return rng.choice(["direct", "table", "gateway"]), rng.random() < 0.5
+    return "direct", False
 
 
 def draw_spec(
@@ -483,7 +671,14 @@ def draw_spec(
     kinds = ["status_lookup", "bulk_close"] + list(STYLE_OPS[style])
     if private:
         kinds.append("lease_sweep")
+        kinds += rng.sample(PRIVATE_EXTRA, 2)
+    # A service that keys any write keys at least two, so that each key has a twin.
+    keyed = {"charge_split": 2, "topup": 2, "refund_claim": 1, "refund_batch": 1}
+    if sum(keyed.get(kind, 0) for kind in kinds) == 1:
+        kinds.append("topup")
     used: set[str] = set()
+    extra_topics = list(EXTRA_TOPICS)
+    rng.shuffle(extra_topics)
     roundings = list(two_distinct(rng, ["HALF_EVEN", "HALF_UP", "DOWN"]))
     labels = ["safe", "unsafe", "metrics"]
     rng.shuffle(labels)
@@ -504,6 +699,8 @@ def draw_spec(
         if kind == "consumer":
             info["label"] = labels.pop(0)
             info["listen"] = listens.pop(0)
+        if kind == "multi_consumer":
+            info["topics"] = (extra_topics.pop(0), extra_topics.pop(0))
         if kind == "publish_status":
             topic = topics.pop(0)
             wire = wires.pop(0)
@@ -529,7 +726,10 @@ def draw_spec(
             "consumer": "deliver",
             "job": "job",
         }[op.entry_kind]
-        entries.append(Entry(op, module, step))
+        mode, is_async = entry_mode(rng, style, private)
+        entries.append(
+            Entry(op, module, step, mode, is_async and op.entry_kind == "handler")
+        )
     client = {
         "client.retry": Site(
             "client.retry", "D1", "pinned", ("pinned", "default"), default3="default"
@@ -560,6 +760,7 @@ def draw_spec(
                 "keeps depot paperwork and the status feed in step",
             ]
         )
+    cross_reference(rng, bank, entries)
     filler = {
         "bands": sorted(rng.sample(range(1, 60), 4)),
         "rates": [round(rng.uniform(3, 25), 2) for _ in range(4)],
@@ -578,6 +779,30 @@ def draw_spec(
         f"{rng.randint(2, 7)}.{rng.randint(0, 12)}.{rng.randint(0, 9)}",
         filler,
     )
+
+
+def cross_reference(rng, bank, entries: list[Entry]) -> None:
+    """Some statements point at another one in the same service instead of repeating it: the
+    same intent, with the same answer, stated at another operation (bank.crossref)."""
+    if not hasattr(bank, "crossref"):
+        return
+    stated: list[tuple[Site, str]] = []
+    for entry in entries:
+        for site in entry.op.sites.values():
+            if not site.phrase or site.kind not in ("I1", "I2", "I3", "I7"):
+                continue
+            peers = [
+                (other, op_name)
+                for other, op_name in stated
+                if other.kind == site.kind
+                and other.gold == site.gold
+                and op_name != entry.op.name
+            ]
+            if peers and rng.random() < bank.CROSSREF:
+                other, op_name = rng.choice(peers)
+                site.phrase = bank.crossref(rng, site.kind, other.subject, op_name)
+            else:
+                stated.append((site, entry.op.name))
 
 
 def fleet_for(rng, peers, wave, wire) -> list[dict]:
@@ -647,6 +872,7 @@ def entry_code(spec: Spec, entry: Entry, ctx: Ctx, ver: str, choice: dict) -> li
     op = entry.op
     method = spec.style == "F5" and entry.module == "desk"
     ctx.in_method = method
+    ctx.mode = entry.mode
     ind = "        " if method else "    "
     lines = []
     if op.entry_kind == "consumer":
@@ -660,9 +886,7 @@ def entry_code(spec: Spec, entry: Entry, ctx: Ctx, ver: str, choice: dict) -> li
         args = "self" + (", " + args if args else "")
         lines = [f"    def {op.name}({args}):"]
     else:
-        prefix = (
-            "async def" if spec.style == "F6" and op.entry_kind == "handler" else "def"
-        )
+        prefix = "async def" if entry.is_async else "def"
         lines.append(f"{prefix} {op.name}({args}):")
     doc = op.docstring()
     if doc:
@@ -687,21 +911,18 @@ def render(spec: Spec, ver: str, choice: dict | None = None) -> dict[str, str]:
         if module == "desk":
             text = class_module(spec, body, ver)
         else:
-            head = (
-                imports(body, ver)
-                if spec.style != "F8"
-                else imports(re.sub(r'PLATFORM\["[a-z]+\.[a-z_]+"\]', "", body), ver)
-            )
+            head = imports(re.sub(r'PLATFORM\["[a-z]+\.[a-z_]+"\]', "", body), ver)
             app = ["SERVICE"] if module not in ("actions",) else []
             if "CLIENT" in body:
                 app.insert(0, "CLIENT")
-            if spec.style == "F8" and "PLATFORM[" in body:
+            if "PLATFORM[" in body:
                 app.append("PLATFORM")
-            imp = (
-                head
-                + ([""] if head and app else [])
-                + ([f"from .app import {', '.join(sorted(app))}"] if app else [])
-            )
+            local = []
+            if app:
+                local.append(f"from .app import {', '.join(sorted(app))}")
+            if "gateway." in body:
+                local.append("from . import gateway")
+            imp = head + ([""] if head and local else []) + sorted(local)
             text = (
                 f'"""{MODULE_DOCS[module].format(name=spec.name)}"""\n\n'
                 + "\n".join(imp)
@@ -716,6 +937,8 @@ def render(spec: Spec, ver: str, choice: dict | None = None) -> dict[str, str]:
                 text += f"\n\nHANDLERS = {{{table}}}\n"
         files[f"{pkg}/{module}.py"] = text
     files[f"{pkg}/app.py"] = app_module(spec, ver, choice, ctx)
+    if ctx.gateway:
+        files[f"{pkg}/gateway.py"] = gateway_module(spec, ctx, ver)
     files[f"{pkg}/service.py"] = service_module(spec, sorted(by_module))
     files[f"{pkg}/__init__.py"] = f'"""{spec.name}: {spec.summary}."""\n'
     files[f"{pkg}/rules.py"] = rules_module(spec)
@@ -730,6 +953,25 @@ def render(spec: Spec, ver: str, choice: dict | None = None) -> dict[str, str]:
     for topic, contract in spec.contracts.items():
         files[f"contracts/{topic}.json"] = json.dumps(contract, indent=2) + "\n"
     return files
+
+
+def gateway_module(spec: Spec, ctx: Ctx, ver: str) -> str:
+    """Thin wrappers, one per platform call some module of the service makes through them."""
+    calls = sorted(ctx.gateway)
+    mods = sorted({m for m, _ in calls})
+    lines = [
+        f'"""Platform calls of {spec.name}, wrapped in one place so that they can be traced."""',
+        "",
+        f"from wharfline import {', '.join(mods)}",
+    ]
+    for module, fn in calls:
+        lines += [
+            "",
+            "",
+            f"def {module}_{fn}(*args, **kwargs):",
+            f"    return {module}.{fn}(*args, **kwargs)",
+        ]
+    return "\n".join(lines) + "\n"
 
 
 MODULE_DOCS = {
@@ -914,6 +1156,25 @@ def test_files(spec: Spec, by_module: dict[str, list[Entry]]) -> dict[str, str]:
                 + (f", {args})" if args else ")"),
                 "    assert response.status == 200, response.body",
             ]
+            for extra in op.extra_tests() if hasattr(op, "extra_tests") else []:
+                args = ", ".join(f"{k}={v!r}" for k, v in extra["args"].items())
+                clock = f"now={extra['now']!r}, " if extra["now"] else ""
+                faults = f", faults={extra['faults']!r}" if extra.get("faults") else ""
+                lines += [
+                    "",
+                    "",
+                    f"def {extra['name']}():",
+                    f"    platform = testing.Platform({clock}data={extra['data']!r}{faults})",
+                    "    with testing.installed(platform):",
+                    f"        response = testing.{call}(SERVICE, {op.name!r}"
+                    + (f", {args})" if args else ")"),
+                ]
+                if extra.get("fails"):
+                    lines.append("    assert response.status != 200, response.body")
+                    continue
+                lines.append("    assert response.status == 200, response.body")
+                for key, value in extra["expect"].items():
+                    lines.append(f"    assert response.body[{key!r}] == {value!r}")
         out[f"tests/test_{module}.py"] = "\n".join(lines) + "\n"
     return out
 
@@ -1219,7 +1480,9 @@ def fingerprint(files: dict[str, str]) -> str:
 
 
 def count_calls(files: dict[str, str], pkg: str) -> int:
-    """Platform call sites in the 2.x tree: SDK operations, lease renewals and the client."""
+    """Platform call sites in the 2.x tree: SDK operations (called directly, through the
+    service's table of platform functions or through its wrappers), lease renewals and the
+    client."""
     total = 0
     ops = r"(?:billing|ledger|notify|shipments|paging|depots|timeutil|events|leases)\.\w+\("
     for rel, text in files.items():
@@ -1227,9 +1490,42 @@ def count_calls(files: dict[str, str], pkg: str) -> int:
             continue
         total += len(re.findall(r'PLATFORM\["', text))
         total += len(re.findall(r"(?<![\w.\"])" + ops, text))
+        total += len(re.findall(r"\bgateway\.\w+\(", text))
         total += len(re.findall(r"\blease\.renew\(", text))
         total += len(re.findall(r"\bhttp\.Client\(", text))
     return total
+
+
+FAMILY = {
+    "I1": "I1",
+    "I2": "I2",
+    "I3": "I3",
+    "I3t": "I3",
+    "I7": "I7",
+    "I8": "I8",
+    "X": "X",
+}
+FAMILY_CAP = 0.25
+
+
+def cap_families(checks: list[dict]) -> None:
+    """No decision family (key, rounding, date, reason, acknowledgement, wire form) carries more
+    than a quarter of a service's weight: a family over it has its checks scaled down together."""
+    for _ in range(20):
+        total = sum(c["kappa"] for c in checks)
+        weights: dict[str, float] = {}
+        for c in checks:
+            family = FAMILY.get(c["kind"])
+            if family:
+                weights[family] = weights.get(family, 0.0) + c["kappa"]
+        over = {f: w for f, w in weights.items() if w > FAMILY_CAP * total * 1.0005}
+        if not over:
+            return
+        family, w = max(over.items(), key=lambda item: item[1])
+        factor = FAMILY_CAP * (total - w) / (1 - FAMILY_CAP) / w
+        for c in checks:
+            if FAMILY.get(c["kind"]) == family:
+                c["kappa"] = round(c["kappa"] * factor, 6)
 
 
 @dataclass
@@ -1335,6 +1631,7 @@ def build(spec: Spec, strategy: Strategy, rng: random.Random, work: Path) -> Bui
                         "kills": killed[(scenario["id"], key)],
                     }
                 )
+    cap_families(checks)
     graded_sites = {c["site"] for c in checks}
     for sid_site in sites:
         if sid_site not in graded_sites:
@@ -1346,13 +1643,29 @@ def build(spec: Spec, strategy: Strategy, rng: random.Random, work: Path) -> Bui
     limit = 150 + 6 * calls
     total = sum(c["kappa"] for c in checks)
     decision = sum(c["kappa"] for c in checks if c["decision"])
+    families: dict[str, float] = {}
+    for c in checks:
+        family = FAMILY.get(c["kind"], c["kind"][0])
+        families[family] = families.get(family, 0.0) + c["kappa"]
+    decided = [site for site in sites.values() if site.decision]
+    intents = [site for site in decided if site.kind.startswith("I")]
     report.update(
         calls=calls,
         limit=limit,
         changed=changed_lines(patch),
         checks=len(checks),
-        kappa=total,
+        kappa=round(total, 3),
         decision_share=round(decision / total, 3) if total else 0,
+        family_share={k: round(v / total, 3) for k, v in sorted(families.items())},
+        decision_sites=len(decided),
+        unstated_sites=sum(1 for site in decided if not site.phrase),
+        intent_sites=len(intents),
+        unstated_intents=sum(1 for site in intents if not site.phrase),
+        carriers={
+            carrier_name: sum(1 for site in intents if site.carrier == carrier_name)
+            for carrier_name in sorted({site.carrier for site in intents})
+        },
+        styles=sorted({(e.mode, e.is_async) for e in spec.entries}),
         lines=sum(t.count("\n") for r, t in v2.items() if r.endswith(".py")),
     )
     if report["changed"] > limit:

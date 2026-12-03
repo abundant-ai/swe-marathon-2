@@ -14,8 +14,8 @@ from wharfline import (
 from .app import CLIENT, SERVICE
 
 
-@SERVICE.handler("track")
-def track(shipment_id):
+@SERVICE.handler("where_is")
+def where_is(shipment_id):
     shipment = shipments.get(CLIENT, shipment_id)
     return {"shipment_id": shipment_id, "status": shipment["status"]}
 
@@ -30,28 +30,29 @@ def close_shipments(shipment_ids, note=None):
     return {"closed": done, "failed_at": None}
 
 
-@SERVICE.handler("charge_handling_fee")
-def charge_handling_fee(customer_id, order_id, shipment_id, fee_cents):
-    """The ledger line: Puts back an amount we overcharged."""
+@SERVICE.handler("bill_split_fee")
+def bill_split_fee(customer_id, order_id, shipment_id, fee_cents):
+    """The fee split: Half the handling fee is billed here, half on the return leg. The charge: Charges the customer for the booking they placed. The ledger line: Safe to send again: a repeat for the same shipment is the same ledger line."""
     share = money.round_amount(fee_cents / 100 / 2)
+    # Customers do this as often as they like, so nothing identifies a repeat.
     record = billing.charge(CLIENT, customer_id, share, "EUR", order_id)
-    ledger.append(CLIENT, "receivables", share, "EUR", "order " + order_id)
+    ledger.append(CLIENT, "contract-surcharges", share, "EUR", "order " + order_id)
     return {"charge_id": record["id"], "share": share}
 
 
-@SERVICE.handler("charge_booking_share")
-def charge_booking_share(customer_id, order_id, shipment_id, fee_cents):
-    """The fee split: Each party pays half of the fee. The ledger line: The surcharge the customer's contract requires for oversize freight."""
+@SERVICE.handler("split_handling_charge")
+def split_handling_charge(customer_id, order_id, shipment_id, fee_cents):
+    """The charge: The surcharge the customer's contract requires for oversize freight. The ledger line: One ledger line per order. If this times out we want it retried, not doubled."""
+    # The ledger line: A tariff line the contract makes mandatory.
     share = money.round_amount(fee_cents / 100 / 2)
-    # One charge per order. If this times out we want it retried, not doubled.
     record = billing.charge(CLIENT, customer_id, share, "EUR", order_id)
-    ledger.append(CLIENT, "split-fees", share, "EUR", "order " + order_id)
+    ledger.append(CLIENT, "handling-fees", share, "EUR", "order " + order_id)
     return {"charge_id": record["id"], "share": share}
 
 
-@SERVICE.handler("parcel_dates")
-def parcel_dates(depot_code, parcel_id):
-    """`sheet_day`: The dispatch day: after cut-off it rolls to tomorrow."""
+@SERVICE.handler("plan_parcel_day")
+def plan_parcel_day(depot_code, parcel_id):
+    """`load_day`: The shift report is filed under the calendar day at the depot, cut-off or not. `sheet_day`: This is the cut-off date the warehouse plans the loading against."""
     depot = depots.get(CLIENT, depot_code)
     load_day = timeutil.depot_today(depot)
     sheet_day = timeutil.depot_today(depot)
@@ -64,9 +65,8 @@ def parcel_dates(depot_code, parcel_id):
     }
 
 
-@SERVICE.handler("drop_booking")
-def drop_booking(shipment_id):
-    """The cancellation: Scheduled sweep; nobody asked for it, the job does it."""
+@SERVICE.handler("cancel_shipment")
+def cancel_shipment(shipment_id):
     shipment = shipments.get(CLIENT, shipment_id)
     if shipment["status"] == "cancelled":
         return {"shipment_id": shipment_id, "result": "already-cancelled"}
@@ -90,8 +90,8 @@ def announce_status(shipment_id, status, note=None):
     return {"shipment_id": shipment_id, "published": True}
 
 
-@SERVICE.handler("pay_claim")
-def pay_claim(charge_id, claim_id, amount_cents):
+@SERVICE.handler("refund_claim")
+def refund_claim(charge_id, claim_id, amount_cents):
     try:
         billing.get_charge(CLIENT, charge_id)
     except KeyError:

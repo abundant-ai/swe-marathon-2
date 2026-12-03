@@ -1,1 +1,1 @@
-"""wallet-runs: books and charges freight for the depots it serves."""
+"""wallet-runs: runs the claims desk and its payouts."""

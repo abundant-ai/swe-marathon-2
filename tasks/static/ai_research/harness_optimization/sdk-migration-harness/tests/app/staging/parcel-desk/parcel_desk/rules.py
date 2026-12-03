@@ -1,10 +1,10 @@
 """Tariff bands and input checks for parcel-desk. No platform calls here."""
 
 WEIGHT_BANDS = [
-    (11, 15.3),
-    (15, 15.8),
-    (17, 20.12),
-    (56, 7.32),
+    (16, 6.37),
+    (19, 5.7),
+    (21, 13.83),
+    (25, 21.04),
 ]
 
 

@@ -10,7 +10,8 @@ proof-feed keeps depot paperwork and the status feed in step. It runs on the pla
 
 ## Operations notes
 
-- `plan_parcel_day`: `ship_day`: The shift report is filed under the calendar day at the depot, cut-off or not.
+- `on_proof`: This consumer: Overwrites the status, so seeing the event again changes nothing.
+- `stamp_parcel`: `load_day`: Calendar day as printed on the depot wall, not the working day.
 
 ## Events
 

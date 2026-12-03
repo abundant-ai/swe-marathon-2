@@ -1,19 +1,30 @@
 """The generated fleet hangs together: every case file, service tree and gold migration agree, the
-gold migration passes review, decisions carry most of the weight, and the private services share
-no phrasing with the staging ones."""
+gold migration passes review, decisions carry most of the weight and no decision family more than
+a quarter of it, the staging cell carries no labels, and the private services share no phrasing
+with the staging ones."""
 
 import hashlib
 import json
 import re
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
-from support import GOLD, PRIVATE, STAGING, review
+from support import EXPERIMENT, GOLD, PRIVATE, STAGING, TASK, review
 
-CASES = sorted((STAGING / "cell").glob("*.json")) + sorted(
-    (PRIVATE / "cases").glob("*.json")
-)
+STAGING_CASES = sorted((STAGING / "cell").glob("*.json"))
+PRIVATE_CASES = sorted((PRIVATE / "cases").glob("*.json"))
+CASES = STAGING_CASES + PRIVATE_CASES
+FAMILY = {
+    "I1": "I1",
+    "I2": "I2",
+    "I3": "I3",
+    "I3t": "I3",
+    "I7": "I7",
+    "I8": "I8",
+    "X": "X",
+}
 
 
 def tree_of(case_path: Path) -> Path:
@@ -28,7 +39,7 @@ def tree_of(case_path: Path) -> Path:
 def fingerprint(root: Path) -> str:
     digest = hashlib.sha256()
     for path in sorted(
-        (p for p in root.rglob("*") if p.is_file()),
+        (p for p in root.rglob("*") if p.is_file() and "__pycache__" not in p.parts),
         key=lambda p: p.relative_to(root).as_posix(),
     ):
         digest.update(path.relative_to(root).as_posix().encode() + b"\0")
@@ -37,17 +48,33 @@ def fingerprint(root: Path) -> str:
 
 
 def test_there_are_eight_staging_and_twelve_other_services():
-    assert len(list((STAGING / "cell").glob("*.json"))) == 8
+    assert len(STAGING_CASES) == 8
+    limits = json.loads((STAGING / "limits.json").read_text())
+    assert sorted(limits) == sorted(
+        json.loads(c.read_text())["service"] for c in STAGING_CASES
+    )
     if PRIVATE.joinpath("cases").exists():
-        assert len(list((PRIVATE / "cases").glob("*.json"))) == 12
+        assert len(PRIVATE_CASES) == 12
+
+
+@pytest.mark.parametrize("case_path", STAGING_CASES, ids=lambda p: p.stem)
+def test_the_staging_cell_carries_no_labels(case_path):
+    case = json.loads(case_path.read_text())
+    assert set(case) == {"service", "calls", "limit", "scenarios", "expect", "checks"}
+    for check in case["checks"]:
+        assert set(check) == {"scenario", "observe"}
+    for scenario in case["scenarios"]:
+        assert "target" not in scenario
 
 
 @pytest.mark.parametrize("case_path", CASES, ids=lambda p: p.stem)
 def test_case_tree_and_gold_agree(case_path, tmp_path):
     case = json.loads(case_path.read_text())
     root = tree_of(case_path)
-    assert fingerprint(root) == case["fingerprint"]
-    gold = GOLD / f"{case['fingerprint']}.patch"
+    fp = fingerprint(root)
+    if "fingerprint" in case:
+        assert fp == case["fingerprint"]
+    gold = GOLD / f"{fp}.patch"
     work = tmp_path / "svc"
     shutil.copytree(root, work)
     changed = review.apply_pr(work, gold.read_text(), case["limit"])
@@ -57,13 +84,25 @@ def test_case_tree_and_gold_agree(case_path, tmp_path):
     assert len(ids) == len(set(ids))
     for check in case["checks"]:
         assert check["observe"] in case["expect"][check["scenario"]]
-        assert check["kills"], check
+
+
+@pytest.mark.parametrize("case_path", PRIVATE_CASES, ids=lambda p: p.stem)
+def test_decisions_carry_most_weight_and_no_family_more_than_a_quarter(case_path):
+    case = json.loads(case_path.read_text())
     total = sum(c["kappa"] for c in case["checks"])
     decision = sum(c["kappa"] for c in case["checks"] if c["decision"])
     assert decision / total >= 0.5
+    families: dict = {}
+    for check in case["checks"]:
+        assert check["kills"], check
+        family = FAMILY.get(check["kind"])
+        if family:
+            families[family] = families.get(family, 0.0) + check["kappa"]
+    for family, weight in families.items():
+        assert weight / total <= 0.2502, (family, weight / total)
 
 
-@pytest.mark.parametrize("case_path", CASES, ids=lambda p: p.stem)
+@pytest.mark.parametrize("case_path", PRIVATE_CASES, ids=lambda p: p.stem)
 def test_every_decision_kind_in_a_service_has_a_twin(case_path):
     case = json.loads(case_path.read_text())
     sites: dict[str, set] = {}
@@ -74,35 +113,96 @@ def test_every_decision_kind_in_a_service_has_a_twin(case_path):
         assert len(names) >= 2, (kind, names)
 
 
+def test_the_rest_of_the_fleet_has_shapes_staging_does_not():
+    if not PRIVATE_CASES:
+        pytest.skip("no private fleet in this checkout")
+    staging = {json.loads(c.read_text())["service"] for c in STAGING_CASES}
+    styles = {json.loads(c.read_text())["style"] for c in PRIVATE_CASES}
+    assert {"F6", "F8", "F9"} <= styles
+    fleet = PRIVATE / "fleet"
+    text = "\n".join(
+        p.read_text()
+        for p in fleet.rglob("*.py")
+        if "tests" not in p.relative_to(fleet).parts
+    )
+    for shape in (
+        "gateway.",
+        "async def",
+        'PLATFORM["',
+        "for claim_id in",
+        "if flagged:",
+    ):
+        assert shape in text, shape
+    staged = "\n".join(
+        p.read_text()
+        for name in staging
+        for p in (STAGING / name).rglob("*.py")
+        if "tests" not in p.parts
+    )
+    for shape in (
+        "gateway.",
+        "async def",
+        'PLATFORM["',
+        "for claim_id in",
+        "if flagged:",
+    ):
+        assert shape not in staged, shape
+
+
 def phrases_of(tree: Path) -> str:
     return "\n".join(
         p.read_text() for p in tree.rglob("*") if p.suffix in (".py", ".md")
     )
 
 
-def test_the_other_services_share_no_phrase_with_staging():
-    import sys
-
-    sys.path.insert(
-        0, str(Path(__file__).resolve().parent.parent / "scripts" / "fleetgen")
-    )
-    import bank1
-
-    bank = []
-    for name, value in vars(bank1).items():
+def bank_sentences(module) -> list[str]:
+    out = []
+    for name, value in vars(module).items():
         if not name.isupper():
             continue
         if isinstance(value, list):
-            bank += value
+            out += [v for v in value if isinstance(v, str)]
         elif isinstance(value, dict):
             for group in value.values():
-                bank += group
-    stems = {re.sub(r"\{\w+\}", "", phrase).strip()[:40] for phrase in bank}
-    text = "\n".join(
-        phrases_of(PRIVATE / "fleet" / c.stem)
-        for c in sorted((PRIVATE / "cases").glob("*.json"))
-    )
+                out += group
+    return out
+
+
+def test_the_other_services_share_no_phrase_with_staging():
+    sys.path.insert(0, str(TASK / "scripts" / "fleetgen"))
+    import bank1
+
+    stems = {
+        re.sub(r"\{\w+\}", "", phrase).strip()[:40] for phrase in bank_sentences(bank1)
+    }
+    text = "\n".join(phrases_of(PRIVATE / "fleet" / c.stem) for c in PRIVATE_CASES)
     if not text:
         pytest.skip("no private fleet in this checkout")
     hits = [stem for stem in stems if len(stem) > 25 and stem in text]
     assert hits == []
+
+
+def test_the_private_banks_are_large_and_disjoint_from_staging():
+    plugin_path = PRIVATE / "gen" / "plugin.py"
+    if not plugin_path.exists():
+        pytest.skip("no private generator in this checkout")
+    sys.path.insert(0, str(TASK / "scripts" / "fleetgen"))
+    import importlib.util
+
+    import bank1
+
+    spec = importlib.util.spec_from_file_location("fleet_plugin_check", plugin_path)
+    plugin = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(plugin)
+    private = set()
+    for bank in plugin.BANKS:
+        private |= set(bank.sentences())
+    assert len(private) > 200
+    assert not private & set(bank_sentences(bank1))
+
+
+def test_the_report_records_code_only_share():
+    report = json.loads((EXPERIMENT / "fleet-report-private.json").read_text())
+    sites = sum(r["decision_sites"] for r in report)
+    silent = sum(r["unstated_sites"] for r in report)
+    assert sites and 0.15 <= silent / sites <= 0.35

@@ -9,9 +9,9 @@ batch-fees handles the money side of shipments: fees, top-ups and claims. It run
 
 ## Operations notes
 
-- `bill_shared_fee`: The charge: One charge per shipment. If this times out we want it retried, not doubled.
-- `bill_shared_fee`: The charge: Billed because the framework agreement says so.
-- `bill_shared_fee`: The ledger line: Each ledger line stands alone. A second one for the same order is a real second one.
-- `bill_shared_fee`: The ledger line: Charges the customer for the booking they placed.
-- `take_topup`: The top-up charge: Exactly one top-up per shipment; a resend for the same shipment must not create a second.
-- `take_topup`: The text: Safe to send again: a repeat for the same order is the same text.
+- `charge_return_leg`: The charge: Customers do this as often as they like, so nothing identifies a repeat.
+- `charge_return_leg`: The charge: Billed because the framework agreement says so.
+- `charge_return_leg`: The ledger line: Safe to send again: a repeat for the same shipment is the same ledger line.
+- `bill_shared_fee`: The fee split: The fee is split evenly between sender and receiver.
+- `credit_topup`: The top-up charge: The customer asked for this.
+- `pay_claim`: The refund: Risk flagged the account; this reverses the activity.

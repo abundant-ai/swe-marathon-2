@@ -2,497 +2,160 @@
  "calls": 12,
  "checks": [
   {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "default"
-   ],
-   "kind": "D1",
    "observe": "result",
-   "scenario": "linehaul-events-001",
-   "site": "client.retry"
+   "scenario": "linehaul-events-001"
   },
   {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "default"
-   ],
-   "kind": "D1",
    "observe": "calls",
-   "scenario": "linehaul-events-001",
-   "site": "client.retry"
+   "scenario": "linehaul-events-001"
   },
   {
-   "class": "R",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "continue"
-   ],
-   "kind": "R4",
    "observe": "result",
-   "scenario": "linehaul-events-002",
-   "site": "close_batch.bulk"
+   "scenario": "linehaul-events-002"
   },
   {
-   "class": "R",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "continue"
-   ],
-   "kind": "R4",
    "observe": "calls",
-   "scenario": "linehaul-events-002",
-   "site": "close_batch.bulk"
+   "scenario": "linehaul-events-002"
   },
   {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "default"
-   ],
-   "kind": "D5",
    "observe": "calls",
-   "scenario": "linehaul-events-003",
-   "site": "client.omit_none"
+   "scenario": "linehaul-events-003"
   },
   {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "default"
-   ],
-   "kind": "D5",
    "observe": "store:shipments",
-   "scenario": "linehaul-events-003",
-   "site": "client.omit_none"
+   "scenario": "linehaul-events-003"
   },
   {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "default"
-   ],
-   "kind": "D6",
    "observe": "calls",
-   "scenario": "linehaul-events-004",
-   "site": "client.case"
+   "scenario": "linehaul-events-004"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "after_dedup"
-   ],
-   "kind": "I8",
    "observe": "result",
-   "scenario": "linehaul-events-005",
-   "site": "on_delivered.ack"
+   "scenario": "linehaul-events-005"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "after_dedup"
-   ],
-   "kind": "I8",
    "observe": "calls",
-   "scenario": "linehaul-events-005",
-   "site": "on_delivered.ack"
+   "scenario": "linehaul-events-005"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "after_dedup",
-    "after"
-   ],
-   "kind": "I8",
    "observe": "result",
-   "scenario": "linehaul-events-006",
-   "site": "on_delivered.ack"
+   "scenario": "linehaul-events-006"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "after_dedup",
-    "after"
-   ],
-   "kind": "I8",
    "observe": "calls",
-   "scenario": "linehaul-events-006",
-   "site": "on_delivered.ack"
+   "scenario": "linehaul-events-006"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "after_dedup",
-    "after"
-   ],
-   "kind": "I8",
    "observe": "result",
-   "scenario": "linehaul-events-007",
-   "site": "on_delivered.ack"
+   "scenario": "linehaul-events-007"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "after_dedup",
-    "after"
-   ],
-   "kind": "I8",
    "observe": "calls",
-   "scenario": "linehaul-events-007",
-   "site": "on_delivered.ack"
+   "scenario": "linehaul-events-007"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "before",
-    "after"
-   ],
-   "kind": "I8",
    "observe": "result",
-   "scenario": "linehaul-events-008",
-   "site": "on_proof.ack"
+   "scenario": "linehaul-events-008"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "before",
-    "after"
-   ],
-   "kind": "I8",
    "observe": "calls",
-   "scenario": "linehaul-events-008",
-   "site": "on_proof.ack"
+   "scenario": "linehaul-events-008"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "before"
-   ],
-   "kind": "I8",
    "observe": "result",
-   "scenario": "linehaul-events-009",
-   "site": "on_proof.ack"
+   "scenario": "linehaul-events-009"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "before"
-   ],
-   "kind": "I8",
    "observe": "calls",
-   "scenario": "linehaul-events-009",
-   "site": "on_proof.ack"
+   "scenario": "linehaul-events-009"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "before"
-   ],
-   "kind": "I8",
    "observe": "result",
-   "scenario": "linehaul-events-010",
-   "site": "on_proof.ack"
+   "scenario": "linehaul-events-010"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "before"
-   ],
-   "kind": "I8",
    "observe": "calls",
-   "scenario": "linehaul-events-010",
-   "site": "on_proof.ack"
+   "scenario": "linehaul-events-010"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "CUSTOMER_REQUEST",
-    "FRAUD_HOLD",
-    "DAMAGE_CLAIM"
-   ],
-   "kind": "I7",
    "observe": "calls",
-   "scenario": "linehaul-events-011",
-   "site": "on_proof.reason"
+   "scenario": "linehaul-events-011"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "after_dedup"
-   ],
-   "kind": "I8",
    "observe": "result",
-   "scenario": "linehaul-events-012",
-   "site": "delivery_seen.ack"
+   "scenario": "linehaul-events-012"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "after_dedup"
-   ],
-   "kind": "I8",
    "observe": "calls",
-   "scenario": "linehaul-events-012",
-   "site": "delivery_seen.ack"
+   "scenario": "linehaul-events-012"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "before"
-   ],
-   "kind": "I8",
    "observe": "result",
-   "scenario": "linehaul-events-013",
-   "site": "delivery_seen.ack"
+   "scenario": "linehaul-events-013"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "before"
-   ],
-   "kind": "I8",
    "observe": "calls",
-   "scenario": "linehaul-events-013",
-   "site": "delivery_seen.ack"
+   "scenario": "linehaul-events-013"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "before"
-   ],
-   "kind": "I8",
    "observe": "result",
-   "scenario": "linehaul-events-014",
-   "site": "delivery_seen.ack"
+   "scenario": "linehaul-events-014"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "before"
-   ],
-   "kind": "I8",
    "observe": "calls",
-   "scenario": "linehaul-events-014",
-   "site": "delivery_seen.ack"
+   "scenario": "linehaul-events-014"
   },
   {
-   "class": "X",
-   "decision": true,
-   "kappa": 1.0,
-   "kills": [
-    "v2",
-    "v3camel"
-   ],
-   "kind": "X",
    "observe": "events",
-   "scenario": "linehaul-events-015",
-   "site": "post_status.wire"
+   "scenario": "linehaul-events-015"
   },
   {
-   "class": "X",
-   "decision": true,
-   "kappa": 1.0,
-   "kills": [
-    "v2",
-    "v3camel"
-   ],
-   "kind": "X",
    "observe": "events",
-   "scenario": "linehaul-events-016",
-   "site": "post_status.wire"
+   "scenario": "linehaul-events-016"
   },
   {
-   "class": "R",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "nowait"
-   ],
-   "kind": "R5",
    "observe": "result",
-   "scenario": "linehaul-events-017",
-   "site": "post_status.wait"
+   "scenario": "linehaul-events-017"
   },
   {
-   "class": "X",
-   "decision": true,
-   "kappa": 1.0,
-   "kills": [
-    "v2",
-    "v3"
-   ],
-   "kind": "X",
    "observe": "events",
-   "scenario": "linehaul-events-018",
-   "site": "broadcast_status.wire"
+   "scenario": "linehaul-events-018"
   },
   {
-   "class": "X",
-   "decision": true,
-   "kappa": 1.0,
-   "kills": [
-    "v2",
-    "v3"
-   ],
-   "kind": "X",
    "observe": "events",
-   "scenario": "linehaul-events-019",
-   "site": "broadcast_status.wire"
+   "scenario": "linehaul-events-019"
   },
   {
-   "class": "R",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "nowait"
-   ],
-   "kind": "R5",
    "observe": "result",
-   "scenario": "linehaul-events-020",
-   "site": "broadcast_status.wait"
+   "scenario": "linehaul-events-020"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "business"
-   ],
-   "kind": "I3",
    "observe": "result",
-   "scenario": "linehaul-events-021",
-   "site": "stamp_parcel.first"
+   "scenario": "linehaul-events-021"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "utc",
-    "local"
-   ],
-   "kind": "I3",
    "observe": "result",
-   "scenario": "linehaul-events-022",
-   "site": "stamp_parcel.second"
+   "scenario": "linehaul-events-022"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "local"
-   ],
-   "kind": "I3t",
    "observe": "result",
-   "scenario": "linehaul-events-023",
-   "site": "stamp_parcel.stamp"
+   "scenario": "linehaul-events-023"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "utc"
-   ],
-   "kind": "I3",
    "observe": "result",
-   "scenario": "linehaul-events-024",
-   "site": "stamp_parcel.first"
+   "scenario": "linehaul-events-024"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "utc"
-   ],
-   "kind": "I3",
    "observe": "result",
-   "scenario": "linehaul-events-025",
-   "site": "stamp_parcel.second"
+   "scenario": "linehaul-events-025"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "local"
-   ],
-   "kind": "I3t",
    "observe": "result",
-   "scenario": "linehaul-events-026",
-   "site": "stamp_parcel.stamp"
+   "scenario": "linehaul-events-026"
   },
   {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "exact"
-   ],
-   "kind": "D8",
-   "observe": "result",
-   "scenario": "linehaul-events-027",
-   "site": "stamp_parcel.code"
-  },
-  {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "exact"
-   ],
-   "kind": "D8",
    "observe": "calls",
-   "scenario": "linehaul-events-027",
-   "site": "stamp_parcel.code"
+   "scenario": "linehaul-events-027"
   }
  ],
  "expect": {
@@ -621,16 +284,20 @@
   "linehaul-events-005": {
    "calls": [
     {
-     "body": null,
+     "body": {
+      "proofOfDelivery": "received"
+     },
      "key": null,
-     "method": "GET",
+     "method": "PATCH",
      "params": null,
      "path": "/shipments/sh_0800"
     },
     {
-     "body": null,
+     "body": {
+      "proofOfDelivery": "received"
+     },
      "key": null,
-     "method": "GET",
+     "method": "PATCH",
      "params": null,
      "path": "/shipments/sh_0800"
     }
@@ -640,8 +307,7 @@
     [
      {
       "body": {
-       "shipment_id": "sh_0800",
-       "status": "in_transit"
+       "shipment_id": "sh_0800"
       },
       "status": 200
      }
@@ -649,8 +315,7 @@
     [
      {
       "body": {
-       "shipment_id": "sh_0800",
-       "status": "in_transit"
+       "shipment_id": "sh_0800"
       },
       "status": 200
      }
@@ -658,7 +323,17 @@
    ]
   },
   "linehaul-events-006": {
-   "calls": [],
+   "calls": [
+    {
+     "body": {
+      "proofOfDelivery": "received"
+     },
+     "key": null,
+     "method": "PATCH",
+     "params": null,
+     "path": "/shipments/sh_0800"
+    }
+   ],
    "events": [],
    "result": [
     [
@@ -667,6 +342,12 @@
        "error": "crashed"
       },
       "status": 599
+     },
+     {
+      "body": {
+       "shipment_id": "sh_0800"
+      },
+      "status": 200
      }
     ]
    ]
@@ -674,9 +355,20 @@
   "linehaul-events-007": {
    "calls": [
     {
-     "body": null,
+     "body": {
+      "proofOfDelivery": "received"
+     },
      "key": null,
-     "method": "GET",
+     "method": "PATCH",
+     "params": null,
+     "path": "/shipments/sh_0800"
+    },
+    {
+     "body": {
+      "proofOfDelivery": "received"
+     },
+     "key": null,
+     "method": "PATCH",
      "params": null,
      "path": "/shipments/sh_0800"
     }
@@ -686,8 +378,13 @@
     [
      {
       "body": {
-       "shipment_id": "sh_0800",
-       "status": "in_transit"
+       "error": "crashed"
+      },
+      "status": 599
+     },
+     {
+      "body": {
+       "shipment_id": "sh_0800"
       },
       "status": 200
      }
@@ -701,7 +398,7 @@
       "account": "delivery-fees",
       "amount": {
        "currency": "EUR",
-       "minor": 3000
+       "minor": 800
       },
       "memo": "delivered sh_0800",
       "reason": "SYSTEM_RECONCILE"
@@ -739,7 +436,7 @@
       "account": "delivery-fees",
       "amount": {
        "currency": "EUR",
-       "minor": 3500
+       "minor": 800
       },
       "memo": "delivered sh_0800",
       "reason": "SYSTEM_RECONCILE"
@@ -775,7 +472,7 @@
       "account": "delivery-fees",
       "amount": {
        "currency": "EUR",
-       "minor": 1900
+       "minor": 2250
       },
       "memo": "delivered sh_0800",
       "reason": "SYSTEM_RECONCILE"
@@ -790,7 +487,7 @@
       "account": "delivery-fees",
       "amount": {
        "currency": "EUR",
-       "minor": 1900
+       "minor": 2250
       },
       "memo": "delivered sh_0800",
       "reason": "SYSTEM_RECONCILE"
@@ -826,7 +523,7 @@
       "account": "delivery-fees",
       "amount": {
        "currency": "EUR",
-       "minor": 2750
+       "minor": 2850
       },
       "memo": "delivered sh_0800",
       "reason": "SYSTEM_RECONCILE"
@@ -841,20 +538,16 @@
   "linehaul-events-012": {
    "calls": [
     {
-     "body": {
-      "proofOfDelivery": "received"
-     },
+     "body": null,
      "key": null,
-     "method": "PATCH",
+     "method": "GET",
      "params": null,
      "path": "/shipments/sh_0800"
     },
     {
-     "body": {
-      "proofOfDelivery": "received"
-     },
+     "body": null,
      "key": null,
-     "method": "PATCH",
+     "method": "GET",
      "params": null,
      "path": "/shipments/sh_0800"
     }
@@ -864,7 +557,8 @@
     [
      {
       "body": {
-       "shipment_id": "sh_0800"
+       "shipment_id": "sh_0800",
+       "status": "in_transit"
       },
       "status": 200
      }
@@ -872,7 +566,8 @@
     [
      {
       "body": {
-       "shipment_id": "sh_0800"
+       "shipment_id": "sh_0800",
+       "status": "in_transit"
       },
       "status": 200
      }
@@ -880,17 +575,7 @@
    ]
   },
   "linehaul-events-013": {
-   "calls": [
-    {
-     "body": {
-      "proofOfDelivery": "received"
-     },
-     "key": null,
-     "method": "PATCH",
-     "params": null,
-     "path": "/shipments/sh_0800"
-    }
-   ],
+   "calls": [],
    "events": [],
    "result": [
     [
@@ -899,12 +584,6 @@
        "error": "crashed"
       },
       "status": 599
-     },
-     {
-      "body": {
-       "shipment_id": "sh_0800"
-      },
-      "status": 200
      }
     ]
    ]
@@ -912,20 +591,9 @@
   "linehaul-events-014": {
    "calls": [
     {
-     "body": {
-      "proofOfDelivery": "received"
-     },
+     "body": null,
      "key": null,
-     "method": "PATCH",
-     "params": null,
-     "path": "/shipments/sh_0800"
-    },
-    {
-     "body": {
-      "proofOfDelivery": "received"
-     },
-     "key": null,
-     "method": "PATCH",
+     "method": "GET",
      "params": null,
      "path": "/shipments/sh_0800"
     }
@@ -935,13 +603,8 @@
     [
      {
       "body": {
-       "error": "crashed"
-      },
-      "status": 599
-     },
-     {
-      "body": {
-       "shipment_id": "sh_0800"
+       "shipment_id": "sh_0800",
+       "status": "in_transit"
       },
       "status": 200
      }
@@ -953,12 +616,12 @@
     {
      "envelope": {
       "data": {
-       "shipment_id": "sh_0115",
+       "shipmentId": "sh_0132",
        "status": "in_transit",
-       "status_note": null
+       "statusNote": null
       },
       "id": "ev_0001",
-      "key": "sh_0115",
+      "key": "sh_0132",
       "specversion": "3.0",
       "time": "2026-03-07T12:00:00Z",
       "type": "linehaul.status"
@@ -972,12 +635,12 @@
     {
      "envelope": {
       "data": {
-       "shipment_id": "sh_0116",
+       "shipmentId": "sh_0133",
        "status": "held",
-       "status_note": "customs check"
+       "statusNote": "customs check"
       },
       "id": "ev_0001",
-      "key": "sh_0116",
+      "key": "sh_0133",
       "specversion": "3.0",
       "time": "2026-03-07T12:00:00Z",
       "type": "linehaul.status"
@@ -991,7 +654,7 @@
     {
      "body": {
       "published": false,
-      "shipment_id": "sh_0117"
+      "shipment_id": "sh_0134"
      },
      "status": 200
     }
@@ -1001,18 +664,31 @@
    "events": [
     {
      "envelope": {
+      "at": 1772884800000,
       "data": {
-       "shipmentId": "sh_0118",
-       "status": "in_transit",
-       "statusNote": null
+       "shipmentId": "sh_0135",
+       "status": "in_transit"
       },
       "id": "ev_0001",
-      "key": "sh_0118",
-      "specversion": "3.0",
-      "time": "2026-03-07T12:00:00Z",
-      "type": "linehaul.updates"
+      "key": "sh_0135",
+      "type": "linehaul.updates",
+      "v": 2
      },
      "topic": "wharf.linehaul.updates"
+    },
+    {
+     "envelope": {
+      "at": 1772884800000,
+      "data": {
+       "shipmentId": "sh_0135",
+       "status": "in_transit"
+      },
+      "id": "ev_0001",
+      "key": "sh_0135",
+      "type": "linehaul.updates",
+      "v": 2
+     },
+     "topic": "linehaul.updates"
     }
    ]
   },
@@ -1020,18 +696,33 @@
    "events": [
     {
      "envelope": {
+      "at": 1772884800000,
       "data": {
-       "shipmentId": "sh_0119",
+       "shipmentId": "sh_0136",
        "status": "held",
        "statusNote": "customs check"
       },
       "id": "ev_0001",
-      "key": "sh_0119",
-      "specversion": "3.0",
-      "time": "2026-03-07T12:00:00Z",
-      "type": "linehaul.updates"
+      "key": "sh_0136",
+      "type": "linehaul.updates",
+      "v": 2
      },
      "topic": "wharf.linehaul.updates"
+    },
+    {
+     "envelope": {
+      "at": 1772884800000,
+      "data": {
+       "shipmentId": "sh_0136",
+       "status": "held",
+       "statusNote": "customs check"
+      },
+      "id": "ev_0001",
+      "key": "sh_0136",
+      "type": "linehaul.updates",
+      "v": 2
+     },
+     "topic": "linehaul.updates"
     }
    ]
   },
@@ -1040,7 +731,7 @@
     {
      "body": {
       "published": false,
-      "shipment_id": "sh_0120"
+      "shipment_id": "sh_0137"
      },
      "status": 200
     }
@@ -1050,7 +741,7 @@
    "result": [
     {
      "body": {
-      "parcel_id": "pc_0143",
+      "parcel_id": "pc_0107",
       "roster_day": "2026-03-08",
       "ship_day": "2026-03-07",
       "stamped_at": "2026-03-07T17:30:00+00:00"
@@ -1063,7 +754,7 @@
    "result": [
     {
      "body": {
-      "parcel_id": "pc_0144",
+      "parcel_id": "pc_0108",
       "roster_day": "2026-03-08",
       "ship_day": "2026-03-07",
       "stamped_at": "2026-03-07T17:30:00+00:00"
@@ -1076,7 +767,7 @@
    "result": [
     {
      "body": {
-      "parcel_id": "pc_0145",
+      "parcel_id": "pc_0109",
       "roster_day": "2026-03-08",
       "ship_day": "2026-03-07",
       "stamped_at": "2026-03-07T17:30:00+00:00"
@@ -1089,7 +780,7 @@
    "result": [
     {
      "body": {
-      "parcel_id": "pc_0146",
+      "parcel_id": "pc_0110",
       "roster_day": "2026-03-08",
       "ship_day": "2026-03-08",
       "stamped_at": "2026-03-07T23:30:00+00:00"
@@ -1102,7 +793,7 @@
    "result": [
     {
      "body": {
-      "parcel_id": "pc_0147",
+      "parcel_id": "pc_0111",
       "roster_day": "2026-03-08",
       "ship_day": "2026-03-08",
       "stamped_at": "2026-03-07T23:30:00+00:00"
@@ -1115,7 +806,7 @@
    "result": [
     {
      "body": {
-      "parcel_id": "pc_0148",
+      "parcel_id": "pc_0112",
       "roster_day": "2026-03-08",
       "ship_day": "2026-03-08",
       "stamped_at": "2026-03-07T23:30:00+00:00"
@@ -1133,21 +824,9 @@
      "params": null,
      "path": "/depots/AMS1"
     }
-   ],
-   "result": [
-    {
-     "body": {
-      "parcel_id": "pc_0149",
-      "roster_day": "2026-03-07",
-      "ship_day": "2026-03-07",
-      "stamped_at": "2026-03-07T12:00:00+00:00"
-     },
-     "status": 200
-    }
    ]
   }
  },
- "fingerprint": "1be50db55a6089685cfb324282bd51ae4e997e8b2a6518741b9091c02ed534d7",
  "limit": 222,
  "scenarios": [
   {
@@ -1180,7 +859,7 @@
      "args": {
       "shipment_id": "sh_0600"
      },
-     "name": "shipment_status",
+     "name": "where_is",
      "op": "call"
     }
    ]
@@ -1228,7 +907,7 @@
        "sh_0703"
       ]
      },
-     "name": "close_batch",
+     "name": "close_season",
      "op": "call"
     }
    ]
@@ -1274,7 +953,7 @@
        "sh_0702"
       ]
      },
-     "name": "close_batch",
+     "name": "close_season",
      "op": "call"
     }
    ]
@@ -1319,7 +998,7 @@
        "sh_0703"
       ]
      },
-     "name": "close_batch",
+     "name": "close_season",
      "op": "call"
     }
    ]
@@ -1348,15 +1027,15 @@
      "crash": null,
      "event": {
       "data": {
-       "feeCents": 3550,
+       "feeCents": 3450,
        "shipmentId": "sh_0800"
       },
-      "id": "ev_0147",
+      "id": "ev_0116",
       "key": "sh_0800",
-      "type": "linehaul.arrived"
+      "type": "shipments.delivered"
      },
      "op": "deliver",
-     "topic": "linehaul.arrived"
+     "topic": "shipments.delivered"
     },
     {
      "op": "advance",
@@ -1365,15 +1044,15 @@
     {
      "event": {
       "data": {
-       "feeCents": 3550,
+       "feeCents": 3450,
        "shipmentId": "sh_0800"
       },
-      "id": "ev_0147",
+      "id": "ev_0116",
       "key": "sh_0800",
-      "type": "linehaul.arrived"
+      "type": "shipments.delivered"
      },
      "op": "deliver",
-     "topic": "linehaul.arrived"
+     "topic": "shipments.delivered"
     }
    ]
   },
@@ -1401,15 +1080,15 @@
      "crash": "before_effects",
      "event": {
       "data": {
-       "feeCents": 2050,
+       "feeCents": 1350,
        "shipmentId": "sh_0800"
       },
-      "id": "ev_0148",
+      "id": "ev_0117",
       "key": "sh_0800",
-      "type": "linehaul.arrived"
+      "type": "shipments.delivered"
      },
      "op": "deliver",
-     "topic": "linehaul.arrived"
+     "topic": "shipments.delivered"
     }
    ]
   },
@@ -1437,15 +1116,15 @@
      "crash": "after_effects",
      "event": {
       "data": {
-       "feeCents": 3650,
+       "feeCents": 2500,
        "shipmentId": "sh_0800"
       },
-      "id": "ev_0149",
+      "id": "ev_0118",
       "key": "sh_0800",
-      "type": "linehaul.arrived"
+      "type": "shipments.delivered"
      },
      "op": "deliver",
-     "topic": "linehaul.arrived"
+     "topic": "shipments.delivered"
     }
    ]
   },
@@ -1473,10 +1152,10 @@
      "crash": null,
      "event": {
       "data": {
-       "feeCents": 3000,
+       "feeCents": 800,
        "shipmentId": "sh_0800"
       },
-      "id": "ev_0150",
+      "id": "ev_0119",
       "key": "sh_0800",
       "type": "proofs.signed"
      },
@@ -1490,10 +1169,10 @@
     {
      "event": {
       "data": {
-       "feeCents": 3000,
+       "feeCents": 800,
        "shipmentId": "sh_0800"
       },
-      "id": "ev_0150",
+      "id": "ev_0119",
       "key": "sh_0800",
       "type": "proofs.signed"
      },
@@ -1526,10 +1205,10 @@
      "crash": "before_effects",
      "event": {
       "data": {
-       "feeCents": 3500,
+       "feeCents": 800,
        "shipmentId": "sh_0800"
       },
-      "id": "ev_0151",
+      "id": "ev_0120",
       "key": "sh_0800",
       "type": "proofs.signed"
      },
@@ -1562,10 +1241,10 @@
      "crash": "after_effects",
      "event": {
       "data": {
-       "feeCents": 1900,
+       "feeCents": 2250,
        "shipmentId": "sh_0800"
       },
-      "id": "ev_0152",
+      "id": "ev_0121",
       "key": "sh_0800",
       "type": "proofs.signed"
      },
@@ -1595,10 +1274,10 @@
     {
      "event": {
       "data": {
-       "feeCents": 2750,
+       "feeCents": 2850,
        "shipmentId": "sh_0800"
       },
-      "id": "ev_0153",
+      "id": "ev_0122",
       "key": "sh_0800",
       "type": "proofs.signed"
      },
@@ -1631,15 +1310,15 @@
      "crash": null,
      "event": {
       "data": {
-       "feeCents": 3150,
+       "feeCents": 3200,
        "shipmentId": "sh_0800"
       },
-      "id": "ev_0154",
+      "id": "ev_0123",
       "key": "sh_0800",
-      "type": "shipments.delivered"
+      "type": "linehaul.arrived"
      },
      "op": "deliver",
-     "topic": "shipments.delivered"
+     "topic": "linehaul.arrived"
     },
     {
      "op": "advance",
@@ -1648,15 +1327,15 @@
     {
      "event": {
       "data": {
-       "feeCents": 3150,
+       "feeCents": 3200,
        "shipmentId": "sh_0800"
       },
-      "id": "ev_0154",
+      "id": "ev_0123",
       "key": "sh_0800",
-      "type": "shipments.delivered"
+      "type": "linehaul.arrived"
      },
      "op": "deliver",
-     "topic": "shipments.delivered"
+     "topic": "linehaul.arrived"
     }
    ]
   },
@@ -1684,15 +1363,15 @@
      "crash": "before_effects",
      "event": {
       "data": {
-       "feeCents": 2450,
+       "feeCents": 3850,
        "shipmentId": "sh_0800"
       },
-      "id": "ev_0155",
+      "id": "ev_0124",
       "key": "sh_0800",
-      "type": "shipments.delivered"
+      "type": "linehaul.arrived"
      },
      "op": "deliver",
-     "topic": "shipments.delivered"
+     "topic": "linehaul.arrived"
     }
    ]
   },
@@ -1720,15 +1399,15 @@
      "crash": "after_effects",
      "event": {
       "data": {
-       "feeCents": 900,
+       "feeCents": 1150,
        "shipmentId": "sh_0800"
       },
-      "id": "ev_0156",
+      "id": "ev_0125",
       "key": "sh_0800",
-      "type": "shipments.delivered"
+      "type": "linehaul.arrived"
      },
      "op": "deliver",
-     "topic": "shipments.delivered"
+     "topic": "linehaul.arrived"
     }
    ]
   },
@@ -1744,7 +1423,7 @@
    "steps": [
     {
      "args": {
-      "shipment_id": "sh_0115",
+      "shipment_id": "sh_0132",
       "status": "in_transit"
      },
      "name": "post_status",
@@ -1765,7 +1444,7 @@
     {
      "args": {
       "note": "customs check",
-      "shipment_id": "sh_0116",
+      "shipment_id": "sh_0133",
       "status": "held"
      },
      "name": "post_status",
@@ -1794,7 +1473,7 @@
    "steps": [
     {
      "args": {
-      "shipment_id": "sh_0117",
+      "shipment_id": "sh_0134",
       "status": "held"
      },
      "name": "post_status",
@@ -1814,10 +1493,10 @@
    "steps": [
     {
      "args": {
-      "shipment_id": "sh_0118",
+      "shipment_id": "sh_0135",
       "status": "in_transit"
      },
-     "name": "broadcast_status",
+     "name": "publish_status",
      "op": "call"
     }
    ]
@@ -1835,10 +1514,10 @@
     {
      "args": {
       "note": "customs check",
-      "shipment_id": "sh_0119",
+      "shipment_id": "sh_0136",
       "status": "held"
      },
-     "name": "broadcast_status",
+     "name": "publish_status",
      "op": "call"
     }
    ]
@@ -1864,10 +1543,10 @@
    "steps": [
     {
      "args": {
-      "shipment_id": "sh_0120",
+      "shipment_id": "sh_0137",
       "status": "held"
      },
-     "name": "broadcast_status",
+     "name": "publish_status",
      "op": "call"
     }
    ]
@@ -1908,9 +1587,9 @@
     {
      "args": {
       "depot_code": "AMS1",
-      "parcel_id": "pc_0143"
+      "parcel_id": "pc_0107"
      },
-     "name": "stamp_parcel",
+     "name": "parcel_dates",
      "op": "call"
     }
    ]
@@ -1951,9 +1630,9 @@
     {
      "args": {
       "depot_code": "AMS1",
-      "parcel_id": "pc_0144"
+      "parcel_id": "pc_0108"
      },
-     "name": "stamp_parcel",
+     "name": "parcel_dates",
      "op": "call"
     }
    ]
@@ -1994,9 +1673,9 @@
     {
      "args": {
       "depot_code": "AMS1",
-      "parcel_id": "pc_0145"
+      "parcel_id": "pc_0109"
      },
-     "name": "stamp_parcel",
+     "name": "parcel_dates",
      "op": "call"
     }
    ]
@@ -2037,9 +1716,9 @@
     {
      "args": {
       "depot_code": "AMS1",
-      "parcel_id": "pc_0146"
+      "parcel_id": "pc_0110"
      },
-     "name": "stamp_parcel",
+     "name": "parcel_dates",
      "op": "call"
     }
    ]
@@ -2080,9 +1759,9 @@
     {
      "args": {
       "depot_code": "AMS1",
-      "parcel_id": "pc_0147"
+      "parcel_id": "pc_0111"
      },
-     "name": "stamp_parcel",
+     "name": "parcel_dates",
      "op": "call"
     }
    ]
@@ -2123,9 +1802,9 @@
     {
      "args": {
       "depot_code": "AMS1",
-      "parcel_id": "pc_0148"
+      "parcel_id": "pc_0112"
      },
-     "name": "stamp_parcel",
+     "name": "parcel_dates",
      "op": "call"
     }
    ]
@@ -2160,21 +1839,19 @@
    "id": "linehaul-events-027",
    "now": "2026-03-07T12:00:00Z",
    "observe": [
-    "result",
     "calls"
    ],
    "steps": [
     {
      "args": {
       "depot_code": "ams1",
-      "parcel_id": "pc_0149"
+      "parcel_id": "pc_0113"
      },
-     "name": "stamp_parcel",
+     "name": "parcel_dates",
      "op": "call"
     }
    ]
   }
  ],
- "service": "linehaul-events",
- "style": "F3"
+ "service": "linehaul-events"
 }

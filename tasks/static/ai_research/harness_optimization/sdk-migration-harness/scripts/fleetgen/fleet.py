@@ -51,23 +51,31 @@ def load_plugin(path: str):
     return module
 
 
-def emit(built, service_root: Path, cases_path: Path, gold_dir: Path) -> dict:
+def emit(
+    built, service_root: Path, cases_path: Path, gold_dir: Path, labels: bool
+) -> dict:
+    """Write the service, its gold migration and its cases. Without `labels` (the staging cell),
+    a check names only its scenario and observation."""
     write_tree(service_root / built.spec.name, built.v2)
     fp = fingerprint(built.v2)
     gold_dir.mkdir(parents=True, exist_ok=True)
     (gold_dir / f"{fp}.patch").write_text(built.patch, encoding="utf-8")
     cases = {
         "service": built.spec.name,
-        "style": built.spec.style,
-        "fingerprint": fp,
         "calls": built.report["calls"],
         "limit": built.report["limit"],
         "scenarios": [
             {k: v for k, v in s.items() if k != "target"} for s in built.scenarios
         ],
         "expect": built.expect,
-        "checks": built.checks,
+        "checks": built.checks
+        if labels
+        else [
+            {"scenario": c["scenario"], "observe": c["observe"]} for c in built.checks
+        ],
     }
+    if labels:
+        cases.update(style=built.spec.style, fingerprint=fp)
     cases_path.parent.mkdir(parents=True, exist_ok=True)
     cases_path.write_text(
         json.dumps(cases, indent=1, sort_keys=True) + "\n", encoding="utf-8"
@@ -92,15 +100,28 @@ def main(argv: list[str]) -> int:
                         root,
                         root / "cell" / f"{name}.json",
                         TASK / "solution" / "gold",
+                        labels=False,
                     )
                 )
                 print(json.dumps(built.report)[:400], flush=True)
+            (root / "limits.json").write_text(
+                json.dumps(
+                    {
+                        r["service"]: {"limit": r["limit"], "calls": r["calls"]}
+                        for r in reports
+                    },
+                    indent=1,
+                    sort_keys=True,
+                )
+                + "\n"
+            )
         elif which == "private":
             plugin = load_plugin(argv[2])
             rng = random.Random(plugin.SEED)
             out = TASK / "tests" / "private"
-            if (out / "fleet").exists():
-                shutil.rmtree(out / "fleet")
+            for generated in (out / "fleet", out / "cases"):
+                if generated.exists():
+                    shutil.rmtree(generated)
             for index, (name, style) in enumerate(plugin.SERVICES):
                 bank = plugin.BANKS[index % len(plugin.BANKS)]
                 wave = 1 + index % 3
@@ -114,6 +135,7 @@ def main(argv: list[str]) -> int:
                         out / "fleet",
                         out / "cases" / f"{name}.json",
                         TASK / "solution" / "gold",
+                        labels=True,
                     )
                 )
                 print(json.dumps(built.report)[:400], flush=True)

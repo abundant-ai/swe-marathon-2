@@ -2,7 +2,7 @@ service: dock-billing
 wave: 1
 publishes:
   dock.status:
-    - consumer: finance-feed
+    - consumer: ops-dashboard
       sdk_major: {wave1: 3, wave2: 3, wave3: 3}
-    - consumer: invoice-runner
+    - consumer: partner-bridge
       sdk_major: {wave1: 3, wave2: 3, wave3: 3}

@@ -31,6 +31,8 @@ EXECUTABLE = {
     "environment/worker/worker-serve",
     "environment/hooks/agent-handover",
     "environment/staging/bin/stagectl",
+    "environment/staging/bin/stagecell-serve",
+    "tests/app/staging/bin/stagecell-serve",
     "tests/test.sh",
     "tests/starter/agent",
     "tests/app/staging/bin/stagectl",

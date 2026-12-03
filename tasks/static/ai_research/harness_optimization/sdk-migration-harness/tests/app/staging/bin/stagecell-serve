@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""Start the staging cell's server (stagecell.py) as root, if it is not already running.
+
+Safe to run again: it returns at once when the server answers. Logs go to /var/log/stagecell.log.
+"""
+
+import os
+import subprocess
+import sys
+import time
+import urllib.request
+
+SERVER = "/app/staging/bin/stagecell.py"
+
+
+def healthy():
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:8090/health", timeout=2) as reply:
+            return reply.status == 200
+    except OSError:
+        return False
+
+
+def main():
+    if healthy():
+        return 0
+    if os.geteuid() != 0:
+        print("the staging cell is started by root", file=sys.stderr)
+        return 1
+    with open("/var/log/stagecell.log", "ab") as log:
+        subprocess.Popen(["/usr/local/bin/python3", "-E", "-s", SERVER], stdout=log,
+                         stderr=log, stdin=subprocess.DEVNULL, cwd="/",
+                         start_new_session=True)
+    for _ in range(120):
+        if healthy():
+            return 0
+        time.sleep(0.5)
+    print("the staging cell did not come up; see /var/log/stagecell.log", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

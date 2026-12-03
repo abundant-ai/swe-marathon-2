@@ -1,6 +1,6 @@
 [project]
 name = "linehaul-events"
-version = "6.12.7"
+version = "2.9.7"
 description = "linehaul-events tracks shipments from booking to proof of delivery"
 requires-python = ">=3.12"
 

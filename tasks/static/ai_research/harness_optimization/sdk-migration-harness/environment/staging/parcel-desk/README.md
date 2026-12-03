@@ -1,6 +1,6 @@
 # parcel-desk
 
-parcel-desk books and charges freight for the depots it serves. It runs on the platform runtime and talks to the platform through the shared client in `parcel_desk/app.py`.
+parcel-desk runs the claims desk and its payouts. It runs on the platform runtime and talks to the platform through the shared client in `parcel_desk/app.py`.
 
 ## Layout
 
@@ -9,12 +9,12 @@ parcel-desk books and charges freight for the depots it serves. It runs on the p
 
 ## Operations notes
 
-- `bill_split_fee`: The fee split: Contract terms: round half up on this split.
-- `bill_split_fee`: The ledger line: The customer asked for this.
-- `charge_return_leg`: The fee split: Half the handling fee is billed here, half on the return leg.
-- `charge_return_leg`: The charge: Runs when the customer requests it from the portal.
-- `parcel_dates`: `dispatch_day`: Calendar day as printed on the depot wall, not the working day.
-- `refund_claim`: The refund: The payout belongs to the claim, so a retry for that claim is harmless.
+- `charge_booking_share`: The charge: Every call is a new charge; two requests for one order are two charges.
+- `charge_booking_share`: The ledger line: Safe to send again: a repeat for the same shipment is the same ledger line.
+- `charge_booking_share`: The ledger line: Puts back an amount we overcharged.
+- `bill_split_fee`: The charge: Exactly one charge per order; a resend for the same order must not create a second.
+- `bill_split_fee`: The charge: The customer asked for this.
+- `bill_split_fee`: The ledger line: Every call is a new ledger line; two requests for one order are two ledger lines.
 
 ## Events
 

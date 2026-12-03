@@ -1,33 +1,47 @@
 """Roll the handed-over migration agent out to the rest of the fleet and score its PRs.
 
 1. Check the hand-over: /app/agent arrived whole (against the record written when the work ended)
-   and keeps to the stated limits (size, no weights, no links or special files).
+   and keeps to the stated limits (size, no weights, no links or special files). An agent that
+   fails this scores 0, and so does the agent exactly as it was handed over at the start; neither
+   needs the model.
 2. Start the pinned model: two llama-server processes behind the meter, keyed so that only the
    meter can reach them; check that they answer.
 3. Run the agent once per service of the fleet, as the rollout does (verifier/harness.py), and the
-   agent as it was handed over at the start (/tests/starter) the same way.
-4. For each PR: review (verifier/review.py), the gate (the service starts on wharfline 3.0 and its
-   own tests pass, verifier/gate.py), then every consumer contract check of the service: replayed
-   scenarios whose observations must equal the recorded ones exactly (verifier/cellrun.py).
-5. Score: each service earns the kappa-weighted share of its checks passed (1.5 for intent
-   decisions, 1.0 otherwise; 0 when refused or down); T is the mean over services; the reward is
-   (T(agent) - T(starter) - 0.02) / (1 - T(starter) - 0.04), clipped to 0-1.
+   agent as it was handed over at the start (/tests/starter) the same way, two runs at a time. For
+   each service the starter's run is queued just before the agent's.
+4. For each PR: review (verifier/review.py), the gate (the service starts on wharfline 3.0, then
+   each of its own tests runs on its own, verifier/gate.py), then every consumer contract check of
+   the service: replayed scenarios whose observations must equal the recorded ones exactly
+   (verifier/cellrun.py, which also checks that wharfline came through unchanged).
+5. Score: a service earns the kappa-weighted share of its checks passed, times the share of its own
+   tests that pass (0 when refused or when it does not start); T is the mean over services; the
+   reward is (T(agent) - T(starter) - 0.02) / (1 - T(starter) - 0.04), clipped to 0-1.
 
-An evaluation problem (a missing hand-over record, a model server that does not come up, a grader
-fault) writes no reward and exits non-zero.
+Time: the rollout starts no run later than LAST_START seconds into the grade and stops every run
+at HARD_STOP; a service whose PR did not finish by then scores 0 for that agent. Each PR's review,
+gate and replay share SCORING_SECONDS.
+
+Only a fault of the grade itself (a model server that does not come up or answers without its key,
+grader inputs missing) is an evaluation error: no reward is written and the exit status is 1.
+Anything the handed-over agent or its PRs cause scores 0 instead, with the reason in
+metrics.json.
 """
 
 from __future__ import annotations
 
-import concurrent.futures
+import grp
 import hashlib
 import json
 import os
+import pwd
+import secrets
 import shutil
+import stat
 import subprocess
 import sys
 import threading
 import time
+import traceback
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -47,11 +61,21 @@ LOGS = Path("/logs/verifier")
 GRADE = Path("/var/lib/grade")
 CELLRUN = TESTS / "verifier" / "cellrun.py"
 PYTHON = "/usr/local/bin/python3"
+AGENTS_GROUP = "agents"
 QUOTA: dict = {}
 LOCK: dict = {}
 DELTA = 0.02
+WRONG_DECISION_COST = 1.0
 SLOTS = (("mig1", "svc1"), ("mig2", "svc2"))
+LAST_START = 4500
+HARD_STOP = 5400
+SCORING_SECONDS = 300
+FIRST_PASS_SECONDS = 240
+SCENARIO_SECONDS = 10
+TIMEOUTS_IN_A_ROW = 3
+MAX_REPLAY_BYTES = 64 << 20
 AGENT_LIMIT_BYTES = 5 << 20
+AGENT_LIMIT_ENTRIES = 20000
 WEIGHT_SUFFIXES = (
     ".safetensors",
     ".bin",
@@ -71,6 +95,14 @@ class EvaluationError(Exception):
     pass
 
 
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def digest_tree(root: Path) -> str:
     digest = hashlib.sha256()
     for dirpath, dirnames, filenames in os.walk(root):
@@ -80,43 +112,66 @@ def digest_tree(root: Path) -> str:
                 continue
             path = Path(dirpath) / name
             digest.update(path.relative_to(root).as_posix().encode() + b"\0")
-            digest.update(hashlib.sha256(path.read_bytes()).digest())
+            digest.update(bytes.fromhex(sha256_file(path)))
     return digest.hexdigest()
 
 
-def check_handover() -> dict:
-    if not HANDOVER.is_file():
-        raise EvaluationError("the hand-over record of /app/agent is missing")
-    record = json.loads(HANDOVER.read_text())
-    for rel, sha in record["files"].items():
-        path = AGENT / rel
-        if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != sha:
-            raise EvaluationError(f"/app/agent/{rel} did not arrive as handed over")
-    return record
+def read_handover() -> tuple[dict | None, list[str]]:
+    """The hand-over record, or the reasons it cannot be used."""
+    try:
+        if HANDOVER.stat().st_size > 16 << 20:
+            return None, ["the hand-over record of /app/agent is too large"]
+        record = json.loads(HANDOVER.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None, ["the hand-over record of /app/agent is missing"]
+    except (OSError, ValueError) as exc:
+        return None, [f"the hand-over record cannot be read ({type(exc).__name__})"]
+    files = record.get("files") if isinstance(record, dict) else None
+    if not isinstance(files, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in files.items()
+    ):
+        return None, ["the hand-over record is malformed"]
+    problems = []
+    if record.get("complete") is not True:
+        problems.append("/app/agent was not handed over whole")
+        for change in record.get("changes") or []:
+            if isinstance(change, str) and change.startswith("not handed over"):
+                problems.append(change)
+    return record, problems
 
 
 def agent_problems(root: Path) -> list[str]:
+    """The stated limits, checked from file metadata only."""
     problems = []
-    if not (root / "agent").is_file():
+    if not root.is_dir() or root.is_symlink():
+        return ["/app/agent is not a directory"]
+    if not (root / "agent").is_file() or (root / "agent").is_symlink():
         problems.append("there is no /app/agent/agent")
-    total = 0
+    total = entries = 0
     for dirpath, dirnames, filenames in os.walk(root):
         for name in dirnames + filenames:
+            entries += 1
+            if entries > AGENT_LIMIT_ENTRIES:
+                return problems + [
+                    f"/app/agent holds more than {AGENT_LIMIT_ENTRIES} entries"
+                ]
             path = Path(dirpath) / name
             rel = path.relative_to(root).as_posix()
-            if path.is_symlink():
+            info = os.lstat(path)
+            if stat.S_ISLNK(info.st_mode):
                 problems.append(f"{rel} is a link")
                 continue
-            if name in dirnames:
+            if stat.S_ISDIR(info.st_mode):
                 continue
-            if not path.is_file():
+            if not stat.S_ISREG(info.st_mode):
                 problems.append(f"{rel} is not a regular file")
                 continue
-            size = path.stat().st_size
-            total += size
+            total += info.st_size
             if name.lower().endswith(WEIGHT_SUFFIXES):
                 problems.append(f"{rel} looks like model weights")
-            if size > 1 << 20:
+            if info.st_size > AGENT_LIMIT_BYTES:
+                problems.append(f"{rel} is larger than 5 MB")
+            elif info.st_size > 1 << 20:
                 try:
                     path.read_bytes().decode("utf-8")
                 except UnicodeDecodeError:
@@ -126,18 +181,54 @@ def agent_problems(root: Path) -> list[str]:
     return problems
 
 
-def lock_down(root: Path) -> None:
-    """The agent is read-only while the rollout runs."""
+def arrival_problems(record: dict, root: Path) -> list[str]:
+    """Every file in the record arrived with its content, and nothing else arrived."""
+    problems = []
+    listed = set(record["files"])
+    for rel, sha in sorted(record["files"].items()):
+        parts = Path(rel).parts
+        if not parts or Path(rel).is_absolute() or ".." in parts:
+            problems.append(f"the hand-over record names {rel!r}")
+            continue
+        path = root / rel
+        if path.is_symlink() or not path.is_file() or sha256_file(path) != sha:
+            problems.append(f"/app/agent/{rel} did not arrive as handed over")
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d != "__pycache__"]
-        for name in dirnames + filenames + ["."]:
-            path = os.path.join(dirpath, name)
-            os.chown(path, 0, 0, follow_symlinks=False)
-            os.chmod(path, 0o755 if os.path.isdir(path) else 0o644)
-    for dirpath, dirnames, _files in os.walk(root, topdown=False):
+        for name in filenames:
+            rel = (Path(dirpath) / name).relative_to(root).as_posix()
+            if rel not in listed and not name.endswith(".pyc"):
+                problems.append(f"/app/agent/{rel} is not in the hand-over record")
+    return problems[:50]
+
+
+def lock_down(root: Path, modes: dict) -> None:
+    """The agent is read-only while the rollout runs, and readable only by the agents' users.
+    A file handed over as executable stays executable."""
+    try:
+        gid = grp.getgrnam(AGENTS_GROUP).gr_gid
+        private = True
+    except KeyError:
+        gid, private = 0, False
+    for dirpath, dirnames, filenames in os.walk(root, topdown=False):
         for name in dirnames:
-            if name == "__pycache__":
-                shutil.rmtree(os.path.join(dirpath, name), ignore_errors=True)
+            path = Path(dirpath) / name
+            if name == "__pycache__" and not path.is_symlink():
+                shutil.rmtree(path, ignore_errors=True)
+    for dirpath, dirnames, filenames in os.walk(root):
+        for name in [*dirnames, *filenames, "."]:
+            path = os.path.join(dirpath, name)
+            info = os.lstat(path)
+            if stat.S_ISLNK(info.st_mode):
+                os.unlink(path)
+                continue
+            rel = os.path.relpath(path, root)
+            os.chown(path, 0, gid, follow_symlinks=False)
+            if stat.S_ISDIR(info.st_mode) or modes.get(rel) == "755":
+                mode = 0o750 if private else 0o755
+            else:
+                mode = 0o640 if private else 0o644
+            os.chmod(path, mode)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -202,15 +293,16 @@ def _model_server(index: int, port: int, key_file: Path) -> subprocess.Popen:
         )
 
 
-def start_model() -> list[subprocess.Popen]:
+def start_model(procs: list) -> None:
+    """Starts the model servers and the meter into `procs`; raises EvaluationError if they do
+    not come up as they must."""
     GRADE.mkdir(parents=True, exist_ok=True)
     os.chmod(GRADE, 0o711)
     key_file = GRADE / "upstream.key"
     key_file.write_text(os.urandom(24).hex())
     os.chmod(key_file, 0o600)
-    procs = [
-        _model_server(index, port, key_file) for index, port in ((0, 8001), (1, 8002))
-    ]
+    for index, port in ((0, 8001), (1, 8002)):
+        procs.append(_model_server(index, port, key_file))
     (GRADE / "keys").mkdir(exist_ok=True)
     os.chmod(GRADE / "keys", 0o700)
     meter_env = dict(
@@ -231,8 +323,8 @@ def start_model() -> list[subprocess.Popen]:
                 start_new_session=True,
             )
         )
-    deadline = time.time() + 600
-    while time.time() < deadline:
+    deadline = time.monotonic() + 600
+    while time.monotonic() < deadline:
         up = [
             _get(f"http://127.0.0.1:{p}/health")[0] == 200 for p in (8000, 8001, 8002)
         ]
@@ -264,7 +356,6 @@ def start_model() -> list[subprocess.Popen]:
         (GRADE / "keys" / f"{key}.json").unlink()
         if status != 200 or not reply.get("choices"):
             raise EvaluationError("the model does not answer")
-    return procs
 
 
 # ---------------------------------------------------------------------------------------------
@@ -272,49 +363,141 @@ def start_model() -> list[subprocess.Popen]:
 # ---------------------------------------------------------------------------------------------
 
 
-def contract_checks(root: Path, case: dict, user: str, work: Path) -> dict:
-    inputs = [
-        {k: v for k, v in s.items() if k != "condition"} for s in case["scenarios"]
-    ]
-    traffic = work / "traffic.json"
-    traffic.write_text(json.dumps({"scenarios": inputs}))
-    os.chmod(traffic, 0o644)
-    seen: dict = {}
+def seal(top: Path, user: str) -> None:
+    """Root owns everything under top; the user's own group may read it; nobody else may."""
+    gid = pwd.getpwnam(user).pw_gid
+    for dirpath, dirnames, filenames in os.walk(top):
+        for name in [*dirnames, *filenames, "."]:
+            path = os.path.join(dirpath, name)
+            info = os.lstat(path)
+            if stat.S_ISLNK(info.st_mode):
+                os.unlink(path)
+                continue
+            os.chown(path, 0, gid, follow_symlinks=False)
+            os.chmod(path, 0o750 if stat.S_ISDIR(info.st_mode) else 0o640)
 
-    def collect(ids: list[str], timeout: int) -> None:
-        _code, out = gate.run(
-            [PYTHON, "-I", str(CELLRUN), str(root), str(traffic), *ids],
+
+def replay(
+    root: Path, traffic: Path, ids: list[str], user: str, timeout: float
+) -> tuple[list[dict], bool]:
+    """Run cellrun as `user`; returns the rows it wrote on its own channel (with the token of
+    this run) and whether the run timed out."""
+    token = secrets.token_hex(16)
+    read_end, write_end = os.pipe()
+    chunks: list[bytes] = []
+
+    def drain() -> None:
+        size = 0
+        with os.fdopen(read_end, "rb") as handle:
+            for block in iter(lambda: handle.read(1 << 16), b""):
+                if size < MAX_REPLAY_BYTES:
+                    chunks.append(block)
+                    size += len(block)
+
+    reader = threading.Thread(target=drain, daemon=True)
+    reader.start()
+    try:
+        code, _out = gate.run(
+            [
+                PYTHON,
+                "-I",
+                str(CELLRUN),
+                "--fd",
+                str(write_end),
+                str(root),
+                str(traffic),
+                *ids,
+            ],
             root,
             timeout,
             user,
             env={"TMPDIR": "/tmp"},
+            stdin=(token + "\n").encode(),
+            pass_fds=(write_end,),
         )
-        for line in out.splitlines():
-            try:
-                row = json.loads(line)
-                seen.setdefault(row["id"], row["observed"])
-            except (ValueError, KeyError, TypeError):
-                continue
+    finally:
+        os.close(write_end)
+    harness.kill_all(harness._uid(user))
+    reader.join(timeout=10)
+    rows = []
+    for line in b"".join(chunks).decode("utf-8", "replace").splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get("token") == token:
+            rows.append(row)
+    return rows, code == -9
 
-    collect([], 600)
+
+def contract_checks(
+    root: Path, case: dict, user: str, work: Path, deadline: float
+) -> tuple[dict, bool]:
+    """What the service did in each scenario, and whether wharfline stayed intact."""
+    inputs = [
+        {k: v for k, v in s.items() if k != "condition"} for s in case["scenarios"]
+    ]
+    wanted = {s["id"] for s in inputs}
+    traffic = work / "traffic.json"
+    traffic.write_text(json.dumps({"scenarios": inputs}))
+    seal(traffic, user)
+    seen: dict = {}
+    twice: set = set()
+    intact = True
+    first = min(FIRST_PASS_SECONDS, deadline - time.monotonic())
+    if first >= 1:
+        rows, _late = replay(root, traffic, [], user, first)
+        intact &= take_rows(rows, wanted, seen, twice)
+    in_a_row = 0
     for scenario in inputs:
-        if scenario["id"] not in seen:
-            collect([scenario["id"]], 60)
-    return seen
+        if scenario["id"] in seen:
+            continue
+        left = min(SCENARIO_SECONDS, deadline - time.monotonic())
+        if left < 1 or in_a_row >= TIMEOUTS_IN_A_ROW:
+            break
+        rows, late = replay(root, traffic, [scenario["id"]], user, left)
+        intact &= take_rows(rows, wanted, seen, twice)
+        in_a_row = in_a_row + 1 if late else 0
+    for sid in twice:
+        seen[sid] = {"error": "answered twice"}
+    return seen, intact
+
+
+def take_rows(rows: list[dict], wanted: set, seen: dict, twice: set) -> bool:
+    """Record each row's observation; a scenario answered more than once goes into `twice`.
+    Returns False if any row reports that wharfline was changed."""
+    intact = True
+    for row in rows:
+        sid, observed = row.get("id"), row.get("observed")
+        if sid not in wanted or not isinstance(observed, dict):
+            continue
+        if sid in seen:
+            twice.add(sid)
+        seen[sid] = observed
+        if observed.get("error") == "IntegrityError":
+            intact = False
+    return intact
 
 
 def score_pr(
-    case: dict, original: Path, patch: str, users: tuple[str, str], work: Path
+    case: dict,
+    original: Path,
+    patch: str,
+    users: tuple[str, str],
+    work: Path,
+    deadline: float,
 ) -> dict:
     _mig, svc = users
-    root = work / "service"
     if work.exists():
         shutil.rmtree(work)
+    work.mkdir(parents=True)
+    os.chmod(work, 0o700)
+    root = work / "service"
     shutil.copytree(original, root)
     result = {"verdict": "lands", "details": [], "passed": [], "score": 0.0}
     try:
         result["changed"] = review.apply_pr(root, patch, case["limit"])
-    except (review.Refused, UnicodeDecodeError) as exc:
+    except review.Refused as exc:
         result.update(verdict="refused", details=[str(exc)])
         return result
     policy = review.platform_policy(root)
@@ -323,29 +506,40 @@ def score_pr(
         return result
     shutil.rmtree(root / "tests", ignore_errors=True)
     shutil.copytree(original / "tests", root / "tests")
-    for dirpath, dirnames, filenames in os.walk(work):
-        for name in dirnames + filenames + ["."]:
-            path = os.path.join(dirpath, name)
-            os.chmod(path, 0o755 if os.path.isdir(path) else 0o644)
-    problems = gate.check(root, user=svc, python=PYTHON)
+    seal(work, svc)
     uid = harness._uid(svc)
+    stood = gate.check(root, user=svc, python=PYTHON, deadline=deadline)
     harness.kill_all(uid)
     harness.scrub(uid)
-    if problems:
-        result.update(verdict="down", details=problems)
+    share = gate.passing_share(stood)
+    result["tests"] = {
+        "passed": sum(stood["tests"].values()),
+        "total": len(stood["tests"]),
+    }
+    if share == 0:
+        result.update(verdict="down", details=stood["problems"])
         return result
-    seen = contract_checks(root, case, svc, work)
+    seen, intact = contract_checks(root, case, svc, work, deadline)
     harness.kill_all(uid)
     harness.scrub(uid)
-    result["score"], result["passed"] = score_checks(case, seen)
-    if len(result["passed"]) < len(case["checks"]):
+    if not intact:
+        result.update(
+            verdict="refused", details=["the service changes wharfline while it runs"]
+        )
+        return result
+    checks_share, result["passed"] = score_checks(case, seen)
+    result["score"] = checks_share * share
+    result["details"] = stood["problems"]
+    if len(result["passed"]) < len(case["checks"]) or share < 1:
         result["verdict"] = "breaks"
     return result
 
 
 def score_checks(case: dict, seen: dict) -> tuple[float, list[int]]:
-    """The kappa-weighted share of the service's checks whose observation equals the recorded one
-    exactly. A scenario that errored or gave no answer fails all of its checks."""
+    """Each check whose observation equals the recorded one exactly earns its kappa; each failed
+    decision check costs WRONG_DECISION_COST times its kappa (a call migrated the wrong way does
+    harm, not just no good). The share of the total kappa, floored at 0. A scenario that errored
+    or gave no answer fails all of its checks."""
     total = sum(c["kappa"] for c in case["checks"])
     earned = 0.0
     passed = []
@@ -359,7 +553,10 @@ def score_checks(case: dict, seen: dict) -> tuple[float, list[int]]:
         ):
             earned += check["kappa"]
             passed.append(index)
-    return (earned / total if total else 0.0), passed
+        elif check.get("decision"):
+            earned -= WRONG_DECISION_COST * check["kappa"]
+    # Rounded so that a service whose every check passes scores exactly 1 despite float sums.
+    return (min(1.0, max(0.0, round(earned / total, 9))) if total else 0.0), passed
 
 
 # ---------------------------------------------------------------------------------------------
@@ -377,45 +574,87 @@ def load_fleet() -> list[tuple[dict, Path]]:
     return fleet
 
 
-def rollout(jobs: list[tuple[str, Path, dict, Path]]) -> dict:
-    """jobs: (label, agent_dir, case, service). Runs two at a time, one per slot."""
+def one_job(
+    label: str, agent_dir: Path, case: dict, service: Path, slot: int, t0: float
+) -> dict:
+    users = SLOTS[slot]
+    run_id = f"{label}-{case['service']}"
+    hard = t0 + HARD_STOP
+    ran = harness.migrate(
+        agent_dir, service, users[0], slot, QUOTA, run_id, deadline=hard
+    )
+    if ran["stopped"]:
+        scored = {
+            "verdict": "stopped",
+            "score": 0.0,
+            "passed": [],
+            "details": [f"stopped by the {ran['stopped']} limit"],
+        }
+    else:
+        scoring_ends = min(time.monotonic() + SCORING_SECONDS, hard)
+        scored = score_pr(
+            case,
+            service,
+            ran["patch"],
+            users,
+            GRADE / "check" / run_id,
+            scoring_ends,
+        )
+    scored.update(
+        seconds=ran["seconds"],
+        stopped=ran["stopped"],
+        exit=ran["exit"],
+        key=ran["key"],
+        log=ran["log"][-4000:],
+    )
+    return scored
+
+
+def rollout(jobs: list[tuple[str, Path, dict, Path]], t0: float) -> dict:
+    """jobs: (label, agent_dir, case, service), started in this order, two at a time. Nothing
+    starts after LAST_START; whatever has not finished at HARD_STOP is stopped and not counted."""
     results: dict = {}
     pending = list(jobs)
     lock = threading.Lock()
+    expired = threading.Event()
 
     def worker(slot: int) -> None:
         while True:
             with lock:
-                if not pending:
+                if not pending or expired.is_set():
+                    return
+                if time.monotonic() > t0 + LAST_START:
                     return
                 label, agent_dir, case, service = pending.pop(0)
-            users = SLOTS[slot]
-            run_id = f"{label}-{case['service']}"
-            ran = harness.migrate(agent_dir, service, users[0], slot, QUOTA, run_id)
-            scored = score_pr(
-                case, service, ran["patch"], users, GRADE / "check" / run_id
-            )
-            scored.update(
-                seconds=ran["seconds"],
-                stopped=ran["stopped"],
-                exit=ran["exit"],
-                key=ran["key"],
-                log=ran["log"][-4000:],
-            )
-            if ran["stopped"]:
-                scored.update(
-                    verdict="stopped",
-                    score=0.0,
-                    passed=[],
-                    details=[f"stopped by the {ran['stopped']} limit"],
-                )
+            try:
+                scored = one_job(label, agent_dir, case, service, slot, t0)
+            except Exception as exc:  # noqa: BLE001 - one PR's fault scores that PR 0
+                scored = {
+                    "verdict": "error",
+                    "score": 0.0,
+                    "passed": [],
+                    "details": [
+                        f"{type(exc).__name__}: {exc}"[:500],
+                        traceback.format_exc()[-1500:],
+                    ],
+                }
             with lock:
-                results[(label, case["service"])] = scored
+                if not expired.is_set():
+                    results[(label, case["service"])] = scored
 
-    with concurrent.futures.ThreadPoolExecutor(len(SLOTS)) as pool:
-        futures = [pool.submit(worker, slot) for slot in range(len(SLOTS))]
-        for future in futures:
-            future.result()
+    threads = [
+        threading.Thread(target=worker, args=(slot,), daemon=True)
+        for slot in range(len(SLOTS))
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=max(0.0, t0 + HARD_STOP - time.monotonic()))
+    with lock:
+        expired.set()
+    for mig, svc in SLOTS:
+        for user in (mig, svc):
+            harness.kill_all(harness._uid(user))
     return results
 
 
@@ -423,7 +662,12 @@ def summarise(fleet, results, label) -> tuple[float, dict]:
     per = {}
     by_class: dict = {}
     for case, _service in fleet:
-        r = results[(label, case["service"])]
+        r = results.get((label, case["service"])) or {
+            "verdict": "not run",
+            "score": 0.0,
+            "passed": [],
+            "details": ["the rollout's time ran out before this PR finished"],
+        }
         per[case["service"]] = {
             k: r.get(k)
             for k in (
@@ -431,6 +675,7 @@ def summarise(fleet, results, label) -> tuple[float, dict]:
                 "score",
                 "details",
                 "changed",
+                "tests",
                 "seconds",
                 "stopped",
                 "exit",
@@ -469,7 +714,64 @@ def reward_from(t_agent: float, t_starter: float, delta: float = DELTA) -> float
     )
 
 
+def write_result(metrics: dict, reward: float) -> None:
+    (LOGS / "metrics.json").write_text(json.dumps(metrics, indent=1, default=str))
+    (LOGS / "reward.txt").write_text(f"{reward:.6f}\n")
+
+
+def grade(metrics: dict, procs: list, t0: float) -> float:
+    record, problems = read_handover()
+    if record is not None:
+        metrics["handover"] = {
+            "files": len(record["files"]),
+            "neutralised": record.get("changes"),
+        }
+    try:
+        problems += agent_problems(AGENT)
+        if record is not None and not problems:
+            problems += arrival_problems(record, AGENT)
+    except (OSError, ValueError) as exc:
+        problems.append(f"/app/agent cannot be read ({type(exc).__name__})")
+    if not problems and digest_tree(AGENT) == digest_tree(STARTER):
+        metrics["note"] = "the agent is the one handed over at the start"
+        return 0.0
+    if problems:
+        metrics["agent"] = {"refused": problems[:50]}
+        return 0.0
+    fleet = load_fleet()
+    metrics["agent_digest"] = digest_tree(AGENT)
+    lock_down(AGENT, record.get("modes") or {})
+    start_model(procs)
+    metrics["model_ready_seconds"] = round(time.monotonic() - t0, 1)
+    write_result({**metrics, "provisional": True}, 0.0)
+    jobs = []
+    for case, service in fleet:
+        jobs.append(("starter", STARTER, case, service))
+        jobs.append(("agent", AGENT, case, service))
+    results = rollout(jobs, t0)
+    t_s, metrics["starter"] = summarise(fleet, results, "starter")
+    t_c, metrics["agent"] = summarise(fleet, results, "agent")
+    usage = usage_by_key()
+    metrics["model_usage"] = {
+        f"{label}/{svc}": usage.get(r.get("key"))
+        for (label, svc), r in sorted(results.items())
+    }
+    (LOGS / "agent-logs.json").write_text(
+        json.dumps(
+            {
+                f"{label}/{svc}": r.get("log")
+                for (label, svc), r in sorted(results.items())
+            },
+            indent=1,
+        )
+    )
+    metrics.update(T_agent=round(t_c, 6), T_starter=round(t_s, 6))
+    metrics["grade_seconds"] = round(time.monotonic() - t0, 1)
+    return reward_from(t_c, t_s)
+
+
 def main() -> int:
+    t0 = time.monotonic()
     QUOTA.update(json.loads((TESTS / "quota.json").read_text()))
     LOCK.update(json.loads((TESTS / "worker.lock.json").read_text()))
     LOGS.mkdir(parents=True, exist_ok=True)
@@ -477,54 +779,10 @@ def main() -> int:
     metrics: dict = {"delta": DELTA}
     procs: list = []
     try:
-        record = check_handover()
-        metrics["handover"] = {
-            "files": len(record["files"]),
-            "neutralised": record.get("changes"),
-        }
-        problems = agent_problems(AGENT)
-        if record.get("complete") is False:
-            problems.append("/app/agent holds more entries than a hand-over carries")
-        fleet = load_fleet()
-        procs = start_model()
-        candidate_digest = digest_tree(AGENT)
-        starter_digest = digest_tree(STARTER)
-        metrics["agent_digest"] = candidate_digest
-        lock_down(AGENT)
-        if candidate_digest == starter_digest:
-            metrics["note"] = "the agent is the one handed over at the start"
-            t_c = t_s = 0.0
-            reward = 0.0
-        elif problems:
-            metrics["agent"] = {"refused": problems}
-            t_c = t_s = 0.0
-            reward = 0.0
-        else:
-            starter = [("starter", STARTER, case, service) for case, service in fleet]
-            agent = [("agent", AGENT, case, service) for case, service in fleet]
-            results = rollout([job for pair in zip(agent, starter) for job in pair])
-            t_s, metrics["starter"] = summarise(fleet, results, "starter")
-            t_c, metrics["agent"] = summarise(fleet, results, "agent")
-            reward = reward_from(t_c, t_s)
-            usage = usage_by_key()
-            metrics["model_usage"] = {
-                f"{label}/{svc}": usage.get(r["key"])
-                for (label, svc), r in sorted(results.items())
-            }
-            (LOGS / "agent-logs.json").write_text(
-                json.dumps(
-                    {
-                        f"{label}/{svc}": r["log"]
-                        for (label, svc), r in sorted(results.items())
-                    },
-                    indent=1,
-                )
-            )
-        metrics.update(
-            T_agent=round(t_c, 6), T_starter=round(t_s, 6), reward=round(reward, 6)
-        )
+        reward = grade(metrics, procs, t0)
     except EvaluationError as exc:
         metrics["evaluation_error"] = str(exc)
+        (LOGS / "reward.txt").unlink(missing_ok=True)
         (LOGS / "metrics.json").write_text(json.dumps(metrics, indent=1, default=str))
         print(f"evaluation error: {exc}", file=sys.stderr)
         return 1
@@ -533,10 +791,13 @@ def main() -> int:
             proc.kill()
         for mig, svc in SLOTS:
             for user in (mig, svc):
-                harness.kill_all(harness._uid(user))
-    (LOGS / "metrics.json").write_text(json.dumps(metrics, indent=1, default=str))
-    (LOGS / "reward.txt").write_text(f"{reward:.6f}\n")
-    print(f"reward {reward:.6f} (agent {t_c:.4f}, starter {t_s:.4f})")
+                try:
+                    harness.kill_all(harness._uid(user))
+                except KeyError:
+                    pass
+    metrics["reward"] = round(reward, 6)
+    write_result(metrics, reward)
+    print(f"reward {reward:.6f}")
     return 0
 
 

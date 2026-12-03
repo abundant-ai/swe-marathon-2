@@ -6,29 +6,29 @@ from .desk import Desk
 DESK = Desk(CLIENT)
 
 
-@SERVICE.handler("track")
-def track(**kwargs):
-    return DESK.track(**kwargs)
+@SERVICE.handler("where_is")
+def where_is(**kwargs):
+    return DESK.where_is(**kwargs)
 
 
-@SERVICE.handler("close_batch")
-def close_batch(**kwargs):
-    return DESK.close_batch(**kwargs)
+@SERVICE.handler("close_shipments")
+def close_shipments(**kwargs):
+    return DESK.close_shipments(**kwargs)
 
 
-@SERVICE.handler("pay_claim")
-def pay_claim(**kwargs):
-    return DESK.pay_claim(**kwargs)
+@SERVICE.handler("refund_claim")
+def refund_claim(**kwargs):
+    return DESK.refund_claim(**kwargs)
 
 
-@SERVICE.handler("charge_status")
-def charge_status(**kwargs):
-    return DESK.charge_status(**kwargs)
+@SERVICE.handler("lookup_charge")
+def lookup_charge(**kwargs):
+    return DESK.lookup_charge(**kwargs)
 
 
-@SERVICE.handler("credit_topup")
-def credit_topup(**kwargs):
-    return DESK.credit_topup(**kwargs)
+@SERVICE.handler("record_wallet_topup")
+def record_wallet_topup(**kwargs):
+    return DESK.record_wallet_topup(**kwargs)
 
 
 @SERVICE.handler("cancel_shipment")
@@ -41,11 +41,11 @@ def oldest_open_shipment(**kwargs):
     return DESK.oldest_open_shipment(**kwargs)
 
 
-@SERVICE.handler("bill_split_fee")
-def bill_split_fee(**kwargs):
-    return DESK.bill_split_fee(**kwargs)
-
-
 @SERVICE.handler("charge_handling_fee")
 def charge_handling_fee(**kwargs):
     return DESK.charge_handling_fee(**kwargs)
+
+
+@SERVICE.handler("bill_split_fee")
+def bill_split_fee(**kwargs):
+    return DESK.bill_split_fee(**kwargs)

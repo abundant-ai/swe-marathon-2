@@ -1,10 +1,10 @@
 """Tariff bands and input checks for dock-billing. No platform calls here."""
 
 WEIGHT_BANDS = [
-    (16, 6.96),
-    (38, 23.97),
-    (39, 13.58),
-    (54, 24.67),
+    (15, 6.52),
+    (27, 13.58),
+    (28, 10.48),
+    (32, 19.15),
 ]
 
 

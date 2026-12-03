@@ -10,9 +10,7 @@ linehaul-events tracks shipments from booking to proof of delivery. It runs on t
 
 ## Operations notes
 
-- `on_delivered`: This consumer: Feeds the ops dashboard only; the dashboard counts redeliveries itself.
-- `on_proof`: This consumer: Each delivery books a ledger line, so a replay would book it twice.
-- `stamp_parcel`: `roster_day`: Parcels booked after the depot's cut-off go out the next working day; this is that day.
+- Nothing out of the ordinary.
 
 ## Events
 

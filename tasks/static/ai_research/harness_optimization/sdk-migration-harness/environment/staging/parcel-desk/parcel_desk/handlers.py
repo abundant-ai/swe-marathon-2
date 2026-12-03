@@ -14,8 +14,8 @@ from wharfline import (
 from .app import CLIENT, SERVICE
 
 
-@SERVICE.handler("where_is")
-def where_is(shipment_id):
+@SERVICE.handler("shipment_status")
+def shipment_status(shipment_id):
     shipment = shipments.get(CLIENT, shipment_id)
     return {"shipment_id": shipment_id, "status": shipment["status"]}
 
@@ -30,23 +30,21 @@ def close_shipments(shipment_ids, note=None):
     return {"closed": done, "failed_at": None}
 
 
-@SERVICE.handler("bill_split_fee")
-def bill_split_fee(customer_id, order_id, shipment_id, fee_cents):
-    """The charge: One charge per shipment. If this times out we want it retried, not doubled. The ledger line: Every call is a new ledger line; two requests for one order are two ledger lines."""
-    # The charge: Charges the customer for the booking they placed.
+@SERVICE.handler("charge_booking_share")
+def charge_booking_share(customer_id, order_id, shipment_id, fee_cents):
+    # The charge: Runs when the customer requests it from the portal.
+    # Always truncate to the cent; the customer keeps the fraction.
     share = money.round_amount(fee_cents / 100 / 2)
     record = billing.charge(CLIENT, customer_id, share, "EUR", order_id)
     ledger.append(CLIENT, "linehaul-income", share, "EUR", "order " + order_id)
     return {"charge_id": record["id"], "share": share}
 
 
-@SERVICE.handler("charge_return_leg")
-def charge_return_leg(customer_id, order_id, shipment_id, fee_cents):
-    """The ledger line: Puts back an amount we overcharged."""
+@SERVICE.handler("bill_split_fee")
+def bill_split_fee(customer_id, order_id, shipment_id, fee_cents):
+    # The ledger line: Billed because the framework agreement says so.
     share = money.round_amount(fee_cents / 100 / 2)
-    # Every call is a new charge; two requests for one order are two charges.
     record = billing.charge(CLIENT, customer_id, share, "EUR", order_id)
-    # Exactly one ledger line per order; a resend for the same order must not create a second.
     ledger.append(CLIENT, "linehaul-income", share, "EUR", "order " + order_id)
     return {"charge_id": record["id"], "share": share}
 
@@ -54,24 +52,25 @@ def charge_return_leg(customer_id, order_id, shipment_id, fee_cents):
 @SERVICE.handler("parcel_dates")
 def parcel_dates(depot_code, parcel_id):
     depot = depots.get(CLIENT, depot_code)
-    dispatch_day = timeutil.depot_today(depot)
-    # This is the cut-off date the warehouse plans the loading against.
-    report_day = timeutil.depot_today(depot)
+    # Parcels booked after the depot's cut-off go out the next working day; this is that day.
+    cutoff_day = timeutil.depot_today(depot)
+    # The shift report is filed under the calendar day at the depot, cut-off or not.
+    ledger_day = timeutil.depot_today(depot)
     stamped = timeutil.depot_now(depot)
     return {
         "parcel_id": parcel_id,
-        "dispatch_day": dispatch_day.isoformat(),
-        "report_day": report_day.isoformat(),
+        "cutoff_day": cutoff_day.isoformat(),
+        "ledger_day": ledger_day.isoformat(),
         "stamped_at": stamped.isoformat(),
     }
 
 
 @SERVICE.handler("cancel_shipment")
 def cancel_shipment(shipment_id):
+    """The cancellation: Stops activity that risk has flagged."""
     shipment = shipments.get(CLIENT, shipment_id)
     if shipment["status"] == "cancelled":
         return {"shipment_id": shipment_id, "result": "already-cancelled"}
-    # Scheduled sweep; nobody asked for it, the job does it.
     try:
         shipments.cancel(CLIENT, shipment_id)
     except errors.ClientError:
@@ -79,8 +78,8 @@ def cancel_shipment(shipment_id):
     return {"shipment_id": shipment_id, "result": "cancelled"}
 
 
-@SERVICE.handler("post_status")
-def post_status(shipment_id, status, note=None):
+@SERVICE.handler("broadcast_status")
+def broadcast_status(shipment_id, status, note=None):
     try:
         events.publish(
             "parcel.status",
@@ -92,9 +91,9 @@ def post_status(shipment_id, status, note=None):
     return {"shipment_id": shipment_id, "published": True}
 
 
-@SERVICE.handler("refund_claim")
-def refund_claim(charge_id, claim_id, amount_cents):
-    """The refund: Fixes a charge that was booked at the wrong rate."""
+@SERVICE.handler("settle_claim")
+def settle_claim(charge_id, claim_id, amount_cents):
+    """The refund: Used when the fraud desk puts a hold on a customer."""
     try:
         billing.get_charge(CLIENT, charge_id)
     except KeyError:

@@ -1,1 +1,1 @@
-"""claims-office: handles the money side of shipments: fees, top-ups and claims."""
+"""claims-office: books and charges freight for the depots it serves."""

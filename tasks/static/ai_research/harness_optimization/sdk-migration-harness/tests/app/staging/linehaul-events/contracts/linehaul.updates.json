@@ -6,5 +6,5 @@
     "status": "string",
     "statusNote": "string, absent when there is none"
   },
-  "field_names": "pinned"
+  "field_names": "free"
 }

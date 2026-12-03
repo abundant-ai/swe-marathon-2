@@ -19,10 +19,10 @@ def test_on_delivered():
     with testing.installed(platform):
         outcomes = testing.deliver(
             SERVICE,
-            "linehaul.arrived",
+            "shipments.delivered",
             {
                 "id": "ev_9001",
-                "type": "linehaul.arrived",
+                "type": "shipments.delivered",
                 "key": "sh_0001",
                 "data": {"shipmentId": "sh_0001", "feeCents": 300},
             },
@@ -30,7 +30,7 @@ def test_on_delivered():
     assert outcomes[-1].status == 200, outcomes[-1].body
 
 
-def test_on_proof():
+def test_delivery_seen():
     platform = testing.Platform(
         data={
             "shipments": [
@@ -56,7 +56,7 @@ def test_on_proof():
     assert outcomes[-1].status == 200, outcomes[-1].body
 
 
-def test_delivery_seen():
+def test_count_delivery():
     platform = testing.Platform(
         data={
             "shipments": [
@@ -71,10 +71,10 @@ def test_delivery_seen():
     with testing.installed(platform):
         outcomes = testing.deliver(
             SERVICE,
-            "shipments.delivered",
+            "linehaul.arrived",
             {
                 "id": "ev_9001",
-                "type": "shipments.delivered",
+                "type": "linehaul.arrived",
                 "key": "sh_0001",
                 "data": {"shipmentId": "sh_0001", "feeCents": 300},
             },

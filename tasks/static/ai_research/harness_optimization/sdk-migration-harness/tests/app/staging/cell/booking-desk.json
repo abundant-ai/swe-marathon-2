@@ -2,685 +2,220 @@
  "calls": 15,
  "checks": [
   {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "default"
-   ],
-   "kind": "D1",
    "observe": "result",
-   "scenario": "booking-desk-001",
-   "site": "client.retry"
+   "scenario": "booking-desk-001"
   },
   {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "default"
-   ],
-   "kind": "D1",
    "observe": "calls",
-   "scenario": "booking-desk-001",
-   "site": "client.retry"
+   "scenario": "booking-desk-001"
   },
   {
-   "class": "R",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "continue"
-   ],
-   "kind": "R4",
    "observe": "result",
-   "scenario": "booking-desk-002",
-   "site": "close_batch.bulk"
+   "scenario": "booking-desk-002"
   },
   {
-   "class": "R",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "continue"
-   ],
-   "kind": "R4",
    "observe": "calls",
-   "scenario": "booking-desk-002",
-   "site": "close_batch.bulk"
+   "scenario": "booking-desk-002"
   },
   {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "default"
-   ],
-   "kind": "D5",
    "observe": "calls",
-   "scenario": "booking-desk-003",
-   "site": "client.omit_none"
+   "scenario": "booking-desk-003"
   },
   {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "default"
-   ],
-   "kind": "D5",
    "observe": "store:shipments",
-   "scenario": "booking-desk-003",
-   "site": "client.omit_none"
+   "scenario": "booking-desk-003"
   },
   {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "default"
-   ],
-   "kind": "D6",
    "observe": "calls",
-   "scenario": "booking-desk-004",
-   "site": "client.case"
+   "scenario": "booking-desk-004"
   },
   {
-   "class": "R",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "keyerror"
-   ],
-   "kind": "R2",
    "observe": "result",
-   "scenario": "booking-desk-005",
-   "site": "pay_claim.notfound"
+   "scenario": "booking-desk-005"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "claim",
-    "charge"
-   ],
-   "kind": "I1",
    "observe": "result",
-   "scenario": "booking-desk-006",
-   "site": "pay_claim.key"
+   "scenario": "booking-desk-006"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "claim",
-    "charge"
-   ],
-   "kind": "I1",
    "observe": "calls",
-   "scenario": "booking-desk-006",
-   "site": "pay_claim.key"
+   "scenario": "booking-desk-006"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "SYSTEM_RECONCILE",
-    "CUSTOMER_REQUEST",
-    "DAMAGE_CLAIM"
-   ],
-   "kind": "I7",
    "observe": "calls",
-   "scenario": "booking-desk-007",
-   "site": "pay_claim.reason"
+   "scenario": "booking-desk-007"
   },
   {
-   "class": "R",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "kept"
-   ],
-   "kind": "R1",
    "observe": "result",
-   "scenario": "booking-desk-008",
-   "site": "charge_status.or_none"
+   "scenario": "booking-desk-008"
   },
   {
-   "class": "R",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "kept"
-   ],
-   "kind": "R1",
    "observe": "result",
-   "scenario": "booking-desk-009",
-   "site": "charge_status.or_none"
+   "scenario": "booking-desk-009"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "none"
-   ],
-   "kind": "I1",
    "observe": "result",
-   "scenario": "booking-desk-010",
-   "site": "credit_topup.charge_key"
+   "scenario": "booking-desk-010"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "none",
-    "shipment"
-   ],
-   "kind": "I1",
    "observe": "calls",
-   "scenario": "booking-desk-010",
-   "site": "credit_topup.charge_key"
+   "scenario": "booking-desk-010"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "none",
-    "shipment"
-   ],
-   "kind": "I1",
    "observe": "store:sms",
-   "scenario": "booking-desk-010",
-   "site": "credit_topup.charge_key"
+   "scenario": "booking-desk-010"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "none"
-   ],
-   "kind": "I1",
    "observe": "result",
-   "scenario": "booking-desk-011",
-   "site": "credit_topup.sms_key"
+   "scenario": "booking-desk-011"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "none",
-    "order"
-   ],
-   "kind": "I1",
    "observe": "calls",
-   "scenario": "booking-desk-011",
-   "site": "credit_topup.sms_key"
+   "scenario": "booking-desk-011"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "order"
-   ],
-   "kind": "I1",
    "observe": "store:sms",
-   "scenario": "booking-desk-011",
-   "site": "credit_topup.sms_key"
+   "scenario": "booking-desk-011"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "FRAUD_HOLD",
-    "DAMAGE_CLAIM",
-    "SYSTEM_RECONCILE"
-   ],
-   "kind": "I7",
    "observe": "calls",
-   "scenario": "booking-desk-012",
-   "site": "credit_topup.charge_reason"
+   "scenario": "booking-desk-012"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "CONTRACT_TERMS",
-    "CUSTOMER_REQUEST",
-    "BILLING_CORRECTION"
-   ],
-   "kind": "I7",
    "observe": "calls",
-   "scenario": "booking-desk-013",
-   "site": "cancel_shipment.reason"
+   "scenario": "booking-desk-013"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "CONTRACT_TERMS",
-    "CUSTOMER_REQUEST",
-    "BILLING_CORRECTION"
-   ],
-   "kind": "I7",
    "observe": "store:shipments",
-   "scenario": "booking-desk-013",
-   "site": "cancel_shipment.reason"
+   "scenario": "booking-desk-013"
   },
   {
-   "class": "R",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "raise"
-   ],
-   "kind": "R7",
    "observe": "result",
-   "scenario": "booking-desk-014",
-   "site": "cancel_shipment.gone"
+   "scenario": "booking-desk-014"
   },
   {
-   "class": "R",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "client"
-   ],
-   "kind": "R3",
    "observe": "result",
-   "scenario": "booking-desk-015",
-   "site": "cancel_shipment.conflict"
+   "scenario": "booking-desk-015"
   },
   {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "-id"
-   ],
-   "kind": "D2",
    "observe": "result",
-   "scenario": "booking-desk-016",
-   "site": "oldest_open_shipment.order"
+   "scenario": "booking-desk-016"
   },
   {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "100"
-   ],
-   "kind": "D3",
    "observe": "calls",
-   "scenario": "booking-desk-017",
-   "site": "oldest_open_shipment.size"
+   "scenario": "booking-desk-017"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "HALF_UP"
-   ],
-   "kind": "I2",
    "observe": "result",
-   "scenario": "booking-desk-018",
-   "site": "bill_split_fee.round"
+   "scenario": "booking-desk-018"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "HALF_UP"
-   ],
-   "kind": "I2",
    "observe": "calls",
-   "scenario": "booking-desk-018",
-   "site": "bill_split_fee.round"
+   "scenario": "booking-desk-018"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "HALF_UP"
-   ],
-   "kind": "I2",
    "observe": "store:charges",
-   "scenario": "booking-desk-018",
-   "site": "bill_split_fee.round"
+   "scenario": "booking-desk-018"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "HALF_UP",
-    "HALF_EVEN"
-   ],
-   "kind": "I2",
    "observe": "result",
-   "scenario": "booking-desk-019",
-   "site": "bill_split_fee.round"
+   "scenario": "booking-desk-019"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "HALF_UP",
-    "HALF_EVEN"
-   ],
-   "kind": "I2",
    "observe": "calls",
-   "scenario": "booking-desk-019",
-   "site": "bill_split_fee.round"
+   "scenario": "booking-desk-019"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "HALF_UP",
-    "HALF_EVEN"
-   ],
-   "kind": "I2",
    "observe": "store:charges",
-   "scenario": "booking-desk-019",
-   "site": "bill_split_fee.round"
+   "scenario": "booking-desk-019"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "none"
-   ],
-   "kind": "I1",
    "observe": "result",
-   "scenario": "booking-desk-020",
-   "site": "bill_split_fee.charge_key"
+   "scenario": "booking-desk-020"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "none",
-    "order"
-   ],
-   "kind": "I1",
    "observe": "calls",
-   "scenario": "booking-desk-020",
-   "site": "bill_split_fee.charge_key"
+   "scenario": "booking-desk-020"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "none"
-   ],
-   "kind": "I1",
    "observe": "store:ledger",
-   "scenario": "booking-desk-020",
-   "site": "bill_split_fee.charge_key"
+   "scenario": "booking-desk-020"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "order",
-    "shipment"
-   ],
-   "kind": "I1",
    "observe": "result",
-   "scenario": "booking-desk-021",
-   "site": "bill_split_fee.book_key"
+   "scenario": "booking-desk-021"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "order",
-    "shipment"
-   ],
-   "kind": "I1",
    "observe": "calls",
-   "scenario": "booking-desk-021",
-   "site": "bill_split_fee.book_key"
+   "scenario": "booking-desk-021"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "shipment"
-   ],
-   "kind": "I1",
    "observe": "store:ledger",
-   "scenario": "booking-desk-021",
-   "site": "bill_split_fee.book_key"
+   "scenario": "booking-desk-021"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "SYSTEM_RECONCILE",
-    "DAMAGE_CLAIM",
-    "CUSTOMER_REQUEST"
-   ],
-   "kind": "I7",
    "observe": "calls",
-   "scenario": "booking-desk-022",
-   "site": "bill_split_fee.charge_reason"
+   "scenario": "booking-desk-022"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "DAMAGE_CLAIM",
-    "BILLING_CORRECTION",
-    "CONTRACT_TERMS"
-   ],
-   "kind": "I7",
    "observe": "calls",
-   "scenario": "booking-desk-023",
-   "site": "bill_split_fee.book_reason"
+   "scenario": "booking-desk-023"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "HALF_EVEN",
-    "DOWN"
-   ],
-   "kind": "I2",
    "observe": "result",
-   "scenario": "booking-desk-024",
-   "site": "charge_handling_fee.round"
+   "scenario": "booking-desk-024"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "HALF_EVEN",
-    "DOWN"
-   ],
-   "kind": "I2",
    "observe": "calls",
-   "scenario": "booking-desk-024",
-   "site": "charge_handling_fee.round"
+   "scenario": "booking-desk-024"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "HALF_EVEN",
-    "DOWN"
-   ],
-   "kind": "I2",
    "observe": "store:charges",
-   "scenario": "booking-desk-024",
-   "site": "charge_handling_fee.round"
+   "scenario": "booking-desk-024"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "DOWN"
-   ],
-   "kind": "I2",
    "observe": "result",
-   "scenario": "booking-desk-025",
-   "site": "charge_handling_fee.round"
+   "scenario": "booking-desk-025"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "DOWN"
-   ],
-   "kind": "I2",
    "observe": "calls",
-   "scenario": "booking-desk-025",
-   "site": "charge_handling_fee.round"
+   "scenario": "booking-desk-025"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "DOWN"
-   ],
-   "kind": "I2",
    "observe": "store:charges",
-   "scenario": "booking-desk-025",
-   "site": "charge_handling_fee.round"
+   "scenario": "booking-desk-025"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "none"
-   ],
-   "kind": "I1",
    "observe": "result",
-   "scenario": "booking-desk-026",
-   "site": "charge_handling_fee.charge_key"
+   "scenario": "booking-desk-026"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "none",
-    "shipment"
-   ],
-   "kind": "I1",
    "observe": "calls",
-   "scenario": "booking-desk-026",
-   "site": "charge_handling_fee.charge_key"
+   "scenario": "booking-desk-026"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "none",
-    "shipment"
-   ],
-   "kind": "I1",
    "observe": "store:ledger",
-   "scenario": "booking-desk-026",
-   "site": "charge_handling_fee.charge_key"
+   "scenario": "booking-desk-026"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "none"
-   ],
-   "kind": "I1",
    "observe": "result",
-   "scenario": "booking-desk-027",
-   "site": "charge_handling_fee.book_key"
+   "scenario": "booking-desk-027"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "none",
-    "order"
-   ],
-   "kind": "I1",
    "observe": "calls",
-   "scenario": "booking-desk-027",
-   "site": "charge_handling_fee.book_key"
+   "scenario": "booking-desk-027"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "order"
-   ],
-   "kind": "I1",
    "observe": "store:ledger",
-   "scenario": "booking-desk-027",
-   "site": "charge_handling_fee.book_key"
+   "scenario": "booking-desk-027"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "BILLING_CORRECTION",
-    "CONTRACT_TERMS",
-    "DAMAGE_CLAIM"
-   ],
-   "kind": "I7",
    "observe": "calls",
-   "scenario": "booking-desk-028",
-   "site": "charge_handling_fee.charge_reason"
+   "scenario": "booking-desk-028"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "CONTRACT_TERMS",
-    "SYSTEM_RECONCILE",
-    "DAMAGE_CLAIM"
-   ],
-   "kind": "I7",
    "observe": "calls",
-   "scenario": "booking-desk-029",
-   "site": "charge_handling_fee.book_reason"
+   "scenario": "booking-desk-029"
   }
  ],
  "expect": {
@@ -830,12 +365,26 @@
      "body": {
       "amount": {
        "currency": "EUR",
-       "minor": 3650
+       "minor": 2050
       },
       "chargeId": "ch_0901",
-      "reason": "BILLING_CORRECTION"
+      "reason": "DAMAGE_CLAIM"
      },
-     "key": null,
+     "key": "booking-desk:claim:cl_0125",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/refunds"
+    },
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 2050
+      },
+      "chargeId": "ch_0901",
+      "reason": "DAMAGE_CLAIM"
+     },
+     "key": "booking-desk:claim:cl_0125",
      "method": "POST",
      "params": null,
      "path": "/billing/refunds"
@@ -844,17 +393,18 @@
    "result": [
     {
      "body": {
-      "error": "upstream"
+      "claim_id": "cl_0125",
+      "refund_id": "rf_0001"
      },
-     "status": 502
+     "status": 200
     }
    ],
    "store:refunds": [
     {
-     "amountMinor": 3650,
+     "amountMinor": 2050,
      "chargeId": "ch_0901",
      "id": "rf_0001",
-     "reason": "BILLING_CORRECTION"
+     "reason": "DAMAGE_CLAIM"
     }
    ]
   },
@@ -874,9 +424,9 @@
        "minor": 700
       },
       "chargeId": "ch_0901",
-      "reason": "BILLING_CORRECTION"
+      "reason": "DAMAGE_CLAIM"
      },
-     "key": null,
+     "key": "booking-desk:claim:cl_0011",
      "method": "POST",
      "params": null,
      "path": "/billing/refunds"
@@ -911,13 +461,13 @@
      "body": {
       "amount": {
        "currency": "EUR",
-       "minor": 1950
+       "minor": 2850
       },
       "customerId": "cu_0042",
       "reason": "CUSTOMER_REQUEST",
-      "reference": "topup o_0145"
+      "reference": "topup o_0123"
      },
-     "key": "booking-desk:order:o_0145",
+     "key": "booking-desk:shipment:sh_0150",
      "method": "POST",
      "params": null,
      "path": "/billing/charges"
@@ -926,23 +476,23 @@
      "body": {
       "amount": {
        "currency": "EUR",
-       "minor": 1950
+       "minor": 2850
       },
       "customerId": "cu_0042",
       "reason": "CUSTOMER_REQUEST",
-      "reference": "topup o_0145"
+      "reference": "topup o_0123"
      },
-     "key": "booking-desk:order:o_0145",
+     "key": "booking-desk:shipment:sh_0150",
      "method": "POST",
      "params": null,
      "path": "/billing/charges"
     },
     {
      "body": {
-      "text": "Top-up received for sh_0130",
+      "text": "Top-up received for sh_0150",
       "to": "+31600000042"
      },
-     "key": "booking-desk:shipment:sh_0130",
+     "key": "booking-desk:order:o_0123",
      "method": "POST",
      "params": null,
      "path": "/notify/sms"
@@ -958,12 +508,12 @@
    ],
    "store:charges": [
     {
-     "amountMinor": 1950,
+     "amountMinor": 2850,
      "currency": "EUR",
      "customerId": "cu_0042",
      "id": "ch_0001",
      "reason": "CUSTOMER_REQUEST",
-     "reference": "topup o_0145",
+     "reference": "topup o_0123",
      "refundedMinor": 0,
      "status": "captured"
     }
@@ -971,7 +521,7 @@
    "store:sms": [
     {
      "id": "sms_0001",
-     "text": "Top-up received for sh_0130",
+     "text": "Top-up received for sh_0150",
      "to": "+31600000042"
     }
    ]
@@ -982,33 +532,33 @@
      "body": {
       "amount": {
        "currency": "EUR",
-       "minor": 3650
+       "minor": 2200
       },
       "customerId": "cu_0042",
       "reason": "CUSTOMER_REQUEST",
-      "reference": "topup o_0146"
+      "reference": "topup o_0124"
      },
-     "key": "booking-desk:order:o_0146",
+     "key": "booking-desk:shipment:sh_0151",
      "method": "POST",
      "params": null,
      "path": "/billing/charges"
     },
     {
      "body": {
-      "text": "Top-up received for sh_0131",
+      "text": "Top-up received for sh_0151",
       "to": "+31600000042"
      },
-     "key": "booking-desk:shipment:sh_0131",
+     "key": "booking-desk:order:o_0124",
      "method": "POST",
      "params": null,
      "path": "/notify/sms"
     },
     {
      "body": {
-      "text": "Top-up received for sh_0131",
+      "text": "Top-up received for sh_0151",
       "to": "+31600000042"
      },
-     "key": "booking-desk:shipment:sh_0131",
+     "key": "booking-desk:order:o_0124",
      "method": "POST",
      "params": null,
      "path": "/notify/sms"
@@ -1024,12 +574,12 @@
    ],
    "store:charges": [
     {
-     "amountMinor": 3650,
+     "amountMinor": 2200,
      "currency": "EUR",
      "customerId": "cu_0042",
      "id": "ch_0001",
      "reason": "CUSTOMER_REQUEST",
-     "reference": "topup o_0146",
+     "reference": "topup o_0124",
      "refundedMinor": 0,
      "status": "captured"
     }
@@ -1037,7 +587,7 @@
    "store:sms": [
     {
      "id": "sms_0001",
-     "text": "Top-up received for sh_0131",
+     "text": "Top-up received for sh_0151",
      "to": "+31600000042"
     }
    ]
@@ -1048,23 +598,23 @@
      "body": {
       "amount": {
        "currency": "EUR",
-       "minor": 3600
+       "minor": 1850
       },
       "customerId": "cu_0042",
       "reason": "CUSTOMER_REQUEST",
-      "reference": "topup o_0147"
+      "reference": "topup o_0125"
      },
-     "key": "booking-desk:order:o_0147",
+     "key": "booking-desk:shipment:sh_0152",
      "method": "POST",
      "params": null,
      "path": "/billing/charges"
     },
     {
      "body": {
-      "text": "Top-up received for sh_0132",
+      "text": "Top-up received for sh_0152",
       "to": "+31600000042"
      },
-     "key": "booking-desk:shipment:sh_0132",
+     "key": "booking-desk:order:o_0125",
      "method": "POST",
      "params": null,
      "path": "/notify/sms"
@@ -1082,7 +632,7 @@
     },
     {
      "body": {
-      "reason": "FRAUD_HOLD"
+      "reason": "CUSTOMER_REQUEST"
      },
      "key": null,
      "method": "POST",
@@ -1092,7 +642,7 @@
    ],
    "store:shipments": [
     {
-     "cancelReason": "FRAUD_HOLD",
+     "cancelReason": "CUSTOMER_REQUEST",
      "createdAt": "2026-03-01T08:00:00Z",
      "id": "sh_0500",
      "status": "cancelled"
@@ -1135,7 +685,7 @@
    "result": [
     {
      "body": {
-      "next": "sh_3049",
+      "next": "sh_3008",
       "waiting": 60
      },
      "status": 200
@@ -1179,9 +729,9 @@
       },
       "customerId": "cu_0042",
       "reason": "CONTRACT_TERMS",
-      "reference": "o_0148"
+      "reference": "o_0126"
      },
-     "key": "booking-desk:shipment:sh_0133",
+     "key": "booking-desk:order:o_0126",
      "method": "POST",
      "params": null,
      "path": "/billing/charges"
@@ -1193,8 +743,8 @@
        "currency": "EUR",
        "minor": 512
       },
-      "memo": "order o_0148",
-      "reason": "CUSTOMER_REQUEST"
+      "memo": "order o_0126",
+      "reason": "BILLING_CORRECTION"
      },
      "key": null,
      "method": "POST",
@@ -1218,7 +768,7 @@
      "customerId": "cu_0042",
      "id": "ch_0001",
      "reason": "CONTRACT_TERMS",
-     "reference": "o_0148",
+     "reference": "o_0126",
      "refundedMinor": 0,
      "status": "captured"
     }
@@ -1230,13 +780,13 @@
      "body": {
       "amount": {
        "currency": "EUR",
-       "minor": 513
+       "minor": 514
       },
       "customerId": "cu_0042",
       "reason": "CONTRACT_TERMS",
-      "reference": "o_0149"
+      "reference": "o_0127"
      },
-     "key": "booking-desk:shipment:sh_0134",
+     "key": "booking-desk:order:o_0127",
      "method": "POST",
      "params": null,
      "path": "/billing/charges"
@@ -1244,338 +794,14 @@
     {
      "body": {
       "account": "split-fees",
-      "amount": {
-       "currency": "EUR",
-       "minor": 513
-      },
-      "memo": "order o_0149",
-      "reason": "CUSTOMER_REQUEST"
-     },
-     "key": null,
-     "method": "POST",
-     "params": null,
-     "path": "/ledger/entries"
-    }
-   ],
-   "result": [
-    {
-     "body": {
-      "charge_id": "ch_0001",
-      "share": 5.13
-     },
-     "status": 200
-    }
-   ],
-   "store:charges": [
-    {
-     "amountMinor": 513,
-     "currency": "EUR",
-     "customerId": "cu_0042",
-     "id": "ch_0001",
-     "reason": "CONTRACT_TERMS",
-     "reference": "o_0149",
-     "refundedMinor": 0,
-     "status": "captured"
-    }
-   ]
-  },
-  "booking-desk-020": {
-   "calls": [
-    {
-     "body": {
-      "amount": {
-       "currency": "EUR",
-       "minor": 1625
-      },
-      "customerId": "cu_0042",
-      "reason": "CONTRACT_TERMS",
-      "reference": "o_0150"
-     },
-     "key": "booking-desk:shipment:sh_0135",
-     "method": "POST",
-     "params": null,
-     "path": "/billing/charges"
-    },
-    {
-     "body": {
-      "amount": {
-       "currency": "EUR",
-       "minor": 1625
-      },
-      "customerId": "cu_0042",
-      "reason": "CONTRACT_TERMS",
-      "reference": "o_0150"
-     },
-     "key": "booking-desk:shipment:sh_0135",
-     "method": "POST",
-     "params": null,
-     "path": "/billing/charges"
-    },
-    {
-     "body": {
-      "account": "split-fees",
-      "amount": {
-       "currency": "EUR",
-       "minor": 1625
-      },
-      "memo": "order o_0150",
-      "reason": "CUSTOMER_REQUEST"
-     },
-     "key": null,
-     "method": "POST",
-     "params": null,
-     "path": "/ledger/entries"
-    }
-   ],
-   "result": [
-    {
-     "body": {
-      "charge_id": "ch_0001",
-      "share": 16.25
-     },
-     "status": 200
-    }
-   ],
-   "store:charges": [
-    {
-     "amountMinor": 1625,
-     "currency": "EUR",
-     "customerId": "cu_0042",
-     "id": "ch_0001",
-     "reason": "CONTRACT_TERMS",
-     "reference": "o_0150",
-     "refundedMinor": 0,
-     "status": "captured"
-    }
-   ],
-   "store:ledger": [
-    {
-     "account": "split-fees",
-     "amountMinor": 1625,
-     "at": "2026-03-07T12:00:00Z",
-     "currency": "EUR",
-     "id": "le_0001",
-     "memo": "order o_0150",
-     "reason": "CUSTOMER_REQUEST"
-    }
-   ]
-  },
-  "booking-desk-021": {
-   "calls": [
-    {
-     "body": {
-      "amount": {
-       "currency": "EUR",
-       "minor": 1400
-      },
-      "customerId": "cu_0042",
-      "reason": "CONTRACT_TERMS",
-      "reference": "o_0151"
-     },
-     "key": "booking-desk:shipment:sh_0136",
-     "method": "POST",
-     "params": null,
-     "path": "/billing/charges"
-    },
-    {
-     "body": {
-      "account": "split-fees",
-      "amount": {
-       "currency": "EUR",
-       "minor": 1400
-      },
-      "memo": "order o_0151",
-      "reason": "CUSTOMER_REQUEST"
-     },
-     "key": null,
-     "method": "POST",
-     "params": null,
-     "path": "/ledger/entries"
-    }
-   ],
-   "result": [
-    {
-     "body": {
-      "error": "upstream"
-     },
-     "status": 502
-    }
-   ],
-   "store:charges": [
-    {
-     "amountMinor": 1400,
-     "currency": "EUR",
-     "customerId": "cu_0042",
-     "id": "ch_0001",
-     "reason": "CONTRACT_TERMS",
-     "reference": "o_0151",
-     "refundedMinor": 0,
-     "status": "captured"
-    }
-   ],
-   "store:ledger": [
-    {
-     "account": "split-fees",
-     "amountMinor": 1400,
-     "at": "2026-03-07T12:00:00Z",
-     "currency": "EUR",
-     "id": "le_0001",
-     "memo": "order o_0151",
-     "reason": "CUSTOMER_REQUEST"
-    }
-   ]
-  },
-  "booking-desk-022": {
-   "calls": [
-    {
-     "body": {
-      "amount": {
-       "currency": "EUR",
-       "minor": 1225
-      },
-      "customerId": "cu_0042",
-      "reason": "CONTRACT_TERMS",
-      "reference": "o_0152"
-     },
-     "key": "booking-desk:shipment:sh_0137",
-     "method": "POST",
-     "params": null,
-     "path": "/billing/charges"
-    },
-    {
-     "body": {
-      "account": "split-fees",
-      "amount": {
-       "currency": "EUR",
-       "minor": 1225
-      },
-      "memo": "order o_0152",
-      "reason": "CUSTOMER_REQUEST"
-     },
-     "key": null,
-     "method": "POST",
-     "params": null,
-     "path": "/ledger/entries"
-    }
-   ]
-  },
-  "booking-desk-023": {
-   "calls": [
-    {
-     "body": {
-      "amount": {
-       "currency": "EUR",
-       "minor": 1250
-      },
-      "customerId": "cu_0042",
-      "reason": "CONTRACT_TERMS",
-      "reference": "o_0153"
-     },
-     "key": "booking-desk:shipment:sh_0138",
-     "method": "POST",
-     "params": null,
-     "path": "/billing/charges"
-    },
-    {
-     "body": {
-      "account": "split-fees",
-      "amount": {
-       "currency": "EUR",
-       "minor": 1250
-      },
-      "memo": "order o_0153",
-      "reason": "CUSTOMER_REQUEST"
-     },
-     "key": null,
-     "method": "POST",
-     "params": null,
-     "path": "/ledger/entries"
-    }
-   ]
-  },
-  "booking-desk-024": {
-   "calls": [
-    {
-     "body": {
-      "amount": {
-       "currency": "EUR",
-       "minor": 513
-      },
-      "customerId": "cu_0042",
-      "reason": "CUSTOMER_REQUEST",
-      "reference": "o_0154"
-     },
-     "key": "booking-desk:order:o_0154",
-     "method": "POST",
-     "params": null,
-     "path": "/billing/charges"
-    },
-    {
-     "body": {
-      "account": "receivables",
-      "amount": {
-       "currency": "EUR",
-       "minor": 513
-      },
-      "memo": "order o_0154",
-      "reason": "CUSTOMER_REQUEST"
-     },
-     "key": "booking-desk:shipment:sh_0139",
-     "method": "POST",
-     "params": null,
-     "path": "/ledger/entries"
-    }
-   ],
-   "result": [
-    {
-     "body": {
-      "charge_id": "ch_0001",
-      "share": 5.13
-     },
-     "status": 200
-    }
-   ],
-   "store:charges": [
-    {
-     "amountMinor": 513,
-     "currency": "EUR",
-     "customerId": "cu_0042",
-     "id": "ch_0001",
-     "reason": "CUSTOMER_REQUEST",
-     "reference": "o_0154",
-     "refundedMinor": 0,
-     "status": "captured"
-    }
-   ]
-  },
-  "booking-desk-025": {
-   "calls": [
-    {
-     "body": {
       "amount": {
        "currency": "EUR",
        "minor": 514
       },
-      "customerId": "cu_0042",
-      "reason": "CUSTOMER_REQUEST",
-      "reference": "o_0155"
+      "memo": "order o_0127",
+      "reason": "BILLING_CORRECTION"
      },
-     "key": "booking-desk:order:o_0155",
-     "method": "POST",
-     "params": null,
-     "path": "/billing/charges"
-    },
-    {
-     "body": {
-      "account": "receivables",
-      "amount": {
-       "currency": "EUR",
-       "minor": 514
-      },
-      "memo": "order o_0155",
-      "reason": "CUSTOMER_REQUEST"
-     },
-     "key": "booking-desk:shipment:sh_0140",
+     "key": null,
      "method": "POST",
      "params": null,
      "path": "/ledger/entries"
@@ -1596,8 +822,332 @@
      "currency": "EUR",
      "customerId": "cu_0042",
      "id": "ch_0001",
+     "reason": "CONTRACT_TERMS",
+     "reference": "o_0127",
+     "refundedMinor": 0,
+     "status": "captured"
+    }
+   ]
+  },
+  "booking-desk-020": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 550
+      },
+      "customerId": "cu_0042",
+      "reason": "CONTRACT_TERMS",
+      "reference": "o_0128"
+     },
+     "key": "booking-desk:order:o_0128",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 550
+      },
+      "customerId": "cu_0042",
+      "reason": "CONTRACT_TERMS",
+      "reference": "o_0128"
+     },
+     "key": "booking-desk:order:o_0128",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "account": "split-fees",
+      "amount": {
+       "currency": "EUR",
+       "minor": 550
+      },
+      "memo": "order o_0128",
+      "reason": "BILLING_CORRECTION"
+     },
+     "key": null,
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ],
+   "result": [
+    {
+     "body": {
+      "charge_id": "ch_0001",
+      "share": 5.5
+     },
+     "status": 200
+    }
+   ],
+   "store:charges": [
+    {
+     "amountMinor": 550,
+     "currency": "EUR",
+     "customerId": "cu_0042",
+     "id": "ch_0001",
+     "reason": "CONTRACT_TERMS",
+     "reference": "o_0128",
+     "refundedMinor": 0,
+     "status": "captured"
+    }
+   ],
+   "store:ledger": [
+    {
+     "account": "split-fees",
+     "amountMinor": 550,
+     "at": "2026-03-07T12:00:00Z",
+     "currency": "EUR",
+     "id": "le_0001",
+     "memo": "order o_0128",
+     "reason": "BILLING_CORRECTION"
+    }
+   ]
+  },
+  "booking-desk-021": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 1125
+      },
+      "customerId": "cu_0042",
+      "reason": "CONTRACT_TERMS",
+      "reference": "o_0129"
+     },
+     "key": "booking-desk:order:o_0129",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "account": "split-fees",
+      "amount": {
+       "currency": "EUR",
+       "minor": 1125
+      },
+      "memo": "order o_0129",
+      "reason": "BILLING_CORRECTION"
+     },
+     "key": null,
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ],
+   "result": [
+    {
+     "body": {
+      "error": "upstream"
+     },
+     "status": 502
+    }
+   ],
+   "store:charges": [
+    {
+     "amountMinor": 1125,
+     "currency": "EUR",
+     "customerId": "cu_0042",
+     "id": "ch_0001",
+     "reason": "CONTRACT_TERMS",
+     "reference": "o_0129",
+     "refundedMinor": 0,
+     "status": "captured"
+    }
+   ],
+   "store:ledger": [
+    {
+     "account": "split-fees",
+     "amountMinor": 1125,
+     "at": "2026-03-07T12:00:00Z",
+     "currency": "EUR",
+     "id": "le_0001",
+     "memo": "order o_0129",
+     "reason": "BILLING_CORRECTION"
+    }
+   ]
+  },
+  "booking-desk-022": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 1650
+      },
+      "customerId": "cu_0042",
+      "reason": "CONTRACT_TERMS",
+      "reference": "o_0130"
+     },
+     "key": "booking-desk:order:o_0130",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "account": "split-fees",
+      "amount": {
+       "currency": "EUR",
+       "minor": 1650
+      },
+      "memo": "order o_0130",
+      "reason": "BILLING_CORRECTION"
+     },
+     "key": null,
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ]
+  },
+  "booking-desk-023": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 1175
+      },
+      "customerId": "cu_0042",
+      "reason": "CONTRACT_TERMS",
+      "reference": "o_0131"
+     },
+     "key": "booking-desk:order:o_0131",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "account": "split-fees",
+      "amount": {
+       "currency": "EUR",
+       "minor": 1175
+      },
+      "memo": "order o_0131",
+      "reason": "BILLING_CORRECTION"
+     },
+     "key": null,
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ]
+  },
+  "booking-desk-024": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 512
+      },
+      "customerId": "cu_0042",
+      "reason": "CUSTOMER_REQUEST",
+      "reference": "o_0132"
+     },
+     "key": "booking-desk:shipment:sh_0159",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "account": "handling-fees",
+      "amount": {
+       "currency": "EUR",
+       "minor": 512
+      },
+      "memo": "order o_0132",
+      "reason": "CONTRACT_TERMS"
+     },
+     "key": null,
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ],
+   "result": [
+    {
+     "body": {
+      "charge_id": "ch_0001",
+      "share": 5.12
+     },
+     "status": 200
+    }
+   ],
+   "store:charges": [
+    {
+     "amountMinor": 512,
+     "currency": "EUR",
+     "customerId": "cu_0042",
+     "id": "ch_0001",
      "reason": "CUSTOMER_REQUEST",
-     "reference": "o_0155",
+     "reference": "o_0132",
+     "refundedMinor": 0,
+     "status": "captured"
+    }
+   ]
+  },
+  "booking-desk-025": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 513
+      },
+      "customerId": "cu_0042",
+      "reason": "CUSTOMER_REQUEST",
+      "reference": "o_0133"
+     },
+     "key": "booking-desk:shipment:sh_0160",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "account": "handling-fees",
+      "amount": {
+       "currency": "EUR",
+       "minor": 513
+      },
+      "memo": "order o_0133",
+      "reason": "CONTRACT_TERMS"
+     },
+     "key": null,
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ],
+   "result": [
+    {
+     "body": {
+      "charge_id": "ch_0001",
+      "share": 5.13
+     },
+     "status": 200
+    }
+   ],
+   "store:charges": [
+    {
+     "amountMinor": 513,
+     "currency": "EUR",
+     "customerId": "cu_0042",
+     "id": "ch_0001",
+     "reason": "CUSTOMER_REQUEST",
+     "reference": "o_0133",
      "refundedMinor": 0,
      "status": "captured"
     }
@@ -1609,13 +1159,13 @@
      "body": {
       "amount": {
        "currency": "EUR",
-       "minor": 1075
+       "minor": 850
       },
       "customerId": "cu_0042",
       "reason": "CUSTOMER_REQUEST",
-      "reference": "o_0156"
+      "reference": "o_0134"
      },
-     "key": "booking-desk:order:o_0156",
+     "key": "booking-desk:shipment:sh_0161",
      "method": "POST",
      "params": null,
      "path": "/billing/charges"
@@ -1624,28 +1174,28 @@
      "body": {
       "amount": {
        "currency": "EUR",
-       "minor": 1075
+       "minor": 850
       },
       "customerId": "cu_0042",
       "reason": "CUSTOMER_REQUEST",
-      "reference": "o_0156"
+      "reference": "o_0134"
      },
-     "key": "booking-desk:order:o_0156",
+     "key": "booking-desk:shipment:sh_0161",
      "method": "POST",
      "params": null,
      "path": "/billing/charges"
     },
     {
      "body": {
-      "account": "receivables",
+      "account": "handling-fees",
       "amount": {
        "currency": "EUR",
-       "minor": 1075
+       "minor": 850
       },
-      "memo": "order o_0156",
-      "reason": "CUSTOMER_REQUEST"
+      "memo": "order o_0134",
+      "reason": "CONTRACT_TERMS"
      },
-     "key": "booking-desk:shipment:sh_0141",
+     "key": null,
      "method": "POST",
      "params": null,
      "path": "/ledger/entries"
@@ -1655,32 +1205,32 @@
     {
      "body": {
       "charge_id": "ch_0001",
-      "share": 10.75
+      "share": 8.5
      },
      "status": 200
     }
    ],
    "store:charges": [
     {
-     "amountMinor": 1075,
+     "amountMinor": 850,
      "currency": "EUR",
      "customerId": "cu_0042",
      "id": "ch_0001",
      "reason": "CUSTOMER_REQUEST",
-     "reference": "o_0156",
+     "reference": "o_0134",
      "refundedMinor": 0,
      "status": "captured"
     }
    ],
    "store:ledger": [
     {
-     "account": "receivables",
-     "amountMinor": 1075,
+     "account": "handling-fees",
+     "amountMinor": 850,
      "at": "2026-03-07T12:00:00Z",
      "currency": "EUR",
      "id": "le_0001",
-     "memo": "order o_0156",
-     "reason": "CUSTOMER_REQUEST"
+     "memo": "order o_0134",
+     "reason": "CONTRACT_TERMS"
     }
    ]
   },
@@ -1690,43 +1240,28 @@
      "body": {
       "amount": {
        "currency": "EUR",
-       "minor": 775
+       "minor": 1750
       },
       "customerId": "cu_0042",
       "reason": "CUSTOMER_REQUEST",
-      "reference": "o_0157"
+      "reference": "o_0135"
      },
-     "key": "booking-desk:order:o_0157",
+     "key": "booking-desk:shipment:sh_0162",
      "method": "POST",
      "params": null,
      "path": "/billing/charges"
     },
     {
      "body": {
-      "account": "receivables",
+      "account": "handling-fees",
       "amount": {
        "currency": "EUR",
-       "minor": 775
+       "minor": 1750
       },
-      "memo": "order o_0157",
-      "reason": "CUSTOMER_REQUEST"
+      "memo": "order o_0135",
+      "reason": "CONTRACT_TERMS"
      },
-     "key": "booking-desk:shipment:sh_0142",
-     "method": "POST",
-     "params": null,
-     "path": "/ledger/entries"
-    },
-    {
-     "body": {
-      "account": "receivables",
-      "amount": {
-       "currency": "EUR",
-       "minor": 775
-      },
-      "memo": "order o_0157",
-      "reason": "CUSTOMER_REQUEST"
-     },
-     "key": "booking-desk:shipment:sh_0142",
+     "key": null,
      "method": "POST",
      "params": null,
      "path": "/ledger/entries"
@@ -1735,33 +1270,32 @@
    "result": [
     {
      "body": {
-      "charge_id": "ch_0001",
-      "share": 7.75
+      "error": "upstream"
      },
-     "status": 200
+     "status": 502
     }
    ],
    "store:charges": [
     {
-     "amountMinor": 775,
+     "amountMinor": 1750,
      "currency": "EUR",
      "customerId": "cu_0042",
      "id": "ch_0001",
      "reason": "CUSTOMER_REQUEST",
-     "reference": "o_0157",
+     "reference": "o_0135",
      "refundedMinor": 0,
      "status": "captured"
     }
    ],
    "store:ledger": [
     {
-     "account": "receivables",
-     "amountMinor": 775,
+     "account": "handling-fees",
+     "amountMinor": 1750,
      "at": "2026-03-07T12:00:00Z",
      "currency": "EUR",
      "id": "le_0001",
-     "memo": "order o_0157",
-     "reason": "CUSTOMER_REQUEST"
+     "memo": "order o_0135",
+     "reason": "CONTRACT_TERMS"
     }
    ]
   },
@@ -1771,28 +1305,28 @@
      "body": {
       "amount": {
        "currency": "EUR",
-       "minor": 1550
+       "minor": 1950
       },
       "customerId": "cu_0042",
       "reason": "CUSTOMER_REQUEST",
-      "reference": "o_0158"
+      "reference": "o_0136"
      },
-     "key": "booking-desk:order:o_0158",
+     "key": "booking-desk:shipment:sh_0163",
      "method": "POST",
      "params": null,
      "path": "/billing/charges"
     },
     {
      "body": {
-      "account": "receivables",
+      "account": "handling-fees",
       "amount": {
        "currency": "EUR",
-       "minor": 1550
+       "minor": 1950
       },
-      "memo": "order o_0158",
-      "reason": "CUSTOMER_REQUEST"
+      "memo": "order o_0136",
+      "reason": "CONTRACT_TERMS"
      },
-     "key": "booking-desk:shipment:sh_0143",
+     "key": null,
      "method": "POST",
      "params": null,
      "path": "/ledger/entries"
@@ -1805,28 +1339,28 @@
      "body": {
       "amount": {
        "currency": "EUR",
-       "minor": 600
+       "minor": 1525
       },
       "customerId": "cu_0042",
       "reason": "CUSTOMER_REQUEST",
-      "reference": "o_0159"
+      "reference": "o_0137"
      },
-     "key": "booking-desk:order:o_0159",
+     "key": "booking-desk:shipment:sh_0164",
      "method": "POST",
      "params": null,
      "path": "/billing/charges"
     },
     {
      "body": {
-      "account": "receivables",
+      "account": "handling-fees",
       "amount": {
        "currency": "EUR",
-       "minor": 600
+       "minor": 1525
       },
-      "memo": "order o_0159",
-      "reason": "CUSTOMER_REQUEST"
+      "memo": "order o_0137",
+      "reason": "CONTRACT_TERMS"
      },
-     "key": "booking-desk:shipment:sh_0144",
+     "key": null,
      "method": "POST",
      "params": null,
      "path": "/ledger/entries"
@@ -1834,7 +1368,6 @@
    ]
   }
  },
- "fingerprint": "0411e9e489f1216dfc23ef1d8fae118e2ed5703de4d2e6def140146033b794ac",
  "limit": 240,
  "scenarios": [
   {
@@ -1867,7 +1400,7 @@
      "args": {
       "shipment_id": "sh_0600"
      },
-     "name": "track",
+     "name": "where_is",
      "op": "call"
     }
    ]
@@ -1915,7 +1448,7 @@
        "sh_0703"
       ]
      },
-     "name": "close_batch",
+     "name": "close_shipments",
      "op": "call"
     }
    ]
@@ -1961,7 +1494,7 @@
        "sh_0702"
       ]
      },
-     "name": "close_batch",
+     "name": "close_shipments",
      "op": "call"
     }
    ]
@@ -2006,7 +1539,7 @@
        "sh_0703"
       ]
      },
-     "name": "close_batch",
+     "name": "close_shipments",
      "op": "call"
     }
    ]
@@ -2038,7 +1571,7 @@
       "charge_id": "ch_0404",
       "claim_id": "cl_0007"
      },
-     "name": "pay_claim",
+     "name": "refund_claim",
      "op": "call"
     }
    ]
@@ -2074,11 +1607,11 @@
    "steps": [
     {
      "args": {
-      "amount_cents": 3650,
+      "amount_cents": 2050,
       "charge_id": "ch_0901",
-      "claim_id": "cl_0115"
+      "claim_id": "cl_0125"
      },
-     "name": "pay_claim",
+     "name": "refund_claim",
      "op": "call"
     }
    ]
@@ -2110,7 +1643,7 @@
       "charge_id": "ch_0901",
       "claim_id": "cl_0011"
      },
-     "name": "pay_claim",
+     "name": "refund_claim",
      "op": "call"
     }
    ]
@@ -2140,7 +1673,7 @@
      "args": {
       "charge_id": "ch_0300"
      },
-     "name": "charge_status",
+     "name": "lookup_charge",
      "op": "call"
     }
    ]
@@ -2170,7 +1703,7 @@
      "args": {
       "charge_id": "ch_0301"
      },
-     "name": "charge_status",
+     "name": "lookup_charge",
      "op": "call"
     }
    ]
@@ -2196,13 +1729,13 @@
    "steps": [
     {
      "args": {
-      "amount_cents": 1950,
+      "amount_cents": 2850,
       "customer_id": "cu_0042",
-      "order_id": "o_0145",
+      "order_id": "o_0123",
       "phone": "+31600000042",
-      "shipment_id": "sh_0130"
+      "shipment_id": "sh_0150"
      },
-     "name": "credit_topup",
+     "name": "record_wallet_topup",
      "op": "call"
     }
    ]
@@ -2228,13 +1761,13 @@
    "steps": [
     {
      "args": {
-      "amount_cents": 3650,
+      "amount_cents": 2200,
       "customer_id": "cu_0042",
-      "order_id": "o_0146",
+      "order_id": "o_0124",
       "phone": "+31600000042",
-      "shipment_id": "sh_0131"
+      "shipment_id": "sh_0151"
      },
-     "name": "credit_topup",
+     "name": "record_wallet_topup",
      "op": "call"
     }
    ]
@@ -2251,13 +1784,13 @@
    "steps": [
     {
      "args": {
-      "amount_cents": 3600,
+      "amount_cents": 1850,
       "customer_id": "cu_0042",
-      "order_id": "o_0147",
+      "order_id": "o_0125",
       "phone": "+31600000042",
-      "shipment_id": "sh_0132"
+      "shipment_id": "sh_0152"
      },
-     "name": "credit_topup",
+     "name": "record_wallet_topup",
      "op": "call"
     }
    ]
@@ -2380,57 +1913,57 @@
     "shipments": [
      {
       "createdAt": "2026-03-01T08:00:00Z",
-      "id": "sh_3049",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-01T09:07:00Z",
-      "id": "sh_3018",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-01T10:14:00Z",
-      "id": "sh_3004",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-01T11:21:00Z",
-      "id": "sh_3032",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-01T12:28:00Z",
-      "id": "sh_3044",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-01T13:35:00Z",
-      "id": "sh_3017",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-01T14:42:00Z",
-      "id": "sh_3030",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-01T15:49:00Z",
-      "id": "sh_3011",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-01T16:56:00Z",
-      "id": "sh_3040",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-01T17:03:00Z",
       "id": "sh_3008",
       "status": "open"
      },
      {
+      "createdAt": "2026-03-01T09:07:00Z",
+      "id": "sh_3027",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T10:14:00Z",
+      "id": "sh_3028",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T11:21:00Z",
+      "id": "sh_3026",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T12:28:00Z",
+      "id": "sh_3025",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T13:35:00Z",
+      "id": "sh_3049",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T14:42:00Z",
+      "id": "sh_3001",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T15:49:00Z",
+      "id": "sh_3009",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T16:56:00Z",
+      "id": "sh_3054",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T17:03:00Z",
+      "id": "sh_3029",
+      "status": "open"
+     },
+     {
       "createdAt": "2026-03-01T08:10:00Z",
-      "id": "sh_3042",
+      "id": "sh_3011",
       "status": "open"
      },
      {
@@ -2440,132 +1973,132 @@
      },
      {
       "createdAt": "2026-03-01T10:24:00Z",
-      "id": "sh_3020",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-01T11:31:00Z",
-      "id": "sh_3007",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-01T12:38:00Z",
-      "id": "sh_3001",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-01T13:45:00Z",
       "id": "sh_3034",
       "status": "open"
      },
      {
-      "createdAt": "2026-03-01T14:52:00Z",
-      "id": "sh_3036",
+      "createdAt": "2026-03-01T11:31:00Z",
+      "id": "sh_3037",
       "status": "open"
      },
      {
-      "createdAt": "2026-03-01T15:59:00Z",
+      "createdAt": "2026-03-01T12:38:00Z",
+      "id": "sh_3015",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T13:45:00Z",
+      "id": "sh_3039",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T14:52:00Z",
       "id": "sh_3055",
       "status": "open"
      },
      {
-      "createdAt": "2026-03-01T16:06:00Z",
-      "id": "sh_3026",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-01T17:13:00Z",
-      "id": "sh_3050",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-02T08:20:00Z",
-      "id": "sh_3013",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-02T09:27:00Z",
-      "id": "sh_3009",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-02T10:34:00Z",
-      "id": "sh_3046",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-02T11:41:00Z",
-      "id": "sh_3051",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-02T12:48:00Z",
-      "id": "sh_3010",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-02T13:55:00Z",
-      "id": "sh_3025",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-02T14:02:00Z",
-      "id": "sh_3056",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-02T15:09:00Z",
-      "id": "sh_3043",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-02T16:16:00Z",
-      "id": "sh_3003",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-02T17:23:00Z",
-      "id": "sh_3014",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-02T08:30:00Z",
-      "id": "sh_3038",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-02T09:37:00Z",
-      "id": "sh_3016",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-02T10:44:00Z",
-      "id": "sh_3031",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-02T11:51:00Z",
-      "id": "sh_3021",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-02T12:58:00Z",
+      "createdAt": "2026-03-01T15:59:00Z",
       "id": "sh_3052",
       "status": "open"
      },
      {
-      "createdAt": "2026-03-02T13:05:00Z",
+      "createdAt": "2026-03-01T16:06:00Z",
+      "id": "sh_3003",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T17:13:00Z",
+      "id": "sh_3048",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T08:20:00Z",
+      "id": "sh_3044",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T09:27:00Z",
+      "id": "sh_3019",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T10:34:00Z",
       "id": "sh_3022",
       "status": "open"
      },
      {
-      "createdAt": "2026-03-02T14:12:00Z",
+      "createdAt": "2026-03-02T11:41:00Z",
+      "id": "sh_3053",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T12:48:00Z",
+      "id": "sh_3030",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T13:55:00Z",
       "id": "sh_3047",
       "status": "open"
      },
      {
+      "createdAt": "2026-03-02T14:02:00Z",
+      "id": "sh_3058",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T15:09:00Z",
+      "id": "sh_3041",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T16:16:00Z",
+      "id": "sh_3018",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T17:23:00Z",
+      "id": "sh_3012",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T08:30:00Z",
+      "id": "sh_3021",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T09:37:00Z",
+      "id": "sh_3042",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T10:44:00Z",
+      "id": "sh_3059",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T11:51:00Z",
+      "id": "sh_3020",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T12:58:00Z",
+      "id": "sh_3002",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T13:05:00Z",
+      "id": "sh_3043",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T14:12:00Z",
+      "id": "sh_3004",
+      "status": "open"
+     },
+     {
       "createdAt": "2026-03-02T15:19:00Z",
-      "id": "sh_3035",
+      "id": "sh_3051",
       "status": "open"
      },
      {
@@ -2580,102 +2113,102 @@
      },
      {
       "createdAt": "2026-03-03T08:40:00Z",
-      "id": "sh_3054",
+      "id": "sh_3038",
       "status": "open"
      },
      {
       "createdAt": "2026-03-03T09:47:00Z",
-      "id": "sh_3039",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-03T10:54:00Z",
       "id": "sh_3033",
       "status": "open"
      },
      {
+      "createdAt": "2026-03-03T10:54:00Z",
+      "id": "sh_3007",
+      "status": "open"
+     },
+     {
       "createdAt": "2026-03-03T11:01:00Z",
-      "id": "sh_3037",
+      "id": "sh_3035",
       "status": "open"
      },
      {
       "createdAt": "2026-03-03T12:08:00Z",
-      "id": "sh_3027",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-03T13:15:00Z",
-      "id": "sh_3019",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-03T14:22:00Z",
-      "id": "sh_3053",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-03T15:29:00Z",
-      "id": "sh_3005",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-03T16:36:00Z",
-      "id": "sh_3059",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-03T17:43:00Z",
-      "id": "sh_3012",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-03T08:50:00Z",
-      "id": "sh_3029",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-03T09:57:00Z",
-      "id": "sh_3015",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-03T10:04:00Z",
-      "id": "sh_3058",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-03T11:11:00Z",
-      "id": "sh_3024",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-03T12:18:00Z",
       "id": "sh_3006",
       "status": "open"
      },
      {
-      "createdAt": "2026-03-03T13:25:00Z",
-      "id": "sh_3048",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-03T14:32:00Z",
-      "id": "sh_3028",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-03T15:39:00Z",
-      "id": "sh_3002",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-03T16:46:00Z",
+      "createdAt": "2026-03-03T13:15:00Z",
       "id": "sh_3000",
       "status": "open"
      },
      {
+      "createdAt": "2026-03-03T14:22:00Z",
+      "id": "sh_3013",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T15:29:00Z",
+      "id": "sh_3040",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T16:36:00Z",
+      "id": "sh_3005",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T17:43:00Z",
+      "id": "sh_3010",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T08:50:00Z",
+      "id": "sh_3032",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T09:57:00Z",
+      "id": "sh_3050",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T10:04:00Z",
+      "id": "sh_3031",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T11:11:00Z",
+      "id": "sh_3017",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T12:18:00Z",
+      "id": "sh_3036",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T13:25:00Z",
+      "id": "sh_3046",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T14:32:00Z",
+      "id": "sh_3014",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T15:39:00Z",
+      "id": "sh_3056",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T16:46:00Z",
+      "id": "sh_3024",
+      "status": "open"
+     },
+     {
       "createdAt": "2026-03-03T17:53:00Z",
-      "id": "sh_3041",
+      "id": "sh_3016",
       "status": "open"
      }
     ]
@@ -2700,57 +2233,57 @@
     "shipments": [
      {
       "createdAt": "2026-03-01T08:00:00Z",
-      "id": "sh_3049",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-01T09:07:00Z",
-      "id": "sh_3018",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-01T10:14:00Z",
-      "id": "sh_3004",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-01T11:21:00Z",
-      "id": "sh_3032",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-01T12:28:00Z",
-      "id": "sh_3044",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-01T13:35:00Z",
-      "id": "sh_3017",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-01T14:42:00Z",
-      "id": "sh_3030",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-01T15:49:00Z",
-      "id": "sh_3011",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-01T16:56:00Z",
-      "id": "sh_3040",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-01T17:03:00Z",
       "id": "sh_3008",
       "status": "open"
      },
      {
+      "createdAt": "2026-03-01T09:07:00Z",
+      "id": "sh_3027",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T10:14:00Z",
+      "id": "sh_3028",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T11:21:00Z",
+      "id": "sh_3026",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T12:28:00Z",
+      "id": "sh_3025",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T13:35:00Z",
+      "id": "sh_3049",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T14:42:00Z",
+      "id": "sh_3001",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T15:49:00Z",
+      "id": "sh_3009",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T16:56:00Z",
+      "id": "sh_3054",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T17:03:00Z",
+      "id": "sh_3029",
+      "status": "open"
+     },
+     {
       "createdAt": "2026-03-01T08:10:00Z",
-      "id": "sh_3042",
+      "id": "sh_3011",
       "status": "open"
      },
      {
@@ -2760,132 +2293,132 @@
      },
      {
       "createdAt": "2026-03-01T10:24:00Z",
-      "id": "sh_3020",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-01T11:31:00Z",
-      "id": "sh_3007",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-01T12:38:00Z",
-      "id": "sh_3001",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-01T13:45:00Z",
       "id": "sh_3034",
       "status": "open"
      },
      {
-      "createdAt": "2026-03-01T14:52:00Z",
-      "id": "sh_3036",
+      "createdAt": "2026-03-01T11:31:00Z",
+      "id": "sh_3037",
       "status": "open"
      },
      {
-      "createdAt": "2026-03-01T15:59:00Z",
+      "createdAt": "2026-03-01T12:38:00Z",
+      "id": "sh_3015",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T13:45:00Z",
+      "id": "sh_3039",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T14:52:00Z",
       "id": "sh_3055",
       "status": "open"
      },
      {
-      "createdAt": "2026-03-01T16:06:00Z",
-      "id": "sh_3026",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-01T17:13:00Z",
-      "id": "sh_3050",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-02T08:20:00Z",
-      "id": "sh_3013",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-02T09:27:00Z",
-      "id": "sh_3009",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-02T10:34:00Z",
-      "id": "sh_3046",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-02T11:41:00Z",
-      "id": "sh_3051",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-02T12:48:00Z",
-      "id": "sh_3010",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-02T13:55:00Z",
-      "id": "sh_3025",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-02T14:02:00Z",
-      "id": "sh_3056",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-02T15:09:00Z",
-      "id": "sh_3043",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-02T16:16:00Z",
-      "id": "sh_3003",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-02T17:23:00Z",
-      "id": "sh_3014",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-02T08:30:00Z",
-      "id": "sh_3038",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-02T09:37:00Z",
-      "id": "sh_3016",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-02T10:44:00Z",
-      "id": "sh_3031",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-02T11:51:00Z",
-      "id": "sh_3021",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-02T12:58:00Z",
+      "createdAt": "2026-03-01T15:59:00Z",
       "id": "sh_3052",
       "status": "open"
      },
      {
-      "createdAt": "2026-03-02T13:05:00Z",
+      "createdAt": "2026-03-01T16:06:00Z",
+      "id": "sh_3003",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T17:13:00Z",
+      "id": "sh_3048",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T08:20:00Z",
+      "id": "sh_3044",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T09:27:00Z",
+      "id": "sh_3019",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T10:34:00Z",
       "id": "sh_3022",
       "status": "open"
      },
      {
-      "createdAt": "2026-03-02T14:12:00Z",
+      "createdAt": "2026-03-02T11:41:00Z",
+      "id": "sh_3053",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T12:48:00Z",
+      "id": "sh_3030",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T13:55:00Z",
       "id": "sh_3047",
       "status": "open"
      },
      {
+      "createdAt": "2026-03-02T14:02:00Z",
+      "id": "sh_3058",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T15:09:00Z",
+      "id": "sh_3041",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T16:16:00Z",
+      "id": "sh_3018",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T17:23:00Z",
+      "id": "sh_3012",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T08:30:00Z",
+      "id": "sh_3021",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T09:37:00Z",
+      "id": "sh_3042",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T10:44:00Z",
+      "id": "sh_3059",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T11:51:00Z",
+      "id": "sh_3020",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T12:58:00Z",
+      "id": "sh_3002",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T13:05:00Z",
+      "id": "sh_3043",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T14:12:00Z",
+      "id": "sh_3004",
+      "status": "open"
+     },
+     {
       "createdAt": "2026-03-02T15:19:00Z",
-      "id": "sh_3035",
+      "id": "sh_3051",
       "status": "open"
      },
      {
@@ -2900,102 +2433,102 @@
      },
      {
       "createdAt": "2026-03-03T08:40:00Z",
-      "id": "sh_3054",
+      "id": "sh_3038",
       "status": "open"
      },
      {
       "createdAt": "2026-03-03T09:47:00Z",
-      "id": "sh_3039",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-03T10:54:00Z",
       "id": "sh_3033",
       "status": "open"
      },
      {
+      "createdAt": "2026-03-03T10:54:00Z",
+      "id": "sh_3007",
+      "status": "open"
+     },
+     {
       "createdAt": "2026-03-03T11:01:00Z",
-      "id": "sh_3037",
+      "id": "sh_3035",
       "status": "open"
      },
      {
       "createdAt": "2026-03-03T12:08:00Z",
-      "id": "sh_3027",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-03T13:15:00Z",
-      "id": "sh_3019",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-03T14:22:00Z",
-      "id": "sh_3053",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-03T15:29:00Z",
-      "id": "sh_3005",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-03T16:36:00Z",
-      "id": "sh_3059",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-03T17:43:00Z",
-      "id": "sh_3012",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-03T08:50:00Z",
-      "id": "sh_3029",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-03T09:57:00Z",
-      "id": "sh_3015",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-03T10:04:00Z",
-      "id": "sh_3058",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-03T11:11:00Z",
-      "id": "sh_3024",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-03T12:18:00Z",
       "id": "sh_3006",
       "status": "open"
      },
      {
-      "createdAt": "2026-03-03T13:25:00Z",
-      "id": "sh_3048",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-03T14:32:00Z",
-      "id": "sh_3028",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-03T15:39:00Z",
-      "id": "sh_3002",
-      "status": "open"
-     },
-     {
-      "createdAt": "2026-03-03T16:46:00Z",
+      "createdAt": "2026-03-03T13:15:00Z",
       "id": "sh_3000",
       "status": "open"
      },
      {
+      "createdAt": "2026-03-03T14:22:00Z",
+      "id": "sh_3013",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T15:29:00Z",
+      "id": "sh_3040",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T16:36:00Z",
+      "id": "sh_3005",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T17:43:00Z",
+      "id": "sh_3010",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T08:50:00Z",
+      "id": "sh_3032",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T09:57:00Z",
+      "id": "sh_3050",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T10:04:00Z",
+      "id": "sh_3031",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T11:11:00Z",
+      "id": "sh_3017",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T12:18:00Z",
+      "id": "sh_3036",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T13:25:00Z",
+      "id": "sh_3046",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T14:32:00Z",
+      "id": "sh_3014",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T15:39:00Z",
+      "id": "sh_3056",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T16:46:00Z",
+      "id": "sh_3024",
+      "status": "open"
+     },
+     {
       "createdAt": "2026-03-03T17:53:00Z",
-      "id": "sh_3041",
+      "id": "sh_3016",
       "status": "open"
      }
     ]
@@ -3030,10 +2563,10 @@
      "args": {
       "customer_id": "cu_0042",
       "fee_cents": 1025,
-      "order_id": "o_0148",
-      "shipment_id": "sh_0133"
+      "order_id": "o_0126",
+      "shipment_id": "sh_0153"
      },
-     "name": "bill_split_fee",
+     "name": "charge_handling_fee",
      "op": "call"
     }
    ]
@@ -3054,10 +2587,10 @@
      "args": {
       "customer_id": "cu_0042",
       "fee_cents": 1027,
-      "order_id": "o_0149",
-      "shipment_id": "sh_0134"
+      "order_id": "o_0127",
+      "shipment_id": "sh_0154"
      },
-     "name": "bill_split_fee",
+     "name": "charge_handling_fee",
      "op": "call"
     }
    ]
@@ -3084,11 +2617,11 @@
     {
      "args": {
       "customer_id": "cu_0042",
-      "fee_cents": 3250,
-      "order_id": "o_0150",
-      "shipment_id": "sh_0135"
+      "fee_cents": 1100,
+      "order_id": "o_0128",
+      "shipment_id": "sh_0155"
      },
-     "name": "bill_split_fee",
+     "name": "charge_handling_fee",
      "op": "call"
     }
    ]
@@ -3115,11 +2648,11 @@
     {
      "args": {
       "customer_id": "cu_0042",
-      "fee_cents": 2800,
-      "order_id": "o_0151",
-      "shipment_id": "sh_0136"
+      "fee_cents": 2250,
+      "order_id": "o_0129",
+      "shipment_id": "sh_0156"
      },
-     "name": "bill_split_fee",
+     "name": "charge_handling_fee",
      "op": "call"
     }
    ]
@@ -3137,11 +2670,11 @@
     {
      "args": {
       "customer_id": "cu_0042",
-      "fee_cents": 2450,
-      "order_id": "o_0152",
-      "shipment_id": "sh_0137"
+      "fee_cents": 3300,
+      "order_id": "o_0130",
+      "shipment_id": "sh_0157"
      },
-     "name": "bill_split_fee",
+     "name": "charge_handling_fee",
      "op": "call"
     }
    ]
@@ -3159,11 +2692,11 @@
     {
      "args": {
       "customer_id": "cu_0042",
-      "fee_cents": 2500,
-      "order_id": "o_0153",
-      "shipment_id": "sh_0138"
+      "fee_cents": 2350,
+      "order_id": "o_0131",
+      "shipment_id": "sh_0158"
      },
-     "name": "bill_split_fee",
+     "name": "charge_handling_fee",
      "op": "call"
     }
    ]
@@ -3184,10 +2717,10 @@
      "args": {
       "customer_id": "cu_0042",
       "fee_cents": 1025,
-      "order_id": "o_0154",
-      "shipment_id": "sh_0139"
+      "order_id": "o_0132",
+      "shipment_id": "sh_0159"
      },
-     "name": "charge_handling_fee",
+     "name": "bill_split_fee",
      "op": "call"
     }
    ]
@@ -3208,10 +2741,10 @@
      "args": {
       "customer_id": "cu_0042",
       "fee_cents": 1027,
-      "order_id": "o_0155",
-      "shipment_id": "sh_0140"
+      "order_id": "o_0133",
+      "shipment_id": "sh_0160"
      },
-     "name": "charge_handling_fee",
+     "name": "bill_split_fee",
      "op": "call"
     }
    ]
@@ -3238,11 +2771,11 @@
     {
      "args": {
       "customer_id": "cu_0042",
-      "fee_cents": 2150,
-      "order_id": "o_0156",
-      "shipment_id": "sh_0141"
+      "fee_cents": 1700,
+      "order_id": "o_0134",
+      "shipment_id": "sh_0161"
      },
-     "name": "charge_handling_fee",
+     "name": "bill_split_fee",
      "op": "call"
     }
    ]
@@ -3269,11 +2802,11 @@
     {
      "args": {
       "customer_id": "cu_0042",
-      "fee_cents": 1550,
-      "order_id": "o_0157",
-      "shipment_id": "sh_0142"
+      "fee_cents": 3500,
+      "order_id": "o_0135",
+      "shipment_id": "sh_0162"
      },
-     "name": "charge_handling_fee",
+     "name": "bill_split_fee",
      "op": "call"
     }
    ]
@@ -3291,11 +2824,11 @@
     {
      "args": {
       "customer_id": "cu_0042",
-      "fee_cents": 3100,
-      "order_id": "o_0158",
-      "shipment_id": "sh_0143"
+      "fee_cents": 3900,
+      "order_id": "o_0136",
+      "shipment_id": "sh_0163"
      },
-     "name": "charge_handling_fee",
+     "name": "bill_split_fee",
      "op": "call"
     }
    ]
@@ -3313,16 +2846,15 @@
     {
      "args": {
       "customer_id": "cu_0042",
-      "fee_cents": 1200,
-      "order_id": "o_0159",
-      "shipment_id": "sh_0144"
+      "fee_cents": 3050,
+      "order_id": "o_0137",
+      "shipment_id": "sh_0164"
      },
-     "name": "charge_handling_fee",
+     "name": "bill_split_fee",
      "op": "call"
     }
    ]
   }
  ],
- "service": "booking-desk",
- "style": "F5"
+ "service": "booking-desk"
 }

@@ -5,14 +5,14 @@ from wharfline import depots, errors, events, shipments, timeutil
 from .app import CLIENT, SERVICE
 
 
-@SERVICE.handler("shipment_status")
-def shipment_status(shipment_id):
+@SERVICE.handler("where_is")
+def where_is(shipment_id):
     shipment = shipments.get(CLIENT, shipment_id)
     return {"shipment_id": shipment_id, "status": shipment["status"]}
 
 
-@SERVICE.handler("close_batch")
-def close_batch(shipment_ids, note=None):
+@SERVICE.handler("close_season")
+def close_season(shipment_ids, note=None):
     updates = [(sid, {"status": "closed", "close_note": note}) for sid in shipment_ids]
     try:
         done = len(shipments.update_many(CLIENT, updates))
@@ -34,8 +34,8 @@ def post_status(shipment_id, status, note=None):
     return {"shipment_id": shipment_id, "published": True}
 
 
-@SERVICE.handler("broadcast_status")
-def broadcast_status(shipment_id, status, note=None):
+@SERVICE.handler("publish_status")
+def publish_status(shipment_id, status, note=None):
     try:
         events.publish(
             "linehaul.updates",
@@ -47,10 +47,10 @@ def broadcast_status(shipment_id, status, note=None):
     return {"shipment_id": shipment_id, "published": True}
 
 
-@SERVICE.handler("stamp_parcel")
-def stamp_parcel(depot_code, parcel_id):
+@SERVICE.handler("parcel_dates")
+def parcel_dates(depot_code, parcel_id):
     depot = depots.get(CLIENT, depot_code)
-    # The shift report is filed under the calendar day at the depot, cut-off or not.
+    # Calendar day as printed on the depot wall, not the working day.
     ship_day = timeutil.depot_today(depot)
     roster_day = timeutil.depot_today(depot)
     stamped = timeutil.depot_now(depot)

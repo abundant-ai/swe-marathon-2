@@ -4,7 +4,7 @@ from booking_desk.service import SERVICE
 from wharfline import testing
 
 
-def test_track():
+def test_where_is():
     platform = testing.Platform(
         data={
             "shipments": [
@@ -13,11 +13,11 @@ def test_track():
         }
     )
     with testing.installed(platform):
-        response = testing.call(SERVICE, "track", shipment_id="sh_0001")
+        response = testing.call(SERVICE, "where_is", shipment_id="sh_0001")
     assert response.status == 200, response.body
 
 
-def test_close_batch():
+def test_close_shipments():
     platform = testing.Platform(
         data={
             "shipments": [
@@ -27,12 +27,12 @@ def test_close_batch():
     )
     with testing.installed(platform):
         response = testing.call(
-            SERVICE, "close_batch", shipment_ids=["sh_0001"], note="end of season"
+            SERVICE, "close_shipments", shipment_ids=["sh_0001"], note="end of season"
         )
     assert response.status == 200, response.body
 
 
-def test_pay_claim():
+def test_refund_claim():
     platform = testing.Platform(
         data={
             "charges": [
@@ -50,7 +50,7 @@ def test_pay_claim():
     with testing.installed(platform):
         response = testing.call(
             SERVICE,
-            "pay_claim",
+            "refund_claim",
             charge_id="ch_0001",
             claim_id="cl_0001",
             amount_cents=500,
@@ -58,7 +58,7 @@ def test_pay_claim():
     assert response.status == 200, response.body
 
 
-def test_charge_status():
+def test_lookup_charge():
     platform = testing.Platform(
         data={
             "charges": [
@@ -74,16 +74,16 @@ def test_charge_status():
         }
     )
     with testing.installed(platform):
-        response = testing.call(SERVICE, "charge_status", charge_id="ch_0001")
+        response = testing.call(SERVICE, "lookup_charge", charge_id="ch_0001")
     assert response.status == 200, response.body
 
 
-def test_credit_topup():
+def test_record_wallet_topup():
     platform = testing.Platform(data={})
     with testing.installed(platform):
         response = testing.call(
             SERVICE,
-            "credit_topup",
+            "record_wallet_topup",
             customer_id="cu_0001",
             order_id="o_1001",
             shipment_id="sh_2001",
@@ -119,12 +119,12 @@ def test_oldest_open_shipment():
     assert response.status == 200, response.body
 
 
-def test_bill_split_fee():
+def test_charge_handling_fee():
     platform = testing.Platform(data={})
     with testing.installed(platform):
         response = testing.call(
             SERVICE,
-            "bill_split_fee",
+            "charge_handling_fee",
             customer_id="cu_0001",
             order_id="o_1001",
             shipment_id="sh_2001",
@@ -133,12 +133,12 @@ def test_bill_split_fee():
     assert response.status == 200, response.body
 
 
-def test_charge_handling_fee():
+def test_bill_split_fee():
     platform = testing.Platform(data={})
     with testing.installed(platform):
         response = testing.call(
             SERVICE,
-            "charge_handling_fee",
+            "bill_split_fee",
             customer_id="cu_0001",
             order_id="o_1001",
             shipment_id="sh_2001",

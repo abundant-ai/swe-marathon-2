@@ -1,6 +1,6 @@
 [project]
 name = "proof-feed"
-version = "3.4.9"
+version = "2.10.2"
 description = "proof-feed keeps depot paperwork and the status feed in step"
 requires-python = ">=3.12"
 

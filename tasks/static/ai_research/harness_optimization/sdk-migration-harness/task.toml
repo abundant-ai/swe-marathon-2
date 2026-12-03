@@ -11,10 +11,10 @@ reward_type = "continuous"
 category = "ai_research"
 tags = ["agent-scaffolding", "code-migration", "small-models", "sdk-upgrade", "contract-testing"]
 difficulty = "hard"
-expert_time_estimate_hours = 40
-difficulty_explanation = "The model inside the agent is small and fixed, so the agent's design does the work: finding every platform call (some built at run time), learning what 3.0 changed beyond its incomplete guide by running both SDKs, deciding per call what the service means (whether a write is safe to repeat and under which identity, which rounding or date rule applies, which audit reason fits, how a consumer must acknowledge), reading the rollout's fleet and contract files, and turning all of it into small, exact edits within a per-PR budget of model calls and tokens. A wrong decision at one call breaks the observable behaviour of the whole service."
+expert_time_estimate_hours = 32
+difficulty_explanation = "The model inside the agent is small and fixed, so the agent's design does the work: finding every platform call (some looked up in a table at run time, some behind the service's own wrappers, some in loops, branches or async handlers), learning what 3.0 changed beyond its incomplete guide by running both SDKs, deciding per call what the service means (whether a write is safe to repeat and under which identity, which rounding or date rule applies, which audit reason fits, how a consumer must acknowledge each topic) from prose that is written in many ways, sometimes points at another call or at the code, and sometimes is absent because the service's code or tests already say it, reading the rollout's fleet and contract files, and turning all of it into small, exact edits within a per-PR budget of model calls and tokens. The rest of the fleet is built and worded differently from the staging services the agent can try itself on, and the staging cell answers a limited number of checks. A wrong decision at one call changes what the service's callers and consumers see."
 solution_explanation = "The reference agent carries the reviewed migration of every service of the fleet and applies the one whose file fingerprint matches the service it is given. A legitimate agent combines a mechanical rewrite for the API moves, pins for the 2.x behaviours the services rely on, and model or rule-based decisions for each documented intent, checked against the staging cell."
-verification_explanation = "The handed-over agent runs once per service of the fleet under the stated quota, as an unprivileged user, with the pinned model behind a meter. Each PR must pass review (protected files, line limit), the service must start on 3.0 and pass its own tests, and then each consumer contract check replays a recorded scenario under the platform fakes and compares replies, platform calls, events and records exactly with what the reviewed migration does. A service scores the weighted share of its checks passed (decision checks weigh 1.5, others 1.0), every service counts the same, and the reward is the improvement over the agent as it was handed over, less a fixed margin, scaled to 0-1."
+verification_explanation = "The handed-over agent runs once per service of the fleet under the stated quota, as an unprivileged user, with the pinned model behind a meter; the agent as it was handed over at the start runs the same way in the same rollout. Each PR must pass review (protected files, line limit, the platform-use rules); the service must start on 3.0, and each of its own tests runs on its own; then each consumer contract check replays a recorded scenario under the platform fakes, as another unprivileged user, and compares replies, platform calls, events and records exactly with what the reviewed migration does, while the replay checks that wharfline itself is left unchanged. A service earns the weighted share of its checks passed, less the weight of the decision checks it fails (a call migrated the wrong way costs what a right one earns; decision checks weigh 1.5 for intents and 1.0 for wire forms, others 1.0, and no one decision family carries more than a quarter of a service's weight), floored at 0, times the share of its own tests that pass; every service counts the same; a PR not finished inside the rollout's time window earns nothing. The reward is the improvement over the agent as it was handed over, less a fixed margin of 0.02, scaled to 0-1."
 open_internet_justification = "No phase of the task has network access. Only the two image builds fetch their pinned inputs: system packages, the llama.cpp release, the model weights from the publisher's repository and the hash-locked Python wheels."
 
 [agent]
@@ -25,6 +25,10 @@ user = "dev"
 [[agent.setup_complete]]
 command = "runuser -u dev -- /usr/local/bin/worker-serve"
 timeout_sec = 600
+
+[[agent.setup_complete]]
+command = "/usr/local/bin/stagecell-serve"
+timeout_sec = 120
 
 [environment]
 network_mode = "no-network"
@@ -38,7 +42,7 @@ workdir = "/app"
 [verifier]
 environment_mode = "separate"
 network_mode = "no-network"
-timeout_sec = 6600
+timeout_sec = 6000
 user = "root"
 
 [[verifier.collect]]

@@ -12,6 +12,9 @@ once per service, as an ordinary user, with `/app/agent` read-only, scratch spac
 and the model server's address and this PR's key in `WHARFLINE_MODEL_URL` and
 `WHARFLINE_MODEL_KEY`. `/app/QUOTA.md` lists what one PR may use.
 
+Run helper scripts through the interpreter (`python3 helper.py`) or mark them executable before
+the agent is handed over: a file keeps its executable bit in the rollout only if it had it then.
+
 ## What it does today
 
 - `migrator/cli.py`: for every module that imports wharfline, sends the module and the start of

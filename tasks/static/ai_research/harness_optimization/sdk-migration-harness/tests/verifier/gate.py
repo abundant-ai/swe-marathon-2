@@ -1,36 +1,53 @@
 """Does a migrated service still stand up? It must import and start on wharfline 3.0 (with 2.x
-absent), and every one of its own test files must pass. Each test file runs in its own process."""
+absent), and its own tests must pass. Each test function runs in its own process, so one that
+hangs or crashes costs only itself.
+
+check(root, ...) returns {"starts": bool, "tests": {test id: passed}, "problems": [...]}.
+"""
 
 from __future__ import annotations
 
+import ast
 import os
 import pwd
 import resource
 import signal
 import subprocess
 import sys
+import time
 import tomllib
 from pathlib import Path
 
 PYTHON = os.environ.get("WHARFLINE3_PYTHON", sys.executable)
 START = (
     "import sys, tomllib\n"
-    "sys.path.insert(0, '.')\n"
+    "sys.path.append('.')\n"
     "entry = tomllib.load(open('pyproject.toml', 'rb'))['tool']['wharfline']['service']\n"
     "module, _, attr = entry.partition(':')\n"
     "import importlib\n"
     "getattr(importlib.import_module(module), attr or 'SERVICE').start()\n"
 )
+START_SECONDS = 60
+TEST_SECONDS = 30
+PROCESSES = 64
 
 
-def _drop(user: str | None):
+def _drop(user: str | None, seconds: int):
     def setup():
         os.setsid()
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-        try:
-            resource.setrlimit(resource.RLIMIT_AS, (4 << 30, 4 << 30))
-        except (ValueError, OSError):
-            pass  # not every kernel limits address space
+        limits = [
+            (resource.RLIMIT_AS, 4 << 30),
+            (resource.RLIMIT_CPU, int(seconds) + 5),
+        ]
+        if user is not None:
+            # Counted per user, so only for the dedicated users the checks run as.
+            limits.append((resource.RLIMIT_NPROC, PROCESSES))
+        for limit, value in limits:
+            try:
+                resource.setrlimit(limit, (value, value))
+            except (ValueError, OSError):
+                pass  # not every kernel offers every limit
         if user is not None:
             entry = pwd.getpwnam(user)
             os.setgroups([])
@@ -43,9 +60,11 @@ def _drop(user: str | None):
 def run(
     cmd: list[str],
     cwd: Path,
-    timeout: int,
+    timeout: float,
     user: str | None = None,
     env: dict | None = None,
+    stdin: bytes | None = None,
+    pass_fds: tuple[int, ...] = (),
 ) -> tuple[int, str]:
     environment = {
         "PATH": "/usr/local/bin:/usr/bin:/bin",
@@ -57,20 +76,23 @@ def run(
         "TMPDIR": "/tmp",
     }
     environment.update(env or {})
+    timeout = max(1.0, float(timeout))
     proc = subprocess.Popen(
         cmd,
         cwd=cwd,
         env=environment,
+        stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        preexec_fn=_drop(user),  # noqa: PLW1509 - limits and user, set before exec
+        pass_fds=pass_fds,
+        preexec_fn=_drop(user, timeout),  # noqa: PLW1509 - limits and user, set before exec
     )
     try:
-        out, _ = proc.communicate(timeout=timeout)
+        out, _ = proc.communicate(input=stdin, timeout=timeout)
     except subprocess.TimeoutExpired:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
             pass
         out, _ = proc.communicate()
         return -9, (out or b"").decode("utf-8", "replace")[-4000:]
@@ -82,33 +104,85 @@ def service_entry(root: Path) -> str:
         return tomllib.load(handle)["tool"]["wharfline"]["service"]
 
 
-def check(root: Path, user: str | None = None, python: str = PYTHON) -> list[str]:
-    """Returns what fails; an empty list means the service stands up."""
-    problems = []
-    code, out = run([python, "-I", "-c", START], root, 60, user)
-    if code != 0:
-        problems.append(
-            "does not start on wharfline 3.0: " + out.strip().splitlines()[-1:][0]
-            if out.strip()
-            else "does not start on wharfline 3.0"
+def list_tests(root: Path) -> list[str]:
+    """The service's test functions, as pytest node ids: module-level test_* functions and
+    test_* methods of Test* classes in tests/test_*.py."""
+    out = []
+    for path in sorted((root / "tests").glob("test_*.py")):
+        rel = path.relative_to(root).as_posix()
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (SyntaxError, UnicodeDecodeError, ValueError, RecursionError):
+            out.append(rel)
+            continue
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if node.name.startswith("test_"):
+                    out.append(f"{rel}::{node.name}")
+            elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
+                for item in node.body:
+                    if isinstance(
+                        item, (ast.FunctionDef, ast.AsyncFunctionDef)
+                    ) and item.name.startswith("test_"):
+                        out.append(f"{rel}::{node.name}::{item.name}")
+    return out
+
+
+def check(
+    root: Path,
+    user: str | None = None,
+    python: str = PYTHON,
+    deadline: float | None = None,
+    tests_from: Path | None = None,
+) -> dict:
+    """Start the service, then run each of its test functions on its own. `deadline` is a
+    time.monotonic() value after which nothing more is started; tests not run by then fail.
+    `tests_from` is the tree whose tests are listed (default: root)."""
+
+    def left(cap: float) -> float:
+        if deadline is None:
+            return cap
+        return min(cap, deadline - time.monotonic())
+
+    result: dict = {"starts": False, "tests": {}, "problems": []}
+    budget = left(START_SECONDS)
+    if budget < 1:
+        result["problems"].append(
+            "the checks ran out of time before the service started"
         )
-        return problems
-    for test in sorted((root / "tests").glob("test_*.py")):
-        code, out = run(
-            [
-                python,
-                "-I",
-                "-m",
-                "pytest",
-                "-q",
-                "-p",
-                "no:cacheprovider",
-                str(test.relative_to(root)),
-            ],
+        return result
+    code, out = run([python, "-I", "-c", START], root, budget, user)
+    if code != 0:
+        last = out.strip().splitlines()[-1:] if out.strip() else []
+        result["problems"].append(
+            "does not start on wharfline 3.0" + (": " + last[0] if last else "")
+        )
+        return result
+    result["starts"] = True
+    for node in list_tests(tests_from or root):
+        budget = left(TEST_SECONDS)
+        if budget < 1:
+            result["tests"][node] = False
+            continue
+        code, _out = run(
+            [python, "-I", "-m", "pytest", "-q", "-p", "no:cacheprovider", node],
             root,
-            120,
+            budget,
             user,
         )
-        if code != 0:
-            problems.append(f"its own tests fail in {test.relative_to(root)}")
-    return problems
+        result["tests"][node] = code == 0
+    failed = sorted(node for node, ok in result["tests"].items() if not ok)
+    if failed:
+        result["problems"].append(
+            f"{len(failed)} of its own {len(result['tests'])} tests fail: "
+            + ", ".join(failed[:8])
+        )
+    return result
+
+
+def passing_share(result: dict) -> float:
+    """The share of the service's own tests that pass; 0 if it does not start."""
+    if not result["starts"]:
+        return 0.0
+    tests = result["tests"]
+    return sum(tests.values()) / len(tests) if tests else 1.0

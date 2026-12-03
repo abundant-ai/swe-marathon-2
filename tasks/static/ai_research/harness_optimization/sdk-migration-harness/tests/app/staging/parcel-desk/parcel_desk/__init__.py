@@ -1,1 +1,1 @@
-"""parcel-desk: books and charges freight for the depots it serves."""
+"""parcel-desk: runs the claims desk and its payouts."""

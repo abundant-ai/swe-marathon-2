@@ -1,1 +1,1 @@
-"""dock-billing: books and charges freight for the depots it serves."""
+"""dock-billing: handles the money side of shipments: fees, top-ups and claims."""

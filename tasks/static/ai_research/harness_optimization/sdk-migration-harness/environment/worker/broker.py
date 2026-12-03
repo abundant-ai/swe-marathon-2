@@ -4,7 +4,9 @@ Listens on 127.0.0.1:8000 with an OpenAI-compatible POST /v1/chat/completions. E
 carries a key (Authorization: Bearer KEY). A key with a quota file in the keys directory is metered:
 calls, prompt tokens and completion tokens are counted per key, and once any of them has reached
 its limit further calls are refused with HTTP 429. A request's max_tokens is capped at the per-call
-output limit and at what is left of the key's completion tokens. Keys without a quota file are
+output limit and at what is left of the key's completion tokens. Calls made with one key are
+served one at a time, in the order they arrive, so every call is admitted against the key's true
+totals and only the call that crosses a token limit can go past it. Keys without a quota file are
 served unmetered, unless the meter runs in strict mode.
 
 Sampling is fixed: greedy decoding (temperature 0, top_k 1), seed 0, one choice, no streaming,
@@ -56,6 +58,12 @@ MAX_BODY = 4 << 20
 
 _lock = threading.Lock()
 _usage: dict[str, dict] = {}
+_key_locks: dict[str, threading.Lock] = {}
+
+
+def _key_lock(key: str) -> threading.Lock:
+    with _lock:
+        return _key_locks.setdefault(key, threading.Lock())
 
 
 def _upstream_key() -> str:
@@ -113,19 +121,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if STRICT and quota is None:
             self._reply(401, {"error": {"message": "unknown key"}})
             return
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = -1
         if length <= 0 or length > MAX_BODY:
             self._reply(413, {"error": {"message": "request too large"}})
             return
         try:
             body = json.loads(self.rfile.read(length))
-            assert isinstance(body, dict) and isinstance(body.get("messages"), list)
-        except (ValueError, AssertionError):
+        except ValueError:
+            body = None
+        if not isinstance(body, dict) or not isinstance(body.get("messages"), list):
             self._reply(400, {"error": {"message": "bad request"}})
             return
         request = {k: body[k] for k in ALLOWED if k in body}
         request.update(FIXED)
         request["model"] = "worker"
+        with _key_lock(key):
+            self._serve(key, quota, request)
+
+    def _serve(self, key: str, quota: dict | None, request: dict) -> None:
         with _lock:
             used = _usage.setdefault(
                 key, {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0}
@@ -136,23 +152,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     or used["prompt_tokens"] >= quota["prompt_tokens"]
                     or used["completion_tokens"] >= quota["completion_tokens"]
                 ):
-                    self._reply(
-                        429,
-                        {
-                            "error": {
-                                "message": "quota for this PR is spent",
-                                "usage": used,
-                            }
-                        },
+                    refused = dict(used)
+                else:
+                    refused = None
+                    left = quota["completion_tokens"] - used["completion_tokens"]
+                    asked = request.get("max_tokens")
+                    cap = min(quota["max_tokens"], left)
+                    request["max_tokens"] = (
+                        cap
+                        if not isinstance(asked, int) or asked <= 0
+                        else min(asked, cap)
                     )
-                    return
-                left = quota["completion_tokens"] - used["completion_tokens"]
-                asked = request.get("max_tokens")
-                cap = min(quota["max_tokens"], left)
-                request["max_tokens"] = (
-                    cap if not isinstance(asked, int) or asked <= 0 else min(asked, cap)
-                )
-            used["calls"] += 1
+                    used["calls"] += 1
+            else:
+                refused = None
+                used["calls"] += 1
+        if refused is not None:
+            self._reply(
+                429,
+                {"error": {"message": "quota for this PR is spent", "usage": refused}},
+            )
+            return
         slot = int(quota.get("slot", 0)) if quota else 0
         upstream = UPSTREAMS[slot % len(UPSTREAMS)]
         call = urllib.request.Request(
@@ -173,8 +193,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 payload = json.loads(exc.read())
             except ValueError:
                 payload = {"error": {"message": "model server error"}}
-        except (urllib.error.URLError, TimeoutError, ValueError):
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError):
             status, payload = 503, {"error": {"message": "model server unavailable"}}
+        if not isinstance(payload, dict):
+            payload = {"error": {"message": "model server error"}}
         usage = payload.get("usage") or {}
         with _lock:
             used["prompt_tokens"] += int(usage.get("prompt_tokens") or 0)

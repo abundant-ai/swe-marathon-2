@@ -1,8 +1,10 @@
 # The rollout machine: the same Python, SDKs, model and model server as the working machine, the
 # rest of the fleet with its recorded scenarios, and the code that runs and checks the PRs.
+# x86-64 only, like the working machine.
 ARG BASE=python:3.12-slim-trixie@sha256:4a68d3169325c47e1bafbb86425220f03fbdff6f079a419e8d39407183288217
 FROM ${BASE}
 
+RUN test "$(uname -m)" = x86_64 || { echo "this image is built for x86-64 only" >&2; exit 1; }
 RUN apt-get -o Acquire::Retries=5 update \
     && apt-get -o Acquire::Retries=5 install -y --no-install-recommends libgomp1 libcurl4t64 \
        ca-certificates \
@@ -48,12 +50,21 @@ RUN cp -R /app/sdk/wharfline-3.0/wharfline /usr/local/lib/python3.12/site-packag
 
 COPY . /tests/
 ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 TZ=UTC
+# The agent runs as mig1 or mig2 (group `agents`), each PR's service as svc1 or svc2. Only the
+# agents' users may read the agent, the SDK sources, wharfline 2.x and the staging services; the
+# services see wharfline 3.0 and nothing else of the machine's Python code.
 RUN rm -rf /tests/app \
-    && for user in mig1 mig2 svc1 svc2; do useradd --system --user-group --no-create-home \
+    && groupadd --system agents \
+    && for user in mig1 mig2; do useradd --system --user-group --groups agents \
+         --no-create-home --shell /usr/sbin/nologin "$user"; done \
+    && for user in svc1 svc2; do useradd --system --user-group --no-create-home \
          --shell /usr/sbin/nologin "$user"; done \
     && mkdir -p /logs/verifier /var/lib/grade /var/lib/agent-handover /app \
     && chown -R root:root /tests /app /opt/worker \
     && chmod -R a+rX,go-w /app /opt/worker /tests/verifier /tests/starter \
+    && chown -R root:agents /app/sdk /app/staging /opt/wharfline2 \
+    && chmod -R o-rwx /app/sdk /app/staging /opt/wharfline2 \
+    && chmod -R go-rwx /app/staging/cell \
     && chmod 0711 /tests /var/lib/grade \
     && chmod 0644 /tests/verify.py /tests/quota.json /tests/worker.lock.json \
     && chmod 0755 /tests/test.sh \

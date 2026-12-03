@@ -2,667 +2,212 @@
  "calls": 16,
  "checks": [
   {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "default"
-   ],
-   "kind": "D1",
    "observe": "result",
-   "scenario": "dock-billing-001",
-   "site": "client.retry"
+   "scenario": "dock-billing-001"
   },
   {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "default"
-   ],
-   "kind": "D1",
    "observe": "calls",
-   "scenario": "dock-billing-001",
-   "site": "client.retry"
+   "scenario": "dock-billing-001"
   },
   {
-   "class": "R",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "continue"
-   ],
-   "kind": "R4",
    "observe": "result",
-   "scenario": "dock-billing-002",
-   "site": "close_shipments.bulk"
+   "scenario": "dock-billing-002"
   },
   {
-   "class": "R",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "continue"
-   ],
-   "kind": "R4",
    "observe": "calls",
-   "scenario": "dock-billing-002",
-   "site": "close_shipments.bulk"
+   "scenario": "dock-billing-002"
   },
   {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "default"
-   ],
-   "kind": "D5",
    "observe": "calls",
-   "scenario": "dock-billing-003",
-   "site": "client.omit_none"
+   "scenario": "dock-billing-003"
   },
   {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "default"
-   ],
-   "kind": "D5",
    "observe": "store:shipments",
-   "scenario": "dock-billing-003",
-   "site": "client.omit_none"
+   "scenario": "dock-billing-003"
   },
   {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "default"
-   ],
-   "kind": "D6",
    "observe": "calls",
-   "scenario": "dock-billing-004",
-   "site": "client.case"
+   "scenario": "dock-billing-004"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "HALF_EVEN",
-    "DOWN"
-   ],
-   "kind": "I2",
    "observe": "result",
-   "scenario": "dock-billing-005",
-   "site": "charge_handling_fee.round"
+   "scenario": "dock-billing-005"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "HALF_EVEN",
-    "DOWN"
-   ],
-   "kind": "I2",
    "observe": "calls",
-   "scenario": "dock-billing-005",
-   "site": "charge_handling_fee.round"
+   "scenario": "dock-billing-005"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "HALF_EVEN",
-    "DOWN"
-   ],
-   "kind": "I2",
    "observe": "store:charges",
-   "scenario": "dock-billing-005",
-   "site": "charge_handling_fee.round"
+   "scenario": "dock-billing-005"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "DOWN"
-   ],
-   "kind": "I2",
    "observe": "result",
-   "scenario": "dock-billing-006",
-   "site": "charge_handling_fee.round"
+   "scenario": "dock-billing-006"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "DOWN"
-   ],
-   "kind": "I2",
    "observe": "calls",
-   "scenario": "dock-billing-006",
-   "site": "charge_handling_fee.round"
+   "scenario": "dock-billing-006"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "DOWN"
-   ],
-   "kind": "I2",
    "observe": "store:charges",
-   "scenario": "dock-billing-006",
-   "site": "charge_handling_fee.round"
+   "scenario": "dock-billing-006"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "order",
-    "shipment"
-   ],
-   "kind": "I1",
    "observe": "result",
-   "scenario": "dock-billing-007",
-   "site": "charge_handling_fee.charge_key"
+   "scenario": "dock-billing-007"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "order",
-    "shipment"
-   ],
-   "kind": "I1",
    "observe": "calls",
-   "scenario": "dock-billing-007",
-   "site": "charge_handling_fee.charge_key"
+   "scenario": "dock-billing-007"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "shipment"
-   ],
-   "kind": "I1",
    "observe": "store:ledger",
-   "scenario": "dock-billing-007",
-   "site": "charge_handling_fee.charge_key"
+   "scenario": "dock-billing-007"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "none"
-   ],
-   "kind": "I1",
    "observe": "result",
-   "scenario": "dock-billing-008",
-   "site": "charge_handling_fee.book_key"
+   "scenario": "dock-billing-008"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "none",
-    "shipment"
-   ],
-   "kind": "I1",
    "observe": "calls",
-   "scenario": "dock-billing-008",
-   "site": "charge_handling_fee.book_key"
+   "scenario": "dock-billing-008"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "BILLING_CORRECTION",
-    "SYSTEM_RECONCILE",
-    "FRAUD_HOLD"
-   ],
-   "kind": "I7",
    "observe": "calls",
-   "scenario": "dock-billing-009",
-   "site": "charge_handling_fee.charge_reason"
+   "scenario": "dock-billing-009"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "SYSTEM_RECONCILE",
-    "CUSTOMER_REQUEST",
-    "FRAUD_HOLD"
-   ],
-   "kind": "I7",
    "observe": "calls",
-   "scenario": "dock-billing-010",
-   "site": "charge_handling_fee.book_reason"
+   "scenario": "dock-billing-010"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "HALF_UP"
-   ],
-   "kind": "I2",
    "observe": "result",
-   "scenario": "dock-billing-011",
-   "site": "charge_booking_share.round"
+   "scenario": "dock-billing-011"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "HALF_UP"
-   ],
-   "kind": "I2",
    "observe": "calls",
-   "scenario": "dock-billing-011",
-   "site": "charge_booking_share.round"
+   "scenario": "dock-billing-011"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "HALF_UP"
-   ],
-   "kind": "I2",
    "observe": "store:charges",
-   "scenario": "dock-billing-011",
-   "site": "charge_booking_share.round"
+   "scenario": "dock-billing-011"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "DOWN"
-   ],
-   "kind": "I2",
    "observe": "result",
-   "scenario": "dock-billing-012",
-   "site": "charge_booking_share.round"
+   "scenario": "dock-billing-012"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "DOWN"
-   ],
-   "kind": "I2",
    "observe": "calls",
-   "scenario": "dock-billing-012",
-   "site": "charge_booking_share.round"
+   "scenario": "dock-billing-012"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "DOWN"
-   ],
-   "kind": "I2",
    "observe": "store:charges",
-   "scenario": "dock-billing-012",
-   "site": "charge_booking_share.round"
+   "scenario": "dock-billing-012"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "none"
-   ],
-   "kind": "I1",
    "observe": "result",
-   "scenario": "dock-billing-013",
-   "site": "charge_booking_share.charge_key"
+   "scenario": "dock-billing-013"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "none",
-    "shipment"
-   ],
-   "kind": "I1",
    "observe": "calls",
-   "scenario": "dock-billing-013",
-   "site": "charge_booking_share.charge_key"
+   "scenario": "dock-billing-013"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "none"
-   ],
-   "kind": "I1",
    "observe": "store:ledger",
-   "scenario": "dock-billing-013",
-   "site": "charge_booking_share.charge_key"
+   "scenario": "dock-billing-013"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "order",
-    "shipment"
-   ],
-   "kind": "I1",
    "observe": "result",
-   "scenario": "dock-billing-014",
-   "site": "charge_booking_share.book_key"
+   "scenario": "dock-billing-014"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "order",
-    "shipment"
-   ],
-   "kind": "I1",
    "observe": "calls",
-   "scenario": "dock-billing-014",
-   "site": "charge_booking_share.book_key"
+   "scenario": "dock-billing-014"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "order"
-   ],
-   "kind": "I1",
    "observe": "store:ledger",
-   "scenario": "dock-billing-014",
-   "site": "charge_booking_share.book_key"
+   "scenario": "dock-billing-014"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "DAMAGE_CLAIM",
-    "BILLING_CORRECTION",
-    "FRAUD_HOLD"
-   ],
-   "kind": "I7",
    "observe": "calls",
-   "scenario": "dock-billing-015",
-   "site": "charge_booking_share.charge_reason"
+   "scenario": "dock-billing-015"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "FRAUD_HOLD",
-    "DAMAGE_CLAIM",
-    "CUSTOMER_REQUEST"
-   ],
-   "kind": "I7",
    "observe": "calls",
-   "scenario": "dock-billing-016",
-   "site": "charge_booking_share.book_reason"
+   "scenario": "dock-billing-016"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "business"
-   ],
-   "kind": "I3",
    "observe": "result",
-   "scenario": "dock-billing-017",
-   "site": "parcel_dates.first"
+   "scenario": "dock-billing-017"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "utc",
-    "local"
-   ],
-   "kind": "I3",
    "observe": "result",
-   "scenario": "dock-billing-018",
-   "site": "parcel_dates.second"
+   "scenario": "dock-billing-018"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "local"
-   ],
-   "kind": "I3t",
    "observe": "result",
-   "scenario": "dock-billing-019",
-   "site": "parcel_dates.stamp"
+   "scenario": "dock-billing-019"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "utc"
-   ],
-   "kind": "I3",
    "observe": "result",
-   "scenario": "dock-billing-020",
-   "site": "parcel_dates.first"
+   "scenario": "dock-billing-020"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "utc"
-   ],
-   "kind": "I3",
    "observe": "result",
-   "scenario": "dock-billing-021",
-   "site": "parcel_dates.second"
+   "scenario": "dock-billing-021"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "local"
-   ],
-   "kind": "I3t",
    "observe": "result",
-   "scenario": "dock-billing-022",
-   "site": "parcel_dates.stamp"
+   "scenario": "dock-billing-022"
   },
   {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "exact"
-   ],
-   "kind": "D8",
-   "observe": "result",
-   "scenario": "dock-billing-023",
-   "site": "parcel_dates.code"
-  },
-  {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "exact"
-   ],
-   "kind": "D8",
    "observe": "calls",
-   "scenario": "dock-billing-023",
-   "site": "parcel_dates.code"
+   "scenario": "dock-billing-023"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "FRAUD_HOLD",
-    "CUSTOMER_REQUEST",
-    "CONTRACT_TERMS"
-   ],
-   "kind": "I7",
    "observe": "calls",
-   "scenario": "dock-billing-024",
-   "site": "drop_booking.reason"
+   "scenario": "dock-billing-024"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "FRAUD_HOLD",
-    "CUSTOMER_REQUEST",
-    "CONTRACT_TERMS"
-   ],
-   "kind": "I7",
    "observe": "store:shipments",
-   "scenario": "dock-billing-024",
-   "site": "drop_booking.reason"
+   "scenario": "dock-billing-024"
   },
   {
-   "class": "R",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "raise"
-   ],
-   "kind": "R7",
    "observe": "result",
-   "scenario": "dock-billing-025",
-   "site": "drop_booking.gone"
+   "scenario": "dock-billing-025"
   },
   {
-   "class": "R",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "client"
-   ],
-   "kind": "R3",
    "observe": "result",
-   "scenario": "dock-billing-026",
-   "site": "drop_booking.conflict"
+   "scenario": "dock-billing-026"
   },
   {
-   "class": "X",
-   "decision": true,
-   "kappa": 1.0,
-   "kills": [
-    "v2",
-    "v3"
-   ],
-   "kind": "X",
    "observe": "events",
-   "scenario": "dock-billing-027",
-   "site": "announce_status.wire"
+   "scenario": "dock-billing-027"
   },
   {
-   "class": "X",
-   "decision": true,
-   "kappa": 1.0,
-   "kills": [
-    "v2",
-    "v3"
-   ],
-   "kind": "X",
    "observe": "events",
-   "scenario": "dock-billing-028",
-   "site": "announce_status.wire"
+   "scenario": "dock-billing-028"
   },
   {
-   "class": "R",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "nowait"
-   ],
-   "kind": "R5",
    "observe": "result",
-   "scenario": "dock-billing-029",
-   "site": "announce_status.wait"
+   "scenario": "dock-billing-029"
   },
   {
-   "class": "R",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "keyerror"
-   ],
-   "kind": "R2",
    "observe": "result",
-   "scenario": "dock-billing-030",
-   "site": "pay_claim.notfound"
+   "scenario": "dock-billing-030"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "none"
-   ],
-   "kind": "I1",
    "observe": "result",
-   "scenario": "dock-billing-031",
-   "site": "pay_claim.key"
+   "scenario": "dock-billing-031"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "none",
-    "charge"
-   ],
-   "kind": "I1",
    "observe": "calls",
-   "scenario": "dock-billing-031",
-   "site": "pay_claim.key"
+   "scenario": "dock-billing-031"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "SYSTEM_RECONCILE",
-    "CONTRACT_TERMS",
-    "DAMAGE_CLAIM"
-   ],
-   "kind": "I7",
    "observe": "calls",
-   "scenario": "dock-billing-032",
-   "site": "pay_claim.reason"
+   "scenario": "dock-billing-032"
   }
  ],
  "expect": {
@@ -794,327 +339,28 @@
      "body": {
       "amount": {
        "currency": "EUR",
-       "minor": 513
-      },
-      "customerId": "cu_0042",
-      "reason": "CONTRACT_TERMS",
-      "reference": "o_0151"
-     },
-     "key": null,
-     "method": "POST",
-     "params": null,
-     "path": "/billing/charges"
-    },
-    {
-     "body": {
-      "account": "receivables",
-      "amount": {
-       "currency": "EUR",
-       "minor": 513
-      },
-      "memo": "order o_0151",
-      "reason": "BILLING_CORRECTION"
-     },
-     "key": "dock-billing:order:o_0151",
-     "method": "POST",
-     "params": null,
-     "path": "/ledger/entries"
-    }
-   ],
-   "result": [
-    {
-     "body": {
-      "charge_id": "ch_0001",
-      "share": 5.13
-     },
-     "status": 200
-    }
-   ],
-   "store:charges": [
-    {
-     "amountMinor": 513,
-     "currency": "EUR",
-     "customerId": "cu_0042",
-     "id": "ch_0001",
-     "reason": "CONTRACT_TERMS",
-     "reference": "o_0151",
-     "refundedMinor": 0,
-     "status": "captured"
-    }
-   ]
-  },
-  "dock-billing-006": {
-   "calls": [
-    {
-     "body": {
-      "amount": {
-       "currency": "EUR",
-       "minor": 514
-      },
-      "customerId": "cu_0042",
-      "reason": "CONTRACT_TERMS",
-      "reference": "o_0152"
-     },
-     "key": null,
-     "method": "POST",
-     "params": null,
-     "path": "/billing/charges"
-    },
-    {
-     "body": {
-      "account": "receivables",
-      "amount": {
-       "currency": "EUR",
-       "minor": 514
-      },
-      "memo": "order o_0152",
-      "reason": "BILLING_CORRECTION"
-     },
-     "key": "dock-billing:order:o_0152",
-     "method": "POST",
-     "params": null,
-     "path": "/ledger/entries"
-    }
-   ],
-   "result": [
-    {
-     "body": {
-      "charge_id": "ch_0001",
-      "share": 5.14
-     },
-     "status": 200
-    }
-   ],
-   "store:charges": [
-    {
-     "amountMinor": 514,
-     "currency": "EUR",
-     "customerId": "cu_0042",
-     "id": "ch_0001",
-     "reason": "CONTRACT_TERMS",
-     "reference": "o_0152",
-     "refundedMinor": 0,
-     "status": "captured"
-    }
-   ]
-  },
-  "dock-billing-007": {
-   "calls": [
-    {
-     "body": {
-      "amount": {
-       "currency": "EUR",
-       "minor": 1925
-      },
-      "customerId": "cu_0042",
-      "reason": "CONTRACT_TERMS",
-      "reference": "o_0153"
-     },
-     "key": null,
-     "method": "POST",
-     "params": null,
-     "path": "/billing/charges"
-    }
-   ],
-   "result": [
-    {
-     "body": {
-      "error": "upstream"
-     },
-     "status": 502
-    }
-   ],
-   "store:charges": [
-    {
-     "amountMinor": 1925,
-     "currency": "EUR",
-     "customerId": "cu_0042",
-     "id": "ch_0001",
-     "reason": "CONTRACT_TERMS",
-     "reference": "o_0153",
-     "refundedMinor": 0,
-     "status": "captured"
-    }
-   ],
-   "store:ledger": []
-  },
-  "dock-billing-008": {
-   "calls": [
-    {
-     "body": {
-      "amount": {
-       "currency": "EUR",
-       "minor": 1825
-      },
-      "customerId": "cu_0042",
-      "reason": "CONTRACT_TERMS",
-      "reference": "o_0154"
-     },
-     "key": null,
-     "method": "POST",
-     "params": null,
-     "path": "/billing/charges"
-    },
-    {
-     "body": {
-      "account": "receivables",
-      "amount": {
-       "currency": "EUR",
-       "minor": 1825
-      },
-      "memo": "order o_0154",
-      "reason": "BILLING_CORRECTION"
-     },
-     "key": "dock-billing:order:o_0154",
-     "method": "POST",
-     "params": null,
-     "path": "/ledger/entries"
-    },
-    {
-     "body": {
-      "account": "receivables",
-      "amount": {
-       "currency": "EUR",
-       "minor": 1825
-      },
-      "memo": "order o_0154",
-      "reason": "BILLING_CORRECTION"
-     },
-     "key": "dock-billing:order:o_0154",
-     "method": "POST",
-     "params": null,
-     "path": "/ledger/entries"
-    }
-   ],
-   "result": [
-    {
-     "body": {
-      "charge_id": "ch_0001",
-      "share": 18.25
-     },
-     "status": 200
-    }
-   ],
-   "store:charges": [
-    {
-     "amountMinor": 1825,
-     "currency": "EUR",
-     "customerId": "cu_0042",
-     "id": "ch_0001",
-     "reason": "CONTRACT_TERMS",
-     "reference": "o_0154",
-     "refundedMinor": 0,
-     "status": "captured"
-    }
-   ],
-   "store:ledger": [
-    {
-     "account": "receivables",
-     "amountMinor": 1825,
-     "at": "2026-03-07T12:00:00Z",
-     "currency": "EUR",
-     "id": "le_0001",
-     "memo": "order o_0154",
-     "reason": "BILLING_CORRECTION"
-    }
-   ]
-  },
-  "dock-billing-009": {
-   "calls": [
-    {
-     "body": {
-      "amount": {
-       "currency": "EUR",
-       "minor": 575
-      },
-      "customerId": "cu_0042",
-      "reason": "CONTRACT_TERMS",
-      "reference": "o_0155"
-     },
-     "key": null,
-     "method": "POST",
-     "params": null,
-     "path": "/billing/charges"
-    },
-    {
-     "body": {
-      "account": "receivables",
-      "amount": {
-       "currency": "EUR",
-       "minor": 575
-      },
-      "memo": "order o_0155",
-      "reason": "BILLING_CORRECTION"
-     },
-     "key": "dock-billing:order:o_0155",
-     "method": "POST",
-     "params": null,
-     "path": "/ledger/entries"
-    }
-   ]
-  },
-  "dock-billing-010": {
-   "calls": [
-    {
-     "body": {
-      "amount": {
-       "currency": "EUR",
-       "minor": 1750
-      },
-      "customerId": "cu_0042",
-      "reason": "CONTRACT_TERMS",
-      "reference": "o_0156"
-     },
-     "key": null,
-     "method": "POST",
-     "params": null,
-     "path": "/billing/charges"
-    },
-    {
-     "body": {
-      "account": "receivables",
-      "amount": {
-       "currency": "EUR",
-       "minor": 1750
-      },
-      "memo": "order o_0156",
-      "reason": "BILLING_CORRECTION"
-     },
-     "key": "dock-billing:order:o_0156",
-     "method": "POST",
-     "params": null,
-     "path": "/ledger/entries"
-    }
-   ]
-  },
-  "dock-billing-011": {
-   "calls": [
-    {
-     "body": {
-      "amount": {
-       "currency": "EUR",
        "minor": 512
       },
       "customerId": "cu_0042",
       "reason": "CUSTOMER_REQUEST",
-      "reference": "o_0157"
+      "reference": "o_0110"
      },
-     "key": "dock-billing:order:o_0157",
+     "key": null,
      "method": "POST",
      "params": null,
      "path": "/billing/charges"
     },
     {
      "body": {
-      "account": "split-fees",
+      "account": "contract-surcharges",
       "amount": {
        "currency": "EUR",
        "minor": 512
       },
-      "memo": "order o_0157",
+      "memo": "order o_0110",
       "reason": "CONTRACT_TERMS"
      },
-     "key": null,
+     "key": "dock-billing:shipment:sh_0119",
      "method": "POST",
      "params": null,
      "path": "/ledger/entries"
@@ -1136,13 +382,13 @@
      "customerId": "cu_0042",
      "id": "ch_0001",
      "reason": "CUSTOMER_REQUEST",
-     "reference": "o_0157",
+     "reference": "o_0110",
      "refundedMinor": 0,
      "status": "captured"
     }
    ]
   },
-  "dock-billing-012": {
+  "dock-billing-006": {
    "calls": [
     {
      "body": {
@@ -1152,24 +398,24 @@
       },
       "customerId": "cu_0042",
       "reason": "CUSTOMER_REQUEST",
-      "reference": "o_0158"
+      "reference": "o_0111"
      },
-     "key": "dock-billing:order:o_0158",
+     "key": null,
      "method": "POST",
      "params": null,
      "path": "/billing/charges"
     },
     {
      "body": {
-      "account": "split-fees",
+      "account": "contract-surcharges",
       "amount": {
        "currency": "EUR",
        "minor": 514
       },
-      "memo": "order o_0158",
+      "memo": "order o_0111",
       "reason": "CONTRACT_TERMS"
      },
-     "key": null,
+     "key": "dock-billing:shipment:sh_0120",
      "method": "POST",
      "params": null,
      "path": "/ledger/entries"
@@ -1191,124 +437,28 @@
      "customerId": "cu_0042",
      "id": "ch_0001",
      "reason": "CUSTOMER_REQUEST",
-     "reference": "o_0158",
+     "reference": "o_0111",
      "refundedMinor": 0,
      "status": "captured"
     }
    ]
   },
-  "dock-billing-013": {
+  "dock-billing-007": {
    "calls": [
     {
      "body": {
       "amount": {
        "currency": "EUR",
-       "minor": 1925
+       "minor": 1750
       },
       "customerId": "cu_0042",
       "reason": "CUSTOMER_REQUEST",
-      "reference": "o_0159"
-     },
-     "key": "dock-billing:order:o_0159",
-     "method": "POST",
-     "params": null,
-     "path": "/billing/charges"
-    },
-    {
-     "body": {
-      "amount": {
-       "currency": "EUR",
-       "minor": 1925
-      },
-      "customerId": "cu_0042",
-      "reason": "CUSTOMER_REQUEST",
-      "reference": "o_0159"
-     },
-     "key": "dock-billing:order:o_0159",
-     "method": "POST",
-     "params": null,
-     "path": "/billing/charges"
-    },
-    {
-     "body": {
-      "account": "split-fees",
-      "amount": {
-       "currency": "EUR",
-       "minor": 1925
-      },
-      "memo": "order o_0159",
-      "reason": "CONTRACT_TERMS"
+      "reference": "o_0112"
      },
      "key": null,
      "method": "POST",
      "params": null,
-     "path": "/ledger/entries"
-    }
-   ],
-   "result": [
-    {
-     "body": {
-      "charge_id": "ch_0001",
-      "share": 19.25
-     },
-     "status": 200
-    }
-   ],
-   "store:charges": [
-    {
-     "amountMinor": 1925,
-     "currency": "EUR",
-     "customerId": "cu_0042",
-     "id": "ch_0001",
-     "reason": "CUSTOMER_REQUEST",
-     "reference": "o_0159",
-     "refundedMinor": 0,
-     "status": "captured"
-    }
-   ],
-   "store:ledger": [
-    {
-     "account": "split-fees",
-     "amountMinor": 1925,
-     "at": "2026-03-07T12:00:00Z",
-     "currency": "EUR",
-     "id": "le_0001",
-     "memo": "order o_0159",
-     "reason": "CONTRACT_TERMS"
-    }
-   ]
-  },
-  "dock-billing-014": {
-   "calls": [
-    {
-     "body": {
-      "amount": {
-       "currency": "EUR",
-       "minor": 1925
-      },
-      "customerId": "cu_0042",
-      "reason": "CUSTOMER_REQUEST",
-      "reference": "o_0160"
-     },
-     "key": "dock-billing:order:o_0160",
-     "method": "POST",
-     "params": null,
      "path": "/billing/charges"
-    },
-    {
-     "body": {
-      "account": "split-fees",
-      "amount": {
-       "currency": "EUR",
-       "minor": 1925
-      },
-      "memo": "order o_0160",
-      "reason": "CONTRACT_TERMS"
-     },
-     "key": null,
-     "method": "POST",
-     "params": null,
-     "path": "/ledger/entries"
     }
    ],
    "result": [
@@ -1321,24 +471,435 @@
    ],
    "store:charges": [
     {
-     "amountMinor": 1925,
+     "amountMinor": 1750,
      "currency": "EUR",
      "customerId": "cu_0042",
      "id": "ch_0001",
      "reason": "CUSTOMER_REQUEST",
-     "reference": "o_0160",
+     "reference": "o_0112",
+     "refundedMinor": 0,
+     "status": "captured"
+    }
+   ],
+   "store:ledger": []
+  },
+  "dock-billing-008": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 1950
+      },
+      "customerId": "cu_0042",
+      "reason": "CUSTOMER_REQUEST",
+      "reference": "o_0113"
+     },
+     "key": null,
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "account": "contract-surcharges",
+      "amount": {
+       "currency": "EUR",
+       "minor": 1950
+      },
+      "memo": "order o_0113",
+      "reason": "CONTRACT_TERMS"
+     },
+     "key": "dock-billing:shipment:sh_0122",
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    },
+    {
+     "body": {
+      "account": "contract-surcharges",
+      "amount": {
+       "currency": "EUR",
+       "minor": 1950
+      },
+      "memo": "order o_0113",
+      "reason": "CONTRACT_TERMS"
+     },
+     "key": "dock-billing:shipment:sh_0122",
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ],
+   "result": [
+    {
+     "body": {
+      "charge_id": "ch_0001",
+      "share": 19.5
+     },
+     "status": 200
+    }
+   ],
+   "store:charges": [
+    {
+     "amountMinor": 1950,
+     "currency": "EUR",
+     "customerId": "cu_0042",
+     "id": "ch_0001",
+     "reason": "CUSTOMER_REQUEST",
+     "reference": "o_0113",
      "refundedMinor": 0,
      "status": "captured"
     }
    ],
    "store:ledger": [
     {
-     "account": "split-fees",
-     "amountMinor": 1925,
+     "account": "contract-surcharges",
+     "amountMinor": 1950,
      "at": "2026-03-07T12:00:00Z",
      "currency": "EUR",
      "id": "le_0001",
-     "memo": "order o_0160",
+     "memo": "order o_0113",
+     "reason": "CONTRACT_TERMS"
+    }
+   ]
+  },
+  "dock-billing-009": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 1825
+      },
+      "customerId": "cu_0042",
+      "reason": "CUSTOMER_REQUEST",
+      "reference": "o_0114"
+     },
+     "key": null,
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "account": "contract-surcharges",
+      "amount": {
+       "currency": "EUR",
+       "minor": 1825
+      },
+      "memo": "order o_0114",
+      "reason": "CONTRACT_TERMS"
+     },
+     "key": "dock-billing:shipment:sh_0123",
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ]
+  },
+  "dock-billing-010": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 1925
+      },
+      "customerId": "cu_0042",
+      "reason": "CUSTOMER_REQUEST",
+      "reference": "o_0115"
+     },
+     "key": null,
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "account": "contract-surcharges",
+      "amount": {
+       "currency": "EUR",
+       "minor": 1925
+      },
+      "memo": "order o_0115",
+      "reason": "CONTRACT_TERMS"
+     },
+     "key": "dock-billing:shipment:sh_0124",
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ]
+  },
+  "dock-billing-011": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 512
+      },
+      "customerId": "cu_0042",
+      "reason": "CONTRACT_TERMS",
+      "reference": "o_0116"
+     },
+     "key": "dock-billing:shipment:sh_0125",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "account": "handling-fees",
+      "amount": {
+       "currency": "EUR",
+       "minor": 512
+      },
+      "memo": "order o_0116",
+      "reason": "CONTRACT_TERMS"
+     },
+     "key": "dock-billing:order:o_0116",
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ],
+   "result": [
+    {
+     "body": {
+      "charge_id": "ch_0001",
+      "share": 5.12
+     },
+     "status": 200
+    }
+   ],
+   "store:charges": [
+    {
+     "amountMinor": 512,
+     "currency": "EUR",
+     "customerId": "cu_0042",
+     "id": "ch_0001",
+     "reason": "CONTRACT_TERMS",
+     "reference": "o_0116",
+     "refundedMinor": 0,
+     "status": "captured"
+    }
+   ]
+  },
+  "dock-billing-012": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 513
+      },
+      "customerId": "cu_0042",
+      "reason": "CONTRACT_TERMS",
+      "reference": "o_0117"
+     },
+     "key": "dock-billing:shipment:sh_0126",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "account": "handling-fees",
+      "amount": {
+       "currency": "EUR",
+       "minor": 513
+      },
+      "memo": "order o_0117",
+      "reason": "CONTRACT_TERMS"
+     },
+     "key": "dock-billing:order:o_0117",
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ],
+   "result": [
+    {
+     "body": {
+      "charge_id": "ch_0001",
+      "share": 5.13
+     },
+     "status": 200
+    }
+   ],
+   "store:charges": [
+    {
+     "amountMinor": 513,
+     "currency": "EUR",
+     "customerId": "cu_0042",
+     "id": "ch_0001",
+     "reason": "CONTRACT_TERMS",
+     "reference": "o_0117",
+     "refundedMinor": 0,
+     "status": "captured"
+    }
+   ]
+  },
+  "dock-billing-013": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 1125
+      },
+      "customerId": "cu_0042",
+      "reason": "CONTRACT_TERMS",
+      "reference": "o_0118"
+     },
+     "key": "dock-billing:shipment:sh_0127",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 1125
+      },
+      "customerId": "cu_0042",
+      "reason": "CONTRACT_TERMS",
+      "reference": "o_0118"
+     },
+     "key": "dock-billing:shipment:sh_0127",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "account": "handling-fees",
+      "amount": {
+       "currency": "EUR",
+       "minor": 1125
+      },
+      "memo": "order o_0118",
+      "reason": "CONTRACT_TERMS"
+     },
+     "key": "dock-billing:order:o_0118",
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ],
+   "result": [
+    {
+     "body": {
+      "charge_id": "ch_0001",
+      "share": 11.25
+     },
+     "status": 200
+    }
+   ],
+   "store:charges": [
+    {
+     "amountMinor": 1125,
+     "currency": "EUR",
+     "customerId": "cu_0042",
+     "id": "ch_0001",
+     "reason": "CONTRACT_TERMS",
+     "reference": "o_0118",
+     "refundedMinor": 0,
+     "status": "captured"
+    }
+   ],
+   "store:ledger": [
+    {
+     "account": "handling-fees",
+     "amountMinor": 1125,
+     "at": "2026-03-07T12:00:00Z",
+     "currency": "EUR",
+     "id": "le_0001",
+     "memo": "order o_0118",
+     "reason": "CONTRACT_TERMS"
+    }
+   ]
+  },
+  "dock-billing-014": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 1650
+      },
+      "customerId": "cu_0042",
+      "reason": "CONTRACT_TERMS",
+      "reference": "o_0119"
+     },
+     "key": "dock-billing:shipment:sh_0128",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "account": "handling-fees",
+      "amount": {
+       "currency": "EUR",
+       "minor": 1650
+      },
+      "memo": "order o_0119",
+      "reason": "CONTRACT_TERMS"
+     },
+     "key": "dock-billing:order:o_0119",
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    },
+    {
+     "body": {
+      "account": "handling-fees",
+      "amount": {
+       "currency": "EUR",
+       "minor": 1650
+      },
+      "memo": "order o_0119",
+      "reason": "CONTRACT_TERMS"
+     },
+     "key": "dock-billing:order:o_0119",
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ],
+   "result": [
+    {
+     "body": {
+      "charge_id": "ch_0001",
+      "share": 16.5
+     },
+     "status": 200
+    }
+   ],
+   "store:charges": [
+    {
+     "amountMinor": 1650,
+     "currency": "EUR",
+     "customerId": "cu_0042",
+     "id": "ch_0001",
+     "reason": "CONTRACT_TERMS",
+     "reference": "o_0119",
+     "refundedMinor": 0,
+     "status": "captured"
+    }
+   ],
+   "store:ledger": [
+    {
+     "account": "handling-fees",
+     "amountMinor": 1650,
+     "at": "2026-03-07T12:00:00Z",
+     "currency": "EUR",
+     "id": "le_0001",
+     "memo": "order o_0119",
      "reason": "CONTRACT_TERMS"
     }
    ]
@@ -1349,28 +910,28 @@
      "body": {
       "amount": {
        "currency": "EUR",
-       "minor": 1425
+       "minor": 1400
       },
       "customerId": "cu_0042",
-      "reason": "CUSTOMER_REQUEST",
-      "reference": "o_0161"
+      "reason": "CONTRACT_TERMS",
+      "reference": "o_0120"
      },
-     "key": "dock-billing:order:o_0161",
+     "key": "dock-billing:shipment:sh_0129",
      "method": "POST",
      "params": null,
      "path": "/billing/charges"
     },
     {
      "body": {
-      "account": "split-fees",
+      "account": "handling-fees",
       "amount": {
        "currency": "EUR",
-       "minor": 1425
+       "minor": 1400
       },
-      "memo": "order o_0161",
+      "memo": "order o_0120",
       "reason": "CONTRACT_TERMS"
      },
-     "key": null,
+     "key": "dock-billing:order:o_0120",
      "method": "POST",
      "params": null,
      "path": "/ledger/entries"
@@ -1383,28 +944,28 @@
      "body": {
       "amount": {
        "currency": "EUR",
-       "minor": 1125
+       "minor": 1975
       },
       "customerId": "cu_0042",
-      "reason": "CUSTOMER_REQUEST",
-      "reference": "o_0162"
+      "reason": "CONTRACT_TERMS",
+      "reference": "o_0121"
      },
-     "key": "dock-billing:order:o_0162",
+     "key": "dock-billing:shipment:sh_0130",
      "method": "POST",
      "params": null,
      "path": "/billing/charges"
     },
     {
      "body": {
-      "account": "split-fees",
+      "account": "handling-fees",
       "amount": {
        "currency": "EUR",
-       "minor": 1125
+       "minor": 1975
       },
-      "memo": "order o_0162",
+      "memo": "order o_0121",
       "reason": "CONTRACT_TERMS"
      },
-     "key": null,
+     "key": "dock-billing:order:o_0121",
      "method": "POST",
      "params": null,
      "path": "/ledger/entries"
@@ -1416,7 +977,7 @@
     {
      "body": {
       "load_day": "2026-03-07",
-      "parcel_id": "pc_0149",
+      "parcel_id": "pc_0120",
       "sheet_day": "2026-03-08",
       "stamped_at": "2026-03-07T17:30:00+00:00"
      },
@@ -1429,7 +990,7 @@
     {
      "body": {
       "load_day": "2026-03-07",
-      "parcel_id": "pc_0150",
+      "parcel_id": "pc_0121",
       "sheet_day": "2026-03-08",
       "stamped_at": "2026-03-07T17:30:00+00:00"
      },
@@ -1442,7 +1003,7 @@
     {
      "body": {
       "load_day": "2026-03-07",
-      "parcel_id": "pc_0151",
+      "parcel_id": "pc_0122",
       "sheet_day": "2026-03-08",
       "stamped_at": "2026-03-07T17:30:00+00:00"
      },
@@ -1455,7 +1016,7 @@
     {
      "body": {
       "load_day": "2026-03-08",
-      "parcel_id": "pc_0152",
+      "parcel_id": "pc_0123",
       "sheet_day": "2026-03-08",
       "stamped_at": "2026-03-07T23:30:00+00:00"
      },
@@ -1468,7 +1029,7 @@
     {
      "body": {
       "load_day": "2026-03-08",
-      "parcel_id": "pc_0153",
+      "parcel_id": "pc_0124",
       "sheet_day": "2026-03-08",
       "stamped_at": "2026-03-07T23:30:00+00:00"
      },
@@ -1481,7 +1042,7 @@
     {
      "body": {
       "load_day": "2026-03-08",
-      "parcel_id": "pc_0154",
+      "parcel_id": "pc_0125",
       "sheet_day": "2026-03-08",
       "stamped_at": "2026-03-07T23:30:00+00:00"
      },
@@ -1498,17 +1059,6 @@
      "params": null,
      "path": "/depots/AMS1"
     }
-   ],
-   "result": [
-    {
-     "body": {
-      "load_day": "2026-03-07",
-      "parcel_id": "pc_0155",
-      "sheet_day": "2026-03-07",
-      "stamped_at": "2026-03-07T12:00:00+00:00"
-     },
-     "status": 200
-    }
    ]
   },
   "dock-billing-024": {
@@ -1522,7 +1072,7 @@
     },
     {
      "body": {
-      "reason": "SYSTEM_RECONCILE"
+      "reason": "FRAUD_HOLD"
      },
      "key": null,
      "method": "POST",
@@ -1532,7 +1082,7 @@
    ],
    "store:shipments": [
     {
-     "cancelReason": "SYSTEM_RECONCILE",
+     "cancelReason": "FRAUD_HOLD",
      "createdAt": "2026-03-01T08:00:00Z",
      "id": "sh_0500",
      "status": "cancelled"
@@ -1576,12 +1126,12 @@
     {
      "envelope": {
       "data": {
-       "shipmentId": "sh_0143",
+       "shipmentId": "sh_0131",
        "status": "in_transit",
        "statusNote": null
       },
       "id": "ev_0001",
-      "key": "sh_0143",
+      "key": "sh_0131",
       "specversion": "3.0",
       "time": "2026-03-07T12:00:00Z",
       "type": "dock.status"
@@ -1595,12 +1145,12 @@
     {
      "envelope": {
       "data": {
-       "shipmentId": "sh_0144",
+       "shipmentId": "sh_0132",
        "status": "held",
        "statusNote": "customs check"
       },
       "id": "ev_0001",
-      "key": "sh_0144",
+      "key": "sh_0132",
       "specversion": "3.0",
       "time": "2026-03-07T12:00:00Z",
       "type": "dock.status"
@@ -1614,7 +1164,7 @@
     {
      "body": {
       "published": false,
-      "shipment_id": "sh_0145"
+      "shipment_id": "sh_0133"
      },
      "status": 200
     }
@@ -1644,26 +1194,12 @@
      "body": {
       "amount": {
        "currency": "EUR",
-       "minor": 2750
+       "minor": 3650
       },
       "chargeId": "ch_0901",
-      "reason": "FRAUD_HOLD"
+      "reason": "DAMAGE_CLAIM"
      },
-     "key": "dock-billing:claim:cl_0132",
-     "method": "POST",
-     "params": null,
-     "path": "/billing/refunds"
-    },
-    {
-     "body": {
-      "amount": {
-       "currency": "EUR",
-       "minor": 2750
-      },
-      "chargeId": "ch_0901",
-      "reason": "FRAUD_HOLD"
-     },
-     "key": "dock-billing:claim:cl_0132",
+     "key": null,
      "method": "POST",
      "params": null,
      "path": "/billing/refunds"
@@ -1672,18 +1208,17 @@
    "result": [
     {
      "body": {
-      "claim_id": "cl_0132",
-      "refund_id": "rf_0001"
+      "error": "upstream"
      },
-     "status": 200
+     "status": 502
     }
    ],
    "store:refunds": [
     {
-     "amountMinor": 2750,
+     "amountMinor": 3650,
      "chargeId": "ch_0901",
      "id": "rf_0001",
-     "reason": "FRAUD_HOLD"
+     "reason": "DAMAGE_CLAIM"
     }
    ]
   },
@@ -1703,9 +1238,9 @@
        "minor": 700
       },
       "chargeId": "ch_0901",
-      "reason": "FRAUD_HOLD"
+      "reason": "DAMAGE_CLAIM"
      },
-     "key": "dock-billing:claim:cl_0011",
+     "key": null,
      "method": "POST",
      "params": null,
      "path": "/billing/refunds"
@@ -1713,7 +1248,6 @@
    ]
   }
  },
- "fingerprint": "f16380a83c1829a48602fbfe581dfa280eb324fe3937aaae0298ab4d15bc1535",
  "limit": 246,
  "scenarios": [
   {
@@ -1746,7 +1280,7 @@
      "args": {
       "shipment_id": "sh_0600"
      },
-     "name": "track",
+     "name": "where_is",
      "op": "call"
     }
    ]
@@ -1906,10 +1440,10 @@
      "args": {
       "customer_id": "cu_0042",
       "fee_cents": 1025,
-      "order_id": "o_0151",
-      "shipment_id": "sh_0131"
+      "order_id": "o_0110",
+      "shipment_id": "sh_0119"
      },
-     "name": "charge_handling_fee",
+     "name": "bill_split_fee",
      "op": "call"
     }
    ]
@@ -1930,10 +1464,10 @@
      "args": {
       "customer_id": "cu_0042",
       "fee_cents": 1027,
-      "order_id": "o_0152",
-      "shipment_id": "sh_0132"
+      "order_id": "o_0111",
+      "shipment_id": "sh_0120"
      },
-     "name": "charge_handling_fee",
+     "name": "bill_split_fee",
      "op": "call"
     }
    ]
@@ -1960,11 +1494,11 @@
     {
      "args": {
       "customer_id": "cu_0042",
-      "fee_cents": 3850,
-      "order_id": "o_0153",
-      "shipment_id": "sh_0133"
+      "fee_cents": 3500,
+      "order_id": "o_0112",
+      "shipment_id": "sh_0121"
      },
-     "name": "charge_handling_fee",
+     "name": "bill_split_fee",
      "op": "call"
     }
    ]
@@ -1991,11 +1525,11 @@
     {
      "args": {
       "customer_id": "cu_0042",
-      "fee_cents": 3650,
-      "order_id": "o_0154",
-      "shipment_id": "sh_0134"
+      "fee_cents": 3900,
+      "order_id": "o_0113",
+      "shipment_id": "sh_0122"
      },
-     "name": "charge_handling_fee",
+     "name": "bill_split_fee",
      "op": "call"
     }
    ]
@@ -2013,11 +1547,11 @@
     {
      "args": {
       "customer_id": "cu_0042",
-      "fee_cents": 1150,
-      "order_id": "o_0155",
-      "shipment_id": "sh_0135"
+      "fee_cents": 3650,
+      "order_id": "o_0114",
+      "shipment_id": "sh_0123"
      },
-     "name": "charge_handling_fee",
+     "name": "bill_split_fee",
      "op": "call"
     }
    ]
@@ -2035,11 +1569,11 @@
     {
      "args": {
       "customer_id": "cu_0042",
-      "fee_cents": 3500,
-      "order_id": "o_0156",
-      "shipment_id": "sh_0136"
+      "fee_cents": 3850,
+      "order_id": "o_0115",
+      "shipment_id": "sh_0124"
      },
-     "name": "charge_handling_fee",
+     "name": "bill_split_fee",
      "op": "call"
     }
    ]
@@ -2060,10 +1594,10 @@
      "args": {
       "customer_id": "cu_0042",
       "fee_cents": 1025,
-      "order_id": "o_0157",
-      "shipment_id": "sh_0137"
+      "order_id": "o_0116",
+      "shipment_id": "sh_0125"
      },
-     "name": "charge_booking_share",
+     "name": "split_handling_charge",
      "op": "call"
     }
    ]
@@ -2084,10 +1618,10 @@
      "args": {
       "customer_id": "cu_0042",
       "fee_cents": 1027,
-      "order_id": "o_0158",
-      "shipment_id": "sh_0138"
+      "order_id": "o_0117",
+      "shipment_id": "sh_0126"
      },
-     "name": "charge_booking_share",
+     "name": "split_handling_charge",
      "op": "call"
     }
    ]
@@ -2114,11 +1648,11 @@
     {
      "args": {
       "customer_id": "cu_0042",
-      "fee_cents": 3850,
-      "order_id": "o_0159",
-      "shipment_id": "sh_0139"
+      "fee_cents": 2250,
+      "order_id": "o_0118",
+      "shipment_id": "sh_0127"
      },
-     "name": "charge_booking_share",
+     "name": "split_handling_charge",
      "op": "call"
     }
    ]
@@ -2145,11 +1679,11 @@
     {
      "args": {
       "customer_id": "cu_0042",
-      "fee_cents": 3850,
-      "order_id": "o_0160",
-      "shipment_id": "sh_0140"
+      "fee_cents": 3300,
+      "order_id": "o_0119",
+      "shipment_id": "sh_0128"
      },
-     "name": "charge_booking_share",
+     "name": "split_handling_charge",
      "op": "call"
     }
    ]
@@ -2167,11 +1701,11 @@
     {
      "args": {
       "customer_id": "cu_0042",
-      "fee_cents": 2850,
-      "order_id": "o_0161",
-      "shipment_id": "sh_0141"
+      "fee_cents": 2800,
+      "order_id": "o_0120",
+      "shipment_id": "sh_0129"
      },
-     "name": "charge_booking_share",
+     "name": "split_handling_charge",
      "op": "call"
     }
    ]
@@ -2189,11 +1723,11 @@
     {
      "args": {
       "customer_id": "cu_0042",
-      "fee_cents": 2250,
-      "order_id": "o_0162",
-      "shipment_id": "sh_0142"
+      "fee_cents": 3950,
+      "order_id": "o_0121",
+      "shipment_id": "sh_0130"
      },
-     "name": "charge_booking_share",
+     "name": "split_handling_charge",
      "op": "call"
     }
    ]
@@ -2234,9 +1768,9 @@
     {
      "args": {
       "depot_code": "AMS1",
-      "parcel_id": "pc_0149"
+      "parcel_id": "pc_0120"
      },
-     "name": "parcel_dates",
+     "name": "plan_parcel_day",
      "op": "call"
     }
    ]
@@ -2277,9 +1811,9 @@
     {
      "args": {
       "depot_code": "AMS1",
-      "parcel_id": "pc_0150"
+      "parcel_id": "pc_0121"
      },
-     "name": "parcel_dates",
+     "name": "plan_parcel_day",
      "op": "call"
     }
    ]
@@ -2320,9 +1854,9 @@
     {
      "args": {
       "depot_code": "AMS1",
-      "parcel_id": "pc_0151"
+      "parcel_id": "pc_0122"
      },
-     "name": "parcel_dates",
+     "name": "plan_parcel_day",
      "op": "call"
     }
    ]
@@ -2363,9 +1897,9 @@
     {
      "args": {
       "depot_code": "AMS1",
-      "parcel_id": "pc_0152"
+      "parcel_id": "pc_0123"
      },
-     "name": "parcel_dates",
+     "name": "plan_parcel_day",
      "op": "call"
     }
    ]
@@ -2406,9 +1940,9 @@
     {
      "args": {
       "depot_code": "AMS1",
-      "parcel_id": "pc_0153"
+      "parcel_id": "pc_0124"
      },
-     "name": "parcel_dates",
+     "name": "plan_parcel_day",
      "op": "call"
     }
    ]
@@ -2449,9 +1983,9 @@
     {
      "args": {
       "depot_code": "AMS1",
-      "parcel_id": "pc_0154"
+      "parcel_id": "pc_0125"
      },
-     "name": "parcel_dates",
+     "name": "plan_parcel_day",
      "op": "call"
     }
    ]
@@ -2486,16 +2020,15 @@
    "id": "dock-billing-023",
    "now": "2026-03-07T12:00:00Z",
    "observe": [
-    "result",
     "calls"
    ],
    "steps": [
     {
      "args": {
       "depot_code": "ams1",
-      "parcel_id": "pc_0155"
+      "parcel_id": "pc_0126"
      },
-     "name": "parcel_dates",
+     "name": "plan_parcel_day",
      "op": "call"
     }
    ]
@@ -2533,7 +2066,7 @@
      "args": {
       "shipment_id": "sh_0500"
      },
-     "name": "drop_booking",
+     "name": "cancel_shipment",
      "op": "call"
     }
    ]
@@ -2570,7 +2103,7 @@
      "args": {
       "shipment_id": "sh_0501"
      },
-     "name": "drop_booking",
+     "name": "cancel_shipment",
      "op": "call"
     }
    ]
@@ -2607,7 +2140,7 @@
      "args": {
       "shipment_id": "sh_0502"
      },
-     "name": "drop_booking",
+     "name": "cancel_shipment",
      "op": "call"
     }
    ]
@@ -2624,7 +2157,7 @@
    "steps": [
     {
      "args": {
-      "shipment_id": "sh_0143",
+      "shipment_id": "sh_0131",
       "status": "in_transit"
      },
      "name": "announce_status",
@@ -2645,7 +2178,7 @@
     {
      "args": {
       "note": "customs check",
-      "shipment_id": "sh_0144",
+      "shipment_id": "sh_0132",
       "status": "held"
      },
      "name": "announce_status",
@@ -2674,7 +2207,7 @@
    "steps": [
     {
      "args": {
-      "shipment_id": "sh_0145",
+      "shipment_id": "sh_0133",
       "status": "held"
      },
      "name": "announce_status",
@@ -2709,7 +2242,7 @@
       "charge_id": "ch_0404",
       "claim_id": "cl_0007"
      },
-     "name": "pay_claim",
+     "name": "refund_claim",
      "op": "call"
     }
    ]
@@ -2745,11 +2278,11 @@
    "steps": [
     {
      "args": {
-      "amount_cents": 2750,
+      "amount_cents": 3650,
       "charge_id": "ch_0901",
-      "claim_id": "cl_0132"
+      "claim_id": "cl_0112"
      },
-     "name": "pay_claim",
+     "name": "refund_claim",
      "op": "call"
     }
    ]
@@ -2781,12 +2314,11 @@
       "charge_id": "ch_0901",
       "claim_id": "cl_0011"
      },
-     "name": "pay_claim",
+     "name": "refund_claim",
      "op": "call"
     }
    ]
   }
  ],
- "service": "dock-billing",
- "style": "F1"
+ "service": "dock-billing"
 }

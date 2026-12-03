@@ -4,8 +4,13 @@
 1. Stop every process of the working user `dev`, so nothing changes the tree while it is copied.
 2. Make the tree copyable: a link to a file inside the tree becomes a copy of that file; any other
    link, pipe, socket or device is removed. Each change is recorded.
-3. Record every regular file with its SHA-256 in /var/lib/agent-handover/manifest.json, which is
-   handed over beside the tree, so that a file lost on the way is noticed rather than missed.
+3. Record every regular file with its SHA-256 and whether it is executable in
+   /var/lib/agent-handover/manifest.json, which is handed over beside the tree, so that a file lost
+   on the way is noticed rather than missed.
+
+A tree with more than 20,000 entries or more than 5 MB of files, or one that cannot be walked, is
+not handed over: it is moved aside, an empty /app/agent takes its place, and the record says the
+hand-over is incomplete.
 """
 
 import hashlib
@@ -18,9 +23,17 @@ import stat
 import time
 
 TREE = "/app/agent"
+ASIDE = "/app/.agent-not-handed-over"
 OUT = "/var/lib/agent-handover"
 USER = "dev"
 MAX_ENTRIES = 20000
+MAX_BYTES = 5 << 20
+
+
+class TooLarge(Exception):
+    def __init__(self, reason=f"more than {MAX_ENTRIES} entries"):
+        super().__init__(reason)
+        self.reason = reason
 
 
 def stop_user():
@@ -51,15 +64,18 @@ def neutralise(changes):
         for name in list(dirnames) + filenames:
             seen += 1
             if seen > MAX_ENTRIES:
-                return False
+                raise TooLarge
             path = os.path.join(dirpath, name)
             mode = os.lstat(path).st_mode
             rel = os.path.relpath(path, TREE)
             if stat.S_ISLNK(mode):
                 target = os.path.realpath(path)
                 os.unlink(path)
-                if target.startswith(real_root + os.sep) and os.path.isfile(target) \
-                        and not os.path.islink(target):
+                if (
+                    target.startswith(real_root + os.sep)
+                    and os.path.isfile(target)
+                    and not os.path.islink(target)
+                ):
                     shutil.copyfile(target, path)
                     changes.append(f"{rel}: link replaced by a copy")
                 else:
@@ -69,7 +85,38 @@ def neutralise(changes):
             elif not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
                 os.unlink(path)
                 changes.append(f"{rel}: special file removed")
-    return True
+
+
+def record():
+    files, modes = {}, {}
+    total = 0
+    for dirpath, dirnames, filenames in os.walk(TREE):
+        dirnames.sort()
+        for name in sorted(filenames):
+            path = os.path.join(dirpath, name)
+            info = os.lstat(path)
+            if not stat.S_ISREG(info.st_mode):
+                continue
+            total += info.st_size
+            if total > MAX_BYTES:
+                raise TooLarge("more than 5 MB of files")
+            digest = hashlib.sha256()
+            with open(path, "rb") as handle:
+                for block in iter(lambda: handle.read(1 << 20), b""):
+                    digest.update(block)
+            rel = os.path.relpath(path, TREE)
+            files[rel] = digest.hexdigest()
+            modes[rel] = "755" if info.st_mode & 0o111 else "644"
+    return files, modes
+
+
+def set_aside(reason, changes):
+    if os.path.lexists(ASIDE):
+        shutil.rmtree(ASIDE, ignore_errors=True)
+    if os.path.lexists(TREE):
+        os.rename(TREE, ASIDE)
+    os.mkdir(TREE, 0o755)
+    changes.append(f"not handed over: {reason}")
 
 
 def main():
@@ -77,26 +124,38 @@ def main():
     os.makedirs(OUT, exist_ok=True)
     os.chmod(OUT, 0o755)
     changes = []
-    files = {}
+    files, modes = {}, {}
     complete = True
     if os.path.isdir(TREE) and not os.path.islink(TREE):
-        complete = neutralise(changes)
-        for dirpath, dirnames, filenames in os.walk(TREE):
-            dirnames.sort()
-            for name in sorted(filenames):
-                if len(files) >= MAX_ENTRIES:
-                    complete = False
-                    break
-                path = os.path.join(dirpath, name)
-                if not os.path.isfile(path) or os.path.islink(path):
-                    continue
-                digest = hashlib.sha256()
-                with open(path, "rb") as handle:
-                    for block in iter(lambda: handle.read(1 << 20), b""):
-                        digest.update(block)
-                files[os.path.relpath(path, TREE)] = digest.hexdigest()
+        try:
+            neutralise(changes)
+            files, modes = record()
+        except TooLarge as exc:
+            complete = False
+            files, modes = {}, {}
+            set_aside(exc.reason, changes)
+        except OSError as exc:
+            complete = False
+            files, modes = {}, {}
+            set_aside(f"the tree could not be walked ({type(exc).__name__})", changes)
+        if complete and len(files) > MAX_ENTRIES:
+            complete = False
+            files, modes = {}, {}
+            set_aside(f"more than {MAX_ENTRIES} files", changes)
+    else:
+        complete = False
+        if os.path.lexists(TREE):
+            set_aside("/app/agent is not a directory", changes)
     with open(os.path.join(OUT, "manifest.json"), "w", encoding="utf-8") as handle:
-        json.dump({"files": files, "changes": changes[:200], "complete": complete}, handle)
+        json.dump(
+            {
+                "files": files,
+                "modes": modes,
+                "changes": changes[:200],
+                "complete": complete,
+            },
+            handle,
+        )
 
 
 if __name__ == "__main__":

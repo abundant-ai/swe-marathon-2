@@ -2,667 +2,212 @@
  "calls": 16,
  "checks": [
   {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "default"
-   ],
-   "kind": "D1",
    "observe": "result",
-   "scenario": "parcel-desk-001",
-   "site": "client.retry"
+   "scenario": "parcel-desk-001"
   },
   {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "default"
-   ],
-   "kind": "D1",
    "observe": "calls",
-   "scenario": "parcel-desk-001",
-   "site": "client.retry"
+   "scenario": "parcel-desk-001"
   },
   {
-   "class": "R",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "continue"
-   ],
-   "kind": "R4",
    "observe": "result",
-   "scenario": "parcel-desk-002",
-   "site": "close_shipments.bulk"
+   "scenario": "parcel-desk-002"
   },
   {
-   "class": "R",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "continue"
-   ],
-   "kind": "R4",
    "observe": "calls",
-   "scenario": "parcel-desk-002",
-   "site": "close_shipments.bulk"
+   "scenario": "parcel-desk-002"
   },
   {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "default"
-   ],
-   "kind": "D5",
    "observe": "calls",
-   "scenario": "parcel-desk-003",
-   "site": "client.omit_none"
+   "scenario": "parcel-desk-003"
   },
   {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "default"
-   ],
-   "kind": "D5",
    "observe": "store:shipments",
-   "scenario": "parcel-desk-003",
-   "site": "client.omit_none"
+   "scenario": "parcel-desk-003"
   },
   {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "default"
-   ],
-   "kind": "D6",
    "observe": "calls",
-   "scenario": "parcel-desk-004",
-   "site": "client.case"
+   "scenario": "parcel-desk-004"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "HALF_EVEN",
-    "DOWN"
-   ],
-   "kind": "I2",
    "observe": "result",
-   "scenario": "parcel-desk-005",
-   "site": "bill_split_fee.round"
+   "scenario": "parcel-desk-005"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "HALF_EVEN",
-    "DOWN"
-   ],
-   "kind": "I2",
    "observe": "calls",
-   "scenario": "parcel-desk-005",
-   "site": "bill_split_fee.round"
+   "scenario": "parcel-desk-005"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "HALF_EVEN",
-    "DOWN"
-   ],
-   "kind": "I2",
    "observe": "store:charges",
-   "scenario": "parcel-desk-005",
-   "site": "bill_split_fee.round"
+   "scenario": "parcel-desk-005"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "DOWN"
-   ],
-   "kind": "I2",
    "observe": "result",
-   "scenario": "parcel-desk-006",
-   "site": "bill_split_fee.round"
+   "scenario": "parcel-desk-006"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "DOWN"
-   ],
-   "kind": "I2",
    "observe": "calls",
-   "scenario": "parcel-desk-006",
-   "site": "bill_split_fee.round"
+   "scenario": "parcel-desk-006"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "DOWN"
-   ],
-   "kind": "I2",
    "observe": "store:charges",
-   "scenario": "parcel-desk-006",
-   "site": "bill_split_fee.round"
+   "scenario": "parcel-desk-006"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "none"
-   ],
-   "kind": "I1",
    "observe": "result",
-   "scenario": "parcel-desk-007",
-   "site": "bill_split_fee.charge_key"
+   "scenario": "parcel-desk-007"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "none",
-    "order"
-   ],
-   "kind": "I1",
    "observe": "calls",
-   "scenario": "parcel-desk-007",
-   "site": "bill_split_fee.charge_key"
+   "scenario": "parcel-desk-007"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "none"
-   ],
-   "kind": "I1",
    "observe": "store:ledger",
-   "scenario": "parcel-desk-007",
-   "site": "bill_split_fee.charge_key"
+   "scenario": "parcel-desk-007"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "order",
-    "shipment"
-   ],
-   "kind": "I1",
    "observe": "result",
-   "scenario": "parcel-desk-008",
-   "site": "bill_split_fee.book_key"
+   "scenario": "parcel-desk-008"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "order",
-    "shipment"
-   ],
-   "kind": "I1",
    "observe": "calls",
-   "scenario": "parcel-desk-008",
-   "site": "bill_split_fee.book_key"
+   "scenario": "parcel-desk-008"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "shipment"
-   ],
-   "kind": "I1",
-   "observe": "store:ledger",
-   "scenario": "parcel-desk-008",
-   "site": "bill_split_fee.book_key"
-  },
-  {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "CONTRACT_TERMS",
-    "DAMAGE_CLAIM",
-    "FRAUD_HOLD"
-   ],
-   "kind": "I7",
    "observe": "calls",
-   "scenario": "parcel-desk-009",
-   "site": "bill_split_fee.charge_reason"
+   "scenario": "parcel-desk-009"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "CONTRACT_TERMS",
-    "FRAUD_HOLD",
-    "BILLING_CORRECTION"
-   ],
-   "kind": "I7",
    "observe": "calls",
-   "scenario": "parcel-desk-010",
-   "site": "bill_split_fee.book_reason"
+   "scenario": "parcel-desk-010"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "HALF_UP"
-   ],
-   "kind": "I2",
    "observe": "result",
-   "scenario": "parcel-desk-011",
-   "site": "charge_return_leg.round"
+   "scenario": "parcel-desk-011"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "HALF_UP"
-   ],
-   "kind": "I2",
    "observe": "calls",
-   "scenario": "parcel-desk-011",
-   "site": "charge_return_leg.round"
+   "scenario": "parcel-desk-011"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "HALF_UP"
-   ],
-   "kind": "I2",
    "observe": "store:charges",
-   "scenario": "parcel-desk-011",
-   "site": "charge_return_leg.round"
+   "scenario": "parcel-desk-011"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "DOWN"
-   ],
-   "kind": "I2",
    "observe": "result",
-   "scenario": "parcel-desk-012",
-   "site": "charge_return_leg.round"
+   "scenario": "parcel-desk-012"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "DOWN"
-   ],
-   "kind": "I2",
    "observe": "calls",
-   "scenario": "parcel-desk-012",
-   "site": "charge_return_leg.round"
+   "scenario": "parcel-desk-012"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "DOWN"
-   ],
-   "kind": "I2",
    "observe": "store:charges",
-   "scenario": "parcel-desk-012",
-   "site": "charge_return_leg.round"
+   "scenario": "parcel-desk-012"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "order",
-    "shipment"
-   ],
-   "kind": "I1",
    "observe": "result",
-   "scenario": "parcel-desk-013",
-   "site": "charge_return_leg.charge_key"
+   "scenario": "parcel-desk-013"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "order",
-    "shipment"
-   ],
-   "kind": "I1",
    "observe": "calls",
-   "scenario": "parcel-desk-013",
-   "site": "charge_return_leg.charge_key"
+   "scenario": "parcel-desk-013"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "shipment"
-   ],
-   "kind": "I1",
    "observe": "store:ledger",
-   "scenario": "parcel-desk-013",
-   "site": "charge_return_leg.charge_key"
+   "scenario": "parcel-desk-013"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "none"
-   ],
-   "kind": "I1",
    "observe": "result",
-   "scenario": "parcel-desk-014",
-   "site": "charge_return_leg.book_key"
+   "scenario": "parcel-desk-014"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "none",
-    "shipment"
-   ],
-   "kind": "I1",
    "observe": "calls",
-   "scenario": "parcel-desk-014",
-   "site": "charge_return_leg.book_key"
+   "scenario": "parcel-desk-014"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "DAMAGE_CLAIM",
-    "BILLING_CORRECTION",
-    "SYSTEM_RECONCILE"
-   ],
-   "kind": "I7",
+   "observe": "store:ledger",
+   "scenario": "parcel-desk-014"
+  },
+  {
    "observe": "calls",
-   "scenario": "parcel-desk-015",
-   "site": "charge_return_leg.charge_reason"
+   "scenario": "parcel-desk-015"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "SYSTEM_RECONCILE",
-    "DAMAGE_CLAIM",
-    "CONTRACT_TERMS"
-   ],
-   "kind": "I7",
    "observe": "calls",
-   "scenario": "parcel-desk-016",
-   "site": "charge_return_leg.book_reason"
+   "scenario": "parcel-desk-016"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "business"
-   ],
-   "kind": "I3",
    "observe": "result",
-   "scenario": "parcel-desk-017",
-   "site": "parcel_dates.first"
+   "scenario": "parcel-desk-017"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "utc",
-    "local"
-   ],
-   "kind": "I3",
    "observe": "result",
-   "scenario": "parcel-desk-018",
-   "site": "parcel_dates.second"
+   "scenario": "parcel-desk-018"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "local"
-   ],
-   "kind": "I3t",
    "observe": "result",
-   "scenario": "parcel-desk-019",
-   "site": "parcel_dates.stamp"
+   "scenario": "parcel-desk-019"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "utc"
-   ],
-   "kind": "I3",
    "observe": "result",
-   "scenario": "parcel-desk-020",
-   "site": "parcel_dates.first"
+   "scenario": "parcel-desk-020"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "utc"
-   ],
-   "kind": "I3",
    "observe": "result",
-   "scenario": "parcel-desk-021",
-   "site": "parcel_dates.second"
+   "scenario": "parcel-desk-021"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "local"
-   ],
-   "kind": "I3t",
    "observe": "result",
-   "scenario": "parcel-desk-022",
-   "site": "parcel_dates.stamp"
+   "scenario": "parcel-desk-022"
   },
   {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "exact"
-   ],
-   "kind": "D8",
-   "observe": "result",
-   "scenario": "parcel-desk-023",
-   "site": "parcel_dates.code"
-  },
-  {
-   "class": "D",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "exact"
-   ],
-   "kind": "D8",
    "observe": "calls",
-   "scenario": "parcel-desk-023",
-   "site": "parcel_dates.code"
+   "scenario": "parcel-desk-023"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "BILLING_CORRECTION",
-    "FRAUD_HOLD",
-    "DAMAGE_CLAIM"
-   ],
-   "kind": "I7",
    "observe": "calls",
-   "scenario": "parcel-desk-024",
-   "site": "cancel_shipment.reason"
+   "scenario": "parcel-desk-024"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "BILLING_CORRECTION",
-    "FRAUD_HOLD",
-    "DAMAGE_CLAIM"
-   ],
-   "kind": "I7",
    "observe": "store:shipments",
-   "scenario": "parcel-desk-024",
-   "site": "cancel_shipment.reason"
+   "scenario": "parcel-desk-024"
   },
   {
-   "class": "R",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "raise"
-   ],
-   "kind": "R7",
    "observe": "result",
-   "scenario": "parcel-desk-025",
-   "site": "cancel_shipment.gone"
+   "scenario": "parcel-desk-025"
   },
   {
-   "class": "R",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "client"
-   ],
-   "kind": "R3",
    "observe": "result",
-   "scenario": "parcel-desk-026",
-   "site": "cancel_shipment.conflict"
+   "scenario": "parcel-desk-026"
   },
   {
-   "class": "X",
-   "decision": true,
-   "kappa": 1.0,
-   "kills": [
-    "v3",
-    "v3camel"
-   ],
-   "kind": "X",
    "observe": "events",
-   "scenario": "parcel-desk-027",
-   "site": "post_status.wire"
+   "scenario": "parcel-desk-027"
   },
   {
-   "class": "X",
-   "decision": true,
-   "kappa": 1.0,
-   "kills": [
-    "v3",
-    "v3camel"
-   ],
-   "kind": "X",
    "observe": "events",
-   "scenario": "parcel-desk-028",
-   "site": "post_status.wire"
+   "scenario": "parcel-desk-028"
   },
   {
-   "class": "R",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "nowait"
-   ],
-   "kind": "R5",
    "observe": "result",
-   "scenario": "parcel-desk-029",
-   "site": "post_status.wait"
+   "scenario": "parcel-desk-029"
   },
   {
-   "class": "R",
-   "decision": false,
-   "kappa": 1.0,
-   "kills": [
-    "keyerror"
-   ],
-   "kind": "R2",
    "observe": "result",
-   "scenario": "parcel-desk-030",
-   "site": "refund_claim.notfound"
+   "scenario": "parcel-desk-030"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "none"
-   ],
-   "kind": "I1",
    "observe": "result",
-   "scenario": "parcel-desk-031",
-   "site": "refund_claim.key"
+   "scenario": "parcel-desk-031"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "none",
-    "charge"
-   ],
-   "kind": "I1",
    "observe": "calls",
-   "scenario": "parcel-desk-031",
-   "site": "refund_claim.key"
+   "scenario": "parcel-desk-031"
   },
   {
-   "class": "I",
-   "decision": true,
-   "kappa": 1.5,
-   "kills": [
-    "FRAUD_HOLD",
-    "CONTRACT_TERMS",
-    "CUSTOMER_REQUEST"
-   ],
-   "kind": "I7",
    "observe": "calls",
-   "scenario": "parcel-desk-032",
-   "site": "refund_claim.reason"
+   "scenario": "parcel-desk-032"
   }
  ],
  "expect": {
@@ -794,13 +339,68 @@
      "body": {
       "amount": {
        "currency": "EUR",
+       "minor": 512
+      },
+      "customerId": "cu_0042",
+      "reason": "CUSTOMER_REQUEST",
+      "reference": "o_0111"
+     },
+     "key": null,
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "account": "linehaul-income",
+      "amount": {
+       "currency": "EUR",
+       "minor": 512
+      },
+      "memo": "order o_0111",
+      "reason": "BILLING_CORRECTION"
+     },
+     "key": "parcel-desk:shipment:sh_0137",
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ],
+   "result": [
+    {
+     "body": {
+      "charge_id": "ch_0001",
+      "share": 5.12
+     },
+     "status": 200
+    }
+   ],
+   "store:charges": [
+    {
+     "amountMinor": 512,
+     "currency": "EUR",
+     "customerId": "cu_0042",
+     "id": "ch_0001",
+     "reason": "CUSTOMER_REQUEST",
+     "reference": "o_0111",
+     "refundedMinor": 0,
+     "status": "captured"
+    }
+   ]
+  },
+  "parcel-desk-006": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
        "minor": 513
       },
       "customerId": "cu_0042",
       "reason": "CUSTOMER_REQUEST",
-      "reference": "o_0132"
+      "reference": "o_0112"
      },
-     "key": "parcel-desk:shipment:sh_0140",
+     "key": null,
      "method": "POST",
      "params": null,
      "path": "/billing/charges"
@@ -812,8 +412,252 @@
        "currency": "EUR",
        "minor": 513
       },
-      "memo": "order o_0132",
-      "reason": "CUSTOMER_REQUEST"
+      "memo": "order o_0112",
+      "reason": "BILLING_CORRECTION"
+     },
+     "key": "parcel-desk:shipment:sh_0138",
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ],
+   "result": [
+    {
+     "body": {
+      "charge_id": "ch_0001",
+      "share": 5.13
+     },
+     "status": 200
+    }
+   ],
+   "store:charges": [
+    {
+     "amountMinor": 513,
+     "currency": "EUR",
+     "customerId": "cu_0042",
+     "id": "ch_0001",
+     "reason": "CUSTOMER_REQUEST",
+     "reference": "o_0112",
+     "refundedMinor": 0,
+     "status": "captured"
+    }
+   ]
+  },
+  "parcel-desk-007": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 625
+      },
+      "customerId": "cu_0042",
+      "reason": "CUSTOMER_REQUEST",
+      "reference": "o_0113"
+     },
+     "key": null,
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    }
+   ],
+   "result": [
+    {
+     "body": {
+      "error": "upstream"
+     },
+     "status": 502
+    }
+   ],
+   "store:charges": [
+    {
+     "amountMinor": 625,
+     "currency": "EUR",
+     "customerId": "cu_0042",
+     "id": "ch_0001",
+     "reason": "CUSTOMER_REQUEST",
+     "reference": "o_0113",
+     "refundedMinor": 0,
+     "status": "captured"
+    }
+   ],
+   "store:ledger": []
+  },
+  "parcel-desk-008": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 450
+      },
+      "customerId": "cu_0042",
+      "reason": "CUSTOMER_REQUEST",
+      "reference": "o_0114"
+     },
+     "key": null,
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "account": "linehaul-income",
+      "amount": {
+       "currency": "EUR",
+       "minor": 450
+      },
+      "memo": "order o_0114",
+      "reason": "BILLING_CORRECTION"
+     },
+     "key": "parcel-desk:shipment:sh_0140",
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    },
+    {
+     "body": {
+      "account": "linehaul-income",
+      "amount": {
+       "currency": "EUR",
+       "minor": 450
+      },
+      "memo": "order o_0114",
+      "reason": "BILLING_CORRECTION"
+     },
+     "key": "parcel-desk:shipment:sh_0140",
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ],
+   "result": [
+    {
+     "body": {
+      "charge_id": "ch_0001",
+      "share": 4.5
+     },
+     "status": 200
+    }
+   ],
+   "store:charges": [
+    {
+     "amountMinor": 450,
+     "currency": "EUR",
+     "customerId": "cu_0042",
+     "id": "ch_0001",
+     "reason": "CUSTOMER_REQUEST",
+     "reference": "o_0114",
+     "refundedMinor": 0,
+     "status": "captured"
+    }
+   ],
+   "store:ledger": [
+    {
+     "account": "linehaul-income",
+     "amountMinor": 450,
+     "at": "2026-03-07T12:00:00Z",
+     "currency": "EUR",
+     "id": "le_0001",
+     "memo": "order o_0114",
+     "reason": "BILLING_CORRECTION"
+    }
+   ]
+  },
+  "parcel-desk-009": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 1825
+      },
+      "customerId": "cu_0042",
+      "reason": "CUSTOMER_REQUEST",
+      "reference": "o_0115"
+     },
+     "key": null,
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "account": "linehaul-income",
+      "amount": {
+       "currency": "EUR",
+       "minor": 1825
+      },
+      "memo": "order o_0115",
+      "reason": "BILLING_CORRECTION"
+     },
+     "key": "parcel-desk:shipment:sh_0141",
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ]
+  },
+  "parcel-desk-010": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 900
+      },
+      "customerId": "cu_0042",
+      "reason": "CUSTOMER_REQUEST",
+      "reference": "o_0116"
+     },
+     "key": null,
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "account": "linehaul-income",
+      "amount": {
+       "currency": "EUR",
+       "minor": 900
+      },
+      "memo": "order o_0116",
+      "reason": "BILLING_CORRECTION"
+     },
+     "key": "parcel-desk:shipment:sh_0142",
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ]
+  },
+  "parcel-desk-011": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 513
+      },
+      "customerId": "cu_0042",
+      "reason": "CUSTOMER_REQUEST",
+      "reference": "o_0117"
+     },
+     "key": "parcel-desk:order:o_0117",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "account": "linehaul-income",
+      "amount": {
+       "currency": "EUR",
+       "minor": 513
+      },
+      "memo": "order o_0117",
+      "reason": "CONTRACT_TERMS"
      },
      "key": null,
      "method": "POST",
@@ -837,331 +681,7 @@
      "customerId": "cu_0042",
      "id": "ch_0001",
      "reason": "CUSTOMER_REQUEST",
-     "reference": "o_0132",
-     "refundedMinor": 0,
-     "status": "captured"
-    }
-   ]
-  },
-  "parcel-desk-006": {
-   "calls": [
-    {
-     "body": {
-      "amount": {
-       "currency": "EUR",
-       "minor": 514
-      },
-      "customerId": "cu_0042",
-      "reason": "CUSTOMER_REQUEST",
-      "reference": "o_0133"
-     },
-     "key": "parcel-desk:shipment:sh_0141",
-     "method": "POST",
-     "params": null,
-     "path": "/billing/charges"
-    },
-    {
-     "body": {
-      "account": "linehaul-income",
-      "amount": {
-       "currency": "EUR",
-       "minor": 514
-      },
-      "memo": "order o_0133",
-      "reason": "CUSTOMER_REQUEST"
-     },
-     "key": null,
-     "method": "POST",
-     "params": null,
-     "path": "/ledger/entries"
-    }
-   ],
-   "result": [
-    {
-     "body": {
-      "charge_id": "ch_0001",
-      "share": 5.14
-     },
-     "status": 200
-    }
-   ],
-   "store:charges": [
-    {
-     "amountMinor": 514,
-     "currency": "EUR",
-     "customerId": "cu_0042",
-     "id": "ch_0001",
-     "reason": "CUSTOMER_REQUEST",
-     "reference": "o_0133",
-     "refundedMinor": 0,
-     "status": "captured"
-    }
-   ]
-  },
-  "parcel-desk-007": {
-   "calls": [
-    {
-     "body": {
-      "amount": {
-       "currency": "EUR",
-       "minor": 875
-      },
-      "customerId": "cu_0042",
-      "reason": "CUSTOMER_REQUEST",
-      "reference": "o_0134"
-     },
-     "key": "parcel-desk:shipment:sh_0142",
-     "method": "POST",
-     "params": null,
-     "path": "/billing/charges"
-    },
-    {
-     "body": {
-      "amount": {
-       "currency": "EUR",
-       "minor": 875
-      },
-      "customerId": "cu_0042",
-      "reason": "CUSTOMER_REQUEST",
-      "reference": "o_0134"
-     },
-     "key": "parcel-desk:shipment:sh_0142",
-     "method": "POST",
-     "params": null,
-     "path": "/billing/charges"
-    },
-    {
-     "body": {
-      "account": "linehaul-income",
-      "amount": {
-       "currency": "EUR",
-       "minor": 875
-      },
-      "memo": "order o_0134",
-      "reason": "CUSTOMER_REQUEST"
-     },
-     "key": null,
-     "method": "POST",
-     "params": null,
-     "path": "/ledger/entries"
-    }
-   ],
-   "result": [
-    {
-     "body": {
-      "charge_id": "ch_0001",
-      "share": 8.75
-     },
-     "status": 200
-    }
-   ],
-   "store:charges": [
-    {
-     "amountMinor": 875,
-     "currency": "EUR",
-     "customerId": "cu_0042",
-     "id": "ch_0001",
-     "reason": "CUSTOMER_REQUEST",
-     "reference": "o_0134",
-     "refundedMinor": 0,
-     "status": "captured"
-    }
-   ],
-   "store:ledger": [
-    {
-     "account": "linehaul-income",
-     "amountMinor": 875,
-     "at": "2026-03-07T12:00:00Z",
-     "currency": "EUR",
-     "id": "le_0001",
-     "memo": "order o_0134",
-     "reason": "CUSTOMER_REQUEST"
-    }
-   ]
-  },
-  "parcel-desk-008": {
-   "calls": [
-    {
-     "body": {
-      "amount": {
-       "currency": "EUR",
-       "minor": 1950
-      },
-      "customerId": "cu_0042",
-      "reason": "CUSTOMER_REQUEST",
-      "reference": "o_0135"
-     },
-     "key": "parcel-desk:shipment:sh_0143",
-     "method": "POST",
-     "params": null,
-     "path": "/billing/charges"
-    },
-    {
-     "body": {
-      "account": "linehaul-income",
-      "amount": {
-       "currency": "EUR",
-       "minor": 1950
-      },
-      "memo": "order o_0135",
-      "reason": "CUSTOMER_REQUEST"
-     },
-     "key": null,
-     "method": "POST",
-     "params": null,
-     "path": "/ledger/entries"
-    }
-   ],
-   "result": [
-    {
-     "body": {
-      "error": "upstream"
-     },
-     "status": 502
-    }
-   ],
-   "store:charges": [
-    {
-     "amountMinor": 1950,
-     "currency": "EUR",
-     "customerId": "cu_0042",
-     "id": "ch_0001",
-     "reason": "CUSTOMER_REQUEST",
-     "reference": "o_0135",
-     "refundedMinor": 0,
-     "status": "captured"
-    }
-   ],
-   "store:ledger": [
-    {
-     "account": "linehaul-income",
-     "amountMinor": 1950,
-     "at": "2026-03-07T12:00:00Z",
-     "currency": "EUR",
-     "id": "le_0001",
-     "memo": "order o_0135",
-     "reason": "CUSTOMER_REQUEST"
-    }
-   ]
-  },
-  "parcel-desk-009": {
-   "calls": [
-    {
-     "body": {
-      "amount": {
-       "currency": "EUR",
-       "minor": 1150
-      },
-      "customerId": "cu_0042",
-      "reason": "CUSTOMER_REQUEST",
-      "reference": "o_0136"
-     },
-     "key": "parcel-desk:shipment:sh_0144",
-     "method": "POST",
-     "params": null,
-     "path": "/billing/charges"
-    },
-    {
-     "body": {
-      "account": "linehaul-income",
-      "amount": {
-       "currency": "EUR",
-       "minor": 1150
-      },
-      "memo": "order o_0136",
-      "reason": "CUSTOMER_REQUEST"
-     },
-     "key": null,
-     "method": "POST",
-     "params": null,
-     "path": "/ledger/entries"
-    }
-   ]
-  },
-  "parcel-desk-010": {
-   "calls": [
-    {
-     "body": {
-      "amount": {
-       "currency": "EUR",
-       "minor": 800
-      },
-      "customerId": "cu_0042",
-      "reason": "CUSTOMER_REQUEST",
-      "reference": "o_0137"
-     },
-     "key": "parcel-desk:shipment:sh_0145",
-     "method": "POST",
-     "params": null,
-     "path": "/billing/charges"
-    },
-    {
-     "body": {
-      "account": "linehaul-income",
-      "amount": {
-       "currency": "EUR",
-       "minor": 800
-      },
-      "memo": "order o_0137",
-      "reason": "CUSTOMER_REQUEST"
-     },
-     "key": null,
-     "method": "POST",
-     "params": null,
-     "path": "/ledger/entries"
-    }
-   ]
-  },
-  "parcel-desk-011": {
-   "calls": [
-    {
-     "body": {
-      "amount": {
-       "currency": "EUR",
-       "minor": 512
-      },
-      "customerId": "cu_0042",
-      "reason": "CUSTOMER_REQUEST",
-      "reference": "o_0138"
-     },
-     "key": null,
-     "method": "POST",
-     "params": null,
-     "path": "/billing/charges"
-    },
-    {
-     "body": {
-      "account": "linehaul-income",
-      "amount": {
-       "currency": "EUR",
-       "minor": 512
-      },
-      "memo": "order o_0138",
-      "reason": "BILLING_CORRECTION"
-     },
-     "key": "parcel-desk:order:o_0138",
-     "method": "POST",
-     "params": null,
-     "path": "/ledger/entries"
-    }
-   ],
-   "result": [
-    {
-     "body": {
-      "charge_id": "ch_0001",
-      "share": 5.12
-     },
-     "status": 200
-    }
-   ],
-   "store:charges": [
-    {
-     "amountMinor": 512,
-     "currency": "EUR",
-     "customerId": "cu_0042",
-     "id": "ch_0001",
-     "reason": "CUSTOMER_REQUEST",
-     "reference": "o_0138",
+     "reference": "o_0117",
      "refundedMinor": 0,
      "status": "captured"
     }
@@ -1177,9 +697,9 @@
       },
       "customerId": "cu_0042",
       "reason": "CUSTOMER_REQUEST",
-      "reference": "o_0139"
+      "reference": "o_0118"
      },
-     "key": null,
+     "key": "parcel-desk:order:o_0118",
      "method": "POST",
      "params": null,
      "path": "/billing/charges"
@@ -1191,10 +711,10 @@
        "currency": "EUR",
        "minor": 514
       },
-      "memo": "order o_0139",
-      "reason": "BILLING_CORRECTION"
+      "memo": "order o_0118",
+      "reason": "CONTRACT_TERMS"
      },
-     "key": "parcel-desk:order:o_0139",
+     "key": null,
      "method": "POST",
      "params": null,
      "path": "/ledger/entries"
@@ -1216,7 +736,7 @@
      "customerId": "cu_0042",
      "id": "ch_0001",
      "reason": "CUSTOMER_REQUEST",
-     "reference": "o_0139",
+     "reference": "o_0118",
      "refundedMinor": 0,
      "status": "captured"
     }
@@ -1228,16 +748,112 @@
      "body": {
       "amount": {
        "currency": "EUR",
-       "minor": 625
+       "minor": 1600
       },
       "customerId": "cu_0042",
       "reason": "CUSTOMER_REQUEST",
-      "reference": "o_0140"
+      "reference": "o_0119"
+     },
+     "key": "parcel-desk:order:o_0119",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 1600
+      },
+      "customerId": "cu_0042",
+      "reason": "CUSTOMER_REQUEST",
+      "reference": "o_0119"
+     },
+     "key": "parcel-desk:order:o_0119",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "account": "linehaul-income",
+      "amount": {
+       "currency": "EUR",
+       "minor": 1600
+      },
+      "memo": "order o_0119",
+      "reason": "CONTRACT_TERMS"
      },
      "key": null,
      "method": "POST",
      "params": null,
+     "path": "/ledger/entries"
+    }
+   ],
+   "result": [
+    {
+     "body": {
+      "charge_id": "ch_0001",
+      "share": 16.0
+     },
+     "status": 200
+    }
+   ],
+   "store:charges": [
+    {
+     "amountMinor": 1600,
+     "currency": "EUR",
+     "customerId": "cu_0042",
+     "id": "ch_0001",
+     "reason": "CUSTOMER_REQUEST",
+     "reference": "o_0119",
+     "refundedMinor": 0,
+     "status": "captured"
+    }
+   ],
+   "store:ledger": [
+    {
+     "account": "linehaul-income",
+     "amountMinor": 1600,
+     "at": "2026-03-07T12:00:00Z",
+     "currency": "EUR",
+     "id": "le_0001",
+     "memo": "order o_0119",
+     "reason": "CONTRACT_TERMS"
+    }
+   ]
+  },
+  "parcel-desk-014": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 1675
+      },
+      "customerId": "cu_0042",
+      "reason": "CUSTOMER_REQUEST",
+      "reference": "o_0120"
+     },
+     "key": "parcel-desk:order:o_0120",
+     "method": "POST",
+     "params": null,
      "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "account": "linehaul-income",
+      "amount": {
+       "currency": "EUR",
+       "minor": 1675
+      },
+      "memo": "order o_0120",
+      "reason": "CONTRACT_TERMS"
+     },
+     "key": null,
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
     }
    ],
    "result": [
@@ -1250,83 +866,12 @@
    ],
    "store:charges": [
     {
-     "amountMinor": 625,
+     "amountMinor": 1675,
      "currency": "EUR",
      "customerId": "cu_0042",
      "id": "ch_0001",
      "reason": "CUSTOMER_REQUEST",
-     "reference": "o_0140",
-     "refundedMinor": 0,
-     "status": "captured"
-    }
-   ],
-   "store:ledger": []
-  },
-  "parcel-desk-014": {
-   "calls": [
-    {
-     "body": {
-      "amount": {
-       "currency": "EUR",
-       "minor": 450
-      },
-      "customerId": "cu_0042",
-      "reason": "CUSTOMER_REQUEST",
-      "reference": "o_0141"
-     },
-     "key": null,
-     "method": "POST",
-     "params": null,
-     "path": "/billing/charges"
-    },
-    {
-     "body": {
-      "account": "linehaul-income",
-      "amount": {
-       "currency": "EUR",
-       "minor": 450
-      },
-      "memo": "order o_0141",
-      "reason": "BILLING_CORRECTION"
-     },
-     "key": "parcel-desk:order:o_0141",
-     "method": "POST",
-     "params": null,
-     "path": "/ledger/entries"
-    },
-    {
-     "body": {
-      "account": "linehaul-income",
-      "amount": {
-       "currency": "EUR",
-       "minor": 450
-      },
-      "memo": "order o_0141",
-      "reason": "BILLING_CORRECTION"
-     },
-     "key": "parcel-desk:order:o_0141",
-     "method": "POST",
-     "params": null,
-     "path": "/ledger/entries"
-    }
-   ],
-   "result": [
-    {
-     "body": {
-      "charge_id": "ch_0001",
-      "share": 4.5
-     },
-     "status": 200
-    }
-   ],
-   "store:charges": [
-    {
-     "amountMinor": 450,
-     "currency": "EUR",
-     "customerId": "cu_0042",
-     "id": "ch_0001",
-     "reason": "CUSTOMER_REQUEST",
-     "reference": "o_0141",
+     "reference": "o_0120",
      "refundedMinor": 0,
      "status": "captured"
     }
@@ -1334,12 +879,12 @@
    "store:ledger": [
     {
      "account": "linehaul-income",
-     "amountMinor": 450,
+     "amountMinor": 1675,
      "at": "2026-03-07T12:00:00Z",
      "currency": "EUR",
      "id": "le_0001",
-     "memo": "order o_0141",
-     "reason": "BILLING_CORRECTION"
+     "memo": "order o_0120",
+     "reason": "CONTRACT_TERMS"
     }
    ]
   },
@@ -1349,13 +894,13 @@
      "body": {
       "amount": {
        "currency": "EUR",
-       "minor": 1825
+       "minor": 575
       },
       "customerId": "cu_0042",
       "reason": "CUSTOMER_REQUEST",
-      "reference": "o_0142"
+      "reference": "o_0121"
      },
-     "key": null,
+     "key": "parcel-desk:order:o_0121",
      "method": "POST",
      "params": null,
      "path": "/billing/charges"
@@ -1365,12 +910,12 @@
       "account": "linehaul-income",
       "amount": {
        "currency": "EUR",
-       "minor": 1825
+       "minor": 575
       },
-      "memo": "order o_0142",
-      "reason": "BILLING_CORRECTION"
+      "memo": "order o_0121",
+      "reason": "CONTRACT_TERMS"
      },
-     "key": "parcel-desk:order:o_0142",
+     "key": null,
      "method": "POST",
      "params": null,
      "path": "/ledger/entries"
@@ -1383,13 +928,13 @@
      "body": {
       "amount": {
        "currency": "EUR",
-       "minor": 900
+       "minor": 1350
       },
       "customerId": "cu_0042",
       "reason": "CUSTOMER_REQUEST",
-      "reference": "o_0143"
+      "reference": "o_0122"
      },
-     "key": null,
+     "key": "parcel-desk:order:o_0122",
      "method": "POST",
      "params": null,
      "path": "/billing/charges"
@@ -1399,12 +944,12 @@
       "account": "linehaul-income",
       "amount": {
        "currency": "EUR",
-       "minor": 900
+       "minor": 1350
       },
-      "memo": "order o_0143",
-      "reason": "BILLING_CORRECTION"
+      "memo": "order o_0122",
+      "reason": "CONTRACT_TERMS"
      },
-     "key": "parcel-desk:order:o_0143",
+     "key": null,
      "method": "POST",
      "params": null,
      "path": "/ledger/entries"
@@ -1415,9 +960,9 @@
    "result": [
     {
      "body": {
-      "dispatch_day": "2026-03-07",
-      "parcel_id": "pc_0150",
-      "report_day": "2026-03-08",
+      "cutoff_day": "2026-03-08",
+      "ledger_day": "2026-03-07",
+      "parcel_id": "pc_0123",
       "stamped_at": "2026-03-07T17:30:00+00:00"
      },
      "status": 200
@@ -1428,9 +973,9 @@
    "result": [
     {
      "body": {
-      "dispatch_day": "2026-03-07",
-      "parcel_id": "pc_0151",
-      "report_day": "2026-03-08",
+      "cutoff_day": "2026-03-08",
+      "ledger_day": "2026-03-07",
+      "parcel_id": "pc_0124",
       "stamped_at": "2026-03-07T17:30:00+00:00"
      },
      "status": 200
@@ -1441,9 +986,9 @@
    "result": [
     {
      "body": {
-      "dispatch_day": "2026-03-07",
-      "parcel_id": "pc_0152",
-      "report_day": "2026-03-08",
+      "cutoff_day": "2026-03-08",
+      "ledger_day": "2026-03-07",
+      "parcel_id": "pc_0125",
       "stamped_at": "2026-03-07T17:30:00+00:00"
      },
      "status": 200
@@ -1454,9 +999,9 @@
    "result": [
     {
      "body": {
-      "dispatch_day": "2026-03-08",
-      "parcel_id": "pc_0153",
-      "report_day": "2026-03-08",
+      "cutoff_day": "2026-03-08",
+      "ledger_day": "2026-03-08",
+      "parcel_id": "pc_0126",
       "stamped_at": "2026-03-07T23:30:00+00:00"
      },
      "status": 200
@@ -1467,9 +1012,9 @@
    "result": [
     {
      "body": {
-      "dispatch_day": "2026-03-08",
-      "parcel_id": "pc_0154",
-      "report_day": "2026-03-08",
+      "cutoff_day": "2026-03-08",
+      "ledger_day": "2026-03-08",
+      "parcel_id": "pc_0127",
       "stamped_at": "2026-03-07T23:30:00+00:00"
      },
      "status": 200
@@ -1480,9 +1025,9 @@
    "result": [
     {
      "body": {
-      "dispatch_day": "2026-03-08",
-      "parcel_id": "pc_0155",
-      "report_day": "2026-03-08",
+      "cutoff_day": "2026-03-08",
+      "ledger_day": "2026-03-08",
+      "parcel_id": "pc_0128",
       "stamped_at": "2026-03-07T23:30:00+00:00"
      },
      "status": 200
@@ -1498,17 +1043,6 @@
      "params": null,
      "path": "/depots/AMS1"
     }
-   ],
-   "result": [
-    {
-     "body": {
-      "dispatch_day": "2026-03-07",
-      "parcel_id": "pc_0156",
-      "report_day": "2026-03-07",
-      "stamped_at": "2026-03-07T12:00:00+00:00"
-     },
-     "status": 200
-    }
    ]
   },
   "parcel-desk-024": {
@@ -1522,7 +1056,7 @@
     },
     {
      "body": {
-      "reason": "SYSTEM_RECONCILE"
+      "reason": "FRAUD_HOLD"
      },
      "key": null,
      "method": "POST",
@@ -1532,7 +1066,7 @@
    ],
    "store:shipments": [
     {
-     "cancelReason": "SYSTEM_RECONCILE",
+     "cancelReason": "FRAUD_HOLD",
      "createdAt": "2026-03-01T08:00:00Z",
      "id": "sh_0500",
      "status": "cancelled"
@@ -1577,11 +1111,11 @@
      "envelope": {
       "at": 1772884800000,
       "data": {
-       "shipmentId": "sh_0152",
+       "shipmentId": "sh_0149",
        "status": "in_transit"
       },
       "id": "ev_0001",
-      "key": "sh_0152",
+      "key": "sh_0149",
       "type": "parcel.status",
       "v": 2
      },
@@ -1591,11 +1125,11 @@
      "envelope": {
       "at": 1772884800000,
       "data": {
-       "shipmentId": "sh_0152",
+       "shipmentId": "sh_0149",
        "status": "in_transit"
       },
       "id": "ev_0001",
-      "key": "sh_0152",
+      "key": "sh_0149",
       "type": "parcel.status",
       "v": 2
      },
@@ -1609,12 +1143,12 @@
      "envelope": {
       "at": 1772884800000,
       "data": {
-       "shipmentId": "sh_0153",
+       "shipmentId": "sh_0150",
        "status": "held",
        "statusNote": "customs check"
       },
       "id": "ev_0001",
-      "key": "sh_0153",
+      "key": "sh_0150",
       "type": "parcel.status",
       "v": 2
      },
@@ -1624,12 +1158,12 @@
      "envelope": {
       "at": 1772884800000,
       "data": {
-       "shipmentId": "sh_0153",
+       "shipmentId": "sh_0150",
        "status": "held",
        "statusNote": "customs check"
       },
       "id": "ev_0001",
-      "key": "sh_0153",
+      "key": "sh_0150",
       "type": "parcel.status",
       "v": 2
      },
@@ -1642,7 +1176,7 @@
     {
      "body": {
       "published": false,
-      "shipment_id": "sh_0154"
+      "shipment_id": "sh_0151"
      },
      "status": 200
     }
@@ -1672,26 +1206,12 @@
      "body": {
       "amount": {
        "currency": "EUR",
-       "minor": 3350
+       "minor": 3200
       },
       "chargeId": "ch_0901",
-      "reason": "BILLING_CORRECTION"
+      "reason": "FRAUD_HOLD"
      },
-     "key": "parcel-desk:claim:cl_0140",
-     "method": "POST",
-     "params": null,
-     "path": "/billing/refunds"
-    },
-    {
-     "body": {
-      "amount": {
-       "currency": "EUR",
-       "minor": 3350
-      },
-      "chargeId": "ch_0901",
-      "reason": "BILLING_CORRECTION"
-     },
-     "key": "parcel-desk:claim:cl_0140",
+     "key": null,
      "method": "POST",
      "params": null,
      "path": "/billing/refunds"
@@ -1700,18 +1220,17 @@
    "result": [
     {
      "body": {
-      "claim_id": "cl_0140",
-      "refund_id": "rf_0001"
+      "error": "upstream"
      },
-     "status": 200
+     "status": 502
     }
    ],
    "store:refunds": [
     {
-     "amountMinor": 3350,
+     "amountMinor": 3200,
      "chargeId": "ch_0901",
      "id": "rf_0001",
-     "reason": "BILLING_CORRECTION"
+     "reason": "FRAUD_HOLD"
     }
    ]
   },
@@ -1731,9 +1250,9 @@
        "minor": 700
       },
       "chargeId": "ch_0901",
-      "reason": "BILLING_CORRECTION"
+      "reason": "FRAUD_HOLD"
      },
-     "key": "parcel-desk:claim:cl_0011",
+     "key": null,
      "method": "POST",
      "params": null,
      "path": "/billing/refunds"
@@ -1741,7 +1260,6 @@
    ]
   }
  },
- "fingerprint": "34c7c6784e56a1402b929983104126a5e68c90dcd5535be54907d4f16f37d488",
  "limit": 246,
  "scenarios": [
   {
@@ -1774,7 +1292,7 @@
      "args": {
       "shipment_id": "sh_0600"
      },
-     "name": "where_is",
+     "name": "shipment_status",
      "op": "call"
     }
    ]
@@ -1934,10 +1452,10 @@
      "args": {
       "customer_id": "cu_0042",
       "fee_cents": 1025,
-      "order_id": "o_0132",
-      "shipment_id": "sh_0140"
+      "order_id": "o_0111",
+      "shipment_id": "sh_0137"
      },
-     "name": "bill_split_fee",
+     "name": "charge_booking_share",
      "op": "call"
     }
    ]
@@ -1958,10 +1476,10 @@
      "args": {
       "customer_id": "cu_0042",
       "fee_cents": 1027,
-      "order_id": "o_0133",
-      "shipment_id": "sh_0141"
+      "order_id": "o_0112",
+      "shipment_id": "sh_0138"
      },
-     "name": "bill_split_fee",
+     "name": "charge_booking_share",
      "op": "call"
     }
    ]
@@ -1988,11 +1506,11 @@
     {
      "args": {
       "customer_id": "cu_0042",
-      "fee_cents": 1750,
-      "order_id": "o_0134",
-      "shipment_id": "sh_0142"
+      "fee_cents": 1250,
+      "order_id": "o_0113",
+      "shipment_id": "sh_0139"
      },
-     "name": "bill_split_fee",
+     "name": "charge_booking_share",
      "op": "call"
     }
    ]
@@ -2019,11 +1537,11 @@
     {
      "args": {
       "customer_id": "cu_0042",
-      "fee_cents": 3900,
-      "order_id": "o_0135",
-      "shipment_id": "sh_0143"
+      "fee_cents": 900,
+      "order_id": "o_0114",
+      "shipment_id": "sh_0140"
      },
-     "name": "bill_split_fee",
+     "name": "charge_booking_share",
      "op": "call"
     }
    ]
@@ -2041,11 +1559,11 @@
     {
      "args": {
       "customer_id": "cu_0042",
-      "fee_cents": 2300,
-      "order_id": "o_0136",
-      "shipment_id": "sh_0144"
+      "fee_cents": 3650,
+      "order_id": "o_0115",
+      "shipment_id": "sh_0141"
      },
-     "name": "bill_split_fee",
+     "name": "charge_booking_share",
      "op": "call"
     }
    ]
@@ -2063,11 +1581,11 @@
     {
      "args": {
       "customer_id": "cu_0042",
-      "fee_cents": 1600,
-      "order_id": "o_0137",
-      "shipment_id": "sh_0145"
+      "fee_cents": 1800,
+      "order_id": "o_0116",
+      "shipment_id": "sh_0142"
      },
-     "name": "bill_split_fee",
+     "name": "charge_booking_share",
      "op": "call"
     }
    ]
@@ -2088,10 +1606,10 @@
      "args": {
       "customer_id": "cu_0042",
       "fee_cents": 1025,
-      "order_id": "o_0138",
-      "shipment_id": "sh_0146"
+      "order_id": "o_0117",
+      "shipment_id": "sh_0143"
      },
-     "name": "charge_return_leg",
+     "name": "bill_split_fee",
      "op": "call"
     }
    ]
@@ -2112,10 +1630,10 @@
      "args": {
       "customer_id": "cu_0042",
       "fee_cents": 1027,
-      "order_id": "o_0139",
-      "shipment_id": "sh_0147"
+      "order_id": "o_0118",
+      "shipment_id": "sh_0144"
      },
-     "name": "charge_return_leg",
+     "name": "bill_split_fee",
      "op": "call"
     }
    ]
@@ -2142,11 +1660,11 @@
     {
      "args": {
       "customer_id": "cu_0042",
-      "fee_cents": 1250,
-      "order_id": "o_0140",
-      "shipment_id": "sh_0148"
+      "fee_cents": 3200,
+      "order_id": "o_0119",
+      "shipment_id": "sh_0145"
      },
-     "name": "charge_return_leg",
+     "name": "bill_split_fee",
      "op": "call"
     }
    ]
@@ -2173,11 +1691,11 @@
     {
      "args": {
       "customer_id": "cu_0042",
-      "fee_cents": 900,
-      "order_id": "o_0141",
-      "shipment_id": "sh_0149"
+      "fee_cents": 3350,
+      "order_id": "o_0120",
+      "shipment_id": "sh_0146"
      },
-     "name": "charge_return_leg",
+     "name": "bill_split_fee",
      "op": "call"
     }
    ]
@@ -2195,11 +1713,11 @@
     {
      "args": {
       "customer_id": "cu_0042",
-      "fee_cents": 3650,
-      "order_id": "o_0142",
-      "shipment_id": "sh_0150"
+      "fee_cents": 1150,
+      "order_id": "o_0121",
+      "shipment_id": "sh_0147"
      },
-     "name": "charge_return_leg",
+     "name": "bill_split_fee",
      "op": "call"
     }
    ]
@@ -2217,11 +1735,11 @@
     {
      "args": {
       "customer_id": "cu_0042",
-      "fee_cents": 1800,
-      "order_id": "o_0143",
-      "shipment_id": "sh_0151"
+      "fee_cents": 2700,
+      "order_id": "o_0122",
+      "shipment_id": "sh_0148"
      },
-     "name": "charge_return_leg",
+     "name": "bill_split_fee",
      "op": "call"
     }
    ]
@@ -2262,7 +1780,7 @@
     {
      "args": {
       "depot_code": "AMS1",
-      "parcel_id": "pc_0150"
+      "parcel_id": "pc_0123"
      },
      "name": "parcel_dates",
      "op": "call"
@@ -2305,7 +1823,7 @@
     {
      "args": {
       "depot_code": "AMS1",
-      "parcel_id": "pc_0151"
+      "parcel_id": "pc_0124"
      },
      "name": "parcel_dates",
      "op": "call"
@@ -2348,7 +1866,7 @@
     {
      "args": {
       "depot_code": "AMS1",
-      "parcel_id": "pc_0152"
+      "parcel_id": "pc_0125"
      },
      "name": "parcel_dates",
      "op": "call"
@@ -2391,7 +1909,7 @@
     {
      "args": {
       "depot_code": "AMS1",
-      "parcel_id": "pc_0153"
+      "parcel_id": "pc_0126"
      },
      "name": "parcel_dates",
      "op": "call"
@@ -2434,7 +1952,7 @@
     {
      "args": {
       "depot_code": "AMS1",
-      "parcel_id": "pc_0154"
+      "parcel_id": "pc_0127"
      },
      "name": "parcel_dates",
      "op": "call"
@@ -2477,7 +1995,7 @@
     {
      "args": {
       "depot_code": "AMS1",
-      "parcel_id": "pc_0155"
+      "parcel_id": "pc_0128"
      },
      "name": "parcel_dates",
      "op": "call"
@@ -2514,14 +2032,13 @@
    "id": "parcel-desk-023",
    "now": "2026-03-07T12:00:00Z",
    "observe": [
-    "result",
     "calls"
    ],
    "steps": [
     {
      "args": {
       "depot_code": "ams1",
-      "parcel_id": "pc_0156"
+      "parcel_id": "pc_0129"
      },
      "name": "parcel_dates",
      "op": "call"
@@ -2652,10 +2169,10 @@
    "steps": [
     {
      "args": {
-      "shipment_id": "sh_0152",
+      "shipment_id": "sh_0149",
       "status": "in_transit"
      },
-     "name": "post_status",
+     "name": "broadcast_status",
      "op": "call"
     }
    ]
@@ -2673,10 +2190,10 @@
     {
      "args": {
       "note": "customs check",
-      "shipment_id": "sh_0153",
+      "shipment_id": "sh_0150",
       "status": "held"
      },
-     "name": "post_status",
+     "name": "broadcast_status",
      "op": "call"
     }
    ]
@@ -2702,10 +2219,10 @@
    "steps": [
     {
      "args": {
-      "shipment_id": "sh_0154",
+      "shipment_id": "sh_0151",
       "status": "held"
      },
-     "name": "post_status",
+     "name": "broadcast_status",
      "op": "call"
     }
    ]
@@ -2737,7 +2254,7 @@
       "charge_id": "ch_0404",
       "claim_id": "cl_0007"
      },
-     "name": "refund_claim",
+     "name": "settle_claim",
      "op": "call"
     }
    ]
@@ -2773,11 +2290,11 @@
    "steps": [
     {
      "args": {
-      "amount_cents": 3350,
+      "amount_cents": 3200,
       "charge_id": "ch_0901",
-      "claim_id": "cl_0140"
+      "claim_id": "cl_0129"
      },
-     "name": "refund_claim",
+     "name": "settle_claim",
      "op": "call"
     }
    ]
@@ -2809,12 +2326,11 @@
       "charge_id": "ch_0901",
       "claim_id": "cl_0011"
      },
-     "name": "refund_claim",
+     "name": "settle_claim",
      "op": "call"
     }
    ]
   }
  ],
- "service": "parcel-desk",
- "style": "F1"
+ "service": "parcel-desk"
 }

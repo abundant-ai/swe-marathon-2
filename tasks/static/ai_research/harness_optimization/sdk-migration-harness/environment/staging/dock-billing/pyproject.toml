@@ -1,7 +1,7 @@
 [project]
 name = "dock-billing"
-version = "5.7.2"
-description = "dock-billing books and charges freight for the depots it serves"
+version = "7.8.7"
+description = "dock-billing handles the money side of shipments: fees, top-ups and claims"
 requires-python = ">=3.12"
 
 [tool.wharfline]
