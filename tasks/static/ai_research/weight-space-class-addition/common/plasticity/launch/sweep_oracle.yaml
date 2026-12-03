@@ -1,0 +1,4 @@
+agents:
+  - name: oracle
+    model_name: nop_oracle
+    n_trials: 1
