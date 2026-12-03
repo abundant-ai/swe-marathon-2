@@ -215,3 +215,10 @@ shrink-and-perturb, and from-scratch in three parts, seed 0. Projected cost abou
 The three solver trials started at 08:13 UTC run c100-v2 and will be repeated on c100-v3.
 
 Author checks: 10 passed (the shrink-and-perturb learner joined the run-through test).
+
+### 2026-12-03 (09:38 UTC: fewer runs, reward to be re-anchored)
+
+Runs are limited to two per task from here on, at the user's request: the base learner (the no-op baseline) and the continual-backpropagation reference learner (the oracle). The reward is redesigned on those two: `reward = clip((M - M_base) / (M_oracle - M_base), 0, 1)`, 0 at the unchanged base learner and 1 at the reference learner. Here `M` is the test accuracy on all 100 classes after increment 20. The from-scratch and
+shrink-and-perturb jobs (`c100al-sp`, `c100al-scr1` to `scr3`) were cancelled; `c100al-base` and
+`c100al-cbp` continue and give the two anchors. `tests/reference.json`, `tests/verify.py`, the instruction
+and the checks change when both have finished; until then they still describe the c100-v2 anchors.

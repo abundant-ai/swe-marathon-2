@@ -11,17 +11,20 @@ from pathlib import Path
 
 TASK = Path(__file__).resolve().parents[2]
 name, seeds, segments, steps, timeout = sys.argv[1:6]
-labels = sys.argv[6].split(",") if len(sys.argv) > 6 else ["base", "ns", "l2", "cbp"]
+labels = sys.argv[6].split(",") if len(sys.argv) > 6 else ["base", "cbp"]
 out = TASK / "experiment" / "dist" / name
 if out.exists():
     shutil.rmtree(out)
 for d in ("environment", "tests", "solution"):
     (out / d).mkdir(parents=True)
 (out / "environment" / "Dockerfile").write_text(
-    "FROM python:3.12-slim-bookworm\n"
-    "ENV PIP_NO_CACHE_DIR=1 PYTHONDONTWRITEBYTECODE=1\n"
-    "RUN pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu\n"
-    'RUN pip install numpy==2.2.6 "gymnasium[mujoco]==1.0.0"\n'
+    "FROM python:3.8-slim-bookworm\n"
+    "ENV PIP_NO_CACHE_DIR=1 PYTHONDONTWRITEBYTECODE=1 DEBIAN_FRONTEND=noninteractive\n"
+    "RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev libosmesa6-dev"
+    " libgl1-mesa-dev libglew-dev patchelf && rm -rf /var/lib/apt/lists/*\n"
+    "RUN pip install torch==2.1.0 --index-url https://download.pytorch.org/whl/cpu\n"
+    "RUN pip install setuptools==44.0.0 numpy==1.24.1 gym==0.23.1 free-mujoco-py==2.1.6\n"
+    'RUN python -W ignore -c "import mujoco_py, gym; gym.make(\'Ant-v3\').reset()"\n'
     "RUN install -d -m 1777 /app/out\nWORKDIR /app\n"
 )
 (out / "tests" / "Dockerfile").write_text(

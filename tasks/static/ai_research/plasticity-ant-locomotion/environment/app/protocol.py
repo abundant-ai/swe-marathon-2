@@ -3,12 +3,11 @@
 The setting is the slippery-ant experiment of Dohare et al., "Loss of plasticity in deep continual learning"
 (Nature 2024), following the authors' code (github.com/shibhansh/loss-of-plasticity, lop/rl).
 
-One run is a single stream of experience from the MuJoCo Ant (episodes of at most 1,000 steps). An
-observation has 111 numbers: 27 joint positions and velocities, then 84 contact-force entries that are
-always zero, as they are in the `Ant-v3` environment the experiment used. The stream is cut into segments
-of 2,000,000 steps. At the start of every segment the friction of the floor changes to the next value of
-the run's friction sequence (the sequences are the authors', log-uniform on [0.02, 2]) and the ant is put
-back at its start position. The policy and the value network are never reset by the protocol.
+One run is a single stream of experience from the MuJoCo Ant, on the software the experiment used
+(Python 3.8, gym 0.23.1 `Ant-v3`, MuJoCo 2.1 through free-mujoco-py 2.1.6): 111 observations, 8 actions,
+episodes of at most 1,000 steps. The stream is cut into segments of 2,000,000 steps. At the start of every
+segment the friction between the ant and the floor changes to the next value of the run's friction sequence (the sequences
+are the authors', log-uniform on [0.02, 2]) and the ant is put back at its start position. The policy and the value network are never reset by the protocol.
 
 The protocol acts and the learner learns. Actions are drawn from a diagonal Gaussian whose mean is the
 output of the policy network and whose log standard deviation is the parameter `log_std`. Every ROLLOUT
@@ -23,15 +22,18 @@ the episodes that ended in it). A learner that needs anything else to survive a 
 usage: python protocol.py LEARNER.py SEED OUT_DIR [--segments N] [--steps N] [--segment K]
 """
 
+from __future__ import annotations
+
 import argparse
 import importlib.util
 import json
 import math
+import tempfile
 import time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
-import gymnasium as gym
-import mujoco
+import gym
 import numpy as np
 import torch
 
@@ -39,7 +41,7 @@ SEGMENTS = 10
 STEPS_PER_SEGMENT = 2_000_000
 ROLLOUT = 2048
 HIDDEN = 256
-SENSED, OBSERVATIONS, ACTIONS = 27, 111, 8
+OBSERVATIONS, ACTIONS = 111, 8
 FRICTIONS = Path(__file__).resolve().parent / "frictions.npy"
 
 
@@ -80,24 +82,23 @@ def frictions(seed: int, segments: int = SEGMENTS) -> np.ndarray:
 
 
 def make_env(friction: float) -> gym.Env:
-    """The ant on a floor with the given sliding friction.
+    """`Ant-v3` with the given sliding friction, set as in the paper's `SlipperyAnt-v3`.
 
-    MuJoCo uses the larger friction of two touching bodies unless one has priority. The floor is given
-    priority, so its friction is the friction of every contact with it.
+    The friction is written into the model file's default geom, so the floor and every part of the ant
+    carry it.
     """
-    env = gym.make("Ant-v4")
-    model = env.unwrapped.model
-    floor = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "floor")
-    model.geom_friction[floor, 0] = friction
-    model.geom_priority[floor] = 1
-    return env
+    from gym.envs.mujoco import ant_v3
 
-
-def observe(sensed: np.ndarray) -> np.ndarray:
-    """The 111-number observation: the 27 sensed numbers followed by 84 zeros."""
-    obs = np.zeros(OBSERVATIONS, np.float32)
-    obs[:SENSED] = sensed
-    return obs
+    tree = ET.parse(Path(ant_v3.__file__).parent / "assets" / "ant.xml")
+    default_geom = tree.getroot()[3][1]
+    if default_geom.tag != "geom" or "friction" not in default_geom.attrib:
+        raise RuntimeError("unexpected ant.xml layout")
+    default_geom.attrib["friction"] = f"{friction} 0.5 0.5"
+    xml = Path(tempfile.mkdtemp()) / "slippery_ant.xml"
+    tree.write(xml)
+    return gym.wrappers.TimeLimit(
+        ant_v3.AntEnv(xml_file=str(xml)), max_episode_steps=1000
+    )
 
 
 def log_prob(
@@ -146,7 +147,8 @@ def run_segment(
     env = make_env(friction)
     learner = load_learner(learner_path)(agent, str(state_dir))
     learner.start_segment(segment, steps)
-    obs = observe(env.reset(seed=seed * 1000 + segment)[0])
+    env.seed(seed * 1000 + segment)
+    obs = env.reset().astype(np.float32)
     buf = {
         "obs": np.zeros((ROLLOUT, OBSERVATIONS), np.float32),
         "action": np.zeros((ROLLOUT, ACTIONS), np.float32),
@@ -163,8 +165,10 @@ def run_segment(
             action = mean + agent.log_std.exp() * torch.randn(ACTIONS)
             logp = log_prob(mean, agent.log_std, action)
         act = action.numpy()
-        nxt, reward, terminated, truncated, _ = env.step(act)
-        nxt = observe(nxt)
+        nxt, reward, done, info = env.step(act)
+        nxt = nxt.astype(np.float32)
+        truncated = bool(info.get("TimeLimit.truncated", False))
+        terminated = done and not truncated
         buf["obs"][n], buf["action"][n], buf["log_prob"][n] = obs, act, float(logp)
         buf["reward"][n], buf["next_obs"][n] = reward, nxt
         buf["terminated"][n], buf["done"][n] = (
@@ -177,7 +181,7 @@ def run_segment(
         if terminated or truncated:
             returns.append(ep_return)
             ep_return = 0.0
-            obs = observe(env.reset()[0])
+            obs = env.reset().astype(np.float32)
         if n == ROLLOUT:
             learner.update({k: torch.from_numpy(v.copy()) for k, v in buf.items()})
             n = 0

@@ -16,6 +16,8 @@ Three changes to the base learner, after Dohare et al., "Loss of plasticity in d
 The Adam state, utilities, ages and the random generator are kept in `state_dir` between segments.
 """
 
+from __future__ import annotations
+
 import math
 from pathlib import Path
 

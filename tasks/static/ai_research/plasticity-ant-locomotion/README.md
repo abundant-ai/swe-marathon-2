@@ -11,7 +11,7 @@ friction schedule are fixed.
 
 | | |
 | --- | --- |
-| Environment | MuJoCo Ant (`Ant-v4` in gymnasium 1.0.0, padded to the 111 observations of `Ant-v3`; 8 actions, episodes of at most 1,000 steps) |
+| Environment | MuJoCo Ant (`Ant-v3` in gym 0.23.1 on MuJoCo 2.1, the release's versions; 111 observations, 8 actions, episodes of at most 1,000 steps) |
 | Non-stationarity | sliding friction of all geoms redrawn log-uniformly from [0.02, 2] at the start of every segment |
 | Run | 10 segments of 2,000,000 steps, as in the release's `cfg/sant` files; frictions from the release's `cfg/frictions` |
 | Networks | policy and value: two ReLU layers of 256 units each, weights uniform in +-sqrt(3 / fan_in); a free log standard deviation |
@@ -128,3 +128,20 @@ friction at the first episode end after the mark); each segment is its own proce
 The earlier runs (`ant-lop2-a`, `ant-lop2-b`) were cancelled. Resubmitted as `ant-al-a` (seeds 0, 1) and
 `ant-al-b` (seeds 2, 3): base, tuned Adam, L2 and continual backpropagation, 20 million steps each, about
 5 to 6 hours on 8 CPUs. Experiment: https://www.oddish.app/experiments/0e9bbd95
+
+### 2026-12-03 (09:38 UTC: official software stack; fewer runs)
+
+The user asked for the official implementation to be followed, including the MuJoCo version. The protocol
+now runs on the release's pinned stack: Python 3.8, gym 0.23.1 (`Ant-v3`), free-mujoco-py 2.1.6 (MuJoCo
+2.1.0), torch 2.1.0, numpy 1.24.1, setuptools 44.0.0. The 111 observations come from `Ant-v3` itself and
+the zero padding is gone.
+
+Correction to the 09:10 entry. The release does not set the friction of the floor only: `root[3][1]` of
+gym's `ant.xml` is the default geom, so the value goes to every geom, the floor and the ant alike.
+Checked on the official stack: a value of 0.02 gives contact friction 0.02. `make_env` now edits the
+model file the same way, and the floor-priority workaround is removed. The earlier concern does not apply.
+
+Runs are limited to two per task from here on, at the user's request: the base learner (the no-op baseline) and the continual-backpropagation reference learner (the oracle). The reward is redesigned on those two: `reward = clip((M - M_base) / (M_oracle - M_base), 0, 1)`, 0 at the unchanged base learner and 1 at the reference learner. Here `M` will be the mean episode return late in the run; the exact window is set when the runs
+are in. `ant-al-a` and `ant-al-b` (four learners, old stack) were cancelled. Running now: `ant-off-a`
+(base and continual backpropagation, seeds 0 to 3, 10 segments of 2,000,000 steps) and a short probe of
+the image build (`ant-off-probe`). Experiment: https://www.oddish.app/experiments/642a08ba

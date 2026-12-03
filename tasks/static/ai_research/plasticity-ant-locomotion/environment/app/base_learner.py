@@ -11,6 +11,8 @@ start of every segment, so nothing kept on `self` survives a segment; write what
 in `end_segment` and read it back in `__init__`. The base learner keeps its Adam state this way.
 """
 
+from __future__ import annotations
+
 from pathlib import Path
 
 import torch

@@ -105,3 +105,12 @@ release runs backpropagation for 2,000 tasks and the other methods for 5,000; th
 
 The data probe finished: a build can reach the Hugging Face copy named above. The licence question is
 unchanged and nothing will be built with the images until the task owner decides.
+
+### 2026-12-03 (09:38 UTC: official data; fewer runs)
+
+The user decided that the data question follows the official implementation: the task uses the authors'
+archive (the Google Drive file named in `lop/imagenet/README.md`, `data/classes/<class>.npy`). A probe on
+Oddish (`cin-drive-probe`, https://www.oddish.app/experiments/649584ff) downloads it in the agent phase and reports the file layout, array shape, type
+and value range, which also settles the open question about input scaling.
+
+Runs are limited to two per task from here on, at the user's request: the base learner (the no-op baseline) and the continual-backpropagation reference learner (the oracle). The reward is redesigned on those two: `reward = clip((M - M_base) / (M_oracle - M_base), 0, 1)`, 0 at the unchanged base learner and 1 at the reference learner. Here `M` will be the mean test accuracy over the last tasks of the run.

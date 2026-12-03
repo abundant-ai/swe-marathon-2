@@ -85,3 +85,9 @@ The 100-unit runs (`pmnist-lop-a`) are left to finish as a small-network data po
 100-unit configuration for backpropagation (`cfg/bp/small_net.json`). A three-task probe at the aligned
 size is on an A100 (`pmnist-al-probe`) to measure the time per task before the 800-task runs are
 submitted. Experiment: https://www.oddish.app/experiments/82e88266
+
+### 2026-12-03 (09:38 UTC: fewer runs)
+
+Runs are limited to two per task from here on, at the user's request: the base learner (the no-op baseline) and the continual-backpropagation reference learner (the oracle). The reward is redesigned on those two: `reward = clip((M - M_base) / (M_oracle - M_base), 0, 1)`, 0 at the unchanged base learner and 1 at the reference learner. Here `M` will be the mean online accuracy over the last tasks of the run; the window is set when
+the runs are in. The 100-unit runs (`pmnist-lop-a`) were cancelled. The three-task probe at the official
+size is still running.
