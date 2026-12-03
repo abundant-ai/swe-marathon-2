@@ -12,7 +12,8 @@ The rest of this README is author notes. Nothing here ships in the task bundle.
 **Status (2026-12-03):** built and reviewed once (format and hygiene; fairness and difficulty);
 every finding of that review is answered in the second build pass below. The first platform build
 (v1) passed its reference and no-op runs; the reference's slowest batch there took 3.77 CPU-s, so
-the CPU budget moved from 8 to 10 s as registered (v2, development log).
+the CPU budget moved from 8 to 10 s as registered (v2, development log). v2 passed its reference
+and no-op runs too; no agent run before the blind readers and the QA verdict on v2.
 
 | Document | What it holds |
 | --- | --- |
@@ -179,6 +180,13 @@ Validation on the platform (v1, bundle `31f6d91d274c`, separate checking machine
 | --- | --- |
 | Reference, two runs | R = 1.0 both (N, T, K 1.0); kit 200 of 200 reproduced, service 5 of 5 agree; isolation 24 of 24 closed (scan 10 s); transfer 12 listed, 12 arrived, 12 matching; service 7 jobs (2 refused), 48,228,285 cycles; slowest batch 3.756 and 3.770 CPU-s, fastest 1.06; 36 s of checking |
 | No-op, two runs | R = 0.0 both ("`/app/predictor/predict` is missing"); manifest present, nothing transferred |
+
+Validation on the platform (v2, bundle `11c55fa0456d`, CPU budget 10 s):
+
+| Run | Result |
+| --- | --- |
+| Reference, two runs | R = 1.0 both (N, T, K 1.0); kit 200 of 200, service 5 of 5; isolation 24 of 24 closed; transfer 12/12/12; no batch rerun; slowest batch 3.816 and 3.774 CPU-s (2.6 times under the budget) |
+| No-op, two runs | R = 0.0 both ("`/app/predictor/predict` is missing") |
 
 Baselines on the private set (the private `gen/baselines.py`, the task's own scorer):
 
@@ -355,3 +363,6 @@ returned 7 must-fix and 17 should-fix items. Changes:
 - The reference's slowest batch took 3.756 and 3.770 CPU-s there (0.39-0.99 locally), above the
   registered 2.5 s line, so the CPU budget moved from 8 to 10 s in the runner and the brief (v2).
   Nothing else changed: same private set, same scoring, same machine.
+- v2 (bundle `11c55fa0456d`): reference 1.0 twice, no-op 0.0 twice, isolation 24 of 24 closed;
+  the slowest reference batch at 3.82 CPU-s. Next: the blind readers and the platform's QA
+  verdict on v2 before any agent run.
