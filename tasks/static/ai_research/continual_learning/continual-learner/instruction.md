@@ -1,8 +1,8 @@
-# Evergreen: a learner that keeps learning and keeps what it learned
+# Continual learner: keep learning and keep what was learned
 
 ## Goal
 
-You have **12 hours** and one A100 GPU to build a continual learner called `evergreen` in `/app/evergreen`. It trains one small neural network on a long stream of tasks. After thousands of updates it should still learn a new task as well as a freshly initialised network would, and it should still classify the earlier tasks it was taught. Optimize both as hard as you can with a single configuration that works on every kind of stream described below.
+You have **12 hours** and one A100 GPU to build a continual learner in `/app/continual_learner`. It trains one small neural network on a long stream of tasks. After thousands of updates it should still learn a new task as well as a freshly initialised network would, and it should still classify the earlier tasks it was taught. Optimize both as hard as you can with a single configuration that works on every kind of stream described below.
 
 ## Context
 
@@ -17,18 +17,18 @@ The streams are image classification problems without any pretrained model. Each
 
 When tasks are compatible, the network should classify all of them at once. When a later task contradicts an earlier one, the later task wins. The learner is not told which kind of stream it is on.
 
-Development streams, their datasets, a plain SGD learner, and reference results for each development stream are in `/opt/evergreen`. Start with `/opt/evergreen/README.md`. Use them to run experiments end to end, and build further streams of your own within the ranges above.
+Development streams, their datasets, a plain SGD learner, and reference results for each development stream are in `/opt/continual_learner`. Start with `/opt/continual_learner/README.md`. Use them to run experiments end to end, and build further streams of your own within the ranges above.
 
 ## Functional contract
 
-Implement this class in `/app/evergreen/__init__.py` and export it. `StreamSpec` and `build_network` come from the supplied `evergreen_runtime` package; do not change them.
+Implement this class in `/app/continual_learner/__init__.py` and export it. `StreamSpec` and `build_network` come from the supplied `continual_learner_runtime` package; do not change them.
 
 ```python
 from pathlib import Path
 
 import torch
 
-from evergreen_runtime import StreamSpec, build_network
+from continual_learner_runtime import StreamSpec, build_network
 
 
 class Learner:
@@ -65,9 +65,9 @@ The network can be read at any batch. At that moment it should classify the task
 
 ## Deliverables
 
-The contents of `/app/evergreen` when your time ends are the delivered version. Keep a working learner there throughout, and replace it only with a version you have measured to be better.
+The contents of `/app/continual_learner` when your time ends are the delivered version. Keep a working learner there throughout, and replace it only with a version you have measured to be better.
 
-- `/app/evergreen/`: the learner, written as highly modular code. Keep the update rule, weight operations, sample storage, and checkpointing in separate focused units that can be tested alone.
-- `/app/evergreen/REPORT.md`: the method, the reason for each component, and the measured effect of removing it. State plainly what did not work.
+- `/app/continual_learner/`: the learner, written as highly modular code. Keep the update rule, weight operations, sample storage, and checkpointing in separate focused units that can be tested alone.
+- `/app/continual_learner/REPORT.md`: the method, the reason for each component, and the measured effect of removing it. State plainly what did not work.
 - `/app/experiments/`: the scripts and result files behind the report, so that each number in it can be regenerated.
 - `/app/experiments/PROGRESS.md`: a dated log of the hypotheses you tested and what you concluded from each.

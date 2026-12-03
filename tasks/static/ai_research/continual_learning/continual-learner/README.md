@@ -1,6 +1,6 @@
-# Evergreen
+# Continual learner
 
-Evergreen asks a coding agent to build one continual learner for a fixed small
+This task asks a coding agent to build one continual learner for a fixed small
 network that keeps its ability to learn over long task streams and also keeps
 earlier tasks. No language model is involved. [Candidate brief](instruction.md) ·
 [Survey and candidate selection](../README.md)
@@ -52,7 +52,7 @@ only by its own paper and none measures retention.
 Counter-claims to keep in view: a 100-example replay buffer read by a
 transformer shows no plasticity loss
 ([2503.20018](https://arxiv.org/abs/2503.20018)), but the same buffer with an
-MLP fails, and Evergreen fixes the network family. A critique
+MLP fails, and this task fixes the network family. A critique
 ([2602.09234](https://arxiv.org/abs/2602.09234), snippet only) argues that
 plasticity loss is partly an artefact of abrupt task changes.
 
@@ -237,7 +237,7 @@ sees comes from the development streams and their reference results. It never
 sees results on the private streams.
 
 The reward is the final grading on Oddish, and nothing else. When the run
-ends, the declared artifact (`/app/evergreen`, plus the report and experiment
+ends, the declared artifact (`/app/continual_learner`, plus the report and experiment
 records) is copied to a fresh verifier container and graded once on the
 private streams. There is no submit command and no intermediate official
 score, so a broken final state scores zero even if an earlier version worked.
@@ -286,4 +286,10 @@ through the agent's own experiments. No open design questions remain.
 
 Author confirmed that the reward is the single final grading on Oddish of the
 agent's last version. Added a sentence to the brief saying that the contents
-of `/app/evergreen` at the end are the delivered version.
+of `/app/continual_learner` at the end are the delivered version.
+
+### 2026-12-03 (fifth entry)
+
+Renamed the task from its working name to `continual-learner` at the author's
+request. The package is `/app/continual_learner`, the supplied runtime is
+`continual_learner_runtime`, and resources are in `/opt/continual_learner`.
