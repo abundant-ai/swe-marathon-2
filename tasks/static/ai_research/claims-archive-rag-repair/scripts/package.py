@@ -1,6 +1,6 @@
 """Package the task as the flat single-step bundle that is uploaded, and print its content hash and size.
 
-Usage: python3 -I scripts/package.py [--output DIR] [--measure]
+Usage: python3 -I scripts/package.py [--output DIR] [--measure [--solve FILE]]
 
 The bundle holds only what the runner and the two images read: task.toml, instruction.md, environment/ (the
 Dockerfile, the locked package lists, the model fetcher, the service source, the operations hooks, the tickets and
@@ -14,7 +14,9 @@ generator must be the checking machine's without gen/novel/ (next quarter's layo
 today's seed and the generator's package lock must be identical; nothing under environment/ may hold next
 quarter's seed, the counting code or gen/novel/; and tests/private/anchors/ must hold either the scale's end points
 or the measurement marker (MEASURE), not both and not neither. Otherwise packaging is refused. --measure must be
-given to package a measurement build.
+given to package a measurement build. --solve, for a measurement build only, puts FILE in the bundle as
+solution/solve.sh, for a staged service that installs differently from the reference (it counts in the content
+hash).
 
 The content hash is the SHA-256 of the sorted JSON map of every file's own SHA-256; the bundle goes to
 OUTPUT/<first 12 hex digits>/<task slug>/, so packaging twice from the same tree gives the same directory.
@@ -167,7 +169,10 @@ def main() -> int:
     )
     ap.add_argument("--output", type=Path, default=TASK_ROOT / "experiment" / "bundle")
     ap.add_argument("--measure", action="store_true")
+    ap.add_argument("--solve", type=Path)
     a = ap.parse_args()
+    if a.solve is not None and not a.measure:
+        raise SystemExit("refused: --solve is for a measurement build only")
     sys.path.insert(0, str(TASK_ROOT / "scripts"))
     import shipped_manifest
 
@@ -180,6 +185,10 @@ def main() -> int:
     files = collect()
     check_copies(files)
     mode = build_mode(a.measure)
+    if a.solve is not None:
+        if not a.solve.is_file() or a.solve.is_symlink():
+            raise SystemExit(f"refused: {a.solve} is not a regular file")
+        files["solution/solve.sh"] = a.solve.resolve()
     h, total = digest(files)
     if total > LIMIT:
         by_top: dict[str, int] = {}

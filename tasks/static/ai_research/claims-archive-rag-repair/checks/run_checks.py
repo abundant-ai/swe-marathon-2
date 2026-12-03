@@ -429,6 +429,16 @@ class Images(unittest.TestCase):
         )
         self.assertIn("[[agent.setup_complete]]", toml)
 
+    def test_the_explanations_claim_the_reference_reading_only_with_end_points(self):
+        """How well the reference reads is a fact of the installed end points; without them the text says nothing
+        about it."""
+        anchored = bool(
+            sorted((ROOT / "tests" / "private" / "anchors").glob("anchors_*.json"))
+        )
+        toml = (ROOT / "task.toml").read_text()
+        if not anchored:
+            self.assertNotRegex(toml, r"nine-tenths|\b0\.90?\b|\b90 ?%|ninety")
+
 
 FAMILY = {
     "S1": "table cell",
