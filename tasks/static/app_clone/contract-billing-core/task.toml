@@ -1,0 +1,62 @@
+schema_version = "1.4"
+artifacts = ["/app/server"]
+
+[task]
+name = "abundant/swe-m2_software-engineering_contract-billing-core"
+description = "Rebuild a usage-billing core behind its documented HTTP API: enterprise contracts with rate cards, append-only rate timelines, ramped phases, rulers with month-end anchors, proration, metered aggregation and tiered pricing, minimum true-ups, invoice grouping, taxes, payment terms, overdue flags, termination credit notes, idempotent ingestion, crash durability and signed webhooks, exact to the minor unit."
+authors = [{ name = "Neel Harsola", email = "work.neelharsola@gmail.com" }]
+
+[metadata]
+reward_type = "continuous"
+difficulty = "hard"
+category = "app_clone"
+domain = "software-engineering"
+field = "financial software"
+subfield = "usage-based billing"
+tags = ["usage-billing", "contracts", "rate-cards", "invoicing", "http-api", "exact-arithmetic", "webhooks", "python"]
+expert_time_estimate_hours = 56
+difficulty_explanation = "Every invoice depends on everything before it: the ruler and its anchor decide the cycles, phases count cycles and can restart the ruler with a new interval, rates split cycles into segments, tiers restart in each segment, proration uses a binary64 day ratio, minimums add true-ups, late events drop out, fees group into invoices by instant, customer, currency, term and purchase order, numbering follows a stated order, taxes round once per code, and terminations credit unused prepaid days. One slip early in a contract's life changes every later invoice of that customer. Refusals come from three ordered validation stages with exact codes on near-miss requests. The service must also keep acknowledged writes through hard kills, refuse duplicate events and racing creates, and send signed webhooks in order."
+solution_explanation = "A standard-library Python service keeps the state of each organisation in memory, journals every accepted write to disk with fsync before answering, and takes snapshots for fast restarts. Billing is computed when the clock reaches each due instant: per card, cycles are generated from the ruler and phases, split at rate changes, priced with exact decimal arithmetic and rounded half to even; invoices, credit notes and overdue flags follow in the stated order. Requests are checked in the three stated stages. A delivery thread per organisation signs and posts webhooks in order."
+verification_explanation = "The submitted service is started as an unprivileged user in a separate machine and must answer its health route within 120 seconds. Private organisation timelines, recorded from the reference, are replayed on one clock: about 140 customers over 18 months with long event streams, rate changes, phases, terminations and payments. Checkpoint reads (invoice pages, contracts, current usage) and every final invoice and credit note are compared exactly, invoices scored by header, totals, fee list and taxes, weighted by their fee count; near-miss writes must return the exact status, code and fields. Family weights within this part: cycles 0.18, rates and phases 0.24, metered 0.20, invoice assembly 0.16, near-miss writes 0.22. Integrity scenarios then race duplicate events, simultaneous creates and a clock move against event batches, kill the service after acknowledged writes, and check webhook deliveries, signatures, order and timing. Reward = 0.70 x timelines + 0.30 x integrity."
+open_internet_justification = "No phase of the task has network access: the set-up, the work and the check have none. Only the two image builds fetch their pinned inputs: the Python base image by digest and two Debian packages."
+
+[agent]
+timeout_sec = 34560
+network_mode = "no-network"
+user = "dev"
+
+[[agent.setup_begin]]
+command = "/usr/local/sbin/session-setup"
+timeout_sec = 180
+
+[[agent.setup_complete]]
+command = "/usr/local/sbin/session-setup"
+timeout_sec = 180
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 1800
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 7200
+user = "root"
+
+[[verifier.collect]]
+command = "/usr/local/sbin/fsmaint-sweep"
+user = "root"
+timeout_sec = 600
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 1800
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0

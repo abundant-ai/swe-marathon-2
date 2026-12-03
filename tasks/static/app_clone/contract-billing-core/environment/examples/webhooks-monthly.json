@@ -1,0 +1,487 @@
+{
+ "name": "webhooks-monthly",
+ "description": "Deliveries for a contract that starts on creation, is billed, paid late and then marked paid.",
+ "start": "2027-03-01T00:00:00.000Z",
+ "webhooks": true,
+ "steps": [
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/taxes",
+    "body": {
+     "tax": {
+      "code": "vat",
+      "name": "VAT",
+      "rate": "20"
+     }
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "tax": {
+      "code": "vat",
+      "name": "VAT",
+      "rate": "20",
+      "created_at": "2027-03-01T00:00:00.000Z"
+     }
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/billable_metrics",
+    "body": {
+     "billable_metric": {
+      "code": "calls",
+      "name": "Calls",
+      "aggregation_type": "count"
+     }
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "billable_metric": {
+      "code": "calls",
+      "name": "Calls",
+      "aggregation_type": "count",
+      "field_name": null,
+      "created_at": "2027-03-01T00:00:00.000Z"
+     }
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/customers",
+    "body": {
+     "customer": {
+      "external_id": "hooked",
+      "name": "Hooked",
+      "tax_codes": [
+       "vat"
+      ]
+     }
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "customer": {
+      "external_id": "hooked",
+      "name": "Hooked",
+      "tax_codes": [
+       "vat"
+      ],
+      "created_at": "2027-03-01T00:00:00.000Z"
+     }
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/contracts",
+    "body": {
+     "contract": {
+      "external_id": "hooked-1",
+      "external_customer_id": "hooked",
+      "currency": "EUR",
+      "start_date": "2027-03-01",
+      "payment_term": {
+       "type": "net",
+       "days": 10
+      },
+      "rate_cards": [
+       {
+        "code": "seat",
+        "kind": "fixed",
+        "timing": "arrears",
+        "interval": {
+         "unit": "month",
+         "count": 1
+        },
+        "units": "3",
+        "rates": [
+         {
+          "effective_from": "2027-03-01",
+          "model": "fixed",
+          "properties": {
+           "amount": "15"
+          }
+         }
+        ]
+       }
+      ]
+     }
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "contract": {
+      "external_id": "hooked-1",
+      "external_customer_id": "hooked",
+      "currency": "EUR",
+      "status": "active",
+      "start_date": "2027-03-01",
+      "end_date": null,
+      "billing_anchor_date": null,
+      "consolidate_invoices": true,
+      "payment_term": {
+       "type": "net",
+       "days": 10
+      },
+      "tax_codes": [],
+      "activated_at": "2027-03-01T00:00:00.000Z",
+      "terminated_at": null,
+      "canceled_at": null,
+      "terminating_at": null,
+      "created_at": "2027-03-01T00:00:00.000Z",
+      "rate_cards": [
+       {
+        "code": "seat",
+        "name": null,
+        "kind": "fixed",
+        "billable_metric_code": null,
+        "timing": "arrears",
+        "prorated": false,
+        "units": "3",
+        "interval": {
+         "unit": "month",
+         "count": 1
+        },
+        "effective_from": "2027-03-01",
+        "effective_to": null,
+        "minimum_amount": null,
+        "tax_codes": [],
+        "purchase_order": null,
+        "rates": [
+         {
+          "effective_from": "2027-03-01",
+          "model": "fixed",
+          "properties": {
+           "amount": "15"
+          },
+          "created_at": "2027-03-01T00:00:00.000Z"
+         }
+        ],
+        "phases": []
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "clock": "2027-04-01T00:00:00.000Z",
+   "response": {
+    "status": 200,
+    "body": {
+     "now": "2027-04-01T00:00:00.000Z"
+    }
+   }
+  },
+  {
+   "clock": "2027-04-12T00:00:00.000Z",
+   "response": {
+    "status": 200,
+    "body": {
+     "now": "2027-04-12T00:00:00.000Z"
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "PUT",
+    "path": "/api/v2/invoices/{invoice_id:INV-000001}",
+    "body": {
+     "invoice": {
+      "payment_status": "succeeded"
+     }
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "invoice": {
+      "number": "INV-000001",
+      "external_customer_id": "hooked",
+      "currency": "EUR",
+      "issuing_date": "2027-04-01",
+      "due_date": "2027-04-11",
+      "payment_term": {
+       "type": "net",
+       "days": 10
+      },
+      "purchase_order": null,
+      "external_contract_ids": [
+       "hooked-1"
+      ],
+      "payment_status": "succeeded",
+      "payment_overdue": false,
+      "fees_amount_cents": 4500,
+      "taxes_amount_cents": 900,
+      "total_amount_cents": 5400,
+      "credit_notes_amount_cents": 0,
+      "applied_taxes": [
+       {
+        "tax_code": "vat",
+        "tax_name": "VAT",
+        "tax_rate": "20",
+        "base_amount_cents": 4500,
+        "amount_cents": 900
+       }
+      ],
+      "created_at": "2027-04-01T00:00:00.000Z",
+      "fees": [
+       {
+        "external_contract_id": "hooked-1",
+        "rate_card_code": "seat",
+        "kind": "fixed",
+        "from_datetime": "2027-03-01T00:00:00.000Z",
+        "to_datetime": "2027-04-01T00:00:00.000Z",
+        "units": "3",
+        "precise_amount": "45.000000",
+        "amount_cents": 4500,
+        "taxes_amount_cents": 900,
+        "tax_codes": [
+         "vat"
+        ],
+        "in_advance": false
+       }
+      ]
+     }
+    }
+   }
+  }
+ ],
+ "deliveries": [
+  {
+   "after_step": 3,
+   "body": {
+    "webhook_type": "contract.activated",
+    "object_type": "contract",
+    "contract": {
+     "external_id": "hooked-1",
+     "external_customer_id": "hooked",
+     "currency": "EUR",
+     "status": "active",
+     "start_date": "2027-03-01",
+     "end_date": null,
+     "billing_anchor_date": null,
+     "consolidate_invoices": true,
+     "payment_term": {
+      "type": "net",
+      "days": 10
+     },
+     "tax_codes": [],
+     "activated_at": "2027-03-01T00:00:00.000Z",
+     "terminated_at": null,
+     "canceled_at": null,
+     "terminating_at": null,
+     "created_at": "2027-03-01T00:00:00.000Z",
+     "rate_cards": [
+      {
+       "code": "seat",
+       "name": null,
+       "kind": "fixed",
+       "billable_metric_code": null,
+       "timing": "arrears",
+       "prorated": false,
+       "units": "3",
+       "interval": {
+        "unit": "month",
+        "count": 1
+       },
+       "effective_from": "2027-03-01",
+       "effective_to": null,
+       "minimum_amount": null,
+       "tax_codes": [],
+       "purchase_order": null,
+       "rates": [
+        {
+         "effective_from": "2027-03-01",
+         "model": "fixed",
+         "properties": {
+          "amount": "15"
+         },
+         "created_at": "2027-03-01T00:00:00.000Z"
+        }
+       ],
+       "phases": []
+      }
+     ]
+    }
+   }
+  },
+  {
+   "after_step": 4,
+   "body": {
+    "webhook_type": "invoice.created",
+    "object_type": "invoice",
+    "invoice": {
+     "number": "INV-000001",
+     "external_customer_id": "hooked",
+     "currency": "EUR",
+     "issuing_date": "2027-04-01",
+     "due_date": "2027-04-11",
+     "payment_term": {
+      "type": "net",
+      "days": 10
+     },
+     "purchase_order": null,
+     "external_contract_ids": [
+      "hooked-1"
+     ],
+     "payment_status": "pending",
+     "payment_overdue": false,
+     "fees_amount_cents": 4500,
+     "taxes_amount_cents": 900,
+     "total_amount_cents": 5400,
+     "credit_notes_amount_cents": 0,
+     "applied_taxes": [
+      {
+       "tax_code": "vat",
+       "tax_name": "VAT",
+       "tax_rate": "20",
+       "base_amount_cents": 4500,
+       "amount_cents": 900
+      }
+     ],
+     "created_at": "2027-04-01T00:00:00.000Z",
+     "fees": [
+      {
+       "external_contract_id": "hooked-1",
+       "rate_card_code": "seat",
+       "kind": "fixed",
+       "from_datetime": "2027-03-01T00:00:00.000Z",
+       "to_datetime": "2027-04-01T00:00:00.000Z",
+       "units": "3",
+       "precise_amount": "45.000000",
+       "amount_cents": 4500,
+       "taxes_amount_cents": 900,
+       "tax_codes": [
+        "vat"
+       ],
+       "in_advance": false
+      }
+     ]
+    }
+   }
+  },
+  {
+   "after_step": 5,
+   "body": {
+    "webhook_type": "invoice.payment_overdue",
+    "object_type": "invoice",
+    "invoice": {
+     "number": "INV-000001",
+     "external_customer_id": "hooked",
+     "currency": "EUR",
+     "issuing_date": "2027-04-01",
+     "due_date": "2027-04-11",
+     "payment_term": {
+      "type": "net",
+      "days": 10
+     },
+     "purchase_order": null,
+     "external_contract_ids": [
+      "hooked-1"
+     ],
+     "payment_status": "pending",
+     "payment_overdue": true,
+     "fees_amount_cents": 4500,
+     "taxes_amount_cents": 900,
+     "total_amount_cents": 5400,
+     "credit_notes_amount_cents": 0,
+     "applied_taxes": [
+      {
+       "tax_code": "vat",
+       "tax_name": "VAT",
+       "tax_rate": "20",
+       "base_amount_cents": 4500,
+       "amount_cents": 900
+      }
+     ],
+     "created_at": "2027-04-01T00:00:00.000Z",
+     "fees": [
+      {
+       "external_contract_id": "hooked-1",
+       "rate_card_code": "seat",
+       "kind": "fixed",
+       "from_datetime": "2027-03-01T00:00:00.000Z",
+       "to_datetime": "2027-04-01T00:00:00.000Z",
+       "units": "3",
+       "precise_amount": "45.000000",
+       "amount_cents": 4500,
+       "taxes_amount_cents": 900,
+       "tax_codes": [
+        "vat"
+       ],
+       "in_advance": false
+      }
+     ]
+    }
+   }
+  },
+  {
+   "after_step": 6,
+   "body": {
+    "webhook_type": "invoice.payment_status_updated",
+    "object_type": "invoice",
+    "invoice": {
+     "number": "INV-000001",
+     "external_customer_id": "hooked",
+     "currency": "EUR",
+     "issuing_date": "2027-04-01",
+     "due_date": "2027-04-11",
+     "payment_term": {
+      "type": "net",
+      "days": 10
+     },
+     "purchase_order": null,
+     "external_contract_ids": [
+      "hooked-1"
+     ],
+     "payment_status": "succeeded",
+     "payment_overdue": false,
+     "fees_amount_cents": 4500,
+     "taxes_amount_cents": 900,
+     "total_amount_cents": 5400,
+     "credit_notes_amount_cents": 0,
+     "applied_taxes": [
+      {
+       "tax_code": "vat",
+       "tax_name": "VAT",
+       "tax_rate": "20",
+       "base_amount_cents": 4500,
+       "amount_cents": 900
+      }
+     ],
+     "created_at": "2027-04-01T00:00:00.000Z",
+     "fees": [
+      {
+       "external_contract_id": "hooked-1",
+       "rate_card_code": "seat",
+       "kind": "fixed",
+       "from_datetime": "2027-03-01T00:00:00.000Z",
+       "to_datetime": "2027-04-01T00:00:00.000Z",
+       "units": "3",
+       "precise_amount": "45.000000",
+       "amount_cents": 4500,
+       "taxes_amount_cents": 900,
+       "tax_codes": [
+        "vat"
+       ],
+       "in_advance": false
+      }
+     ]
+    }
+   }
+  }
+ ]
+}

@@ -24,5 +24,6 @@ testpaths = [
     "tasks/static/app_clone/carve-html-renderer-from-spec-only/checks",
     "tasks/static/app_clone/basedpl-interpreter-rebuild-no-examples/checks",
     "tasks/static/app_clone/openfoam-rebuild/checks",
+    "tasks/static/app_clone/contract-billing-core/checks",
     "tasks/static/game_dev/nine-floors/checks",
 ]

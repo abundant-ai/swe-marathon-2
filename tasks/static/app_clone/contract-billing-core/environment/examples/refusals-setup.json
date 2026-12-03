@@ -1,0 +1,434 @@
+{
+ "name": "refusals-setup",
+ "description": "Refused writes on taxes, customers, metrics and webhook endpoints, and the answers for unknown routes, methods and keys.",
+ "start": "2027-01-01T00:00:00.000Z",
+ "webhooks": false,
+ "steps": [
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/taxes",
+    "body": {
+     "tax": {
+      "code": "VAT",
+      "name": "",
+      "rate": "120"
+     }
+    }
+   },
+   "response": {
+    "status": 422,
+    "body": {
+     "status": 422,
+     "error": "Unprocessable Entity",
+     "code": "validation_errors",
+     "error_details": {
+      "code": [
+       "invalid_format"
+      ],
+      "name": [
+       "invalid_value"
+      ],
+      "rate": [
+       "invalid_value"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/taxes",
+    "body": {
+     "tax": {
+      "code": "vat",
+      "name": "VAT",
+      "rate": 20
+     }
+    }
+   },
+   "response": {
+    "status": 422,
+    "body": {
+     "status": 422,
+     "error": "Unprocessable Entity",
+     "code": "validation_errors",
+     "error_details": {
+      "rate": [
+       "invalid_type"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/taxes",
+    "body": {
+     "tax": {
+      "code": "vat",
+      "name": "VAT",
+      "rate": "20.0"
+     }
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "tax": {
+      "code": "vat",
+      "name": "VAT",
+      "rate": "20",
+      "created_at": "2027-01-01T00:00:00.000Z"
+     }
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/taxes",
+    "body": {
+     "tax": {
+      "code": "vat",
+      "name": "VAT again",
+      "rate": "19"
+     }
+    }
+   },
+   "response": {
+    "status": 422,
+    "body": {
+     "status": 422,
+     "error": "Unprocessable Entity",
+     "code": "validation_errors",
+     "error_details": {
+      "code": [
+       "value_already_exist"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/customers",
+    "body": {
+     "customer": {
+      "external_id": "acme corp",
+      "tax_codes": [
+       "vat",
+       "vat"
+      ]
+     }
+    }
+   },
+   "response": {
+    "status": 422,
+    "body": {
+     "status": 422,
+     "error": "Unprocessable Entity",
+     "code": "validation_errors",
+     "error_details": {
+      "external_id": [
+       "invalid_format"
+      ],
+      "name": [
+       "value_is_mandatory"
+      ],
+      "tax_codes.1": [
+       "value_already_exist"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/customers",
+    "body": {
+     "customer": {
+      "external_id": "acme",
+      "name": "Acme",
+      "tax_codes": [
+       "gst"
+      ]
+     }
+    }
+   },
+   "response": {
+    "status": 422,
+    "body": {
+     "status": 422,
+     "error": "Unprocessable Entity",
+     "code": "validation_errors",
+     "error_details": {
+      "tax_codes.0": [
+       "tax_not_found"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/billable_metrics",
+    "body": {
+     "billable_metric": {
+      "code": "calls",
+      "name": "Calls",
+      "aggregation_type": "count",
+      "field_name": "n"
+     }
+    }
+   },
+   "response": {
+    "status": 422,
+    "body": {
+     "status": 422,
+     "error": "Unprocessable Entity",
+     "code": "validation_errors",
+     "error_details": {
+      "field_name": [
+       "value_not_allowed"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/billable_metrics",
+    "body": {
+     "billable_metric": {
+      "code": "bytes",
+      "name": "Bytes",
+      "aggregation_type": "average"
+     }
+    }
+   },
+   "response": {
+    "status": 422,
+    "body": {
+     "status": 422,
+     "error": "Unprocessable Entity",
+     "code": "validation_errors",
+     "error_details": {
+      "aggregation_type": [
+       "invalid_value"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/billable_metrics",
+    "body": {
+     "billable_metric": {
+      "code": "bytes",
+      "name": "Bytes",
+      "aggregation_type": "sum"
+     }
+    }
+   },
+   "response": {
+    "status": 422,
+    "body": {
+     "status": 422,
+     "error": "Unprocessable Entity",
+     "code": "validation_errors",
+     "error_details": {
+      "field_name": [
+       "value_is_mandatory"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/webhook_endpoints",
+    "body": {
+     "webhook_endpoint": {
+      "url": "ftp://example.org/hooks"
+     }
+    }
+   },
+   "response": {
+    "status": 422,
+    "body": {
+     "status": 422,
+     "error": "Unprocessable Entity",
+     "code": "validation_errors",
+     "error_details": {
+      "url": [
+       "invalid_format"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/webhook_endpoints",
+    "body": {
+     "webhook_endpoint": {}
+    }
+   },
+   "response": {
+    "status": 422,
+    "body": {
+     "status": 422,
+     "error": "Unprocessable Entity",
+     "code": "validation_errors",
+     "error_details": {
+      "url": [
+       "value_is_mandatory"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "path": "/api/v2/invoices?page=0"
+   },
+   "response": {
+    "status": 422,
+    "body": {
+     "status": 422,
+     "error": "Unprocessable Entity",
+     "code": "validation_errors",
+     "error_details": {
+      "page": [
+       "invalid_value"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "path": "/api/v2/invoices?per_page=500&page=x"
+   },
+   "response": {
+    "status": 422,
+    "body": {
+     "status": 422,
+     "error": "Unprocessable Entity",
+     "code": "validation_errors",
+     "error_details": {
+      "page": [
+       "invalid_value"
+      ],
+      "per_page": [
+       "invalid_value"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "path": "/api/v2/plans"
+   },
+   "response": {
+    "status": 404,
+    "body": {
+     "status": 404,
+     "error": "Not Found",
+     "code": "route_not_found"
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "DELETE",
+    "path": "/api/v2/taxes/vat"
+   },
+   "response": {
+    "status": 405,
+    "body": {
+     "status": 405,
+     "error": "Method Not Allowed",
+     "code": "method_not_allowed"
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "path": "/api/v2/taxes/vat",
+    "auth": false
+   },
+   "response": {
+    "status": 401,
+    "body": {
+     "status": 401,
+     "error": "Unauthorized",
+     "code": "unauthorized"
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "path": "/api/v2/contracts/none"
+   },
+   "response": {
+    "status": 404,
+    "body": {
+     "status": 404,
+     "error": "Not Found",
+     "code": "contract_not_found"
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/customers",
+    "raw_body": "{not json"
+   },
+   "response": {
+    "status": 400,
+    "body": {
+     "status": 400,
+     "error": "Bad Request",
+     "code": "bad_request"
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/customers",
+    "body": {
+     "name": "no root key"
+    }
+   },
+   "response": {
+    "status": 400,
+    "body": {
+     "status": 400,
+     "error": "Bad Request",
+     "code": "bad_request"
+    }
+   }
+  }
+ ],
+ "deliveries": []
+}
