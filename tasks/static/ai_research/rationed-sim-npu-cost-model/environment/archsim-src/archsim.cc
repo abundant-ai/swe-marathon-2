@@ -46,7 +46,8 @@ static const i64 PSUM_BANK_BYTES = 256 * 1024;
 static const int PSUM_BANKS = 8;
 static const int WAVE_ROWS = 16;
 
-// Mechanisms that an author build can replace by their ideal form, one at a time.
+// An analysis build (WR2_ANALYSIS) can replace one mechanism at a time by its ideal form, to show
+// which mechanism decides a comparison. The service build has no such option.
 struct Ideal {
     bool m[9] = {false, false, false, false, false, false, false, false, false};
 };
@@ -83,7 +84,7 @@ struct Stream {
     int depmask = 0;
     std::vector<i64> coef;
     i64 gvocab = 0;
-    u64 gseed = 0;
+    u64 gtrace = 0;
     i64 sb[4] = {0, 0, 0, 0};
 };
 
@@ -187,7 +188,7 @@ static int parse_card(FILE* f, Card& c) {
             s.coef.resize(nloops);
             for (int i = 0; i < nloops; i++) s.coef[i] = r.num();
             s.gvocab = r.num();
-            s.gseed = (u64)r.num();
+            s.gtrace = (u64)r.num();
             for (int i = 0; i < 4; i++) s.sb[i] = r.num();
             if (s.id != (int)c.streams.size()) return -1;
             c.streams.push_back(s);
@@ -362,7 +363,7 @@ struct Sim {
     }
 
     u64 gather_row(const Stream& s, i64 u) const {
-        u64 z = s.gseed + 0x9E3779B97F4A7C15ull * (u64)(u + 1);
+        u64 z = s.gtrace + 0x9E3779B97F4A7C15ull * (u64)(u + 1);
         z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
         z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
         z ^= z >> 31;
@@ -810,7 +811,7 @@ int main(int argc, char** argv) {
 #ifdef WR2_MARKS
     wr2_marks_touch();
 #endif
-#ifdef WR2_AUTHOR
+#ifdef WR2_ANALYSIS
     for (int i = 1; i < argc; i++) {
         if (strncmp(argv[i], "--ideal=", 8) == 0) {
             int m = atoi(argv[i] + 8);

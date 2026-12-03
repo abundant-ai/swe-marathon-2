@@ -112,7 +112,7 @@ The generator (private `gen/hidden.py` and `gen/pairs.py`) shares no code with t
   local search so the roofline is right on exactly as many ordered pairs as it is wrong on, the
   kit-fitted linear model sits at 47-53% within each roofline stratum, and no knob type exceeds 20%.
 - **Tags:** for each pair, the single mechanism whose ideal form alone reverses its order
-  (`archsim` built with `-DWR2_AUTHOR --ideal=N`), else `compound`.
+  (`archsim` built with `-DWR2_ANALYSIS`, run with `--ideal=N`), else `compound`.
 - **Ids and batches:** every candidate gets a random id; kernels are renamed `k000`-`k199`; 20
   batches of 10 kernels, lines shuffled.
 

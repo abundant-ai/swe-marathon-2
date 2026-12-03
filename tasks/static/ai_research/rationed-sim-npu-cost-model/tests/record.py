@@ -2,7 +2,7 @@
 
 Usage: python3 -I record.py ARCHSIM CASES TRUTH OUT
 Every candidate of cases.jsonl is lowered (wr2kit and card.py beside this file) and run; the
-recorded counts must equal those the set was selected with (truth.json), so that every decision
+recorded counts must equal the counts stored with the set (truth.json), so that every decision
 pair keeps its order and its gap of at least 3%. Writes OUT (truth.json with the recorded counts);
 exits 1 on any difference.
 """
@@ -48,7 +48,7 @@ def main(exe: str, cases_path: str, truth_path: str, out_path: str) -> int:
         a, b = c[p["a"]], c[p["b"]]
         if abs(a - b) / min(a, b) < 0.03:
             wrong += 1
-    print(f"{len(order) - wrong} of {len(order)} counts recorded as selected")
+    print(f"{len(order) - wrong} of {len(order)} counts recorded as stored")
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(truth, f)
     return 1 if wrong else 0
