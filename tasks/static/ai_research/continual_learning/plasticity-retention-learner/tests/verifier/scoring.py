@@ -12,10 +12,11 @@ class Reference:
     """Method-independent anchors for one stream.
 
     Attributes:
-        plasticity_floor: Plain SGD's mean accuracy on the measured tasks.
-        plasticity_ceiling: Mean accuracy of freshly initialised networks,
-            each trained on one measured task alone.
-        retention_floor: Plain SGD's mean accuracy on earlier tasks over the
+        plasticity_floor: Plain Adam's mean accuracy on the incoming examples
+            of the measured tasks.
+        plasticity_ceiling: The same mean for a network that is initialised
+            afresh at the start of every task.
+        retention_floor: Plain Adam's mean accuracy on earlier tasks over the
             retention reads, or None for a stream whose tasks contradict.
         retention_ceiling: The same mean for networks trained jointly on the
             tasks seen at each read, or None.
@@ -55,7 +56,7 @@ def stream_score(
     """Score one stream from its measurements.
 
     Args:
-        current: Accuracy on each measured task, as the task being taught.
+        current: Accuracy on each measured task's examples as they arrive.
             A task that was not measured must be supplied as 0.
         earlier: Mean accuracy on earlier tasks at each retention read. A
             read that was not taken must be supplied as 0.

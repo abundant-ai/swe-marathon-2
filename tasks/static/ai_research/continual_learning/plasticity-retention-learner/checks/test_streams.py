@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import dataclasses
+import importlib.util
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 import torch
@@ -12,9 +15,19 @@ from plasticity_retention_runtime import (
     StreamSpec,
     build_stream,
     plan_reads,
+    run_stream,
     spec_for,
 )
 from plasticity_retention_runtime.measure import save_points
+
+
+def load_adam_learner() -> Any:
+    """Import the supplied Adam learner from the development resources."""
+    path = Path(__file__).resolve().parents[1] / "environment/resources/adam_learner.py"
+    module_spec = importlib.util.spec_from_file_location("adam_learner", path)
+    module = importlib.util.module_from_spec(module_spec)
+    module_spec.loader.exec_module(module)
+    return module.Learner
 
 
 def config(kind: str, **changes: object) -> StreamConfig:
@@ -98,17 +111,56 @@ def test_specification_carries_only_the_documented_fields(patterns: Dataset) -> 
         "device",
         "state_limit_bytes",
         "time_limit_seconds",
+        "conv_kernel",
     }
     assert spec.state_limit_bytes > 0
 
 
 def test_saves_fall_on_a_regular_grid(patterns: Dataset) -> None:
-    """Saves are evenly spaced, and each read precedes its task's end by less than one interval."""
+    """Saves start before the first batch, are evenly spaced, and end the stream."""
     stream = build_stream(config("input_permutation", n_tasks=12), patterns)
     plan = plan_reads(stream, range(12))
     points = save_points(plan, stream.n_batches)
+    assert points[0] == 0 and points[-1] == stream.n_batches
     assert all(point % plan.save_every == 0 for point in points[:-1])
-    for point, tasks in plan.current.items():
-        for task in tasks:
-            end = stream.batches_until_task_ends(task)
-            assert point in points and 0 <= end - point < plan.save_every
+    assert set(plan.earlier) <= set(points)
+
+
+def test_random_labels_change_per_task_on_the_same_images(patterns: Dataset) -> None:
+    """A random-label stream reuses one image set and relabels it in each task."""
+    stream = build_stream(
+        config("random_label", images_per_task=64, length_jitter=0.0), patterns
+    )
+    assert not stream.compatible
+    assert stream.measured_tasks == tuple(range(5))
+    assert np.array_equal(stream._pool(0), stream._pool(3))
+    assert len(stream._pool(0)) == 64
+    first = stream._random_labels(0)[stream._pool(0)]
+    later = stream._random_labels(3)[stream._pool(0)]
+    assert not np.array_equal(first, later)
+
+
+def test_class_pattern_cycles_and_single_class_tasks_are_not_measured(
+    patterns: Dataset,
+) -> None:
+    """Tasks alternate between several new classes and one; only the former count."""
+    stream = build_stream(
+        config("class_incremental", n_tasks=6, class_pattern=(2, 1)), patterns
+    )
+    sizes = [int((task.label_map >= 0).sum()) for task in stream.tasks]
+    assert sizes == [2, 1, 2, 1, 2, 1]
+    assert stream.measured_tasks == (0, 2, 4)
+    assert stream.n_outputs == 9
+
+
+def test_incoming_accuracy_is_read_from_saved_networks(
+    patterns: Dataset, tmp_path: Path
+) -> None:
+    """Every measured task gets an accuracy on its own arriving examples."""
+    stream = build_stream(config("input_permutation", examples_per_task=640), patterns)
+    learner = load_adam_learner()
+    result = run_stream(learner, learner.load, stream, tmp_path, device="cpu")
+    assert set(result.current_task_accuracy) == set(range(5))
+    assert all(0.3 < score <= 1.0 for score in result.current_task_accuracy.values())
+    totals = [total for _, total in result.online_counts.values()]
+    assert min(totals) >= 16 * 8

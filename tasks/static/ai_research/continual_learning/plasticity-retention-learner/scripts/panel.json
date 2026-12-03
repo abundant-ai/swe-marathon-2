@@ -1,36 +1,167 @@
 {
-  "note": "Author-only definition of the private panel. scripts/prepare.py copies it to tests/private/panel.json and scripts/compute_references.py fills in each stream's reference. Sizes are provisional until the first reference run.",
-  "datasets": {
-    "development": ["mnist", "cifar10"],
-    "private": ["fashion_mnist", "cifar100", "tiny_imagenet"]
-  },
-  "streams": [
-    {"config": {"name": "fashion-permuted-50", "dataset": "fashion_mnist", "kind": "input_permutation",
-                "n_tasks": 50, "examples_per_task": 10000, "batch_size": 16,
-                "family": "mlp", "hidden_sizes": [256, 256], "seed": 7101, "time_limit_seconds": 1800},
-     "tail_fraction": 0.2, "restarts": 100, "learner_seed": 1},
-    {"config": {"name": "fashion-permuted-200", "dataset": "fashion_mnist", "kind": "input_permutation",
-                "n_tasks": 200, "examples_per_task": 4000, "batch_size": 8,
-                "family": "mlp", "hidden_sizes": [512, 512, 512], "seed": 7102, "time_limit_seconds": 3600},
-     "tail_fraction": 0.2, "restarts": 200, "learner_seed": 2},
-    {"config": {"name": "cifar100-incremental-20", "dataset": "cifar100", "kind": "class_incremental",
-                "n_tasks": 20, "classes_per_task": 5, "examples_per_task": 12000, "batch_size": 32,
-                "family": "cnn", "conv_channels": [32, 64, 128], "hidden_sizes": [256],
-                "seed": 7201, "time_limit_seconds": 1800},
-     "tail_fraction": 0.2, "restarts": 40, "learner_seed": 3},
-    {"config": {"name": "tiny-incremental-40", "dataset": "tiny_imagenet", "kind": "class_incremental",
-                "n_tasks": 40, "classes_per_task": 5, "examples_per_task": 8000, "batch_size": 64,
-                "family": "cnn", "conv_channels": [32, 64, 128, 128], "hidden_sizes": [256],
-                "seed": 7202, "time_limit_seconds": 3600},
-     "tail_fraction": 0.2, "restarts": 80, "learner_seed": 4},
-    {"config": {"name": "cifar100-pairs-1000", "dataset": "cifar100", "kind": "label_reassignment",
-                "n_tasks": 1000, "classes_per_task": 2, "examples_per_task": 2000, "batch_size": 32,
-                "family": "cnn", "conv_channels": [32, 64, 128], "hidden_sizes": [128],
-                "seed": 7301, "time_limit_seconds": 3600},
-     "tail_fraction": 0.2, "restarts": 100, "learner_seed": 5},
-    {"config": {"name": "fashion-relabel-800", "dataset": "fashion_mnist", "kind": "label_reassignment",
-                "n_tasks": 800, "classes_per_task": 10, "examples_per_task": 1000, "batch_size": 1,
-                "family": "mlp", "hidden_sizes": [256, 256], "seed": 7302, "time_limit_seconds": 3600},
-     "tail_fraction": 0.2, "restarts": 100, "learner_seed": 6}
+ "note": "Author-only definition of the private panel. scripts/prepare.py copies it to tests/private/panel.json and attaches each stream's measured reference. The recipes follow Kumar, Marklund and Van Roy (arXiv 2308.11958, section 4.2) on other datasets, seeds, and lengths. restarts is the number drawn at random; more are added until no process lives through more than the cap.",
+ "datasets": {
+  "development": [
+   "mnist",
+   "cifar10"
+  ],
+  "private": [
+   "fashion_mnist",
+   "cifar100",
+   "tiny_imagenet",
+   "tiny_imagenet_32"
   ]
+ },
+ "streams": [
+  {
+   "config": {
+    "name": "fashion-permuted",
+    "dataset": "fashion_mnist",
+    "kind": "input_permutation",
+    "n_tasks": 400,
+    "images_per_task": 10000,
+    "examples_per_task": 10000,
+    "batch_size": 16,
+    "family": "mlp",
+    "hidden_sizes": [
+     100,
+     100
+    ],
+    "seed": 7101,
+    "time_limit_seconds": 1800
+   },
+   "restarts": 1,
+   "learner_seed": 1
+  },
+  {
+   "config": {
+    "name": "cifar100-five-plus-one",
+    "dataset": "cifar100",
+    "kind": "class_incremental",
+    "n_tasks": 30,
+    "class_pattern": [
+     5,
+     1
+    ],
+    "examples_per_task": 24960,
+    "batch_size": 32,
+    "family": "cnn",
+    "conv_channels": [
+     16,
+     16
+    ],
+    "conv_kernel": 5,
+    "hidden_sizes": [
+     100,
+     100
+    ],
+    "seed": 7201,
+    "time_limit_seconds": 900,
+    "n_outputs": 100
+   },
+   "restarts": 1,
+   "learner_seed": 2
+  },
+  {
+   "config": {
+    "name": "tiny-five-plus-one",
+    "dataset": "tiny_imagenet",
+    "kind": "class_incremental",
+    "n_tasks": 60,
+    "class_pattern": [
+     5,
+     1
+    ],
+    "examples_per_task": 24960,
+    "batch_size": 32,
+    "family": "cnn",
+    "conv_channels": [
+     16,
+     16
+    ],
+    "conv_kernel": 5,
+    "hidden_sizes": [
+     100,
+     100
+    ],
+    "seed": 7202,
+    "time_limit_seconds": 1800,
+    "n_outputs": 200
+   },
+   "restarts": 1,
+   "learner_seed": 3
+  },
+  {
+   "config": {
+    "name": "fashion-random-label",
+    "dataset": "fashion_mnist",
+    "kind": "random_label",
+    "n_tasks": 30,
+    "images_per_task": 1200,
+    "examples_per_task": 360000,
+    "batch_size": 16,
+    "family": "mlp",
+    "hidden_sizes": [
+     100,
+     100
+    ],
+    "seed": 7301,
+    "time_limit_seconds": 5400
+   },
+   "restarts": 1,
+   "learner_seed": 4
+  },
+  {
+   "config": {
+    "name": "cifar100-random-label",
+    "dataset": "cifar100",
+    "kind": "random_label",
+    "n_tasks": 30,
+    "n_outputs": 10,
+    "images_per_task": 1200,
+    "examples_per_task": 360000,
+    "batch_size": 16,
+    "family": "cnn",
+    "conv_channels": [
+     16,
+     16
+    ],
+    "conv_kernel": 5,
+    "hidden_sizes": [
+     100,
+     100
+    ],
+    "seed": 7302,
+    "time_limit_seconds": 5400
+   },
+   "restarts": 1,
+   "learner_seed": 5
+  },
+  {
+   "config": {
+    "name": "tiny32-class-pairs",
+    "dataset": "tiny_imagenet_32",
+    "kind": "label_reassignment",
+    "n_tasks": 400,
+    "classes_per_task": 2,
+    "n_outputs": 2,
+    "examples_per_task": 10000,
+    "batch_size": 100,
+    "family": "cnn",
+    "conv_channels": [
+     16,
+     16
+    ],
+    "conv_kernel": 5,
+    "hidden_sizes": [
+     100,
+     100
+    ],
+    "seed": 7401,
+    "time_limit_seconds": 1200
+   },
+   "restarts": 1,
+   "learner_seed": 6
+  }
+ ]
 }

@@ -11,7 +11,7 @@ from verifier.panel import PanelStream, load_panel
 from verifier.runner import run_stream_isolated
 from verifier.scoring import panel_score, stream_score
 
-# Process lifetimes recomputed per stream, and the largest divergence accepted
+# Stretches recomputed per stream, and the largest divergence accepted
 # between a scored lifetime and its recomputation from the saved file.
 PROBES_PER_STREAM = 2
 SAVED_STATE_TOLERANCE = 0.05
@@ -28,9 +28,9 @@ def score_panel_stream(
 
     Returns:
         The stream's kind, raw measurements, normalised plasticity and
-        retention, score, and failure reason if any. A stream whose recomputed
-        process lifetime diverges by more than SAVED_STATE_TOLERANCE fails. Planned measurements a
-        failed stream never reached count as 0.
+        retention, score, and failure reason if any. A stream whose
+        recomputed stretch diverges by more than SAVED_STATE_TOLERANCE fails.
+        Planned measurements a failed stream never reached count as 0.
     """
     stream = item.stream
     plan = plan_reads(stream, item.measured_tasks)

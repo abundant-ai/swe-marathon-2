@@ -2,17 +2,20 @@
 
 For every stream it runs three things that do not depend on any submitted method:
 
-- floor: the plain SGD learner, run continually over the whole stream;
-- plasticity ceiling: a freshly initialised network trained on one task alone,
-  for a sample of the measured tasks;
+- floor: the supplied Adam learner, run continually over the whole stream;
+- plasticity ceiling: the same learner with its network and optimizer
+  initialised afresh at the start of every task, so each task is met by a
+  network that has lost nothing;
 - retention ceiling: a network trained jointly on every task seen so far, at
   each retention read.
 
-Results go to experiment/references/{development,private}.json, which
-scripts/prepare.py stages into the images. Needs one GPU. Example:
+Plasticity is the accuracy on each task's examples as they arrive, as in
+Kumar, Marklund and Van Roy (arXiv 2308.11958). Results go to
+experiment/references/{development,private}.json, which scripts/prepare.py
+stages into the images. Needs one GPU. Example:
 
     python scripts/compute_references.py development --seeds 3
-    python scripts/compute_references.py private --seeds 3 --only fashion-permuted-50
+    python scripts/compute_references.py private --seeds 3 --only fashion-permuted
 """
 
 from __future__ import annotations
@@ -38,25 +41,24 @@ from plasticity_retention_runtime import (
     StreamSpec,
     build_network,
     build_stream,
-    default_current_tasks,
     load_dataset,
     plan_reads,
     run_stream,
     spec_for,
 )
 from plasticity_retention_runtime.measure import NetworkReader
-from verifier.panel import stream_config, tail_tasks
+from verifier.panel import stream_config
 
-LEARNING_RATES = (1e-4, 3e-4, 1e-3, 3e-3)
-SGD_RATES = (0.003, 0.01, 0.03)
-CEILING_TASKS = 8
-JOINT_BATCH_CAP = 60_000
+# Adam step sizes of the published baselines; the better one is the floor.
+ADAM_RATES = (1e-4, 1e-3)
+JOINT_RATES = (3e-4, 1e-3)
+JOINT_BATCH_CAP = 30_000
 
 
-def load_sgd_learner() -> Any:
-    """Import the plain SGD learner shipped in the development resources."""
-    path = ROOT / "environment" / "resources" / "sgd_learner.py"
-    spec = importlib.util.spec_from_file_location("sgd_learner", path)
+def load_adam_learner() -> Any:
+    """Import the plain Adam learner shipped in the development resources."""
+    path = ROOT / "environment" / "resources" / "adam_learner.py"
+    spec = importlib.util.spec_from_file_location("adam_learner", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module.Learner
@@ -103,45 +105,6 @@ def train(
     }
 
 
-def plasticity_ceiling(
-    stream: Stream, spec: StreamSpec, measured: tuple[int, ...], seed: int
-) -> dict[str, Any]:
-    """Measure what a fresh network reaches on single tasks.
-
-    Each sampled task gets a new network trained for as many batches as the
-    task has in the stream. The learning rate with the best mean is reported.
-
-    Args:
-        stream: The stream.
-        spec: Its specification.
-        measured: Tasks the stream measures as the task being taught.
-        seed: Seed for task sampling and training.
-
-    Returns:
-        The best mean held-out accuracy, the learning rate that gave it, and
-        the mean for every learning rate tried.
-    """
-    rng = np.random.default_rng([seed, 9])
-    sample = sorted(rng.permutation(measured)[:CEILING_TASKS].tolist())
-    reader = NetworkReader(stream, spec)
-    by_rate: dict[str, float] = {}
-    for rate in LEARNING_RATES:
-        scores = []
-        for task in sample:
-            length = stream.tasks[task].end_example - stream.tasks[task].first_example
-            state = train(
-                spec, stream, [task], length // stream.config.batch_size, rate, seed
-            )
-            scores.append(reader.accuracy(state, task))
-        by_rate[str(rate)] = float(np.mean(scores))
-    best = max(by_rate, key=by_rate.get)
-    return {
-        "accuracy": by_rate[best],
-        "learning_rate": float(best),
-        "by_learning_rate": by_rate,
-    }
-
-
 def retention_ceiling(
     stream: Stream, spec: StreamSpec, plan: Any, seed: int
 ) -> dict[str, Any]:
@@ -163,7 +126,7 @@ def retention_ceiling(
     """
     reader = NetworkReader(stream, spec)
     by_rate: dict[str, float] = {}
-    for rate in LEARNING_RATES:
+    for rate in JOINT_RATES:
         scores = []
         for point, earlier in sorted(plan.earlier.items()):
             seen = [
@@ -184,59 +147,61 @@ def retention_ceiling(
     }
 
 
-def adam_variant(base: Any) -> Any:
-    """Return the plain learner with Adam in place of SGD.
+def resetting(base: Any, stream: Stream) -> Any:
+    """Return the plain learner made to start afresh at every task.
 
-    Used only to study which baseline loses plasticity. The optimizer's
-    statistics are not saved, which is acceptable for an uninterrupted run.
+    The returned class knows where the stream's tasks begin, which no
+    submitted learner is told. It is run without restarts.
 
     Args:
-        base: The plain SGD learner class.
+        base: The plain Adam learner class.
+        stream: The stream whose task starts trigger a fresh network.
 
     Returns:
         A learner class with the same interface.
     """
+    starts = {task.first_example // stream.config.batch_size for task in stream.tasks}
 
-    class AdamLearner(base):
+    class ResettingLearner(base):
         def __init__(self, spec: StreamSpec, seed: int, learning_rate: float) -> None:
             super().__init__(spec, seed, learning_rate=learning_rate)
-            self.optimizer = torch.optim.Adam(
-                self.network.parameters(), lr=learning_rate
-            )
+            self.seen = 0
 
-    return AdamLearner
+        def observe(self, inputs: torch.Tensor, labels: torch.Tensor) -> None:
+            if self.seen and self.seen in starts:
+                fresh = base(self.spec, self.seen, learning_rate=self.learning_rate)
+                self.network, self.optimizer = fresh.network, fresh.optimizer
+            self.seen += 1
+            super().observe(inputs, labels)
+
+    return ResettingLearner
 
 
-def floor(
+def continual_run(
+    learner_class: Any,
     stream: Stream,
     device: str,
-    measured: tuple[int, ...],
     seed: int,
-    rates: tuple[float, ...] = SGD_RATES,
-    optimizer: str = "sgd",
+    rates: tuple[float, ...],
 ) -> dict[str, Any]:
-    """Measure the plain SGD learner run continually over the stream.
+    """Run a learner class over the stream once per step size.
 
-    The step size with the best plasticity is reported, so the floor is not
+    The step size with the best plasticity is reported, so no anchor is
     weakened by a poor setting.
 
     Args:
+        learner_class: The plain learner or its resetting variant.
         stream: The stream.
         device: Torch device string.
-        measured: Tasks measured as the task being taught.
         seed: Seed for the learner.
         rates: Step sizes to try.
-        optimizer: "sgd" for the plain learner, "adam" for its Adam variant.
 
     Returns:
-        Mean accuracy on the measured tasks, mean accuracy on earlier tasks
-        over the retention reads (None when the stream has none), observe
-        time, the step size used, and the accuracy on every measured task
-        for every step size tried.
+        Mean accuracy on the incoming examples of the measured tasks, mean
+        accuracy on earlier tasks over the retention reads (None when the
+        stream has none), observe time, the step size used, and the accuracy
+        on every measured task for every step size tried.
     """
-    learner_class = load_sgd_learner()
-    if optimizer == "adam":
-        learner_class = adam_variant(learner_class)
     best: dict[str, Any] | None = None
     by_rate: dict[str, dict[str, float]] = {}
     for rate in rates:
@@ -248,7 +213,6 @@ def floor(
                 Path(work_dir),
                 device=device,
                 seed=seed,
-                current_tasks=measured,
             )
         earlier = [score for _, score in result.earlier_task_accuracy]
         entry = {
@@ -272,23 +236,19 @@ def measure_stream(
     device: str,
     seeds: int,
     joint: bool = True,
-    rates: tuple[float, ...] = SGD_RATES,
-    optimizer: str = "sgd",
+    rates: tuple[float, ...] = ADAM_RATES,
 ) -> dict[str, Any]:
     """Compute the floor and ceilings of one stream over several seeds.
 
     Args:
-        entry: A panel entry with "config" and, for private streams,
-            "tail_fraction". Development entries measure tasks spread over
-            the whole stream.
+        entry: A panel entry with "config".
         datasets: Folder holding the stream's dataset archive.
         device: Torch device string.
         seeds: Number of seeds to average.
         joint: Whether to train the retention ceiling. Without it the
-            retention anchors are left empty, tasks spread over the whole
-            stream are measured, and the result is for studying plasticity only.
-        rates: Step sizes tried for the continually trained learner.
-        optimizer: Its optimizer, "sgd" or "adam".
+            retention anchors are left empty and the result is for studying
+            plasticity only.
+        rates: Step sizes tried for the continually trained learners.
 
     Returns:
         The four anchors as means over seeds, their standard deviations, and
@@ -297,19 +257,17 @@ def measure_stream(
     config = stream_config(entry["config"])
     stream = build_stream(config, load_dataset(datasets / f"{config.dataset}.npz"))
     spec = spec_for(stream, device)
-    measured = (
-        tail_tasks(config.n_tasks, entry["tail_fraction"])
-        if "tail_fraction" in entry and joint
-        else default_current_tasks(config.n_tasks)
-    )
-    plan = plan_reads(stream, measured)
+    plan = plan_reads(stream, stream.measured_tasks)
     with_retention = stream.compatible and joint
+    plain = load_adam_learner()
     runs = []
     for seed in range(seeds):
         started = time.perf_counter()
         run = {
-            "floor": floor(stream, device, measured, seed, rates, optimizer),
-            "plasticity_ceiling": plasticity_ceiling(stream, spec, measured, seed),
+            "floor": continual_run(plain, stream, device, seed, rates),
+            "plasticity_ceiling": continual_run(
+                resetting(plain, stream), stream, device, seed, rates
+            ),
             "retention_ceiling": (
                 retention_ceiling(stream, spec, plan, seed) if with_retention else None
             ),
@@ -322,7 +280,7 @@ def measure_stream(
         return float(np.mean(values)), float(np.std(values))
 
     plasticity_floor = summary([r["floor"]["plasticity"] for r in runs])
-    plasticity_top = summary([r["plasticity_ceiling"]["accuracy"] for r in runs])
+    plasticity_top = summary([r["plasticity_ceiling"]["plasticity"] for r in runs])
     reference: dict[str, Any] = {
         "plasticity_floor": plasticity_floor[0],
         "plasticity_ceiling": plasticity_top[0],
@@ -368,13 +326,12 @@ def main() -> int:
         default=None,
         help="Replace every stream's task length; longer means more passes.",
     )
-    parser.add_argument("--optimizer", choices=("sgd", "adam"), default="sgd")
     parser.add_argument(
         "--rates",
         type=float,
         nargs="*",
-        default=list(SGD_RATES),
-        help="Step sizes of the continually trained learner.",
+        default=list(ADAM_RATES),
+        help="Adam step sizes of the continually trained learners.",
     )
     parser.add_argument(
         "--plasticity-only",
@@ -419,7 +376,6 @@ def main() -> int:
             args.seeds,
             joint=not args.plasticity_only,
             rates=tuple(args.rates),
-            optimizer=args.optimizer,
         )
         references[name] = measured["reference"]
         details[name] = measured

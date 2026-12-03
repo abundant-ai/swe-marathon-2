@@ -19,7 +19,9 @@ from plasticity_retention_runtime.spec import (
     state_limit_bytes,
 )
 
-StreamKind = Literal["input_permutation", "class_incremental", "label_reassignment"]
+StreamKind = Literal[
+    "input_permutation", "class_incremental", "label_reassignment", "random_label"
+]
 
 
 @dataclass(frozen=True)
@@ -54,6 +56,9 @@ class StreamConfig:
             in each task and keeps labels. "class_incremental" introduces new
             classes in each task. "label_reassignment" draws classes for each
             task and assigns them to output units afresh, so tasks contradict.
+            "random_label" keeps one set of images and gives every image a
+            fresh random label in each task; tasks contradict and there is
+            nothing to generalise to.
         n_tasks: Number of tasks.
         examples_per_task: Mean number of training examples in a task.
         length_jitter: Each task's length is drawn uniformly within this
@@ -65,6 +70,12 @@ class StreamConfig:
         conv_channels: Convolution channels; empty for "mlp".
         classes_per_task: New classes per task for "class_incremental";
             classes drawn per task for "label_reassignment"; ignored otherwise.
+        class_pattern: For "class_incremental", the number of new classes in
+            successive tasks, repeated in a cycle; overrides classes_per_task.
+        images_per_task: Number of distinct training images a task draws
+            from; examples_per_task above this means several passes. Zero
+            means every image of the task's classes.
+        conv_kernel: Side of the convolution kernels.
         n_outputs: Output units. Zero means one per class the stream uses.
         test_examples_per_task: Largest held-out sample kept for each task.
         seed: Seed for every random choice in the stream.
@@ -82,6 +93,9 @@ class StreamConfig:
     conv_channels: tuple[int, ...] = ()
     length_jitter: float = 0.3
     classes_per_task: int = 2
+    class_pattern: tuple[int, ...] = ()
+    images_per_task: int = 0
+    conv_kernel: int = 3
     n_outputs: int = 0
     test_examples_per_task: int = 500
     seed: int = 0
@@ -170,15 +184,20 @@ def task_label_maps(config: StreamConfig, n_classes: int) -> tuple[np.ndarray, i
     if config.kind == "input_permutation":
         needed = n_classes
         maps[:] = np.arange(n_classes)
+    elif config.kind == "random_label":
+        needed = config.n_outputs or n_classes
+        maps[:] = 0
     elif config.kind == "class_incremental":
-        needed = config.n_tasks * config.classes_per_task
+        pattern = config.class_pattern or (config.classes_per_task,)
+        sizes = [pattern[task % len(pattern)] for task in range(config.n_tasks)]
+        needed = sum(sizes)
         if needed > n_classes:
             raise ValueError("Not enough classes for a class-incremental stream")
         order = rng.permutation(n_classes)[:needed]
-        for task, group in enumerate(
-            order.reshape(config.n_tasks, config.classes_per_task)
-        ):
-            maps[task, group] = task * config.classes_per_task + np.arange(len(group))
+        first = 0
+        for task, size in enumerate(sizes):
+            maps[task, order[first : first + size]] = first + np.arange(size)
+            first += size
     else:
         needed = config.classes_per_task
         if needed > n_classes:
@@ -211,7 +230,7 @@ class Stream:
         """
         self.config = config
         self.dataset = dataset
-        self.compatible = config.kind != "label_reassignment"
+        self.compatible = config.kind in ("input_permutation", "class_incremental")
         lengths = task_lengths(config)
         ends = np.cumsum(lengths)
         maps, self.n_outputs = task_label_maps(config, dataset.n_classes)
@@ -233,31 +252,77 @@ class Stream:
         )
         self.n_examples = int(ends[-1])
         self.n_batches = math.ceil(self.n_examples / config.batch_size)
+        self._ends = np.array([task.end_example for task in self.tasks])
         self._train_indices = lru_cache(maxsize=4)(self._draw_train_indices)
+        self._pool = lru_cache(maxsize=4)(self._draw_pool)
+        self._random_labels = lru_cache(maxsize=4)(self._draw_random_labels)
+
+    @property
+    def measured_tasks(self) -> tuple[int, ...]:
+        """Tasks that count towards plasticity: those with something to tell apart.
+
+        A task that introduces a single class is left out.
+        """
+        if self.config.kind == "random_label":
+            return tuple(range(self.config.n_tasks))
+        return tuple(
+            task.index for task in self.tasks if (task.label_map >= 0).sum() > 1
+        )
+
+    def _draw_pool(self, task_index: int) -> np.ndarray:
+        """Choose the distinct training images a task draws from.
+
+        A random-label stream uses the same images in every task.
+        """
+        task = self.tasks[task_index]
+        pool = np.flatnonzero(task.label_map[self.dataset.train_y] >= 0)
+        limit = self.config.images_per_task
+        if not limit or limit >= len(pool):
+            return pool
+        key = [7] if self.config.kind == "random_label" else [7, task_index]
+        rng = np.random.default_rng([self.config.seed, *key])
+        return np.sort(rng.choice(pool, size=limit, replace=False))
 
     def _draw_train_indices(self, task_index: int) -> np.ndarray:
         """Choose the training examples of one task, in the order delivered."""
         task = self.tasks[task_index]
         rng = np.random.default_rng([self.config.seed, 4, task_index])
-        pool = np.flatnonzero(task.label_map[self.dataset.train_y] >= 0)
-        return repeated_draw(pool, task.end_example - task.first_example, rng)
+        return repeated_draw(
+            self._pool(task_index), task.end_example - task.first_example, rng
+        )
+
+    def _draw_random_labels(self, task_index: int) -> np.ndarray:
+        """Give every image of the dataset its random label for one task."""
+        rng = np.random.default_rng([self.config.seed, 8, task_index])
+        return rng.integers(0, self.n_outputs, size=len(self.dataset.train_y))
 
     def _prepare(
-        self, images: np.ndarray, labels: np.ndarray, task: Task
+        self, chosen: np.ndarray, task: Task, held_out: bool = False
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Apply a task's input permutation and label map to raw examples."""
+        """Build inputs and labels for dataset rows under a task's rules."""
+        images = (self.dataset.test_x if held_out else self.dataset.train_x)[chosen]
+        classes = (self.dataset.test_y if held_out else self.dataset.train_y)[chosen]
         inputs = torch.from_numpy(images).float().div_(255.0)
         if task.pixel_permutation is not None:
             shape = inputs.shape
             inputs = inputs.flatten(start_dim=2)[:, :, task.pixel_permutation].reshape(
                 shape
             )
-        return inputs, torch.from_numpy(task.label_map[labels])
+        if self.config.kind == "random_label":
+            labels = self._random_labels(task.index)[chosen]
+        else:
+            labels = task.label_map[classes]
+        return inputs, torch.from_numpy(labels)
 
     def task_of_example(self, offset: int) -> int:
         """Return the index of the task that delivers the example at offset."""
-        ends = [task.end_example for task in self.tasks]
-        return int(np.searchsorted(ends, offset, side="right"))
+        return int(np.searchsorted(self._ends, offset, side="right"))
+
+    def tasks_of_batch(self, index: int) -> np.ndarray:
+        """Return the task index of every example in a mini-batch."""
+        start = index * self.config.batch_size
+        stop = min(start + self.config.batch_size, self.n_examples)
+        return np.searchsorted(self._ends, np.arange(start, stop), side="right")
 
     def batch(self, index: int) -> tuple[torch.Tensor, torch.Tensor]:
         """Build one mini-batch of the stream.
@@ -280,11 +345,7 @@ class Stream:
             chosen = self._train_indices(task.index)[
                 offset - task.first_example : upto - task.first_example
             ]
-            parts.append(
-                self._prepare(
-                    self.dataset.train_x[chosen], self.dataset.train_y[chosen], task
-                )
-            )
+            parts.append(self._prepare(chosen, task))
             offset = upto
         return torch.cat([p[0] for p in parts]), torch.cat([p[1] for p in parts])
 
@@ -314,11 +375,8 @@ class Stream:
             Inputs and labels in the same layout as batch().
         """
         task = self.tasks[task_index]
-        pool = np.flatnonzero(task.label_map[self.dataset.train_y] >= 0)
-        chosen = np.sort(rng.choice(pool, size=count))
-        return self._prepare(
-            self.dataset.train_x[chosen], self.dataset.train_y[chosen], task
-        )
+        chosen = np.sort(rng.choice(self._pool(task_index), size=count))
+        return self._prepare(chosen, task)
 
     def test_set(self, task_index: int) -> tuple[torch.Tensor, torch.Tensor]:
         """Build the held-out examples of one task.
@@ -329,14 +387,17 @@ class Stream:
         Returns:
             Inputs and labels in the same layout as batch(), holding at most
             test_examples_per_task held-out examples of the task's classes.
+
+        Raises:
+            ValueError: The stream has random labels, so nothing is held out.
         """
+        if self.config.kind == "random_label":
+            raise ValueError("A random-label stream has no held-out examples")
         task = self.tasks[task_index]
         rng = np.random.default_rng([self.config.seed, 5, task_index])
         pool = np.flatnonzero(task.label_map[self.dataset.test_y] >= 0)
         chosen = np.sort(rng.permutation(pool)[: self.config.test_examples_per_task])
-        return self._prepare(
-            self.dataset.test_x[chosen], self.dataset.test_y[chosen], task
-        )
+        return self._prepare(chosen, task, held_out=True)
 
 
 def build_stream(config: StreamConfig, dataset: Dataset) -> Stream:
@@ -374,6 +435,7 @@ def spec_for(stream: Stream, device: str) -> StreamSpec:
         device="cpu",
         state_limit_bytes=0,
         time_limit_seconds=config.time_limit_seconds,
+        conv_kernel=config.conv_kernel,
     )
     size = network_bytes(build_network(draft))
     return StreamSpec(
@@ -385,4 +447,5 @@ def spec_for(stream: Stream, device: str) -> StreamSpec:
         device=device,
         state_limit_bytes=state_limit_bytes(size, input_shape),
         time_limit_seconds=config.time_limit_seconds,
+        conv_kernel=config.conv_kernel,
     )

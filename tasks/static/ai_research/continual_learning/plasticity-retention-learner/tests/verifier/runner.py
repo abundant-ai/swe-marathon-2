@@ -35,8 +35,12 @@ PACKAGE = "plasticity_retention_learner"
 START_ALLOWANCE_SECONDS = 300.0
 SAVE_ALLOWANCE_SECONDS = 120.0
 TEMP_ROOTS = (Path("/tmp"), Path("/var/tmp"), Path("/dev/shm"))
-# Longest run of saves one learner process lives through once restarts are on.
+# Once restarts are on, a learner process lives through at most this many
+# saves, or through one in MAX_PROCESSES of the stream's saves if that is more.
 MAX_PROCESS_SAVES = 24
+MAX_PROCESSES = 40
+# Longest stretch of saves recomputed to compare with the scored run.
+PROBE_SAVES = 12
 # Largest size of the submitted package: source code and the report.
 PACKAGE_LIMIT_BYTES = 1_048_576
 
@@ -260,7 +264,7 @@ def spec_fields(spec: StreamSpec) -> dict[str, Any]:
 
 
 def restart_points(
-    points: list[int], per_stream: int, seed: int, max_gap: int = MAX_PROCESS_SAVES
+    points: list[int], per_stream: int, seed: int, max_gap: int | None = None
 ) -> list[int]:
     """Choose the saves after which the learner continues in a new process.
 
@@ -274,6 +278,8 @@ def restart_points(
         per_stream: Number of restarts drawn at random; 0 turns restarts off.
         seed: Seed of the stream.
         max_gap: Most saves between the start of a process and its end.
+            Defaults to MAX_PROCESS_SAVES, or more on a stream with so many
+            saves that this would need over MAX_PROCESSES processes.
 
     Returns:
         The chosen save points in order. The first and the last save are
@@ -284,6 +290,8 @@ def restart_points(
     count = min(per_stream, len(candidates))
     if count <= 0:
         return []
+    if max_gap is None:
+        max_gap = max(MAX_PROCESS_SAVES, -(-len(points) // MAX_PROCESSES))
     rng = np.random.default_rng([seed, 7])
     chosen = set(rng.choice(candidates, size=count, replace=False).tolist())
     since = 0
@@ -297,36 +305,44 @@ def restart_points(
     return sorted(chosen | {points[0], points[-1]})
 
 
-def probe_windows(restarts: list[int], count: int, seed: int) -> dict[int, int]:
-    """Choose process lifetimes whose result is recomputed from the saved file.
+def probe_windows(
+    restarts: list[int],
+    points: list[int],
+    count: int,
+    seed: int,
+    longest: int = PROBE_SAVES,
+) -> dict[int, int]:
+    """Choose stretches whose result is recomputed from the saved file.
 
-    A window runs from one restart to the next, so the scored process starts
-    it from a file and lives through it without interruption.
+    A window starts at a restart, so the scored process begins it from a
+    file, and ends at most longest saves later without leaving that
+    process's lifetime.
 
     Args:
         restarts: Restart points in order.
+        points: Every save point in order.
         count: Number of windows wanted.
         seed: Seed of the stream.
+        longest: Most saves in one window.
 
     Returns:
-        Start restart point mapped to end restart point. The longest lifetime
-        is always included; the others are drawn at random among lifetimes
-        that hold more than one save, since a single save has nothing to
-        compare.
+        Start restart point mapped to the save point the window ends at.
+        Windows are drawn at random among lifetimes that hold more than one
+        save, since a single save has nothing to compare; those that can
+        fill a whole window come first.
     """
-    pairs = list(itertools.pairwise(restarts))
-    if count <= 0 or not pairs:
+    if count <= 0:
         return {}
-    longest = max(pairs, key=lambda pair: pair[1] - pair[0])
-    shortest = min(pair[1] - pair[0] for pair in pairs)
+    position = {point: index for index, point in enumerate(points)}
+    spans = []
+    for begin, end in itertools.pairwise(restarts):
+        saves = min(longest, position[end] - position[begin])
+        if saves > 1:
+            spans.append((saves, begin, points[position[begin] + saves]))
     rng = np.random.default_rng([seed, 11])
-    order = rng.permutation(len(pairs)).tolist()
-    others = [
-        pairs[i]
-        for i in order
-        if pairs[i] != longest and pairs[i][1] - pairs[i][0] > shortest
-    ]
-    return dict(([longest, *others])[:count])
+    order = rng.permutation(len(spans)).tolist()
+    order.sort(key=lambda index: -spans[index][0])
+    return {spans[i][1]: spans[i][2] for i in order[:count]}
 
 
 def state_divergence(
@@ -453,8 +469,8 @@ class StreamRun:
         measurement: What was measured before the stream ended or failed.
         failure: Why the learner failed on this stream, or None.
         restarts: Number of times the learner continued in a new process.
-        divergence: For each recomputed process lifetime, how far the
-            scored run ended from a run restored from its file at every save.
+        divergence: For each recomputed stretch, how far the scored run
+            ended from a run restored from its file at every save.
     """
 
     measurement: StreamMeasurement
@@ -486,11 +502,11 @@ def run_stream_isolated(
         restarts: Number of saves after which the learner is restored in a
             new process.
         label: Folder name for this run's scratch files and log.
-        probes: Number of process lifetimes recomputed from their starting
-            file with a new process after every save.
+        probes: Number of stretches recomputed from their starting file
+            with a new process after every save.
 
     Returns:
-        The measurements, the divergence of each recomputed lifetime, and
+        The measurements, the divergence of each recomputed stretch, and
         the failure that ended the stream if any.
 
     Raises:
@@ -501,9 +517,9 @@ def run_stream_isolated(
     point_set = set(points)
     restart_list = restart_points(points, restarts, stream.config.seed)
     restart_at = set(restart_list)
-    windows = probe_windows(restart_list, probes, stream.config.seed)
-    window_end = {end: begin for begin, end in windows.items()}
+    windows = probe_windows(restart_list, points, probes, stream.config.seed)
     window_start = context.scratch / f"{label}-window-start.pt"
+    window_stop = context.scratch / f"{label}-window-stop.pt"
     window_from: int | None = None
     reader = NetworkReader(stream, spec)
     result = StreamMeasurement(
@@ -524,15 +540,17 @@ def run_stream_isolated(
             (),
             START_ALLOWANCE_SECONDS,
         )
-        for count, (inputs, labels) in enumerate(stream.batches(), start=1):
-            remaining = spec.time_limit_seconds - result.observe_seconds
-            if remaining <= 0:
-                raise CandidateFailure("The stream's time allowance ran out")
-            result.observe_seconds += worker.request(
-                {"op": "observe", "shape": list(inputs.shape)},
-                (inputs.numpy().tobytes(), labels.numpy().tobytes()),
-                remaining,
-            )
+        for count in range(stream.n_batches + 1):
+            if count:
+                inputs, labels = stream.batch(count - 1)
+                remaining = spec.time_limit_seconds - result.observe_seconds
+                if remaining <= 0:
+                    raise CandidateFailure("The stream's time allowance ran out")
+                result.observe_seconds += worker.request(
+                    {"op": "observe", "shape": list(inputs.shape)},
+                    (inputs.numpy().tobytes(), labels.numpy().tobytes()),
+                    remaining,
+                )
             if count not in point_set:
                 continue
             path = folder / "learner.pt"
@@ -540,35 +558,36 @@ def run_stream_isolated(
                 {"op": "save", "path": str(path)}, (), SAVE_ALLOWANCE_SECONDS
             )
             reader.read(path, plan, count, result)
+            if window_from is not None and count == windows[window_from]:
+                copy_regular_file(path, window_stop, spec.state_limit_bytes)
+                inside = [p for p in points if window_from < p <= count]
+                replayed = replay_window(
+                    context,
+                    stream,
+                    spec,
+                    window_start,
+                    inside,
+                    window_from,
+                    f"{label}-window",
+                )
+                run.divergence.append(
+                    state_divergence(
+                        *(
+                            read_network_state(
+                                file, reader.expected, spec.state_limit_bytes
+                            )
+                            for file in (window_start, window_stop, replayed)
+                        )
+                    )
+                )
+                shutil.rmtree(context.scratch / f"{label}-window")
+                window_from = None
             if count in restart_at:
                 # Hold the file where the old process cannot change it, then
                 # hand a copy to the new one.
                 worker.stop()
                 copy_regular_file(path, held, spec.state_limit_bytes)
                 shutil.rmtree(folder, ignore_errors=True)
-                if count in window_end and window_from == window_end[count]:
-                    inside = [p for p in points if window_from < p <= count]
-                    replayed = replay_window(
-                        context,
-                        stream,
-                        spec,
-                        window_start,
-                        inside,
-                        window_from,
-                        f"{label}-window",
-                    )
-                    run.divergence.append(
-                        state_divergence(
-                            *(
-                                read_network_state(
-                                    file, reader.expected, spec.state_limit_bytes
-                                )
-                                for file in (window_start, held, replayed)
-                            )
-                        )
-                    )
-                    shutil.rmtree(context.scratch / f"{label}-window")
-                    window_from = None
                 if count in windows:
                     shutil.copyfile(held, window_start)
                     window_from = count
@@ -585,6 +604,7 @@ def run_stream_isolated(
         shutil.rmtree(context.scratch / label, ignore_errors=True)
         shutil.rmtree(context.scratch / f"{label}-window", ignore_errors=True)
         window_start.unlink(missing_ok=True)
+        window_stop.unlink(missing_ok=True)
         if context.device.startswith("cuda"):
             torch.cuda.empty_cache()
     return run

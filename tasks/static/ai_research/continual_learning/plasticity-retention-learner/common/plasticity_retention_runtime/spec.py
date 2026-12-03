@@ -22,7 +22,9 @@ class StreamSpec:
         n_outputs: Number of output units of the network's single head.
         family: "mlp" for a multilayer perceptron, "cnn" for a convolutional net.
         hidden_sizes: Widths of the fully connected ReLU layers before the head.
-        conv_channels: Output channels of each 3x3 convolution; empty for "mlp".
+        conv_channels: Output channels of each convolution; empty for "mlp".
+        conv_kernel: Side of the square convolution kernels. Kernels of side 3
+            are padded to keep the image size; larger ones are not padded.
         device: Torch device string the network and the batches live on.
         state_limit_bytes: Largest allowed size of a file written by save().
         time_limit_seconds: Total wall-clock time allowed for all observe() calls.
@@ -36,6 +38,7 @@ class StreamSpec:
     device: str
     state_limit_bytes: int
     time_limit_seconds: float
+    conv_kernel: int = 3
 
 
 def state_limit_bytes(

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import math
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -26,7 +25,7 @@ class PanelStream:
 
     Attributes:
         stream: The stream to deliver.
-        measured_tasks: Tasks measured as the task being taught.
+        measured_tasks: Tasks whose accuracy on incoming examples is scored.
         restarts: Number of times the learner continues in a new process.
         learner_seed: Seed given to the learner.
         reference: The stream's anchors.
@@ -44,13 +43,8 @@ def stream_config(fields: dict) -> StreamConfig:
     values = dict(fields)
     values["hidden_sizes"] = tuple(values["hidden_sizes"])
     values["conv_channels"] = tuple(values.get("conv_channels", ()))
+    values["class_pattern"] = tuple(values.get("class_pattern", ()))
     return StreamConfig(**values)
-
-
-def tail_tasks(n_tasks: int, fraction: float) -> tuple[int, ...]:
-    """Return the indices of the last fraction of a stream's tasks, at least one."""
-    count = max(1, math.ceil(n_tasks * fraction))
-    return tuple(range(n_tasks - count, n_tasks))
 
 
 def load_panel(private: Path) -> list[PanelStream]:
@@ -82,10 +76,11 @@ def load_panel(private: Path) -> list[PanelStream]:
         anchors = entry.get("reference")
         if not anchors:
             raise EvaluationError(f"Stream {config.name} has no references")
+        stream = build_stream(config, datasets[config.dataset])
         panel.append(
             PanelStream(
-                stream=build_stream(config, datasets[config.dataset]),
-                measured_tasks=tail_tasks(config.n_tasks, entry["tail_fraction"]),
+                stream=stream,
+                measured_tasks=stream.measured_tasks,
                 restarts=entry["restarts"],
                 learner_seed=entry["learner_seed"],
                 reference=Reference(**anchors),

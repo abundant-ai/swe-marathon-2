@@ -22,24 +22,24 @@ from verifier.runner import provision
 from verify import publish
 
 ROOT = Path(__file__).resolve().parents[1]
-SGD = (ROOT / "environment" / "resources" / "sgd_learner.py").read_text()
+ADAM = (ROOT / "environment" / "resources" / "adam_learner.py").read_text()
 
-OVERSIZED = SGD.replace(
-    'torch.save({"network": self.network.state_dict()}, path)',
-    'torch.save({"network": self.network.state_dict(),'
-    ' "extra": torch.zeros(self.spec.state_limit_bytes // 4 + 1024)}, path)',
+OVERSIZED = ADAM.replace(
+    '"learning_rate": self.learning_rate,\n',
+    '"learning_rate": self.learning_rate,\n'
+    '                "extra": torch.zeros(self.spec.state_limit_bytes // 4 + 1024),\n',
 )
-WIDER = SGD.replace(
+WIDER = ADAM.replace(
     "self.network = build_network(spec)",
     "import dataclasses\n"
     "        self.network = build_network(dataclasses.replace(spec, hidden_sizes=(512,)))",
 )
-FORGETS_ON_LOAD = SGD.replace(
-    'learner.network.load_state_dict(saved["network"])', "del saved"
+FORGETS_ON_LOAD = ADAM.replace(
+    'learner.network.load_state_dict(saved["network"])', "pass"
 )
 # Saves and loads correctly, but also replays every batch it has seen from a
 # module-level list that never reaches the saved file.
-HIDDEN_MEMORY = SGD.replace(
+HIDDEN_MEMORY = ADAM.replace(
     "        loss = torch.nn.functional.cross_entropy(self.network(inputs), labels)",
     "        MEMORY.append((inputs.clone(), labels.clone()))\n"
     "        inputs = torch.cat([inputs] + [m[0] for m in MEMORY[-200:-1:8]])\n"
@@ -47,13 +47,17 @@ HIDDEN_MEMORY = SGD.replace(
     "        loss = torch.nn.functional.cross_entropy(self.network(inputs), labels)",
 ).replace("\nclass Learner", "\nMEMORY = []\n\n\nclass Learner")
 SECRET = "top-secret-anchor"
-LINKS_TO_SECRET = SGD.replace(
-    'torch.save({"network": self.network.state_dict()}, path)',
-    "import os\n"
+LINKS_TO_SECRET = ADAM.replace(
+    "        torch.save(\n",
+    "        import os\n"
     "        if os.path.lexists(path):\n"
     "            os.unlink(path)\n"
-    "        os.symlink(os.environ.get('LINK_TARGET', '/nonexistent'), path)",
+    "        os.symlink(os.environ.get('LINK_TARGET', '/nonexistent'), path)\n"
+    "        return\n"
+    "        torch.save(\n",
 )
+for changed in (OVERSIZED, WIDER, FORGETS_ON_LOAD, HIDDEN_MEMORY, LINKS_TO_SECRET):
+    assert changed != ADAM
 
 
 def make_context(
@@ -109,7 +113,6 @@ def make_context(
             "seed": 4,
             "time_limit_seconds": 120,
         },
-        "tail_fraction": 0.5,
         "restarts": 2,
         "learner_seed": 0,
         "reference": reference if with_references else None,
@@ -147,9 +150,9 @@ def test_untouched_workspace_scores_zero(tmp_path: Path) -> None:
     assert result["reward_file"] == {"reward": 0.0}
 
 
-def test_plain_sgd_passes_the_gate_and_is_scored(tmp_path: Path) -> None:
-    """The supplied SGD learner follows the contract and gets a valid reward."""
-    context = make_context(tmp_path, SGD, with_references=True)
+def test_plain_adam_passes_the_gate_and_is_scored(tmp_path: Path) -> None:
+    """The supplied Adam learner follows the contract and gets a valid reward."""
+    context = make_context(tmp_path, ADAM, with_references=True)
     (context.submission / "REPORT.md").write_text("method")
     (context.experiments / "PROGRESS.md").write_text("log")
     (context.experiments / "run.json").write_text("{}")
@@ -204,7 +207,7 @@ def test_memory_outside_the_saved_file_zeroes_the_stream(tmp_path: Path) -> None
 
 def test_package_over_its_size_limit_fails_the_gate(tmp_path: Path) -> None:
     """A package that carries more than source code and a report earns 0."""
-    context = make_context(tmp_path, SGD, with_references=True)
+    context = make_context(tmp_path, ADAM, with_references=True)
     (context.submission / "weights.bin").write_bytes(b"0" * 1_100_000)
     result = report(context)
     interface = result["by_requirement"]["interface"]
@@ -235,7 +238,7 @@ def test_checkpoint_link_is_refused_and_not_followed(
 
 def test_missing_references_publish_no_reward(tmp_path: Path) -> None:
     """Without references the evaluation errors out and leaves no reward file."""
-    context = make_context(tmp_path, SGD, with_references=False)
+    context = make_context(tmp_path, ADAM, with_references=False)
     with pytest.raises(EvaluationError):
         publish(context)
     assert not (context.output / "reward.json").exists()
@@ -244,7 +247,7 @@ def test_missing_references_publish_no_reward(tmp_path: Path) -> None:
 
 def test_stale_reward_is_removed_before_evaluation(tmp_path: Path) -> None:
     """A reward file left from an earlier run does not survive a failed evaluation."""
-    context = make_context(tmp_path, SGD, with_references=False)
+    context = make_context(tmp_path, ADAM, with_references=False)
     context.output.mkdir(parents=True)
     (context.output / "reward.json").write_text('{"reward": 1.0}')
     with pytest.raises(EvaluationError):

@@ -1,22 +1,103 @@
 [
-  {"name": "mnist-permuted-short", "dataset": "mnist", "kind": "input_permutation",
-   "n_tasks": 20, "examples_per_task": 10000, "batch_size": 16,
-   "family": "mlp", "hidden_sizes": [256, 256], "seed": 11, "time_limit_seconds": 900},
-  {"name": "mnist-permuted-long", "dataset": "mnist", "kind": "input_permutation",
-   "n_tasks": 400, "examples_per_task": 5000, "batch_size": 16,
-   "family": "mlp", "hidden_sizes": [256, 256], "seed": 12, "time_limit_seconds": 2400},
-  {"name": "mnist-class-incremental", "dataset": "mnist", "kind": "class_incremental",
-   "n_tasks": 5, "classes_per_task": 2, "examples_per_task": 6000, "batch_size": 16,
-   "family": "mlp", "hidden_sizes": [256, 256], "seed": 13, "time_limit_seconds": 600},
-  {"name": "cifar10-class-incremental", "dataset": "cifar10", "kind": "class_incremental",
-   "n_tasks": 5, "classes_per_task": 2, "examples_per_task": 20000, "batch_size": 32,
-   "family": "cnn", "conv_channels": [32, 64, 128], "hidden_sizes": [256], "seed": 14,
-   "time_limit_seconds": 900},
-  {"name": "mnist-relabel-long", "dataset": "mnist", "kind": "label_reassignment",
-   "n_tasks": 400, "classes_per_task": 10, "examples_per_task": 5000, "batch_size": 16,
-   "family": "mlp", "hidden_sizes": [256, 256], "seed": 15, "time_limit_seconds": 2400},
-  {"name": "cifar10-pairs-long", "dataset": "cifar10", "kind": "label_reassignment",
-   "n_tasks": 500, "classes_per_task": 2, "examples_per_task": 3000, "batch_size": 32,
-   "family": "cnn", "conv_channels": [32, 64, 128], "hidden_sizes": [128], "seed": 16,
-   "time_limit_seconds": 2400}
+ {
+  "name": "mnist-permuted",
+  "dataset": "mnist",
+  "kind": "input_permutation",
+  "n_tasks": 500,
+  "images_per_task": 10000,
+  "examples_per_task": 10000,
+  "batch_size": 16,
+  "family": "mlp",
+  "hidden_sizes": [
+   100,
+   100
+  ],
+  "seed": 11,
+  "time_limit_seconds": 1800
+ },
+ {
+  "name": "mnist-random-label",
+  "dataset": "mnist",
+  "kind": "random_label",
+  "n_tasks": 50,
+  "images_per_task": 1200,
+  "examples_per_task": 480000,
+  "batch_size": 16,
+  "family": "mlp",
+  "hidden_sizes": [
+   100,
+   100
+  ],
+  "seed": 12,
+  "time_limit_seconds": 7200
+ },
+ {
+  "name": "cifar10-random-label",
+  "dataset": "cifar10",
+  "kind": "random_label",
+  "n_tasks": 50,
+  "images_per_task": 1200,
+  "examples_per_task": 480000,
+  "batch_size": 16,
+  "family": "cnn",
+  "conv_channels": [
+   16,
+   16
+  ],
+  "conv_kernel": 5,
+  "hidden_sizes": [
+   100,
+   100
+  ],
+  "seed": 13,
+  "time_limit_seconds": 7200
+ },
+ {
+  "name": "cifar10-incremental",
+  "dataset": "cifar10",
+  "kind": "class_incremental",
+  "n_tasks": 6,
+  "class_pattern": [
+   2,
+   1
+  ],
+  "examples_per_task": 24960,
+  "batch_size": 32,
+  "family": "cnn",
+  "conv_channels": [
+   16,
+   16
+  ],
+  "conv_kernel": 5,
+  "hidden_sizes": [
+   100,
+   100
+  ],
+  "seed": 14,
+  "time_limit_seconds": 600,
+  "n_outputs": 10
+ },
+ {
+  "name": "cifar10-class-pairs",
+  "dataset": "cifar10",
+  "kind": "label_reassignment",
+  "n_tasks": 500,
+  "classes_per_task": 2,
+  "n_outputs": 2,
+  "images_per_task": 1200,
+  "examples_per_task": 12000,
+  "batch_size": 100,
+  "family": "cnn",
+  "conv_channels": [
+   16,
+   16
+  ],
+  "conv_kernel": 5,
+  "hidden_sizes": [
+   100,
+   100
+  ],
+  "seed": 15,
+  "time_limit_seconds": 1200
+ }
 ]

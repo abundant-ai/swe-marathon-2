@@ -29,21 +29,23 @@ class LearnerLike(Protocol):
 
 @dataclass(frozen=True)
 class ReadPlan:
-    """When the network is saved and which tasks are measured at each save.
+    """When the network is saved and what is measured at each save.
 
     Attributes:
-        save_every: The learner is saved after every save_every batches and
-            after the last batch. The interval does not depend on where
-            tasks change.
-        current: For a number of batches observed, the tasks whose held-out
-            accuracy is measured as the task being taught.
+        save_every: The learner is saved before the first batch, after every
+            save_every batches, and after the last batch. The interval does
+            not depend on where tasks change.
+        current: Tasks whose accuracy on incoming examples is reported.
+        online_batches: Largest number of upcoming batches each saved network
+            is asked to predict.
         earlier: For a number of batches observed, the completed tasks whose
             held-out accuracy is measured as retained knowledge.
     """
 
     save_every: int
-    current: dict[int, tuple[int, ...]]
+    current: tuple[int, ...]
     earlier: dict[int, tuple[int, ...]]
+    online_batches: int = 8
 
 
 @dataclass
@@ -51,8 +53,10 @@ class StreamMeasurement:
     """What was measured while a learner observed a stream.
 
     Attributes:
-        current_task_accuracy: Held-out accuracy on each measured task, read
-            at the last save before the task ended.
+        current_task_accuracy: For each measured task, the accuracy on its
+            training examples as they arrive: every saved network predicts
+            a sample of the batches delivered before the next save.
+        online_counts: Correct and total predictions behind each entry.
         earlier_task_accuracy: For each retention read, the batch count and
             the mean held-out accuracy over the earlier tasks measured there.
             Empty for streams whose tasks contradict each other.
@@ -63,6 +67,7 @@ class StreamMeasurement:
     """
 
     current_task_accuracy: dict[int, float] = field(default_factory=dict)
+    online_counts: dict[int, list[int]] = field(default_factory=dict)
     earlier_task_accuracy: list[tuple[int, float]] = field(default_factory=list)
     observe_seconds: float = 0.0
     largest_checkpoint_bytes: int = 0
@@ -78,19 +83,18 @@ def last_save_at_or_before(batches: int, save_every: int) -> int:
 def plan_reads(
     stream: Stream,
     current_tasks: Sequence[int],
-    saves_per_task: int = 10,
+    saves_per_task: int = 20,
     retention_reads: int = 5,
     earlier_tasks_per_read: int = 20,
 ) -> ReadPlan:
     """Decide the save interval and what is measured at each save.
 
     Called by run_stream before the first batch. Saves fall on a regular grid
-    of batch counts. Each measured task is read at the last save that is not
-    after its final batch, so no learner call is tied to a task change.
+    of batch counts, so no learner call is tied to a task change.
 
     Args:
         stream: The stream to be observed.
-        current_tasks: Tasks to measure as the task being taught.
+        current_tasks: Tasks whose accuracy on incoming examples is reported.
         saves_per_task: Approximate number of saves during an average task.
         retention_reads: Number of evenly spaced reads of earlier tasks.
         earlier_tasks_per_read: Largest number of earlier tasks measured at
@@ -103,10 +107,6 @@ def plan_reads(
     config = stream.config
     mean_batches = stream.n_batches / config.n_tasks
     save_every = max(1, round(mean_batches / saves_per_task))
-    current: dict[int, list[int]] = {}
-    for task in current_tasks:
-        point = last_save_at_or_before(stream.batches_until_task_ends(task), save_every)
-        current.setdefault(point, []).append(task)
     earlier: dict[int, tuple[int, ...]] = {}
     if stream.compatible:
         rng = np.random.default_rng([config.seed, 6])
@@ -128,19 +128,12 @@ def plan_reads(
                 )
             if done:
                 earlier[point] = tuple(done)
-    return ReadPlan(save_every, {k: tuple(v) for k, v in current.items()}, earlier)
-
-
-def default_current_tasks(n_tasks: int) -> tuple[int, ...]:
-    """Return up to fifty task indices spread evenly over a stream."""
-    return tuple(
-        sorted({round(i) for i in np.linspace(0, n_tasks - 1, min(50, n_tasks))})
-    )
+    return ReadPlan(save_every, tuple(current_tasks), earlier)
 
 
 def save_points(plan: ReadPlan, n_batches: int) -> list[int]:
-    """List the batch counts after which the learner is saved."""
-    points = list(range(plan.save_every, n_batches + 1, plan.save_every))
+    """List the batch counts after which the learner is saved, starting at 0."""
+    points = list(range(0, n_batches + 1, plan.save_every))
     if not points or points[-1] != n_batches:
         points.append(n_batches)
     return points
@@ -186,6 +179,50 @@ class NetworkReader:
             correct += int(((predicted == labels[start : start + 512]) & finite).sum())
         return correct / max(1, len(labels))
 
+    @torch.no_grad()
+    def predict_incoming(
+        self,
+        state: dict[str, torch.Tensor],
+        plan: ReadPlan,
+        batches: int,
+        result: StreamMeasurement,
+    ) -> None:
+        """Score saved parameters on batches the learner has not seen yet.
+
+        The batches are a regular sample of those delivered between this
+        save and the next one. Each prediction is counted for the task its
+        example belongs to.
+
+        Args:
+            state: Network parameters read from the save.
+            plan: The stream's read plan.
+            batches: Number of batches observed when the file was written.
+            result: The measurement to add to.
+        """
+        last = min(batches + plan.save_every, self.stream.n_batches)
+        if last <= batches:
+            return
+        count = min(plan.online_batches, last - batches)
+        chosen = sorted({int(i) for i in np.linspace(batches, last - 1, count)})
+        wanted = set(plan.current)
+        self.network.load_state_dict(state)
+        self.network.eval()
+        parts = [self.stream.batch(index) for index in chosen]
+        tasks = np.concatenate([self.stream.tasks_of_batch(i) for i in chosen])
+        logits = self.network(torch.cat([p[0] for p in parts]).to(self.spec.device))
+        labels = torch.cat([p[1] for p in parts])
+        right = (
+            (logits.argmax(dim=1).cpu() == labels)
+            & torch.isfinite(logits).all(dim=1).cpu()
+        ).numpy()
+        for task in np.unique(tasks):
+            if int(task) not in wanted:
+                continue
+            counts = result.online_counts.setdefault(int(task), [0, 0])
+            counts[0] += int(right[tasks == task].sum())
+            counts[1] += int((tasks == task).sum())
+            result.current_task_accuracy[int(task)] = counts[0] / counts[1]
+
     def read(
         self, path: Path, plan: ReadPlan, batches: int, result: StreamMeasurement
     ) -> None:
@@ -207,11 +244,8 @@ class NetworkReader:
             raise CheckpointError(
                 f"Checkpoint is {size} bytes; the allowance is {self.spec.state_limit_bytes}"
             )
-        if batches not in plan.current and batches not in plan.earlier:
-            return
         state = read_network_state(path, self.expected, self.spec.state_limit_bytes)
-        for task in plan.current.get(batches, ()):
-            result.current_task_accuracy[task] = self.accuracy(state, task)
+        self.predict_incoming(state, plan, batches, result)
         if batches in plan.earlier:
             scores = [self.accuracy(state, task) for task in plan.earlier[batches]]
             result.earlier_task_accuracy.append((batches, float(np.mean(scores))))
@@ -239,8 +273,8 @@ def run_stream(
         work_dir: Existing directory for the saved file.
         device: Torch device string for the learner and the measurement.
         seed: Seed passed to make_learner.
-        current_tasks: Tasks to measure as the task being taught. Defaults to
-            about fifty tasks spread evenly over the stream.
+        current_tasks: Tasks whose accuracy on incoming examples is reported.
+            Defaults to every task that has more than one class.
         reload_every_saves: If positive, the learner is discarded and restored
             from its file after every that many saves.
 
@@ -250,7 +284,7 @@ def run_stream(
     """
     spec = spec_for(stream, device)
     if current_tasks is None:
-        current_tasks = default_current_tasks(stream.config.n_tasks)
+        current_tasks = stream.measured_tasks
     plan = plan_reads(stream, current_tasks)
     points = set(save_points(plan, stream.n_batches))
     reader = NetworkReader(stream, spec)
@@ -260,6 +294,8 @@ def run_stream(
     )
     path = work_dir / "learner.pt"
     learner = make_learner(spec, seed)
+    learner.save(path)
+    reader.read(path, plan, 0, result)
     saves = 0
     for count, (inputs, labels) in enumerate(stream.batches(), start=1):
         inputs, labels = inputs.to(device), labels.to(device)

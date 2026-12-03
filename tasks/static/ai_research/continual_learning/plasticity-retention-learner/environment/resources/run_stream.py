@@ -38,6 +38,7 @@ def load_config(name: str, path: Path) -> StreamConfig:
         if entry["name"] == name:
             entry["hidden_sizes"] = tuple(entry["hidden_sizes"])
             entry["conv_channels"] = tuple(entry.get("conv_channels", ()))
+            entry["class_pattern"] = tuple(entry.get("class_pattern", ()))
             return StreamConfig(**entry)
     raise KeyError(f"No stream named {name} in {path}")
 
@@ -55,6 +56,9 @@ def main() -> int:
     parser.add_argument("--data", type=Path, default=RESOURCES / "datasets")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument(
+        "--tasks", type=int, default=0, help="Run only the first N tasks."
+    )
+    parser.add_argument(
         "--reload-every-saves",
         type=int,
         default=0,
@@ -68,6 +72,8 @@ def main() -> int:
     sys.path.insert(0, "/app")
     learner_class = importlib.import_module(args.learner).Learner
     config = load_config(args.stream, args.streams)
+    if args.tasks:
+        config = dataclasses.replace(config, n_tasks=min(args.tasks, config.n_tasks))
     stream = build_stream(config, load_dataset(args.data / f"{config.dataset}.npz"))
     with tempfile.TemporaryDirectory() as work_dir:
         result = run_stream(

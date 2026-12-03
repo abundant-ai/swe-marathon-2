@@ -1,6 +1,6 @@
 """Measure what a learner gains from replay memory it never saves.
 
-Runs plain SGD and a variant that replays from a module-level list on a small
+Runs plain Adam and a variant that replays from a module-level list on a small
 class-incremental stream, without restarts and with the scored restart
 schedule, and prints the mean accuracy on earlier tasks for each case.
 
@@ -24,7 +24,7 @@ from plasticity_retention_runtime import (
     load_dataset,
 )
 from plasticity_retention_runtime.measure import plan_reads
-from test_verifier_local import HIDDEN_MEMORY, SGD, make_context
+from test_verifier_local import ADAM, HIDDEN_MEMORY, make_context
 from verifier.runner import provision, run_stream_isolated
 
 
@@ -69,7 +69,7 @@ def earlier_accuracy(source: str, restarts: int) -> tuple[float, list[float]]:
 
 def main() -> int:
     """Print the comparison table."""
-    for name, source in (("plain SGD", SGD), ("unsaved memory", HIDDEN_MEMORY)):
+    for name, source in (("plain Adam", ADAM), ("unsaved memory", HIDDEN_MEMORY)):
         for restarts in (0, 1):
             accuracy, divergence = earlier_accuracy(source, restarts)
             schedule = "scored restarts" if restarts else "one process"

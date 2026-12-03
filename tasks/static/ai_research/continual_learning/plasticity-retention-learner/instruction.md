@@ -2,22 +2,22 @@
 
 ## Goal
 
-I need a continual learner in `/app/plasticity_retention_learner` within **12 hours**. You have one A100 GPU for that time. It trains one small neural network on a long stream of tasks. After thousands of updates it should still learn a new task as well as a freshly initialised network would, and it should still classify the earlier tasks it was taught. Optimize both as hard as you can with a single configuration that works on every kind of stream described below, because I will run it on streams I have not built yet.
+I need a continual learner in `/app/plasticity_retention_learner` within **12 hours**. You have one A100 GPU for that time. It trains one small neural network on a long stream of tasks. After hundreds of tasks it should still learn a new task as fast as a freshly initialised network would, and it should still classify the earlier tasks it was taught. Optimize both as hard as you can with a single configuration that works on every kind of stream described below, because I will run it on streams I have not built yet.
 
 ## Context
 
 A network trained on one task after another has two known failures. It forgets earlier tasks, and after enough tasks it also stops being able to learn new ones. Published methods usually address one of the two and are tuned for one dataset. I want one learner that handles both across different kinds of change.
 
-The streams are image classification problems without any pretrained model. Each stream is a sequence of tasks delivered as mini-batches. The stream does not say where one task ends and the next begins, and it carries no task identifier. Streams differ in four ways:
+The streams are image classification problems without any pretrained model. Each stream is a sequence of tasks delivered as mini-batches. The stream does not say where one task ends and the next begins, and it carries no task identifier. The example streams follow the protocols of Kumar, Marklund and Van Roy, "Maintaining Plasticity in Continual Learning via Regenerative Regularization" (arXiv 2308.11958). Streams differ in four ways:
 
 - **Dataset and input size.** Greyscale and colour images from 28×28 to 64×64 pixels.
 - **Network.** A multilayer perceptron or a small convolutional network, each with ReLU activations and one output head.
-- **Length.** From 5 to 2,000 tasks, with 1,000 to 60,000 examples per task and batch sizes from 1 to 128. Task lengths vary within a stream, and one batch can hold examples of two tasks.
-- **Kind of change.** Inputs are transformed differently in each task while labels keep their meaning; new classes arrive in each task and old classes stop appearing; or the labels of the same inputs are reassigned, so that a later task contradicts an earlier one.
+- **Length.** From a handful of tasks to 1,000, with batch sizes from 16 to 128. A task delivers between 10,000 and 500,000 examples. Some tasks show each image once; others repeat a set of about a thousand images for hundreds of passes. Task lengths vary within a stream, and one batch can hold examples of two tasks.
+- **Kind of change.** Pixels are permuted differently in each task while labels keep their meaning; new classes arrive in each task, sometimes several and sometimes a single one, and old classes stop appearing; each task draws a few classes and assigns them to the output units afresh; or one set of images gets new random labels in each task, so the only thing to learn is to memorise them. In the last two kinds a later task contradicts an earlier one.
 
 When tasks are compatible, the network should classify all of them at once. When a later task contradicts an earlier one, the later task wins. The learner is not told which kind of stream it is on.
 
-Example streams, their datasets, a plain SGD learner, and reference results for each example stream are in `/opt/plasticity_retention`. Start with `/opt/plasticity_retention/README.md`. Use them to run experiments end to end, and build further streams of your own within the ranges above, since my streams cover the whole range.
+Example streams, their datasets, a plain Adam learner, and reference results for each example stream are in `/opt/plasticity_retention`. Start with `/opt/plasticity_retention/README.md`. Use them to run experiments end to end, and build further streams of your own within the ranges above, since mine use other datasets, lengths, and seeds.
 
 ## Functional contract
 
@@ -61,7 +61,7 @@ class Learner:
 
 Use only the data that arrives through `observe`. Do not use pretrained weights, downloaded data, or the example datasets inside the learner. The learner runs offline, and the comparison with published methods has to start from the same random initialisation.
 
-I work from the saved files only. At any save the network should classify the task currently being taught and, on compatible streams, the tasks taught before it.
+I work from the saved files only. Each saved network is asked to predict batches that arrive before the next save, which shows how fast it picks up the task being taught. On compatible streams it is also asked to classify held-out examples of the tasks taught before.
 
 ## Deliverables
 

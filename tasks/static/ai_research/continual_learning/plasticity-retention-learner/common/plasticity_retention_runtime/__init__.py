@@ -3,7 +3,6 @@
 from plasticity_retention_runtime.checkpoint import read_network_state
 from plasticity_retention_runtime.measure import (
     StreamMeasurement,
-    default_current_tasks,
     plan_reads,
     run_stream,
 )
@@ -28,7 +27,6 @@ __all__ = [
     "Task",
     "build_network",
     "build_stream",
-    "default_current_tasks",
     "load_dataset",
     "network_bytes",
     "plan_reads",

@@ -186,13 +186,27 @@ def tiny_imagenet_arrays() -> dict[str, np.ndarray]:
         }
 
 
+def halve(images: np.ndarray) -> np.ndarray:
+    """Downsample uint8 images of shape (N, C, H, W) by averaging 2x2 blocks."""
+    count, channels, height, width = images.shape
+    blocks = images.reshape(count, channels, height // 2, 2, width // 2, 2)
+    return blocks.mean(axis=(3, 5)).round().astype(np.uint8)
+
+
 def write_dataset(name: str, folder: Path) -> None:
     """Write one dataset archive into a folder unless it is already there."""
     target = folder / f"{name}.npz"
     if target.exists():
         return
     folder.mkdir(parents=True, exist_ok=True)
-    if name == "tiny_imagenet":
+    if name == "tiny_imagenet_32":
+        write_dataset("tiny_imagenet", folder)
+        with np.load(folder / "tiny_imagenet.npz") as full:
+            arrays = {
+                key: (halve(full[key]) if key.endswith("_x") else full[key])
+                for key in full.files
+            }
+    elif name == "tiny_imagenet":
         arrays = tiny_imagenet_arrays()
     elif name in CIFAR_COUNTS:
         arrays = cifar_mirror_arrays(name)
