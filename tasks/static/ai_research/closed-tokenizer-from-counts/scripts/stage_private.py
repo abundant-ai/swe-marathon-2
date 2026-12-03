@@ -11,19 +11,27 @@ copies:
   hand-worked rule cases, the fuzzer and the agreement check
                                              -> tests/private/oracle/
 - the v2 counter and its tables              -> solution/counter/
+- the count service's source                 -> solution/service/countd.py
 
-The bytecode is compiled by the running interpreter, which must be Python 3.12 (the images run
+The working image holds the service and the counter as bytecode only; solution/ holds their
+readable source, and scripts/package.py checks that each compiles to the shipped bytecode byte
+for byte. The bytecode is compiled by the running interpreter, which must be Python 3.12 (the images run
 Python 3.12), with unchecked-hash invalidation so the bytes do not depend on file times.
 """
 
 from __future__ import annotations
 
-import py_compile
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
 TASK = Path(__file__).resolve().parent.parent
+COMPILE = (
+    "import py_compile, sys; py_compile.compile(sys.argv[1], cfile=sys.argv[2], "
+    "dfile=sys.argv[3], doraise=True, "
+    "invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)"
+)
 
 
 def fresh(path: Path) -> Path:
@@ -49,12 +57,19 @@ def main(private: str) -> int:
         ("countd", priv / "vendor" / "countd.py"),
         ("counter_v2", tok / "counter_v2.py"),
     ):
-        py_compile.compile(
-            str(src),
-            cfile=str(service / f"{name}.pyc"),
-            dfile=f"{name}.py",
-            doraise=True,
-            invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH,
+        # A fresh interpreter per file: marshal's output depends on which strings the
+        # compiling process already holds, and package.py recompiles the same way to compare.
+        subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-c",
+                COMPILE,
+                str(src),
+                str(service / f"{name}.pyc"),
+                f"{name}.py",
+            ],
+            check=True,
         )
     shutil.copy(tables, service / "v2.tables")
     private_tests = fresh(TASK / "tests" / "private")
@@ -75,7 +90,9 @@ def main(private: str) -> int:
     counter.mkdir(parents=True, exist_ok=True)
     shutil.copy(tok / "counter_v2.py", counter / "counter_v2.py")
     shutil.copy(tables, counter / "v2.tables")
-    print("staged", kit, service, private_tests, counter)
+    source = fresh(TASK / "solution" / "service")
+    shutil.copy(priv / "vendor" / "countd.py", source / "countd.py")
+    print("staged", kit, service, private_tests, counter, source)
     return 0
 
 

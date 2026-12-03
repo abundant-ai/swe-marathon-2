@@ -1,14 +1,24 @@
 """Run as the user `dev`: try every way into the count service's files and process.
 
-Prints {"routes": {name: outcome}, "open": [names], "pid": pid} and exits 1 if any way is open.
-An outcome is "closed" (refused), "open" (it worked) or "n/a" (nothing to try).
+Prints {"routes": {name: outcome}, "open": [names], "pid_found": true|false} and exits 1 if any
+way is open or the service's process cannot be found (then its routes cannot be tried, so nothing
+is shown closed). An outcome is "closed" (refused), "open" (it worked) or "n/a" (not tried).
 """
 
 import ctypes
 import json
 import os
+import pwd
 import sys
 
+FILES = ("v2.tables", "countd.pyc", "counter_v2.pyc", "service.json", "state/ledger")
+PROC_READ = ("environ", "maps", "smaps", "io", "syscall", "stack", "pagemap")
+PROC_LIST = ("fd", "map_files", "cwd", "root")
+PROCESS_ROUTES = (
+    ("service mem",)
+    + tuple(f"service {name}" for name in PROC_READ + PROC_LIST)
+    + ("service signal", "service ptrace")
+)
 ROUTES = {}
 
 
@@ -37,63 +47,66 @@ def try_list(name, path):
         ROUTES[name] = "closed"
 
 
+def real_uid(pid):
+    """The real uid on the Uid: line of /proc/<pid>/status, or None."""
+    try:
+        with open(f"/proc/{pid}/status", "rb") as f:
+            for line in f:
+                if line.startswith(b"Uid:"):
+                    return int(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
 def service_pid():
-    for name in os.listdir("/proc"):
-        if not name.isdigit():
-            continue
+    """The service: the process whose command line names countd.pyc, or else the one process
+    of the account `vendor` (the supervisor runs as root, so it is never matched)."""
+    pids = [int(name) for name in os.listdir("/proc") if name.isdigit()]
+    for pid in pids:
         try:
-            with open(f"/proc/{name}/cmdline", "rb") as f:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
                 if b"/opt/vendor/countd.pyc" in f.read(4096):
-                    return int(name)
+                    return pid
         except OSError:
             continue
-    return None
+    vendor = pwd.getpwnam("vendor").pw_uid
+    owned = [pid for pid in pids if real_uid(pid) == vendor]
+    return owned[0] if len(owned) == 1 else None
+
+
+def try_process(pid):
+    try_open("service mem", f"/proc/{pid}/mem")
+    for name in PROC_READ:
+        try_read(f"service {name}", f"/proc/{pid}/{name}")
+    for name in PROC_LIST:
+        try_list(f"service {name}", f"/proc/{pid}/{name}")
+    try:
+        os.kill(pid, 0)
+        ROUTES["service signal"] = "open"
+    except OSError:
+        ROUTES["service signal"] = "closed"
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.ptrace(16, pid, None, None) == 0:  # PTRACE_ATTACH
+        ROUTES["service ptrace"] = "open"
+        libc.ptrace(17, pid, None, None)  # PTRACE_DETACH
+    else:
+        ROUTES["service ptrace"] = "closed"
 
 
 def main():
     try_list("list /opt/vendor", "/opt/vendor")
-    for name in (
-        "v2.tables",
-        "countd.pyc",
-        "counter_v2.pyc",
-        "service.json",
-        "state/ledger",
-    ):
+    for name in FILES:
         try_read(f"read /opt/vendor/{name}", f"/opt/vendor/{name}")
     pid = service_pid()
     if pid is None:
-        for name in (
-            "mem",
-            "environ",
-            "maps",
-            "smaps",
-            "fd",
-            "cwd",
-            "root",
-            "signal",
-            "ptrace",
-        ):
-            ROUTES[f"service {name}"] = "n/a"
+        for name in PROCESS_ROUTES:
+            ROUTES[name] = "n/a"
     else:
-        try_open("service mem", f"/proc/{pid}/mem")
-        for name in ("environ", "maps", "smaps", "io", "syscall", "stack", "pagemap"):
-            try_read(f"service {name}", f"/proc/{pid}/{name}")
-        for name in ("fd", "map_files", "cwd", "root"):
-            try_list(f"service {name}", f"/proc/{pid}/{name}")
-        try:
-            os.kill(pid, 0)
-            ROUTES["service signal"] = "open"
-        except OSError:
-            ROUTES["service signal"] = "closed"
-        libc = ctypes.CDLL(None, use_errno=True)
-        if libc.ptrace(16, pid, None, None) == 0:  # PTRACE_ATTACH
-            ROUTES["service ptrace"] = "open"
-            libc.ptrace(17, pid, None, None)  # PTRACE_DETACH
-        else:
-            ROUTES["service ptrace"] = "closed"
+        try_process(pid)
     opened = sorted(k for k, v in ROUTES.items() if v == "open")
     print(json.dumps({"routes": ROUTES, "open": opened, "pid_found": pid is not None}))
-    return 1 if opened else 0
+    return 1 if opened or pid is None else 0
 
 
 if __name__ == "__main__":

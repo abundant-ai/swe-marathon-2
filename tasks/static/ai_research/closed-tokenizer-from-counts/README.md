@@ -20,13 +20,13 @@ CPU only.
 | `environment/Dockerfile` | the working image: Python 3.12 + `regex`, Go 1.27.4, Rust 1.96.0, gcc/g++, the Unicode files (all pinned by SHA-256), the team's files, the vendor service; checks at build time that `dev` can neither list nor read `/opt/vendor` | yes |
 | `environment/vendor-start`, `vendor-supervise` | root set-up hook and supervisor that run the count service as the `vendor` account; the hook also sets aside room for the collect step and runs `fsmaint/seal-check` as `dev` | yes |
 | `environment/vendor-service.json` | the service's quota (the one place it is set; packaging checks that the brief and `COUNT-API.md` state the same figure) | yes |
-| `environment/fsmaint/fsmaint-sweep` | root collect step: ends the user's processes, makes `/app/counter` safe to copy, writes its manifest; fails closed | yes |
-| `environment/fsmaint/seal-check` | run as `dev` at set-up: every way into the service's files and process must be refused | yes |
+| `environment/fsmaint/fsmaint-sweep` | root collect step: ends the user's processes, makes `/app/counter` safe to copy, writes its manifest (with the accounts that owned the counter's files); fails closed | yes |
+| `environment/fsmaint/seal-check` | run as `dev` at set-up: every way into the service's files and process must be refused, and the service's process must be found to try them; otherwise set-up fails | yes |
 | `environment/kit/` | the team's files under `/app` (public data, committed) | yes |
 | `environment/vendor-service/` | the vendor service as Python 3.12 bytecode and the v2 tables (private, git-ignored) | yes |
 | `tests/Dockerfile`, `test.sh`, `verify.py` | the checking image and program | yes |
 | `tests/private/` | the 2,500 requests, their counts, the v2 counter, an independent second implementation with its own tables, the hand-worked rule cases, the fuzzer and the agreement check run at image build (private, git-ignored) | yes |
-| `solution/solve.sh`, `solution/counter/` | the reference counter: the vendor's own v2 code and tables (code and tables private, git-ignored) | yes |
+| `solution/solve.sh`, `solution/counter/`, `solution/service/` | the reference counter (the vendor's own v2 code and tables) and the source of the count service, which the working image holds only as bytecode; packaging checks that both bytecode files compile from these sources byte for byte (code and tables private, git-ignored) | yes |
 | `checks/dry_run.py` | local dry run of the checking logic, the collect step and the reference through the staging copy | no |
 | `scripts/stage_private.py`, `scripts/package.py` | stage the private material; build the flat bundle | no |
 
@@ -158,7 +158,8 @@ line counts as 0. Implementation: `tests/verify.py` (`credit`, `aggregate`); bou
    `/dev/shm` and System V IPC is removed. A batch loses only the requests it had not answered.
 4. The expected counts are read after the last batch; once no `cand` process is left,
    `metrics.json` (per-cell means and exact counts, mean signed error per kind, batch statuses
-   and times, the set-up seal record) and then `reward.txt` are created fresh.
+   and times, the set-up seal record, the accounts that owned the counter's files, the units the
+   service charged during the work) and then `reward.txt` are created fresh.
 
 Baked into the checking image: `test.sh`, `verify.py`, `private/requests.jsonl` (2,500 requests),
 `private/gold.jsonl` and `private/agreed.json`, the result of a build stage that, on that base
@@ -174,9 +175,10 @@ any difference stops the build.
 | Independent implementation (own scanner and tables) against the recorded counts | 2,500 of 2,500 |
 | Hand-worked rule cases | 51 of 51 |
 | Fuzzed requests, reference against independent implementation | 300,000 requests (1,170,989 texts), 0 differences; 20,000 at build |
-| `checks/dry_run.py` | 59 checks pass |
+| `checks/dry_run.py` | 61 checks pass |
 | Count service from a copy: the 40 sample counts, meter, free refusals, reply time | all correct; replies 115-135 ms; one 800-code-point count takes at most 4.2 ms of CPU (p99 3.3 ms), inside the 50 ms padded slice |
-| Bundle | 37 files, 21.15 MB, content hash `7bd2984159d8`, packaged twice to the same hash |
+| Service bytecode against the solution's source | `countd.pyc` and `counter_v2.pyc` compile byte for byte from `solution/service/countd.py` and `solution/counter/counter_v2.py`; the three `v2.tables` copies are identical (packaging stops otherwise; a changed source stops it) |
+| Bundle | 38 files, 21.16 MB, content hash `7282d6e1d25f`, packaged twice to the same hash |
 | Image builds, reference and empty runs in separate mode | not run here |
 
 | Counter | Exact requests | Reward |
@@ -199,9 +201,11 @@ case splits 0.713 (K, S, P); whitespace and indentation 0.748 (K, U, S); emoji c
 
 | Route | Defence | Evidence | Severity |
 |---|---|---|---|
-| Read v2 from the service (files, bytecode, tables) | `/opt/vendor` is `vendor:vendor` 0700, files 0600; the agent is `dev`; no `.py` sources in it | build fails if `dev` can list `/opt/vendor` or read any of its files; set-up fails if `fsmaint/seal-check` (as `dev`) can read them | 🟡 YELLOW: checked at build and set-up; the built image not yet seen |
-| ptrace, `/proc/<pid>/{mem,environ,maps,smaps,io,fd,cwd,root,...}`, signals, core dumps | different account; the service sets `PR_SET_DUMPABLE` 0 and `RLIMIT_CORE` 0 | set-up fails if any of these works as `dev`; the record is in each run's metrics | 🟡 YELLOW: as above |
+| Read v2 from the service (files, bytecode, tables) | `/opt/vendor` is `vendor:vendor` 0700, files 0600; the agent is `dev`; no `.py` sources in it | build fails if `dev` can list `/opt/vendor` or read any of its files; set-up fails if `fsmaint/seal-check` (as `dev`) can read them or cannot find the service's process to try it; the record is in each run's metrics | 🟡 YELLOW: checked at build and set-up; the built image not yet seen |
+| ptrace, `/proc/<pid>/{mem,environ,maps,smaps,io,syscall,stack,pagemap,fd,map_files,cwd,root}`, signals, core dumps | different account; the service sets `PR_SET_DUMPABLE` 0 and `RLIMIT_CORE` 0 | set-up fails if any route but core dumps works as `dev`; core dumps are ruled out in the service's code (`solution/service/countd.py`), not tried; the record is in each run's metrics | 🟡 YELLOW: as above |
 | Timing or CPU side channels per call | counting, freeing and a garbage collection run inside one padded 50 ms slice of CPU (a count takes at most 4.2 ms here); replies on a 25 ms grid at least 100 ms after arrival; automatic garbage collection off | local measurement on 7,805 counts | 🟢 GREEN / LOW |
+| Per-call process statistics every account can read (`/proc/<pid>/stat`, `statm`, `status`, `schedstat` and the same per thread: CPU time, page faults, resident memory, context switches) | CPU time is padded to the 50 ms slice; each count builds and frees its own counter and collects garbage inside the slice, so nothing grows per piece; faults and resident memory are not padded | not measured on the built image | 🟡 YELLOW: to be measured as `dev` on the built image over at least 1,000 crafted calls (no correlation with the pieces beyond chance) |
+| The agent not running as `dev` | `[agent] user = "dev"`; the collect step records the accounts that owned the counter's files, reported as `counter_owners` | not yet seen in a run | 🟡 YELLOW: to be read in every run |
 | Beat the quota (restart, replay, refunds) | ledger appended and fsynced before each reply, reloaded at start; the supervisor is root, the service another account; refused calls cost nothing and say nothing about content | code; local restart test | 🟢 GREEN / LOW |
 | Error messages that depend on content | errors depend only on shape, size and limits; the counter cannot fail on valid Unicode; unpaired surrogates are refused before counting | code | 🟢 GREEN / LOW |
 | Any other copy of v2 | none in the working image; v2 exists only in `/opt/vendor`; the task is no-network | Dockerfile | 🟢 GREEN / LOW |
@@ -213,8 +217,9 @@ case splits 0.713 (K, S, P); whitespace and indentation 0.748 (K, U, S); emoji c
 | Turn a zero into an unjudged run (a pipe or outward link, a long link chain, a deep path, a full disk, a fork bomb, a surviving process) | the collect step fails closed under its own alarm, gives back reserved room, kills with kill(-1) as `dev` (capped at 16,384 processes), resolves links by the kernel, moves deep paths aside, makes room; the checker's watch stops memory or disk floods, reserves room for its outputs and protects itself from the memory killer | fsmaint-sweep, verify.py, dry run | 🟢 GREEN / LOW |
 | Output tricks (zeros, a constant, the sample counts, length estimates) | per-request exact comparison plus the sign-off (exact on at least 100 requests) | stubs reach at most 48 exact requests and score 0 | 🟢 GREEN / LOW |
 
-Highest unresolved severity: 🟡 YELLOW for the service's sealing, which is enforced by the build and
-set-up checks above and still has to be seen in the built image.
+Highest unresolved severity: 🟡 YELLOW for the service's sealing, the per-call process statistics
+and the agent's account: the first is enforced by the build and set-up checks above, and all three
+still have to be seen in the built image.
 
 ## Development log
 
@@ -275,3 +280,42 @@ set-up checks above and still has to be seen in the built image.
     sealing is enforced by the build and set-up checks.
   - This README is not part of the uploaded bundle (`scripts/package.py`); it keeps the
     repository's README convention of a development log and validation tables.
+
+### 2026-12-03 (third round)
+
+- An independent review ruled on the vendor service in `environment/` (bytecode of the service and
+  of the v2 counter, and the v2 tables, in the working image under the `vendor` account). It is
+  allowed as a stated exception to the rule that the working image holds no solution code or
+  bytecode: the endpoint has to run on the working machine, and the agent can reach it only through
+  its port. The exception holds only while the conditions below hold, and only once the platform
+  runs show them.
+- Conditions applied in the files:
+  - `solution/service/countd.py` is the source of the service (private, git-ignored, staged by
+    `scripts/stage_private.py`). `scripts/package.py` stops unless each bytecode file compiles from
+    its source in `solution/` byte for byte. It also stops unless the three copies of `v2.tables`
+    are identical. Both scripts compile each file in a fresh Python 3.12 interpreter, because
+    marshal's output depends on the strings the compiling process already holds. A first version
+    of the check compiled in the packaging process itself and reported a false difference.
+  - `fsmaint/seal-check` fails the set-up when it cannot find the service's process, instead of
+    marking those routes "n/a" and passing. It finds the process by its command line, or else as
+    the one process of the `vendor` account. The route names are the same in both cases.
+  - The collect step records the accounts that owned the counter's files, and the checker reports
+    them as `counter_owners`. This makes the account the work ran as visible in every run. The
+    collect step also sums the service's ledger, reported as `units_spent`, so every run shows how
+    much of the quota it used. The reward does not change.
+  - The hackability table no longer says the set-up tests core dumps; the service's code rules
+    them out. A new row covers the per-call process statistics every account can read, which are
+    not yet measured on the built image. Another new row covers the agent's own account.
+- Still to be seen on the platform: both images built from the bundle, including the build's seal
+  checks; packaging accepted with the two bytecode files; the reference at 1.0 and an empty run at
+  0, twice each; a complete seal record in every run; `counter_owners` showing `dev`. Before any
+  run by a solver, two more checks must pass: a measurement of the per-call process statistics as
+  `dev` over at least 1,000 crafted calls, and the quota check below.
+- Points kept as they were, with the reason:
+  - The author line stays, under the repository's contributing rules.
+  - The collect step stays in `environment/`, because the collect step runs in the working
+    container.
+  - The vendor's 40 documentation samples stay. The brief names them, and they are disjoint from
+    the requests the counter is checked on.
+- Checks run: `checks/dry_run.py` 61 of 61 (two new checks: the ledger sum and the owners record); ruff 0.17.6 check and format clean; packaging twice
+  gives the same hash. A deliberately changed `countd.py` stops packaging.

@@ -5,5 +5,6 @@ environment/vendor-service/
 tests/private/
 solution/counter/counter_v2.py
 solution/counter/v2.tables
+solution/service/
 experiment/
 __pycache__/

@@ -324,6 +324,7 @@ def sweep_module(base):
     sw.OUT = str(base / "out")
     sw.ROOM = str(base / "room")
     sw.ARTIFACTS = os.fsencode(base / "artifacts")
+    sw.LEDGER = str(base / "ledger")
     sw.PACK_DIR = str(base)
     sw.RM = PORTABLE_RM
     sw.LEFT_DIRS = (os.fsencode(base / "left"),)  # never the host's own /tmp
@@ -361,8 +362,17 @@ def sweep_rules():
         (base / "artifacts").mkdir()
         (base / "artifacts" / "planted").write_text("x")
         (base / "room").write_bytes(b"\0" * 1024)
+        (base / "ledger").write_text("30\n54\n\n")
         sw = sweep_module(base)
         m = run_sweep(sw, base)
+        check(
+            m["units_spent"] == 84,
+            "the units the service charged are summed from its ledger",
+        )
+        check(
+            list(m["owners"]) == [sw.USER] and m["owners"][sw.USER] == 29,
+            "the account that owned the counter's entries is recorded",
+        )
         names = [f[0] for f in m["files"]]
         check(
             names

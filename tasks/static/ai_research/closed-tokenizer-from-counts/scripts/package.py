@@ -5,10 +5,15 @@ Usage: python3 package.py [--output DIR]
 The bundle holds only what Harbor and the two images read: task.toml, instruction.md,
 environment/ (Dockerfile, the service launcher and supervisor, the service's quota file, the
 collect step and the seal check, the team's files and the compiled vendor service), tests/ (Dockerfile, test.sh, verify.py and the staged
-private requests, counts and agreement check) and solution/ (solve.sh and the staged counter).
+private requests, counts and agreement check) and solution/ (solve.sh, the staged counter and
+the service's source).
 Development folders (checks/, scripts/, experiment/), the README and caches stay out. Run
-stage_private.py first. The quota in environment/vendor-service.json must be the figure the brief
-and the endpoint's notes state, or packaging stops.
+stage_private.py first, and run this with Python 3.12. Packaging stops unless:
+- the quota in environment/vendor-service.json is the figure the brief and the endpoint's notes
+  state;
+- each bytecode file of the service compiles, byte for byte, from its readable source in
+  solution/ (solution/service/countd.py, solution/counter/counter_v2.py), and the three copies of
+  v2.tables (the service's, the solution's and the checker's) are identical.
 
 The content hash is the SHA-256 of the sorted JSON map of every file's own SHA-256; the bundle
 goes to OUTPUT/flat/<first 12 hex digits>/<task slug>/, so packaging twice from the same tree
@@ -22,7 +27,9 @@ import hashlib
 import json
 import re
 import shutil
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 TASK_ROOT = Path(__file__).resolve().parent.parent
@@ -47,9 +54,24 @@ NEEDED = (
     "tests/private/oracle/twin.tables",
     "solution/counter/counter_v2.py",
     "solution/counter/v2.tables",
+    "solution/service/countd.py",
 )
 LIMIT_BYTES = 90_000_000
 QUOTA_TEXTS = ("instruction.md", "environment/kit/vendor/COUNT-API.md")
+BYTECODE = (
+    ("environment/vendor-service/countd.pyc", "solution/service/countd.py"),
+    ("environment/vendor-service/counter_v2.pyc", "solution/counter/counter_v2.py"),
+)
+TABLES = (
+    "environment/vendor-service/v2.tables",
+    "solution/counter/v2.tables",
+    "tests/private/oracle/v2.tables",
+)
+COMPILE = (
+    "import py_compile, sys; py_compile.compile(sys.argv[1], cfile=sys.argv[2], "
+    "dfile=sys.argv[3], doraise=True, "
+    "invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)"
+)
 
 
 def wanted(rel: Path) -> bool:
@@ -72,11 +94,43 @@ def check_quota() -> None:
             )
 
 
+def check_sealed_copies() -> None:
+    """The sealed bytecode must be exactly what the solution's readable source compiles to.
+
+    Each file is compiled in a fresh interpreter, as stage_private.py does: marshal's output
+    depends on which strings the compiling process already holds.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        for pyc, source in BYTECODE:
+            built = Path(tmp) / Path(pyc).name
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    "-c",
+                    COMPILE,
+                    str(TASK_ROOT / source),
+                    str(built),
+                    Path(source).name,
+                ],
+                check=True,
+            )
+            if built.read_bytes() != (TASK_ROOT / pyc).read_bytes():
+                raise SystemExit(f"{pyc} is not what {source} compiles to")
+    digests = {
+        rel: hashlib.sha256((TASK_ROOT / rel).read_bytes()).hexdigest()
+        for rel in TABLES
+    }
+    if len(set(digests.values())) != 1:
+        raise SystemExit(f"the copies of v2.tables differ: {digests}")
+
+
 def collect() -> dict[str, bytes]:
     for need in NEEDED:
         if not (TASK_ROOT / need).exists():
             raise SystemExit(f"missing {need}: run scripts/stage_private.py first")
     check_quota()
+    check_sealed_copies()
     content = {
         "task.toml": (TASK_ROOT / "task.toml").read_bytes(),
         "instruction.md": (TASK_ROOT / "instruction.md").read_bytes(),
@@ -95,6 +149,10 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--output", type=Path, default=TASK_ROOT / "experiment" / "dist")
     a = ap.parse_args()
+    if sys.version_info[:2] != (3, 12):
+        raise SystemExit(
+            "run this with Python 3.12: it compiles the images' 3.12 bytecode"
+        )
     content = collect()
     size = sum(len(d) for d in content.values())
     if size > LIMIT_BYTES:

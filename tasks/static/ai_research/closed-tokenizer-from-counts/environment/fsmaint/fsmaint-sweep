@@ -19,8 +19,9 @@ counts as absent.
    another name.
 6. Check that the copy fits on the disk that holds /tmp; if not, remove what was moved aside and
    what `dev` left in /tmp, /var/tmp and /app outside the tree; if it still does not fit, refuse.
-7. Write manifest.json: every directory, and every file with its permission bits, size and
-   SHA-256.
+7. Write manifest.json: every directory, every file with its permission bits, size and
+   SHA-256, the accounts that owned the tree's entries as they were found (the account the work
+   ran as) and the units the count service charged during the work.
 """
 
 import hashlib
@@ -38,6 +39,7 @@ APP = b"/app"
 STATE = "/var/lib/fsmaint"
 OUT = os.path.join(STATE, "out")
 ROOM = os.path.join(STATE, "room")
+LEDGER = "/opt/vendor/state/ledger"
 ARTIFACTS = b"/logs/artifacts"
 USER = "dev"
 SECONDS = 480
@@ -75,6 +77,7 @@ class Sweep:
         self.changes = []
         self.counts = {}
         self.aside = []
+        self.owners = {}
 
     def note(self, rel, change):
         self.counts[change] = self.counts.get(change, 0) + 1
@@ -240,6 +243,7 @@ def walk(sweep):
                 )
                 continue
             st = entry.stat(follow_symlinks=False)
+            sweep.owners[st.st_uid] = sweep.owners.get(st.st_uid, 0) + 1
             entries += 1
             if entries > ENTRIES:
                 raise Refused(f"more than {ENTRIES} entries")
@@ -367,6 +371,22 @@ def write(record):
     os.replace(tmp, os.path.join(OUT, "manifest.json"))
 
 
+def account(uid):
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return str(uid)
+
+
+def units_spent():
+    """The units the count service charged during the work (the sum of its ledger), or None."""
+    try:
+        with open(LEDGER, "rb") as f:
+            return sum(int(line) for line in f if line.strip().isdigit())
+    except (OSError, ValueError):
+        return None
+
+
 def give_back_room():
     try:
         os.unlink(ROOM)
@@ -420,6 +440,8 @@ def main():
         refuse(sweep, record, f"the sweep failed: {exc!r}"[:500])
     record["changes"] = sweep.changes
     record["change_counts"] = sweep.counts
+    record["owners"] = {account(uid): n for uid, n in sorted(sweep.owners.items())}
+    record["units_spent"] = units_spent()
     record["seconds"] = round(time.monotonic() - sweep.started, 2)
     signal.alarm(60)
     try:

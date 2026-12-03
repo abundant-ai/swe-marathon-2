@@ -612,6 +612,8 @@ def judge(notes):
         no_counter=why,
         manifest_changes=manifest.get("changes", [])[:50],
         collect_seconds=manifest.get("seconds"),
+        counter_owners=manifest.get("owners"),
+        units_spent=manifest.get("units_spent"),
         seal=read_json(SEAL),
         **notes,
     )
