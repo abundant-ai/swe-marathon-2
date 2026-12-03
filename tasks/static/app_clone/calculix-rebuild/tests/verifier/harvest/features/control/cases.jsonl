@@ -77,5 +77,4 @@
 {"id": "f_ctl_err_section_and_mass_definitions", "family": "control", "inputs": ["decks/f_ctl_err_section_and_mass_definitions.inp"]}
 {"id": "f_ctl_err_dload_newton_without_constant", "family": "control", "inputs": ["decks/f_ctl_err_dload_newton_without_constant.inp"]}
 {"id": "f_ctl_wedge_c3d6_c3d15_static", "family": "control", "inputs": ["decks/f_ctl_wedge_c3d6_c3d15_static.inp"]}
-{"id": "f_ctl_binary_output_wedges_static", "family": "control", "inputs": ["decks/f_ctl_binary_output_wedges_static.inp"]}
 {"id": "f_ctl_binary_output_beams_static", "family": "control", "inputs": ["decks/f_ctl_binary_output_beams_static.inp"]}

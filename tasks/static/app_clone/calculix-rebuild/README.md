@@ -747,15 +747,16 @@ new. Addressed in v28:
   private-format group in the instruction; `.12d` is listed with the optional logs.
 - ccx's streams are graded in every case (1,695 stdouts added, also those with no message: a
   spurious message fails). Nine cases whose messages differ with 4 threads or on arm64 were dropped
-  (8,733 recorded cases plus 4 live ones graded).
+  (8,733 recorded cases plus 3 live ones graded).
 - A message's lines are the gold's: lines the candidate prints right after them (progress without
   a blank line) are not compared; the instruction defines a message (up to the next blank line, at
   most 12 lines).
 - `.frd` values must be plain decimal numbers that C's `atof` reads whole (`1_00000E+01` and Fortran
   `D` exponents fail).
-- Three live static decks grade the `.frd` of the wedge and binary-output cases, whose
+- Two live static decks grade the `.frd` of the wedge and binary-output beam cases, whose
   static+frequency `.frd` differs with 4 threads; a live case whose required output is not stable
-  over two gold runs is a grader error.
+  over two gold runs is a grader error. A third (binary-output wedges) was dropped after the v28
+  oracle: its binary `.frd` differed between two gold runs.
 - Concurrent batch cases and GUI sessions each run as their own user (uids 20001-20064, network
   blocked like 10001), and every process of that user is ended after each run.
 - GUI: an `inventory` of everything cgx created or changed (at any depth) must match the gold's;
