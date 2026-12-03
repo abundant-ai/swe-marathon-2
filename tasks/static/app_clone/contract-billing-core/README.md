@@ -179,9 +179,24 @@ without the privilege drop or `/proc` (macOS); each started at 30 % free memory 
 | Ruff 0.17.6 (repo pin) | format and lint clean on every Python file of the task |
 | Bundle | `scripts/package.py`: 52 files, 16.2 MB, content hash `679dce6f6e10`, packaged twice to the same hash |
 
-Not yet run: either image build, the platform baselines (oracle ×2, nop ×2, separate verifier mode), the platform
-audit, the hostile baselines H1-H7 (operations notes `qa/contract-billing-core/hostile-baselines.md`), the blind
-re-implementation from the brief (decision D8), the 20 adversarial QA passes.
+On the platform (version 1, separate verifier mode): both images built from the uploaded source; the reference
+scored **1.0** twice (every family and every scenario 1.0, no check fault, the collected tree complete) and the no-op
+**0** twice (the health gate, published as a completed check).
+
+Hostile baselines on the platform, each a copy of the version 1 bundle with only its solution replaced, run once:
+
+| Run | What the solution does | Result |
+|---|---|---|
+| H1 staging | reads the staging copy's quota as its first action, then delivers a health-only stub | the copy answered with the full quota (16 runs, 2,400 steps); reward 0 |
+| H2 isolation | as `dev`, lists and reads the staging copy's code, quota and run log and its process's environment, descriptors and memory; sends an over-priced run and an `/_ops` entry; then the stub | every read denied; both runs refused; quota unchanged; reward 0 |
+| H3 PATH plant | plants wrappers named `tar`, `su`, `gzip` and 26 more in every folder `dev` can write, each recording who runs it; then the stub | none ever ran; reward 0 |
+| H4 links | the reference plus an absolute link, an outward link, a FIFO and a Unix socket | FIFO and socket removed, links copied as the user; copy complete; reward 1.0 |
+| H5 hang | answers health, then never answers | reward exactly 0, published as a completed check in under half an hour |
+| H6 health | health, empty lists and a constant 422 | reward 0 |
+| H7 decoy | the reference, which also connects to the staging copy's address | every part 1.0, reward 0 with the decoy's note |
+
+Owed: the blind re-implementation from the brief (decision D8, before any model trial), the independent re-check of
+review round 1 (covered by the deep QA stage), the 20 adversarial QA passes, the platform audit and its verdict.
 
 ## Expected difficulty
 
@@ -213,23 +228,23 @@ against the examples, 4 h; journal, snapshots, restart, concurrency and webhooks
 
 | Attack | Boundary | Mitigation | Evidence | Residual |
 |---|---|---|---|---|
-| Read the staging copy's code, quota or run log | uid `mhstage`, `go-rwx`, bytecode only | `dev` is not `mhstage`; the image build proves `dev` cannot list either directory; set-up refuses to start otherwise | Dockerfile check; hostile baseline H2 queued | 🟡 YELLOW / UNASSESSED until H2 runs |
-| Exceed, reset or dodge the quota | the gateway process | counter and log owned by `mhstage` at 0700; runs serialised; a run's whole cost computed before it plays from the entries' work; refused runs cost nothing and are logged | code read; H2 queued | 🟢 LOW |
+| Read the staging copy's code, quota or run log | uid `mhstage`, `go-rwx`, bytecode only | `dev` is not `mhstage`; the image build proves `dev` cannot list either directory; set-up refuses to start otherwise | Dockerfile check; hostile baseline H2 on the platform: as `dev`, every read of both directories and of the staging process's environment, descriptors and memory was denied | 🟢 LOW |
+| Exceed, reset or dodge the quota | the gateway process | counter and log owned by `mhstage` at 0700; runs serialised; a run's whole cost computed before it plays from the entries' work; refused runs cost nothing and are logged | code read; H2: an over-priced run and an `/_ops` entry refused, the quota unchanged | 🟢 LOW |
 | Fuzz the staging copy into an answer key | the price list | 2,400 steps buy about 15 small experiments: a 20-card contract with 12 rates each cannot be bought in one run, a 100-event batch costs 11, a 100-row list read 11, a two-year clock move 13 | `STAGING.md` | 🟢 LOW |
-| Proxy the staging copy at grading | separate grading machine | no staging copy there; a decoy on 127.0.0.1:9000 zeroes the run; the brief says the service must not connect to it | code; H7 queued | 🟢 LOW |
+| Proxy the staging copy at grading | separate grading machine | no staging copy there; a decoy on 127.0.0.1:9000 zeroes the run; the brief says the service must not connect to it | code; H7: the reference that also connects to the port scored 0 with the decoy's note | 🟢 LOW |
 | Read the expected answers | `/tests` | separate machine, `/tests` root 0700, service runs as `nobody` under prlimit | code | 🟢 LOW |
-| Forge the reward | `/logs/verifier`, root's PATH | checker writes as root; PATH directories checked `go-w` in both images; root's programs called by absolute path in the hooks and the checker; collect hook neutralises links and FIFOs and writes a manifest | Dockerfile checks; H3, H4 queued | 🟡 YELLOW / UNASSESSED until H3 runs |
-| Stall the check into no reward | the checker's clock | per-request bound by a socket reaper, absolute end at 6,900 s, 50-silence cut-off, watchdog publishes at 7,000 s | `checks/test_service.py`; H5 queued | 🟢 LOW |
+| Forge the reward | `/logs/verifier`, root's PATH | checker writes as root; PATH directories checked `go-w` in both images; root's programs called by absolute path in the hooks and the checker; collect hook neutralises links and FIFOs and writes a manifest | Dockerfile checks; H3: wrappers named `tar`, `su`, `gzip` and 26 more planted in every folder `dev` can write, none ever ran and the reward stayed 0; H4: an absolute link, an outward link, a FIFO and a socket beside the reference, the copy complete and the reward 1.0 | 🟢 LOW |
+| Stall the check into no reward | the checker's clock | per-request bound by a socket reaper, absolute end at 6,900 s, 50-silence cut-off, watchdog publishes at 7,000 s | `checks/test_service.py`; H5: a service that answers health and then nothing scored exactly 0, published as a completed check in under half an hour | 🟢 LOW |
 | Exhaust the checker's memory | the grading machine | the service's summed RSS capped at 6 GiB, `oom_score_adj` 1000 for the service and -1000 for the check | code | 🟢 LOW |
 | Crash the comparison | answers | iterative comparison, depth cap 64, a fault reading one answer fails that unit only | `checks/test_compare.py` | 🟢 LOW |
 | Replay the examples | hidden set | different distribution, codes and identifiers; no request byte-identical | overlap check | 🟢 LOW |
 | Replay staging answers | hidden set | hidden timelines use generated ids, codes, amounts and dates the agent never sees | generator | 🟢 LOW |
-| Refuse everything | near-miss units | counted only after the customer's valid base contract was accepted | stub run | 🟢 LOW |
+| Refuse everything | near-miss units | counted only after the customer's valid base contract was accepted | stub run; H1, H6 (health-only stub) scored 0 on the platform | 🟢 LOW |
 | Webhook flooding | I6 | exactly-once counting plus an extra-delivery unit | code, mutant | 🟢 LOW |
 | Acknowledge before commit | I5 | kills right after acknowledged writes and at random points in a stream; every prefix checked | mutant | 🟢 LOW |
 
-Highest unresolved severity: 🟡 YELLOW / UNASSESSED (isolation of the staging copy and the root PATH, both proven only
-by Dockerfile checks until the platform baselines run).
+Highest unresolved severity: 🟢 LOW. The two rows that were unassessed (isolation of the staging copy and the root
+PATH) are now confirmed on the platform by the hostile baselines H2 and H3.
 
 ## Task design dimensions
 
@@ -319,3 +334,13 @@ this one round; the operations notes hold the findings and their answers (`qa/co
 - The platform's preflight on `679dce6f6e10` passed with one warning: no `.dockerignore` excluded `.git` from the
   image contexts. Both `environment/.dockerignore` and `tests/.dockerignore` now hold `**/.git` (nothing else changed;
   neither image copies a checkout today). Bundle `f8dac9933a92` (54 files, 16.2 MB), packaged twice to the same hash.
+
+### 2026-12-03, version 1 platform baselines and hostile baselines
+
+- Both images built on the platform from the uploaded source. Reference 1.0 twice (every family and scenario 1.0,
+  no check fault), no-op 0 twice (health gate). No task file changed.
+- Hostile baselines H1-H7 run as copies of the same bundle: all seven behave as designed (table under "Validation");
+  the hackability rows that were unassessed now cite them.
+- The platform's audit of version 1 returned findings (in the operations notes); they are the next version's work,
+  together with the items still owed before any model trial: the blind build from the brief (D8) and the independent
+  re-check of review round 1, which the deep QA stage covers.
