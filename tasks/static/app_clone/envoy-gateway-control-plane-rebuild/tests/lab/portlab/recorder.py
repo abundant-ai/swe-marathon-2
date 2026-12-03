@@ -1,0 +1,183 @@
+"""Recording a world from the reference: play it several times, each from a fresh start, and keep it
+only when every run agrees and every status record was read.
+
+    python3 -m portlab.recorder SRC_WORLDS OUT_DIR [--replays N]
+
+writes OUT_DIR/<world>/ (the world's files) and OUT_DIR/<world>/recording.json for every world of
+SRC_WORLDS that records cleanly.
+"""
+
+import argparse
+import json
+import os
+import shutil
+import sys
+
+from . import catalogue, play, proxies, world
+
+REFERENCE = "exec /usr/local/bin/python3 -I -B %s"
+STATUS_KINDS = (
+    "GatewayClass",
+    "Gateway",
+    "HTTPRoute",
+    "GRPCRoute",
+    "TLSRoute",
+    "TCPRoute",
+    "BackendTrafficPolicy",
+    "ClientTrafficPolicy",
+    "SecurityPolicy",
+    "Backend",
+)
+BAD_CODES = ("timeout", "bad-response")
+
+
+def parse_errors(workdir):
+    try:
+        with open(
+            os.path.join(workdir, "data", "eg", "parse-errors"), encoding="utf-8"
+        ) as h:
+            return int(h.read().strip() or 0)
+    except (OSError, ValueError):
+        return 0
+
+
+def fingerprint(res):
+    return json.dumps(
+        {
+            "statuses": res["statuses"],
+            "outcomes": res["outcomes"],
+            "steps": [
+                {
+                    "synced": s["synced"],
+                    "statuses": s["statuses"],
+                    "checks": s["checks"],
+                }
+                for s in res["steps"]
+            ],
+        },
+        sort_keys=True,
+    )
+
+
+def silent_resources(objs, entries):
+    published = {k.split("#", 1)[0] for k in entries}
+    out = []
+    for _, o in objs:
+        kind = o.get("kind")
+        if kind not in STATUS_KINDS:
+            continue
+        meta = o.get("metadata") or {}
+        ns = (
+            ""
+            if kind == "GatewayClass"
+            else (meta.get("namespace") or proxies.DEFAULT_NAMESPACE)
+        )
+        key = "{}/{}/{}".format(kind, ns, meta.get("name", ""))
+        if key not in published:
+            out.append(key)
+    return sorted(set(out))
+
+
+def problems(w, res, workdir):
+    """Why a single run cannot serve as a record, or None."""
+    if not res["synced"]:
+        return "not synced"
+    if res["statuses"] is None:
+        return "statuses unreadable"
+    if parse_errors(workdir):
+        return "a status record could not be read"
+    if not res["statuses"]:
+        return "no status was published"
+    for o in res["outcomes"]:
+        if o["code"] in BAD_CODES:
+            return "a request had no definite outcome"
+    for s in res["steps"]:
+        if not s["synced"] or s["statuses"] is None:
+            return "a step did not sync"
+        for o in s["checks"]:
+            if o["code"] in BAD_CODES:
+                return "a check had no definite outcome"
+    return None
+
+
+def record_world(w, adapter, eg_bin, workdir, replays):
+    """Returns (runs, reason): the list of agreeing runs, or the reason the world was discarded."""
+    runs = []
+    for i in range(replays):
+        wd = os.path.join(workdir, f"rep-{i}")
+        try:
+            res = play.play(
+                w,
+                REFERENCE % adapter,
+                wd,
+                os.path.dirname(adapter),
+                extra_env={"PORTREEVE_EG_BIN": eg_bin},
+            )
+        except (OSError, RuntimeError) as e:
+            shutil.rmtree(wd, ignore_errors=True)
+            return None, f"the lab could not run the world ({type(e).__name__})"
+        why = problems(w, res, wd)
+        shutil.rmtree(wd, ignore_errors=True)
+        if why:
+            return None, why
+        if runs and fingerprint(res) != fingerprint(runs[0]):
+            return None, "runs disagree"
+        runs.append(res)
+    return runs, None
+
+
+def reduce_messages(entries):
+    out = {}
+    for key, ent in entries.items():
+        e = dict(ent)
+        e["messages"] = {
+            t: m
+            for t, m in ent.get("messages", {}).items()
+            if catalogue.message_is_compared(m)
+        }
+        out[key] = e
+    return out
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("src")
+    ap.add_argument("out")
+    ap.add_argument("--replays", type=int, default=3)
+    ap.add_argument("--adapter", default="/opt/egref/adapter/portreeve_eg.py")
+    ap.add_argument("--eg-bin", default="/opt/egref/bin/envoy-gateway")
+    ap.add_argument("--workdir", default="/tmp/recording")
+    args = ap.parse_args(argv)
+    kept = 0
+    for name in sorted(os.listdir(args.src)):
+        src = os.path.join(args.src, name)
+        if not os.path.isdir(src):
+            continue
+        w = world.World(src)
+        runs, why = record_world(
+            w, args.adapter, args.eg_bin, os.path.join(args.workdir, name), args.replays
+        )
+        if runs is None:
+            print(f"left out {name}: {why}", flush=True)
+            continue
+        dst = os.path.join(args.out, name)
+        shutil.copytree(src, dst)
+        r = runs[0]
+        rec = {
+            "statuses": reduce_messages(r["statuses"]),
+            "outcomes": r["outcomes"],
+            "steps": [
+                {"statuses": reduce_messages(s["statuses"]), "checks": s["checks"]}
+                for s in r["steps"]
+            ],
+        }
+        with open(os.path.join(dst, "recording.json"), "w", encoding="utf-8") as h:
+            json.dump(rec, h, indent=1, sort_keys=True)
+        kept += 1
+        print(f"recorded {name}", flush=True)
+    print(f"{kept} world(s) recorded")
+    return 0 if kept else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

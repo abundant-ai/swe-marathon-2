@@ -1,0 +1,95 @@
+#!/usr/local/bin/python3 -I
+"""egsandbox: send a world to the vendor's Envoy Gateway v1.10.0 sandbox.
+
+    egsandbox apply WORLD [--out FILE]   run WORLD (the same folder layout `lab run` takes)
+    egsandbox status                     show how many applications are left this session
+
+An application is one revision: a world with revisions/1..3 costs 1 to 3. Each revision holds at most
+40 resources and 4 Gateways; a world sends at most 100 requests (repeats count) and names at most 20
+backends. What comes back is what `lab run` prints, with condition messages shown only where they
+are among the messages listed in STATUS.md. A refused application costs nothing.
+"""
+
+import argparse
+import json
+import os
+import socket
+import sys
+
+sys.path.insert(0, "/opt/lab")
+
+from portlab import world  # noqa: E402
+
+SOCK = "/run/egsandbox/sock"
+
+
+def ask(req, timeout):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout)
+    s.connect(SOCK)
+    s.sendall(json.dumps(req).encode("utf-8") + b"\n")
+    data = b""
+    while not data.endswith(b"\n"):
+        chunk = s.recv(1 << 16)
+        if not chunk:
+            break
+        data += chunk
+    s.close()
+    return json.loads(data.decode("utf-8"))
+
+
+def show(resp):
+    if not resp.get("ok"):
+        print("refused: %s" % resp.get("refused"))
+        return 1
+    if "statuses" not in resp:
+        print("%d of %d applications left" % (resp["left"], resp["quota"]))
+        return 0
+    print("charged %d, %d left; synced=%s" % (resp["charged"], resp["left"], resp["synced"]))
+    for key, ent in sorted(resp["statuses"].items()):
+        print("  %s" % key)
+        for t, s, r in ent["conditions"]:
+            msg = ent["messages"].get(t)
+            print("      %s=%s %s%s" % (t, s, r, (": " + msg) if msg else ""))
+        if "kinds" in ent:
+            print("      supportedKinds=%s attachedRoutes=%d" % (ent["kinds"], ent["attached"]))
+    for o in resp["outcomes"]:
+        print(json.dumps(o, sort_keys=True))
+    for i, st in enumerate(resp["steps"]):
+        print("revision %d: synced=%s" % (i + 2, st["synced"]))
+        for key, ent in sorted(st["statuses"].items()):
+            print("  %s %s" % (key, json.dumps(ent["conditions"])))
+        for o in st["checks"]:
+            print("    " + json.dumps(o, sort_keys=True))
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="egsandbox", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    a = sub.add_parser("apply")
+    a.add_argument("world")
+    a.add_argument("--out")
+    sub.add_parser("status")
+    args = ap.parse_args()
+    try:
+        if args.cmd == "status":
+            return show(ask({"op": "status"}, 30))
+        w = world.World(args.world)
+        req = {"op": "apply", "world": w.meta, "revisions": w.revisions}
+        resp = ask(req, 200)
+        if args.out:
+            with open(args.out, "w", encoding="utf-8") as h:
+                json.dump(resp, h, indent=1, sort_keys=True)
+        return show(resp)
+    except world.WorldError as e:
+        print("egsandbox: %s" % e, file=sys.stderr)
+        return 2
+    except OSError as e:
+        print("egsandbox: the sandbox is not reachable (%s)" % e, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

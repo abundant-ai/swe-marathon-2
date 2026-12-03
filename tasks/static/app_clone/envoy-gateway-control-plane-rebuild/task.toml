@@ -1,0 +1,62 @@
+schema_version = "1.4"
+artifacts = ["/app/portreeve", "/var/lib/refgate/snap"]
+
+[task]
+name = "abundant/swe-m2_software-engineering_envoy-gateway-control-plane-rebuild"
+description = "Build Portreeve, a drop-in replacement for Envoy Gateway v1.10 in standalone mode: it reads the same Gateway API and Envoy Gateway resource files, publishes the same statuses, and serves unmodified Envoy proxies the configuration that gives the same traffic behaviour, over delta ADS."
+authors = [{ name = "Neel Harsola", email = "work.neelharsola@gmail.com" }]
+
+[metadata]
+reward_type = "continuous"
+open_internet_justification = "No phase of the task has network access: the work and the checking both run offline. Only the two image builds fetch their pinned inputs: the Python base image by digest, three PyPI wheels, the Envoy 1.40.2 and Envoy Gateway v1.10.0 release files, Go 1.27.3 and its modules, and the Envoy Gateway and Gateway API documentation at fixed commits."
+difficulty = "hard"
+category = "app_clone"
+tags = ["envoy", "envoy-gateway", "gateway-api", "xds", "control-plane", "kubernetes", "networking", "proxy"]
+domain = "software-engineering"
+field = "networking"
+subfield = "api-gateway-control-plane"
+expert_time_estimate_hours = 80
+difficulty_explanation = "Envoy Gateway's translator is one tightly coupled decision chain: listener validation and conflicts decide which listeners are accepted, which decides where routes may attach, which decides attachedRoutes and every route parent's conditions, which decides where policies at the Gateway, listener, route and rule levels apply, conflict, override or merge, and all of it then has to become an Envoy configuration whose routing, filter order and local replies match request for request. The customer's files are written by thirty teams and are full of near misses (a hostname one label off, a sectionName that names no listener, a ReferenceGrant for the wrong kind, two policies on one target, a backend that cannot share a cluster), and each one must produce the exact condition set, reason and, for the listed messages, text that Envoy Gateway v1.10 publishes, including behaviour that is new in v1.9 and v1.10 such as overlapping-rule conditions, merged backends and the policies that cannot merge. Changes must reach the proxies without a failed request, and a depot of two thousand routes must converge within two minutes."
+solution_explanation = "The reference runs Envoy Gateway v1.10.0 itself in standalone mode (file provider, host infrastructure) on each revision of the files, with its own proxies replaced by a stand-in. A small adapter reads Envoy Gateway's status records from its log into the status document, and relays the platform proxies' plaintext delta ADS streams to Envoy Gateway's mutual-TLS xDS server, reporting a revision once the status records are quiet and every proxy has acknowledged every response."
+verification_explanation = "A separate checking machine copies the delivered folder, read-only, and plays about a hundred private worlds against it one at a time as an unprivileged user: it writes the files, starts the official Envoy proxies from the stated bootstrap and the signed echo backends, waits for the revision on /v1/sync, reads /v1/statuses and sends each world's requests. Status entries are compared as condition sets of type, status and reason (and listed messages word for word), request outcomes by status code, answering backend, what the backend received, response headers, bodies and arrival counts. Worlds are scored 0.75 on the units their near-miss variations touch and 0.25 on the rest, behind a gate of at least one passing liveness request; seven families carry fixed weights, sequences of edits under steady load are scored step by step, and three depot-size worlds also need convergence within 120 s in 2 GiB."
+
+[agent]
+timeout_sec = 34560
+network_mode = "no-network"
+user = "dev"
+
+[[agent.setup_begin]]
+command = "/usr/local/lib/refgate/pr-reserve"
+timeout_sec = 120
+
+[[agent.setup_complete]]
+command = "/usr/local/lib/refgate/pr-begin"
+timeout_sec = 120
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 5400
+cpus = 4
+memory_mb = 8192
+storage_mb = 30720
+gpus = 0
+workdir = "/app/portreeve"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 12600
+user = "root"
+
+[[verifier.collect]]
+command = "/usr/local/lib/refgate/pr-sweep"
+user = "root"
+timeout_sec = 600
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 9000
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0

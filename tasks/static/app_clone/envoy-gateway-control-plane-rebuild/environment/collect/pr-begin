@@ -1,0 +1,6 @@
+#!/bin/sh
+# Runs as root as the work begins: records the moment, from which the sandbox service dates its
+# copies of /app/portreeve, and makes sure the service is up.
+/usr/local/lib/refgate/refgate.py start
+/usr/local/lib/refgate/refgate.py mark
+exit 0

@@ -1,0 +1,45 @@
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: Backend
+metadata:
+  name: backend-1
+  namespace: team-yard
+spec:
+  endpoints:
+  - ip:
+      address: 127.0.0.1
+      port: 3001
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: Backend
+metadata:
+  name: backend-2
+  namespace: team-yard
+spec:
+  endpoints:
+  - ip:
+      address: 127.0.0.1
+      port: 3002
+  appProtocols:
+  - gateway.envoyproxy.io/h2c
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GRPCRoute
+metadata:
+  name: tally
+  namespace: team-yard
+spec:
+  parentRefs:
+  - name: depot-gw
+    namespace: edge-depot
+  rules:
+  - matches:
+    - method:
+        type: Exact
+        service: mbf.yard.v1.Tally
+        method: Count
+    backendRefs:
+    - group: gateway.envoyproxy.io
+      kind: Backend
+      name: backend-2
+  hostnames:
+  - www.yard.mbf.internal

@@ -1,0 +1,24 @@
+{
+ "name": "reference-grant-missing",
+ "backends": [
+  {
+   "id": "b1",
+   "kind": "http",
+   "port": 3001
+  },
+  {
+   "id": "b2",
+   "kind": "http",
+   "port": 3002
+  }
+ ],
+ "requests": [
+  {
+   "id": "r1",
+   "proto": "http",
+   "port": 8888,
+   "host": "www.yard.mbf.internal",
+   "path": "/"
+  }
+ ]
+}

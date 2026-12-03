@@ -1,0 +1,8 @@
+#!/usr/local/bin/python3 -I
+import sys
+
+sys.path.insert(0, "/opt/lab")
+
+from portlab import cli  # noqa: E402
+
+sys.exit(cli.main())

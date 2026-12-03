@@ -1,0 +1,17 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: depot-gw
+  namespace: edge-depot
+spec:
+  gatewayClassName: depot
+  listeners:
+  - name: tls
+    protocol: TLS
+    port: 6443
+    hostname: vault.yard.mbf.internal
+    tls:
+      mode: Passthrough
+    allowedRoutes:
+      namespaces:
+        from: All

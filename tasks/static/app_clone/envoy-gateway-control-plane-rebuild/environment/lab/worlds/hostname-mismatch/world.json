@@ -1,0 +1,19 @@
+{
+ "name": "hostname-mismatch",
+ "backends": [
+  {
+   "id": "b1",
+   "kind": "http",
+   "port": 3001
+  }
+ ],
+ "requests": [
+  {
+   "id": "r1",
+   "proto": "http",
+   "port": 8888,
+   "host": "www.elsewhere.mbf.internal",
+   "path": "/"
+  }
+ ]
+}

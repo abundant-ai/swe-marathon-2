@@ -1,0 +1,22 @@
+{
+ "name": "tls-passthrough",
+ "backends": [
+  {
+   "id": "b1",
+   "kind": "tls",
+   "port": 3001,
+   "cert": "-----BEGIN CERTIFICATE-----\nMIIC+DCCAeCgAwIBAgIUanzpwcvffngjsCvY1DpEfcZdeegwDQYJKoZIhvcNAQEL\nBQAwIjEgMB4GA1UEAwwXdmF1bHQueWFyZC5tYmYuaW50ZXJuYWwwHhcNMjYwMTAx\nMDAwMDAwWhcNMzYwMTAxMDAwMDAwWjAiMSAwHgYDVQQDDBd2YXVsdC55YXJkLm1i\nZi5pbnRlcm5hbDCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBALYducIJ\ntjglXdJaXsgTziNFfd7QqvhFL2mgkgOPe4h9stnELZyXMvgFaQGrPzjcC7AX3dTA\n7YfrJEzM2IjOobl1r/fzvFHldg2QufBKMp0kdJwsjqs0+G1o4i3VLY5vMdjIPVmA\ns7lva8p80rl+azbRj/Wo9LqArD3FAu8Zyscg6GZowx1oOcSx/KccOc6x2qsaxBeP\nUXaBMZIOu7Qz9FKpw4w79vsLSpmZwzKyCavu6rklG+699FZbIgpt24LCH2xHnVAI\nUEgQd+bjDP7bbYNnRPRYiwJEiOFZ4JTBFer5NoFWSI0Z1ZNcHmew4TjJ4hmJ+Fax\nqPgjQslVGM967cUCAwEAAaMmMCQwIgYDVR0RBBswGYIXdmF1bHQueWFyZC5tYmYu\naW50ZXJuYWwwDQYJKoZIhvcNAQELBQADggEBAJaHHN0lfo9UQLS8ik6jext7yT5s\n54AnNgJaQAAfZjLmngRLRazWLH8CByHw5vJehI1Rgso0YlAFjw+6ORTwRfwnTcj7\nVUcfPUZo9mXzETUT0bofVV2WfqNL+YHY1puFbG5qTmU9vlMrt60XGHZlyBoeG3xw\no3ko9nXXtP9LHaEF71c7zHPF+LTz94utnc0swVVfgTVA+dFXHbtCiPBY6wJx90Yd\nCWZVwpDhPxlv6BTWdDtQeClA20f/+EUUDkcAlwRbTA3qlxsWwCUkhm1TkIht5Iuh\nHCyaRlEo2KPTlKvK8ybE4nZiNsa8BRDJX9T76WPP0idhGfd3D8yT9glUrF0=\n-----END CERTIFICATE-----\n",
+   "key": "-----BEGIN RSA PRIVATE KEY-----\nMIIEpQIBAAKCAQEAth25wgm2OCVd0lpeyBPOI0V93tCq+EUvaaCSA497iH2y2cQt\nnJcy+AVpAas/ONwLsBfd1MDth+skTMzYiM6huXWv9/O8UeV2DZC58EoynSR0nCyO\nqzT4bWjiLdUtjm8x2Mg9WYCzuW9rynzSuX5rNtGP9aj0uoCsPcUC7xnKxyDoZmjD\nHWg5xLH8pxw5zrHaqxrEF49RdoExkg67tDP0UqnDjDv2+wtKmZnDMrIJq+7quSUb\n7r30VlsiCm3bgsIfbEedUAhQSBB35uMM/tttg2dE9FiLAkSI4VnglMEV6vk2gVZI\njRnVk1weZ7DhOMniGYn4VrGo+CNCyVUYz3rtxQIDAQABAoIBAAT5MVg69yq33ITQ\n2ntIzS2Z6XrTBIREsWuHSs2FlthOpHp9eMhouafbz/cPc+nL2pbbw/9aKHJ4ibR+\nOKCd0f1UWTKiiZ9L7qomrGlDQXgYpYWZUukaiHlGbrzVMEoOP9R9fW1rDh1vjUhJ\nmeCecvObi/ynuU05k9qY/YBFmkvPTrR/lcT/BiIItGaoq+GX/fKtt405U/G04SZd\nS3UM3UnxB2mLL0UmD4thL3BfxvWOuAHGjSmh0YwE2JXo0pmKm1dFQQWwQTh4Saqd\nCxeo/F/oaJeOEWcvHrPgVVcwxBg7eavLOeBu+61V2tPonlcyVuLQbUcltkxMaWr2\n8LsVw1kCgYEA36FnKE3TSgVRNpm/LVTQcH6bzR+igfBQv9uT06iqvZpGBQ5thx1m\nZJ/gMkkNBkfAswFiUP9hxNEqLet4v5rbqTRre/VNcqLjZSrTtZqf/8d6/9EJs5fg\nLkp6jdV5SENUr/RFeLmx3CRPkf8nD2zQbhvohPZ3WlswZzUwgtxRbLkCgYEA0HoD\ndi6NTSRrwtFQPcAFvXfjc2s62VE4JyfhYcqfcXbwzJsddKVGrle9GK6KHESCGXdi\n0us2+HBJk6RRC2eRFe+vLMUS6vytdwR6X/r7TrXW0IhOBmcid0TMxNnxC+lt+Ixv\nzLEiFcfxGQwbyeJ6GlIMknCkhQl7yNKibhxJO20CgYEAjfbkic1+CEt/1u2bU6e3\n+vIk7f7bJynr2SAHpCI64cqCEMur9E5RpidoKAP/5LDAP+LtCwZUhqFR6XzGVrx0\nHeJNKY/77n5BZQPfCjZyw+lax/Nn+T687iYRzuBp8dnsdRbY017u7hWO/dvAbCZj\n2sKUxXPBKPciryIw/aHnfuECgYEArSXZgCtzwjFQqvKrgU3dtpo/N5pEuz+Assyl\nnVHrkRJnNphSI5ItnRlT/Y7hOE8R+tK0KlefRUIFafFcOmufDagPRtC7QJ3x+Fqo\nxNSwKpROQM4kd57q+kITDB+y2uDaLEd/h3NKyupP7SyoW8mU/g1NUcbqbXAN9iIz\nM96cWBUCgYEAwSBQToI2i9F+Oqtfdz2nUwDgsFDDILO8PYGrw8cKL+QWTvogMfT6\nymHBz8fTOxSLd6rHtZ7L0wB9CS5cYZJXQSNn5cm9WFsXWYi2po5uwRkzPfknP/w+\nZUzqir5wMtxi4bB3/STSaoTdgeKyzZsKe+wLJF0FVt7KgW/hLwcFMIk=\n-----END RSA PRIVATE KEY-----\n"
+  }
+ ],
+ "requests": [
+  {
+   "id": "r1",
+   "proto": "tls",
+   "port": 6443,
+   "host": "vault.yard.mbf.internal",
+   "path": "/",
+   "sni": "vault.yard.mbf.internal"
+  }
+ ]
+}

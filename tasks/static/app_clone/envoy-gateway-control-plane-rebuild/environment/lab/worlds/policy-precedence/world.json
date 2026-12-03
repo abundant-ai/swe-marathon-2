@@ -1,0 +1,22 @@
+{
+ "name": "policy-precedence",
+ "backends": [
+  {
+   "id": "b1",
+   "kind": "http",
+   "port": 3001
+  }
+ ],
+ "requests": [
+  {
+   "id": "r1",
+   "proto": "http",
+   "port": 8888,
+   "host": "www.yard.mbf.internal",
+   "path": "/",
+   "lab": {
+    "delay_ms": 2000
+   }
+  }
+ ]
+}
