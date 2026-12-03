@@ -17,7 +17,7 @@ apply_twice = |f, x| f(f)(x)
 main! = |_args| {
     legs = [
         { from: "Depot", to: "Market St", minutes: 12 },
-        { from: "Market St", to: "Harbor", minutes: 9 },
+        { from: "Market St", to: "Wharf", minutes: 9 },
     ]
     echo!(itinerary(legs))
     echo!("Total: ${total_minutes(legs).to_str()} min")

@@ -16,7 +16,7 @@ notice = |loan| {
 
 main! = |_args| {
     loans = [
-        { title: "The Long Harbor", borrower: "Ines", days_out: 30 },
+        { title: "The Long Wharf", borrower: "Ines", days_out: 30 },
         { title: "Field Guide to Moss", borrower: "Tomas", days_out: 5 },
     ]
     for loan in overdue(loans) {

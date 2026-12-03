@@ -4,7 +4,7 @@ The agent writes `/app/rebuild/roc-check`, a checker for Roc 0.1.0 (released 202
 problem reports match the release compiler's `roc check --no-color`: the same marker, title, path,
 line and start column in every report header, and the same type text in the five report kinds
 that print types. It works from the language reference, the tutorial, `Builtin.roc`, a written
-contract of what the editor reads (`CHECKING.md`), 128 example programs with the release build's
+contract of what the editor reads (`CHECKING.md`), 132 example programs with the release build's
 recorded output, and a licensed release build behind a meter that counts at most 300 printed
 reports. Category: Library Reproduction (`library_build`).
 
@@ -15,13 +15,13 @@ reports. Category: Library Reproduction (`library_build`).
 | `environment/Dockerfile` | yes | Working image. Its `reference` stage fetches Roc 0.1.0's official linux x86_64 archive by digest; `record` records the example outputs; `launcher` compiles the meter's launcher; the final stage installs the build at `/opt/roc-ref` (root:rocref 0710/0750) and checks, as the agent user, that it can neither read nor run it except through the meter |
 | `environment/CHECKING.md` | yes | The editor's contract: header form, the 16 titles with markers and start rules, type text and pattern text rules, scope |
 | `environment/docs/` | yes | `docs/langref/` (27 files), `docs/mini-tutorial-new-compiler.md`, `src/build/roc/Builtin.roc`, `LICENSE` (UPL-1.0) and `legal_details`, at tag `0.1.0` (`ee835686`) |
-| `environment/examples/` | yes | 128 example programs: 100 language-reference code blocks (60 correct, 40 with reports) and 28 hand-written programs with mistakes where people make them |
+| `environment/examples/` | yes | 132 example programs: 100 language-reference code blocks (60 correct, 40 with reports) and 32 hand-written programs with mistakes where people make them (3 correct) |
 | `environment/examples-src/` | yes | The example recorder (build stage) and `run_examples.py` (the agent's runner) |
 | `environment/licence/` | yes | `roc-ref.c` (set-group-ID launcher) and `meter.py` (the licence meter) |
 | `environment/pack/pack-rebuild` | yes | Root collect step: ends `dev`'s processes, makes `/app/rebuild` copyable, writes its record, copies the meter's usage log |
 | `tests/Dockerfile`, `tests/record.py` | yes | Verifier image; its `record` stage checks every private pair three times with the release build and keeps only pairs whose reports are exactly the planted problems |
 | `tests/verify.py`, `tests/roccheck/` | yes | The checker (delivery record, reference-copy scan, isolated runs, report reader, credit) |
-| `tests/private/cases.jsonl` | yes (git-ignored, staged) | 478 private pairs (956 programs), 2.2 MB |
+| `tests/private/cases.jsonl` | yes (git-ignored, staged) | 478 private pairs (956 programs), 3.2 MB |
 | `solution/solve.sh`, `solution/roc-check` | yes | Oracle: the release build kept in the verifier image, behind a seal |
 | `solution/reference-seal` | yes (git-ignored, staged) | The seal value |
 | `checks/test_scoring.py` | no | Hand-written fixtures for the report reader and the credit rules |
@@ -59,36 +59,42 @@ checking against the examples and spending the licence on rules the examples do 
 
 ## How the cases are made
 
-A private generator (outside this repository, with its seed) composes headerless apps from about
-25 definition templates over random record, tag-union and nominal types, with private identifiers
-of at least 8 characters. Each template has near-miss variants (46 in all), and each variant
-names the report it must cause and where that report starts. A broken program applies 1-5
-variants to distinct definitions of one family (edit counts: 129, 139, 116, 65 and 29 pairs); its
-clean twin is the same program with every variant undone. About one pair in seven is a larger
-program (up to 171 lines, 8-14 extra clean definitions). Arguments in `main!` are chosen at run
+A private generator (outside this repository, with its seed) composes headerless apps from 31
+definition templates over random record, tag-union, tuple and nominal types, with private
+identifiers of at least 8 characters. Six of them are dense: records in lists in tag payloads,
+folds over record accumulators, record updates, nested `Try` matches with guards, tuple
+interpolation and method chains on nominal types; they are drawn twice as often. Each template has
+near-miss variants (55 in all), and each variant names the report it must cause and where that
+report starts. A broken program applies 1-5 variants to distinct definitions of one family (edit
+counts: 130, 138, 115, 66 and 29 pairs); its clean twin is the same program with every variant
+undone. About one pair in four is a larger program (up to 199 lines, 10-18 extra clean definitions
+from other families); the mean is 64 lines. Arguments in `main!` are chosen at run
 time from the program's input, so no call is folded at compile time.
 
 `tests/record.py` checks every pair three times with the release build while the verifier image
 is built. A pair is kept only if the clean twin reports nothing, and the broken program's reports
 are identical across runs and are exactly the planted problems, at the stated start positions.
-A family that loses more than 2% of its pairs stops the build. On the author's local macOS arm64
+A family that loses more than 5% of its pairs (and more than three) stops the build; pairs on
+which the release build crashes (it segfaults on a few generated programs) are never kept. On the author's local macOS arm64
 build of the same release, all 478 pairs were kept, three times each.
 
 | Family | Content | Points | Expected reports | Pairs |
 | --- | --- | ---: | ---: | ---: |
-| F1 | Type mismatches: literals, record literals, field access, arity, bodies against annotations, arguments, `else` branches | 26 | 300 | 118 |
-| F2 | Static dispatch: missing methods on nominal and builtin types, `where` clauses, operators on records, equality on functions, method arity | 19 | 220 | 93 |
-| F3 | Exhaustiveness and redundancy: tag, list, `Try` and number matches, guards, destructuring | 15 | 180 | 81 |
+| F1 | Type mismatches: literals, record literals and updates, list elements, interpolation, field access, arity, bodies against annotations, arguments, `else` branches | 26 | 300 | 118 |
+| F2 | Static dispatch: missing methods on nominal and builtin types and in method chains, `where` clauses, operators on records, equality on functions, method arity | 19 | 220 | 93 |
+| F3 | Exhaustiveness and redundancy: tag, list, nested `Try` and number matches, guards, destructuring | 15 | 180 | 81 |
 | F4 | Effects: effectful callbacks, pure annotations over effectful bodies, unmarked effectful names, effectful top-level values | 9 | 100 | 38 |
 | F5 | Generalisation, recursion, aliases and numbers | 13 | 150 | 58 |
 | F6 | Names: duplicate definitions, unused variables, missing qualified names, names not in scope | 8 | 90 | 38 |
 | F7 | The plain subset: `Str`, `I64`, `Bool`, closed records and payload-free tags only | 10 | 120 | 52 |
 
-F1-F3 carry 60 points. The copy share of builtin signatures in the expected type text is at most
-18.5% in any family (F4), 0% to 10.5% elsewhere.
+F1-F3 carry 60 points. The copy share of builtin signatures in the expected type text (blocks
+that appear verbatim as a signature in `Builtin.roc`) is at most 16.7% in any family (F4), 0% to
+12% elsewhere.
 
-**Visible set.** 100 language-reference blocks (each made into a headerless app) and 28
-hand-written programs. None is a pair or a variant, none shares a file or four consecutive lines
+**Visible set.** 100 language-reference blocks (each made into a headerless app) and 32
+hand-written programs; 63 of the 132 check clean, and every title and start rule of `CHECKING.md`
+appears in at least one of them. None is a pair or a variant, none shares a file or four consecutive lines
 with any private program, and no example uses the words of the case construction.
 
 ## Reward
@@ -119,8 +125,8 @@ measurement with the macOS build and the task's own reader and credit code: orac
 | One header at the first definition of each program | 0.0 |
 | The most common title at the first value body | 0.0 |
 | Reference with every column + 1 | 0.0 (computed by hand: 0.0) |
-| Reference with type text removed | 0.579 (computed by hand: 0.579, counting the 36 type mismatches whose only block is a suggestion list) |
-| Reference with every warning printed as an error | 0.866 (computed by hand: 0.866) |
+| Reference with type text removed | 0.5935 (computed by hand from the expected reports: 0.5935; reports whose only block is a suggestion list keep full credit) |
+| Reference with every warning printed as an error | 0.8468 (computed by hand: 0.8468) |
 | Reference plus one extra report per program | 0.588 (computed by hand: 0.588) |
 
 `checks/test_scoring.py` (7 checks) covers the reader and the credit rules on hand-written
@@ -150,7 +156,7 @@ Highest unresolved: 🟡 UNASSESSED (H13) until the images build and the baselin
 
 1. `python3 checks/test_scoring.py` and `ruff check` / `ruff format --check` (local, no Docker).
 2. `python3 -I scripts/package.py --private <private folder>` prints the bundle hash (packaging
-   twice gives the same hash); the bundle is about 4 MB.
+   twice gives the same hash); the bundle is about 5 MB.
 3. Build both images from the exact bundle, run the oracle and an empty submission twice each
    (1.0 and 0.0), and read the verifier build's `record.py` summary (pairs kept, drops).
 
@@ -168,3 +174,7 @@ Highest unresolved: 🟡 UNASSESSED (H13) until the images build and the baselin
   generator feeds `main!`'s calls from the run's input.
 - Type variables are compared up to renaming because their letters depend on the order the
   checker creates them, which the contract cannot state.
+- Denser templates added before the first upload (six templates, nine variants). Three start
+  rules they exposed are now in `CHECKING.md` (list elements, record updates, interpolation);
+  three variants whose start fell somewhere no rule could state (a closure field blamed in the
+  annotation, a misnamed accumulator field blamed at the fold's first argument) were dropped.

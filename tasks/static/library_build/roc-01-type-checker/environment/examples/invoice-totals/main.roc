@@ -18,7 +18,7 @@ summary = |invoice| "${invoice.number} for ${invoice.customer}: ${invoice_total(
 main! = |_args| {
     invoice = {
         number: "INV-1042",
-        customer: "Harbor Supply Co",
+        customer: "Quayside Supply Co",
         items: [
             { description: "Rope, 50 m", quantity: 3, unit_price: 24.50 },
             { description: "Fenders", quantity: 4, unit_price: 18.00 },

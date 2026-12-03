@@ -10,7 +10,7 @@ count_vowels : Str -> U64
 count_vowels = |w| w.to_utf8().count_if(|b| b == 97 or b == 101 or b == 105 or b == 111 or b == 117)
 
 main! = |_args| {
-    words = ["harbor", "lighthouse", "fog", "gull"]
+    words = ["wharf", "lighthouse", "fog", "gull"]
     echo!(longest(words))
     echo!(Str.inspect(word_lengths(words)))
     echo!(count_vowels("lighthouse").to_str())

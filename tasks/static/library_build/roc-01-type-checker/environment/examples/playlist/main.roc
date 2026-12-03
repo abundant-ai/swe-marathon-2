@@ -22,7 +22,7 @@ titles = |tracks| tracks.map(|t| t.title)
 main! = |_args| {
     tracks = [
         { title: "Low Tide", artist: "Saltwater", seconds: 245 },
-        { title: "Harbor Lights", artist: "Saltwater", seconds: 198 },
+        { title: "Wharf Lights", artist: "Saltwater", seconds: 198 },
         { title: "Morning Ferry", artist: "Nord", seconds: 312 },
     ]
     for t in by_artist(tracks, "Saltwater") {

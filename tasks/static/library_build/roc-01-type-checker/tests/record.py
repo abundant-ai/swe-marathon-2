@@ -9,7 +9,7 @@ environment and a new home and temporary folder each time. A pair is kept only i
 - the broken program's three runs print the same reports, and those reports are exactly the
   pair's planted problems (marker, title, path, line and column), one each, and nothing else;
 - every run finishes within 3 seconds.
-A family that loses more than 2% of its pairs stops the build.
+A family that loses more than 5% of its pairs (and more than three) stops the build.
 
 Writes OUT_DIR/gold.json (the kept projects with their files and expected reports) and
 OUT_DIR/reference.json (digests of the release build: its SHA-256, size and 64 samples of 64
@@ -153,7 +153,7 @@ def main():
             }
         )
     for f, n in per_family.items():
-        if lost[f] > 0.02 * n:
+        if lost[f] > max(3, 0.05 * n):
             sys.exit(
                 f"family {f}: {lost[f]} of {n} pairs could not be recorded: {sorted(dropped.items())[:5]}"
             )

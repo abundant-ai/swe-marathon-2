@@ -63,6 +63,13 @@ Where a report starts, by situation:
   argument): at the literal.
 - A record literal whose fields differ from the record type it must have (a field missing, or a
   field the type does not have): at the record literal's `{`.
+- A list literal whose elements' types conflict with each other, where no literal inside an
+  element is to blame (for example one record element missing a field): at the first element
+  whose type conflicts with the elements before it.
+- A record update `{ ..base, field: value }` that names a field the record's type does not have:
+  at the first character of `base`.
+- An interpolated expression (`${...}` inside a string) whose type is not `Str`: at the first
+  character of the expression inside `${`.
 - A field access on a record type that has no such field: at the `.` before the field name.
 - A function whose number of parameters differs from its annotation, or an effectful function
   (`=>`) defined where its annotation says pure (`->`): at the lambda's first `|`.
