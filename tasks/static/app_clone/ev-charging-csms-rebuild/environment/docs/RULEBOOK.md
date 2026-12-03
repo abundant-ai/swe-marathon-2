@@ -92,7 +92,8 @@ tariffs OCPI 2.2.1. Where a clause and a standard differ, the clause applies. "S
   - 2.0.1: every sampled value in its events' `meterValue`.
 
   An energy reading is a sampledValue of measurand `Energy.Active.Import.Register` (a sampledValue without
-  measurand is one), in Wh unless its unit says kWh. A batch without one leaves the energy as it was.
+  measurand is one), in Wh unless its unit says kWh, whatever its phase. A batch without one leaves the energy as
+  it was. Sampled values of measurands other than these and those of R4.6 play no part anywhere.
 - **R4.5** Energy readings are taken in the order of their own timestamps; at equal times, in seqNo order
   (2.0.1), or in the order received with meterStart first and meterStop last (1.6). The energy of a reading
   interval (two consecutive readings) is their difference, except that a reading lower than the one before it
@@ -100,8 +101,9 @@ tariffs OCPI 2.2.1. Where a clause and a standard differ, the clause applies. "S
   is the sum. Example: readings 1,000, 5,123, 9,877, 1,204 and 1,500 Wh give 4,123 + 4,754 + 1,204 + 296 =
   10,377 Wh.
 - **R4.6** A power reading is the measurand `Power.Active.Import` (W unless its unit says kW) and a current
-  reading `Current.Import` (A). At one timestamp, the sampled value without a phase is the reading; when there
-  is none, the sum of the values with phase L1, L2 and L3 is.
+  reading `Current.Import` (A). At one timestamp, the sampled value without a phase is the reading (the first
+  one received, if there are several); when there is none, the sum of the values with phase L1, L2 and L3 is
+  (other phases are ignored).
 
 ## R5. Tariffs, cost and CDRs
 
@@ -113,8 +115,9 @@ tariffs OCPI 2.2.1. Where a clause and a standard differ, the clause applies. "S
   new `PUT` counts from the moment the `PUT` is accepted. All amounts are exact decimals: a JSON number is the
   decimal it is written as.
 - **R5.2** Charging periods. A session is cut into charging periods. One starts at the session's start, at
-  every reading time inside the session (any reading of R4.4 or R4.6), and at every instant inside the session
-  at which a time, date, weekday or duration restriction of any element of the tariff starts or stops holding.
+  every instant inside the session at which it has an energy, power or current reading (R4.4-R4.6), and at
+  every instant inside the session at which a time, date, weekday or duration restriction of any element of
+  the tariff starts or stops holding.
   A period lasts until the next one starts, and the last one until the session's end. A reading timed before the
   session's start or after its end counts as at the start or at the end. That move applies here and in R5.3 and
   R5.6 only: R4.5 still orders the readings by their own timestamps. When several readings of one power or
@@ -320,5 +323,6 @@ tariffs OCPI 2.2.1. Where a clause and a standard differ, the clause applies. "S
   - `range`: a number below zero; a `vat` above 100; a `step_size` below 1.
 - **R11.4** Conflicts, reported at the second value of the pair, with code `conflict`: in a restrictions object,
   in this order, `end_time` equal to `start_time`; `end_date` not after `start_date`; and each max not above its
-  min (kWh, current, power, duration); a weekday listed twice (at the second one); `max_price.excl_vat` below
-  `min_price.excl_vat`; and in a price, `incl_vat` below `excl_vat`.
+  min (kWh, current, power, duration); a weekday listed twice (at the second one); in a price, `incl_vat` below
+  `excl_vat` (after that price's own values); and, last of all (it is the tariff's own conflict, R11.2),
+  `max_price.excl_vat` below `min_price.excl_vat`.

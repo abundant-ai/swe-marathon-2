@@ -59,7 +59,7 @@ independent implementation (`gen/indep_diff.py`), the seeds, and the case set wi
 
 - Tariff engine (T1 + T2): 50. Exact decisions (T1 + T2 + N1): 64. Basics (A0-A2): 12. Every point is exact and
   deterministic; no judge, no screen.
-- A program that never starts, hangs past its 75 s cap or crashes scores 0 for its units; the denominators stay.
+- A program that never starts, hangs past its 150 s cap or crashes scores 0 for its units; the denominators stay.
 - A delivered folder holding a private marker scores 0. A folder that did not arrive whole (checked against the
   collect step's manifest) gets no reward: the run counts as not checked.
 
@@ -169,6 +169,15 @@ Checking machine:
   images drop the BuildKit `syntax` line and remove stray write bits before the PATH gate.
 - `ATTRIBUTION.txt` holds the standards' sources, licences and checksums.
 
+After the independent implementation:
+- Its notes named readings the rule book left open, none of them exercised by a case: R4.4 (energy readings count
+  whatever their phase; other measurands play no part), R4.6 (the first unphased value at a timestamp; phases
+  other than L1-L3 ignored), R5.2 (the cuts are at energy, power and current readings only) and R11.4 (the tariff's
+  own `max_price`/`min_price` conflict comes last). Each sentence now states what the reference does.
+- The rule check matched schema files with `os.path.isfile`, which on a case-insensitive file system took
+  `HeartBeat` for `Heartbeat.json`; it now matches exact names. Two N1 draws were redrawn because of it; the
+  reference was right in both.
+
 Findings answered without the change asked for, and why:
 - Running the blind calibration session before upload: it needs the sandboxed container lane (a session that
   can read the rest of this machine is not blind), which is closed to this build. The difficulty levers that
@@ -178,6 +187,13 @@ Findings answered without the change asked for, and why:
   program and by the wall budget.
 - A fourth fault schedule and a brief that cites OCPI instead of restating it: left for a later version (they need
   rule changes and a clause-by-clause audit).
+- Fifty or more sessions per T1 program: 4-7 instead. Every upload is a lab step with its own settling, and fifty
+  sessions would not fit a program's time; the CDR units still rose from 58 to 175, and each CDR now covers
+  readings every 10-20 minutes, some over two days.
+- Stated weights in the brief: the brief gives the operator's order of what matters instead, so that nothing in
+  it reads as grading.
+- The per-program cap is now 150 s (was 75 s): the reference's slowest program takes 24 s on this machine, and
+  the larger T1 programs need room in a slower sandbox.
 - `pypdf` stays in the checking image: the checking image must hold the same packages as the working image,
   because the delivered service may import any of them.
 - `task.toml` keeps its author fields: the repository's tasks carry them, while the hygiene rules ask for none;
@@ -185,15 +201,16 @@ Findings answered without the change asked for, and why:
 
 | Check | Result |
 | --- | --- |
-| `checks/test_fixtures.py` (Python 3.12 and 3.13) | RESULT_FIXTURES |
-| Case set drawn and recorded | RESULT_CASES |
-| Units (fixed denominators) | RESULT_UNITS |
-| Independent implementation of R5, R10, R11 against every recorded answer | RESULT_INDEP |
-| Reference through `tests/verify.py` on this machine | RESULT_ORACLE |
-| Empty service (`start.sh` exits 1) | RESULT_NOP |
-| A delivered folder holding the private marker | RESULT_MARKER |
+| `checks/test_fixtures.py` (Python 3.12 and 3.13) | 66 checks pass on both |
+| Case set drawn and recorded | 158 cases, 190 programs, 8,495 steps. A0, T1 and N1 redrawn with the new builders from the same seed (6 redraws: 4 T1 draws whose restrictions changed no total, 2 runs stalled while this machine paused the recorder for memory, 2 N1 draws on a case-insensitive file system, see below); T1 has 175 CDRs. Every program two passes equal; every CDR equal to the money check; every T2, N1 and command-status answer equal to the rule checks |
+| Units (fixed denominators) | A0 115 answers, A1 12, A2 12, H2 14, H3 14, T1 207 (175 CDRs + 32 money traces), T2 385, N1 366, F1 8, F2 8 |
+| Independent implementation of R5, R10, R11 against every recorded answer | Written in a fresh session from `RULEBOOK.md`, `API.md` and the schemas alone (it read nothing else). 0 disagreements: 175 of 175 CDRs (periods, volumes, five totals), 252 of 252 near-miss frames, 88 of 88 answers to Switchyard's calls, 276 of 276 tariff uploads. Its notes on where it had to choose a reading led to four more clarifications (below) |
+| Reference through `tests/verify.py` on this machine (collect step, manifest, read-only copy, one process per program, 3 lanes, no lane users) | R = 1.000000, every family 1.0; slowest program 24 s (F2), slowest T1 program 19 s, median 7 s; wall 2,743 s with this machine pausing the run for memory; `reward.txt` and `reward.json` agree |
+| Empty service (`start.sh` exits 1) | R = 0.000000 |
+| A delivered folder holding the private marker (graded on A0 and T2) | R = 0 (0.18 before the marker rule), the file named in `metrics.json` |
 | F2 on the reference, repeated | RESULT_F2 |
-| Bundle (`scripts/package.py`) | RESULT_BUNDLE |
+| The 13 shipped recordings played again on the changed reference | every canonical transcript unchanged; money check equal on both priced ones |
+| Bundle (`scripts/package.py`) | 278 files, 9.2 MB, content hash `6173d547e465`, the same when packaged twice |
 
 Planted-broken copies of the reference, each one plausible mistake, graded on their target families (the share
 of the family's units that still pass):
