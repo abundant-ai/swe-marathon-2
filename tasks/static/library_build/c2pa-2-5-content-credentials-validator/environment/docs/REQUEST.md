@@ -41,7 +41,7 @@ code on top of the standard library, `cryptography` and OpenSSL.
 Everything lives in `/app/validator/`:
 
 - `build.sh`: run once, from a fresh copy of the folder, with no network. It may compile code, but it has at most 10
-  minutes.
+  minutes and 8 GB of virtual memory.
 - `bin/c2pav`: the program. After `build.sh` it is started once per asset as
 
   ```
@@ -55,11 +55,13 @@ Rules for the program:
 - It runs offline and reads only the asset, the trust file and its own folder.
 - It must not start other programs. In particular, the machine it runs on has no `openssl` command; the OpenSSL
   library and Python's `cryptography` are available.
-- It must always exit with status 0 and print a report, including for damaged or malformed assets.
+- It must always exit with status 0 and print a report (at most 32 MB), including for damaged or malformed assets.
 - Assets are JPEG or PNG files up to 40 MB with at most 8 manifests in their store and at most 400 assertions in a
-  manifest. Each run has at most 30 seconds and 2 GB of memory.
-- The folder must contain only regular files and directories (no symbolic links, FIFOs or device files), and the
-  program must work when the folder has been copied to another path.
+  manifest. Each run must finish within 30 seconds, with its virtual memory (address space) limited to 2 GB and at
+  most 100 processes and threads.
+- The folder must contain only regular files and directories (no symbolic links, FIFOs or device files), at most
+  20,000 files and 1 GB in all (4 GB after `build.sh`), and the program must work when the folder has been copied to
+  another path.
 
 ## Scope
 

@@ -1,14 +1,26 @@
-"""Comparison of a validation report with the expected report for one asset, and the family-weighted reward."""
+"""Comparison of a validation report with the expected report for one asset, and the family-weighted reward.
+
+Entries are (manifest label, category, code, url), with ingredient-delta entries keyed by their ingredient assertion
+URI. They fall into two pools:
+- defect entries: every failure entry, every informational entry except the two routine ones below, and every delta
+  entry except a delta on the content-binding success code;
+- routine entries: success entries, the informational entries `signingCredential.ocsp.skipped` and
+  `timeOfSigning.insideValidity`, and delta entries on `assertion.dataHash.match`.
+"""
 
 import json
 import os
 
-FAMILY_WEIGHTS = {"F1": 0.15, "F2": 0.25, "F3": 0.25, "F4": 0.30}
+FAMILY_WEIGHTS = {"F1": 0.10, "F2": 0.10, "F3": 0.40, "F4": 0.35}
 CRJSON_WEIGHT = 0.05
-W_SUCCESS, W_STATES, W_VERDICT = 0.15, 0.10, 0.10
+W_EXACT = 0.50
+W_ROUTINE, W_STATES, W_VERDICT = 0.12, 0.08, 0.10
 CATEGORIES = ("success", "informational", "failure")
-STATES = {"Trusted", "Valid", "WellFormed", "Rejected"}
-VERDICTS = {"Trusted", "Valid", "Invalid", "NoCredentials"}
+ROUTINE_INFORMATIONAL = {
+    "signingCredential.ocsp.skipped",
+    "timeOfSigning.insideValidity",
+}
+ROUTINE_DELTA = {"assertion.dataHash.match"}
 
 
 def load_codes():
@@ -27,8 +39,8 @@ def _list(v):
 
 
 def entries(report):
-    """(fi, success) sets of status and delta entries from a report; unknown codes are ignored."""
-    fi, su = set(), set()
+    """(defect, routine) sets of entries from a report; unknown codes are ignored."""
+    defect, routine = set(), set()
     crj = report.get("crjson") if isinstance(report, dict) else None
     mans = crj.get("manifests") if isinstance(crj, dict) else None
     for m in _list(mans):
@@ -39,7 +51,16 @@ def entries(report):
         if isinstance(vr, dict):
             for cat in CATEGORIES:
                 for e in _list(vr.get(cat)):
-                    _add(e, (label, cat), cat, fi, su)
+                    code, url = _code_url(e)
+                    if code is None:
+                        continue
+                    key = (label, cat, code, url)
+                    if cat == "success" or (
+                        cat == "informational" and code in ROUTINE_INFORMATIONAL
+                    ):
+                        routine.add(key)
+                    else:
+                        defect.add(key)
         for d in _list(m.get("ingredientDeltas")):
             if not isinstance(d, dict) or not isinstance(
                 d.get("ingredientAssertionURI"), str
@@ -50,25 +71,22 @@ def entries(report):
                 continue
             for cat in CATEGORIES:
                 for e in _list(deltas.get(cat)):
-                    _add(
-                        e,
-                        (label, "delta", d["ingredientAssertionURI"], cat),
-                        cat,
-                        fi,
-                        su,
-                    )
-    return fi, su
+                    code, url = _code_url(e)
+                    if code is None:
+                        continue
+                    key = (label, "delta", d["ingredientAssertionURI"], cat, code, url)
+                    (routine if code in ROUTINE_DELTA else defect).add(key)
+    return defect, routine
 
 
-def _add(e, key, cat, fi, su):
+def _code_url(e):
     if (
         not isinstance(e, dict)
         or not isinstance(e.get("code"), str)
         or e["code"] not in CODES
     ):
-        return
-    url = e.get("url") if isinstance(e.get("url"), str) else ""
-    (su if cat == "success" else fi).add(key + (e["code"], url))
+        return None, None
+    return e["code"], e.get("url") if isinstance(e.get("url"), str) else ""
 
 
 def jaccard(agent, gold):
@@ -97,11 +115,26 @@ def verdict_ok(agent, gold):
     )
 
 
+def _canon(v):
+    """Integral floating-point numbers compare equal to integers; booleans stay distinct from numbers."""
+    if isinstance(v, bool) or v is None or isinstance(v, (str, int)):
+        return v
+    if isinstance(v, float):
+        return int(v) if v.is_integer() else v
+    if isinstance(v, list):
+        return [_canon(x) for x in v]
+    if isinstance(v, dict):
+        return {k: _canon(x) for k, x in v.items()}
+    return v
+
+
 def _canon_manifest(m):
     if not isinstance(m, dict):
         return None
     c = {
-        k: v for k, v in m.items() if k not in ("validationResults", "ingredientDeltas")
+        k: _canon(v)
+        for k, v in m.items()
+        if k not in ("validationResults", "ingredientDeltas")
     }
     return json.dumps(c, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
@@ -130,31 +163,34 @@ def score_case(agent, gold):
     """Returns (s_a, C_a or None, detail). `agent` is the parsed report or None."""
     if not isinstance(agent, dict):
         c = 0.0 if crjson_share(gold, gold) is not None else None
-        return 0.0, c, {"parsed": False}
-    a_fi, a_su = entries(agent)
-    g_fi, g_su = entries(gold)
-    j_s = jaccard(a_su, g_su)
-    if g_fi:
-        j_fi = jaccard(a_fi, g_fi)
+        return 0.0, c, {"parsed": False, "exact": 0.0}
+    a_d, a_r = entries(agent)
+    g_d, g_r = entries(gold)
+    j_r = jaccard(a_r, g_r)
+    if g_d:
+        j_d = jaccard(a_d, g_d)
     else:
-        j_fi = 1.0 if not a_fi and j_s >= 0.5 else 0.0
+        j_d = 1.0 if not a_d and j_r >= 0.5 else 0.0
     st = states_share(agent, gold)
     av = verdict_ok(agent, gold)
-    s = j_fi * (
-        (1 - W_SUCCESS - W_STATES - W_VERDICT)
-        + W_SUCCESS * j_s
+    exact = 1.0 if a_d == g_d and a_r == g_r and st == 1.0 and av == 1.0 else 0.0
+    partial = j_d * (
+        (1 - W_ROUTINE - W_STATES - W_VERDICT)
+        + W_ROUTINE * j_r
         + W_STATES * st
         + W_VERDICT * av
     )
+    s = W_EXACT * exact + (1 - W_EXACT) * partial
     c = crjson_share(agent, gold)
     detail = {
         "parsed": True,
-        "j_fi": round(j_fi, 6),
-        "j_s": round(j_s, 6),
+        "exact": exact,
+        "j_defect": round(j_d, 6),
+        "j_routine": round(j_r, 6),
         "states": round(st, 6),
         "verdict": av,
-        "missing": sorted(_short(e) for e in g_fi - a_fi)[:20],
-        "extra": sorted(_short(e) for e in a_fi - g_fi)[:20],
+        "missing": sorted(_short(e) for e in g_d - a_d)[:20],
+        "extra": sorted(_short(e) for e in a_d - g_d)[:20],
     }
     return s, c, detail
 

@@ -28,6 +28,9 @@ A code goes into the `validationResults` of the manifest being validated when th
 - the content check of 14.12 (`assertion.dataHash.*` and the `claim.hardBindings.missing` it can raise) goes to the
   active manifest, even when the hard binding is found in a standard manifest reached through update manifests.
 
+`assertion.ingredient.malformed` belongs to the ingredient assertion's own checks, so it goes to the manifest that
+holds that assertion, like the `ingredient.*` codes.
+
 ## E3. Signature algorithms (12.3.1)
 
 COSE algorithm identifiers accepted, with the name used in `signature.algorithm`:
@@ -155,7 +158,8 @@ certificates and not later than the `genTime` of a time stamp that passed valida
 
 - The 14.10.1.2 rule counts the `c2pa.created` and `c2pa.opened` actions in the first actions assertion of
   `created_assertions` and in the first actions assertion of `gathered_assertions`, together. Anything other than
-  exactly one is `assertion.action.malformed`.
+  exactly one is `assertion.action.malformed`. When the claim references no actions assertion at all, the result is
+  `claim.actions.missing` alone.
 - `c2pa.opened` needs exactly one ingredient reference. `c2pa.transcoded`, `c2pa.repackaged` and `c2pa.deleted`
   are checked only when their `ingredients` field is present.
 
@@ -166,6 +170,10 @@ certificates and not later than the `genTime` of a time stamp that passed valida
 - Whichever method is used, every ingredient manifest reached is itself fully validated (14.6 to 14.10, not 14.12),
   and its codes go into its own results. A manifest reached more than once is validated once.
 - A v3 ingredient assertion with `activeManifest` but no `validationResults` is `assertion.ingredient.malformed`.
+- When an ingredient's `activeManifest` names a manifest that is not in the store, the result is
+  `ingredient.manifest.missing` (or, under the claim signature method, `ingredient.claimSignature.missing`) in the
+  manifest that holds the ingredient assertion; the recursion's `claim.missing` has no manifest to hold it and is not
+  reported.
 
 ## E14. Content binding (14.12.1)
 

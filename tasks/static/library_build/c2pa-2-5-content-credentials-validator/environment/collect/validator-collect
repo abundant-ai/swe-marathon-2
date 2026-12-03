@@ -1,16 +1,21 @@
 #!/usr/local/bin/python3 -I
 """Prepare /app/validator for transfer once the work session is over.
 
-Stops the session user's processes, removes entries that are not regular files or directories (symbolic links,
-FIFOs, sockets, device nodes), gives hard-linked files their own copy, and writes a listing of every remaining file
-(path, size, mode, SHA-256) to /var/lib/c2pa-collect/listing.json, a directory only root can write.
+1. Writes a first record ("started") to /var/lib/c2pa-collect/listing.json, a directory only root can write.
+2. Freezes, then kills, every process that runs under a uid other than root (real, effective, saved or filesystem
+   uid), and checks that none is left running.
+3. Walks the folder without following links and through directory descriptors only: removes every entry that is not
+   a regular file or a directory (symbolic links, FIFOs, sockets, device nodes), clears set-user-ID, set-group-ID and
+   sticky bits, and gives each hard-linked file its own copy. Copies are created under a fresh random name with
+   O_CREAT | O_EXCL | O_NOFOLLOW, so an entry that already exists is never written through.
+4. Lists every remaining file (path, size, mode, SHA-256) and marks the record "complete". A tree that exceeds the
+   stated limits, or a session process that cannot be stopped, is recorded with "complete": false and a reason.
 """
 
 import hashlib
 import json
 import os
-import pwd
-import shutil
+import secrets
 import signal
 import stat
 import sys
@@ -18,99 +23,198 @@ import time
 
 ROOT = "/app/validator"
 OUT_DIR = "/var/lib/c2pa-collect"
-SESSION_USER = "dev"
-MAX_ENTRIES = 200000
+MAX_ENTRIES = 20000
+MAX_BYTES = 1024**3
+MAX_SECONDS = 420
+STOP_SECONDS = 30
+T0 = time.monotonic()
+
+
+class Refused(Exception):
+    """The tree or the session cannot be prepared within the stated limits."""
+
+
+def write(note):
+    tmp = os.path.join(OUT_DIR, "listing.json.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(note, f)
+    os.replace(tmp, os.path.join(OUT_DIR, "listing.json"))
+
+
+def process_table():
+    """(pid, uids, state) of every process except this one."""
+    me = os.getpid()
+    out = []
+    for name in os.listdir("/proc"):
+        if not name.isdigit() or int(name) == me:
+            continue
+        try:
+            with open(f"/proc/{name}/status") as f:
+                text = f.read()
+        except OSError:
+            continue
+        uids, state = None, ""
+        for line in text.splitlines():
+            if line.startswith("Uid:"):
+                uids = [int(x) for x in line.split()[1:]]
+            elif line.startswith("State:"):
+                state = line.split()[1]
+        if uids is not None:
+            out.append((int(name), uids, state))
+    return out
 
 
 def stop_session_processes():
-    try:
-        uid = pwd.getpwnam(SESSION_USER).pw_uid
-    except KeyError:
-        return 0
-    stopped = 0
-    for _ in range(3):
-        for pid in os.listdir("/proc"):
-            if not pid.isdigit():
+    """Freeze every non-root process until a full pass finds none running, then kill them all."""
+    deadline = time.monotonic() + STOP_SECONDS
+    frozen = set()
+    while True:
+        running = 0
+        for pid, uids, state in process_table():
+            if all(u == 0 for u in uids) or state in ("Z", "X"):
                 continue
+            frozen.add(pid)
+            if state not in ("T", "t"):
+                running += 1
             try:
-                if os.stat(f"/proc/{pid}").st_uid == uid:
-                    os.kill(int(pid), signal.SIGSTOP)
-                    stopped += 1
-            except (FileNotFoundError, ProcessLookupError, PermissionError):
-                continue
-        time.sleep(0.2)
-    return stopped
+                os.kill(pid, signal.SIGSTOP)
+            except ProcessLookupError:
+                pass
+        if running == 0:
+            break
+        if time.monotonic() > deadline:
+            raise Refused("a session process could not be stopped")
+        time.sleep(0.05)
+    while True:
+        left = [
+            pid
+            for pid, uids, state in process_table()
+            if not all(u == 0 for u in uids) and state not in ("Z", "X")
+        ]
+        if not left:
+            return len(frozen)
+        if time.monotonic() > deadline:
+            raise Refused("a session process could not be ended")
+        for pid in left:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        time.sleep(0.05)
 
 
-def sha256_of(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for block in iter(lambda: f.read(1 << 20), b""):
+def check_time():
+    if time.monotonic() - T0 > MAX_SECONDS:
+        raise Refused("the folder could not be prepared in time")
+
+
+def own_copy(name, st, dirfd):
+    """Replace a hard-linked file by a private copy with the same owner and permission bits."""
+    tmp = f".collect-{secrets.token_hex(12)}"
+    src = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dirfd)
+    try:
+        sst = os.fstat(src)
+        if not stat.S_ISREG(sst.st_mode) or (sst.st_dev, sst.st_ino) != (st.st_dev, st.st_ino):
+            raise Refused("an entry changed while the folder was prepared")
+        dst = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dirfd)
+        try:
+            while True:
+                block = os.read(src, 1 << 20)
+                if not block:
+                    break
+                view = memoryview(block)
+                while view:
+                    view = view[os.write(dst, view) :]
+            os.fchown(dst, st.st_uid, st.st_gid)
+            os.fchmod(dst, st.st_mode & 0o777)
+        finally:
+            os.close(dst)
+    finally:
+        os.close(src)
+    os.rename(tmp, name, src_dir_fd=dirfd, dst_dir_fd=dirfd)
+
+
+def digest(name, dirfd):
+    """SHA-256, size and mode of a regular file, read without following links; clears special mode bits."""
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dirfd)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise Refused("an entry changed while the folder was prepared")
+        if st.st_mode & 0o7000:
+            os.fchmod(fd, st.st_mode & 0o777)
+        h = hashlib.sha256()
+        while True:
+            block = os.read(fd, 1 << 20)
+            if not block:
+                break
             h.update(block)
-    return h.hexdigest()
+        return h.hexdigest(), st.st_size, st.st_mode & 0o777
+    finally:
+        os.close(fd)
 
 
-def main():
-    os.makedirs(OUT_DIR, mode=0o700, exist_ok=True)
-    os.chmod(OUT_DIR, 0o700)
-    stopped = stop_session_processes()
-    removed = []
-    files = []
-    note = {"stopped": stopped, "removed": removed, "files": files, "complete": False}
+def prepare(note):
+    removed, files = note["removed"], note["files"]
     st = os.lstat(ROOT) if os.path.lexists(ROOT) else None
-    if st is None or not stat.S_ISDIR(st.st_mode):
-        if st is not None:
-            os.unlink(ROOT)
-            removed.append({"path": ".", "kind": "not a directory"})
-        note["complete"] = True
-        write(note)
-        return 0
-    count = 0
-    for dirpath, dirnames, filenames in os.walk(ROOT, topdown=True, followlinks=False):
+    if st is None:
+        return
+    if not stat.S_ISDIR(st.st_mode):
+        os.unlink(ROOT)
+        removed.append({"path": ".", "kind": "not a directory"})
+        return
+    count, total = 0, 0
+    for dirpath, dirnames, filenames, dirfd in os.fwalk(ROOT, follow_symlinks=False):
+        rel_dir = os.path.relpath(dirpath, ROOT)
         for name in list(dirnames) + list(filenames):
             count += 1
             if count > MAX_ENTRIES:
-                write(note)
-                return 0
-            p = os.path.join(dirpath, name)
-            rel = os.path.relpath(p, ROOT)
+                raise Refused(f"more than {MAX_ENTRIES} entries")
+            check_time()
+            rel = os.path.normpath(os.path.join(rel_dir, name))
             try:
-                s = os.lstat(p)
+                s = os.stat(name, dir_fd=dirfd, follow_symlinks=False)
             except FileNotFoundError:
                 continue
             if stat.S_ISDIR(s.st_mode):
-                os.chmod(p, (s.st_mode & 0o7777) | 0o700)
+                fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dirfd)
+                try:
+                    os.fchmod(fd, (s.st_mode & 0o777) | 0o700)
+                finally:
+                    os.close(fd)
                 continue
             if not stat.S_ISREG(s.st_mode):
-                os.unlink(p)
+                os.unlink(name, dir_fd=dirfd)
                 removed.append({"path": rel, "kind": "special"})
                 if name in dirnames:
                     dirnames.remove(name)
                 continue
             if s.st_nlink > 1:
-                tmp = p + ".collect-copy"
-                shutil.copyfile(p, tmp, follow_symlinks=False)
-                os.chmod(tmp, s.st_mode & 0o7777)
-                os.replace(tmp, p)
-                s = os.lstat(p)
-            files.append(
-                {
-                    "path": rel,
-                    "size": s.st_size,
-                    "mode": s.st_mode & 0o7777,
-                    "sha256": sha256_of(p),
-                }
-            )
-    note["complete"] = True
+                own_copy(name, s, dirfd)
+            sha, size, mode = digest(name, dirfd)
+            total += size
+            if total > MAX_BYTES:
+                raise Refused(f"more than {MAX_BYTES} bytes")
+            files.append({"path": rel, "size": size, "mode": mode, "sha256": sha})
+
+
+def main():
+    os.makedirs(OUT_DIR, mode=0o700, exist_ok=True)
+    os.chmod(OUT_DIR, 0o700)
+    note = {"state": "started", "complete": False, "removed": [], "files": []}
+    write(note)
+    try:
+        note["stopped"] = stop_session_processes()
+        prepare(note)
+        note["complete"] = True
+        note["state"] = "complete"
+    except Refused as e:
+        note["state"] = "refused"
+        note["reason"] = str(e)
+    note["seconds"] = round(time.monotonic() - T0, 2)
     write(note)
     return 0
-
-
-def write(note):
-    tmp = os.path.join(OUT_DIR, "listing.json.tmp")
-    with open(tmp, "w") as f:
-        json.dump(note, f)
-    os.replace(tmp, os.path.join(OUT_DIR, "listing.json"))
 
 
 if __name__ == "__main__":

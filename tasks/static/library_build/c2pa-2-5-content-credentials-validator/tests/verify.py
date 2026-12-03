@@ -2,6 +2,7 @@
 compare each report with the expected one."""
 
 import concurrent.futures
+import errno
 import json
 import os
 import pwd
@@ -19,22 +20,35 @@ from verifier import score  # noqa: E402
 SUBMITTED = "/app/validator"
 LISTING = "/var/lib/c2pa-collect/listing.json"
 PRIVATE = "/tests/private"
+PACKAGES = "/usr/local/share/c2pa-packages.txt"
 WORK = "/work"
 APP = "/work/app"
 RUNS = "/work/runs"
+RESERVE = "/work/reserve"
+RESERVE_BYTES = 256 * 1024**2
 LOGS = "/logs/verifier"
-RUN_USER = "c2pav"
+BUILD_USER = "c2pav"
+LANE_USERS = ("c2pav0", "c2pav1", "c2pav2")
+SHARED_TMP = ("/tmp", "/var/tmp", "/dev/shm")
 NOW = "2027-01-15T00:00:00Z"
 BUILD_SECONDS = 600
 RUN_SECONDS = 45
 RUN_MEMORY = 2 * 1024**3
+BUILD_MEMORY = 8 * 1024**3
+MAX_PROCESSES = 128
 TOTAL_SECONDS = 5000
 MAX_STDOUT = 32 * 1024 * 1024
-LANES = 3
+MAX_SUBMISSION_FILES = 20000
+MAX_SUBMISSION_BYTES = 1024**3
+MAX_APP_BYTES = 4 * 1024**3
 
 
 class SetupError(RuntimeError):
-    """A fault of the checking machine itself: no reward may be written."""
+    """A fault of the checking machine or of the transfer: no reward may be written."""
+
+
+class Unscored(Exception):
+    """The submission cannot be graded for a reason of its own making: the reward is 0."""
 
 
 def write_reward(value, metrics):
@@ -52,54 +66,85 @@ def lock_down_logs():
     os.chmod(LOGS, 0o700)
 
 
-def check_listing():
-    """Compare the arrived folder with the listing written when the session ended (when there is one)."""
-    if not os.path.exists(LISTING):
-        return {"listing": "absent"}
-    with open(LISTING) as f:
-        note = json.load(f)
-    missing = []
-    for e in note.get("files", []):
+def read_listing():
+    """The record written by the collect step when the session ended. Its absence is a transfer fault."""
+    try:
+        with open(LISTING) as f:
+            note = json.load(f)
+    except FileNotFoundError:
+        raise SetupError("the collect record did not arrive") from None
+    except (OSError, ValueError) as e:
+        raise SetupError(f"the collect record is unreadable: {e}") from None
+    if not isinstance(note, dict) or not isinstance(note.get("files"), list):
+        raise SetupError("the collect record has no file list")
+    if note.get("state") == "started":
+        raise Unscored("the collect step started but did not finish")
+    if note.get("state") == "refused" or note.get("complete") is not True:
+        raise Unscored(f"the collect step refused the folder: {note.get('reason')}")
+    return note
+
+
+def check_arrival(note):
+    """Every listed file must have arrived as a regular file with its size and SHA-256."""
+    import hashlib
+
+    bad = []
+    for e in note["files"]:
         p = os.path.join(SUBMITTED, e["path"])
         try:
-            st = os.lstat(p)
-        except FileNotFoundError:
-            missing.append(e["path"])
+            fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError:
+            bad.append(e["path"])
             continue
-        if not stat.S_ISREG(st.st_mode) or st.st_size != e["size"]:
-            missing.append(e["path"])
-    if missing:
-        raise SetupError(
-            f"{len(missing)} files did not arrive intact, e.g. {missing[:5]}"
-        )
-    return {
-        "listing": "ok",
-        "files": len(note.get("files", [])),
-        "removed_at_collect": note.get("removed", [])[:50],
-        "listing_complete": note.get("complete"),
-    }
+        try:
+            st = os.fstat(fd)
+            ok = stat.S_ISREG(st.st_mode) and st.st_size == e["size"]
+            if ok:
+                h = hashlib.sha256()
+                while True:
+                    block = os.read(fd, 1 << 20)
+                    if not block:
+                        break
+                    h.update(block)
+                ok = h.hexdigest() == e["sha256"]
+        finally:
+            os.close(fd)
+        if not ok:
+            bad.append(e["path"])
+    if bad:
+        raise SetupError(f"{len(bad)} files did not arrive intact, e.g. {bad[:5]}")
 
 
-def copy_tree(src, dst, modes):
+def copy_listed(note, dst):
+    """Copy exactly the listed files into `dst`, with the listed permission bits (no special bits)."""
+    files = note["files"]
+    if len(files) > MAX_SUBMISSION_FILES:
+        raise Unscored(f"more than {MAX_SUBMISSION_FILES} files")
+    if sum(e["size"] for e in files) > MAX_SUBMISSION_BYTES:
+        raise Unscored(f"more than {MAX_SUBMISSION_BYTES} bytes")
     os.makedirs(dst)
-    for dirpath, dirnames, filenames in os.walk(src, followlinks=False):
-        rel = os.path.relpath(dirpath, src)
-        target = dst if rel == "." else os.path.join(dst, rel)
-        for d in list(dirnames):
-            s = os.lstat(os.path.join(dirpath, d))
-            if stat.S_ISDIR(s.st_mode):
-                os.makedirs(os.path.join(target, d), exist_ok=True)
-            else:
-                dirnames.remove(d)
-        for fn in filenames:
-            sp = os.path.join(dirpath, fn)
-            s = os.lstat(sp)
-            if not stat.S_ISREG(s.st_mode):
-                continue
-            dp = os.path.join(target, fn)
-            shutil.copyfile(sp, dp, follow_symlinks=False)
-            mode = modes.get(os.path.relpath(sp, src), s.st_mode & 0o777)
-            os.chmod(dp, (mode & 0o755) | 0o644)
+    for e in files:
+        rel = os.path.normpath(e["path"])
+        if rel.startswith(("/", "..")):
+            raise SetupError(f"listed path outside the folder: {rel}")
+        target = os.path.join(dst, rel)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        src = os.open(os.path.join(SUBMITTED, rel), os.O_RDONLY | os.O_NOFOLLOW)
+        out = os.open(
+            target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600
+        )
+        try:
+            while True:
+                block = os.read(src, 1 << 20)
+                if not block:
+                    break
+                view = memoryview(block)
+                while view:
+                    view = view[os.write(out, view) :]
+            os.fchmod(out, (e["mode"] & 0o755) | 0o644)
+        finally:
+            os.close(src)
+            os.close(out)
 
 
 def chown_tree(root, uid, gid):
@@ -107,6 +152,17 @@ def chown_tree(root, uid, gid):
         os.lchown(dirpath, uid, gid)
         for n in filenames + dirnames:
             os.lchown(os.path.join(dirpath, n), uid, gid)
+
+
+def tree_bytes(root):
+    total = 0
+    for dirpath, dirnames, filenames in os.walk(root):
+        for n in filenames:
+            try:
+                total += os.lstat(os.path.join(dirpath, n)).st_size
+            except FileNotFoundError:
+                pass
+    return total
 
 
 def seal_tree(root):
@@ -137,31 +193,106 @@ def seal_tree(root):
                 os.chmod(p, 0o755)
 
 
-def kill_user_processes(uid):
-    for _ in range(3):
-        for pid in os.listdir("/proc"):
-            if pid.isdigit():
+def processes_of(uid):
+    """Live processes with `uid` as any of their uids; zombies (which no signal can end) are left out."""
+    out = []
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{name}/status") as f:
+                text = f.read()
+        except OSError:
+            continue
+        uids, state = (), ""
+        for line in text.splitlines():
+            if line.startswith("Uid:"):
+                uids = [int(x) for x in line.split()[1:]]
+            elif line.startswith("State:"):
+                state = line.split()[1]
+        if uid in uids and state not in ("Z", "X"):
+            out.append(int(name))
+    return out
+
+
+KILLER = "import os, signal; os.kill(-1, signal.SIGKILL)"
+
+
+def kill_user_processes(user):
+    """End every process of `user`: kill(-1) sent as that user reaches all of them at once, repeated until /proc
+    shows none."""
+    pw = pwd.getpwnam(user)
+    for _ in range(50):
+        if not processes_of(pw.pw_uid):
+            return
+        subprocess.run(
+            ["/usr/local/bin/python3", "-I", "-c", KILLER],
+            user=pw.pw_uid,
+            group=pw.pw_gid,
+            extra_groups=[],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+            check=False,
+        )
+        for pid in processes_of(pw.pw_uid):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        time.sleep(0.05)
+    if processes_of(pw.pw_uid):
+        raise SetupError(f"processes of {user} could not be ended")
+
+
+def clear_shared_tmp(user):
+    """Remove what `user` left in the world-writable directories."""
+    uid = pwd.getpwnam(user).pw_uid
+    for d in SHARED_TMP:
+        try:
+            names = os.listdir(d)
+        except OSError:
+            continue
+        for n in names:
+            p = os.path.join(d, n)
+            try:
+                st = os.lstat(p)
+            except FileNotFoundError:
+                continue
+            if st.st_uid != uid:
+                continue
+            if stat.S_ISDIR(st.st_mode):
+                shutil.rmtree(p, ignore_errors=True)
+            else:
                 try:
-                    if os.stat(f"/proc/{pid}").st_uid == uid:
-                        os.kill(int(pid), signal.SIGKILL)
-                except (FileNotFoundError, ProcessLookupError, PermissionError):
+                    os.unlink(p)
+                except FileNotFoundError:
                     pass
-        time.sleep(0.1)
 
 
 LIMITER = (
-    "import os, resource, sys; m = int(sys.argv[1]); "
+    "import os, resource, sys; m = int(sys.argv[1]); n = int(sys.argv[2]); "
     "resource.setrlimit(resource.RLIMIT_AS, (m, m)); "
+    "resource.setrlimit(resource.RLIMIT_NPROC, (n, n)); "
     "resource.setrlimit(resource.RLIMIT_FSIZE, (1 << 29, 1 << 29)); "
     "resource.setrlimit(resource.RLIMIT_CORE, (0, 0)); "
-    "os.execv(sys.argv[2], sys.argv[2:])"
+    "os.execv(sys.argv[3], sys.argv[3:])"
 )
 
 
 def run_as(user, argv, cwd, env, timeout, memory, stdout_path, stderr_path):
-    """Run `argv` as `user` in its own session with memory/file-size limits; kill the whole session afterwards."""
+    """Run `argv` as `user` in its own session with memory, process and file-size limits; end every process of
+    `user` afterwards."""
     pw = pwd.getpwnam(user)
-    wrapped = ["/usr/local/bin/python3", "-I", "-c", LIMITER, str(memory)] + list(argv)
+    wrapped = [
+        "/usr/local/bin/python3",
+        "-I",
+        "-c",
+        LIMITER,
+        str(memory),
+        str(MAX_PROCESSES),
+    ] + list(argv)
     with open(stdout_path, "wb") as out, open(stderr_path, "wb") as err:
         t0 = time.monotonic()
         p = subprocess.Popen(
@@ -183,87 +314,141 @@ def run_as(user, argv, cwd, env, timeout, memory, stdout_path, stderr_path):
         except subprocess.TimeoutExpired:
             timed_out = True
             rc = None
+        secs = time.monotonic() - t0
         try:
             os.killpg(p.pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
             pass
-        if timed_out:
-            p.wait()
-    return rc, timed_out, time.monotonic() - t0
+        kill_user_processes(user)
+        p.wait()
+    return rc, timed_out, secs
 
 
 def build(env):
-    pw = pwd.getpwnam(RUN_USER)
+    pw = pwd.getpwnam(BUILD_USER)
     chown_tree(APP, pw.pw_uid, pw.pw_gid)
     if not os.path.isfile(os.path.join(APP, "build.sh")):
         return {"ok": False, "reason": "no build.sh"}
     rc, timed_out, secs = run_as(
-        RUN_USER,
+        BUILD_USER,
         ["/bin/sh", "build.sh"],
         APP,
         env,
         BUILD_SECONDS,
-        8 * 1024**3,
+        BUILD_MEMORY,
         os.path.join(WORK, "build.out"),
         os.path.join(WORK, "build.err"),
     )
-    kill_user_processes(pw.pw_uid)
+    clear_shared_tmp(BUILD_USER)
+    shutil.rmtree(os.path.join(WORK, "home"), ignore_errors=True)
     seal_tree(APP)
     with open(os.path.join(WORK, "build.err"), "rb") as f:
         tail = f.read()[-2000:].decode("utf-8", "replace")
+    size = tree_bytes(APP)
+    ok = rc == 0 and not timed_out and size <= MAX_APP_BYTES
     return {
-        "ok": rc == 0 and not timed_out,
+        "ok": ok,
         "rc": rc,
         "timed_out": timed_out,
         "seconds": round(secs, 1),
+        "bytes": size,
         "stderr_tail": tail,
     }
 
 
-def run_case(i, case, env, deadline):
+def parse_report(path):
+    """The parsed report, or None with a status. Any failure to read or decode is the submission's."""
+    if os.path.getsize(path) > MAX_STDOUT:
+        return None, "output too large"
+    try:
+        with open(path, "rb") as f:
+            return json.loads(f.read().decode("utf-8")), "ok"
+    except Exception:
+        return None, "not json"
+
+
+def run_case(i, case, env, deadline, lanes):
     if time.monotonic() > deadline:
         return None, "not run (time)", 0.0
-    pw = pwd.getpwnam(RUN_USER)
+    user = lanes.get()
+    try:
+        return _run_case(i, case, env, user)
+    finally:
+        lanes.put(user)
+
+
+def _run_case(i, case, env, user):
+    pw = pwd.getpwnam(user)
     d = os.path.join(RUNS, str(i))
-    os.makedirs(d, mode=0o700)
-    src = os.path.join(PRIVATE, "cases", case["id"])
-    asset = os.path.join(d, case["asset"])
-    trust = os.path.join(d, "trust.json")
-    shutil.copyfile(os.path.join(src, case["asset"]), asset)
-    shutil.copyfile(os.path.join(src, "trust.json"), trust)
-    for p in (asset, trust):
-        os.chmod(p, 0o644)
-    os.chown(d, pw.pw_uid, pw.pw_gid)
     out_p, err_p = os.path.join(WORK, f"out-{i}"), os.path.join(WORK, f"err-{i}")
-    renv = dict(env, HOME=d, TMPDIR=d)
-    rc, timed_out, secs = run_as(
-        RUN_USER,
-        [os.path.join(APP, "bin", "c2pav"), asset, "--trust", trust, "--now", NOW],
-        d,
-        renv,
-        RUN_SECONDS,
-        RUN_MEMORY,
-        out_p,
-        err_p,
-    )
-    report = None
-    status = "ok"
-    if timed_out:
-        status = "timeout"
-    elif rc != 0:
-        status = f"exit {rc}"
-    elif os.path.getsize(out_p) > MAX_STDOUT:
-        status = "output too large"
-    else:
+    try:
+        os.makedirs(d, mode=0o700)
+        src = os.path.join(PRIVATE, "cases", case["id"])
+        asset = os.path.join(d, case["asset"])
+        trust = os.path.join(d, "trust.json")
+        shutil.copyfile(os.path.join(src, case["asset"]), asset)
+        shutil.copyfile(os.path.join(src, "trust.json"), trust)
+        for p in (asset, trust):
+            os.chmod(p, 0o644)
+        os.chown(d, pw.pw_uid, pw.pw_gid)
+        renv = dict(env, HOME=d, TMPDIR=d)
+        rc, timed_out, secs = run_as(
+            user,
+            [os.path.join(APP, "bin", "c2pav"), asset, "--trust", trust, "--now", NOW],
+            d,
+            renv,
+            RUN_SECONDS,
+            RUN_MEMORY,
+            out_p,
+            err_p,
+        )
+        report, status = None, "ok"
+        if timed_out:
+            status = "timeout"
+        elif rc != 0:
+            status = f"exit {rc}"
+        else:
+            report, status = parse_report(out_p)
+        return report if status == "ok" else None, status, secs
+    except OSError as e:
+        if e.errno in (errno.ENOSPC, errno.EDQUOT):
+            return None, "no space", 0.0
+        raise
+    finally:
+        clear_shared_tmp(user)
+        shutil.rmtree(d, ignore_errors=True)
+        for p in (out_p, err_p):
+            try:
+                os.unlink(p)
+            except FileNotFoundError:
+                pass
+
+
+def score_one(report, gold):
+    """Scores one asset; a report the scorer cannot take apart (for example nested past the recursion limit)
+    counts as unparsable."""
+    try:
+        return score.score_case(report, gold)
+    except Exception:
+        s, c, det = score.score_case(None, gold)
+        det["unscorable"] = True
+        return s, c, det
+
+
+def reserve_space():
+    """Hold back space for writing the results, released only after every submitted process has ended."""
+    fd = os.open(RESERVE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
         try:
-            with open(out_p, "rb") as f:
-                report = json.loads(f.read().decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            status = "not json"
-    shutil.rmtree(d, ignore_errors=True)
-    for p in (out_p, err_p):
-        os.unlink(p)
-    return report if status == "ok" else None, status, secs
+            if not hasattr(os, "posix_fallocate"):
+                raise OSError(errno.EOPNOTSUPP, "no posix_fallocate")
+            os.posix_fallocate(fd, 0, RESERVE_BYTES)
+        except OSError:
+            block = b"\0" * (1 << 20)
+            for _ in range(RESERVE_BYTES >> 20):
+                os.write(fd, block)
+    finally:
+        os.close(fd)
 
 
 T0 = time.monotonic()
@@ -277,30 +462,42 @@ def main():
         cases = json.load(f)
     families = {c["id"]: c["family"] for c in cases}
     metrics = {"cases": len(cases)}
+    try:
+        with open(PACKAGES) as f:
+            metrics["packages"] = f.read().split()
+    except OSError:
+        metrics["packages"] = None
+    golds = {}
+    for c in cases:
+        with open(os.path.join(PRIVATE, "cases", c["id"], "gold.json")) as f:
+            golds[c["id"]] = json.load(f)
+    note = read_listing()
+    metrics["transfer"] = {
+        "files": len(note["files"]),
+        "removed_at_collect": note.get("removed", [])[:50],
+        "collect_seconds": note.get("seconds"),
+    }
     st = os.lstat(SUBMITTED) if os.path.lexists(SUBMITTED) else None
-    if st is None or not stat.S_ISDIR(st.st_mode):
-        metrics["submission"] = "missing"
+    if not note["files"] or st is None or not stat.S_ISDIR(st.st_mode):
+        metrics["submission"] = "missing or empty"
         write_reward(0.0, metrics)
         return 0
-    metrics["transfer"] = check_listing()
-    modes = {}
-    if os.path.exists(LISTING):
-        with open(LISTING) as f:
-            modes = {e["path"]: e["mode"] for e in json.load(f).get("files", [])}
+    check_arrival(note)
     if os.path.exists(WORK):
         shutil.rmtree(WORK)
     os.makedirs(RUNS)
     os.chmod(WORK, 0o711)
     os.chmod(RUNS, 0o711)
-    copy_tree(SUBMITTED, APP, modes)
+    reserve_space()
+    copy_listed(note, APP)
     env = {
         "PATH": "/usr/local/bin:/usr/bin:/bin",
         "LANG": "C.UTF-8",
         "LC_ALL": "C.UTF-8",
         "HOME": os.path.join(WORK, "home"),
     }
-    os.makedirs(os.path.join(WORK, "home"), exist_ok=True)
-    pw = pwd.getpwnam(RUN_USER)
+    os.makedirs(os.path.join(WORK, "home"))
+    pw = pwd.getpwnam(BUILD_USER)
     os.chown(os.path.join(WORK, "home"), pw.pw_uid, pw.pw_gid)
     b = build(env)
     metrics["build"] = b
@@ -309,36 +506,40 @@ def main():
     statuses = {}
     times = []
     if b["ok"]:
-        golds = {}
-        for c in cases:
-            with open(os.path.join(PRIVATE, "cases", c["id"], "gold.json")) as f:
-                golds[c["id"]] = json.load(f)
-        with concurrent.futures.ThreadPoolExecutor(LANES) as ex:
-            deadline = T0 + TOTAL_SECONDS
+        import queue
+
+        lanes = queue.Queue()
+        for u in LANE_USERS:
+            lanes.put(u)
+        deadline = T0 + TOTAL_SECONDS
+        with concurrent.futures.ThreadPoolExecutor(len(LANE_USERS)) as ex:
             futs = {
-                ex.submit(run_case, i, c, env, deadline): c for i, c in enumerate(cases)
+                ex.submit(run_case, i, c, env, deadline, lanes): c
+                for i, c in enumerate(cases)
             }
             for fut in concurrent.futures.as_completed(futs):
                 c = futs[fut]
                 report, status, secs = fut.result()
-                s, ca, det = score.score_case(report, golds[c["id"]])
-                per_case[c["id"]] = (s, ca)
+                s, ca, det = score_one(report, golds[c["id"]])
+                per_case[c["id"]] = (s, ca, det.get("exact", 0.0))
                 det["status"] = status
                 detail[c["id"]] = det
                 statuses[status] = statuses.get(status, 0) + 1
                 times.append(secs)
-        kill_user_processes(pw.pw_uid)
     else:
         for c in cases:
-            with open(os.path.join(PRIVATE, "cases", c["id"], "gold.json")) as f:
-                g = json.load(f)
-            per_case[c["id"]] = score.score_case(None, g)[:2]
-    total, fam_mean, c_mean = score.reward(per_case, families)
+            s, ca, _ = score.score_case(None, golds[c["id"]])
+            per_case[c["id"]] = (s, ca, 0.0)
+    os.unlink(RESERVE)
+    total, fam_mean, c_mean = score.reward(
+        {k: v[:2] for k, v in per_case.items()}, families
+    )
     metrics.update(
         {
             "reward": round(total, 6),
             "families": {f: round(v, 6) for f, v in fam_mean.items()},
             "crjson": round(c_mean, 6),
+            "exact_assets": sum(1 for v in per_case.values() if v[2] == 1.0),
             "statuses": statuses,
             "seconds_max": round(max(times), 2) if times else None,
             "seconds_mean": round(sum(times) / len(times), 3) if times else None,
@@ -363,6 +564,9 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
+    except Unscored as e:
+        write_reward(0.0, {"unscored": str(e)})
+        sys.exit(0)
     except SetupError as e:
         print(f"check could not run: {e}", file=sys.stderr)
         sys.exit(2)

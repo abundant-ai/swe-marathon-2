@@ -20,7 +20,7 @@ The deliverable:
 - `/app/validator/build.sh`, run once from a fresh copy of the folder, offline, within 10 minutes;
 - `/app/validator/bin/c2pav`, started once per asset as
   `validator/bin/c2pav ASSET --trust TRUST_JSON --now 2027-01-15T00:00:00Z`, which prints one JSON report on standard
-  output and always exits with status 0, within 30 seconds and 2 GB of memory per asset.
+  output and always exits with status 0, within 30 seconds and 2 GB of virtual memory per asset.
 
 The validator is your own code, written with the Python 3.12 standard library and `cryptography`, or with C and
 OpenSSL. No C2PA, CBOR, COSE, JUMBF or ASN.1 package is available or may be added. It runs offline, reads only the

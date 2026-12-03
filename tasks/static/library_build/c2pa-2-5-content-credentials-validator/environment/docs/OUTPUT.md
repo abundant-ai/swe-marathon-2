@@ -19,8 +19,9 @@ A crJSON 2.5 document (`/app/spec/crjson-format.html`):
 - `@context` and `jsonGenerator` are free (any valid values).
 - `manifests` lists every manifest in the store, active manifest first (the reverse of store order). It is empty when
   the asset has no usable manifest store.
-- Each manifest object has `label`, `isUpdateManifest`, `isCompressedManifest` (always `false` here), `assertions`,
-  `claim.v2`, `signature` and `validationResults`, and `ingredientDeltas` when it has any (section 3).
+- Each manifest object has exactly the members `label`, `isUpdateManifest`, `isCompressedManifest` (always `false`
+  here), `assertions`, `claim.v2`, `signature` and `validationResults`, plus `ingredientDeltas` when it has any
+  (section 3). A manifest object with any other member is not the expected object.
 
 `validationResults` holds the arrays `success`, `informational` and `failure` directly (no `statusCodes` wrapper),
 plus `specVersion` (`"2.5.0"`) and `validationTime` (free). A manifest that was not validated (section 4) has three
@@ -29,9 +30,17 @@ empty arrays.
 The other members of a manifest object:
 
 - `assertions`: one member per assertion box in the manifest's assertion store, keyed by the box label as stored
-  (instance suffixes such as `__1` included). CBOR assertions are mapped with the crJSON CBOR table: byte strings
-  become `"b64'<standard base64>'"`, tag 0 date strings become plain strings, integers stay integers. JSON assertions
-  appear as parsed. Anything else (embedded files, redacted assertions, content that does not decode) is `{}`.
+  (instance suffixes such as `__1` included). The value is:
+  - for a CBOR assertion whose content is a map, the map converted with the CBOR mapping below; for one whose content
+    decodes to anything other than a map, `{"value": <the converted value>}`;
+  - for a JSON assertion, the parsed content when it is an object or an array, otherwise `{}`;
+  - `{}` for everything else: embedded files, redacted assertions, and content that does not decode.
+- The CBOR mapping: text strings, integers, floating-point numbers, `true`, `false` and `null` map to their JSON
+  counterparts (a floating-point value with no fractional part compares equal to the integer); byte strings become
+  `"b64'<standard base64>'"`; a tag 0 date string becomes the plain string; any other tag is dropped and its content
+  converted; arrays and maps are converted member by member; a map key that is not a text string becomes the
+  compact JSON text of the converted key (for example `"1"`, `"-7"`); other simple values, NaN and the infinities
+  become `null`.
 - `claim.v2`: the claim map mapped the same way, with `gathered_assertions` and `redacted_assertions` set to `[]` when
   absent. `{}` when the claim cannot be decoded.
 - `signature`: `{}` when the claim signature has no usable credential. Otherwise `algorithm` (the name from the
@@ -39,8 +48,9 @@ The other members of a manifest object:
   chain), and `timeStampInfo` when a time stamp passed validation (`timeStamp.trusted` and `timeStamp.validated`):
   `timestamp` (the TSA's `genTime`) and `certificateInfo` of the TSA's certificate.
 - `certificateInfo`: `serialNumber` (decimal string), `issuer` and `subject` (maps from attribute short names `C`,
-  `ST`, `L`, `O`, `OU`, `CN` to values; any other attribute keyed by its dotted OID), and `validity` with `notBefore`
-  and `notAfter`.
+  `ST`, `L`, `O`, `OU`, `CN` to values; any other attribute, `emailAddress` included, keyed by its dotted OID such as
+  `1.2.840.113549.1.9.1`; when an attribute occurs more than once, the last occurrence in the name's order is kept),
+  and `validity` with `notBefore` and `notAfter`.
 - All times are RFC 3339 UTC with seconds and a `Z`, for example `2026-05-04T10:20:30Z`.
 
 ## 2. Status entries
@@ -60,8 +70,10 @@ A status entry is the combination (manifest label, category, code, url), where t
 
 When an ingredient assertion in manifest M has a `validationResults.activeManifest` map and its `activeManifest`
 reference resolves to a manifest X in the store, compare, category by category, the (code, url) pairs stored there
-with the (code, url) pairs this validation produced for X. A pair present on exactly one side is a delta. If there is
-at least one delta, M's `ingredientDeltas` gets an entry:
+with the (code, url) pairs this validation produced for X. A pair present on exactly one side is a delta: this is the
+validator's procedure of 14.11.3.3 (stored entries not returned by the validation, and returned entries not stored),
+which this deployment follows where the description of the `validationDeltas` field in the ingredient assertion
+(16.5) reads differently. If there is at least one delta, M's `ingredientDeltas` gets an entry:
 
 ```json
 { "ingredientAssertionURI": "self#jumbf=/c2pa/<M>/c2pa.assertions/<ingredient label>",

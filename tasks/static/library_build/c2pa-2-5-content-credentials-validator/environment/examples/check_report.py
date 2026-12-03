@@ -42,6 +42,18 @@ def problems(r):
             ):
                 if not isinstance(m.get(k), t):
                     out.append(f"{where}.{k} missing or not a {t.__name__}")
+            allowed = {
+                "label",
+                "isUpdateManifest",
+                "isCompressedManifest",
+                "assertions",
+                "claim.v2",
+                "signature",
+                "validationResults",
+                "ingredientDeltas",
+            }
+            for k in sorted(set(m) - allowed):
+                out.append(f"{where}.{k} is not a member of a manifest object")
             vr = (
                 m.get("validationResults")
                 if isinstance(m.get("validationResults"), dict)
