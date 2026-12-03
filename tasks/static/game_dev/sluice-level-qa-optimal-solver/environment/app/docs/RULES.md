@@ -243,15 +243,16 @@ tiles    before   after r
 **Example 13.** The second crate fills it.
 
 ```text
-tiles      before     after rurdr
-########   ########   ########
-#......#   #......#   #......#
-#..=...#   #@$$=..#   #...@..#
-########   ########   ########
+tiles       before      after rullldrrr
+#########   #########   #########
+#.......#   #.......#   #.......#
+#....=..#   #.$@$=..#   #...@...#
+#########   #########   #########
 ```
 
-Here the first push sinks one crate; the player walks up, right and down to stand behind the
-second crate, which then fills the cell; the player ends on the filled cell.
+The first push sinks one crate and leaves the cell shallow. The player walks round behind the
+other crate and pushes it three times: the third push sinks it, the cell is filled, and the
+player ends next to it.
 
 **Example 14.** A crate sliding on ice into water sinks there.
 
@@ -366,7 +367,7 @@ matter. The plan `rr` is valid; its length is 2.
 ```text
 tiles     before    after rr
 #######   #######   #######
-#...x.#   #@$..$#   #..@$$#
+#...x.#   #@$.x$#   #..@$$#
 #######   #######   #######
 ```
 
@@ -377,7 +378,7 @@ the target again.
 ```text
 tiles      before     after rrr
 #######    #######    #######
-#...x.#    #@$...#    #...@$#
+#...x.#    #@$.x.#    #...@$#
 #######    #######    #######
 ```
 

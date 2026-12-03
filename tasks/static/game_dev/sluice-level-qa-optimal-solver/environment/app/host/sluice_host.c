@@ -28,7 +28,7 @@
 #include <wasm.h>
 #include <wasmtime.h>
 
-#define RELEASE_FUEL 4000000000ULL
+#define RELEASE_FUEL 10000000000ULL
 #define RELEASE_MEMORY_MIB 1024ULL
 #define MODULE_LIMIT (32u << 20)
 #define LEVEL_LIMIT (1u << 20)
