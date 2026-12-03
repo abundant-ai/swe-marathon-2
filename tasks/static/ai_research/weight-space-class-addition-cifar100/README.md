@@ -410,3 +410,16 @@ in their agent phase. All of this is c100-v2; the aligned c100-v3 anchor runs ar
 
 - c100-v2 trial 32 (DeepSeek) finished with reward 1.0; trial 31 (Gemini) is still running. Informational only.
 - Permuted MNIST (200 tasks) and Ant replications finished; results are in their own READMEs.
+
+### 2026-12-03 18:15 UTC (oracle lab round 3: the family stops near 0.615)
+
+- Round 3 (`c100v5-oracle-d2aca591` trial 5; 12,000 synthetic images in 861 s). Accuracy with the offset chosen
+  on held-out new images (averaged weights unless noted): baseline 0.6136; distillation weight 0.3 0.6163;
+  weight decay 2e-3 0.6160; first six blocks frozen 0.6154; first four frozen 0.6140; label smoothing 0.6112;
+  temperature 4 0.6101; 1,500 steps 0.6075; CutMix at probability 0.5 0.6038, at 1.0 0.5897; no distillation
+  0.5669; CutMix for 8,000 steps then interpolation with the starting weights at 0.7 0.6181 (the highest).
+- Fourteen variations sit between 0.59 and 0.62, and 12,000 synthetic images are no better than 7,000. The
+  differences are within what one seed can show. The in-budget ceiling of synthetic replay with distillation
+  and a held-out offset is about 0.615 (reward 0.62), the level GPT-6.2 Sol and Gemini 4 Neon already reach.
+- No in-budget method above the agents was found. The task keeps the copied full-data network as its oracle
+  (reward 1.0) until the user decides otherwise; the method above is a measured baseline, not a solution file.
