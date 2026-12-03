@@ -1,6 +1,5 @@
-# Private or staged material for this task. None of it is committed: the case pairs come from a
-# private generator and seed kept outside this repository, and the reference seal is staged into
-# solution/ at packaging time.
+# Material staged into the bundle at packaging time and kept out of the repository: the case
+# pairs (tests/private/) and the reference seal (solution/reference-seal).
 tests/private/
 solution/reference-seal
 experiment/

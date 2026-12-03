@@ -5,11 +5,14 @@ usage: python3 record.py ROC CASES.jsonl OUT_DIR JOBS
 Each project is written to a new folder and checked three times with
 `roc check --no-color --no-cache -j1 main.roc`, from inside that folder, with a minimal
 environment and a new home and temporary folder each time. A pair is kept only if:
+- every run finishes (within 120 seconds, without a crash);
 - the clean twin's three runs exit 0 and print no report;
 - the broken program's three runs print the same reports, and those reports are exactly the
-  pair's planted problems (marker, title, path, line and column), one each, and nothing else;
-- every run finishes within 3 seconds.
-A family that loses more than 5% of its pairs (and more than three) stops the build.
+  pair's planted problems (marker, title, path, line and column), one each, and nothing else.
+How long a run takes never drops a pair. A family that loses more than a fifth of its pairs (and
+more than three) stops the build; otherwise the pairs left out are listed in gold.json and in
+the summary this prints, beside the expected reports per family that were planned and that were
+kept, and the SHA-256 of gold.json.
 
 Writes OUT_DIR/gold.json (the kept projects with their files and expected reports) and
 OUT_DIR/reference.json (digests of the release build: its SHA-256, size and 64 samples of 64
@@ -31,7 +34,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from roccheck import report
 
 RUNS = 3
-LIMIT = 3.0
+RUN_TIMEOUT = 120
+FAMILY_FLOOR = 0.2
 
 
 def run_once(roc, files):
@@ -55,15 +59,18 @@ def run_once(roc, files):
             "TZ": "UTC",
         }
         t0 = time.monotonic()
-        p = subprocess.run(
-            [roc, "check", "--no-color", "--no-cache", "-j1", "main.roc"],
-            check=False,
-            cwd=work,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=60,
-        )
+        try:
+            p = subprocess.run(
+                [roc, "check", "--no-color", "--no-cache", "-j1", "main.roc"],
+                check=False,
+                cwd=work,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=RUN_TIMEOUT,
+            )
+        except subprocess.TimeoutExpired:
+            return None, None, time.monotonic() - t0
         secs = time.monotonic() - t0
         text = (
             p.stderr.decode("utf-8", "replace")
@@ -81,20 +88,22 @@ def record_pair(roc, pair):
         clean.append(run_once(roc, pair["clean"]))
         broken.append(run_once(roc, pair["broken"]))
     slow = max(s for _, _, s in clean + broken)
-    if slow > LIMIT:
-        return None, f"a run took {slow:.1f} s"
+    if any(code is None for code, _, _ in clean + broken):
+        return None, "a run did not finish", slow
+    if any(code < 0 for code, _, _ in clean + broken):
+        return None, "the release build crashed", slow
     if any(code != 0 or reps for code, reps, _ in clean):
-        return None, "the clean twin printed a report"
+        return None, "the clean twin printed a report", slow
     first = broken[0][1]
     if any(reps != first for _, reps, _ in broken[1:]):
-        return None, "the broken program's runs differ"
+        return None, "the broken program's runs differ", slow
     want = Counter(
         (e["marker"], e["title"], e["path"], e["line"], e["col"]) for e in pair["edits"]
     )
     got = Counter(tuple(r["key"]) for r in first)
     if want != got:
-        return None, "the reports are not exactly the planted problems"
-    return first, ""
+        return None, "the reports are not exactly the planted problems", slow
+    return first, "", slow
 
 
 def sample_reference(roc):
@@ -129,9 +138,13 @@ def main():
     projects, dropped = [], {}
     per_family = Counter()
     lost = Counter()
+    planned = Counter()
+    slowest = 0.0
     for p in pairs:
-        reps, why = results[p["pair"]]
+        reps, why, secs = results[p["pair"]]
+        slowest = max(slowest, secs)
         per_family[p["family"]] += 1
+        planned[p["family"]] += len(p["edits"])
         if reps is None:
             dropped[p["pair"]] = why
             lost[p["family"]] += 1
@@ -153,7 +166,7 @@ def main():
             }
         )
     for f, n in per_family.items():
-        if lost[f] > max(3, 0.05 * n):
+        if lost[f] > max(3, FAMILY_FLOOR * n):
             sys.exit(
                 f"family {f}: {lost[f]} of {n} pairs could not be recorded: {sorted(dropped.items())[:5]}"
             )
@@ -163,20 +176,27 @@ def main():
     gold = {
         "projects": projects,
         "expected_per_family": dict(sorted(expected.items())),
+        "planned_per_family": dict(sorted(planned.items())),
         "dropped": dropped,
     }
     os.makedirs(out, exist_ok=True)
-    with open(os.path.join(out, "gold.json"), "w", encoding="utf-8") as h:
-        json.dump(gold, h, sort_keys=True)
+    data = json.dumps(gold, sort_keys=True).encode("utf-8")
+    with open(os.path.join(out, "gold.json"), "wb") as h:
+        h.write(data)
     with open(os.path.join(out, "reference.json"), "w", encoding="utf-8") as h:
         json.dump(sample_reference(roc), h, sort_keys=True)
     print(
         json.dumps(
             {
                 "pairs": len(pairs),
-                "dropped": len(dropped),
+                "dropped": dropped,
                 "expected": gold["expected_per_family"],
-            }
+                "planned": gold["planned_per_family"],
+                "as_planned": gold["expected_per_family"] == gold["planned_per_family"],
+                "slowest_run_seconds": round(slowest, 2),
+                "gold_sha256": hashlib.sha256(data).hexdigest(),
+            },
+            sort_keys=True,
         )
     )
 

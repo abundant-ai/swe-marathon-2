@@ -179,6 +179,82 @@ def test_family_scores_floor_and_fixed_denominator():
     assert abs(score.reward(fam) - 0.26 * 0.5) < 1e-9
 
 
+def test_bare_underscore_is_a_pattern_not_a_variable():
+    # `Err(_)` and `Err(x)` are different missing patterns; `_ret` is a variable like `a`
+    assert report.normal_types(["Err(_)"]) != report.normal_types(["Err(x)"])
+    assert report.normal_types(["Err(_)"]) == ["Err(_)"]
+    assert report.normal_types(["[_, _, ..]"]) == ["[_,_,..]"]
+    assert report.normal_types(["_ret -> _arg"]) == report.normal_types(["a -> b"])
+
+
+def test_false_reports_per_project_are_capped_at_twice_the_expected_plus_two():
+    many = [rep(("✗", "name not in scope", "main.roc", i, 1)) for i in range(1, 40)]
+    assert score.project_credit([rep(K2)], many)[1] == 4
+    assert score.project_credit([rep(K1), rep(K2)], many)[1] == 6
+    assert score.project_credit([], many)[1] == 2
+
+
+def test_a_flood_of_reports_scores_zero():
+    # every title at every line and column 1..30 of a 12-line file, expected reports included
+    titles = [
+        ("✗", "type mismatch"),
+        ("✗", "name not in scope"),
+        ("●", "unused variable"),
+        ("●", "duplicate definition"),
+        ("●", "redundant pattern"),
+    ]
+    flood = [
+        rep((m, t, "main.roc", ln, col))
+        for m, t in titles
+        for ln in range(1, 13)
+        for col in range(1, 31)
+    ]
+    projects = []
+    for i, e in enumerate([1, 2, 3, 5]):
+        exp = [rep(("●", "unused variable", "main.roc", 1 + k, 5)) for k in range(e)]
+        projects.append({"id": f"{i}/broken", "family": "F6", "expected": exp})
+        projects.append({"id": f"{i}/clean", "family": "F6", "expected": []})
+    results = {p["id"]: flood for p in projects}
+    fam = score.family_scores(projects, results)
+    assert fam["F6"]["matched"] == 11
+    assert fam["F6"]["score"] == 0.0
+
+
+def test_the_example_runner_reads_types_as_the_checker_does():
+    sys.path.insert(
+        0,
+        os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            "..",
+            "environment",
+            "examples-src",
+        ),
+    )
+    import run_examples
+
+    fixtures = [
+        ["{ x: a, y: b }", "a where [a.from_numeral : Numeral -> Try(a, [X(Str)])]"],
+        ["Try(I64, [A, B(Str)])", "Ok(_) Err(B(_))"],
+        ["_ret -> { total: _arg, .. }", "[_, _, ..]"],
+        ["Str, I64 => Str", "(I64 -> I64), List(c) -> c"],
+    ]
+    for f in fixtures:
+        assert run_examples.normal(f) == report.normal_types(f)
+    body = [
+        "It has the type:",
+        "",
+        "    I64 => I64",
+        "",
+        "Missing patterns:",
+        "        Circle(_)",
+        "",
+        "Did you mean:",
+        "",
+        "    - name",
+    ]
+    assert run_examples.blocks(body) == report.blocks(body)
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

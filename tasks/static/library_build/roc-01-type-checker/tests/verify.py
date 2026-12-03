@@ -11,14 +11,19 @@
 3. Each project is written to a new folder and checked with `/app/rebuild/roc-check --no-color
    main.roc`, from inside that folder, by an unprivileged user that owns nothing else, with a new
    home and temporary folder, in its own IPC and network namespaces where the machine allows them.
-   A run is stopped after 8 seconds (plus 2 of grace) or once that user's processes hold over 1 GB
-   of memory together, and every process of that user is ended after each project. While the
-   check runs, the shared temporary folders are closed to those users, so nothing a run writes
-   outlives it. Every program with planted problems is checked before any clean twin.
+   A run is stopped after 8 seconds or once that user's processes hold over 1 GB of memory
+   together (each process is also limited to 1 GB of data with prlimit, when prlimit works here;
+   not for the release build's own runs), and every process of that user is
+   ended after each project. A user whose processes cannot be ended takes no further projects;
+   the projects no user is left to run earn nothing. While the check runs, the shared temporary
+   folders are closed to those users, so nothing a run writes outlives it. Every program with
+   planted problems is checked before any clean twin; up to four run at once.
 4. Reports are read from what the run printed and credited per family (roccheck.score). The reward
    is the sum of the families' points times their scores, over 100.
 
-Writes /logs/verifier/metrics.json and then /logs/verifier/reward.txt.
+Writes /logs/verifier/metrics.json and then /logs/verifier/reward.txt. The metrics also carry the
+expected reports per family as recorded when this image was built, the counts planned before any
+recording, the pairs the recording left out, and a digest of the expected reports.
 """
 
 import hashlib
@@ -50,8 +55,13 @@ REFERENCE_DIGESTS = os.path.join(HERE, "private", "reference.json")
 LOGS = "/logs/verifier"
 RUN_ROOT = "/var/tmp/roccheck"
 RUNNERS = ["rc-run1", "rc-run2", "rc-run3", "rc-run4"]
+FREE = list(RUNNERS)
+RUNNING = []
+RETIRED = []
+PRLIMIT = ["prlimit", f"--data={1 << 30}:{1 << 30}", "--"]
+DATA_LIMIT = []
 LIMIT_SECONDS = 8.0
-GRACE_SECONDS = 2.0
+END_SECONDS = 10.0
 MEMORY_BYTES = 1 << 30
 MEMORY_POLL_SECONDS = 0.1
 OUTPUT_BYTES = 8 << 20
@@ -173,14 +183,17 @@ def user_processes(uid):
         if not name.isdigit():
             continue
         try:
-            owner, rss = None, 0
+            owner, rss, state = None, 0, ""
             with open(f"/proc/{name}/status", encoding="utf-8") as h:
                 for line in h:
                     if line.startswith("Uid:"):
                         owner = int(line.split()[1])
                     elif line.startswith("VmRSS:"):
                         rss = int(line.split()[1]) * 1024
-            if owner == uid:
+                    elif line.startswith("State:"):
+                        state = line.split()[1]
+            # an exited process waiting to be reaped (Z, X) holds nothing and can do nothing
+            if owner == uid and state not in ("Z", "X"):
                 out.append((int(name), rss))
         except (OSError, ValueError, IndexError):
             continue
@@ -188,17 +201,20 @@ def user_processes(uid):
 
 
 def end_user(uid):
-    for _ in range(50):
+    """Kill every process of uid; True once none is left, False if some survive END_SECONDS."""
+    until = time.monotonic() + END_SECONDS
+    while True:
         pids = [pid for pid, _ in user_processes(uid)]
         if not pids:
-            return
+            return True
+        if time.monotonic() > until:
+            return False
         for pid in pids:
             try:
                 os.kill(pid, signal.SIGKILL)
             except OSError:
                 pass
         time.sleep(0.05)
-    raise RuntimeError(f"processes of uid {uid} could not be ended")
 
 
 def limits():
@@ -206,6 +222,22 @@ def limits():
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     resource.setrlimit(resource.RLIMIT_NPROC, (PROCESSES, PROCESSES))
     resource.setrlimit(resource.RLIMIT_MSGQUEUE, (0, 0))
+
+
+def data_limit_works():
+    """prlimit (util-linux) gives every process of a run at most 1 GB of data; check it runs."""
+    try:
+        return (
+            subprocess.run(
+                [*PRLIMIT, "true"],
+                check=False,
+                capture_output=True,
+                timeout=20,
+            ).returncode
+            == 0
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 def namespaces_work():
@@ -278,7 +310,7 @@ def start_project(user, files, isolate):
         open(os.path.join(top, "stdout"), "wb") as out,
         open(os.path.join(top, "stderr"), "wb") as err,
     ):
-        argv = [PROGRAM, "--no-color", "main.roc"]
+        argv = DATA_LIMIT + [PROGRAM, "--no-color", "main.roc"]
         try:
             if isolate:
                 run["proc"] = subprocess.Popen(
@@ -330,38 +362,47 @@ def poll_project(run):
         run["exit"] = code
         return True
     now = time.monotonic()
-    if now - run["t0"] > LIMIT_SECONDS + GRACE_SECONDS:
+    if now - run["t0"] > LIMIT_SECONDS:
         run["stopped"] = f"over {LIMIT_SECONDS:g} s"
     elif now - run["polled"] >= MEMORY_POLL_SECONDS:
         run["polled"] = now
         if sum(rss for _, rss in user_processes(run["uid"])) > MEMORY_BYTES:
             run["stopped"] = "over 1 GB of memory"
     if run["stopped"]:
-        end_user(run["uid"])
+        run["ended"] = end_user(run["uid"])
         try:
             os.killpg(proc.pid, signal.SIGKILL)
         except OSError:
             pass
-        proc.wait()
+        try:
+            proc.wait(timeout=END_SECONDS)
+        except subprocess.TimeoutExpired:
+            run["ended"] = False
         return True
     return False
 
 
 def finish_project(run):
+    """The project's result, and whether every process of its user was ended."""
     try:
         run["seconds"] = round(time.monotonic() - run["t0"], 3)
-        end_user(run["uid"])
+        ended = end_user(run["uid"]) and run.get("ended", True)
+        if not ended and run["stopped"] is None:
+            run["stopped"] = "its processes could not be ended"
         text = ""
         for stream in ("stderr", "stdout"):
-            with open(os.path.join(run["top"], stream), "rb") as h:
-                text += h.read(OUTPUT_BYTES).decode("utf-8", "replace") + "\n"
+            try:
+                with open(os.path.join(run["top"], stream), "rb") as h:
+                    text += h.read(OUTPUT_BYTES).decode("utf-8", "replace") + "\n"
+            except OSError:
+                pass
         produced = report.reports(text) if run["stopped"] is None else None
         return {
             "exit": run["exit"],
             "stopped": run["stopped"],
             "seconds": run["seconds"],
             "produced": produced,
-        }
+        }, ended
     finally:
         shutil.rmtree(run["top"], ignore_errors=True)
 
@@ -380,21 +421,33 @@ def grade(projects, isolate):
 
 
 def run_round(projects, results, isolate):
+    """Run projects at most one per runner at a time. A runner whose processes could not be ended
+    is retired; projects left when no runner remains are recorded as not run."""
     pending = list(reversed(projects))
-    free = list(RUNNERS)
-    running = []
-    while pending or running:
-        while free and pending:
+    while pending or RUNNING:
+        while FREE and pending:
             p = pending.pop()
-            running.append((p["id"], start_project(free.pop(), p["files"], isolate)))
+            RUNNING.append((p["id"], start_project(FREE.pop(), p["files"], isolate)))
         still = []
-        for pid, run in running:
+        for pid, run in RUNNING:
             if poll_project(run):
-                results[pid] = finish_project(run)
-                free.append(run["user"])
+                results[pid], ended = finish_project(run)
+                if ended:
+                    FREE.append(run["user"])
+                else:
+                    RETIRED.append(run["user"])
             else:
                 still.append((pid, run))
-        running = still
+        RUNNING[:] = still
+        if not FREE and not RUNNING:
+            for p in pending:
+                results[p["id"]] = {
+                    "exit": None,
+                    "stopped": "no runner left",
+                    "seconds": 0.0,
+                    "produced": None,
+                }
+            pending = []
         time.sleep(0.005)
 
 
@@ -415,8 +468,9 @@ def usage_summary():
 def main():
     os.makedirs(LOGS, exist_ok=True)
     t0 = time.monotonic()
-    with open(GOLD, encoding="utf-8") as h:
-        gold = json.load(h)
+    with open(GOLD, "rb") as h:
+        raw = h.read()
+    gold = json.loads(raw)
     projects = gold["projects"]
     metrics = {"note": "", "reference_mode": False}
     usable, note = check_tree()
@@ -436,6 +490,10 @@ def main():
             os.chmod(RUN_ROOT, 0o711)
             isolate = namespaces_work()
             metrics["namespaces"] = isolate
+            # the release build's own runs (the sealed reference) are not limited this way
+            if not metrics["reference_mode"] and data_limit_works():
+                DATA_LIMIT[:] = PRLIMIT
+            metrics["data_limit"] = bool(DATA_LIMIT)
             saved = close_shared_temp()
             try:
                 results = grade(projects, isolate)
@@ -481,6 +539,14 @@ def main():
     metrics["reward"] = total
     metrics["projects"] = len(projects)
     metrics["runs_stopped"] = sum(1 for r in results.values() if r["stopped"])
+    metrics["runners_retired"] = list(RETIRED)
+    metrics["expected_reports"] = {
+        "recorded": gold.get("expected_per_family"),
+        "planned": gold.get("planned_per_family"),
+        "as_planned": gold.get("expected_per_family") == gold.get("planned_per_family"),
+        "pairs_left_out": gold.get("dropped"),
+        "gold_sha256": hashlib.sha256(raw).hexdigest(),
+    }
     metrics["licence_use"] = usage_summary()
     metrics["seconds"] = round(time.monotonic() - t0, 1)
     metrics["differences_shown"] = shown

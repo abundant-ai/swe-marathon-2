@@ -4,10 +4,14 @@ Every project is either broken (it has expected reports) or a clean twin (none).
 the expected and produced reports are matched as multisets on their key (marker, title, path,
 line, column). A matched report earns 1.0, or, for a title with type text, 0.4 plus 0.6 times
 the share of its blocks that are equal in position (over the larger of the two block counts).
-Every produced report left unmatched is a false report; a project counts at most two. A family's
-score is max(0, credit - 0.5 * false reports) over its fixed number of expected reports. A run
-that did not finish (stopped, over its limits) earns nothing for that project and counts no false
-report.
+Every produced report left unmatched is a false report; a project counts at most twice its number
+of expected reports plus two (so at most two on a clean twin). A family's score is
+max(0, credit - 0.5 * false reports) over its fixed number of expected reports. A run that did not
+finish (stopped, over its limits) earns nothing for that project and counts no false report.
+
+With these rules a checker that prints many reports everywhere loses more on every pair than it
+can earn there: a broken project with e expected reports earns at most e and, flooded, counts
+2e + 2 false reports (e + 1 after weighting), and its clean twin one more.
 """
 
 from collections import defaultdict
@@ -24,7 +28,13 @@ NAMES = {
 }
 HEADER_SHARE = 0.4
 FALSE_WEIGHT = 0.5
-FALSE_CAP = 2
+FALSE_PER_EXPECTED = 2
+FALSE_BASE = 2
+
+
+def false_cap(expected_count):
+    """The most false reports one project can count."""
+    return FALSE_PER_EXPECTED * expected_count + FALSE_BASE
 
 
 def report_credit(want, got):
@@ -54,7 +64,7 @@ def project_credit(expected, produced):
             credit += report_credit(w, pool[k].pop(best))
             matched += 1
     left = sum(len(v) for v in pool.values())
-    return credit, min(FALSE_CAP, left), matched
+    return credit, min(false_cap(len(expected)), left), matched
 
 
 def family_scores(projects, results):

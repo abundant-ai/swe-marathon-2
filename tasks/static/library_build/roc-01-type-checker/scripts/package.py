@@ -2,9 +2,9 @@
 
 usage: python3 -I scripts/package.py --private DIR [--output DIR] [--check-only]
 
-The bundle holds only what Harbor and the two images read: `task.toml`, `instruction.md`,
+The bundle holds only what the task runner and the two images read: `task.toml`, `instruction.md`,
 `environment/` (its Dockerfile, the docs, the editor's contract, the example programs and their
-recorder and runner, the licence meter and the pack step), `tests/` (the checker, its Dockerfile,
+recorder and runner, the licence meter with its build-time checks, and the pack step), `tests/` (the checker, its Dockerfile,
 the recorder and the private case pairs) and `solution/` (`solve.sh`, `roc-check` and the seal).
 The README, `scripts/`, `checks/` and `experiment/` stay out.
 
@@ -30,6 +30,7 @@ EXECUTABLE = {
     "solution/roc-check",
     "tests/test.sh",
     "environment/pack/pack-rebuild",
+    "environment/licence/licence-checks.sh",
 }
 
 

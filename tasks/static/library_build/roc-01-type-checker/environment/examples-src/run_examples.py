@@ -50,17 +50,22 @@ def blocks(body):
     return out
 
 
+def is_variable(tok, prev, nxt):
+    """A type variable: a lower-case name or `_name`; a bare `_` (a catch-all) is not one."""
+    if tok == "_" or not (tok[0].islower() or tok[0] == "_"):
+        return False
+    return nxt != ":" and prev != "."
+
+
 def normal(block_list):
     names, out = {}, []
     for b in block_list:
         toks = TOKEN.findall(b)
         res = []
         for k, t in enumerate(toks):
-            if (
-                (t[0].islower() or t[0] == "_")
-                and (toks[k + 1] if k + 1 < len(toks) else "") != ":"
-                and (toks[k - 1] if k else "") != "."
-            ):
+            nxt = toks[k + 1] if k + 1 < len(toks) else ""
+            prev = toks[k - 1] if k else ""
+            if is_variable(t, prev, nxt):
                 names.setdefault(t, f"'{len(names)}")
                 t = names[t]
             res.append(t)
@@ -132,10 +137,18 @@ def main(argv):
         notes = [f"  missing: {k}" for k in sorted((w - g).elements())] + [
             f"  extra:   {k}" for k in sorted((g - w).elements())
         ]
-        types = dict(got)
+        pool = {}
+        for k, t in got:
+            pool.setdefault(k, []).append(t)
         for k, t in want:
-            if t is not None and k in types and types[k] != t:
-                notes.append(f"  types of {k}:\n    want {t}\n    got  {types[k]}")
+            if t is None or not pool.get(k):
+                continue
+            if t in pool[k]:
+                pool[k].remove(t)
+            else:
+                notes.append(
+                    f"  types of {k}:\n    want {t}\n    got  {pool[k].pop(0)}"
+                )
         if notes:
             differ += 1
             print(name + (":\n" + "\n".join(notes) if verbose else ""))

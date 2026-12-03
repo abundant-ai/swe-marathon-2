@@ -9,7 +9,8 @@ lines indented by four or more spaces that comes right after a line ending in a 
 most one blank line between them, and whose first line does not start with "- " (a list of
 suggestions). Each block is compared in a normal form (normal_types): whitespace removed, a comma
 right before a closing bracket removed, and type variables renamed in order of first appearance
-across the report's blocks.
+across the report's blocks. A type variable is a lower-case name or `_` followed by a name; a bare
+`_` (a catch-all in a missing pattern) is not a variable and is kept as it is.
 """
 
 import re
@@ -71,6 +72,13 @@ def blocks(body):
     return out
 
 
+def is_variable(tok, prev, nxt):
+    """A type variable: a lower-case name or `_name`, not a field (`name :`) or method (`.name`)."""
+    if tok == "_" or not (tok[0].islower() or tok[0] == "_"):
+        return False
+    return nxt != ":" and prev != "."
+
+
 def normal_types(block_list):
     """The blocks of one report in normal form (see the module docstring)."""
     names = {}
@@ -79,13 +87,12 @@ def normal_types(block_list):
         toks = TOKEN.findall(b)
         res = []
         for k, t in enumerate(toks):
-            if t[0].islower() or t[0] == "_":
-                nxt = toks[k + 1] if k + 1 < len(toks) else ""
-                prev = toks[k - 1] if k > 0 else ""
-                if nxt != ":" and prev != ".":
-                    if t not in names:
-                        names[t] = f"'{len(names)}"
-                    t = names[t]
+            nxt = toks[k + 1] if k + 1 < len(toks) else ""
+            prev = toks[k - 1] if k > 0 else ""
+            if is_variable(t, prev, nxt):
+                if t not in names:
+                    names[t] = f"'{len(names)}"
+                t = names[t]
             res.append(t)
         s = "".join(res)
         s = re.sub(r",(?=[\]\)\}])", "", s)

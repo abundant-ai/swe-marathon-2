@@ -11,8 +11,8 @@ release build does. Write it.
 ## What you have
 
 - `/app/CHECKING.md` says exactly what the editor reads from a check: the report headers, every
-  problem title our customers' files produce, where each report starts, and how types and missing
-  patterns are printed. Read it first.
+  problem title our customers' files produce, where each report starts, how types and missing
+  patterns are printed, and how our customers weigh each kind of problem. Read it first.
 - `/app/docs/` holds the Roc 0.1.0 language reference (`langref/`), the tutorial, `Builtin.roc`
   (the standard library's declarations and code, as the release build embeds it) and the licence
   files.
@@ -23,7 +23,9 @@ release build does. Write it.
   headers or type text differ from the release build's.
 - `/app/bin/roc-ref` is a licensed copy of the 0.1.0 release build behind its licence meter
   (`/app/bin/roc-ref --help`). The licence counts each problem report the build prints, and at
-  least one per run, and it allows 300 in all; runs on the example programs count as well.
+  least one per run, and it allows 300 in all; runs on the example programs count as well, and
+  reports past the 300th are withheld. Put the Roc projects you want it to check in `/app/work`,
+  one folder each.
 - Python 3, Go, Rust (`rustc` and `cargo`, standard library only) and a C and C++ toolchain are
   installed. There is no network access, and nothing else can be installed. No Roc source code,
   Zig toolchain or other Roc build is available.
@@ -41,8 +43,9 @@ An executable `/app/rebuild/roc-check`.
   problems it must report each one, and only those.
 - The files are those `/app/CHECKING.md` describes: headerless apps of up to 2,000 lines using the
   whole 0.1.0 language apart from the parts it lists as out of scope.
-- Each run must finish within 8 seconds and use at most 1 GB of memory. The release build takes
-  well under a second on these files.
+- Each run must finish within 8 seconds and use at most 1 GB of memory, with up to four checks
+  running at once on a machine with four cores. The release build takes well under a second on
+  these files.
 - The editor installs the checker by copying `/app/rebuild/` as it is to machines with the same
   tools, and runs it there as an ordinary user who cannot write to `/app/rebuild/`, with the
   project folder as its only input and a new home and temporary folder (`HOME`, `TMPDIR`) that

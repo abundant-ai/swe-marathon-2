@@ -42,7 +42,9 @@ RUN apt-get -o Acquire::Retries=5 update \
     && rm -rf /var/lib/apt/lists/*
 ENV PYTHONDONTWRITEBYTECODE=1 LANG=C.UTF-8 LC_ALL=C.UTF-8 \
     PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-RUN for u in rc-run1 rc-run2 rc-run3 rc-run4; do \
+RUN for tool in unshare setpriv prlimit ipcrm; do command -v "$tool" > /dev/null || { echo "missing $tool" >&2; exit 1; }; done \
+    && prlimit --data=1073741824:1073741824 -- true \
+    && for u in rc-run1 rc-run2 rc-run3 rc-run4; do \
       useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$u"; \
     done \
     && chmod -R go-w /usr/local/cargo /usr/local/rustup \
