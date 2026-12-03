@@ -3,31 +3,36 @@
 usage: python3 -I record_examples.py REFERENCE CANDIDATES OUT [JOBS]
        python3 -I record_examples.py --codes REFERENCE CANDIDATES OUT [JOBS]
 
-The candidates are code blocks of Flow's documentation, each a project with the documentation's
-own `.flowconfig` setting (some with a slip typed into a core-subset snippet), and hand-written
-projects: multi-file projects that use each setting and feature the brief names (area "MF"), and
-one project for each error code the documentation never shows. REFERENCE is the launcher, with
-the release build beside it in `flow-0.343.0/`.
+CANDIDATES is a JSON list of projects, each {"id", "area", "page", "files"} with optional
+"always": true; `files` maps a relative path to its text and holds the project's `.flowconfig`.
+Projects whose `page` names a page of Flow's documentation (website/docs at tag v0.343.0, MIT
+licence, documentation under CC BY 4.0) are that page's code blocks with the page's own
+settings. REFERENCE is the launcher, with the release build beside it in `flow-0.343.0/`.
 
-Each candidate is checked twice (the second time from a differently named folder); one whose two
-results differ, that prints no full-check JSON, or that places an error in the library folder the
-build unpacks to a new temporary folder on every run, is not used. The examples are then chosen
-in order of their names:
+Recording. Each candidate is checked twice, from two differently named folders, with the same
+fixed environment. A candidate is usable when both runs print full-check JSON with the same
+signature (flowcheck.signature) and no error's primary location is in the library folder the
+build unpacks to a new temporary folder on every run.
+
+Choice, in order of the candidates' ids, depending only on the usable candidates:
 1. every project that shows an error code (of an error or a warning) no earlier one shows, and a
    syntax error with no code;
-2. every hand-written multi-file project;
-3. more from each area until it has 10 (20 for core-subset snippets), alternating projects that
-   check clean and projects with errors;
-4. more projects that check clean, one area at a time, until 45% of the examples check clean,
-   up to 260 examples in all.
+2. every project of area "MF" and every project marked "always";
+3. more from each area until it has 10 (20 for F0), alternating projects that check clean and
+   projects with errors;
+4. more projects that check clean, one area at a time, until 45% check clean, up to 260 in all.
 The build fails unless every area F0-F10 and MF has 8 examples or more, 40% or more check clean,
-every feature the brief names appears in one, and a syntax error is shown.
+every listed feature appears in one, and a syntax error is shown.
 
-Writes OUT/examples/examples.json, OUT/examples/outputs.json and OUT/lib/ (the library files the
-build unpacks on every run).
+The chosen examples are written under opaque ids (ex-0001, ...) in an order drawn from a fixed
+seed, so the ids say nothing of where a project came from.
 
-With --codes, each candidate is checked once, the same choice is made, and only
-OUT/examples-codes.json is written: the error codes the chosen examples show.
+Writes OUT/examples/examples.json (id and files), OUT/examples/outputs.json (for each id the
+build's full stdout and exit status) and OUT/lib/ (the library files the build unpacks on every
+run). With --codes nothing but OUT/examples-codes.json is written: what the chosen examples show
+(error codes, pragmas, syntax-slip kinds, core-subset constructs of the F0 examples) and the
+digest of the examples listing. When frozen-examples.json beside this file is pinned, a listing
+with another digest stops the build.
 """
 
 import concurrent.futures
@@ -43,6 +48,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from flowcheck.signature import signature
+from flowcheck.slips import constructs, pragmas, slip_kind
 
 RUN_LIMIT = 30.0
 DEADLINE = 2700.0
@@ -55,11 +61,15 @@ MIN_PER_AREA = 8
 CLEAN_TARGET = 0.45
 CLEAN_FLOOR = 0.40
 LIB_FILES_MIN = 50
-SHM_SMALL = 256 << 20
+VARIANTS = (1, 2)
+ID_SEED = "flow-examples-ids"
+FROZEN_EXAMPLES = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "frozen-examples.json"
+)
 AREAS = ["F0", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "MF", ""]
 CHECKED_AREAS = [a for a in AREAS if a]
 
-# The settings and features the brief names, as they are recognised in a project.
+# The listed settings and features, as they are recognised in a project.
 FEATURES = [
     ("opt:react.runtime", None),
     ("opt:no_unchecked_indexed_access", None),
@@ -97,7 +107,7 @@ FEATURES = [
 
 
 def features(files):
-    """The brief's named features a project uses."""
+    """The listed features a project uses."""
     got = set()
     sources = {p: t for p, t in files.items() if p != ".flowconfig"}
     section = None
@@ -132,18 +142,6 @@ def write_project(root, files):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8", newline="") as h:
             h.write(text)
-
-
-def jobs_for(asked):
-    """Fewer parallel runs when the shared-memory folder is small."""
-    try:
-        st = os.statvfs("/dev/shm")
-        if st.f_blocks * st.f_frsize < SHM_SMALL and asked > 2:
-            print("/dev/shm is under 256 MB: two runs at a time", flush=True)
-            return 2
-    except OSError:
-        pass
-    return asked
 
 
 def run_reference(reference, files, variant, scratch):
@@ -284,7 +282,7 @@ def choose(usable):
             add(c)
             covered |= c["codes"]
     for c in usable:
-        if c["area"] == "MF" and c["id"] not in ids:
+        if (c["area"] == "MF" or c.get("always")) and c["id"] not in ids:
             add(c)
     for area in AREAS:
         want = PER_AREA_CORE if area == "F0" else PER_AREA
@@ -318,16 +316,50 @@ def choose(usable):
 
 def summarise(chosen):
     feats = {}
+    shown_pragmas, kinds, f0 = set(), set(), set()
     for c in chosen:
         for x in features(c["files"]):
             feats[x] = feats.get(x, 0) + 1
+        shown_pragmas |= pragmas(c["files"])
+        kind = slip_kind(c.get("stdout", ""))
+        if kind:
+            kinds.add(kind)
+        if c["area"] == "F0":
+            f0 |= constructs(c["files"])
     return {
         "examples": len(chosen),
         "clean": sum(1 for c in chosen if c["clean"]),
         "per_area": {a: sum(1 for c in chosen if c["area"] == a) for a in AREAS},
         "features": dict(sorted(feats.items())),
         "codes": sorted(set().union(*[c["codes"] for c in chosen])) if chosen else [],
+        "pragmas": sorted(shown_pragmas),
+        "slip_kinds": sorted(kinds),
+        "f0_constructs": sorted(f0),
     }
+
+
+def opaque(chosen):
+    """The chosen examples under ids ex-0001, ... in an order drawn from a fixed seed."""
+    order = sorted(
+        chosen,
+        key=lambda c: hashlib.sha256(f"{ID_SEED}|{c['id']}".encode()).hexdigest(),
+    )
+    return [dict(c, id=f"ex-{k:04d}") for k, c in enumerate(order, 1)]
+
+
+def check_frozen(digest):
+    """Stop the build when the pinned examples listing has another digest."""
+    try:
+        with open(FROZEN_EXAMPLES, encoding="utf-8") as h:
+            frozen = json.load(h)
+    except FileNotFoundError:
+        return
+    if frozen.get("pinned") and frozen.get("examples_sha256") != digest:
+        sys.exit(
+            "the examples listing has digest {}, but {} is pinned to {}".format(
+                digest, FROZEN_EXAMPLES, frozen.get("examples_sha256")
+            )
+        )
 
 
 def problems(summary):
@@ -351,13 +383,13 @@ def main():
     if codes_only:
         args = args[1:]
     reference, cands_path, out = args[:3]
-    jobs = jobs_for(int(args[3]) if len(args) > 3 else 3)
+    jobs = int(args[3]) if len(args) > 3 else 3
     os.makedirs(out, exist_ok=True)
     scratch = tempfile.mkdtemp(prefix="examples-")
     with open(cands_path, encoding="utf-8") as h:
         cands = sorted(json.load(h), key=lambda c: c["id"])
     by_id = {c["id"]: c for c in cands}
-    variants = (1,) if codes_only else (1, 2)
+    variants = VARIANTS
     lib = None
     if not codes_only:
         build = os.path.join(
@@ -397,8 +429,11 @@ def main():
     summary = summarise(chosen)
     summary["candidates"] = len(cands)
     summary["usable"] = len(usable)
+    shipped = opaque(chosen)
     listing = json.dumps(
-        [{"id": c["id"], "files": c["files"]} for c in chosen], indent=1, sort_keys=True
+        [{"id": c["id"], "files": c["files"]} for c in shipped],
+        indent=1,
+        sort_keys=True,
     )
     summary["examples_sha256"] = hashlib.sha256(listing.encode()).hexdigest()
     if codes_only:
@@ -409,9 +444,13 @@ def main():
         return
     summary["library"] = lib
     print(json.dumps(summary, sort_keys=True), flush=True)
+    check_frozen(summary["examples_sha256"])
     wrong = problems(summary)
     if wrong:
-        sys.exit("the examples do not cover the brief: " + "; ".join(wrong))
+        sys.exit(
+            "the examples do not cover the listed settings and features: "
+            + "; ".join(wrong)
+        )
     os.makedirs(os.path.join(out, "examples"), exist_ok=True)
     with open(
         os.path.join(out, "examples", "examples.json"), "w", encoding="utf-8"
@@ -421,7 +460,7 @@ def main():
         os.path.join(out, "examples", "outputs.json"), "w", encoding="utf-8"
     ) as h:
         json.dump(
-            {c["id"]: {"stdout": c["stdout"], "exit": c["exit"]} for c in chosen},
+            {c["id"]: {"stdout": c["stdout"], "exit": c["exit"]} for c in shipped},
             h,
             indent=1,
             sort_keys=True,

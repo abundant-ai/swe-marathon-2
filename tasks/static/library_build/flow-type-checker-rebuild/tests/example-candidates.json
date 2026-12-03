@@ -1836,6 +1836,87 @@
   "page": "react/types.md"
  },
  {
+  "always": true,
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "a.js": "// @flow\ntype Point = {x: number, y: number};\n\nfunction area(p: Point): number {\n  let total: number = 0;\n  for (let i: number = 0; i < 3; i++) {\n    total = total + p.x * p.y;\n  }\n  return total;\n"
+  },
+  "id": "slipkind-eof-brace",
+  "page": ""
+ },
+ {
+  "always": true,
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "a.js": "// @flow\nconst bounds: [number, number] = [1, 9];\n\nfunction clamp(v: number): number {\n  while (v > bounds[1]) {\n    v = v - 1;\n  }\n  if (v < bounds[0]) {\n    return bounds[0];\n  }\n  return v;\n}\n\nconst sizes: Array<number> = [clamp(4), clamp(12)\n"
+  },
+  "id": "slipkind-eof-bracket",
+  "page": ""
+ },
+ {
+  "always": true,
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "a.js": "// @flow\nfunction sum(xs: Array<number>): number {\n  let acc: number = 0;\n  for (const x of xs) {\n    acc = acc + let x;\n  }\n  return acc;\n}\n"
+  },
+  "id": "slipkind-keyword-let",
+  "page": ""
+ },
+ {
+  "always": true,
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "a.js": "// @flow\ntype Item = {name: string, count: number};\n\nconst first: Item = {name: 'pen', count: 2};\nconst total: number = return first.count;\n"
+  },
+  "id": "slipkind-keyword-return",
+  "page": ""
+ },
+ {
+  "always": true,
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "a.js": "// @flow\ntype Mode = 'on' | 'off';\n\nfunction flip(m: Mode): Mode {\n  if (m === 'on') {\n    return \"off;\n  }\n  return 'on';\n}\n"
+  },
+  "id": "slipkind-string-double",
+  "page": ""
+ },
+ {
+  "always": true,
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "a.js": "// @flow\nconst greeting: string = 'hello;\n\nfunction shout(s: string): string {\n  return s + '!';\n}\n\nshout(greeting);\n"
+  },
+  "id": "slipkind-string-single",
+  "page": ""
+ },
+ {
+  "always": true,
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "a.js": "// @flow\nimport {scale} from './lib';\n\nconst box: {w: number, h: number} = {w: 2 h: 3};\nconst wide: number = scale(box.w, 4);\n",
+   "lib.js": "// @flow\nexport function scale(v: number, by: number): number {\n  return v * by;\n}\n"
+  },
+  "id": "slipkind-token-comma",
+  "page": ""
+ },
+ {
+  "always": true,
+  "area": "F0",
+  "files": {
+   ".flowconfig": "[options]\nall=true\n",
+   "a.js": "// @flow\nconst limit: 10 = 10;\n\nfunction count(n: number): number {\n  let k: number = 0;\n  while (k < n && k < limit {\n    k = k + 1;\n  }\n  return k;\n}\n"
+  },
+  "id": "slipkind-token-paren",
+  "page": ""
+ },
+ {
   "area": "F0",
   "files": {
    ".flowconfig": "[options]\nall=true\n",

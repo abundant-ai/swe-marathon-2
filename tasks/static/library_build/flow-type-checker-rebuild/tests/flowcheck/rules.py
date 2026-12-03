@@ -1,32 +1,45 @@
 """Areas, weights and the choice of the checked project pairs.
 
-A pair is a project that checks clean and a counterpart that differs from it in a few places.
-Most counterparts are one edit away and have exactly one error. A larger kind (`multi`) joins two
-to four such projects of one area, each in its own folder, with clean modules beside them: six to
-eight files, where every joined part keeps its own error, so the counterpart has two to four.
-A pair counts when both projects come out exactly as Flow 0.343.0 printed them. Each pair belongs
-to one area (F0-F10): F0 is a syntax slip in a core-subset script; otherwise the area is the one
-of the counterpart's error code (the table below), and a generic code such as
-`incompatible-type` takes the area of the topic the pair was written about.
+A pair is a project that checks clean and a counterpart that differs from it in a few places. It
+belongs to one area (F0-F10): F0 is a syntax slip in a core-subset script; otherwise the area is
+the one of the counterpart's error code (the table below), and a generic code such as
+`incompatible-type` takes the area of the topic the pair was written about. Pairs come in three
+kinds:
+- single: the counterpart has exactly one error;
+- multi: two to four single pairs of one area joined into a six- to eight-file project, each part
+  in its own folder, with clean modules beside them and an index module that imports every part;
+  the counterpart has exactly the parts' errors;
+- dense: five to eight single pairs of one area joined into one project of at most eight files,
+  some of them sharing one file; the counterpart has exactly the parts' errors.
+A pair counts when both projects come out exactly as Flow 0.343.0 printed them. The reward is the
+weighted sum over the areas of (pairs that count / pairs of the area).
 
-The reward is the weighted sum over the areas of (pairs that count / pairs of the area). The
-weights and the number of pairs per area are fixed here.
+Where a pair comes from (its source) is one of: `upstream` (reduced from Flow's own upstream
+checks), `mutation` (a seeded edit of such a reduction's clean project), `generator` (a generated
+program), `template` (a short targeted program), `deep` (a 40- to 120-line generated program in
+which the wrong value reaches the error through inferred types), `multi` and `dense`. The choice
+limits each area's share of upstream lineage (upstream, mutation, and larger pairs with such a
+part), of short template singles, and of STRUCTURAL codes, which a checker can place from the
+syntax and name resolution alone.
 """
 
 import json
 import re
 
+from flowcheck.slips import pragmas  # noqa: F401 - the checked set uses only pragmas examples show
+
 FAMILIES = ["F0", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10"]
 
-# Points out of 100: F0 fixed at 7; F1-F10 share 93 by the frequency of their error codes in
-# Flow's own upstream checks, with objects (F2) and unions and refinements (F5) weighted up.
+# Points out of 100: F0 is a fixed floor for a parser-only submission; F1-F10 follow the frequency
+# of their error codes in Flow's own upstream checks, with objects (F2) and unions and
+# refinements (F5) weighted up.
 POINTS = {
-    "F0": 7,
-    "F1": 12,
-    "F2": 16,
+    "F0": 10,
+    "F1": 11,
+    "F2": 15,
     "F3": 9,
     "F4": 10,
-    "F5": 15,
+    "F5": 14,
     "F6": 6,
     "F7": 6,
     "F8": 8,
@@ -83,29 +96,70 @@ PREFIX_FAMILY = [
     ("sketchy-", "F10"),
 ]
 
-# Choice limits for the checked set (the pool the images record from uses looser ones).
-FINAL_LIMITS = {
-    "per_family": PAIRS_PER_FAMILY,
-    # pairs reduced from Flow's own upstream checks, per area; generics, unions and classes keep
-    # more because few other sources reach their codes
-    "upstream": {"default": 15, "F4": 25, "F5": 25, "F6": 25},
-    "code": 7,  # one error code per area
-    "lifted_code": 20,  # incompatible-* and prop-missing per area
-    "shallow": 10,  # scope, lint and hook-rule codes together, per area F1-F9
-    "template": 2,  # pairs written from one template
-    "base": 2,  # pairs sharing one clean project (with different codes)
-    "signature": 6,  # counterparts with the same error signature, over all areas
-    "feature": 2,  # pairs using each feature the brief names, over all areas
-    "multi": 10,  # larger pairs (several errors, six to eight files), per area F2-F9
-}
-MULTI_FAMILIES = ["F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9"]
-
-SCOPE_CODES = {
+# Codes a checker can place from the syntax and name resolution alone, with no type inference.
+STRUCTURAL_CODES = {
+    # names and scopes
     "cannot-resolve-name",
     "reference-before-declaration",
     "name-already-bound",
     "reassign-const",
+    "cannot-reassign",
+    "unreachable-code",
+    # modules: what a module exports, imports and declares
+    "cannot-resolve-module",
+    "missing-export",
+    "invalid-export",
+    "duplicate-module",
+    "import-type-as-value",
+    "import-value-as-type",
+    "type-as-value",
+    "value-as-type",
+    "nonstrict-import",
+    "untyped-import",
+    "untyped-type-import",
+    # where an annotation is required, or a form is not allowed
+    "missing-local-annot",
+    "missing-empty-array-annot",
+    "missing-function-type-param-name",
+    "unsupported-syntax",
+    "unsupported-variance-annotation",
+    "illegal-this",
+    "illegal-typeof",
+    "invalid-declare-class",
+    "duplicate-class-member",
+    # lints read off the source text
+    "unclear-type",
+    "deprecated-type",
+    "deprecated-utility",
+    "internal-type",
+    "unsafe-getters-setters",
+    "lint-setting",
 }
+STRUCTURAL_PREFIXES = ("react-rule-hook",)
+
+LINEAGE_SOURCES = {"upstream", "mutation", "multi"}
+
+# Choice limits for the checked set (the pool the images record from uses looser ones).
+FINAL_LIMITS = {
+    "per_family": PAIRS_PER_FAMILY,  # pairs per area, every kind together
+    "code": 7,  # one error code per area
+    "lifted_code": 20,  # incompatible-* and prop-missing per area
+    "template": 2,  # pairs written from one template
+    "deep_template": 8,  # deep programs written from one shape
+    "base": 2,  # pairs sharing one clean project (with different codes)
+    "signature": 6,  # counterparts with the same error signature, over all areas
+    "feature": 2,  # pairs using each listed feature, over all areas
+    "multi": 8,  # larger pairs (two to four errors, six to eight files) per area F2-F9
+    "dense": 6,  # dense pairs (five to eight errors) per area F1-F9
+    "dense_min": 3,  # and at least this many where the recording allows
+    # shares of each area's pairs, at most
+    "shares": {"lineage": 0.30, "template": 0.15, "structural": 0.25},
+}
+MULTI_FAMILIES = ["F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9"]
+DENSE_FAMILIES = ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9"]
+DENSE_ERRORS = (5, 8)
+SHARED_FAMILIES = [f for f in FAMILIES if f != "F0"]
+
 LINT_CODES = set(CODES["F10"].split()) | {"nonstrict-import"}
 
 FEATURES = [
@@ -143,7 +197,7 @@ FEATURES = [
     ("multi-file", None),
 ]
 
-# Every feature above is named in the brief, so the checked set uses each of them.
+# Every feature above is listed in the instructions, so the checked set uses each of them.
 STATED_FEATURES = [name for name, _ in FEATURES]
 
 
@@ -161,13 +215,12 @@ def lifted(code):
     return code.startswith("incompatible-") or code == "prop-missing"
 
 
-def shallow(code):
-    return (
-        code in SCOPE_CODES
-        or code in LINT_CODES
-        or code == "unsupported-syntax"
-        or code.startswith(("sketchy-", "react-rule-hook"))
-    )
+def structural(code):
+    """True for a code (or every code of a 'multi:'/'dense:' list) placeable without inference."""
+    if code.startswith(("multi:", "dense:")):
+        parts = code.split(":", 1)[1].split(",")
+        return all(structural(c) for c in parts)
+    return code in STRUCTURAL_CODES or code.startswith(STRUCTURAL_PREFIXES)
 
 
 def parse_flowconfig(text):
@@ -185,7 +238,7 @@ def parse_flowconfig(text):
 
 
 def features(files):
-    """The brief's named features a project uses."""
+    """The listed features a project uses."""
     got = set()
     sources = {p: t for p, t in files.items() if p != ".flowconfig"}
     cfg = parse_flowconfig(files.get(".flowconfig", ""))
@@ -207,7 +260,7 @@ def features(files):
 
 
 def pair_family(source, topic, code):
-    """The area of an eligible pair from its counterpart's single error code."""
+    """The area of an eligible single pair from its counterpart's error code."""
     if source == "generator" and topic == "F0":
         return "F0" if code == "" else None
     if not code:
@@ -215,10 +268,18 @@ def pair_family(source, topic, code):
     return code_family(code.split(",")[0]) or topic
 
 
+def kind_of(parts):
+    """'single' without parts, 'dense' for five to eight parts, 'multi' otherwise."""
+    if not parts:
+        return "single"
+    return "dense" if len(parts) >= DENSE_ERRORS[0] else "multi"
+
+
 def eligible(clean_sig, broken_sig, parts=None):
     """A clean project with no error and a counterpart with exactly one error, or, for the larger
-    kind, exactly the errors of its parts: `parts` is the list of their codes, matched as a
-    multiset against the counterpart's errors."""
+    kinds, exactly the errors of its parts: `parts` is the list of their codes, matched as a
+    multiset against the counterpart's errors (two to four for `multi`, five to eight for
+    `dense`)."""
     if (
         clean_sig is None
         or broken_sig is None
@@ -231,8 +292,10 @@ def eligible(clean_sig, broken_sig, parts=None):
         return False
     if parts is None:
         return len(broken_sig["errors"]) == 1
+    if not 2 <= len(parts) <= DENSE_ERRORS[1]:
+        return False
     got = sorted(",".join(e[0]) for e in broken_sig["errors"])
-    return len(parts) >= 2 and got == sorted(parts)
+    return got == sorted(parts)
 
 
 def broken_code(broken_sig):
@@ -247,44 +310,81 @@ def broken_codes(broken_sig):
     return out
 
 
-def upstream_cap(limits, family):
-    cap = limits["upstream"]
-    if isinstance(cap, dict):
-        return cap.get(family, cap["default"])
-    return cap
+def lineage(p):
+    """True for a pair of upstream lineage: reduced from upstream, a mutation of such a
+    reduction, a multi pair, or a dense pair with such a part."""
+    return bool(p.get("lineage")) or p["source"] in LINEAGE_SOURCES
 
 
-def choose(cands, limits):
-    """Choose pairs per area under the limits. `cands` are eligible pairs, each a dict with
-    id, family, code, source, template, base, features (a set), sigkey and prio; the choice depends
-    only on these, so it is the same wherever it is made. Returns {family: [pair, ...]}."""
-    order = sorted(cands, key=lambda p: (p["prio"], p["id"]))
+def template_single(p):
+    return p["source"] == "template" and p.get("kind", "single") == "single"
+
+
+def shares(chosen):
+    """{family: {share name: fraction of the family's pairs}} for a choice."""
+    out = {}
+    for f, ps in chosen.items():
+        n = len(ps)
+        out[f] = {
+            "pairs": n,
+            "lineage": round(sum(lineage(p) for p in ps) / n, 4) if n else 0.0,
+            "template": round(sum(template_single(p) for p in ps) / n, 4) if n else 0.0,
+            "structural": round(sum(structural(p["code"]) for p in ps) / n, 4)
+            if n
+            else 0.0,
+            "near_miss": round(sum(bool(p.get("near_miss")) for p in ps) / n, 4)
+            if n
+            else 0.0,
+            "dense": sum(p.get("kind") == "dense" for p in ps),
+            "multi": sum(p.get("kind") == "multi" for p in ps),
+            "deep": sum(p["source"] == "deep" for p in ps),
+        }
+    return out
+
+
+def _cap(share, budget):
+    return int(share * budget + 1e-9)
+
+
+def _choose_once(order, limits, budget):
     chosen = {f: [] for f in FAMILIES}
     taken = set()
-    code_used, shallow_used, upstream_used = {}, {}, {}
-    tmpl_used, base_used, sig_used = {}, {}, {}
-    feat_used = {}
+    code_used, tmpl_used, base_used, sig_used, feat_used = {}, {}, {}, {}, {}
+    share_used = {}
+    caps = {
+        f: {k: _cap(v, budget[f]) for k, v in limits["shares"].items()}
+        for f in FAMILIES
+    }
+
+    def flags(p):
+        f = p["family"]
+        out = []
+        if f in SHARED_FAMILIES:
+            if lineage(p):
+                out.append("lineage")
+            if template_single(p):
+                out.append("template")
+            if structural(p["code"]):
+                out.append("structural")
+        return out
 
     def ok(p):
-        f, c = p["family"], p["code"]
-        if p["id"] in taken or len(chosen[f]) >= limits["per_family"]:
+        f, c, kind = p["family"], p["code"], p.get("kind", "single")
+        if p["id"] in taken or len(chosen[f]) >= budget[f]:
             return False
-        if f != "F0":
+        if kind == "single" and f != "F0":
             cap = limits["lifted_code"] if lifted(c) else limits["code"]
             if code_used.get((f, c), 0) >= cap:
                 return False
-            if (
-                f != "F10"
-                and shallow(c)
-                and shallow_used.get(f, 0) >= limits["shallow"]
-            ):
+        if any(share_used.get((f, k), 0) >= caps[f][k] for k in flags(p)):
+            return False
+        tkey = p.get("template") or ""
+        if tkey:
+            tcap = (
+                limits["deep_template"] if p["source"] == "deep" else limits["template"]
+            )
+            if tmpl_used.get(tkey, 0) >= tcap:
                 return False
-        if p["source"] == "upstream" and upstream_used.get(f, 0) >= upstream_cap(
-            limits, f
-        ):
-            return False
-        if p["template"] and tmpl_used.get(p["template"], 0) >= limits["template"]:
-            return False
         codes_of_base = base_used.get(p["base"], set())
         if len(codes_of_base) >= limits["base"] or (c in codes_of_base and f != "F0"):
             return False
@@ -295,38 +395,55 @@ def choose(cands, limits):
         chosen[f].append(p)
         taken.add(p["id"])
         code_used[(f, c)] = code_used.get((f, c), 0) + 1
-        if shallow(c):
-            shallow_used[f] = shallow_used.get(f, 0) + 1
-        if p["source"] == "upstream":
-            upstream_used[f] = upstream_used.get(f, 0) + 1
-        if p["template"]:
+        for k in flags(p):
+            share_used[(f, k)] = share_used.get((f, k), 0) + 1
+        if p.get("template"):
             tmpl_used[p["template"]] = tmpl_used.get(p["template"], 0) + 1
         base_used.setdefault(p["base"], set()).add(c)
         sig_used[p["sigkey"]] = sig_used.get(p["sigkey"], 0) + 1
         for feat in p["features"]:
             feat_used[feat] = feat_used.get(feat, 0) + 1
 
-    # The brief's named features first, so each is used by some chosen pairs.
+    # The larger kinds first: dense pairs up to their minimum, then multi pairs, then the rest of
+    # the dense pairs, each by (prio, id).
+    for kind, fams, cap in (
+        ("dense", DENSE_FAMILIES, limits["dense_min"]),
+        ("multi", MULTI_FAMILIES, limits["multi"]),
+        ("dense", DENSE_FAMILIES, limits["dense"]),
+    ):
+        for f in fams:
+            have = sum(1 for p in chosen[f] if p.get("kind") == kind)
+            for p in order:
+                if have >= cap:
+                    break
+                if p["family"] == f and p.get("kind") == kind and ok(p):
+                    take(p)
+                    have += 1
+    singles = [p for p in order if p.get("kind", "single") == "single"]
+    # The listed features next, so each is used by some chosen pairs.
     for name in STATED_FEATURES:
-        for p in order:
+        for p in singles:
             if feat_used.get(name, 0) >= limits["feature"]:
                 break
             if name in p["features"] and ok(p):
                 take(p)
-    # Then each area round-robin over its codes; incompatible-* and prop-missing take two turns.
+    # Then each area round-robin over its codes; incompatible-* and prop-missing take two turns,
+    # and near-miss programs come first within a code.
     for f in FAMILIES:
         by_code = {}
-        for p in order:
+        for p in singles:
             if p["family"] == f and p["id"] not in taken:
                 by_code.setdefault(p["code"], []).append(p)
+        for lst in by_code.values():
+            lst.sort(key=lambda p: (0 if p.get("near_miss") else 1, p["prio"], p["id"]))
         codes = sorted(by_code, key=lambda c: (0 if lifted(c) else 1, c))
         progress = True
-        while len(chosen[f]) < limits["per_family"] and progress:
+        while len(chosen[f]) < budget[f] and progress:
             progress = False
             for c in codes:
                 turns = 2 if lifted(c) else 1
                 lst = by_code[c]
-                while turns and lst and len(chosen[f]) < limits["per_family"]:
+                while turns and lst and len(chosen[f]) < budget[f]:
                     p = lst.pop(0)
                     if ok(p):
                         take(p)
@@ -335,14 +452,22 @@ def choose(cands, limits):
     return chosen
 
 
-def choose_multi(cands, cap):
-    """The larger pairs: per area F2-F9, the first `cap` by (prio, id). Their parts never appear
-    in any other pair, so no other limit applies. Returns {family: [pair, ...]}."""
-    chosen = {f: [] for f in FAMILIES}
-    for p in sorted(cands, key=lambda p: (p["prio"], p["id"])):
-        f = p["family"]
-        if f in MULTI_FAMILIES and len(chosen[f]) < cap:
-            chosen[f].append(p)
+def choose(cands, limits):
+    """Choose pairs per area under the limits. `cands` are eligible pairs, each a dict with id,
+    family, code, kind, source, lineage, template, base, features (a set), sigkey, prio and
+    near_miss; the choice depends only on these, so it is the same wherever it is made.
+
+    The shares are fractions of each area's final size, which the choice itself decides: an area
+    that cannot be filled is chosen again with its own size as the budget, until every area's
+    shares hold. Returns {family: [pair, ...]}."""
+    order = sorted(cands, key=lambda p: (p["prio"], p["id"]))
+    budget = {f: limits["per_family"] for f in FAMILIES}
+    for _ in range(200):
+        chosen = _choose_once(order, limits, budget)
+        short = {f: len(chosen[f]) for f in FAMILIES if len(chosen[f]) < budget[f]}
+        if not short:
+            return chosen
+        budget.update(short)
     return chosen
 
 

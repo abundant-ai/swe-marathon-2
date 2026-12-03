@@ -14,6 +14,11 @@ solution/release/flow-linux64-v0.343.0.zip (scripts/stage_oracle.py). With --che
 copies and digests are checked and nothing is written, and a missing staged archive is reported
 rather than fatal.
 
+Checked before anything is written: the copies that must be byte-identical (SAME), the
+reference's sealed digest (tests/reference-tree.txt, scripts/reference_tree.py), the docs code
+blocks the checking image refuses to share text with (tests/docs-blocks.json, made from
+environment/docs), and that the two pins of the examples listing agree.
+
 The content hash is the SHA-256 of the sorted JSON map of every file's own SHA-256; the bundle
 goes to OUTPUT/flat/<first 12 hex digits>/<task slug>/, so packaging twice gives the same folder.
 """
@@ -21,12 +26,18 @@ goes to OUTPUT/flat/<first 12 hex digits>/<task slug>/, so packaging twice gives
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import sys
 from pathlib import Path
 
 TASK = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(TASK / "tests"))
+sys.path.insert(0, str(TASK / "scripts"))
+import reference_tree
+from flowcheck import overlap
+
 SKIP_PARTS = {"__pycache__", ".pytest_cache", ".DS_Store", ".git", ".ruff_cache"}
 PRIVATE_KEEP = ("pool.jsonl",)
 RELEASE = "solution/release/flow-linux64-v0.343.0.zip"
@@ -38,11 +49,23 @@ EXECUTABLE = {
     "tests/flow-launcher",
     "environment/examples-src/flow-launcher",
     "environment/pack/pack-rebuild",
+    "environment/toolchain-check.sh",
+    "tests/toolchain-check.sh",
 }
 SAME = [
     ("solution/flow", "tests/flow-launcher", "environment/examples-src/flow-launcher"),
-    ("tests/flowcheck/signature.py", "environment/examples-src/flowcheck/signature.py"),
-    ("tests/flowcheck/__init__.py", "environment/examples-src/flowcheck/__init__.py"),
+    (
+        "tests/flowcheck/signature.py",
+        "environment/examples-src/flowcheck/signature.py",
+        "environment/examples/flowcheck/signature.py",
+    ),
+    (
+        "tests/flowcheck/__init__.py",
+        "environment/examples-src/flowcheck/__init__.py",
+        "environment/examples/flowcheck/__init__.py",
+    ),
+    ("tests/flowcheck/slips.py", "environment/examples-src/flowcheck/slips.py"),
+    ("tests/toolchain-check.sh", "environment/toolchain-check.sh"),
     ("tests/record_examples.py", "environment/examples-src/record_examples.py"),
     ("tests/example-candidates.json", "environment/examples-src/candidates.json"),
     ("tests/unpack_release.py", "environment/examples-src/unpack_release.py"),
@@ -59,11 +82,44 @@ def wanted(rel):
     return True
 
 
+def docs_blocks():
+    blocks = []
+    for dp, dns, fs in sorted(os.walk(TASK / "environment" / "docs")):
+        dns.sort()
+        for fn in sorted(fs):
+            if fn.endswith((".md", ".mdx")):
+                with open(os.path.join(dp, fn), encoding="utf-8") as h:
+                    blocks += overlap.docs_blocks(h.read())
+    return blocks
+
+
+def check_derived():
+    stored = (TASK / "tests/reference-tree.txt").read_text().strip()
+    if stored != reference_tree.digest():
+        raise SystemExit(
+            "tests/reference-tree.txt is stale: run scripts/reference_tree.py --write"
+        )
+    if json.loads((TASK / "tests/docs-blocks.json").read_text()) != docs_blocks():
+        raise SystemExit("tests/docs-blocks.json does not match environment/docs")
+    choice = json.loads((TASK / "tests/frozen-choice.json").read_text())
+    examples = json.loads(
+        (TASK / "environment/examples-src/frozen-examples.json").read_text()
+    )
+    if choice.get("pinned") != examples.get("pinned") or (
+        choice.get("pinned")
+        and choice.get("examples_sha256") != examples.get("examples_sha256")
+    ):
+        raise SystemExit(
+            "frozen-choice.json and frozen-examples.json pin different examples"
+        )
+
+
 def collect(check_only):
     for group in SAME:
         data = {(TASK / p).read_bytes() for p in group}
         if len(data) != 1:
             raise SystemExit("these copies differ: {}".format(", ".join(group)))
+    check_derived()
     if not (TASK / "tests/private/pool.jsonl").exists():
         raise SystemExit("missing tests/private/pool.jsonl: make it first")
     release = TASK / RELEASE

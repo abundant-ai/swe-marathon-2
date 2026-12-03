@@ -1,0 +1,4 @@
+{
+ "note": "Not pinned yet: copying the working image's examples_sha256 here with pinned true makes a build whose examples listing differs fail.",
+ "pinned": false
+}

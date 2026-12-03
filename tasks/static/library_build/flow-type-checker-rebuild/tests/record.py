@@ -9,22 +9,31 @@ build stages that run side by side each record one share of the pool's pairs (--
 OUT/runs-I-of-N.json), and --choose reads every share from RUNS_DIR, refuses a missing share or
 a run that is missing or recorded twice, and chooses exactly as the first form does.
 
-REFERENCE is the launcher (`flow`) with the release build beside it in `flow-0.343.0/`, the same
-launcher the reference implementation installs. POOL is the private pool of candidate pairs
-(pool.jsonl). EXAMPLE_CODES is the examples-codes.json that record_examples.py --codes wrote: the
-error codes the working machine's examples show.
+Inputs. REFERENCE is the launcher (`flow`) with the release build beside it in `flow-0.343.0/`,
+the same launcher the reference implementation installs. POOL is the private pool of candidate
+pairs (pool.jsonl: one JSON object per line with id, source, topic, template, base, prio, clean
+and broken projects, and for the larger kinds area and parts). EXAMPLE_CODES is the
+examples-codes.json that record_examples.py --codes wrote: what the working machine's examples
+show (error codes, pragmas, syntax-slip kinds and core-subset constructs). Beside this file:
+example-candidates.json and docs-blocks.json (the text a checked project may not share, see
+flowcheck.overlap) and frozen-choice.json (the pinned checked set).
 
-Every project of the pool is checked twice, the second time from a differently named folder,
-with its memory measured as flowcheck.usage measures it while checking. A project whose two
-results differ, that takes over 5 seconds or that uses over 1.5 GB is not used. A pair is
-eligible when its clean project passes with no error and exit status 0 and its counterpart has
-exactly one error and exit status 2; for the larger kind, the counterpart has exactly the errors
-of its parts. A pair whose counterpart shows an error code no example shows (or a syntax error,
-if no example shows one) is not used either. The checked pairs are then chosen by
-flowcheck.rules.choose and choose_multi, which depend only on the pool and these results.
+Recording. Every project of the pool is checked three times, from three differently named
+folders, with its memory measured as flowcheck.usage measures it while checking (Pss of the
+run's processes). A project whose three results differ, that takes over MAX_SECONDS seconds or
+that uses over 1.5 GB is not used. A pair is eligible (flowcheck.rules.eligible) when its clean
+project passes with no error and exit status 0 and its counterpart has exactly one error and
+exit status 2, or for the larger kinds exactly the errors of its parts. A pair is not used either
+when its counterpart shows an error code no example shows, when it uses a pragma no example
+shows, when (in F0) its slip kind or a core-subset construct is one no example shows, or when it
+shares text with an example candidate or a docs code block.
 
-The build stops when most of the first runs give no full-check JSON, when the recording passes
-its deadline, when an area has fewer than 20 pairs, or when a feature the brief names has none.
+Choice. flowcheck.rules.choose, which depends only on the pool and these results. The build
+stops when the recording passes its deadline or most of its first runs give no full-check JSON,
+when an area has fewer than FLOOR pairs, when an area F1-F9 has fewer dense pairs than the
+minimum, when a listed feature has no pair, or when the choice differs from frozen-choice.json
+while that file is pinned. While it is not pinned the build goes on and report.json carries the
+choice to pin.
 
 Writes OUT/gold.json (the chosen pairs, their projects and expected signatures), OUT/lib/ (the
 library files the build unpacks, which it carries inside itself) and OUT/report.json.
@@ -40,32 +49,42 @@ import sys
 import tempfile
 import time
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from flowcheck import project, rules, usage
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from flowcheck import overlap, project, rules, slips, usage
 from flowcheck.signature import signature
-from record_examples import capture_lib, jobs_for, run_all
+from record_examples import capture_lib, run_all
 
-MAX_SECONDS = 5.0
+VARIANTS = (1, 2, 3)
+MAX_SECONDS = 15.0
 MAX_MEMORY = 1536 << 20
 RUN_LIMIT = 30.0
 DEADLINE = 4200.0
 POLL_SECONDS = 0.05
 FLOOR = 20
+MAX_PAIRS = 640
+CANDIDATES = os.path.join(HERE, "example-candidates.json")
+DOCS_BLOCKS = os.path.join(HERE, "docs-blocks.json")
+FROZEN = os.path.join(HERE, "frozen-choice.json")
+
+
+def run_root(top, variant):
+    """The project folder of a recording: the same project under three different names."""
+    tag = hashlib.sha256(top.encode()).hexdigest()[:6]
+    if variant == 1:
+        return os.path.join(top, "root")
+    if variant == 2:
+        return os.path.join(top, "w" + tag, "project-" + tag)
+    return os.path.join(top, "a", "b", "c", tag + "-p")
 
 
 def run_reference(reference, files, variant, scratch):
     """One run, with its wall time and the peak memory of its processes."""
     top = tempfile.mkdtemp(prefix=f"r{variant}-", dir=scratch)
     try:
-        if variant == 1:
-            root = os.path.join(top, "root")
-        else:
-            tag = hashlib.sha256(top.encode()).hexdigest()[:6]
-            root = os.path.join(top, "w" + tag, "project-" + tag)
+        root = run_root(top, variant)
         project.write(root, files)
         env = {"PATH": "/usr/bin:/bin", "HOME": top, "TMPDIR": top, "LANG": "C.UTF-8"}
-        if variant != 1:
-            env.update({"LANG": "C", "TERM": "xterm-256color", "FLOW_MAX_WORKERS": "4"})
         out_path = os.path.join(top, "stdout")
         peak, method = 0, None
         t0 = time.monotonic()
@@ -92,7 +111,7 @@ def run_reference(reference, files, variant, scratch):
                     proc.wait()
                     code = None
                     break
-                used, method = usage.memory(usage.processes(session=proc.pid))
+                used, method = usage.memory(usage.tasks(session=proc.pid))
                 peak = max(peak, used)
                 time.sleep(POLL_SECONDS)
         seconds = round(time.monotonic() - t0, 3)
@@ -119,14 +138,14 @@ def load_pool(pool_path):
 
 
 def pool_tasks(pool, shard=None):
-    """Every project of the pool, twice. With shard (i, n), only the pairs at positions i, i + n,
-    i + 2n, ... of the pool."""
+    """Every project of the pool, three times. With shard (i, n), only the pairs at positions
+    i, i + n, i + 2n, ... of the pool."""
     return [
         (p["id"], twin, variant)
         for k, p in enumerate(pool)
         if shard is None or k % shard[1] == shard[0]
         for twin in ("clean", "broken")
-        for variant in (1, 2)
+        for variant in VARIANTS
     ]
 
 
@@ -189,7 +208,7 @@ def main():
     if args[:1] == ["--shard"]:
         shard = parse_shard(args[1])
         reference, pool_path, out = args[2:5]
-        jobs = jobs_for(int(args[5]) if len(args) > 5 else 3)
+        jobs = int(args[5]) if len(args) > 5 else 3
         os.makedirs(out, exist_ok=True)
         scratch = tempfile.mkdtemp(prefix="record-")
         pool = load_pool(pool_path)
@@ -227,7 +246,7 @@ def main():
         choose_and_write(reference, pool, results, codes_path, out, scratch, timing)
         return
     reference, pool_path, codes_path, out = args[0:4]
-    jobs = jobs_for(int(args[4]) if len(args) > 4 else 3)
+    jobs = int(args[4]) if len(args) > 4 else 3
     os.makedirs(out, exist_ok=True)
     scratch = tempfile.mkdtemp(prefix="record-")
     pool = load_pool(pool_path)
@@ -235,6 +254,54 @@ def main():
     results = record_runs(reference, pool, pool_tasks(pool), jobs, scratch)
     timing = {"jobs": jobs, "seconds": round(time.monotonic() - t0)}
     choose_and_write(reference, pool, results, codes_path, out, scratch, timing)
+
+
+def overlap_index():
+    with open(CANDIDATES, encoding="utf-8") as h:
+        cands = json.load(h)
+    with open(DOCS_BLOCKS, encoding="utf-8") as h:
+        blocks = json.load(h)
+    files = [t for c in cands for p, t in c["files"].items() if p != ".flowconfig"]
+    return overlap.Index(files, blocks)
+
+
+def load_frozen():
+    try:
+        with open(FROZEN, encoding="utf-8") as h:
+            return json.load(h)
+    except FileNotFoundError:
+        return {"pinned": False}
+
+
+def compare_frozen(choice, frozen):
+    """The keys on which a pinned choice differs from this build's."""
+    if not frozen.get("pinned"):
+        return []
+    return sorted(k for k in choice if frozen.get(k) != choice[k])
+
+
+def check_recordings(p, results):
+    """(signatures per twin, broken stdout, None) or (None, None, why not)."""
+    rec = {}
+    stdout = None
+    for twin in ("clean", "broken"):
+        runs = [results[(p["id"], twin, v)] for v in VARIANTS]
+        sigs = [
+            signature(r["stdout"], r["exit"]) if r["exit"] is not None else None
+            for r in runs
+        ]
+        if any(s is None for s in sigs):
+            return None, None, "no full-check JSON"
+        if any(s != sigs[0] for s in sigs):
+            return None, None, "the runs differ"
+        if max(r["seconds"] for r in runs) > MAX_SECONDS:
+            return None, None, f"slower than {MAX_SECONDS:g} s"
+        if max(r["peak"] for r in runs) > MAX_MEMORY:
+            return None, None, "over 1.5 GB of memory"
+        rec[twin] = sigs[0]
+        if twin == "broken":
+            stdout = runs[0]["stdout"]
+    return rec, stdout, None
 
 
 def choose_and_write(reference, pool, results, codes_path, out, scratch, timing):
@@ -245,12 +312,16 @@ def choose_and_write(reference, pool, results, codes_path, out, scratch, timing)
     )
     lib = capture_lib(build, os.path.join(out, "lib"), scratch)
     with open(codes_path, encoding="utf-8") as h:
-        example_codes = json.load(h)
-    shown = set(example_codes["codes"])
+        shown_by_examples = json.load(h)
+    shown = set(shown_by_examples["codes"])
+    shown_pragmas = set(shown_by_examples.get("pragmas", []))
+    shown_slips = set(shown_by_examples.get("slip_kinds", []))
+    shown_constructs = set(shown_by_examples.get("f0_constructs", []))
+    index = overlap_index()
     by_id = {p["id"]: p for p in pool}
 
     drops = {}
-    singles, multis = [], []
+    cands = []
     sigs = {}
     agree = disagree = 0
     unshown = {}
@@ -258,41 +329,31 @@ def choose_and_write(reference, pool, results, codes_path, out, scratch, timing)
     slowest = max(r["seconds"] for r in results.values())
     methods = sorted({r["method"] for r in results.values() if r["method"]})
     for p in pool:
-        rec = {}
-        bad = None
         parts = p.get("parts")
-        for twin in ("clean", "broken"):
-            a, b = results[(p["id"], twin, 1)], results[(p["id"], twin, 2)]
-            sa = signature(a["stdout"], a["exit"]) if a["exit"] is not None else None
-            sb = signature(b["stdout"], b["exit"]) if b["exit"] is not None else None
-            if sa is None or sb is None:
-                bad = "no full-check JSON"
-            elif sa != sb:
-                bad = "two runs differ"
-            elif max(a["seconds"], b["seconds"]) > MAX_SECONDS:
-                bad = f"slower than {MAX_SECONDS:g} s"
-            elif max(a["peak"], b["peak"]) > MAX_MEMORY:
-                bad = "over 1.5 GB of memory"
-            if bad:
-                break
-            rec[twin] = sa
+        kind = rules.kind_of(parts)
+        rec, broken_out, bad = check_recordings(p, results)
         if not bad and not rules.eligible(rec["clean"], rec["broken"], parts):
             bad = (
                 "not a clean project and a counterpart with exactly its parts' errors"
                 if parts
                 else "not a clean project and a one-error counterpart"
             )
-        fam = None
         if not bad:
             missing = rules.broken_codes(rec["broken"]) - shown
             if missing:
                 bad = "an error code no example shows"
                 for c in missing:
                     unshown[c] = unshown.get(c, 0) + 1
+        if (
+            not bad
+            and (rules.pragmas(p["clean"]) | rules.pragmas(p["broken"])) - shown_pragmas
+        ):
+            bad = "a pragma no example shows"
+        fam = None
         if not bad:
             if parts:
                 fam = p["area"]
-                code = "multi:" + ",".join(sorted(parts))
+                code = kind + ":" + ",".join(sorted(parts))
             else:
                 code = rules.broken_code(rec["broken"])
                 fam = rules.pair_family(p["source"], p["topic"], code)
@@ -302,77 +363,142 @@ def choose_and_write(reference, pool, results, codes_path, out, scratch, timing)
                     agree += 1
                 else:
                     disagree += 1
+        if not bad and fam == "F0":
+            if slips.slip_kind(broken_out) not in shown_slips:
+                bad = "a syntax-slip kind no example shows"
+            elif slips.constructs(p["clean"]) - shown_constructs:
+                bad = "a core-subset construct no example shows"
+        if not bad:
+            bad = index.clash(p["clean"]) or index.clash(p["broken"])
         if bad:
             drops[bad] = drops.get(bad, 0) + 1
             continue
         sigs[p["id"]] = rec
-        cand = {
-            "id": p["id"],
-            "family": fam,
-            "code": code,
-            "source": p["source"],
-            "template": p["template"],
-            "base": p["base"],
-            "prio": p["prio"],
-            "features": rules.features(p["clean"]) | rules.features(p["broken"]),
-            "sigkey": rules.sigkey(rec["broken"]),
-        }
-        (multis if parts else singles).append(cand)
+        cands.append(
+            {
+                "id": p["id"],
+                "family": fam,
+                "code": code,
+                "kind": kind,
+                "source": p["source"],
+                "lineage": bool(p.get("lineage"))
+                or p["source"] in rules.LINEAGE_SOURCES,
+                "template": p.get("template") or "",
+                "base": p["base"],
+                "prio": p["prio"],
+                "near_miss": bool(p.get("near_miss")),
+                "features": rules.features(p["clean"]) | rules.features(p["broken"]),
+                "sigkey": rules.sigkey(rec["broken"]),
+            }
+        )
 
-    chosen = rules.choose(singles, rules.FINAL_LIMITS)
-    larger = rules.choose_multi(multis, rules.FINAL_LIMITS["multi"])
-    per_family = {f: len(chosen[f]) + len(larger[f]) for f in rules.FAMILIES}
+    chosen = rules.choose(cands, rules.FINAL_LIMITS)
+    per_family = {f: len(chosen[f]) for f in rules.FAMILIES}
     feats = {}
     for f in rules.FAMILIES:
         for c in chosen[f]:
             for x in c["features"]:
                 feats[x] = feats.get(x, 0) + 1
-    report = {
-        "runs": len(results),
-        **timing,
-        "library": lib,
-        "examples": {
-            "sha256": example_codes.get("examples_sha256"),
-            "count": example_codes.get("examples"),
-            "codes_shown": len(shown),
-        },
-        "pool_pairs": len(pool),
-        "eligible_pairs": len(singles) + len(multis),
-        "dropped": drops,
-        "codes_not_shown_by_examples": dict(sorted(unshown.items())),
-        "pairs_with_intended_code": agree,
-        "pairs_with_another_code": disagree,
-        "pairs_per_area": per_family,
-        "larger_pairs_per_area": {f: len(larger[f]) for f in rules.FAMILIES},
-        "features": dict(sorted(feats.items())),
-        "reference_peak_memory_bytes": peak,
-        "reference_slowest_seconds": slowest,
-        "memory_method": methods,
-    }
-    print(json.dumps(report, indent=1, sort_keys=True), flush=True)
-    short = [f for f in rules.FAMILIES if per_family[f] < FLOOR]
-    missing = [x for x in rules.STATED_FEATURES if not feats.get(x)]
-    if short or missing:
-        sys.exit(
-            f"cannot fill the checked set: areas under {FLOOR} pairs {short!r}; "
-            f"features with no pair {missing!r}"
-        )
+    shares = rules.shares(chosen)
     gold = {"points": rules.POINTS, "pairs_per_area": per_family, "pairs": []}
     for f in rules.FAMILIES:
-        for c in sorted(chosen[f] + larger[f], key=lambda c: c["id"]):
+        for c in sorted(chosen[f], key=lambda c: c["id"]):
             p = by_id[c["id"]]
             gold["pairs"].append(
                 {
                     "id": c["id"],
                     "area": f,
                     "code": c["code"],
+                    "kind": c["kind"],
                     "base": c["base"],
                     "clean": {"files": p["clean"], "sig": sigs[c["id"]]["clean"]},
                     "broken": {"files": p["broken"], "sig": sigs[c["id"]]["broken"]},
                 }
             )
+    gold_text = json.dumps(gold, sort_keys=True)
+    choice = {
+        "pair_ids": sorted(c["id"] for f in rules.FAMILIES for c in chosen[f]),
+        "pairs_per_area": per_family,
+        "gold_sha256": hashlib.sha256(gold_text.encode()).hexdigest(),
+        "lib_sha256": lib.get("sha256") if isinstance(lib, dict) else None,
+        "examples_sha256": shown_by_examples.get("examples_sha256"),
+        "codes_shown": sorted(shown),
+    }
+    frozen = load_frozen()
+    differs = compare_frozen(choice, frozen)
+    report = {
+        "runs": len(results),
+        "recordings_per_project": len(VARIANTS),
+        **timing,
+        "library": lib,
+        "examples": {
+            "sha256": shown_by_examples.get("examples_sha256"),
+            "count": shown_by_examples.get("examples"),
+            "codes_shown": len(shown),
+            "pragmas_shown": sorted(shown_pragmas),
+            "slip_kinds_shown": sorted(shown_slips),
+            "f0_constructs_shown": sorted(shown_constructs),
+        },
+        "pool_pairs": len(pool),
+        "eligible_pairs": len(cands),
+        "dropped": drops,
+        "refused_for_shared_text": sum(
+            v for k, v in drops.items() if k.startswith("shares ")
+        ),
+        "codes_not_shown_by_examples": dict(sorted(unshown.items())),
+        "pairs_with_intended_code": agree,
+        "pairs_with_another_code": disagree,
+        "pairs_per_area": per_family,
+        "shares": shares,
+        "share_limits": rules.FINAL_LIMITS["shares"],
+        "features": dict(sorted(feats.items())),
+        "reference_peak_memory_bytes": peak,
+        "reference_slowest_seconds": slowest,
+        "memory_method": methods,
+        "pinned": bool(frozen.get("pinned")),
+        "pin_differs_on": differs,
+        "choice": dict(choice, pinned=bool(frozen.get("pinned"))),
+    }
+    print(json.dumps(report, indent=1, sort_keys=True), flush=True)
+    problems = []
+    short = [f for f in rules.FAMILIES if per_family[f] < FLOOR]
+    if short:
+        problems.append(f"areas under {FLOOR} pairs {short!r}")
+    few_dense = [
+        f
+        for f in rules.DENSE_FAMILIES
+        if shares[f]["dense"] < rules.FINAL_LIMITS["dense_min"]
+    ]
+    if few_dense:
+        problems.append(f"areas with too few dense pairs {few_dense!r}")
+    missing = [x for x in rules.STATED_FEATURES if not feats.get(x)]
+    if missing:
+        problems.append(f"features with no pair {missing!r}")
+    odd = [
+        c["id"]
+        for f in rules.FAMILIES
+        for c in chosen[f]
+        if (
+            rules.pragmas(by_id[c["id"]]["clean"])
+            | rules.pragmas(by_id[c["id"]]["broken"])
+        )
+        - shown_pragmas
+    ]
+    if odd:
+        problems.append(f"chosen pairs with a pragma no example shows {odd!r}")
+    if len(gold["pairs"]) > MAX_PAIRS:
+        problems.append(f"{len(gold['pairs'])} pairs, over {MAX_PAIRS}")
+    if differs:
+        problems.append(f"the choice differs from frozen-choice.json on {differs!r}")
+    if not frozen.get("pinned"):
+        print(
+            "frozen-choice.json is not pinned: pin this build's choice (report.json 'choice')",
+            flush=True,
+        )
+    if problems:
+        sys.exit("cannot make the checked set: " + "; ".join(problems))
     with open(os.path.join(out, "gold.json"), "w", encoding="utf-8") as h:
-        json.dump(gold, h, sort_keys=True)
+        h.write(gold_text)
     with open(os.path.join(out, "report.json"), "w", encoding="utf-8") as h:
         json.dump(report, h, indent=1, sort_keys=True)
     shutil.rmtree(scratch, ignore_errors=True)

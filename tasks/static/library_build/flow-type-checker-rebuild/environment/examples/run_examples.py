@@ -3,102 +3,92 @@
 usage: python3 run_examples.py check <program> <examples.json> <outputs.json> [-v] [-k ID]
 
 Each example project is written to a new folder and checked with
-`<program> full-check --json <folder>`. An example matches when the program prints JSON with the
-same `passed` value, ends with the same exit status, and reports the same errors (level "error"):
-the same error codes at the same primary locations (file, start line and column, end line and
-column). Message text, other locations, the order of the errors and warnings are not compared.
+`<program> full-check --json <folder>`, run with the same small environment CI gives it (a new
+empty home and temporary folder, PATH, a UTF-8 locale and the toolchains' settings). An example
+matches when the program ends within 10 seconds, prints at most 16 MB that form one JSON
+document in Flow's format with the same `passed` value, ends with the same exit status, and
+reports the same errors (level "error"): the same error codes at the same primary locations
+(file, start line and column, end line and column). Message text, other locations, the order
+of the errors and warnings are not compared. What is compared is flowcheck/signature.py, the
+same rules CI uses.
 """
 
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from flowcheck.signature import MAX_OUTPUT_BYTES, describe, signature
+
 LIMIT_SEC = 10.0
+RUN_PATH = "/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin"
 
 
-def summary(stdout, status):
-    try:
-        data = json.loads(stdout)
-    except ValueError:
-        return None
-    if not isinstance(data, dict) or not isinstance(data.get("errors"), list):
-        return None
-    errors = []
-    for e in data["errors"]:
-        if not isinstance(e, dict) or e.get("level") != "error":
-            continue
-        codes = e.get("error_codes") or []
-        if not isinstance(codes, list):
-            codes = [codes]
-        msg = e.get("message") or []
-        first = (
-            msg[0] if isinstance(msg, list) and msg and isinstance(msg[0], dict) else {}
-        )
-        loc = first.get("loc")
-        if isinstance(loc, dict):
-            s = loc.get("start") if isinstance(loc.get("start"), dict) else {}
-            t = loc.get("end") if isinstance(loc.get("end"), dict) else {}
-            errors.append(
-                [
-                    sorted(str(c) for c in codes),
-                    str(loc.get("source") or ""),
-                    s.get("line"),
-                    s.get("column"),
-                    t.get("line"),
-                    t.get("column"),
-                ]
-            )
-        elif "path" in first:
-            errors.append(
-                [
-                    sorted(str(c) for c in codes),
-                    str(first.get("path") or ""),
-                    first.get("line"),
-                    first.get("start"),
-                    first.get("endline"),
-                    first.get("end"),
-                ]
-            )
-        else:
-            errors.append([sorted(str(c) for c in codes), "", None, None, None, None])
-    errors.sort(key=lambda x: json.dumps(x))
-    return {"passed": data.get("passed"), "status": status, "errors": errors}
-
-
-def show(e):
-    codes = ",".join(e[0]) or "(no code)"
-    return f"{codes} at {e[1]}:{e[2]}:{e[3]}-{e[4]}:{e[5]}"
+def run_env(home):
+    return {
+        "PATH": RUN_PATH,
+        "HOME": home,
+        "TMPDIR": home,
+        "USER": os.environ.get("USER", "dev"),
+        "LOGNAME": os.environ.get("USER", "dev"),
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "RUSTUP_HOME": "/usr/local/rustup",
+        "CARGO_HOME": os.path.join(home, ".cargo"),
+        "CARGO_NET_OFFLINE": "true",
+        "GOPROXY": "off",
+    }
 
 
 def run(program, files):
     top = tempfile.mkdtemp(prefix="ex-")
     root = os.path.join(top, "project")
+    home = os.path.join(top, "home")
     os.makedirs(root)
+    os.makedirs(home)
     for rel, text in sorted(files.items()):
         p = os.path.join(root, rel)
         os.makedirs(os.path.dirname(p), exist_ok=True)
         with open(p, "w", encoding="utf-8", newline="") as h:
             h.write(text)
-    got = {"stdout": "", "status": None, "stderr": "", "stopped": None}
+    got = {"stdout": b"", "status": None, "stderr": "", "stopped": None}
+    out_path, err_path = os.path.join(top, "stdout"), os.path.join(top, "stderr")
     t0 = time.monotonic()
     try:
-        p = subprocess.run(
-            [program, "full-check", "--json", root],
-            check=False,
-            cwd=top,
-            capture_output=True,
-            timeout=LIMIT_SEC,
-            stdin=subprocess.DEVNULL,
-        )
-        got["stdout"] = p.stdout.decode("utf-8", "replace")
-        got["stderr"] = p.stderr.decode("utf-8", "replace")
-        got["status"] = p.returncode
-    except subprocess.TimeoutExpired:
-        got["stopped"] = f"over {LIMIT_SEC:g} s"
+        with open(out_path, "w+b") as out, open(err_path, "w+b") as err:
+            proc = subprocess.Popen(
+                [program, "full-check", "--json", root],
+                cwd=home,
+                env=run_env(home),
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=err,
+                start_new_session=True,
+            )
+            try:
+                got["status"] = proc.wait(timeout=LIMIT_SEC)
+            except subprocess.TimeoutExpired:
+                got["stopped"] = f"over {LIMIT_SEC:g} s"
+            finally:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+                proc.wait()
+            elapsed = time.monotonic() - t0
+            if got["stopped"] is None and elapsed > LIMIT_SEC:
+                got["stopped"] = f"over {LIMIT_SEC:g} s"
+            out.seek(0)
+            got["stdout"] = out.read(MAX_OUTPUT_BYTES + 1)
+            if got["stopped"] is None and len(got["stdout"]) > MAX_OUTPUT_BYTES:
+                got["stopped"] = "output over the limit (16 MB)"
+            err.seek(0)
+            got["stderr"] = err.read(1 << 16).decode("utf-8", "replace")
     except OSError as e:
         got["stopped"] = f"cannot run: {e}"
     got["seconds"] = round(time.monotonic() - t0, 2)
@@ -122,9 +112,11 @@ def main():
             continue
         total += 1
         want_raw = outputs[ex["id"]]
-        want = summary(want_raw["stdout"], want_raw["exit"])
+        want = signature(want_raw["stdout"], want_raw["exit"])
         got = run(program, ex["files"])
-        have = summary(got["stdout"], got["status"]) if got["stopped"] is None else None
+        have = (
+            signature(got["stdout"], got["status"]) if got["stopped"] is None else None
+        )
         if have is not None and have == want:
             same += 1
             continue
@@ -145,18 +137,18 @@ def main():
                             have["passed"], want["passed"]
                         )
                     )
-                if have["status"] != want["status"]:
+                if have["exit"] != want["exit"]:
                     print(
                         "  exit status {}, expected {}".format(
-                            have["status"], want["status"]
+                            have["exit"], want["exit"]
                         )
                     )
                 missing = [e for e in want["errors"] if e not in have["errors"]]
                 extra = [e for e in have["errors"] if e not in want["errors"]]
                 for e in missing:
-                    print("  missing: " + show(e))
+                    print("  missing: " + describe(e))
                 for e in extra:
-                    print("  extra:   " + show(e))
+                    print("  extra:   " + describe(e))
             if got["stderr"].strip():
                 print("  standard error (first lines):")
                 for line in got["stderr"].splitlines()[:4]:
