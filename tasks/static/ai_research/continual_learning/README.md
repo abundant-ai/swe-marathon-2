@@ -1,0 +1,278 @@
+# Continual learning by weight programming: survey and candidate tasks
+
+This is a proposal document for review. Nothing here is implemented, no oracle
+has been run, and no task directory exists yet. Pick one or two candidates and
+the chosen one gets its own directory, `instruction.md`, and author README.
+
+Selection criteria from the author:
+
+1. The task has a golden oracle solution.
+2. The work is weight programming: the deliverable writes or rewrites model
+   weights. Training and training-free routes are both acceptable.
+3. Most coding agents, and most human experts, should fail to finish it.
+
+Evidence limits: the survey below comes from web search summaries and abstracts
+read on 2026-12-03. I did not open the full papers or run any code. Every number
+is a lead to verify against the paper before it enters a task README or sets a
+threshold.
+
+## Literature survey
+
+### 1. Lifelong knowledge editing
+
+Editing methods write facts into MLP weights with a closed-form or hypernetwork
+update. The research question since 2024 is what happens after thousands of
+sequential edits.
+
+| Work | What it shows | Use for a task |
+| --- | --- | --- |
+| ROME, MEMIT (2022–23) | Locate-then-edit with a least-squares update; collapses under long sequential editing. | Naive baseline. |
+| [AlphaEdit](https://arxiv.org/html/2410.02355v3) (ICLR 2025) | Projects the update onto the null space of preserved keys; stable to about 3,000 edits. | Mid baseline. |
+| [AlphaEdit reproducibility study](https://arxiv.org/pdf/2606.26783) (2026) | No collapse at 10,000 edits, but a decline near 5,000 that the authors link to null-space saturation; varies by architecture. | Evidence that capacity runs out. |
+| [Lifelong editing requires better regularization](https://arxiv.org/pdf/2502.01636), [The Labyrinth and the Thread](https://arxiv.org/pdf/2605.26670) | Disputes that null-space projection is the cause of stability; norm growth and regularization matter more. | The mechanism is unsettled, so an agent cannot copy one recipe. |
+| [RLEdit](https://arxiv.org/abs/2502.05759v4) (ICML 2025) | Treats the hypernetwork editor as an RL agent over the edit sequence; 20,000+ edits. | Training-route oracle candidate. |
+| [UltraEdit](https://arxiv.org/abs/2505.14679) (TMLR 2026) | Training-free, memory-free editing with lifelong normalization; claims 1M to 2M edits on 7B–27B models. Ships UltraEditBench (2M pairs). | Strongest oracle candidate. |
+| [Understanding lifelong normalization](https://arxiv.org/pdf/2605.11836) (2026) | Methods without lifelong normalization (FT, MEMIT, AlphaEdit) fall to near zero on long streams; RLEdit, UltraEdit, StableEdit hold. | Separates baseline from oracle. |
+| [WikiBigEdit](https://arxiv.org/abs/2503.05683) (ICML 2025) | 500K real Wikidata QA edits over eight timesteps with locality, paraphrase, and multi-hop probes. Editing loses to retrieval and to continual finetuning with merging. | Stream source; shows the problem is open. |
+| [The Mirage of Model Editing](https://arxiv.org/abs/2502.11177) (ACL 2025) | Teacher-forced scoring leaks the answer. Under free generation, single-edit success is 38.5% instead of about 96%, and about 10% after 1,000 sequential edits. | The verifier must score free generation. |
+| [PropMEND](https://arxiv.org/pdf/2506.08920) (2025) | Meta-trains the editor so injected facts support multi-hop answers; about 2x on RippleEdits, smaller gain on unseen relations. | Propagation is the weakest axis. |
+| [Beyond Endpoint Scores](https://arxiv.org/pdf/2609.03900) (2026) | Final-checkpoint scores can overstate a method by 3x against the time-averaged score, and can flip the ranking at some adapter ranks. | Score along the stream, not at the end. |
+
+Takeaway: there are published methods that survive very long streams on the
+standard metrics, and public evidence that the same family does poorly when
+scored the way a deployed model is used. That gap is where a task can sit.
+
+### 2. Hypernetworks that emit weight updates from text
+
+| Work | What it shows |
+| --- | --- |
+| [Text-to-LoRA and Doc-to-LoRA](https://pub.sakana.ai/doc-to-lora/) ([paper](https://arxiv.org/abs/2602.15902)) | A hypernetwork meta-trained on context distillation emits a LoRA after one read of a document. Chunking raises rank for long documents. |
+| [SHINE](https://arxiv.org/abs/2602.06358) (ICML 2026) | Reuses the frozen LLM as the hypernetwork body; context to LoRA in one pass. [Code](https://github.com/yewei-liu/shine). |
+| [The Override Gap](https://arxiv.org/html/2604.23750) (2026) | Generated adapters fail when the document contradicts pretraining knowledge; the paper gives a magnitude account. |
+| [Latent Merger](https://arxiv.org/abs/2611.33048) (Nov 2026) | Generated LoRAs have different geometry from trained LoRAs; composing several needs merging in the hypernetwork's latent space. |
+| [LatentSkill](https://arxiv.org/pdf/2606.06087) (2026) | Moves agent skills from prompt text into generated adapters; composition depends on alignment. |
+
+Takeaway: one document to one adapter works. Many documents into one
+fixed-size adapter, in sequence, with conflicts, is recent and unsettled.
+
+### 3. Continual learning by merging and constrained adapters
+
+| Work | What it shows |
+| --- | --- |
+| O-LoRA, InfLoRA, [GainLoRA](https://arxiv.org/pdf/2505.15424) | Orthogonal or gated LoRA subspaces per task. On TRACE with Llama-2-7B the reported average performance is 41 to 49, so the benchmark is far from solved. |
+| [OPCM](https://arxiv.org/pdf/2501.09522) (2025) | Data-free continual merging: each arriving task vector is projected off the current merged update. |
+| [Null-space filtering / NUFILT](https://arxiv.org/html/2509.21413) (ICLR 2026) | Beats OPCM by 4.6 points on 8 tasks and 8.7 on 20 (ViT-L/14). |
+| [SAFE-Merge](https://arxiv.org/html/2608.01184), [ODE view](https://arxiv.org/html/2605.19409v1), [benchmark of six methods](https://arxiv.org/pdf/2610.32207) | Active 2026 follow-ups; mostly vision encoders. |
+| [Perturb-and-Merge](https://arxiv.org/pdf/2505.22389), [AIMMerging](https://arxiv.org/pdf/2509.17348), [Merge before Forget](https://arxiv.org/pdf/2512.23017) | Merging used inside the training loop for LLM continual learning. |
+
+Takeaway: closed-form, data-free methods exist and are easy to implement. Most
+evidence is on CLIP ViTs. LLM-scale, generative evaluation is thin.
+
+### 4. Continual learning by restricted or sparse training
+
+| Work | What it shows |
+| --- | --- |
+| [Sparse memory finetuning](https://arxiv.org/abs/2510.15103) (Meta, 2025) | Update only the memory-layer slots that a TF-IDF score marks as specific to the new data. On a fact stream, held-out QA drops 89% with full finetuning, 71% with LoRA, 11% with this method. |
+| [Improving SMF](https://arxiv.org/pdf/2604.05248), [SMF vs LoRA](https://arxiv.org/html/2605.03229) (2026) | Retrofit memory layers into small pretrained models; KL-based slot selection. |
+| [SEAL](https://arxiv.org/abs/2506.10943) (NeurIPS 2025) | The model writes its own finetuning data. The authors state that sequential self-edits still forget. |
+| [Nested Learning / HOPE](https://arxiv.org/pdf/2512.24695) (2025) | Multi-timescale self-modifying memory; the authors say forgetting is reduced, not solved. |
+| [TiC-LM](https://arxiv.org/abs/2504.02107) (ACL 2025) | 114 months of Common Crawl revealed month by month; 150+ runs on replay and regularization. |
+
+### 5. Weights written by construction
+
+| Work | What it shows |
+| --- | --- |
+| [Akyürek et al.](https://arxiv.org/pdf/2211.15661) (ICLR 2023) | Explicit transformer weights that run gradient descent and a Sherman–Morrison ridge update on in-context examples. |
+| [von Oswald et al.](https://proceedings.mlr.press/v202/von-oswald23a/von-oswald23a.pdf) (ICML 2023) | Explicit linear self-attention weights equal to one gradient step. |
+| [Tracr](https://arxiv.org/pdf/2301.05062) | Compiles RASP programs into decoder weights (no layer norm). |
+
+Takeaway: this is the only line with a provable oracle. An online learning
+algorithm run inside a forward pass over a stream is a continual learner whose
+exact output is known in closed form. I found no public work that compiles a
+continual learning algorithm this way; that absence is from one search and is
+unverified.
+
+### 6. Benchmarks of agents doing related work
+
+[Continual Learning Bench](https://arxiv.org/pdf/2606.05661),
+[AgentCL](https://arxiv.org/pdf/2606.02461), and
+[SWE-Bench-CL](https://arxiv.org/pdf/2507.00014) measure whether an agent
+learns across episodes, usually through external memory. They do not ask an
+agent to build a weight-update method. FrontierSWE lists ML research tasks and
+[DeepSWE](https://arxiv.org/abs/2607.07946) has 113 engineering tasks; I did
+not inspect their task lists. MLE-bench, PaperBench, RE-Bench, MLGym, and
+Multi-Step SWE comparisons are unverified.
+
+Inside this repository, the closest task is
+[strawberry](../harness_optimization/strawberry/README.md), which builds an
+external memory store behind a fixed assistant. No current task changes model
+weights. A Titans training task existed and was removed in commit `c3e0f3d1`;
+I do not know the reason, and it is worth checking before choosing a
+training-heavy candidate.
+
+## Candidates
+
+Scores are my proposal-stage judgment on a 1–5 scale, not a `harbor check`
+result.
+
+| # | Candidate | Route | Oracle strength | Hard for agents | Realism | 5-day workload |
+| --- | --- | --- | --- | --- | --- | --- |
+| A | Weight-only lifelong editor scored by free generation | training-free or meta-trained | 3: published method, adaptation unproven | 5 | 5 | 5 |
+| B | Compiled in-context continual learner | training-free | 5: exact closed form | 4–5 | 3 | 3 |
+| C | Document stream into one fixed-rank adapter | training | 3 | 4 | 4 | 5 |
+| D | Data-free continual merging of LLM checkpoints | training-free | 4 | 3 | 4 | 3 |
+| E | Fact lifecycle in weights: insert, revise, delete | either | 2 | 5 | 5 | 5 |
+| F | Sparse memory retrofit for a fact stream | training | 3 | 3–4 | 4 | 4 |
+
+### A. Weight-only lifelong editor
+
+**Request.** Build `Editor.apply(model, batch) -> model` for a frozen 7–8B
+instruct model. A stream of 100K+ dated fact changes arrives in batches,
+including later revisions of the same fact. The edited model keeps its
+architecture and parameter count. Side state is capped at a few megabytes, so a
+retrieval store cannot stand in for the weights.
+
+**Evidence of success.** Replay a private stream in a fresh container and query
+the edited model by free generation at several points along the stream: the
+edited fact, paraphrases, multi-hop questions that depend on it, unrelated
+facts, and a general-capability probe. Report the time-averaged result per axis.
+
+**Oracle.** UltraEdit, or RLEdit, adapted to the interface. Public claims cover
+1M+ edits on the standard metrics. Whether it holds under free generation and
+multi-hop probes is unknown; "The Mirage of Model Editing" suggests a large
+drop. Run the oracle first and set the passing bar from its measured result.
+
+**Why it is hard.** The literature disagrees on why sequential editing is
+stable. Answer-leaking evaluation hides failures that this task exposes.
+Revisions of one key, propagation, and capability retention pull against each
+other, and each full-stream run costs GPU hours, so the agent must plan
+experiments.
+
+**Risks.** If UltraEdit passes with little adaptation, an agent can clone the
+repository and the task is easy. If it fails badly, the oracle is not golden.
+Both are resolved by one measurement before design continues.
+
+### B. Compiled in-context continual learner
+
+**Request.** Given a fixed transformer specification (standard softmax
+attention, MLP, layer norm, fixed depth and width), deliver a weight file such
+that the network, reading a stream of labelled examples from tasks that arrive
+in sequence, predicts each next label as a named online algorithm would.
+A graded ladder: running class means, streaming LDA with a shared covariance
+updated by Sherman–Morrison, recursive least squares with a forgetting factor,
+then a task-switch detector that resets or reweights statistics.
+
+**Evidence of success.** Agreement with the closed-form algorithm within a
+stated tolerance on private streams, including streams ten times longer than
+the public ones and with unseen dimensions inside the stated range.
+
+**Oracle.** The algorithm itself gives exact expected outputs. The weight
+construction follows Akyürek et al. and von Oswald et al. for the regression
+steps; the layer-norm and softmax handling, and the task-switch rung, need
+original construction work. That part of the oracle is pending.
+
+**Why it is hard.** Gradient training gives a learner that fits the training
+lengths and drifts beyond them. Passing the long-stream tolerance needs an
+actual construction: precise attention patterns, numerically stable matrix
+updates through layer norm, and position handling that extrapolates.
+Few people have done this by hand, and compilers such as Tracr do not support
+the required components.
+
+**Risks.** Workload may fall short of five days unless the ladder is long.
+Realism is narrower: the audience is theory and interpretability researchers.
+The specification must be wide enough for the construction to exist, which
+has to be shown by building it.
+
+### C. Document stream into one fixed-rank adapter
+
+**Request.** Build a system that reads documents one at a time and maintains a
+single LoRA of fixed rank for a frozen base model. After document *k* arrives,
+the adapted model answers questions about documents 1..*k* without seeing them.
+Some documents contradict the base model or earlier documents.
+
+**Evidence of success.** Closed-book QA on private document streams at
+*k* = 1, 8, 64, 512, with base-capability retention.
+
+**Oracle.** Doc-to-LoRA or SHINE for the single-document step, plus Latent
+Merger for composition. Upper reference: the base model with all documents in
+context.
+
+**Why it is hard.** Meta-training a hypernetwork takes days of GPU time. The
+override gap and the geometry problem are both recent findings, and the
+fixed-rank budget forces a decision about what to keep.
+
+**Risks.** Highest compute cost. Latent Merger is a month old and unreplicated.
+This overlaps the "text-to-LoRA systems" seed in the requirements, so check
+whether another author already has it.
+
+### D. Data-free continual merging of LLM checkpoints
+
+**Request.** Twenty to thirty fine-tuned checkpoints of one base LLM arrive in
+sequence with no training data. Keep one merged model in constant storage; each
+checkpoint is seen once.
+
+**Evidence of success.** Generative task accuracy on every task seen so far,
+measured after each arrival, plus base capability. References: the individual
+experts and a jointly trained model.
+
+**Oracle.** OPCM or NUFILT ported to LLM weights.
+
+**Why it is weaker.** The methods are a few hundred lines of linear algebra.
+An agent can reach the oracle in a day unless the bar is near the joint model,
+where no published oracle exists.
+
+### E. Fact lifecycle in weights
+
+**Request.** As A, with deletions: facts are inserted, revised several times,
+and later removed. After each batch the model must give the current value and
+must not produce removed values.
+
+**Oracle.** None that I found. KnowledgeSmith and
+[LOKA](https://arxiv.org/abs/2502.00158) study editing and unlearning together;
+LOKA uses a codebook outside the weights. This is the most novel candidate and
+the furthest from a golden oracle. Consider it as a second step after A.
+
+### F. Sparse memory retrofit
+
+**Request.** Add memory layers to a small pretrained model and train it on a
+stream of facts while keeping held-out QA within a stated loss.
+
+**Oracle.** Sparse memory finetuning; the paper reports an 11% drop against
+71% for LoRA. I did not find confirmation that code is public.
+
+**Why it is weaker.** It is close to reproducing one paper, and the retrofit
+quality on a small model sets the ceiling.
+
+## Recommendation
+
+Start with **A**. It matches all three criteria if one measurement comes out
+in the right range: UltraEdit on a 10K slice of WikiBigEdit, scored by free
+generation with multi-hop probes. A result between the naive baselines and the
+retrieval reference gives a golden oracle with headroom. Keep **E** as a later
+step of the same task.
+
+Choose **B** instead if a provable oracle matters more than realism. It is the
+only candidate where the correct answer is known exactly before any experiment.
+
+Decisions needed from the author:
+
+1. Which candidate, or which pair.
+2. For A: base model and GPU budget per trial.
+3. For B: whether a narrower audience is acceptable.
+4. Why the Titans task was removed, in case the reason applies here.
+
+## Development log
+
+### 2026-12-03
+
+Executed: read `resources/requirement.md` and the task-design skill; inspected
+the task tree and the strawberry and orange READMEs; ran 19 web searches on
+lifelong editing, hypernetwork adapters, continual merging, sparse memory
+finetuning, constructed weights, and agent benchmarks; wrote this document.
+
+Not done: no paper was read in full, no code or model was run, no oracle was
+tested, no `instruction.md` was drafted, no `harbor check` was run. External
+benchmark comparisons marked unverified above remain open.
+
+Next: author picks a candidate. For A, the first action is the UltraEdit
+free-generation measurement described under Recommendation.
