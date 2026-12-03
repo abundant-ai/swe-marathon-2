@@ -34,7 +34,7 @@ MANIFEST = Path("/var/lib/engine-collect/out/manifest.json")
 PRIVATE = Path("/tests/private")
 WORK = Path("/var/lib/engine-check")
 ARRIVED = WORK / "arrived"
-RUN_BUDGET = 3600.0
+RUN_BUDGET = 6000.0
 
 
 class EvaluationError(Exception):
@@ -174,14 +174,15 @@ def main() -> int:
     fams = [t["family"] for t in tags]
     scored = scoring.raw_reward(gold, results, fams)
     value = round(min(1.0, scoring.reward(scored["raw"], b)), 6)
+    # mean file value in the boundary family per reading code (R01...) the file separates
     by_reading: dict = {}
     for g, r, t in zip(gold, results, tags):
         if t["family"] != "F4":
             continue
         v = per_file_value(g, r)
-        for name in t["readings"]:
-            n, s = by_reading.get(name, (0, 0.0))
-            by_reading[name] = (n + 1, s + v)
+        for code in t["readings"]:
+            n, s = by_reading.get(code, (0, 0.0))
+            by_reading[code] = (n + 1, s + v)
     metrics = {
         "reward": value,
         "raw": round(scored["raw"], 6),

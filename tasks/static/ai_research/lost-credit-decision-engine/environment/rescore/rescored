@@ -26,11 +26,11 @@ LEDGER = os.path.join(STATE, "ledger.jsonl")
 RUN = "/run/rescore"
 SOCKET = os.path.join(RUN, "rescore.sock")
 ACCOUNT = "vendor"
-BUDGET = 1500
+BUDGET = 600
 DELAY = 0.200
 MAX_LINE = 256
 
-REFUSED_BUDGET = {"error": "refused: the approved budget of 1,500 re-scores has been used"}
+REFUSED_BUDGET = {"error": "refused: the approved budget of 600 re-scores has been used"}
 REFUSED_UNKNOWN = {"error": "refused: no application with that ID in the archive (not charged)"}
 REFUSED_FORM = {"error": "refused: one request per line, `ID <application id>` or `BALANCE`"}
 

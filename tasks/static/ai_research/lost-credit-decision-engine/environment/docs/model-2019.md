@@ -82,7 +82,7 @@ months), **percent** (a whole percent, see C2), **dollars** (whole dollars), **f
 | FL03 | Only authorised-user trades on file | flag |
 | TR01 | Number of trades reported in the last 6 months | count |
 | TR02 | Total balance of open trades | dollars |
-| TR03 | Total credit available on open trades | dollars |
+| TR03 | Total credit limits and loan amounts of open trades | dollars |
 | TR04 | Scheduled monthly payments as a percent of monthly income | percent |
 | TR05 | Number of open trades with a balance | count |
 

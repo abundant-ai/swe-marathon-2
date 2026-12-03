@@ -7,8 +7,8 @@ which are the 40,000 applications of `/app/archive/applications-2025-2026.jsonl.
 an ID and nothing else: it cannot re-score an application the vendor does not hold, or a changed
 copy of one.
 
-Each re-score costs $3.20. Finance approved $4,800 for this work, which is 1,500 re-scores. The
-service refuses any new ID once 1,500 have been bought. Asking again for an application already
+Each re-score costs $3.20. Finance approved $1,920 for this work, which is 600 re-scores. The
+service refuses any new ID once 600 have been bought. Asking again for an application already
 bought is free and returns the same result. An ID that is not in the archive is refused and not
 charged.
 
