@@ -3,10 +3,13 @@
 Run scripts/prepare.py first. From the task root:
     python scripts/package.py                     # 12-hour bundle
     python scripts/package.py --debug-minutes 30  # debugging bundle
+    python scripts/package.py --references 3      # reference-measurement bundle
 
 The bundle holds task.toml, instruction.md, environment/, and tests/ with
 their staged inputs. Authoring scripts, local checks, and the design notes
-stay out. A debugging bundle states its shorter time in the brief and in the
+stay out. A reference-measurement bundle is a separate task: its evaluation
+runs scripts/compute_references.py on the GPU and saves the floors and
+ceilings, and it is run once with an agent that does nothing. A debugging bundle states its shorter time in the brief and in the
 agent limit, so the agent plans for the time it really has. Output goes to
 the Git-ignored experiment/bundle/.
 """
@@ -26,6 +29,24 @@ TIME_PHRASES = (
     ("within **12 hours**", "within **{minutes} minutes**"),
     ("at the 12-hour mark", "at the {minutes}-minute mark"),
 )
+REFERENCE_SECONDS = 43200
+REFERENCE_SCRIPT = """#!/usr/bin/env bash
+# Measures the floors and ceilings of every stream and saves them.
+set -euo pipefail
+umask 077
+root=/tests/reference
+mkdir -p /logs/verifier/references "$root/experiment" "$root/tests/private"
+ln -sfn /logs/verifier/references "$root/experiment/references"
+ln -sfn /tests/private/datasets "$root/tests/private/datasets"
+nvidia-smi > /logs/verifier/references/gpu.txt 2>&1 || true
+status=0
+for panel in development private; do
+  /opt/venv/bin/python "$root/scripts/compute_references.py" "$panel" \\
+    --seeds {seeds} {only} >> /logs/verifier/references/log.txt 2>&1 || status=1
+done
+echo "{{\\"reward\\": 0.0}}" > /logs/verifier/reward.json
+exit "$status"
+"""
 IGNORED = shutil.ignore_patterns("__pycache__", "*.pyc", ".pytest_cache")
 
 
@@ -71,6 +92,54 @@ def debug_config(config: str, minutes: int) -> str:
     return config.replace(line, f"timeout_sec = {minutes * 60}")
 
 
+def add_reference_measurement(target: Path, seeds: int, only: list[str]) -> None:
+    """Turn a bundle into the reference-measurement task.
+
+    Copies the measurement script and what it imports under tests/reference/
+    in the layout the script expects, and replaces the evaluation entry point.
+
+    Args:
+        target: An assembled bundle.
+        seeds: Seeds averaged per stream.
+        only: Stream names to measure; empty for all.
+    """
+    root = target / "tests" / "reference"
+    copies = (
+        ("scripts/compute_references.py", "scripts/compute_references.py"),
+        ("scripts/panel.json", "scripts/panel.json"),
+        ("common", "common"),
+        ("tests/verifier", "tests/verifier"),
+        ("environment/resources", "environment/resources"),
+        ("environment/data/datasets", "environment/data/datasets"),
+    )
+    for source, destination in copies:
+        path = ROOT / source
+        (root / destination).parent.mkdir(parents=True, exist_ok=True)
+        if path.is_dir():
+            shutil.copytree(path, root / destination, ignore=IGNORED)
+        else:
+            shutil.copyfile(path, root / destination)
+    selection = "--only " + " ".join(only) if only else ""
+    (target / "tests" / "test.sh").write_text(
+        REFERENCE_SCRIPT.format(seeds=seeds, only=selection)
+    )
+    dockerfile = target / "tests" / "Dockerfile"
+    dockerfile.write_text(
+        dockerfile.read_text().rstrip()
+        + "\nCOPY reference/ /tests/reference/\nRUN chmod -R go-rwx /tests\n"
+    )
+    config = (target / "task.toml").read_text()
+    for old, new in (
+        (f'name = "abundant/{NAME}"', f'name = "abundant/{NAME}-references"'),
+        ("timeout_sec = 21600", f"timeout_sec = {REFERENCE_SECONDS}"),
+        (f"timeout_sec = {FULL_SECONDS}\nuser", "timeout_sec = 600\nuser"),
+    ):
+        if config.count(old) != 1:
+            raise ValueError(f"Expected exactly one {old!r} in task.toml")
+        config = config.replace(old, new)
+    (target / "task.toml").write_text(config)
+
+
 def assemble(target: Path, debug_minutes: int | None) -> None:
     """Write the bundle.
 
@@ -101,7 +170,21 @@ def main() -> int:
     """Parse the options and write the bundle."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--debug-minutes", type=int, default=None)
+    parser.add_argument(
+        "--references",
+        type=int,
+        default=None,
+        metavar="SEEDS",
+        help="Build the reference-measurement bundle with this many seeds.",
+    )
+    parser.add_argument("--only", nargs="*", default=[], help="Streams to measure.")
     args = parser.parse_args()
+    if args.references is not None:
+        target = ROOT / "experiment" / "bundle" / "references" / f"{NAME}-references"
+        assemble(target, None)
+        add_reference_measurement(target, args.references, args.only)
+        print(target)
+        return 0
     kind = "full" if args.debug_minutes is None else f"debug-{args.debug_minutes}m"
     target = ROOT / "experiment" / "bundle" / kind / NAME
     assemble(target, args.debug_minutes)
