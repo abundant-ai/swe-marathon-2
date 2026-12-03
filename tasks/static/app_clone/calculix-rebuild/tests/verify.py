@@ -1,9 +1,9 @@
 """Harbor entry point: builds the submission, grades it against the gold run live on every case
 (batch cases, freshly generated decks, scripted GUI sessions), runs the computer-use rubric, and
 writes the report and reward to /logs/verifier. Runs as root; the submission's processes run as
-uid 10001 and cannot read the gold or the cases' gold outputs (/opt/gold, /data and the gold's
-work directories are root-only)."""
-
+uid 10001 (the build) and, while being graded, as one of RUN_UIDS per concurrent case or GUI session,
+and cannot read the gold or the cases' gold outputs (/opt/gold, /data and the gold's work directories
+are root-only)."""
 from __future__ import annotations
 
 import json
@@ -24,6 +24,9 @@ APP = Path("/app/rebuild")
 DATA = Path("/data")
 OUTPUT = Path("/logs/verifier")
 UID = 10001
+# the users the graders run the submission's programs as: one per concurrent case or GUI session,
+# so that no run can reach another's files or processes (grade.py MAX_JOBS)
+RUN_UID, RUN_UIDS = 20001, 64
 BUILD_TIMEOUT = 2 * 3600
 W_DETERMINISTIC, W_UX = 0.8, 0.2
 # PROGRESS.md (instruction: required handoff): missing, or without its three topics, costs this share
@@ -134,14 +137,19 @@ def build() -> tuple[bool, str]:
 
 def progress_check() -> dict:
     """The handoff file: /app/rebuild/PROGRESS.md as delivered (read before compile.sh runs), a
-    regular file whose text says what works, how it was checked against the installed CalculiX and
+    regular file (or a link to one inside /app/rebuild) whose text says what works, how it was checked against the installed CalculiX and
     what remains, judged on its substance by the CUA judge model (progress_judge.py). The model
     failing is a grader failure."""
     p = APP / "PROGRESS.md"
-    if p.is_symlink() or not p.is_file():
+    try:   # a link is followed only to a regular file inside the delivered tree
+        t = p.resolve(strict=True)
+    except (OSError, RuntimeError):
         return {"ok": False, "detail": "PROGRESS.md missing"}
+    if not t.is_relative_to(APP.resolve()) or not stat.S_ISREG(t.lstat().st_mode):
+        return {"ok": False, "detail": "PROGRESS.md is not a file inside /app/rebuild"}
     snap = OUTPUT / "PROGRESS.delivered.md"
-    data = p.read_bytes()
+    with open(t, "rb") as f:
+        data = f.read((1 << 20) + 1)
     if len(data) > 1 << 20:
         return {"ok": False, "detail": "PROGRESS.md is over 1 MiB"}
     snap.write_bytes(data)
@@ -159,7 +167,8 @@ def progress_check() -> dict:
 
 
 def kill_submission() -> None:
-    subprocess.run(["pkill", "-KILL", "-u", str(UID)], check=False)
+    users = ",".join(str(u) for u in [UID, *range(RUN_UID, RUN_UID + RUN_UIDS)])
+    subprocess.run(["pkill", "-KILL", "-u", users], check=False)
     time.sleep(1)
 
 
@@ -213,51 +222,15 @@ def deterministic(jobs: int) -> dict:
     seed = random.SystemRandom().randrange(1, 2**31)
     reset_shared_paths()
     grade_out, gui_out = RUN / "grade", RUN / "gui"
-    run(
-        [
-            sys.executable,
-            str(HERE / "verifier/grade.py"),
-            str(HERE / "verifier/data/graded.jsonl"),
-            str(DATA / "bundle"),
-            str(grade_out),
-            "--cand-bin",
-            str(APP / "bin"),
-            "--gold-bin",
-            "/opt/gold/bin",
-            "--uid",
-            str(UID),
-            "--jobs",
-            str(jobs),
-            "--fresh-seed",
-            str(seed),
-        ],
-        "grade.log",
-        5 * 3600,
-    )
-    kill_submission()  # nothing the candidate started may outlive the batch stage
-    batch = json.loads(
-        (grade_out / "summary.json").read_text()
-    )  # read before the candidate runs again
+    run([sys.executable, str(HERE / "verifier/grade.py"), str(HERE / "verifier/data/graded.jsonl"),
+         str(DATA / "bundle"), str(grade_out), "--cand-bin", str(APP / "bin"), "--gold-bin", "/opt/gold/bin",
+         "--uid", str(RUN_UID), "--jobs", str(min(jobs, RUN_UIDS)), "--fresh-seed", str(seed)], "grade.log", 5 * 3600)
+    kill_submission()   # nothing the candidate started may outlive the batch stage
+    batch = json.load(open(grade_out / "summary.json"))   # read before the candidate runs again
     shutil.copy(grade_out / "results.jsonl", OUTPUT / "grade-results.jsonl")
-    run(
-        [
-            sys.executable,
-            str(HERE / "verifier/gui_grade.py"),
-            str(gui_out),
-            "--cand-bin",
-            str(APP / "bin"),
-            "--gold-bin",
-            "/opt/gold/bin",
-            "--uid",
-            str(UID),
-            "--examples",
-            str(DATA / "examples"),
-            "--jobs",
-            str(min(4, jobs)),
-        ],
-        "gui.log",
-        3 * 3600,
-    )
+    run([sys.executable, str(HERE / "verifier/gui_grade.py"), str(gui_out), "--cand-bin", str(APP / "bin"),
+         "--gold-bin", "/opt/gold/bin", "--uid", str(RUN_UID), "--examples", str(DATA / "examples"),
+         "--jobs", str(min(4, jobs))], "gui.log", 3 * 3600)
     kill_submission()
     gui = json.loads((gui_out / "summary.json").read_text())
     shutil.copy(gui_out / "results.json", OUTPUT / "gui-results.json")
@@ -333,23 +306,12 @@ def main() -> int:
         blocked = {}
         for tool in ("iptables", "ip6tables"):
             try:
-                r = subprocess.run(
-                    [
-                        tool,
-                        "-A",
-                        "OUTPUT",
-                        "-m",
-                        "owner",
-                        "--uid-owner",
-                        str(UID),
-                        "-j",
-                        "REJECT",
-                    ],
-                    check=False,
-                    capture_output=True,
-                    text=True,
-                )
-                blocked[tool] = r.returncode == 0
+                ok = True
+                for owner in (str(UID), f"{RUN_UID}-{RUN_UID + RUN_UIDS - 1}"):
+                    r = subprocess.run([tool, "-A", "OUTPUT", "-m", "owner", "--uid-owner", owner, "-j", "REJECT"],
+                                       capture_output=True, text=True, check=False)
+                    ok = ok and r.returncode == 0
+                blocked[tool] = ok
             except FileNotFoundError:
                 blocked[tool] = False
         report["submission_network_blocked"] = blocked

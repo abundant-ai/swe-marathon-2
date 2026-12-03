@@ -16,7 +16,10 @@ Rules (all after normalize.masked):
          position of the block (the column), plus FLOOR of the block's largest absolute real.
   stdout of ccx  the message blocks: each line containing ERROR, WARNING or "*INFO" with the
          lines that continue it (up to the next blank line or message, at most 12), in order,
-         compared as stripped lines.
+         compared as stripped lines; the candidate's block must hold the gold's lines, and lines
+         it adds after them (progress text printed without a blank line) are not compared.
+  .frd values  each fixed-width value must be spelled as a plain decimal number (what C's atof
+         reads whole), unless it is the gold's text exactly.
   other binary files are not compared (restart and .eig files only need to work with the
          candidate's own programs).
 TOL is upstream's 0.1 %; FLOOR is 1e-4.
@@ -34,6 +37,8 @@ FLOOR = 1e-4   # of the block's largest value: the allowance of components that 
 ZERO = 1e-10   # a block whose largest |value| is at most this is numerical zero (upstream's rule)
 REAL = re.compile(r"^[-+]?(\d+\.\d*|\.\d+|\d+)([eEdD][-+]?\d+)?$")
 INT = re.compile(r"^[-+]?\d+$")
+# A number as cgx's .frd reader (C atof) reads it whole: no Fortran D exponent, no digit separators
+FRDNUM = re.compile(r"^[-+]?(\d+\.\d*|\.\d+|\d+)([eE][-+]?\d+)?$")
 
 
 def is_binary(b: bytes) -> bool:
@@ -402,6 +407,9 @@ def compare_frd(gold: bytes, cand: bytes):
                 return False, f"line {i + 1}: values not in the gold's columns"
             if len(fa) != len(fb):
                 return False, f"line {i + 1}: {len(fb)} values != {len(fa)}"
+            for x, y in zip(fa, fb):   # each value spelled so that cgx reads all of it
+                if not FRDNUM.match(y.strip()) and y.strip() != x.strip():
+                    return False, f"line {i + 1}: '{y.strip()}' is not a number cgx reads whole"
             try:
                 cur["g"] += [float(x) for x in fa]; cur["c"] += [float(y) for y in fb]
             except ValueError:
@@ -414,7 +422,7 @@ def compare_frd(gold: bytes, cand: bytes):
         if len(ta) != len(tb):
             return False, f"line {i + 1}: '{b.strip()}' != gold '{a.strip()}'"
         for x, y in zip(ta, tb):
-            if _is_real(x) and REAL.match(y):
+            if _is_real(x) and FRDNUM.match(y):
                 if not _close(_to_float(x), _to_float(y), abs(_to_float(x))):
                     return False, f"line {i + 1}: {y} vs gold {x}"
             elif x != y:
@@ -483,9 +491,11 @@ def _messages(text: bytes):
 
 
 def compare_ccx_stdout(gold: bytes, cand: bytes):
+    """Each of the gold's messages must be printed with all its lines; lines the candidate prints
+    right after them (its own progress text, without a blank line between) are not compared."""
     g, c = _messages(gold), _messages(cand)
     for i, (a, b) in enumerate(zip(g, c)):
-        for k in range(max(len(a), len(b))):
+        for k in range(len(a)):
             x = a[k] if k < len(a) else "(nothing)"
             y = b[k] if k < len(b) else "(nothing)"
             if x != y:

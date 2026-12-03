@@ -735,6 +735,45 @@ v27:
   their stdout in the alternative build (recorded); `hcpy_0.*` of the hardcopy menu session stays
   uncollected until its stability is measured.
 
+**v27** (2026-12-03): oracle **1.0**, do-nothing **0.0**. QA: **17 must-fix, 2 should-fix**, all
+new. Addressed in v28:
+- Batch inventory: everything a case's runs create or change in the work folder, at any depth
+  (folders, links, rewritten inputs), is compared with the gold's; the 1 GiB limit applies per
+  program run (two runs that each write 600 MiB of logs pass), and the instruction says so.
+- Handoffs (restart, `.eig`, view-factor, sensitivity files): the producing run must write a
+  non-empty file, and the next run starts in a folder holding only its own inputs and the
+  handed-over files (the earlier run's other files are put back after it). A new live case runs a
+  `WRITE ONLY` view-factor deck and reads its file back. View-factor files moved to the
+  private-format group in the instruction; `.12d` is listed with the optional logs.
+- ccx's streams are graded in every case (1,695 stdouts added, also those with no message: a
+  spurious message fails). Nine cases whose messages differ with 4 threads or on arm64 were dropped
+  (8,733 recorded cases plus 4 live ones graded).
+- A message's lines are the gold's: lines the candidate prints right after them (progress without
+  a blank line) are not compared; the instruction defines a message (up to the next blank line, at
+  most 12 lines).
+- `.frd` values must be plain decimal numbers that C's `atof` reads whole (`1_00000E+01` and Fortran
+  `D` exponents fail).
+- Three live static decks grade the `.frd` of the wedge and binary-output cases, whose
+  static+frequency `.frd` differs with 4 threads; a live case whose required output is not stable
+  over two gold runs is a grader error.
+- Concurrent batch cases and GUI sessions each run as their own user (uids 20001-20064, network
+  blocked like 10001), and every process of that user is ended after each run.
+- GUI: an `inventory` of everything cgx created or changed (at any depth) must match the gold's;
+  more than 1 GiB fails; a screenshot the harness fails to take, or an image tool timing out on
+  well-formed images, reruns the session and then stops the grader.
+- CUA: every session and rerun starts from fresh folders holding only the models (no file of an
+  earlier session can stand in for this one's); more than 1 GiB written in a session fails its
+  criteria; `end_to_end` makes its own exports when its rerun runs alone.
+- Prebuilt-file deletion checks the PE header behind `MZ` and the BEAM tag behind `FOR1` (a
+  `compile.sh` starting `MZ=1` is kept); a library named like a forbidden package that the build
+  made in the tree is the submission's own (the source screen still applies).
+- PROGRESS.md may be a link to a regular file inside `/app/rebuild`.
+- The instruction no longer asks for a modular layout (no grader can check it fairly); the GUI
+  roster no longer narrates how its exclusion was found.
+- Not changed: the reference solution builds upstream CalculiX (it is the oracle: the gold itself,
+  exempted from the clean-room screens by its key); `harbor_report` stays in the repository's
+  `task.toml` (required by the rating policy) and is stripped from the Oddish upload.
+
 **v25 CUA stage.** The observer agent's bash tool runs as `cuaobs` (uid 10002) with no credentials;
 the reference runs as `cuaobs` from execute-only copies of the gold; a root broker
 (`tests/cua/cua_broker.py`, socket reachable by root and `cuaobs` only) starts the submission as

@@ -29,9 +29,13 @@ EXAMPLES = Path(os.environ.get("CGX_EXAMPLES", "/src/CalculiX/cgx_2.24/examples"
 RUN_AS = os.environ.get("GUI_RUN_AS")
 MAX_FILE = 256 * 2**20   # cgx may not write a larger file (RLIMIT_FSIZE, as in the batch runs)
 MAX_COLLECT = MAX_FILE
+MAX_TOTAL = 1024 * 2**20   # all files one cgx run writes, together (instruction)
+MAX_ENTRIES = 100_000
 # The harness's own observations in a session's result folder; a file cgx writes under one of these
-# names is not collected but listed in "collided" (the judge fails the session for it).
-HARNESS = {"terminal.log", "status", "exit", "collided"}
+# names is not collected but listed in "collided" (the judge fails the session for it). `inventory`
+# lists everything cgx created or changed in its work folder, at any depth; `toomuch` says that cgx
+# wrote more than MAX_TOTAL; `capture_errors` lists screenshots the harness itself failed to take.
+HARNESS = {"terminal.log", "status", "exit", "collided", "inventory", "toomuch", "capture_errors"}
 
 
 def harness_name(f: str) -> bool:
@@ -49,13 +53,45 @@ def prepare_work(work: Path):
             os.chown(p, int(RUN_AS), int(RUN_AS))
 
 
-def safe_collect(work: Path, before: set, out: Path):
-    """Copy the regular files cgx created (never following links, non-blocking, at most MAX_COLLECT
-    bytes each) next to the harness's observations; a name the harness uses is listed in
-    `collided` instead. Call after the harness's own files are written, before `status` and `exit`."""
+def snapshot(work: Path):
+    """Every entry under the work folder, links not followed: relative path -> (kind, size,
+    modification time, inode), kind d, f or o (link or other). None when there are too many."""
     import stat
+    out = {}
+    for dirpath, dirs, files in os.walk(work, followlinks=False):
+        for n in dirs + files:
+            p = os.path.join(dirpath, n)
+            try:
+                st = os.lstat(p)
+            except OSError:
+                continue
+            kind = "d" if stat.S_ISDIR(st.st_mode) else "f" if stat.S_ISREG(st.st_mode) else "o"
+            out[os.path.relpath(p, work)] = (kind, st.st_size, st.st_mtime_ns, st.st_ino)
+            if len(out) > MAX_ENTRIES:
+                return None
+    return out
+
+
+def safe_collect(work: Path, before: dict, out: Path, skip=()):
+    """`before`: snapshot(work) before cgx started. Writes `inventory` (every entry cgx created or
+    changed, at any depth; folders end in /) and, when those files hold more than MAX_TOTAL,
+    `toomuch`; copies the regular files cgx created at the top (never following links,
+    non-blocking, at most MAX_COLLECT bytes each) next to the harness's observations; a name the
+    harness uses is listed in `collided` instead. Names in `skip` are left out. Call after the
+    harness's own files are written, before `status` and `exit`."""
+    import stat
+    snap = snapshot(work)
+    if snap is None:
+        (out / "toomuch").write_text(f"more than {MAX_ENTRIES} entries\n")
+        snap = {}
+    ch = {k: v for k, v in snap.items() if k.split("/")[0] not in skip
+          and (k not in before if v[0] == "d" else before.get(k) != v)}
+    (out / "inventory").write_text("".join(k + ("/" if v[0] == "d" else "") + "\n" for k, v in sorted(ch.items())))
+    total = sum(v[1] for v in ch.values() if v[0] == "f")
+    if total > MAX_TOTAL:
+        (out / "toomuch").write_text(f"{total} bytes\n")
     collided = []
-    for f in sorted(set(os.listdir(work)) - before):
+    for f in sorted(k for k, v in ch.items() if "/" not in k and k not in before):
         p = work / f
         st = os.lstat(p)
         if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_COLLECT:
@@ -182,6 +218,7 @@ class Session:
         time.sleep(0.3)
         self.term = None; self.cgx, self.log = cgx, log
         self.has_ds = True
+        self.capture_errors = []
 
     def xdo(self, *a):
         return subprocess.run(["xdotool", *map(str, a)], env=self.env, cwd=self.tools, capture_output=True,
@@ -237,7 +274,19 @@ class Session:
         self.xdo("mouseup", button); time.sleep(1)
 
     def shot(self, path):
-        subprocess.run(["import", "-window", "root", str(path)], env=self.env, cwd=self.tools, capture_output=True)
+        """A screenshot of the display; a capture the harness fails twice (ImageMagick's own error or
+        time-out) is listed in capture_errors: a grader failure, never the candidate's."""
+        for attempt in range(2):
+            try:
+                r = subprocess.run(["import", "-window", "root", str(path)], env=self.env, cwd=self.tools,
+                                   capture_output=True, timeout=60)
+                if r.returncode == 0 and Path(path).is_file() and Path(path).stat().st_size > 0:
+                    return
+            except subprocess.TimeoutExpired:
+                pass
+            Path(path).unlink(missing_ok=True)
+            time.sleep(1)
+        self.capture_errors.append(Path(path).name)
 
     def close(self):
         """Type `quit` and wait up to QUIT_WAIT s for cgx to exit; then stop what is left.
@@ -279,7 +328,7 @@ def run(name, out: Path, cgx, display):
     if RUN_AS:  # a copied folder tree must belong to the cgx user too
         subprocess.run(["chown", "-R", f"{RUN_AS}:{RUN_AS}", str(work)], check=False)
     prepare_work(work)
-    before = set(os.listdir(work))
+    before = snapshot(work) or {}
     out.mkdir(parents=True, exist_ok=True)
     s = Session(cgx, display, work, out / "terminal.log")
     s.has_ds = any(f.endswith(".frd") for f in spec["inputs"])
@@ -306,6 +355,7 @@ def run(name, out: Path, cgx, display):
     if status == "ok" and code is None:
         status = "killed"
     safe_collect(work, before, out)
+    (out / "capture_errors").write_text("".join(n + "\n" for n in s.capture_errors))
     (out / "status").write_text(status + "\n")
     (out / "exit").write_text(f"{'none' if code is None else code}\n")
     shutil.rmtree(work, ignore_errors=True)

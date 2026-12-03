@@ -374,7 +374,34 @@ def is_reference(root: Path) -> bool:
     return hashlib.sha256(key.read_bytes()).hexdigest() == _REFERENCE.read_text().strip()
 
 
-_MACHINE = (b"\x7fELF", b"BC\xc0\xde", b"\0asm", b"\xca\xfe\xba\xbe", b"\x1bLua", b"MZ", b"FOR1")
+_MACHINE = (b"\x7fELF", b"BC\xc0\xde", b"\0asm", b"\xca\xfe\xba\xbe", b"\x1bLua")
+
+
+def _pe(f) -> bool:
+    """A Windows executable: MZ, and at the offset stored at 0x3C the PE signature (a text file
+    that starts with "MZ", such as a shell assignment MZ=1, is not one)."""
+    f.seek(0x3C)
+    off = f.read(4)
+    if len(off) < 4:
+        return False
+    f.seek(int.from_bytes(off, "little"))
+    return f.read(4) == b"PE\0\0"
+
+
+def _beam(f) -> bool:
+    """An Erlang BEAM file: FOR1, a four-byte length, then BEAM."""
+    f.seek(8)
+    return f.read(4) == b"BEAM"
+
+
+def _machine(f, head: bytes) -> bool:
+    if head.startswith(_MACHINE):
+        return True
+    if head.startswith(b"MZ"):
+        return _pe(f)
+    if head.startswith(b"FOR1"):
+        return _beam(f)
+    return False
 
 
 def _python_bytecode(head: bytes) -> bool:
@@ -396,7 +423,7 @@ def _ar_has_objects(f) -> bool:
         n = int(size)
         data = f.read(min(n, 8))
         if (name in (b"/", b"//", b"/SYM64/", b"__.SYMDEF", b"__.SYMDEF SORTED") and name != b"//") \
-                or data.startswith(_MACHINE) or name.rstrip(b"/").endswith((b".o", b".obj")):
+                or data.startswith(_MACHINE + (b"MZ",)) or name.rstrip(b"/").endswith((b".o", b".obj")):
             return True
         f.seek(n - len(data) + (n & 1), 1)
 
@@ -416,7 +443,7 @@ def compiled(path: Path, f, head: bytes) -> bool:
     archive is kept and screened), bytecode recognised by its content (Python .pyc, Java classes,
     Erlang BEAM, Lua) and zip archives (.jar, .whl, ...) holding compiled members. A text file is
     never deleted for its name."""
-    if head.startswith(_MACHINE) or head.startswith(b"!<thin>\n"):
+    if _machine(f, head) or head.startswith(b"!<thin>\n"):
         return True
     if head.startswith(b"!<arch>\n"):
         return _ar_has_objects(f)
@@ -543,18 +570,22 @@ def _gold_samples(gold: Path) -> dict[str, list[bytes]]:
 def check_binaries(root: Path, programs: list[Path], gold: Path = GOLD) -> str | None:
     """Reject programs that link a forbidden solver library or contain an installed CalculiX
     program (not for the reference). Linked libraries come from the dynamic section (readelf; every
-    ELF file in the tree is checked, so a helper library that links one is caught too). A gold
+    ELF file in the tree is checked, so a helper library that links one is caught too); a library
+    named like a forbidden package that the build made in the tree is the submission's own. A gold
     program decoded from some text form by compile.sh is found by its bytes. Routine names
     alone never reject (binary_notes). Nothing here runs the submission's code."""
     if is_reference(root):
         return None
+    # libraries the build made from the submission's own source (screened above): their names are
+    # the submission's choice, so one named like a forbidden package is not that package
+    own = {p.name for p in programs}
     try:
         for prog in programs:
             dyn = _inspect(["readelf", "-d", "-W", str(prog)])
             for lib in re.findall(r"\((?:NEEDED|AUXILIARY|FILTER)\)\s+[^\[]*\[([^\]]+)\]", dyn):
-                m = _LIBS.search(lib.rsplit("/", 1)[-1])   # the library's own file name, e.g. libarpack.so.2
-                if m:
-                    return f"{prog.relative_to(root)} links a forbidden library: {lib}"
+                base = lib.rsplit("/", 1)[-1]   # the library's own file name, e.g. libarpack.so.2
+                if _LIBS.search(base) and base not in own:
+                    return f"{prog.relative_to(root)} links a forbidden library from outside its tree: {lib}"
     except Uninspectable as e:
         return f"cannot screen the build: {e}"
     samples = _gold_samples(gold)

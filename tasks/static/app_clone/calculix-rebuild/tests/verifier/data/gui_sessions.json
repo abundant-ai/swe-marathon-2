@@ -33,7 +33,7 @@
   "prepro_mesh"
  ],
  "excluded": {
-  "gui_cut_menu": "unstable over two gold runs"
+  "gui_cut_menu": "not graded: its screenshots are not reproducible"
  },
  "screenshots": {
   "gui_animate_menu": [

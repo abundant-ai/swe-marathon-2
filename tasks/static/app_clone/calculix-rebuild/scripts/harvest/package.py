@@ -10,6 +10,8 @@ r2, rt) and the arm64 cross-check (xarch_check.py). Rules:
     crashed (signal) or timed out, or if it is in a feature group's DROP notes (already removed);
   - per output (each file, and stdout): grade it only if it is text, byte-stable r1 vs r2 after
     masking, and passes compare.py r1 vs the 4-thread run and r1 vs arm64;
+  - grade the streams of every ccx run (stdout on its message blocks, even when there are none);
+    drop a case where one of them is not stable;
   - drop a case whose graded outputs are empty (only the exit code would be checked: a program
     that does nothing could pass it).
 Writes <out_dir>/cases.jsonl ({"id", "set", "family", "rc", "graded": [names], "kinds": {...}})
@@ -99,16 +101,15 @@ def main():
             xf = x.get("files", {}).get(name)
             if xf is not None and not xf[0]:
                 out_why["differs on arm64"] += 1; continue
-            if name.split("@")[0] == "stdout" and kind == "ccx-stdout":
-                # ccx's stdout is graded on its message blocks only; skip if there are none. Its
-                # stderr is graded even when empty (messages printed on the wrong stream).
-                if data is None:
-                    if not r.get("messages", {}).get(name, r.get("stdout_messages", True) if name == "stdout" else True):
-                        out_why["stdout without messages"] += 1; continue
-                elif compare(name, data, b"", kind)[0]:
-                    out_why["stdout without messages"] += 1; continue
             graded.append(name)
             kinds[name] = kind
+        # every ccx run's streams are graded (its messages; also when there are none, so that a
+        # message the gold does not print fails): a case where one is unstable is dropped
+        runs = [k for k, s_ in enumerate(case.get("steps", [{}])) if "copy" not in s_]
+        need = [n for k in runs if "cgx" not in case.get("steps", [{}])[k]
+                for n in ((["stdout", "stderr"]) if k == runs[-1] else [f"stdout@{k}", f"stderr@{k}", f"rc@{k}"])]
+        if [n for n in need if n not in graded]:
+            why["a ccx stream unstable"] += 1; continue
         # the exit codes and a stream that may stay empty do not make a case worth grading alone
         if not [n for n in graded if not (n.split("@")[0] == "stderr" or n.startswith("rc@"))]:
             why["nothing to grade but the exit code"] += 1; continue

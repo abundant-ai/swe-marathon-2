@@ -516,6 +516,47 @@ def stop_programs() -> None:
     subprocess.run(["pkill", "-f", "xterm -geometry"], capture_output=True)
 
 
+SUB_UID = 10001
+MAX_SUB_BYTES = 1024 * 2**20   # all files the submission writes in one session (instruction: per run)
+
+
+def reset_folders() -> None:
+    """Every session (and every rerun) starts from the same folders cua_stage.sh made: the models
+    alone in /cua/sub and /cua/ref, and empty homes. No file of an earlier session can stand in for
+    one this session's commands should write."""
+    for d, owner, mode in (("/cua/sub", OBSERVER_UID, 0o1777), ("/cua/ref", OBSERVER_UID, 0o700),
+                           ("/cua/home-sub", SUB_UID, 0o700), ("/cua/home-ref", OBSERVER_UID, 0o700),
+                           ("/cua/home-obs", OBSERVER_UID, 0o700)):
+        p = Path(d)
+        if p.is_symlink() or p.is_file():
+            p.unlink()
+        elif p.exists():
+            shutil.rmtree(p)
+        p.mkdir()
+        if d in ("/cua/sub", "/cua/ref"):
+            for m in sorted(MODELS.iterdir()):
+                if m.is_file() and not m.is_symlink():
+                    shutil.copy(m, p / m.name)
+                    os.chown(p / m.name, OBSERVER_UID, OBSERVER_UID)
+                    os.chmod(p / m.name, 0o644)
+        os.chown(p, owner, owner)
+        os.chmod(p, mode)
+
+
+def submission_bytes() -> int:
+    """Bytes in regular files the submission's user owns under /cua (links not followed)."""
+    total = 0
+    for dirpath, dirs, files in os.walk("/cua", followlinks=False):
+        for n in files:
+            try:
+                st = os.lstat(os.path.join(dirpath, n))
+            except OSError:
+                continue
+            if st.st_uid == SUB_UID and (st.st_mode & 0o170000) == 0o100000:
+                total += st.st_size
+    return total
+
+
 def collect_shots(bdir: Path) -> Path:
     """Moves the session's shots into its folder (the next session starts with none)."""
     dest = bdir / "shots"
@@ -617,6 +658,10 @@ def main() -> int:
             for it in items:
                 cid, name = it["criterion"].id, it["session"]
                 v, resolved = res[cid]
+                if it.get("over_limit"):
+                    v = CriterionVerdict(id=cid, verdict="FAIL", cause="difference_shown",
+                                         reason=f"The submission wrote {it['over_limit']} bytes of files in this "
+                                                f"session (limit {MAX_SUB_BYTES}).")
                 verdicts[cid] = v
                 attempts[cid].append({
                     "attempt": attempt, "session": name, **v.model_dump(),
@@ -643,6 +688,7 @@ def main() -> int:
             failures, waits = 0, list(RATE_LIMIT_WAITS)
             while True:   # one retry when the model API fails or no report comes back; waits when it is busy
                 stop_programs()        # each session starts with no program of an earlier one
+                reset_folders()        # and with none of its files
                 try:
                     r = asyncio.run(run_agent(cfg, instruction, bdir, turns))
                     err = None if r else RuntimeError(f"Computer1 produced no report for {name}")
@@ -670,8 +716,14 @@ def main() -> int:
             if err is not None:
                 raise err
             collect_shots(bdir)
+            stop_programs()
+            written = submission_bytes()
             reports.append(r)
-            return session_items(bdir, name, ids, byid, r)
+            items = session_items(bdir, name, ids, byid, r)
+            if written > MAX_SUB_BYTES:   # the instruction's limit: the session's criteria fail
+                for it in items:
+                    it["over_limit"] = written
+            return items
 
         reruns: list[list[str]] = []
         with span:

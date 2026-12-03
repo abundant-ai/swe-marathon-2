@@ -2,22 +2,30 @@
 """Grade batch cases: run the gold and the candidate on every case and compare the graded outputs.
 
     grade.py <graded.jsonl> <bundle_dir> <out_dir> --cand-bin /app/rebuild/bin [--gold-bin /opt/gold/bin]
-             [--uid 10001] [--jobs N] [--timeout 120] [--fresh-seed S --fresh-dir D]
+             [--uid 20001] [--jobs N] [--timeout 120] [--fresh-seed S]
 
 - Each case runs at the same fixed path (/work/<id>): first the gold (as root, from a directory
-  only root can read), then the candidate (as --uid, with a clean environment). cgx writes input
-  paths into some outputs, so the path must be the same for both.
+  only root can read), then the candidate (with a clean environment, as a user of its own: cases
+  run in parallel, each with one of --jobs users from --uid on, and every process of that user is
+  ended after each run). cgx writes input paths into some outputs, so the path must be the same
+  for both.
 - A case passes when the candidate's exit codes (of every program run in the case) equal the
   gold's, every graded output (listed in graded.jsonl, chosen by the dataset's stability filter;
-  files, and the standard output and error of each run) matches by compare.py, and the candidate
-  writes no file the gold does not write (status, convergence and solver logs, restart and .eig
-  files excepted).
+  files, and the standard output and error of each ccx run) matches by compare.py, and the
+  candidate writes nothing the gold does not write, at any depth of the work folder: no other file
+  or folder, and no staged input rewritten (status, convergence and solver logs, restart and .eig
+  files excepted). No program run may write more than 1 GiB of files.
+- A file one run hands to the next (restart, eigenmode, view-factor and sensitivity files) must be
+  written, non-empty; the next run then starts in a folder holding only its own inputs and the
+  handed-over files (the earlier run's other files are put back after it).
 - With --fresh-seed, it also generates new decks (gen_cases.py with that seed), runs the gold on
-  them twice and grades the outputs whose two gold runs agree: family "fresh".
+  them twice and grades the outputs whose two gold runs agree: family "fresh". Rows marked "live"
+  in graded.jsonl are graded the same way, but must be reproducible and grade every "require"d
+  output (else a grader error).
 Writes <out_dir>/results.jsonl (per case: family, pass, first difference) and summary.json
 (per family: passed, total, share).
 """
-import argparse, json, os, shutil, signal, stat, subprocess, sys, time
+import argparse, json, os, queue, shutil, signal, stat, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -27,8 +35,9 @@ from compare import FrdError, compare, gradable_binary, is_stream, output_kind  
 from normalize import masked  # noqa: E402
 
 MAX_FILE = 256 * 2**20   # no run may write a larger file (also protects the verifier's disk); files are read whole
-MAX_TOTAL = 1024 * 2**20   # all files one case writes, together (instruction); more is not read: the case fails
+MAX_TOTAL = 1024 * 2**20   # all files one program run writes, together (instruction); more: the case fails
 TOO_MUCH = "\0too much output"   # marker key in a case's outputs (never a file name)
+MAX_JOBS = 64   # concurrent cases, each run as its own user (--uid .. --uid + jobs - 1)
 
 
 def _limits():
@@ -36,34 +45,61 @@ def _limits():
     resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_FILE, MAX_FILE))
 
 
-def read_outputs(work: Path, before: set) -> dict:
-    """Regular files the run created (no links followed), whole (RLIMIT_FSIZE bounds each one);
-    when they hold more than MAX_TOTAL together, none is read and the TOO_MUCH marker is returned."""
+MAX_ENTRIES = 100_000   # files and folders one case may leave; more is not inventoried: the case fails
+
+
+def snapshot(work: Path):
+    """Every entry under the work folder, links not followed: relative path -> (kind, size,
+    modification time, inode), kind d (folder), f (regular file) or o (link or other). None when
+    there are more than MAX_ENTRIES."""
     out = {}
-    total = 0
-    for name in set(os.listdir(work)) - before:
+    for dirpath, dirs, files in os.walk(work, followlinks=False):
+        for n in dirs + files:
+            p = os.path.join(dirpath, n)
+            try:
+                st = os.lstat(p)
+            except OSError:
+                continue
+            kind = "d" if stat.S_ISDIR(st.st_mode) else "f" if stat.S_ISREG(st.st_mode) else "o"
+            out[os.path.relpath(p, work)] = (kind, st.st_size, st.st_mtime_ns, st.st_ino)
+            if len(out) > MAX_ENTRIES:
+                return None
+    return out
+
+
+def changes(before: dict, after: dict) -> dict:
+    """Entries a run created or changed: new folders, and files (or links) that are new or whose
+    size, time or inode changed (a staged input rewritten counts as written)."""
+    return {k: v for k, v in after.items() if (k not in before if v[0] == "d" else before.get(k) != v)}
+
+
+def read_outputs(work: Path, base: dict, runs: int) -> dict:
+    """What the case's runs wrote, at any depth (folders as "<path>/", links and other entries as
+    empty values): files graded by name are read whole (RLIMIT_FSIZE bounds each one), the solver
+    logs only noted. More than MAX_TOTAL per run to read: the TOO_MUCH marker instead."""
+    snap = snapshot(work)
+    if snap is None:
+        return {TOO_MUCH: f"more than {MAX_ENTRIES} files and folders".encode()}
+    ch = changes(base, snap)
+    want = [k for k, v in ch.items() if v[0] == "f" and gradable(k)]
+    total = sum(ch[k][1] for k in want)
+    if total > MAX_TOTAL * max(1, runs):
+        return {TOO_MUCH: f"{total} bytes".encode()}
+    out = {}
+    for k in sorted(ch):
+        if ch[k][0] == "d":
+            out[k + "/"] = b""
+            continue
+        out[k] = b""
+        if k not in want:
+            continue
         try:
-            st = os.lstat(work / name)
+            fd = os.open(work / k, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         except OSError:
-            continue
-        if stat.S_ISREG(st.st_mode):
-            total += st.st_size
-    if total > MAX_TOTAL:
-        return {TOO_MUCH: str(total).encode()}
-    for name in sorted(set(os.listdir(work)) - before):
-        p = work / name
-        st = os.lstat(p)
-        if not stat.S_ISREG(st.st_mode):
-            continue
-        try:
-            fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        except OSError:
-            continue
-        if not stat.S_ISREG(os.fstat(fd).st_mode):   # replaced since lstat
-            os.close(fd)
             continue
         with os.fdopen(fd, "rb") as f:
-            out[name] = f.read()
+            if stat.S_ISREG(os.fstat(f.fileno()).st_mode):   # not replaced since the inventory
+                out[k] = f.read(MAX_FILE + 1)
     return out
 
 
@@ -71,15 +107,17 @@ def safe_copy(work: Path, src: str, dst: str, uid):
     """Copy one file inside a work folder the candidate owns, as root, without following links:
     the source is opened with O_NOFOLLOW, the target is unlinked and created with O_EXCL."""
     if "/" in src or "/" in dst:
-        return
+        return False
     try:   # non-blocking: a named pipe planted under the name must not stall the grader
         fi = os.open(work / src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
-        return
+        return False
     with os.fdopen(fi, "rb") as f:
         if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-            return
+            return False
         data = f.read(MAX_FILE + 1)
+    if not data:
+        return False
     try:
         os.unlink(work / dst)            # does not follow a link
     except FileNotFoundError:
@@ -87,11 +125,43 @@ def safe_copy(work: Path, src: str, dst: str, uid):
     try:
         fo = os.open(work / dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
     except OSError:
-        return                           # something was planted again: the step just does not happen
+        return False                     # something was planted again: the step does not happen
     with os.fdopen(fo, "wb") as f:
         f.write(data)
         if uid is not None:
             os.fchown(f.fileno(), uid, uid)
+    return True
+
+
+def stash(work: Path, keep: set, store: Path) -> list:
+    """Move every top-level entry of the work folder except `keep` into `store` (root only), so the
+    next run starts in a folder holding only its own inputs and the handed-over files."""
+    moved = []
+    for n in sorted(os.listdir(work)):
+        if n not in keep:
+            os.rename(work / n, store / n)
+            moved.append(n)
+    return moved
+
+
+def unstash(work: Path, moved: list, store: Path):
+    """Put the stashed entries back (what the later run wrote under the same name wins)."""
+    for n in moved:
+        if os.path.lexists(work / n):
+            p = store / n
+            shutil.rmtree(p) if p.is_dir() and not p.is_symlink() else p.unlink()
+        else:
+            os.rename(store / n, work / n)
+
+
+HANDOFF = "\0handoff missing"   # marker key: a later run's input that the earlier run did not write
+PER_RUN = "\0run wrote too much"   # marker key: one program run wrote more than MAX_TOTAL
+
+
+def kill_uid(uid):
+    """End every process of this user (each concurrent case has its own)."""
+    if uid is not None:
+        subprocess.run(["pkill", "-KILL", "-u", str(uid)], capture_output=True)
 
 
 def run_case(case, bundle: Path, bindir: Path, uid, timeout, workroot: Path):
@@ -100,10 +170,14 @@ def run_case(case, bundle: Path, bindir: Path, uid, timeout, workroot: Path):
     shutil.rmtree(work, ignore_errors=True)
     work.parent.mkdir(parents=True, exist_ok=True)
     work.mkdir(mode=0o700)   # private from the start; the candidate's run is given it below
+    staged = []
     for f in case.get("inputs", [f"{case['id']}.inp"]):
         shutil.copy(src / f, work / Path(f).name)
+        staged.append(Path(f).name)
     home = work.parent / (case["id"] + ".home")
-    shutil.rmtree(home, ignore_errors=True); home.mkdir(mode=0o700)
+    store = work.parent / (case["id"] + ".stash")   # root only: earlier runs' files while a later run works
+    for d in (home, store):
+        shutil.rmtree(d, ignore_errors=True); d.mkdir(mode=0o700)
     if uid is not None:
         for p in (work, home):
             os.chown(p, uid, uid)
@@ -111,17 +185,26 @@ def run_case(case, bundle: Path, bindir: Path, uid, timeout, workroot: Path):
             os.chown(p, uid, uid)
     else:  # the gold's run: nobody else may look while it writes (cases run in parallel)
         os.chmod(work, 0o700); os.chmod(home, 0o700)
-    before = set(os.listdir(work))
+    base = snapshot(work)
     env = {"PATH": f"{bindir}:/usr/bin:/bin", "HOME": str(home), "TMPDIR": str(home), "OMP_NUM_THREADS": "1",
            "LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"}
     rc, out, err = 0, b"", b""
     runs = {}   # earlier program runs: step index -> (rc, stdout, stderr)
     steps = case.get("steps", [{"job": case["id"]}])
     last = max(k for k, s in enumerate(steps) if "copy" not in s)
+    handed, missing, too_much, nruns = [], None, None, 0
     for k, st in enumerate(steps):
         if "copy" in st:
-            safe_copy(work, st["copy"][0], st["copy"][1], uid)
+            # a file one run writes and a later run reads (restart, eigenmodes, view factors,
+            # sensitivities): it must exist and be non-empty, in the program's own format
+            if not safe_copy(work, st["copy"][0], st["copy"][1], uid) and missing is None:
+                missing = st["copy"][0]
+            handed.append(st["copy"][1])
             continue
+        moved = []
+        if handed:   # the later run starts with only its own inputs and the handed-over files
+            done = {f"{s_['job']}.inp" for s_ in steps[:k] if "job" in s_}
+            moved = stash(work, set(handed) | (set(staged) - done), store)
         if "cgx" in st:
             argv = [str(bindir / "cgx"), "-bg", st["cgx"]]
         elif "ccx" in st:  # ccx with its own arguments (command-line forms: no -i, -v, none)
@@ -129,6 +212,7 @@ def run_case(case, bundle: Path, bindir: Path, uid, timeout, workroot: Path):
         else:
             argv = [str(bindir / "ccx"), "-i", st["job"]]
         kw = {"user": uid, "group": uid, "extra_groups": []} if uid is not None else {}
+        before = snapshot(work)
         # own process group, killed as a whole after the step (other cases run in parallel). Output
         # goes to files (size-limited by RLIMIT_FSIZE), never into the grader's memory unbounded.
         logs = [home.parent / (case["id"] + s) for s in (".stdout", ".stderr")]
@@ -156,6 +240,16 @@ def run_case(case, bundle: Path, bindir: Path, uid, timeout, workroot: Path):
                         pass
                     if p.poll() is None:
                         p.wait()
+            kill_uid(uid)   # nothing of this run outlives it (the user is this case's alone)
+        nruns += 1
+        after = snapshot(work)
+        if before is None or after is None:
+            too_much = too_much or f"more than {MAX_ENTRIES} files and folders"
+        else:   # each program run may write at most MAX_TOTAL (instruction)
+            wrote = sum(v[1] for v in changes(before, after).values() if v[0] == "f")
+            if wrote > MAX_TOTAL:
+                too_much = too_much or f"{wrote} bytes of files in one run"
+        unstash(work, moved, store)
         out, err = (open(l, "rb").read(MAX_FILE + 1) for l in logs)
         for l in logs:
             l.unlink()
@@ -163,11 +257,14 @@ def run_case(case, bundle: Path, bindir: Path, uid, timeout, workroot: Path):
             err = spawn_error
         if k != last:
             runs[k] = (rc, out, err)
-    files = read_outputs(work, before)
+    files = {PER_RUN: too_much.encode()} if too_much else read_outputs(work, base or {}, nruns)
+    if missing is not None:
+        files[HANDOFF] = missing.encode()
     for k, (r, o, e) in runs.items():
         files[f"stdout@{k}"], files[f"stderr@{k}"], files[f"rc@{k}"] = o, e, str(r).encode()
     files["stdout"], files["stderr"] = out, err
-    shutil.rmtree(work, ignore_errors=True); shutil.rmtree(home, ignore_errors=True)
+    for d in (work, home, store):
+        shutil.rmtree(d, ignore_errors=True)
     return rc, files
 
 
@@ -189,33 +286,49 @@ def optional(name: str) -> bool:
     return name in NOT_GRADED_NAMES or name.endswith(OPTIONAL_SUFFIXES)
 
 
-def no_messages(name: str, data: bytes, case) -> bool:
-    """ccx's stdout of a run without message blocks (not graded: an empty one would match)."""
-    return (name.split("@")[0] == "stdout" and output_kind(name, case) == "ccx-stdout"
-            and compare(name, data, b"", "ccx-stdout")[0])
+def markers(files: dict):
+    """The run's failure, if one: a handed-over file not written, or too much written."""
+    if HANDOFF in files:
+        return f"{files[HANDOFF].decode()} not written (the next run reads it)"
+    if PER_RUN in files:
+        return f"wrote {files[PER_RUN].decode()} (limit {MAX_TOTAL} per run)"
+    if TOO_MUCH in files:
+        return f"wrote {files[TOO_MUCH].decode()} of files (limit {MAX_TOTAL} per run)"
+    return None
 
 
 def grade_case(case, a, lock):
     """-> result dict; None for a fresh case the gold does not reproduce (not graded); a result with
     "gold_error" when the live gold run disagrees with the recording (a grader failure)."""
+    uid = a.uids.get()   # this case's own user: no other case's process can touch its files
+    try:
+        return _grade_case(case, a, uid)
+    finally:
+        kill_uid(uid)
+        a.uids.put(uid)
+
+
+def _grade_case(case, a, uid):
+    fixed = case.get("family") == "cli" or case.get("live")   # graded live, but must be gradable
+    def gold_error(msg):
+        return {"id": case["id"], "family": case.get("family"), "pass": None, "gold_error": msg}
     # the gold and the candidate share /work/<id>; one at a time per case
     rg, fg = run_case(case, a.bundle, a.gold_bin, None, a.timeout, a.workroot)
+    if markers(fg):
+        return gold_error(f"the gold: {markers(fg)}")
     graded = case.get("graded")
-    if graded is None:  # fresh decks: the gold run twice decides what is graded
+    if graded is None:  # fresh and live decks: the gold run twice decides what is graded
         rg2, fg2 = run_case(case, a.bundle, a.gold_bin, None, a.timeout, a.workroot)
-        if rg2 != rg or rg in (124,) or rg < 0:
-            if case.get("family") == "cli":   # a fixed command-line case: the gold must reproduce it
-                return {"id": case["id"], "family": "cli", "pass": None,
-                        "gold_error": f"gold exits {rg} then {rg2}"}
-            return None
+        if rg2 != rg or rg in (124,) or rg < 0 or markers(fg2):
+            return gold_error(f"gold exits {rg} then {rg2}") if fixed else None
         graded = [n for n, b in fg.items() if gradable(n) and n in fg2 and (b.strip() or is_stream(n))
                   and (b"\0" not in b[:65536] or gradable_binary(n, b))
-                  and compare(n, b, fg2[n], output_kind(n, case))[0] and not no_messages(n, b, case)]
+                  and compare(n, b, fg2[n], output_kind(n, case))[0]]
         if not [n for n in graded if not (n.split("@")[0] == "stderr" or n.startswith("rc@"))]:
-            if case.get("family") == "cli":
-                return {"id": case["id"], "family": "cli", "pass": None,
-                        "gold_error": "no stable output to grade"}
-            return None
+            return gold_error("no stable output to grade") if fixed else None
+        unstable = [n for n in case.get("require", []) if n not in graded]
+        if unstable:
+            return gold_error(f"{unstable[0]} not stable over two gold runs")
     else:  # recorded case: the live gold must reproduce the recording, or the grader is broken
         graded = [n for n in graded if gradable(n)]
         missing = [n for n in graded if n not in fg]
@@ -223,18 +336,17 @@ def grade_case(case, a, lock):
             # a slow machine or a stall: run the gold once more with five times the time limit
             rg, fg = run_case(case, a.bundle, a.gold_bin, None, a.timeout * 5, a.workroot)
             missing = [n for n in graded if n not in fg]
+        if markers(fg):
+            return gold_error(f"the gold: {markers(fg)}")
         if rg != case.get("rc", rg) or missing:
-            return {"id": case["id"], "family": case.get("family"), "pass": None,
-                    "gold_error": f"gold exit {rg} (recorded {case.get('rc')}), missing {missing[:3]}"}
+            return gold_error(f"gold exit {rg} (recorded {case.get('rc')}), missing {missing[:3]}")
         # an output the gold leaves empty (a file opened and never written) is not graded
         graded = [n for n in graded if is_stream(n) or fg[n].strip()] or graded
-    if TOO_MUCH in fg:
-        return {"id": case["id"], "family": case.get("family"), "pass": None,
-                "gold_error": f"the gold wrote {fg[TOO_MUCH].decode()} bytes"}
-    rc, fc = run_case(case, a.bundle, a.cand_bin, a.uid, a.timeout, a.workroot)
+    rc, fc = run_case(case, a.bundle, a.cand_bin, uid, a.timeout, a.workroot)
     res = {"id": case["id"], "family": case.get("family"), "pass": True, "detail": "ok"}
-    if TOO_MUCH in fc:
-        res.update({"pass": False, "detail": f"wrote {fc[TOO_MUCH].decode()} bytes of files (limit {MAX_TOTAL})"})
+    bad = markers(fc)
+    if bad:
+        res.update({"pass": False, "detail": bad})
         return res
     if rc != rg:
         res.update({"pass": False, "detail": f"exit code {rc}, gold {rg}"})
@@ -251,8 +363,7 @@ def grade_case(case, a, lock):
         try:
             ok, msg = compare(name, fg[name], fc[name], output_kind(name, case))
         except FrdError as e:
-            return {"id": case["id"], "family": case.get("family"), "pass": None,
-                    "gold_error": f"the gold's {name} does not decode: {e}"}
+            return gold_error(f"the gold's {name} does not decode: {e}")
         if not ok:
             res.update({"pass": False, "detail": f"{name}: {msg}"})
             return res
@@ -275,10 +386,15 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("graded", type=Path); ap.add_argument("bundle", type=Path); ap.add_argument("out", type=Path)
     ap.add_argument("--cand-bin", type=Path, required=True); ap.add_argument("--gold-bin", type=Path, default=Path("/opt/gold/bin"))
-    ap.add_argument("--uid", type=int, default=10001); ap.add_argument("--jobs", type=int, default=os.cpu_count())
+    ap.add_argument("--uid", type=int, default=20001, help="first of --jobs users, one per concurrent case")
+    ap.add_argument("--jobs", type=int, default=os.cpu_count())
     ap.add_argument("--timeout", type=int, default=120); ap.add_argument("--workroot", type=Path, default=Path("/work"))
     ap.add_argument("--fresh-seed", type=int); ap.add_argument("--limit", type=int)
     a = ap.parse_args()
+    a.jobs = max(1, min(a.jobs, MAX_JOBS))
+    a.uids = queue.Queue()
+    for k in range(a.jobs):
+        a.uids.put(a.uid + k)
     for d in (a.out, a.workroot):   # created fresh by root: nothing left in them by anyone else
         if d.is_symlink() or d.is_file():
             d.unlink()
@@ -295,7 +411,7 @@ def main():
     cases += [json.loads(l) for l in cli.read_text().splitlines() if l.strip()]
     if a.limit:
         cases = cases[:a.limit]
-    recorded = [c for c in cases if c.get("graded") is not None or c.get("family") == "cli"]
+    recorded = [c for c in cases if c.get("graded") is not None or c.get("family") == "cli" or c.get("live")]
     expected_families = sorted({c.get("family") for c in recorded} | {"cli"} | ({"fresh"} if a.fresh_seed is not None else set()))
     t0 = time.time()
     results = []
