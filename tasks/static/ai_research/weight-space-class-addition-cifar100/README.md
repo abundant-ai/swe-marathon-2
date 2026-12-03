@@ -342,3 +342,24 @@ in their agent phase. All of this is c100-v2; the aligned c100-v3 anchor runs ar
 - Closest published numbers found (500 images per new class, 50 base classes plus five steps of ten, ResNet-18;
   EFC++ paper, arXiv 2503.10439, Table 1): EFC++ 62.2, EFC 60.9, FeTrIL 56.8, R-DFCIL 52.2, ABD 44.9, LwF 20.7
   final accuracy. No paper reports 50 to 100 in one step with 100 images per class, so these are not a target.
+
+### 2026-12-03 15:53 UTC (c100-v4 finished; first c100-v5 agent results)
+
+- c100-v4 (training-free editor, anchors 0.4114 and 0.7551): Gemini 4 Neon trial 41 reward 0.582 (final
+  accuracy 0.6116, at most 31 s per increment; it packs 4-bit activations of block 6 into the state and writes
+  its own gradient for the last block), DeepSeek trial 42 reward 0.439, GPT-6.2 Sol trial 40 reward 0.578,
+  oracle 0.335.
+- c100-v5, finished so far (accuracy, old classes, new classes, reward):
+
+  | Trial | Agent | Accuracy | Old | New | Reward |
+  |---|---|---|---|---|---|
+  | 48 | GPT-6.2 Sol | 0.6199 | 0.6214 | 0.6184 | 0.634 |
+  | 49 | GPT-6.2 Sol | 0.5958 | 0.5332 | 0.6584 | 0.568 |
+  | 50 | GPT-6.2 Sol | 0.5941 | 0.6436 | 0.5446 | 0.563 |
+  | 55 | DeepSeek v4.1 Flash | 0.4904 | 0.4392 | 0.5416 | 0.277 |
+
+  Trial 56 (DeepSeek) failed without a reward; trials 51 to 54 are running. Trial 48 reports training on the
+  5,000 images with distillation from the starting weights, synthetic replay and checkpoint averaging, the
+  same family as the lab below, so an in-budget reference has to beat about 0.62 accuracy to be useful.
+- Still running: the in-budget oracle lab (`c100v5-oracle-d2aca591`), `pmnist-al-200-69dd5eaa`,
+  `ant-off-b-37574856`, c100-v2 trials 31 and 32.
