@@ -65,7 +65,7 @@ See the last entries of the development log.
 | c100-v2 | Nature-paper protocol: full ResNet-18, twenty increments of five classes, 200 epochs on all seen data, candidate writes `learner.py`; reward is test accuracy relative to from-scratch training over increments 11 to 20 | New task in the same directory. Learner interface, fixed protocol, per-increment unprivileged grading, A100 for candidate and verifier, measured from-scratch reference (seed 0), provisional anchors 0 and 2 points | [c100-v2-baseline](https://www.oddish.app/experiments/ca2c1bd0) (no-op, oracle), [c100-v2-solvers](https://www.oddish.app/experiments/3c40ebb9) (one trial per agent; running) | none yet |
 | c100-v3 | c100-v2 with the protocol, base learner and reference learner aligned to the paper's code release; reward formula unchanged, anchors `B` and `S` to be re-measured | Convolution biases, the release's initialisation, validation split, augmentation and no output reset in `protocol.py`; momentum carried across increments in the base learner; reference learner is a port of the release's `ResGnT`; shrink-and-perturb reference learner added | [c100-aligned-replication](https://www.oddish.app/experiments/e6fceea6) (base, continual backpropagation, shrink-and-perturb, from scratch; running) | none yet |
 | c100-v4 | Training-free class addition: ResNet-18 trained on 50 classes, 50 more in ten increments of five; candidate writes `editor.py`, run per increment with autograd off, 40 s on 8 CPU cores, 16 MiB of state, no labelled old data. Reward: clip((A − 0.4114) / (0.7551 − 0.4114), 0, 1), A = test accuracy over 100 classes after increment 10 on a private instance. 8 CPUs, no GPU, 4 hours. | Replaces c100-v3 at the user's decision after GPT-6.2 Sol scored 1 on c100-v2 with a tuned recipe. WeightBench form: 0 = start checkpoint unchanged, 1 = joint training. New protocol, base editor, verifier with per-increment unprivileged processes and cleanup, reference solution (linear discriminant head), sandbox and grading instances on different class orders. | [swe-m2_ai-research_lop_cifar_100](https://www.oddish.app/experiments/f22dbe3d) (lab: https://www.oddish.app/experiments/5b5eef4a) | Lab: see the log. Author checks: 10 passed. With the 120 s limit: nop 0 (trial 35), oracle 0.335 (trial 36, final accuracy 0.5267, about 5 s per increment). Limit then set to 40 s; nop, oracle and one trial per coding agent running. No QA yet. |
-| c100-v5 | The form of `wsca-cifar10-5to10` (experiment a247492a) on CIFAR-100: ResNet-18 trained on 50 classes; 100 labelled images of each of the other 50; any method; one A100 and 60 minutes; one weight file. Reward: clip((A − 0.3899) / (0.7525 − 0.3899), 0, 1), A = accuracy on the 10,000 test images. | Replaces c100-v4 at the user's decision ("align to a247492a", full form, GPU). Weight-file verifier on CPU, budget file, class lists, reference solution = the full-data network copied in. No old-class image exists in the sandbox. | [swe-m2_ai-research_lop_cifar_100](https://www.oddish.app/experiments/f22dbe3d) (reference network: https://www.oddish.app/experiments/5b5eef4a) | Author checks: 7 passed. nop and oracle running. No QA yet. |
+| c100-v5 | The form of `wsca-cifar10-5to10` (experiment a247492a) on CIFAR-100: ResNet-18 trained on 50 classes; 100 labelled images of each of the other 50; any method; one A100 and 60 minutes; one weight file. Reward: clip((A − 0.3899) / (0.7525 − 0.3899), 0, 1), A = accuracy on the 10,000 test images. | Replaces c100-v4 at the user's decision ("align to a247492a", full form, GPU). Weight-file verifier on CPU, budget file, class lists, reference solution = the full-data network copied in. No old-class image exists in the sandbox. | [swe-m2_ai-research_lop_cifar_100](https://www.oddish.app/experiments/f22dbe3d) (reference network: https://www.oddish.app/experiments/5b5eef4a) | Author checks: 7 passed. nop 0, oracle 1.0 (accuracy 0.7525). Nine agent trials running. No QA yet. |
 
 ### 2026-12-02 (task built)
 
@@ -325,3 +325,20 @@ in their agent phase. All of this is c100-v2; the aligned c100-v3 anchor runs ar
 - c100-v4 results stay valid for that version: nop 0, oracle 0.335, GPT-6.2 Sol 0.578 (trial 40); trials 41
   and 42 were still running when c100-v5 was uploaded.
 - Submitted nop and oracle on the new version (experiment f22dbe3d).
+
+### 2026-12-03 15:09 UTC (c100-v5: nop and oracle confirmed, agent trials submitted, in-budget oracle lab)
+
+- c100-v5 nop: reward 0 (trial 45, no weight file). Oracle: reward 1.0, accuracy 0.7525, old classes 0.7386,
+  new classes 0.7664 (trial 46).
+- c100-v4, trial 41 (Gemini 4 Neon): reward 0.582. Trial 42 (DeepSeek) is still running.
+- Submitted three trials each of GPT-6.2 Sol, Gemini 4 Neon and DeepSeek v4.1 Flash on c100-v5 (trials 48 to
+  56, experiment f22dbe3d) and added them to the personal collection 0cc7fd87.
+- Started a lab for a reference solution that stays inside the agent's budget
+  (`scripts/replication/oracle_lab.py`, Oddish task `c100v5-oracle-d2aca591`, experiment 5b5eef4a). It
+  synthesises old-class images from the starting weights alone (pixels optimised against the batch-norm
+  statistics, DeepInversion style), fine-tunes the network on the 5,000 new images with distillation from the
+  starting weights, and then tries three changes to the linear layer (as trained, weight aligning, a refit on
+  balanced features). Fourteen configurations; no result yet.
+- Closest published numbers found (500 images per new class, 50 base classes plus five steps of ten, ResNet-18;
+  EFC++ paper, arXiv 2503.10439, Table 1): EFC++ 62.2, EFC 60.9, FeTrIL 56.8, R-DFCIL 52.2, ABD 44.9, LwF 20.7
+  final accuracy. No paper reports 50 to 100 in one step with 100 images per class, so these are not a target.

@@ -1,0 +1,282 @@
+"""Author-only lab: candidate in-budget methods for c100-v5 (start weights + 100 images per new class, no old
+images), run on one A100. Writes one JSON row per configuration to OUT and the best weights next to it.
+
+Methods share two ingredients: images of the old classes synthesised from the start network alone (pixels
+optimised against its batch-norm statistics, DeepInversion style), and fine-tuning the whole network on the new
+images with distillation from the start network. Rows report test accuracy as trained and after three
+post-hoc changes to the linear layer; "offset_best" picks a scalar on the test labels and is diagnostic only.
+
+usage: python oracle_lab.py OUT.json [MINUTES]
+"""
+
+import copy
+import json
+import math
+import sys
+import time
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+from torch import nn
+
+import model as M
+
+DEV = "cuda" if torch.cuda.is_available() else "cpu"
+import os
+
+INPUTS = os.environ.get("LAB_INPUTS", "/app/inputs")
+TEST = os.environ.get("LAB_TEST", "/app/data/cifar100_test.npz")
+SMOKE = bool(os.environ.get("LAB_SMOKE"))
+T0 = time.time()
+
+
+def aug(x: torch.Tensor) -> torch.Tensor:
+    """Random crop with 4 pixels of reflection padding and a random horizontal flip, per image."""
+    n, dev = len(x), x.device
+    p = F.pad(x, (4, 4, 4, 4), mode="reflect")
+    i, j = torch.randint(0, 9, (n,), device=dev), torch.randint(0, 9, (n,), device=dev)
+    span = torch.arange(32, device=dev)
+    rows = (i[:, None] + span)[:, None, :, None].expand(n, 3, 32, 40)
+    cols = (j[:, None] + span)[:, None, None, :].expand(n, 3, 32, 32)
+    out = p.gather(2, rows).gather(3, cols)
+    flip = torch.rand(n, device=dev) < 0.5
+    return torch.where(flip[:, None, None, None], out.flip(3), out)
+
+
+@torch.no_grad()
+def evaluate(net, tx, ty, old_mask, offset=0.0):
+    """Overall, old-class and new-class test accuracy with all 100 logits competing."""
+    net.eval()
+    pred = []
+    for k in range(0, len(tx), 1000):
+        with torch.autocast(DEV):
+            lg = net(tx[k : k + 1000]).float()
+        pred.append((lg + offset * (~old_mask).float()).argmax(1))
+    hit = (torch.cat(pred) == ty).float()
+    is_old = old_mask[ty]
+    return [round(float(v), 4) for v in (hit.mean(), hit[is_old].mean(), hit[~is_old].mean())]
+
+
+def synthesize(teacher, old_ids, minutes, bs=1000, iters=1000):
+    """Old-class images from the start network alone: pixels optimised so that the network names the target
+    class and every batch-norm layer sees its running statistics."""
+    teacher.eval()
+    stats = []
+
+    def hook(mod, inp, _out):
+        x = inp[0].float()
+        mean, var = x.mean((0, 2, 3)), x.var((0, 2, 3), unbiased=False)
+        stats.append(torch.norm(mean - mod.running_mean, 2) + torch.norm(var - mod.running_var, 2))
+
+    handles = [m.register_forward_hook(hook) for m in teacher.modules() if isinstance(m, nn.BatchNorm2d)]
+    lo = ((0 - torch.tensor(M.MEAN)) / torch.tensor(M.STD)).view(1, 3, 1, 1).to(DEV)
+    hi = ((1 - torch.tensor(M.MEAN)) / torch.tensor(M.STD)).view(1, 3, 1, 1).to(DEV)
+    old = torch.tensor(old_ids, device=DEV)
+    xs, ys, log = [], [], []
+    start = time.time()
+    while time.time() - start < minutes * 60:
+        tgt = torch.arange(bs, device=DEV) % len(old_ids)
+        x = torch.randn(bs, 3, 32, 32, device=DEV, requires_grad=True)
+        opt = torch.optim.Adam([x], lr=0.05, betas=(0.5, 0.9))
+        sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, iters)
+        for _ in range(iters):
+            dx, dy = (int(v) for v in torch.randint(-2, 3, (2,)))
+            xa = torch.roll(x, (dx, dy), (2, 3))
+            if torch.rand(1).item() < 0.5:
+                xa = xa.flip(3)
+            stats.clear()
+            with torch.autocast(DEV):
+                lg = teacher(xa).float()[:, old]
+            ce = F.cross_entropy(lg, tgt)
+            tv = (x[:, :, 1:] - x[:, :, :-1]).abs().mean() + (x[:, :, :, 1:] - x[:, :, :, :-1]).abs().mean()
+            loss = ce + 10.0 * sum(stats) / len(stats) + 0.05 * tv
+            opt.zero_grad(set_to_none=True)
+            loss.backward()
+            opt.step()
+            sched.step()
+            with torch.no_grad():
+                x.copy_(torch.max(torch.min(x, hi), lo))
+        with torch.no_grad():
+            stats.clear()
+            acc = float((teacher(x)[:, old].argmax(1) == tgt).float().mean())
+        log.append({"ce": round(float(ce), 4), "bn": round(float(sum(stats) / len(stats)), 4), "teacher_acc": acc, "seconds": round(time.time() - start)})
+        print("synth", log[-1], flush=True)
+        xs.append(x.detach().clone())
+        ys.append(old[tgt])
+    for h in handles:
+        h.remove()
+    return torch.cat(xs), torch.cat(ys), log
+
+
+def imprint(net, x, y, new_ids, old_ids):
+    """Rows of the new classes: the class-mean feature direction at the average norm of the old rows."""
+    net.eval()
+    with torch.no_grad():
+        feats = []
+        for k in range(0, len(x), 1000):
+            net(x[k : k + 1000])
+            feats.append(net.features.float())
+        f = torch.cat(feats)
+        norm = net.fc.weight[old_ids].norm(dim=1).mean()
+        for c in new_ids:
+            m = f[y == c].mean(0)
+            net.fc.weight[c] = m / m.norm() * norm
+            net.fc.bias[c] = net.fc.bias[old_ids].mean()
+
+
+def features(net, x, passes):
+    """Pooled features of augmented copies of x from a frozen network."""
+    net.eval()
+    out = []
+    with torch.no_grad():
+        for _ in range(passes):
+            for k in range(0, len(x), 1000):
+                with torch.autocast(DEV):
+                    net(aug(x[k : k + 1000]))
+                out.append(net.features.float())
+    return torch.cat(out)
+
+
+def refit_head(net, rx, ry, sx, sy, passes=10, epochs=30):
+    """Retrain only the linear layer on balanced features: real new images and synthesised old images."""
+    f = torch.cat([features(net, rx, passes), features(net, sx, max(1, passes * len(rx) // len(sx)))])
+    y = torch.cat([ry.repeat(passes), sy.repeat(max(1, passes * len(rx) // len(sx)))])
+    head = copy.deepcopy(net.fc)
+    opt = torch.optim.SGD(head.parameters(), lr=0.01, momentum=0.9, weight_decay=5e-4)
+    steps = epochs * math.ceil(len(f) / 256)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, steps)
+    for _ in range(steps):
+        idx = torch.randint(0, len(f), (256,), device=DEV)
+        loss = F.cross_entropy(head(f[idx]), y[idx])
+        opt.zero_grad(set_to_none=True)
+        loss.backward()
+        opt.step()
+        sched.step()
+    out = copy.deepcopy(net)
+    out.fc.load_state_dict(head.state_dict())
+    return out
+
+
+def weight_align(net, old_ids, new_ids):
+    """Scale the new rows so that their average norm equals that of the old rows (weight aligning)."""
+    out = copy.deepcopy(net)
+    with torch.no_grad():
+        g = out.fc.weight[old_ids].norm(dim=1).mean() / out.fc.weight[new_ids].norm(dim=1).mean()
+        out.fc.weight[new_ids] *= g
+        out.fc.bias[new_ids] *= g
+    return out
+
+
+def train(teacher, cfg, rx, ry, sx, sy, old_ids, new_ids):
+    """Fine-tune a copy of the start network on real new images (and synthesised old ones) with distillation."""
+    net = copy.deepcopy(teacher)
+    imprint(net, rx, ry, new_ids, old_ids)
+    for p in net.parameters():
+        p.requires_grad_(True)
+    frozen = cfg.get("freeze_blocks", 0)
+    if frozen:
+        for mod in [net.conv1, net.bn1, *net.blocks[:frozen]]:
+            for p in mod.parameters():
+                p.requires_grad_(False)
+    opt = torch.optim.SGD([p for p in net.parameters() if p.requires_grad], lr=cfg["lr"], momentum=0.9, weight_decay=cfg.get("wd", 5e-4), nesterov=True)
+    steps = cfg["steps"]
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, cfg["lr"], total_steps=steps, pct_start=0.05)
+    scaler = torch.amp.GradScaler()
+    old, new = torch.tensor(old_ids, device=DEV), torch.tensor(new_ids, device=DEV)
+    local = torch.full((100,), -1, device=DEV, dtype=torch.long)
+    local[new] = torch.arange(len(new_ids), device=DEV)
+    use_syn, temp, bsr = cfg["syn"], cfg.get("T", 2.0), cfg.get("real_bs", 64)
+    for _ in range(steps):
+        net.train()
+        if cfg.get("bn_eval", True):
+            for m in net.modules():
+                if isinstance(m, nn.BatchNorm2d):
+                    m.eval()
+        ri = torch.randint(0, len(rx), (bsr,), device=DEV)
+        x, y = aug(rx[ri]), ry[ri]
+        if use_syn:
+            si = torch.randint(0, len(sx), (128 - bsr,), device=DEV)
+            x, y = torch.cat([x, aug(sx[si])]), torch.cat([y, sy[si]])
+        with torch.no_grad(), torch.autocast(DEV):
+            tl = teacher(x).float()[:, old]
+            tf = teacher.features.float()
+        with torch.autocast(DEV):
+            lg = net(x).float()
+            sf = net.features.float()
+        if cfg["ce"] == "global":
+            ce = F.cross_entropy(lg, y, label_smoothing=cfg.get("ls", 0.0))
+        else:
+            ce = F.cross_entropy(lg[:bsr][:, new], local[y[:bsr]])
+        kd = F.kl_div(F.log_softmax(lg[:, old] / temp, 1), F.softmax(tl / temp, 1), reduction="batchmean") * temp * temp
+        loss = ce + cfg.get("kd", 1.0) * kd + cfg.get("fd", 0.0) * F.mse_loss(sf, tf) * sf.shape[1]
+        opt.zero_grad(set_to_none=True)
+        scaler.scale(loss).backward()
+        scaler.step(opt)
+        scaler.update()
+        sched.step()
+    return net.eval()
+
+
+CONFIGS = [
+    {"name": "syn_global", "syn": True, "ce": "global", "lr": 0.02, "steps": 3000},
+    {"name": "lwf_local", "syn": False, "ce": "local", "lr": 0.02, "steps": 3000},
+    {"name": "syn_local", "syn": True, "ce": "local", "lr": 0.02, "steps": 3000},
+    {"name": "syn_global_fd", "syn": True, "ce": "global", "lr": 0.02, "steps": 3000, "fd": 1.0},
+    {"name": "syn_global_kd5", "syn": True, "ce": "global", "lr": 0.02, "steps": 3000, "kd": 5.0},
+    {"name": "syn_global_lr05", "syn": True, "ce": "global", "lr": 0.05, "steps": 3000},
+    {"name": "syn_global_lr005", "syn": True, "ce": "global", "lr": 0.005, "steps": 3000},
+    {"name": "syn_global_bntrain", "syn": True, "ce": "global", "lr": 0.02, "steps": 3000, "bn_eval": False},
+    {"name": "syn_global_long", "syn": True, "ce": "global", "lr": 0.02, "steps": 8000},
+    {"name": "syn_global_nokd", "syn": True, "ce": "global", "lr": 0.02, "steps": 3000, "kd": 0.0},
+    {"name": "lwf_global", "syn": False, "ce": "global", "lr": 0.02, "steps": 3000},
+    {"name": "syn_global_freeze4", "syn": True, "ce": "global", "lr": 0.02, "steps": 3000, "freeze_blocks": 4},
+    {"name": "syn_global_T4", "syn": True, "ce": "global", "lr": 0.02, "steps": 3000, "T": 4.0},
+    {"name": "syn_global_ls", "syn": True, "ce": "global", "lr": 0.02, "steps": 3000, "ls": 0.1, "fd": 1.0, "kd": 5.0},
+]
+
+
+def main() -> None:
+    out_path, minutes = sys.argv[1], float(sys.argv[2]) if len(sys.argv) > 2 else 75.0
+    torch.manual_seed(0)
+    classes = json.load(open(sys.path[0] + "/classes.json"))
+    old_ids, new_ids = classes["old_classes"], classes["new_classes"]
+    teacher = M.load_weights(f"{INPUTS}/start.pt", DEV)
+    for p in teacher.parameters():
+        p.requires_grad_(False)
+    d, t = np.load(f"{INPUTS}/new_classes.npz"), np.load(TEST)
+    rx, ry = M.normalise(d["images"], DEV), torch.from_numpy(d["labels"]).to(DEV)
+    tx, ty = M.normalise(t["images"], DEV), torch.from_numpy(t["labels"]).to(DEV)
+    old_mask = torch.zeros(100, dtype=torch.bool, device=DEV)
+    old_mask[old_ids] = True
+    res = {"start": evaluate(teacher, tx, ty, old_mask), "rows": []}
+    sx, sy, res["synthesis"] = synthesize(teacher, old_ids, 0.01, 100, 3) if SMOKE else synthesize(teacher, old_ids, 12)
+    res["synthesis_seconds"], res["synthetic_images"] = round(time.time() - T0), len(sx)
+    torch.save({"x": sx.half().cpu(), "y": sy.cpu()}, out_path.replace(".json", "_syn.pt"))
+    best = 0.0
+    for cfg in CONFIGS[:3] if SMOKE else CONFIGS:
+        cfg = {**cfg, "steps": 3} if SMOKE else cfg
+        if time.time() - T0 > minutes * 60:
+            break
+        t1 = time.time()
+        net = train(teacher, cfg, rx, ry, sx, sy, old_ids, new_ids)
+        row = {"cfg": cfg, "train_seconds": round(time.time() - t1), "raw": evaluate(net, tx, ty, old_mask)}
+        variants = {"raw": net, "wa": weight_align(net, old_ids, new_ids), "refit": refit_head(net, rx, ry, sx, sy)}
+        for k in ("wa", "refit"):
+            row[k] = evaluate(variants[k], tx, ty, old_mask)
+        row["offset_best"] = max(([*evaluate(net, tx, ty, old_mask, o), o] for o in np.linspace(-8, 8, 33)), key=lambda v: v[0])
+        row["seconds"] = round(time.time() - t1)
+        res["rows"].append(row)
+        print(json.dumps(row), flush=True)
+        k = max(("raw", "wa", "refit"), key=lambda v: row[v][0])
+        if row[k][0] > best:
+            best = row[k][0]
+            M.save_weights(variants[k], out_path.replace(".json", "_best.pt"))
+            res["best"] = {"name": cfg["name"], "variant": k, "acc": row[k]}
+        json.dump(res, open(out_path, "w"))
+    res["total_seconds"] = round(time.time() - T0)
+    json.dump(res, open(out_path, "w"))
+
+
+if __name__ == "__main__":
+    main()
