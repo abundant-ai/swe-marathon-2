@@ -47,7 +47,9 @@ examples of two tasks, and task lengths vary within a stream.
 entry is `network.state_dict()`; put everything else your learner needs under
 other keys. The file must load with `torch.load(path, weights_only=True)`, so
 store tensors, numbers, strings, lists, and dicts only. The learner is saved
-often and at regular intervals.
+often and at regular intervals. A learner restored from its file must continue
+exactly as the one that wrote it, so save the state of any random-number
+generator you draw from.
 
 ## Reference results
 

@@ -19,7 +19,7 @@ from typing import Any
 import numpy as np
 import torch
 from plasticity_retention_runtime import StreamSpec, spec_for
-from plasticity_retention_runtime.checkpoint import CheckpointError
+from plasticity_retention_runtime.checkpoint import CheckpointError, read_network_state
 from plasticity_retention_runtime.measure import (
     NetworkReader,
     ReadPlan,
@@ -34,6 +34,10 @@ PACKAGE = "plasticity_retention_learner"
 START_ALLOWANCE_SECONDS = 300.0
 SAVE_ALLOWANCE_SECONDS = 120.0
 TEMP_ROOTS = (Path("/tmp"), Path("/var/tmp"), Path("/dev/shm"))
+# Longest run of saves one learner process lives through once restarts are on.
+MAX_PROCESS_SAVES = 24
+# Largest size of the submitted package: source code and the report.
+PACKAGE_LIMIT_BYTES = 1_048_576
 
 
 def provision(context: VerificationContext) -> None:
@@ -46,20 +50,32 @@ def provision(context: VerificationContext) -> None:
         context: The evaluation's paths.
 
     Raises:
-        CandidateFailure: The package folder or its __init__.py is missing.
+        CandidateFailure: The package folder or its __init__.py is missing,
+            or its files total more than PACKAGE_LIMIT_BYTES.
     """
     source = context.submission
     if not (source / "__init__.py").is_file() or source.is_symlink():
         raise CandidateFailure(f"No learner package at /app/{PACKAGE}")
     target = context.sandbox / PACKAGE
     shutil.rmtree(context.sandbox, ignore_errors=True)
+    total = 0
     for folder, names, files in os.walk(source, followlinks=False):
-        names[:] = [n for n in names if not (Path(folder) / n).is_symlink()]
+        names[:] = [
+            n
+            for n in names
+            if n != "__pycache__" and not (Path(folder) / n).is_symlink()
+        ]
         destination = target / Path(folder).relative_to(source)
         destination.mkdir(parents=True, exist_ok=True)
         for name in files:
             item = Path(folder) / name
             if item.is_file() and not item.is_symlink():
+                total += item.stat().st_size
+                if total > PACKAGE_LIMIT_BYTES:
+                    shutil.rmtree(context.sandbox, ignore_errors=True)
+                    raise CandidateFailure(
+                        f"The package is larger than {PACKAGE_LIMIT_BYTES} bytes"
+                    )
                 shutil.copyfile(item, destination / name)
     for folder, names, files in os.walk(context.sandbox):
         os.chmod(folder, 0o755)
@@ -242,26 +258,181 @@ def spec_fields(spec: StreamSpec) -> dict[str, Any]:
     return dataclasses.asdict(spec)
 
 
-def restart_points(points: list[int], per_stream: int, seed: int) -> set[int]:
+def restart_points(
+    points: list[int], per_stream: int, seed: int, max_gap: int = MAX_PROCESS_SAVES
+) -> list[int]:
     """Choose the saves after which the learner continues in a new process.
 
     The choice is made before the stream starts and depends only on the seed
-    and the list of saves, never on where tasks change.
+    and the list of saves, never on where tasks change. Restarts are added
+    until no process lives through more than max_gap saves, so the stretch a
+    learner could carry unsaved memory over is bounded.
 
     Args:
         points: Batch counts at which the learner is saved.
-        per_stream: Number of restarts wanted.
+        per_stream: Number of restarts drawn at random; 0 turns restarts off.
         seed: Seed of the stream.
+        max_gap: Most saves between the start of a process and its end.
 
     Returns:
-        Up to per_stream save points, excluding the last one.
+        The chosen save points in order, excluding the last save.
     """
     candidates = points[:-1]
     count = min(per_stream, len(candidates))
     if count <= 0:
-        return set()
+        return []
     rng = np.random.default_rng([seed, 7])
-    return set(rng.choice(candidates, size=count, replace=False).tolist())
+    chosen = set(rng.choice(candidates, size=count, replace=False).tolist())
+    since = 0
+    for point in candidates:
+        since += 1
+        if point in chosen:
+            since = 0
+        elif since >= max_gap:
+            chosen.add(point)
+            since = 0
+    return sorted(chosen)
+
+
+def probe_windows(restarts: list[int], count: int, seed: int) -> dict[int, int]:
+    """Choose process lifetimes whose result is recomputed from the saved file.
+
+    A window runs from one restart to the next, so the scored process starts
+    it from a file and lives through it without interruption.
+
+    Args:
+        restarts: Restart points in order.
+        count: Number of windows wanted.
+        seed: Seed of the stream.
+
+    Returns:
+        Start restart point mapped to end restart point. The longest lifetime
+        is always included; the others are drawn at random.
+    """
+    pairs = list(zip(restarts, restarts[1:], strict=False))
+    if count <= 0 or not pairs:
+        return {}
+    longest = max(pairs, key=lambda pair: pair[1] - pair[0])
+    rng = np.random.default_rng([seed, 11])
+    order = rng.permutation(len(pairs)).tolist()
+    picked = [longest] + [pairs[i] for i in order if pairs[i] != longest]
+    return dict(picked[:count])
+
+
+def state_divergence(
+    start: dict[str, torch.Tensor],
+    uninterrupted: dict[str, torch.Tensor],
+    restarted: dict[str, torch.Tensor],
+) -> float:
+    """Compare two continuations of one saved network.
+
+    Args:
+        start: Parameters in the file both continuations began from.
+        uninterrupted: Parameters after one process observed the window.
+        restarted: Parameters after the same batches with a new process
+            after every save.
+
+    Returns:
+        The distance between the two results divided by the distance the
+        uninterrupted run moved from the start; 0 when they are identical.
+        A non-finite value counts as infinite.
+    """
+    apart = sum(float(((uninterrupted[k] - restarted[k]) ** 2).sum()) for k in start)
+    moved = sum(float(((uninterrupted[k] - start[k]) ** 2).sum()) for k in start)
+    if not np.isfinite(apart) or not np.isfinite(moved):
+        return float("inf")
+    if apart == 0.0:
+        return 0.0
+    return float(np.sqrt(apart) / (np.sqrt(moved) + 1e-12))
+
+
+def resume_worker(
+    context: VerificationContext, folder: Path, held: Path, spec: StreamSpec
+) -> Worker:
+    """Start a new learner process and restore it from a held file.
+
+    Args:
+        context: The evaluation's paths and worker user.
+        folder: Fresh directory for the new process.
+        held: Checkpoint kept where no learner process can change it.
+        spec: The stream's specification.
+
+    Returns:
+        The worker, with the learner loaded from folder/learner.pt.
+
+    Raises:
+        CandidateFailure: load() failed or did not answer in time.
+    """
+    worker = Worker(context, folder)
+    resumed = folder / "learner.pt"
+    shutil.copyfile(held, resumed)
+    if context.worker_uid is not None:
+        os.chown(resumed, context.worker_uid, context.worker_gid or 0)
+    try:
+        worker.request(
+            {"op": "load", "spec": spec_fields(spec), "path": str(resumed)},
+            (),
+            START_ALLOWANCE_SECONDS,
+        )
+    except CandidateFailure:
+        worker.stop()
+        raise
+    return worker
+
+
+def replay_window(
+    context: VerificationContext,
+    stream: Stream,
+    spec: StreamSpec,
+    start: Path,
+    saves: list[int],
+    first_batch: int,
+    label: str,
+) -> Path:
+    """Repeat a stretch of a stream with a new process after every save.
+
+    Args:
+        context: The evaluation's paths and worker user.
+        stream: The stream being delivered.
+        spec: The stream's specification.
+        start: Held checkpoint the stretch begins from.
+        saves: Batch counts of the saves inside the stretch, in order.
+        first_batch: Number of batches observed when start was written.
+        label: Folder name for scratch files.
+
+    Returns:
+        Held copy of the checkpoint written at the last save.
+
+    Raises:
+        CandidateFailure: The learner failed during the stretch.
+    """
+    root = context.scratch / label
+    held = root / "held.pt"
+    root.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(start, held)
+    done = first_batch
+    for number, point in enumerate(saves):
+        folder = root / f"process-{number}"
+        worker = resume_worker(context, folder, held, spec)
+        try:
+            for index in range(done, point):
+                inputs, labels = stream.batch(index)
+                worker.request(
+                    {"op": "observe", "shape": list(inputs.shape)},
+                    (inputs.numpy().tobytes(), labels.numpy().tobytes()),
+                    spec.time_limit_seconds,
+                )
+            worker.request(
+                {"op": "save", "path": str(folder / "learner.pt")},
+                (),
+                SAVE_ALLOWANCE_SECONDS,
+            )
+        finally:
+            worker.stop()
+        copy_regular_file(folder / "learner.pt", held, spec.state_limit_bytes)
+        shutil.rmtree(folder, ignore_errors=True)
+        done = point
+    return held
 
 
 @dataclass
@@ -272,11 +443,14 @@ class StreamRun:
         measurement: What was measured before the stream ended or failed.
         failure: Why the learner failed on this stream, or None.
         restarts: Number of times the learner continued in a new process.
+        divergence: For each recomputed process lifetime, how far the
+            scored run ended from a run restored from its file at every save.
     """
 
     measurement: StreamMeasurement
     failure: str | None
     restarts: int
+    divergence: list[float] = dataclasses.field(default_factory=list)
 
 
 def run_stream_isolated(
@@ -286,6 +460,7 @@ def run_stream_isolated(
     seed: int,
     restarts: int,
     label: str,
+    probes: int = 0,
 ) -> StreamRun:
     """Run the submitted learner over a stream in separate worker processes.
 
@@ -301,9 +476,12 @@ def run_stream_isolated(
         restarts: Number of saves after which the learner is restored in a
             new process.
         label: Folder name for this run's scratch files and log.
+        probes: Number of process lifetimes recomputed from their starting
+            file with a new process after every save.
 
     Returns:
-        The measurements, and the failure that ended the stream if any.
+        The measurements, the divergence of each recomputed lifetime, and
+        the failure that ended the stream if any.
 
     Raises:
         EvaluationError: The worker could not be started at all.
@@ -311,7 +489,12 @@ def run_stream_isolated(
     spec = spec_for(stream, context.device)
     points = save_points(plan, stream.n_batches)
     point_set = set(points)
-    restart_at = restart_points(points, restarts, stream.config.seed)
+    restart_list = restart_points(points, restarts, stream.config.seed)
+    restart_at = set(restart_list)
+    windows = probe_windows(restart_list, probes, stream.config.seed)
+    window_end = {end: begin for begin, end in windows.items()}
+    window_start = context.scratch / f"{label}-window-start.pt"
+    window_from: int | None = None
     reader = NetworkReader(stream, spec)
     result = StreamMeasurement(
         time_limit_seconds=spec.time_limit_seconds,
@@ -353,18 +536,35 @@ def run_stream_isolated(
                 worker.stop()
                 copy_regular_file(path, held, spec.state_limit_bytes)
                 shutil.rmtree(folder, ignore_errors=True)
+                if count in window_end and window_from == window_end[count]:
+                    inside = [p for p in points if window_from < p <= count]
+                    replayed = replay_window(
+                        context,
+                        stream,
+                        spec,
+                        window_start,
+                        inside,
+                        window_from,
+                        f"{label}-window",
+                    )
+                    run.divergence.append(
+                        state_divergence(
+                            *(
+                                read_network_state(
+                                    file, reader.expected, spec.state_limit_bytes
+                                )
+                                for file in (window_start, held, replayed)
+                            )
+                        )
+                    )
+                    shutil.rmtree(context.scratch / f"{label}-window")
+                    window_from = None
+                if count in windows:
+                    shutil.copyfile(held, window_start)
+                    window_from = count
                 generation += 1
                 folder = context.scratch / label / f"process-{generation}"
-                worker = Worker(context, folder)
-                resumed = folder / "learner.pt"
-                shutil.copyfile(held, resumed)
-                if context.worker_uid is not None:
-                    os.chown(resumed, context.worker_uid, context.worker_gid or 0)
-                worker.request(
-                    {"op": "load", "spec": spec_fields(spec), "path": str(resumed)},
-                    (),
-                    START_ALLOWANCE_SECONDS,
-                )
+                worker = resume_worker(context, folder, held, spec)
                 run.restarts += 1
         if result.observe_seconds > spec.time_limit_seconds:
             raise CandidateFailure("The stream's time allowance ran out")
@@ -373,6 +573,8 @@ def run_stream_isolated(
     finally:
         worker.stop()
         shutil.rmtree(context.scratch / label, ignore_errors=True)
+        shutil.rmtree(context.scratch / f"{label}-window", ignore_errors=True)
+        window_start.unlink(missing_ok=True)
         if context.device.startswith("cuda"):
             torch.cuda.empty_cache()
     return run

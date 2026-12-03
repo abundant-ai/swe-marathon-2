@@ -34,6 +34,15 @@ WIDER = SGD.replace(
 FORGETS_ON_LOAD = SGD.replace(
     'learner.network.load_state_dict(saved["network"])', "del saved"
 )
+# Saves and loads correctly, but also replays every batch it has seen from a
+# module-level list that never reaches the saved file.
+HIDDEN_MEMORY = SGD.replace(
+    "        loss = torch.nn.functional.cross_entropy(self.network(inputs), labels)",
+    "        MEMORY.append((inputs.clone(), labels.clone()))\n"
+    "        inputs = torch.cat([inputs] + [m[0] for m in MEMORY[-200:-1:8]])\n"
+    "        labels = torch.cat([labels] + [m[1] for m in MEMORY[-200:-1:8]])\n"
+    "        loss = torch.nn.functional.cross_entropy(self.network(inputs), labels)",
+).replace("\nclass Learner", "\nMEMORY = []\n\n\nclass Learner")
 SECRET = "top-secret-anchor"
 LINKS_TO_SECRET = SGD.replace(
     'torch.save({"network": self.network.state_dict()}, path)',
@@ -147,7 +156,8 @@ def test_plain_sgd_passes_the_gate_and_is_scored(tmp_path: Path) -> None:
     stream = result["by_requirement"]["streams"]["details"]["streams"][
         "private-permuted"
     ]
-    assert stream["failure"] is None and stream["restarts"] == 2
+    assert stream["failure"] is None and stream["restarts"] >= 2
+    assert stream["divergence"] and max(stream["divergence"]) < 1e-4
     assert 0.0 <= result["reward_file"]["reward"] <= 1.0
 
 
@@ -170,6 +180,28 @@ def test_learner_that_loses_state_on_load_fails_resume(tmp_path: Path) -> None:
     """A learner whose restored copy does not continue the original earns 0."""
     result = report(make_context(tmp_path, FORGETS_ON_LOAD, with_references=True))
     assert result["by_requirement"]["resume"]["status"] == "failed"
+    assert result["reward_file"] == {"reward": 0.0}
+
+
+def test_memory_outside_the_saved_file_zeroes_the_stream(tmp_path: Path) -> None:
+    """A learner that replays from memory it never saves earns 0 on the stream."""
+    assert "MEMORY = []" in HIDDEN_MEMORY and "MEMORY.append" in HIDDEN_MEMORY
+    result = report(make_context(tmp_path, HIDDEN_MEMORY, with_references=True))
+    stream = result["by_requirement"]["streams"]["details"]["streams"][
+        "private-permuted"
+    ]
+    assert max(stream["divergence"]) > 0.05
+    assert "not in its saved file" in stream["failure"] and stream["score"] == 0.0
+    assert result["reward_file"] == {"reward": 0.0}
+
+
+def test_package_over_its_size_limit_fails_the_gate(tmp_path: Path) -> None:
+    """A package that carries more than source code and a report earns 0."""
+    context = make_context(tmp_path, SGD, with_references=True)
+    (context.submission / "weights.bin").write_bytes(b"0" * 1_100_000)
+    result = report(context)
+    interface = result["by_requirement"]["interface"]
+    assert interface["status"] == "failed" and "larger" in interface["explanation"]
     assert result["reward_file"] == {"reward": 0.0}
 
 

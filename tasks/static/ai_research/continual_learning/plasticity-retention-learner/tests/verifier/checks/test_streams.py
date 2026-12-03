@@ -11,6 +11,11 @@ from verifier.panel import PanelStream, load_panel
 from verifier.runner import run_stream_isolated
 from verifier.scoring import panel_score, stream_score
 
+# Process lifetimes recomputed per stream, and the largest divergence accepted
+# between a scored lifetime and its recomputation from the saved file.
+PROBES_PER_STREAM = 2
+SAVED_STATE_TOLERANCE = 0.05
+
 
 def score_panel_stream(
     context: VerificationContext, item: PanelStream
@@ -23,7 +28,8 @@ def score_panel_stream(
 
     Returns:
         The stream's kind, raw measurements, normalised plasticity and
-        retention, score, and failure reason if any. Planned measurements a
+        retention, score, and failure reason if any. A stream whose recomputed
+        process lifetime diverges by more than SAVED_STATE_TOLERANCE fails. Planned measurements a
         failed stream never reached count as 0.
     """
     stream = item.stream
@@ -35,20 +41,25 @@ def score_panel_stream(
         item.learner_seed,
         item.restarts,
         f"stream-{stream.config.name}",
+        probes=PROBES_PER_STREAM,
     )
     measured = run.measurement
+    failure = run.failure
+    if failure is None and max(run.divergence, default=0.0) > SAVED_STATE_TOLERANCE:
+        failure = "The learner depends on state that is not in its saved file"
     current = [
         measured.current_task_accuracy.get(task, 0.0) for task in item.measured_tasks
     ]
     taken = dict(measured.earlier_task_accuracy)
     earlier = [taken.get(point, 0.0) for point in sorted(plan.earlier)]
     scored = stream_score(
-        current, earlier or [0.0], item.reference, run.failure is not None
+        current, earlier or [0.0], item.reference, failure is not None
     )
     return {
         "kind": stream.config.kind,
-        "failure": run.failure,
+        "failure": failure,
         "restarts": run.restarts,
+        "divergence": run.divergence,
         "observe_seconds": measured.observe_seconds,
         "largest_checkpoint_bytes": measured.largest_checkpoint_bytes,
         "current_task_accuracy": current,
