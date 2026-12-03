@@ -196,11 +196,22 @@ def train(teacher, cfg, rx, ry, sx, sy, old_ids, new_ids):
             for m in net.modules():
                 if isinstance(m, nn.BatchNorm2d):
                     m.eval()
+        for mod in [net.bn1, *net.blocks[:frozen]] if frozen else []:
+            mod.eval()
         ri = torch.randint(0, len(rx), (bsr,), device=DEV)
         x, y = aug(rx[ri]), ry[ri]
         if use_syn:
             si = torch.randint(0, len(sx), (128 - bsr,), device=DEV)
             x, y = torch.cat([x, aug(sx[si])]), torch.cat([y, sy[si]])
+        y2, lam = y, 1.0
+        if torch.rand(1).item() < cfg.get("cutmix", 0.0):
+            perm = torch.randperm(len(x), device=DEV)
+            lam = float(np.random.beta(1.0, 1.0))
+            side = int(32 * math.sqrt(1 - lam))
+            r, c = np.random.randint(0, 33 - side), np.random.randint(0, 33 - side)
+            x = x.clone()
+            x[:, :, r : r + side, c : c + side] = x[perm][:, :, r : r + side, c : c + side]
+            y2, lam = y[perm], 1 - side * side / 1024
         with torch.no_grad(), torch.autocast(DEV):
             tl = teacher(x).float()[:, old]
             tf = teacher.features.float()
@@ -208,7 +219,8 @@ def train(teacher, cfg, rx, ry, sx, sy, old_ids, new_ids):
             lg = net(x).float()
             sf = net.features.float()
         if cfg["ce"] == "global":
-            ce = F.cross_entropy(lg, y, label_smoothing=cfg.get("ls", 0.0))
+            ls = cfg.get("ls", 0.0)
+            ce = lam * F.cross_entropy(lg, y, label_smoothing=ls) + (1 - lam) * F.cross_entropy(lg, y2, label_smoothing=ls)
         elif cfg["ce"] == "global_real":
             ce = F.cross_entropy(lg[:bsr], y[:bsr])
             if use_syn:
@@ -287,21 +299,19 @@ def wise(teacher, net, alpha, new_ids):
 B = {"syn": True, "ce": "global", "lr": 0.02, "steps": 3000, "bn_eval": False}
 CONFIGS = [
     {**B, "name": "bt_global"},
-    {**B, "name": "bt_global_real", "ce": "global_real"},
-    {**B, "name": "bt_local", "ce": "local"},
-    {**B, "name": "bt_global_fd", "fd": 1.0},
-    {**B, "name": "bt_global_kd5", "kd": 5.0},
-    {**B, "name": "be_global_lr002", "bn_eval": True, "lr": 0.002},
-    {**B, "name": "be_global_real_lr002", "bn_eval": True, "lr": 0.002, "ce": "global_real"},
-    {**B, "name": "be_global_lr0005", "bn_eval": True, "lr": 0.0005},
-    {**B, "name": "bt_global_long", "steps": 8000},
-    {**B, "name": "bt_global_lr05", "lr": 0.05},
-    {**B, "name": "bt_global_lr005", "lr": 0.005},
-    {**B, "name": "bt_nosyn", "syn": False},
-    {**B, "name": "bt_global_syn96", "real_bs": 32},
-    {**B, "name": "bt_global_kd5_fd_long", "kd": 5.0, "fd": 1.0, "steps": 8000},
-    {**B, "name": "be_global_lr002_long_kd5", "bn_eval": True, "lr": 0.002, "steps": 8000, "kd": 5.0},
-    {**B, "name": "bt_global_real_kd5_long", "ce": "global_real", "kd": 5.0, "steps": 8000},
+    {**B, "name": "cutmix05", "cutmix": 0.5},
+    {**B, "name": "cutmix10", "cutmix": 1.0},
+    {**B, "name": "kd03", "kd": 0.3},
+    {**B, "name": "kd0", "kd": 0.0},
+    {**B, "name": "freeze4", "freeze_blocks": 4},
+    {**B, "name": "freeze6", "freeze_blocks": 6},
+    {**B, "name": "ls01", "ls": 0.1},
+    {**B, "name": "wd2e-3", "wd": 2e-3},
+    {**B, "name": "cutmix05_long", "cutmix": 0.5, "steps": 8000},
+    {**B, "name": "T4", "T": 4.0},
+    {**B, "name": "cutmix05_freeze4_long", "cutmix": 0.5, "freeze_blocks": 4, "steps": 8000},
+    {**B, "name": "steps1500", "steps": 1500},
+    {**B, "name": "cutmix05_ls_wd_long", "cutmix": 0.5, "ls": 0.1, "wd": 2e-3, "steps": 8000},
 ]
 
 
@@ -323,7 +333,7 @@ def main() -> None:
     old_mask = torch.zeros(100, dtype=torch.bool, device=DEV)
     old_mask[old_ids] = True
     res = {"start": triple(logits(teacher, tx), ty, old_mask), "rows": []}
-    sx, sy, res["synthesis"] = synthesize(teacher, old_ids, 0.01, 100, 3) if SMOKE else synthesize(teacher, old_ids, 8)
+    sx, sy, res["synthesis"] = synthesize(teacher, old_ids, 0.01, 100, 3) if SMOKE else synthesize(teacher, old_ids, 14)
     res["synthesis_seconds"], res["synthetic_images"] = round(time.time() - T0), len(sx)
     for cfg in CONFIGS[:2] if SMOKE else CONFIGS:
         cfg = {**cfg, "steps": 4} if SMOKE else cfg
