@@ -1,46 +1,33 @@
-"""Grade a submitted editor by running it through the protocol on an instance it has not seen.
+"""Grade a submitted weight file on the CIFAR-100 test images.
 
-The editor in /app/submission/editor.py is run through the ten increments of /opt/protocol/protocol.py on the
-private instance: another class order and the start checkpoint trained on its first 50 classes. Every
-increment runs in its own process, as an unprivileged user, with only the images of its five new classes and
-the calibration images, under the protocol's time and state limits. The weights each increment saves are
-loaded into a fresh copy of the fixed network by this (root) process and tested on the held-out test images
-of the classes seen so far (100 per class).
-
-reference.json holds the two anchors of the reward for the private instance. With A the test accuracy over
-all 100 classes after the last increment,
+/app/submission/model.pt is loaded into a fresh copy of the fixed network (model.py, strict state dict,
+finite values) and tested on the 10,000 test images, argmax over all 100 logits. With A that accuracy,
 
     reward = clip((A - LOW) / (HIGH - LOW), 0, 1)
 
-LOW is the accuracy of the start checkpoint left unchanged; HIGH is that of the network trained on all 100
-classes at once.
+LOW is the accuracy of the starting weights left unchanged; HIGH is that of the same network trained on the
+full training set of all 100 classes. Both are in reference.json.
 
-An increment that fails, runs out of time, overfills its state directory or leaves weights that do not fit
-the network counts as accuracy 0, and so do the later increments. A missing or oversized editor file scores
-0. A fault of the grader (missing private data, unusable reference, any unexpected exception) exits non-zero
-and leaves no reward file.
+A missing, oversized or invalid weight file scores 0. A fault of the grader (missing test data, unusable
+reference, any unexpected exception) exits non-zero and leaves no reward file.
 
-usage: python verify.py [EDITOR] [--logs DIR] [--last K] [--reference PATH] [--private DIR] [--work DIR]
+usage: python verify.py [WEIGHTS] [--logs DIR] [--reference PATH] [--private DIR]
 """
 
 import argparse
 import json
 import os
-import shutil
 import stat
-import subprocess
 import sys
 from pathlib import Path
 
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-PROTOCOL_DIR = Path(os.environ.get("CLASS_ADDITION_PROTOCOL_DIR", "/opt/protocol"))
-sys.path.insert(0, str(PROTOCOL_DIR))
-import protocol
+sys.path.insert(0, str(HERE))
+import model
 
-MAX_EDITOR_BYTES = 200_000
-UNPRIVILEGED_UID = 65534
+MAX_BYTES = 60_000_000
 
 
 class EvaluationError(RuntimeError):
@@ -71,28 +58,8 @@ def read_reference(path: Path) -> dict:
     return ref
 
 
-def hand_over(path: Path) -> None:
-    """Give a run directory to the unprivileged user."""
-    if os.geteuid() == 0:
-        shutil.chown(path, UNPRIVILEGED_UID, UNPRIVILEGED_UID)
-
-
-def clear_leftovers() -> None:
-    """End every process of the unprivileged user and delete its files in the shared temporary directories,
-    so that nothing but the state directory carries over to the next increment."""
-    if os.geteuid() != 0:
-        return
-    subprocess.run(["pkill", "-KILL", "-u", str(UNPRIVILEGED_UID)], check=False)
-    for shared in ("/tmp", "/var/tmp", "/dev/shm"):
-        subprocess.run(
-            ["find", shared, "-xdev", "-mindepth", "1", "-user", str(UNPRIVILEGED_UID), "-delete"],
-            check=False,
-            capture_output=True,
-        )
-
-
 def score(accuracy: float, ref: dict) -> float:
-    """Reward for a final test accuracy."""
+    """Reward for a test accuracy."""
     low, high = float(ref["low_accuracy"]), float(ref["high_accuracy"])
     return min(1.0, max(0.0, (accuracy - low) / (high - low)))
 
@@ -100,70 +67,47 @@ def score(accuracy: float, ref: dict) -> float:
 def main() -> int:
     """Grade the submission; return 0 after writing a reward and 2 after a grader fault."""
     ap = argparse.ArgumentParser()
-    ap.add_argument("editor", nargs="?", default="/app/submission/editor.py")
+    ap.add_argument("weights", nargs="?", default="/app/submission/model.pt")
     ap.add_argument("--logs", default="/logs/verifier")
-    ap.add_argument("--last", type=int, default=protocol.INCREMENTS)
     ap.add_argument("--reference", default=str(HERE / "reference.json"))
     ap.add_argument("--private", default=str(HERE / "private"))
-    ap.add_argument("--work", default="/var/lib/class_addition_grading")
     args = ap.parse_args()
     logs = Path(args.logs)
     logs.mkdir(parents=True, exist_ok=True)
     for name in ("reward.json", "details.json", "error.txt"):
         (logs / name).unlink(missing_ok=True)
     try:
-        private = Path(args.private)
         ref = read_reference(Path(args.reference))
         try:
-            train = dict(np.load(private / "cifar100_train.npz"))
-            test = dict(np.load(private / "cifar100_test.npz"))
-            order = json.loads((private / "instance.json").read_text())["class_order"]
-            if len(train["labels"]) != 50000 or len(test["labels"]) != 10000 or sorted(order) != list(range(100)):
-                raise ValueError("unexpected data")
-            if protocol.load_weights(private / "start.pt") is None:
-                raise ValueError("start checkpoint does not fit the network")
+            test = np.load(Path(args.private) / "cifar100_test.npz")
+            images, labels = test["images"], test["labels"]
+            if len(labels) != 10000 or np.bincount(labels, minlength=100).tolist() != [100] * 100:
+                raise ValueError("unexpected test data")
         except Exception as exc:
             raise EvaluationError(f"private data unusable: {exc!r}") from exc
-        submitted = Path(args.editor)
         details: dict = {"low_accuracy": ref["low_accuracy"], "high_accuracy": ref["high_accuracy"]}
+        submitted = Path(args.weights)
         try:
             st = os.lstat(submitted)
-            valid = stat.S_ISREG(st.st_mode) and st.st_size <= MAX_EDITOR_BYTES
+            regular = stat.S_ISREG(st.st_mode) and st.st_size <= MAX_BYTES
         except (FileNotFoundError, NotADirectoryError):
-            valid = False
-        if not valid:
-            details.update(status="invalid", reason=f"no regular editor.py of at most {MAX_EDITOR_BYTES} bytes")
+            regular = False
+        net = model.load_weights(submitted) if regular else None
+        if net is None:
+            reason = "weights do not fit the network or are not finite" if regular else "no regular model.pt"
+            details.update(status="invalid", reason=reason)
             reward = 0.0
         else:
-            work = Path(args.work)
-            shutil.rmtree(work, ignore_errors=True)
-            work.mkdir(parents=True)
-            work.chmod(0o755)
-            private_copy = work / "editor.py"
-            shutil.copyfile(submitted, private_copy)
-            private_copy.chmod(0o644)
-
-            def evaluate(net: protocol.Net, k: int) -> float:
-                classes = protocol.seen_classes(order, k)
-                keep = np.isin(test["labels"], classes)
-                value = protocol.accuracy(net, test["images"][keep], test["labels"][keep], classes)
-                return value if np.isfinite(value) else 0.0
-
-            run = protocol.run_stream(
-                private_copy,
-                train,
-                order,
-                private / "start.pt",
-                work / "run",
-                evaluate,
-                args.last,
-                uid=UNPRIVILEGED_UID if os.geteuid() == 0 else None,
-                own=hand_over,
-                after=clear_leftovers,
-            )
-            final = run["accuracy"][-1]
-            reward = score(final, ref) if args.last == protocol.INCREMENTS else 0.0
-            details.update(status="scored", final_accuracy=final, **run)
+            value = model.accuracy(net, images, labels)
+            if not np.isfinite(value):
+                raise EvaluationError("accuracy is not finite")
+            classes = json.loads((HERE / "classes.json").read_text())
+            per_class = {}
+            for name in ("old_classes", "new_classes"):
+                keep = np.isin(labels, classes[name])
+                per_class[name.replace("classes", "accuracy")] = model.accuracy(net, images[keep], labels[keep])
+            reward = score(value, ref)
+            details.update(status="scored", accuracy=value, **per_class)
         details["reward"] = reward
     except Exception as exc:  # noqa: BLE001 - every grader fault is reported the same way
         (logs / "error.txt").write_text(f"{type(exc).__name__}: {exc}\n")

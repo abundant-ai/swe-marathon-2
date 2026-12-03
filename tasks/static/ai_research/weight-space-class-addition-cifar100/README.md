@@ -1,72 +1,49 @@
-# Class addition on CIFAR-100 without training
+# Class addition on CIFAR-100 from 100 images per class
 
 Author notes. Candidates see `instruction.md` and what the agent image puts in `/app`.
 
-Version c100-v4. A ResNet-18 trained on 50 CIFAR-100 classes receives the other 50 five at a time. The
-candidate writes an editor that changes the weights at each increment from the images of the five new
-classes alone: no labelled image of an earlier class, no automatic differentiation, and CPU time for about
-ten forward passes. The form follows WeightBench (the top of the scale is a network trained with everything
-the candidate is denied) and the zero-gradient editor task `wsp-continual-image-classification`. The network
-is the one of the class-incremental CIFAR-100 experiment of Dohare et al. (Nature 2024), which c100-v2 and
-c100-v3 replicated; those versions were replaced because a tuned training recipe saturated their reward.
+Version c100-v5. The form is that of the CIFAR-10 task `wsca-cifar10-5to10` (experiment
+https://www.oddish.app/experiments/a247492a, itself built on WeightBench): a starting checkpoint, a small
+labelled set for the new classes only, a fixed budget with any method allowed, one weight file handed in,
+and accuracy over all classes scored from the starting checkpoint's level to a full-data reference. Here the
+network is ResNet-18 and the split is 50 old and 50 new CIFAR-100 classes. The user chose this form over
+c100-v4 (a training-free editor run by the verifier), which stays in the log.
 
 | | |
 | --- | --- |
 | Network | ResNet-18 for 32x32 images, convolution biases, 100 outputs (11.2 M weights) |
-| Instance | a class order and the network trained on its first 50 classes (450 images each, 100 epochs) |
-| Increments | ten, five new classes each, 450 training images per class |
-| Editor sees | previous weights, the 2,250 new images with labels, 500 unlabelled calibration images of the start classes, its state directory |
-| Limits | autograd off; 40 s per increment on 8 CPU cores; state directory at most 16 MiB; `editor.py` at most 200,000 bytes |
-| Deliverable | `/app/submission/editor.py` |
-| Metric | test accuracy over all 100 classes after increment 10, measured by the verifier on a private instance |
-| Scores 0 | 0.4114: the private start checkpoint unchanged |
-| Scores 1 | 0.7551: the network trained on all 100 classes at once (not reachable by design) |
-| Budget | 8 CPUs, no GPU, 4 hours, no network |
+| Starts from | the network trained on 50 classes (450 images each, 100 epochs); 78% on their test images |
+| Budget | 100 labelled training images of each of the other 50 classes (5,000 images); no old-class image |
+| Compute | one L4 GPU, 8 CPUs, 60 minutes, no network |
+| Method | any |
+| Deliverable | `/app/submission/model.pt`, a state dict of the network |
+| Metric | accuracy on the 10,000 test images, argmax over 100 logits |
+| Scores 0 | LOW_ANCHOR: the starting weights unchanged |
+| Scores 1 | HIGH_ANCHOR: the network trained on all 45,000 training images of 100 classes |
 
 ## What is fixed and what the candidate controls
 
-Fixed: the network, the start checkpoint, the class order, what each increment's process can read, the
-limits, the accuracy rule. The candidate controls everything inside `Editor.edit` and what it keeps in the
-state directory. In the sandbox the candidate may do anything, including gradient training, to design the
-editor; only the editor file is graded, and it runs on an instance it has not seen.
-
-## How the limits are enforced
-
-- Each increment is a new process started by `protocol.run_increment`. The verifier runs it as `nobody`.
-  The run directory is root-owned except `state/` and `result/`; test images, the reference and the
-  grader are root-only.
-- The clock starts when the trusted part of the child has loaded its inputs and printed `READY`, before the
-  editor file is imported, and the parent kills the child after 40 s.
-- After each increment the verifier kills every process of `nobody` and deletes its files under `/tmp`,
-  `/var/tmp` and `/dev/shm`, so only `state/` carries over; its size is checked.
-- The saved weights are loaded strictly into a fresh network by the root process and tested there.
-- Autograd is switched off by replacing the entry points in the child. Code running in that process can
-  undo this, so it is a statement of the setting and not a barrier. The barrier is time: on the Oddish
-  machines one forward pass over the new images takes about 4 s and one epoch of backpropagation several
-  times that.
-- Known gaps: the private instance uses the public CIFAR-100 images, so an editor can carry up to 200 kB of
-  anything computed in the sandbox from them (for example class statistics for some generic feature
-  extractor). It cannot carry weights fitted to the private start checkpoint, which it has never seen.
+Fixed: the network, the starting weights, the budget images, the time and hardware. The candidate controls
+the method. No old-class image and no test image exists in the sandbox, and there is no network access, so
+"no old data" is a property of the environment and not a rule to audit.
 
 ## Verification and reward
 
-`tests/verify.py` runs the editor through `tests/protocol.py` (byte-identical to the candidate's copy) on
-`tests/private/` (class order of seed 1 and its start checkpoint) and tests the weights after every
-increment on the test images of the classes seen so far.
+`tests/verify.py` loads the submitted state dict strictly into a fresh network (`tests/model.py`,
+byte-identical to the candidate's copy), rejects non-finite values, and measures accuracy on
+`tests/private/cifar100_test.npz`. It also records the accuracy on the old and on the new classes.
 
-    reward = clip((A - L) / (H - L), 0, 1)        A = test accuracy over 100 classes after increment 10
+    reward = clip((A - L) / (H - L), 0, 1)
 
-A failed increment counts as accuracy 0 together with all later ones. A grader fault exits non-zero and
-writes no reward.
+A missing or invalid file scores 0. A grader fault exits non-zero and writes no reward. Half of the test
+images are old-class images: a network that learns the new classes perfectly and loses the old ones would
+reach 0.50 at most, and in practice far less.
 
 ## Reference solution
 
-`solution/editor.py`: the convolutional layers are untouched and the dense layer is rewritten at every
-increment as a linear discriminant classifier over all classes seen so far. Means and the pooled covariance
-of the start classes come from the calibration images, labelled by the start network. The state is the
-class means and one 512 x 512 scatter matrix. It scores well below 1; see the log for the measured value.
-A head-only method cannot do much better: the same classifier fitted with every labelled training image of
-all 100 classes reaches 0.533 on the sandbox instance, where the reference solution reaches 0.523.
+`solution/solve.sh` copies `solution/model.pt`, the network trained on the full training set of all 100
+classes, as in WeightBench and in `wsca-cifar10-5to10`. It scores about 1 and uses data the candidate does
+not have; it shows the top of the scale, not a method within the budget.
 
 ## Status
 
@@ -74,12 +51,11 @@ See the last entries of the development log.
 
 ## Building and packaging
 
-    python scripts/build_assets.py /path/to/cifar-100-python.tar.gz SANDBOX_START.pt GRADING_START.pt
+    python scripts/build_assets.py SOURCE START.pt REFERENCE.pt
     python scripts/package.py            # experiment/dist/<task name>/
 
-The two start checkpoints are the `start_s0.pt` and `start_s1.pt` artifacts of the lab trials
-`c100tf-lab-a7d4dd1a-0` and `c100tf-lab-s1-17ed9dab-0` (`scripts/replication/tf_lab.py`, 100 epochs, one
-A100, about four minutes each). They are 45 MB each and git-ignored with the data.
+`START.pt` is the `start.pt` artifact of the lab trial `c100tf-lab-a7d4dd1a-0` and `REFERENCE.pt` the
+`joint.pt` artifact of `c100v5-joint-a33777fe-0`. Both are 45 MB and git-ignored, like the data.
 
 ## Development log
 

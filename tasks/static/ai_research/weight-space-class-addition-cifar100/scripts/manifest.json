@@ -1,13 +1,9 @@
 {
-  "train_images": 50000,
+  "budget_images": 5000,
   "test_images": 10000,
   "sha256": {
-    "environment/data/cifar100_train.npz": "8e5d9a09c4fb9c63122d1413ca00a6a16da1f7e53331927c2b543157f028b352",
-    "tests/private/cifar100_train.npz": "8e5d9a09c4fb9c63122d1413ca00a6a16da1f7e53331927c2b543157f028b352",
+    "environment/data/new_classes.npz": "01c7ea51a4e0f704f116fc798f0b738489a2d4fab53f4d18ce76f1b6bc9b0766",
     "tests/private/cifar100_test.npz": "77e2efb0cccc32c97ab756d35e9709ee94fc6363e690a153a79c94bbe21ccd01",
-    "environment/data/start.pt": "02ada0c186e50d33cb0068674eab273a347b92bc78409b114c499ec13cc8cd8d",
-    "environment/data/instance.json": "ecad867bcbb322ceaf8f4ed0dfee4c45227c2ba7896e91fdab51addb3c51b32d",
-    "tests/private/start.pt": "08c778f2c432b899ea4429bcfcb761150df389c49f0340b4741bacc71574894e",
-    "tests/private/instance.json": "b1aa12bd82c4287cd1e5c475ea861126c32ffbc31ff7c7115874f1593ba34f06"
+    "environment/data/start.pt": "02ada0c186e50d33cb0068674eab273a347b92bc78409b114c499ec13cc8cd8d"
   }
 }

@@ -31,7 +31,7 @@ def package(task: Path, out: Path) -> Path:
     Raises:
         FileNotFoundError: The generated private test files are missing; run build_assets.py.
     """
-    private = task / "tests" / "private" / "start.pt"
+    private = task / "solution" / "model.pt"
     if not private.exists():
         raise FileNotFoundError(f"{private} is missing; run scripts/build_assets.py first")
     if out.exists():

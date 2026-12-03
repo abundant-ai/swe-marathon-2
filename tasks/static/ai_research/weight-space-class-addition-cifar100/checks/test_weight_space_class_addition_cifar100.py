@@ -1,14 +1,13 @@
-"""Author-side checks of the protocol, the editors and the grader.
+"""Author-side checks of the network module, the assets and the grader.
 
-Need torch and numpy; the end-to-end tests also need the data built by scripts/build_assets.py and are
-skipped without it. Run from the repository root:
+Need torch and numpy; tests that read generated data are skipped without it (scripts/build_assets.py).
+Run from the repository root:
 
     python -m pytest tasks/static/ai_research/weight-space-class-addition-cifar100/checks
 """
 
 import importlib.util
 import json
-import os
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -18,6 +17,7 @@ import pytest
 TASK = Path(__file__).resolve().parents[1]
 APP = TASK / "environment" / "app"
 DATA = TASK / "environment" / "data"
+PRIVATE = TASK / "tests" / "private"
 
 
 def load(name: str, path: Path) -> ModuleType:
@@ -29,48 +29,46 @@ def load(name: str, path: Path) -> ModuleType:
 
 
 def load_verify() -> ModuleType:
-    """Import the grader against the task's own protocol copy."""
-    os.environ["CLASS_ADDITION_PROTOCOL_DIR"] = str(APP)
-    sys.modules.pop("protocol", None)
+    """Import the grader with its own copy of the network module."""
+    sys.modules.pop("model", None)
     return load("c100_verify", TASK / "tests" / "verify.py")
 
 
-def test_protocol_copies_match() -> None:
-    """The verifier runs the same protocol file the candidate is given."""
-    assert (APP / "protocol.py").read_bytes() == (TASK / "tests" / "protocol.py").read_bytes()
+def test_copies_match() -> None:
+    """The grader uses the same network module and class lists the candidate is given."""
+    for name in ("model.py", "classes.json"):
+        assert (APP / name).read_bytes() == (TASK / "tests" / name).read_bytes()
 
 
-def test_instruction_states_the_protocol_constants() -> None:
-    """Numbers in the instruction agree with protocol.py, the grader, the reference and task.toml."""
+def test_instruction_states_the_constants() -> None:
+    """Numbers in the instruction agree with the class lists, the reference and task.toml."""
     pytest.importorskip("torch")
-    protocol = load("c100_protocol", APP / "protocol.py")
     verify = load_verify()
     text = (TASK / "instruction.md").read_text()
     ref = json.loads((TASK / "tests" / "reference.json").read_text())
-    assert (protocol.CLASSES, protocol.START_CLASSES, protocol.CLASSES_PER_INCREMENT) == (100, 50, 5)
-    assert (protocol.INCREMENTS, protocol.VALIDATION_PER_CLASS, protocol.CALIBRATION_PER_CLASS) == (10, 50, 10)
-    assert "**Increments:** ten" in text and "450\n  training images each (2,250 images)" in text
-    assert "500 images of the start classes, 10 per class" in text
-    assert protocol.SECONDS_PER_INCREMENT == 40 and "40 seconds per increment on 8 CPU cores" in text
-    assert protocol.STATE_BYTES == 16_777_216 and "16,777,216 bytes" in text
-    assert verify.MAX_EDITOR_BYTES == 200_000 and "200,000 bytes" in text
+    classes = json.loads((APP / "classes.json").read_text())
+    old, new = classes["old_classes"], classes["new_classes"]
+    assert len(old) == len(new) == 50 and sorted(old + new) == list(range(100))
     assert ref["status"] == "ready"
     assert f"`L` = {ref['low_accuracy']}" in text and f"`H` = {ref['high_accuracy']}" in text
     assert "reward = clip((A - L) / (H - L), 0, 1)" in text
     assert verify.score(ref["low_accuracy"], ref) == 0.0 and verify.score(ref["high_accuracy"], ref) == 1.0
     toml = (TASK / "task.toml").read_text()
-    assert "timeout_sec = 14400" in toml and "4 hours" in text
-    assert toml.count("cpus = 8") == 2 and "gpus" not in toml
+    assert "[agent]\ntimeout_sec = 3600" in toml and "60 minutes" in text
+    assert toml.count('gpu_types = ["L4"]') == 1 and "one L4 GPU" in text
+    assert "[5000, 32, 32, 3]" in text and "100\n  training images of each new class" in text
 
 
 def test_dockerfiles_do_not_copy_author_material() -> None:
-    """Neither image copies checks, scripts, the solution, the README or experiments."""
+    """Neither image copies checks, scripts, the solution, the README or experiments; the agent image has
+    no test images and no reference."""
     for name in ("environment/Dockerfile", "tests/Dockerfile"):
         text = (TASK / name).read_text()
         for banned in ("checks", "scripts", "solution", "README", "experiment", "common"):
             assert banned not in text, (name, banned)
     agent = (TASK / "environment" / "Dockerfile").read_text()
-    assert "cifar100_test" not in agent and "reference" not in agent and "private" not in agent
+    assert "cifar100" not in agent and "reference" not in agent and "private" not in agent
+    assert not (APP / "reference.json").exists()
 
 
 def test_reward_formula_and_reference_guards(tmp_path: Path) -> None:
@@ -91,93 +89,57 @@ def test_reward_formula_and_reference_guards(tmp_path: Path) -> None:
             verify.read_reference(path)
 
 
-def test_missing_editor_scores_zero_and_missing_data_is_a_fault(tmp_path: Path, monkeypatch) -> None:
-    """A missing submission is graded 0; missing private data leaves no reward file."""
-    pytest.importorskip("torch")
-    if not (TASK / "tests" / "private" / "start.pt").exists():
+def test_budget_file_holds_only_new_classes() -> None:
+    """100 training images of each new class and none of an old class."""
+    np = pytest.importorskip("numpy")
+    if not (DATA / "new_classes.npz").exists():
+        pytest.skip("environment/data is generated by scripts/build_assets.py")
+    classes = json.loads((APP / "classes.json").read_text())
+    d = np.load(DATA / "new_classes.npz")
+    assert d["images"].shape == (5000, 32, 32, 3) and d["images"].dtype == np.uint8
+    counts = np.bincount(d["labels"], minlength=100)
+    assert all(counts[c] == 100 for c in classes["new_classes"]) and all(counts[c] == 0 for c in classes["old_classes"])
+
+
+def grade(verify: ModuleType, weights: Path, tmp_path: Path, monkeypatch, private: Path = PRIVATE) -> tuple[int, Path]:
+    logs = tmp_path / "logs"
+    monkeypatch.setattr(sys, "argv", ["verify.py", str(weights), "--logs", str(logs), "--private", str(private)])
+    return verify.main(), logs
+
+
+def test_invalid_submissions_score_zero_and_missing_data_is_a_fault(tmp_path: Path, monkeypatch) -> None:
+    """A missing file, a file that is not a state dict of the network and non-finite weights score 0;
+    missing test data leaves no reward file."""
+    torch = pytest.importorskip("torch")
+    if not (PRIVATE / "cifar100_test.npz").exists():
         pytest.skip("tests/private is generated by scripts/build_assets.py")
     verify = load_verify()
-    logs = tmp_path / "logs"
-    argv = ["verify.py", str(tmp_path / "none.py"), "--logs", str(logs), "--work", str(tmp_path / "w")]
-    monkeypatch.setattr(sys, "argv", [*argv, "--private", str(TASK / "tests" / "private")])
-    assert verify.main() == 0
-    assert json.loads((logs / "reward.json").read_text()) == {"reward": 0.0}
-    monkeypatch.setattr(sys, "argv", [*argv, "--private", str(tmp_path / "empty")])
-    assert verify.main() == 2
-    assert not (logs / "reward.json").exists() and (logs / "error.txt").exists()
+    model = load("c100_model", APP / "model.py")
+    code, logs = grade(verify, tmp_path / "none.pt", tmp_path, monkeypatch)
+    assert code == 0 and json.loads((logs / "reward.json").read_text()) == {"reward": 0.0}
+    net = model.Net()
+    state = {k: v for k, v in net.state_dict().items() if k != "fc.bias"}
+    torch.save(state, tmp_path / "short.pt")
+    net.fc.weight.data[0, 0] = float("nan")
+    model.save_weights(net, tmp_path / "nan.pt")
+    (tmp_path / "text.pt").write_text("not weights")
+    for name in ("short.pt", "nan.pt", "text.pt"):
+        code, logs = grade(verify, tmp_path / name, tmp_path, monkeypatch)
+        details = json.loads((logs / "details.json").read_text())
+        assert code == 0 and details["status"] == "invalid" and details["reward"] == 0.0, name
+    code, logs = grade(verify, tmp_path / "none.pt", tmp_path, monkeypatch, tmp_path / "empty")
+    assert code == 2 and not (logs / "reward.json").exists() and (logs / "error.txt").exists()
 
 
-def test_an_editor_sees_only_the_new_classes() -> None:
-    """Increment files hold the 450 training images of the five new classes; held-out images stay out, and
-    calibration and validation images do not overlap."""
-    np = pytest.importorskip("numpy")
+def test_starting_weights_score_zero(tmp_path: Path, monkeypatch) -> None:
+    """The starting weights, graded as a submission, land on the low anchor."""
     pytest.importorskip("torch")
-    protocol = load("c100_protocol2", APP / "protocol.py")
-    labels = np.repeat(np.arange(100), 500)
-    images = np.arange(50000, dtype=np.int64).reshape(-1, 1, 1, 1) * np.ones((1, 1, 1, 3), dtype=np.int64)
-    train = {"images": images, "labels": labels}
-    order = [int(c) for c in np.random.default_rng(3).permutation(100)]
-    seen = set()
-    for k in range(1, 11):
-        part = protocol.increment_arrays(train, order, k)
-        assert sorted(set(part["labels"].tolist())) == sorted(protocol.new_classes(order, k))
-        assert len(part["labels"]) == 2250 and (part["images"][:, 0, 0, 0] % 500 >= 50).all()
-        assert not seen & set(part["labels"].tolist()) and not set(order[:50]) & set(part["labels"].tolist())
-        seen |= set(part["labels"].tolist())
-    assert protocol.seen_classes(order, 10) == order and protocol.seen_classes(order, 0) == order[:50]
-    calibration = set(protocol.calibration_images(train, order)[:, 0, 0, 0].tolist())
-    validation = protocol.validation_arrays(train, order, 10)
-    assert len(calibration) == 500 and {labels[i] for i in calibration} == set(order[:50])
-    assert len(validation["labels"]) == 50 * 40 + 50 * 50
-    assert not calibration & set(validation["images"][:, 0, 0, 0].tolist())
-
-
-def test_autograd_is_switched_off_in_the_child() -> None:
-    """After the switch, the usual routes to a gradient raise."""
-    torch = pytest.importorskip("torch")
-    code = (
-        "import sys, torch; sys.path.insert(0, sys.argv[1]); import protocol; protocol.switch_off_autograd()\n"
-        "x = torch.ones(2, requires_grad=True)\n"
-        "assert not (x * 2).requires_grad\n"
-        "for call in (lambda: (x * 2).sum().backward(), lambda: torch.optim.SGD([x], lr=0.1),\n"
-        "             lambda: torch.set_grad_enabled(True), lambda: torch.enable_grad()):\n"
-        "    try:\n        call()\n    except RuntimeError:\n        continue\n    raise SystemExit(1)\n"
-    )
-    import subprocess
-
-    assert torch is not None
-    assert subprocess.run([sys.executable, "-c", code, str(APP)], check=False).returncode == 0
-
-
-@pytest.mark.parametrize("editor", ["environment/app/base_editor.py", "solution/editor.py"])
-def test_editors_run_through_the_protocol(editor: str, tmp_path: Path) -> None:
-    """Each shipped editor completes two increments of the sandbox instance and leaves loadable weights."""
-    pytest.importorskip("torch")
-    np = pytest.importorskip("numpy")
-    if not (DATA / "start.pt").exists():
-        pytest.skip("environment/data is generated by scripts/build_assets.py")
-    protocol = load("c100_protocol3", APP / "protocol.py")
-    train = dict(np.load(DATA / "cifar100_train.npz"))
-    order = json.loads((DATA / "instance.json").read_text())["class_order"]
-    run = protocol.run_stream(TASK / editor, train, order, DATA / "start.pt", tmp_path / "run", lambda net, k: 0.5, 2)
-    assert run["notes"] == [] and run["accuracy"] == [0.5, 0.5]
-    assert protocol.load_weights(tmp_path / "run" / "weights_2.pt") is not None
-
-
-def test_limits_fail_an_increment(tmp_path: Path) -> None:
-    """An editor that overfills its state directory, or one that raises, ends the run with accuracy 0."""
-    pytest.importorskip("torch")
-    np = pytest.importorskip("numpy")
-    if not (DATA / "start.pt").exists():
-        pytest.skip("environment/data is generated by scripts/build_assets.py")
-    protocol = load("c100_protocol4", APP / "protocol.py")
-    train = dict(np.load(DATA / "cifar100_train.npz"))
-    order = json.loads((DATA / "instance.json").read_text())["class_order"]
-    head = "class Editor:\n    def __init__(self, state_dir):\n        self.d = state_dir\n"
-    big = head + "    def edit(self, *a):\n        open(self.d + '/x', 'wb').write(bytes(17 * 1024 * 1024))\n"
-    bad = head + "    def edit(self, *a):\n        raise ValueError('no')\n"
-    for name, source, word in (("big", big, "state directory"), ("bad", bad, "exit 1")):
-        path = tmp_path / f"{name}.py"
-        path.write_text(source)
-        run = protocol.run_stream(path, train, order, DATA / "start.pt", tmp_path / name, lambda net, k: 0.5, 2)
-        assert run["accuracy"] == [0.0, 0.0] and len(run["notes"]) == 1 and word in run["notes"][0]
+    if not (DATA / "start.pt").exists() or not (PRIVATE / "cifar100_test.npz").exists():
+        pytest.skip("generated data missing; run scripts/build_assets.py")
+    verify = load_verify()
+    ref = json.loads((TASK / "tests" / "reference.json").read_text())
+    code, logs = grade(verify, DATA / "start.pt", tmp_path, monkeypatch)
+    details = json.loads((logs / "details.json").read_text())
+    assert code == 0 and details["status"] == "scored"
+    assert details["accuracy"] == pytest.approx(ref["low_accuracy"], abs=5e-4) and details["reward"] < 2e-3
+    assert details["new_accuracy"] < 0.05 and details["old_accuracy"] > 0.7

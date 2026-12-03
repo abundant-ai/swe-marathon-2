@@ -3,7 +3,7 @@ artifacts = ["/app/submission"]
 
 [task]
 name = "abundant/swe-m2_ai-research_weight-space-class-addition-cifar100"
-description = "Add 50 CIFAR-100 classes to a ResNet-18 trained on the other 50, five at a time, by editing its weights without training and without the old data."
+description = "Add 50 CIFAR-100 classes to a ResNet-18 trained on the other 50, from 100 labelled images per new class and no old data, in 60 minutes on one GPU."
 authors = [{ name = "QingyuanWuNothing", email = "qingyuanwu4work@gmail.com" }]
 
 [metadata]
@@ -11,7 +11,7 @@ reward_type = "continuous"
 source = "https://www.nature.com/articles/s41586-024-07711-7"
 
 [agent]
-timeout_sec = 14400
+timeout_sec = 3600
 network_mode = "no-network"
 
 [environment]
@@ -19,14 +19,16 @@ network_mode = "allowlist"
 allowed_hosts = ["pypi.org", "files.pythonhosted.org", "deb.debian.org"]
 build_timeout_sec = 3600
 cpus = 8
-memory_mb = 16384
+memory_mb = 32768
 storage_mb = 20000
+gpus = 1
+gpu_types = ["L4"]
 workdir = "/app"
 
 [verifier]
 environment_mode = "separate"
 network_mode = "no-network"
-timeout_sec = 3600
+timeout_sec = 1800
 user = "root"
 
 [verifier.environment]
