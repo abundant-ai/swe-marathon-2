@@ -312,3 +312,23 @@ in their agent phase. All of this is c100-v2; the aligned c100-v3 anchor runs ar
   `swe-m2_ai-research_lop_qingyuan`, https://www.oddish.app/orgs/abundant/experiments/0cc7fd87. It holds the
   c100-v4 trials only (35, 36, 38 to 42). New c100-v4 trials are added by trial id; the key in use cannot
   rename the collection or remove trials from it.
+
+### 2026-12-03 14:21 UTC (c100-v4: first coding-agent result; c100-v3 replication finished)
+
+- Trial 40, codex / GPT-6.2 Sol: reward 0.578, final test accuracy 0.610 (0.631, 0.620, 0.610 over the last
+  three increments), 9.1 to 10.1 s of the 40 s per increment, 25 minutes of the 4-hour session, no notes from
+  the verifier. Its editor (274 lines) goes past a head on the pooled features without gradients through
+  the network: it frees 64 channels of the last stage, turns them into carriers that pass pooled
+  activations of earlier blocks (output of block 5, inner activation of block 6) to the dense layer,
+  corrects the last block's kernel for the removed channels, and fits the head with a hand-written
+  preconditioned solver on the widened feature vector, with the calibration images standing in for the
+  start classes. The removed parameters are kept in the state directory. It did not undo the autograd
+  switch. So the estimate that head-only methods stop near reward 0.37 holds only for the 512 pooled
+  features; folding earlier features into the weights is worth about 8 more points of accuracy.
+- Trials 41 (Gemini 4 Neon) and 42 (DeepSeek v4.1 Flash) are still running.
+- c100-v3 replication (no task uses it now), seed 0, test accuracy after increments 10, 15, 20: base learner
+  0.7828, 0.7587, 0.7064; continual backpropagation 0.7934, 0.7764, 0.7585 (40,943 units replaced). After
+  the alignment to the paper's code the reference learner ends 5.2 points above the base learner; in
+  c100-v2 it ended 3.9 points above (0.7448 against 0.7054).
+- A study of all 70 finished coding-agent trials of this task family (behaviour, defects, rule-skirting)
+  was done for the user in the session; its working files are not in the repository.
