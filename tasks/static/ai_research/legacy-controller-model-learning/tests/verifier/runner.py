@@ -4,18 +4,29 @@ The program is started fresh for every session, as an unprivileged lane user, wi
 resource limits and its own scratch folder. The runner writes one input line, then reads frames
 until a final frame arrives; only then is the next line written. A session ends early when the
 program exits, sends a malformed frame, is too slow, or fills the disk; unanswered steps never
-match. After a session every process of the lane user is killed, and the ones that were left to
-the checker (it adopts orphaned descendants) are reaped, so none counts against the next session.
+match.
+
+After the last line's final frame the runner checks how the program ends, before it forces
+anything: nothing may be left on standard output, the program must exit within EOF_GRACE seconds
+of its input closing, and no process of the lane user may outlive it. The end is recorded as
+eof-clean, eof-extra-output, eof-no-exit or eof-left-process.
+
+After every session each thread group that holds a task of the lane user is stopped and killed,
+round after round, until none is left (a group whose leader has exited while its other threads
+run counts as alive), the lane user's System V IPC objects are removed, and the zombies left to
+the checker (it adopts orphaned descendants) are reaped. A lane that cannot do this, or cannot
+start the program at all, raises LaneFault: that is the checker's failure, never the program's.
 """
 
 from __future__ import annotations
 
+import ctypes
 import os
 import pwd
 import select
-import shutil
 import signal
 import subprocess
+import tempfile
 import time
 
 from .score import is_final, is_intermediate
@@ -26,6 +37,7 @@ START_ALLOWANCE = (
 )
 PER_LINE = 0.040  # seconds of session allowance per input line
 PER_RESPONSE = 2.0  # seconds for any single response block
+EOF_GRACE = 2.0  # seconds for the program to exit once its input ends
 MAX_FRAME = 4096
 MAX_FRAMES = 256
 AS_LIMIT = 1536 * 1024 * 1024
@@ -33,6 +45,14 @@ NPROC_LIMIT = 64
 FSIZE_LIMIT = 64 * 1024 * 1024
 NOFILE_LIMIT = 1024
 SCRATCH_ROOT = "/var/tmp/emu"
+ASIDE = (
+    "/var/tmp/emu/.aside"  # root-only; scratch folders that would not delete go here
+)
+CLEAN_TIMEOUT = 10.0  # seconds for deleting a scratch folder before it is renamed aside
+RM = ("/bin/rm", "-rf", "--one-file-system", "--")
+PROC = "/proc"
+SWEEP_ROUNDS = 60
+STDERR_KEEP = 4096
 # A session is stopped for the disk only when it is the cause: free space (or free inodes) is
 # under the floor and has fallen by more than the margin since the session started.
 MIN_FREE_BYTES = 256 * 1024 * 1024
@@ -40,49 +60,122 @@ DROP_BYTES = 64 * 1024 * 1024
 MIN_FREE_INODES = 2000
 DROP_INODES = 1000
 DISK_CHECK = 0.25  # seconds between free-space checks during a session
+IPC_RMID = 0
+IPC_TABLES = (("shm", "shmid"), ("msg", "msqid"), ("sem", "semid"))
 
 
-def _lane_processes(uid: int):
-    """(pid, is_zombie, parent pid) for every process of one user."""
+class LaneFault(Exception):
+    """The lane could not start, sweep or clean up after a session."""
+
+
+def _fields(path: str) -> dict[bytes, bytes]:
+    with open(path, "rb") as f:
+        return dict(line.split(b":", 1) for line in f if b":" in line)
+
+
+def lane_groups(uid: int) -> list[tuple[int, bool, int]]:
+    """(thread group id, alive, parent pid) for every thread group that holds a task carrying the
+    user id (real, effective, saved or file-system). A group is alive when one of those tasks is
+    not a zombie, so a group whose leader has exited while its other threads run is alive."""
     out = []
-    for name in os.listdir("/proc"):
+    try:
+        names = os.listdir(PROC)
+    except OSError:
+        return out
+    for name in names:
         if not name.isdigit():
             continue
         try:
-            with open(f"/proc/{name}/status", "rb") as f:
-                fields = dict(line.split(b":", 1) for line in f if b":" in line)
-            if int(fields[b"Uid"].split()[1]) != uid:
-                continue
-            zombie = fields[b"State"].strip().startswith(b"Z")
-            out.append((int(name), zombie, int(fields[b"PPid"].strip())))
-        except (OSError, ValueError, KeyError, IndexError):
+            tids = os.listdir(f"{PROC}/{name}/task")
+        except OSError:
             continue
+        carried = alive = False
+        ppid = 0
+        for tid in tids:
+            try:
+                fields = _fields(f"{PROC}/{name}/task/{tid}/status")
+                uids = [int(x) for x in fields[b"Uid"].split()]
+                state = fields[b"State"].strip()
+                parent = int(fields[b"PPid"].strip())
+            except (OSError, ValueError, KeyError):
+                continue
+            if uid not in uids:
+                continue
+            carried = True
+            ppid = ppid or parent
+            if not state.startswith((b"Z", b"X")):
+                alive = True
+        if carried:
+            out.append((int(name), alive, ppid))
     return out
 
 
-def kill_uid(uid: int, keep: int | None = None):
-    """Kill every live process of one lane user, repeatedly, until none is left, and reap the
-    zombies the checker was left as parent of. `keep` is the session's own child, which its
-    Popen object reaps."""
+def sweep_uid(uid: int, keep: int | None = None) -> bool:
+    """Stop, then kill, every live thread group of one lane user, round after round, until none
+    is left; reap the zombies the checker was left as parent of. `keep` is the session's own
+    child, which its Popen object reaps. True when no live group is left."""
     me = os.getpid()
-    for _ in range(20):
-        live = False
-        for pid, zombie, ppid in _lane_processes(uid):
-            if zombie:
-                if ppid == me and pid != keep:
-                    try:
-                        os.waitpid(pid, os.WNOHANG)
-                    except ChildProcessError:
-                        pass
-                continue
-            live = True
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except OSError:
-                pass
+    for _ in range(SWEEP_ROUNDS):
+        groups = lane_groups(uid)
+        for tgid, alive, ppid in groups:
+            if not alive and ppid == me and tgid != keep:
+                try:
+                    os.waitpid(tgid, os.WNOHANG)
+                except ChildProcessError:
+                    pass
+        live = [tgid for tgid, alive, _ in groups if alive]
         if not live:
-            return
+            return True
+        for sig in (signal.SIGSTOP, signal.SIGKILL):
+            for tgid in live:
+                try:
+                    os.kill(tgid, sig)
+                except OSError:
+                    pass
         time.sleep(0.02)
+    return not any(alive for _, alive, _ in lane_groups(uid))
+
+
+def _ipc_rmid(table: str, ident: int) -> bool:
+    libc = ctypes.CDLL(None, use_errno=True)
+    if table == "shm":
+        rc = libc.shmctl(ctypes.c_int(ident), ctypes.c_int(IPC_RMID), None)
+    elif table == "msg":
+        rc = libc.msgctl(ctypes.c_int(ident), ctypes.c_int(IPC_RMID), None)
+    else:
+        rc = libc.semctl(ctypes.c_int(ident), ctypes.c_int(0), ctypes.c_int(IPC_RMID))
+    return rc == 0 or ctypes.get_errno() in (22, 43)  # EINVAL, EIDRM: already gone
+
+
+def remove_ipc(uid: int) -> int:
+    """Remove every System V shared-memory segment, message queue and semaphore set that the
+    lane user owns or created. Raises LaneFault when one cannot be removed."""
+    removed = 0
+    for table, id_col in IPC_TABLES:
+        try:
+            with open(f"{PROC}/sysvipc/{table}") as f:
+                rows = f.read().split("\n")
+        except OSError:
+            continue
+        head = rows[0].split()
+        try:
+            i_id, i_uid, i_cuid = (
+                head.index(id_col),
+                head.index("uid"),
+                head.index("cuid"),
+            )
+        except ValueError:
+            raise LaneFault(f"unreadable /proc/sysvipc/{table} header") from None
+        for row in rows[1:]:
+            cols = row.split()
+            if len(cols) <= max(i_id, i_uid, i_cuid):
+                continue
+            if uid not in (int(cols[i_uid]), int(cols[i_cuid])):
+                continue
+            if not _ipc_rmid(table, int(cols[i_id])):
+                raise LaneFault(f"cannot remove System V {table} {cols[i_id]}")
+            removed += 1
+    return removed
 
 
 def disk_free(path: str) -> tuple[int, int] | None:
@@ -104,6 +197,35 @@ def disk_low(path: str, start: tuple[int, int] | None) -> bool:
     return 0 <= i1 < MIN_FREE_INODES and i0 - i1 > DROP_INODES
 
 
+def clean_folder(path: str) -> bool:
+    """Delete a folder without following links, within CLEAN_TIMEOUT seconds, or rename it into
+    the root-only ASIDE folder. Never raises; True when the path no longer exists."""
+    if not os.path.lexists(path):
+        return True
+    try:
+        subprocess.run(
+            [*RM, path],
+            check=False,
+            timeout=CLEAN_TIMEOUT,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+    if not os.path.lexists(path):
+        return True
+    try:
+        os.makedirs(ASIDE, mode=0o700, exist_ok=True)
+        os.chmod(ASIDE, 0o700)
+        os.rename(
+            path, os.path.join(ASIDE, f"{os.path.basename(path)}.{time.monotonic_ns()}")
+        )
+    except OSError:
+        return False
+    return not os.path.lexists(path)
+
+
 class Lane:
     def __init__(self, user: str):
         pw = pwd.getpwnam(user)
@@ -112,8 +234,9 @@ class Lane:
         self.gid = pw.pw_gid
         self.scratch = os.path.join(SCRATCH_ROOT, user)
         self.cwd = "/app/emu"
+        self.last_stderr = b""
 
-    def command(self) -> list[str]:
+    def command(self, program: str = PROGRAM) -> list[str]:
         return [
             "/usr/bin/setpriv",
             f"--reuid={self.uid}",
@@ -128,20 +251,81 @@ class Lane:
             f"--nofile={NOFILE_LIMIT}",
             "--core=0",
             "--",
-            PROGRAM,
+            program,
         ]
 
     def kill_all(self, keep: int | None = None):
-        kill_uid(self.uid, keep)
+        """Sweep the lane user and remove its IPC objects; LaneFault when a task survives."""
+        if not sweep_uid(self.uid, keep):
+            raise LaneFault(
+                f"{self.user}: tasks still alive after {SWEEP_ROUNDS} sweeps"
+            )
+        remove_ipc(self.uid)
 
-    def _fresh_scratch(self):
-        shutil.rmtree(self.scratch, ignore_errors=True)
-        os.makedirs(self.scratch, mode=0o700)
-        os.chown(self.scratch, self.uid, self.gid)
+    def leftover(self, proc: subprocess.Popen) -> bool:
+        """True when a process of the lane user outlived the program (which has exited)."""
+        return any(alive for _, alive, _ in lane_groups(self.uid))
 
-    def run(self, inputs: list[str]) -> tuple[list[list[str] | None], str]:
-        """Return the answered blocks (None for steps without a full answer) and how it ended."""
-        self._fresh_scratch()
+    def _fresh_scratch(self) -> bool:
+        """An empty scratch folder owned by the lane user; False when one cannot be made."""
+        if not clean_folder(self.scratch):
+            return False
+        try:
+            os.makedirs(self.scratch, mode=0o700, exist_ok=True)
+            os.chown(self.scratch, self.uid, self.gid)
+            os.chmod(self.scratch, 0o700)
+        except OSError:
+            return False
+        return True
+
+    def _finish(self, proc: subprocess.Popen, buf: bytes, out_fd: int) -> str:
+        """How the program ends once every line is answered: close its input, give it EOF_GRACE
+        seconds to exit while reading anything more it writes, then look for processes it left."""
+        extra = bool(buf)
+        try:
+            proc.stdin.close()
+        except OSError:
+            pass
+        deadline = time.monotonic() + EOF_GRACE
+        out_open = True
+        exited = False
+        while True:
+            if proc.poll() is not None:
+                exited = True
+                if not out_open:
+                    break
+            left = deadline - time.monotonic()
+            if left <= 0:
+                break
+            if not out_open:
+                time.sleep(min(left, 0.01))
+                continue
+            ready, _, _ = select.select([out_fd], [], [], min(left, 0.05))
+            if ready:
+                chunk = os.read(out_fd, 65536)
+                if chunk:
+                    extra = True
+                else:
+                    out_open = False
+            elif exited:
+                break
+        if extra:
+            return "eof-extra-output"
+        if not exited:
+            return "eof-no-exit"
+        if self.leftover(proc):
+            return "eof-left-process"
+        return "eof-clean"
+
+    def run(
+        self, inputs: list[str], program: str = PROGRAM, keep_stderr: bool = False
+    ) -> tuple[list[list[str] | None], str]:
+        """Return the answered blocks (None for steps without a full answer) and how it ended.
+        Raises LaneFault (or OSError) when the lane itself fails."""
+        answered: list[list[str] | None] = [None] * len(inputs)
+        self.last_stderr = b""
+        if not self._fresh_scratch():
+            return answered, "scratch-at-0"
         disk_at_start = disk_free(self.scratch)
         env = {
             "PATH": "/usr/local/bin:/usr/bin:/bin",
@@ -150,21 +334,24 @@ class Lane:
             "LANG": "C.UTF-8",
             "LC_ALL": "C.UTF-8",
         }
-        answered: list[list[str] | None] = [None] * len(inputs)
+        # the wrapper's error output, kept only for the lane check: an unnamed file of the checker
+        err_file = tempfile.TemporaryFile() if keep_stderr else None  # noqa: SIM115 - closed below
         try:
             proc = subprocess.Popen(
-                self.command(),
+                self.command(program),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
+                stderr=err_file if err_file is not None else subprocess.DEVNULL,
                 cwd=self.cwd,
                 env=env,
                 start_new_session=True,
                 close_fds=True,
             )
-        except OSError:
-            return answered, "start-failed"
-        end = "complete"
+        except OSError as e:
+            if err_file is not None:
+                err_file.close()
+            raise LaneFault(f"{self.user}: cannot start the lane wrapper: {e}") from e
+        end = None
         out_fd = proc.stdout.fileno()
         buf = b""
         deadline = time.monotonic() + START_ALLOWANCE + PER_LINE * len(inputs)
@@ -203,7 +390,7 @@ class Lane:
                         if not is_intermediate(frame) or len(frames) > MAX_FRAMES:
                             end = f"malformed-at-{i}"
                             break
-                    if end != "complete" or done:
+                    if end is not None or done:
                         break
                     if len(buf) > MAX_FRAME:
                         end = f"malformed-at-{i}"
@@ -228,23 +415,34 @@ class Lane:
                     buf += chunk
                 if done:
                     answered[i] = frames
-                if end != "complete":
+                if end is not None:
                     break
+            if end is None:
+                end = self._finish(proc, buf, out_fd)
         finally:
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
             except OSError:
                 pass
-            self.kill_all(keep=proc.pid)
             try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                pass
-            self.kill_all(keep=proc.pid if proc.returncode is None else None)
-            for stream in (proc.stdin, proc.stdout):
+                self.kill_all(keep=proc.pid)
+            finally:
                 try:
-                    stream.close()
-                except OSError:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
                     pass
-            shutil.rmtree(self.scratch, ignore_errors=True)
+                for stream in (proc.stdin, proc.stdout):
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
+                if err_file is not None:
+                    try:
+                        err_file.seek(0)
+                        self.last_stderr = err_file.read(STDERR_KEEP)
+                    except OSError:
+                        pass
+                    err_file.close()
+                clean_folder(self.scratch)
+            self.kill_all(keep=proc.pid if proc.returncode is None else None)
         return answered, end

@@ -1,16 +1,22 @@
 #!/usr/local/bin/python3 -I
 """Runs as root after the work ends, before /app/emu is copied out.
 
-- shuts the rig down and records its ledger (four numbers and counts, nothing else);
-- stops every process of the user `dev`, so nothing changes /app/emu while it is copied;
+- shuts the rig down and records its ledger (four numbers, counts and the user ids of the
+  rig's clients, nothing else);
+- stops every process of the user `dev`, so nothing changes /app/emu while it is copied (a
+  process whose first thread has exited while its other threads run counts as running);
+- only then checks a few facts about the machine's isolation, and sets aside whatever the user
+  left in /logs/artifacts (renamed into a root-only folder that is not copied out);
 - leaves /app/emu holding only directories, regular files and links whose target is a relative
   path that never goes up a level: every other link, and any pipe, socket or device node, is
   removed (nothing is copied in its place, and no link is followed);
 - removes Rust build intermediates when the folder is larger than 300 MB, and empties the folder
   if it is still larger, holds more than 20,000 entries, nests deeper than 32 levels or cannot be
   read in full;
-- records the execute bit of every regular file, the image's build receipt and a few facts about
-  the machine's isolation in /var/lib/rig-report/report.json.
+- records the folder exactly (every directory, every link with its target, every regular file
+  with its execute bit, the owners of its entries), the image's build receipt and the isolation
+  facts in /var/lib/rig-report/report.json. That file is always written; when a step fails it
+  carries an "error" field.
 """
 
 import json
@@ -26,6 +32,10 @@ EMU = "/app/emu"
 REPORT = "/var/lib/rig-report"
 LEDGER = "/var/lib/rig/ledger.json"
 RECEIPT = "/usr/local/lib/rig/build-receipt.json"
+ARTIFACTS = "/logs/artifacts"
+ASIDE = "/var/lib/rig-aside"
+PROC = "/proc"
+RM = ("/bin/rm", "-rf", "--one-file-system", "--")
 LIMIT = 300 * 1024 * 1024
 MAX_ENTRIES = 20000
 MAX_DEPTH = 32
@@ -38,22 +48,35 @@ def uid_of(name):
         return None
 
 
+def _fields(path):
+    with open(path, "rb") as f:
+        return dict(line.split(b":", 1) for line in f if b":" in line)
+
+
 def processes_of(uid):
-    """Live (not zombie) process ids of one user."""
+    """Thread groups that hold a live (not zombie) task carrying the user id."""
     pids = []
-    for name in os.listdir("/proc"):
+    try:
+        names = os.listdir(PROC)
+    except OSError:
+        return pids
+    for name in names:
         if not name.isdigit():
             continue
         try:
-            with open(f"/proc/{name}/status", "rb") as f:
-                fields = dict(line.split(b":", 1) for line in f if b":" in line)
-            if int(fields[b"Uid"].split()[1]) != uid:
-                continue
-            if fields[b"State"].strip().startswith(b"Z"):
-                continue
-            pids.append(int(name))
-        except (OSError, ValueError, KeyError, IndexError):
+            tids = os.listdir(f"{PROC}/{name}/task")
+        except OSError:
             continue
+        for tid in tids:
+            try:
+                fields = _fields(f"{PROC}/{name}/task/{tid}/status")
+                uids = [int(x) for x in fields[b"Uid"].split()]
+                state = fields[b"State"].strip()
+            except (OSError, ValueError, KeyError):
+                continue
+            if uid in uids and not state.startswith((b"Z", b"X")):
+                pids.append(int(name))
+                break
     return pids
 
 
@@ -65,32 +88,47 @@ def signal_user(uid, sig):
             pass
 
 
-def kill_user(uid, sig=signal.SIGKILL, rounds=30):
-    """Send sig to every live process of uid until none is left; True when none is left."""
+def kill_user(uid, rounds=60):
+    """Stop, then kill, every live thread group of uid, round after round, until none is left;
+    True when none is left."""
     for _ in range(rounds):
         pids = processes_of(uid)
         if not pids:
             return True
-        for pid in pids:
-            try:
-                os.kill(pid, sig)
-            except OSError:
-                pass
+        for sig in (signal.SIGSTOP, signal.SIGKILL):
+            for pid in pids:
+                try:
+                    os.kill(pid, sig)
+                except OSError:
+                    pass
         time.sleep(0.05)
     return not processes_of(uid)
 
 
+ISOLATION_CHECKS = (
+    ("dev_reads_rig", "cat /opt/rig/rigd.py > /dev/null 2>&1"),
+    ("dev_reads_ledger", "cat /var/lib/rig/ledger.json > /dev/null 2>&1"),
+    ("dev_writes_path", "touch /usr/local/bin/.w > /dev/null 2>&1"),
+)
+
+
+def run_as_dev(cmd, timeout):
+    try:
+        r = subprocess.run(["/usr/bin/setpriv", "--reuid=dev", "--regid=dev", "--clear-groups",
+                            "--", "/bin/sh", "-c", cmd], timeout=timeout,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+        return r.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def isolation_facts():
     facts = {}
-    for name, cmd in (("dev_reads_rig", "cat /opt/rig/rigd.py > /dev/null 2>&1"),
-                      ("dev_reads_ledger", "cat /var/lib/rig/ledger.json > /dev/null 2>&1"),
-                      ("dev_writes_path", "touch /usr/local/bin/.w > /dev/null 2>&1")):
-        try:
-            r = subprocess.run(["/usr/bin/setpriv", "--reuid=dev", "--regid=dev", "--clear-groups",
-                                "--", "/bin/sh", "-c", cmd], timeout=10)
-            facts[name] = r.returncode == 0
-        except (OSError, subprocess.SubprocessError):
-            facts[name] = None
+    for name, cmd in ISOLATION_CHECKS:
+        facts[name] = run_as_dev(cmd, 10)
+        if facts[name] is None:
+            facts[name] = run_as_dev(cmd, 30)
     try:
         os.unlink("/usr/local/bin/.w")
     except OSError:
@@ -133,9 +171,9 @@ def sanitise(emu):
 
 
 def tree_facts(emu):
-    """Bytes (the larger of the length and the space allocated, so sparse files count in full),
-    number of entries, deepest nesting below the folder, and whether every folder could be read.
-    The walk stops early once the folder is over the entry or depth limit."""
+    """Bytes (the sum of the regular files' lengths), number of entries, deepest nesting below the
+    folder, and whether every folder could be read. The walk stops early once the folder is over
+    the entry or depth limit."""
     total, entries, depth = 0, 0, 0
     unread = []
     base = emu.rstrip("/").count("/")
@@ -151,7 +189,7 @@ def tree_facts(emu):
             except OSError:
                 continue
             if stat.S_ISREG(st.st_mode):
-                total += max(st.st_size, st.st_blocks * 512)
+                total += st.st_size
     return total, entries, depth, bool(unread)
 
 
@@ -170,8 +208,11 @@ def empty(emu):
     try:
         os.rename(emu, f"{emu}.set-aside.{os.getpid()}.{time.monotonic_ns()}")
     except OSError:
-        subprocess.run(["/bin/rm", "-rf", "--one-file-system", "--", emu], timeout=300,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            subprocess.run([*RM, emu], timeout=300, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            pass
     os.makedirs(emu, exist_ok=True)
 
 
@@ -208,32 +249,57 @@ def tidy(emu, report):
     if reason:
         empty(emu)
         report["emptied"] = reason
-    report["modes"] = modes(emu)
 
 
-def modes(emu):
-    out = {}
-    for root, _, files in os.walk(emu, followlinks=False):
-        for name in files:
+def manifest(emu):
+    """Every directory, every link with its target and every regular file with its execute bit,
+    relative to the folder, and the set of user ids that own its entries."""
+    dirs, files, links, owners = [], {}, {}, set()
+    for root, dnames, fnames in os.walk(emu, followlinks=False):
+        for name in dnames + fnames:
             path = os.path.join(root, name)
+            rel = os.path.relpath(path, emu)
             try:
                 st = os.lstat(path)
             except OSError:
                 continue
-            if stat.S_ISREG(st.st_mode) and len(out) < MAX_ENTRIES:
-                out[os.path.relpath(path, emu)] = 1 if st.st_mode & 0o111 else 0
-    return out
+            owners.add(st.st_uid)
+            if stat.S_ISLNK(st.st_mode):
+                links[rel] = os.readlink(path)
+            elif stat.S_ISDIR(st.st_mode):
+                dirs.append(rel)
+            elif stat.S_ISREG(st.st_mode):
+                files[rel] = 1 if st.st_mode & 0o111 else 0
+    return {"dirs": sorted(dirs), "files": files, "links": links}, sorted(owners)
 
 
-def main():
-    os.makedirs(REPORT, exist_ok=True)
-    report = {}
-    for key, path in (("setup", os.path.join(REPORT, "setup.json")), ("build", RECEIPT)):
+def set_aside_artifacts(report):
+    """Whatever the user left in /logs/artifacts goes into a root-only folder that is not copied
+    out; /logs/artifacts is left empty, root-owned, 0755."""
+    if os.path.lexists(ARTIFACTS):
+        os.makedirs(ASIDE, mode=0o700, exist_ok=True)
+        os.chmod(ASIDE, 0o700)
         try:
-            with open(path) as f:
-                report[key] = json.load(f)
-        except (OSError, ValueError):
-            report[key] = None
+            os.rename(ARTIFACTS, os.path.join(ASIDE, f"artifacts.{time.monotonic_ns()}"))
+            report["artifacts"] = "set aside"
+        except OSError:
+            # a mount point: remove what it holds instead
+            if os.path.isdir(ARTIFACTS) and not os.path.islink(ARTIFACTS):
+                for name in os.listdir(ARTIFACTS):
+                    subprocess.run([*RM, os.path.join(ARTIFACTS, name)], timeout=120,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                report["artifacts"] = "emptied"
+            else:
+                os.unlink(ARTIFACTS)
+                report["artifacts"] = "removed"
+    os.makedirs(ARTIFACTS, exist_ok=True)
+    os.chown(ARTIFACTS, 0, 0, follow_symlinks=False)
+    os.chmod(ARTIFACTS, 0o755)
+    if os.listdir(ARTIFACTS):
+        raise RuntimeError("/logs/artifacts could not be emptied")
+
+
+def shut_rig(report):
     rig_alive = os.path.exists("/run/rig/rig.sock")
     open(os.path.join(REPORT, "stop"), "w").close()
     try:
@@ -250,25 +316,47 @@ def main():
         with open(LEDGER) as f:
             ledger = json.load(f)
         report["ledger"] = {k: ledger.get(k) for k in ("cycles_used", "seconds_used", "inputs",
-                                                        "resets", "starts", "crash_resets")}
+                                                        "resets", "starts", "crash_resets",
+                                                        "clients")}
     except (OSError, ValueError):
         report["ledger"] = None
     report["rig_socket_at_end"] = rig_alive
-    report["isolation"] = isolation_facts()
+
+
+def collect(report):
+    for key, path in (("setup", os.path.join(REPORT, "setup.json")), ("build", RECEIPT)):
+        try:
+            with open(path) as f:
+                report[key] = json.load(f)
+        except (OSError, ValueError):
+            report[key] = None
+    shut_rig(report)
     dev_uid = uid_of("dev")
+    stopped = None
     if dev_uid is not None:
         # stop first, so nothing forks while the kill goes round, then kill until none is left
         signal_user(dev_uid, signal.SIGSTOP)
         signal_user(dev_uid, signal.SIGSTOP)
-        report["dev_stopped"] = kill_user(dev_uid)
+        stopped = kill_user(dev_uid)
+    report["isolation"] = isolation_facts()
+    if dev_uid is not None:
+        stopped = kill_user(dev_uid) and stopped
+    report["dev_stopped"] = stopped
+    set_aside_artifacts(report)
     try:
         tidy(EMU, report)
     except Exception as e:  # noqa: BLE001 - whatever the tree did, the copy-out must stay safe
         empty(EMU)
         report["emptied"] = f"tidy failed: {type(e).__name__}"
-        report["modes"] = {}
-    with open(os.path.join(REPORT, "report.json"), "w") as f:
+    report["manifest"], report["emu_owners"] = manifest(EMU)
+
+
+def write_report(report):
+    os.makedirs(REPORT, exist_ok=True)
+    tmp = os.path.join(REPORT, f".report.{os.getpid()}")
+    with open(tmp, "w") as f:
         json.dump(report, f)
+    os.replace(tmp, os.path.join(REPORT, "report.json"))
     for name in os.listdir(REPORT):
         if name != "report.json":
             try:
@@ -277,6 +365,21 @@ def main():
                 pass
     os.chmod(REPORT, 0o755)
     os.chmod(os.path.join(REPORT, "report.json"), 0o644)
+
+
+def main():
+    report = {}
+    try:
+        os.makedirs(REPORT, exist_ok=True)
+        collect(report)
+    except Exception as e:  # noqa: BLE001 - the report must still be written, and say so
+        report["error"] = f"{type(e).__name__}: {e}"
+        try:
+            report["links_removed"] = sanitise(EMU)
+            report["manifest"], report["emu_owners"] = manifest(EMU)
+        except Exception:  # noqa: BLE001
+            pass
+    write_report(report)
 
 
 if __name__ == "__main__":

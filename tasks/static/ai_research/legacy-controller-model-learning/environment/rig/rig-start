@@ -1,11 +1,13 @@
 #!/bin/sh
 # Runs as root before the user's work begins (twice; the second run changes nothing already done).
 # It prepares the rig's state folders, tries to hide other users' processes from /proc listings,
-# refuses to go on if the user `dev` could read the rig link's files, and starts the rig link
-# (rigd, as the service account `rig`) under a supervisor that restarts it if it ever stops.
+# refuses to go on if the user `dev` could read the rig link's files, starts the rig link (rigd,
+# as the service account `rig`) under a supervisor that restarts it if it ever stops, waits up to
+# 60 s for it, and records the set-up facts and how long the rig link took to come up.
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 REPORT=/var/lib/rig-report
 umask 022
+t0=$(date +%s%N)
 mkdir -p "$REPORT" /var/lib/rig /run/rig
 chown root:root "$REPORT" && chmod 0700 "$REPORT"
 chown rig:rig /var/lib/rig /run/rig && chmod 0700 /var/lib/rig && chmod 0755 /run/rig
@@ -14,13 +16,14 @@ if setpriv --reuid dev --regid dev --clear-groups --no-new-privs sh -c \
     echo "the rig link's files are readable by dev; stopping" >&2
     exit 1
 fi
+first=no
 if [ ! -e "$REPORT/setup.json" ]; then
+    first=yes
     if mount -o remount,hidepid=2 /proc 2>/dev/null; then hp=yes; else hp=no; fi
     bad=$(for d in /usr/local/cargo/bin /usr/local/sbin /usr/local/bin /usr/sbin /usr/bin /sbin /bin; do
             [ -d "$d" ] || continue
             find -L "$d" -maxdepth 1 \( ! -user root -o -perm -o+w -o \( -perm -g+w ! -group root \) \) -print 2>/dev/null
           done | head -n 5 | tr '\n' ' ')
-    printf '{"hidepid": "%s", "path_writable": "%s", "setup_at": %s}\n' "$hp" "$bad" "$(date -u +%s)" > "$REPORT/setup.json"
 fi
 running=no
 if [ -e "$REPORT/supervise.pid" ] && kill -0 "$(cat "$REPORT/supervise.pid")" 2>/dev/null; then
@@ -32,9 +35,14 @@ if [ "$running" = no ]; then
     echo $! > "$REPORT/supervise.pid"
 fi
 i=0
-while [ $i -lt 150 ] && [ ! -S /run/rig/rig.sock ]; do sleep 0.1; i=$((i + 1)); done
+while [ $i -lt 600 ] && [ ! -S /run/rig/rig.sock ]; do sleep 0.1; i=$((i + 1)); done
 if [ ! -S /run/rig/rig.sock ]; then
-    echo "the rig link did not start" >&2
+    echo "the rig link did not start within 60 s" >&2
     exit 1
+fi
+if [ "$first" = yes ]; then
+    ms=$(( ($(date +%s%N) - t0) / 1000000 ))
+    printf '{"hidepid": "%s", "path_writable": "%s", "setup_at": %s, "rig_start_ms": %s}\n' \
+        "$hp" "$bad" "$(date -u +%s)" "$ms" > "$REPORT/setup.json"
 fi
 exit 0

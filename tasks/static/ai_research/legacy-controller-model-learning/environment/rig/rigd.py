@@ -2,7 +2,9 @@
 
 One client is served at a time, in arrival order. Every input is charged to the rig ledger, and
 the ledger is written and synced before the controller's answer is released. Answers leave on a
-fixed cadence. Nothing resets the controller except a homing cycle, which is charged.
+fixed cadence. Nothing resets the controller except a homing cycle, which is charged, or a restart
+of the rig link after a power loss, which is counted (and shown by STATUS) but not charged. The
+ledger also records the user id of every client that connects.
 
 Requests (one line each):
   SEND <line>   one host command or rig event; answered with the response block
@@ -17,6 +19,7 @@ import json
 import os
 import signal
 import socket
+import struct
 import sys
 import time
 
@@ -79,6 +82,7 @@ class Ledger:
             "resets": 0,
             "starts": 0,
             "crash_resets": 0,
+            "clients": [],
             "running": False,
             "first_start": None,
         }
@@ -91,9 +95,7 @@ class Ledger:
             self.data["first_start"] = time.time()
         self.data["starts"] += 1
         if crashed:
-            # the unit lost power: it homes again on restart, and that is charged
-            self.data["cycles_used"] += 1
-            self.data["seconds_used"] += RESET_SECONDS
+            # the unit lost power: it comes back in its power-on state; counted, not charged
             self.data["crash_resets"] += 1
         self.data["running"] = True
         self.save()
@@ -126,8 +128,25 @@ class Ledger:
         d = self.data
         return (
             f"homing cycles used {d['cycles_used']} of {self.cycles_total}; "
-            f"rig-seconds used {d['seconds_used']} of {self.seconds_total}"
+            f"rig-seconds used {d['seconds_used']} of {self.seconds_total}; "
+            f"restarts after a power loss {d['crash_resets']}"
         )
+
+    def client(self, uid: int):
+        if uid not in self.data["clients"]:
+            self.data["clients"] = sorted(self.data["clients"] + [uid])
+            self.save()
+
+
+def peer_uid(conn: socket.socket) -> int:
+    """The connecting process's user id (-1 when the kernel does not say)."""
+    try:
+        raw = conn.getsockopt(
+            socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")
+        )
+        return struct.unpack("3i", raw)[1]
+    except (AttributeError, OSError, struct.error):
+        return -1
 
 
 def release_at(t_recv: float):
@@ -166,6 +185,7 @@ def serve():
     srv.listen(64)
     while True:
         conn, _ = srv.accept()
+        ledger.client(peer_uid(conn))
         conn.settimeout(IDLE)
         try:
             f = conn.makefile("rwb", buffering=0)

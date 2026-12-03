@@ -3,10 +3,11 @@
 Run from the repository root: python3 -I tasks/static/ai_research/legacy-controller-model-learning/checks/dry_run.py
 
 Every fixture is written from the condition it checks, not from the reference controller's output:
-frame grammar, window credit, fixed denominators, the lockstep runner's stops (slow, exit,
-malformed, unflushed, extra frames) and the grader end to end with toy programs. Process
-clean-up by user id is replaced by a no-op here: on a workstation it would reach every process of
-the person running the check.
+frame grammar, window credit, the 0.9/0.1 session score, fixed denominators, the lockstep runner's
+stops (slow, exit, malformed, unflushed, extra frames), how a program ends once its input closes
+(clean, extra output, no exit, a process left behind), a lane wrapper that cannot start, and the
+grader end to end with toy programs. Process clean-up by user id is replaced by a no-op here: on a
+workstation it would reach every process of the person running the check.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from verifier import runner, score
 
 PY = sys.executable
 FAILS: list[str] = []
+CANARY = os.path.join(os.path.abspath(TESTS), "emu-canary")
 
 
 def check(name: str, cond: bool):
@@ -36,21 +38,37 @@ def check(name: str, cond: bool):
 
 
 class LocalLane(runner.Lane):
-    """Runs a toy program directly as the current user; no privilege drop, no kill by uid."""
+    """Runs a toy program directly as the current user; no privilege drop, no kill by uid. A
+    process left behind is found through the program's process group."""
 
-    def __init__(self, program: str, workdir: str, user: str = ""):
+    def __init__(
+        self, program: str, workdir: str, user: str = "", wrapper: str | None = None
+    ):
         self.uid = os.getuid()
         self.gid = os.getgid()
         self.user = "local"
         self.scratch = tempfile.mkdtemp(prefix="lane-")
         self.cwd = workdir
         self.program = program
+        self.wrapper = wrapper
+        self.last_stderr = b""
 
-    def command(self):
-        return [PY, "-I", self.program]
+    def command(self, program: str = runner.PROGRAM):
+        if self.wrapper:
+            return [self.wrapper]
+        return [PY, "-I", self.program] if program == runner.PROGRAM else [program]
 
     def kill_all(self, keep=None):
         return None
+
+    def leftover(self, proc):
+        try:
+            os.killpg(proc.pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        return True
 
 
 def toy(workdir: str, name: str, body: str) -> str:
@@ -103,6 +121,24 @@ def test_score():
     check(
         "steps never answered never match", score.session_credit(ref, short, cps) == 1
     )
+    check(
+        "an exact session that ends cleanly scores 1",
+        score.session_score(ref, list(ref), cps, "eof-clean") == 1.0,
+    )
+    check(
+        "an exact session that does not exit scores 0.9",
+        abs(score.session_score(ref, list(ref), cps, "eof-no-exit") - 0.9) < 1e-12,
+    )
+    off_window = [["NK 99"]] + ref[1:]
+    check(
+        "a wrong block outside every window costs the 0.1, not the checkpoints",
+        abs(score.session_score(ref, off_window, [4], "eof-clean") - 0.9) < 1e-12,
+    )
+    check(
+        "the last block wrong with a clean end: checkpoint share only",
+        abs(score.session_score(ref, ref[:5] + [["BZ"]], cps, "eof-clean") - 0.9)
+        < 1e-12,
+    )
     sizes = {"F1": 2, "F2": 2, "F3": 2, "F4": 2, "F5": 2}
     full = {f: [1.0, 1.0] for f in sizes}
     check("full marks give 1", abs(score.reward(full, sizes) - 1.0) < 1e-12)
@@ -118,6 +154,9 @@ def test_runner(work: str):
     runner.PER_RESPONSE = 0.5
     runner.START_ALLOWANCE = 0.5
     runner.PER_LINE = 0.5
+    runner.EOF_GRACE = 0.5
+    runner.RM = ("/bin/rm", "-rf", "--")
+    runner.ASIDE = os.path.join(work, "aside")
     good = toy(
         work,
         "good.py",
@@ -131,8 +170,8 @@ def test_runner(work: str):
     )
     ans, end = LocalLane(good, work).run(["A", "X", "B"])
     check(
-        "lockstep answers every line",
-        ans == [["OK A"], ["EV E", "NK 01"], ["OK B"]] and end == "complete",
+        f"lockstep answers every line and the program ends cleanly ({end})",
+        ans == [["OK A"], ["EV E", "NK 01"], ["OK B"]] and end == "eof-clean",
     )
     hang = toy(
         work,
@@ -202,8 +241,64 @@ def test_runner(work: str):
     )
     ans, end = LocalLane(double, work).run(["A", "B", "C"])
     check(
-        "extra frames count against the next step",
-        ans == [["OK A"], ["OK A"], ["OK B"]],
+        f"extra frames count against the next step, and the last one is extra output ({end})",
+        ans == [["OK A"], ["OK A"], ["OK B"]] and end == "eof-extra-output",
+    )
+    late = toy(
+        work,
+        "late.py",
+        """
+        import sys
+        for raw in sys.stdin:
+            sys.stdout.write("OK\\n"); sys.stdout.flush()
+        sys.stdout.write("EV BYE\\n"); sys.stdout.flush()
+    """,
+    )
+    ans, end = LocalLane(late, work).run(["A", "B"])
+    check(
+        f"output after the input ends is extra output ({end})",
+        end == "eof-extra-output",
+    )
+    stay = toy(
+        work,
+        "stay.py",
+        """
+        import sys, time
+        for raw in sys.stdin:
+            sys.stdout.write("OK\\n"); sys.stdout.flush()
+        time.sleep(30)
+    """,
+    )
+    ans, end = LocalLane(stay, work).run(["A", "B"])
+    check(
+        f"a program that does not exit at the end ({end})",
+        ans == [["OK"], ["OK"]] and end == "eof-no-exit",
+    )
+    child = toy(
+        work,
+        "child.py",
+        """
+        import os, sys, time
+        if os.fork() == 0:
+            os.close(1)
+            time.sleep(30)
+            os._exit(0)
+        for raw in sys.stdin:
+            sys.stdout.write("OK\\n"); sys.stdout.flush()
+    """,
+    )
+    ans, end = LocalLane(child, work).run(["A", "B"])
+    check(f"a process left behind is recorded ({end})", end == "eof-left-process")
+    try:
+        LocalLane(good, work, wrapper=os.path.join(work, "no-such-wrapper")).run(["A"])
+        raised = False
+    except runner.LaneFault:
+        raised = True
+    check("a lane wrapper that cannot start raises a lane fault, not a 0", raised)
+    ans, end = LocalLane(good, work).run(["ID?", "STAT?"], program=CANARY)
+    check(
+        f"the lane check program answers OK per line and exits ({end})",
+        ans == [["OK"], ["OK"]] and end == "eof-clean",
     )
 
 
@@ -232,20 +327,30 @@ def test_verify(work: str):
                 }
             )
     path = os.path.join(work, "sessions.jsonl.xz")
-    with lzma.open(path, "wt", encoding="ascii") as f:
-        for s in sessions:
-            f.write(json.dumps(s) + "\n")
+
+    def write_sessions(rows, where=path):
+        with lzma.open(where, "wt", encoding="ascii") as f:
+            for s in rows:
+                f.write(json.dumps(s) + "\n")
+
+    write_sessions(sessions)
     emu = os.path.join(work, "emu")
     os.makedirs(emu)
+    logs_root = os.path.join(work, "logroot")
+    os.makedirs(logs_root)
     verify.SESSIONS = path
-    verify.LOGS = os.path.join(work, "logs")
+    verify.LOGS = os.path.join(logs_root, "verifier")
+    verify.LOG_DIRS = (logs_root, verify.LOGS, os.path.join(logs_root, "artifacts"))
+    verify.PRIVATE_DIRS = ()
+    verify.ROOT_UID, verify.ROOT_GID = os.getuid(), os.getgid()
     verify.EMU = emu
     verify.REPORT = os.path.join(work, "no-report.json")
     verify.FAMILY_SIZES = {f: 2 for f in ("F1", "F2", "F3", "F4", "F5")}
     verify.LANES = ["a", "b"]
     verify.FAIL_FAST = 4
-    # the working machine's report, the orphan adoption and the folder locking are covered by
-    # checks/hostile_trees.py; here they are out of the way
+    verify.CANARY = CANARY
+    # the working machine's report, the delivered folder's record, the orphan adoption and the
+    # folder locking are covered by checks/hostile_trees.py; here they are out of the way
     verify.check_report = lambda report: {}
     verify.adopt_orphans = lambda: False
     verify.lock_shared_dirs = list
@@ -256,7 +361,7 @@ def test_verify(work: str):
             os.unlink(prog)
         if body is not None:
             toy(emu, "run", body)
-        verify.prepare_program = lambda: (
+        verify.prepare_program = lambda report: (
             None if os.path.exists(prog) else "no /app/emu/run"
         )
         verify.Lane = lambda user: LocalLane(prog, emu)
@@ -276,6 +381,10 @@ def test_verify(work: str):
     """)
     )
     check("a program that answers every line right scores 1", run_with(lookup) == 1.0)
+    check(
+        "the result folder holds only metrics.json and reward.txt",
+        sorted(os.listdir(verify.LOGS)) == ["metrics.json", "reward.txt"],
+    )
     check("no program scores 0", run_with(None) == 0.0)
     always_ok = """
         import sys
@@ -312,9 +421,54 @@ def test_verify(work: str):
         "a program that answers nothing scores 0 and stops early",
         r == 0.0 and m["stopped_early"]["fail_fast"],
     )
+    for label, mutate in (
+        (
+            "a duplicate session id",
+            lambda rows: rows.__setitem__(1, dict(rows[1], id=rows[0]["id"])),
+        ),
+        (
+            "a checkpoint out of range",
+            lambda rows: rows.__setitem__(0, dict(rows[0], checkpoints=[0, 99])),
+        ),
+        (
+            "checkpoints out of order",
+            lambda rows: rows.__setitem__(0, dict(rows[0], checkpoints=[3, 2])),
+        ),
+        (
+            "a checkpoint on a bare OK",
+            lambda rows: rows.__setitem__(0, dict(rows[0], checkpoints=[1])),
+        ),
+        (
+            "a checkpoint that is not an integer",
+            lambda rows: rows.__setitem__(0, dict(rows[0], checkpoints=[True])),
+        ),
+        (
+            "a block with two final frames",
+            lambda rows: rows.__setitem__(
+                0,
+                dict(rows[0], responses=[["OK", "OK 0001"]] + rows[0]["responses"][1:]),
+            ),
+        ),
+        (
+            "a block with no final frame",
+            lambda rows: rows.__setitem__(
+                0, dict(rows[0], responses=[["EV AT R01"]] + rows[0]["responses"][1:])
+            ),
+        ),
+    ):
+        rows = [dict(s) for s in sessions]
+        mutate(rows)
+        bad_path = os.path.join(work, "bad.jsonl.xz")
+        write_sessions(rows, bad_path)
+        verify.SESSIONS = bad_path
+        status = verify.main()
+        check(
+            f"{label} in the session file is a checker fault (non-zero, no reward)",
+            status == 1 and not os.path.exists(os.path.join(verify.LOGS, "reward.txt")),
+        )
     verify.SESSIONS = os.path.join(work, "missing.xz")
     check(
-        "a missing session file is an evaluation error (non-zero, no reward)",
+        "a missing session file is a checker fault (non-zero, no reward)",
         verify.main() == 1,
     )
 

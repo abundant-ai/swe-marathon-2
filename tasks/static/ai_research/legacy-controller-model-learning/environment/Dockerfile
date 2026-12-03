@@ -8,12 +8,27 @@ ARG RUST_IMAGE=rust:1.99.1-slim-bookworm@sha256:f2c004e3d2d8b547e8cf7ffbc2920538
 FROM ${RUST_IMAGE} AS rust
 
 FROM ${PY_IMAGE}
-# libc6-dev follows the C library release of the base image (glibc 2.36 in every bookworm point
-# release, so programs built here run on the checking machine, which has the same base image);
-# the release is recorded in the build receipt below and compared when the program is checked.
-RUN apt-get -o Acquire::Retries=5 update \
-    && apt-get -o Acquire::Retries=5 install -y --no-install-recommends gcc=4:12.2.0-3 libc6-dev \
-    && rm -rf /var/lib/apt/lists/*
+# The C toolchain is pinned: libc6-dev to the exact libc6 of the base image (so programs built
+# here run on the checking machine, which has the same base image), gcc-12, cpp-12 and binutils to
+# fixed bookworm versions. When the Debian mirror no longer carries one of them, the same versions
+# come from a fixed date of the Debian snapshot archive. The versions are recorded in the build
+# receipt below, and the C library release is compared when the program is checked.
+ARG DEBIAN_SNAPSHOT=20261203T160000Z
+RUN set -e; \
+    pkgs="gcc=4:12.2.0-3 gcc-12=12.2.0-14+deb12u1 cpp-12=12.2.0-14+deb12u1 binutils=2.40-2 \
+          libc6-dev=$(dpkg-query -W -f='${Version}' libc6)"; \
+    if ! { apt-get -o Acquire::Retries=5 update \
+           && apt-get -o Acquire::Retries=5 install -y --no-install-recommends $pkgs; }; then \
+        printf '%s\n' \
+          "deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT} bookworm main" \
+          "deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT} bookworm-updates main" \
+          "deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/${DEBIAN_SNAPSHOT} bookworm-security main" \
+          > /etc/apt/sources.list.d/snapshot.list; \
+        apt-get -o Acquire::Retries=5 -o Acquire::Check-Valid-Until=false update; \
+        apt-get -o Acquire::Retries=5 install -y --no-install-recommends $pkgs; \
+        rm -f /etc/apt/sources.list.d/snapshot.list; \
+    fi; \
+    rm -rf /var/lib/apt/lists/*
 COPY --from=rust /usr/local/rustup /usr/local/rustup
 COPY --from=rust /usr/local/cargo /usr/local/cargo
 ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/home/dev/.cargo CARGO_NET_OFFLINE=true \
@@ -32,9 +47,8 @@ COPY rig/rig-start rig/rig-supervise rig/rig-collect /usr/local/lib/rig/
 # The rig link's folder and state are readable by the service account only, and no program in the
 # image keeps a set-user or set-group bit, so no other account can be entered. Root runs programs
 # by name from its PATH after the work ends, so no directory on that PATH, nothing in one and none
-# of their parents may be writable by another user: the Rust image leaves /usr/local/cargo
-# writable by everyone, and it is closed here and checked. The toolchain below /usr/local/rustup
-# stays as the Rust image ships it: root runs nothing from there.
+# of their parents may be writable by another user: the Rust image leaves /usr/local/cargo and
+# /usr/local/rustup writable by everyone, and both are closed here and checked in full.
 RUN chown -R rig:rig /opt/rig /var/lib/rig && chmod 0700 /opt/rig /var/lib/rig \
     && chmod 0600 /opt/rig/* \
     && chown root:root /var/lib/rig-report && chmod 0700 /var/lib/rig-report \
@@ -43,8 +57,10 @@ RUN chown -R rig:rig /opt/rig /var/lib/rig && chmod 0700 /opt/rig /var/lib/rig \
     && chmod -R a+rX,go-w /app/docs /app/logs \
     && chmod 0755 /usr/local/bin/rig /usr/local/bin/replay-logs \
     && chmod 0700 /usr/local/lib/rig && chmod 0700 /usr/local/lib/rig/* \
-    && chmod -R go-w /usr/local/cargo \
-    && chown -R root:root /usr/local/cargo \
+    && chown -R root:root /usr/local/cargo /usr/local/rustup \
+    && chmod -R go-w /usr/local/cargo /usr/local/rustup \
+    && test -z "$(find /usr/local/cargo /usr/local/rustup ! -type l \( ! -user root -o -perm -o+w \
+         -o \( -perm -g+w ! -group root \) \) -print -quit)" \
     && bad=$(for d in $(echo "$PATH" | tr : ' '); do \
            [ -d "$d" ] || continue; \
            find -L "$d" -maxdepth 1 \( ! -user root -o -perm -o+w -o \( -perm -g+w ! -group root \) \) -print; \
@@ -56,9 +72,11 @@ RUN chown -R rig:rig /opt/rig /var/lib/rig && chmod 0700 /opt/rig /var/lib/rig \
     && find / -xdev -type f -perm /6000 -exec chmod a-s {} + \
     && test -z "$(find / -xdev -type f -perm /6000 -print -quit)" \
     && test -x /usr/bin/setpriv && test -x /usr/bin/prlimit \
-    && printf '{"glibc": "%s", "libc6": "%s", "gcc": "%s", "rustc": "%s"}\n' \
+    && printf '{"glibc": "%s", "libc6": "%s", "libc6-dev": "%s", "gcc": "%s", "cpp": "%s", "binutils": "%s", "rustc": "%s"}\n' \
        "$(getconf GNU_LIBC_VERSION)" "$(dpkg-query -W -f='${Version}' libc6)" \
-       "$(dpkg-query -W -f='${Version}' gcc-12)" "$(rustc --version)" \
+       "$(dpkg-query -W -f='${Version}' libc6-dev)" "$(dpkg-query -W -f='${Version}' gcc-12)" \
+       "$(dpkg-query -W -f='${Version}' cpp-12)" "$(dpkg-query -W -f='${Version}' binutils)" \
+       "$(rustc --version)" \
        > /usr/local/lib/rig/build-receipt.json \
     && chmod 0600 /usr/local/lib/rig/build-receipt.json \
     && python3 -I -c 'import json; json.load(open("/usr/local/lib/rig/build-receipt.json"))' \

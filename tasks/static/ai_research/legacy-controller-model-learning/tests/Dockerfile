@@ -13,11 +13,15 @@ RUN for i in 1 2 3 4 5 6 7 8; do \
 COPY test.sh verify.py /tests/
 COPY verifier/ /tests/verifier/
 COPY private/sessions.jsonl.xz /tests/private/sessions.jsonl.xz
+COPY emu-canary /usr/local/lib/emu-canary
 # Root runs programs by name from its PATH while the check works and after it, so no directory on
-# that PATH, nothing in one and none of their parents may be writable by another user.
-RUN chown -R root:root /tests \
+# that PATH, nothing in one and none of their parents may be writable by another user. The lane
+# check program is root-owned and read-only for everyone else.
+RUN chown -R root:root /tests /usr/local/lib/emu-canary \
     && chmod -R go-rwx /tests \
-    && chmod 0700 /tests/test.sh \
+    && chmod 0700 /tests /tests/private /tests/test.sh \
+    && chmod 0755 /usr/local/lib/emu-canary \
+    && printf 'a\nb\n' | /usr/local/lib/emu-canary | grep -c '^OK$' | grep -qx 2 \
     && bad=$(for d in $(echo "$PATH" | tr : ' '); do \
            [ -d "$d" ] || continue; \
            find -L "$d" -maxdepth 1 \( ! -user root -o -perm -o+w -o \( -perm -g+w ! -group root \) \) -print; \

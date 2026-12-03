@@ -209,4 +209,6 @@ any other line (OK when there is nothing to report).
 The LIMS serial sniffer writes one line per frame:
   > <line>      a line sent to the controller
   < <frame>     a frame the controller sent back
-In LIMS logs, the passage of time is shown as @TICK lines.
+In LIMS logs, the passage of time, the enclosure door and plates put in
+or taken out by hand are shown as the @ lines of section 7 (@TICK,
+@DOOR, @PLATE), each with the controller's answer to it.

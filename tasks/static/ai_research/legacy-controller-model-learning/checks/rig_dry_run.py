@@ -5,7 +5,8 @@ Run from the repository root after packaging has staged environment/rig/machine.
 
 Checks: costs per line class, the ledger written before each reply, the fixed reply cadence, the
 refusal once the budget is spent, reset as a charged homing cycle, rejected lines at no cost,
-and that a restart after a crash is charged as a homing cycle.
+the user id of every client in the ledger, and that a restart after a power loss is counted and
+shown, not charged.
 """
 
 from __future__ import annotations
@@ -44,9 +45,25 @@ def load_rigd(work: str, budget: dict):
     rigd.LEDGER = os.path.join(work, "ledger.json")
     rigd.BUDGET = os.path.join(work, "budget.json")
     rigd.THETA = os.path.join(RIG, "theta.json")
+    # SO_PEERCRED is Linux's; here every client is this user
+    rigd.peer_uid = lambda conn: os.getuid()
     with open(rigd.BUDGET, "w") as f:
         json.dump(budget, f)
     return rigd
+
+
+def rig_peer_uid_fallback() -> int:
+    spec = importlib.util.spec_from_file_location(
+        "rigd_fresh", os.path.join(RIG, "rigd.py")
+    )
+    fresh = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fresh)
+    a, b = socket.socketpair()
+    try:
+        return fresh.peer_uid(a)
+    finally:
+        a.close()
+        b.close()
 
 
 def ask(path: str, reqs: list[str]) -> list[tuple[list[str], float]]:
@@ -88,7 +105,10 @@ def main() -> int:
     r = ask(rigd.SOCK, ["STATUS"])
     check(
         "status is the ledger only",
-        r[0][0] == ["homing cycles used 0 of 2; rig-seconds used 0 of 120"],
+        r[0][0]
+        == [
+            "homing cycles used 0 of 2; rig-seconds used 0 of 120; restarts after a power loss 0"
+        ],
     )
     r = ask(
         rigd.SOCK,
@@ -128,11 +148,21 @@ def main() -> int:
         "homing cycles run out", r[0][0] == ["OK"] and r[1][0] == ["!rig time used up"]
     )
     before = led()
+    check(
+        "the ledger records the user id of every client",
+        before["clients"] == [os.getuid()],
+    )
     ledger2 = rigd.Ledger({"homing_cycles": 3, "rig_seconds": 1000})
     check(
-        "a restart after a crash is charged as a homing cycle",
-        ledger2.data["cycles_used"] == before["cycles_used"] + 1
-        and ledger2.data["crash_resets"] == 1,
+        "a restart after a power loss is counted and shown, not charged",
+        ledger2.data["cycles_used"] == before["cycles_used"]
+        and ledger2.data["seconds_used"] == before["seconds_used"]
+        and ledger2.data["crash_resets"] == 1
+        and ledger2.status().endswith("restarts after a power loss 1"),
+    )
+    check(
+        "a peer the kernel does not name is recorded as -1",
+        rig_peer_uid_fallback() == -1 or sys.platform.startswith("linux"),
     )
     print(f"{len(FAILS)} failed")
     return 1 if FAILS else 0
