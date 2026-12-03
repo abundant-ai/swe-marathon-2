@@ -130,9 +130,9 @@ tariffs OCPI 2.2.1. Where a clause and a standard differ, the clause applies. "S
   period. The FLAT price is charged once per session: from the first element with a FLAT component whose
   restrictions hold in the session's first period, if there is one.
 - **R5.6** Volumes. A period's ENERGY volume is the energy of the reading intervals that end where the period
-  ends (an interval that ends at the session's start counts in the first period), or zero when none does. A period is a parking period when it lies inside a
-  reading interval whose energy is zero, and a charging period otherwise. Its length counts as TIME volume when
-  it is charging and as PARKING_TIME volume when it is parking.
+  ends (an interval that ends at the session's start counts in the first period), or zero when none does. A
+  period is a parking period when it lies inside a reading interval whose energy is zero, and a charging period
+  otherwise. Its length counts as TIME volume when it is charging and as PARKING_TIME volume when it is parking.
 - **R5.7** Step sizes. For ENERGY (Wh), TIME (s) and PARKING_TIME (s), the session's total volume is billed in
   whole steps of the step_size of the component that priced the last period with a volume of that dimension:
   the total is rounded up to a multiple of that step_size, and the added volume is priced at that component's

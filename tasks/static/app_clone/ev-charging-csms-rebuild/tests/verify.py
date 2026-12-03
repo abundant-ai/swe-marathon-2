@@ -112,6 +112,22 @@ def canary_hits(app):
     return sorted(set(hits))
 
 
+def stop_child(proc):
+    """Stops a program's process (its own session): TERM, then KILL; a process already gone is fine."""
+    for sig, wait in ((15, 10), (9, 10)):
+        if proc.poll() is not None:
+            break
+        try:
+            os.killpg(proc.pid, sig)
+        except (ProcessLookupError, PermissionError):
+            break
+        try:
+            proc.communicate(timeout=wait)
+            break
+        except subprocess.TimeoutExpired:
+            continue
+
+
 def play(app, job_id, program, seed, lane, scratch):
     """Plays one program in a child process; None when the child left no result (counted as failed)."""
     ports = (
@@ -124,7 +140,11 @@ def play(app, job_id, program, seed, lane, scratch):
         case_dir = os.path.join(scratch, f"{job_id}-{attempt}")
         job = os.path.join(scratch, f"{job_id}-{attempt}.job.json")
         out = os.path.join(scratch, f"{job_id}-{attempt}.out.json")
-        with open(job, "w", encoding="utf-8") as h:
+        with open(
+            os.open(job, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600),
+            "w",
+            encoding="utf-8",
+        ) as h:
             json.dump(
                 {
                     "app": app,
@@ -148,11 +168,7 @@ def play(app, job_id, program, seed, lane, scratch):
         try:
             _, err = proc.communicate(timeout=CAP + 60)
         except subprocess.TimeoutExpired:
-            try:
-                os.killpg(proc.pid, 15)
-                proc.communicate(timeout=10)
-            except (ProcessLookupError, subprocess.TimeoutExpired):
-                os.killpg(proc.pid, 9)
+            stop_child(proc)
             err = b"the program's process outlived its cap"
         glab.kill_user(user)
         if os.path.isfile(out):
@@ -168,7 +184,9 @@ def play(app, job_id, program, seed, lane, scratch):
 
 def grade(app, cases, truth):
     scratch = os.path.join(WORK, "runs")
-    os.makedirs(scratch, mode=0o700, exist_ok=True)
+    # Lane users must pass through to their own case folders, but may not list or read anything here.
+    os.makedirs(scratch, exist_ok=True)
+    os.chmod(scratch, 0o711)
     jobs = [(c, s) for c in cases for s in sorted(c["programs"])]
     lanes = list(range(LANES))
     lock = threading.Lock()

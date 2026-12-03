@@ -23,6 +23,7 @@ def stop(signum, frame):
 
 
 def main():
+    os.umask(0o077)
     with open(sys.argv[1], encoding="utf-8") as h:
         job = json.load(h)
     signal.signal(signal.SIGTERM, stop)

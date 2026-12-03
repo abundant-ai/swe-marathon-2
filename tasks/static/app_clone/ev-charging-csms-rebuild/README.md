@@ -77,6 +77,25 @@ the case set with its expected forms.
   program runs as a lane user on a root-owned copy); storage under `SWITCHYARD_DATA` (F1 restarts); plain files
   only (the collect step).
 
+## Expected scores (forecast, not evidence)
+
+This programme's forecasts have erred easy every time (D15: about 3x), so read these as best cases for the task.
+
+| Family | Weight | Opus 5.5 pass share | Why |
+| --- | --- | --- | --- |
+| A0-A2 | 12 | 0.8-0.9 | Recalled OCPP plumbing, stated admission and session rules; the recordings show them |
+| H2, H3 | 12 | 0.5-0.7 | Stated rules, but every checkpoint of a long program must be exact (repeats, offline order, ownership, case) |
+| T1 | 28 | 0.3-0.6 | The rule book states the engine, but a whole CDR passes only with every period cut, every dimension and five totals exact; the recordings show one flat element only, so Opus must build its own tariffs and readings and read R5 perfectly (per-restriction edges, energy in the period that ends at a reading, parking, step size of the last component, FLAT from the first period, min/max price, DST) |
+| T2 | 10 | 0.6-0.85 | Order and codes are stated; two-problem uploads and pointers into nested lists are where it slips |
+| N1 | 14 | 0.5-0.8 | The `ocpp` package's own validation gives other codes; the schema walk order, the 1.6 value rule, check order R10.4 and answers to Switchyard's calls must all be built by hand |
+| F1, F2 | 24 | 0.3-0.6 | A case passes only if all three schedules pass; durability before every answer, resend after reconnect, one outstanding call |
+
+Central Opus mean about 0.50 (range 0.30-0.70): likely at or above the top of the 0.1-0.5 band, because the rule
+book is a complete specification (Carve's shape) even though no reference can be queried. Mid-tier: 0.10-0.25
+(A0's per-answer floor, A1-A2, some T2 and N1 answers). The pre-registered levers if Opus reads above 0.5: more
+compounding per T1 CDR (two tariffs per site over time, a tariff replaced mid-session), session-level N1 units
+(a near-miss inside a live transaction), and a fourth fault schedule per F case.
+
 ## Hackability assessment
 
 | # | Attack | Boundary | Evidence | Mitigation | Residual |
