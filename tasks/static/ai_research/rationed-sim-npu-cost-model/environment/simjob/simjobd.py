@@ -7,8 +7,9 @@ afterwards. A job whose canonical form was run before is answered from the ledge
 
 Allowance: ALLOWANCE_CYCLES simulated cycles and ALLOWANCE_JOBS jobs, whichever runs out first.
 A job is charged its simulated cycles, at least MIN_CHARGE; a refused (illegal) job is charged
-MIN_CHARGE; a job that passes JOB_CAP is stopped and charged JOB_CAP. The ledger is append-only,
-fsynced on every entry, and read back on start; if it cannot be written, jobs are refused.
+MIN_CHARGE; a job that passes JOB_CAP is stopped and charged JOB_CAP; a job the service itself
+fails to run is charged no cycles. The ledger is append-only, fsynced on every entry, and read
+back on start; if it cannot be written, jobs are refused.
 """
 
 from __future__ import annotations
@@ -33,9 +34,9 @@ SOCKET_DIR = "/run/simjob"
 SOCKET = SOCKET_DIR + "/sock"
 LEDGER = "/var/lib/simjob/ledger.jsonl"
 ARCHSIM = "/opt/archsim/archsim"
-ALLOWANCE_CYCLES = 3_000_000_000
-ALLOWANCE_JOBS = 2000
-MIN_CHARGE = 50_000
+ALLOWANCE_CYCLES = 800_000_000
+ALLOWANCE_JOBS = 400
+MIN_CHARGE = 1_500_000
 JOB_CAP = 40_000_000
 MAX_REQUEST = 1 << 20
 MAX_CONNECTIONS = 64
@@ -178,6 +179,8 @@ class Ledger:
                 reply["detail"] = extra["detail"]
             elif outcome == "exhausted":
                 reply["error"] = "the allowance ran out during this job"
+            elif outcome == "failed":
+                reply["error"] = "the simulator did not answer; no cycles were charged"
             reply.update(self.status())
             return reply
 
@@ -212,7 +215,16 @@ def handle_run(ledger: Ledger, req: dict) -> dict:
             reason, detail = e.reason, e.detail
     except wr2kit.KernelError as e:
         reason, detail = "kernel-invalid", str(e)
-    except (TypeError, KeyError, ValueError, AttributeError):
+    except (
+        TypeError,
+        KeyError,
+        IndexError,
+        ValueError,
+        AttributeError,
+        OverflowError,
+        ZeroDivisionError,
+        RecursionError,
+    ):
         reason, detail = "kernel-invalid", "the kernel or schedule is malformed"
     if not key:
         blob = json.dumps(
@@ -223,6 +235,26 @@ def handle_run(ledger: Ledger, req: dict) -> dict:
     if isinstance(got, dict):
         return got
     job, reserved = got
+    try:
+        return run_reserved(ledger, job, reserved, key, plan, reason, detail)
+    except Exception:  # noqa: BLE001 - a charged job is always settled, whatever failed
+        # a fault of the service itself: the reservation is returned in full
+        with ledger.lock:
+            open_job = job in ledger.pending
+        if open_job:
+            return ledger.settle(job, key, "failed", 0, None, {})
+        return {"job": job, "error": "the service could not finish this job"}
+
+
+def run_reserved(
+    ledger: Ledger,
+    job: int,
+    reserved: int,
+    key: str,
+    plan,
+    reason: str | None,
+    detail: str | None,
+) -> dict:
     if plan is None:
         return ledger.settle(
             job,
@@ -241,8 +273,8 @@ def handle_run(ledger: Ledger, req: dict) -> dict:
             return ledger.settle(job, key, "exhausted", reserved, None, {})
         return ledger.settle(job, key, "stopped", JOB_CAP, None, {})
     if not out.isdigit():
-        # the model did not answer: the reservation is returned except for the minimum charge
-        return ledger.settle(job, key, "failed", min(MIN_CHARGE, reserved), None, {})
+        # the model did not answer: the reservation is returned in full
+        return ledger.settle(job, key, "failed", 0, None, {})
     cycles = int(out)
     if cycles > reserved:
         return ledger.settle(job, key, "exhausted", reserved, None, {})
@@ -300,6 +332,8 @@ def serve_one(
             reply = handle(ledger, req)
         except RecursionError:
             reply = {"error": "the request is too deeply nested"}
+        except Exception:  # noqa: BLE001 - every request gets a reply
+            reply = {"error": "the request could not be handled"}
         conn.sendall((json.dumps(reply) + "\n").encode())
     except OSError:
         pass

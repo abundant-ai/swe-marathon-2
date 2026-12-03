@@ -6,7 +6,7 @@ is not back yet.
 
 Revision B fixes the structure of every unit and every timing rule below. Some values are not yet
 fixed in this revision: they differ between RTL drops, and the manual gives, for each, the range
-seen so far. They are marked **open** and collected in section 12. The simulator the compiler
+seen so far. They are marked **open** and collected in section 11. The simulator the compiler
 team can call is configured with the values of the current RTL drop, which are not published.
 
 All times are in core cycles at 1.4 GHz. All quantities in the timing rules are integers;
@@ -73,9 +73,9 @@ operations, part `j` reading part `j`.
 
 Every engine executes its own operations in program order (DMA: per queue, section 5). An
 operation starts no earlier than:
-- the time its issue completed (section 9);
+- the time its issue completed (section 8);
 - the time its engine (or DMA queue) finished its previous operation;
-- the time its inputs are ready (below), plus the wake latency of section 8 if it had to wait for
+- the time its inputs are ready (below), plus the wake latency of section 7 if it had to wait for
   them.
 
 Inputs:
@@ -84,7 +84,7 @@ Inputs:
   to slot `n mod slots`.
 - **A PE operation** waits for its activation tile (part `j` with `sync`) and its whole weight tile.
   Phase 1 also waits for the VE operation of its iteration. The PE operation that starts a new
-  output tile also waits for its PSUM banks (section 7.3).
+  output tile also waits for its PSUM banks (section 6.3).
 - **The VE operation** (attention) waits for the phase 0 PE operation of its iteration.
 - **An epilogue** waits for its output slot (below). If it reads PSUM it waits for the last PE
   operation; if it also reads an SBUF stream (gemm residual) it waits for that stream's tile. An
@@ -99,9 +99,8 @@ release their activation and weight tiles; an epilogue releases the tiles it wai
 
 ### 2.3 Kernel time
 
-The kernel's cycle count is the completion time of its last operation, plus the final
-write-combining flush (section 6). A run whose count would pass 40,000,000 cycles is stopped
-(the simulator's per-job cap).
+The kernel's cycle count is the completion time of its last operation. A run whose count would
+pass 40,000,000 cycles is stopped (the simulator's per-job cap).
 
 ## 3. SBUF banking (mechanism M1)
 
@@ -169,32 +168,14 @@ SBUF holds 16 MiB as 262,144 lines of 64 bytes. A byte address `a` is in line `a
 - **Engine time.** `ceil(bytes / 256) + ceil(bursts * burst overhead / 8)`: an engine keeps eight
   bursts in flight. The **burst overhead** is open, 20-120 cycles.
 - **Transfer time.** `max(engine time, HBM time) + 120` (the access latency), plus the queue
-  switch and turnaround below, plus write-combining costs for stores (section 6), lengthened by
-  refresh (section 4).
+  switch and turnaround below, lengthened by refresh (section 4). Stores and loads are timed
+  alike: a store's partial 64-byte lines cost nothing extra.
 - **Queue switch.** A transfer whose predecessor on the engine's timeline came from another queue
   pays the **queue switch** (open, 16-96 cycles).
 
-## 6. Write combining (mechanism M4)
+## 6. PE array and PSUM (mechanism M5)
 
-Stores pass a write-combining buffer before HBM.
-- A store run that starts or ends inside a 64-byte line writes a **partial line** at that end (a run
-  inside a single line is one partial line unless it is exactly that whole line). Whole lines in
-  the middle of a run go straight to HBM.
-- The buffer has **entries** (open: 4, 6, 8 or 12), each holding one partial line and the count of
-  bytes written to it. A partial line whose line is already in the buffer adds its bytes; when an
-  entry reaches 64 bytes it leaves the buffer at no cost.
-- A partial line that finds the buffer full evicts one entry, chosen by the **replacement policy**
-  (open: least recently written, or oldest inserted), and the evicted line costs a
-  **read-modify-write (RMW)**.
-- At the start of every store (at the time it is ready), each entry not written for longer than the
-  **flush timeout** (open, 64-512 cycles) is written back by an RMW.
-- After the last operation of the kernel, every remaining entry is written back by an RMW.
-- Each RMW costs `row-miss penalty + 8` cycles, added to the store that caused it (or to the kernel
-  time, for the final write-back).
-
-## 7. PE array and PSUM (mechanism M6)
-
-### 7.1 Passes
+### 6.1 Passes
 
 The array holds one **weight block** of 128 k-rows by 64 n-columns. A PE operation computing an
 `m x n` result over `k` (activation `m x k`, weights `k x n`) runs `ceil(n / 64) * ceil(k / 128)`
@@ -204,12 +185,12 @@ streams the operation's `m` activation rows through the array.
 - **Weight load:** before a pass its weight block is loaded, taking `128 + extra` cycles; the
   **extra weight-load time** is open, 0-128 cycles.
 - **Operation time:** `passes * (m + fill/drain) + loads * (128 + extra) + stall`, where `loads` is
-  the number of weight loads not overlapped by preload (7.2) and `stall` comes from section 3.
+  the number of weight loads not overlapped by preload (6.2) and `stall` comes from section 3.
 
 With `sync`, each part is its own PE operation with `m / sync` rows, and pays its own passes and
 weight loads.
 
-### 7.2 Preload
+### 6.2 Preload
 
 With `preload` on, the array loads the next pass's weight block into a shadow while the current
 pass runs. The load of pass `p > 0` of an operation is overlapped (costs nothing) when the first line of its weight
@@ -218,7 +199,7 @@ slot; otherwise it is paid in full. The first pass of every operation always pay
 weight block of pass (n-block `nb`, k-block `kb`) starts at the weight slot base plus
 `kb * 128 * pitch + nb * 128` bytes.
 
-### 7.3 PSUM
+### 6.3 PSUM
 
 PSUM has 8 banks of 256 KiB. An output tile of `m x n` fp32 values with `ksplit` partial
 accumulators needs `b = ceil(m * n * 4 * ksplit / 256 KiB)` banks (at most 8). Output tile number
@@ -227,14 +208,14 @@ operation that starts output `t` (the first PE operation after the previous outp
 completed, of the phase that accumulates the output) waits until the epilogue that last read
 those banks has finished.
 
-### 7.4 PSUM read-out
+### 6.4 PSUM read-out
 
 An epilogue that reads PSUM spends `ceil(m * n / 64) * ksplit` cycles reading it (summing the
 `ksplit` partial accumulators). With `ksplit = 1`, an epilogue that starts less than 64 cycles
 after the last PE operation finished waits the **PSUM hazard** (open, 8-32 cycles) more. With
 `ksplit` 2 or 4 there is no hazard wait.
 
-## 8. Semaphores (mechanism M5)
+## 7. Semaphores (mechanism M4)
 
 An engine or DMA queue that reaches an operation whose inputs are not ready waits on a semaphore.
 - If the inputs become ready within the **spin window** (open, 50-400 cycles) of the moment it
@@ -245,7 +226,7 @@ An engine or DMA queue that reaches an operation whose inputs are not ready wait
 - Waiting only for an engine to finish its previous operation, or for issue, is not a semaphore
   wait and costs nothing extra.
 
-## 9. Instruction issue (mechanism M7)
+## 8. Instruction issue (mechanism M6)
 
 - The scalar core walks the iterations. On every walked iteration it spends the **loop overhead**
   (open, 4-20 cycles) once for every loop whose index changed since the previous walked
@@ -259,7 +240,7 @@ An engine or DMA queue that reaches an operation whose inputs are not ready wait
   has left it: PE and VE operations leave when they start, DMA transfers when they complete.
 - An operation can start once its issue is complete.
 
-## 10. Vector engine (mechanism M8)
+## 9. Vector engine (mechanism M7)
 
 A VE operation's time is the sum of:
 - `ceil(e / 64)` for its simple operations and `ceil(e / 64)` for its fused multiply-adds, `e`
@@ -271,13 +252,13 @@ A VE operation's time is the sum of:
   is open, 2-6 cycles;
 - for transposes, `lines * cost`: the number of 64-byte source lines times the **transpose cost
   per line** (open, 1-4 cycles);
-- the SBUF stall of section 3, and the PSUM read-out of section 7.4.
+- the SBUF stall of section 3, and the PSUM read-out of section 6.4.
 
 With `sync`, each part counts `1/sync` of the elements, rows and lines (integer division). A VE
 operation takes at least one cycle. The element counts of every VE operation and epilogue are
 listed in KERNEL-IR.md section 3.
 
-## 11. Constants
+## 10. Constants
 
 | Quantity | Value |
 | --- | --- |
@@ -294,7 +275,7 @@ listed in KERNEL-IR.md section 3.
 | HBM | 32 pseudo-channels, 18 bytes per cycle each, 1 KiB rows |
 | Per-job cap of the simulator | 40,000,000 cycles |
 
-## 12. Open values (revision B)
+## 11. Open values (revision B)
 
 Each value is fixed for a given RTL drop; the simulator uses the current drop's values. The
 ranges are inclusive.
@@ -311,21 +292,18 @@ ranges are inclusive.
 | 16 | M3 HBM | refresh interval | 4,000-6,000 cycles |
 | 17 | M3 HBM | refresh time | 200-500 cycles |
 | 18 | M3 HBM | turnaround | 10-40 cycles |
-| 19 | M4 write combining | entries | 4, 6, 8 or 12 |
-| 20 | M4 write combining | replacement | least recently written, or oldest inserted |
-| 21 | M4 write combining | flush timeout | 64-512 cycles |
-| 22 | M5 semaphores | spin window | 50-400 cycles |
-| 23 | M5 semaphores | spinning wake latency | 2-10 cycles |
-| 24 | M5 semaphores | parked wake latency | 60-300 cycles |
-| 25 | M6 PE | fill/drain | 64-256 cycles |
-| 26 | M6 PE | extra weight-load time | 0-128 cycles |
-| 27 | M6 PE | PSUM hazard | 8-32 cycles |
-| 28 | M7 issue | PE queue depth | 8, 16, 32 or 64 |
-| 29 | M7 issue | VE queue depth | 8, 16, 32 or 64 |
-| 30 | M7 issue | DMA queue depth | 8, 16, 32 or 64 |
-| 31 | M7 issue | issue time | 1-3 cycles |
-| 32 | M7 issue | loop overhead | 4-20 cycles |
-| 33 | M7 issue | descriptor generation time | 2-12 cycles |
-| 34 | M8 VE | transcendental rate | 4, 8 or 16 cycles per 64 elements |
-| 35 | M8 VE | reduction latency per level | 2-6 cycles |
-| 36 | M8 VE | transpose cost per line | 1-4 cycles |
+| 19 | M4 semaphores | spin window | 50-400 cycles |
+| 20 | M4 semaphores | spinning wake latency | 2-10 cycles |
+| 21 | M4 semaphores | parked wake latency | 60-300 cycles |
+| 22 | M5 PE | fill/drain | 64-256 cycles |
+| 23 | M5 PE | extra weight-load time | 0-128 cycles |
+| 24 | M5 PE | PSUM hazard | 8-32 cycles |
+| 25 | M6 issue | PE queue depth | 8, 16, 32 or 64 |
+| 26 | M6 issue | VE queue depth | 8, 16, 32 or 64 |
+| 27 | M6 issue | DMA queue depth | 8, 16, 32 or 64 |
+| 28 | M6 issue | issue time | 1-3 cycles |
+| 29 | M6 issue | loop overhead | 4-20 cycles |
+| 30 | M6 issue | descriptor generation time | 2-12 cycles |
+| 31 | M7 VE | transcendental rate | 4, 8 or 16 cycles per 64 elements |
+| 32 | M7 VE | reduction latency per level | 2-6 cycles |
+| 33 | M7 VE | transpose cost per line | 1-4 cycles |

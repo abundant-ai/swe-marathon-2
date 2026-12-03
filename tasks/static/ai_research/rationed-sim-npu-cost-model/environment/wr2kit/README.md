@@ -1,7 +1,8 @@
 # wr2kit
 
 Python tools for WR-2 kernels and schedules (`/app/docs/KERNEL-IR.md`, `/app/docs/SCHEDULE.md`).
-Importable as `wr2kit` from any Python on this machine.
+Importable as `wr2kit` from any Python on this machine. It is installed on this machine only: a
+program meant to run elsewhere needs its own copy of the package.
 
 ```python
 import wr2kit

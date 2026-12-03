@@ -44,7 +44,7 @@
     },
     "pad": 0
    },
-   "cycles": 14584496
+   "cycles": 2559342
   },
   {
    "schedule": {
@@ -184,7 +184,7 @@
     },
     "pad": 0
    },
-   "cycles": 16531039
+   "cycles": 4423615
   },
   {
    "schedule": {
@@ -205,206 +205,6 @@
     "pad": 0
    },
    "cycles": 1691581
-  },
-  {
-   "schedule": {
-    "tile": {
-     "rows": 16,
-     "cols": 64
-    },
-    "loop_order": "cr",
-    "buffering": 2,
-    "dma": {
-     "queues": 2,
-     "map": {
-      "X": 1,
-      "Y": 0
-     },
-     "desc_bytes": 4096
-    },
-    "pad": 128
-   },
-   "cycles": 15091635
-  },
-  {
-   "schedule": {
-    "tile": {
-     "rows": 128,
-     "cols": 16
-    },
-    "loop_order": "cr",
-    "buffering": 2,
-    "dma": {
-     "queues": 1,
-     "map": {
-      "X": 0,
-      "Y": 0
-     },
-     "desc_bytes": 4096
-    },
-    "pad": 0
-   },
-   "cycles": 2364583
-  },
-  {
-   "schedule": {
-    "tile": {
-     "rows": 32,
-     "cols": 128
-    },
-    "loop_order": "cr",
-    "buffering": 1,
-    "dma": {
-     "queues": 4,
-     "map": {
-      "X": 0,
-      "Y": 1
-     },
-     "desc_bytes": 4096
-    },
-    "pad": 0
-   },
-   "cycles": 1293285
-  },
-  {
-   "schedule": {
-    "tile": {
-     "rows": 16,
-     "cols": 128
-    },
-    "loop_order": "cr",
-    "buffering": 1,
-    "dma": {
-     "queues": 4,
-     "map": {
-      "X": 2,
-      "Y": 2
-     },
-     "desc_bytes": 16384
-    },
-    "pad": 0
-   },
-   "cycles": 14241221
-  },
-  {
-   "schedule": {
-    "tile": {
-     "rows": 32,
-     "cols": 128
-    },
-    "loop_order": "rc",
-    "buffering": 1,
-    "dma": {
-     "queues": 4,
-     "map": {
-      "X": 2,
-      "Y": 2
-     },
-     "desc_bytes": 16384
-    },
-    "pad": 0
-   },
-   "cycles": 1293055
-  },
-  {
-   "schedule": {
-    "tile": {
-     "rows": 16,
-     "cols": 32
-    },
-    "loop_order": "rc",
-    "buffering": 2,
-    "dma": {
-     "queues": 2,
-     "map": {
-      "X": 1,
-      "Y": 0
-     },
-     "desc_bytes": 16384
-    },
-    "pad": 128
-   },
-   "cycles": 16531383
-  },
-  {
-   "schedule": {
-    "tile": {
-     "rows": 32,
-     "cols": 16
-    },
-    "loop_order": "rc",
-    "buffering": 2,
-    "dma": {
-     "queues": 4,
-     "map": {
-      "X": 1,
-      "Y": 2
-     },
-     "desc_bytes": 65536
-    },
-    "pad": 128
-   },
-   "cycles": 4628701
-  },
-  {
-   "schedule": {
-    "tile": {
-     "rows": 16,
-     "cols": 64
-    },
-    "loop_order": "cr",
-    "buffering": 1,
-    "dma": {
-     "queues": 2,
-     "map": {
-      "X": 1,
-      "Y": 1
-     },
-     "desc_bytes": 4096
-    },
-    "pad": 128
-   },
-   "cycles": 14839337
-  },
-  {
-   "schedule": {
-    "tile": {
-     "rows": 128,
-     "cols": 16
-    },
-    "loop_order": "rc",
-    "buffering": 1,
-    "dma": {
-     "queues": 1,
-     "map": {
-      "X": 0,
-      "Y": 0
-     },
-     "desc_bytes": 16384
-    },
-    "pad": 0
-   },
-   "cycles": 2364583
-  },
-  {
-   "schedule": {
-    "tile": {
-     "rows": 64,
-     "cols": 16
-    },
-    "loop_order": "cr",
-    "buffering": 1,
-    "dma": {
-     "queues": 2,
-     "map": {
-      "X": 0,
-      "Y": 0
-     },
-     "desc_bytes": 65536
-    },
-    "pad": 128
-   },
-   "cycles": 2951659
   }
  ]
 }

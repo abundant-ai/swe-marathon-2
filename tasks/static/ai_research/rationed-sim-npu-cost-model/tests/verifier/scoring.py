@@ -22,12 +22,13 @@ WEIGHTS = {"N": 0.7, "T": 0.2, "K": 0.1}
 
 
 def valid(v) -> bool:
-    return (
-        isinstance(v, (int, float))
-        and not isinstance(v, bool)
-        and math.isfinite(v)
-        and v > 0
-    )
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return False
+    try:
+        f = float(v)  # an integer too large for a float is not a valid prediction
+    except (OverflowError, ValueError):
+        return False
+    return math.isfinite(f) and f > 0
 
 
 def kernel_predictions(ids: list[str], pred: dict) -> list[float]:

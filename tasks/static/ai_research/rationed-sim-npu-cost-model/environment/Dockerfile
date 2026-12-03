@@ -3,8 +3,10 @@
 # which runs as its own user `simjob`, and its client `simjob`. The session user is `dev`.
 ARG BASE=python:3.12-bookworm@sha256:5f0cc9bc924d72614831d2b1575de5d7c4114609a0d42ca60dfc2f0abca10dd6
 
-# The timing model, built with the current RTL drop's values; the kit's measurements are
-# reproduced with this build before it is used.
+# The simulator service's timing model, built in this stage only, from archsim-src/ with the current
+# RTL drop's values, and checked against the kit's measurements. The final image keeps just the
+# stripped binary, owned by the service user `simjob` and unreadable to the session user (a check at
+# the end of the final stage fails the build otherwise); no source, value or header file reaches it.
 FROM ${BASE} AS model
 COPY archsim-src/ /src/
 RUN g++ -std=c++17 -O2 -DWR2_MARKS -I/src -o /src/archsim /src/archsim.cc && strip /src/archsim

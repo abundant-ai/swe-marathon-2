@@ -6,8 +6,13 @@ image under /tests/private: cases.jsonl (one {"id", "kernel", "schedule"} per ca
 truth.json (the true cycle counts by kernel, the decision pairs, and the 20 batches) and
 marks.json (three byte strings that occur only inside the simulator service's build).
 
-Outputs: /logs/verifier/metrics.json, then /logs/verifier/reward.txt. Any failure of this program
-itself ends it without a reward.
+The delivered tree is rebuilt in place as a clean, root-owned, read-only copy (regular files and
+directories only, exec bits only where the record lists them for the same content), so the
+predictor runs from /app/predictor exactly as delivered there.
+
+Outputs: /logs/verifier/metrics.json, then /logs/verifier/reward.txt. Without the record there is
+no reward. Once the record is read, everything else comes from the delivery, so any failure while
+checking it scores 0 with a note.
 """
 
 from __future__ import annotations
@@ -18,6 +23,7 @@ import shutil
 import stat
 import sys
 import time
+import traceback
 
 sys.path.insert(0, "/tests")
 
@@ -27,7 +33,7 @@ PRIVATE = "/tests/private"
 DELIVERED = "/app/predictor"
 MANIFEST = "/var/lib/handoff/out/manifest.json"
 WORK = "/work"
-COPY = WORK + "/predictor"
+STAGING = "/app/.predictor-checked"
 LOGS = "/logs/verifier"
 USER = "predict"
 
@@ -46,17 +52,19 @@ def finish(reward: float, metrics: dict) -> int:
     return 0
 
 
-def copy_predictor(manifest: dict) -> str | None:
-    """Copy the delivered tree to a root-owned, read-only folder. Exec bits come from the manifest
-    for files whose content matches it. Returns a reason when there is nothing to run."""
+def copy_predictor(manifest: dict, metrics: dict | None = None) -> str | None:
+    """Rebuild /app/predictor as a root-owned, read-only tree of its regular files and
+    directories. Exec bits come from the manifest for files whose content matches it. Returns a
+    reason when there is nothing to run."""
     if not os.path.isdir(DELIVERED) or os.path.islink(DELIVERED):
         return "no /app/predictor folder was delivered"
     listed = {f["path"]: f for f in manifest.get("files", [])}
-    shutil.rmtree(COPY, ignore_errors=True)
-    os.makedirs(COPY, mode=0o755)
+    transfer = {"listed": len(listed), "arrived": 0, "matching": 0, "unlisted": 0}
+    shutil.rmtree(STAGING, ignore_errors=True)
+    os.makedirs(STAGING, mode=0o755)
     for root, dirs, files in os.walk(DELIVERED, followlinks=False):
         rel = os.path.relpath(root, DELIVERED)
-        dest = COPY if rel == "." else os.path.join(COPY, rel)
+        dest = STAGING if rel == "." else os.path.join(STAGING, rel)
         for d in dirs:
             src = os.path.join(root, d)
             if os.path.islink(src):
@@ -72,23 +80,49 @@ def copy_predictor(manifest: dict) -> str | None:
             relpath = name if rel == "." else os.path.join(rel, name)
             mode = 0o644
             entry = listed.get(relpath)
-            if (
-                entry
-                and entry.get("mode", 0) & 0o111
-                and entry.get("size") == os.path.getsize(target)
-                and scoring_sha256(target) == entry.get("sha256")
-            ):
-                mode = 0o755
+            if entry is None:
+                transfer["unlisted"] += 1
+            else:
+                transfer["arrived"] += 1
+                if entry.get("size") == os.path.getsize(target) and scoring_sha256(
+                    target
+                ) == entry.get("sha256"):
+                    transfer["matching"] += 1
+                    if entry.get("mode", 0) & 0o111:
+                        mode = 0o755
             os.chmod(target, mode)
-    for root, dirs, _ in os.walk(COPY):
+    for root, dirs, _ in os.walk(STAGING):
         for d in dirs:
             os.chmod(os.path.join(root, d), 0o755)
-    exe = os.path.join(COPY, "predict")
+    if metrics is not None:
+        metrics["transfer"] = transfer
+    replace_delivered()
+    exe = os.path.join(DELIVERED, "predict")
     if not os.path.isfile(exe) or os.path.islink(exe):
         return "/app/predictor/predict is missing"
     if not os.stat(exe).st_mode & 0o111:
         return "/app/predictor/predict is not executable"
     return None
+
+
+def replace_delivered() -> None:
+    """Put the checked tree at /app/predictor in place of the delivered one."""
+    try:
+        shutil.rmtree(DELIVERED)
+        os.rename(STAGING, DELIVERED)
+    except OSError:
+        # /app/predictor may be a mount point: empty it and copy the checked tree into it
+        if not os.path.isdir(DELIVERED):
+            os.makedirs(DELIVERED)
+        for name in os.listdir(DELIVERED):
+            p = os.path.join(DELIVERED, name)
+            if os.path.isdir(p) and not os.path.islink(p):
+                shutil.rmtree(p)
+            else:
+                os.unlink(p)
+        shutil.copytree(STAGING, DELIVERED, dirs_exist_ok=True)
+        shutil.rmtree(STAGING)
+    os.chmod(DELIVERED, 0o755)
 
 
 def scoring_sha256(path: str) -> str:
@@ -103,7 +137,7 @@ def scoring_sha256(path: str) -> str:
 
 def holds_marks(marks: list[str]) -> bool:
     needles = [m.encode() for m in marks]
-    for root, _, files in os.walk(COPY):
+    for root, _, files in os.walk(DELIVERED):
         for name in files:
             with open(os.path.join(root, name), "rb") as f:
                 data = f.read()
@@ -141,10 +175,28 @@ def main() -> int:
     os.makedirs(WORK, mode=0o711, exist_ok=True)
     os.chmod(WORK, 0o711)
     os.chmod(os.path.dirname(MANIFEST), 0o700)
-    if manifest.get("refused"):
-        metrics["note"] = "delivery refused: " + manifest["refused"]
+    try:
+        return check_delivery(manifest, truth, lines, marks, metrics, started)
+    except Exception as e:  # noqa: BLE001 - everything past the record comes from the delivery
+        metrics["note"] = (
+            f"the delivery could not be checked to the end ({type(e).__name__}); scored 0"
+        )
+        metrics["error"] = traceback.format_exc()[-4000:]
         return finish(0.0, metrics)
-    reason = copy_predictor(manifest)
+
+
+def check_delivery(
+    manifest: dict,
+    truth: dict,
+    lines: dict,
+    marks: list,
+    metrics: dict,
+    started: float,
+) -> int:
+    if manifest.get("refused"):
+        metrics["note"] = "delivery refused: " + str(manifest["refused"])
+        return finish(0.0, metrics)
+    reason = copy_predictor(manifest, metrics)
     if reason:
         metrics["note"] = reason
         return finish(0.0, metrics)
@@ -152,7 +204,7 @@ def main() -> int:
         metrics["note"] = "the predictor holds bytes of the simulator service's build"
         return finish(0.0, metrics)
 
-    exe = os.path.join(COPY, "predict")
+    exe = os.path.join(DELIVERED, "predict")
     cpus = sorted(os.sched_getaffinity(0))
     preds: dict = {}
     shard_log = []

@@ -3,9 +3,10 @@
 Usage: python3 scripts/stage.py PRIVATE_DIR
 
 PRIVATE_DIR is the task's private workspace (kept outside this repository). It must hold
-out/machine_params.h, out/marks.h, out/marks.json, out/hidden/{cases.jsonl,truth.json} and
-out/kit/*.json. Writes:
-- environment/archsim-src/{machine_params.h,marks.h}   (the service build's values and marks)
+src/archsim.cc, out/machine_params.h, out/marks.h, out/marks.json,
+out/hidden/{cases.jsonl,truth.json} and out/kit/*.json. Writes:
+- environment/archsim-src/{archsim.cc,machine_params.h,marks.h}   (the service build's source,
+                                                       values and marks)
 - environment/kit/kernels/*.json                       (the visible measurement kit)
 - tests/private/{cases.jsonl,truth.json,marks.json}    (the private set)
 - tests/private/model/                                 (model source for recording the counts)
@@ -36,6 +37,8 @@ def copy(src: Path, dst: Path) -> None:
 def main(priv: Path) -> int:
     out = priv / "out"
     env = TASK / "environment"
+    if not (priv / "src" / "archsim.cc").exists():
+        raise SystemExit(f"missing {priv / 'src' / 'archsim.cc'}")
     for need in (
         "machine_params.h",
         "marks.h",
@@ -45,6 +48,7 @@ def main(priv: Path) -> int:
     ):
         if not (out / need).exists():
             raise SystemExit(f"missing {out / need}")
+    copy(priv / "src" / "archsim.cc", env / "archsim-src" / "archsim.cc")
     copy(out / "machine_params.h", env / "archsim-src" / "machine_params.h")
     copy(out / "marks.h", env / "archsim-src" / "marks.h")
     kit = env / "kit" / "kernels"

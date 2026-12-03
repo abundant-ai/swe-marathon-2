@@ -1,8 +1,8 @@
 # WR-2 measurement kit
 
-Measurements the architecture team ran on the simulator for the compiler bring-up review: 40
+Measurements the architecture team ran on the simulator for the compiler bring-up review: 20
 kernels from our model zoo (vision transformers, a speech conformer and a small recommender),
-each with 20 schedules and the cycle count the simulator reported for each.
+each with 10 schedules and the cycle count the simulator reported for each.
 
 `kernels/NN-name.json` holds one kernel:
 

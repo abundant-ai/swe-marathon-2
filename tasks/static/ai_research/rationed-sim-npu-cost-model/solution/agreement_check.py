@@ -52,7 +52,7 @@ def main(predictor: str) -> int:
                     }
                 )
                 + "\n"
-                for r in rows[::160][:5]
+                for r in rows[:: max(1, len(rows) // 5)][:5]
             )
         res = subprocess.run(
             ["/usr/local/bin/simjob", "batch", jobs],

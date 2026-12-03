@@ -30,6 +30,7 @@ EXECUTABLE = {
     "tests/test.sh",
 }
 NEEDED = (
+    "environment/archsim-src/archsim.cc",
     "environment/archsim-src/machine_params.h",
     "environment/archsim-src/marks.h",
     "tests/private/cases.jsonl",

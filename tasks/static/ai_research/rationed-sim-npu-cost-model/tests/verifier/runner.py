@@ -1,9 +1,9 @@
 """Run the submitted predictor on one batch, as the unprivileged user `predict`.
 
 The batch file is written into an empty working folder owned by `predict`; `predict IN OUT` runs
-there on one CPU, with no network (the checking machine has none), 2 GiB of address space, at most
-64 processes and an 8-second CPU budget for its whole process tree (measured, with a hard per-process
-backstop) and 30 seconds of wall time. Orphaned children are re-parented to this process (it is a
+there on one CPU, with no network (the checking machine has none), 4 GiB of address space per
+process, at most 64 processes, one thread per numeric library, and an 8-second CPU budget for its
+whole process tree (measured, with a hard per-process backstop) and 30 seconds of wall time. Orphaned children are re-parented to this process (it is a
 child subreaper) so their CPU time is counted; when the predictor exits or runs out of time, every
 process of `predict` is killed and reaped before the output is read.
 """
@@ -21,6 +21,7 @@ import time
 
 PR_SET_CHILD_SUBREAPER = 36
 CPU_BUDGET = 8.0
+ADDRESS_SPACE = 4 << 30
 WALL_BUDGET = 30.0
 OUTPUT_LIMIT = 16 << 20
 
@@ -96,7 +97,7 @@ def run_batch(exe: str, workdir: str, lines: list[str], user: str, cpu: int) -> 
                 os.sched_setaffinity(0, {cpu})
             except OSError:
                 pass  # CPU time is summed over threads either way
-            resource.setrlimit(resource.RLIMIT_AS, (2 << 30, 2 << 30))
+            resource.setrlimit(resource.RLIMIT_AS, (ADDRESS_SPACE, ADDRESS_SPACE))
             resource.setrlimit(resource.RLIMIT_NPROC, (64, 64))
             resource.setrlimit(resource.RLIMIT_CPU, (12, 15))
             resource.setrlimit(resource.RLIMIT_FSIZE, (256 << 20, 256 << 20))

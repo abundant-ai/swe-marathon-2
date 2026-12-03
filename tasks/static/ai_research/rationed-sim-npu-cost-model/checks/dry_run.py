@@ -115,8 +115,18 @@ def main() -> int:
     )
     expect("tau of a constant", scoring.kendall_tau_b([1, 1, 1], [1, 2, 3]), 0.0)
     expect("bool is not a number", scoring.valid(True), False)
+    huge = int("1" + "0" * 400)
+    expect("an integer past the float range is not valid", scoring.valid(huge), False)
+    big = dict(perfect)
+    big["a0"] = huge
+    expect(
+        "a huge integer ranks last without an error",
+        scoring.score(SETS, PAIRS, big)["pair_accuracy"],
+        2 / 3,
+    )
 
-    # 7. the delivered tree: exec bits only from a matching manifest entry; marks refuse
+    # 7. the delivered tree, rebuilt in place: exec bits only from a matching manifest entry;
+    # links dropped; marks refuse
     spec = importlib.util.spec_from_file_location(
         "verify", TASK / "tests" / "verify.py"
     )
@@ -131,29 +141,45 @@ def main() -> int:
             f.write(b"\x00weights\x00")
         os.symlink("/etc/passwd", os.path.join(delivered, "lib", "link"))
         verify.DELIVERED = delivered
-        verify.COPY = os.path.join(tmp, "work-predictor")
+        verify.STAGING = os.path.join(tmp, ".predictor-checked")
         sha = verify.scoring_sha256(os.path.join(delivered, "predict"))
         size = os.path.getsize(os.path.join(delivered, "predict"))
         manifest = {
             "files": [{"path": "predict", "mode": 0o755, "size": size, "sha256": sha}]
         }
-        expect("copy with a matching manifest", verify.copy_predictor(manifest), None)
+        seen: dict = {}
         expect(
-            "predict is executable",
-            bool(os.stat(os.path.join(verify.COPY, "predict")).st_mode & 0o111),
+            "copy with a matching manifest", verify.copy_predictor(manifest, seen), None
+        )
+        expect(
+            "transfer record",
+            seen.get("transfer"),
+            {"listed": 1, "arrived": 1, "matching": 1, "unlisted": 1},
+        )
+        expect(
+            "the checked tree replaced the delivered one",
+            os.path.isdir(verify.STAGING),
+            False,
+        )
+        expect(
+            "predict is executable in place",
+            bool(os.stat(os.path.join(delivered, "predict")).st_mode & 0o111),
             True,
         )
         expect(
-            "a link is not copied",
-            os.path.lexists(os.path.join(verify.COPY, "lib", "link")),
+            "a link is not kept",
+            os.path.lexists(os.path.join(delivered, "lib", "link")),
             False,
         )
         expect(
             "data is not executable",
-            bool(
-                os.stat(os.path.join(verify.COPY, "lib", "model.bin")).st_mode & 0o111
-            ),
+            bool(os.stat(os.path.join(delivered, "lib", "model.bin")).st_mode & 0o111),
             False,
+        )
+        expect(
+            "the tree is read-only to others",
+            oct(os.stat(os.path.join(delivered, "lib")).st_mode & 0o777),
+            oct(0o755),
         )
         manifest["files"][0]["sha256"] = "0" * 64
         expect(
