@@ -635,3 +635,15 @@ after submission; none produced a result. Trial
 
 Not done: no result yet. The label-reassignment and class-pair streams, where
 the published loss-of-plasticity results come from, are not covered.
+
+### 2026-12-03 (sixteenth entry)
+
+Author decision: also run one 1,000-task stream at the same time.
+
+Executed: submitted `cifar100-pairs-1000` at its full length (1,000 two-class
+tasks on CIFAR-100 with a small CNN, labels reassigned every task), one seed,
+plasticity only, as a new version of task
+`…-references-cifar100-pairs-1000-085c65a1` in collection
+`plasticity-retention-learner`.
+
+Not done: no result yet from this trial or from `fashion-permuted-200`.
