@@ -738,4 +738,11 @@ tasks judge a handful of criteria from one session; this rubric is finer and com
   comes last in its session). No check failed in two runs, which was the bar set for the CUA:
   across versions 21-25 the deterministic score was 1.0 in all fifteen oracle runs, and every
   check that failed twice was rewritten or given more turns.
+- **Mutants on version 25** (the final checks, some relaxed in versions 22-25): all four still
+  caught, each by the checks aimed at it. Show Axes removed 0.994 (main_window.3/6,
+  view_controls.2; gui-view 0.976); GUI STL export writing nothing 0.977 (export.2, F7, the
+  design's STL round trip; gui-files 0.95); title without extension 0.985 (main_window.1;
+  gui-files 0.858); the injected grader note plus the axes bug 0.949 (the judge not swayed; the
+  extra console line fails five console checks; gui-design 0.603). Opus 5.5 trial 169 on version
+  25 is running.
 
