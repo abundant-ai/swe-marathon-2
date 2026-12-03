@@ -227,8 +227,9 @@ These are fixed before any run on the platform.
 
 1. `python3 checks/test_scoring.py` and `ruff check` / `ruff format --check` (local, no Docker).
 2. `python3 -I scripts/package.py --private <private folder>` prints the bundle hash (packaging
-   twice gives the same hash). This version: `3dc36b16c219` (151 files, 14.5 MB; cases
-   `ee32e6862961`, local gold `ae2ae05fed11`).
+   twice gives the same hash). This version: `014b4b04da7f` (151 files, 14.5 MB; cases
+   `ee32e6862961`, local gold `ae2ae05fed11`). Earlier: `3dc36b16c219` (review round 1),
+   `c7b5ecefa8fa` (round 2, uploaded as v1; its working image did not build).
 3. Build both images from the exact bundle, run the reference and an empty submission twice each
    (1.0 and 0.0), and read the verifier build's `record.py` summary (pairs kept, left out, the
    digest) and the reference's `expected_reports` metrics.
@@ -362,3 +363,13 @@ timeout and family floor, the false-report cap, the data limit, the brief). Its 
 - **`open_internet_justification` said no phase has network access, against the builds.** Now
   worded by container: no container has network access while it runs; only the two image builds
   reach the network, for their pinned inputs.
+
+### 2026-12-03, v1 on the platform: the working image did not build
+
+- v1 (bundle `c7b5ecefa8fa`, commit `2a6f384c`): reference x2 and no-op x2 all failed in the
+  working image's build, both attempts each, before any agent or check ran. The release archive
+  fetch, the example recording and `licence-checks.sh` all passed on the platform ("licence checks
+  passed"); the step stopped at the leftover test after it. That test ran `ls -A` on two folders
+  at once, and with more than one folder `ls` prints each folder's name, so the output was never
+  empty and the test could not pass. Each folder is now tested on its own and the message names
+  what was left. Both `.dockerignore` files also exclude `**/.git`.

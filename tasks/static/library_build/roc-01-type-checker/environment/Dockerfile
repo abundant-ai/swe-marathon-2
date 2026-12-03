@@ -95,7 +95,9 @@ RUN set -eu; \
     sh /usr/local/lib/rocref-checks/licence-checks.sh; \
     rm -rf /usr/local/lib/rocref-checks /usr/local/lib/rocref-hold /app/work/.licence-check; \
     printf 0 > /var/lib/rocref/units; : > /var/lib/rocref/usage.jsonl; \
-    if [ -n "$(ls -A /var/lib/rocref/run /app/work)" ]; then echo "leftovers after the licence checks" >&2; exit 1; fi; \
+    for d in /var/lib/rocref/run /app/work; do \
+      if [ -n "$(ls -A "$d")" ]; then echo "leftovers after the licence checks in $d: $(ls -A "$d")" >&2; exit 1; fi; \
+    done; \
     bad=$(for d in $(echo "$PATH" | tr : ' '); do \
            find -L "$d" -maxdepth 1 \( ! -user root -o -perm -o+w -o \( -perm -g+w ! -group root \) \) -print; \
            p=$(readlink -f "$d"); while [ "$p" != / ]; do \
