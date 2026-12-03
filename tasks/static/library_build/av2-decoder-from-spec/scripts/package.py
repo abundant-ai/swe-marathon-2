@@ -2,10 +2,11 @@
 
 usage: python3 -I scripts/package.py [--output DIR]
 
-The bundle holds what Harbor and the two images read: task.toml, instruction.md, environment/, tests/
-(with the staged tests/private/) and solution/ (with the staged solution/upstream/). Development folders
-(scripts/, checks/, experiment/), the README, caches and the private store's seed stay out. Run
-scripts/stage_private.py first.
+The bundle holds what Harbor and the two images read: task.toml, instruction.md, environment/ (with the
+staged example files), tests/ (with the staged tests/private/, and tests/record/, which documents how the
+streams were made, with its staged private inputs) and solution/ (with the staged solution/upstream/).
+Development folders (scripts/, checks/, experiment/), the README, caches and the private store's seed
+stay out. Run scripts/stage_private.py first, with the recording's output folder.
 
 The content hash is the SHA-256 of the sorted JSON map of every file's own SHA-256; the bundle goes to
 OUTPUT/flat/<first 12 hex digits>/<task name>/, so packaging twice from the same tree gives the same folder.
@@ -22,14 +23,21 @@ import sys
 TASK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKIP = {"__pycache__", ".pytest_cache", ".DS_Store", ".git", ".ruff_cache"}
 NEED = [
-    "tests/private/plan.json",
-    "tests/private/content.c",
-    "tests/private/hdr/hdr.py",
-    "tests/private/hdr/spec-sdl/all.sdl",
+    "tests/record/private/plan.json",
+    "tests/record/private/content.c",
+    "tests/record/private/hdr/hdr.py",
+    "tests/record/private/hdr/spec-sdl/all.sdl",
+    "tests/private/gold.json",
+    "tests/private/meta.json",
     "solution/upstream/build.sh",
     "solution/upstream/avm/CMakeLists.txt",
     "solution/upstream/hdr/hdr.py",
+] + [
+    f"environment/workspace/examples/ex{n}{suffix}"
+    for n in range(1, 9)
+    for suffix in (".obu", ".md5.json", ".headers.jsonl")
 ]
+STREAMS = 270
 LIMIT = 100 << 20
 
 
@@ -37,6 +45,17 @@ def collect():
     for rel in NEED:
         if not os.path.isfile(os.path.join(TASK, rel)):
             sys.exit(f"missing {rel}: run scripts/stage_private.py first")
+    with open(os.path.join(TASK, "tests", "private", "meta.json")) as f:
+        passed = json.load(f).get("gates_passed")
+    with open(os.path.join(TASK, "tests", "private", "gold.json")) as f:
+        gold = json.load(f)["streams"]
+    if passed is not True or len(gold) != STREAMS:
+        sys.exit("tests/private/ does not hold a recording that passed its gates")
+    for s in gold:
+        if not os.path.isfile(
+            os.path.join(TASK, "tests", "private", "streams", s["name"] + ".obu")
+        ):
+            sys.exit(f"missing stream {s['name']}")
     files = {
         "task.toml": os.path.join(TASK, "task.toml"),
         "instruction.md": os.path.join(TASK, "instruction.md"),

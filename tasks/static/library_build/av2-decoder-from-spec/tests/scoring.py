@@ -1,6 +1,8 @@
-"""The reward: five families, fixed weights, fixed denominators.
+"""The reward: six families, fixed weights, fixed denominators.
 
-F1 intra, F2 core inter, F3 the newer inter tools and F4 filters and output score decoded samples. A
+F1 intra, F2 core inter, F3 the newer inter tools, F4 filters and output, and F5 stream structure (intra
+and core inter streams whose OBU layer carries padding OBUs anywhere, OBU extension headers, OBUs of the
+reserved types, metadata OBUs and sizes coded in more bytes than needed) score decoded samples. A
 stream's score is the mean, over its expected output frames, of the share of the frame's informative
 64x64 regions (luma with its co-located chroma) whose bytes all equal the expected ones. A missing or
 short frame matches nothing. A family's score is the weighted mean of its streams' scores (weights 1 or
@@ -16,7 +18,7 @@ reward = sum of WEIGHTS[family] * family score.
 import hashlib
 import json
 
-WEIGHTS = {"F0": 0.05, "F1": 0.20, "F2": 0.20, "F3": 0.30, "F4": 0.25}
+WEIGHTS = {"F0": 0.05, "F1": 0.18, "F2": 0.18, "F3": 0.27, "F4": 0.22, "F5": 0.10}
 HEADER_KEYS = (
     "obu_header_extension_flag",
     "obu_type",

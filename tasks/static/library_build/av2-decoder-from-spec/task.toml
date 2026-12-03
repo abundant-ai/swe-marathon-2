@@ -17,8 +17,8 @@ tags = ["av2", "video-decoder", "bit-exact", "specification", "c", "rust"]
 expert_time_estimate_hours = 200
 difficulty_explanation = "AV2 is a large, new specification: entropy coding with new contexts and partition trees, about forty coding tools (intra prediction networks, cross-component prediction, secondary and data-driven transforms, trellis-coded quantisation, temporal interpolated prediction, optical-flow and motion-vector refinement, warped and weighted prediction), five in-loop filters and film grain. Every decoded sample must equal the reference software's, so one wrong context, rounding or clamp corrupts everything after it in the tile, and errors compound across frames through prediction. The work has to be debugged against eight example streams and their MD5s, with no reference decoder to run."
 solution_explanation = "The reference solution is AVM v1.0.0, the AV2 reference software, built for plain C behind a small launcher; its header report reads each OBU with the specification's own syntax structures, interpreted directly. A clean-room solution implements sections 5 to 7 of the specification: OBU and header parsing, the symbol decoder and its context models, partitioning, prediction, reconstruction, the loop filters and the output process."
-verification_explanation = "The decoder is rebuilt from its source in a fresh machine and run, one process per stream, on 240 private streams made from procedural content with seeded encoder settings, in four families: intra coding, core inter prediction, the newer inter tools, and loop filtering with film grain and resizing. Each output frame is split into 64x64 regions; a region counts when all its bytes equal what AVM v1.0.0 decodes, and regions a constant or repeated-frame output would match are not counted. A fifth family compares the header report line by line. Family scores are weighted means with fixed weights (headers 0.05, intra 0.20, core inter 0.20, newer inter 0.30, filters 0.25)."
-open_internet_justification = "No phase of the task has network access: the set-up, the work, the later build of the decoder and its runs have none. Only the two image builds fetch their pinned inputs: system packages, the AV2 v1.0.0 specification and AVM v1.0.0 and, for the second image only, a later AVM commit and the dav2d decoder, every file checked against its SHA-256."
+verification_explanation = "The decoder is rebuilt from its source in a fresh machine and run, one process per stream, on 270 private streams made from procedural content with seeded encoder settings, in five families: intra coding, core inter prediction, the newer inter tools, loop filtering with film grain and resizing, and stream structure (padding, metadata and reserved OBUs, OBU extension headers, and sizes coded in more bytes than needed). Each output frame is split into 64x64 regions; a region counts when all its bytes equal what AVM v1.0.0 decodes, and regions a constant or repeated-frame output would match are not counted. A sixth family compares the header report line by line. Family scores are weighted means with fixed weights (headers 0.05, intra 0.18, core inter 0.18, newer inter 0.27, filters 0.22, stream structure 0.10)."
+open_internet_justification = "No phase of the task has network access: the set-up, the work, the later build of the decoder and its runs have none. Only the two image builds fetch their inputs: both fetch system packages, and the working image also fetches the AV2 v1.0.0 specification at a pinned commit, every file checked against its SHA-256. The private streams and their expected output are files of the task."
 
 [agent]
 timeout_sec = 34560
@@ -51,7 +51,7 @@ timeout_sec = 600
 
 [verifier.environment]
 network_mode = "no-network"
-build_timeout_sec = 7200
+build_timeout_sec = 1800
 cpus = 4
 memory_mb = 8192
 storage_mb = 20480

@@ -1,7 +1,7 @@
 # Known differences between AVM v1.0.0 and the AV2 v1.0.0 text
 
-Where an item below applies, AVM v1.0.0's behaviour is the required one. Everywhere else the
-specification text governs. Each item names its report in the AVM issue tracker.
+Where an item below applies, AVM v1.0.0's behaviour is the required one. No other difference between
+AVM v1.0.0 and the v1.0.0 text is known. Each item names its report in the AVM issue tracker.
 
 1. **Coded multistream video sequence boundaries** (section 7.3.2; AVM issue 5527, open). The text's
    definition of where a coded multistream video sequence begins and ends differs from AVM v1.0.0's.

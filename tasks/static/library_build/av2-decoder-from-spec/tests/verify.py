@@ -1,41 +1,56 @@
 """Build the submitted decoder and measure its output on the private stream set.
 
-Reads /app/decoder (the submitted source), /var/lib/fsmaint/out/manifest.json (the list of the files the
-source tree held when it was copied) and /tests/private (gold.json and the streams). Writes
-/logs/verifier/reward.txt and /logs/verifier/metrics.json.
+Reads /app/decoder (the submitted source), /var/lib/fsmaint/out/manifest.json (written as root on the
+working machine once the work ended: every folder and file the tree held after the copy rules, each
+file with its size, SHA-256 and execute bit, or why the tree was refused) and /tests/private (gold.json
+and the streams). Writes /logs/verifier/metrics.json, then /logs/verifier/reward.txt.
 
-1. Every file the manifest lists must have arrived with its size and SHA-256; otherwise the copy was
-   damaged and no reward is written.
-2. The tree is copied to a fresh folder without build outputs (decoder/bin/, folders Cargo marks with
-   CACHEDIR.TAG, ELF files, static archives, *.o, *.a, *.so, *.rlib, *.rmeta) and built with
-   `bash build.sh` by an unprivileged user, offline, within BUILD_SECONDS. Without bin/av2dec the reward
-   is 0.
-3. Each stream is decoded in its own process by one of four unprivileged users, on one core, in a
-   fresh folder holding only the stream: `av2dec stream.obu out.yuv` and `av2dec --headers stream.obu`,
-   each stopped after RUN_SECONDS or above MEMORY_BYTES of resident memory. Frames are read from
+The output folder may arrive writable by every user, and a reward file there is read as the result.
+So, before anything of the submission runs, the check opens that folder once without following links,
+makes it root's and closed to everyone else, removes whatever stands under its output names, and closes
+the other places root later runs or reads from: the directories on root's PATH and the record folder.
+Before it writes, it ends every process of the build and run users (a process whose first thread has
+exited included), checks that none is left, removes whatever stands under its output names again, and
+creates each output fresh, relative to the folder it opened, the reward last.
+
+1. A manifest that says the tree was refused or is missing scores 0 without a build. Otherwise every
+   file the manifest lists is copied from /app/decoder into a fresh folder, read once without following
+   links; it must have arrived with its size and SHA-256 (else the copy was damaged and no reward is
+   written), and it gets the execute bit the manifest recorded. Build outputs (bin/, *.o, *.a, *.so,
+   *.rlib, *.rmeta, ELF files and static archives) are not copied.
+2. `bash build.sh` runs in the copy as an unprivileged user, offline, within BUILD_SECONDS. Without
+   bin/av2dec the reward is 0.
+3. Each stream is decoded in its own process by one of four unprivileged users, pinned to one core
+   (unpinned where the machine refuses pinning), in a fresh folder holding only the stream:
+   `av2dec stream.obu out.yuv` and `av2dec --headers stream.obu`, each stopped after RUN_SECONDS, above
+   MEMORY_BYTES of resident memory, or held to ADDRESS_BYTES of address space. Frames are read from
    out.yuv as the process left it.
-4. Scores (scoring.py): F1-F4 score the 64x64 regions of every output frame, F0 the header report.
+4. Scores (scoring.py): F1-F5 score the 64x64 regions of every output frame, F0 the header report.
+
+A failure of the check itself (a damaged copy, a process that cannot be ended, run limits the machine
+cannot apply) writes evaluation-error.txt and no reward.
 """
 
+import errno
 import hashlib
 import json
 import os
-import pwd
-import shutil
-import signal
 import stat
 import subprocess
 import sys
 import threading
 import time
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import procs
 import scoring
 
 TREE = "/app/decoder"
-MANIFEST = "/var/lib/fsmaint/out/manifest.json"
+RECORDS = "/var/lib/fsmaint/out"
+MANIFEST = os.path.join(RECORDS, "manifest.json")
 PRIVATE = "/tests/private"
 LOGS = "/logs/verifier"
 WORK = "/var/tmp/av2-check"
@@ -47,155 +62,272 @@ MEMORY_BYTES = 1 << 30
 ADDRESS_BYTES = 4 << 30
 OUTPUT_BYTES = 16 << 20
 REPORT_BYTES = 8 << 20
+MANIFEST_BYTES = 64 << 20
 PROCESSES = 256
+MAX_PATH = 1000
+MAX_DEPTH = 65
+CHUNK = 1 << 20
 OUTPUT_SUFFIXES = (".o", ".a", ".so", ".rlib", ".rmeta")
 PATH = "/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin"
+ROOT_PATH = (
+    "/usr/local/cargo/bin",
+    "/usr/local/sbin",
+    "/usr/local/bin",
+    "/usr/sbin",
+    "/usr/bin",
+    "/sbin",
+    "/bin",
+)
+OUTPUTS = ("reward.txt", "reward.json", "metrics.json", "evaluation-error.txt")
 
 
-class DamagedCopy(Exception):
+class EvaluationError(Exception):
     pass
 
 
-def sha_file(path):
-    h = hashlib.sha256()
-    size = 0
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-    with os.fdopen(fd, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-            size += len(chunk)
-    return size, h.hexdigest()
+class Outputs:
+    """The output folder, opened once without following a link and kept root's alone; every name is
+    handled relative to that descriptor, so a link planted under an output name redirects nothing."""
 
-
-def check_copy():
-    """Compare what arrived with the manifest written before the copy."""
-    try:
-        with open(MANIFEST) as f:
-            manifest = json.load(f)
-    except (OSError, ValueError) as e:
-        raise DamagedCopy(f"no readable manifest: {e}") from e
-    for rel, size, digest in manifest["files"]:
-        path = os.path.join(TREE, rel)
+    def __init__(self, path):
+        os.makedirs(path, exist_ok=True)
+        self.path = path
+        self.fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
-            got = sha_file(path)
-        except OSError as e:
-            raise DamagedCopy(f"{rel} did not arrive: {e}") from e
-        if got != (size, digest):
-            raise DamagedCopy(f"{rel} arrived changed")
+            os.fchown(self.fd, 0, 0)
+            os.fchmod(self.fd, 0o755)
+            self.closed = True
+        except OSError:
+            self.closed = False
+
+    def same(self):
+        """Whether the folder's path still names the folder this holds open."""
+        try:
+            here, there = os.fstat(self.fd), os.lstat(self.path)
+        except OSError:
+            return False
+        return (here.st_dev, here.st_ino) == (there.st_dev, there.st_ino)
+
+    def remove(self, names):
+        for name in names:
+            try:
+                os.unlink(name, dir_fd=self.fd)
+            except FileNotFoundError:
+                pass
+            except OSError as exc:  # a folder planted under the name
+                if exc.errno not in (errno.EISDIR, errno.EPERM):
+                    raise
+                if not procs.remove_tree(os.path.join(self.path, name)):
+                    raise EvaluationError(f"cannot remove {self.path}/{name}") from exc
+
+    def write(self, name, text):
+        self.remove((name,))
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        with os.fdopen(os.open(name, flags, 0o644, dir_fd=self.fd), "w") as f:
+            f.write(text)
+
+
+def _close(path):
+    """Make one entry writable by root alone, changing nothing else; whether it already was."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return True
+    if stat.S_ISLNK(st.st_mode):
+        return True  # only who may write its folder can change a link
+    ok = True
+    if st.st_uid != 0:
+        os.lchown(path, 0, -1)
+        ok = False
+    open_bits = st.st_mode & (0o002 | (0o020 if st.st_gid != 0 else 0))
+    if open_bits:
+        os.chmod(path, stat.S_IMODE(st.st_mode) & ~open_bits)
+        ok = False
+    return ok
+
+
+def close_root_path():
+    """Root runs programs by name from these folders (and `tar` on the output folder after the
+    check), so none of them, nothing in them and none of their parents may be writable by another
+    user. The image is built that way; this makes sure. Returns what had to be closed."""
+    fixed = []
+    for d in ROOT_PATH:
+        real = os.path.realpath(d)
+        parts = real.split("/")
+        for i in range(2, len(parts) + 1):
+            p = "/".join(parts[:i]) or "/"
+            if not _close(p):
+                fixed.append(p)
+        try:
+            names = os.listdir(real)
+        except OSError:
+            continue
+        for name in names:
+            p = os.path.join(real, name)
+            if not _close(p):
+                fixed.append(p)
+    return fixed
+
+
+def close_records():
+    """The record folder arrives open: make it and its parent root's alone."""
+    done = True
+    for p in (os.path.dirname(RECORDS), RECORDS):
+        try:
+            if not os.path.islink(p):
+                os.lchown(p, 0, 0)
+                os.chmod(p, 0o700)
+        except OSError:
+            done = False
+    return done
+
+
+def load_manifest():
+    try:
+        fd = os.open(MANIFEST, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as e:
+        raise EvaluationError(f"no manifest arrived: {e}") from e
+    with os.fdopen(fd, "rb") as f:
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_size > MANIFEST_BYTES:
+            raise EvaluationError("the manifest is not a file of a readable size")
+        try:
+            manifest = json.loads(f.read(MANIFEST_BYTES))
+        except (ValueError, RecursionError) as e:
+            raise EvaluationError(f"the manifest cannot be read: {e}") from e
+    if not isinstance(manifest, dict) or manifest.get("state") not in (
+        "listed",
+        "refused",
+        "missing",
+    ):
+        raise EvaluationError("the manifest has no state")
     return manifest
 
 
-def is_output(path, name):
-    if name.endswith(OUTPUT_SUFFIXES):
-        return True
+def parts_of(rel):
+    """The components of a manifest path, which must name an entry inside the tree."""
+    if not isinstance(rel, str) or "\0" in rel or len(rel.encode()) > MAX_PATH:
+        raise EvaluationError(f"a manifest path is not usable: {rel!r}")
+    parts = rel.split("/")
+    if len(parts) > MAX_DEPTH or any(p in ("", ".", "..") for p in parts):
+        raise EvaluationError(f"a manifest path is not usable: {rel!r}")
+    return parts
+
+
+def open_arrived(parts):
+    """The arrived file at TREE/parts, opened without following a link at any level."""
+    fd = os.open(TREE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        with open(path, "rb") as f:
-            head = f.read(8)
-    except OSError:
-        return True
-    return head.startswith((b"\x7fELF", b"!<arch>\n"))
+        for name in parts[:-1]:
+            nxt = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+        return os.open(
+            parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd
+        )
+    finally:
+        os.close(fd)
 
 
-def copy_source(dest):
-    """Copy the regular files and folders of the tree, leaving out build outputs; count what is left out."""
-    left_out = 0
-    for top, dirs, files in os.walk(TREE, followlinks=False):
-        rel_top = os.path.relpath(top, TREE)
-        keep = []
-        for d in sorted(dirs):
-            p = os.path.join(top, d)
-            rel = os.path.normpath(os.path.join(rel_top, d))
-            if (
-                os.path.islink(p)
-                or rel == "bin"
-                or os.path.isfile(os.path.join(p, "CACHEDIR.TAG"))
-            ):
-                left_out += 1
-                continue
-            keep.append(d)
-            os.makedirs(os.path.join(dest, rel), exist_ok=True)
-        dirs[:] = keep
-        for name in files:
-            p = os.path.join(top, name)
-            st = os.lstat(p)
-            if not stat.S_ISREG(st.st_mode) or is_output(p, name):
-                left_out += 1
-                continue
-            target = os.path.join(dest, os.path.normpath(os.path.join(rel_top, name)))
-            shutil.copyfile(p, target, follow_symlinks=False)
-            os.chmod(target, 0o644 | (0o111 if st.st_mode & 0o111 else 0))
-    return left_out
-
-
-def user(name):
-    pw = pwd.getpwnam(name)
-    return pw.pw_uid, pw.pw_gid
-
-
-def user_pids(uid):
-    pids = []
-    for entry in os.listdir("/proc"):
-        if not entry.isdigit():
+def copy_tree(manifest, dest):
+    """Copy the files the manifest lists into dest, checking each as it is read. Returns (files
+    copied, build outputs left out)."""
+    for rel in manifest.get("dirs") or []:
+        os.makedirs(os.path.join(dest, *parts_of(rel)), exist_ok=True)
+    copied = left_out = 0
+    for entry in manifest.get("files") or []:
+        try:
+            rel, size, digest, executable = entry
+        except (TypeError, ValueError) as e:
+            raise EvaluationError(f"a manifest entry is not usable: {entry!r}") from e
+        parts = parts_of(rel)
+        if parts[0] == "bin" or rel.endswith(OUTPUT_SUFFIXES):
+            left_out += 1
             continue
         try:
-            with open(f"/proc/{entry}/status") as f:
-                fields = dict(line.split(":", 1) for line in f if ":" in line)
-        except OSError:
-            continue
-        if fields.get("State", "Z").split()[0] in ("Z", "X"):
-            continue  # finished processes not yet collected by their parent can no longer act
-        if uid in [int(v) for v in fields.get("Uid", "").split()]:
-            pids.append(int(entry))
-    return pids
-
-
-def end_all(uid):
-    for _ in range(400):
-        pids = user_pids(uid)
-        if not pids:
-            return
-        for sig in (signal.SIGSTOP, signal.SIGKILL):
-            for pid in pids:
-                try:
-                    os.kill(pid, sig)
-                except OSError:
-                    pass
-        time.sleep(0.02)
-    raise RuntimeError(f"processes of uid {uid} could not be ended")
-
-
-def resident(uid):
-    total = 0
-    for pid in user_pids(uid):
-        try:
-            with open(f"/proc/{pid}/status") as f:
-                for line in f:
-                    if line.startswith("VmRSS:"):
-                        total += int(line.split()[1]) * 1024
+            src = open_arrived(parts)
+        except OSError as e:
+            raise EvaluationError(f"{rel} did not arrive: {e}") from e
+        target = os.path.join(dest, *parts)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        h, n, head = hashlib.sha256(), 0, b""
+        with os.fdopen(src, "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                raise EvaluationError(f"{rel} did not arrive as a file")
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+            with os.fdopen(os.open(target, flags, 0o600), "wb") as out:
+                while n <= size:
+                    chunk = f.read(min(CHUNK, size + 1 - n))
+                    if not chunk:
                         break
+                    if n < 8:
+                        head += chunk[: 8 - n]
+                    h.update(chunk)
+                    out.write(chunk)
+                    n += len(chunk)
+        if n != size or h.hexdigest() != digest:
+            raise EvaluationError(f"{rel} arrived changed")
+        if head.startswith((b"\x7fELF", b"!<arch>\n")):
+            os.unlink(target)
+            left_out += 1
+            continue
+        os.chmod(target, 0o755 if executable else 0o644)
+        copied += 1
+    return copied, left_out
+
+
+def walk(root):
+    """Every entry below root as (path, lstat), without recursion and without following links."""
+    stack = [root]
+    while stack:
+        top = stack.pop()
+        try:
+            names = os.listdir(top)
         except OSError:
             continue
-    return total
+        for name in names:
+            p = os.path.join(top, name)
+            try:
+                st = os.lstat(p)
+            except OSError:
+                continue
+            yield p, st
+            if stat.S_ISDIR(st.st_mode):
+                stack.append(p)
 
 
-def limited(argv, core, fsize, seconds, address):
-    """argv wrapped so that it runs on one core with resource limits (util-linux taskset and prlimit)."""
+def give(root, uid, gid):
+    os.lchown(root, uid, gid)
+    for p, _ in walk(root):
+        os.lchown(p, uid, gid)
+
+
+def seal(root):
+    """Hand the built tree to root: readable and runnable by all, writable by none, no set-id bits."""
+    os.lchown(root, 0, 0)
+    os.chmod(root, 0o755)
+    for p, st in walk(root):
+        os.lchown(p, 0, 0)
+        if not stat.S_ISLNK(st.st_mode):
+            runnable = stat.S_ISDIR(st.st_mode) or st.st_mode & 0o111
+            os.chmod(p, 0o755 if runnable else 0o644)
+
+
+def limited(argv, core, fsize, seconds, address, nproc):
+    """argv wrapped so that it runs with resource limits, on one core when `core` is given
+    (util-linux taskset and prlimit)."""
     lim = [
         "/usr/bin/prlimit",
         f"--fsize={fsize}",
         "--core=0",
         f"--cpu={seconds + 5}",
-        f"--nproc={PROCESSES if core is not None else 4 * PROCESSES}",
+        f"--nproc={nproc}",
     ]
     if address:
         lim.append(f"--as={ADDRESS_BYTES}")
     lim.append("--")
     pin = ["/usr/bin/taskset", "-c", str(core)] if core is not None else []
     return pin + lim + list(argv)
-
-
-def cores():
-    return sorted(os.sched_getaffinity(0))
 
 
 def run_as(
@@ -208,18 +340,19 @@ def run_as(
     core=None,
     fsize=OUTPUT_BYTES,
     memory=True,
-    stderr=None,
+    stderr=subprocess.DEVNULL,
+    nproc=PROCESSES,
 ):
-    """Run argv as `name`; stop it and every process of that user after `seconds` or above MEMORY_BYTES."""
-    uid, gid = user(name)
-    t0 = time.time()
+    """Run argv as `name`; end every process of that user after `seconds` or above MEMORY_BYTES."""
+    uid, gid = procs.ids(name)
+    t0 = time.monotonic()
     proc = subprocess.Popen(
-        limited(argv, core, fsize, seconds, memory),
+        limited(argv, core, fsize, seconds, memory, nproc),
         cwd=cwd,
         env=env,
         stdin=subprocess.DEVNULL,
         stdout=stdout,
-        stderr=stderr if stderr is not None else subprocess.DEVNULL,
+        stderr=stderr,
         user=uid,
         group=gid,
         extra_groups=[],
@@ -232,28 +365,24 @@ def run_as(
             break
         except subprocess.TimeoutExpired:
             pass
-        if time.time() - t0 > seconds:
+        if time.monotonic() - t0 > seconds:
             why = "time"
             break
-        if memory and resident(uid) > MEMORY_BYTES:
+        if memory and procs.resident(uid) > MEMORY_BYTES:
             why = "memory"
             break
-    end_all(uid)
+    if procs.end_user(name):
+        raise EvaluationError(f"a process of {name} could not be ended")
     proc.wait()
-    return proc.returncode, why, time.time() - t0
+    return proc.returncode, why, time.monotonic() - t0
 
 
 def build(src):
     home = os.path.join(WORK, "home-" + BUILDER)
-    os.makedirs(os.path.join(home, ".cargo"), exist_ok=True)
-    uid, gid = user(BUILDER)
-    for p in (home, os.path.join(home, ".cargo")):
-        os.chown(p, uid, gid)
-        os.chmod(p, 0o700)
-    for top, dirs, files in os.walk(os.path.dirname(src)):
-        for n in dirs + files:
-            os.lchown(os.path.join(top, n), uid, gid)
-    os.chown(os.path.dirname(src), uid, gid)
+    os.makedirs(os.path.join(home, ".cargo"))
+    uid, gid = procs.ids(BUILDER)
+    give(home, uid, gid)
+    give(os.path.dirname(src), uid, gid)
     env = {
         "PATH": PATH,
         "HOME": home,
@@ -277,6 +406,7 @@ def build(src):
             fsize=4 << 30,
             memory=False,
             stderr=out,
+            nproc=4 * PROCESSES,
         )
     with open(log, "rb") as f:
         f.seek(max(0, os.path.getsize(log) - 4000))
@@ -284,20 +414,18 @@ def build(src):
     return {"status": rc, "stopped": why, "seconds": round(secs, 1), "log_tail": tail}
 
 
-def seal(src):
-    """Hand the built tree to root, readable and runnable by all, writable by none."""
-    for top, dirs, files in os.walk(src):
-        for n in dirs + files:
-            p = os.path.join(top, n)
-            os.lchown(p, 0, 0)
-            if not os.path.islink(p):
-                st = os.lstat(p)
-                os.chmod(
-                    p,
-                    0o755 if stat.S_ISDIR(st.st_mode) or st.st_mode & 0o111 else 0o644,
-                )
-    os.chown(src, 0, 0)
-    os.chmod(src, 0o755)
+def self_test(cores):
+    """Whether runs can be pinned to a core: a trivial program under the same wrapper as a runner.
+    Without pinning the runs go unpinned; without the limits there is no check."""
+    env = {"PATH": PATH, "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"}
+    folder = os.path.join(WORK, "runs")
+    for core in (cores[0], None):
+        rc, _, _ = run_as(
+            RUNNERS[0], ["/bin/true"], folder, env, 10, subprocess.DEVNULL, core
+        )
+        if rc == 0:
+            return core is not None
+    raise EvaluationError("the run limits cannot be applied on this machine")
 
 
 def read_output(path, limit):
@@ -313,18 +441,19 @@ def read_output(path, limit):
 
 
 def decode_one(av2dec, stream, slot, core):
-    """Run the decoder and the header report on one stream as runner `slot`; return their raw outputs."""
+    """Run the decoder and the header report on one stream as runner `slot`; their raw outputs."""
     name = RUNNERS[slot]
-    uid, gid = user(name)
+    uid, gid = procs.ids(name)
     folder = os.path.join(WORK, "runs", name)
-    shutil.rmtree(folder, ignore_errors=True)
+    procs.remove_tree(folder)
     os.makedirs(folder, mode=0o700)
-    shutil.copyfile(
-        os.path.join(PRIVATE, "streams", stream["name"] + ".obu"),
-        os.path.join(folder, "stream.obu"),
-    )
-    os.chmod(os.path.join(folder, "stream.obu"), 0o400)
-    for p in (folder, os.path.join(folder, "stream.obu")):
+    with open(os.path.join(PRIVATE, "streams", stream["name"] + ".obu"), "rb") as f:
+        data = f.read()
+    path = os.path.join(folder, "stream.obu")
+    with open(path, "wb") as f:
+        f.write(data)
+    os.chmod(path, 0o400)
+    for p in (folder, path):
         os.chown(p, uid, gid)
     env = {
         "PATH": PATH,
@@ -367,64 +496,60 @@ def decode_one(av2dec, stream, slot, core):
         with open(report, "rb") as f:
             result["report"] = f.read(REPORT_BYTES)
         result["headers"] = {"status": rc, "stopped": why, "seconds": round(secs, 2)}
-    shutil.rmtree(folder, ignore_errors=True)
+    procs.remove_tree(folder)
+    procs.remove_files_of(name)
+    procs.remove_ipc_of(name)
     return result
 
 
-def write(reward, metrics):
-    os.makedirs(LOGS, exist_ok=True)
-    with open(os.path.join(LOGS, "metrics.json"), "w") as f:
-        json.dump(metrics, f, indent=1)
-    with open(os.path.join(LOGS, "reward.txt"), "w") as f:
-        f.write(f"{reward:.6f}\n")
-
-
-def main():
-    started = time.time()
-    shutil.rmtree(WORK, ignore_errors=True)
+def check(metrics):
+    """The reward of the submission; metrics are filled in as the check goes."""
+    procs.remove_tree(WORK)
     os.makedirs(os.path.join(WORK, "runs"), mode=0o711)
     os.makedirs(os.path.join(WORK, "reports"), mode=0o700)
     os.chmod(WORK, 0o711)
-    manifest = check_copy()
+    manifest = load_manifest()
     with open(os.path.join(PRIVATE, "gold.json")) as f:
         gold = json.load(f)["streams"]
-    with open(os.path.join(PRIVATE, "meta.json")) as f:
-        recorded = json.load(f)
-    metrics = {
-        "streams_kept": len(gold),
-        "recorded": {
-            k: recorded.get(k)
-            for k in ("agreement", "valid_share", "targets_met", "families", "builds")
+    metrics.update(
+        streams=len(gold),
+        sweep={
+            k: manifest.get(k)
+            for k in ("state", "reason", "removed", "removed_examples", "record")
         },
-        "removed_before_copy": manifest.get("removed", {}),
-        "files": len(manifest["files"]),
-    }
+        files=len(manifest.get("files") or []),
+    )
+    if manifest["state"] != "listed":
+        metrics["scores"] = scoring.empty()
+        return 0.0
     src = os.path.join(WORK, "build", "decoder")
     os.makedirs(src)
-    metrics["left_out_of_build"] = copy_source(src)
+    metrics["files_copied"], metrics["left_out_of_build"] = copy_tree(manifest, src)
     metrics["build"] = build(src)
     for name in [BUILDER] + RUNNERS:
-        end_all(user(name)[0])
+        if procs.clear_user(name):
+            raise EvaluationError(f"a process of {name} could not be ended")
+    procs.remove_tree(os.path.join(WORK, "home-" + BUILDER))
     seal(os.path.dirname(src))
     av2dec = os.path.join(src, "bin", "av2dec")
     target = os.path.realpath(av2dec)
-    inside = target.startswith(os.path.realpath(src) + os.sep)
-    if not (inside and os.path.isfile(target)):
+    if not (target.startswith(src + os.sep) and os.path.isfile(target)):
         metrics["build"]["result"] = "no decoder/bin/av2dec after the build"
         metrics["scores"] = scoring.empty()
-        metrics["seconds"] = round(time.time() - started, 1)
-        write(0.0, metrics)
-        return
+        return 0.0
     os.chmod(target, 0o755)
+    allowed = sorted(os.sched_getaffinity(0))
+    pinned = self_test(allowed)
+    metrics["runs_pinned"] = pinned
     lock = threading.Lock()
     free = list(range(len(RUNNERS)))
-    allowed = cores()
 
     def task(stream):
         with lock:
             slot = free.pop()
         try:
-            return decode_one(av2dec, stream, slot, allowed[slot % len(allowed)])
+            core = allowed[slot % len(allowed)] if pinned else None
+            return decode_one(av2dec, stream, slot, core)
         finally:
             with lock:
                 free.append(slot)
@@ -433,14 +558,60 @@ def main():
         outputs = list(pool.map(task, gold))
     total, scores, per_stream = scoring.score(gold, outputs)
     metrics["scores"] = scores
-    metrics["streams"] = per_stream
-    metrics["seconds"] = round(time.time() - started, 1)
-    write(total, metrics)
+    metrics["streams_detail"] = per_stream
+    return total
+
+
+def settle(outputs):
+    """End every process of the build and run users, check none is left, remove what they left in
+    the shared folders, then whatever stands under the output names."""
+    for name in [BUILDER] + RUNNERS:
+        if procs.clear_user(name):
+            raise EvaluationError(f"a process of {name} is still alive")
+    if not outputs.same():
+        raise EvaluationError(
+            f"{outputs.path} is no longer the folder the check opened"
+        )
+    outputs.remove(OUTPUTS)
+
+
+def main():
+    began = time.monotonic()
+    protected = procs.protect_self()
+    reaper = procs.become_subreaper()
+    try:
+        _close(os.path.dirname(LOGS))
+    except OSError:
+        pass
+    outputs = Outputs(LOGS)
+    outputs.remove(OUTPUTS)
+    metrics = {}
+    try:
+        metrics["root_path_closed_here"] = close_root_path()
+        metrics["records_closed"] = close_records()
+        reward = check(metrics)
+        settle(outputs)
+    except Exception:  # noqa: BLE001 - any failure here is the check's, never the submission's
+        error = traceback.format_exc()
+        try:
+            settle(outputs)
+        except Exception:  # noqa: BLE001
+            error += (
+                "\nwhile ending the submission's processes:\n" + traceback.format_exc()
+            )
+        outputs.write("evaluation-error.txt", error)
+        print(error, file=sys.stderr)
+        return 1
+    metrics.update(
+        seconds=round(time.monotonic() - began, 1),
+        output_folder_closed=outputs.closed,
+        grader_protected_from_oom=protected,
+        adopts_orphans=reaper,
+    )
+    outputs.write("metrics.json", json.dumps(metrics, indent=1))
+    outputs.write("reward.txt", f"{reward:.6f}\n")
+    return 0
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except DamagedCopy as e:
-        print(f"the submitted tree did not arrive intact: {e}", file=sys.stderr)
-        sys.exit(2)
+    sys.exit(main())

@@ -1,7 +1,13 @@
-# Private or staged material, never committed: the private stream plan, its content generator and the
-# header-report reader the record stage uses (tests/private/), and the reference solution's tree
-# (solution/upstream/). scripts/stage_private.py stages both from the private store; scripts/package.py
-# builds the upload bundle into experiment/.
+# Private or staged material, never committed: the recording job's private inputs (tests/record/private/:
+# the stream plan, its content generator and the header-report reader), its outputs (tests/private/: the
+# streams and their recorded output; the example streams, MD5s and header reports in
+# environment/workspace/examples/), and the reference solution's tree (solution/upstream/).
+# scripts/stage_private.py stages them; scripts/package.py builds the upload bundle into experiment/.
+tests/record/private/
 tests/private/
 solution/upstream/
+environment/workspace/examples/*.obu
+environment/workspace/examples/*.md5.json
+environment/workspace/examples/*.headers.jsonl
 experiment/
+.ruff_cache/

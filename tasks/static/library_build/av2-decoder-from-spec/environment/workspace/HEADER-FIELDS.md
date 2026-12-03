@@ -26,4 +26,4 @@ Example line (values invented):
     {"obu_header_extension_flag":0,"obu_type":7,"obu_tlayer_id":0,"obu_mlayer_id":0,"obu_xlayer_id":0,"syntax":[["is_first_tile_group",1],["cur_mfh_id",0],["seq_header_id_in_frame_header",0]]}
 
 Whitespace and key order within a line do not matter; the lines and the order of the `syntax` pairs
-do.
+do. The reports of the example streams are in `/app/examples/NAME.headers.jsonl`.
