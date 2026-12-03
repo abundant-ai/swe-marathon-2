@@ -13,6 +13,9 @@ seed-b.txt,anchors/}, solution/app/ and environment/data/current/.
 
 The content hash is the SHA-256 of the sorted JSON map of every file's own SHA-256; the bundle goes to
 OUTPUT/<first 12 hex digits>/<task slug>/, so packaging twice from the same tree gives the same directory.
+
+A bundle over LIMIT bytes (100 MiB) is refused: nothing is written and the largest folders are listed. A list of
+the shipped service's files that is out of date with environment/app is refused too.
 """
 
 from __future__ import annotations
@@ -41,7 +44,7 @@ NEEDS = (
     "environment/data/current/answers.jsonl",
     "environment/data/current/tables.jsonl",
 )
-SOFT_LIMIT = 100 * 1024 * 1024
+LIMIT = 100 * 1024 * 1024
 
 
 def wanted(rel: Path) -> bool:
@@ -89,8 +92,27 @@ def main() -> int:
     )
     ap.add_argument("--output", type=Path, default=TASK_ROOT / "experiment" / "bundle")
     a = ap.parse_args()
+    sys.path.insert(0, str(TASK_ROOT / "scripts"))
+    import shipped_manifest
+
+    want = shipped_manifest.render(shipped_manifest.manifest())
+    have = (TASK_ROOT / "tests" / "shipped_app.json").read_text()
+    if want != have:
+        raise SystemExit(
+            "tests/shipped_app.json is out of date: run scripts/shipped_manifest.py"
+        )
     files = collect()
     h, total = digest(files)
+    if total > LIMIT:
+        by_top: dict[str, int] = {}
+        for rel, f in files.items():
+            key = "/".join(rel.split("/")[:3])
+            by_top[key] = by_top.get(key, 0) + f.stat().st_size
+        largest = sorted(by_top.items(), key=lambda kv: -kv[1])[:8]
+        print(
+            json.dumps({"bytes": total, "limit": LIMIT, "largest": largest}, indent=1)
+        )
+        raise SystemExit("refused: the bundle is over the upload limit")
     dest = a.output.resolve() / h[:12] / SLUG
     if not dest.exists():
         for rel, f in files.items():
@@ -104,7 +126,7 @@ def main() -> int:
                 "content_sha256": h,
                 "files": len(files),
                 "bytes": total,
-                "over_soft_limit": total > SOFT_LIMIT,
+                "limit": LIMIT,
             },
             indent=1,
         )

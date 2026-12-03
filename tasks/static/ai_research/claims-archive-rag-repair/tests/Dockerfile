@@ -35,7 +35,7 @@ COPY build/fetch_models.py /opt/build/fetch_models.py
 RUN python3 /opt/build/fetch_models.py /models && rm -rf /root/.cache
 COPY build/models-README /models/README
 
-RUN python3 -c "import torch, transformers, tesserocr, pypdfium2; \
+RUN python3 -c "import torch, transformers, tesserocr, pypdfium2, scipy.ndimage, sentence_transformers; \
 print('torch', torch.__version__, 'cuda', torch.version.cuda, 'transformers', transformers.__version__, \
 'tesseract', tesserocr.tesseract_version().splitlines()[0]); \
 from transformers import Qwen3VLForConditionalGeneration, ColQwen2ForRetrieval, ColQwen2Processor"
@@ -43,19 +43,24 @@ from transformers import Qwen3VLForConditionalGeneration, ColQwen2ForRetrieval, 
 ENV HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 \
     CUBLAS_WORKSPACE_CONFIG=:4096:8 TOKENIZERS_PARALLELISM=false
 
-# The delivered service runs as svc, a user with no home and no login shell.
-RUN useradd -M -d /nonexistent -u 1001 -s /usr/sbin/nologin svc
+# The delivered service runs as svc, a user with no home and no login shell. The checking code calls runuser,
+# ipcrm and timeout by absolute path or from /usr/bin; the build proves each is there.
+RUN useradd -M -d /nonexistent -u 1001 -s /usr/sbin/nologin svc \
+ && test -x /usr/sbin/runuser && /usr/sbin/runuser --version \
+ && test -x /usr/bin/ipcrm && test -x /usr/bin/timeout
 
-COPY test.sh grade.py run_service.py netcheck.py score.py grade.json /tests/
+COPY test.sh grade.py run_service.py netcheck.py score.py grade.json shipped_app.json /tests/
 COPY private/anchors/ /tests/private/anchors/
 COPY --from=next /opt/key/ /tests/private/
 COPY --from=next /opt/srv/next/ /srv/next/
 
-# Root runs programs by name while it checks and afterwards (it copies the logs out), so nothing on its PATH, and no
-# parent of a PATH directory, may be writable by another user; the last steps check that and that nothing else on
-# the disk is writable by every user.
+# The archive is readable by the service user; the question batches and table requests are root's alone and are
+# handed to each command in a folder of its own. Root runs programs by name while it checks and afterwards (it
+# copies the logs out), so nothing on its PATH, and no parent of a PATH directory, may be writable by another
+# user; the last steps check that and that nothing else on the disk is writable by every user.
 RUN mkdir -p /app /var/lib/arc-backup /logs/verifier /var/grade \
- && chown -R root:root /srv /models /tests && chmod -R a+rX,go-w /srv /models \
+ && chown -R root:root /srv /models /tests && chmod -R a+rX,go-w /models \
+ && chmod -R go-rwx /srv && chmod 0755 /srv /srv/next && chmod -R a+rX /srv/next/archive \
  && chmod -R go-rwx /tests && chmod 0700 /tests /tests/test.sh \
  && chmod 0711 /var/grade \
  && ln -sf /app/bin/archive /usr/local/bin/archive \

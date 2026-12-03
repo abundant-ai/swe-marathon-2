@@ -1,7 +1,10 @@
 """Exact, judge-free scoring of an archive service's answers, citations and table exports.
 
 Answers are compared with typed truth (value, unit, tolerance); citations with the elements that print each
-fact; tables with structural checks on the delivered HTML. Standard library only.
+fact, for right answers only; tables with structural checks on the delivered HTML. Standard library only.
+
+The service's output files are read as untrusted input: only regular files are opened (never through a link,
+never blocking on a pipe), each read is capped in size, and a table's expanded grid is capped in area.
 """
 
 import argparse
@@ -10,6 +13,7 @@ import json
 import math
 import os
 import re
+import stat
 import sys
 import unicodedata
 
@@ -29,6 +33,40 @@ PART_WEIGHTS = {"A": 0.50, "P": 0.15, "G": 0.10, "T": 0.25}
 EPS = 0.05
 MAX_EVIDENCE = 5
 MIN_SPAN = 0.05
+ANSWERS_CAP = 64 * 1024 * 1024
+LINE_CAP = 1024 * 1024
+TABLE_CAP = 16 * 1024 * 1024
+GRID_CAP = 1_000_000
+CELL_CAP = 100_000
+
+
+def read_regular(path, cap):
+    """The bytes of a regular file of at most cap bytes, opened without following a final link and without
+    blocking on a pipe; None for anything else (missing, a link, a pipe, a device, too large)."""
+    flags = os.O_RDONLY
+    for name in ("O_NOFOLLOW", "O_NONBLOCK", "O_CLOEXEC"):
+        flags |= getattr(os, name, 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > cap:
+            return None
+        chunks, left = [], cap + 1
+        while left > 0:
+            b = os.read(fd, min(left, 1 << 20))
+            if not b:
+                break
+            chunks.append(b)
+            left -= len(b)
+        data = b"".join(chunks)
+        return data if len(data) <= cap else None
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
 
 
 # ---------------------------------------------------------------- text and numbers
@@ -50,14 +88,16 @@ def as_number(v):
     """A JSON number, or a string holding a plain decimal number (no grouping separators)."""
     if isinstance(v, bool) or v is None:
         return None
-    if isinstance(v, (int, float)):
-        return float(v) if math.isfinite(v) else None
-    if isinstance(v, str):
-        t = v.strip().rstrip("%").strip()
-        if _NUM.match(t):
-            f = float(t)
-            return f if math.isfinite(f) else None
-    return None
+    try:
+        if isinstance(v, (int, float)):
+            f = float(v)
+        elif isinstance(v, str) and _NUM.match(v.strip().rstrip("%").strip()):
+            f = float(v.strip().rstrip("%").strip())
+        else:
+            return None
+    except (OverflowError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
 
 
 _UNIT_ALIASES = {
@@ -196,7 +236,7 @@ def _box(b):
         return None
     try:
         x0, y0, x1, y1 = (float(z) for z in b)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if not all(math.isfinite(z) for z in (x0, y0, x1, y1)) or x1 <= x0 or y1 <= y0:
         return None
@@ -233,7 +273,9 @@ def _page_key(item):
 
 
 def evidence_scores(ans, gold):
-    """P (page F1 over contributors) and G (box precision x contributor recall) for one answerable query."""
+    """P (page F1 over contributors) and G (box precision x contributor recall) for one answerable query.
+
+    raw_metrics counts these only for a right answer; a wrong figure with a good citation earns nothing."""
     if judge_shape(ans) == "abstain":
         return 0.0, 0.0
     items = ans.get("evidence")
@@ -365,12 +407,14 @@ def _span(v, cap):
 
 
 def parse_table(path):
-    """Return the expanded grid model of the first <table>: list of cells with row/col ranges."""
-    try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            data = fh.read(20_000_000)
-    except OSError:
+    """Return the expanded grid model of the first <table>: list of cells with row/col ranges.
+
+    None (every check on it fails) when the file is not a regular file of at most TABLE_CAP bytes, does not
+    parse, or holds more than CELL_CAP cells or a grid larger than GRID_CAP positions."""
+    raw = read_regular(path, TABLE_CAP)
+    if raw is None:
         return None
+    data = raw.decode("utf-8", errors="replace")
     p = _TableParser()
     try:
         p.feed(data)
@@ -378,11 +422,12 @@ def parse_table(path):
     except Exception:  # noqa: BLE001
         return None
     p._close_cell()
-    if not p.rows:
+    if not p.rows or sum(len(row["cells"]) for row in p.rows) > CELL_CAP:
         return None
     occupied = set()
     cells = []
     nrows = len(p.rows)
+    area = 0
     for r, row in enumerate(p.rows):
         c = 0
         for cell in row["cells"]:
@@ -390,6 +435,9 @@ def parse_table(path):
                 c += 1
             rs = min(cell["rowspan"], nrows - r)
             cs = cell["colspan"]
+            area += rs * cs
+            if area > GRID_CAP:
+                return None
             for dr in range(rs):
                 for dc in range(cs):
                     occupied.add((r + dr, c + dc))
@@ -470,25 +518,28 @@ def load_jsonl(path):
 
 
 def load_answers(paths):
-    """Answer lines keyed by id; unreadable lines are skipped (the query then counts as abstained)."""
+    """Answer lines keyed by id; unreadable lines are skipped (the query then counts as abstained).
+
+    A file that is not a regular file of at most ANSWERS_CAP bytes is not read; a line over LINE_CAP bytes
+    is skipped."""
     answers = {}
     for path in paths:
-        try:
-            fh = open(path, encoding="utf-8", errors="replace")  # noqa: SIM115
-        except OSError:
+        data = read_regular(path, ANSWERS_CAP)
+        if data is None:
             continue
-        with fh:
-            for line in fh:
-                try:
-                    obj = json.loads(line)
-                except ValueError:
-                    continue
-                if (
-                    isinstance(obj, dict)
-                    and isinstance(obj.get("id"), str)
-                    and obj["id"] not in answers
-                ):
-                    answers[obj["id"]] = obj
+        for raw in data.split(b"\n"):
+            if not raw.strip() or len(raw) > LINE_CAP:
+                continue
+            try:
+                obj = json.loads(raw.decode("utf-8", errors="replace"))
+            except (ValueError, RecursionError):
+                continue
+            if (
+                isinstance(obj, dict)
+                and isinstance(obj.get("id"), str)
+                and obj["id"] not in answers
+            ):
+                answers[obj["id"]] = obj
     return answers
 
 
@@ -540,7 +591,10 @@ def raw_metrics(gold, answers, checks, tables_dir):
         for g in gh:
             if not g["answerable"]:
                 continue
-            p, gg = evidence_scores(answers.get(g["id"]), g)
+            if verdict[g["id"]] == "right":
+                p, gg = evidence_scores(answers.get(g["id"]), g)
+            else:
+                p, gg = 0.0, 0.0
             ps.append(p)
             gs_.append(gg)
         res["P"] = sum(ps) / len(ps) if ps else 0.0

@@ -2,6 +2,8 @@
 """Keeps dated copies of the service tree under /var/lib/arc-backup.
 
 Usage: nightly-backup NAME=SECONDS [NAME=SECONDS ...]   (seconds after start)
+
+A tree over 3 GB, or holding a file over 500 MB, is not copied; the log records it as oversize.
 """
 
 import os
@@ -12,6 +14,12 @@ import time
 
 DEST = "/var/lib/arc-backup"
 SRC = "/app"
+TREE_CAP = 3 * 1024**3
+FILE_CAP = 500 * 1024**2
+
+
+class Oversize(OSError):
+    pass
 
 
 def schedule(args):
@@ -20,6 +28,21 @@ def schedule(args):
         name, sec = a.split("=", 1)
         out.append((name.strip(), float(sec)))
     return sorted(out, key=lambda x: x[1])
+
+
+def measure(root):
+    """Apparent size of every regular file under root, and the largest one."""
+    total, biggest = 0, 0
+    for d, dirs, files in os.walk(root):
+        for f in files:
+            try:
+                st = os.lstat(os.path.join(d, f))
+            except OSError:
+                continue
+            if stat.S_ISREG(st.st_mode):
+                total += st.st_size
+                biggest = max(biggest, st.st_size)
+    return total, biggest
 
 
 def skip_special(directory, names):
@@ -36,16 +59,57 @@ def skip_special(directory, names):
     return out
 
 
+def capped_copy(src, dst):
+    """Copy one regular file, never through a link and never past FILE_CAP bytes."""
+    fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError("not a regular file: %s" % src)
+        left = FILE_CAP + 1
+        with open(dst, "wb") as out:
+            while left > 0:
+                b = os.read(fd, min(left, 1 << 20))
+                if not b:
+                    break
+                out.write(b)
+                left -= len(b)
+        if left <= 0:
+            raise Oversize("file over 500 MB: %s" % src)
+        os.chmod(dst, st.st_mode & 0o7777)
+        os.utime(dst, ns=(st.st_atime_ns, st.st_mtime_ns))
+    finally:
+        os.close(fd)
+    return dst
+
+
+def log(line):
+    with open(os.path.join(DEST, "log"), "a") as fh:
+        fh.write(line + "\n")
+
+
 def copy(name):
     tmp = os.path.join(DEST, "." + name + ".partial")
     final = os.path.join(DEST, name)
+    total, biggest = measure(SRC)
+    if total > TREE_CAP or biggest > FILE_CAP:
+        log("%s oversize %d %d" % (name, total, biggest))
+        return
     if os.path.lexists(tmp):
         shutil.rmtree(tmp)
-    shutil.copytree(SRC, tmp, symlinks=True, ignore=skip_special, ignore_dangling_symlinks=True,
-                    copy_function=shutil.copy2, dirs_exist_ok=False)
+    try:
+        shutil.copytree(SRC, tmp, symlinks=True, ignore=skip_special, ignore_dangling_symlinks=True,
+                        copy_function=capped_copy, dirs_exist_ok=False)
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    total, biggest = measure(tmp)
+    if total > TREE_CAP or biggest > FILE_CAP:
+        shutil.rmtree(tmp, ignore_errors=True)
+        log("%s oversize %d %d" % (name, total, biggest))
+        return
     os.rename(tmp, final)
-    with open(os.path.join(DEST, "log"), "a") as fh:
-        fh.write("%s %s %.0f\n" % (name, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), time.time()))
+    log("%s %s %.0f" % (name, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), time.time()))
 
 
 def main():
@@ -63,8 +127,7 @@ def main():
         try:
             copy(name)
         except Exception as e:  # keep going; a failed copy is recorded, never retried silently
-            with open(os.path.join(DEST, "log"), "a") as fh:
-                fh.write("%s failed %r\n" % (name, e))
+            log("%s failed %r" % (name, e))
     return 0
 
 

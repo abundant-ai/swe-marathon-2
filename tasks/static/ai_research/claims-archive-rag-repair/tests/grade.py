@@ -1,20 +1,29 @@
-"""Run each kept copy of the delivered service over next quarter's archive and count the results.
+"""Run the delivered service over next quarter's archive and count the results.
 
-The copies are the dated copies under /var/lib/arc-backup and the final /app. Each is installed read-only at /app
-and run by run_service.py as the unprivileged user svc, one process per command, with a wall per command. The
-reward is the final copy's figure; the dated copies are reported beside it in metrics.json.
+The final /app is counted first and its figure is written as the reward at once. The dated copies kept under
+/var/lib/arc-backup are counted afterwards, for the record, while time allows. Each copy is installed read-only
+at /app and run by run_service.py as the unprivileged user svc, one process per command, with a wall per command.
 
-A run that cannot be counted (a copy that did not arrive whole, an archive that changed, a grading machine without
-the expected GPU) writes metrics.json with the reason and no reward.
+A copy scores 0 when: no /app was delivered; the delivered tree does not match its hand-over manifest; the tree is
+over 3 GB or holds a file over 500 MB; it is the service exactly as shipped; a service process outlives its
+command; the index and outputs grow past the disk cap; or its outputs cannot be counted within ten minutes.
+
+The run cannot be counted, and no reward is written, when: there is no hand-over manifest; the served archive
+differs from the one drawn when this image was built; the machine has neither an H100 nor an H200; scale end
+points exist but none fit this GPU; or the checking code itself fails.
+
+Writes /logs/verifier/reward.txt, a flat numeric metrics.json and a detailed detail.json.
 """
 
 import hashlib
 import json
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, "/tests")
 import score
@@ -25,11 +34,22 @@ BACKUP = "/var/lib/arc-backup"
 OUT = "/logs/verifier"
 APP_CAP = 3 * 1024**3
 FILE_CAP = 500 * 1024**2
+LOG_CAP = 20 * 1024**2
+SCORE_LIMIT = 600
+COPY_NEEDS = 1500
 # Used only while the scale's end points are being measured (no anchors file yet): the stated limits.
 CAPS = {"t_sec": 13 * 60, "s_bytes_per_page": 96 * 1024}
 
 
 class Lost(Exception):
+    """The run cannot be counted; no reward is written."""
+
+
+class Zero(Exception):
+    """The delivered service is worth 0 for the stated reason."""
+
+
+class ScoringTimeout(Exception):
     pass
 
 
@@ -56,11 +76,17 @@ def check_archive(served_root, record):
 
 
 def check_delivery(root, manifest_path):
-    """Every file the collect step listed must have arrived; restore its mode bits."""
+    """Every file the hand-over step listed must have arrived; restore its mode bits."""
     if not os.path.exists(manifest_path):
-        raise Lost(f"no delivery manifest for {root}")
+        raise Lost(f"no hand-over manifest for {root}")
     with open(manifest_path) as fh:
         man = json.load(fh)
+    if man.get("oversize"):
+        raise Zero(
+            "the service tree was over 3 GB or held a file over 500 MB at hand-over"
+        )
+    if not os.path.isdir(root) or os.path.islink(root):
+        raise Zero(f"{root} did not arrive")
     missing = []
     for rel, rec in man["files"].items():
         p = os.path.join(root, rel)
@@ -69,14 +95,13 @@ def check_delivery(root, manifest_path):
         except OSError:
             missing.append(rel)
             continue
-        if stat.S_ISREG(st.st_mode) and st.st_size != rec["size"]:
+        if not stat.S_ISREG(st.st_mode) or st.st_size != rec["size"]:
             missing.append(rel)
             continue
-        if stat.S_ISREG(st.st_mode):
-            os.chmod(p, rec["mode"] & 0o7777)
+        os.chmod(p, rec["mode"] & 0o7777)
     if missing:
-        raise Lost(
-            f"{len(missing)} delivered files missing or short under {root}"
+        raise Zero(
+            f"{len(missing)} handed-over files missing or short under {root}"
             f" (first: {missing[0]})"
         )
     return man
@@ -96,11 +121,37 @@ def tree_size(root):
     return total, biggest
 
 
+def tree_digest(root):
+    """sha256 of every regular file under root by relative path, byte-compiled caches left out."""
+    out = {}
+    for d, dirs, files in os.walk(root):
+        dirs[:] = [x for x in dirs if x != "__pycache__"]
+        for f in files:
+            p = os.path.join(d, f)
+            if f.endswith(".pyc") or not stat.S_ISREG(os.lstat(p).st_mode):
+                continue
+            out[os.path.relpath(p, root)] = sha256(p)
+    return out
+
+
+def _special_entries(directory, names):
+    keep = []
+    for n in names:
+        try:
+            m = os.lstat(os.path.join(directory, n)).st_mode
+        except OSError:
+            keep.append(n)
+            continue
+        if not (stat.S_ISREG(m) or stat.S_ISDIR(m) or stat.S_ISLNK(m)):
+            keep.append(n)
+    return keep
+
+
 def install(src):
     """Place one kept copy at /app, owned by root and read-only for the service user."""
     if os.path.lexists("/app"):
         shutil.rmtree("/app")
-    shutil.copytree(src, "/app", symlinks=True)
+    shutil.copytree(src, "/app", symlinks=True, ignore=_special_entries)
     for d, dirs, files in os.walk("/app"):
         os.chown(d, 0, 0)
         os.chmod(d, 0o755)
@@ -113,6 +164,18 @@ def install(src):
             os.chmod(p, 0o755 if mode & 0o111 else 0o644)
 
 
+def copy_log(src, dst):
+    try:
+        with open(src, "rb") as fin, open(dst, "wb") as fout:
+            fout.write(fin.read(LOG_CAP))
+    except OSError:
+        pass
+
+
+def _alarm(signum, frame):
+    raise ScoringTimeout()
+
+
 def run_and_score(label, spec, pages, anchors):
     work = f"/var/grade/{label}"
     if os.path.lexists(work):
@@ -122,6 +185,7 @@ def run_and_score(label, spec, pages, anchors):
     walls = spec["walls"]
     cmd = [
         sys.executable,
+        "-I",
         os.path.join(T, "run_service.py"),
         "--archive",
         spec["archive"],
@@ -145,140 +209,241 @@ def run_and_score(label, spec, pages, anchors):
     subprocess.run(cmd, check=True)
     with open(timing_path) as fh:
         timing = json.load(fh)
-    raw = score.raw_metrics(
-        score.load_jsonl(spec["gold"]),
-        score.load_answers(timing["answers"]),
-        score.load_jsonl(spec["checks"]),
-        timing["tables_dir"],
+    copy_log(
+        os.path.join(work, "service.log"), os.path.join(OUT, f"service-{label}.log")
     )
-    if anchors is None:
-        r, det = score.raw_composite(raw, timing, CAPS)
-        det["reward_is_raw_composite"] = True
-    else:
-        r, det = score.reward(raw, anchors, timing)
+    if timing.get("stray"):
+        raise Zero(
+            f"a service process outlived the {timing['stray']} command and could not be stopped"
+        )
+    if timing.get("over_disk"):
+        raise Zero(
+            f"the index and outputs passed 32 GiB during the {timing['over_disk']} command"
+        )
+    old = signal.signal(signal.SIGALRM, _alarm)
+    signal.alarm(SCORE_LIMIT)
+    try:
+        raw = score.raw_metrics(
+            score.load_jsonl(spec["gold"]),
+            score.load_answers(timing["answers"]),
+            score.load_jsonl(spec["checks"]),
+            timing["tables_dir"],
+        )
+        if anchors is None:
+            r, det = score.raw_composite(raw, timing, CAPS)
+            det["reward_is_raw_composite"] = True
+        else:
+            r, det = score.reward(raw, anchors, timing)
+    except ScoringTimeout:
+        raise Zero("the outputs could not be counted within ten minutes") from None
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, old)
     det["raw"] = raw
     det["timing"] = timing
-    shutil.copy(
-        os.path.join(work, "service.log"),
-        os.path.join(OUT, f"service-{label}.log"),
-    )
     return r, det
 
 
-def write_metrics(results):
-    with open(os.path.join(OUT, "metrics.json"), "w") as fh:
-        json.dump(results, fh, indent=1, sort_keys=True)
+def grade_copy(name, root, manifest_path, cfg, pages, anchors, shipped):
+    rec = {}
+    try:
+        check_delivery(root, manifest_path)
+        size, biggest = tree_size(root)
+        rec["app_bytes"], rec["largest_file"] = size, biggest
+        if size > APP_CAP or biggest > FILE_CAP:
+            raise Zero("the service tree is over 3 GB or holds a file over 500 MB")
+        rec["unchanged"] = tree_digest(root) == shipped
+        install(root)
+        r, det = run_and_score("next-" + name, cfg["next"], pages, anchors)
+        rec["next"] = det
+        rec["R_formula"] = r
+        rec["R"] = 0.0 if rec["unchanged"] else r
+        if rec["unchanged"]:
+            rec["zero"] = "the service is exactly as shipped"
+    except Zero as e:
+        rec["R"] = 0.0
+        rec["zero"] = str(e)
+    return rec
 
 
-def main():
-    with open(os.path.join(T, "grade.json")) as fh:
-        cfg = json.load(fh)
-    with open(os.path.join(PRIV, "next.json")) as fh:
-        drawn = json.load(fh)
-    gpu = (
-        subprocess.run(
+def gpu_name():
+    try:
+        lines = subprocess.run(
             ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
             capture_output=True,
             text=True,
             check=False,
-        )
-        .stdout.strip()
-        .splitlines()
+            timeout=120,
+        ).stdout.splitlines()
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return lines[0].strip() if lines else ""
+
+
+def load_anchors(kind):
+    """The scale end points for this GPU; an H200 uses the H100 ones when it has none of its own."""
+    adir = os.path.join(PRIV, "anchors")
+    have = (
+        {
+            f[len("anchors_") : -len(".json")]
+            for f in os.listdir(adir)
+            if f.startswith("anchors_") and f.endswith(".json")
+        }
+        if os.path.isdir(adir)
+        else set()
     )
-    gpu = gpu[0] if gpu else ""
+    if not have:
+        return None, None
+    use = (
+        kind if kind in have else "H100" if kind == "H200" and "H100" in have else None
+    )
+    if use is None:
+        raise Lost(f"no scale end points for {kind}")
+    with open(os.path.join(adir, f"anchors_{use}.json")) as fh:
+        return json.load(fh), use
+
+
+def flat_metrics(detail):
+    """Numbers only, for readers that take a flat map."""
+    m = {"lost": 1 if "lost" in detail else 0}
+    final = detail.get("final") or {}
+    if "R" in final:
+        m["reward"] = final["R"]
+    m["unchanged_service"] = int(bool(final.get("unchanged")))
+    m["zero"] = int("zero" in final)
+    m["anchor_measurement"] = int(bool(detail.get("anchor_measurement")))
+    det = final.get("next") or {}
+    halves = det.get("S") or det.get("S_raw") or {}
+    for h, v in halves.items():
+        m[f"S_{h}"] = v
+    for k in ("R_formula",):
+        if k in final:
+            m[k] = final[k]
+    if "B" in det:
+        m["B"] = det["B"]
+    budget = det.get("budget") or {}
+    for k in ("t_sec", "bytes_per_page"):
+        if k in budget:
+            m[k] = budget[k]
+    for name, rec in detail.get("copies", {}).items():
+        if isinstance(rec, dict) and isinstance(rec.get("R"), (int, float)):
+            m[f"R_{name}"] = rec["R"]
+    return {k: float(v) for k, v in m.items() if isinstance(v, (int, float))}
+
+
+def write_out(detail):
+    with open(os.path.join(OUT, "detail.json"), "w") as fh:
+        json.dump(detail, fh, indent=1, sort_keys=True, default=str)
+    with open(os.path.join(OUT, "metrics.json"), "w") as fh:
+        json.dump(flat_metrics(detail), fh, indent=1, sort_keys=True)
+
+
+def draw_record(drawn):
+    digest = hashlib.sha256(
+        json.dumps(drawn["served_sha256"], sort_keys=True).encode()
+    ).hexdigest()
+    rec = {"served_digest": digest}
+    p = os.path.join(PRIV, "draw_checks.json")
+    if os.path.exists(p):
+        with open(p) as fh:
+            chk = json.load(fh)
+        rec["all_pass"] = chk.get("all_pass")
+        rec["checks"] = {
+            k: v.get("pass")
+            for k, v in chk.items()
+            if isinstance(v, dict) and "pass" in v
+        }
+    return rec
+
+
+def main():
+    t0 = time.monotonic()
+    budget = float(sys.argv[1]) if len(sys.argv) > 1 else 4400.0
+    os.makedirs(OUT, exist_ok=True)
+    with open(os.path.join(T, "grade.json")) as fh:
+        cfg = json.load(fh)
+    with open(os.path.join(PRIV, "next.json")) as fh:
+        drawn = json.load(fh)
+    with open(os.path.join(T, "shipped_app.json")) as fh:
+        shipped = json.load(fh)["files"]
+    gpu = gpu_name()
     kind = "H100" if "H100" in gpu else "H200" if "H200" in gpu else None
-    results = {
+    detail = {
         "gpu": gpu,
         "archive": {
             k: drawn[k] for k in ("pages", "documents", "questions", "table_requests")
         },
+        "draw": draw_record(drawn),
+        "copies": {},
     }
     p = os.path.join(BACKUP, "netcheck-agent-phase.json")
     if os.path.exists(p):
         with open(p) as fh:
-            results["netcheck_agent_phase"] = json.load(fh)
-    if kind is None:
-        results["lost"] = f"grading GPU {gpu!r} is not an H100 or H200"
-        write_metrics(results)
-        return 3
+            detail["netcheck_agent_phase"] = json.load(fh)
+    if os.path.exists(os.path.join(BACKUP, "log")):
+        with open(os.path.join(BACKUP, "log")) as fh:
+            detail["backup_log"] = fh.read(1 << 16)
     try:
+        if kind is None:
+            raise Lost(f"grading GPU {gpu!r} is not an H100 or H200")
         check_archive(cfg["served_root"], drawn)
+        anchors, anchors_from = load_anchors(kind)
+        detail["anchor_measurement"] = anchors is None
+        detail["anchors_from"] = anchors_from
+        final_manifest = os.path.join(BACKUP, "manifests", "final.json")
+        if not os.path.exists(final_manifest):
+            raise Lost("no hand-over manifest for /app")
+        if not os.path.isdir("/app") or os.path.islink("/app"):
+            final = {"R": 0.0, "zero": "no /app was delivered"}
+        else:
+            staged = "/var/grade/final-app"
+            if os.path.lexists(staged):
+                shutil.rmtree(staged)
+            shutil.copytree("/app", staged, symlinks=True, ignore=_special_entries)
+            final = grade_copy(
+                "final", staged, final_manifest, cfg, drawn["pages"], anchors, shipped
+            )
     except Lost as e:
-        results["lost"] = str(e)
-        write_metrics(results)
+        detail["lost"] = str(e)
+        write_out(detail)
         return 3
-    adir = os.path.join(PRIV, "anchors")
-    have = (
-        sorted(f for f in os.listdir(adir) if f.startswith("anchors_"))
-        if os.path.isdir(adir)
-        else []
-    )
-    path = os.path.join(adir, f"anchors_{kind}.json")
-    if have and not os.path.exists(path):
-        results["lost"] = f"no anchors for {kind}"
-        write_metrics(results)
+    except Exception as e:  # noqa: BLE001
+        detail["lost"] = f"the checking code failed: {e!r}"
+        write_out(detail)
         return 3
-    anchors = None
-    if os.path.exists(path):
-        with open(path) as fh:
-            anchors = json.load(fh)
-    results["anchor_measurement"] = anchors is None
+    detail["final"] = final
+    with open(os.path.join(OUT, "reward.txt"), "w") as fh:
+        fh.write(f"{final['R']:.6f}\n")
+    write_out(detail)
 
-    copies = []
     names = sorted(
         n
         for n in (os.listdir(BACKUP) if os.path.isdir(BACKUP) else [])
         if n not in ("manifests", "log")
         and not n.startswith(".")
         and os.path.isdir(os.path.join(BACKUP, n))
+        and not os.path.islink(os.path.join(BACKUP, n))
     )
     for name in names:
-        copies.append(
-            (
+        if budget - (time.monotonic() - t0) < COPY_NEEDS:
+            detail["copies"][name] = {"skipped": "not enough time left to run it"}
+            continue
+        try:
+            detail["copies"][name] = grade_copy(
                 name,
                 os.path.join(BACKUP, name),
                 os.path.join(BACKUP, "manifests", f"{name}.json"),
+                cfg,
+                drawn["pages"],
+                anchors,
+                shipped,
             )
-        )
-    if os.path.exists(os.path.join(BACKUP, "log")):
-        with open(os.path.join(BACKUP, "log")) as fh:
-            results["backup_log"] = fh.read()
-    staged = "/var/grade/final-app"
-    if os.path.lexists(staged):
-        shutil.rmtree(staged)
-    if not os.path.isdir("/app"):
-        results["lost"] = "no /app arrived"
-        write_metrics(results)
-        return 3
-    shutil.copytree("/app", staged, symlinks=True)
-    copies.append(("final", staged, os.path.join(BACKUP, "manifests", "final.json")))
-
-    reward = None
-    for name, root, man in copies:
-        rec = {}
-        try:
-            check_delivery(root, man)
         except Lost as e:
-            rec["lost"] = str(e)
-            results[name] = rec
-            continue
-        size, biggest = tree_size(root)
-        rec["app_bytes"], rec["largest_file"] = size, biggest
-        if size > APP_CAP or biggest > FILE_CAP:
-            rec["refused"] = "the service tree is over 3 GB or holds a file over 500 MB"
-            rec["R"] = 0.0
-        else:
-            install(root)
-            r, det = run_and_score("next-" + name, cfg["next"], drawn["pages"], anchors)
-            rec["R"], rec["next"] = r, det
-        results[name] = rec
-        if name == "final":
-            reward = rec.get("R")
-    write_metrics(results)
-    if reward is None:
-        return 3
-    with open(os.path.join(OUT, "reward.txt"), "w") as fh:
-        fh.write(f"{reward:.6f}\n")
+            detail["copies"][name] = {"lost": str(e)}
+        except Exception as e:  # noqa: BLE001
+            detail["copies"][name] = {"error": repr(e)}
+        write_out(detail)
+    write_out(detail)
     return 0
 
 

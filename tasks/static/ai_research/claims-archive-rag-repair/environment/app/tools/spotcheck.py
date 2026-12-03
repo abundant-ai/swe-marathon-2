@@ -17,9 +17,10 @@ Counting rules:
   (never below zero); families are weighed as in FAMILY_WEIGHTS.
 - Each command is stopped at its limit (ingest 10 minutes, each batch of questions 3, tables 3) and runs
   with its own fresh temporary directory; after ingest the index is made read-only.
-- Citations: for each answerable question, the pages cited against the pages that print each figure
-  used (recall per figure, precision per cited page), and the boxes cited against the printed elements
-  (the share of cited boxes that land, times the share of figures landed). More than five pieces of
+- Citations: for each answerable question answered right, the pages cited against the pages that
+  print each figure used (recall per figure, precision per cited page), and the boxes cited against
+  the printed elements (the share of cited boxes that land, times the share of figures landed). A
+  question answered wrongly or not at all scores nothing for its citations. More than five pieces of
   evidence count as none.
 - Tables: the share of the auditors' checks that pass on the exported HTML.
 - The overall figure weighs answers 0.50, pages 0.15, boxes 0.10 and tables 0.25.
@@ -76,14 +77,16 @@ def as_number(v):
     """A JSON number, or a string holding a plain decimal number (no grouping separators)."""
     if isinstance(v, bool) or v is None:
         return None
-    if isinstance(v, (int, float)):
-        return float(v) if math.isfinite(v) else None
-    if isinstance(v, str):
-        t = v.strip().rstrip("%").strip()
-        if _NUM.match(t):
-            f = float(t)
-            return f if math.isfinite(f) else None
-    return None
+    try:
+        if isinstance(v, (int, float)):
+            f = float(v)
+        elif isinstance(v, str) and _NUM.match(v.strip().rstrip("%").strip()):
+            f = float(v.strip().rstrip("%").strip())
+        else:
+            return None
+    except (OverflowError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
 
 
 _UNIT_ALIASES = {
@@ -211,7 +214,7 @@ def _box(b):
         return None
     try:
         x0, y0, x1, y1 = (float(z) for z in b)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if not all(math.isfinite(z) for z in (x0, y0, x1, y1)) or x1 <= x0 or y1 <= y0:
         return None
@@ -559,7 +562,10 @@ def count(ref, answers, checks, tables_dir):
     ps, gs_ = [], []
     for g in ref:
         if g["answerable"]:
-            p, gg = evidence_scores(answers.get(g["id"]), g)
+            if outcome[g["id"]] == "right":
+                p, gg = evidence_scores(answers.get(g["id"]), g)
+            else:
+                p, gg = 0.0, 0.0
             ps.append(p)
             gs_.append(gg)
     p = sum(ps) / len(ps) if ps else 0.0

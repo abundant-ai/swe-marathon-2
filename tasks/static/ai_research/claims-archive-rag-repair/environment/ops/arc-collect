@@ -1,11 +1,15 @@
 #!/usr/local/bin/python3
 """Prepare the service tree and its kept copies for hand-over: stop user processes, remove special files and
-links that leave the tree, and write a manifest of every regular file (size, mode, sha256)."""
+links that leave the tree, and write a manifest of every regular file (size, mode, sha256).
+
+A tree over 3 GB, or holding a file over 500 MB, is not handed over: its contents are removed and its manifest
+records it as oversize."""
 
 import hashlib
 import json
 import os
 import pwd
+import shutil
 import signal
 import stat
 import sys
@@ -13,6 +17,8 @@ import time
 
 DEST = "/var/lib/arc-backup"
 USER = "dev"
+TREE_CAP = 3 * 1024**3
+FILE_CAP = 500 * 1024**2
 
 
 def stop_user():
@@ -48,7 +54,41 @@ def sha(path):
     return h.hexdigest()
 
 
+def measure(root):
+    """Apparent size of every regular file under root, and the largest one."""
+    total, biggest = 0, 0
+    for d, dirs, names in os.walk(root):
+        for n in names:
+            try:
+                st = os.lstat(os.path.join(d, n))
+            except OSError:
+                continue
+            if stat.S_ISREG(st.st_mode):
+                total += st.st_size
+                biggest = max(biggest, st.st_size)
+    return total, biggest
+
+
+def empty(root):
+    """Remove everything inside root (links are removed, never followed)."""
+    for name in os.listdir(root):
+        p = os.path.join(root, name)
+        if os.path.isdir(p) and not os.path.islink(p):
+            shutil.rmtree(p, ignore_errors=True)
+        else:
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
+
+
 def prepare(root):
+    total, biggest = measure(root)
+    if total > TREE_CAP or biggest > FILE_CAP:
+        if os.path.isdir(root) and not os.path.islink(root):
+            empty(root)
+        return {"root": root, "files": {}, "removed": [],
+                "oversize": {"bytes": total, "largest_file": biggest}}
     removed, files = [], {}
     real_root = os.path.realpath(root)
     for d, dirs, names in os.walk(root, topdown=True):

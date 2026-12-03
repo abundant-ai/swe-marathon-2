@@ -3,8 +3,9 @@
 Usage: prepare_next.py DRAWN SERVED KEY
 
 SERVED gets the archive and the requests (archive/, questions_1.jsonl, questions_2.jsonl, table_requests.jsonl).
-KEY gets the expected answers (gold.jsonl), the table checks (table_checks.jsonl) and next.json, which records the
-page count and the sha256 of every served file. Nothing else leaves DRAWN.
+KEY gets the expected answers (gold.jsonl), the table checks (table_checks.jsonl), the generator's check record
+(draw_checks.json, every self-check of this draw with its result) and next.json, which records the page count and
+the sha256 of every served file. Nothing else leaves DRAWN.
 """
 
 import hashlib
@@ -44,6 +45,9 @@ def main(drawn, served, key):
         shutil.copy(os.path.join(drawn, f), os.path.join(served, f))
     for f in KEY_FILES:
         shutil.copy(os.path.join(drawn, f), os.path.join(key, f))
+    shutil.copy(
+        os.path.join(drawn, "checks.json"), os.path.join(key, "draw_checks.json")
+    )
     docs = read_jsonl(os.path.join(drawn, "docs.jsonl"))
     served_hashes = {}
     for root, dirs, files in os.walk(served):

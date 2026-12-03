@@ -3,5 +3,5 @@ Raised by: Claims audit
 Priority: P2
 
 Invoices from the German and French suppliers come back with totals out by a factor of a thousand
-(1.234,56 EUR came back as 1.23). Credit notes in brackets come back as positive amounts, and some
-answers say GBP when the invoice is in euros.
+(1.234,56 EUR came back as 1.23). Credit note lines printed in brackets come back as positive
+amounts, and some answers say GBP when the invoice is in euros.

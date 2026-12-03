@@ -15,9 +15,9 @@ subfield = "Multimodal retrieval-augmented question answering"
 tags = ["rag", "document-ai", "ocr", "tables", "charts", "citations", "abstention", "gpu", "brownfield-repair"]
 difficulty = "hard"
 expert_time_estimate_hours = 40
-difficulty_explanation = "The service is about three thousand lines of working but wrong Python, with its own tests: text layers that are trusted when they are garbage, reading order that interleaves columns, merged cells and page-spanning tables that come apart, charts that are never read, a visual index that runs out of GPU memory, numbers parsed in the wrong locale, citations that name only a document, and no way to say that nothing is on file. The tickets name a few of these symptoms; the rest show up only by comparing the service's answers with the audited ones. Half of next quarter's pages are in layouts the current archive never shows and carry no usable text layer, so fixes tuned to today's documents do not carry over; answers, boxes and table structure are checked exactly, and the service must fit a stated time and index-size limit on one GPU."
+difficulty_explanation = "The service is about three thousand lines of working but wrong Python, with its own tests: text layers that are trusted when they are garbage, reading order that interleaves columns, merged cells and page-spanning tables that come apart, charts that are never read, a visual index that runs out of GPU memory, numbers parsed in the wrong locale, citations that name only a document, and no way to say that nothing is on file. The tickets name a few of these symptoms; the rest show up only by comparing the service's answers with the audited ones. Three in five of next quarter's pages are in layouts the current archive never shows and carry no usable text layer, so fixes tuned to today's documents do not carry over and most pages must be read from their images; answers, boxes and table structure are checked exactly, a citation counts only for a right answer, and the service must fit a stated time and index-size limit on one GPU."
 solution_explanation = "A reference version of the service reads each page from its text layer only when that layer matches the print, and otherwise from a rendered image with Tesseract after registering the page; it rebuilds table grids with their spans and continuation rows, reads bar and line charts against their axes, resolves aliases and the version of a document in force, normalises numbers by locale, cites the smallest printed element, and abstains when the archive holds no matching entity or contradicts the question's premise, all within the stated limits."
-verification_explanation = "A separate checking machine draws next quarter's archive from a private seed while its image is built, with every expected answer derived from the facts the generator printed (value as rendered, unit, and every page and box that prints it) and every table check derived from the table's logical grid. It installs the delivered /app read-only, runs ingest, two question batches and table export as an unprivileged user with no network and a wall per command, and compares each answer exactly within the stated tolerances, each citation by page and box overlap, and each exported table by structural checks. Answer families are weighted as stated in the shipped spot-check; familiar and new layouts are counted separately and combined so neither can make up for the other; the time and index-size limits scale the result as stated; and on each metric the scale runs from the unchanged service (0) to the reference service or nine-tenths of the expected answers, whichever is higher (1)."
+verification_explanation = "A separate checking machine draws next quarter's archive from a private seed while its image is built, with every expected answer derived from the facts the generator printed (value as rendered, unit, and every page and box that prints it) and every table check derived from the table's logical grid. It installs the delivered /app read-only, runs ingest, two question batches and table export as an unprivileged user with no network and a wall per command, each command seeing only its own requests, and compares each answer exactly within the stated tolerances, each citation of a right answer by page and box overlap, and each exported table by structural checks. Answer families are weighted as stated in the shipped spot-check; familiar and new layouts are counted separately and combined so neither can make up for the other; the time and index-size limits scale the result as stated; on each metric the scale runs from the unchanged service (0) to the reference service, which reads at least nine-tenths of the expected answers on every metric (1); and the service exactly as shipped scores 0."
 open_internet_justification = "No phase of the task has network access: the work, the later runs of the delivered service and the checks have none. Only the two image builds fetch their pinned inputs: Python packages by sha256, model weights at pinned revisions checked by sha256, and Tesseract language data checked by git object id."
 
 [agent]
@@ -25,13 +25,10 @@ timeout_sec = 34560
 network_mode = "no-network"
 user = "dev"
 
-[[agent.setup_begin]]
-command = "true"
-user = "root"
-
 [[agent.setup_complete]]
 command = "setsid -f /usr/local/sbin/nightly-backup netcheck=90 t1=5400 t2=10800 </dev/null >/dev/null 2>&1"
 user = "root"
+timeout_sec = 120
 
 [environment]
 network_mode = "no-network"
@@ -56,6 +53,7 @@ timeout_sec = 1200
 
 [verifier.environment]
 network_mode = "no-network"
+workdir = "/tests"
 build_timeout_sec = 7200
 cpus = 16
 memory_mb = 131072

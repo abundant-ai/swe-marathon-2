@@ -17,7 +17,7 @@ COPY build/fetch_models.py /opt/build/fetch_models.py
 RUN python3 /opt/build/fetch_models.py /models && rm -rf /root/.cache
 COPY build/models-README /models/README
 
-RUN python3 -c "import torch, transformers, tesserocr, pypdfium2; \
+RUN python3 -c "import torch, transformers, tesserocr, pypdfium2, scipy.ndimage, sentence_transformers; \
 print('torch', torch.__version__, 'cuda', torch.version.cuda, 'transformers', transformers.__version__, \
 'tesseract', tesserocr.tesseract_version().splitlines()[0]); \
 from transformers import Qwen3VLForConditionalGeneration, ColQwen2ForRetrieval, ColQwen2Processor"

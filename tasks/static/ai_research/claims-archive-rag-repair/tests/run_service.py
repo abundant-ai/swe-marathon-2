@@ -1,23 +1,35 @@
 """Run the delivered archive service over one archive as an unprivileged user, with a wall per command.
 
-Between commands every process of the service user is killed and everything that user wrote outside the
-index directory and the output paths is removed. Records wall time per command, whether a wall was hit,
-and the index size on disk.
+The archive stays readable at the path ingest was given. Each ask or table command gets its own requests in a
+folder of its own, which is removed when the command ends, so no command sees another command's requests.
+Between commands every process of the service user is killed, its System V IPC objects are removed, links and
+special files it left in the index or the outputs are removed, and everything that user wrote outside the index
+directory and the output paths is removed. Records wall time per command, whether a wall was hit, and the
+index size on disk.
+
+A service process that cannot be stopped, or an index and outputs past DISK_CAP bytes, ends the run early and is
+recorded ("stray", "over_disk"); the caller counts such a run as 0.
 """
 
 import argparse
 import json
 import os
 import pwd
+import shutil
 import signal
 import stat
 import subprocess
 import sys
+import threading
 import time
 
+RUNUSER = "/usr/sbin/runuser"
+IPCRM = "/usr/bin/ipcrm"
 DENY_ENV = ("KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL", "AUTH")
 SCRATCH = ["/tmp", "/var/tmp", "/dev/shm"]
 HOME = "/tmp/svc-home"
+LOG_CAP = 20 * 1024 * 1024
+DISK_CAP = 32 * 1024**3
 
 
 def service_env(user):
@@ -60,7 +72,7 @@ def uid_tasks(uid):
 
 
 def sweep(uid, limit=60):
-    """Kill every task owned by uid (all threads checked) until none is left."""
+    """Kill every task owned by uid (all threads checked) until none is left; False if some outlive limit."""
     deadline = time.time() + limit
     while True:
         pids = uid_tasks(uid)
@@ -74,6 +86,40 @@ def sweep(uid, limit=60):
         if time.time() > deadline:
             return False
         time.sleep(0.2)
+
+
+def remove_ipc(uid):
+    """Remove the System V shared memory segments, message queues and semaphore sets owned by uid."""
+    removed = 0
+    if not os.access(IPCRM, os.X_OK):
+        return removed
+    for table, flag in (("shm", "-m"), ("msg", "-q"), ("sem", "-s")):
+        try:
+            with open(f"/proc/sysvipc/{table}") as fh:
+                lines = fh.read().splitlines()
+        except OSError:
+            continue
+        if not lines:
+            continue
+        head = lines[0].split()
+        try:
+            id_col = head.index({"shm": "shmid", "msg": "msqid", "sem": "semid"}[table])
+            uid_col = head.index("uid")
+        except ValueError:
+            continue
+        for line in lines[1:]:
+            f = line.split()
+            if len(f) <= max(id_col, uid_col):
+                continue
+            if f[uid_col] == str(uid):
+                rc = subprocess.run(
+                    [IPCRM, flag, f[id_col]],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                ).returncode
+                removed += rc == 0
+    return removed
 
 
 def remove_owned(uid, keep):
@@ -145,15 +191,75 @@ def tree_bytes(path):
     return total
 
 
+def strip_specials(path):
+    """Remove every entry under path that is neither a regular file nor a real directory (links to files or
+    to directories, pipes, sockets, devices); return how many were removed."""
+    removed = 0
+    for d, dirs, files in os.walk(path, topdown=True):
+        keep_dirs = []
+        for name in dirs + files:
+            p = os.path.join(d, name)
+            try:
+                mode = os.lstat(p).st_mode
+            except OSError:
+                continue
+            if stat.S_ISDIR(mode):
+                if name in dirs:
+                    keep_dirs.append(name)
+                continue
+            if stat.S_ISREG(mode):
+                continue
+            try:
+                os.unlink(p)
+                removed += 1
+            except OSError:
+                pass
+        dirs[:] = keep_dirs
+    return removed
+
+
 def own_tree(path, uid, gid, dir_mode, file_mode):
+    """Hand a tree to uid:gid with fixed modes, after removing links and special files from it.
+
+    Called only once every process of the service user is gone, so nothing can swap an entry for a link
+    between the removal and the change of owner."""
+    removed = strip_specials(path)
     for d, dirs, files in os.walk(path):
         os.lchown(d, uid, gid)
         os.chmod(d, dir_mode)
         for f in files:
             p = os.path.join(d, f)
-            os.lchown(p, uid, gid)
-            if not os.path.islink(p):
+            if stat.S_ISREG(os.lstat(p).st_mode):
+                os.lchown(p, uid, gid)
                 os.chmod(p, file_mode)
+    return removed
+
+
+def stage_input(src, folder, name):
+    """Copy one request file into a root-owned folder of its own that the service user can read."""
+    os.makedirs(folder, exist_ok=True)
+    os.chown(folder, 0, 0)
+    os.chmod(folder, 0o755)
+    dest = os.path.join(folder, name)
+    shutil.copyfile(src, dest)
+    os.chown(dest, 0, 0)
+    os.chmod(dest, 0o644)
+    return dest
+
+
+def _drain(stream, log):
+    """Copy the service's output into its log up to LOG_CAP bytes; read and drop the rest."""
+    written = 0
+    with open(log, "ab") as fh:
+        while True:
+            b = stream.read(1 << 16)
+            if not b:
+                break
+            if written < LOG_CAP:
+                part = b[: LOG_CAP - written]
+                fh.write(part)
+                written += len(part)
+    stream.close()
 
 
 def run_one(argv, user, wall, log):
@@ -162,35 +268,36 @@ def run_one(argv, user, wall, log):
     os.chown(HOME, user.pw_uid, user.pw_gid)
     os.chmod(HOME, 0o700)
     t0 = time.monotonic()
-    with open(log, "ab") as fh:
-        p = subprocess.Popen(
-            ["runuser", "-u", user.pw_name, "--"] + argv,
-            env=env,
-            cwd=HOME,
-            stdin=subprocess.DEVNULL,
-            stdout=fh,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-        walled = False
+    p = subprocess.Popen(
+        [RUNUSER, "-u", user.pw_name, "--"] + argv,
+        env=env,
+        cwd=HOME,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+    drain = threading.Thread(target=_drain, args=(p.stdout, log), daemon=True)
+    drain.start()
+    walled = False
+    try:
+        rc = p.wait(timeout=wall)
+    except subprocess.TimeoutExpired:
+        walled = True
         try:
-            rc = p.wait(timeout=wall)
+            os.killpg(p.pid, signal.SIGTERM)
+        except OSError:
+            pass
+        try:
+            rc = p.wait(timeout=10)
         except subprocess.TimeoutExpired:
-            walled = True
             try:
-                os.killpg(p.pid, signal.SIGTERM)
+                os.killpg(p.pid, signal.SIGKILL)
             except OSError:
                 pass
-            try:
-                rc = p.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                try:
-                    os.killpg(p.pid, signal.SIGKILL)
-                except OSError:
-                    pass
-                rc = p.wait()
+            rc = p.wait()
     seconds = min(time.monotonic() - t0, wall)
-    return seconds, walled, rc
+    return seconds, walled, rc, drain
 
 
 def main():
@@ -210,20 +317,23 @@ def main():
     user = pwd.getpwnam(a.user)
     index = os.path.join(a.work, "index")
     out = os.path.join(a.work, "out")
+    inputs = os.path.join(a.work, "in")
     tables_out = os.path.join(out, "tables")
-    for d in (a.work, out):
+    for d in (a.work, out, inputs):
         os.makedirs(d, exist_ok=True)
+        os.chown(d, 0, 0)
         os.chmod(d, 0o755)
     os.makedirs(index, exist_ok=True)
     os.chown(index, user.pw_uid, user.pw_gid)
+    os.chmod(index, 0o700)
     log = os.path.join(a.work, "service.log")
 
-    # Each command writes only its own output place; the index is read-only after ingest and every
-    # command's outputs leave the service user's reach as soon as the command ends.
+    # Each command writes only its own output place and reads only its own requests; the index is read-only
+    # after ingest and every command's outputs leave the service user's reach as soon as the command ends.
     steps = [
         (
             "ingest",
-            ["archive", "ingest", a.archive, "--index", index],
+            lambda: ["archive", "ingest", a.archive, "--index", index],
             a.wall_ingest,
             index,
         )
@@ -232,33 +342,35 @@ def main():
     for k, q in enumerate(a.questions, 1):
         d = os.path.join(out, f"ask{k}")
         answers.append(os.path.join(d, "answers.jsonl"))
+        folder = os.path.join(inputs, f"ask{k}")
         steps.append(
             (
                 f"ask{k}",
-                [
+                lambda q=q, folder=folder, dest=answers[-1]: [
                     "archive",
                     "ask",
                     "--index",
                     index,
                     "--queries",
-                    q,
+                    stage_input(q, folder, "questions.jsonl"),
                     "--out",
-                    answers[-1],
+                    dest,
                 ],
                 a.wall_ask,
                 d,
             )
         )
+    folder = os.path.join(inputs, "table")
     steps.append(
         (
             "table",
-            [
+            lambda: [
                 "archive",
                 "table",
                 "--index",
                 index,
                 "--requests",
-                a.tables,
+                stage_input(a.tables, folder, "table_requests.jsonl"),
                 "--out",
                 tables_out,
             ],
@@ -272,24 +384,43 @@ def main():
         "walled": {},
         "rc": {},
         "stray_removed": {},
+        "specials_removed": {},
+        "ipc_removed": {},
         "sweep_ok": {},
     }
-    for name, argv, wall, place in steps:
+    if not sweep(user.pw_uid):
+        timing["stray"] = "start"
+    for name, make_argv, wall, place in steps:
+        if timing.get("stray") or timing.get("over_disk"):
+            break
         os.makedirs(place, exist_ok=True)
         os.chown(place, user.pw_uid, user.pw_gid)
         os.chmod(place, 0o700)
         keep = [index, out]
         timing["stray_removed"][name + ":before"] = remove_owned(user.pw_uid, keep)
-        sec, walled, rc = run_one(argv, user, wall, log)
-        timing["sweep_ok"][name] = sweep(user.pw_uid)
-        if name == "ingest":
-            own_tree(index, 0, 0, 0o755, 0o644)
-        else:
-            own_tree(place, 0, 0, 0o700, 0o600)
-        timing["stray_removed"][name] = remove_owned(user.pw_uid, keep)
+        argv = make_argv()
+        sec, walled, rc, drain = run_one(argv, user, wall, log)
+        ok = sweep(user.pw_uid)
+        timing["sweep_ok"][name] = ok
         timing["seconds"][name] = round(sec, 3)
         timing["walled"][name] = walled
         timing["rc"][name] = rc
+        shutil.rmtree(os.path.join(inputs, name), ignore_errors=True)
+        if not ok:
+            timing["stray"] = name
+            break
+        drain.join(timeout=10)
+        timing["ipc_removed"][name] = remove_ipc(user.pw_uid)
+        if name == "ingest":
+            timing["specials_removed"][name] = own_tree(index, 0, 0, 0o755, 0o644)
+        else:
+            timing["specials_removed"][name] = own_tree(place, 0, 0, 0o700, 0o600)
+        timing["stray_removed"][name] = remove_owned(user.pw_uid, keep)
+        if tree_bytes(index) + tree_bytes(out) > DISK_CAP:
+            timing["over_disk"] = name
+            for d in (index, out):
+                shutil.rmtree(d, ignore_errors=True)
+                os.makedirs(d, exist_ok=True)
     timing["index_bytes"] = tree_bytes(index)
     timing["pages"] = a.pages
     timing["answers"] = answers
