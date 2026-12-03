@@ -721,3 +721,41 @@ seventeenth entry:
 
 Not done: no result yet. The combination of Adam and many passes is not in
 the sweep.
+
+### 2026-12-03 (twentieth entry)
+
+Executed: two of the three sweep trials finished, both on
+`cifar100-pairs-1000`, 1,000 tasks, one seed, plasticity only. Files in
+`experiment/oddish/sweep-adam-f277bde9/` and `sweep-highlr-1411f204/`.
+
+Trial `…-pairs-1000-adam-f277bde9-0` (27 minutes), Adam, accuracy by fifth of
+the stream; fresh-network ceiling 0.896:
+
+| Step size | 1–200 | 201–400 | 401–600 | 601–800 | 801–1,000 |
+| --- | --- | --- | --- | --- | --- |
+| 0.0003 | 0.813 | 0.808 | 0.879 | 0.843 | 0.813 |
+| 0.001 | 0.865 | 0.854 | 0.876 | 0.856 | 0.723 |
+| 0.003 | 0.843 | 0.561 | 0.500 | 0.500 | 0.500 |
+
+Trial `…-pairs-1000-highlr-1411f204-0` (27 minutes), SGD; ceiling 0.893:
+
+| Step size | 1–200 | 201–400 | 401–600 | 601–800 | 801–1,000 |
+| --- | --- | --- | --- | --- | --- |
+| 0.1 | 0.832 | 0.831 | 0.871 | 0.885 | 0.911 |
+| 0.3 | 0.502 | 0.500 | 0.500 | 0.500 | 0.500 |
+
+Findings:
+
+- Adam loses plasticity on this stream. At 0.003 it falls to chance (0.5 on
+  two classes) after about 200 tasks; at 0.001 it holds for 800 tasks and
+  then drops to 0.72. This is the effect the task is about.
+- SGD without momentum does not: at 0.1 it keeps improving. At 0.3 it is at
+  chance from the first tasks, which is divergence, not loss of plasticity.
+- The floor should therefore be an Adam learner, not plain SGD.
+
+Author decision: adopt experimental settings from the published work instead
+of settings chosen here. A reading of the Dohare et al. and Kumar et al.
+protocols and code was started to extract them exactly.
+
+Not done: the `passes` trial is still running. One seed per setting. No
+stream has been changed yet.
