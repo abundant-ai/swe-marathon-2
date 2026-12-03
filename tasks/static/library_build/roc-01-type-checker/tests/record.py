@@ -6,7 +6,8 @@ Each project is written to a new folder and checked three times with
 `roc check --no-color --no-cache -j1 main.roc` from inside that folder, with a minimal
 environment and a new home and temporary folder each time. The third run is made the way the
 check runs a delivered checker: from a folder named `project`, with the same PATH, USER and
-variables, and the same limits on file size, core files, processes, message queues and data. A
+variables, and (through prlimit) the same limits on file size, core files, processes, message
+queues and data. A
 pair is kept only if:
 - every run finishes (within 120 seconds, without a crash);
 - the clean twin's three runs exit 0 and print nothing on standard error;
@@ -16,8 +17,9 @@ pair is kept only if:
 Each stream is read on its own. How long a run takes never drops a pair. A family that loses more
 than a fifth of its pairs (and more than three) stops the build. The build also stops if the
 release build prints a line that starts like a header (`── `) but is neither a report header nor
-the summary line, if a kept report of a title with type text has no type text and no list of
-suggestions either, or if any run took over 3 seconds; otherwise the pairs left out are listed in
+the summary line, if a report of a title with type text has a line that introduces type text
+(one ending in a colon) but no type text the reader can read and no list of suggestions, or if
+any run took over 3 seconds; otherwise the pairs left out are listed in
 gold.json and in the summary this prints, beside the expected reports per family that were planned
 and that were kept, and the SHA-256 of gold.json.
 
@@ -30,7 +32,6 @@ import concurrent.futures
 import hashlib
 import json
 import os
-import resource
 import shutil
 import subprocess
 import sys
@@ -70,23 +71,13 @@ PRLIMIT_OPTIONS = {
 }
 
 
-def as_graded():
-    """The limits of a graded run, set in the child where prlimit is not installed."""
-    for name, value in LIMITS:
-        which = getattr(resource, name, None)
-        if which is None:
-            continue
-        try:
-            resource.setrlimit(which, (value, value))
-        except (OSError, ValueError):
-            pass
-
-
 def graded_prefix():
-    """prlimit with every limit of a graded run, or [] where prlimit is not installed."""
-    if not shutil.which("prlimit"):
+    """prlimit with every limit the check gives a run (the checking machine has it; where it is not
+    installed, the run is made without those limits)."""
+    prlimit = shutil.which("prlimit")
+    if not prlimit:
         return []
-    return ["prlimit", *(f"{PRLIMIT_OPTIONS[n]}={v}:{v}" for n, v in LIMITS), "--"]
+    return [prlimit, *(f"{PRLIMIT_OPTIONS[n]}={v}:{v}" for n, v in LIMITS), "--"]
 
 
 def run_once(roc, files, graded):
@@ -130,7 +121,6 @@ def run_once(roc, files, graded):
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 timeout=RUN_TIMEOUT,
-                preexec_fn=as_graded if graded and not prefix else None,
             )
         except subprocess.TimeoutExpired:
             return None, None, "", time.monotonic() - t0
@@ -147,10 +137,11 @@ def run_once(roc, files, graded):
             if title in report.TYPED
             and not report.blocks(body)
             and not report.suggestions(body)
+            and report.introduces_types(body)
         ]
         if bare:
             raise Unread(
-                f"a report with type text printed neither types nor suggestions: {bare[0]}"
+                f"a report introduced type text the reader did not read: {bare[0]}"
             )
         return p.returncode, report.reports_of(err, out), err, secs
     finally:

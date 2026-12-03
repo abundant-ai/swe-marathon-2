@@ -137,7 +137,8 @@ def test_inward_links_keep_their_text_chains_and_dangling_ones_included():
             os.path.join(s.tree, "rules", "schema.json"),
             os.path.join(s.tree, "absolute"),
         )
-        os.symlink("../outside.txt", os.path.join(s.tree, "rules", "away"))
+        os.symlink("../later.txt", os.path.join(s.tree, "rules", "beside"))
+        os.symlink("../../outside.txt", os.path.join(s.tree, "rules", "away"))
         os.symlink("/etc/hostname", os.path.join(s.tree, "rules", "far"))
         os.symlink("rules/far", os.path.join(s.tree, "through"))
         man = s.collect()
@@ -147,6 +148,7 @@ def test_inward_links_keep_their_text_chains_and_dangling_ones_included():
         assert names["pending"]["target"] == "rules/later.json"
         assert names["again"]["target"] == "../rebuild/rules"
         assert names["absolute"]["target"] == "rules/schema.json"
+        assert names["rules/beside"]["target"] == "../later.txt"
         for gone in ("rules/away", "rules/far", "through"):
             assert gone not in names, gone
 

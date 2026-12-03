@@ -100,6 +100,14 @@ def suggestions(body):
     )
 
 
+def introduces_types(body):
+    """Whether the body has a line that could introduce type text (one ending in a colon that
+    starts with neither a space nor a tab)."""
+    return any(
+        line.rstrip().endswith(":") and line[:1] not in (" ", "\t") for line in body
+    )
+
+
 def is_variable(tok, prev, nxt):
     """A type variable: a lower-case name or `_name`, not a field (`name :`), a method (`.name`)
     or a word of the type syntax (`where`)."""

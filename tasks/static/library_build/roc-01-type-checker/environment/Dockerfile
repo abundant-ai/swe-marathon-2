@@ -6,8 +6,7 @@
 ARG BASE_IMAGE=rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126
 
 # Roc 0.1.0's official linux x86_64 release archive, checked against its published digest. Only
-# the `roc` executable and its licence files are kept; the archive must hold no WebAssembly build
-# and no Roc source.
+# the `roc` executable is kept; the archive must hold no WebAssembly build and no Roc source.
 FROM ${BASE_IMAGE} AS reference
 ADD --checksum=sha256:40f3e43f762dbf18597201739a6f645badcd05edbf9ea353805c5453a9336cfd \
     https://github.com/roc-lang/roc/releases/download/0.1.0/roc-linux_x86_64-0.1.0.tar.gz \

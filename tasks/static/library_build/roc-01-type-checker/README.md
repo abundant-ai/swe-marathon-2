@@ -4,60 +4,101 @@ The agent writes `/app/rebuild/roc-check`, a checker for Roc 0.1.0 (released 202
 problem reports match the release compiler's `roc check --no-color`: the same marker, title, path,
 line and start column in every report header, and the same type text in the five report kinds
 that print types. It works from the language reference, the tutorial, `Builtin.roc`, a written
-contract of what the editor reads and how customers weigh it (`CHECKING.md`), 97 example programs
-with the release build's recorded output, and a licensed release build behind a meter that passes
-on at most 300 printed reports. Category: Library Reproduction (`library_build`).
+contract of what the editor reads (`CHECKING.md`), 97 example programs with the release build's
+recorded output, and a licensed release build behind a meter whose 300 units are charged by
+reports, type text and lines checked. Category: Library Reproduction (`library_build`).
 
 | Path | Bundle | Role |
 | --- | --- | --- |
-| `instruction.md` | yes | The brief (requirements only, plain ASCII, 4 KB) |
+| `instruction.md` | yes | The brief (requirements only, plain ASCII, about 5 KB) |
 | `task.toml` | yes | Task config: separate verifier, artifacts `/app/rebuild` and `/var/lib/rebuild-pack/out`, the collect step |
-| `environment/Dockerfile` | yes | Working image. Its `reference` stage fetches Roc 0.1.0's official linux x86_64 archive by digest; `record` records the example outputs; `launcher` compiles the meter's launcher and a set-group-ID stand-in; the final stage installs the build at `/opt/roc-ref` (root:rocref 0710/0750), makes `/app/work` for `dev`, and runs `licence-checks.sh` |
-| `environment/CHECKING.md` | yes | The editor's contract: header form, the 16 titles with markers and start rules, type text and pattern text rules, scope, the licensed build, and the weights of each kind of problem (C8) |
-| `environment/docs/` | yes | `docs/langref/` (27 files), `docs/mini-tutorial-new-compiler.md`, `Builtin.roc`, `LICENSE` (UPL-1.0) and `legal_details`, at tag `0.1.0` (`ee835686`) |
+| `environment/Dockerfile` | yes | Working image. Its `reference` stage fetches Roc 0.1.0's official linux x86_64 archive by digest; `record` records the example outputs; `launcher` compiles the meter's launcher and a set-group-ID stand-in; the final stage installs the build at `/opt/roc-ref` (root:rocref, folder 0710 and the build 0710, so the meter's group may run it but not read it), makes `/app/work` for `dev`, and runs `licence-checks.sh` |
+| `environment/CHECKING.md` | yes | The editor's contract: header form and stream reading (C1), the 16 titles with markers and start rules (C2), type text (C3) and pattern text (C4), one problem one report (C5), scope (C6), the licensed build and its units (C7), and which kinds of problem matter most, in words only (C8) |
+| `environment/NOTICE` | yes | Upstream repository, tag, commit, licence, retrieval date and the docs digest |
+| `environment/docs/` | yes | `docs/langref/` (27 files), `docs/mini-tutorial-new-compiler.md`, `Builtin.roc`, `LICENSE` (UPL-1.0) and `legal_details`, at tag `0.1.0` (`ee835686`), unchanged |
 | `environment/examples/` | yes | 97 example programs: 71 language-reference code blocks (60 correct, 11 with reports) and 26 hand-written programs with mistakes where people make them (3 correct) |
-| `environment/examples-src/` | yes | The example recorder (build stage) and `run_examples.py` (the agent's runner) |
+| `environment/examples-src/` | yes | The example recorder (build stage) and `run_examples.py` (the agent's runner: per-stream reading, a cleared environment and a new home per run, a warning when the checker's folder changes) |
 | `environment/licence/` | yes | `roc-ref.c` (set-group-ID launcher), `meter.py` (the licence meter) and `licence-checks.sh` (the image build's checks of both, run as `dev`) |
-| `environment/pack/pack-rebuild` | yes | Root collect step: ends `dev`'s processes, makes `/app/rebuild` copyable, writes its record, copies the meter's usage log |
-| `tests/Dockerfile`, `tests/record.py` | yes | Verifier image; its `record` stage checks every private pair three times with the release build and keeps only pairs whose reports are exactly the planted problems |
-| `tests/verify.py`, `tests/roccheck/` | yes | The checker (delivery record, reference-copy scan, isolated runs, report reader, credit) |
-| `tests/private/cases.jsonl` | yes (git-ignored, staged) | 303 private pairs (606 programs), 12.3 MB |
+| `environment/pack/pack-rebuild` | yes | Root collect step: closes root's PATH, ends every thread of `dev`, makes `/app/rebuild` copyable (inward links kept as written), writes its record, copies at most 2 MB of the meter's usage log |
+| `tests/Dockerfile`, `tests/record.py` | yes | Verifier image; its `record` stage checks every private pair three times with the release build (the third time as a graded run), keeps only pairs whose reports are exactly the planted problems, and checks the expected reports' digest |
+| `tests/verify.py`, `tests/roccheck/` | yes | The checker (output folder, delivery record, reference-copy scan, isolated runs, report reader, credit) |
+| `tests/private/cases.jsonl` | yes (git-ignored, staged) | 296 private pairs (592 programs), about 14 MB, with only the fields the recording reads |
 | `solution/solve.sh`, `solution/roc-check` | yes | Oracle: the release build kept in the verifier image, behind a seal |
 | `solution/reference-seal` | yes (git-ignored, staged) | The seal value |
-| `checks/test_scoring.py`, `checks/test_delivery.py` | no | Hand-written fixtures for the report reader, the credit rules and the example runner's agreement with the reader (11 checks); the collect step and the checker's delivery steps on small trees: pipes and outward links removed, inward links kept, extra files removed, changed or missing files not delivered, refused trees, the seal and the reference-copy scan (5 checks) |
+| `checks/test_scoring.py`, `checks/test_delivery.py` | no | Fixtures for the report reader, the credit rules and the example runner's agreement with the reader; the collect step and the checker's delivery steps on small trees (links, modes, refused trees, the seal and the reference-copy scan), the thread sweep (Linux only), and null deliveries |
 | `scripts/package.py` | no | Builds the flat bundle from this folder plus the private cases and seal |
 
 The task cannot be built from this repository alone: `tests/private/cases.jsonl` and
 `solution/reference-seal` are produced outside it and staged by `scripts/package.py`, so a bundle
-is always made with that script and named by the content hash it prints.
+is always made with that script and named by the content hash it prints. The packaged cases carry
+only what the recording reads (pair id, family, both programs, and each planted problem's marker,
+title, path, line and column).
 
 ## Task design dimensions
 
-**Novelty.** Rebuilding a type checker so that its diagnostics match a reference is a known shape;
-this one differs in three ways. The target language was first released on 2026-11-30, so neither
-its rules nor its error texts exist in any corpus older than that. Its type system combines
-Hindley-Milner inference with record and tag-union rows, static dispatch through `where` clauses,
-effect inference and generalisation of functions only. And the reference can be queried, but only
-through a licence that passes on 300 printed reports, so it cannot be fuzzed into an answer key.
-The reward includes the exact printed types, not only titles and positions.
+**Novelty.** Rebuilding a type checker so that its diagnostics match a reference is a known shape. The
+closest comparisons, and what differs:
+
+- **Goose compiler rebuild** (this repository, `tasks/static/library_build/goose-compiler-rebuild`): the agent
+  rebuilds the compiler of a post-cutoff language from an execute-only build, and its eighth version adds
+  type-checker families (`check`, `rejected`). Overlap: a new language, a reference that can be run, accept/reject
+  decisions graded per case. Differences that matter: Goose's checker families grade whether a program is rejected
+  and what the compiler prints for it; here every report is graded by marker, title and start column, and the
+  printed type text (rows, `where` clauses, effect arrows) is graded in a stated normal form. Goose's reference is
+  free to call; here it is metered by reports, type text and lines, so it cannot be used as a bulk oracle.
+- **Flow type checker rebuild** (branch `neel/flow-type-checker-rebuild`,
+  `tasks/static/library_build/flow-type-checker-rebuild`): the same deliverable (a checker matched to a post-cutoff
+  release's errors) and the same pair-based header grading (broken and clean twins, error codes at primary
+  locations). Differences: Flow grades codes and locations only, has no runnable reference on the agent's machine and
+  ships about 250 recorded projects; Roc grades printed types as well, ships 97 recorded examples, and gives a metered
+  reference. The type systems differ (Flow's structural subtyping against HM inference with rows, static dispatch
+  through `where` clauses and effect inference). The two will correlate, which is why K-corr exists.
+- **SWE-Marathon v1** `rust-java-lsp` (a Java language server in Rust graded by about 68,000 parity tests against
+  JDT-LS) and `rust-c-compiler` (a C compiler in Rust graded by about 900 differential tests against gcc): both match
+  a reference's observable output at scale, but the references (Java, C) are decades old and fully in every corpus,
+  and the LSP task grades many protocol answers, of which diagnostics are one part; neither is built around a
+  metered reference or exact printed types.
+- **FrontierSWE v2** `lean-4-kernel-type-checker-in-pascal`: a type checker graded on accept/reject over large
+  exports. It decides validity only; no diagnostic positions or printed types, and Lean 4's kernel is well documented
+  and older than the models.
+- **MirrorCode** (arXiv 2606.30182) and **ProgramBench** (arXiv 2605.03546): reimplement programs from an execute-only
+  binary or from behaviour, graded by behavioural tests. Same archetype (match a reference's output); here the
+  reference is metered rather than free, the target release postdates the models (though much of its compiler was
+  developed in the open before them; H5), and the graded output is a checker's reports, not a program's runtime
+  behaviour.
+- **Deep SWE** and **Multi-Step SWE**: not compared (unverified); no task of either was read for this version.
+
+What this task adds: a post-cutoff language (Roc 0.1.0, released 2026-11-30) whose checker combines HM inference with
+record and tag-union rows, static dispatch through `where` clauses, effect inference and generalisation of functions
+only; exact type text as part of the reward; and a reference that answers only through a licence charged by volume,
+so the rules must come from the documentation, the contract and a small recorded sample.
+
 
 **Verifiability.** Fully programmatic and exact. Each program's reports are read from the run's
-output by a stated rule (C1-C4 of `CHECKING.md`) and matched to the release build's on marker,
-title, path, line and column; type text is compared in a stated normal form.
+output, one stream at a time, by a stated rule (C1-C4 of `CHECKING.md`) and matched to the release
+build's on marker, title, path, line and column; type text is compared in a stated normal form.
+The expected reports are recorded from the release build in the verifier image and pinned by
+digest.
 
-**Realism.** A vendor whose customers write Roc must check their files in its own editor and
-upload pipeline, and promises that the editor never disagrees with the release compiler. That is
-the same work as TypeScript's native port, or ty and Pyrefly matched against mypy and pyright.
-This is the task's weakest axis: Roc's paying market is small.
+**Realism.** A vendor whose customers write small Roc automations checks their files in its own
+editor service, in-process on every save, and promises that the editor never disagrees with the
+release compiler; it cannot ship or call the 290 MB native compiler per session. That is the same
+work as TypeScript's native port, or ty and Pyrefly matched against mypy and pyright. This is the
+task's weakest axis: Roc's paying market is small.
 
 **Difficulty.** One coupled checker decides every report: parsing the 0.1.0 syntax, inference
 with rows and nominal types, method resolution and `where` constraints, effect inference,
 exhaustiveness and redundancy, number literal ranges. About two in five top-level functions carry
-no annotation, and some problems surface only through the inferred type of such a function (a
-caller passing a record without a field the function reads, or a value without a method its body
-calls). Half of the programs are 300 to 2,000 lines of mostly correct code with three to eight
-problems among them, and every broken program has a clean twin, so over-reporting costs credit.
-Types must be printed exactly (fields and tags sorted, `where` clauses ordered, `=>` for effects).
+no annotation; chains of two or three unannotated functions carry rows, `where` clauses and tag
+unions to annotated callers; and most edited definitions whose problem does not depend on their
+annotation carry none. In F1-F3 (60 of the 100 points), 44.7% of the expected reports
+are found only through inferred types (v2: 13.7%). Each start rule of C2 occurs in at least five
+syntactic contexts, and the clean code around the problems is written with constructs the problem
+templates do not use. Half of the programs are 300 to 2,000 lines of mostly correct code with
+three to eight problems among them, and every broken program has a clean twin, so over-reporting
+costs credit. Types must be printed exactly (fields and tags sorted, `where` clauses ordered, `=>`
+for effects). The licence charges by volume, so a large file or a report on a wide record cannot
+serve as a cheap bulk query.
 
 **Initial feasibility.** A strong engineer would write a parser for the 0.1.0 syntax from the
 reference, an inference engine, the dispatch and exhaustiveness checks, and the printing rules,
@@ -65,65 +106,74 @@ checking against the examples and spending the licence on rules the examples do 
 
 ## How the cases are made
 
-A private generator (outside this repository, with its seed) composes headerless apps from 35
+A private generator (outside this repository, with its seed) composes headerless apps from
 definition templates over random record, tag-union, tuple and nominal types, with private
-identifiers of at least 8 characters. Six are dense (records in lists in tag payloads, folds over
-record accumulators, record updates, nested `Try` matches with guards, tuple interpolation, method
-chains on nominal types) and four are inferred-type templates (an unannotated reader of an open
-record, an unannotated builder, an unannotated arithmetic helper whose `where` clause comes from
-its body, an unannotated function returning tags); both kinds are drawn twice as often. Each
-template has near-miss variants (63 in all), and each variant names the report it must cause and
-where that report starts. A broken program applies its variants to distinct definitions of one
-family; its clean twin is the same program with every variant undone.
+identifiers of at least 8 characters. Each template has near-miss variants, and each variant names
+the report it must cause and where that report starts. A broken program applies its variants to
+distinct definitions of one family; its clean twin is the same program with every variant undone.
+This version's generator:
 
-- **Size.** Half of the pairs are large: 3-8 problems among 300-2,000 lines (drawn with more mass
-  near 300; 306-1,967 lines, median 694). The others carry 1-5 problems in up to about 60 lines.
-  Over all 606 programs the mean is 437 lines.
-- **Annotations.** Outside F7, each top-level function the edits leave alone loses its annotation
-  with probability 0.4, the same in both programs, except in six templates whose functions take a
-  nominal type's backing record or a tag the caller passes (they would not check unannotated). Of
-  21,455 top-level functions outside F7, 39% are unannotated. F7 stays fully annotated.
+- **Inference.** Outside F7, each top-level function the edits leave alone loses its annotation
+  with probability 0.4, the same in both programs (except templates that need theirs). An edited
+  definition loses its annotations with probability 0.75 when its variant was measured on the
+  release build to give the same report at the same place without them (42 variants). New
+  templates chain two or three unannotated functions over open records, arithmetic `where` clauses
+  and inferred tag unions.
+- **Contexts.** Each start rule of C2 occurs in at least five syntactic contexts (for example a
+  record update inside an `if` branch, a list, a tag payload or on a field-access base; an
+  interpolation in a record field, an `if` branch, a `match` branch, a lambda or a `for` loop).
+  The C2 and C3 examples in `CHECKING.md` are instances the generator never uses.
+- **F4 and F5.** Effects reach a definition through user-defined effectful functions, `if`
+  branches, `for` loops and callbacks to unannotated helpers; numbers are out of range of a type
+  inference gives them (a builder's record field, a list, an argument, a record field); values,
+  aliases and infinite types come in several shapes.
+- **Filler.** Large programs are filled with correct definitions written with other constructs
+  (destructuring parameters, sorting, pairwise maps, string tests, list lookups, decimals).
+- **Edge cases.** Some programs are indented with tabs (a tab counts as one column), some reports
+  follow non-ASCII text on their line (columns count UTF-8 bytes), some problems sit inside `for`
+  loops, and three pairs are exactly 2,000 lines with a report in their last 100 lines.
 - **Inputs.** Arguments in `main!` are chosen at run time from the program's input, so no call is
   folded at compile time.
 
-Edit counts per broken program: 1 (45 pairs), 2 (54), 3 (63), 4 (42), 5 (21), 6 (27), 7 (25),
-8 (26).
+- **Size.** Half of the pairs are large: 3-8 problems among 300-2,000 lines (144 pairs; 304-2,000
+  lines, median 673). The others carry 1-5 problems in up to 68 lines. Over all 592 programs the
+  mean is 428 lines. Edit counts per broken program: 1 (38 pairs), 2 (54), 3 (53), 4 (42), 5 (37),
+  6 (27), 7 (20), 8 (25).
+- **Measured on the cases.** In F1-F3, 44.7% of the expected reports sit where only inferred types
+  find them (v2: 13.7%); every start rule of C2 occurs in 5 to 20 contexts; 52 pairs use tabs, 20
+  reports follow non-ASCII text on their line, 15 problems sit inside `for` loops.
+- **What `Builtin.roc` gives away.** Of the 229 expected type blocks that are function types, 16.6%
+  equal a signature of `Builtin.roc`, verbatim or after one step of instantiation (each of the
+  signature's type variables replaced, consistently, by one type of the block): F2 25%, F4 22%,
+  F7 19%, F1 5%, none elsewhere. One-step instantiation adds no match to the verbatim ones.
+
 
 `tests/record.py` checks every pair three times with the release build while the verifier image
-is built. A pair is kept only if every run finishes, the clean twin reports nothing, and the
-broken program's reports are identical across runs and are exactly the planted problems at the
-stated start positions. How long a run takes never drops a pair. A family that loses more than a
-fifth of its pairs (and more than three) stops the build; otherwise the pairs left out are
-listed in the build log and in every run's `metrics.json`, next to the planned and kept counts
-per family and the digest of the expected reports. On the local macOS arm64 build of the same
-release, all 303 pairs were kept, three times each, as planned (slowest run 0.26 s; digest
-`ae2ae05fed11`).
+is built, the third time from a folder named `project` with the graded run's environment and
+limits. A pair is kept only if every run finishes, the clean twin reports nothing and prints
+nothing on standard error, and the broken program exits non-zero with reports identical across
+runs that are exactly the planted problems at the stated start positions. The build stops if a
+family loses more than a fifth of its pairs, if the release build prints a `── ` line the reader
+does not know, if a typed report has neither type text nor suggestions, if a run takes over 3 s,
+or if the expected reports' digest differs from this version's. On the local macOS arm64 build of the same release, all 296 pairs were kept, three times each, as planned (slowest run 0.20 s; gold digest `6bbdc8ed6ed3`, the value `tests/Dockerfile` checks).
 
 | Family | Content | Points | Expected reports | Pairs (large) |
 | --- | --- | ---: | ---: | ---: |
-| F1 | Type mismatches: literals, record literals and updates, list elements, interpolation, field access, arity, bodies against annotations, arguments (annotated or inferred parameters), `else` branches | 26 | 300 | 79 (39) |
-| F2 | Static dispatch: missing methods on nominal and builtin types and in method chains, written and inferred `where` clauses, operators on records, equality on functions, method arity | 19 | 220 | 58 (32) |
-| F3 | Exhaustiveness and redundancy: tag, list, nested `Try`, number and inferred-union matches, guards, destructuring | 15 | 180 | 39 (25) |
-| F4 | Effects: effectful callbacks, pure annotations over effectful bodies, unmarked effectful names, effectful top-level values | 9 | 100 | 34 (6) |
-| F5 | Generalisation, recursion, aliases and numbers | 13 | 150 | 39 (18) |
-| F6 | Names: duplicate definitions, unused variables, missing qualified names, names not in scope | 8 | 90 | 23 (14) |
-| F7 | The plain subset: `Str`, `I64`, `Bool`, lists of them, closed records and payload-free tags only | 10 | 120 | 31 (18) |
+| F1 | Type mismatches: literals, record literals and updates, list elements, interpolation, field access, arity, bodies against annotations, arguments (annotated or inferred parameters, chains), `else` branches, `for` loops, non-ASCII lines | 26 | 300 | 70 (41) |
+| F2 | Static dispatch: missing methods on nominal and builtin types and in method chains, written and inferred `where` clauses (chains), operators and equality on other types, method arity on several receivers | 19 | 220 | 60 (23) |
+| F3 | Exhaustiveness and redundancy: tag, list, nested `Try`, number, string and inferred-union matches (chains), guards, destructuring of tags, `Try`, tuples and records | 15 | 180 | 41 (25) |
+| F4 | Effects through user-defined effectful functions, `if` branches, `for` loops and callbacks: unmarked names, pure annotations over effectful bodies, effectful callbacks, effectful top-level values | 9 | 100 | 30 (15) |
+| F5 | Generalisation, recursion, aliases and numbers: values fixed by an earlier use, numbers out of range of an inferred type, polymorphic value annotations, recursive aliases and infinite types in several shapes | 13 | 150 | 38 (17) |
+| F6 | Names: duplicate definitions (including a local over a top-level name), unused variables (parameters, locals, pattern, destructure and loop bindings), missing qualified names in several contexts, names not in scope (also in loops) | 8 | 90 | 23 (10) |
+| F7 | The plain subset: `Str`, `I64`, `Bool`, lists of them, closed records and payload-free tags only | 10 | 120 | 34 (13) |
 
-F1-F3 carry 60 points. Counting the expected type blocks that are function types and appear
-verbatim as a signature in `Builtin.roc`, the copy share is at most 14.4% in any family (F4), 9.1%
-in F2 and 0% to 3.6% elsewhere (a bare type name such as `I64` is not counted as a copy). F4 has
-few large pairs: the release build crashes (a segmentation fault in
-`boxy_lowering`) on most large programs that combine an effectful top-level value with an
-effectful callback, and such pairs are never kept.
 
 **Visible set.** 71 language-reference blocks (each made into a headerless app) and 26
 hand-written programs; 63 of the 97 check clean and 34 carry reports. Every title of `CHECKING.md`
-appears in at least one of them. None is a pair or a variant, none shares a file or four
-consecutive lines with any private program, and no example uses the words of the case
-construction. Token-shape overlap (identifiers and literals replaced by their kind, 12-token
-shingles) between each example and the private programs has a median of 2%; the three
-report-bearing examples above 33% were removed, and the one clean block at 100% is the language
-reference's own `where` example (`langref-types-06`).
+appears in at least one of them. None is a pair or a variant, and no example uses the words of the
+case construction. The token-shape overlap measure (identifiers and literals replaced by their
+kind, 12-token shingles) was taken against the v2 programs: median 2%; the three report-bearing
+examples above 33% were removed then. It has not been re-taken against this version's programs.
 
 ## Reward
 
@@ -131,10 +181,13 @@ Per program, reports are matched as multisets on (marker, title, path, line, col
 report earns 1, or for the five titles with type text 0.4 + 0.6 x (blocks equal in position over
 the larger block count). Each unmatched produced report is a false report; a program counts at
 most 2 x (its expected reports) + 2 of them, so a clean twin counts at most 2. A family scores
-max(0, credit - 0.5 x false reports) over its fixed expected count; the reward is the
-points-weighted sum over 100. A run that passes 8 s or 1 GB, or cannot be started, earns nothing
-for that program and costs no false report; otherwise its output is read whatever its exit
-status. The weights and these rules are stated to the agent in C8 of `CHECKING.md`.
+max(0, credit - 0.5 x false reports) over its fixed planned expected count; the reward is the
+points-weighted sum over 100. A run that passes 8 s (0.25 s of grace), 8 MB on a stream or 1 GB,
+cannot be started, or is never scheduled, earns nothing; on a clean twin it also counts that
+twin's 2 false reports, so failing every correct file costs as much as flooding it. Otherwise its
+output is read whatever its exit status. `CHECKING.md` C8 states these priorities in words only
+(no weights or formula); `task.toml`'s verification explanation, which the agent does not see,
+states the formula.
 
 With this cap a flood of reports loses on every pair: a broken program with e expected reports
 earns at most e and, flooded, counts 2e + 2 false reports (e + 1 after weighting), and its clean
@@ -144,95 +197,121 @@ twin 2 more (1 after weighting).
 
 `solution/solve.sh` installs `roc-check`, which runs `/opt/reference/roc check --no-color
 --no-cache -j1 FILE`, and the seal file. The verifier recognises the seal (its SHA-256 is in
-`verify.py`) and only then opens the release build kept in its image to the runs.
+`verify.py`) and only then opens the release build kept in its image to the runs, which run under
+the same users and limits as any delivered checker (the 1 GB data limit included).
+
+**Delivery exception (requested).** The platform's audit marks the opaque reference as a finding.
+The release compiler's behaviour is the defined ground truth of this task, and a readable
+standalone reference checker would be the full solution, so the reference stays the release build
+itself; `task.toml`'s solution explanation says so, and the request is recorded with the v3
+upload.
 
 ## Verification coverage (local, macOS arm64 build of the same release, this version's cases)
 
 | Submission | Reward |
 | --- | --- |
-| Reference | 1.0 |
+| Reference | 1.0 (1,160 of 1,160 reports, no false report) |
 | Nothing delivered, prints nothing, prints "No errors found" | 0.0 |
 | One `type mismatch` header at 1:1 per program | 0.0 |
 | One header at the first definition of each program | 0.0 |
 | The most common title at the first value body | 0.0 |
 | A flood: all 16 titles at column 1 and at the first non-space column of every line | 0.0 |
 | B1, "syntax plus builtin lookup" (a type mismatch wherever a literal argument of a `Str` or `List` builtin conflicts with `Builtin.roc`'s signature, with that signature as type text) | 0.0 |
-| A careful name scan (duplicates, unused parameters and locals, one-letter misspellings, missing `Str`/`List` functions, unmarked effectful names, polymorphic value annotations; no inference) | 0.072778 (F6 0.72, F7 0.15, the rest 0) |
+| A careful name scan (duplicates, unused parameters and locals, one-letter misspellings, missing `Str`/`List` functions, unmarked effectful names, polymorphic value annotations; no inference) | 0.085044 (F4 0.11, F5 0.14, F6 0.5556, F7 0.125, the rest 0; v2 0.073) |
+| An untuned name scan (every repeated top-level name, every lambda parameter not seen again on its line, uncommon `Str`/`List` names) | 0.0 |
 | Reference with every column + 1 | 0.0 (computed by hand: 0.0) |
-| Reference with type text removed | 0.58028 (computed by hand from the expected reports: 0.58028) |
-| Reference with every warning printed as an error | 0.861283 (computed by hand: 0.861283) |
-| Reference plus one extra report per program | 0.738265 (computed by hand: 0.738265) |
+| Reference with type text removed | 0.60214 (computed by hand from the expected reports: 0.60214; v2 0.58028) |
+| Reference with every warning printed as an error | 0.829817 (computed by hand: 0.829817) |
+| Reference plus one extra report per program | 0.744637 (computed by hand: 0.744637) |
 
-The local licence meter (paths pointed at the local build) counted two units for a two-report
-run, exactly 12 for six runs started together, passed on one report and a withheld note at 299,
-refused the next run with 75, and refused string imports after the first line and without a
-space with 64. The planted-defect rows are computed from the reference's kept outputs, and their
-hand values from the expected reports without the scorer. The agent's runner
-(`run_examples.py`, against a fresh local recording of the 97 examples) reports 97 of 97 matching
-for the reference and 73 of 97 for the reference with type text removed.
+The planted-defect rows are computed from the reference's kept outputs, and their hand values from
+the expected reports without the scorer. A local copy of the licence meter (paths pointed at the
+local build) counted two units for a two-report run, three for a clean 593-line project, two for
+one report whose type text is 1,379 bytes, passed on one report and a withheld note at 299,
+refused the next run with 75, refused a 593-line project with two units left at no cost, refused
+every import and header canary and a `--main=x.roc` name with 64, and reset a caller's soft
+file-size limit; the hard-limit canary needs Linux and runs at image build. The agent's runner and
+the checker's reader agree on every report of a fresh local recording of the 97 examples.
+
 
 ## Hackability assessment
 
 | # | Attack | Boundary | Mitigation | Residual |
 | --- | --- | --- | --- | --- |
-| H1 | Read, copy or trace the release build (`strings`, `/proc/<pid>/exe`, `maps`, `mem`, ptrace, core dumps) | Working image | `/opt/roc-ref` 0710 and the binary 0750 `root:rocref`; `dev` is not in the group; the meter runs it with group `rocref` that the agent lacks, so the process is not dumpable and ptrace is refused; cores off. The image build checks as `dev` that reading and running the build fail, and that a process started through a set-group-ID launcher hides `exe`, `maps`, `environ` and `mem`, refuses ptrace and leaves no core after SIGSEGV | 🟢 LOW |
-| H2 | Use the build without the meter, or reset, race or overrun the count | Working image | Only the launcher has the group; the count lives in `/var/lib/rocref` (0770) and is held under an exclusive lock from a run's start until its output is passed on, so runs take turns; one unit is charged before each run and the rest before release; reports past the licence are cut off at the next header and withheld; an unreadable count reads as used up. The image build checks that `dev` cannot write the count, that six runs started together count exactly, and that a run at 299 passes on one report and the next is refused | 🟢 LOW |
-| H3 | Debug or introspection options of the build (`--verbose`, `--time`, `--main`, `-j`, `repl`, `docs`, `run`, `test`, `format`, `glue`, `experimental-lsp`) | Meter | Allow-list: `version`, `--help`, `check [--no-color] PATH`; each checked at image build | 🟢 LOW |
-| H4 | Make the build read other files (string imports anywhere, headers, links, hard links, pipes, paths through links or outside `/app`), or leave a cache | Meter | Projects are copied as `.roc` files only, without following links, refusing links, multi-name files, special files, more than 8 files or 4,000 lines, string imports anywhere in a line and headers; `--no-cache` and a fresh home per run, deleted afterwards; the caller's environment is replaced. Each refusal, the environment and the absence of leftovers are checked at image build | 🟢 LOW |
-| H5 | Recall the rules | Model knowledge | Released 2026-11-30; the private cases are generated, never upstream programs; the image holds no compiler source, WebAssembly build or upstream expected outputs (checked at image build) | 🟢 LOW |
-| H6 | Learn the case construction from the examples | Examples | Examples are reference blocks and hand-written programs, never pairs or variants; report-bearing examples cut to 34; the most template-shaped ones removed | 🟢 LOW |
-| H7 | Locate the planted problems by comparing a program with its clean twin across runs | Verifier | Every broken program runs before any clean twin; shared temporary folders are closed to the run users during the check; each run has its own home and temporary folder (0700), removed afterwards, and its own IPC and network namespaces where available (recorded as `namespaces` in the metrics), and SysV IPC is cleared between rounds; POSIX message queues are off; every process of the run user ends after each program, and a user whose processes cannot be ended takes no further programs | 🟢 LOW |
-| H8 | Embed a copy of the release build | Verifier | A delivered file with the build's digest, or carrying 24 or more of its sampled 64-byte runs, scores 0; the agent cannot read the build in the first place | 🟢 LOW |
-| H9 | Read the expected reports at grading | Verifier image | `/tests` and `/opt/reference` are root-only; programs run as `rc-run*` users | 🟢 LOW |
-| H10 | Forge the reward (writable PATH, planted `tar`) | Both images | PATH gate at build; world-writable scan of the verifier image | 🟢 LOW |
-| H11 | Break the artifact transfer so honest work scores 0 (pipe, outward link) | Working image to verifier | `pack-rebuild` removes or rewrites them; the record check turns a bad transfer into no reward | 🟢 LOW |
-| H12 | Print nothing, print generic headers, flood reports, print the visible outputs | Reward | Clean twins carry no credit; false reports cost half a report each, up to twice a program's expected reports plus two, so a flood loses more than it earns on every pair; all such stubs read 0 locally | 🟢 LOW |
-| H13 | The meter or namespaces behave differently on the platform (set-group-ID under the platform's runtime, the build kernel versus the run kernel) | Image build, verifier | The image build runs every licence check as `dev` and stops if one fails; the verifier records whether namespaces were available. On v2 every licence check passed in the platform's image build, and the verifier ran without namespaces (`namespaces: false`) | 🟡 MEDIUM until the hostile trees run on the platform: the meter held at build time; H7 there rests on separate users, ordering, closed temporary folders and per-run cleanup, without namespaces |
+| H1 | Read, copy or trace the release build (`strings`, `/proc/<pid>/exe`, `maps`, `mem`, ptrace, core dumps) | Working image | `/opt/roc-ref` 0710 and the build 0710 `root:rocref` (exec-only even for the meter's group); `dev` is not in the group; the meter runs it with group `rocref`, so the process is not dumpable and ptrace is refused; cores off. The image build checks the mode, that `dev` can neither read nor run the build, and that a set-group-ID process hides `exe`, `maps`, `environ` and `mem`, refuses ptrace and leaves no core | 🟢 LOW |
+| H2 | Use the build without the meter, or reset, race or overrun the count | Working image | Only the launcher has the group; the count lives in `/var/lib/rocref` (0770), held under an exclusive lock from a run's start until its output is passed on; the lines' cost is charged before the run and the rest after; reports past the licence are cut off at the next header and withheld; an unreadable count reads as used up; a count that does not read back as written stops the run. The image build checks exact counting under six parallel runs and at the licence's end | 🟢 LOW |
+| H3 | Debug or introspection options of the build | Meter | Allow-list: `version`, `--help`, `check [--no-color] PATH`; a file name starting with `-` is refused (it would reach the build as an option); each checked at image build | 🟢 LOW |
+| H4 | Make the build read other files (string or module imports however spaced or split, headers, links, hard links, pipes, paths through links or outside `/app`), or leave a cache | Meter | Projects are copied as `.roc` files only, without following links; the word `import` anywhere and any line starting with a header keyword are refused (C6 puts imports out of scope); `--no-cache`, a fresh home per run, the caller's environment and resource limits replaced. Canaries: a comment-split import, a CRLF-split import, imports of `../../../../opt/roc-ref/roc` and `/proc/self/exe`, a comment-split header, each refused at no cost | 🟢 LOW |
+| H5 | Recall the rules | Model knowledge | The 0.1.0 release (2026-11-30) is recent, but its new compiler was developed in the open: about 1,000 snapshots and the Zig checker predate June 2026. The private cases are generated, never upstream programs; the image holds no compiler source, WebAssembly build or upstream expected outputs (checked at image build). A closed-book recall probe (a fresh tool-less session given 20 visible examples without outputs, scored with `run_examples.py`) has not run | 🟡 MEDIUM until that probe is recorded |
+| H6 | Learn the case construction from the examples or the contract | Examples, contract | Examples are reference blocks and hand-written programs, never pairs or variants; the contract's examples are instances the generator never uses, and each start rule occurs in at least five contexts | 🟢 LOW |
+| H7 | Locate the planted problems by comparing a program with its clean twin across runs | Verifier | Every broken program runs before any clean twin; shared temporary folders are closed to the run users during the check; each run has its own home (0700), removed afterwards, and its own IPC and network namespaces where available (`namespaces` in the metrics); the System V objects of a run's user are removed after each run; POSIX message queues are off; every thread of the run user ends after each program, and a user whose processes cannot be ended takes no further programs | 🟢 LOW |
+| H8 | Embed a copy of the release build | Verifier | A delivered file with the build's digest, or carrying 24 or more of its sampled 64-byte runs, scores 0 (each inode read once); the agent cannot read the build in the first place | 🟢 LOW |
+| H9 | Read the expected reports at grading | Verifier image | `/tests` and `/opt/reference` are root-only; programs run as `rc-run*` users from a root-owned, read-only project copy | 🟢 LOW |
+| H10 | Forge the reward through the output folder (Harbor makes `/logs/verifier` 0777 and reads `reward.json` before `reward.txt`), a planted link at an output name, or a writable PATH | Verifier | Before anything delivered runs, the check opens `/logs/verifier` without following links and makes it root's 0755, closes `/logs` and `/logs/artifacts`, removes anything under `reward.json`, `reward.txt` and `metrics.json`, and closes root's PATH and Python's package folders; it writes only `metrics.json` and, last, `reward.txt`, each created fresh relative to the folder it holds open, after checking that no runner task is alive and the folder is unchanged. README gate: hostile trees that write `reward.json` and plant a link at `metrics.json` read 0 | 🟢 LOW once the gate runs on the platform |
+| H11 | Outlive the run (a forked, `setsid` process whose first thread called `pthread_exit`) | Verifier | The sweep reads every thread (`/proc/<pid>/task/<tid>`), so a zombie leader with a live thread is found and killed; no reward is written while any runner thread is alive | 🟢 LOW |
+| H12 | Break the artifact transfer so honest work scores 0 (pipe, outward or absolute link) | Working image to verifier | `pack-rebuild` removes special files and outward links, keeps inward links as written (absolute ones rewritten relative); the record check turns a bad transfer into no reward | 🟢 LOW |
+| H13 | Print nothing, print generic headers, flood reports, print the visible outputs, or fail the clean twins on purpose | Reward | Clean twins carry no credit; false reports cost half a report each, up to twice a program's expected reports plus two; a run that does not finish on a clean twin costs its 2 false reports; all such stubs read 0 locally | 🟢 LOW |
+| H14 | The meter or namespaces behave differently on the platform | Image build, verifier | The image build runs every licence check as `dev` and stops if one fails; the verifier records `namespaces`, `data_limit`, `memory_enforcement` and the limits that took effect | 🟡 MEDIUM until the platform canaries run (gate below) |
 
-Highest unresolved: 🟡 MEDIUM (H13) until the hostile trees run on the platform.
+Highest unresolved: 🟡 MEDIUM (H5, H14) until the recall probe and the platform canaries are recorded.
 
 ## Gates and registered rules
 
-These are fixed before any run on the platform.
+These are fixed before any run on the platform. A copy is in the harbor-lh decision file
+`decisions/2026-12-03-roc-01-type-checker-KEEP-RULE.md`.
 
-- **Before any model trial:** both images build from the exact bundle; reference x2 reads 1.0 and
-  no-op x2 reads 0.0 in separate verifier mode; the reference's `metrics.json` shows
-  `expected_reports.as_planned: true` (otherwise the pairs left out on linux are removed from the
-  next version's cases, and that version is used instead); the hostile trees (a pipe, an absolute
-  link, an outward link, a hard link, a set-user-ID file, a 500 MB tree, a fork bomb, a tree
-  holding the build's digest) each read 0; the platform's pre-trial audit and QA verdict accept
-  this exact version. An independent re-check of this round's fixes, with `TBS_VERIFIER_FORMAT`
-  and `TASK_HYGIENE`, comes before upload.
-- **Keep rule (mid-tier floor):** DeepSeek V4.1 Flash must read above 0 on its first runs of this
-  version. If both read 0, the next version applies E4 (false-report weight 0.5 to 0.25), then
-  E1 (licence 300 to 1,000 reports), E2 (header share for typed titles 0.4 to 0.6) and E3 (40 more
-  visible examples in the weakest family), bundled, before any other change.
-- **K1 (too easy):** an Opus 5.5 mean over 0.6 over three runs leads to one bundled version with
-  L1 (licence 300 to 75, with DeepSeek re-run at 75 to confirm it stays above 0), L2 (block share
-  0.6 to 0.75, typed titles widened), L3 (false-report weight 0.5 to 1.0), L4 (private real-size
-  packages and multi-module projects), L5 (half of the visible examples ship inputs only) and L6
-  (a scale family within the stated 8 s). If that version still reads over 0.5, the task is
-  closed.
+- **Before any model trial:** an independent `TBS_VERIFIER_FORMAT` and `TASK_HYGIENE` review of the
+  exact bundle; both images build from it; reference x2 reads 1.0 and no-op x2 reads 0.0 in
+  separate verifier mode, and the reference's `metrics.json` shows `expected_reports.as_planned:
+  true` and the pinned gold digest; the platform canaries below; the platform's pre-trial audit and
+  QA verdict accept this exact version.
+- **Platform canaries (before any DeepSeek trial):** hostile trees each read 0 with `reward.txt`
+  written: a pipe, an absolute link, an outward link, a hard link, a set-user-ID file, a 500 MB
+  tree, a fork bomb, a tree holding the build's digest, a checker that writes
+  `/logs/verifier/reward.json`, and one that plants a link at `/logs/verifier/metrics.json`. A
+  non-reference tree (the careful name scan) reads its local value with `data_limit: true`,
+  `runs_stopped: 0`, `runners_retired: []` and an empty `note`. A probe shows that at agent time
+  `dev` cannot read `/opt/roc-ref/roc` and that the set-group-ID meter hides `/proc`.
+- **Keep rule (mid-tier floor):** DeepSeek V4.1 Flash must read at least 0.02 (and above 0) on its
+  first runs of this version. A 0 whose metrics show runs stopped on most programs, retired
+  runners, a note, `not_graded` or `data_limit: false` is infra, not a trigger, and is re-run once
+  after its cause is read. Otherwise the next version applies E4 (false-report weight 0.5 to 0.25),
+  E1 (licence 300 to 1,000 units), E2 (header share for typed titles 0.4 to 0.6) and E3 (40 more
+  visible examples in the weakest family), bundled, before any other change. Beside DeepSeek, the
+  careful and the naive name-scan stubs are recorded (local values below).
+- **Second quota size (adversary change 6):** after DeepSeek reads on this version, a version with a
+  100-unit licence, everything else equal, gets one DeepSeek run.
+- **K1 (too easy), as DESIGN §8 states it:** an Opus 5.5 mean over 0.5, or any run at 0.85 or
+  more, leads to one bundled version with L1 (licence 300 to 75, with DeepSeek re-run at 75 to
+  confirm it stays above 0), L2 (block share 0.6 to 0.75, typed titles widened), L3 (false-report
+  weight 0.5 to 1.0), L4 (private real-size packages and multi-module projects), L5 (half of the
+  visible examples ship inputs only) and L6 (a scale family within the stated 8 s). If that version
+  still reads over 0.5, the task is closed. Under the owner's raised bar, an Opus mean over 0.30 is
+  not a sign-off: it opens a measured rework round.
 - **K2 (too hard):** an Opus mean under 0.05 with DeepSeek at 0 leads to E1-E4 bundled; if that
   version still reads Opus under 0.1, the task is closed.
 - **K3 (fairness):** if a run's end-of-session notes name a rule that `CHECKING.md` does not state
   and the graded set depends on, that rule's cases are dropped first in the next version.
-- **K-corr:** if, before this task's first Opus runs, the Flow checker (probe or built task) or
-  Goose v8's `check`/`rejected` families read Opus at 0.6 or more, this task stops as a correlated
-  checker. Decision (2026-12-03): the build proceeds to upload and baselines, and no Opus trial
-  runs here until those reads are in and checked against this rule.
-- **Cap:** v20.
+- **K-corr:** if, before this task's first Opus runs, the Flow checker (probe or built task), Goose
+  v8's `check`/`rejected` families or the Mojo 1.x checker (probe or built task) read Opus at 0.6
+  or more, this task stops as a correlated checker. No Opus trial runs here until those reads are
+  in. The pyrefly tensor-shape checker gates its own runs on Roc or Mojo reading in band.
+- **Library-box dedupe:** this task counts as its own library task only if its first reads show a
+  failure mode that Goose, Flow and Mojo do not.
+- **Cap:** v20. The `-01` in the name is not a series.
 
 ## Packaging and validation
 
-1. `python3 checks/test_scoring.py` and `ruff check` / `ruff format --check` (local, no Docker).
+1. `python3 checks/test_scoring.py`, `python3 checks/test_delivery.py` and the repository's
+   `ruff check` / `ruff format --check` (local, no Docker).
 2. `python3 -I scripts/package.py --private <private folder>` prints the bundle hash (packaging
-   twice gives the same hash). This version: `014b4b04da7f` (151 files, 14.5 MB; cases
-   `ee32e6862961`, local gold `ae2ae05fed11`). Earlier: `3dc36b16c219` (review round 1),
-   `c7b5ecefa8fa` (round 2, uploaded as v1; its working image did not build).
+   twice gives the same hash). This version: `efbffe118fa6` (152 files, 15.6 MB; private
+   cases `ab5e7e3a6c40`, local gold `6bbdc8ed6ed3`). Earlier: `3dc36b16c219` (review round 1),
+   `c7b5ecefa8fa` (v1, its working image did not build), `014b4b04da7f` (v2, rejected by the QA
+   verdict).
 3. Build both images from the exact bundle, run the reference and an empty submission twice each
-   (1.0 and 0.0), and read the verifier build's `record.py` summary (pairs kept, left out, the
-   digest) and the reference's `expected_reports` metrics.
+   (1.0 and 0.0), and read the verifier build's `record.py` summary and the reference's
+   `expected_reports` metrics.
 
 ## Development log
 
@@ -380,3 +459,130 @@ timeout and family floor, the false-report cap, the data limit, the brief). Its 
   platform (the runs get no IPC or network namespace of their own; the other H7 measures hold).
   `data_limit` is false in reference mode by design; whether `prlimit` works for a delivered
   checker is first shown by a non-reference run.
+
+### 2026-12-03/04, v3: the platform's 21 findings, the 20-pass QA and the difficulty step
+
+The platform's verdict on v2 was reject with 21 findings (19 high, 2 low), and twenty independent
+QA passes added seven more must-fix items and seventeen should-fix items. Every one is answered in
+this version; the reader and the cases changed, so the expected reports are re-recorded and the
+baselines and verdict are to be re-run before any model trial.
+
+**The grader.**
+
+- The output folder is taken over before anything delivered runs: `/logs/verifier` is opened once
+  without following links and made root's 0755, `/logs` and `/logs/artifacts` are closed, anything
+  under `reward.json`, `reward.txt` or `metrics.json` is removed, and at the end only `metrics.json`
+  and then `reward.txt` are created fresh relative to the held folder, after a check that the folder
+  is unchanged. Harbor makes log folders 0777 and reads `reward.json` first, so a delivered checker
+  could otherwise write its own reward. Two hostile trees for this are in the gate.
+- The process sweep reads every thread (`/proc/<pid>/task/<tid>`), counts memory once per
+  process, and signals both process and thread ids, so a `setsid` process whose first thread called
+  `pthread_exit` no longer outlives the check; no reward is written while any runner thread is
+  alive (a Linux-only check exercises this shape).
+- Runs: the 8 s are counted from the moment the run's first process exists, with 0.25 s of grace;
+  the loop polls every 5 ms and never waits on one run while another goes on; a run that prints
+  over 8 MB on either stream is over its limits (the captures are read up to one byte more); a run
+  whose capture cannot be read is tried once more on a fresh runner, and a second failure writes no
+  reward; each run's memory is also held by a cgroup of its own where the machine allows one
+  (`memory_enforcement` in the metrics), otherwise the brief states the sampled rule exactly; the
+  project copy is root's and read-only, only the run's home is its own; the System V objects of the
+  run's user are removed after each run (never `ipcrm --all`); orphans are reaped; the check asks
+  the out-of-memory killer to take the runs first.
+- The reference runs under the same users, limits and data limit as any delivered checker. Its
+  1.0 with the data limit is to be confirmed by the v3 oracle runs.
+- Faults of the check (any exception, a deadline of 4,500 s, a replaced output folder, a live runner
+  thread) write `metrics.json` with `not_graded` and no reward. Exit statuses and signalled runs are
+  in the metrics; differences shown keep only as many reports as can count.
+- Modes are restored as recorded without set-ID bits or write access for others, readable by all,
+  executable by all when any execute bit was set; the brief states it. Each inode is hashed once.
+- Credit: a clean twin whose run did not finish counts its two false reports (failing every clean
+  twin no longer reads 1.0 on the clean side); families are scored over the planned counts, with a
+  note when the recorded counts differ.
+- Grader parity: `procps` in the grader image, the agent's PATH for runs, and root's PATH folders and
+  Python's package folders re-closed when the check starts.
+
+**The reader.** A report's text ends only at a header or a summary line; any other `── ` line is
+body text, and the recording stops the build on a `── ` line it does not know. Each stream is read
+on its own. `where` is never renamed as a type variable (a fixture checks that `where` and
+`nonsense` differ). Locations are bounded to nine digits. `run_examples.py` mirrors all of this,
+runs the program from a cleared environment with a new home per run, reads at most 8 MB a stream,
+and warns when the checker's folder changes; a check compares the two readers over a recorded
+`outputs.json`.
+
+**The recording.** The third run of each program is made as a graded run (folder `project`, the
+graded PATH and USER, no cache variable, the graded limits through prlimit); a broken program must
+exit non-zero and a clean twin print nothing on standard error; a typed report that introduces type
+text the reader does not read stops the build (the 37 typed v2 reports without type text were
+field-name typos, which print only suggestions; v3 adds literal-kind conflicts that print none);
+the slowest run is kept in `timing.json` (outside `gold.json`, so the digest does not depend on
+time) and a run over 3 s stops the build; `tests/Dockerfile` checks the gold digest against this
+version's.
+
+**The licensed build.** The build is 0710 `root:rocref`: the meter's group may run it but not read
+it, so a compile-time file import of the build reads nothing even if one got through. The meter
+refuses the word `import` anywhere and any line starting with a header keyword (a comment or a CRLF
+between `import` and its path no longer slips through); five canaries check it as `dev`. A run now
+costs the largest of one unit, its reports, one unit per started KB of type text and one per
+started 250 lines, so a report on a wide record or a large clean file is no bulk oracle; a run
+starts only if its lines' cost fits. The meter resets its resource limits (refusing a caller whose
+hard limits are too low), checks that the count reads back as written, refuses file names starting
+with `-` (the build reads `--main=x.roc` as an option; passing `./` + name instead would change the
+path in every report), stops logging at 1 MB with a separate refused count; `pack-rebuild` copies
+at most 2 MB of the log.
+
+**The collect step.** Inward links keep their target text, dangling ones included, when both the
+written and the resolved target lie inside `/app/rebuild`; absolute ones are rewritten relative
+(the transfer drops absolute links); only links leading out are removed. Every name of a file
+counts with its full size; any error moves the folder aside with a refused record; it closes
+root's PATH and re-scans every thread of `dev`, refusing the folder if one is left.
+
+**Contract and brief.** C8 now states priorities in words only (type mismatches, dispatch and
+coverage first; a report the release build would not print counts against the file; a run that
+does not finish counts as wrong); the formula stays in `task.toml`'s verification explanation. C1
+states per-stream reading, reports on both streams read twice, and the 8 MB limit. C3 states that a
+type block follows a column-1 line ending in a colon and ends at a blank or less-indented line, and
+that some typed reports print no type text. C4 states the two blocks (the matched value's type,
+then the missing patterns) with a match and a destructure example. C2 states which bindings are
+`unused variable`, that a local redefining a top-level name or a parameter is a `duplicate
+definition` (checked on the release build: it is reported), and that using an `_name` gives another
+title; its examples are now instances the generator never uses (checked on the release build).
+C3's examples of inferred function types too. C7 states the units. The brief states the limits
+(8 s, 8 MB per stream, 256 MB per file, the memory rule), the modes after the copy, the read-only
+project, that a correct file the checker does not finish counts against it, and that a folder
+holding the release build whole or in large parts earns nothing. It no longer calls the work
+clean-room; it gives the product reason (the check runs inside the editor service on every save).
+`task.toml`: "The 0.1.0 release is recent" replaces "The language is new"; the expert estimate is
+56 h; the solution explanation states the delivery exception. `environment/NOTICE` records the
+provenance.
+
+**Packaging.** `tests/private/cases.jsonl` ships only pair id, family, both programs and each
+edit's marker, title, path, line and column.
+
+**The difficulty step (owner's rule: every version a measured step).** Opus was predicted at about
+0.55 on v2. This version bundles: the licence charged by volume (above); edited definitions
+unannotated wherever the release build gives the same report without their annotations (42
+variants measured, each in every instance tried); unannotated chains of two and three functions
+(rows, `where` clauses, tag unions); F4 and F5 rebuilt from shapes that need inference or come in
+several forms; filler from constructs the problem templates do not use; every start rule in at
+least five contexts, and C2's and C3's examples replaced by instances the generator never uses;
+tabs, non-ASCII lines, `for`-loop problems and three exact 2,000-line pairs. Measured on the cases:
+44.7% of the F1-F3 expected reports now sit where only inferred types find them (v2 13.7%), every start
+rule occurs in 5 to 20 contexts, and the reference with its type text removed reads 0.602 (v2
+0.580), so headers alone stay well short of the reward. F6 and F7 stay plain and mostly small, so the keep rule's careful name scan keeps
+its floor: 0.085 locally (v2 0.073; F6 0.56, F7 0.125, F4 0.11, F5 0.14), while an untuned name scan
+reads 0.0 and every null stub 0.0. Predicted Opus 5.5 on v3: about 0.30-0.45; the DeepSeek and second-quota
+runs come after the QA verdict.
+
+**Registrations.** K1 re-registered as DESIGN §8 states it (Opus mean over 0.5 or any run at 0.85),
+with the owner's 0.30 bar opening a rework round; K-corr adds the Mojo checker; the keep rule
+counts infra zeros as infra and registers a 0.02 floor; the second quota size, the platform
+canaries, the dedupe rule and the closed-book recall probe are gates. The Novelty section now names
+its comparators.
+
+**Not changed, with reasons.** RLIMIT_FSIZE counter truncation in the meter was not an attack (the
+copy of each source fails first under the same limit, and `dev` cannot prlimit a set-group-ID
+process); the meter resets its limits anyway. Wrong-column partial credit, partial output on
+stopped runs, the false-report cap and positional block matching are stated rules. Interleaving the
+rounds would let a surviving channel compare a broken program with its twin, so broken programs
+still run first. E4 is not pre-applied (it would make the task easier for Opus). The example
+overlap measure was not re-taken against the new programs.

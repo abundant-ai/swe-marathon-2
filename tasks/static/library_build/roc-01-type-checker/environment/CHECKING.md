@@ -130,10 +130,14 @@ of the defined name.
 
 **name not in scope** - a name used where nothing of that name is defined: at the name.
 
-**unused variable** - a function parameter or a local constant that is never used: at its name.
+**unused variable** - a name that is bound and never used: a function parameter, a local constant,
+or a name bound by a pattern (in a `match` branch, a destructuring `=` or a `for` loop): at its
+name. A name that starts with `_` is never reported as unused; using such a name gives a report of
+another title (`underscore variable used`), which no file the editor checks produces.
 
-**duplicate definition** - a name defined a second time in the same scope (top level or inside a
-block): at the second definition's name.
+**duplicate definition** - a name defined again where an earlier definition of it is in scope: a
+second top-level definition, or a definition inside a block of a name already defined at top
+level, as a parameter or earlier in the block: at the second definition's name.
 
 **does not exist** - a qualified name (`Module.name`) whose module or type has no such item: at
 the first character of the qualified name.
@@ -146,7 +150,8 @@ neither a space nor a tab before it), with at most one blank line between them; 
 lines indented by four or more spaces that follows, and it ends at its first blank line or at a
 line indented by fewer than four spaces. A block whose first line starts with `- ` is a list of
 suggestions, not type text. Some reports of these titles print no type text at all (a field
-name that is not in the record prints only suggestions); their type text is empty. For example, in
+name that is not in the record prints only suggestions, and two literals of different kinds that
+nothing else gives a type print none); their type text is empty. For example, in
 
     It has the type:
 
@@ -183,8 +188,8 @@ Everything else does. Types print as follows:
   e.concat : e, d -> c]`. A long clause is printed over several lines (`where [`, one requirement
   per line, `]`); the line breaks do not matter.
 - An unannotated function prints as its inferred type, with the `where` clause its body implies:
-  `|a, b| a + b` is `a, a -> a where [a.plus : a, a -> a]`, and `|p| p.total.to_str()` is
-  `{ total: a, .. } -> b where [a.to_str : a -> b]`.
+  `|a, b| a.concat(b)` is `a, b -> c where [a.concat : a, b -> c]`, and `|p| p.count.is_empty()`
+  is `{ count: a, .. } -> b where [a.is_empty : a -> b]`.
 - A type the inference could not finish (its own part) prints as `_` followed by a name, such as
   `_ret` or `_arg`; it is a type variable like any other. A bare `_` is never a type variable: it
   stands for "anything" in a missing pattern (C4).
