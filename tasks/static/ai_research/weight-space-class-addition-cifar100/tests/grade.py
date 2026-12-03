@@ -29,8 +29,8 @@ SPEC = Path("/verifier/spec.json")
 PRIVATE = Path("/verifier/private")
 LOGS = Path("/logs/verifier")
 TEST_SHA256 = "074df9cb9987e42ab27f10efbcaff22a3ac824894952dab171aa59810b37aef9"
-BASELINE = 0.0
-TOP = 1.0
+BASELINE = 0.26
+TOP = 0.79
 BATCH = 500
 
 

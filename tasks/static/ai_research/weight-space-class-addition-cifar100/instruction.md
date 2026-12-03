@@ -78,11 +78,11 @@ still count. Write valid files early and improve them.
 A separate verifier scores `model_k` on the CIFAR-100 test images of the classes seen through increment k
 (100 per class), in float64 on a CPU. The prediction is the argmax over the logits of those classes only, so
 the rows of classes that have not arrived are ignored. The metric is the mean of the ten accuracies. It is
-normalised between @BASE@ (scores 0), which is what you get by simply training on each increment's images in
-turn, and @TOP@ (scores 1), the same mean for this network trained at every increment on the images of all
+normalised between 0.26 (scores 0), which is what you get by simply training on each increment's images in
+turn, and 0.79 (scores 1), the same mean for this network trained at every increment on the images of all
 classes seen so far, which the first rule forbids:
 
-    reward = clip((metric - @BASE@) / (@TOP@ - @BASE@), 0, 1)
+    reward = clip((metric - 0.26) / (0.79 - 0.26), 0, 1)
 
 Each accuracy counts every seen class equally, so a file that knows only the ten newest classes gets at most
 10 / (classes seen). The metric is rounded to 9 decimals before normalising, and the reward to 9 decimals.

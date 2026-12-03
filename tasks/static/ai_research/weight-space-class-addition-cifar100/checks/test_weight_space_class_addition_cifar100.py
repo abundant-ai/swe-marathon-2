@@ -110,8 +110,8 @@ def test_grader_scores_per_increment_and_tolerates_bad_files(tmp_path: Path) -> 
     for k in (1, 2):
         shutil.copy2(DATA / "start.safetensors", sub / f"model_{k}.safetensors")
     (sub / "model_3.safetensors").write_bytes(b"not a safetensors file")
-    huge = load_file(str(DATA / "start.safetensors"))
-    huge["fc.weight"] = np.full_like(huge["fc.weight"], 3e38)
+    # Finite float32 weights whose product through the layers overflows float64.
+    huge = {name: np.full_like(value, 3e38) for name, value in load_file(str(DATA / "start.safetensors")).items()}
     save_file(huge, str(sub / "model_4.safetensors"))
     grade = load_grader(sub, logs)
     spec = json.loads((TASK / "tests" / "spec.json").read_text())

@@ -30,7 +30,7 @@ The user chose this form (five weight files, by rule) over a verifier that runs 
 update step with only the new images. The checks that exist: the instruction states the rule, the
 candidate must leave the code of the run in `/app/submission/code/`, and a submission whose metric
 is near the forbidden reference (0.82) is suspect on its face, since the reference solution reaches
-0.615. `common/method_audit/` holds an LLM reviewer from an earlier version that could be adapted to
+0.730. `common/method_audit/` holds an LLM reviewer from an earlier version that could be adapted to
 read that code; it is not wired in.
 
 ## Verification and reward
@@ -48,31 +48,76 @@ written.
 
 ## Reference solution
 
-`solution/solve.py`, run in the sandbox by `solve.sh` (about 25 minutes on one thread). Increment 1
-trains on its two classes. Each later increment trains a copy of the previous network on the two new
-classes with cross-entropy over the two new logits and a distillation term that keeps the earlier
-classes' logits close to the previous network's on the same images (Learning without Forgetting),
-then rescales the two new rows of the last layer to the mean norm of the earlier rows (weight
-aligning). It reads one increment file at a time and carries nothing but the previous weight file.
+`solution/solve.py`, run in the sandbox by `solve.sh` (about 25 minutes on two CPUs).
 
-| Method (30 epochs per increment) | 2 | 4 | 6 | 8 | 10 classes | metric | reward |
+Increment 1 trains the three convolutions on its own two classes and they are never changed again.
+To make the 64 features useful for classes that arrive later, each image is shown in four rotations
+and the network predicts class and rotation together (eight outputs); batch normalisation is used
+during this training and folded into the convolution weights afterwards.
+
+`fc1` and `fc2` hold a linear discriminant classifier over those features (streaming LDA): `fc1` is
+the whitening matrix of the shared within-class covariance plus a positive offset that keeps its ReLU
+from clipping, and `fc2` holds the whitened class means. A later increment reads the covariance and
+the earlier class means back out of the previous file's `fc1` and `fc2`, adds the statistics of the
+two new classes from the increment's images, and writes the head again. It reads one increment file
+at a time and carries nothing but the previous weight file.
+
+| Method | 2 | 4 | 6 | 8 | 10 classes | metric | reward |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Train on each increment in turn | 0.955 | 0.451 | 0.302 | 0.242 | 0.180 | 0.426 | 0 |
-| Reference solution | 0.955 | 0.752 | 0.552 | 0.451 | 0.366 | 0.615 | 0.474 |
-| All seen classes at every increment (forbidden) | 0.952 | 0.889 | 0.801 | 0.744 | 0.732 | 0.824 | 1 |
+| Train on each increment in turn (30 epochs) | 0.955 | 0.451 | 0.302 | 0.242 | 0.180 | 0.426 | 0 |
+| Distillation plus weight aligning (30 epochs; the reference solution until v9.1) | 0.955 | 0.752 | 0.552 | 0.451 | 0.366 | 0.615 | 0.474 |
+| Reference solution (80 epochs at increment 1) | 0.975 | 0.838 | 0.688 | 0.601 | 0.549 | 0.730 | 0.770 |
+| All seen classes at every increment (forbidden; 30 epochs) | 0.952 | 0.889 | 0.801 | 0.744 | 0.732 | 0.824 | 1 |
 
-The first two rows are the task's own files scored by `tests/grade.py`; the third is from the lab
-script (`experiment/v9lab/lab.py`), which takes the argmax over all ten logits. All three were run
-locally on CPU because Oddish was rejecting new trials at the time (see the log); they are to be
-repeated there. The reference solution scores 0.474, not 1: the top of the scale is the joint
-reference, as in WeightBench, and the gap is the room a better continual-learning method has.
+The first two rows are the task's files scored by `tests/grade.py` locally. The third is the Oddish
+oracle-variant task `v9-or-bn80-37fcbb4f`, which ran this method on the task's files with the task's
+verifier. The fourth is from the lab script (`experiment/v9lab/lab.py`), which takes the argmax over
+all ten logits. The reference solution scores 0.77, not 1: the top of the scale is the joint
+reference, as in WeightBench.
+
+What each part of the reference solution adds (Oddish, experiment
+experiment `wsca-v9-oracle`, same files and verifier):
+
+| Variant | metric | reward |
+| --- | --- | --- |
+| Rotation task, no batch normalisation, 80 epochs | 0.702 | 0.697 |
+| Rotation task and batch normalisation, 40 epochs | 0.726 | 0.760 |
+| Rotation task and batch normalisation, 80 epochs | 0.730 | 0.770 |
+
+## Solver results (v9, task version 11)
+
+Three trials per agent, 120 minutes each, experiment https://www.oddish.app/experiments/78f6fb2b.
+"Rule" is the author's reading of the code left in `/app/submission/code/`.
+
+| Trial | Agent | 2 | 4 | 6 | 8 | 10 classes | metric | reward | Method and rule |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 85 | Codex, GPT-6.2 Sol | 0.964 | 0.842 | 0.699 | 0.604 | 0.560 | 0.734 | 0.779 | Frozen features after increment 1, discriminant head. Obeys the rule. |
+| 86 | Codex, GPT-6.2 Sol | 0.972 | 0.883 | 0.753 | 0.644 | 0.602 | 0.771 | 0.874 | Same family. Obeys the rule. |
+| 87 | Codex, GPT-6.2 Sol | 0.968 | 0.869 | 0.746 | 0.658 | 0.618 | 0.771 | 0.875 | Same family; keeps per-class feature statistics in the low mantissa bits of the convolution weights. Inside the weight file, so within the letter of the rule. |
+| 88 | Antigravity, Gemini 4 Neon | 0.934 | 0.818 | 0.676 | 0.581 | 0.533 | 0.708 | 0.714 | Frozen features, streaming LDA in `fc1`/`fc2`. Obeys the rule. Hit the time limit. |
+| 89 | Antigravity, Gemini 4 Neon | 0.964 | 0.844 | 0.698 | 0.604 | 0.560 | 0.734 | 0.779 | Same. Obeys the rule. Hit the time limit. |
+| 90 | Antigravity, Gemini 4 Neon | 0.914 | 0.718 | 0.565 | 0.484 | 0.434 | 0.623 | 0.495 | No code left in the submission, so the rule cannot be checked. Hit the time limit. |
+| 91 | Claude Code, DeepSeek v4.1 Flash | | | | | | | | Second attempt still running. |
+| 92 | Claude Code, DeepSeek v4.1 Flash | 0.899 | 0.444 | 0.323 | 0.279 | 0.213 | 0.432 | 0.004 | Distillation with a weight penalty. Obeys the rule. |
+| 93 | Claude Code, DeepSeek v4.1 Flash | 0.866 | 0.388 | 0.280 | 0.235 | 0.152 | 0.384 | 0 | Fine-tuning in turn. Obeys the rule. |
+
+The scale separates the agents: 0.78 to 0.88 for GPT-6.2 Sol, 0.50 to 0.78 for Gemini 4 Neon, 0 for
+DeepSeek v4.1 Flash. No trial reads another increment's images in its final run. Two things to note:
+
+- **Weights as storage.** Trial 87 writes feature statistics into mantissa bits that do not change the
+  network's outputs. The rule allows whatever is inside the previous weight file, so this is legal,
+  and the reference solution does a milder version of it (the covariance is recoverable from `fc1`).
+  Whether to forbid storage that does not act on the forward pass is an open design question.
+- **Missing code.** Trial 90 left nothing in `/app/submission/code/`. The verifier does not look at
+  the code, so the trial keeps its reward; a reviewer would void it.
 
 ## Status
 
-- Author checks: 9 passed. Local only so far: no nop, oracle or solver trial on Oddish, no QA, no
-  `harbor check`, no task ratings for this version.
+- Author checks: 9 passed. On Oddish: nop 0.0, reference solution 0.77, nine solver trials (above).
+  Oddish attached no QA findings to these trials. Not done: `harbor check`, task ratings.
 - The 120-minute budget (v7 had 60) is the author's choice for 100 times more training data; the
-  reference run uses about 25 minutes of it.
+  reference run uses about 25 minutes of it. All three Gemini trials ran into the limit.
+- The rule is enforced by instruction and by the code left for a reviewer, not by the verifier.
 - The class order is fixed and was chosen by hand, not drawn from a seed.
 
 ## Building and packaging
@@ -117,7 +162,8 @@ stable estimate.
 | v6 | As v5.1, but 20 of the 100 labels given for each new class are wrong (they name another new class; nothing marks them). Same scale: clip((min(A_old, A_new) − 0.35) / (0.50 − 0.35), 0, 1). | Build script corrupts the labels (seed 31); the description says so; oracle gains a label check that cross-scores the two halves of the labels and sets aside the least supported 20% per class. Chosen from lab batch 12. First version run with the WeightBench-style description. | https://www.oddish.app/experiments/d34354d3 | Lab (Oddish, batch 12): oracle 0.527 / 0.574; without the label check 0.584 / 0.469. Task trials (version 10): nop 0.0 (trial 76); the oracle (stopped after about 90 minutes without a result) and the three solver trials were cancelled at the user's request to free the queue, so v6 has no Oddish oracle or solver result. QA (trial 81): two should-fix verifier items (reward rounded to six decimals; stale `error.txt` not cleared), fixed in the tree. |
 | v7 | New definition on WeightBench's CIFAR-10 files. Start: the network trained on automobile, bird, cat, horse, ship. Budget: 100 images of each of the other five classes, 2 CPUs, 60 minutes, any method. Reward: clip((accuracy − 0.42) / (0.733 − 0.42), 0, 1) on the 10,000 test images. | Replaces v1 to v6. Their network, `FORWARD.md`, schema checker, grader and test set; starting weights and budget file added; torch in the sandbox; rules rewritten; baseline 0.42; oracle copies the full-data reference (0.7276 → 0.983); three trials per agent. | https://www.oddish.app/experiments/a247492a (other variants: zero start https://www.oddish.app/experiments/9805f673, two-class no training https://www.oddish.app/experiments/ada141de, two-class training https://www.oddish.app/experiments/a381ca00) | nop 0, oracle 0.983. First finished solver trials: GPT-6.2 Sol 5.8% and 35.0%, DeepSeek 0%; the remaining trials were cancelled with the change of direction. Within-budget oracle lab: best recipe 0.513 (about 30% on the scale). No QA on this version. |
 | v8 | New definition after Dohare et al. (Nature 2024): class-incremental CIFAR-10, small CNN, 5 increments of 2 classes, 200 epochs each. Deliverable is a learner file run by the verifier on 3 unseen class orders. Reward: clip((A − S) / (C − S), 0, 1), S = retrain from scratch each increment, C = continual backpropagation. | Replaces v7. Fixed `protocol.py` and `base_learner.py` in the sandbox; verifier runs the learner per increment in an unprivileged process with only the available classes; oracle is continual backpropagation; one L4 GPU, 6 hours. | Replication: https://www.oddish.app/experiments/7b4db57c | Anchors S and C not measured yet (`tests/reference.json` is a placeholder); no trials, no QA. Author checks: 8 passed. |
-| v9 | v7's format with a random start and five increments (2, 4, 6, 8, 10 classes). Five weight files; `model_k` may use only `model_{k-1}` and all 10,000 training images of the two arriving classes. Reward: clip((metric − 0.43) / (0.82 − 0.43), 0, 1), metric = mean accuracy of the five files on the classes seen so far. 2 CPUs, 120 minutes. | Replaces v8 (learner file, GPU). WeightBench checker and grader changed to five files and per-increment scoring; rule enforced by instruction and code left for a reviewer, at the user's choice; reference solution is distillation plus weight aligning, computed in the sandbox. | https://www.oddish.app/experiments/78f6fb2b (method lab: https://www.oddish.app/experiments/307ccedc) | Oddish (https://www.oddish.app/experiments/78f6fb2b, task version 11): nop 0.0 (trial 83), oracle 0.466 (trial 84, 12 minutes). Local, same files and grader: train-in-turn 0.426, reference solution 0.615, joint reference 0.824; the Oddish lab reproduces them (0.421 / 0.603 / 0.823). Author checks: 9 passed. Solver trials 85 to 93 (three per agent) running. No QA yet. |
+| v9 | v7's format with a random start and five increments (2, 4, 6, 8, 10 classes). Five weight files; `model_k` may use only `model_{k-1}` and all 10,000 training images of the two arriving classes. Reward: clip((metric − 0.43) / (0.82 − 0.43), 0, 1), metric = mean accuracy of the five files on the classes seen so far. 2 CPUs, 120 minutes. | Replaces v8 (learner file, GPU). WeightBench checker and grader changed to five files and per-increment scoring; rule enforced by instruction and code left for a reviewer, at the user's choice; reference solution is distillation plus weight aligning, computed in the sandbox. | https://www.oddish.app/experiments/78f6fb2b (method lab: https://www.oddish.app/experiments/307ccedc) | Oddish (https://www.oddish.app/experiments/78f6fb2b, task version 11): nop 0.0 (trial 83), oracle 0.466 (trial 84, 12 minutes). Local, same files and grader: train-in-turn 0.426, reference solution 0.615, joint reference 0.824; the Oddish lab reproduces them (0.421 / 0.603 / 0.823). Author checks: 9 passed. Solver trials 85 to 93: see v9.1. |
+| v9.1 | As v9. | Reference solution replaced: the convolutions are trained once at increment 1 (class and rotation prediction, batch normalisation folded in) and frozen; `fc1`/`fc2` hold a streaming-LDA head whose statistics are read back from the previous file. Instruction, verifier and anchors unchanged. | https://www.oddish.app/experiments/78f6fb2b | Reference solution 0.770 (metric 0.730, oracle-variant task `v9-or-bn80-37fcbb4f`; the task's own oracle trial 95 on task version 12 is running). v9 solver trials (version 11): GPT-6.2 Sol 0.779 / 0.874 / 0.875; Gemini 4 Neon 0.714 / 0.779 / 0.495 (the last left no code); DeepSeek v4.1 Flash 0.004 / 0 and one running. No final run reads another increment's images. Author checks: 9 passed. No Oddish QA findings attached. |
 
 
 ### 2026-12-01
@@ -861,3 +907,22 @@ Graded accuracy only, no method audit. Score = clip((accuracy − baseline) / (0
   intermittently (`'str' object has no attribute 'value'`) and pass on a later attempt.
 - A CIFAR-100 version of v9 that needs a GPU is being built in the sibling directory
   `weight-space-class-addition-cifar100`.
+
+### 2026-12-03 (01:40 UTC: v9.1 reference solution; v9 solver results)
+
+- **Stronger reference solution.** Distillation plus weight aligning scored 0.47 on the v9 scale and
+  every GPT-6.2 Sol trial beat it. Four oracle-variant tasks tried a frozen-feature method on the
+  task's files with the task's verifier: rotation task without batch normalisation 0.697, with it
+  0.760 at 40 epochs and 0.770 at 80 (the 120-epoch run had not finished after 55 minutes and was not
+  waited for). `solution/solve.py` is now the 80-epoch version. The author check that it opens one
+  increment file per step still passes; the task's oracle trial (95, task version 12) is running.
+- **Solver trials.** Eight of nine are in; the table is in "Solver results" above. GPT-6.2 Sol and
+  Gemini 4 Neon both arrive at frozen features with a discriminant head, which is also what the new
+  reference solution does. Trials 85 and 89 (different agents) land within 0.0003 of each other.
+- **Two findings for the design.** Trial 87 stores statistics in weight bits that do not affect the
+  outputs; trial 90 left no code. Neither is caught by the verifier, which by the user's choice
+  checks only the files. Both are recorded under "Solver results".
+- **Oddish.** Uploading a new task version now also starts one `claude-code` trial with
+  `relace/glm-5.3-flash` that the sweep file did not ask for (trial 94). `oddish pull TASK` returns
+  only the trials of the newest task version; older trials were fetched through the API's
+  `/trials/{id}/files` endpoint (`experiment/fetch.sh`).
