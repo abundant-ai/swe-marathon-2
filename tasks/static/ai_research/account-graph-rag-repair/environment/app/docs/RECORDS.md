@@ -4,6 +4,10 @@ This is the customer-success team's record-keeping guide. It says what our sourc
 how the records relate, and which facts the account graph must take from them. Where this guide
 and the records seem to disagree, the guide is right about what the records mean.
 
+The data team has ruled on the cases where records can be read more than one way. Their past
+rulings are in `RULINGS.md`; new cases are decided the way those were. Where this guide says a
+question is settled by the rulings, the rulings are the requirement.
+
 Dates are `YYYY-MM-DD` and times UTC unless a source says otherwise. "On a day" means at any time
 of that day; a period from one day to another includes both days.
 
@@ -35,73 +39,69 @@ chat/<thread_id>.txt
 Every record has an id (the first column, the file name without its extension, or the ticket id).
 Ids are never reused for a different record.
 
+Most CRM records are prospects: companies sales has been in touch with that hold no contract yet.
+They are customers like any other as far as these records are concerned, and the CRM team's
+nightly clean-up merges thousands of their duplicate records.
+
 ## 2. Customers
 
 ### 2.1 CRM records
 
-Sales staff create CRM records by hand, so one customer often has several: typed again by another
+Sales staff create CRM records by hand, so one company often has several: typed again by another
 office, created for a trading name, or never cleaned up after a rename. A record carries:
 
-- `name`: as typed. Case, punctuation, `&` versus `and`, and the legal form (`Ltd`, `Limited`,
-  `plc`, `LLP`, `Inc`, `LLC`, `GmbH`) vary between records of the same company.
+- `name`: as typed. Case, punctuation, `&` versus `and`, and a legal form at the end (`Ltd`,
+  `Limited`, `plc`, `LLP`, `Inc`, `LLC`, `GmbH`) vary between records of the same company. Two
+  names are the same name when they are equal after case-folding, writing `&` as `and`, turning
+  every run of characters that are not letters or digits into one space, and dropping one legal
+  form from the end; a name that is only a legal form keeps it.
 - `reg_no`: the company registration number, when the clerk had it. It is written in several ways:
-  with spaces or hyphens, in lower case, or, for all-digit numbers, with leading zeros lost (a
-  spreadsheet ate them; registration numbers that are all digits have eight). `08 412 337`,
+  with spaces, hyphens or full stops, in lower case, or, for all-digit numbers, with leading zeros
+  lost (a spreadsheet ate them; registration numbers that are all digits have eight). `08 412 337`,
   `8412337` and `0841-2337` are one number; so are `sc 104552` and `SC104552`.
-- `website`: with or without the scheme, `www.`, a path or a trailing slash. The customer's web
-  domain is what is left: `https://www.haldenfreight.co.uk/contact` is `haldenfreight.co.uk`.
+- `website`: typed any way a browser accepts: with or without a scheme, `www.`, a port, a path, a
+  query, a `#` fragment, a trailing dot or a slash, in any case. The company's web site is the host
+  name that is left: `HTTP://WWW.Haldenfreight.co.uk:8080/contact#map` and `haldenfreight.co.uk.`
+  are both `haldenfreight.co.uk`.
 - `postcode`: with or without the space, in any case.
 - `created`: the day the record was created.
 
 ### 2.2 Which records are one customer
 
-Records are compared on the normalised forms above. Names compare equal when they are equal after
-case-folding, writing `&` as `and`, turning every run of other characters that are not letters or
-digits into one space, and dropping one legal form from the end. A record without a postcode
-matches no record on name and postcode.
+What the records tell us about who is who:
 
-The customers are worked out from the CRM records on file in four steps. Each step starts from
-the customers the steps before it made, and a *numbered customer* is one with at least one record
-that carries a registration number.
+- A registration number belongs to one company. Records carrying the same number are one
+  customer. Records carrying different numbers are different customers however alike they look,
+  unless the CRM team has merged them (2.4). A customer with a record that carries a number is a
+  *numbered* customer.
+- A web site belongs to the company whose numbered records use it, except that companies of one
+  group sometimes share a site: a site that two or more numbered customers use places nobody, and
+  a customer whose sites point at two or more numbered customers joins none of them. Records
+  without a number that share a site no numbered customer uses are one customer.
+- A name together with a postcode places a record without a number with the customer of another
+  record that has the same name at the same postcode. A postcode alone, or a name alone, never
+  makes two records one customer: business parks hold many companies, and unrelated companies
+  share names. When what links customers by name and postcode reaches two or more numbered
+  customers, it joins nothing.
+- Contacts, contracts, tickets and the rest never decide who is the same customer; they only point
+  at CRM records.
 
-1. **Merges.** Records the CRM has merged stay one customer (2.4).
-2. **Registration numbers.** Records with the same registration number are one customer. Records
-   with different numbers are different customers, however alike they look, unless step 1 joined
-   them; no later step joins two numbered customers.
-3. **Web domains**, decided on the customers as steps 1 and 2 left them. A customer without a
-   number joins the numbered customer whose records use one of its records' web domains, when that
-   points at exactly one numbered customer. Group companies sometimes share a domain: a domain
-   used by two or more numbered customers points at none of them, and a customer whose domains
-   point at two or more numbered customers joins none. Customers without a number that this leaves
-   without one, and whose records share a domain that no numbered customer uses, are one customer.
-4. **Name and postcode**, decided on the customers as step 3 left them. Link each customer that
-   is still without a number to every other customer that has a record with the same name and the
-   same postcode as one of its records (two numbered customers are never linked to each other).
-   Customers linked to one another, directly or through others, form a group. A group with at most
-   one numbered customer is one customer. A group with two or more numbered customers changes
-   nothing: each of its customers stays as step 3 left it. A postcode alone, or a name alone, never
-   makes two records one customer: business parks hold many companies, and unrelated companies
-   share names.
-
-Contacts, contracts, tickets and the rest never decide who is the same customer; they only point
-at CRM records.
+How these facts combine is settled by the rulings: which of them counts before which, what a merge
+holds together, and what happens when a record reaches a customer only through other records.
 
 ### 2.3 The customer's key
 
-A customer's key is the `crm_id` of its oldest record still on file: the earliest `created`, and
-among records created the same day, the smallest `crm_id`. Keys change when records are merged
-away, deleted or added; the key is always the one in force when the question is asked.
+A customer is reported by its key: the `crm_id` of its oldest record still on file (by `created`;
+the rulings settle ties). Keys change when records are merged away, deleted or added; the key is
+always the one in force when the question is asked.
 
-### 2.4 Merges and deletions in the CRM
+### 2.4 Merges, unmerges and deletions in the CRM
 
-The change feed (section 8) can merge one CRM record (the merged-away record) into another. A
-merge is final. Take the two records' customers as section 2.2 makes them at that moment, with
-every change before the merge in the feed applied: from then on, every record of either customer
-except the merged-away one stays one customer with the others (step 1), whatever later changes do
-to their fields or to other records, and records that later join any of them join all of them.
-Merging two records of the same customer holds that customer's records together in the same way.
-A record of a merge that is deleted leaves it; if it is put back later, it is the same record and
-rejoins it.
+The change feed (section 8) can merge one CRM record (the merged-away record) into another. A merge
+is final: the two customers the records belonged to at that moment, with every change before it in
+the feed applied, are one customer from then on, whatever later changes do to their fields or to
+other records. The rulings show what that means when records of a merge are later deleted or put
+back.
 
 The merged-away record is gone, but its id still stands for the record it was merged into (and,
 if that record is merged in turn, for the one it went into) wherever it appears: in requests, and
@@ -109,9 +109,17 @@ in contacts, contracts and other records that point at it. Its name likewise kee
 customer of the record it was merged into. Once that record is deleted, the merged-away id and
 name name nothing.
 
+The CRM team can undo a merge (`unmerge`): the merged-away record is back on file with the fields
+it had when it was merged, its id names it again, and that merge no longer holds anything
+together. Everything else that happened since stands.
+
 A deleted CRM record is simply gone: its id names nothing, its name no longer names anyone, and
 records that point at it (contacts, contracts, name history, trading names) belong to no customer
 until a later change points them elsewhere.
+
+Billing and the privacy desk address a customer by its key, as the key stood when they sent the
+change: a change addressed to a key acts on the customer whose key that id is at that point of the
+feed, and does nothing when that id is not then any customer's key.
 
 ### 2.5 Names that name a customer
 
@@ -124,8 +132,8 @@ a customer:
 - a trading name in `crm/trading_names.csv`, from its `since` day;
 - a codename in force that day (section 7).
 
-Names are compared as in 2.2. A name that names two or more customers on a day names none of
-them that day, and neither does a name that names no customer.
+Names are compared as in 2.1. A name that names two or more customers on a day names none of them
+that day, and neither does a name that names no customer.
 
 ## 3. Contracts
 
@@ -136,9 +144,9 @@ the customer of its `crm_id`.
 
 `contracts/amendments.csv` changes terms from an `effective` day. `change` is one of `tier`,
 `end`, `fee` (the new value), `add_service` or `remove_service` (a service id). The terms in force
-on a day are the original terms with every amendment effective on or before that day applied in
-order of `effective`, then `amendment_no`. A contract is active on a day when that day falls
-between its `start` and the `end` in force on that day.
+on a day are the original terms changed by every amendment effective on or before that day (the
+rulings settle amendments that take effect together). A contract is active on a day when that day
+falls between its `start` and the `end` in force on that day.
 
 `contracts/summaries/` holds the prose summary sent to the customer when the contract was signed.
 It describes the original terms only.
@@ -150,8 +158,8 @@ the team that owned it from the catalogue's `since` day; before that day nobody 
 Ownership has moved since: each memo in `org/memos/` either moves one service to another team or
 renames a team. A memo's `Effective:` line says from which day it applies; its `Date:` line says
 when it was written, and it names teams as they were called on that date. A service's owner on a
-day is set by the latest change effective on or before that day (the catalogue, then memos by
-`Effective`, then by memo id). Renames change only a team's name, never its id.
+day is set by the latest memo in effect by then, or the catalogue before any (the rulings settle
+memos that take effect together). Renames change only a team's name, never its id.
 
 A memo's body says what it does in one of these wordings (`<team>` is a team's name as it was on
 the memo's `Date:`, `<new name>` the name a renamed team takes, dates written as `3 March 2025`):
@@ -169,10 +177,10 @@ A move's previous team is written `previous` when the service had no owner befor
 ## 5. The on-call rota
 
 `org/rota.csv` assigns an engineer to each team for a period from `start` (included) to `end`
-(excluded). Weekly rows run Monday 09:00 to Monday 09:00; shorter rows inside a week are swaps.
-Where rows of one team overlap, the row that starts later applies (between two rows that start
-together, the larger `rota_id`). The engineer on call for a service at a time is the one the rota
-assigns, at that time, to the team that owns the service on that day.
+(excluded). Weekly rows run Monday 09:00 to Monday 09:00; shorter rows inside a week are swaps,
+and a swap overrides the week it falls in (the rulings settle rows that overlap otherwise). The
+engineer on call for a service at a time is the one the rota assigns, at that time, to the team
+that owns the service on that day.
 
 ## 6. Tickets
 
@@ -190,15 +198,11 @@ Tracewell (newer):
  "reporter": {"email"}, "component": the service's catalogue name, "state"}
 ```
 
-A ticket belongs to:
-
-1. the customer of the contact whose `email` equals the requester's (ignoring case), when that
-   contact belongs to a customer (if several contacts have that address, the one with the smallest
-   `contact_id` among those that belong to a customer);
-2. otherwise, the customer whose web domain is the requester's email domain, when exactly one
-   customer uses that domain;
-3. otherwise, the customer its typed name names on the day it was opened (2.5);
-4. otherwise, nobody.
+A ticket belongs to the customer of the contact who raised it (the contact whose `email` is the
+requester's, ignoring case, when that contact belongs to a customer; the rulings settle an address
+that several contacts share). Failing that, it belongs to the customer whose web site is the
+requester's e-mail domain, when exactly one customer uses that site; failing that, to the customer
+its typed name names on the day it was opened (2.5); failing that, to nobody.
 
 ## 7. Incidents and the escalations chat
 
@@ -209,13 +213,16 @@ or `none known`). The incident affected each customer that one of those names na
 started (2.5).
 
 Codenames come from the chat bot. In `chat/`, each line is `[YYYY-MM-DD HH:MM] user: text`. When
-someone assigns a codename, `codebot` posts `<Codename> now refers to <name>`; the codename then
-names the customer that `<name>` names on the day of that line (2.5, without counting codenames),
-from that line on, until the bot posts `<Codename> is retired` or assigns it again. If `<name>`
-names no single customer on that day, the codename names nobody until it is assigned again. A
-codename's state on a day is its state at the end of that day, taking the bot's lines from every
-thread in time order (lines with the same time in order of thread id, then of their place in the
-thread).
+someone assigns a codename, `codebot` posts `<Codename> now refers to <name>`; the bot posts
+`<Codename> is retired` when it is retired. A codename is given to a customer, not to a name: it
+belongs to the customer that `<name>` named on the day of that line (2.5, without counting
+codenames) among the records on file when the line reached us (in the export, or at its place in
+a change feed), and it stays with that customer, the one holding the record that was that
+customer's key then, from that line on until the bot retires it or assigns it again, whatever later
+happens to the name. If `<name>` named no single customer then, the codename names nobody until it
+is assigned again; if the record it stays with is deleted, it names nobody. A codename's state on a
+day is its state at the end of that day, taking the bot's lines from every thread in time order
+(lines with the same time in order of thread id, then of their place in the thread).
 
 ## 8. The change feed
 
@@ -225,11 +232,20 @@ in the order they happened (`seq`):
 - `{"op": "put", "source": "<csv file or ticket file>", "record": {...}}` adds a record or replaces
   the record with the same id, with every field given.
 - `{"op": "put", "source": "<directory>", "id": ..., "text": ...}` does the same for a text record
-  (`org/memos`, `incidents`, `chat`, `contracts/summaries`).
+  (`org/memos`, `incidents`, `chat`, `contracts/summaries`). A chat thread that is put reaches us
+  then, with all its lines.
 - `{"op": "delete", "source": ..., "id": ...}` removes a record. Nothing else is removed with it:
   when a contract goes, its amendments and summary are deleted by their own lines.
 - `{"op": "merge", "source": "crm/accounts.csv", "winner": crm_id, "loser": crm_id}` merges the
   loser into the winner (2.4).
+- `{"op": "unmerge", "source": "crm/accounts.csv", "loser": crm_id}` undoes the merge that took
+  that record away (2.4).
+- `{"op": "move_contracts", "source": "contracts/contracts.csv", "customer": key, "to": crm_id}`:
+  billing moves every contract that then belongs to the customer with that key onto the CRM record
+  `to` (each such contract's `crm_id` becomes `to`; 2.4 says which customer a key names).
+- `{"op": "erase", "source": "crm/accounts.csv", "customer": key}`: the privacy desk erases the
+  customer with that key: every CRM record of that customer at that point is deleted. Nothing else
+  is removed with them.
 
 A record deleted one night can be put back on a later night; it is then on file again from that
 night. The export itself is not available when a change feed is applied.

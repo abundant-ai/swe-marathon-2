@@ -29,9 +29,10 @@ EXECUTABLE = {
 }
 NEEDED = (
     "environment/data/current/snapshot/crm/accounts.csv",
+    "environment/app/docs/RULINGS.md",
     "tests/private/anchors.json",
     "tests/private/key/gold.jsonl",
-    "tests/private/served/night-3/changes.jsonl",
+    "tests/private/served/night-5/changes.jsonl",
 )
 
 

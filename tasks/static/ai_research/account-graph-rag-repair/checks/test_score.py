@@ -142,8 +142,8 @@ check.failed = False
 def main():
     m = score.answer_metrics(GOLD, PERFECT)
     check(
-        "all right: acc 1 and priced 1 in both sets",
-        m["acc_1"] == 1 and m["priced_1"] == 1 and m["acc_2"] == 1,
+        "all right: priced 1 in both sets",
+        m["priced_1"] == 1 and m["priced_2"] == 1,
     )
     check("evidence all right: E = 1", score.evidence_metric(GOLD, PERFECT) == 1.0)
 
@@ -153,10 +153,7 @@ def main():
     m = score.answer_metrics(GOLD, blank)
     check(
         "blanket abstention earns nothing and costs nothing",
-        m["acc_1"] == 0
-        and m["priced_1"] == 0
-        and m["acc_2"] == 0
-        and m["priced_2"] == 0,
+        m["priced_1"] == 0 and m["priced_2"] == 0,
     )
     check(
         "an abstention where there is no answer counts neither way",
@@ -177,8 +174,23 @@ def main():
         m["counts_1"] == {"answerable": 6, "right": 5, "wrong": 2, "requests": 7},
     )
     check(
-        "acc = c / N and priced = (c - w) / N over the answerable requests",
-        abs(m["acc_1"] - 5 / 6) < 1e-12 and abs(m["priced_1"] - 3 / 6) < 1e-12,
+        "priced = (c - w) / N over the answerable requests",
+        abs(m["priced_1"] - 3 / 6) < 1e-12,
+    )
+    guess = {
+        k: {"id": k, "value": "nonsense", "evidence": [], "abstain": False}
+        for k in PERFECT
+    }
+    check(
+        "guessing everything scores below blanket abstention (no floor at 0)",
+        score.answer_metrics(GOLD, guess)["priced_1"] == -7 / 6,
+    )
+    obj = {"customer": "A", "contract": None, "tier": None, "team": "T1"}
+    check(
+        "objects compare key by key, null only equal to null",
+        score.same_value(obj, dict(obj))
+        and not score.same_value(obj, dict(obj, contract=""))
+        and not score.same_value(obj, {k: v for k, v in obj.items() if k != "team"}),
     )
 
     alt = dict(PERFECT)
@@ -252,41 +264,59 @@ def main():
     )
 
     gold_c = [
-        {"key": "A", "records": ["r1", "r2", "r3"]},
-        {"key": "B", "records": ["r4"]},
+        {"key": "r1", "records": ["r1", "r2", "r3"]},
+        {"key": "r4", "records": ["r4"]},
+    ]
+    same = [
+        {"key": "r1", "records": ["r3", "r2", "r1"]},
+        {"key": "r4", "records": ["r4"]},
     ]
     check(
-        "B-cubed: the same clusters is 1",
-        score.bcubed(
-            gold_c,
-            [
-                {"key": "x", "records": ["r3", "r2", "r1"]},
-                {"key": "y", "records": ["r4"]},
-            ],
-        )
-        == 1.0,
+        "keyed B-cubed: the same customers and keys is 1",
+        score.bcubed(gold_c, same) == 1.0,
     )
     split = score.bcubed(
         gold_c,
         [
-            {"key": "x", "records": ["r1"]},
-            {"key": "y", "records": ["r2", "r3"]},
-            {"key": "z", "records": ["r4"]},
+            {"key": "r1", "records": ["r1"]},
+            {"key": "r1", "records": ["r2", "r3"]},
+            {"key": "r4", "records": ["r4"]},
         ],
     )
     p, r = 1.0, (1 / 3 + 2 / 3 + 2 / 3 + 1) / 4
-    check(f"B-cubed of a split ({split:.4f})", abs(split - 2 * p * r / (p + r)) < 1e-12)
-    lumped = score.bcubed(
-        gold_c, [{"key": "x", "records": ["r1", "r2", "r3", "r4", "zz"]}]
-    )
-    p, r = (3 / 4 * 3 + 1 / 4) / 4, 1.0
     check(
-        f"B-cubed of a lump, unknown ids ignored ({lumped:.4f})",
-        abs(lumped - 2 * p * r / (p + r)) < 1e-12,
+        f"keyed B-cubed of a split ({split:.4f})",
+        abs(split - 2 * p * r / (p + r)) < 1e-12,
+    )
+    rekeyed = score.bcubed(
+        gold_c, [{"key": "r2", "records": ["r1", "r2", "r3"]}, same[1]]
+    )
+    p = r = 1 / 4
+    check(
+        f"a wrong key counts its records 0 ({rekeyed:.4f})",
+        abs(rekeyed - 2 * p * r / (p + r)) < 1e-12,
+    )
+    unknown = score.bcubed(gold_c, same + [{"key": "zz", "records": ["zz"]}])
+    p, r = 4 / 5, 1.0
+    check(
+        f"a record not on file costs precision ({unknown:.4f})",
+        abs(unknown - 2 * p * r / (p + r)) < 1e-12,
+    )
+    missing = score.bcubed(gold_c, same[:1])
+    p, r = 1.0, 3 / 4
+    check(
+        f"a missing customer costs recall ({missing:.4f})",
+        abs(missing - 2 * p * r / (p + r)) < 1e-12,
+    )
+    check("nothing exported is 0", score.bcubed(gold_c, []) == 0.0)
+    only = score.bcubed(
+        gold_c,
+        [{"key": "r1", "records": ["r1"]}, {"key": "r2", "records": ["r2", "r3"]}],
+        only={"r1", "r2"},
     )
     check(
-        "B-cubed of nothing exported: every record alone",
-        abs(score.bcubed(gold_c, []) - 2 * 1 * 0.5 / 1.5) < 1e-12,
+        f"the contested term counts only its records ({only:.4f})",
+        abs(only - 0.25) < 1e-12,
     )
 
     ge = [
@@ -305,22 +335,35 @@ def main():
             "to_date": None,
         },
     ]
-    check("edge F1 exact", score.edge_f1(ge, list(reversed(ge))) == 1.0)
-    half = score.edge_f1(ge, [ge[0], {**ge[1], "to": "B"}])
-    check("edge F1 one of two", abs(half - 0.5) < 1e-12)
+    full, per = score.edge_metric(ge, list(reversed(ge)))
+    check("edge metric exact", full == 1.0 and set(per.values()) == {1.0})
+    half, per = score.edge_metric(ge, [ge[0], {**ge[1], "to": "B"}])
+    want = 1 - score.EDGE_WEIGHTS["raised"]
     check(
-        "edge F1: a period end of '' is not null",
-        score.edge_f1(ge, [{**ge[0], "to_date": ""}, ge[1]]) == 0.5,
+        f"edge metric: one type wrong loses that type's weight ({half:.4f})",
+        abs(half - want) < 1e-12,
+    )
+    blank, per = score.edge_metric(ge, [{**ge[0], "to_date": ""}, ge[1]])
+    check(
+        "edge metric: a period end of '' is not null",
+        per["owns"] == 0.0 and per["raised"] == 1.0,
     )
 
     checks = [
         {"family": "gone", "id": "MSA-1", "source": "contracts", "night": 1},
         {"family": "gone", "id": "CT-1", "source": "contacts", "night": 2},
-        {"family": "merge", "winner": "r2", "loser": "r9", "night": 1, "key": "A"},
+        {
+            "family": "merge",
+            "winner": "r2",
+            "loser": "r9",
+            "night": 1,
+            "key": "A",
+            "records": ["A", "r2"],
+        },
         {"family": "moved", "edge": "holds", "id": "MSA-2", "key": "A"},
         {"family": "moved", "edge": "raised", "id": "DL-1", "key": None},
     ]
-    cust = [{"key": "A", "records": ["r1", "r2"]}]
+    cust = [{"key": "A", "records": ["A", "r2"]}]
     edges = [
         {
             "type": "holds",
@@ -342,8 +385,15 @@ def main():
         checks, cust + [{"key": "r9", "records": ["r9"]}], [], gold_s, {}, edges
     )
     check(
-        f"survival: a listed loser fails; gone counts for nothing without the expected edges ({fam})",
-        fam["merge"] == 0.0 and fam["moved"] == 0.5 and fam["gone"] == 0.0,
+        f"survival: a listed loser fails; gone and moved count for nothing without the expected edges ({fam})",
+        fam["merge"] == 0.0 and fam["moved"] == 0.0 and fam["gone"] == 0.0,
+    )
+    s, fam = score.survival(
+        checks, [{"key": "A", "records": ["A", "r2", "r5"]}], edges, gold_s, {}, edges
+    )
+    check(
+        f"survival: a merge's customer needs exactly its records ({fam})",
+        fam["merge"] == 0.0,
     )
     raised = edges + [
         {
@@ -359,13 +409,30 @@ def main():
         f"survival: a ticket expected to belong to nobody fails when exported for a customer ({fam})",
         fam["moved"] == 0.5,
     )
+    nobody = [{"family": "moved", "edge": "holds", "id": "MSA-3", "key": None}]
+    s, fam = score.survival(nobody, cust, edges, gold_s, {}, edges)
+    check(
+        f"survival: a contract of nobody must still be described ({fam})",
+        fam["moved"] == 0.0,
+    )
+    tiered = edges + [
+        {
+            "type": "tier",
+            "from": "MSA-3",
+            "to": "Gold",
+            "from_date": "2024-01-01",
+            "to_date": "2024-12-31",
+        }
+    ]
+    s, fam = score.survival(nobody, cust, tiered, gold_s, {}, edges)
+    check(f"survival: ... and passes when it is ({fam})", fam["moved"] == 1.0)
 
     anchors = {k: 0.4 for k in score.WEIGHTS}
     raw = {k: 1.0 for k in score.WEIGHTS}
     r, _ = score.reward(raw, anchors)
     check("expected results give 1", abs(r - 1.0) < 1e-12)
     r, _ = score.reward({k: 0.4 for k in score.WEIGHTS}, anchors)
-    check("the unchanged service's results give 0", r == 0.0)
+    check("the anchors' results give 0", r == 0.0)
     r, _ = score.reward({k: 0.41 for k in score.WEIGHTS}, anchors)
     check("within the deadband above the anchor gives 0", r == 0.0)
     r, _ = score.reward({k: 0.995 for k in score.WEIGHTS}, anchors)

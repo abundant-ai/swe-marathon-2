@@ -1,27 +1,37 @@
 """Count a session's results against the expected answers, graph and survival checks.
 
-Raw metrics (each in [0, 1]):
-- acc_k, priced_k for request sets k = 1..4: c/N and max(0, (c - w)/N), where N counts the requests
-  of the set that have an answer, c the right answers to them, and w the answers given that are not
-  right (to any request, including one that has no answer). An abstention counts neither way, and a
-  missing answer is an abstention.
+Raw metrics:
+- priced_k for request sets k = 1..6: (c - w) / N, where N counts the requests of the set that have
+  an answer, c the right answers to them, and w the answers given that are not right (to any
+  request, including one that has no answer). An abstention counts neither way and a missing answer
+  is an abstention, so blanket abstention scores 0 and guessing scores below it.
 - E: evidence F1 over requests whose expected answer has evidence; 0 unless the answer is right.
-- G_er: B-cubed F1 of the exported customers over the CRM records on file.
-- G_tr: F1 of the exported edges against the expected edges, exact on all five fields.
-- S: the mean, over the families present, of the share of checks passed: gone (a deleted or
-  merged-away record is neither exported nor cited after its night; this share is multiplied by
-  the share of expected edges exported, so an empty export earns nothing here), merge (the
-  surviving record's customer has the expected key) and moved (a contract's holder or a ticket's
-  customer that changed, to another customer or to nobody, is exported as expected).
+- G_er: keyed B-cubed F1 of the exported customers. Precision is taken over every exported record
+  (a record that is not on file counts 0), recall over every record on file (a record missing from
+  the export counts 0), and a record counts only when its exported customer carries the key of its
+  expected customer.
+- G_er_contested: the same, over the records whose customer the guide's rules decide differently
+  from the plausible misreadings of them (graph["contested"]).
+- G_tr: the mean over edge types, with EDGE_WEIGHTS, of the F1 of the exported edges of that type
+  against the expected ones, exact on all five fields.
+- S: the mean over the survival families of the share of checks passed: gone (a deleted or
+  merged-away record is neither exported nor cited after its night), merge (the surviving record's
+  exported customer has the expected key and exactly the expected records), moved (a contract's
+  holder or a ticket's customer that changed is exported as expected; a contract that belongs to
+  nobody must still be exported with its tier and services). The gone and moved shares are
+  multiplied by the share of expected edges exported, so an export without edges earns nothing
+  there.
 
 Delivered files are read with fixed bounds: answers only for the expected request ids and at most
 MAX_ANSWER_BYTES per file, the export at most EXPORT_FACTOR times the expected number of lines and
 MAX_EXPORT_BYTES per file; lines over MAX_LINE_BYTES or not JSON objects are skipped.
 
-The reward normalises each metric between the unchanged service (b) and the expected results (1):
-n(x) = clip((x - b - D) / (1 - b - D), 0, 1), weighted as WEIGHTS; only a result D above the
-unchanged service's counts, and only the expected result scores 1. A metric whose span 1 - b - D is
-under MIN_SPAN is left out and its weight spread over the others.
+The reward normalises each metric between its anchor b and the expected result 1:
+n(x) = clip((x - b - D) / (1 - b - D), 0, 1), weighted as WEIGHTS. The anchor of a metric is the best
+result on it of the unchanged service and of the trivial deliveries (nothing, blanket abstention,
+one constant answer, every record alone, one customer for every record, records without edges), so
+only work beyond all of them counts, and only the expected result scores 1. A metric whose span
+1 - b - D is under MIN_SPAN is left out and its weight spread over the others.
 """
 
 from __future__ import annotations
@@ -30,20 +40,27 @@ import json
 import os
 from decimal import Decimal, InvalidOperation
 
-SETS = (1, 2, 3, 4)
+SETS = (1, 2, 3, 4, 5, 6)
 WEIGHTS = {
-    "acc_1": 0.05,
-    "priced_1": 0.05,
-    "acc_2": 0.05,
+    "priced_1": 0.04,
     "priced_2": 0.05,
-    "acc_3": 0.075,
-    "priced_3": 0.075,
-    "acc_4": 0.075,
-    "priced_4": 0.075,
-    "E": 0.10,
-    "G_er": 0.10,
-    "G_tr": 0.10,
+    "priced_3": 0.06,
+    "priced_4": 0.06,
+    "priced_5": 0.07,
+    "priced_6": 0.07,
+    "E": 0.08,
+    "G_er": 0.05,
+    "G_er_contested": 0.25,
+    "G_tr": 0.07,
     "S": 0.20,
+}
+EDGE_WEIGHTS = {
+    "holds": 0.20,
+    "raised": 0.20,
+    "affected": 0.20,
+    "tier": 0.15,
+    "covers": 0.15,
+    "owns": 0.10,
 }
 D = 0.01
 MIN_SPAN = 0.05
@@ -105,21 +122,33 @@ def is_abstention(a):
     return a is None or a.get("abstain") is True
 
 
+def is_money(text):
+    return (
+        text.count(".") == 1
+        and text.replace(".", "").isdigit()
+        and len(text.split(".")[1]) == 2
+    )
+
+
 def same_value(gold, value):
+    if gold is None:
+        return value is None
     if isinstance(gold, bool):
         return value is gold
     if isinstance(gold, int):
         return isinstance(value, int) and not isinstance(value, bool) and value == gold
+    if isinstance(gold, dict):
+        return (
+            isinstance(value, dict)
+            and set(value) == set(gold)
+            and all(same_value(gold[k], value[k]) for k in gold)
+        )
     if isinstance(gold, list):
         if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
             return False
         return sorted(set(value)) == gold and len(value) == len(set(value))
     if isinstance(gold, str):
-        if (
-            gold.count(".") == 1
-            and gold.replace(".", "").isdigit()
-            and len(gold.split(".")[1]) == 2
-        ):
+        if is_money(gold):
             if isinstance(value, bool) or not isinstance(value, (str, int, float)):
                 return False
             try:
@@ -148,19 +177,15 @@ def answer_metrics(gold, answers):
         n = c = w = 0
         for g in rows:
             a = answers.get(g["id"])
+            if not g["abstain"]:
+                n += 1
             if is_abstention(a):
-                n += 0 if g["abstain"] else 1
                 continue
-            if g["abstain"]:
-                w += 1
-                continue
-            n += 1
-            if right_answer(g, a):
+            if not g["abstain"] and right_answer(g, a):
                 c += 1
             else:
                 w += 1
-        out[f"acc_{k}"] = c / n if n else 1.0
-        out[f"priced_{k}"] = max(0.0, (c - w) / n) if n else 1.0
+        out[f"priced_{k}"] = (c - w) / n if n else 1.0
         out[f"counts_{k}"] = {
             "answerable": n,
             "right": c,
@@ -216,35 +241,56 @@ def read_export(export_dir, graph):
     return customers, edges
 
 
-def bcubed(gold_customers, customers):
-    gold_of = {}
-    for i, c in enumerate(gold_customers):
-        for r in c["records"]:
-            gold_of[r] = i
-    pred_of = {}
+def exported_customers(customers):
+    """record -> (index of its exported customer, that customer's key); members of each.
+    A record listed twice counts where it is first listed."""
+    where, members, keys = {}, {}, {}
     for i, c in enumerate(customers):
         recs = c.get("records")
         if not isinstance(recs, list):
             continue
+        keys[i] = c.get("key") if isinstance(c.get("key"), str) else None
         for r in recs:
-            if isinstance(r, str) and r in gold_of and r not in pred_of:
-                pred_of[r] = i
-    for r in gold_of:
-        pred_of.setdefault(r, ("alone", r))
-    pred_members, gold_members = {}, {}
-    for r, g in gold_of.items():
-        pred_members.setdefault(pred_of[r], set()).add(r)
-        gold_members.setdefault(g, set()).add(r)
-    if not gold_of:
-        return 1.0
-    p = r_ = 0.0
-    for e in gold_of:
-        both = len(pred_members[pred_of[e]] & gold_members[gold_of[e]])
-        p += both / len(pred_members[pred_of[e]])
-        r_ += both / len(gold_members[gold_of[e]])
-    p /= len(gold_of)
-    r_ /= len(gold_of)
-    return 2 * p * r_ / (p + r_) if p + r_ else 0.0
+            if isinstance(r, str) and r not in where:
+                where[r] = i
+                members.setdefault(i, set()).add(r)
+    return where, members, keys
+
+
+def bcubed(gold_customers, customers, only=None):
+    """Keyed B-cubed F1 (see the module notes); `only` limits both sides to those records."""
+    gold_of, gold_key, gold_members = {}, {}, {}
+    for i, c in enumerate(gold_customers):
+        gold_key[i] = c["key"]
+        for r in c["records"]:
+            gold_of[r] = i
+            gold_members.setdefault(i, set()).add(r)
+    where, members, keys = exported_customers(customers)
+    scope_g = [r for r in gold_of if only is None or r in only]
+    scope_p = [r for r in where if only is None or r in only]
+    if not scope_g:
+        return 0.0 if scope_p else 1.0
+
+    def overlap(r):
+        if r not in gold_of or r not in where:
+            return None
+        g, p = gold_of[r], where[r]
+        if keys[p] != gold_key[g]:
+            return None
+        return len(members[p] & gold_members[g]), len(members[p]), len(gold_members[g])
+
+    prec = rec = 0.0
+    for r in scope_p:
+        o = overlap(r)
+        if o:
+            prec += o[0] / o[1]
+    for r in scope_g:
+        o = overlap(r)
+        if o:
+            rec += o[0] / o[2]
+    prec = prec / len(scope_p) if scope_p else 0.0
+    rec /= len(scope_g)
+    return 2 * prec * rec / (prec + rec) if prec + rec else 0.0
 
 
 def edge_key(e):
@@ -254,9 +300,7 @@ def edge_key(e):
     return tuple(vals)
 
 
-def edge_f1(gold_edges, edges):
-    gold = {edge_key(e) for e in gold_edges}
-    pred = {k for k in (edge_key(e) for e in edges) if k is not None}
+def f1(gold, pred):
     if not gold and not pred:
         return 1.0
     hit = len(gold & pred)
@@ -266,17 +310,23 @@ def edge_f1(gold_edges, edges):
     return 2 * p * r / (p + r)
 
 
+def edge_metric(gold_edges, edges):
+    """The weighted mean over edge types of the per-type F1; {type: F1}."""
+    gold, pred = {}, {}
+    for e in gold_edges:
+        gold.setdefault(e["type"], set()).add(edge_key(e))
+    for e in edges:
+        k = edge_key(e)
+        if k is not None and k[0] in EDGE_WEIGHTS:
+            pred.setdefault(k[0], set()).add(k)
+    per = {t: f1(gold.get(t, set()), pred.get(t, set())) for t in EDGE_WEIGHTS}
+    return sum(EDGE_WEIGHTS[t] * per[t] for t in EDGE_WEIGHTS), per
+
+
 def survival(checks, customers, edges, gold, answers, gold_edges):
-    listed = set()
-    key_of_record = {}
-    for c in customers:
-        recs = c.get("records") if isinstance(c.get("records"), list) else []
-        for r in recs:
-            if isinstance(r, str):
-                listed.add(r)
-                key_of_record.setdefault(r, c.get("key"))
+    where, members, keys = exported_customers(customers)
     ends = set()
-    holds, raised = {}, {}
+    holds, raised, described = {}, {}, set()
     for e in edges:
         k = edge_key(e)
         if k is None:
@@ -286,6 +336,8 @@ def survival(checks, customers, edges, gold, answers, gold_edges):
             holds.setdefault(k[2], set()).add(k[1])
         elif k[0] == "raised":
             raised.setdefault(k[1], set()).add(k[2])
+        elif k[0] in ("tier", "covers"):
+            described.add(k[1])
     cited_after = {night: set() for night in SETS[:-1]}
     for g in gold:
         a = answers.get(g["id"])
@@ -309,14 +361,17 @@ def survival(checks, customers, edges, gold, answers, gold_edges):
         f = ch["family"]
         if f == "gone":
             ok = (
-                ch["id"] not in listed
+                ch["id"] not in where
                 and ch["id"] not in ends
                 and ch["id"] not in cited_after[ch["night"]]
             )
         elif f == "merge":
+            i = where.get(ch["winner"])
             ok = (
-                ch["loser"] not in listed
-                and key_of_record.get(ch["winner"]) == ch["key"]
+                ch["loser"] not in where
+                and i is not None
+                and keys[i] == ch["key"]
+                and members[i] == set(ch["records"])
             )
         else:
             seen = (
@@ -324,11 +379,15 @@ def survival(checks, customers, edges, gold, answers, gold_edges):
                 if ch["edge"] == "holds"
                 else raised.get(ch["id"], set())
             )
-            ok = seen == ({ch["key"]} if ch["key"] else set())
+            if ch["key"]:
+                ok = seen == {ch["key"]}
+            else:
+                ok = not seen and (ch["edge"] != "holds" or ch["id"] in described)
         fam.setdefault(f, []).append(ok)
     shares = {f: sum(v) / len(v) for f, v in fam.items()}
-    if "gone" in shares:
-        shares["gone"] *= recall
+    for f in ("gone", "moved"):
+        if f in shares:
+            shares[f] *= recall
     return (sum(shares.values()) / len(shares) if shares else 1.0), shares
 
 
@@ -337,7 +396,10 @@ def raw_metrics(gold, answers, graph, checks, export_dir):
     out["E"] = evidence_metric(gold, answers)
     customers, edges = read_export(export_dir, graph)
     out["G_er"] = bcubed(graph["customers"], customers)
-    out["G_tr"] = edge_f1(graph["edges"], edges)
+    out["G_er_contested"] = bcubed(
+        graph["customers"], customers, only=set(graph["contested"])
+    )
+    out["G_tr"], out["G_tr_types"] = edge_metric(graph["edges"], edges)
     out["S"], out["S_families"] = survival(
         checks, customers, edges, gold, answers, graph["edges"]
     )

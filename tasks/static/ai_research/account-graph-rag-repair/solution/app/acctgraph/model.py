@@ -7,13 +7,11 @@ import datetime as dt
 import re
 from decimal import Decimal
 
-from . import identity, norm
-from .store import Store
+from . import identity, names, norm
+from .store import Store, bot_lines
 
 TICKET_SOURCES = ("tickets/deskline.jsonl", "tickets/tracewell.jsonl")
-LINE = re.compile(r"^\[(\d{4}-\d\d-\d\d) (\d\d:\d\d)\] ([^:]+): (.*)$")
-ASSIGN = re.compile(r"^(.+?) now refers to (.+)$")
-RETIRE = re.compile(r"^(.+?) is retired$")
+TIER_RANK = {"Gold": 0, "Silver": 1, "Bronze": 2}
 
 
 def day_of(stamp: str) -> str:
@@ -40,7 +38,7 @@ class Model:
         self.store = store
         t = store.tables
         self.crm = t["crm/accounts.csv"]
-        self.cluster = identity.resolve(self.crm, store.merges)
+        self.cluster = identity.resolve(self.crm, store.groups())
         self.members = {}
         for r, c in self.cluster.items():
             self.members.setdefault(c, []).append(r)
@@ -61,75 +59,46 @@ class Model:
         return self.cluster[f] if f is not None else None
 
     def _names(self):
-        t = self.store.tables
-        base, trading = {}, {}
-
-        def add(name, cust, ev):
-            if cust is not None:
-                base.setdefault(norm.name(name), {}).setdefault(cust, set()).add(ev)
-
-        for r, row in self.crm.items():
-            add(row["name"], self.cluster[r], r)
-        for rid, row in t["crm/name_history.csv"].items():
-            add(row["former_name"], self.customer(row["crm_id"]), rid)
-        for m in self.store.merges:
-            f = self.store.final(m["winner"])
-            if f is not None:
-                add(m["loser_name"], self.cluster[f], f)
-        for rid, row in t["crm/trading_names.csv"].items():
-            cust = self.customer(row["crm_id"])
-            if cust is not None:
-                trading.setdefault(norm.name(row["trading_name"]), []).append(
-                    (row["since"], cust, rid)
-                )
-        self.base_names, self.trading_names = base, trading
+        self.base_names = {}
+        for n, hits in names.sources(self.store).items():
+            for since, f, ev in hits:
+                self.base_names.setdefault(n, []).append((since, self.cluster[f], ev))
         events = []
-        for tid, text in t["chat"].items():
-            for i, line in enumerate(text.splitlines()):
-                m = LINE.match(line)
-                if not m or m.group(3).strip() != "codebot":
-                    continue
-                stamp = f"{m.group(1)}T{m.group(2)}:00Z"
-                body = m.group(4).strip()
-                a, r = ASSIGN.match(body), RETIRE.match(body)
-                if a:
-                    events.append(
-                        (
-                            stamp,
-                            tid,
-                            i,
-                            "assign",
-                            a.group(1).strip(),
-                            a.group(2).strip(),
-                        )
+        for tid, text in self.store.tables["chat"].items():
+            bound = self.store.bound.get(tid, {})
+            for stamp, i, kind, code, _target in bot_lines(text):
+                events.append(
+                    (
+                        stamp,
+                        tid,
+                        i,
+                        norm.name(code),
+                        bound.get(str(i)) if kind == "assign" else None,
                     )
-                elif r:
-                    events.append((stamp, tid, i, "retire", r.group(1).strip(), None))
+                )
         events.sort(key=lambda e: e[:3])
         self.codes = {}
-        for stamp, tid, _i, kind, code, target in events:
-            cust = None
-            if kind == "assign":
-                hits = self.plain_hits(target, day_of(stamp))
-                cust = next(iter(hits)) if len(hits) == 1 else None
-            self.codes.setdefault(norm.name(code), []).append(
-                (day_of(stamp), cust, tid)
-            )
+        for stamp, tid, _i, code, bound in events:
+            self.codes.setdefault(code, []).append((day_of(stamp), bound, tid))
 
     def plain_hits(self, name, day):
-        n = norm.name(name)
-        hits = {c: set(e) for c, e in self.base_names.get(n, {}).items()}
-        for since, cust, rid in self.trading_names.get(n, []):
-            if since <= day:
-                hits.setdefault(cust, set()).add(rid)
+        hits = {}
+        for since, cust, ev in self.base_names.get(norm.name(name), ()):
+            if since is None or since <= day:
+                hits.setdefault(cust, set()).add(ev)
         return hits
 
     def code_at(self, name, day):
+        """(customer, thread) a codename names at the end of a day: the customer now holding the
+        record its last line up to that day was bound to when it arrived."""
         cur = None
-        for d, cust, tid in self.codes.get(norm.name(name), []):
+        for d, bound, tid in self.codes.get(norm.name(name), []):
             if d <= day:
-                cur = (cust, tid) if cust is not None else None
-        return cur
+                cur = (bound, tid)
+        if cur is None or cur[0] is None:
+            return None
+        cust = self.customer(cur[0])
+        return (cust, cur[1]) if cust is not None else None
 
     def name_hits(self, name, day):
         hits = self.plain_hits(name, day)
@@ -314,6 +283,58 @@ class Model:
             return None, None, None
         return best[2], src, best[1]
 
+    # --- composed answers ------------------------------------------------------------------------
+
+    def covering(self, cust, day, sid):
+        """The customer's contract covering a service on a day: the best tier, then the smallest
+        number, among its contracts active that day whose services that day include it."""
+        best = None
+        for no in self.contracts_of(cust, day):
+            t = self.terms(no, day)
+            if sid in t["services"]:
+                cand = (TIER_RANK.get(t["tier"], 9), no, t["tier"])
+                if best is None or cand < best:
+                    best = cand
+        return (best[1], best[2]) if best else (None, None)
+
+    def escalation(self, tid):
+        cust, _ev = self.ticket_owner.get(tid, (None, None))
+        if cust is None:
+            return None
+        tk = self.tickets[tid]
+        sid, at = tk["service"], tk["opened"]
+        no, tier = self.covering(cust, day_of(at), sid)
+        team, _src = (
+            self.owner(sid, day_of(at)) if sid in self.catalog else (None, None)
+        )
+        emp = self.on_call(sid, at)[0] if sid in self.catalog else None
+        return {
+            "customer": self.key[cust],
+            "contract": no,
+            "tier": tier,
+            "team": team,
+            "on_call": emp,
+        }
+
+    def services_of(self, cust, day):
+        out = {}
+        for no in self.contracts_of(cust, day):
+            for sid in self.terms(no, day)["services"]:
+                out[sid] = self.owner(sid, day)[0] if sid in self.catalog else None
+        return dict(sorted(out.items()))
+
+    def gold_hit(self, iid):
+        inc = self.incidents[iid]
+        day = inc["started"][:10]
+        out = set()
+        for cust in inc["customers"]:
+            for no in self.contracts_of(cust, day):
+                t = self.terms(no, day)
+                if t["tier"] == "Gold" and t["services"] & set(inc["services"]):
+                    out.add(self.key[cust])
+                    break
+        return sorted(out)
+
     # --- tickets and incidents -------------------------------------------------------------------
 
     def _tickets(self):
@@ -381,5 +402,8 @@ class Model:
             self.incidents[iid] = {
                 "started": stamp,
                 "severity": h.get("severity", "").upper(),
+                "services": [
+                    x.strip() for x in h.get("services", "").split(",") if x.strip()
+                ],
                 "customers": custs,
             }

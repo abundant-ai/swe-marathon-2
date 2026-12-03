@@ -1,8 +1,8 @@
 # The checking machine: the same Python as the working machine, the export, change feeds and
 # request files the session is run on (root's only until each command is given its input), the
-# expected answers, graph and survival checks with the unchanged service's results, the code that
-# runs the delivered service as the unprivileged user svc under the stated limits, and the code
-# that counts the results.
+# expected answers, graph and survival checks with the anchors of every metric, the code that runs
+# the delivered service as the unprivileged user svc under the stated limits, and the code that
+# counts the results.
 FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
 
 ENV LANG=C.UTF-8 LC_ALL=C.UTF-8 PYTHONDONTWRITEBYTECODE=1

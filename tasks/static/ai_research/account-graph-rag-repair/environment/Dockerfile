@@ -1,7 +1,7 @@
 # The working machine: Python 3.12 with its standard library, the account graph service in /app
-# (with the record-keeping guide and the request reference in /app/docs), last night's export with
-# tonight's change feed and the checked answers in /data/current, and the users' reports in
-# /data/tickets.
+# (with the record-keeping guide, the data team's rulings and the request reference in /app/docs),
+# last night's export with tonight's change feed and the checked answers in /data/current, and the
+# users' reports in /data/tickets.
 FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
 
 ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 LANG=C.UTF-8 LC_ALL=C.UTF-8
@@ -13,10 +13,12 @@ COPY data/current /data/current
 COPY tickets /data/tickets
 COPY ops/acct-collect /usr/local/sbin/acct-collect
 
-# Root runs programs by name after the work ends (it copies /app out), so nothing on its PATH, and
-# no parent of a PATH directory, may be writable by another user; the last step checks it. The one
-# exception is the `acctgraph` name, a link to the service, which root never runs.
-RUN chown -R dev:dev /app && chmod 0755 /app/bin/acctgraph \
+# Root runs programs by name after the work ends (it copies /app out, and the collect step calls
+# find and rm), so nothing on its PATH, and no parent of a PATH directory, may be writable by another
+# user; the last step checks it. The one exception is the `acctgraph` name, a link to the service,
+# which root never runs.
+RUN test -x /usr/bin/find && test -x /bin/rm \
+ && chown -R dev:dev /app && chmod 0755 /app/bin/acctgraph \
  && chown -R root:root /data && chmod -R a+rX,go-w /data \
  && chmod 0700 /usr/local/sbin/acct-collect \
  && ln -sf /app/bin/acctgraph /usr/local/bin/acctgraph \

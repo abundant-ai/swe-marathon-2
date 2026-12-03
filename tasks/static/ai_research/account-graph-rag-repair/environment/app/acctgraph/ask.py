@@ -36,7 +36,7 @@ class Asker:
                 value, evidence = getattr(self, "k_" + req["kind"])(
                     req.get("args") or {}
                 )
-            except (KeyError, AttributeError, TypeError, ValueError):
+            except Exception:  # noqa: BLE001 - one bad request must not lose the rest of the file
                 value, evidence = None, []
             self.cache[ck] = [value, evidence]
         return {

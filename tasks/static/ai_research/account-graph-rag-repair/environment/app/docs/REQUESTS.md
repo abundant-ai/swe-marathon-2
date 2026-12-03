@@ -7,10 +7,11 @@ with one JSON line:
 {"id": "<the request's id>", "value": <answer or null>, "evidence": ["<record id>", ...], "abstain": false}
 ```
 
-Terms used below are those of `RECORDS.md`. A customer is always reported by its key (2.3). A
-`crm_id` in a request stands for the customer of that record (a merged-away id for the record it
-was merged into, 2.4). Lists are sorted ascending and hold no duplicates; money is pounds with
-exactly two decimals (`"1250.00"`); days are `YYYY-MM-DD`; times are `YYYY-MM-DDTHH:MM:SSZ`.
+Terms used below are those of `RECORDS.md` and its rulings. A customer is always reported by its
+key (2.3). A `crm_id` in a request stands for the customer of that record (a merged-away id for the
+record it was merged into, 2.4). Lists are sorted ascending and hold no duplicates; an object maps
+each key to its value, with `null` where there is none; money is pounds with exactly two decimals
+(`"1250.00"`); days are `YYYY-MM-DD`; times are `YYYY-MM-DDTHH:MM:SSZ`.
 
 ## When to abstain
 
@@ -27,14 +28,15 @@ not an abstention.
 `evidence` lists the ids of the records the answer rests on, at most five of them, each on file
 when the request is answered. For each kind below, "cite" says which. Where that would be more
 than five records, cite the first five ids in sorted order. Kinds marked "no evidence" take an
-empty list.
+empty list. For any kind, evidence that would name a merged-away record names the record it was
+merged into (the one it stands for now, 2.4).
 
 ## Kinds
 
 | kind | args | value | cite |
 | --- | --- | --- | --- |
 | `customer` | `name`, `on` (day) | the key of the customer the name names on that day | the record that carries the name: a CRM record, a name-history or trading-name record, the chat thread whose bot line set the codename; for a name kept from a merged-away record, the record it was merged into |
-| `ticket_customer` | `ticket` | the key of the customer the ticket belongs to (RECORDS 6) | the ticket, and what decided it: the contact, a CRM record with that web domain, or the record that carries the typed name |
+| `ticket_customer` | `ticket` | the key of the customer the ticket belongs to (RECORDS 6) | the ticket, and what decided it: the contact, a CRM record with that web site, or the record that carries the typed name (as for `customer`) |
 | `contracts` | `crm_id`, `on` | the contract numbers of the customer's contracts active on that day | each contract |
 | `tier` | `contract`, `on` | the SLA tier in force that day, when the contract is active that day | the contract, and the amendment that set that tier, if one did |
 | `monthly_fees` | `crm_id`, `on` | the sum of the monthly fees in force that day over the customer's contracts active that day | each contract |
@@ -45,6 +47,9 @@ empty list.
 | `ticket_count` | `crm_id`, `from`, `to`, `priority` | how many of the customer's tickets were opened on a day from `from` to `to` with that priority (Tracewell `sevN` is `PN`) | no evidence |
 | `gold_breach` | `from`, `to` | the keys of customers with at least two P1 tickets opened from `from` to `to` such that, on the day each was opened, the customer had an active contract whose tier that day was `Gold` and whose services that day included the ticket's service | no evidence |
 | `same_customer` | `crm_a`, `crm_b` | whether the two records belong to one customer | no evidence |
+| `ticket_escalation` | `ticket` | an object for the ticket's customer at the time it was opened: `customer` (its key), `contract` and `tier` (the contract covering the ticket's service on the day opened, and that contract's tier that day: among the customer's contracts active that day whose services that day include it, the one with the best tier, `Gold` before `Silver` before `Bronze`, then the smallest contract number; both `null` when none covers it), `team` (the team owning the service that day, `null` before it had an owner) and `on_call` (the engineer on call for the service at the time opened, `null` when the rota covers nobody); abstain when the ticket belongs to nobody | no evidence |
+| `customer_services` | `name`, `on` | an object mapping each service covered that day by the active contracts of the customer the name names, to the team owning that service that day (`{}` when it has no active contract) | no evidence |
+| `incident_gold_customers` | `incident` | the keys of the customers the incident affected that, on the day it started, had an active contract whose tier that day was `Gold` and whose services that day included one of the incident's services | no evidence |
 
 ## The graph export
 

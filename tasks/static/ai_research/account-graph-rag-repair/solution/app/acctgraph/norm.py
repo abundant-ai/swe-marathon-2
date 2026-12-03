@@ -25,11 +25,13 @@ def reg(text: str) -> str:
 
 
 def domain(text: str) -> str:
+    """'HTTP://WWW.Example.co.uk:8080/x#y' -> 'example.co.uk': no scheme, path, query, fragment,
+    port, trailing dot or leading 'www.'."""
     t = (text or "").strip().lower()
     t = re.sub(r"^[a-z][a-z0-9+.\-]*://", "", t)
     t = re.split(r"[/?#]", t, maxsplit=1)[0]
-    t = t.removeprefix("www.")
-    return t
+    t = re.sub(r":\d*$", "", t).rstrip(".")
+    return t.removeprefix("www.")
 
 
 def postcode(text: str) -> str:

@@ -19,5 +19,6 @@ The account graph service behind the staff console and the graph explorer.
 | `ask.py` | answers console requests |
 | `export.py` | writes the graph explorer's files |
 
-`docs/RECORDS.md` describes the export and the change feed; `docs/REQUESTS.md` describes the
-requests, their answers and the graph export.
+`docs/RECORDS.md` describes the export and the change feed, `docs/RULINGS.md` holds the data team's
+past rulings on cases the guide leaves to them, and `docs/REQUESTS.md` describes the requests, their
+answers and the graph export.

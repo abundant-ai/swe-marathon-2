@@ -1,9 +1,11 @@
 #!/usr/local/bin/python3 -I
 """Prepare /app to be handed over once the work has ended: stop the working user's processes,
-replace a link to a file inside /app with a copy of that file, remove other links, anything that is
-not a file or a directory, and anything whose name is not UTF-8, keep /app within the size the
-brief states (files over MAX_FILE removed, then the largest files until it is under MAX_TOTAL
-bytes and MAX_FILES files), and write a manifest of every regular file (size, mode, SHA-256)."""
+remove special files (pipes, sockets, devices), replace a link to a file inside /app with a copy of
+that file, remove other links and anything whose name is not UTF-8, remove whatever lies deeper
+than MAX_DEPTH, beyond MAX_DIRS folders or cannot be read, keep /app within the size the brief
+states (files over MAX_FILE removed, then the largest files until it is under MAX_TOTAL bytes and
+MAX_FILES files), free the space the working user's scratch files take (they are never handed
+over), and write a manifest of every regular file (size, mode, SHA-256)."""
 
 import hashlib
 import json
@@ -12,33 +14,53 @@ import pwd
 import shutil
 import signal
 import stat
+import subprocess
 import sys
 import time
 
 ROOT = "/app"
 DEST = "/var/lib/acct-collect"
 USER = "dev"
+SCRATCH = ("/tmp", "/var/tmp", "/dev/shm")
 MAX_FILE = 256 << 20
 MAX_TOTAL = 1 << 30
 MAX_FILES = 20000
+MAX_DIRS = 20000
+MAX_DEPTH = 64
+FIND = "/usr/bin/find"
+RM = "/bin/rm"
 
 
-def stop_user():
-    uid = pwd.getpwnam(USER).pw_uid
-    for _ in range(150):
-        pids = []
-        for p in os.listdir("/proc"):
-            if not p.isdigit():
-                continue
+def live_tasks(uid):
+    """Process ids with a live task of uid (zombies, which no signal can stop, are skipped)."""
+    pids = []
+    for p in os.listdir("/proc"):
+        if not p.isdigit():
+            continue
+        try:
+            tids = os.listdir(f"/proc/{p}/task")
+        except OSError:
+            continue
+        for tid in tids:
             try:
-                with open(f"/proc/{p}/status") as fh:
+                with open(f"/proc/{p}/task/{tid}/status") as fh:
+                    state = ""
                     for line in fh:
-                        if line.startswith("Uid:"):
-                            if any(int(x) == uid for x in line.split()[1:]):
+                        if line.startswith("State:"):
+                            parts = line.split()
+                            state = parts[1] if len(parts) > 1 else ""
+                        elif line.startswith("Uid:"):
+                            if state != "Z" and any(int(x) == uid for x in line.split()[1:]):
                                 pids.append(int(p))
                             break
             except (OSError, ValueError):
-                pass
+                continue
+    return sorted(set(pids))
+
+
+def stop_user(uid):
+    for _ in range(150):
+        pids = live_tasks(uid)
         if not pids:
             return True
         for p in pids:
@@ -63,9 +85,19 @@ def utf8(name):
         return False
 
 
-def drop(p, is_dir):
-    if is_dir:
-        shutil.rmtree(p, ignore_errors=True)
+def shown(rel):
+    return rel.encode("utf-8", "replace").decode()
+
+
+def drop(p):
+    """Remove a file or a whole tree without following links (rm handles any depth)."""
+    try:
+        st = os.lstat(p)
+    except OSError:
+        return
+    if stat.S_ISDIR(st.st_mode):
+        subprocess.run([RM, "-rf", "--one-file-system", "--", p], check=False,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600)
     else:
         try:
             os.unlink(p)
@@ -81,33 +113,48 @@ def sha256(path):
     return h.hexdigest()
 
 
+def remove_special():
+    subprocess.run([FIND, ROOT, "-xdev", "(", "-type", "p", "-o", "-type", "s", "-o", "-type", "b",
+                    "-o", "-type", "c", ")", "-delete"], check=False,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600)
+
+
+def free_scratch(uid):
+    for d in SCRATCH:
+        if os.path.isdir(d):
+            subprocess.run([FIND, d, "-xdev", "-mindepth", "1", "-depth", "-user", str(uid), "-delete"],
+                           check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600)
+
+
 def prepare():
     removed, sizes = [], {}
-    for d, dirs, names in os.walk(ROOT, topdown=True):
+    unreadable = []
+    dirs_seen = 0
+
+    def failed(err):
+        if err.filename:
+            unreadable.append(err.filename)
+
+    for d, dirs, names in os.walk(ROOT, topdown=True, onerror=failed):
+        depth = 0 if d == ROOT else os.path.relpath(d, ROOT).count(os.sep) + 1
+        keep_dirs = []
         for name in list(dirs) + names:
             p = os.path.join(d, name)
             rel = os.path.relpath(p, ROOT)
             is_dir = name in dirs
             if not utf8(name):
-                st = None
-                try:
-                    st = os.lstat(p)
-                except OSError:
-                    pass
-                drop(p, is_dir and st is not None and stat.S_ISDIR(st.st_mode))
-                if is_dir:
-                    dirs.remove(name)
-                removed.append([rel.encode("utf-8", "replace").decode(), "name not UTF-8"])
+                drop(p)
+                removed.append([shown(rel), "name not UTF-8"])
                 continue
             try:
                 st = os.lstat(p)
             except OSError:
+                drop(p)
+                removed.append([rel, "unreadable entry removed"])
                 continue
             if stat.S_ISLNK(st.st_mode):
                 target = os.path.realpath(p)
                 os.unlink(p)
-                if is_dir:
-                    dirs.remove(name)
                 if inside(target) and os.path.isfile(target) and not os.path.islink(target):
                     shutil.copy2(target, p)
                     st = os.lstat(p)
@@ -115,38 +162,67 @@ def prepare():
                 else:
                     removed.append([rel, "link removed"])
                     continue
-            if stat.S_ISREG(st.st_mode):
+            if stat.S_ISDIR(st.st_mode):
+                dirs_seen += 1
+                if depth + 1 > MAX_DEPTH or dirs_seen > MAX_DIRS:
+                    drop(p)
+                    removed.append([rel, "folder beyond the depth or folder limit removed"])
+                    continue
+                if is_dir:
+                    keep_dirs.append(name)
+            elif stat.S_ISREG(st.st_mode):
                 if st.st_size > MAX_FILE:
                     os.unlink(p)
                     removed.append([rel, "file over the size limit removed"])
                 else:
                     sizes[rel] = (st.st_size, st.st_mode & 0o7777)
-            elif not stat.S_ISDIR(st.st_mode):
-                os.unlink(p)
+            else:
+                drop(p)
                 removed.append([rel, "special file removed"])
+        dirs[:] = keep_dirs
+    for p in unreadable:
+        if p != ROOT and inside(os.path.abspath(p)):
+            drop(p)
+            removed.append([shown(os.path.relpath(p, ROOT)), "unreadable folder removed"])
+            prefix = os.path.relpath(p, ROOT) + os.sep
+            for rel in [r for r in sizes if r.startswith(prefix)]:
+                sizes.pop(rel)
     total = sum(v[0] for v in sizes.values())
     for rel in sorted(sizes, key=lambda r: (-sizes[r][0], r)):
         if total <= MAX_TOTAL:
             break
         total -= sizes.pop(rel)[0]
-        drop(os.path.join(ROOT, rel), False)
+        drop(os.path.join(ROOT, rel))
         removed.append([rel, "largest file removed to keep /app under its total size"])
     for rel in sorted(sizes, reverse=True)[: max(0, len(sizes) - MAX_FILES)]:
         sizes.pop(rel)
-        drop(os.path.join(ROOT, rel), False)
+        drop(os.path.join(ROOT, rel))
         removed.append([rel, "file removed to keep /app under its number of files"])
-    files = {
-        rel: {"size": size, "mode": mode, "sha256": sha256(os.path.join(ROOT, rel))}
-        for rel, (size, mode) in sorted(sizes.items())
-    }
+    files = {}
+    for rel, (size, mode) in sorted(sizes.items()):
+        p = os.path.join(ROOT, rel)
+        try:
+            files[rel] = {"size": size, "mode": mode, "sha256": sha256(p)}
+        except OSError:
+            drop(p)
+            removed.append([rel, "unreadable file removed"])
     return {"root": ROOT, "files": files, "removed": removed[:1000], "removed_count": len(removed)}
 
 
 def main():
-    stopped = stop_user()
+    uid = pwd.getpwnam(USER).pw_uid
+    stopped = stop_user(uid)
     os.makedirs(DEST, mode=0o700, exist_ok=True)
-    man = prepare() if os.path.isdir(ROOT) else {"root": ROOT, "files": {}, "removed": []}
+    try:
+        if os.path.isdir(ROOT) and not os.path.islink(ROOT):
+            remove_special()
+            man = prepare()
+        else:
+            man = {"root": ROOT, "files": {}, "removed": [], "removed_count": 0}
+    except Exception as exc:  # noqa: BLE001 - recorded so the grader can tell a failed collection
+        man = {"root": ROOT, "error": f"{type(exc).__name__}: {exc}"[:2000]}
     man["user_stopped"] = stopped
+    free_scratch(uid)
     tmp = os.path.join(DEST, "manifest.json.tmp")
     with open(tmp, "w") as fh:
         json.dump(man, fh)

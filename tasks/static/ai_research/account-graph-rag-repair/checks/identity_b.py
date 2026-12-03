@@ -28,10 +28,21 @@ def number_form(text):
 
 def domain_form(text):
     t = (text or "").strip().lower()
-    if "://" in t:
-        t = t.split("://", 1)[1]
+    head, sep, rest = t.partition("://")
+    if (
+        sep
+        and head
+        and head[0].isalpha()
+        and all(ch.isalnum() or ch in "+.-" for ch in head)
+    ):
+        t = rest
     for sep in "/?#":
         t = t.split(sep, 1)[0]
+    host, colon, port = t.rpartition(":")
+    if colon and port.isdigit() or (colon and not port):
+        t = host
+    while t.endswith("."):
+        t = t[:-1]
     return t.removeprefix("www.")
 
 

@@ -137,3 +137,20 @@ class Answerer:
 
     def k_same_customer(self, a):
         return self.cust(a["crm_a"]) == self.cust(a["crm_b"]), []
+
+    def k_ticket_escalation(self, a):
+        got = self.m.escalation(a["ticket"])
+        if got is None:
+            raise Abstain
+        return got, []
+
+    def k_customer_services(self, a):
+        cust, _ev = self.m.resolve_name(a["name"], a["on"])
+        if cust is None:
+            raise Abstain
+        return self.m.services_of(cust, a["on"]), []
+
+    def k_incident_gold_customers(self, a):
+        if a["incident"] not in self.m.incidents:
+            raise Abstain
+        return self.m.gold_hit(a["incident"]), []

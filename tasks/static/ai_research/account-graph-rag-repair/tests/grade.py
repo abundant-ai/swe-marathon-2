@@ -1,15 +1,18 @@
 """Grade the delivered account graph service.
 
-1. Check that /app arrived as the collect step listed it (size and content of every file, and the
-   modes it had), and that the served draw is byte for byte the one drawn.
-2. Install /app read-only, owned by root.
-3. Run the session (run_service.py) as svc with the walls below.
+1. Check that the served draw is byte for byte the one drawn, and that /app arrived as the collect
+   step listed it (size and content of every file, and the modes it had).
+2. Close the collect folder and /logs/artifacts to everyone but root, install /app read-only and
+   owned by root, and check as svc that svc can reach none of the grader's files.
+3. Run the session (run_service.py) as svc with the walls below, within one grading deadline.
 4. Count the results (score.py) and write reward.txt and metrics.json.
 
 A grading that cannot be completed for a reason the delivery does not control (no manifest, a
 delivery that arrived different from what was collected while the working user was stopped, a
-changed draw, missing grading files) writes metrics.json with the reason and no reward. A failure
-the delivered service causes (it breaks the install, the session or the counting) scores 0.
+changed draw, missing grading files, a failure of the grader's own staging or counting, an
+isolation check that reaches a grader file) writes metrics.json with the reason and no reward.
+Failures the delivered service causes score 0: a process of svc that outlives its command, files of
+svc that cannot be removed in time, a disk filled by what svc stored, the grading deadline passed.
 """
 
 from __future__ import annotations
@@ -17,9 +20,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import sys
+import time
 import traceback
 
 sys.path.insert(0, "/tests")
@@ -28,13 +33,17 @@ import score
 
 PRIVATE = "/tests/private"
 DRAW = "/srv/draw"
-COLLECTED = "/var/lib/acct-collect/manifest.json"
+COLLECT = "/var/lib/acct-collect"
+COLLECTED = os.path.join(COLLECT, "manifest.json")
+ARTIFACTS = "/logs/artifacts"
 OUT = "/logs/verifier"
 WORK = "/var/grade/session"
 RESERVE = "/var/grade/reserve"
 RESERVE_BYTES = 64 << 20
-LOG_COPY = 1 << 20
+LOG_COPY = 64 << 10
+DEADLINE = 3600
 WALLS = {"ingest": 300.0, "update": 120.0, "ask": 120.0, "export": 60.0}
+CONTROL = re.compile(rb"[\x00-\x08\x0b-\x1f\x7f]")
 
 
 class Lost(Exception):
@@ -53,8 +62,13 @@ def check_delivery():
     """The manifest, and whether /app arrived as listed (None) or the first file that did not."""
     if not os.path.exists(COLLECTED):
         raise Lost("no collect manifest arrived")
-    with open(COLLECTED) as fh:
-        man = json.load(fh)
+    try:
+        with open(COLLECTED) as fh:
+            man = json.load(fh)
+    except (OSError, ValueError) as exc:
+        raise Lost(f"the collect manifest is unreadable: {exc}") from exc
+    if "error" in man or not isinstance(man.get("files"), dict):
+        raise Lost(f"the collect step failed: {str(man.get('error'))[:300]}")
     for rel, rec in sorted(man["files"].items()):
         p = os.path.join("/app", rel)
         try:
@@ -68,6 +82,32 @@ def check_delivery():
         ):
             return man, rel
     return man, None
+
+
+def close_collect():
+    """The artifact transfer leaves the collect folder open to everyone."""
+    os.chown(COLLECT, 0, 0)
+    os.chmod(COLLECT, 0o700)
+
+
+def empty_artifacts():
+    """/logs/artifacts arrives with whatever the working machine left in it: list it, make it
+    root's alone and empty it without following a link, before anything of the delivery runs."""
+    found = {"present": os.path.isdir(ARTIFACTS) and not os.path.islink(ARTIFACTS)}
+    if not found["present"]:
+        return found
+    entries = 0
+    for _d, dirs, files in os.walk(ARTIFACTS):
+        entries += len(dirs) + len(files)
+        if entries >= 1_000_000:
+            break
+    found["entries"] = entries
+    os.lchown(ARTIFACTS, 0, 0)
+    os.chmod(ARTIFACTS, 0o700)
+    names = [os.path.join(ARTIFACTS, n) for n in os.listdir(ARTIFACTS)]
+    left = run_service.remove_paths(names, time.monotonic() + 300)
+    found["emptied"] = not left
+    return found
 
 
 def install(man):
@@ -143,16 +183,20 @@ def release():
 
 
 def write(name, data):
-    with open(os.path.join(OUT, name), "w") as fh:
+    path = os.path.join(OUT, name)
+    with open(path, "w") as fh:
         fh.write(data)
+    os.chmod(path, 0o644)
 
 
 def copy_log():
+    """The first LOG_COPY bytes of the service's output, control characters removed."""
     try:
         with open(os.path.join(WORK, "service.log"), "rb") as src:
             data = src.read(LOG_COPY)
         with open(os.path.join(OUT, "service.log"), "wb") as dst:
-            dst.write(data)
+            dst.write(CONTROL.sub(b"", data))
+        os.chmod(os.path.join(OUT, "service.log"), 0o644)
     except OSError:
         pass
 
@@ -161,57 +205,79 @@ def grade(result):
     info, gold, graph, checks, anchors = load_key()
     check_draw(info)
     man, short = check_delivery()
+    try:
+        close_collect()
+    except OSError as exc:
+        raise Lost(f"the collect folder could not be closed: {exc}") from exc
     result["delivered"] = {
         "files": len(man["files"]),
-        "removed": man.get("removed", [])[:50],
+        "removed": man.get("removed_count", len(man.get("removed", []))),
         "user_stopped": man.get("user_stopped"),
     }
     if short is not None:
         if man.get("user_stopped"):
-            raise Lost(f"a delivered file arrived different from the manifest: {short}")
-        result["zero"] = (
-            f"the working user kept running after the collect step: {short}"
-        )
+            raise Lost("a delivered file arrived different from the manifest")
+        result["zero"] = "the working user kept running after the collect step"
         return 0.0
-    reserve()
     try:
+        result["artifacts"] = empty_artifacts()
+        reserve()
         install(man)
         if os.path.lexists(WORK):
             shutil.rmtree(WORK)
         os.makedirs(os.path.dirname(WORK), exist_ok=True)
+    except OSError as exc:
+        raise Lost(f"staging failed: {exc}") from exc
+    try:
+        result["isolation"] = run_service.canary()
+    except (OSError, run_service.subprocess.SubprocessError) as exc:
+        raise Lost(f"the isolation check failed to run: {exc}") from exc
+    reached = sorted(k for k, v in result["isolation"].items() if v != "denied")
+    if reached:
+        raise Lost(f"svc reached grader files: {reached}")
+    try:
         rec = run_service.session(DRAW, WORK, WALLS)
-        result["session"] = {
-            k: rec[k]
-            for k in (
-                "seconds",
-                "walled",
-                "rc",
-                "swept",
-                "stray_removed",
-                "output_bytes",
-                "index_bytes",
-            )
-        }
+    except run_service.Overrun as exc:
+        release()
+        result["zero"] = str(exc)
+        return 0.0
+    except run_service.Staging as exc:
+        raise Lost(str(exc)) from exc
+    result["session"] = {
+        k: rec[k]
+        for k in (
+            "seconds",
+            "walled",
+            "rc",
+            "swept",
+            "stray_removed",
+            "output_bytes",
+            "index_bytes",
+        )
+    }
+    release()
+    if rec.get("zero"):
+        result["zero"] = rec["zero"]
+        return 0.0
+    try:
         wanted = {g["id"] for g in gold}
         answers = score.answers_by_id(rec["answers"], wanted)
         raw = score.raw_metrics(gold, answers, graph, checks, rec["graph"])
-    except Exception:  # noqa: BLE001 - the delivered service broke the session: it scores 0
-        release()
-        result["zero"] = "the session failed: " + traceback.format_exc()[-3000:]
-        return 0.0
-    release()
-    reward, parts = score.reward(raw, anchors)
+        reward, parts = score.reward(raw, anchors)
+    except Exception as exc:
+        raise Lost("counting failed: " + traceback.format_exc()[-3000:]) from exc
     result.update(raw=raw, parts=parts)
     return reward
 
 
 def main():
     os.makedirs(OUT, exist_ok=True)
+    run_service.start_deadline(DEADLINE)
     result = {}
     try:
         reward = grade(result)
     except Lost as exc:
-        result["lost"] = str(exc)
+        result["lost"] = str(exc)[-4000:]
     except Exception:  # noqa: BLE001 - the grading itself failed; no reward is written
         result["error"] = traceback.format_exc()[-4000:]
     else:
