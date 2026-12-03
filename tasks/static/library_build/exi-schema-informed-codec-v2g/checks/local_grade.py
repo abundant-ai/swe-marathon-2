@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 TASK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(TASK, "tests"))
@@ -40,7 +41,18 @@ def stage(case, work):
             f.write(text.replace("/opt/exi/iso15118-20", ISO_DIR))
 
 
+TIMES = {}
+
+
 def run(codec, case):
+    t0 = time.monotonic()
+    try:
+        return _run(codec, case)
+    finally:
+        TIMES[case["id"]] = (case["family"], time.monotonic() - t0)
+
+
+def _run(codec, case):
     with tempfile.TemporaryDirectory() as work:
         stage(case, work)
         out = os.path.join(work, "out")
@@ -109,6 +121,12 @@ def main(argv):
         reward += w * s
         print(f"{fam}: {s:.4f} ({exact} of {len(fc)} exact)")
     print(f"reward {reward:.6f}")
+    for fam in verify.FAMILIES:
+        t = sorted(v for f, v in TIMES.values() if f == fam)
+        if t:
+            print(
+                f"{fam} seconds: p99 {t[int(0.99 * (len(t) - 1))]:.2f}, max {t[-1]:.2f}"
+            )
     bad = sorted(k for k, v in scores.items() if v < 1.0)
     if bad and not codec.startswith("stub:"):
         print("not exact:", " ".join(bad[:40]))

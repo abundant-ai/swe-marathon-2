@@ -30,6 +30,18 @@ ISO_SOURCE = os.environ.get("EXI_ISO_DIR", "")
 ISO_TARGET = "/opt/exi/iso15118-20"
 OUT = os.path.join(TASK, "tests", "private")
 ORDER_SEED = 15118
+SMALL = (
+    200,
+    256 * 1024,
+)  # type definitions and input bytes of the 30-second class (REQUEST.md)
+
+
+def limit(rec):
+    """Seconds allowed for one run, by the size class REQUEST.md states."""
+    ss = schema_set(rec)
+    types = len(ss.named_types) if ss is not None else 0
+    return 30 if types <= SMALL[0] and len(rec["xml"].encode()) <= SMALL[1] else 120
+
 
 _sets = {}
 
@@ -169,7 +181,7 @@ def main(stores):
                     "dir": rec["dir"],
                     "schemas": s is not None,
                     "input": inp,
-                    "limit": rec["limit"],
+                    "limit": limit(rec),
                     "tags": rec["tags"],
                     "gold": gold,
                 },

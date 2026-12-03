@@ -435,6 +435,14 @@ class Closures:
     def __init__(self, nfa):
         self.nfa = nfa
         self.memo = {}
+        # states with a terminal or an end, and states of the attribute part
+        self.core = 0
+        self.attr = 0
+        for s in range(len(nfa.trans)):
+            if nfa.trans[s] or nfa.final[s]:
+                self.core |= 1 << s
+            if nfa.phase[s] is not None:
+                self.attr |= 1 << s
 
     def one(self, s):
         c = self.memo.get(s)
@@ -537,13 +545,15 @@ def normalize(nfa, start, content_nt):
     first = get([start])
     while todo:
         st = todo.pop()
-        st.prods = _productions(nfa, st.key, get)
+        st.prods = _productions(nfa, st.key & clos.core, get)
     for st in order:
         st.cls = _classify(nfa, clos, st.key, content_nt)
     return first, order, clos, states
 
 
 def _classify(nfa, clos, key, content_nt):
+    if not key & clos.attr:
+        return "rest"
     best = clos.representative(key)
     if best is None:
         return "rest"
@@ -633,10 +643,10 @@ class SchemaGrammars:
                 pending.append(t)
             return t
 
-        st.prods = _productions(nfa, key, get)
+        st.prods = _productions(nfa, key & clos.core, get)
         while pending:
             t = pending.pop()
-            t.prods = _productions(nfa, t.key, get)
+            t.prods = _productions(nfa, t.key & clos.core, get)
         st.cls = "content"
         return st
 

@@ -79,7 +79,7 @@ getting all of it exact.
 | F3 | 450 | 0.30 | Near-miss documents: one to three typed mutations; half strict encodes (an error report or bytes), 30% non-strict encodes (deviation productions), 20% decodes of those streams |
 | F4 | 300 | 0.20 | One to five options together: lexical values, prefixes, comments and PIs, small `valueMaxLength` and `valuePartitionCapacity`, byte alignment, pre-compression and compression with small block sizes, `datatypeRepresentationMap`, fragments, strict, the options header |
 | F5 | 90 | 0.05 | Canonical EXI: no cookie, the options document, compression as pre-compression, sorted representation maps, `schemaId` |
-| F6 | 60 | 0.05 | Large schemas (300 to 1,500 types) and large documents |
+| F6 | 60 | 0.05 | Large schemas (300 to about 1,500 types) and documents of 0.12 to 1.2 MB (3,200 to 20,700 events) |
 
 Reward = Σ over families of weight × (Σ case scores ÷ fixed case count). Per case:
 - **Encode, bit-packed or byte-aligned:** the header bits must match, or the case scores 0.
@@ -132,9 +132,10 @@ Implementation: `tests/verify.py` (`score_bits`, `score_channels`, `score_stream
   - OpenEXI (no SVN client was available here) and the cbexigen spot checks were not run; the
     agreement rule E = O became E = A plus the swap test and the final re-check.
   - Self-contained elements and `Preserve.dtd` are out of scope in the brief.
-  - The time limits are 20 s and 120 s, not 10 s and 60 s: the reference is pure Python, and the
-    limits are set at ten times its slowest case or more. F6 documents are 0.3 to 1.5 MB (the brief
-    states the limit for up to 2 MB).
+  - The time limits are 30 s and 120 s, not 10 s and 60 s: the reference is pure Python. Its
+    slowest runs here are 4.5 s (F4) and 3.5 s (F6), so the margins are about 6.7 and 34 times on
+    this machine, short of the design's tenfold for the first limit. F6 documents are 0.12 to
+    1.2 MB (the brief states the limit for up to 2 MB).
   - Canonical EXI is graded on documents whose values are already in canonical form (EXIficient
     implements the header rules and the value forms the brief states, not every rule of the
     Canonical EXI Recommendation).
@@ -149,6 +150,7 @@ Implementation: `tests/verify.py` (`score_bits`, `score_channels`, `score_stream
 | F3 | 450 | 560 | 20% | 182 / 181 (138 structure, 43 value) | 87 |
 | F4 | 300 | 480 | 38% | 175 / 3 (106 bit-level, 37 pre-compression, 32 compression) | 122 |
 | F5 | 90 | 120 | 25% | 90 / 0 (45 bit-level or byte-aligned, 45 pre-compression) | 0 |
+| F6 | 60 | 233 | 74% (see below) | 34 / 0 | 26 |
 
 - "Candidates" counts whole batches of 40, so the drop rates are upper bounds.
 - F1's early drops were a fault of the gold set-up, not disagreement: Xerces fetched the external
@@ -159,6 +161,8 @@ Implementation: `tests/verify.py` (`score_bits`, `score_channels`, `score_stream
   facets of an `xsi:type` target ignored while a map is in force), Xerces stack overflows on large
   bounds (16), and the bounded-particle deviation above. 41 graded cases still use a
   representation map. This goes to a panel under rule K5.
+- F6 is far over the gate for the same reason at scale: one EXIficient deviation anywhere in a
+  document of thousands of events drops the whole case. This also goes to the K5 panel.
 - Cases under 40 events (exact-only) are common in F1 to F3: 106 of 240, 158 of 300, 218 of 450.
 - Every case staged was re-checked against the final reference.
 
@@ -215,6 +219,19 @@ mid-tier model 0.03 to 0.10.
   through the same agreement process.
 - Wrote the separate grading image, the collect hook, `task.toml`, the brief, and the scoring dry
   run (all fixtures behave as stated).
+- Built the private case set (master seed 20261203): 1,520 cases, F0 80, F1 240, F2 300, F3 450,
+  F4 300, F5 90, F6 60, each settled by EXIficient and the reference agreeing, then staged with a
+  final re-check (0 dropped). F6 was rebuilt with schemas that use fewer corner constructs per
+  event, because nearly every large document crossed one of EXIficient's deviations (first run:
+  6 of 53 kept; second: 54 of 180).
+- Local validation without Docker, through the reference's own command line under Python 3.12
+  (the image's version): reward 1.000000 on all 1,520 cases (every case exact); slowest runs
+  4.5 s (30-second class) and 3.5 s (120-second class). Stubs: no output 0, always an error report
+  0, raw gzip 0, the expected header copied from the answers 0.0025. The 48 examples match 48 of
+  48 through `run_examples.py`. The scoring dry run passes. Bundle: 159 MB, 31 MB compressed.
+- Time limits set to 30 s (up to 200 type definitions and 256 KB) and 120 s (up to 1,600 types and
+  2 MB); each case gets the limit of its size class; the grading image's timeout is 4 hours, the
+  worst case if every run ran to its limit (about 3.6 hours) included.
 - Pending: Docker builds of both images and the platform baselines (oracle 1.0 twice, nop 0
-  twice) on the exact bundle; the platform's pre-trial audit; the stub set on the staged cases;
-  20 independent QA passes; the TBS and hygiene reviews by an independent reviewer.
+  twice) on the exact bundle; the platform's pre-trial audit; 20 independent QA passes; the TBS
+  and hygiene reviews by an independent reviewer; the K5 panel on F4's drop rate.

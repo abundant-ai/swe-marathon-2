@@ -50,8 +50,8 @@ with no network, as an unprivileged user, in a fresh directory holding only its 
 
 ## Limits
 
-- Each run of `/app/exi` must finish within 20 seconds for schema sets of up to 200 type
-  definitions and inputs of up to 256 KB, and within 120 seconds for schema sets of up to 1,500
+- Each run of `/app/exi` must finish within 30 seconds for schema sets of up to 200 type
+  definitions and inputs of up to 256 KB, and within 120 seconds for schema sets of up to 1,600
   type definitions and inputs of up to 2 MB, on one processor core with 2 GB of memory.
 - Use only what is installed here: Python 3.12 with its standard library, Rust with its standard
   library (there is no crate registry), and gcc or clang with their standard libraries.
