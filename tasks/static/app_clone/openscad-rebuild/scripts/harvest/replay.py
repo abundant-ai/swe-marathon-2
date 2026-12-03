@@ -27,6 +27,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from compare import compare  # noqa: E402
 from record import MESSAGE, TIMEOUT, TIMING, XFAIL, build_tree, normalise  # noqa: E402
+import nonet  # noqa: E402
 import safeio  # noqa: E402
 
 
@@ -56,8 +57,16 @@ def family(case):
 RUN_AS = int(os.environ.get("OPENSCAD_RUN_AS", "0")) if os.geteuid() == 0 else 0
 
 
+# Steps that would start after this much replay time fail without running, so a submission that
+# stalls every run still gets a score inside the stage's time limit.
+REPLAY_BUDGET = 3 * 3600
+DEADLINE = float("inf")
+
+
 def as_user():
-    return {"user": RUN_AS, "group": RUN_AS, "extra_groups": []} if RUN_AS else {}
+    """The submission's user, without network sockets (nonet.py)."""
+    return ({"user": RUN_AS, "group": RUN_AS, "extra_groups": [], "preexec_fn": nonet.install}
+            if RUN_AS else {})
 
 
 def chown_tree(path):
@@ -66,6 +75,21 @@ def chown_tree(path):
             for n in ds + fs:
                 os.lchown(os.path.join(d, n), RUN_AS, RUN_AS)
         os.chown(path, RUN_AS, RUN_AS)
+
+
+def schemes_sorted(text):
+    """--help lists the colour schemes in the order of their folder, which differs between
+    machines: the list (from "=colorscheme:" to the next option) is compared as a sorted set."""
+    ls = text.split("\n")
+    for i, l in enumerate(ls):
+        if "--colorscheme" in l and "=colorscheme:" in l:
+            j = i + 1
+            while j < len(ls) and not ls[j].lstrip().startswith("-"):
+                j += 1
+            head, rest = l.split("=colorscheme:", 1)
+            names = sorted(n.strip() for n in " ".join([rest] + [x.strip() for x in ls[i + 1:j]]).split("|") if n.strip())
+            return "\n".join(ls[:i] + [head.rstrip() + " =colorscheme: " + " | ".join(names)] + ls[j:])
+    return text
 
 
 def run_case(case, rec_dir, args, master):
@@ -113,9 +137,16 @@ def run_case(case, rec_dir, args, master):
         env.update({k: fill(v) for k, v in st.get("env", {}).items()})
         before = safeio.snapshot(work)
         for attempt in range(3):
-            stdin = open(fill(st["stdin"]), "rb") if st.get("stdin") else subprocess.DEVNULL
+            if time.time() > DEADLINE:
+                rc, so, se = "replay time limit", b"", b""
+                break
+            # stdin is read as the submission (no links followed), like every input in its folder
+            data = safeio.read_files([fill(st["stdin"])])[fill(st["stdin"])] if st.get("stdin") else b""
+            if data is None:
+                rc, so, se = "stdin refused", b"", b""
+                break
             try:
-                p = subprocess.run([args.candidate] + argv, cwd=out, env=env, stdin=stdin,
+                p = subprocess.run([args.candidate] + argv, cwd=out, env=env, input=data,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=TIMEOUT,
                                    **as_user())
                 rc, so, se = p.returncode, p.stdout, p.stderr
@@ -126,8 +157,13 @@ def run_case(case, rec_dir, args, master):
             if XFAIL not in se:
                 break
             time.sleep(1)
-        else:  # the grader's X server, not the submission
-            raise RuntimeError(f"X server unavailable for {case['group']} step {si}")
+        else:
+            # The message is the submission's to print; only the grader's own probe of the display
+            # decides whether the X server is down (a grader failure) or the step simply failed.
+            probe = subprocess.run(["xdpyinfo"], env={"DISPLAY": env["DISPLAY"], "PATH": "/usr/bin:/bin"},
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+            if probe.returncode != 0:
+                raise RuntimeError(f"X server unavailable for {case['group']} step {si}")
         err = TIMING.sub("", unfill(se.decode("utf-8", "replace")))
         msgs = "\n".join(l for l in err.splitlines() if MESSAGE.match(l))
         after = safeio.snapshot(work)
@@ -143,8 +179,15 @@ def run_case(case, rec_dir, args, master):
             checks["messages"] = (ok_m, "" if ok_m else f"{msgs[:200]!r} vs {gm[:200]!r}")
         g_out = open(f"{gold_files}/{si}/stdout", "rb").read() if gold.get("stdout_size") else b""
         # 3MF and PDF bytes vary between runs of the gold; they are compared by content
+        fmt = None  # the last --export-format names what stdout holds
+        for i, x in enumerate(argv):
+            if x.startswith("--export-format="):
+                fmt = x.split("=", 1)[1]
+            elif x == "--export-format" and i + 1 < len(argv):
+                fmt = argv[i + 1]
+        out_name = f"stdout.{fmt.lower()}" if fmt and re.fullmatch(r"[A-Za-z0-9]+", fmt) else "stdout"
         if stab["stdout"] or g_out[:2] == b"PK" or g_out[:5] == b"%PDF-":
-            checks["stdout"] = (compare("stdout", g_out, normalise(so, "stdout", unfill)) if g_out
+            checks["stdout"] = (compare(out_name, g_out, normalise(so, "stdout", unfill)) if g_out
                                 else (so == b"", f"{len(so)} bytes on stdout, the gold wrote none"))
         own_text = any(a in ("--help", "-h", "--help-export", "--version", "-v") for a in st["argv"]) or (
             str(gold["rc"]) != "0" and not gold["files"])
@@ -153,7 +196,7 @@ def run_case(case, rec_dir, args, master):
             # the command line's own text (help, version, argument errors) is on stderr; other
             # stderr lines (cache sizes, system details) vary with the machine
             def lines(t):  # the recording keeps no blank lines
-                return "\n".join(l.rstrip() for l in t.splitlines() if l.strip())
+                return schemes_sorted("\n".join(l.rstrip() for l in t.splitlines() if l.strip()))
             ge = TIMING.sub("", open(f"{gold_files}/{si}/stderr").read())
             checks["stderr"] = compare("stderr.txt", lines(ge).encode(), lines(err).encode())
         got = safeio.read_files([fill(f) for f in gold["files"]])
@@ -193,6 +236,8 @@ def main():
     build_tree(master, args.data, None, args.examples, args.gen)
     fam = collections.defaultdict(lambda: [0, 0])
     t0 = time.time()
+    global DEADLINE
+    DEADLINE = t0 + REPLAY_BUDGET  # set before the workers fork, so they inherit it
     # Processes, not threads: trimesh/rtree are not thread-safe and spun forever when shared.
     with open(f"{args.out_dir}/results.jsonl", "w") as fo, \
             cf.ProcessPoolExecutor(args.jobs, mp_context=multiprocessing.get_context("fork")) as ex:

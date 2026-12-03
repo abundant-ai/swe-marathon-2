@@ -19,9 +19,13 @@ the result in a 3D view and exports it for 3D printing, CNC machining and laser 
 - The OpenSCAD manual is in `/app/docs/manual` (the offline edition, which predates this release)
   and the manual page in `/app/docs/openscad.1`. Where they and the installed program disagree,
   the program is right.
-- The libraries OpenSCAD itself builds on are installed with their headers and you may use them:
-  Qt 6 and QScintilla, CGAL, Manifold and Clipper2, OpenCSG, lib3mf, FreeType, HarfBuzz and
+- The libraries OpenSCAD itself builds on, except its geometry kernels, are installed with their
+  headers and you may use them: Qt 6 and QScintilla, OpenCSG, lib3mf, FreeType, HarfBuzz and
   Fontconfig, Eigen, GMP and MPFR, Boost, libzip, cairo, double-conversion and Mesa's OpenGL.
+- The geometry is yours to write: boolean operations on meshes and polygons, hulls, Minkowski
+  sums, offsets, extrusions, triangulation and the checks and repairs of meshes. CGAL, Manifold
+  and Clipper2 are not installed, and neither they, Boost.Geometry, Boost.Polygon, GLU's
+  tessellator, Qt's polygon set operations nor copies of any other geometry library may be used.
 - There is no display by default. `Xvfb` provides one, and `xdotool`, `xclip` and ImageMagick's
   `import` let you drive, read the clipboard of and screenshot any program on it, the installed
   OpenSCAD included. OpenGL is rendered in software.
@@ -99,7 +103,10 @@ Your program will run where OpenSCAD is not installed, as a user that cannot wri
 server. Everything it needs at run time must be in `/app/rebuild` and found without any setup by
 the caller; resources from `/usr/local/share/openscad` that you ship belong in
 `/app/rebuild/share/openscad`. It should run about as fast as the installed OpenSCAD; each run
-is stopped after 120 seconds.
+is stopped after 120 seconds. Large models (many objects, fine `$fn`, deep CSG trees, Minkowski
+sums and hulls, long extrusions, big imports and long computations in the language) are also
+timed against the installed OpenSCAD on the same machine, and count only when the result is
+right and comes within three times its time.
 
 The GUI is used the way OpenSCAD's is, on a 1280x800 screen: through its keyboard shortcuts,
 its menus and the order of their items, its dialogs' buttons and default keys, and clicks at the
@@ -108,7 +115,12 @@ and the title `<file> — OpenSCAD` (with an em dash). Ctrl+Q quits; in the unsa
 question, Tab and Space go from the default Save All button to Discard. What it shows, the titles
 of its windows and dialogs, what it puts on the clipboard (Edit's Copy actions, including the
 Copy Viewport items, and Select All and Copy in the editor, the console and the text windows),
-the files it writes and the settings it keeps should all match OpenSCAD's.
+the files it writes and the settings it keeps should all match OpenSCAD's. Its widgets are also
+read through the accessibility interface (AT-SPI over D-Bus, which Qt 6 applications provide when
+`QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1` and `DBUS_SESSION_BUS_ADDRESS` are set): for each visible menu
+item, button, tab, label, check box, combo box, spin box and slider, in order, its text, shortcut,
+tooltip, value and whether it is checked or disabled, as on OpenSCAD's screen. `python3` with
+`gi.repository.Atspi` is installed to inspect yours; the installed OpenSCAD does not report to it.
 
 Write highly modular code: the language, the geometry, the importers and exporters, the renderer
 and the GUI as separate parts with clear interfaces, the command line and the GUI sharing one

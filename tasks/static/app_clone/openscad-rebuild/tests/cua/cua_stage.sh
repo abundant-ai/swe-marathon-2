@@ -14,10 +14,12 @@ here=$(cd "$(dirname "$0")" && pwd)
 W=1600 H=900 NW=796 NH=836  # desktop; each nested screen (room for the window frame)
 rm -rf /cua && mkdir -p /cua/models /cua/sub /cua/ref /cua/home-sub /cua/home-ref /cua/bin /cua/x
 cp /data/openscad-tests/tree/gen/models/*.scad /cua/models/
-cp /cua/models/*.scad /cua/sub/; cp /cua/models/*.scad /cua/ref/
+cp -r "$here/models/." /cua/models/   # the realistic models (never shown to the solver)
+cp -r /cua/models/. /cua/sub/; cp -r /cua/models/. /cua/ref/
 chown -R 10001:10001 /cua/sub /cua/home-sub
 chmod 700 /cua/ref /cua/home-ref /cua/x
-chmod 755 /cua /cua/bin /cua/models /cua/sub /cua/home-sub
+chmod 755 /cua /cua/bin /cua/sub /cua/home-sub
+chmod -R a+rX /cua/models
 install -m 644 "$here/../verifier/nonet.py" /cua/bin/nonet.py
 
 # X cookies: root's file has all three displays; the submission's has :2 only.

@@ -10,12 +10,14 @@ out=$1/swe-m2_software-engineering_openscad-gui-harvest
 rm -rf "$out"; mkdir -p "$out/solution" "$out/tests"
 cp -a "$task/environment" "$out/environment"
 cat >> "$out/environment/Dockerfile" <<'DOCKER'
-# Harvest only: a folder for the results.
+# Harvest only: a folder for the results, and the gold without its setgid bit (libdbus ignores the
+# session bus address in setgid programs, so the gold could not report its widgets).
 USER root
-RUN mkdir -p /out && chown dev:dev /out
+RUN mkdir -p /out && chown dev:dev /out && chmod 0711 /usr/local/bin/openscad
 USER dev
 DOCKER
-cp "$here/gui_driver.py" "$here/gui_sessions.py" "$here/safeio.py" "$task/tests/verifier/gui_grade.py" \
+cp "$task/tests/verifier/gui_driver.py" "$task/tests/verifier/a11y_dump.py" "$task/tests/verifier/nonet.py" \
+   "$here/gui_sessions.py" "$here/safeio.py" "$task/tests/verifier/gui_grade.py" \
    "$task/tests/verifier/compare.py" "$out/solution/"
 tar -cf "$out/solution/gen.tar" -C "$task/experiment/bundle" gen
 echo "${2:-}" > "$out/solution/only.txt"

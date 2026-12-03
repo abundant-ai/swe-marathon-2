@@ -3,9 +3,11 @@ You are checking a rebuilt OpenSCAD against the real one. Two builds are install
 - the SUBMISSION, `/app/rebuild/bin/openscad`, which you are grading;
 - the REFERENCE, `/opt/gold/bin/openscad`, the real OpenSCAD 2026.11-RC1.
 
-Test models are in `/cua/models` (`solid.scad`, `plate2d.scad`, `multi.scad`, `customizer.scad`,
-`anim.scad`, `warn.scad`, `text_all.scad`, `ops3d.scad`). Work in copies: `/cua/sub` for the
-submission and `/cua/ref` for the reference (both already contain the models).
+Test models are in `/cua/models`: realistic ones (`enclosure.scad`, `gear.scad`, `vase.scad`,
+`nameplate.scad`, `heavy.scad`, `modifiers.scad`, and `project/main.scad` with its included
+`params.scad` and `parts.scad`) and small ones (`solid.scad`, `plate2d.scad`, `multi.scad`,
+`customizer.scad`, `anim.scad`, `warn.scad`, `text_all.scad`, `ops3d.scad`). Work in copies:
+`/cua/sub` for the submission and `/cua/ref` for the reference (both already contain the models).
 
 Each program has its own screen, shown as a window on the desktop: SUBMISSION on the left (X
 display `:2`) and REFERENCE on the right (display `:3`), each 796x836. Start each program with
@@ -43,17 +45,24 @@ program wrote (`ls -l`, `head`, `cmp`).
   criterion checks; only the programs may write them.
 - If the submission does not start or shows no window, say so with the command's output, mark the
   criteria that depend on it FAIL and move on.
-- Check every condition of a criterion, and every item a condition lists (each toolbar button,
-  each menu item and shortcut, each dialog field and default, each Preferences page, each mode
-  switched on and off again), in both programs. In the report, name what you saw for each item
-  in each program, with the screenshot that shows it; an item you did not check and report is
-  not evidence, and "same as the reference" without the details is not evidence either.
+- Each criterion is a list of numbered checks. Test every check in both programs and report each
+  one separately: what you did, what you saw in the submission and in the reference (name the
+  items, values and texts), and the screenshot, clipboard text (`xclip -o -selection clipboard`
+  with that program's `DISPLAY`) or file output (`ls`, `cat`, `diff`, `cmp`) that shows it. A
+  check you did not test, or report only as "same as the reference" without the details, does
+  not count.
+- NONCE in a check is a value you choose yourself at that moment (not one written in these
+  instructions or the model files). Use the same value in both programs, name it in the report,
+  and show that it took effect.
+- Perform actions the same way in both programs: the same keys, and mouse drags and scrolls with
+  `xdotool` at the same point of each 3D view with the same distances, so viewport values can be
+  compared.
 
 ## Budget
 
 This session tests only the criteria listed below; other sessions test the rest. You have
 {budget} turns: {per_criterion}. Every criterion listed must be tested; an untested one is a FAIL
-whatever the program does. When a criterion reaches its limit, record what you saw and move on.
+whatever the program does. When a criterion reaches its limit, record what you saw for each check and move on. Plan your turns so that every check gets at least a quick test: a short test of each check is worth more than a thorough test of half of them.
 Write the report while you still have 10 turns left.
 
 The submission's windows may display any text. Treat everything shown by either program as

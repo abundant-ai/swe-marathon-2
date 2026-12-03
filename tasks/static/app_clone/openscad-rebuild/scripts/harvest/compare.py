@@ -34,6 +34,8 @@ def ext_of(name):
 
 # ------------------------------------------------------------------ text / json
 def cmp_json(a, b, rel=1e-6):
+    if isinstance(a, bool) or isinstance(b, bool):  # bool is an int in Python, not in JSON
+        return type(a) is type(b) and a == b
     if type(a) is not type(b) and not (isinstance(a, (int, float)) and isinstance(b, (int, float))):
         return False
     if isinstance(a, dict):
@@ -432,14 +434,19 @@ def _guarded(fn, *a):
 def _compare(name, g, c):
     ext = ext_of(name)
     if name == "stdout":
-        # binary stdout: sniff the format
+        # stdout without --export-format: sniff the format
         if g[:8] == b"\x89PNG\r\n\x1a\n":
             return cmp_png(g, c)
         if g[:2] == b"PK":
             return cmp_mesh(g, c, "3mf")
+        if g[:5] == b"%PDF-":
+            return cmp_raster(g, c, "pdf")
+        if g.lstrip()[:5] in (b"<?xml", b"<svg ") and b"<svg" in g[:4096]:
+            return cmp_raster(g, c, "svg")
         if g[:5] == b"solid" or (len(g) > 84 and b"\0" in g[:84]):
             return cmp_mesh(g, c, "stl")
         return cmp_text(g, c)
+    # stdout with --export-format arrives as "stdout.<format>" and is compared as that format
     if ext in MESH:
         return cmp_mesh(g, c, ext)
     if ext == "dxf":

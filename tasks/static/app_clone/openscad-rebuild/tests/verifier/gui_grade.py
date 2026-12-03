@@ -45,15 +45,30 @@ CONSOLE_NOISE = re.compile(r"^\s*(Total rendering time|Rendering finished|Geomet
                            r"|CGAL Polyhedrons in cache|CGAL cache size|Saved backup file)")
 
 
+# Widget trees whose table rows follow the machine's font configuration, not the program: their
+# table cells are compared as a set (sorted within each run of consecutive cells).
+UNORDERED_TREES = ("tree-fonts", "tree-prefs-3d")  # fontconfig's order; the colour schemes' folder order
+
+
 def normalise_state(session, name, data):
     """A capture as compared: session paths and resource paths as placeholders; for console text,
-    without timing, cache and backup lines and blank lines."""
+    without timing, cache and backup lines and blank lines; for the trees in UNORDERED_TREES, table
+    cells in sorted order."""
     if name.endswith(".png"):
         return data
     t = data.decode("utf-8", "replace").replace(f"/tmp/gui/{session}", "{ROOT}")
     t = RESOURCES.sub("{RESOURCES}", t)
     if name.startswith("console"):
         t = "\n".join(l.rstrip() for l in t.splitlines() if l.strip() and not CONSOLE_NOISE.match(l)) + "\n"
+    if name.startswith(UNORDERED_TREES):
+        out, run = [], []
+        for l in t.splitlines() + [""]:
+            if l.startswith("item | "):
+                run.append(l)
+                continue
+            out += sorted(run) + [l]
+            run = []
+        t = "\n".join(out[:-1]) + ("\n" if t.endswith("\n") else "")
     return t.encode()
 
 

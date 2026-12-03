@@ -7,7 +7,7 @@ ARG TESTS_IMAGE=tests
 # The tests, at a fixed revision of the dataset.
 FROM python:3.13-slim AS tests
 ARG DATASET=AdnanElAssadi/openscad-rebuild-tests
-ARG DATASET_REVISION=11b0be942cee613ae6b2cfe4c8b67aff409e74e9
+ARG DATASET_REVISION=9c1abce774579b3a04c20a50aff1babe91b07802
 RUN pip install --no-cache-dir huggingface_hub==2.4.0 hf_xet==1.8.0 \
     && python -c "from huggingface_hub import snapshot_download; \
 snapshot_download('$DATASET', repo_type='dataset', revision='$DATASET_REVISION', local_dir='/dl')" \
@@ -47,16 +47,6 @@ RUN cmake -S /src -B /b -G Ninja -DCMAKE_BUILD_TYPE=Release -DEXPERIMENTAL=OFF -
         -DUSE_CCACHE=OFF -DENABLE_TESTS=OFF -DOPENSCAD_VERSION=2026.11-RC1 -DOPENSCAD_COMMIT=2127234 \
         -DCMAKE_INSTALL_PREFIX=/opt/openscad \
     && cmake --build /b -j"$(build-jobs)" && cmake --install /b
-# Manifold and Clipper2 at the commits OpenSCAD uses, as libraries the rebuild may link.
-RUN cmake -S /src/submodules/Clipper2/CPP -B /bc -G Ninja -DCMAKE_BUILD_TYPE=Release \
-        -DCLIPPER2_TESTS=OFF -DCLIPPER2_EXAMPLES=OFF -DCLIPPER2_UTILS=OFF -DBUILD_SHARED_LIBS=ON \
-        -DCMAKE_INSTALL_PREFIX=/opt/geom \
-    && cmake --build /bc -j"$(build-jobs)" && cmake --install /bc \
-    && cmake -S /src/submodules/manifold -B /bm -G Ninja -DCMAKE_BUILD_TYPE=Release \
-        -DMANIFOLD_TEST=OFF -DMANIFOLD_PYBIND=OFF -DMANIFOLD_CBIND=OFF -DMANIFOLD_PAR=ON \
-        -DMANIFOLD_CROSS_SECTION=ON -DBUILD_SHARED_LIBS=ON -DMANIFOLD_USE_BUILTIN_CLIPPER2=OFF \
-        -DCMAKE_PREFIX_PATH=/opt/geom -DCMAKE_INSTALL_PREFIX=/opt/geom \
-    && cmake --build /bm -j"$(build-jobs)" && cmake --install /bm
 # The offline manual (what Help > Offline Documentation downloads) and the man page.
 RUN curl -sSfL -o /manual.zip https://files.openscad.org/documentation/manual.zip \
     && echo "416829294ffedc0785fef03afc5d6cb528c5fa2ec22bb1d08cf5d27e8ab25076  /manual.zip" | sha256sum -c \
@@ -71,7 +61,7 @@ ENV DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 LANG=C.UTF-8
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential cmake ninja-build pkg-config git bison flex gettext ca-certificates \
         lib3mf-dev libboost-program-options-dev libboost-regex-dev libboost-system-dev libcairo2-dev \
-        libcgal-dev libdouble-conversion-dev libeigen3-dev libfontconfig-dev libfreetype-dev \
+        libdouble-conversion-dev libeigen3-dev libfontconfig-dev libfreetype-dev \
         libgl1-mesa-dev libgl1-mesa-dri libglew-dev libglib2.0-dev libgmp-dev libharfbuzz-dev \
         libmpfr-dev libopencsg-dev libtbb-dev libxi-dev libxml2-dev libxmu-dev libzip-dev \
         libssl-dev nettle-dev qt6-base-dev qt6-multimedia-dev libqt6svg6-dev libqt6opengl6-dev \
@@ -79,11 +69,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         python3 python3-dev python3-venv python3-numpy python3-pil python3-lxml rustc cargo \
         xvfb xauth xdotool xclip x11-utils imagemagick fonts-liberation2 fonts-dejavu-core \
         ripgrep jq less procps file unzip xz-utils bzip2 \
+        at-spi2-core python3-gi gir1.2-atspi-2.0 dbus \
         librsvg2-bin poppler-utils xfce4 xserver-xephyr chromium scrot dbus-x11 wmctrl curl webp \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /opt/openscad/bin/openscad /opt/gold/bin/openscad
 COPY --from=build /opt/openscad/share/ /opt/gold/share/
-COPY --from=build /opt/geom/ /usr/local/
 RUN ldconfig && useradd --uid 10001 --create-home --shell /bin/bash dev && mkdir -p /app/rebuild \
     && python3 -m venv /opt/cmp && /opt/cmp/bin/pip install --no-cache-dir \
         numpy==2.2.6 trimesh==4.6.10 shapely==2.1.1 ezdxf==1.4.2 pillow==11.2.1 rtree==1.4.0 \

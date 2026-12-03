@@ -13,6 +13,8 @@ import json
 import os
 import sys
 
+import gen_cases_more
+
 ENV = {"OPENSCADPATH": "{DATA}/libraries", "OPENSCAD_FONT_PATH": "{DATA}/ttf"}
 
 MODELS = {
@@ -240,6 +242,9 @@ IMPORTS = {
 }
 
 
+MODELS |= gen_cases_more.MODELS
+
+
 def heights_png():
     # 4x3 grey PNG for surface(), written without PIL
     import struct
@@ -263,7 +268,7 @@ PARAMS = {
         "fileFormatVersion": "1"},
     "broken.json": "{\"parameterSets\": {\"x\": ",
     "noversion.json": {"parameterSets": {"a": {"width": 30}}},
-}
+} | gen_cases_more.PARAMS
 
 
 def case(name, family, steps):
@@ -486,6 +491,9 @@ def cases():
                   "ops3d.scad", "ops2d.scad"):
         for fmt in ("echo", "ast", "csg", "term"):
             add(f"{model}-{fmt}", "lang-" + fmt, step(M(model), "-o", f"{{OUT}}/x.{fmt}"))
+
+    # --- dataset v4: customizer, language messages, command line (gen_cases_more.py) ----------
+    gen_cases_more.cases(add, step, M)
     return out
 
 
@@ -503,6 +511,9 @@ def main():
     open(f"{gen}/imports/heights.png", "wb").write(heights_png())
     for n, src in PARAMS.items():
         open(f"{gen}/params/{n}", "w").write(src if isinstance(src, str) else json.dumps(src, indent=1))
+    for n, src in gen_cases_more.EXTRA_FILES.items():
+        os.makedirs(os.path.dirname(f"{gen}/{n}"), exist_ok=True)
+        open(f"{gen}/{n}", "w").write(src)
     cs = cases()
     seen = set()
     with open(path, "w", encoding="utf-8") as f:

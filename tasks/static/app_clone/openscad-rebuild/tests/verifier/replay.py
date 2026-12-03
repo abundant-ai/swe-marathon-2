@@ -77,6 +77,21 @@ def chown_tree(path):
         os.chown(path, RUN_AS, RUN_AS)
 
 
+def schemes_sorted(text):
+    """--help lists the colour schemes in the order of their folder, which differs between
+    machines: the list (from "=colorscheme:" to the next option) is compared as a sorted set."""
+    ls = text.split("\n")
+    for i, l in enumerate(ls):
+        if "--colorscheme" in l and "=colorscheme:" in l:
+            j = i + 1
+            while j < len(ls) and not ls[j].lstrip().startswith("-"):
+                j += 1
+            head, rest = l.split("=colorscheme:", 1)
+            names = sorted(n.strip() for n in " ".join([rest] + [x.strip() for x in ls[i + 1:j]]).split("|") if n.strip())
+            return "\n".join(ls[:i] + [head.rstrip() + " =colorscheme: " + " | ".join(names)] + ls[j:])
+    return text
+
+
 def run_case(case, rec_dir, args, master):
     work = os.path.join("/tmp/cases", case["group"])
     shutil.rmtree(work, ignore_errors=True)
@@ -181,7 +196,7 @@ def run_case(case, rec_dir, args, master):
             # the command line's own text (help, version, argument errors) is on stderr; other
             # stderr lines (cache sizes, system details) vary with the machine
             def lines(t):  # the recording keeps no blank lines
-                return "\n".join(l.rstrip() for l in t.splitlines() if l.strip())
+                return schemes_sorted("\n".join(l.rstrip() for l in t.splitlines() if l.strip()))
             ge = TIMING.sub("", open(f"{gold_files}/{si}/stderr").read())
             checks["stderr"] = compare("stderr.txt", lines(ge).encode(), lines(err).encode())
         got = safeio.read_files([fill(f) for f in gold["files"]])

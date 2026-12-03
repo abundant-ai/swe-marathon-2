@@ -22,13 +22,15 @@ OUTPUT = Path("/logs/verifier")
 UID = 10001
 BUILD_TIMEOUT = 2 * 3600
 PY = "/opt/cmp/bin/python"
+GOLD = "/opt/gold/bin/openscad"  # timed beside the submission in the performance stage
+PERF_TIMEOUT = 2 * 3600
 # Fixed weights of the two parts in the reward.
 W_DETERMINISTIC, W_UX = 0.8, 0.2
 RESERVE = OUTPUT / ".reward.reserve"
 # The stages' own outputs: root-only, so nothing the submission runs can replace them.
 GRADE = Path("/var/lib/openscad-grade")
 # Folders under /tmp the stages share with the submission, made afresh by root before each stage.
-SHARED = ("/tmp/cases", "/tmp/cases-master", "/tmp/gui")
+SHARED = ("/tmp/cases", "/tmp/cases-master", "/tmp/gui", "/tmp/perf", "/tmp/perf-in")
 
 
 class EvaluationError(Exception):
@@ -126,15 +128,22 @@ def deterministic(jobs: int) -> dict:
     fresh_stage()
     run([PY, str(HERE / "verifier/gui_grade.py"), str(DATA / "gui"), str(APP / "bin/openscad"), str(GRADE / "gui-grade"),
          "--gen", str(tree / "gen"), "--jobs", str(min(4, jobs))], "gui.log", 3 * 3600)
+    fresh_stage()
+    run([PY, str(HERE / "verifier/perf.py"), GOLD, str(APP / "bin/openscad"), str(GRADE / "perf")],
+        "perf.log", PERF_TIMEOUT)
     kill_submission()
     cli = json.load(open(GRADE / "replay/summary.json"))
     gui = json.load(open(GRADE / "gui-grade/gui.json"))
+    perf = json.load(open(GRADE / "perf/perf.json"))
     shutil.copy(GRADE / "replay/results.jsonl", OUTPUT / "replay-results.jsonl")
     shutil.copy(GRADE / "gui-grade/gui.json", OUTPUT / "gui-results.json")
+    shutil.copy(GRADE / "perf/perf.json", OUTPUT / "perf-results.json")
     families = {f: v["share"] for f, v in cli["families"].items()}
     families |= {f: v["share"] for f, v in gui["families"].items()}
+    families["performance"] = perf["share"]
     return {"families": families, "score": sum(families.values()) / len(families),
-            "detail": {f: v for f, v in cli["families"].items()} | gui["families"]}
+            "detail": {f: v for f, v in cli["families"].items()} | gui["families"]
+            | {"performance": {k: perf[k] for k in ("passed", "total", "share")}}}
 
 
 def cua() -> float:

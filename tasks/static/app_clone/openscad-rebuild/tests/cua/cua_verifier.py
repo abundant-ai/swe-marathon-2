@@ -4,7 +4,8 @@ then a Pydantic AI judge rates its report against rubric.json.
 
 cua_verifier.py --config cua_config.json --out-dir /logs/verifier/ux
 
-Writes reward.json ({"reward": weighted mean of PASS=1, PARTIAL=0.5, FAIL=0}), the judge's
+Rubric v2: each criterion is a list of binary checks; the judge decides for each check whether it
+holds. Writes reward.json ({"reward": the weight-averaged share of checks that hold}), the judge's
 verdicts and the agent's report. A grader failure (model or API error, no report, invalid judge
 output after retries) writes no reward and exits non-zero, so the trial errors instead of
 scoring 0. The agent's Computer1 environment (LocalEnvironment) follows the usual
@@ -21,13 +22,12 @@ import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
 HERE = Path(__file__).resolve().parent
 TRACE = "swem2.openscad-rebuild.test_accuracy.jugde.cua_rubric"
-SCORE = {"PASS": 1.0, "PARTIAL": 0.5, "FAIL": 0.0}
 
 
 # ---------------------------------------------------------------- Computer1's environment
@@ -83,40 +83,60 @@ class LocalEnvironment:
 class Criterion:
     id: str
     label: str
-    passing_definition: str
+    setup: str
+    checks: tuple[str, ...]
     weight: float
 
 
 def load_rubric(path: Path) -> list[Criterion]:
     raw = json.loads(path.read_text())
-    out = [Criterion(c["id"], c["label"], c["passing_definition"], float(c.get("weight", 1.0)))
+    out = [Criterion(c["id"], c["label"], c.get("setup", ""), tuple(c["checks"]), float(c.get("weight", 1.0)))
            for c in raw["criteria"]]
-    if not out or len({c.id for c in out}) != len(out):
-        raise ValueError("rubric needs unique criterion ids")
+    if not out or len({c.id for c in out}) != len(out) or any(not c.checks for c in out):
+        raise ValueError("rubric needs unique criterion ids, each with checks")
     return out
 
 
 def criteria_text(criteria: list[Criterion]) -> str:
-    return "\n".join(f"{i}. **{c.label}** (id `{c.id}`): {c.passing_definition}"
-                     for i, c in enumerate(criteria, 1))
+    return "\n\n".join(f"### {c.label} (id `{c.id}`)\n\nSetup: {c.setup}\n\n"
+                       + "\n".join(f"{n}. {t}" for n, t in enumerate(c.checks, 1)) for c in criteria)
 
 
 def report_template(criteria: list[Criterion]) -> str:
-    return "\n\n".join(f"CRITERION_{c.id.upper()}: PASS | PARTIAL | FAIL\n"
-                       f"CRITERION_{c.id.upper()}_EVIDENCE: <what you did and saw in the submission and "
-                       "in the reference, with the screenshots and files that show it>" for c in criteria)
+    return "\n\n".join(
+        f"CRITERION_{c.id.upper()}\nNONCES: <the values you chose for this criterion, or none>\n"
+        + "\n".join(f"CHECK_{c.id.upper()}_{n}: YES | NO\nCHECK_{c.id.upper()}_{n}_EVIDENCE: <what you did and "
+                     "saw in the submission and in the reference, with the screenshots, clipboard text and "
+                     "files that show it>" for n in range(1, len(c.checks) + 1)) for c in criteria)
 
 
 # ---------------------------------------------------------------- judge
+class CheckVerdict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    n: int = Field(description="The check's number within its criterion, from 1.")
+    holds: bool = Field(description="True only when the report gives concrete, first-hand evidence that "
+                                    "the check holds for the submission, compared with the reference where "
+                                    "the check asks for it; False when it does not hold, was not tested, or "
+                                    "the evidence is missing, vague or only claimed.")
+    reason: str = Field(description="One sentence citing the evidence in the report.")
+
+
 class CriterionVerdict(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str = Field(description="The criterion id exactly as given in the rubric.")
-    verdict: Literal["PASS", "PARTIAL", "FAIL"] = Field(
-        description="PASS: every condition shown to hold with concrete evidence; PARTIAL: not a "
-                    "PASS, and either the definition's partial case matches or more than half of the "
-                    "conditions are shown to hold; FAIL: otherwise, including the program not starting "
-                    "or evidence missing, vague or only claimed.")
-    reason: str = Field(description="One to three sentences citing the evidence in the report.")
+    checks: list[CheckVerdict] = Field(description="Exactly one verdict per check of the criterion, in order.")
+
+    @property
+    def score(self) -> float:
+        return sum(c.holds for c in self.checks) / len(self.checks)
+
+    @property
+    def verdict(self) -> str:
+        return "PASS" if self.score == 1 else "FAIL" if self.score == 0 else "PARTIAL"
+
+    @property
+    def reason(self) -> str:
+        return " ".join(f"[{c.n}{'+' if c.holds else '-'}] {c.reason}" for c in self.checks)
 
 
 class Judgment(BaseModel):
@@ -126,8 +146,9 @@ class Judgment(BaseModel):
 
 def render_judge_prompt(template: str, criteria: list[Criterion], report: str) -> str:
     # Inputs are JSON-escaped so the report cannot open new prompt sections.
-    crit = json.dumps([{"id": c.id, "label": c.label, "passing_definition": c.passing_definition}
-                       for c in criteria], indent=1)
+    crit = json.dumps([{"id": c.id, "label": c.label, "setup": c.setup,
+                        "checks": [{"n": n, "check": t} for n, t in enumerate(c.checks, 1)]}
+                       for c in criteria], indent=1, ensure_ascii=False)
     return template.replace("{criteria}", crit).replace("{report}", json.dumps(report))
 
 
@@ -136,13 +157,18 @@ def validate(j: Judgment, criteria: list[Criterion]) -> dict[str, CriterionVerdi
     want = {c.id for c in criteria}
     if sorted(ids) != sorted(want):
         raise ValueError(f"judge returned ids {ids}, expected {sorted(want)}")
+    by_id = {c.id: c for c in criteria}
+    for v in j.verdicts:
+        if [c.n for c in v.checks] != list(range(1, len(by_id[v.id].checks) + 1)):
+            raise ValueError(f"judge returned checks {[c.n for c in v.checks]} for {v.id}, "
+                             f"expected 1..{len(by_id[v.id].checks)}")
     return {v.id: v for v in j.verdicts}
 
 
 JUDGE_INSTRUCTIONS = "You are an impartial verifier judge."
 # claude-opus-5-5 takes no sampling parameters (temperature is refused); stability is measured by
 # repeated calibration runs instead.
-JUDGE_SETTINGS = {"max_tokens": 8192}
+JUDGE_SETTINGS = {"max_tokens": 24000}
 
 
 def judge(model: str, prompt: str, criteria: list[Criterion], retries: int = 2) -> tuple[dict[str, CriterionVerdict], str]:
@@ -167,7 +193,7 @@ def judge(model: str, prompt: str, criteria: list[Criterion], retries: int = 2) 
 
 def aggregate(criteria: list[Criterion], verdicts: dict[str, CriterionVerdict]) -> float:
     total = sum(c.weight for c in criteria)
-    return sum(c.weight * SCORE[verdicts[c.id].verdict] for c in criteria) / total
+    return sum(c.weight * verdicts[c.id].score for c in criteria) / total
 
 
 # ---------------------------------------------------------------- run
@@ -249,6 +275,24 @@ def agent_request(out_dir: Path) -> dict:
             "request": {k: v for k, v in body.items() if k not in ("messages", "tools", "system")}}
 
 
+def prune_logs(out: Path, keep_last: int = 3, max_file: int = 5 << 20) -> None:
+    """Shrink the sessions' logs before Harbor packs /logs/verifier: each turn leaves a screenshot
+    and a debug.json holding the whole conversation so far, which over 850 turns is too much to
+    pack in time. Kept: each session's report and its last few turns; files over max_file go."""
+    import shutil
+    for sess in sorted(out.glob("session-*")):
+        eps = sorted((d for d in sess.glob("episode-*") if d.is_dir()), key=lambda d: int(d.name.split("-")[1]))
+        for d in eps[:-keep_last]:
+            shutil.rmtree(d, ignore_errors=True)
+        kept = {d.name for d in eps[-keep_last:]}
+        for f in sess.rglob("*"):
+            if not f.is_file():
+                continue
+            in_kept = any(part in kept for part in f.relative_to(sess).parts)
+            if f.stat().st_size > max_file or (f.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp") and not in_kept):
+                f.unlink()
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default=str(HERE / "cua_config.json"))
@@ -291,18 +335,22 @@ def main() -> int:
             "rubric_sha256": hashlib.sha256((HERE / cfg["rubric_path"]).read_bytes()).hexdigest(),
             "schema_sha256": hashlib.sha256(json.dumps(Judgment.model_json_schema(), sort_keys=True).encode()).hexdigest(),
             "report": report,
-            "verdicts": {k: v.model_dump() for k, v in verdicts.items()}}, indent=1))
+            "scores": {k: round(v.score, 4) for k, v in verdicts.items()},
+            "verdicts": {k: {**v.model_dump(), "verdict": v.verdict, "reason": v.reason} for k, v in verdicts.items()}},
+            indent=1))
         (out / "reward.json").write_text(json.dumps({"reward": reward}) + "\n")
         print(f"[cua] reward {reward:.4f}")
         # The verdicts in the trial log too, so a run can be diagnosed without its files.
         for k, v in verdicts.items():
-            print(f"[cua] {k}: {v.verdict}: {v.reason}")
-        print("[cua] report:\n" + report[:30000])
+            print(f"[cua] {k}: {sum(c.holds for c in v.checks)}/{len(v.checks)}: {v.reason}")
+        print("[cua] report:\n" + report[:300000])
         return 0
     except Exception as e:  # noqa: BLE001
         (out / "cua_error.json").write_text(json.dumps({"error": f"{type(e).__name__}: {e}"}))
         print(f"[cua] grader failure: {type(e).__name__}: {e}", file=sys.stderr)
         return 1
+    finally:
+        prune_logs(out)
 
 
 if __name__ == "__main__":

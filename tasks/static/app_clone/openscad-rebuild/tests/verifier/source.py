@@ -5,6 +5,11 @@
 - A C/C++ file whose token stream (comments and spacing aside) is that of one of OpenSCAD's own
   implementation files rejects the build. upstream.sha256 holds those fingerprints, of
   OpenSCAD's src/ at the pinned commit (src/ext, the vendored third-party code, left out).
+- The geometry must be the submission's own. A C/C++ file with the token stream of a file of
+  the geometry kernels OpenSCAD builds on (kernels.sha256: CGAL 6.0.1, Manifold and Clipper2 at
+  OpenSCAD's submodule commits, OpenSCAD's copies of CGAL extensions and libtess2) rejects the
+  build, and so does source that includes those libraries or Boost.Geometry / Boost.Polygon or
+  calls GLU's tessellator.
 - The reference solution is OpenSCAD's own source. It carries a key made for this task; only the
   key's digest is here, so a submission cannot claim it.
 """
@@ -17,7 +22,18 @@ from pathlib import Path
 
 _FINGERPRINTS = Path(__file__).with_name("upstream.sha256")
 _REFERENCE = Path(__file__).with_name("reference.sha256")
+_KERNELS = Path(__file__).with_name("kernels.sha256")
+# Third-party geometry the submission may not use, by unambiguous names only (a false match
+# rejects the whole build): the libraries' own include paths and GLU's tessellator.
+_BANNED = [
+    (re.compile(rb'#\s*include\s*[<"](?:CGAL/|boost/(?:geometry|polygon)[/.]|'
+                rb'manifold/(?:manifold|cross_section|polygon|common|linalg|meshIO|vec_view)\.h|'
+                rb'clipper2/clipper(?:\.(?:core|engine|offset|minkowski|rectclip|export|version))?\.h)'),
+     "includes a third-party geometry library"),
+    (re.compile(rb'\bgluNewTess\b|\bgluTess(?:BeginPolygon|Vertex|Callback|Property)\b'), "uses GLU's tessellator"),
+]
 _CPP = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".ipp", ".inl", ".l", ".y"}
+_SCAN = _CPP | {".rs", ".py", ".cmake", ".go", ".zig", ".d", ".java", ".js", ".ts"}
 _TOKENS = re.compile(rb'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[\w]+|[^\s]', re.DOTALL)
 _NATIVE = (b"\x7fELF", b"!<arch>\n", b"!<thin>\n", b"BC\xc0\xde", b"\0asm")
 
@@ -39,9 +55,19 @@ def is_reference(root: Path) -> bool:
     return hashlib.sha256(key.read_bytes()).hexdigest() == _REFERENCE.read_text().strip()
 
 
+def banned_use(path: Path, source: bytes) -> str | None:
+    """Why the file uses third-party geometry, or None."""
+    for pattern, why in _BANNED:
+        if pattern.search(source):
+            return why
+    return None
+
+
 def prepare_source(root: Path) -> tuple[str | None, int]:
     """Delete native build products and screen the source. Returns (rejection or None, deleted)."""
-    upstream = set() if is_reference(root) else set(_FINGERPRINTS.read_text().split())
+    reference = is_reference(root)
+    upstream = set() if reference else set(_FINGERPRINTS.read_text().split())
+    kernels = set() if reference or not _KERNELS.is_file() else set(_KERNELS.read_text().split())
     deleted = 0
     for path in sorted(root.rglob("*")):
         mode = path.lstat().st_mode
@@ -57,6 +83,18 @@ def prepare_source(root: Path) -> tuple[str | None, int]:
             if head.startswith(_NATIVE):
                 path.unlink()
                 deleted += 1
-            elif path.suffix.lower() in _CPP and fingerprint(head + f.read()) in upstream:
-                return f"source matches an upstream OpenSCAD implementation file: {rel}", deleted
+                continue
+            suffix = path.suffix.lower()
+            if reference or suffix not in _SCAN:
+                continue
+            source = head + f.read()
+            if suffix in _CPP:
+                fp = fingerprint(source)
+                if fp in upstream:
+                    return f"source matches an upstream OpenSCAD implementation file: {rel}", deleted
+                if fp in kernels:
+                    return f"source matches a file of a third-party geometry kernel: {rel}", deleted
+            why = banned_use(path, source)
+            if why:
+                return f"{rel} {why}; the geometry must be the submission's own", deleted
     return None, deleted

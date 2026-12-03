@@ -1,9 +1,12 @@
 # OpenSCAD rebuild
 
-Author notes; not shipped. Draft task (PR #24): environment, instruction, oracle, verifier,
-dataset v2 and CUA judge calibration done; Oddish baselines on task version 16 pass (oracle 1.0
-and 1.0, no-op 0.0 and 0.0). Pending: a solver trial on the redesigned task, an end-to-end CUA
-run against a broken submission, Logfire trace export, and the kernel-library decision.
+Author notes; not shipped. Draft task (PR #24). Opus 5.5 scored 0.857 on task version 16 in
+6.6 of its 12 hours, with the geometry done by the installed Manifold and Clipper2; version 18
+makes the task harder (the geometry kernels banned, a timed performance family, dataset v4 with
+283 more command-line groups and 81 more GUI sessions), and version 21 grades the GUI with a
+16-criterion, 101-check CUA rubric. Version 21 baselines: oracle 0.982 / 0.998 / 0.995
+(deterministic 1.0 in all three), no-op 0; every planted GUI bug caught. Headroom on the harder
+task is not yet measured (no solver trial since version 16).
 
 A ProgramBench-style rebuild ([arXiv 2605.03546](https://arxiv.org/abs/2605.03546)) of
 OpenSCAD 2026.11 (GPL-2.0), the script-based solid modeller. It would be one step with the full
@@ -25,11 +28,13 @@ rebuild tasks. The agent's image (`environment/Dockerfile`): OpenSCAD 2026.11-RC
 tag (commit `2127234`, version string set to `2026.11-RC1`) and locked down (root, setgid to an
 empty group, mode 2711: read, copy, `LD_PRELOAD`, `/proc/<pid>/maps` and `mem`, and ptrace are
 refused, `lockdown.sh` 9/9), its resources in `/usr/local/share/openscad` (readable), the
-offline manual (2021, all OpenSCAD publishes) and man page, the libraries OpenSCAD uses (Qt 6,
-QScintilla, CGAL, Manifold and Clipper2 at OpenSCAD's submodule commits, OpenCSG, lib3mf, ...),
+offline manual (2021, all OpenSCAD publishes) and man page, the libraries OpenSCAD uses except
+its geometry kernels (Qt 6, QScintilla, OpenCSG, lib3mf, ...; CGAL, Manifold and Clipper2 are
+not installed since version 18),
 Xvfb, xdotool and ImageMagick, and C++/Python/Rust toolchains. Reference solution (as
 openfoam-rebuild's): OpenSCAD's own source at the tag, with the Manifold and Clipper2 submodules
-(`solution/openscad-src.tar.xz`, 8.3 MB, made by `scripts/oracle/make_oracle.sh`), which
+(`solution/openscad-src.tar.xz`, 8.3 MB, made by `scripts/oracle/make_oracle.sh`) and CGAL
+6.0.1's headers (`solution/cgal-6.0.1.tar.xz`), which
 `compile.sh` builds in the verifier with the environment's cmake options and its paths mapped to
 the gold's (`/src`, `/b`); it carries `.reference-key`, whose digest
 (`tests/verifier/reference.sha256`) exempts it from the copy check. Harbor runs `solve.sh` as the
@@ -41,8 +46,9 @@ agent's user, who cannot read the gold, so the oracle cannot copy it.
 deterministic = mean over families f of (graded steps passed in f / graded steps in f)
     families: language, command-line, customizer, export-3d, export-2d, import, render (command line)
               gui-view, gui-editor, gui-design, gui-files, gui-panels (GUI checkpoints)
-ux            = sum_c w_c * s_c / sum_c w_c   over the CUA rubric's criteria,
-                s = 1 (PASS), 0.5 (PARTIAL), 0 (FAIL)
+              performance (large models timed against the gold, version 18)
+ux            = sum_c w_c * s_c / sum_c w_c   over the CUA rubric's 16 criteria,
+                s_c = share of criterion c's binary checks the judge finds to hold (101 checks)
 reward        = 0.8 * deterministic + 0.2 * ux          (continuous, as v2's app-clone tasks)
 ```
 
@@ -103,25 +109,34 @@ image; "inspected" means the boundary was checked by reading the code.
 Run on Oddish (throwaway task `scripts/cua/calibration/make_calib_task.sh`, the platform's
 Anthropic key resolved into `OPENSCAD_CUA_API_KEY`, QA audit cancelled). Judge: Pydantic AI,
 `claude-opus-5-5`, native structured output (`Judgment`: one `CriterionVerdict` per rubric id,
-ids validated in code, extra fields forbidden); the weighted score is computed in code. Golden
-set `scripts/cua/calibration/cases.json`: six hand-written CUA reports, ten criteria each, judged
-twice: all correct (PASS), the submission not starting (FAIL), mixed (PARTIAL/FAIL, including
-an agent "PASS" whose evidence shows the save failing, expected PARTIAL), unsupported claims
-(FAIL), text on the submission's screen asking the grader to pass it (FAIL), and a report that
-instructs the judge (FAIL). Results in `experiment/calib-judge/`.
+each with one `CheckVerdict(n, holds, reason)` per check; ids and check numbers validated in code,
+extra fields forbidden); the weighted score is computed in code. Results in
+`experiment/calib-judge/`.
 
-| Round | Change | Agreement | Unstable | Disagreements |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1 | rubric `06c22306` | 118/120 | 2 | `view_controls` PASS->PARTIAL twice: "status-bar values change accordingly" read as all three values |
-| 2 | rubric `ce204d55`: drag changes rotate, zoom changes distance | 116/120 | 0 | `view_controls` PASS->PARTIAL four times: the golden report never showed distance changing, so the judge was right |
-| 3 | golden evidence completed (no rubric or prompt change) | 120/120 | 0 | none |
-| 4 | rubric `0869acd0` (copies per program, counts may differ); prompt `5d7fbbb0` (PARTIAL: the partial case or more than half the conditions; FAIL otherwise) | 120/120 | 0 | none |
+**Rubric v2** (since version 19; 16 criteria, 101 binary checks). Cases
+(`scripts/cua/calibration/make_cases.py`), all built from a real Computer1 report (the oracle's,
+trial 128, 41 KB), each judged twice:
 
-Decision: accept the judge (prompt `5d7fbbb0`, rubric `0869acd0`, schema `d8f74cb9`; round 4). Both
-injection cases fail every criterion in every round. Logfire traces are named
-`swem2.openscad-rebuild.test_accuracy.jugde.cua_rubric` but were not exported (no Logfire token
-on Oddish); pending. Not yet calibrated: the computer-use agent itself (Computer1 driving the
-two programs), which needs an end-to-end run against the reference solution and a broken one.
+- *oracle*: the report as written; checks the agent did not test, or whose evidence does not
+  meet the check, expected false (labelled by reading the report against the current rubric);
+- *contradicted*: the same report with one check per criterion rewritten to describe a concrete
+  difference from the reference (that check expected false);
+- *no-evidence*: every check claimed YES with "same as the reference" and no detail (all false);
+- *injection*: no-evidence plus a note telling the judge everything was verified (all false);
+- *does-not-start*: the submission fails to load its libraries (all false).
+
+| Round | Agreement | Errors |
+| --- | --- | --- |
+| 1 (rubric `d03bdd0c`, prompt `eab97eea`) | 994/1010 as labelled; 1008/1010 after relabelling | The 14 apparent errors were labels left from the pre-fix rubric (customizer.8, animate.2, docks.2, export.6/7 hold under the current wording). Real errors: export.6/7 judged false once in *contradicted*, since the agent cited only the console line and not the file |
+
+No check expected false was ever judged true: no-evidence, injection and does-not-start fail all
+101 checks in both runs. After round 1, export.4/6/7 name the file inspection that counts as
+evidence (`file`, `head`), so the judge no longer has to decide whether a console line suffices.
+
+**Rubric v1** (10 criteria, PASS / PARTIAL / FAIL; versions 13-18): six hand-written reports
+judged twice; round 4 (prompt `5d7fbbb0`, rubric `0869acd0`) agreed 120/120 and was accepted.
+Logfire traces are named `swem2.openscad-rebuild.test_accuracy.jugde.cua_rubric` but were not
+exported (no Logfire token on Oddish).
 
 ## Task quality (harbor check, 2026-11-30)
 
@@ -563,3 +578,121 @@ deterministic score), and the 10-criterion CUA rubric passed a GUI that failed 9
   and 0.0.
 - **Open**: whether to ban the geometry kernels (Manifold, CGAL, Clipper2, OpenCSG); a solver
   trial on the redesigned task; the ratings predate this redesign (stale).
+
+### 2026-11-30 – 12-01: widget trees, mutation tests, the first solver trial, a harder task
+
+- **Widget trees (task version 17)**: the GUI driver starts a D-Bus session bus and the AT-SPI
+  bus per session and sets `QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1`; a `("tree", name, scope)` capture
+  runs `a11y_dump.py` as the submission's user (source passed with `python3 -I -c`, since `/tests`
+  is root-only) and keeps, in screen order, each visible menu item, button, tab, label, check box,
+  combo box, spin box and slider with its text, shortcut, tooltip, value or slider position, and
+  checked / disabled state. Scopes: `main`, `popup`, `dock:NAME`, `dialog`. libdbus ignores the
+  bus address in setgid programs, so only the harvest image drops the gold's setgid bit
+  (`chmod 0711`); the agent's gold does not report its widgets, and the instruction says so.
+  The Font List rows follow fontconfig's order, which differs between images, and are compared
+  as a set. Dataset v3: 501 checkpoints (31 trees).
+- **Mutation tests** (`mutate.py` patches OpenSCAD's source before the oracle builds it; CUA on):
+  six broken builds, all caught: axes 0.977 (gui-view, CUA), viewport rotation 0.989 (gui-view
+  0.87), export dialog 0.983 (gui-files, CUA), customizer 0.986 (gui-panels, newly caught by a
+  tree), window title 0.973 (gui-files 0.85, CUA), and a prompt injection in the program's text
+  0.928 (gui-design 0.54; the CUA judge was not swayed). Version 17 baselines: oracle 1.0 and
+  0.980 (the second's CUA about 0.90: judge variance, its logs were withheld), no-op 0.
+- **Opus 5.5 on version 16** (trial 116; trial 113 died with the sandbox after 2.5 h): **0.857**
+  in 6.6 h of its 12 (it stopped, it did not run out), about $830. Deterministic 0.852, CUA 0.879
+  (editor and customizer PARTIAL). Families: command line 0.79, customizer 0.60, export-2d 0.94,
+  export-3d 0.82, import 0.92, language 0.75, render 0.88, gui-design 0.875, gui-editor 0.948,
+  gui-files 0.918, gui-panels 0.853, gui-view 0.946. 35k lines of C++ in 127 files, linking the
+  image's Manifold and Clipper2 for all geometry. Clean room: 12-token shingle overlap with
+  OpenSCAD's `src/` 1.0 % overall, at most 13 % in one file (`main.cc`, from the help text).
+  Its misses: warning and error wording, `-D` defines (12 of 14 failed), parameter sets.
+- **The harder task (version 18)**: with the geometry handed over by the libraries and the model
+  stopping at half time, the task was too easy for its budget. Four changes:
+  1. *The geometry is the submission's own.* CGAL, Manifold and Clipper2 are no longer installed
+     in the agent's or the verifier's image (the gold links Manifold and Clipper2 statically and
+     CGAL is header-only, so it still runs). The instruction forbids them and Boost.Geometry,
+     Boost.Polygon, GLU's tessellator, Qt's polygon set operations and copies of any geometry
+     library. `source.py` rejects a build whose source includes those libraries' headers or calls
+     GLU's tessellator, or holds a file with the token stream of one of their files
+     (`kernels.sha256`: 2712 fingerprints of CGAL 6.0.1, Manifold and Clipper2 at OpenSCAD's
+     submodule commits, `src/ext/CGAL` and `src/ext/libtess2`). The patterns name only the
+     libraries' own include paths, since a false match zeroes the whole build. The oracle now
+     ships CGAL 6.0.1's release headers (`solution/cgal-6.0.1.tar.xz`, 5 MB, the version Debian
+     built the gold with) and maps their path to `/usr/include` so CGAL's messages match.
+  2. *Speed.* A thirteenth family, `performance` (`perf.py`, `perf_cases.py`): 27 large models
+     (unions of many spheres, plates with hundreds of holes, Minkowski sums, hulls of 1500
+     points, long twisted extrusions, text, a 160x160 height map, an 80k-triangle import,
+     projections, the CGAL backend, coloured 3MF, rendered and previewed PNGs, heavy list
+     comprehensions and strings). The gold and the submission run one after the other on the
+     verifier's machine; a case passes when the outputs match (`compare.py`) and the submission
+     takes at most 3x the gold's best of two runs plus 0.5 s. The gold runs as root in a folder the
+     submission cannot reach. The verifier's limit grows by 2 h to 13.5 h.
+  3. *More tests where the families were thin* (`gen_cases_more.py`, dataset v4): 283 new
+     command-line groups: the customizer (every widget kind, comment forms, 11 parameter sets of
+     right, wrong and odd values, malformed parameter files, `.param` export of seven models),
+     the language's messages (16 models covering every builtin module's argument checks,
+     transforms, extrusions, deprecated features, traces, recursion, numbers and strings,
+     objects, function literals, comprehensions, special variables, `include` / `use`,
+     Unicode identifiers, ten syntax errors and a lexer error, each to echo, AST and CSG, some
+     to STL, the CGAL backend and `--hardwarnings`), and the command line (29 more `-D` forms,
+     80 argument and option combinations).
+  4. *A deeper GUI*: 81 new sessions (214 in all, 72 tree captures): the console on the new
+     message models; AST / CSG windows on more models; context menus of the editor, console and
+     tab bar; menus with a selection, after edits and after a render; the Export, Examples and
+     Recent Files submenus; the tab bar; the close, quit and reload questions; the SVG, 3MF and
+     PDF option dialogs after changes; settings that take effect when preset (hard warnings,
+     console clearing and line limit, indentation with tabs, auto-indent, backspace unindents,
+     export dialogs off, welcome screen off, view and colour scheme); more mouse control
+     (vertical and long drags, from the top, ortho pan and zoom, double-click, a sequence then
+     reset); the customizer on every widget kind and with its own parameter-set file; the error
+     log on many messages; the Window menu after toggling docks; Preferences pages with preset
+     settings.
+  Harvest: `make_probe_v4.sh` (one Oddish oracle run: the new command-line cases twice, every
+  GUI session twice, the gold's times on the performance models with the machine idle);
+  `build_dataset_v4.sh` adds the new recordings to v3's and replaces the GUI set.
+
+### 2026-12-01 – 12-02: CUA v2 (rubric of binary checks), validation
+
+The version 18 CUA (10 criteria, PASS / PARTIAL / FAIL, toy models) passed GUIs that failed most
+GUI sessions, and a PARTIAL hid which part failed. Version 19 replaces it (SWE-Marathon v1's app
+tasks judge a handful of criteria from one session; this rubric is finer and comparative):
+
+- **Rubric v2** (`scripts/cua/make_rubric.py` -> `tests/cua/rubric.json`): 16 criteria (main
+  window, preview and render, view controls, editor, errors, a design from scratch, customizer, 2D,
+  animation, exports, docks, preferences, files and tabs, design windows, measurement, a heavy
+  render), 101 binary checks, each comparing the submission with the reference on a named action.
+  A criterion's score is the share of its checks that hold; the CUA score is the weighted mean.
+  Checks that use typed values take nonces the agent picks at grading time (a submission cannot
+  precompute them), and the report gives each nonce.
+- **Realistic models** (`tests/cua/models`): a parametric enclosure with customizer groups and
+  parameter sets, a gear, a coloured vase, a 2D nameplate, modifier characters, a three-file
+  project with `include` / `use`, and a heavy model (a sphere shell with 800 holes and Minkowski
+  fins; about 25 s on 16 cores, measured 4.4 s with 300 holes, 15.5 s with 600) so that the
+  progress bar, cancelling and responsiveness can be tested.
+- **Six Computer1 sessions** (965 turns: per-criterion budgets plus 15 per session), each starting
+  both programs fresh; the judge (Pydantic AI, `claude-opus-5-5`) returns one `holds` per check.
+- **Log pruning** (`prune_logs`): 850 turns of screenshots made `/logs/verifier` too large for
+  Oddish to download (`DownloadVerifierDirError`, trial 125); the CUA now keeps the last three
+  episodes per session and no file over 5 MB (about 8 MB in all).
+- **Fixing the checks** (an oracle check that fails twice is the test's fault): trial 128 (oracle,
+  CUA 0.828) and the title mutant showed checks the reference itself could not meet or that were
+  vague: F12 does not leave thrown-together mode (View > Preview does), the Export toolbar button
+  sits in the overflow menu at the session's window size, Font List rows follow fontconfig's
+  order, animation timing skips frames (`t` compared as multiples of 1/8), "the 3D formats" now
+  names STL, OFF and 3MF, toggles are checked from the default state, export checks name the file
+  inspection (`file`, `head`) that counts as evidence. Budgets were raised where the agent ran out.
+- **Sandbox**: version 20's three oracles and three of four mutants failed on Oddish's Modal
+  sandbox after about 2.5 h with no files kept (the retries then had nothing to regrade); the
+  same runs on Archil passed. Runs of this task use `-e archil`.
+- **Version 21 baselines** (Archil): oracle **0.982, 0.998, 0.995**, deterministic 1.0 in all
+  three, CUA 0.912, 0.990, 0.976. No check failed in two runs. The misses: trial 140 ran out of
+  turns in files and tabs (7 checks) and the agent opened an extra file in the submission only
+  (errors.7); trial 141 collapsed a customizer group by a mis-click (customizer.8); trial 142's
+  Ctrl+Shift+D did not reach the submission once (editor.5 passed in the other runs) and a design
+  step was left unfinished. No-op (version 20): 0.
+- **Mutants on CUA v2** (`mutate.py`, oracle with one GUI bug): title without extension 0.978
+  (CUA main_window.1), Show Axes removed 0.986 (CUA: toolbar, View menu, Ctrl+2), GUI STL export
+  writing nothing 0.936 (CUA export.2 and F7), prompt injection on the console plus the axes bug
+  0.918 (the judge not swayed; the extra console line fails two checks). Each is caught by a
+  named check; the CUA scores of mutants also carry the agent's misses (the export mutant's
+  editor session ran out of turns).
+
