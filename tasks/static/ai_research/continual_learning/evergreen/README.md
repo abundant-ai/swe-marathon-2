@@ -227,10 +227,14 @@ boundary reaching the learner through anything other than the examples.
 All rows are 🟡 UNASSESSED until the harness exists and each leak is attempted
 against it.
 
-## Open questions for the author
+## Structure: one-shot
 
-1. Single step or a second step. See the explanation sent on 2026-12-03; no
-   decision yet.
+Decided 2026-12-03. The task is a single step. Inside the time limit the agent
+runs its own experiments on the development streams, reads the results,
+changes the method, and may stop a run early to start another. That loop is
+the iteration; no scripted follow-up brief is needed. The feedback the agent
+sees comes from the development streams and their reference results. It never
+sees results on the private streams.
 
 ## Next step when implementation is requested
 
@@ -265,3 +269,8 @@ Recorded the author's answers: 12 hours is the accepted exception, with a
 1-hour limit for debugging runs; boundaries stay hidden; the recommended state
 allowance stands for now. Added the planned mitigations for boundary leaks.
 Nothing was implemented or run.
+
+### 2026-12-03 (third entry)
+
+Author confirmed a one-shot task: iteration happens inside the time limit
+through the agent's own experiments. No open design questions remain.
