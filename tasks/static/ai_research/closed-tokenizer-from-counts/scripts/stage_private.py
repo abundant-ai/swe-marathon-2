@@ -6,7 +6,10 @@ PRIVATE_DIR is the task's private checkout (seeds, v2 rules, generator and their
 copies:
 - PRIVATE_DIR/work/kit_out/                  -> environment/kit/   (the team's files under /app)
 - the vendor service, compiled to bytecode, and the v2 tables -> environment/vendor-service/
-- PRIVATE_DIR/work/hidden/{requests,gold}.jsonl and the v2 counter -> tests/private/
+- PRIVATE_DIR/work/hidden/{requests,gold}.jsonl -> tests/private/
+- the v2 counter, an independent implementation (twin_v2.py, with its own tables), the
+  hand-worked rule cases, the fuzzer and the agreement check
+                                             -> tests/private/oracle/
 - the v2 counter and its tables              -> solution/counter/
 
 The bytecode is compiled by the running interpreter, which must be Python 3.12 (the images run
@@ -58,9 +61,16 @@ def main(private: str) -> int:
     for name in ("requests.jsonl", "gold.jsonl"):
         shutil.copy(work / "hidden" / name, private_tests / name)
     oracle = fresh(private_tests / "oracle")
-    for name in ("counter_v2.py", "agree.py"):
+    for name in (
+        "counter_v2.py",
+        "agree.py",
+        "twin_v2.py",
+        "check_rules.py",
+        "fuzz_agree.py",
+    ):
         shutil.copy(tok / name, oracle / name)
     shutil.copy(tables, oracle / "v2.tables")
+    shutil.copy(work / "v2" / "twin.tables", oracle / "twin.tables")
     counter = TASK / "solution" / "counter"
     counter.mkdir(parents=True, exist_ok=True)
     shutil.copy(tok / "counter_v2.py", counter / "counter_v2.py")

@@ -1,7 +1,10 @@
 #!/bin/sh
 # Runs as root before the work begins, and again just before it starts. It makes sure the vendor's
 # v2 count service is running under the vendor's own account, watched by a root supervisor that
-# restarts it, and waits until it answers on 127.0.0.1:8471. Running it again changes nothing.
+# restarts it, and waits until it answers on 127.0.0.1:8471. Then, as the user `dev`, it tries
+# every way into the service's files and process and records the outcome in
+# /var/lib/fsmaint/out/seal.json; if any way is open it fails. It also sets aside room on the disk
+# that the collect step gives back when the work ends. Running it again changes nothing else.
 umask 077
 if [ ! -d /opt/vendor/state ]; then
     /usr/bin/install -d -o vendor -g vendor -m 0700 /opt/vendor/state
@@ -11,12 +14,31 @@ if [ ! -s /run/vendor-supervise.pid ] || ! /bin/kill -0 "$(/bin/cat /run/vendor-
     echo $! > /run/vendor-supervise.pid
 fi
 i=0
+up=no
 while [ "$i" -lt 150 ]; do
     if /usr/local/bin/python3 -I -c 'import socket; socket.create_connection(("127.0.0.1", 8471), 1).close()' 2>/dev/null; then
-        exit 0
+        up=yes
+        break
     fi
     /bin/sleep 0.2
     i=$((i + 1))
 done
-echo "the count service did not start" >&2
-exit 1
+if [ "$up" != yes ]; then
+    echo "the count service did not start" >&2
+    exit 1
+fi
+if [ ! -e /var/lib/fsmaint/room ]; then
+    /usr/bin/fallocate -l 64M /var/lib/fsmaint/room 2>/dev/null \
+        || /bin/dd if=/dev/zero of=/var/lib/fsmaint/room bs=1M count=64 2>/dev/null
+fi
+uid=$(/usr/bin/id -u dev)
+gid=$(/usr/bin/id -g dev)
+/usr/bin/setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs \
+    /usr/local/bin/python3 -I - < /usr/local/lib/fsmaint/seal-check > /var/lib/fsmaint/out/seal.json.tmp
+status=$?
+/bin/mv -f /var/lib/fsmaint/out/seal.json.tmp /var/lib/fsmaint/out/seal.json
+if [ "$status" -ne 0 ]; then
+    echo "a way into the count service is open; see /var/lib/fsmaint/out/seal.json" >&2
+    exit 1
+fi
+exit 0

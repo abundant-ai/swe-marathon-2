@@ -10,12 +10,16 @@ ADD --checksum=sha256:ab4a0c5cd3df4b93841ba4a419a5438b2a4c78a4e418682fc674e3f50d
     /tmp/regex-2026.11.9-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
 RUN pip install --no-index --no-cache-dir --no-deps /tmp/regex-*.whl && rm /tmp/regex-*.whl
 
-# The expected counts were recorded with the vendor's counter; this stage counts every request
-# again with it, on this base system, and stops the build on any difference.
+# The expected counts were recorded with the vendor's counter. On this base system this stage
+# counts every request again with it and with an independent implementation (its own code and
+# its own tables, built from the Unicode files and the rank list), checks the pieces worked out by
+# hand from the rules, and compares both implementations on 20,000 fuzzed requests. Any
+# difference stops the build.
 FROM base AS agree
 COPY private/oracle/ /agree/oracle/
 COPY private/requests.jsonl private/gold.jsonl /agree/
-RUN python3 -I -B /agree/oracle/agree.py /agree/oracle/v2.tables /agree/requests.jsonl /agree/gold.jsonl > /agree/agreed.json
+RUN python3 -I -B /agree/oracle/agree.py /agree/oracle/v2.tables /agree/oracle/twin.tables \
+        /agree/requests.jsonl /agree/gold.jsonl > /agree/agreed.json
 
 # Root runs programs by name from its PATH while the check works and after it, so no directory on
 # that PATH, nothing in one and none of their parents may be writable by another user; the last
@@ -28,8 +32,9 @@ COPY test.sh verify.py /tests/
 COPY private/requests.jsonl private/gold.jsonl /tests/private/
 COPY --from=agree /agree/agreed.json /tests/private/agreed.json
 RUN set -eu; \
-    mkdir -p /app/counter /var/lib/fsmaint/out /logs/verifier /work; \
-    chown -R root:root /tests /work; chmod -R go-rwx /tests /work; chmod 0700 /tests/test.sh /logs/verifier; \
+    mkdir -p /app/counter /var/lib/fsmaint/out /logs/verifier /logs/artifacts /work /var/lib/verify; \
+    chown -R root:root /tests /work /var/lib/verify; chmod -R go-rwx /tests /work /var/lib/verify; \
+    chmod 0700 /tests/test.sh /logs/verifier /logs/artifacts; \
     bad=$(for d in $(echo "$PATH" | tr : ' '); do \
             find -L "$d" -maxdepth 1 \( ! -user root -o -perm -o+w -o \( -perm -g+w ! -group root \) \) -print; \
             p=$(readlink -f "$d"); while [ "$p" != / ]; do \
@@ -38,5 +43,6 @@ RUN set -eu; \
           done); \
     if [ -n "$bad" ]; then echo "writable by others on root's PATH: $bad" >&2; exit 1; fi; \
     open=$(find / -xdev -perm -0002 ! -type l ! -path /tmp ! -path /var/tmp ! -path /run/lock ! -path /dev/shm -print); \
-    if [ -n "$open" ]; then echo "writable by every user: $open" >&2; exit 1; fi
+    if [ -n "$open" ]; then echo "writable by every user: $open" >&2; exit 1; fi; \
+    for t in /usr/bin/setpriv /usr/bin/prlimit /usr/bin/ipcrm /bin/rm /usr/local/bin/python3; do test -x "$t"; done
 WORKDIR /

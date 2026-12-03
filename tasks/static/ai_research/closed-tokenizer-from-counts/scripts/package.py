@@ -3,11 +3,12 @@
 Usage: python3 package.py [--output DIR]
 
 The bundle holds only what Harbor and the two images read: task.toml, instruction.md,
-environment/ (Dockerfile, the service launcher and supervisor, the collect step, the staged team
-files and the compiled vendor service), tests/ (Dockerfile, test.sh, verify.py and the staged
+environment/ (Dockerfile, the service launcher and supervisor, the service's quota file, the
+collect step and the seal check, the team's files and the compiled vendor service), tests/ (Dockerfile, test.sh, verify.py and the staged
 private requests, counts and agreement check) and solution/ (solve.sh and the staged counter).
 Development folders (checks/, scripts/, experiment/), the README and caches stay out. Run
-stage_private.py first.
+stage_private.py first. The quota in environment/vendor-service.json must be the figure the brief
+and the endpoint's notes state, or packaging stops.
 
 The content hash is the SHA-256 of the sorted JSON map of every file's own SHA-256; the bundle
 goes to OUTPUT/flat/<first 12 hex digits>/<task slug>/, so packaging twice from the same tree
@@ -42,10 +43,13 @@ NEEDED = (
     "tests/private/requests.jsonl",
     "tests/private/gold.jsonl",
     "tests/private/oracle/agree.py",
+    "tests/private/oracle/twin_v2.py",
+    "tests/private/oracle/twin.tables",
     "solution/counter/counter_v2.py",
     "solution/counter/v2.tables",
 )
 LIMIT_BYTES = 90_000_000
+QUOTA_TEXTS = ("instruction.md", "environment/kit/vendor/COUNT-API.md")
 
 
 def wanted(rel: Path) -> bool:
@@ -56,10 +60,23 @@ def wanted(rel: Path) -> bool:
     return True
 
 
+def check_quota() -> None:
+    quota = json.loads((TASK_ROOT / "environment" / "vendor-service.json").read_text())[
+        "quota"
+    ]
+    shown = f"{quota:,}"
+    for rel in QUOTA_TEXTS:
+        if shown not in (TASK_ROOT / rel).read_text(encoding="utf-8"):
+            raise SystemExit(
+                f"{rel} does not state the service's quota of {shown} units"
+            )
+
+
 def collect() -> dict[str, bytes]:
     for need in NEEDED:
         if not (TASK_ROOT / need).exists():
             raise SystemExit(f"missing {need}: run scripts/stage_private.py first")
+    check_quota()
     content = {
         "task.toml": (TASK_ROOT / "task.toml").read_bytes(),
         "instruction.md": (TASK_ROOT / "instruction.md").read_bytes(),

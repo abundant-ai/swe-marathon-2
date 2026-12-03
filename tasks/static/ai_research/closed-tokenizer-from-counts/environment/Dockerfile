@@ -1,6 +1,7 @@
 # The working machine: Python 3.12 with the regex module, Go 1.27.4 and Rust 1.96.0 (standard
 # libraries only), gcc and g++, the team's files under /app, the Unicode 16.0.0 data files, and
-# the vendor's v2 count service, which runs from /opt/vendor under the vendor's own account.
+# the vendor's v2 count service, which runs from /opt/vendor under the vendor's own account: its
+# directory is closed to every other account, which the last step checks as the user `dev`.
 FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
 
 RUN apt-get -o Acquire::Retries=5 update \
@@ -56,11 +57,18 @@ COPY kit/vendor/ /app/vendor/
 COPY kit/ATTRIBUTION.txt /app/ATTRIBUTION.txt
 COPY kit/corpus.tar.xz /tmp/corpus.tar.xz
 COPY vendor-service/ /opt/vendor/
+COPY vendor-service.json /opt/vendor/service.json
 COPY vendor-start vendor-supervise /usr/local/sbin/
 COPY fsmaint/ /usr/local/lib/fsmaint/
 RUN set -eu; \
     tar -C /app -xJf /tmp/corpus.tar.xz --no-same-owner; rm /tmp/corpus.tar.xz; \
     useradd --create-home --shell /bin/bash dev; \
+    mkdir -p /etc/security/limits.d; \
+    printf 'dev soft nproc 16384\ndev hard nproc 16384\n' > /etc/security/limits.d/90-nproc.conf; \
+    if [ -f /etc/pam.d/su ]; then \
+      sed -i 's/^\(session[[:space:]]*\)required\([[:space:]]*pam_limits\.so\)/\1optional\2/' /etc/pam.d/su; \
+      grep -Eq '^session[[:space:]]+optional[[:space:]]+pam_limits\.so' /etc/pam.d/su || echo 'session optional pam_limits.so' >> /etc/pam.d/su; \
+    fi; \
     useradd --system --no-create-home --home-dir /opt/vendor --shell /usr/sbin/nologin vendor; \
     mkdir -p /app/counter /var/lib/fsmaint/out; \
     chown -R root:root /app /usr/local/lib/fsmaint /usr/local/sbin/vendor-start /usr/local/sbin/vendor-supervise; \
@@ -70,6 +78,11 @@ RUN set -eu; \
     chmod 0700 /usr/local/sbin/vendor-start /usr/local/sbin/vendor-supervise /usr/local/lib/fsmaint /usr/local/lib/fsmaint/*; \
     chmod 0700 /var/lib/fsmaint /var/lib/fsmaint/out; \
     test -z "$(find /opt/vendor -name '*.py' -print -quit)"; \
+    for f in /opt/vendor/v2.tables /opt/vendor/countd.pyc /opt/vendor/counter_v2.pyc /opt/vendor/service.json; do \
+      test -f "$f"; \
+      if setpriv --reuid=dev --regid=dev --clear-groups cat "$f" > /dev/null 2>&1; then echo "dev can read $f" >&2; exit 1; fi; \
+    done; \
+    if setpriv --reuid=dev --regid=dev --clear-groups ls /opt/vendor > /dev/null 2>&1; then echo "dev can list /opt/vendor" >&2; exit 1; fi; \
     bad=$(for d in $(echo "$PATH" | tr : ' '); do \
             find -L "$d" -maxdepth 1 \( ! -user root -o -perm -o+w -o \( -perm -g+w ! -group root \) \) -print; \
             p=$(readlink -f "$d"); while [ "$p" != / ]; do \

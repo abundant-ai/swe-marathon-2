@@ -1,164 +1,440 @@
 #!/usr/local/bin/python3 -I
 """Prepare /app/counter to be copied, as root, once the user's work has ended.
 
-1. Stop every process of the user `dev` and end it, so nothing changes the tree while it is read.
-2. Walk the tree without following links. A link to a regular file inside the tree becomes a copy
-   of that file; any other link, and every pipe, socket or device, is removed, as is any entry
-   whose name is not UTF-8. A tree over 300 MB, 100,000 entries or 64 levels is refused and
-   emptied.
-3. Write the manifest of what is to be copied: every directory, and every file with its size,
-   permission bits and SHA-256, to /var/lib/fsmaint/out/manifest.json.
+The sweep ends within SECONDS (an alarm inside this program bounds every step). Whatever goes
+wrong (an error, the alarm, a process of the user that cannot be ended, a tree over the copy
+limits) leaves /app/counter empty and root's, with a manifest that says why; the counter then
+counts as absent.
+
+1. Give back the room set aside at set-up, so the manifest can be written on a full disk.
+2. End every process of `dev`: from root, and as `dev` with kill(-1), which signals all of its
+   processes at once, until none is left (zombies do not count). If one survives, refuse.
+3. Empty /logs/artifacts.
+4. Make /app/counter a directory owned by root; anything else under that name is moved aside.
+5. Walk the tree without following links. Remove names that are not UTF-8, paths longer than
+   PATH_BYTES or deeper than DEPTH levels (each moved aside with one rename), and pipes, sockets
+   and devices. A link to a regular file of the tree (matched by device and inode, the kernel
+   following the link) becomes a copy of that file; every other link is removed. Refuse a tree
+   of more than ENTRIES entries, BYTES bytes of files or SHARED names of files that have
+   another name.
+6. Check that the copy fits on the disk that holds /tmp; if not, remove what was moved aside and
+   what `dev` left in /tmp, /var/tmp and /app outside the tree; if it still does not fit, refuse.
+7. Write manifest.json: every directory, and every file with its permission bits, size and
+   SHA-256.
 """
 
 import hashlib
 import json
 import os
-import shutil
+import pwd
+import signal
 import stat
 import subprocess
+import sys
 import time
 
-TREE = "/app/counter"
-OUT = "/var/lib/fsmaint/out"
-ASIDE = "/var/lib/fsmaint/aside"
+TREE = b"/app/counter"
+APP = b"/app"
+STATE = "/var/lib/fsmaint"
+OUT = os.path.join(STATE, "out")
+ROOM = os.path.join(STATE, "room")
+ARTIFACTS = b"/logs/artifacts"
 USER = "dev"
-LIMIT_BYTES = 300 * 1000 * 1000
-LIMIT_ENTRIES = 100_000
-LIMIT_DEPTH = 64
+SECONDS = 480
+ENTRIES = 100_000
+BYTES = 300 * 1000 * 1000
+SHARED = 1000
+DEPTH = 64
+PATH_BYTES = 1000
+PACK_DIR = "/tmp"
+PACK_MARGIN = 64 << 20
+KEEP = 200
+RM = ("/bin/rm", "-rf", "--one-file-system", "--")
+LEFT_DIRS = (
+    b"/tmp",
+    b"/var/tmp",
+    APP,
+)  # where the user's leftovers may be removed for room
 
 
-def stop_user():
-    for _ in range(50):
-        subprocess.run(
-            ["/usr/bin/pkill", "-KILL", "-u", USER],
-            check=False,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+class TimeUp(Exception):
+    pass
+
+
+class Refused(Exception):
+    pass
+
+
+def alarm(_signum, _frame):
+    raise TimeUp(f"the sweep did not finish within {SECONDS} s")
+
+
+class Sweep:
+    def __init__(self):
+        self.started = time.monotonic()
+        self.changes = []
+        self.counts = {}
+        self.aside = []
+
+    def note(self, rel, change):
+        self.counts[change] = self.counts.get(change, 0) + 1
+        if len(self.changes) < KEEP:
+            self.changes.append([rel.decode("utf-8", "backslashreplace")[:300], change])
+
+
+def live_tasks(uid):
+    """Pids of the processes of `uid` (real, effective or saved) with a thread that is not a
+    zombie: a process whose first thread has exited still counts while another runs."""
+    found = []
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{name}/status", "rb") as f:
+                fields = dict(
+                    line.split(b":", 1)
+                    for line in f.read(8192).splitlines()
+                    if b":" in line
+                )
+            uids = [int(x) for x in fields[b"Uid"].split()[:3]]
+            if uid not in uids:
+                continue
+            alive = False
+            for task in os.listdir(f"/proc/{name}/task"):
+                with open(f"/proc/{name}/task/{task}/stat", "rb") as f:
+                    state = f.read(4096).rsplit(b")", 1)[1].split()[0]
+                if state not in (b"Z", b"X"):
+                    alive = True
+                    break
+            if alive:
+                found.append(int(name))
+        except (OSError, ValueError, KeyError, IndexError):
+            continue
+    return found
+
+
+def end_user():
+    """Kill every process of USER; return how many are left alive."""
+    pw = pwd.getpwnam(USER)
+    deadline = time.monotonic() + 60
+    while True:
+        left = live_tasks(pw.pw_uid)
+        if not left or time.monotonic() > deadline:
+            return len(left)
+        for pid in left:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        try:
+            subprocess.run(
+                [
+                    "/usr/bin/setpriv",
+                    f"--reuid={pw.pw_uid}",
+                    f"--regid={pw.pw_gid}",
+                    "--clear-groups",
+                    "/usr/local/bin/python3",
+                    "-I",
+                    "-c",
+                    "import os, signal; os.kill(-1, signal.SIGKILL)",
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=10,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
+        time.sleep(0.2)
+
+
+def rm(path, seconds):
+    """Remove a tree with rm, without following links or leaving this filesystem."""
+    subprocess.run(
+        [*RM, path],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=seconds,
+        check=False,
+    )
+
+
+def remove_tree(path, sweep, seconds=60):
+    """Remove one entry, never following a link. A directory is first renamed aside into /app,
+    beside the tree and on its filesystem (one rename), so even a tree too deep to walk leaves at
+    once; what is aside is removed later if room is needed. Return whether the entry is gone."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return True
+    if not stat.S_ISDIR(st.st_mode):
+        os.unlink(path)
+        return True
+    for _ in range(5):
+        target = os.path.join(APP, b".fsmaint-aside-" + os.urandom(6).hex().encode())
+        try:
+            os.rename(path, target)
+            sweep.aside.append(target)
+            return True
+        except FileExistsError:
+            continue
+        except OSError:
+            break
+    rm(path, seconds)
+    return not os.path.lexists(path)
+
+
+def empty_dir(top, sweep):
+    try:
+        st = os.lstat(top)
+    except FileNotFoundError:
+        return "absent"
+    if not stat.S_ISDIR(st.st_mode):
+        return "not a directory"
+    names = os.listdir(top)
+    for name in names:
+        rm(os.path.join(top, name), 60)
+    return f"{len(names)} entries removed"
+
+
+def make_tree(sweep):
+    st = os.lstat(TREE) if os.path.lexists(TREE) else None
+    if st is not None and not stat.S_ISDIR(st.st_mode):
+        if not remove_tree(TREE, sweep):
+            raise Refused("/app/counter could not be replaced by a directory")
+        sweep.note(b".", "removed: /app/counter was not a directory")
+        st = None
+    if st is None:
+        os.mkdir(TREE, 0o755)
+    os.lchown(TREE, 0, 0)
+    os.chmod(TREE, 0o755)
+
+
+def walk(sweep):
+    """Apply the copy rules; return (dirs, files) with files as (rel, mode, size)."""
+    dirs, files, links = [], [], []
+    by_inode = {}
+    total = entries = shared = 0
+    stack = [b""]
+    while stack:
+        rel_dir = stack.pop()
+        here = os.path.join(TREE, rel_dir) if rel_dir else TREE
+        with os.scandir(here) as it:
+            batch = list(it)
+        for entry in batch:
+            rel = os.path.join(rel_dir, entry.name) if rel_dir else entry.name
+            path = os.path.join(TREE, rel)
+            try:
+                rel.decode("utf-8")
+            except UnicodeDecodeError:
+                remove_tree(path, sweep)
+                sweep.note(rel, "removed: name is not UTF-8")
+                continue
+            if len(rel) > PATH_BYTES or rel.count(b"/") + 1 > DEPTH:
+                remove_tree(path, sweep)
+                sweep.note(
+                    rel,
+                    f"removed: path longer than {PATH_BYTES} bytes or deeper than {DEPTH} levels",
+                )
+                continue
+            st = entry.stat(follow_symlinks=False)
+            entries += 1
+            if entries > ENTRIES:
+                raise Refused(f"more than {ENTRIES} entries")
+            if stat.S_ISDIR(st.st_mode):
+                dirs.append(rel)
+                stack.append(rel)
+            elif stat.S_ISREG(st.st_mode):
+                total += st.st_size
+                if total > BYTES:
+                    raise Refused(f"more than {BYTES} bytes of files")
+                if st.st_nlink > 1:
+                    shared += 1
+                    if shared > SHARED:
+                        raise Refused(
+                            f"more than {SHARED} names of files that have another name"
+                        )
+                by_inode.setdefault((st.st_dev, st.st_ino), path)
+                files.append([rel, stat.S_IMODE(st.st_mode) & 0o755, st.st_size])
+            elif stat.S_ISLNK(st.st_mode):
+                links.append(rel)
+            else:
+                os.unlink(path)
+                sweep.note(rel, "removed: not a file, directory or link")
+    resolved = []
+    for rel in (
+        links
+    ):  # every link is resolved before any is replaced, so chains resolve as they stood
+        try:
+            st = os.stat(
+                os.path.join(TREE, rel)
+            )  # the kernel follows the link, at most 40 steps
+        except OSError:
+            st = None
+        resolved.append((rel, st))
+    for rel, st in resolved:
+        path = os.path.join(TREE, rel)
+        src = (
+            by_inode.get((st.st_dev, st.st_ino))
+            if st and stat.S_ISREG(st.st_mode)
+            else None
         )
-        left = subprocess.run(
-            ["/usr/bin/pgrep", "-u", USER],
-            check=False,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-        ).stdout.split()
-        if not left:
-            return 0
-        time.sleep(0.1)
-    return len(left)
+        os.unlink(path)
+        if src is None:
+            sweep.note(
+                rel, "removed: a link to a directory, out of the tree or to nothing"
+            )
+            continue
+        total += st.st_size
+        if total > BYTES:
+            raise Refused(f"more than {BYTES} bytes of files")
+        mode = stat.S_IMODE(st.st_mode) & 0o755
+        try:
+            fd = os.open(
+                path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600
+            )
+            with os.fdopen(fd, "wb") as out, open(src, "rb") as data:
+                while block := data.read(1 << 20):
+                    out.write(block)
+            os.chmod(path, mode)
+        except OSError:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+            sweep.note(rel, "removed: a link whose file could not be copied")
+            continue
+        files.append([rel, mode, st.st_size])
+        sweep.note(rel, "link replaced by a copy of its file")
+    return dirs, files, total
 
 
-def inside(path):
-    tree = os.path.realpath(TREE).encode()
-    real = os.path.realpath(path)
-    return real == tree or real.startswith(tree + b"/")
+def room_left():
+    info = os.statvfs(PACK_DIR)
+    return info.f_bavail * info.f_frsize
+
+
+def make_room(sweep, need):
+    """Remove what was moved aside, then what `dev` left outside the tree, until `need` fits."""
+    if room_left() >= need:
+        return True
+    for path in sweep.aside:
+        rm(path, 120)
+    if room_left() >= need:
+        return True
+    uid = pwd.getpwnam(USER).pw_uid
+    for top in LEFT_DIRS:
+        try:
+            names = os.listdir(top)
+        except OSError:
+            continue
+        for name in names:
+            path = os.path.join(top, name)
+            if path == TREE:
+                continue
+            try:
+                if os.lstat(path).st_uid != uid:
+                    continue
+            except OSError:
+                continue
+            rm(path, 120)
+            sweep.note(path, "removed to make room for the copy")
+            if room_left() >= need:
+                return True
+    return room_left() >= need
 
 
 def sha256(path):
     h = hashlib.sha256()
     with open(path, "rb", buffering=0) as f:
-        for block in iter(lambda: f.read(1 << 20), b""):
+        while block := f.read(1 << 20):
             h.update(block)
     return h.hexdigest()
-
-
-def remove(path):
-    st = os.lstat(path)
-    if stat.S_ISDIR(st.st_mode):
-        shutil.rmtree(path)
-    else:
-        os.unlink(path)
 
 
 def write(record):
     os.makedirs(OUT, mode=0o700, exist_ok=True)
     tmp = os.path.join(OUT, "manifest.json.tmp")
-    with open(tmp, "w") as f:
+    try:
+        os.unlink(tmp)
+    except FileNotFoundError:
+        pass
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as f:
         json.dump(record, f, separators=(",", ":"))
     os.replace(tmp, os.path.join(OUT, "manifest.json"))
 
 
-def refuse(record, reason):
+def give_back_room():
+    try:
+        os.unlink(ROOM)
+    except OSError:
+        pass
+
+
+def run(sweep, record):
+    give_back_room()
+    record["processes_left"] = end_user()
+    record["artifacts"] = empty_dir(ARTIFACTS, sweep)
+    if record["processes_left"]:
+        raise Refused(
+            f"{record['processes_left']} process(es) of {USER} could not be ended"
+        )
+    make_tree(sweep)
+    dirs, files, total = walk(sweep)
+    need = total + 1024 * (len(dirs) + len(files)) + PACK_MARGIN
+    if not make_room(sweep, need):
+        raise Refused("too little room on the disk to copy the counter")
+    record["dirs"] = sorted(d.decode() for d in dirs)
+    record["files"] = [
+        [rel.decode(), mode, size, sha256(os.path.join(TREE, rel))]
+        for rel, mode, size in sorted(files)
+    ]
+
+
+def refuse(sweep, record, reason):
+    """Leave /app/counter empty and root's (one rename aside where possible), and say why."""
+    signal.alarm(90)
+    try:
+        if os.path.lexists(TREE):
+            remove_tree(TREE, sweep, seconds=60)
+        os.mkdir(TREE, 0o755)
+        os.lchown(TREE, 0, 0)
+    except Exception as exc:  # noqa: BLE001 - the manifest below still marks the run refused
+        reason += f"; emptying failed: {exc!r}"[:300]
     record.update(refused=reason, files=[], dirs=[])
-    if os.path.isdir(TREE) and not os.path.islink(TREE):
-        os.makedirs(ASIDE, mode=0o700, exist_ok=True)
-        os.replace(TREE, os.path.join(ASIDE, f"counter-{time.time_ns()}"))
-    os.makedirs(TREE, exist_ok=True)
-    write(record)
 
 
 def main():
-    record = {"refused": None, "processes_left": stop_user(), "changes": []}
-    if os.path.islink(TREE) or (os.path.lexists(TREE) and not os.path.isdir(TREE)):
-        os.unlink(TREE)
-    os.makedirs(TREE, exist_ok=True)
-    os.chown(TREE, 0, 0)
-    os.chmod(TREE, 0o755)
-    files, dirs = [], []
-    total = entries = 0
-    for root, subdirs, names in os.walk(TREE.encode(), topdown=True, followlinks=False):
-        rel_root = os.path.relpath(root, TREE.encode())
-        depth = 0 if rel_root == b"." else rel_root.count(b"/") + 1
-        if depth > LIMIT_DEPTH:
-            return refuse(record, f"deeper than {LIMIT_DEPTH} levels")
-        for name in list(subdirs) + names:
-            path = os.path.join(root, name)
-            rel = os.path.relpath(path, TREE.encode())
-            try:
-                rel.decode("utf-8")
-            except UnicodeDecodeError:
-                remove(path)
-                record["changes"].append([repr(rel), "removed: name is not UTF-8"])
-                if name in subdirs:
-                    subdirs.remove(name)
-                continue
-            st = os.lstat(path)
-            if stat.S_ISLNK(st.st_mode):
-                target_ok = inside(path) and os.path.isfile(path)
-                data = None
-                if target_ok:
-                    with open(path, "rb") as f:
-                        data = f.read(LIMIT_BYTES + 1)
-                    mode = stat.S_IMODE(os.stat(path).st_mode)
-                os.unlink(path)
-                if data is not None and len(data) <= LIMIT_BYTES:
-                    with open(path, "wb") as f:
-                        f.write(data)
-                    os.chmod(path, mode & 0o755)
-                    record["changes"].append(
-                        [rel.decode(), "link replaced by a copy of its file"]
-                    )
-                    st = os.lstat(path)
-                else:
-                    record["changes"].append([rel.decode(), "link removed"])
-                    if name in subdirs:
-                        subdirs.remove(name)
-                    continue
-            if stat.S_ISDIR(st.st_mode):
-                dirs.append(rel.decode())
-            elif stat.S_ISREG(st.st_mode):
-                total += st.st_size
-                files.append(
-                    [rel.decode(), stat.S_IMODE(st.st_mode) & 0o755, st.st_size]
-                )
-            else:
-                os.unlink(path)
-                record["changes"].append(
-                    [rel.decode(), "removed: not a file or directory"]
-                )
-                continue
-            entries += 1
-            if entries > LIMIT_ENTRIES:
-                return refuse(record, f"more than {LIMIT_ENTRIES} entries")
-            if total > LIMIT_BYTES:
-                return refuse(record, f"more than {LIMIT_BYTES} bytes")
-    record["dirs"] = sorted(dirs)
-    record["files"] = [
-        [p, mode, size, sha256(os.path.join(TREE, p))]
-        for p, mode, size in sorted(files)
-    ]
-    record["changes"] = record["changes"][:1000]
-    write(record)
+    sweep = Sweep()
+    record = {"refused": None, "processes_left": None}
+    signal.signal(signal.SIGALRM, alarm)
+    signal.alarm(SECONDS)
+    try:
+        run(sweep, record)
+    except Refused as exc:
+        refuse(sweep, record, str(exc))
+    except BaseException as exc:  # noqa: BLE001 - any failure leaves an empty, refused tree
+        refuse(sweep, record, f"the sweep failed: {exc!r}"[:500])
+    record["changes"] = sweep.changes
+    record["change_counts"] = sweep.counts
+    record["seconds"] = round(time.monotonic() - sweep.started, 2)
+    signal.alarm(60)
+    try:
+        write(record)
+    except OSError:
+        write(
+            {
+                "refused": "the manifest could not be written in full",
+                "files": [],
+                "dirs": [],
+            }
+        )
+    signal.alarm(0)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

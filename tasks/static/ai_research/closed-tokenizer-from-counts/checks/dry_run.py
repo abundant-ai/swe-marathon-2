@@ -2,8 +2,11 @@
 
 Usage: python3 checks/dry_run.py
 
-The fixtures are made here from the stated rules (credit tiers, weights, the manifest format), not
-from any counter's output: expected values are worked out by hand in each check.
+The fixtures are made here from the stated rules (credit tiers, weights, the sign-off, the
+manifest format), not from any counter's output: expected values are worked out by hand in each
+check. When the private material is staged (tests/private, solution/counter), the reference
+counter is also copied through the checking program's own staging step and run on the whole
+request sample, batch by batch, which must give 1.0, and an empty tree must give 0.
 """
 
 from __future__ import annotations
@@ -13,14 +16,19 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import pwd
+import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 TASK = Path(__file__).resolve().parent.parent
 FAILS = []
+# rm without --one-file-system where the host's rm lacks it (the images use GNU rm)
+PORTABLE_RM = ("/bin/rm", "-rf", "--")
 
 
 def load(name, path):
@@ -52,25 +60,35 @@ def credit_tiers(v):
         "off by 2 of 200 is past 0.5% but within 2% (4): 1/20",
     )
     check(
-        v.credit(204, 200) == 0.05 and v.credit(205, 200) == 0.0,
-        "2% of 200 is 4: off by 4 earns 1/20, by 5 nothing",
+        v.credit(204, 200) == 0.05
+        and v.credit(205, 200) == 0.02
+        and v.credit(210, 200) == 0.02,
+        "200: 2% is 4 and 5% is 10, so off by 4 earns 1/20, by 5 to 10 earns 1/50",
     )
+    check(v.credit(211, 200) == 0.0, "off by 11 of 200 is past 5%: nothing")
     check(
-        v.credit(1021, 1000) == 0.0
+        v.credit(1021, 1000) == 0.02
         and v.credit(1020, 1000) == 0.05
         and v.credit(1005, 1000) == 0.25
-        and v.credit(1006, 1000) == 0.05,
-        "1000: 0.5% is 5, 2% is 20",
+        and v.credit(1006, 1000) == 0.05
+        and v.credit(1050, 1000) == 0.02
+        and v.credit(1051, 1000) == 0.0,
+        "1000: 0.5% is 5, 2% is 20, 5% is 50",
     )
     check(
-        v.credit(6, 4) == 0.05 and v.credit(5, 4) == 0.25 and v.credit(7, 4) == 0.0,
-        "small counts: at least 1 token for 1/4 and 2 for 1/20",
+        v.credit(5, 4) == 0.25
+        and v.credit(6, 4) == 0.05
+        and v.credit(7, 4) == 0.02
+        and v.credit(8, 4) == 0.0,
+        "small counts: at least 1 token for 1/4, 2 for 1/20, 3 for 1/50",
     )
     check(
         v.credit(8003, 8000) == 0.25
         and v.credit(8041, 8000) == 0.05
-        and v.credit(8161, 8000) == 0.0,
-        "8000: 0.5% is 40, 2% is 160",
+        and v.credit(8161, 8000) == 0.02
+        and v.credit(8400, 8000) == 0.02
+        and v.credit(8401, 8000) == 0.0,
+        "8000: 0.5% is 40, 2% is 160, 5% is 400",
     )
     check(v.credit(None, 50) == 0.0, "a missing line earns nothing")
 
@@ -85,21 +103,20 @@ def parsing(v):
     check(v.parse_output(b"5\r\n6\r\n", 2) == [5, 6], "CR LF line ends")
 
 
+CELLS = (
+    [("P", c) for c in ("short", "medium", "long")]
+    + [("M", c) for c in ("short", "medium", "long")]
+    + [("K", c) for c in ("short", "medium", "long")]
+    + [("N", c) for c in ("short", "medium", "long")]
+    + [("U", c) for c in ("short", "medium", "long")]
+    + [("S", "medium"), ("S", "long")]
+)
+
+
 def weighting(v):
-    cells = (
-        [("P", c) for c in ("short", "medium", "long")]
-        + [("M", c) for c in ("short", "medium", "long")]
-        + [("K", c) for c in ("short", "medium", "long")]
-        + [("N", c) for c in ("short", "medium", "long")]
-        + [("U", c) for c in ("short", "medium", "long")]
-        + [("S", "medium"), ("S", "long")]
-    )
-    rows = [{"id": f"r{k}", "family": f, "cls": c} for k, (f, c) in enumerate(cells)]
-    # 45 more requests with distinct counts, in a cell of their own kind, so the sign-off holds
-    rows_more = [{"id": f"x{k}", "family": "P", "cls": "short"} for k in range(45)]
-    gold_more = {f"x{k}": 1000 + k for k in range(45)}
-    gate(v, rows, rows_more, gold_more)
-    v.SIGN_OFF_DISTINCT = 0  # the weights alone, from here on
+    rows = [{"id": f"r{k}", "family": f, "cls": c} for k, (f, c) in enumerate(CELLS)]
+    sign_off(v, rows)
+    v.SIGN_OFF_EXACT = 0  # the weights alone, from here on
     gold = {r["id"]: 100 for r in rows}
     check(close(v.aggregate(rows, dict(gold), gold)[0], 1.0), "every count exact: 1")
     check(
@@ -110,62 +127,86 @@ def weighting(v):
         close(v.aggregate(rows, {i: 102 for i in gold}, gold)[0], 0.05),
         "every count off by 2 of 100: 1/20",
     )
+    check(
+        close(v.aggregate(rows, {i: 105 for i in gold}, gold)[0], 0.02),
+        "every count off by 5 of 100: 1/50",
+    )
     check(close(v.aggregate(rows, {}, gold)[0], 0.0), "nothing printed: 0")
     only = {
         r["id"]: (100 if (r["family"], r["cls"]) == ("P", "long") else None)
         for r in rows
     }
     check(
-        close(v.aggregate(rows, only, gold)[0], 0.08 * 0.55),
-        "only English prose, long: 8% of 55%",
+        close(v.aggregate(rows, only, gold)[0], 0.08 * 0.45),
+        "only English prose, long: 8% of 45%",
     )
     only = {
         r["id"]: (100 if (r["family"], r["cls"]) == ("S", "long") else None)
         for r in rows
     }
     check(
-        close(v.aggregate(rows, only, gold)[0], 0.18 * 0.65),
-        "only sessions, long: 18% of 65%",
+        close(v.aggregate(rows, only, gold)[0], 0.18 * 0.60),
+        "only sessions, long: 18% of 60%",
+    )
+    only = {
+        r["id"]: (100 if (r["family"], r["cls"]) == ("S", "medium") else None)
+        for r in rows
+    }
+    check(
+        close(v.aggregate(rows, only, gold)[0], 0.18 * 0.40),
+        "only sessions, medium: 18% of 40%",
     )
     only = {r["id"]: (100 if r["cls"] == "short" else None) for r in rows}
     check(
         close(
-            v.aggregate(rows, only, gold)[0], 0.15 * (0.08 + 0.24 + 0.22 + 0.16 + 0.12)
+            v.aggregate(rows, only, gold)[0], 0.20 * (0.08 + 0.24 + 0.22 + 0.16 + 0.12)
         ),
-        "every short request exact: 15% of the five kinds that have short requests",
+        "every short request exact: 20% of the five kinds that have short requests",
+    )
+    only = {
+        r["id"]: (100 if r["cls"] == "medium" and r["family"] != "S" else None)
+        for r in rows
+    }
+    check(
+        close(
+            v.aggregate(rows, only, gold)[0], 0.35 * (0.08 + 0.24 + 0.22 + 0.16 + 0.12)
+        ),
+        "every medium request of the five kinds exact: 35% of their weight",
     )
     two = rows + [{"id": "extra", "family": "M", "cls": "long"}]
     g2 = dict(gold, extra=100)
     check(
         close(
-            v.aggregate(two, {r["id"]: 100 for r in rows}, g2)[0], 1.0 - 0.24 * 0.55 / 2
+            v.aggregate(two, {r["id"]: 100 for r in rows}, g2)[0], 1.0 - 0.24 * 0.45 / 2
         ),
         "a cell's credit is the mean over its requests",
     )
 
 
-def gate(v, rows, more, gold_more):
-    gold = dict({r["id"]: 100 for r in rows}, **gold_more)
+def sign_off(v, rows):
+    more = [{"id": f"x{k}", "family": "P", "cls": "short"} for k in range(120)]
+    gold = dict({r["id"]: 100 for r in rows}, **{f"x{k}": 1000 + k for k in range(120)})
     allrows = rows + more
-    exact_all = {i: g for i, g in gold.items()}
     check(
-        close(v.aggregate(allrows, exact_all, gold)[0], 1.0),
-        "exact everywhere: 46 distinct counts, signed off",
+        close(v.aggregate(allrows, dict(gold), gold)[0], 1.0),
+        "exact everywhere: signed off",
     )
-    const = {i: 100 for i in gold}
+    near = {i: g + 1 for i, g in gold.items()}
     check(
-        v.aggregate(allrows, const, gold)[0] == 0.0,
-        "a constant that hits many requests of one count is not signed off",
+        v.aggregate(allrows, near, gold)[0] == 0.0,
+        "every count off by one: not signed off, 0",
     )
-    some = dict(const, **{f"x{k}": 1000 + k for k in range(43)})
+    some = dict(near)
+    for k in range(99):
+        some[f"x{k}"] = 1000 + k
     check(
-        v.aggregate(allrows, some, gold)[0] == 0.0,
-        "44 distinct exact counts: not signed off",
+        v.aggregate(allrows, some, gold)[0] == 0.0, "99 exact requests: not signed off"
     )
-    some[f"x{43}"] = 1043
+    some["x99"] = 1099
+    check(v.aggregate(allrows, some, gold)[0] > 0.0, "100 exact requests: signed off")
     check(
-        v.aggregate(allrows, some, gold)[0] > 0.0,
-        "45 distinct exact counts: signed off",
+        v.aggregate(allrows, some, gold)[1]["exact_requests"] == 100,
+        "metrics count the exact requests",
     )
 
 
@@ -190,18 +231,14 @@ def staging(v):
             stat.S_IMODE((dest / "tokcount").stat().st_mode) == 0o755,
             "permission bits come from the manifest",
         )
-        exited = []
-        v.lost = lambda reason: (
-            exited.append(reason),
-            (_ for _ in ()).throw(SystemExit(3)),
-        )
         bad = [files[0], ["tokcount", 0o755, 3, files[1][3]]]
         try:
             v.stage_counter({"dirs": ["lib"], "files": bad}, str(dest))
-        except SystemExit:
-            pass
+            lost = False
+        except v.Lost:
+            lost = True
         check(
-            bool(exited),
+            lost,
             "a file that differs from its manifest line means the run cannot be judged",
         )
         (tree / "tokcount").unlink()
@@ -209,45 +246,118 @@ def staging(v):
         check(why == "no /app/counter/tokcount", "no program: no counter")
 
 
-def sweep():
-    sw = load("sweep", TASK / "environment" / "fsmaint" / "fsmaint-sweep")
+def outputs(v):
     with tempfile.TemporaryDirectory() as d:
-        tree = Path(d) / "counter"
-        (tree / "sub").mkdir(parents=True)
-        (tree / "tokcount").write_text("#!/bin/sh\n")
-        (tree / "tokcount").chmod(0o4755)
-        (tree / "sub" / "rules.txt").write_text("x" * 10)
+        logs = Path(d) / "logs"
+        logs.mkdir()
+        target = Path(d) / "elsewhere"
+        target.write_text("keep")
+        os.symlink(target, logs / "reward.txt")
+        (logs / "metrics.json").mkdir()
+        (logs / "metrics.json" / "x").write_text("planted")
+        v.LOGS = str(logs)
+        v.RM = PORTABLE_RM
+        out = v.Outputs(logs)
+        out.remove(v.OUTPUTS)
+        check(
+            not os.path.lexists(logs / "reward.txt")
+            and not os.path.lexists(logs / "metrics.json"),
+            "whatever stands under an output name is removed first",
+        )
+        os.symlink(target, logs / "reward.txt")
+        out.write("reward.txt", "0.5\n")
+        check(
+            target.read_text() == "keep"
+            and not (logs / "reward.txt").is_symlink()
+            and (logs / "reward.txt").read_text() == "0.5\n",
+            "an output is created fresh: a link planted under its name redirects nothing",
+        )
+
+
+def make_tree(base):
+    tree = base / "app" / "counter"
+    (tree / "sub").mkdir(parents=True)
+    (tree / "tokcount").write_text("#!/bin/sh\n")
+    (tree / "tokcount").chmod(0o4755)
+    (tree / "sub" / "rules.txt").write_text("x" * 10)
+    return tree
+
+
+def sweep_module(base):
+    sw = load(
+        f"sweep{time.monotonic_ns()}",
+        TASK / "environment" / "fsmaint" / "fsmaint-sweep",
+    )
+    sw.TREE = os.fsencode(base / "app" / "counter")
+    sw.APP = os.fsencode(base / "app")
+    sw.OUT = str(base / "out")
+    sw.ROOM = str(base / "room")
+    sw.ARTIFACTS = os.fsencode(base / "artifacts")
+    sw.PACK_DIR = str(base)
+    sw.RM = PORTABLE_RM
+    sw.LEFT_DIRS = (os.fsencode(base / "left"),)  # never the host's own /tmp
+    sw.USER = pwd.getpwuid(os.getuid()).pw_name
+    (base / "left").mkdir()
+    (base / "left" / "leftover").write_text("x")
+    sw.end_user = lambda: 0
+    return sw
+
+
+def run_sweep(sw, base):
+    lchown = os.lchown
+    os.lchown = lambda *a, **k: None
+    try:
+        sw.main()
+    finally:
+        os.lchown = lchown
+    return json.loads((base / "out" / "manifest.json").read_text())
+
+
+def sweep_rules():
+    with tempfile.TemporaryDirectory() as d:
+        base = Path(d)
+        tree = make_tree(base)
         os.symlink("sub/rules.txt", tree / "inside-link")
-        os.symlink("/etc/hostname", tree / "outside-link")
+        prev = "sub/rules.txt"
+        for k in range(20):  # a chain of links, each through the one before
+            os.symlink(prev, tree / f"chain{k}")
+            prev = f"chain{k}"
+        os.symlink("loop-b", tree / "loop-a")
+        os.symlink("loop-a", tree / "loop-b")
+        os.symlink("/etc/hosts", tree / "outside-link")
         os.symlink(str(tree / "sub"), tree / "dir-link")
         os.mkfifo(tree / "pipe")
-        sw.TREE = str(tree)
-        sw.OUT = str(Path(d) / "out")
-        sw.ASIDE = str(Path(d) / "aside")
-        sw.stop_user = lambda: 0
-        os_chown = os.chown
-        os.chown = lambda *a, **k: None
-        try:
-            sw.main()
-        finally:
-            os.chown = os_chown
-        m = json.loads((Path(d) / "out" / "manifest.json").read_text())
+        (base / "artifacts").mkdir()
+        (base / "artifacts" / "planted").write_text("x")
+        (base / "room").write_bytes(b"\0" * 1024)
+        sw = sweep_module(base)
+        m = run_sweep(sw, base)
         names = [f[0] for f in m["files"]]
         check(
-            names == ["inside-link", "sub/rules.txt", "tokcount"],
-            "a link to a file of the tree becomes a copy",
+            names
+            == sorted(
+                ["inside-link", "sub/rules.txt", "tokcount"]
+                + [f"chain{k}" for k in range(20)]
+            ),
+            "links to a file of the tree, a chain of 20 included, become copies",
         )
         check(
-            not os.path.lexists(tree / "outside-link")
-            and not os.path.lexists(tree / "dir-link"),
-            "links out of the tree and links to directories are removed",
+            not any(
+                os.path.lexists(tree / n)
+                for n in ("outside-link", "dir-link", "loop-a", "loop-b", "pipe")
+            ),
+            "links out of the tree, to directories and in a loop are removed, and so are pipes",
         )
-        check(not os.path.lexists(tree / "pipe"), "pipes are removed")
+        check(
+            not os.path.exists(base / "room"),
+            "the room set aside at set-up is given back",
+        )
+        check(os.listdir(base / "artifacts") == [], "the publish folder is emptied")
         mode = {f[0]: f[1] for f in m["files"]}
         check(mode["tokcount"] == 0o755, "set-id bits are not kept")
         sha = {f[0]: f[3] for f in m["files"]}
         check(
-            sha["sub/rules.txt"] == hashlib.sha256(b"x" * 10).hexdigest(),
+            sha["chain19"] == hashlib.sha256(b"x" * 10).hexdigest(),
             "files are listed with their SHA-256",
         )
         check(
@@ -256,24 +366,190 @@ def sweep():
         )
 
 
-def io_contract():
-    """A stand-in counter (it prints each request's message count) driven like the real one."""
+def sweep_refusals():
+    cases = []
+
+    def leftover(sw, tree):
+        sw.end_user = lambda: 1
+
+    def too_long_path(sw, tree):
+        sw.PATH_BYTES = 120
+        p = tree
+        for _ in range(4):
+            p = p / ("n" * 40)
+        p.mkdir(parents=True)
+        (p / "f").write_text("x")
+
+    def no_room(sw, tree):
+        sw.room_left = lambda: 0
+        no_room.base = tree.parent.parent
+
+    def broken(sw, tree):
+        def fail(_sweep):
+            raise RuntimeError("an entry that cannot be read")
+
+        sw.walk = fail
+
+    def slow(sw, tree):
+        sw.SECONDS = 1
+
+        def wait(_sweep):
+            time.sleep(3)
+            return [], [], 0
+
+        sw.walk = wait
+
+    def hard_links(sw, tree):
+        sw.SHARED = 2
+        for k in range(3):
+            os.link(tree / "sub" / "rules.txt", tree / f"same{k}")
+
+    def too_deep(sw, tree):
+        deep = tree
+        for _ in range(70):
+            deep = deep / "d"
+        deep.mkdir(parents=True)
+        (deep / "f").write_text("deep")
+
+    def too_big(sw, tree):
+        sw.BYTES = 15
+
+    def not_a_dir(sw, tree):
+        shutil.rmtree(tree)
+        os.symlink("/etc", tree)
+
+    cases = [
+        (
+            "a process of the user that cannot be ended refuses the tree",
+            leftover,
+            "could not be ended",
+        ),
+        ("a path over the length limit is moved out, not refused", too_long_path, None),
+        (
+            "too little room on the disk to copy refuses the tree",
+            no_room,
+            "too little room",
+        ),
+        (
+            "an unexpected error refuses the tree, with a manifest",
+            broken,
+            "the sweep failed",
+        ),
+        (
+            "the sweep's own alarm refuses the tree, with a manifest",
+            slow,
+            "did not finish",
+        ),
+        ("too many names sharing files refuses the tree", hard_links, "another name"),
+        ("too many bytes refuses the tree", too_big, "bytes of files"),
+        ("a counter path that is a link becomes an empty directory", not_a_dir, None),
+        (
+            "a path deeper than 64 levels is moved out of the tree, beside it",
+            too_deep,
+            None,
+        ),
+    ]
+    for what, setup, reason in cases:
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            tree = make_tree(base)
+            sw = sweep_module(base)
+            setup(sw, tree)
+            m = run_sweep(sw, base)
+            if reason is None:
+                ok = m["refused"] is None and tree.is_dir() and not tree.is_symlink()
+                if setup is too_long_path:
+                    two = tree / ("n" * 40) / ("n" * 40)
+                    ok = ok and two.is_dir() and not os.path.lexists(two / ("n" * 40))
+                if setup is too_deep:
+                    depth = max(len(Path(x).parts) for x in m["dirs"])
+                    ok = (
+                        ok
+                        and depth == 64
+                        and not any(f[0].endswith("/f") for f in m["files"])
+                    )
+                    ok = ok and any(
+                        n.startswith(".fsmaint-aside-")
+                        for n in os.listdir(base / "app")
+                    )
+            else:
+                ok = (
+                    reason in (m["refused"] or "")
+                    and m["files"] == []
+                    and tree.is_dir()
+                    and os.listdir(tree) == []
+                )
+                if setup is no_room:
+                    ok = ok and not os.path.lexists(base / "left" / "leftover")
+            check(ok, what)
+
+
+def reference_through_staging(v):
+    """The reference counter, copied through stage_counter, on the whole sample; then no counter."""
+    priv = TASK / "tests" / "private"
+    sol = TASK / "solution" / "counter"
+    if not (priv / "requests.jsonl").exists() or not (sol / "v2.tables").exists():
+        print("skip the reference run: private material not staged")
+        return
+    with open(priv / "requests.jsonl", encoding="utf-8") as f:
+        rows = [json.loads(x) for x in f]
+    gold = {}
+    with open(priv / "gold.jsonl") as f:
+        for x in f:
+            g = json.loads(x)
+            gold[g["id"]] = g["gold"]
     with tempfile.TemporaryDirectory() as d:
-        prog = Path(d) / "tokcount"
-        prog.write_text(
-            "#!/usr/bin/env python3\nimport sys, json\n"
-            "for line in sys.stdin:\n    print(len(json.loads(line)['messages']))\n"
-        )
-        prog.chmod(0o755)
-        reqs = [{"messages": [{"role": "user", "content": "a"}] * k} for k in (1, 3, 2)]
-        data = "".join(json.dumps(r) + "\n" for r in reqs).encode()
-        out = subprocess.run(
-            [str(prog)], input=data, stdout=subprocess.PIPE, check=True
-        ).stdout
-        v = load("verify_io", TASK / "tests" / "verify.py")
+        tree = Path(d) / "app" / "counter"
+        tree.mkdir(parents=True)
+        for name in ("tokcount", "counter_v2.py", "v2.tables"):
+            shutil.copy(sol / name, tree / name)
+        (tree / "tokcount").chmod(0o755)
+        files = []
+        for name in sorted(os.listdir(tree)):
+            data = (tree / name).read_bytes()
+            files.append(
+                [
+                    name,
+                    stat.S_IMODE((tree / name).stat().st_mode),
+                    len(data),
+                    hashlib.sha256(data).hexdigest(),
+                ]
+            )
+        v.TREE = str(tree)
+        dest = Path(d) / "work" / "counter"
+        why = v.stage_counter({"dirs": [], "files": files}, str(dest))
+        check(why is None, "the reference counter arrives through the staging copy")
+        printed = {}
+        slowest = 0.0
+        for k in range(0, len(rows), v.BATCH):
+            chunk = rows[k : k + v.BATCH]
+            data = "".join(
+                json.dumps(r["request"], ensure_ascii=False) + "\n" for r in chunk
+            ).encode()
+            t0 = time.time()
+            out = subprocess.run(
+                [str(dest / "tokcount")],
+                input=data,
+                stdout=subprocess.PIPE,
+                cwd=str(dest),
+                check=False,
+                env={
+                    "PATH": "/usr/local/bin:/usr/bin:/bin",
+                    "TMPDIR": d,
+                    "LC_ALL": "C.UTF-8",
+                },
+            ).stdout
+            slowest = max(slowest, time.time() - t0)
+            for r, p in zip(chunk, v.parse_output(out, len(chunk))):
+                printed[r["id"]] = p
+        v.SIGN_OFF_EXACT = 100
+        reward, metrics = v.aggregate(rows, printed, gold)
         check(
-            v.parse_output(out, 3) == [1, 3, 2], "one integer per input line, in order"
+            reward == 1.0 and metrics["exact_requests"] == len(rows),
+            f"the reference counter scores 1.0 on all {len(rows)} requests (slowest batch {slowest:.1f} s)",
         )
+        reward, _ = v.aggregate(rows, {}, gold)
+        check(reward == 0.0, "no counter scores 0")
 
 
 def main():
@@ -282,8 +558,10 @@ def main():
     parsing(v)
     weighting(v)
     staging(v)
-    sweep()
-    io_contract()
+    outputs(v)
+    sweep_rules()
+    sweep_refusals()
+    reference_through_staging(load("verify_ref", TASK / "tests" / "verify.py"))
     print(f"{len(FAILS)} failed")
     return 1 if FAILS else 0
 

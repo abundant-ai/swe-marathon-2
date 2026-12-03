@@ -1,0 +1,40 @@
+{"request": {"messages": [{"role": "user", "content": "Hi there! Can you help me reset my password?"}]}, "input_tokens": 17}
+{"request": {"messages": [{"role": "user", "content": "what's the weather like in paris today"}]}, "input_tokens": 12}
+{"request": {"system": "You are a friendly assistant.", "messages": [{"role": "user", "content": "Tell me a joke about cats."}]}, "input_tokens": 22}
+{"request": {"messages": [{"role": "user", "content": "Translate 'good morning' into Spanish."}]}, "input_tokens": 14}
+{"request": {"messages": [{"role": "user", "content": "How many days are there in a leap year?"}, {"role": "assistant", "content": "A leap year has 366 days."}, {"role": "user", "content": "And February?"}]}, "input_tokens": 34}
+{"request": {"messages": [{"role": "user", "content": "Summarize: The meeting was moved to Thursday at 3pm because the client could not attend on Monday."}]}, "input_tokens": 29}
+{"request": {"messages": [{"role": "user", "content": "I ordered a blue jacket but got a red one. What should I do?"}]}, "input_tokens": 21}
+{"request": {"system": "Answer briefly.", "messages": [{"role": "user", "content": "Who wrote Pride and Prejudice?"}]}, "input_tokens": 21}
+{"request": {"messages": [{"role": "user", "content": "Give me three ideas for a birthday party."}]}, "input_tokens": 14}
+{"request": {"messages": [{"role": "user", "content": "Is it safe to eat raw cookie dough?"}]}, "input_tokens": 14}
+{"request": {"messages": [{"role": "user", "content": "Please fix the grammar: me and him goes to the store yesterday."}]}, "input_tokens": 19}
+{"request": {"messages": [{"role": "user", "content": "What is 15% of 80?"}, {"role": "assistant", "content": "15% of 80 is 12."}]}, "input_tokens": 26}
+{"request": {"messages": [{"role": "user", "content": "Write a haiku about autumn leaves."}]}, "input_tokens": 14}
+{"request": {"system": "You are a travel agent.", "messages": [{"role": "user", "content": "I want to visit Japan in April. Any tips?"}]}, "input_tokens": 28}
+{"request": {"messages": [{"role": "user", "content": "Explain recursion like I'm five."}]}, "input_tokens": 12}
+{"request": {"messages": [{"role": "user", "content": "Can I return an item after 30 days?"}, {"role": "assistant", "content": "Our return window is 30 days from delivery."}, {"role": "user", "content": "Ok thanks"}]}, "input_tokens": 35}
+{"request": {"messages": [{"role": "user", "content": "Suggest a name for my new puppy, she's a golden retriever."}]}, "input_tokens": 24}
+{"request": {"messages": [{"role": "user", "content": "How do I convert Celsius to Fahrenheit?"}]}, "input_tokens": 22}
+{"request": {"messages": [{"role": "user", "content": "Bonjour, comment ça va ?"}]}, "input_tokens": 13}
+{"request": {"messages": [{"role": "user", "content": "List the planets in order from the Sun."}]}, "input_tokens": 15}
+{"request": {"system": "You help people write emails.", "messages": [{"role": "user", "content": "Write a short email asking my landlord to fix the heater."}]}, "input_tokens": 28}
+{"request": {"messages": [{"role": "user", "content": "Why is the sky blue?"}]}, "input_tokens": 11}
+{"request": {"messages": [{"role": "user", "content": "My order number is 4471, where is it?"}]}, "input_tokens": 18}
+{"request": {"messages": [{"role": "user", "content": "What's a good recipe for pancakes?"}, {"role": "assistant", "content": "Mix flour, milk, eggs and a pinch of salt, then fry in butter."}]}, "input_tokens": 36}
+{"request": {"messages": [{"role": "user", "content": "Can you recommend a book similar to The Hobbit?"}]}, "input_tokens": 18}
+{"request": {"messages": [{"role": "user", "content": "How long should I boil an egg for a soft yolk?"}]}, "input_tokens": 19}
+{"request": {"messages": [{"role": "user", "content": "Thanks so much, that was really helpful!"}]}, "input_tokens": 14}
+{"request": {"messages": [{"role": "user", "content": "What time zone is New York in?"}]}, "input_tokens": 15}
+{"request": {"system": "Be concise.", "messages": [{"role": "user", "content": "Define photosynthesis."}]}, "input_tokens": 17}
+{"request": {"messages": [{"role": "user", "content": "Help me plan a 20 minute workout with no equipment."}]}, "input_tokens": 17}
+{"request": {"messages": [{"role": "user", "content": "Is coffee bad for you?"}, {"role": "assistant", "content": "In moderation, coffee is fine for most adults."}, {"role": "user", "content": "How much is moderation?"}]}, "input_tokens": 36}
+{"request": {"messages": [{"role": "user", "content": "Write one sentence describing the ocean."}]}, "input_tokens": 12}
+{"request": {"messages": [{"role": "user", "content": "What does API stand for?"}]}, "input_tokens": 12}
+{"request": {"messages": [{"role": "user", "content": "I can't log in to my account, it says my email is not recognised."}]}, "input_tokens": 21}
+{"request": {"messages": [{"role": "user", "content": "Recommend a podcast about history."}]}, "input_tokens": 13}
+{"request": {"messages": [{"role": "user", "content": "How do you say thank you in German?"}]}, "input_tokens": 15}
+{"request": {"system": "You are a polite customer service agent.", "messages": [{"role": "user", "content": "Your app keeps crashing when I open the settings page."}]}, "input_tokens": 29}
+{"request": {"messages": [{"role": "user", "content": "What's the difference between weather and climate?"}]}, "input_tokens": 14}
+{"request": {"messages": [{"role": "user", "content": "Can dogs eat grapes?"}]}, "input_tokens": 11}
+{"request": {"messages": [{"role": "user", "content": "Good night!"}]}, "input_tokens": 8}

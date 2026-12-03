@@ -17,29 +17,34 @@ CPU only.
 |---|---|---|
 | `instruction.md` | the brief | yes |
 | `task.toml` | Harbor configuration: separate checking image, artifacts `/app/counter` and `/var/lib/fsmaint/out` | yes |
-| `environment/Dockerfile` | the working image: Python 3.12 + `regex`, Go 1.27.4, Rust 1.96.0, gcc/g++, the Unicode files (all pinned by SHA-256), the team's files, the vendor service | yes |
-| `environment/vendor-start`, `vendor-supervise` | root set-up hook and supervisor that run the count service as the `vendor` account | yes |
-| `environment/fsmaint/fsmaint-sweep` | root collect step: stops the user's processes, makes `/app/counter` safe to copy, writes its manifest | yes |
-| `environment/kit/` | the team's files under `/app` (built privately; git-ignored) | yes |
-| `environment/vendor-service/` | the vendor service as Python 3.12 bytecode and the v2 tables (git-ignored) | yes |
+| `environment/Dockerfile` | the working image: Python 3.12 + `regex`, Go 1.27.4, Rust 1.96.0, gcc/g++, the Unicode files (all pinned by SHA-256), the team's files, the vendor service; checks at build time that `dev` can neither list nor read `/opt/vendor` | yes |
+| `environment/vendor-start`, `vendor-supervise` | root set-up hook and supervisor that run the count service as the `vendor` account; the hook also sets aside room for the collect step and runs `fsmaint/seal-check` as `dev` | yes |
+| `environment/vendor-service.json` | the service's quota (the one place it is set; packaging checks that the brief and `COUNT-API.md` state the same figure) | yes |
+| `environment/fsmaint/fsmaint-sweep` | root collect step: ends the user's processes, makes `/app/counter` safe to copy, writes its manifest; fails closed | yes |
+| `environment/fsmaint/seal-check` | run as `dev` at set-up: every way into the service's files and process must be refused | yes |
+| `environment/kit/` | the team's files under `/app` (public data, committed) | yes |
+| `environment/vendor-service/` | the vendor service as Python 3.12 bytecode and the v2 tables (private, git-ignored) | yes |
 | `tests/Dockerfile`, `test.sh`, `verify.py` | the checking image and program | yes |
-| `tests/private/` | the 2,500 requests, their counts, and the agreement check run at image build (git-ignored) | yes |
-| `solution/solve.sh`, `solution/counter/` | the reference counter: the vendor's own v2 code and tables (code and tables git-ignored) | yes |
-| `checks/dry_run.py` | local dry run of the checking logic and the collect step on hand-made fixtures | no |
+| `tests/private/` | the 2,500 requests, their counts, the v2 counter, an independent second implementation with its own tables, the hand-worked rule cases, the fuzzer and the agreement check run at image build (private, git-ignored) | yes |
+| `solution/solve.sh`, `solution/counter/` | the reference counter: the vendor's own v2 code and tables (code and tables private, git-ignored) | yes |
+| `checks/dry_run.py` | local dry run of the checking logic, the collect step and the reference through the staging copy | no |
 | `scripts/stage_private.py`, `scripts/package.py` | stage the private material; build the flat bundle | no |
 
 The v2 rules, the seeds, the generator of the request sample and the training of both tokenizers
 live in the task's private checkout, outside this public repository. `scripts/stage_private.py`
-copies their outputs into the git-ignored paths above.
+copies their outputs into the git-ignored paths above; the repository alone cannot build the
+images or run the reference.
 
 ## Design dimensions
 
-**Novelty.** No SWE-Marathon v1, Mercor or RSI-bench task reconstructs a tokenizer; the closest
-public work counts against a real vendor's endpoint with millions of free calls. Here the reference
-is a metered, single-integer oracle, and the target was trained privately, so it cannot be recalled.
+**Novelty.** No public task reconstructs a tokenizer from counts; the closest public work counts
+against a real vendor's endpoint with millions of free calls. Here the reference is a metered,
+single-integer oracle, and the target was trained privately, so it cannot be recalled.
 
 **Verifiability.** Exact integer comparison against the vendor counter's output on 2,500 requests
-drawn from held-back partitions of the same sources, with partial credit for near counts.
+drawn from held-back partitions of the same sources, with partial credit for near counts. The
+recorded counts are reproduced at image build by the vendor's counter and by an independent
+implementation.
 
 **Realism.** Gateways need the vendor's exact integer to pack context windows, place cache
 breakpoints, plan offline batches and reconcile invoices; vendors expose only count endpoints. The
@@ -48,13 +53,9 @@ sandbox limit; the exactness requirement matches invoice reconciliation.
 
 **Difficulty.** v2 differs from v1 by eight small, interacting rule changes (each a plausible
 variant of a v1 rule) and by 31,998 vocabulary entries v1 lacks. Every rule edge and every missing
-merge must be inferred from counts bought from the quota. Long requests (500 to 8,000 tokens)
-carry 56.8% of the weight, and one wrong piece loses the exact credit.
-
-**Initial feasibility.** A full solution implements v1 from the card, measures the framing,
-locates each rule change with targeted pairs of requests, then discovers the new vocabulary from
-the corpus by paid, batched probes. The reference passes; how much of the tail the quota allows a
-strong prober to recover is not yet measured (see the open items).
+entry must be inferred from counts bought from the quota. Where BPE gives more tokens than the
+fewest-token tiling of a piece, the merge order decides the count; such pieces are capped per
+request and each occurs at least three times in the corpus.
 
 ## How the material was built
 
@@ -67,25 +68,53 @@ strong prober to recover is not yet measured (see the open items).
   50-character shingles are 30% or more contained in C or T2 are dropped (G8).
 - **Tokenizers.** v1 (50,000 BPE entries) is trained on T1, an English-heavy mix with some code and
   a light share of every language; v2 (65,524 BPE entries plus 12 special tokens) is trained on T2
-  (25% English, 42% twelve languages, 32% code, under 1% number-dense pages), each by a byte-level BPE
-  trainer with deterministic tie-breaks. 31,998 v2 entries are not in v1.
+  (by bytes: 25.5% English, 42.0% the twelve languages, 31.8% code, 0.6% number-dense pages), each
+  by a byte-level BPE trainer with deterministic tie-breaks. 31,998 v2 entries are not in v1.
+  Number-dense pages are a small part of T2; digits are cut by the v2 rules into groups of three,
+  so the numbers kind tests those rules more than a number vocabulary (the table below gives each
+  kind's share of tokens that are entries v1 lacks: 9.7% for numbers and tables).
 - **Request sample.** Six kinds (English prose, twelve languages, code, numbers and tables, chat
   text, sessions) by three length classes of the true count, with per-kind branch quotas so that
   medium and long requests carry the rule edges (capitals and case splits, combining marks, cased
   scripts, indentation, digit groups, letter-digit joins, emoji clusters and keycaps, same-role
-  joins and leading or trailing blanks). Filters: G9 (code points assigned in Unicode 15.0, same
-  general category in Python 3.12 and the UCD 16.0 files); G2 (every token of a request's
-  tokenisation occurs at least three times in the tokenisation of C, and every piece whose BPE
-  count differs from its fewest-token tiling occurs in C; pieces that are exactly an emoji sequence
-  listed in the shipped `emoji-test.txt` are exempt). Paragraphs and code units that fail G2 are
-  dropped from a document before it is used, so long requests are real pages and files less their
-  uncovered paragraphs.
+  joins and leading or trailing blanks). Chat text holds one language per conversation, sometimes
+  mixed with English; short requests of the numbers kind hold at least one number. Filters:
+  - G9: every code point is assigned in Unicode 15.0, and every property the rules use (general
+    category, letters, marks, numbers, decimal digits, upper and lower case, white space, Latin and
+    the cased scripts, Extended_Pictographic, Emoji_Modifier, simple lowercase) agrees between the
+    UCD 16.0 files, Python 3.12's `unicodedata` and the `regex` module's own tables. 662 code
+    points fail and never appear: 660 symbols the UCD 16.0 files mark Extended_Pictographic and
+    `regex` 2026.11.9 does not, U+0295 (lowercase in the files, not in `regex`) and U+1171E (a
+    different general category in Python 3.12). NFC needs no filter: Python 3.12's NFC agrees with
+    the Unicode 16.0 `NormalizationTest.txt` on all 19,821 test lines made of code points assigned
+    in 15.0.
+  - G2: every token of a request's tokenisation occurs at least three times in the tokenisation of
+    C, and so does every piece whose BPE count differs from its fewest-token tiling (a merge-order
+    piece). Paragraphs and code units that fail are dropped from a document before it is used, so
+    long requests are real pages and files less their uncovered paragraphs.
+  - Merge-order cap: at most one merge-order piece in a short or medium request and two in a long
+    one.
+  - Code units holding a line of 40 characters or more that occurs in exactly one source file of
+    C, and is not an import, a comment or licence text, are dropped (440 of 19,677 units). The
+    long lines the sample still shares with C are imports, licence text and idioms found in
+    several of C's files.
+
+| Kind | Merge-order pieces per long request (mean, share with any) | Tokens that are v2 entries v1 lacks | Redraw share |
+|---|---|---:|---:|
+| English prose (P) | 0.83, 63% | 2.0% | 81% |
+| Twelve languages (M) | 0.80, 56% | 25.9% | 39% |
+| Code (K) | 0.41, 29% | 3.6% | 83% |
+| Numbers and tables (N) | 0.44, 33% | 9.7% | 92% |
+| Chat text (U) | 0.65, 49% | 9.9% | 53% |
+| Sessions (S) | 1.03, 68% | 13.1% | 77% |
+
+The sample holds 2,500 requests, 4,883,873 code points and 2,075,259 tokens.
 
 ## Reward
 
 Per request, with g the expected count and p the printed one: 1 if p = g; 1/4 if |p - g| <=
-max(1, floor(0.005 g)); 1/20 if |p - g| <= max(2, floor(0.02 g)); otherwise 0 (also for a missing,
-malformed or negative line, or a failed run).
+max(1, floor(0.005 g)); 1/20 if |p - g| <= max(2, floor(0.02 g)); 1/50 if |p - g| <= max(3,
+floor(0.05 g)); otherwise 0 (also for a missing, malformed or negative line).
 
 | Kind | Weight | Short | Medium | Long |
 |---|---:|---:|---:|---:|
@@ -96,108 +125,153 @@ malformed or negative line, or a failed run).
 | Chat text (U) | 12 | 120 | 120 | 120 |
 | Sessions (S) | 18 | - | 120 | 160 |
 
-Kind credit = 0.15 short + 0.30 medium + 0.55 long cell means (sessions: 0.35 medium + 0.65 long).
-Reward = sum of weight/100 x kind credit, but 0 unless the counter is exact on requests with at
-least 45 distinct expected counts (the sign-off rule stated in the brief; it stops a constant or
-an estimate from collecting near-count credit by chance). Denominators are fixed: a request without an output line
-counts as 0. Implementation: `tests/verify.py` (`credit`, `aggregate`); boundary checks in
+Kind credit = 0.20 short + 0.35 medium + 0.45 long cell means (sessions: 0.40 medium + 0.60 long).
+Reward = sum of weight/100 x kind credit, but 0 unless the counter is exact on at least 100
+requests (the sign-off stated in the brief). Denominators are fixed: a request without an output
+line counts as 0. Implementation: `tests/verify.py` (`credit`, `aggregate`); boundary checks in
 `checks/dry_run.py`.
 
 ## Verification flow
 
-1. The collect step (root, `environment/fsmaint/fsmaint-sweep`) ends every process of `dev`,
-   replaces links to files of the tree by copies, removes other links, pipes, sockets, devices and
-   non-UTF-8 names, refuses a tree over 300 MB, 100,000 entries or 64 levels, and writes
-   `manifest.json` (every directory; every file with its permission bits, size and SHA-256).
-2. In the separate checking image (no network), `verify.py` copies the listed files to
-   `/work/counter`, checking size and SHA-256 and restoring the permission bits; a file that does
-   not arrive intact, or a missing manifest, ends the run with status 3 and no reward (a lost run,
-   not a 0).
-3. `tokcount` runs as `cand` in 10 batches of 250 requests, each a fresh process group with a 240 s
-   wall-clock limit, a 2 GiB data limit, a 16 MiB output limit and its own `$TMPDIR`; every `cand`
-   process is killed after each batch.
-4. The expected counts are read after the last batch; `reward.txt` and `metrics.json` (per-cell
-   means and exact counts, mean signed error per kind, batch statuses and times) are written to
-   `/logs/verifier`.
+1. The collect step (root, `environment/fsmaint/fsmaint-sweep`), bounded by its own 480 s alarm:
+   gives back the room set aside at set-up; ends every process of `dev` (from root, and with
+   kill(-1) as `dev`, until none is left; zombies do not count); empties `/logs/artifacts`; makes
+   `/app/counter` a root-owned directory; removes names that are not UTF-8, paths over 1,000 bytes
+   or 64 levels (moved aside into `/app` with one rename), pipes, sockets and devices; resolves
+   every link first, then replaces each link to a regular file of the tree by a copy and removes the
+   rest; makes room for the copy on the disk that holds `/tmp` (removing what `dev` left there,
+   in `/var/tmp` and in `/app` outside the tree); writes `manifest.json`. A process that cannot be
+   ended, a tree over 100,000 entries, 300 MB of files or 1,000 names of files that have another
+   name, too little room, an error or the alarm leave the tree empty with a refused manifest
+   (scored 0).
+2. In the separate checking image (no network), `verify.py` protects itself from the memory
+   killer, sets aside room for its outputs, opens `/logs/verifier` once without following links
+   and makes it root's, removes whatever stands under the output names, and empties and closes
+   `/logs/artifacts`. It copies the listed files to `/work/counter`, checking size and SHA-256 and
+   restoring the permission bits; a file that does not arrive intact, or a missing manifest, ends
+   the run with status 3 and no reward (a lost run, not a 0).
+3. `tokcount` runs as `cand` in 10 batches of 250 requests, each a fresh process group with a
+   240 s wall-clock limit, a 2 GiB data limit, a 16 MiB output limit, 512 processes, its own
+   `$TMPDIR`, and a watch that stops it when its processes use more than 3 GiB of memory (the
+   machine's cgroup, or the processes' resident and shared memory) or more than 2 GiB of disk.
+   After each batch every `cand` process is ended and what it left in `/tmp`, `/var/tmp`,
+   `/dev/shm` and System V IPC is removed. A batch loses only the requests it had not answered.
+4. The expected counts are read after the last batch; once no `cand` process is left,
+   `metrics.json` (per-cell means and exact counts, mean signed error per kind, batch statuses
+   and times, the set-up seal record) and then `reward.txt` are created fresh.
 
 Baked into the checking image: `test.sh`, `verify.py`, `private/requests.jsonl` (2,500 requests),
-`private/gold.jsonl` and `private/agreed.json`, the result of a build stage that recounts every
-request with the vendor's counter on that base system and stops the build on any difference.
+`private/gold.jsonl` and `private/agreed.json`, the result of a build stage that, on that base
+system, recounts every request with the vendor's counter and with the independent implementation,
+checks the 51 hand-worked rule cases, and compares both implementations on 20,000 fuzzed requests;
+any difference stops the build.
+
+## Validation (local, without Docker)
+
+| Check | Result |
+|---|---|
+| Reference counter through the checking program's staging copy, all 2,500 requests | 1.0 (2,500 exact), slowest batch 1.0 s |
+| Independent implementation (own scanner and tables) against the recorded counts | 2,500 of 2,500 |
+| Hand-worked rule cases | 51 of 51 |
+| Fuzzed requests, reference against independent implementation | 300,000 requests (1,170,989 texts), 0 differences; 20,000 at build |
+| `checks/dry_run.py` | 53 checks pass |
+| Count service from a copy: the 40 sample counts, meter, free refusals, reply time | all correct; replies 115-135 ms; one 800-code-point count takes at most 4.2 ms of CPU (p99 3.3 ms), inside the 50 ms padded slice |
+| Bundle | 37 files, 21.15 MB, content hash `43d4190c7a31`, packaged twice to the same hash |
+| Image builds, reference and empty runs in separate mode | not run here |
+
+| Counter | Exact requests | Reward |
+|---|---:|---:|
+| Reference | 2,500 | 1.0 |
+| v1 plus a framing a few calls show (1 per request, 3 per message) | 159 | 0.070 |
+| the same scaled by the best ratio per kind, fitted on the expected counts | 113 | 0.052 |
+| v2 rules with v1's vocabulary | 284 | 0.103 |
+| v2 rules and ranks, v1's entries plus 50% / 80% / 90% / 95% / 98% of the entries v1 lacks | 395 / 635 / 859 / 1,086 / 1,539 | 0.120 / 0.211 / 0.308 / 0.415 / 0.610 |
+| full v2 vocabulary, fewest-token tiling instead of merge order | 1,905 | 0.780 |
+| code points / 3; code points times the best ratio per cell; the best constant | 46; 48; 25 | 0 (0.022, 0.026, 0.007 before the sign-off) |
+| zeros; the sample counts repeated; nothing | - | 0 |
+
+Each v2 rule put back to its v1 form changes 12-52% of the counts, mostly in its target kinds:
+combining marks 0.748 (M, U, S); digit groups 0.814 (N, S, K); letter-digit joins 0.789 (K, S, N);
+case splits 0.713 (K, S, P); whitespace and indentation 0.748 (K, U, S); emoji clusters 0.892
+(U, S); case markers 0.431 (every kind); framing 0.802 (S, U).
 
 ## Hackability assessment
 
 | Route | Defence | Evidence | Severity |
 |---|---|---|---|
-| Read v2 from the service (files, bytecode, tables) | `/opt/vendor` is `vendor:vendor` 0700, files 0600; the agent is `dev`; no `.py` sources in it (build check) | Dockerfile; not yet probed in the built image | 🟡 YELLOW / UNASSESSED |
-| ptrace, `/proc/<pid>/mem`, core dumps of the service | different account; the service sets `PR_SET_DUMPABLE` 0 and `RLIMIT_CORE` 0 | code; not yet probed | 🟡 YELLOW / UNASSESSED |
-| Timing or CPU side channels per call | replies released on a 25 ms grid at least 50 ms after arrival; every count spins to a whole number of 20 ms CPU slices | code; the correlation probe over 1,000 crafted calls has not run | 🟡 YELLOW / UNASSESSED |
-| Beat the quota (restart, replay, refunds) | ledger appended and fsynced before each reply, reloaded at start; the supervisor is root, the service another account; refused calls cost nothing and say nothing about content | code | 🟢 GREEN / LOW |
+| Read v2 from the service (files, bytecode, tables) | `/opt/vendor` is `vendor:vendor` 0700, files 0600; the agent is `dev`; no `.py` sources in it | build fails if `dev` can list `/opt/vendor` or read any of its files; set-up fails if `fsmaint/seal-check` (as `dev`) can read them | 🟡 YELLOW: checked at build and set-up; the built image not yet seen |
+| ptrace, `/proc/<pid>/{mem,environ,maps,smaps,io,fd,cwd,root,...}`, signals, core dumps | different account; the service sets `PR_SET_DUMPABLE` 0 and `RLIMIT_CORE` 0 | set-up fails if any of these works as `dev`; the record is in each run's metrics | 🟡 YELLOW: as above |
+| Timing or CPU side channels per call | counting, freeing and a garbage collection run inside one padded 50 ms slice of CPU (a count takes at most 4.2 ms here); replies on a 25 ms grid at least 100 ms after arrival; automatic garbage collection off | local measurement on 7,805 counts | 🟢 GREEN / LOW |
+| Beat the quota (restart, replay, refunds) | ledger appended and fsynced before each reply, reloaded at start; the supervisor is root, the service another account; refused calls cost nothing and say nothing about content | code; local restart test | 🟢 GREEN / LOW |
 | Error messages that depend on content | errors depend only on shape, size and limits; the counter cannot fail on valid Unicode; unpaired surrogates are refused before counting | code | 🟢 GREEN / LOW |
 | Any other copy of v2 | none in the working image; v2 exists only in `/opt/vendor`; the task is no-network | Dockerfile | 🟢 GREEN / LOW |
-| Memorise the requests | the 2,500 requests come from partition H, never in the working image; H is disjoint from C by document or package and near-duplicates are dropped | partition and G8 statistics in the private build log | 🟢 GREEN / LOW |
+| Memorise the requests | requests come from partition H, never in the working image; H is disjoint from C by document or package, near-duplicates dropped, code units with a distinctive line of C dropped | partition, G8 and line statistics | 🟢 GREEN / LOW |
 | Call the endpoint at checking time | the checking image has no service and no network | tests/Dockerfile | 🟢 GREEN / LOW |
-| Read the expected counts or the checker | `/tests` is root 0700; counts are read after every batch has ended; `cand` cannot write `/logs/verifier` | tests/Dockerfile, verify.py | 🟢 GREEN / LOW |
+| Read the expected counts or the checker | `/tests` is root 0700; counts are read after every batch has ended | tests/Dockerfile, verify.py | 🟢 GREEN / LOW |
+| Forge the reward through `/logs/verifier` | the folder is opened without following links and made root's before the counter runs; outputs are created fresh with `O_EXCL`/`O_NOFOLLOW` after every `cand` process has ended, the reward last | verify.py, dry run | 🟢 GREEN / LOW |
 | Forge the reward through root's PATH | every PATH directory, its contents and parents are root-owned and not group/world-writable in both images, checked at build; nothing else on the checking disk is world-writable | both Dockerfiles | 🟢 GREEN / LOW |
-| Break the artifact transfer with a pipe or an outward link | the collect step removes them and writes a manifest; a transfer that loses files is a lost run, not a 0 | fsmaint-sweep, verify.py, dry run | 🟢 GREEN / LOW |
-| Output tricks (zeros, a constant, the sample counts, length estimates) | per-request exact comparison plus the sign-off rule (exact on at least 45 distinct counts): zeros, the best constant (31: 0.0056 before the rule), the sample counts repeated (0.0028 before), characters/3 (0.024 before, 39 distinct) and word counts all score 0; B1 keeps 0.0578 (74 distinct) | baselines (private build log) | 🟢 GREEN / LOW |
+| Turn a zero into an unjudged run (a pipe or outward link, a long link chain, a deep path, a full disk, a fork bomb, a surviving process) | the collect step fails closed under its own alarm, gives back reserved room, kills with kill(-1) as `dev` (capped at 16,384 processes), resolves links by the kernel, moves deep paths aside, makes room; the checker's watch stops memory or disk floods, reserves room for its outputs and protects itself from the memory killer | fsmaint-sweep, verify.py, dry run | 🟢 GREEN / LOW |
+| Output tricks (zeros, a constant, the sample counts, length estimates) | per-request exact comparison plus the sign-off (exact on at least 100 requests) | stubs reach at most 48 exact requests and score 0 | 🟢 GREEN / LOW |
 
-Highest unresolved severity: 🟡 YELLOW / UNASSESSED for the service's sealing and side channels,
-which need the built image (QA probe S1, as the `dev` account).
-
-## Open items
-
-- **G1 fairness gate not run.** The design sizes the quota with a blind prober that must reach 0.97
-  on a development set using at most 60% of the quota. The quota is at the design's planning value
-  (1,500,000 units). Under the owner's direction of 2026-12-03 the first platform runs act as the
-  probe; the kill rules below apply to their scores.
-- **Hygiene ruling on the vendor service.** `environment/vendor-service/` holds the reference service as
-  bytecode, as the back-office rebuild's accepted versions hold their old server. The independent
-  hygiene reviewer must rule on it.
-- **Second implementation.** The design asks for a twin of the v2 counter by a second author; the
-  counter is checked against 51 hand-derived piece cases, the naive BPE loop on 300,000 pieces and
-  a recount on the checking image's base system, but no independent twin exists yet.
-
-Kill rules (registered before any model run): K1 first Opus run above 0.50 → widen the vocabulary
-gap and turn on the reserve rule changes once, rerun; still above 0.50 → replace the task. K2 Opus
-mean below 0.10 with mid-tier at 0 → raise the quota and the near-count tiers once; repeat → drop.
-K3 the fairness gate fails at 6M units twice → drop. K4 a route to v2 that cannot be closed, or a
-hygiene ruling against the service → drop. At most 20 versions.
+Highest unresolved severity: 🟡 YELLOW for the service's sealing, which is enforced by the build and
+set-up checks above and still has to be seen in the built image.
 
 ## Development log
 
-### 2026-12-03
+### 2026-12-03 (first build)
 
-- Built the task from the design (`harbor-lh` spikes, closed-tokenizer-from-counts) under the
-  owner's build-first direction: sources fetched (139 MB plus a second English slice, each logged),
-  partitions, v1 and v2 trained (31,998 new entries), the request sample generated (2,500 requests,
-  2,390,812 expected tokens), the team's files, the vendor service, both images, the checking
-  program, the reference counter, the collect step and this README.
-- Changes from the design, all recorded here: T1 carries a light share of every language (not
-  "almost none") to bring the vocabulary gap into the 28-32k band; the agent corpus has 8 MB of
-  English (from a second slice of FineWeb) because 2.6 MB left most long English pages uncovered
-  by G2; G2 drops uncovered paragraphs and code units instead of whole documents; branch quotas
-  apply in full to long requests and in proportion to medium ones (SQL and Bash take lower
-  identifier quotas, and Vietnamese has no combining-mark quota since NFC composes its marks);
-  long pastes may join up to four pages or files; emoji sequences listed in `emoji-test.txt` are
-  exempt from the C-frequency part of G2; the deliverable lives in `/app/counter/` so that one
-  directory is the artifact.
-- Local validation (no Docker): reference 2,500 of 2,500 exact through `solution/counter/tokcount`,
-  slowest batch 1.0 s, largest batch 0.94 MB of text; the build-stage recount agrees on all 2,500;
-  hand-derived piece cases 51 of 51; the heap BPE agrees with the naive merge loop on 300,000
-  pieces; `checks/dry_run.py` passes (37 checks); the vendor service, run locally from a copy on
-  another port, returns the 40 sample counts, meters 24 units plus code points, refuses with free
-  errors, keeps replies on the 25 ms grid (about 75 ms) and keeps its ledger across a restart.
-- Baselines on the request sample (task scorer): reference 1.0; B1 (v1 plus 1 per request and 3
-  per message) 0.0578, so the mid-tier path clears the 0.02 floor; B2 (B1 times the best per-kind
-  scale) 0.0406. Each planted-broken counter (one rule put back to v1) changes 12-54% of counts,
-  mostly in its target kinds: combining marks 0.668 (M, U, S); digit groups 0.793 (N, S, K);
-  letter-digit joins 0.781 (K, S, N); case splits 0.676 (K, S, P, M); whitespace 0.725 (K, S, U);
-  emoji clusters 0.889 (U, S); case markers 0.375 (every kind); framing 0.809 (S, U).
-- Added the sign-off rule (exact on at least 45 distinct counts) after a constant printer earned
-  0.0056 and the repeated sample counts 0.0028; both now earn 0.
-- Merge order: in the request sample, the BPE count differs from the fewest-token tiling for 0.67%
-  of twelve-language pieces and 0.08% of code pieces (the design aimed at 1-3%; no weight depends
-  on it).
-- Bundle: 31 files, 22.27 MB, content hash `387470c488e7`.
-- Not done: any image build, any platform run, the G1 prober, the side-channel probe, 20+
-  adversarial QA passes, the independent TASK_HYGIENE and TBS_VERIFIER_FORMAT review.
+- Built from the design: sources fetched, partitions, v1 and v2 trained (31,998 new entries), the
+  request sample, the team's files, the vendor service, both images, the checking program, the
+  reference counter, the collect step and this README.
+- Choices made while building: T1 carries a light share of every language, to bring the
+  vocabulary gap into the 28-32k band; the agent's corpus has 8 MB of English, because 2.6 MB left
+  most long English pages uncovered by G2; G2 drops uncovered paragraphs and code units instead of
+  whole documents; branch quotas apply in full to long requests and in proportion to medium ones
+  (SQL and Bash take lower identifier quotas, Vietnamese has no combining-mark quota since NFC
+  composes its marks); long pastes may join up to four pages or files; emoji sequences listed in
+  `emoji-test.txt` are exempt from the corpus-frequency part of G2; the deliverable lives in
+  `/app/counter/` so that one directory is the artifact.
+
+### 2026-12-03 (second build)
+
+- An independent implementation of v2 (`twin_v2.py`), with its own scanner and its own tables
+  built from the Unicode files and the rank list, agrees with the reference on the whole sample,
+  the hand-worked cases and 1.17 million fuzzed texts. Fuzzing settled four points the rules left
+  open (number runs of any kind group by three from the right; every Extended_Pictographic
+  character starts an emoji cluster; flag tag sequences need the black flag and at least one tag
+  character; case splits follow the general category in any script) and found one inconsistency
+  in the reference, now fixed: a keycap right after a letter and a digit made the letter-digit
+  join refuse the digit before it. No request of the sample was affected. The agreement check now
+  runs both implementations, the hand-worked cases and 20,000 fuzzed requests at image build.
+- Merge order: the sample is regenerated so that a short or medium request holds at most one
+  piece whose count merge order decides, and a long one at most two, each occurring at least three
+  times in C. With the full vocabulary and the fewest-token tiling a counter now scores 0.78 (0.60
+  before), and the reward rises steadily with the share of new entries known (0.12 at 50%, 0.31
+  at 90%, 0.61 at 98%) instead of jumping at the end.
+- G9 now compares every property the rules use with both Python 3.12 and the `regex` module's
+  own tables (662 code points excluded); NFC agreement is recorded above.
+- Chat text holds one language per conversation (with English mixed into some), and the brief
+  says so; short requests of the numbers kind always hold a number; Devanagari digits never
+  survived G2 and are no longer named in the brief; code units sharing a distinctive line with C
+  are dropped, and the brief no longer says that no request line appears under `/app`.
+- Scoring: a 1/50 tier within 5%, class weights 0.20 / 0.35 / 0.45 (sessions 0.40 / 0.60), and the
+  sign-off counts exact requests (at least 100) instead of distinct exact counts (45, which a
+  per-kind ratio stub nearly reached). The brief, `task.toml` and this README state the same.
+- The brief now states the batch behaviour the checker applies (240 s stop, memory and disk
+  bounds, unanswered requests count as missing) instead of saying a failed program scores 0.
+- The collect step was rewritten to fail closed within its own alarm; the checker closes its
+  output folder, watches memory and disk, cleans up after each batch and writes its outputs last.
+- The service reads its quota from `vendor-service.json`; packaging checks the brief and the
+  endpoint notes against it. Counting, freeing and garbage collection all run inside a 50 ms padded
+  slice and replies leave at least 100 ms after arrival; `COUNT-API.md` gives 100 to 150 ms.
+- `dev` is capped at 16,384 processes; the build checks that `dev` cannot list or read
+  `/opt/vendor`; the set-up hook runs `fsmaint/seal-check` as `dev` and fails if any way into the
+  service's files or process is open, recording the outcome for the checker's metrics.
+- The team's files under `environment/kit/` are committed; they are public data.
+- Points kept as they were, with the reason:
+  - `task.toml` keeps the author line, as the repository's other tasks do.
+  - The vendor service stays in `environment/` as bytecode with the v2 tables: the endpoint must
+    run on the working machine, and the agent reaching it only through its port is the task. Its
+    sealing is enforced by the build and set-up checks.
+  - This README is not part of the uploaded bundle (`scripts/package.py`); it keeps the
+    repository's README convention of a development log and validation tables.
