@@ -2,12 +2,15 @@
 
 Entries are (manifest label, category, code, url), with ingredient-delta entries keyed by their ingredient assertion
 URI. They fall into two pools:
-- defect entries: every failure entry, every informational entry except the two routine ones below, and every delta
-  entry except a delta on the content-binding success code;
-- routine entries: success entries, the informational entries `signingCredential.ocsp.skipped` and
-  `timeOfSigning.insideValidity`, and delta entries on `assertion.dataHash.match`.
+- defect entries: every failure entry and every informational entry except the two routine ones below;
+- routine entries: success entries and the informational entries `signingCredential.ocsp.skipped` and
+  `timeOfSigning.insideValidity`.
+A delta entry falls into the pool its category and code would give a status entry: deltas in the success category,
+and deltas on the two routine informational codes, are routine; the other informational and failure deltas are
+defects.
 """
 
+import heapq
 import json
 import os
 
@@ -20,7 +23,6 @@ ROUTINE_INFORMATIONAL = {
     "signingCredential.ocsp.skipped",
     "timeOfSigning.insideValidity",
 }
-ROUTINE_DELTA = {"assertion.dataHash.match"}
 
 
 def load_codes():
@@ -75,7 +77,10 @@ def entries(report):
                     if code is None:
                         continue
                     key = (label, "delta", d["ingredientAssertionURI"], cat, code, url)
-                    (routine if code in ROUTINE_DELTA else defect).add(key)
+                    routine_entry = cat == "success" or (
+                        cat == "informational" and code in ROUTINE_INFORMATIONAL
+                    )
+                    (routine if routine_entry else defect).add(key)
     return defect, routine
 
 
@@ -189,14 +194,17 @@ def score_case(agent, gold):
         "j_routine": round(j_r, 6),
         "states": round(st, 6),
         "verdict": av,
-        "missing": sorted(_short(e) for e in g_d - a_d)[:20],
-        "extra": sorted(_short(e) for e in a_d - g_d)[:20],
+        "missing_n": len(g_d - a_d),
+        "extra_n": len(a_d - g_d),
+        "missing": heapq.nsmallest(20, (_short(e) for e in g_d - a_d)),
+        "extra": heapq.nsmallest(20, (_short(e) for e in a_d - g_d)),
     }
     return s, c, detail
 
 
 def _short(e):
-    return "|".join(str(x) for x in e)
+    """A bounded text form of an entry: each part (label, URI, code, url) cut to 256 characters."""
+    return "|".join(str(x)[:256] for x in e)
 
 
 def reward(per_case, families):

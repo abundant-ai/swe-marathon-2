@@ -18,7 +18,7 @@ A crJSON 2.5 document (`/app/spec/crjson-format.html`):
 
 - `@context` and `jsonGenerator` are free (any valid values).
 - `manifests` lists every manifest in the store, active manifest first (the reverse of store order). It is empty when
-  the asset has no usable manifest store.
+  the asset has no usable manifest store (ERRATA E15 says when a store is usable).
 - Each manifest object has exactly the members `label`, `isUpdateManifest`, `isCompressedManifest` (always `false`
   here), `assertions`, `claim.v2`, `signature` and `validationResults`, plus `ingredientDeltas` when it has any
   (section 3). A manifest object with any other member is not the expected object.
@@ -39,8 +39,9 @@ The other members of a manifest object:
   counterparts (a floating-point value with no fractional part compares equal to the integer); byte strings become
   `"b64'<standard base64>'"`; a tag 0 date string becomes the plain string; any other tag is dropped and its content
   converted; arrays and maps are converted member by member; a map key that is not a text string becomes the
-  compact JSON text of the converted key (for example `"1"`, `"-7"`); other simple values, NaN and the infinities
-  become `null`.
+  compact JSON text of the converted key: no spaces, object members in sorted order, characters outside ASCII written
+  as themselves (for example `"1"`, `"-7"`, `"[1,2]"`, `"\"b64'AQI='\""`); when two keys of one map convert to the same
+  text, the later one is kept; other simple values, NaN and the infinities become `null`.
 - `claim.v2`: the claim map mapped the same way, with `gathered_assertions` and `redacted_assertions` set to `[]` when
   absent. `{}` when the claim cannot be decoded.
 - `signature`: `{}` when the claim signature has no usable credential. Otherwise `algorithm` (the name from the
@@ -106,9 +107,10 @@ the failure and success entries in that manifest's `validationResults` (deltas d
 
 ## 6. The asset
 
-- `activeManifest`: the label of the active manifest, or `null` when there is no usable manifest store.
+- `activeManifest`: the label of the active manifest, or `null` when there is no usable manifest store or the active
+  manifest's label is shared with another manifest (ERRATA E15).
 - `verdict`:
-  - `NoCredentials` when no manifest store is located, or more than one is (14.5);
+  - `NoCredentials` when no usable manifest store is located, or more than one store is (14.5, ERRATA E15);
   - `Trusted` or `Valid` when the active manifest has that state and has the success entry
     `assertion.dataHash.match`;
   - `Invalid` otherwise.

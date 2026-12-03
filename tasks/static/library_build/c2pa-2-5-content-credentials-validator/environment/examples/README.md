@@ -24,3 +24,8 @@ Each folder holds an asset, its trust file and the report this deployment expect
 - `16-missing-history`: An export whose actions list is missing the step that created or opened the image.
 - `17-broadcast-still`: A still from a broadcast feed, signed with RSA-PSS, with a stapled OCSP response but no time stamp.
 - `18-metadata-only`: A plain JPEG with XMP metadata and no Content Credentials.
+- `19-edited-flawed-source`: An edit of a photo whose own manifest has an assertion problem that the editing tool did not flag when it took the photo in.
+- `20-expired-contributor`: A social card with a contributed graphic whose signing certificate expired after the card was made; the graphic's signature has no time stamp.
+- `21-redaction-not-applied`: A republished photo whose manifest says the source's location metadata was redacted, while the source manifest still holds it.
+- `22-borrowed-time-stamp`: A photo carrying a time stamp that was issued for a different signature, signed with a certificate that has expired since.
+- `23-disputed-source-record`: An edit whose ingredient record says the source's signing certificate was revoked; the source's own credentials say otherwise.

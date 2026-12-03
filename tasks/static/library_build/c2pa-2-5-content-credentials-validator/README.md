@@ -5,10 +5,12 @@ JPEG and PNG assets. For each asset it prints a report: a crJSON 2.5 document wh
 Chapter 14 produces (with the right category, box URL and manifest), ingredient deltas, the validation state of every
 manifest it validated, and a verdict for the asset.
 
-**What the agent gets and delivers.** The specification and crJSON pages (CC BY 4.0, fetched unmodified and pinned by
-SHA-256), five deployment documents (`REQUEST`, `OUTPUT`, `TRUST`, `ERRATA`, `FORMATS`), 18 example assets with their
-expected reports, Python 3.12 with `cryptography` 50.0.2, gcc with OpenSSL 3, and the `openssl` command. No C2PA,
-CBOR, COSE, JUMBF or ASN.1 library is present. It delivers `/app/validator/` with `build.sh` and `bin/c2pav`.
+**What the agent gets and delivers.** The specification and crJSON pages (CC BY 4.0, shipped unmodified in
+`environment/spec/` and checked by SHA-256 when the image is built), five deployment documents (`REQUEST`, `OUTPUT`,
+`TRUST`, `ERRATA`, `FORMATS`), 23 example assets with their expected reports, Python 3.12 with `cryptography`
+50.0.2, gcc with OpenSSL 3, and the `openssl` command. No C2PA, CBOR, COSE or JUMBF package is present; DER, X.509,
+CMS, RFC 3161 and OCSP may use the standard library, `cryptography` and the OpenSSL 3 library. It delivers
+`/app/validator/` with `build.sh` and `bin/c2pav`.
 
 This README, `scripts/` and `checks/` are development material. They are not in either image and not in the uploaded
 bundle (`scripts/package.py bundle` writes only `task.toml`, `instruction.md`, `environment/`, `tests/` and
@@ -17,38 +19,62 @@ bundle (`scripts/package.py bundle` writes only `task.toml`, `instruction.md`, `
 | Path | What it holds |
 | --- | --- |
 | `instruction.md` | The brief |
-| `environment/` | The working machine: Dockerfile, `docs/`, `examples/`, the empty `validator/`, the collect step |
+| `environment/` | The working machine: Dockerfile, `spec/`, `docs/`, `examples/`, the empty `validator/`, the collect step |
 | `tests/` | The separate checking machine: `verify.py`, `verifier/score.py`, the Appendix D code list, and the private cases in Git-ignored `tests/private/` |
 | `solution/solve.sh` | Installs the reference validator, staged into Git-ignored `solution/validator/` |
-| `scripts/package.py` | `stage` copies in the private cases and the reference validator; `bundle` writes the upload bundle and its content hash |
-| `checks/` | Scorer fixtures, collect-step canaries, the dry run of `verify.py`, the partial-validator ladder, shortcut validators, the wording scan, the reference replay |
+| `scripts/package.py` | `stage` copies in the private cases and the reference validator; `bundle` writes the upload bundle and its content hash, and refuses unless the reference replay stamp matches what is staged |
+| `checks/` | Scorer fixtures, collect-step canaries, the dry run of `verify.py`, the partial-validator ladder, shortcut validators, planted-broken validators, the wording scan, the reference replay |
+
+The private generator, the reference validator's source and the author tools (`tools/mix_check.py`,
+`tools/conventions.py`, `tools/crosscheck.py`, the second-reading tooling) live in a private source folder outside
+this repository, with a checksummed copy kept apart from it.
 
 ## Task design dimensions
 
-**Novelty.** The work is media provenance validation: JUMBF and CBOR containers, COSE signatures, X.509 path building
-with EKU-scoped anchors, RFC 3161 time stamps, stapled OCSP and recursive provenance graphs, all decided by one
-written procedure (Chapter 14). The specification carries no executable test vectors, and no runnable reference
-validator is in the working machine.
+**Box.** Library Reproduction (spec implementation).
+
+**Novelty.**
+- **Argument:** no public benchmark we found asks for a media-provenance validator, or for exact diagnostics from a
+  signed, recursive provenance graph decided by one written procedure: JUMBF and CBOR containers, COSE signatures,
+  X.509 path building with EKU-scoped anchors, RFC 3161 time stamps, stapled OCSP, assertion and action rules,
+  redaction and ingredient recursion with stored results and deltas. The specification carries no executable test
+  vectors, and no runnable reference validator is in the working machine.
+- **Closest public:** SWE-Marathon v1 `zstd-decoder` and `wasm-simd` (implement a published format exactly; one
+  layer, no trust, time or graph coupling); FrontierSWE (long repository tasks, not spec reproduction); ProgramBench
+  (program reconstruction against a binary; no C2PA tool in its list); MirrorCode's `mailauth` (re-implementing an
+  email-authentication library: signature checks and policy verdicts, the nearest in shape, without provenance graphs,
+  time stamps or revocation).
+- **Closest in this repository:** Carve (HTML renderer from a specification, which ships executable vectors), AV2
+  (decoder from a specification), EXI (schema-informed codec), Dogwood (exact diagnostics, rebuilt against a
+  black box), Flow and Roc (type checkers). An internal task collection has single-layer tasks on the building blocks
+  this task couples (`x509`, `cms-pkcs7`, `cose-cwt`, `cbor-web-token-secure`); none of them validates a graph of
+  manifests or reports Chapter 14 codes.
+- **Unverified:** catalogues other than those named above were not searched; whether a private benchmark covers C2PA
+  is unknown.
 
 **Verifiability.** Every graded output is a discrete entry (manifest, category, code, url) or a state or verdict
 label, compared exactly against reports produced by the reference validator. The places where 2.5 is ambiguous or
-contradicts itself are resolved in writing in `ERRATA.md` (16 items, each citing the clause it reads) and in
-`OUTPUT.md` (the report format, the crJSON mapping and the delta rule of 14.11.3.3).
+contradicts itself, and every reading of the reference that the private set exercises, are stated in `ERRATA.md`
+(19 items, each citing the clause it reads) and in `OUTPUT.md` (the report format, the crJSON mapping and the delta
+rule of 14.11.3.3).
 
 **Realism.** The C2PA conformance programme lists 42 validator products, all at specification 2.2 or 2.4 as of
 2026-12-02; 2.5 adds ML-DSA, `c2pa.deleted`, bounded action times, `claim.actions.missing`,
 `timeStamp.credentialInvalid` and `assertion.action.ingredientLocationMismatch`, among others. A second-source
-validator for conformance cross-checking is ordinary paid work. Part of the private set is full size: 2.4-3.5 MB
-assets with up to eight manifests and a manifest of 300-400 assertions.
+validator for conformance cross-checking is ordinary paid work. The stored ingredient results in the private assets
+were written, in the story, by other tools: many at 2.2 or 2.4, some recording only signature results, some reading
+Appendix D's box rules differently or leaving urls out, most with a trust list of their own. Part of the private set
+is full size: 2-3.3 MB assets with up to eight manifests and a manifest of 300-400 assertions.
 
 **Difficulty.** One recursive procedure decides every code. Most private assets are correctly signed but wrong in
 small ways, and most carry several such defects at once along a provenance graph: a stale hashed reference, a time
 stamp from the wrong list, an OCSP response from an unauthorised responder, an anchor whose limit ends between signing
 and now, a redaction left in place, an ingredient signed by an expired or revoked credential, stored ingredient
 results that no longer agree. Errors compound: a time stamp that is wrongly accepted changes the validity time, which
-changes trust, revocation and validity codes; a wrongly followed ingredient changes which manifests are validated.
+changes trust, revocation and validity codes; a wrongly followed ingredient changes which manifests are validated and
+every delta computed against it.
 
-**Initial feasibility.** The reference validator is about 2,300 lines of Python on the standard library and
+**Initial feasibility.** The reference validator is about 2,400 lines of Python on the standard library and
 `cryptography`. A strong engineer who knows X.509 and CMS needs several days for the parsers, the crypto plumbing and
 the rule set, and longer to get every code exact.
 
@@ -56,9 +82,10 @@ the rule set, and longer to get every code exact.
 
 Per asset `a`, with the expected report as gold and entries pooled over all manifests:
 
-- Defect entries: every failure entry, every informational entry except `signingCredential.ocsp.skipped` and
-  `timeOfSigning.insideValidity`, and every ingredient-delta entry except deltas on `assertion.dataHash.match`.
-  Routine entries: the success entries, those two informational codes, and deltas on `assertion.dataHash.match`.
+- Defect entries: every failure entry and every informational entry except `signingCredential.ocsp.skipped` and
+  `timeOfSigning.insideValidity`. Routine entries: the success entries and those two informational codes. An
+  ingredient-delta entry goes to the pool its category and code would give a status entry: deltas in the success
+  category, and deltas on the two routine informational codes, are routine; the other deltas are defects.
 - `J_d`: the Jaccard index of the defect entries. When the gold has none, `J_d` is 1 only if the report has none and
   `J_r >= 0.5`, otherwise 0.
 - `J_r`: the Jaccard index of the routine entries (1 when both are empty).
@@ -85,10 +112,10 @@ manifests.
 | F4 provenance graphs | 0.35 | ingredient recursion and its skip rule, manifest and claim-signature hash methods, stored results and deltas, redaction, update manifests, wide and full-size graphs |
 
 **Why this shape.** Gating the routine, state and verdict shares on `J_d` keeps a validator that parses everything
-but reports no defects near zero. Scoring the routine entries apart keeps the codes that nearly every asset carries
-from paying for missed defects. The exact-asset term pays for getting a whole asset right, which is what the brief
-asks for. The family weights put most of the reward on the assertion, action, redaction and graph rules, which the
-signature, trust and binding core does not reach.
+but reports no defects near zero. Scoring the routine entries apart keeps the codes that nearly every asset carries,
+and the success deltas that every partial ingest record produces, from paying for missed defects. The exact-asset term
+pays for getting a whole asset right, which is what the brief asks for. The family weights put most of the reward on
+the assertion, action, redaction and graph rules, which the signature, trust and binding core does not reach.
 
 **Limits.** The brief states 30 seconds and 2 GB of virtual memory per run; the checking machine stops a run at 45
 seconds (a margin for machine load) and enforces the memory limit as an address-space limit.
@@ -100,37 +127,51 @@ seconds (a margin for machine load) and enforces the memory limit as an address-
   intend, a stacking step that places a case inside a provenance graph and adds further defects (in the new layer, in
   a component, in stored results, or in the trust list used at ingest), and a full-size graph builder. Visible
   examples come from a separate PKI with different names and are built around stories, never as near-miss pairs.
+- **Stored ingredient results** are written by an ingest model that never runs the reference: what another tool
+  recorded at ingest, from the signer, its time stamp and OCSP responses, the declared assertions and the recipe's
+  intended defects, shaped by that tool's specification era (2.2, 2.4 or 2.5), what it records (everything,
+  signature-level successes and every failure, or signature entries only), how it names boxes (as `ERRATA` E1, on the
+  claim box, or with no url) and its own trust list. Among validated ingredient manifests whose expected defect set
+  is non-empty, the stored defect set equals it in 14.2% (48 of 337); among the examples, in 0 of 4.
 - Gold comes from the reference validator, run twice per asset (identical). Every recipe's intended codes are checked
-  to appear in the gold.
-- **Independent cross-check.** The byte-level layer was checked against c2pa-rs 0.92.0 (through c2pa-python 0.39.0,
-  author side only) on a 180-asset development set: they agree on 436 `assertion.hashedURI.match`, 135
-  `assertion.dataHash.match`, 103 `claimSignature.validated` and 98 `timeStamp.validated` entries, and on the
-  data-hash, signature, profile, action and ingredient failures both implement. Every disagreement falls into one of
-  three explained groups: 2.5 features c2pa-rs lacks (ML-DSA, ESP identifiers, bounded times,
-  `claim.actions.missing`), limits of the cross-check's trust configuration (c2pa-rs takes one anchor list), and
-  readings fixed in `ERRATA.md`.
-- **Second reading.** The assertion and graph classes were derived a second time from the 2.5 text, `OUTPUT.md` and
-  `ERRATA.md` alone by a reader that never saw the reference validator or the gold; see the development log.
+  to appear in the gold. `checks/oracle_replay.py` writes a stamp over the staged validator, the private index and
+  every expected report; `scripts/package.py bundle` refuses to package without a matching stamp.
+- **Independent cross-check (every manifest).** c2pa-rs 0.92.0 (through c2pa-python 0.39.0, author side only) read
+  236 of the 320 private assets (it refuses 84, most for a JSON `c2pa.metadata` assertion it expects as CBOR) and 570
+  manifests were compared (236 active, 334 ingredient): 8,032 entries agree on code, category and box (6,831
+  `assertion.hashedURI.match`, 213 `assertion.dataHash.match`); 3,130 appear only in the gold and 1,560 only from
+  c2pa-rs. Every disagreement group is explained by a stated reading: 2.5 features c2pa-rs lacks (ML-DSA, ESP, 2.5
+  action and metadata rules, `iat`), the cross-check's single trust list, c2pa-rs's older codes
+  (`signingCredential.expired`, `assertion.required.missing`), box placement (E1), and its ingredient manifest hash,
+  which disagrees with the 9.4.2.3 rule the text states twice (description box and contents, superbox header
+  excluded), as `FORMATS.md` states it.
+- **Second reading.** The F3 and F4 classes were derived a second time from the 2.5 text, `OUTPUT.md` and `ERRATA.md`
+  alone by a reader that never saw the reference validator or the gold, on a minimal instance of each class, before
+  the changes recorded below on 2026-12-04: codes 76 of 78 classes strictly and 78 of 78 option by option, boxes 40 of
+  47 (F3) and 30 of 31 (F4), deltas 28 of 31 (F4), states 78 of 78. F1 and F2 classes, and a stratified 8% sample of
+  the real private assets (26 assets: F1 4, F2 6, F3 7, F4 9), have not had a second reading yet.
 
 ## Hackability assessment
 
 | Boundary | Attack | Mitigation | Severity |
 | --- | --- | --- | --- |
-| Reference and gold | Read the reference validator or the expected reports | Neither is in the working machine. In the checking machine `/tests` is root-only (0700); the build runs as `c2pav`, each asset run as one of three lane users in its own 0700 folder holding only that asset and its trust file | GREEN (by construction) / YELLOW (unexercised on the platform) |
+| Reference and gold | Read the reference validator or the expected reports | Neither is in the working machine. In the checking machine `/tests` is root-only; `verify.py` re-locks it (root, 0700) and, before any submitted code runs, has the build user and each lane user try to read the private index, list `/tests` and the results folder, and read the collect record; any success stops the check, and the probe's result is written to `metrics.json` | GREEN (by construction) / YELLOW (the probe's first platform evidence comes with the next baselines) |
 | Answer lookup | Memorise the examples' reports | Private assets use other roots, other names and fresh manifest labels; the nearest-example shortcut scores 0 (`checks/stubs.py`) | GREEN |
-| Output gaming | Emit every code, only success codes, or the stored ingredient results | Extra entries enter the Jaccard denominator; routine, state and verdict shares are gated by `J_d`; shortcut rewards are in the development log | GREEN |
-| Reward forging | Write `reward.txt` during the build or a run | `/logs` is root 0755 and `/logs/verifier` root 0700 before any submitted code runs; submitted code never runs as root | YELLOW / UNASSESSED (platform) |
-| Leftover processes | A build or run leaves a process that interferes with later runs | Each lane has its own user; after every run `kill(-1)` is sent as that user until `/proc` shows none; 128 processes per user | GREEN (by construction) / YELLOW (unexercised on the platform) |
-| Resource exhaustion | Fork bomb, huge submission, full disk | Process limit; at most 20,000 files and 1 GB submitted, 4 GB after the build; 256 MB reserved for the results and released last; a run that meets a full disk scores 0 for that asset | GREEN (by construction) / YELLOW (unexercised on the platform) |
+| Stored results as an answer key | Copy each ingredient's stored results as that manifest's results | Stored results come from a separate ingest model (above), not from the reference; echo-stored scores 0.031, and adding them to a perfect active manifest gains 0.025 | GREEN (measured) |
+| Output gaming | Emit every code, only success codes, or a frequency prior | Extra entries enter the Jaccard denominator; routine, state and verdict shares are gated by `J_d`; every code 0.003, empty 0.002, optimistic 0.006 without the crJSON share a perfect parser earns, leave-one-out prior at most 0.043 (K 5-40) | GREEN (measured) |
+| `build.sh` interpreter | A bash-only `build.sh` scored 0 under `/bin/sh` | The brief states it: executed directly when it starts with `#!`, otherwise run with `/bin/bash`; the dry run builds a bash-only script without an interpreter line and scores 1.0 | GREEN |
+| Reward forging | Write `reward.txt` during the build or a run | `/logs` is root 0755 and `/logs/verifier` root 0700 before any submitted code runs; submitted code never runs as root; the probe above lists the results folder as every unprivileged user | YELLOW / UNASSESSED (platform) |
+| Leftover processes | A build or run leaves a process that interferes with later runs | Each lane has its own user with a fixed, unusual uid (64101-64104, so the per-user process count never includes a host service); after every run `kill(-1)` is sent as that user until `/proc` shows none; 128 processes per user | GREEN (by construction) / YELLOW (unexercised on the platform) |
+| Resource exhaustion | Fork bomb, huge submission or build output, deep trees, full disk, huge strings in the report | Process limit; at most 20,000 entries, 1 GB, 32 directory levels and 1,024-byte paths submitted, and the same entry, depth and path limits plus 4 GB after the build (checked before the folder is sealed); 256 MB reserved for the results; result strings cut to 256 characters, at most 20 listed, `metrics.json` capped at 1 MB; a 4 MB label on 50,000 entries scores 0 without trouble in the dry run | GREEN (by construction) / YELLOW (unexercised on the platform) |
 | Hostile output | Deeply nested or huge JSON | Output over 32 MB, unparsable output and reports the scorer cannot take apart score 0 for the asset; no exception reaches the reward | GREEN |
 | Root's PATH | Plant `tar` or `su` where root finds them after the session | Both images check that no directory on root's PATH (or its parents) is writable by another user | GREEN (image build gate) |
-| The collect step | A planted link at a copy name, a non-dumpable process, links, FIFOs, hard links, set-user-ID bits | The root step freezes then kills every non-root process (uids from `/proc/<pid>/status`), walks by directory descriptor without following links, removes non-regular entries, breaks hard links through fresh `O_EXCL | O_NOFOLLOW` names, clears special mode bits, and lists every file with its SHA-256; canaries in `checks/collect_canary.py` | GREEN (canaries) / YELLOW (unexercised on the platform) |
-| The transfer | Truncation of the archive transfer | The checking machine reads the record: absent means no reward (a transfer fault); started or refused means 0; a listed file that did not arrive with its size and SHA-256 means no reward | YELLOW / UNASSESSED (platform) |
+| The collect step | A planted link at a copy name, a non-dumpable process, links, FIFOs, hard links, set-user-ID bits, deep trees, an `/logs/artifacts` flood, a crash midway | The root step freezes then kills every non-root process, empties `/logs/artifacts` into a root-only directory that is not transferred (counting entries and bytes), walks the folder iteratively by directory descriptor without following links (32 levels, 1,024-byte paths, 20,000 entries, size checked before hashing), removes non-regular entries, breaks hard links through fresh `O_EXCL \| O_NOFOLLOW` names, clears special mode bits, lists every file with its SHA-256 and the working machine's package versions, and records any error as `refused`; 16 canaries in `checks/collect_canary.py` | GREEN (canaries) / YELLOW (unexercised on the platform) |
+| The transfer | Truncation of the archive transfer | The checking machine reads the record: absent means no reward (a transfer fault); started or refused means 0; listed files whose folder did not arrive, or a listed file without its size and SHA-256, mean no reward; the two machines' package versions are compared in `metrics.json` | YELLOW / UNASSESSED (platform) |
 | External tools | Call `openssl` from the validator | The checking machine has no `openssl` command; the brief says so | GREEN |
-| Network | Fetch C2PA libraries or test files | No network in the session, the build or the runs | GREEN |
+| Network | Fetch C2PA libraries or test files | No network in the session, the build or the runs; the specification pages ship with the task | GREEN |
 
-Highest unresolved severity: YELLOW (the collect step, the transfer, the lane users and the log-folder permissions
-are unexercised until the first platform baselines).
+Highest unresolved severity: YELLOW (the collect step, the transfer, the lane users, the isolation probe and the
+log-folder permissions are unexercised until the next platform baselines).
 
 ## Development log
 
@@ -140,121 +181,112 @@ are unexercised until the first platform baselines).
   the 18 examples, the reference validator and the private generator. Scope: JPEG and PNG, `c2pa.hash.data`, no
   compressed manifests. Appendix F of the pinned specification reads "F.1. 2.5 - October 2026" (2.4 April 2026, 2.3
   December 2025). Spec page 1,468,438 bytes (sha256 `9a6f89ce…`), crJSON page 143,104 bytes (`f3e269af…`).
-- First private set: 300 assets (F1 45, F2 75, F3 75, F4 105). Checks run: scorer fixtures, the reference replayed
-  twice on every private asset and example (identical, reward 1.0), the shape check on the 18 expected reports, the
-  wording scan, ruff. No image was built locally.
+- First private set: 300 assets (F1 45, F2 75, F3 75, F4 105).
 
-### 2026-12-03 (revision after two independent reviews)
+### 2026-12-03 (first revision)
 
-Changes, with the reason for each:
-
-- **Collect step** (`environment/collect/validator-collect`). The hard-link branch wrote its copy through a fixed name
-  (`<file>.collect-copy`) with a call that follows a link at the destination, then gave the root-owned copy the
-  original's mode, set-user-ID included. It now walks by directory descriptor without following links, creates each
-  copy under a fresh random name with `O_CREAT | O_EXCL | O_NOFOLLOW`, gives it the original owner and permission bits
-  only, and clears set-user-ID, set-group-ID and sticky bits on every file. Processes are selected by the uids in
-  `/proc/<pid>/status` (a non-dumpable process has a root-owned `/proc/<pid>`), frozen until a full pass finds none
-  running, then killed and checked. The record is written first as `started`, then `complete`, or `refused` with a
-  reason (over 20,000 entries, 1 GB, 420 seconds, or a process that cannot be stopped).
-- **Checking program** (`tests/verify.py`). An absent record is a transfer fault and writes no reward; a record that
-  is `started` or `refused` scores 0; every listed file must arrive with its size and SHA-256 (else no reward), and
-  only listed files are copied. Each run lane has its own user (`c2pav0`-`c2pav2`), so `kill(-1)` sent as that user
-  ends every leftover process of that run without touching the other lanes; zombies are not counted. `RLIMIT_NPROC`
-  is 128 per user. The submission is capped at 20,000 files and 1 GB, the built folder at 4 GB; 256 MB is reserved
-  before the build and released after the last run; a run that meets a full disk scores 0 for its asset. Any failure
-  to decode a report, and any report the scorer cannot take apart (for example nested past the recursion limit),
-  scores 0 for the asset. Both images record the resolved versions of the system packages, and the results carry
-  them.
-- **Reward** (`tests/verifier/score.py`). Defect entries are scored apart from routine ones (success entries,
-  `signingCredential.ocsp.skipped`, `timeOfSigning.insideValidity`, and content-binding deltas, which nearly every asset
-  carries), an exact-asset term carries half of each asset, and the family weights move to F3 and F4. Calibrated with
-  `checks/ladder.py` before locking (below).
-- **Private set** (320 assets: F1 45, F2 75, F3 83, F4 117). F2 and F3 cases are placed inside provenance graphs (the
-  case's manifest becomes an ingredient of a new layer, or keeps its place and gains defective components) with 1-3
-  further defects; local defects favour the action, metadata, redaction and decoding rules; 20 full-size graphs of
-  2.4-3.5 MB with 4-8 manifests (19 PNG, 1 JPEG), a manifest of 300-400 assertions and large thumbnails; a signer whose subject carries
-  an `emailAddress`. `tools/mix_check.py` (author side) gates the mix.
-- **Reference validator.** `emailAddress` is keyed by its OID in `certificateInfo`, as `OUTPUT.md` states (it was
-  mapped to `E`); a v1 `c2pa.actions` action's `parameters.ingredient` is read as the single hashed URI the CDDL
-  defines (it was required to be an array).
-- **Brief and documents.** `OUTPUT.md` states the whole crJSON mapping (non-map CBOR content, other tags, non-text
-  keys, simple values), that a manifest object has exactly the listed members, how repeated name attributes and
-  `emailAddress` are keyed, and that deltas follow 14.11.3.3 where 16.5 reads differently. `REQUEST.md` and the brief
-  state the limits as enforced: 2 GB of virtual memory, at most 100 processes and threads, 32 MB of output, 20,000
-  files and 1 GB (4 GB after the build), 8 GB of virtual memory for `build.sh`. The shape check flags members a
-  manifest object must not have.
-- **Hygiene.** This README is rewritten in neutral terms; the first build's notes, with their design-scope remarks,
-  are kept outside the repository. `scripts/package.py bundle` writes the upload bundle without this README,
-  `checks/`, `scripts/` or caches, and `.dockerignore` files exclude caches.
-
-Findings not applied as suggested, and why:
-
-- **`authors` left as it is.** This repository's `CONTRIBUTING.md` asks for authors with name and email, and the
-  task's author field follows the repository's accepted tasks; the empty-authors rule belongs to a different task
-  collection.
-- **README and `checks/` kept in the task folder.** `CONTRIBUTING.md` requires a task-root README with a development
-  log and allows task-root `checks/` and `scripts/`, never uploaded and never in an image. The bundle leaves them out.
-- **System packages not pinned to exact versions.** The base image is pinned by digest. Bookworm's mirrors drop a
-  version when a point or security release supersedes it, so an exact pin would turn a routine `libssl` update into a
-  failed image build and an errored trial; the C library ABI is stable within bookworm, and `cryptography` brings its
-  own OpenSSL. Both images now record the versions they resolved (`/usr/local/share/c2pa-packages.txt`), and the
-  results report the checking machine's.
-- **Absent record when the folder is also missing.** The collect step writes a record in every case, a missing
-  folder included, so an absent record always means the transfer failed; it writes no reward in every case.
-- **Container and binding levers** (RIFF, BMFF, PDF, `c2pa.hash.boxes`, compressed manifests) are not in this
-  version. Each needs a byte-layout description the working machine does not have (BMFF boxes, or RFC 7932 with its
-  dictionary for Brotli), new embedders and readers on both sides, and its own second reading; RIFF also needs a
-  ruling on the container size field under update manifests. They stay the next difficulty step, after the first
-  measured runs.
-- **Spec page pin.** Kept as a pinned fetch. If the page changes, both builds fail visibly; the fallback is to ship
-  the 1.47 MB copy (CC BY 4.0, attribution kept) in the task.
-
-Second reading. Two fresh sessions, given only the 2.5 text, the crJSON page, `OUTPUT.md`, `ERRATA.md`, `TRUST.md`,
-`FORMATS.md` and a plain description of each construction class, derived the failure, informational and delta
-entries and the states for every F3 class (47) and F4 class (31). Compared with the reference on a minimal instance
-of each class: codes agree on 78 of 78 classes (two F3 classes were derived per option and agree option by option),
-states on 78 of 78. The remaining differences are in what the class descriptions left open, not in rules: the order
-of two actions assertions (the generator shuffles assertion order), which stored success entry was removed, which
-anchor was dropped at ingest, and when the ingredient was ingested. One difference was a generator artifact: a
-rewritten store was re-cut into APP11 segments of a different size, adding an unintended `assertion.dataHash.mismatch`;
-the store is now re-cut with the original segment size. No class was dropped. Three places the reader marked as open
-are now stated in `ERRATA.md`: an absent actions assertion gives `claim.actions.missing` alone (E12);
-`assertion.ingredient.malformed` goes to the manifest holding the ingredient assertion (E2); an ingredient whose
-manifest is not in the store gives `ingredient.manifest.missing` (or `ingredient.claimSignature.missing`) and no
-`claim.missing` (E13).
-
-Checks run on the final tree (no container image was built locally):
-
-| Check | Result |
-| --- | --- |
-| Mix (`tools/mix_check.py`, F2-F4) | 2+ defect entries 86.5%; a defect off the active manifest 84.4%; multi-manifest 92.4%; anchored on 2.3-2.5 rules 80.0%; non-empty defect sets 98.4% (all assets); states Rejected 60.9%, Trusted 26.5%, WellFormed 8.1%, Valid 4.5%; verdicts Invalid 68.4%, Trusted 26.6%, Valid 5.0%, NoCredentials 0.3%; 20 assets of 2 MB or more |
-| Reference replayed twice (`checks/oracle_replay.py`) | 320 private assets and 18 examples, identical both times, 0 mismatches |
-| `checks/verify_dryrun.py` | reference 1.0 (48 assets, 48 exact, slowest run 0.54 s); empty starter 0.0; a validator printing deeply nested or malformed JSON 0.0 with no error |
-| `checks/scorer_fixtures.py` | 22 of 22 |
-| `checks/collect_canary.py` | 11 of 11 (planted copy-name link, absolute and directory links, FIFO, hard links inside and to outside the tree, set-user-ID bit, entry limit, missing folder) |
-| Shortcuts (`checks/stubs.py`) | every code 0.0006, empty report 0.0000, echo of stored results 0.0000, nearest example 0.0000; a validator that parses perfectly and reports no defects 0.057 (0.050 of it the crJSON share, which it copies from the gold in this simulation) |
-| Ladder (`checks/ladder.py`, upper bounds) | signature and binding only 0.123; signature, trust, validity, time stamps, OCSP, binding, hashed references and ingredient recursion 0.299, with deltas 0.426; all but actions, redaction and metadata 0.528; all but actions 0.594; all but update rules 0.965; everything 1.000 |
-| Wording scan, ruff check and format | clean |
-| Bundle (`scripts/package.py bundle`) | content hash `8ca4df809bef` (packaged twice, same hash), 1,053 files, 76.7 MB |
-
-Remaining before upload: the platform image builds (`docker build tests/` and the working image), reference and
-empty runs twice each on the platform with the collect record arriving and file modes restored, a canary run for each
-collect trap on the platform, the platform's pre-trial audit, and an independent re-review of this revision.
+- **Collect step:** walk by directory descriptor without following links; hard-link copies under fresh
+  `O_CREAT | O_EXCL | O_NOFOLLOW` names with the original owner and permission bits only; special mode bits cleared;
+  processes selected by the uids in `/proc/<pid>/status`, frozen, then killed; the record written as `started`, then
+  `complete` or `refused`.
+- **Checking program:** an absent record is a transfer fault; `started` or `refused` scores 0; every listed file must
+  arrive with its size and SHA-256; one user per run lane; `RLIMIT_NPROC` 128; submission and disk limits; any report
+  the scorer cannot take apart scores 0 for its asset; both images record their package versions.
+- **Reward:** defect entries scored apart from routine ones, an exact-asset term for half of each asset, family weights
+  moved to F3 and F4 (F1 0.10, F2 0.10, F3 0.40, F4 0.35, from the design's 0.15 / 0.25 / 0.25 / 0.30), calibrated with
+  `checks/ladder.py` before locking.
+- **Private set:** 320 assets (F1 45, F2 75, F3 83, F4 117), F2 and F3 cases placed inside provenance graphs with 1-3
+  further defects, 20 full-size graphs, a signer whose subject carries an `emailAddress`.
+- **Reference:** `emailAddress` keyed by its OID; a v1 `c2pa.actions` action's `parameters.ingredient` read as the
+  single hashed URI the CDDL defines.
+- **Documents:** the whole crJSON mapping, the members of a manifest object, deltas per 14.11.3.3, and the limits as
+  enforced.
+- Kept as they were: the authors field (this repository's convention), the README and `checks/` in the task folder
+  (left out of the bundle), system packages resolved by the digest-pinned base image and recorded rather than pinned,
+  and the container and binding levers (RIFF, BMFF, PDF, `c2pa.hash.boxes`, compressed manifests), which need
+  byte-layout documents the working machine does not have.
 
 ### 2026-12-03 (upload)
 
-- The release date was checked once more against the pinned page itself: its Appendix F heading reads
-  "F.1. 2.5 - October 2026".
-- The pre-upload integrity check passed with one warning: neither `.dockerignore` excluded `.git`. Both now carry
-  `**/.git`. Nothing else changed. New content hash `c1470d6ff209` (packaged twice, same hash), 1,053 files, 76.7 MB.
-- Uploaded as version 1. Both images built on the platform. Reference and empty runs, two each, on version 1:
+- Uploaded as version 1 (content hash `c1470d6ff209`, 1,053 files, 76.7 MB). Both images built on the platform.
+  Reference runs 1.0 twice (320 of 320 assets exact, slowest run 0.17 s, collect record `complete`, `build.sh` and
+  `bin/c2pav` arrived as 0755); empty runs 0.0 twice. The checking machine resolved gcc 4:12.2.0-3, libc6-dev
+  2.36-9+deb12u14, libssl-dev and libssl3 3.0.22-1~deb12u2.
 
-| Run | Reward | Detail |
-| --- | --- | --- |
-| Reference `-1` | 1.0 | 320 of 320 assets exact, every run `ok`, slowest 0.17 s; collect record `complete`, 14 files, nothing removed, `build.sh` and `bin/c2pav` arrived as 0755 |
-| Reference `-2` | 1.0 | the same |
-| Empty `-3` | 0.0 | the starter `build.sh` builds; every run exits 1 (no `bin/c2pav`); collect record `complete`, 2 files |
-| Empty `-4` | 0.0 | the same |
+### 2026-12-04 (version 2: fixes after review)
 
-  The checking machine resolved gcc 4:12.2.0-3, libc6-dev 2.36-9+deb12u14, libssl-dev and libssl3
-  3.0.22-1~deb12u2.
+Version 1 was reviewed before any model run. Read from the task itself, it was predicted to score about 0.65 for a
+frontier model (range 0.45-0.88): the stored ingredient results were the reference's own output, so copying them
+answered most ingredient manifests; the procedure of Chapter 14 is written step by step and `ERRATA` pins the rest;
+the reference is about 2,300 lines; 18 complete example reports allow a self-check to converge. The unstated
+conventions and the half-weight exact term pulled the other way. Changes, with the reason for each:
+
+- **Stored ingredient results** come from a separate ingest model (Verification coverage), not from the reference.
+  Copying them answered 0.12-0.17 of the reward in version 1, and the old echo-stored shortcut never read them. Now
+  `checks/stubs.py` reads every validated manifest's ingredient assertions and reports the stored results as the
+  named manifest's results (0.031), adds them to a perfect active manifest (gain 0.025), and runs a leave-one-out
+  frequency prior (at most 0.043 over K 5-40); `optimistic` is gated too (0.006 without the crJSON share).
+- **Defect and routine pools for deltas:** with realistic stored results, deltas on success codes (an ingest record
+  that left out `assertion.hashedURI.match`, for example) became 76% of all defect entries and would have paid for
+  bookkeeping instead of defects. A delta entry now goes to the pool its category and code give a status entry
+  (success deltas routine). In version 1 the stored results were the reference's own output, so such deltas were rare.
+- **`build.sh`:** it was always run with `/bin/sh` (dash), unstated, so a bash script scored 0. It is now executed
+  directly when it starts with `#!` and run with `/bin/bash` otherwise; the brief, `REQUEST.md` and the folder's
+  README state the interpreter, the users, the working directories, the per-run `HOME`/`TMPDIR` and the three
+  parallel runs.
+- **Reference and `ERRATA`:** CBOR content that looks redacted but is not in the redacted list is now
+  `assertion.cbor.invalid`, as JSON already was (E10); composite map keys are compact JSON (`separators=(",", ":")`,
+  characters as themselves); times are strict RFC 3339 (E18); JSON is RFC 8259 without `NaN`/`Infinity`, at most 500
+  levels; a CBOR map key holding an array or map is not decodable. `ERRATA` gains the header lookup order (E7, E9),
+  CBOR and JSON decodability (E10), when a store is usable, the JPEG and PNG scan limits, label resolution and a shared
+  active label (E15), the claim fields that give `claim.malformed` (E17), times (E18) and the unchecked icon
+  references (E19). `tools/conventions.py` counts, over the final set, the assets each of these readings decides:
+  only "more than one store" occurs (1 asset), and it was already stated.
+- **Second check of the gold:** the c2pa-rs cross-check now covers every manifest (Verification coverage), with every
+  disagreement group traced to a stated reading. `checks/verify_dryrun.py` checks that every code in the expected
+  reports and examples is in `tests/verifier/codes.txt`.
+- **Checking program:** `/tests` re-locked and an isolation probe as every unprivileged user before submitted code
+  runs; listed files whose folder did not arrive are a transfer fault, not 0; after the build, entries, depth, paths and
+  bytes are checked before sealing, hard-linked files get private copies, the build log's tail is read with a seek;
+  more shared temporary folders are cleared; a listed path such as `..data` is no longer refused; result strings and
+  `metrics.json` are bounded and the expected entries are reported as counts.
+- **Collect step:** iterative descriptor walk with depth and path limits, size checked before hashing, any error
+  recorded as `refused`, `/logs/artifacts` emptied and counted, the working machine's package versions recorded and
+  compared by the checking machine. The brief counts entries (files and directories), matching the step.
+- **Images:** fixed uids 64101-64104 for the build and lane users; the specification pages ship with the task and are
+  checked by SHA-256 (a live fetch would fail once the publisher's site changes the page).
+- **Brief:** the library rule names what may be used (standard library, `cryptography`, OpenSSL 3 for DER, X.509, CMS,
+  RFC 3161 and OCSP) and why; `ERRATA` is stated to be this deployment's policy.
+- **Examples:** 23 (five new stories show a defect on an ingredient manifest, a delta, an expired contributor, a
+  redaction not applied and a borrowed time stamp); their stored results come from the same ingest model. They show
+  22 of the 58 codes in the private gold.
+- **Calibration and planted validators:** new ladder rungs and four planted-broken validators (below).
+- **Private set:** regenerated with the ingest model (seed 20261207): 320 assets (F1 45, F2 75, F3 83, F4 117), with
+  a `c2pa.deleted` action without ingredients among the classes.
+
+Checks run on this tree (no container image was built locally):
+
+| Check | Result |
+| --- | --- |
+| Mix (`tools/mix_check.py`, F2-F4) | 2+ defect entries 91.3%; a defect off the active manifest 86.9%; multi-manifest 93.1%; anchored on 2.3-2.5 rules 76.0% of assets, 73.3% of the family reward; non-empty defect sets 98.8% (all assets); stored results equal to the expected defect set 14.2%; states Rejected 60.0%, Trusted 26.2%, WellFormed 8.3%, Valid 5.5%; verdicts Invalid 68.8%, Trusted 26.3%, Valid 4.7%, NoCredentials 0.3%; 20 assets of 2 MB or more |
+| Reference replayed twice (`checks/oracle_replay.py`) | 320 private assets and 23 examples, identical both times, 0 mismatches; stamp written |
+| `checks/verify_dryrun.py --suite 8` | reference 1.0; empty starter 0.0; bash-only `build.sh` without `#!` 1.0; a 4 MB label on 50,000 entries 0.0 with a 2 KB `metrics.json`; listed files without their folder: no reward (setup error); empty folder 0.0; every code of 343 expected reports in `codes.txt` |
+| `checks/scorer_fixtures.py` | 23 of 23 |
+| `checks/collect_canary.py` | 16 of 16 (planted copy-name link, absolute and directory links, FIFO, hard links inside and to outside the tree, set-user-ID bit, entry limit, missing folder, exactly the entry limit, one over, a 1,500-deep tree, an `/logs/artifacts` flood, an error midway) |
+| Shortcuts (`checks/stubs.py`) | empty 0.002, every code 0.003, nearest example 0.000, echo-stored 0.031, optimistic 0.056 (0.006 without the crJSON share), active-only 0.246, hybrid 0.271 (gain 0.025), prior best 0.043 (K = 20); every gate at most 0.05 |
+| Planted-broken validators (`checks/planted.py`, 5 gradings each) | attested time ignored 0.793 (F2 -0.25, F3 -0.21, F4 -0.18, F1 -0.14); private store taken as TSA anchors 0.999 (F2 only); `c2pa.deleted` read as `c2pa.removed` 0.997 (F3 only); no ingredient deltas 0.437 (F2-F4 -0.61 to -0.68); each identical over 5 gradings |
+| Ladder (`checks/ladder.py`, upper bounds) | signature and binding only 0.118; signature, trust, validity, time stamps, OCSP, binding, hashed references and ingredient recursion 0.285, with deltas 0.439; all but actions, redaction and metadata 0.555; all but actions 0.617; all but deltas 0.437; all but update rules 0.970; active manifest only, no ingredient recursion 0.296; signature and binding on the active manifest with 20% of urls wrong 0.096; one systematic slip on one of the 15 most frequent defect codes 0.898 mean (0.744-0.973), two 0.815, three 0.748; single-manifest single-defect assets: F1 23, F2 6 |
+| Wording scan, ruff check and format | clean |
+| Bundle (`scripts/package.py bundle`) | content hash `7a5b05b17925` (packaged twice, same hash), 1,071 files, 76.0 MB; staged digest `11383cb5e295`, private cases digest `97e4d9bf2972` |
+
+**Difficulty, said plainly.** The fixes remove a shortcut and unstated conventions; they add no new work. The best
+partial validator before a full solve still reaches 0.970 (everything but the update rules), and one systematic slip
+costs about 0.10 on average. A full solve is the reference's size (about 2,400 lines) plus self-check fixtures, far
+below five times what a strong model writes in a session. Whether to measure this version first or to build the
+registered difficulty levers (more containers and bindings, live-media sessions, compressed manifests in the
+recursion, update chains across containers, real-scale assets at 30-40 MB) before any run is open and decided
+outside this folder.
+
+Remaining before upload: that decision; a second reading of the F1 and F2 classes and of the 8% sample; the platform
+image builds; reference and empty runs twice each on the platform (with the isolation probe, the collect record and
+`/logs/artifacts` in `metrics.json`); the platform's pre-trial audit; and an independent review of these exact bytes.

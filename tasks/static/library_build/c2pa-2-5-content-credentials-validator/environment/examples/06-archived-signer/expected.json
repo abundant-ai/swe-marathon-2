@@ -1,6 +1,6 @@
 {
  "asset": {
-  "activeManifest": "urn:c2pa:05fa85b1-49cc-476b-bde7-0480c87eb4b6",
+  "activeManifest": "urn:c2pa:ab26c725-c90d-4d29-b2fc-b4d06f884861",
   "verdict": "Trusted"
  },
  "crjson": {
@@ -18,18 +18,18 @@
       "actions": [
        {
         "action": "c2pa.created",
-        "digitalSourceType": "http://cv.iptc.org/newscodes/digitalsourcetype/compositeCapture",
+        "digitalSourceType": "http://cv.iptc.org/newscodes/digitalsourcetype/algorithmicMedia",
         "softwareAgent": {
-         "name": "Field Camera",
-         "version": "6.7"
+         "name": "Desk Editor",
+         "version": "7.6"
         },
-        "when": "2025-07-14T08:57:00Z"
+        "when": "2025-07-14T08:32:00Z"
+       },
+       {
+        "action": "c2pa.color_adjustments"
        },
        {
         "action": "c2pa.modified"
-       },
-       {
-        "action": "c2pa.resized"
        }
       ],
       "allActionsIncluded": true
@@ -38,48 +38,53 @@
       "alg": "sha256",
       "exclusions": [
        {
-        "length": 4269,
+        "length": 5062,
         "start": 20
        }
       ],
-      "hash": "b64'pVLtLyuR/eBbTSW7XD2UMZCCJI9Iqv1Xp0Jk01KKxSQ='",
+      "hash": "b64'mLscxs02sUFni1fFVBWDwdLszIsZTOLxJbeufbW6OiU='",
       "name": "jumbf manifest",
       "pad": "b64'AAAAAA=='"
      },
+     "c2pa.thumbnail.claim.jpeg": {},
      "org.newsdesk.workflow": {
       "device": "Z9",
-      "seq": 204
+      "seq": 161
      }
     },
     "claim.v2": {
      "alg": "sha256",
      "claim_generator_info": {
-      "name": "Provenance Workbench",
+      "name": "Desk Editor",
       "specVersion": "2.5.0",
-      "version": "4.8.0"
+      "version": "3.9.0"
      },
      "created_assertions": [
       {
-       "hash": "b64'Ka2hfbwQchmZWFrl8JklUqPN+RhGjTscMnXQdl9mIa4='",
+       "hash": "b64'51xINGtaSFrKxnQlmIsbb7NeTQQLbm4d9Bk3HgzbjJ0='",
+       "url": "self#jumbf=c2pa.assertions/c2pa.thumbnail.claim.jpeg"
+      },
+      {
+       "hash": "b64'c798YPEuhWmOVjlf2Sx04Gz5QtfTSvWL6qrNhZ0OM7U='",
        "url": "self#jumbf=c2pa.assertions/org.newsdesk.workflow"
       },
       {
-       "hash": "b64'/Hoau4LH4cF4NyDh1y62Btk2c3mRAxWM4vpGl1R0Mg8='",
+       "hash": "b64'WP6exB6Gb4m2VbV2oTKSA26tCWimfU8L5gDcH+OOW1c='",
        "url": "self#jumbf=c2pa.assertions/c2pa.actions.v2"
       },
       {
-       "hash": "b64'AJ39+Q+mOPp0jONDu/5iE1W/wZiA5Ps1lPPRSaUhJGY='",
+       "hash": "b64'yCud0JU2Iu1yud++XPPWwH2TDGN7q4ChWA/an1yOdTI='",
        "url": "self#jumbf=c2pa.assertions/c2pa.hash.data"
       }
      ],
      "gathered_assertions": [],
-     "instanceID": "xmp:iid:9edbaf25-71e3-4522-bb6f-9aca19f559bc",
+     "instanceID": "xmp:iid:3f05d966-65e3-4cee-95a5-a307366896d8",
      "redacted_assertions": [],
-     "signature": "self#jumbf=/c2pa/urn:c2pa:05fa85b1-49cc-476b-bde7-0480c87eb4b6/c2pa.signature"
+     "signature": "self#jumbf=/c2pa/urn:c2pa:ab26c725-c90d-4d29-b2fc-b4d06f884861/c2pa.signature"
     },
     "isCompressedManifest": false,
     "isUpdateManifest": false,
-    "label": "urn:c2pa:05fa85b1-49cc-476b-bde7-0480c87eb4b6",
+    "label": "urn:c2pa:ab26c725-c90d-4d29-b2fc-b4d06f884861",
     "signature": {
      "algorithm": "ES384",
      "certificateInfo": {
@@ -118,54 +123,53 @@
         "notBefore": "2023-01-01T00:00:00Z"
        }
       },
-      "timestamp": "2025-07-14T09:30:04Z"
+      "timestamp": "2025-07-14T09:30:02Z"
      }
     },
     "validationResults": {
      "failure": [],
-     "informational": [
-      {
-       "code": "timeOfSigning.insideValidity",
-       "url": "self#jumbf=/c2pa/urn:c2pa:05fa85b1-49cc-476b-bde7-0480c87eb4b6/c2pa.signature"
-      }
-     ],
+     "informational": [],
      "specVersion": "2.5.0",
      "success": [
       {
        "code": "assertion.dataHash.match",
-       "url": "self#jumbf=/c2pa/urn:c2pa:05fa85b1-49cc-476b-bde7-0480c87eb4b6/c2pa.assertions/c2pa.hash.data"
+       "url": "self#jumbf=/c2pa/urn:c2pa:ab26c725-c90d-4d29-b2fc-b4d06f884861/c2pa.assertions/c2pa.hash.data"
       },
       {
        "code": "assertion.hashedURI.match",
-       "url": "self#jumbf=/c2pa/urn:c2pa:05fa85b1-49cc-476b-bde7-0480c87eb4b6/c2pa.assertions/c2pa.actions.v2"
+       "url": "self#jumbf=/c2pa/urn:c2pa:ab26c725-c90d-4d29-b2fc-b4d06f884861/c2pa.assertions/c2pa.actions.v2"
       },
       {
        "code": "assertion.hashedURI.match",
-       "url": "self#jumbf=/c2pa/urn:c2pa:05fa85b1-49cc-476b-bde7-0480c87eb4b6/c2pa.assertions/c2pa.hash.data"
+       "url": "self#jumbf=/c2pa/urn:c2pa:ab26c725-c90d-4d29-b2fc-b4d06f884861/c2pa.assertions/c2pa.hash.data"
       },
       {
        "code": "assertion.hashedURI.match",
-       "url": "self#jumbf=/c2pa/urn:c2pa:05fa85b1-49cc-476b-bde7-0480c87eb4b6/c2pa.assertions/org.newsdesk.workflow"
+       "url": "self#jumbf=/c2pa/urn:c2pa:ab26c725-c90d-4d29-b2fc-b4d06f884861/c2pa.assertions/c2pa.thumbnail.claim.jpeg"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:ab26c725-c90d-4d29-b2fc-b4d06f884861/c2pa.assertions/org.newsdesk.workflow"
       },
       {
        "code": "claimSignature.insideValidity",
-       "url": "self#jumbf=/c2pa/urn:c2pa:05fa85b1-49cc-476b-bde7-0480c87eb4b6/c2pa.signature"
+       "url": "self#jumbf=/c2pa/urn:c2pa:ab26c725-c90d-4d29-b2fc-b4d06f884861/c2pa.signature"
       },
       {
        "code": "claimSignature.validated",
-       "url": "self#jumbf=/c2pa/urn:c2pa:05fa85b1-49cc-476b-bde7-0480c87eb4b6/c2pa.signature"
+       "url": "self#jumbf=/c2pa/urn:c2pa:ab26c725-c90d-4d29-b2fc-b4d06f884861/c2pa.signature"
       },
       {
        "code": "signingCredential.trusted",
-       "url": "self#jumbf=/c2pa/urn:c2pa:05fa85b1-49cc-476b-bde7-0480c87eb4b6/c2pa.signature"
+       "url": "self#jumbf=/c2pa/urn:c2pa:ab26c725-c90d-4d29-b2fc-b4d06f884861/c2pa.signature"
       },
       {
        "code": "timeStamp.trusted",
-       "url": "self#jumbf=/c2pa/urn:c2pa:05fa85b1-49cc-476b-bde7-0480c87eb4b6/c2pa.signature"
+       "url": "self#jumbf=/c2pa/urn:c2pa:ab26c725-c90d-4d29-b2fc-b4d06f884861/c2pa.signature"
       },
       {
        "code": "timeStamp.validated",
-       "url": "self#jumbf=/c2pa/urn:c2pa:05fa85b1-49cc-476b-bde7-0480c87eb4b6/c2pa.signature"
+       "url": "self#jumbf=/c2pa/urn:c2pa:ab26c725-c90d-4d29-b2fc-b4d06f884861/c2pa.signature"
       }
      ],
      "validationTime": "2027-01-15T00:00:00Z"
@@ -174,6 +178,6 @@
   ]
  },
  "states": {
-  "urn:c2pa:05fa85b1-49cc-476b-bde7-0480c87eb4b6": "Trusted"
+  "urn:c2pa:ab26c725-c90d-4d29-b2fc-b4d06f884861": "Trusted"
  }
 }

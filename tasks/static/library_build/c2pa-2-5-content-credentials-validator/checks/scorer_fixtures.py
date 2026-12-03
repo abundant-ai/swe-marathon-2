@@ -9,7 +9,7 @@ sys.path.insert(
     0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tests")
 )
 
-from verifier import score  # noqa: E402
+from verifier import score
 
 A = "urn:c2pa:11111111-1111-4111-8111-111111111111"
 B = "urn:c2pa:22222222-2222-4222-8222-222222222222"
@@ -142,6 +142,14 @@ def main():
     a["crjson"]["manifests"][0]["validationResults"]["informational"] = []
     s, _, _ = score.score_case(a, GOLD)
     results.append(check("routine entry missing", s, formula(0, 1, 4 / 5, 1, 1)))
+    a = copy.deepcopy(GOLD)
+    a["crjson"]["manifests"][0]["ingredientDeltas"][0]["validationDeltas"][
+        "success"
+    ].append({"code": "assertion.hashedURI.match", "url": ACT_A})
+    s, _, _ = score.score_case(a, GOLD)
+    results.append(
+        check("extra success delta is routine", s, formula(0, 1, 5 / 6, 1, 1))
+    )
     a = copy.deepcopy(GOLD)
     a["states"] = {A: "Rejected", B: "Trusted"}
     a["asset"]["verdict"] = "Valid"

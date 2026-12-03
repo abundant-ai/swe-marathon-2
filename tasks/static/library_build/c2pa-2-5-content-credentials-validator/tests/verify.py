@@ -15,10 +15,12 @@ import time
 
 sys.path.insert(0, "/tests")
 
-from verifier import score  # noqa: E402
+from verifier import score
 
 SUBMITTED = "/app/validator"
+COLLECT_DIR = "/var/lib/c2pa-collect"
 LISTING = "/var/lib/c2pa-collect/listing.json"
+TESTS = "/tests"
 PRIVATE = "/tests/private"
 PACKAGES = "/usr/local/share/c2pa-packages.txt"
 WORK = "/work"
@@ -29,7 +31,7 @@ RESERVE_BYTES = 256 * 1024**2
 LOGS = "/logs/verifier"
 BUILD_USER = "c2pav"
 LANE_USERS = ("c2pav0", "c2pav1", "c2pav2")
-SHARED_TMP = ("/tmp", "/var/tmp", "/dev/shm")
+SHARED_TMP = ("/tmp", "/var/tmp", "/dev/shm", "/run/lock", "/var/lock", "/dev/mqueue")
 NOW = "2027-01-15T00:00:00Z"
 BUILD_SECONDS = 600
 RUN_SECONDS = 45
@@ -41,6 +43,9 @@ MAX_STDOUT = 32 * 1024 * 1024
 MAX_SUBMISSION_FILES = 20000
 MAX_SUBMISSION_BYTES = 1024**3
 MAX_APP_BYTES = 4 * 1024**3
+MAX_DEPTH = 32
+MAX_PATH = 1024
+MAX_METRICS = 1024**2
 
 
 class SetupError(RuntimeError):
@@ -52,8 +57,14 @@ class Unscored(Exception):
 
 
 def write_reward(value, metrics):
+    text = json.dumps(metrics, indent=1, sort_keys=True)
+    if len(text) > MAX_METRICS:
+        metrics = dict(
+            metrics, worst_cases="left out: the results were too large", build=None
+        )
+        text = json.dumps(metrics, indent=1, sort_keys=True)[:MAX_METRICS]
     with open(os.path.join(LOGS, "metrics.json"), "w") as f:
-        json.dump(metrics, f, indent=1, sort_keys=True)
+        f.write(text)
     with open(os.path.join(LOGS, "reward.txt"), "w") as f:
         f.write(f"{value:.6f}\n")
 
@@ -64,6 +75,84 @@ def lock_down_logs():
     os.chmod("/logs", 0o755)
     os.chown(LOGS, 0, 0)
     os.chmod(LOGS, 0o700)
+
+
+def lock_down_inputs():
+    """The private cases and the checking program: root's only, whatever the image or the transfer left. The collect
+    record likewise."""
+    for dirpath, dirnames, filenames in os.walk(TESTS, followlinks=False):
+        for p in [dirpath] + [os.path.join(dirpath, n) for n in dirnames + filenames]:
+            st = os.lstat(p)
+            os.lchown(p, 0, 0)
+            if not stat.S_ISLNK(st.st_mode):
+                os.chmod(p, stat.S_IMODE(st.st_mode) & 0o700)
+    os.chmod(TESTS, 0o700)
+    if os.path.isdir(COLLECT_DIR) and not os.path.islink(COLLECT_DIR):
+        os.chown(COLLECT_DIR, 0, 0)
+        os.chmod(COLLECT_DIR, 0o700)
+
+
+PROBE = (
+    "import json, os, sys\n"
+    "r = {}\n"
+    "a = sys.argv[1:]\n"
+    "for k, kind, p in zip(a[0::3], a[1::3], a[2::3]):\n"
+    "    try:\n"
+    "        os.listdir(p) if kind == 'dir' else open(p, 'rb').close()\n"
+    "        r[k] = 'open'\n"
+    "    except PermissionError:\n"
+    "        r[k] = 'denied'\n"
+    "    except OSError as e:\n"
+    "        r[k] = type(e).__name__\n"
+    "print(json.dumps(r))\n"
+)
+
+
+def probe_isolation(metrics):
+    """Each unprivileged user tries to read the private cases, list the checking program and the results folder, and
+    read the collect record; any success stops the check before submitted code runs."""
+    targets = [
+        ("private_index", "file", os.path.join(PRIVATE, "index.json")),
+        ("tests_listing", "dir", TESTS),
+        ("results_listing", "dir", LOGS),
+        ("collect_record", "file", LISTING),
+    ]
+    argv = ["/usr/local/bin/python3", "-I", "-c", PROBE] + [
+        x for t in targets for x in t
+    ]
+    env = {
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "HOME": "/",
+    }
+    out = {}
+    for user in (BUILD_USER,) + LANE_USERS:
+        o, e = (
+            os.path.join(WORK, f"probe-{user}.out"),
+            os.path.join(WORK, f"probe-{user}.err"),
+        )
+        rc, timed_out, _ = run_as(user, argv, "/", env, 30, RUN_MEMORY, o, e)
+        try:
+            with open(o) as f:
+                res = json.loads(f.read())
+        except (OSError, ValueError):
+            res = None
+        for p in (o, e):
+            os.unlink(p)
+        if (
+            rc != 0
+            or timed_out
+            or not isinstance(res, dict)
+            or set(res) != {t[0] for t in targets}
+        ):
+            raise SetupError(f"the isolation probe did not run as {user}")
+        out[user] = res
+        opened = sorted(k for k, v in res.items() if v == "open")
+        if opened:
+            metrics["isolation"] = out
+            raise SetupError(f"{user} could open {opened}")
+    metrics["isolation"] = out
 
 
 def read_listing():
@@ -125,8 +214,8 @@ def copy_listed(note, dst):
     os.makedirs(dst)
     for e in files:
         rel = os.path.normpath(e["path"])
-        if rel.startswith(("/", "..")):
-            raise SetupError(f"listed path outside the folder: {rel}")
+        if rel == ".." or rel.startswith("../") or os.path.isabs(rel):
+            raise SetupError(f"listed path outside the folder: {rel[:200]}")
         target = os.path.join(dst, rel)
         os.makedirs(os.path.dirname(target), exist_ok=True)
         src = os.open(os.path.join(SUBMITTED, rel), os.O_RDONLY | os.O_NOFOLLOW)
@@ -154,21 +243,83 @@ def chown_tree(root, uid, gid):
             os.lchown(os.path.join(dirpath, n), uid, gid)
 
 
-def tree_bytes(root):
-    total = 0
-    for dirpath, dirnames, filenames in os.walk(root):
-        for n in filenames:
-            try:
-                total += os.lstat(os.path.join(dirpath, n)).st_size
-            except FileNotFoundError:
-                pass
-    return total
+def scan_tree(root):
+    """(entries, bytes, problem) of the built folder, walked without following links and without recursion, once no
+    process of the build user is left. `problem` names the first stated limit the folder exceeds, or is None."""
+    entries, total = 0, 0
+    stack = [("", 1)]
+    while stack:
+        rel_dir, depth = stack.pop()
+        fd = os.open(
+            os.path.join(root, rel_dir), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        )
+        try:
+            with os.scandir(fd) as it:
+                items = [(e.name, e.stat(follow_symlinks=False)) for e in it]
+        finally:
+            os.close(fd)
+        for name, st in items:
+            entries += 1
+            rel = os.path.join(rel_dir, name) if rel_dir else name
+            if entries > MAX_SUBMISSION_FILES:
+                return (
+                    entries,
+                    total,
+                    f"more than {MAX_SUBMISSION_FILES} entries after the build",
+                )
+            if len(rel.encode("utf-8", "surrogateescape")) > MAX_PATH:
+                return (
+                    entries,
+                    total,
+                    f"a path longer than {MAX_PATH} bytes after the build",
+                )
+            if stat.S_ISREG(st.st_mode):
+                total += st.st_size
+            elif stat.S_ISDIR(st.st_mode):
+                if depth >= MAX_DEPTH:
+                    return (
+                        entries,
+                        total,
+                        f"directories nested more than {MAX_DEPTH} levels deep after the build",
+                    )
+                stack.append((rel, depth + 1))
+    if total > MAX_APP_BYTES:
+        return entries, total, f"more than {MAX_APP_BYTES} bytes after the build"
+    return entries, total, None
+
+
+def private_copy(dirpath, name):
+    """Replace the file `name` in `dirpath` by a copy of its own (same permission bits)."""
+    import secrets
+
+    p = os.path.join(dirpath, name)
+    tmp = os.path.join(dirpath, f".seal-{secrets.token_hex(12)}")
+    src = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        mode = stat.S_IMODE(os.fstat(src).st_mode) & 0o777
+        dst = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        try:
+            while True:
+                block = os.read(src, 1 << 20)
+                if not block:
+                    break
+                view = memoryview(block)
+                while view:
+                    view = view[os.write(dst, view) :]
+            os.fchmod(dst, mode)
+        finally:
+            os.close(dst)
+    finally:
+        os.close(src)
+    os.rename(tmp, p)
 
 
 def seal_tree(root):
     """Root-owned, readable by all, writable by nobody else; programs in bin/ executable. Entries that are neither
     regular files nor directories (links, FIFOs, sockets, devices) made by the build are removed first, so that no
-    mode change can reach outside the folder."""
+    mode change can reach outside the folder, and every regular file with more than one link is replaced by a private
+    copy (created under a fresh name with O_CREAT | O_EXCL | O_NOFOLLOW, then renamed over it), so that no change of
+    owner or mode reaches a file outside the folder. Runs only once no process of the build user is left."""
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         for n in list(dirnames) + list(filenames):
             p = os.path.join(dirpath, n)
@@ -177,6 +328,8 @@ def seal_tree(root):
                 os.unlink(p)
                 if n in dirnames:
                     dirnames.remove(n)
+            elif stat.S_ISREG(s.st_mode) and s.st_nlink > 1:
+                private_copy(dirpath, n)
     chown_tree(root, 0, 0)
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         os.chmod(dirpath, 0o755)
@@ -324,14 +477,36 @@ def run_as(user, argv, cwd, env, timeout, memory, stdout_path, stderr_path):
     return rc, timed_out, secs
 
 
+def build_command(path):
+    """How build.sh is started, as the brief states: executed directly when it begins with '#!' (its interpreter line
+    decides), otherwise run with /bin/bash."""
+    with open(path, "rb") as f:
+        head = f.read(2)
+    if head == b"#!":
+        os.chmod(path, 0o755)
+        return [path]
+    return ["/bin/bash", path]
+
+
+def tail_of(path, n=2000):
+    with open(path, "rb") as f:
+        f.seek(0, os.SEEK_END)
+        size = f.tell()
+        f.seek(max(0, size - n))
+        return f.read(n).decode("utf-8", "replace")
+
+
 def build(env):
     pw = pwd.getpwnam(BUILD_USER)
-    chown_tree(APP, pw.pw_uid, pw.pw_gid)
-    if not os.path.isfile(os.path.join(APP, "build.sh")):
+    script = os.path.join(APP, "build.sh")
+    st = os.lstat(script) if os.path.lexists(script) else None
+    if st is None or not stat.S_ISREG(st.st_mode):
         return {"ok": False, "reason": "no build.sh"}
+    argv = build_command(script)
+    chown_tree(APP, pw.pw_uid, pw.pw_gid)
     rc, timed_out, secs = run_as(
         BUILD_USER,
-        ["/bin/sh", "build.sh"],
+        argv,
         APP,
         env,
         BUILD_SECONDS,
@@ -341,17 +516,22 @@ def build(env):
     )
     clear_shared_tmp(BUILD_USER)
     shutil.rmtree(os.path.join(WORK, "home"), ignore_errors=True)
-    seal_tree(APP)
-    with open(os.path.join(WORK, "build.err"), "rb") as f:
-        tail = f.read()[-2000:].decode("utf-8", "replace")
-    size = tree_bytes(APP)
-    ok = rc == 0 and not timed_out and size <= MAX_APP_BYTES
+    tail = tail_of(os.path.join(WORK, "build.err"))
+    entries, size, problem = scan_tree(APP)
+    if problem is None:
+        seal_tree(APP)
+    ok = rc == 0 and not timed_out and problem is None
     return {
         "ok": ok,
         "rc": rc,
         "timed_out": timed_out,
         "seconds": round(secs, 1),
+        "entries": entries,
         "bytes": size,
+        "limit": problem,
+        "command": argv[0]
+        if len(argv) == 1
+        else " ".join(os.path.basename(a) for a in argv),
         "stderr_tail": tail,
     }
 
@@ -363,7 +543,7 @@ def parse_report(path):
     try:
         with open(path, "rb") as f:
             return json.loads(f.read().decode("utf-8")), "ok"
-    except Exception:
+    except Exception:  # noqa: BLE001 - any failure to read or decode is the submission's
         return None, "not json"
 
 
@@ -429,7 +609,7 @@ def score_one(report, gold):
     counts as unparsable."""
     try:
         return score.score_case(report, gold)
-    except Exception:
+    except Exception:  # noqa: BLE001 - a report the scorer cannot take apart scores 0
         s, c, det = score.score_case(None, gold)
         det["unscorable"] = True
         return s, c, det
@@ -458,6 +638,7 @@ def main():
     lock_down_logs()
     if os.geteuid() != 0:
         raise SetupError("the check runs as root")
+    lock_down_inputs()
     with open(os.path.join(PRIVATE, "index.json")) as f:
         cases = json.load(f)
     families = {c["id"]: c["family"] for c in cases}
@@ -474,20 +655,40 @@ def main():
     note = read_listing()
     metrics["transfer"] = {
         "files": len(note["files"]),
-        "removed_at_collect": note.get("removed", [])[:50],
+        "removed_at_collect": [
+            {k: str(v)[:256] for k, v in e.items()}
+            if isinstance(e, dict)
+            else str(e)[:256]
+            for e in note.get("removed", [])[:50]
+        ],
         "collect_seconds": note.get("seconds"),
+        "logs_artifacts": note.get("logs_artifacts"),
     }
-    st = os.lstat(SUBMITTED) if os.path.lexists(SUBMITTED) else None
-    if not note["files"] or st is None or not stat.S_ISDIR(st.st_mode):
-        metrics["submission"] = "missing or empty"
+    working = note.get("packages")
+    metrics["working_packages"] = working
+    if isinstance(working, list) and isinstance(metrics["packages"], list):
+        # The working machine also has the openssl command's package; every other version must agree.
+        diff = sorted(
+            str(p)[:200]
+            for p in set(map(str, working)) ^ set(metrics["packages"])
+            if not str(p).startswith("openssl=")
+        )
+        metrics["package_difference"] = diff[:20]
+        metrics["packages_match"] = not diff
+    if not note["files"]:
+        metrics["submission"] = "empty"
         write_reward(0.0, metrics)
         return 0
+    st = os.lstat(SUBMITTED) if os.path.lexists(SUBMITTED) else None
+    if st is None or not stat.S_ISDIR(st.st_mode):
+        raise SetupError("the collect record lists files but the folder did not arrive")
     check_arrival(note)
     if os.path.exists(WORK):
         shutil.rmtree(WORK)
     os.makedirs(RUNS)
     os.chmod(WORK, 0o711)
     os.chmod(RUNS, 0o711)
+    probe_isolation(metrics)
     reserve_space()
     copy_listed(note, APP)
     env = {
@@ -549,7 +750,11 @@ def main():
                         "case": k,
                         "family": families[k],
                         "s": round(v[0], 4),
-                        **detail.get(k, {}),
+                        **{
+                            f: x
+                            for f, x in detail.get(k, {}).items()
+                            if f not in ("missing", "extra")
+                        },
                     }
                     for k, v in per_case.items()
                 ),

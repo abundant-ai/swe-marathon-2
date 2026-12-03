@@ -1,6 +1,6 @@
 {
  "asset": {
-  "activeManifest": "urn:c2pa:78fa36c3-bc2a-4d38-ac2c-51b68e63ee75",
+  "activeManifest": "urn:c2pa:dcdf5239-baf3-4d12-be1f-c1502c9e6c6d",
   "verdict": "Trusted"
  },
  "crjson": {
@@ -18,21 +18,21 @@
       "actions": [
        {
         "action": "c2pa.created",
-        "digitalSourceType": "http://c2pa.org/digitalsourcetype/empty",
+        "digitalSourceType": "http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia",
         "softwareAgent": {
-         "name": "Clip Studio",
-         "version": "4.1"
+         "name": "Field Camera",
+         "version": "1.16"
         },
-        "when": "2026-06-21T08:54:11Z"
+        "when": "2025-10-01T17:14:40Z"
        },
        {
-        "action": "c2pa.reviewed"
+        "action": "c2pa.modified"
        },
        {
-        "action": "c2pa.reviewed"
+        "action": "c2pa.orientation"
        },
        {
-        "action": "c2pa.filtered"
+        "action": "c2pa.color_adjustments"
        }
       ],
       "allActionsIncluded": true
@@ -41,51 +41,39 @@
       "alg": "sha256",
       "exclusions": [
        {
-        "length": 4393,
+        "length": 3953,
         "start": 33
        }
       ],
-      "hash": "b64'lkazWWeg0TGcU6Lev1Y1A8BX3pUwrNVIEZEIpDf6XMQ='",
+      "hash": "b64'393gUff5FSFkFy3gU/E5amSG54kdtvV6Aua1xi0XCxY='",
       "name": "jumbf manifest",
       "pad": "b64'AAAAAA=='"
-     },
-     "c2pa.metadata": {
-      "@context": {
-       "dc": "http://purl.org/dc/elements/1.1/",
-       "photoshop": "http://ns.adobe.com/photoshop/1.0/"
-      },
-      "dc:title": "Harbor at dawn",
-      "photoshop:City": "Lisbon"
      }
     },
     "claim.v2": {
      "alg": "sha256",
      "claim_generator_info": {
-      "name": "Field Camera Firmware",
-      "version": "1.9.0"
+      "name": "Desk Editor",
+      "version": "2.7.0"
      },
      "created_assertions": [
       {
-       "hash": "b64'uGqr0LZxfDbqSCZVdYsZltOvY3pK4X1LCmAIZWlwl4g='",
-       "url": "self#jumbf=/c2pa/urn:c2pa:78fa36c3-bc2a-4d38-ac2c-51b68e63ee75/c2pa.assertions/c2pa.actions.v2"
+       "hash": "b64'K+VmE471CPciSlPlOoDI14Cb3DYfYAq/Y6D3U/8UEik='",
+       "url": "self#jumbf=c2pa.assertions/c2pa.hash.data"
       },
       {
-       "hash": "b64'TmjkyCvprxhgU66ZkC3ATNo4b3SonNHBGcpcYv+phjQ='",
-       "url": "self#jumbf=/c2pa/urn:c2pa:78fa36c3-bc2a-4d38-ac2c-51b68e63ee75/c2pa.assertions/c2pa.hash.data"
-      },
-      {
-       "hash": "b64'VETJIBkrefway4Huwvt6PfB2hwI8+nNFKX8tZlLwo44='",
-       "url": "self#jumbf=/c2pa/urn:c2pa:78fa36c3-bc2a-4d38-ac2c-51b68e63ee75/c2pa.assertions/c2pa.metadata"
+       "hash": "b64'doVTW7Wohl4Du++8fWFdAviQS3gMz0J3PYm9LkrGIhU='",
+       "url": "self#jumbf=c2pa.assertions/c2pa.actions.v2"
       }
      ],
      "gathered_assertions": [],
-     "instanceID": "xmp:iid:e11dc8cf-49c8-4cee-a8d4-513a52636778",
+     "instanceID": "xmp:iid:bc0b00f1-92ca-4654-8e28-077542494191",
      "redacted_assertions": [],
-     "signature": "self#jumbf=/c2pa/urn:c2pa:78fa36c3-bc2a-4d38-ac2c-51b68e63ee75/c2pa.signature"
+     "signature": "self#jumbf=/c2pa/urn:c2pa:dcdf5239-baf3-4d12-be1f-c1502c9e6c6d/c2pa.signature"
     },
     "isCompressedManifest": false,
     "isUpdateManifest": false,
-    "label": "urn:c2pa:78fa36c3-bc2a-4d38-ac2c-51b68e63ee75",
+    "label": "urn:c2pa:dcdf5239-baf3-4d12-be1f-c1502c9e6c6d",
     "signature": {
      "algorithm": "ES256",
      "certificateInfo": {
@@ -124,7 +112,7 @@
         "notBefore": "2023-01-01T00:00:00Z"
        }
       },
-      "timestamp": "2026-06-21T09:09:34Z"
+      "timestamp": "2025-10-01T18:06:03Z"
      }
     },
     "validationResults": {
@@ -134,39 +122,35 @@
      "success": [
       {
        "code": "assertion.dataHash.match",
-       "url": "self#jumbf=/c2pa/urn:c2pa:78fa36c3-bc2a-4d38-ac2c-51b68e63ee75/c2pa.assertions/c2pa.hash.data"
+       "url": "self#jumbf=/c2pa/urn:c2pa:dcdf5239-baf3-4d12-be1f-c1502c9e6c6d/c2pa.assertions/c2pa.hash.data"
       },
       {
        "code": "assertion.hashedURI.match",
-       "url": "self#jumbf=/c2pa/urn:c2pa:78fa36c3-bc2a-4d38-ac2c-51b68e63ee75/c2pa.assertions/c2pa.actions.v2"
+       "url": "self#jumbf=/c2pa/urn:c2pa:dcdf5239-baf3-4d12-be1f-c1502c9e6c6d/c2pa.assertions/c2pa.actions.v2"
       },
       {
        "code": "assertion.hashedURI.match",
-       "url": "self#jumbf=/c2pa/urn:c2pa:78fa36c3-bc2a-4d38-ac2c-51b68e63ee75/c2pa.assertions/c2pa.hash.data"
-      },
-      {
-       "code": "assertion.hashedURI.match",
-       "url": "self#jumbf=/c2pa/urn:c2pa:78fa36c3-bc2a-4d38-ac2c-51b68e63ee75/c2pa.assertions/c2pa.metadata"
+       "url": "self#jumbf=/c2pa/urn:c2pa:dcdf5239-baf3-4d12-be1f-c1502c9e6c6d/c2pa.assertions/c2pa.hash.data"
       },
       {
        "code": "claimSignature.insideValidity",
-       "url": "self#jumbf=/c2pa/urn:c2pa:78fa36c3-bc2a-4d38-ac2c-51b68e63ee75/c2pa.signature"
+       "url": "self#jumbf=/c2pa/urn:c2pa:dcdf5239-baf3-4d12-be1f-c1502c9e6c6d/c2pa.signature"
       },
       {
        "code": "claimSignature.validated",
-       "url": "self#jumbf=/c2pa/urn:c2pa:78fa36c3-bc2a-4d38-ac2c-51b68e63ee75/c2pa.signature"
+       "url": "self#jumbf=/c2pa/urn:c2pa:dcdf5239-baf3-4d12-be1f-c1502c9e6c6d/c2pa.signature"
       },
       {
        "code": "signingCredential.trusted",
-       "url": "self#jumbf=/c2pa/urn:c2pa:78fa36c3-bc2a-4d38-ac2c-51b68e63ee75/c2pa.signature"
+       "url": "self#jumbf=/c2pa/urn:c2pa:dcdf5239-baf3-4d12-be1f-c1502c9e6c6d/c2pa.signature"
       },
       {
        "code": "timeStamp.trusted",
-       "url": "self#jumbf=/c2pa/urn:c2pa:78fa36c3-bc2a-4d38-ac2c-51b68e63ee75/c2pa.signature"
+       "url": "self#jumbf=/c2pa/urn:c2pa:dcdf5239-baf3-4d12-be1f-c1502c9e6c6d/c2pa.signature"
       },
       {
        "code": "timeStamp.validated",
-       "url": "self#jumbf=/c2pa/urn:c2pa:78fa36c3-bc2a-4d38-ac2c-51b68e63ee75/c2pa.signature"
+       "url": "self#jumbf=/c2pa/urn:c2pa:dcdf5239-baf3-4d12-be1f-c1502c9e6c6d/c2pa.signature"
       }
      ],
      "validationTime": "2027-01-15T00:00:00Z"
@@ -175,6 +159,6 @@
   ]
  },
  "states": {
-  "urn:c2pa:78fa36c3-bc2a-4d38-ac2c-51b68e63ee75": "Trusted"
+  "urn:c2pa:dcdf5239-baf3-4d12-be1f-c1502c9e6c6d": "Trusted"
  }
 }

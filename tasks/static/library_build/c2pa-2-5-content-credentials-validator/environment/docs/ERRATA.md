@@ -89,6 +89,8 @@ through an anchor; the signer's certificate alone, when it is trusted through th
 
 ## E7. Time stamps (14.8.1, 14.8.2)
 
+- The time stamp is read from the `sigTst2` header when one is present, otherwise from `sigTst`. Each header is taken
+  from the unprotected bucket, or from the protected bucket when the unprotected bucket does not have it.
 - A `sigTst2` token's message imprint covers ToBeSigned of `["CounterSignature", <protected header bstr>, h'',
   <the claim signature encoded as a CBOR bstr>]`; a `sigTst` (v1) token's covers `["CounterSignature",
   <protected header bstr>, h'', <claim bytes>]`.
@@ -115,7 +117,8 @@ certificates and not later than the `genTime` of a time stamp that passed valida
 
 - Revocation is checked only when the signer's certificate has an Authority Information Access extension with an OCSP
   location. Without one, no revocation code is reported.
-- The stapled responses are the `ocspVals` of the `rVals` header. They are tried in order, and the first
+- The stapled responses are the `ocspVals` of the `rVals` header, taken from the unprotected bucket when it is a map
+  there, otherwise from the protected bucket. They are tried in order, and the first
   SingleResponse that meets every condition of 14.9.1 with a status of `good` or `revoked` decides: `good` gives
   `signingCredential.ocsp.notRevoked`, `revoked` gives `signingCredential.ocsp.revoked`. A response with status
   `unknown` decides nothing. RFC 6960 acceptance means: a successful response, a SingleResponse whose
@@ -130,8 +133,17 @@ certificates and not later than the `genTime` of a time stamp that passed valida
 - A reference in `created_assertions`/`gathered_assertions` whose `hash` field is absent is
   `assertion.hashedURI.mismatch`. An assertion whose hash algorithm cannot be determined or is not allowed is
   `algorithm.unsupported` and gets no `assertion.hashedURI.*` code.
-- `assertion.cbor.invalid` and `assertion.json.invalid` are reported for every resolved, non-redacted assertion whose
-  content does not decode, whether or not its hash matched.
+- `assertion.cbor.invalid` and `assertion.json.invalid` are reported for every resolved assertion whose URI is not in
+  the list of redacted assertions and whose content does not decode, whether or not its hash matched. This holds for
+  CBOR and JSON alike, and also when the content looks redacted (only zero bytes, or the redaction UUID) but the
+  assertion is not in the list: such content does not decode.
+- CBOR content decodes when the assertion has exactly one `cbor` content box and it holds one well-formed RFC 8949
+  data item with nothing after it, text strings in valid UTF-8, and these limits: at most 500 levels of nesting (the
+  item itself is level 1; each array, map or tag adds a level); no map key that is a map, or an array holding an array
+  or a map. When a map repeats a key, the later value is kept.
+- JSON content decodes when the assertion has exactly one `json` content box and it holds UTF-8 text with no byte
+  order mark that is one RFC 8259 JSON value, at most 500 levels deep (counted as for CBOR). `NaN`, `Infinity` and
+  `-Infinity` are not JSON. When an object repeats a member name, the later value is kept.
 - An assertion whose URI is in the list of redacted assertions gets no hash code; if it is an actions assertion it is
   `assertion.action.redacted`.
 - "Redacted content" (14.10.3, 14.11.3.3) means: every content box either is a `uuid` box whose 16-byte ID is the C2PA
@@ -197,10 +209,57 @@ with the same box instance number, in packet sequence order; in PNG it is the pa
 holds more than one such store, it is treated as having none. The store's APP11 segments must be contiguous: when
 another segment sits between them, no exclusion range can match the store's carrier (E14).
 
+- JPEG: marker segments are read from the start of the file up to the first SOS (`FF DA`) or EOI (`FF D9`) marker;
+  APP11 segments after that belong to no store. An APP11 segment takes part when it is at least 16 bytes long, starts
+  with `JP` and carries a `jumb` box header. Segments are grouped by `En` and ordered by `Z`, segments with equal `Z`
+  keeping their file order; `Z` need not start at 1 or be consecutive. The box header is taken from the first segment
+  in that order. A group is a store when its reassembled payload starts with a description box of type `c2pa`
+  labelled `c2pa`.
+- PNG: chunks are read from the signature up to `IEND`, or up to a chunk whose length runs past the end of the file;
+  chunk CRCs are not checked. A `caBX` chunk is a store when its data is a `jumb` box whose description box has type
+  `c2pa` and the label `c2pa`.
+- A located store is usable when it parses as JUMBF from its first byte to its last (FORMATS.md): the outermost box is
+  the `c2pa` superbox and fills the whole carrier payload; every box length fits inside its parent; every superbox
+  starts with a description box of at least 17 bytes whose label, when the toggle says one is present, is UTF-8 ending
+  in a zero byte, and whose ID, signature and private box fit inside it. It must also hold at least one manifest
+  superbox (type `c2ma`, `c2md`, `c2um` or `c2cm`). A structural error anywhere in the store, inside a manifest included,
+  makes the whole store unusable: the report then lists no manifests, `states` is empty, `activeManifest` is `null`
+  and the verdict is `NoCredentials`.
+- The active manifest is the last manifest superbox in the store. When its label is also the label of another
+  manifest superbox, no manifest is validated: every manifest is listed with empty results, `states` is empty,
+  `activeManifest` is `null` and the verdict is `Invalid`. Any other manifest whose label is shared cannot be reached
+  by URI.
+- A JUMBF URI is resolved one label at a time from the store superbox. A step resolves only when exactly one child
+  superbox has that label, so a label shared by sibling superboxes resolves to nothing. A URI that contains `..` does
+  not resolve.
+
 ## E16. Things that do not stop validation
 
 A rejection does not end validation: every check of Chapter 14 that can still run is run and reported. The only cases
-where checks are skipped are those named above (E3, E4, E7, E14) and these: when a manifest's claim is missing,
+where checks are skipped are those named above (E3, E4, E7, E14, E15) and these: when a manifest's claim is missing,
 duplicated or not well-formed CBOR, that code is its only entry; when the claim signature box is missing,
 `claimSignature.missing` is the only signature-related entry; when the claim signature box does not hold a decodable
 `COSE_Sign1_Tagged` structure, `claimSignature.mismatch` is the only signature-related entry.
+
+## E17. The claim (14.6)
+
+`claim.malformed` is reported once, on the claim box, when the claim map has no text `instanceID`, has no `signature`
+member, has no array `created_assertions`, or has no map `claim_generator_info` with a text `name`. No other claim
+field is type-checked.
+
+## E18. Times
+
+Every time read from an assertion or from the trust file is an RFC 3339 date-time: `YYYY-MM-DDThh:mm:ss`, an optional
+fraction of a second, and `Z` or an offset `+hh:mm`/`-hh:mm` (the letters `T` and `Z` in either case). A leap second
+(`60`) and every other form or type are not a time. An action time may also be a map whose `value` member holds the
+time (the bounded form of 2.5), and a text time may carry CBOR tag 0.
+
+- An action with both `whenStart` and `whenEnd` is `assertion.action.malformed` when either of them is not a time, or
+  when the start is later than the end.
+- `assertion.metadata.malformed` for `processStart` and `processEnd` is reported only when both are times and the start
+  is later than the end.
+
+## E19. What is not checked
+
+Icon references (the `icon` of `claim_generator_info`, of an action's `softwareAgent`, and of action templates) are
+neither resolved nor checked, and produce no status code.

@@ -5,7 +5,9 @@ Usage:
     python3 scripts/package.py bundle [--output DIR]    # write the bundle and print its content hash
 
 `stage` reads SOURCE/out/CASE_SET/ (index.jsonl and cases/<id>/{asset, trust.json, gold.json}) and
-SOURCE/validator/ (the reference validator); both staged folders are ignored by Git.
+SOURCE/validator/ (the reference validator); both staged folders are ignored by Git. `bundle` refuses to package
+unless checks/oracle_replay.py has replayed the staged reference on the staged cases and examples with no mismatch
+and its stamp matches what is staged now.
 
 The bundle holds only what the platform and the two images read: `task.toml`, `instruction.md`, `environment/`,
 `tests/` (with the staged private cases) and `solution/` (with the staged reference validator). This README,
@@ -55,6 +57,45 @@ def stage(source, case_set):
     print(f"staged {len(index)} cases and the reference validator")
 
 
+STAMP = TASK / "experiment" / "oracle-stamp.json"
+
+
+def staged_digest():
+    """SHA-256 over the staged reference validator, the private index and every expected report (private and
+    example), so that a bundle can only carry expected reports the staged reference reproduced."""
+    files = [
+        p
+        for p in (TASK / "solution" / "validator").rglob("*")
+        if p.is_file() and not SKIP_PARTS.intersection(p.parts) and p.suffix != ".pyc"
+    ]
+    files.append(TASK / "tests" / "private" / "index.json")
+    files += (TASK / "tests" / "private" / "cases").glob("*/gold.json")
+    files += (TASK / "environment" / "examples").glob("*/expected.json")
+    h = hashlib.sha256()
+    for p in sorted(files):
+        h.update(
+            p.relative_to(TASK).as_posix().encode()
+            + b"\0"
+            + hashlib.sha256(p.read_bytes()).digest()
+        )
+    return h.hexdigest()
+
+
+def check_stamp():
+    try:
+        stamp = json.loads(STAMP.read_text())
+    except (OSError, ValueError):
+        raise SystemExit(
+            "no reference replay stamp: run checks/oracle_replay.py first"
+        ) from None
+    if stamp.get("mismatches") != 0 or stamp.get("digest") != staged_digest():
+        raise SystemExit(
+            "the reference replay stamp does not match the staged validator and expected reports: "
+            "run checks/oracle_replay.py again"
+        )
+    return stamp
+
+
 def collect():
     for need in (
         TASK / "tests" / "private" / "index.json",
@@ -83,6 +124,7 @@ def collect():
 
 
 def bundle(output):
+    stamp = check_stamp()
     content = collect()
     slug = re.search(
         r'^name = "abundant/([^"]+)"', content["task.toml"].decode(), flags=re.MULTILINE
@@ -105,6 +147,14 @@ def bundle(output):
                 "content_sha256": digest,
                 "files": len(content),
                 "bytes": sum(len(d) for d in content.values()),
+                "staged_digest": stamp["digest"],
+                "private_digest": hashlib.sha256(
+                    "".join(
+                        f"{n}:{h}\n"
+                        for n, h in sorted(hashes.items())
+                        if n.startswith("tests/private/")
+                    ).encode()
+                ).hexdigest(),
             },
             indent=2,
         )

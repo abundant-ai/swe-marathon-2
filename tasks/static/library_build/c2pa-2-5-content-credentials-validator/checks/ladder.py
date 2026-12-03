@@ -8,16 +8,20 @@ validator at that level also errs inside the families it has, so each rung is an
 Run: python3 checks/ladder.py   (needs the staged private cases in tests/private)
 """
 
+import collections
 import copy
+import hashlib
+import itertools
 import json
 import os
+import random
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TASK = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TASK, "tests"))
 
-from verifier import score  # noqa: E402
+from verifier import score
 
 FAMILIES = {
     "signature": (
@@ -167,6 +171,103 @@ def degrade(gold, keep):
     return r
 
 
+def recompute(r, gold):
+    """States and verdict of a degraded report, from what is left (OUTPUT.md sections 5 and 6)."""
+    states = {}
+    for m in r["crjson"]["manifests"]:
+        if m["label"] in gold["states"] and m.get("validated", True):
+            states[m["label"]] = state_of(m["validationResults"])
+        m.pop("validated", None)
+    r["states"] = states
+    act = r["asset"]["activeManifest"]
+    if act is not None and r["asset"]["verdict"] != "NoCredentials":
+        am = next(m for m in r["crjson"]["manifests"] if m["label"] == act)
+        ok = any(
+            e["code"] == "assertion.dataHash.match"
+            for e in am["validationResults"]["success"]
+        )
+        st = states.get(act)
+        r["asset"]["verdict"] = st if st in ("Trusted", "Valid") and ok else "Invalid"
+    return r
+
+
+def active_only(gold, keep=None, wrong_url_share=0.0, salt=0):
+    """Only the active manifest is validated (no ingredient recursion, so no ingredient manifest results and no
+    deltas); optionally only the families in `keep`, with a share of the urls wrong."""
+    r = copy.deepcopy(gold)
+    act = r["asset"]["activeManifest"]
+    for m in r["crjson"]["manifests"]:
+        m.pop("ingredientDeltas", None)
+        vr = m["validationResults"]
+        for cat in ("success", "informational", "failure"):
+            if m["label"] != act:
+                vr[cat] = []
+                continue
+            kept = [e for e in vr[cat] if keep is None or family_of(e["code"]) in keep]
+            for e in kept:
+                h = hashlib.sha256(
+                    f"{salt}|{m['label']}|{cat}|{e['code']}|{e['url']}".encode()
+                ).digest()
+                if h[0] < 256 * wrong_url_share:
+                    e["url"] = e["url"] + "/x"
+            vr[cat] = kept
+        m["validated"] = m["label"] == act
+    return recompute(r, gold)
+
+
+def slipped(gold, codes):
+    """A validator that systematically never reports the codes in `codes` (entries and deltas)."""
+    r = copy.deepcopy(gold)
+    for m in r["crjson"]["manifests"]:
+        vr = m["validationResults"]
+        for cat in ("success", "informational", "failure"):
+            vr[cat] = [e for e in vr[cat] if e["code"] not in codes]
+        for d in m.get("ingredientDeltas", []):
+            for cat in ("success", "informational", "failure"):
+                d["validationDeltas"][cat] = [
+                    e for e in d["validationDeltas"][cat] if e["code"] not in codes
+                ]
+        m["ingredientDeltas"] = [
+            d
+            for d in m.get("ingredientDeltas", [])
+            if any(
+                d["validationDeltas"][c]
+                for c in ("success", "informational", "failure")
+            )
+        ]
+        if not m["ingredientDeltas"]:
+            m.pop("ingredientDeltas")
+    return recompute(r, gold)
+
+
+def defect_codes(gold):
+    out = collections.Counter()
+    for m in gold["crjson"]["manifests"]:
+        for cat in ("informational", "failure"):
+            for e in m["validationResults"][cat]:
+                if e["code"] not in score.ROUTINE_INFORMATIONAL:
+                    out[e["code"]] += 1
+        for d in m.get("ingredientDeltas", []):
+            for cat in ("informational", "failure"):
+                for e in d["validationDeltas"][cat]:
+                    if e["code"] not in score.ROUTINE_INFORMATIONAL:
+                        out["delta:" + e["code"]] += 1
+    return out
+
+
+def run(golds, families, fn):
+    per = {}
+    for cid, g in golds.items():
+        s, ca, _ = score.score_case(fn(g), g)
+        per[cid] = (s, ca)
+    return score.reward(per, families)
+
+
+def show(total, fam, cm, name):
+    fams = " ".join(f"{k} {v:.3f}" for k, v in sorted(fam.items()))
+    print(f"{total:.3f}  [{fams} crjson {cm:.3f}]  {name}")
+
+
 def main():
     priv = os.path.join(TASK, "tests", "private")
     with open(os.path.join(priv, "index.json")) as f:
@@ -177,13 +278,52 @@ def main():
         with open(os.path.join(priv, "cases", c["id"], "gold.json")) as f:
             golds[c["id"]] = json.load(f)
     for name, keep in RUNGS:
-        per = {}
-        for cid, g in golds.items():
-            s, ca, _ = score.score_case(degrade(g, keep), g)
-            per[cid] = (s, ca)
-        total, fam, cm = score.reward(per, families)
-        fams = " ".join(f"{k} {v:.3f}" for k, v in sorted(fam.items()))
-        print(f"{total:.3f}  [{fams} crjson {cm:.3f}]  {name}")
+        show(*run(golds, families, lambda g, keep=keep: degrade(g, keep)), name)
+    show(
+        *run(golds, families, active_only),
+        "active manifest only, no ingredient recursion",
+    )
+    show(
+        *run(
+            golds,
+            families,
+            lambda g: active_only(g, {"signature", "binding", "hashes"}, 0.2),
+        ),
+        "signature and binding on the active manifest, 20% of urls wrong",
+    )
+    freq = collections.Counter()
+    for g in golds.values():
+        freq.update(defect_codes(g))
+    top = []
+    for c, _ in freq.most_common():
+        c = c.removeprefix("delta:")
+        if c not in top:
+            top.append(c)
+        if len(top) == 15:
+            break
+    print("slip ladder over the 15 most frequent defect codes:", ", ".join(top))
+    for k in (1, 2, 3):
+        combos = list(itertools.combinations(top, k))
+        if len(combos) > 60:
+            rnd = random.Random(k)
+            combos = rnd.sample(combos, 60)
+        vals = [
+            run(golds, families, lambda g, s=set(c): slipped(g, s))[0] for c in combos
+        ]
+        print(
+            f"  {k} systematic slip(s): mean {sum(vals) / len(vals):.3f}, best {max(vals):.3f}, "
+            f"worst {min(vals):.3f} over {len(vals)} choices"
+        )
+    single = collections.Counter()
+    for c in cases:
+        g = golds[c["id"]]
+        if (
+            c["family"] in ("F1", "F2")
+            and len(g["crjson"]["manifests"]) == 1
+            and sum(defect_codes(g).values()) == 1
+        ):
+            single[c["family"]] += 1
+    print("single-manifest, single-defect assets:", dict(sorted(single.items())))
     return 0
 
 

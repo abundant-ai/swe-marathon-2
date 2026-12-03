@@ -9,7 +9,7 @@ TASK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORDS = re.compile(
     r"\b(benchmark\w*|evaluat\w*|eval|graded?|grading|grader|scor(e|es|ed|ing)|hidden|seeds?|tests?|"
     r"test harness|harness|verifier|reward|oracle|rubric|trial|leaderboard|told apart)\b",
-    re.I,
+    re.IGNORECASE,
 )
 TEXT_EXT = {".md", ".txt", ".py", ".json", ".sh", ""}
 
@@ -31,7 +31,8 @@ def shipped_files():
 def main():
     bad = 0
     ins = os.path.join(TASK, "instruction.md")
-    data = open(ins, "rb").read()
+    with open(ins, "rb") as f:
+        data = f.read()
     text = data.decode("utf-8")
     print(f"instruction.md: {len(data)} bytes")
     if len(data) >= 100_000:
@@ -43,7 +44,8 @@ def main():
         bad += 1
     for p in shipped_files():
         try:
-            t = open(p, encoding="utf-8").read()
+            with open(p, encoding="utf-8") as f:
+                t = f.read()
         except UnicodeDecodeError:
             continue
         for i, line in enumerate(t.splitlines(), 1):

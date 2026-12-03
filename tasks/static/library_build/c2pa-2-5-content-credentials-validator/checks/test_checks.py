@@ -16,6 +16,7 @@ def _run(script):
         capture_output=True,
         text=True,
         timeout=300,
+        check=False,
     )
     assert r.returncode == 0, r.stdout + r.stderr
 

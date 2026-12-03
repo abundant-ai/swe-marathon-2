@@ -12,7 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TASK = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(TASK, "tests"))
 
-from verifier import score  # noqa: E402
+from verifier import score
 
 NOW = "2027-01-15T00:00:00Z"
 PY = sys.argv[1] if len(sys.argv) > 1 else sys.executable
@@ -24,6 +24,7 @@ def run(asset, trust):
         [PY, "-I", launcher, asset, "--trust", trust, "--now", NOW],
         capture_output=True,
         timeout=120,
+        check=False,
     )
     return p.returncode, p.stdout
 
@@ -38,7 +39,8 @@ def one(item):
     asset, trust, gold_path = item
     rc1, out1 = run(asset, trust)
     rc2, out2 = run(asset, trust)
-    gold = json.load(open(gold_path))
+    with open(gold_path) as f:
+        gold = json.load(f)
     r1 = json.loads(out1)
     s, c, det = score.score_case(r1, gold)
     same = json.dumps(strip_times(json.loads(out1)), sort_keys=True) == json.dumps(
@@ -53,7 +55,9 @@ def one(item):
 def main():
     items = []
     priv = os.path.join(TASK, "tests", "private")
-    for c in json.load(open(os.path.join(priv, "index.json"))):
+    with open(os.path.join(priv, "index.json")) as f:
+        index = json.load(f)
+    for c in index:
         d = os.path.join(priv, "cases", c["id"])
         items.append(
             (
@@ -85,6 +89,21 @@ def main():
                     det.get("extra"),
                 )
     print(f"{len(items)} assets, {bad} mismatches")
+    sys.path.insert(0, os.path.join(TASK, "scripts"))
+    import package
+
+    package.STAMP.parent.mkdir(exist_ok=True)
+    package.STAMP.write_text(
+        json.dumps(
+            {
+                "digest": package.staged_digest(),
+                "assets": len(items),
+                "mismatches": bad,
+            },
+            indent=1,
+        )
+    )
+    print("stamp", package.STAMP.relative_to(TASK))
     return 1 if bad else 0
 
 

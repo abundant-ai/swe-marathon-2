@@ -10,5 +10,5 @@ Copyright (c) 2026 Coalition for Content Provenance and Authenticity (C2PA). Exc
 licensed under a Creative Commons Attribution 4.0 International (CC BY 4.0) license:
 https://creativecommons.org/licenses/by/4.0/
 
-The pages are included unmodified. They link to style sheets, scripts and figures on spec.c2pa.org that are not
+Both pages were retrieved on 2026-12-03 from the sources above. The pages are included unmodified. They link to style sheets, scripts and figures on spec.c2pa.org that are not
 included; the text and tables are complete without them.

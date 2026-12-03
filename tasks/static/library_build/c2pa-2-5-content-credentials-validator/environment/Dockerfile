@@ -1,5 +1,5 @@
 # The working machine: Python 3.12 with cryptography 50.0.2, gcc with the OpenSSL 3 headers and libraries, the openssl
-# command, the C2PA 2.5 specification and crJSON 2.5 pages (fetched unmodified and checked by SHA-256), the
+# command, the C2PA 2.5 specification and crJSON 2.5 pages (unmodified copies, CC BY 4.0, checked by SHA-256), the
 # deployment documents, the examples, and an empty validator folder.
 FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
 
@@ -13,11 +13,8 @@ RUN pip install --no-cache-dir --no-deps --only-binary :all: --require-hashes -r
     && rm /tmp/requirements.txt \
     && python3 -c "from cryptography.hazmat.primitives.asymmetric import mldsa; mldsa.MLDSA44PrivateKey.generate()"
 
-ADD --checksum=sha256:9a6f89cedcaffc8e3724339f56a52c08d6d4b2acf9e5bb9ae528ae114ccbc7d6 \
-    https://spec.c2pa.org/specifications/specifications/2.5/specs/C2PA_Specification.html /app/spec/C2PA_Specification.html
-ADD --checksum=sha256:f3e269af8fc5f9d3cf9e01ca669ff17c61e080252c2b440df32e94f0bd8ad00c \
-    https://spec.c2pa.org/specifications/specifications/2.5/crJSON/crjson-format.html /app/spec/crjson-format.html
-COPY spec/ATTRIBUTION.txt /app/spec/ATTRIBUTION.txt
+COPY spec/C2PA_Specification.html spec/crjson-format.html spec/ATTRIBUTION.txt spec/SHA256SUMS /app/spec/
+RUN cd /app/spec && sha256sum -c SHA256SUMS && rm SHA256SUMS
 COPY docs/ /app/docs/
 COPY examples/ /app/examples/
 COPY validator/ /app/validator/
