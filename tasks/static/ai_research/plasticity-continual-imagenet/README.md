@@ -1,5 +1,7 @@
 # Continual ImageNet: a learner that keeps learning
 
+**Parked (2026-12-03).** The authors' data archive cannot be fetched from Oddish; the task owner decided to park this task and finish the other three. Nothing here has been run on real data.
+
 Author notes. Draft: the protocol and learners exist; the data, candidate brief, verifier and images do not.
 
 After the Continual ImageNet experiment of Dohare et al., "Loss of plasticity in deep continual
@@ -124,3 +126,10 @@ request to `drive.usercontent.google.com` had its connection closed without a re
 with curl. The development container's own network policy blocks Google Drive as well. No data was
 obtained, so the layout and value range of the official arrays are still unknown. The task stays blocked
 until the archive is available from a host a build can reach.
+
+### 2026-12-03 (11:20 UTC: parked)
+
+The user decided to park this task. No further runs or probes; the protocol, base learner and reference
+learner stay as drafts aligned to the paper's code. To resume, the authors' archive (or an agreed
+substitute) has to be reachable from a task build.
+
