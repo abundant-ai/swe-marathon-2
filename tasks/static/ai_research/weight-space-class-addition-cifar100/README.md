@@ -126,7 +126,7 @@ Upload with the pinned wrapper (`experiment/oddish_pin.py`), which is needed for
   trials, Oddish created one (trial 20) and it failed on the same provider error; not retried again.
 - Trials 3 and 15 to 25 other than 20 are Oddish's description and verifier-explanation writers.
 
-### 2026-12-03 (06:20 UTC: rebuilt as c100-v2)
+### 2026-12-03 (05:55 UTC: rebuilt as c100-v2)
 
 The c100-v1 results did not line up with the Nature paper because that task measured forgetting
 (old data withheld), while the paper measures loss of plasticity (all seen data kept). The task was

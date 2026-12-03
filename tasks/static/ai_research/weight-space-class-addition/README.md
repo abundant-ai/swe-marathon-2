@@ -963,3 +963,11 @@ Graded accuracy only, no method audit. Score = clip((accuracy − baseline) / (0
   receives variables passed with `--agent-env`. The user saved a key on the cloud environment, but
   the authoring container had not loaded it, so the current runs log nothing to W&B.
   `experiment/relaunch_wb.sh` restarts them with logging once the key is visible.
+
+### 2026-12-03 (06:00 UTC: from-scratch replication runs finished)
+
+The four from-scratch parts of the CIFAR-100 replication ended (about 30 minutes each on an A100).
+Test accuracy of a fresh ResNet-18 trained 200 epochs on the available classes, seed 0: 0.848 on 5
+classes, 0.864 on 20, 0.773 on 50, 0.769 on 75, 0.752 on 100. These values are now the from-scratch
+reference of the rebuilt CIFAR-100 task (`../weight-space-class-addition-cifar100/tests/reference.json`).
+The base, continual-backpropagation and Shrink and Perturb runs were still training.
