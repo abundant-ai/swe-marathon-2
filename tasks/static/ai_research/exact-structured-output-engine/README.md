@@ -249,7 +249,8 @@ it marking its own work, in both directions:
   Python caches, a non-UTF-8 name, deep nesting and a 2,000-deep chain, a hard link, an unreaped zombie of
   the session user (handed over) against a running process (not handed over), and a failure of the hook
   itself (a manifest is still written).
-- The oracle tree replays all 86 visible traces exactly, in fresh processes (`tools/check_traces`).
+- The oracle tree, built in a copy at another path (`checks/relocation_check.py`), replays every visible
+  trace exactly, in fresh processes, with the scoring machine's request sequence (`tools/check_traces`).
 - Both images build and run a small Rust crate, a C++ file and a Python line as their unprivileged user,
   offline, with the toolchain folders closed, so a toolchain that only works for root fails the image
   build.
@@ -272,6 +273,8 @@ All commands run from this folder with Python 3.13 (`python3 -I`); the private p
 | `checks/mask_consistency.py tests/private VOCAB` | fast masks against slow masks on a vocabulary sample |
 | `checks/verifier_dryrun.py [RECORD VOCAB_DIR ENGINE...]` | the scorer on the hand fixture and sessions in rounds, then on recorded sets |
 | `checks/handoff_check.py` | the hand-off hook on a hostile tree |
+| `checks/relocation_check.py VOCAB_DIR` | the reference built at another path, replaying every visible trace |
+| `scripts/canary_bundle.py BUNDLE OUT` | the hostile-canary bundle from a packaged bundle |
 | `PYTHONHASHSEED=0 python3 -s -P -B tests/private/record.py SECRET VOCAB_DIR OUT SHIPPED [--per-family N] [--families ...] [--workers W] [--inhouse-sizes A,B]` | records sessions (the verifier image runs it with the real secret); the output does not depend on the number of workers |
 | `PYTHONHASHSEED=0 python3 -s -P -B tests/private/replay.py OUT VOCAB_DIR tests/verify.py [SHARE]` | replays a share of a recording through the reference's `serve` |
 | `scripts/package.py` | stages, checks the brief, the shipped words and the worked examples' shapes, and writes the flat bundle with its content hash |
@@ -391,7 +394,15 @@ Highest unresolved severity: low.
   brief says engine-current may be a starting point and that the tree is built at another path.
 - Weights: F1 2 to 6, F7 16 to 12.
 - Images: one package layer for the recording and the scoring; fetches retried and checked by sha256; the
-  Apache-2.0 text and the attribution of the three tokenizer files beside the converted tables.
+  Apache-2.0 text and the attribution of the three tokenizer files beside the converted tables. The
+  scoring image of the second build, with its recording, took about 900-1,400 s to build (the verifier
+  phase of a run that scored nothing lasted 976-1,375 s); this build records more (longer sessions, a
+  second in-house vocabulary, the replay of a quarter), against the 5,400 s build limit.
+- Visible traces: their own policy (shorter steps, a smaller boundary share, rollbacks of 9 to 32 and one
+  past the start, refused advances, a reset after canonical responses, ws:k modes on the boundary and
+  rollback traces), no session-kind label, and `tools/check_traces` replays the scoring machine's sequence
+  (vocab, compile, free, compile, reset, the steps, quit). `checks/relocation_check.py` builds the
+  reference in a copy elsewhere and replays every trace against it.
 - Kept as they are, with the reasons: the latency limits are not set from a compiled reference (none is
   built), so they keep an engine usable and do not rank fast engines; numbers keep no exponent; the
   recording's digests are written and checked inside the build but not yet pinned in the Dockerfile (a

@@ -6,8 +6,12 @@ usage: check_traces [--engine /app/engine/bin/ssm] [--app /app] [TRACE.json ...]
 Each trace (/app/traces) names a customer schema (/app/customers), a vocabulary (/app/vocab), a whitespace
 mode, and a series of requests with the answers an exact engine gives: the compile answer, then for every
 mask its SHA-256 (over the raw mask bytes), the number of tokens allowed and, on some steps when there
-are few, the allowed or refused ids, and the `accepting` answer. Every trace runs in a fresh engine
-process. For the first difference in a trace, the tokens that differ are listed when the trace has them.
+are few, the allowed or refused ids, and the `accepting` answer; advances (`ok`, or `no` for a token the
+mask refuses), rollbacks (`ok`, or `no` past the start) and resets in between. Every trace runs in a fresh
+engine process, the way our build machine runs a session: `vocab`, `compile`, then (for a schema that
+compiles `ok`) `free`, `compile` again and `reset`, then the steps, then `quit`, which must end the
+process with status 0 and no answer. For the first difference in a trace, the tokens that differ are
+listed when the trace has them. Build the engine first (`bash build.sh` in its folder makes `bin/ssm`).
 """
 
 import argparse
@@ -65,16 +69,27 @@ def run(engine, path, cache):
         ans, _ = req("compile %s %s" % (tr["mode"], os.path.join(APP, "customers", tr["schema"])))
         if ans.split(" ")[0] != tr["compile"]:
             return False, "compile answered %r, expected %s" % (ans, tr["compile"]), times
+        if tr["compile"] == "ok":
+            for line in ("free", "compile %s %s" % (tr["mode"], os.path.join(APP, "customers", tr["schema"])), "reset"):
+                ans, _ = req(line)
+                if ans.split(" ")[0] != "ok":
+                    return False, "%s answered %r before the steps" % (line.split()[0], ans), times
         nb = (size + 7) // 8
         for i, st in enumerate(tr["steps"]):
             if "advance" in st:
+                want = st.get("answer", "ok")
                 ans, _ = req("advance %d" % st["advance"])
-                if ans != "ok":
-                    return False, "step %d: advance %d answered %r" % (i, st["advance"], ans), times
+                if ans != want:
+                    return False, "step %d: advance %d answered %r, expected %s" % (i, st["advance"], ans, want), times
             elif "rollback" in st:
+                want = st.get("answer", "ok")
                 ans, _ = req("rollback %d" % st["rollback"])
+                if ans != want:
+                    return False, "step %d: rollback %d answered %r, expected %s" % (i, st["rollback"], ans, want), times
+            elif "reset" in st:
+                ans, _ = req("reset")
                 if ans != "ok":
-                    return False, "step %d: rollback %d answered %r" % (i, st["rollback"], ans), times
+                    return False, "step %d: reset answered %r" % (i, ans), times
             else:
                 ans, dt = req("mask")
                 times.append(dt)
@@ -107,17 +122,25 @@ def run(engine, path, cache):
                 ans, _ = req("accepting")
                 if (ans == "yes") != st["accepting"] or ans not in ("yes", "no"):
                     return False, "step %d: accepting answered %r" % (i, ans), times
-        return True, "", times
-    finally:
+        p.stdin.write("quit\n")
+        p.stdin.flush()
+        p.stdin.close()
         try:
-            p.stdin.write("quit\n")
-            p.stdin.flush()
-        except OSError:
-            pass
-        try:
-            p.wait(timeout=5)
+            status = p.wait(timeout=2)
         except subprocess.TimeoutExpired:
+            return False, "the engine did not exit after quit", times
+        rest = p.stdout.read()
+        if rest:
+            return False, "quit was answered: %r" % rest[:40], times
+        if status != 0:
+            return False, "quit ended with status %d" % status, times
+        return True, "", times
+    except (BrokenPipeError, OSError) as e:
+        return False, "the engine stopped: %s" % e, times
+    finally:
+        if p.poll() is None:
             p.kill()
+            p.wait()
 
 
 def main():

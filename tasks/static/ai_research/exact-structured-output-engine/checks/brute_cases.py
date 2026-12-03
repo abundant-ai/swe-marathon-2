@@ -237,4 +237,24 @@ CASES = [
         [],
     ),
     ("excl-zero", '{"type": "number", "exclusiveMinimum": 0}', NUMS, []),
+    (
+        "huge-max-items",
+        '{"type": "array", "maxItems": 1000000000}',
+        [F(1), "a"],
+        [],
+    ),
+    (
+        "huge-min-items-contains",
+        '{"type": "array", "minItems": 1000000000, "contains": {"const": 1},'
+        ' "maxContains": 2}',
+        [F(1), F(2)],
+        [],
+    ),
+    (
+        "long-gap-contains",
+        '{"type": "array", "items": {"enum": [1, 2]}, "maxItems": 40,'
+        ' "contains": {"const": 2}, "minContains": 2, "maxContains": 2}',
+        [F(1), F(2)],
+        [],
+    ),
 ]

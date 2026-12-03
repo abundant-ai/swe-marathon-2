@@ -3,11 +3,12 @@
 usage: python3 -I scripts/make_visible.py PUBLIC_VOCAB_DIR
        python3 -I scripts/make_visible.py --thin     (apply the id-list rule to the existing traces)
 
-Every customer schema gets two canonical traces (a whole valid response, split greedily into tokens) on a
-public vocabulary; ten more get a trace in a ws:k mode, ten a boundary trace, ten a rollback trace. A trace
-records every mask's SHA-256 and popcount; every fourth mask (the first included) also lists the allowed
-ids (or the refused ones) when there are at most 2,000 of them. The seed here is fixed and public;
-nothing of the graded sessions is used.
+Every customer schema gets two canonical traces (a whole valid response, split greedily into tokens, then a
+reset) on a public vocabulary; ten more get a canonical trace in a ws:k mode (every k), ten a trace of steps
+that prefer boundary-crossing tokens, ten a rollback trace (9 to 32 tokens, and one past the start), half of
+these last two in a ws:k mode; refused advances come in between. A trace records every mask's SHA-256 and
+popcount; every fourth mask (the first included) also lists the allowed ids (or the refused ones) when
+there are at most 2,000 of them. The seed and the policy here are fixed, public and the traces' own.
 """
 
 import json
@@ -81,6 +82,16 @@ def mask_entry(m, v):
     return e
 
 
+# The visible traces' own policy (not the one of the sessions the scoring machine replays): a whole
+# document; or a canonical start then steps that prefer tokens crossing a boundary; or a longer canonical
+# start, a rollback of 9 or more tokens and one past the start, then such steps. Refused advances and a
+# reset come in between.
+VIS_STEPS = 12
+VIS_BOUNDARY = 0.6
+VIS_REFUSE = 0.25
+VIS_PREFIX = (10, 40)
+
+
 def trace(eng, v, rec, kind, canon, r):
     import record
 
@@ -92,15 +103,33 @@ def trace(eng, v, rec, kind, canon, r):
         steps.append({"mask": mask_entry(mk, v), "accepting": eng.accepting()})
         return mk
 
+    def again():
+        last = [st for st in steps if "mask" in st][-1]
+        steps.append({"mask": dict(last["mask"]), "accepting": last["accepting"]})
+
+    def refuse(mk):
+        for _ in range(20):
+            x = r.randrange(v.size)
+            if not mk >> x & 1 and v.bytes_of[x] is not None:
+                assert not eng.advance(x)
+                steps.append({"advance": x, "answer": "no"})
+                again()
+                return
+
     mk = m()
     if kind == "canonical":
         for t in canon[:60]:
             assert eng.advance(t)
             steps.append({"advance": t})
             mk = m()
+        eng.reset()
+        steps.append({"reset": True})
+        steps.append(
+            {"mask": dict(steps[0]["mask"]), "accepting": steps[0]["accepting"]}
+        )
         return steps
     n = (
-        min(len(canon), r.randint(8, 20))
+        min(len(canon), r.randint(*VIS_PREFIX))
         if kind == "rollback"
         else r.randint(0, len(canon) // 2)
     )
@@ -109,19 +138,27 @@ def trace(eng, v, rec, kind, canon, r):
         steps.append({"advance": t})
         mk = m()
     if kind == "rollback" and n:
-        k = r.randint(1, min(8, n))
+        k = r.randint(9, min(32, n)) if n >= 9 else r.randint(1, n)
         assert eng.rollback(k)
         steps.append({"rollback": k})
         mk = m()
-    for _ in range(16):
+        have = n - k
+        if have < 32:
+            kk = r.randint(have + 1, 32)
+            assert not eng.rollback(kk)
+            steps.append({"rollback": kk, "answer": "no"})
+            again()
+    for _ in range(VIS_STEPS):
         ids = record.set_bits(mk, v.nbytes)
         pool = ids
-        if r.random() < 0.8:
+        if r.random() < VIS_BOUNDARY:
             b = record.set_bits(mk & rec.boundary, v.nbytes)
             if b:
                 pool = b
         if not pool:
             break
+        if r.random() < VIS_REFUSE:
+            refuse(mk)
         t = r.choice(pool)
         if t == v.eos:
             break
@@ -191,7 +228,13 @@ def main():
         if kind == "ws":
             plan.append(("canonical", f"ws:{1 + i % 4}", names[(i + 2) % 3]))
         elif kind:
-            plan.append((kind, "compact", names[(i + 2) % 3]))
+            plan.append(
+                (
+                    kind,
+                    f"ws:{1 + (i // 3) % 4}" if i % 2 else "compact",
+                    names[(i + 2) % 3],
+                )
+            )
         for j, (k, mode, vn) in enumerate(plan, 1):
             v = vocabs[vn]
             eng = ref.Engine(v, text, mode)
@@ -213,7 +256,6 @@ def main():
                         "vocab": vn,
                         "mode": mode,
                         "compile": "ok",
-                        "kind": k,
                         "steps": steps,
                     },
                     f,
