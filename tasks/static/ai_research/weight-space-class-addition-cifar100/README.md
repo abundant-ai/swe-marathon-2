@@ -151,3 +151,34 @@ base learner ended at 0.705 and Shrink and Perturb at 0.749. `reference.json` st
 
 Reward is now 0 at the base learner's 100-class accuracy (0.7054) and 1 at from-scratch (0.7521).
 Uploaded as a new task version and started one trial each of GPT-6.2 Sol, Gemini 4 Neon and DeepSeek.
+
+### 2026-12-03 (reference learner compared with the paper's ResNet code)
+
+Compared `solution/learner.py` with `lop/algos/res_gnt.py`, `lop/nets/torchvision_modified_resnet.py`
+and `lop/incremental_cifar/incremental_cifar_experiment.py` of https://github.com/shibhansh/loss-of-plasticity.
+Same: replacement rate 1e-5, maturity 1,000, contribution utility, fan-in Kaiming-normal fresh weights,
+batch norm reset to identity, zero outgoing weights. Different:
+
+- **Which units.** The release treats the 17 convolutions and the linear layer as one chain and
+  replaces units in all 17: the stem, both convolutions of every block, and the pooled features
+  (3,904 units). Ours covers 9 groups: the inner convolution of each block and the pooled features
+  (2,432 units). For a block's output channels the release zeroes only the next convolution's input
+  weights; the same channels also feed the skip connection and the 1x1 downsample convolutions,
+  which it leaves untouched. We left those channels out for that reason.
+- **How many.** The release adds rate x (all units of the layer) per step, about 41,000
+  replacements over a run; ours adds rate x (mature units), 25,253 measured.
+- **Utility.** The release's activation statistic is never decayed (`mean_feature_mag += (1 - decay) * |h|`),
+  is not cleared when a unit is replaced, has no bias correction, and uses the mean outgoing weight
+  magnitude at the moment of replacement. Ours is a decayed, bias-corrected running average of
+  activation x summed outgoing magnitude, cleared on replacement.
+- **Momentum.** Ours zeroes the momentum of replaced weights; the release does not touch the optimiser.
+- **Convolution biases.** The release's ResNet has biases on every convolution and zeroes them on
+  replacement.
+
+Protocol differences found on the way, which affect every learner and not only this one: the
+release does not re-initialise the output units of arriving classes for the base system or continual
+backpropagation (`reset_head` is false; head resetting is a separate ablation), and its rotation is
+0 to 15 degrees in one direction. Our protocol re-initialises arriving output units and rotates by
+up to 15 degrees either way. Not changed: solver trials are running against the current protocol.
+
+Whether these differences explain why our run ended 1.2 points below from-scratch has not been tested.
