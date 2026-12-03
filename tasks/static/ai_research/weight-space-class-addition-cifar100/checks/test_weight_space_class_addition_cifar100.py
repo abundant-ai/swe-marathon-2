@@ -51,7 +51,7 @@ def test_instruction_states_the_protocol_constants() -> None:
     assert (protocol.INCREMENTS, protocol.VALIDATION_PER_CLASS, protocol.CALIBRATION_PER_CLASS) == (10, 50, 10)
     assert "**Increments:** ten" in text and "450\n  training images each (2,250 images)" in text
     assert "500 images of the start classes, 10 per class" in text
-    assert protocol.SECONDS_PER_INCREMENT == 120 and "120 seconds per increment on 8 CPU cores" in text
+    assert protocol.SECONDS_PER_INCREMENT == 40 and "40 seconds per increment on 8 CPU cores" in text
     assert protocol.STATE_BYTES == 16_777_216 and "16,777,216 bytes" in text
     assert verify.MAX_EDITOR_BYTES == 200_000 and "200,000 bytes" in text
     assert ref["status"] == "ready"

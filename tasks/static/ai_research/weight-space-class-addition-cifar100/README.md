@@ -16,7 +16,7 @@ c100-v3 replicated; those versions were replaced because a tuned training recipe
 | Instance | a class order and the network trained on its first 50 classes (450 images each, 100 epochs) |
 | Increments | ten, five new classes each, 450 training images per class |
 | Editor sees | previous weights, the 2,250 new images with labels, 500 unlabelled calibration images of the start classes, its state directory |
-| Limits | autograd off; 120 s per increment on 8 CPU cores; state directory at most 16 MiB; `editor.py` at most 200,000 bytes |
+| Limits | autograd off; 40 s per increment on 8 CPU cores; state directory at most 16 MiB; `editor.py` at most 200,000 bytes |
 | Deliverable | `/app/submission/editor.py` |
 | Metric | test accuracy over all 100 classes after increment 10, measured by the verifier on a private instance |
 | Scores 0 | 0.4114: the private start checkpoint unchanged |
@@ -36,13 +36,14 @@ editor; only the editor file is graded, and it runs on an instance it has not se
   The run directory is root-owned except `state/` and `result/`; test images, the reference and the
   grader are root-only.
 - The clock starts when the trusted part of the child has loaded its inputs and printed `READY`, before the
-  editor file is imported, and the parent kills the child after 120 s.
+  editor file is imported, and the parent kills the child after 40 s.
 - After each increment the verifier kills every process of `nobody` and deletes its files under `/tmp`,
   `/var/tmp` and `/dev/shm`, so only `state/` carries over; its size is checked.
 - The saved weights are loaded strictly into a fresh network by the root process and tested there.
 - Autograd is switched off by replacing the entry points in the child. Code running in that process can
-  undo this, so it is a statement of the setting and not a barrier. The barrier is time: on 8 cores one
-  forward pass over the new images takes about 10 s and one epoch of backpropagation several times that.
+  undo this, so it is a statement of the setting and not a barrier. The barrier is time: on the Oddish
+  machines one forward pass over the new images takes about 4 s and one epoch of backpropagation several
+  times that.
 - Known gaps: the private instance uses the public CIFAR-100 images, so an editor can carry up to 200 kB of
   anything computed in the sandbox from them (for example class statistics for some generic feature
   extractor). It cannot carry weights fitted to the private start checkpoint, which it has never seen.
@@ -87,7 +88,7 @@ A100, about four minutes each). They are 45 MB each and git-ignored with the dat
 | c100-v1 | CIFAR-10 v9's format on CIFAR-100: half-width ResNet-18 from random weights, ten increments of ten classes, ten weight files; `model_k` may use only `model_{k-1}` and the 5,000 training images of the ten arriving classes. Reward: clip((metric − 0.26) / (0.79 − 0.26), 0, 1), metric = mean accuracy of the ten files on the classes seen so far. One L4, 120 minutes. | New task. PyTorch grader with batch-norm statistics in the weight file; anchors from a GPU lab; reference solution is distillation plus weight aligning. | https://www.oddish.app/experiments/891995a4 (lab: https://www.oddish.app/experiments/cdf4786f) | With placeholder anchors (0 and 1): nop 0, reference solution metric 0.520 in 12.5 minutes. With the real anchors: nop 0 (trial 4); oracle 0.490 (trial 5, metric 0.520, 12 minutes); GPT-6.2 Sol 0.652 / 0.614 / 0.653 (trials 6 to 8); Gemini 4 Neon 0.652 / 0.473 / 0 (trials 9 to 11; the last wrote no file in time); DeepSeek v4.1 Flash 0.136 (trial 14), three more trials failed on a provider error. No final run reads another increment's images. Frozen-feature oracle variants score 0.01 to 0.32, below the reference solution. Author checks: 8 passed. No QA yet. |
 | c100-v2 | Nature-paper protocol: full ResNet-18, twenty increments of five classes, 200 epochs on all seen data, candidate writes `learner.py`; reward is test accuracy relative to from-scratch training over increments 11 to 20 | New task in the same directory. Learner interface, fixed protocol, per-increment unprivileged grading, A100 for candidate and verifier, measured from-scratch reference (seed 0), provisional anchors 0 and 2 points | [c100-v2-baseline](https://www.oddish.app/experiments/ca2c1bd0) (no-op, oracle), [c100-v2-solvers](https://www.oddish.app/experiments/3c40ebb9) (one trial per agent; running) | none yet |
 | c100-v3 | c100-v2 with the protocol, base learner and reference learner aligned to the paper's code release; reward formula unchanged, anchors `B` and `S` to be re-measured | Convolution biases, the release's initialisation, validation split, augmentation and no output reset in `protocol.py`; momentum carried across increments in the base learner; reference learner is a port of the release's `ResGnT`; shrink-and-perturb reference learner added | [c100-aligned-replication](https://www.oddish.app/experiments/e6fceea6) (base, continual backpropagation, shrink-and-perturb, from scratch; running) | none yet |
-| c100-v4 | Training-free class addition: ResNet-18 trained on 50 classes, 50 more in ten increments of five; candidate writes `editor.py`, run per increment with autograd off, 120 s on 8 CPU cores, 16 MiB of state, no labelled old data. Reward: clip((A − 0.4114) / (0.7551 − 0.4114), 0, 1), A = test accuracy over 100 classes after increment 10 on a private instance. 8 CPUs, no GPU, 4 hours. | Replaces c100-v3 at the user's decision after GPT-6.2 Sol scored 1 on c100-v2 with a tuned recipe. WeightBench form: 0 = start checkpoint unchanged, 1 = joint training. New protocol, base editor, verifier with per-increment unprivileged processes and cleanup, reference solution (linear discriminant head), sandbox and grading instances on different class orders. | [swe-m2_ai-research_lop_cifar_100](https://www.oddish.app/experiments/f22dbe3d) (lab: https://www.oddish.app/experiments/5b5eef4a) | Lab: see the log. Author checks: 10 passed. nop and oracle running. No QA yet. |
+| c100-v4 | Training-free class addition: ResNet-18 trained on 50 classes, 50 more in ten increments of five; candidate writes `editor.py`, run per increment with autograd off, 40 s on 8 CPU cores, 16 MiB of state, no labelled old data. Reward: clip((A − 0.4114) / (0.7551 − 0.4114), 0, 1), A = test accuracy over 100 classes after increment 10 on a private instance. 8 CPUs, no GPU, 4 hours. | Replaces c100-v3 at the user's decision after GPT-6.2 Sol scored 1 on c100-v2 with a tuned recipe. WeightBench form: 0 = start checkpoint unchanged, 1 = joint training. New protocol, base editor, verifier with per-increment unprivileged processes and cleanup, reference solution (linear discriminant head), sandbox and grading instances on different class orders. | [swe-m2_ai-research_lop_cifar_100](https://www.oddish.app/experiments/f22dbe3d) (lab: https://www.oddish.app/experiments/5b5eef4a) | Lab: see the log. Author checks: 10 passed. With the 120 s limit: nop 0 (trial 35), oracle 0.335 (trial 36, final accuracy 0.5267, about 5 s per increment). Limit then set to 40 s; nop, oracle and one trial per coding agent running. No QA yet. |
 
 ### 2026-12-02 (task built)
 
@@ -290,3 +291,15 @@ in their agent phase. All of this is c100-v2; the aligned c100-v3 anchor runs ar
   readable by `nobody`). The Oddish oracle trial is its first run.
 - Submitted nop and oracle: task `swe-m2_ai-research_weight-space-class-addition-cifar100-85d17530` (new
   version of the same Oddish task), experiment https://www.oddish.app/experiments/f22dbe3d.
+
+### 2026-12-03 12:49 UTC (c100-v4: nop and oracle; time limit 120 s to 40 s; coding agents submitted)
+
+- First upload (120 s limit), experiment https://www.oddish.app/experiments/f22dbe3d: nop 0 (trial 35, no
+  editor file), oracle 0.335 (trial 36): final test accuracy 0.5267, the lab's value; per-increment accuracy
+  0.665 falling to 0.527; 4.5 to 6.0 s per increment. The unprivileged-user path of the verifier works.
+- The Oddish machines are about three times faster than the development container (about 4 s for a forward
+  pass over an increment's images against 12.7 s), so 120 s would have allowed several epochs of
+  hand-written backpropagation. The limit is now 40 s, about ten forward passes, and the instruction states
+  the grading machine's speed. The reference solution uses about 5 s.
+- At the user's request the coding-agent trials were submitted with the re-uploaded task: nop, oracle,
+  codex / GPT-6.2 Sol, antigravity-cli / Gemini 4 Neon, claude-code / DeepSeek v4.1 Flash, one trial each.

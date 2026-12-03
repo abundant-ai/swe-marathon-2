@@ -48,9 +48,9 @@ survives; write what you want to carry over to `state_dir` and read it back.
 
 - **No automatic differentiation.** Gradient recording is off, and `backward`,
   `torch.autograd.grad` and the `torch.optim` optimisers raise an error.
-- **Time:** 120 seconds per increment on 8 CPU cores, with no GPU. The clock starts when the
-  inputs are loaded and stops when the process exits. One forward pass over the 2,250 new
-  images takes roughly 10 seconds.
+- **Time:** 40 seconds per increment on 8 CPU cores, with no GPU. The clock starts when the
+  inputs are loaded and stops when the process exits. On the grading machine one forward
+  pass over the 2,250 new images takes roughly 4 seconds; machines differ, so leave a margin.
 - **State:** `state_dir` may hold at most 16 MiB (16,777,216 bytes) after an increment.
   Nothing else that an increment leaves behind reaches the next one.
 - **Weights only:** the saved state dict is loaded into a fresh copy of the network, so
