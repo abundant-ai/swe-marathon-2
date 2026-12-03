@@ -55,7 +55,7 @@ fi
 if [ "$variant" = stub ]; then
   printf '#!/bin/sh\necho " CalculiX GraphiX 2.24"\nexec sleep 100000\n' > /app/rebuild/bin/cgx
 fi
-chmod -R a+rX /app/rebuild
+chown -R root:root /app/rebuild && chmod -R a+rX /app/rebuild
 bash /tests/cua/cua_stage.sh > /logs/verifier/cua_stage.log 2>&1
 echo "cua_stage exit $?" >> /logs/verifier/cua_stage.log
 cp /tmp/xephyr.log /tmp/xvfb-desktop.log /logs/verifier/ 2>/dev/null || true
