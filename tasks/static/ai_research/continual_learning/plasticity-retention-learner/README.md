@@ -491,3 +491,19 @@ GPU run. The recomputation adds restarts to the scoring time; its cost on the
 long streams is not measured. File permissions, `sudo`, the loader, and the
 pipe are still untested in a built image. No check exists for a learner that
 branches on input shape.
+
+### 2026-12-03 (ninth entry)
+
+Author decisions: the prompt is approved. Debugging trials use a 30-minute
+agent limit (run setting; `task.toml` keeps 12 hours). The reference
+measurement is to run through Oddish.
+
+Executed: checked access from the authoring session. The Oddish service
+answers at the host this session's environment authenticates. The Oddish CLI
+is not installed: it installs from the private `abundant-ai/oddish`
+repository, which this session cannot read.
+
+Not done: no package was uploaded and no trial or reference run was started.
+The reference measurement has no Oddish form yet; it is a script
+(`scripts/compute_references.py`), not a task bundle. No packaging script
+exists.
