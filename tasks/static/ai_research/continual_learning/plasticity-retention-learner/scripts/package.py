@@ -17,6 +17,7 @@ the Git-ignored experiment/bundle/.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import shutil
 from pathlib import Path
@@ -205,10 +206,42 @@ def assemble(target: Path, debug_minutes: int | None) -> None:
     (target / "task.toml").write_text(config)
 
 
+def keep_measured_streams(target: Path) -> list[str]:
+    """Reduce a bundle's private panel to the streams that have references.
+
+    For debugging runs made before every stream is measured. Datasets that
+    no remaining stream uses are removed from the bundle.
+
+    Args:
+        target: An assembled bundle.
+
+    Returns:
+        Names of the streams kept.
+
+    Raises:
+        ValueError: No stream has references.
+    """
+    path = target / "tests" / "private" / "panel.json"
+    kept = [e for e in json.loads(path.read_text())["streams"] if e.get("reference")]
+    if not kept:
+        raise ValueError("No private stream has references yet")
+    path.write_text(json.dumps({"streams": kept}, indent=2))
+    used = {entry["config"]["dataset"] for entry in kept}
+    for archive in (target / "tests" / "private" / "datasets").glob("*.npz"):
+        if archive.stem not in used:
+            archive.unlink()
+    return [entry["config"]["name"] for entry in kept]
+
+
 def main() -> int:
     """Parse the options and write the bundle."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--debug-minutes", type=int, default=None)
+    parser.add_argument(
+        "--measured-only",
+        action="store_true",
+        help="Keep only the private streams that already have references.",
+    )
     parser.add_argument(
         "--references",
         type=int,
@@ -262,6 +295,8 @@ def main() -> int:
     kind = "full" if args.debug_minutes is None else f"debug-{args.debug_minutes}m"
     target = ROOT / "experiment" / "bundle" / kind / NAME
     assemble(target, args.debug_minutes)
+    if args.measured_only:
+        print("Private streams kept:", ", ".join(keep_measured_streams(target)))
     print(target)
     return 0
 

@@ -934,3 +934,28 @@ step size 1e-3. One Adam pass took 9 and 36 seconds of `observe` time. The
 example stream has only three counted tasks, so its plasticity numbers are
 noisy. The other nine reference trials had not finished; several waited in
 the queue behind the reproduction trials.
+
+### 2026-12-03 (twenty-fifth entry)
+
+Author decision: coding-agent debugging trials may be submitted now.
+
+Executed:
+
+- `scripts/collect_references.py` merges the per-stream results downloaded
+  from Oddish into `experiment/references/`. Two streams are measured so far.
+- `scripts/package.py --measured-only` reduces a bundle's hidden panel to the
+  streams that have anchors, since the evaluation refuses to score a panel
+  with an unmeasured stream.
+- Built the 30-minute bundle with `--debug-minutes 30 --measured-only`. Its
+  hidden panel is `cifar100-five-plus-one` alone; its example references hold
+  `cifar10-incremental` alone. Preflight passed.
+- Submitted two trials of `codex` with `openai/gpt-6.2-sol` as task
+  `swe-m2_ai-research_plasticity-retention-learner-a1115958` in collection
+  `plasticity-retention-learner`.
+
+What these trials can show: whether the images build, whether the agent can
+run the example streams and write a learner in the workspace, whether the
+unprivileged worker and the root-only hidden files behave as designed on the
+built image, and how long scoring one stream takes with restarts on a GPU.
+What they cannot show: a meaningful score, because the panel has one stream,
+one seed of anchors, and uncalibrated time allowances.
