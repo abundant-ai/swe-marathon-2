@@ -34,7 +34,7 @@ EXECUTABLE = {
 NEEDED = (
     "tests/private/cases.json",
     "tests/private/truth.json",
-    "tests/private/canary.txt",
+    "tests/private/marker.txt",
     "solution/switchyard/switchyard.py",
     "solution/switchyard/start.sh",
 )

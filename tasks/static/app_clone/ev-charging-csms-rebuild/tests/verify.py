@@ -96,8 +96,8 @@ def stage(entries):
     return dst
 
 
-def canary_hits(app):
-    path = os.path.join(PRIVATE, "canary.txt")
+def marker_hits(app):
+    path = os.path.join(PRIVATE, "marker.txt")
     with open(path, encoding="utf-8") as h:
         tokens = [x.strip().encode() for x in h if x.strip()]
     hits = []
@@ -292,7 +292,7 @@ def main():
         )
         return 0
     app = stage(entries)
-    hits = canary_hits(app)
+    hits = marker_hits(app)
     per = grade(app, cases, truth)
     r, shares, units, rows = aggregate(cases, truth, per)
     metrics = {

@@ -48,7 +48,7 @@ ENV LANG=C.UTF-8 LC_ALL=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 \
     PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 COPY test.sh verify.py /tests/
 COPY verifier/ /tests/verifier/
-COPY private/cases.json private/truth.json private/canary.txt /tests/private/
+COPY private/cases.json private/truth.json private/marker.txt /tests/private/
 RUN for k in 0 1 2 3; do useradd --system --no-create-home --shell /usr/sbin/nologin "swy$k"; done \
     && mkdir -p /app /var/lib/swy /logs/verifier /work \
     && chown -R root:root /tests && chmod -R go-rwx /tests && chmod 0700 /tests/test.sh \

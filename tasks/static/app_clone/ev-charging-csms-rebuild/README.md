@@ -19,9 +19,10 @@ crashes, offline replays and slow stations.
 | `environment/lab/` | `labrun.py`, `labcore.py` (the lab player) and `recordings/` (13 scripts with transcripts) | yes |
 | `environment/collect/` | Root hooks: `swy-reserve` (set-up) and `swy-sweep` (collect step, manifest) | yes |
 | `tests/` | `Dockerfile`, `test.sh`, `verify.py`, `verifier/` (player, canonical forms, scoring) | yes |
-| `tests/private/` | `cases.json`, `truth.json`, `canary.txt` (git-ignored; staged by `scripts/stage_private.py`) | yes |
+| `tests/private/` | `cases.json`, `truth.json`, `marker.txt` (git-ignored; staged by `scripts/stage_private.py`) | yes |
 | `solution/` | `solve.sh`; `switchyard/` is the reference service (git-ignored; staged) | yes |
 | `checks/test_fixtures.py` | Dry runs of the checking logic on hand-built fixtures | no |
+| `experiment/` (git-ignored) | Local dry-run wrapper, planted-broken copies, run logs | no |
 | `scripts/` | `stage_private.py`, `package.py` | no |
 
 The private folder (`ev-charging-csms-rebuild-task-private/`, outside every repository) holds the reference
@@ -36,7 +37,7 @@ the case set with its expected forms.
 | Novelty | No OCPP, OCPI or charge-point task in SWE-Marathon v1, our tasks, teammates' tasks or RSI-bench (grep 2026-12-03). The closest internal tasks are server rebuilds (back office) with an open reference; here the reference is private and there is none to query. | Design `DESIGN.md` §11 | Recall of OCPP plumbing from SteVe and CitrineOS | Opus trajectories: protocol plumbing is expected to be free, the decisions not |
 | Verifiability | Every graded field is a canonical form of what crossed the wire or what the API returned, compared exactly; money is exact (fractions, one rounding point). | `checks/test_fixtures.py` (38 checks); two-pass determinism of every program on the reference; independent money, message and tariff checks agree with the reference on every case | Platform scheduling jitter under gVisor | Oddish oracle x2 (must be 1.0) |
 | Realism | A regional operator replacing a rented CSMS; OCPP 1.6J and 2.0.1 fleets, OCPI 2.2.1 tariffs, the AFIR price-transparency push, firmware that sends malformed frames. | Incidents in the brief follow merged CitrineOS and SteVe fixes (#876, #868, #1096, #1112, #1172, #1173, CVE-2026-28230) | — | QA lenses 01-03 |
-| Difficulty | Rule 1 of the trajectory report: 52 of 100 points sit on exact decisions of one coupled core (tariff engine, near-miss messages, tariff validation). The rest needs exactly-once state under SIGKILL and contention. | Reference ~1,250 lines; generator 1,400 | Whether Opus's own lab harness converges on the tariff engine | Opus x3 on Oddish after the QA verdict |
+| Difficulty | Rule 1 of the trajectory report: 52 of 100 points sit on exact decisions of one coupled core (tariff engine, near-miss messages, tariff validation). The rest needs exactly-once state under SIGKILL and contention. | Reference about 1,340 non-blank lines; one plausible money mistake leaves T1 at 0.11-0.52 (table below) | Whether Opus's own lab harness converges on the tariff engine; the rule book states the engine in full | Opus x3 on Oddish after the QA verdict |
 | Initial feasibility | The reference exists and passes its own set (two passes, independent checks). | `gen/make_cases.py` record | — | Oddish oracle x2 |
 
 ## Reward
@@ -63,7 +64,7 @@ the case set with its expected forms.
 
 ## Verification coverage
 
-- **Hidden cases.** ~190 programs drawn from a private seed by `gen/programs.py`; each is re-drawn from its next
+- **Hidden cases.** 190 programs (158 cases) drawn from a private seed by `gen/programs.py`; each is re-drawn from its next
   sub-seed until it passes: every station call answered, two passes with fresh data identical, the independent
   money check equal on every CDR (totals, the five parts and the periods), at least one T1 CDR changed when
   restrictions are ignored, no amount within 1e-12 of a half cent unless exactly on it, every T2 answer equal to
@@ -71,8 +72,8 @@ the case set with its expected forms.
 - **Visible distribution.** The 13 recordings have one connector, stay online, use one flat ENERGY-only element,
   never cross midnight or DST, and contain no near-miss frame, tariff upload problem, fault or concurrency. The
   hidden T1 tariffs have 2-6 elements with time, date, weekday, kWh, power, current and duration restrictions,
-  step sizes, per-component VAT and minimum or maximum prices; N1 has 23 near-miss kinds; T2 has 30 mutation kinds
-  and 10 valid edge forms.
+  step sizes, per-component VAT and minimum or maximum prices; N1 has 24 near-miss kinds plus near-miss answers to
+  Switchyard's own calls; T2 has 31 mutation kinds (some uploads carry two problems) and 10 valid edge forms.
 - **Stated restrictions all checked.** 15 s readiness (every program); read-only folder and ordinary user (every
   program runs as a lane user on a root-owned copy); storage under `SWITCHYARD_DATA` (F1 restarts); plain files
   only (the collect step).
@@ -134,12 +135,39 @@ Highest unresolved severity: 🟡 MEDIUM (#4, transfer), pending the platform or
   cap, canonical forms per step, unit rules per family; collect step with manifest; no `pkill`/`pgrep` (reads
   `/proc`), so no apt packages in either image.
 - Validation so far: see the table below. No Docker build, no Oddish run and no model run has happened.
+- Coverage sweep against the rule book before the final draw: generator features added for clauses that had no
+  graded case (a reservation-restricted element, `max_current`, a 2.0.1 remote start with the token's type, an
+  operator command posted before the boot is accepted, a valid 2.0.1 MeterValues, LogStatusNotification). The
+  `conflict_first` copy then showed R11.2's "own checks before conflicts" was untested, so T2 was redrawn with a
+  `field_after_conflict` mutation (the other 134 cases unchanged).
+- Rule text and reference aligned: R5.2 cuts at every reading time, including a session with a single reading
+  inside it (the reference and the money check had cut only at interval ends; no recorded case differed).
 
 | Check | Result |
 | --- | --- |
 | `checks/test_fixtures.py` | 38 checks pass |
 | Visible pack re-recorded on the reference | 13 recordings, two passes equal, money check equal |
-| Case set drawn and recorded | see the next entry |
+| Case set drawn and recorded | 158 cases, 190 programs (7,752 steps, median 37, max 117); most cases on their first draw, the rest redrawn once (T1 draws whose restrictions changed no total); every program two passes equal, every CDR equal to the independent money check (totals, parts, periods), every T2 answer to the independent tariff check, every N1 answer to the independent message check |
+| Units (fixed denominators) | A0 115 answers, A1 12, A2 12, H2 14, H3 14, T1 90 (58 CDRs + 32 traces), T2 385, N1 310, F1 8, F2 8 |
+| Reference through `tests/verify.py` on this machine (collect step, manifest, read-only copy, one process per program, 3 lanes, no lane users) | R = 1.000000, every family 1.0 (wall 1,777 s, with memory pauses); after the T2 redraw, T2 alone again 1.0 |
+| Empty service (`start.sh` exits 1) | R = 0.000000 |
+| A delivered folder holding the private marker | R = 0 (0.04 before the marker rule), the file named in `metrics.json` |
+| Bundle (`scripts/package.py`) | 258 files, 3.0 MB, content hash `b8196d5da82d`, the same when packaged twice |
+
+Planted-broken copies of the reference, each one plausible mistake, graded on their target families
+(`experiment/make_mutants.py`; the share of the family's units that still pass):
+
+| Copy | Mistake | Family share |
+| --- | --- | --- |
+| `round_each` | each amount rounded to cents as it is added (R5.9) | T1 0.111 |
+| `no_step` | step sizes ignored (R5.7) | T1 0.189 |
+| `energy_at_start` | an interval's energy priced in the period before the one where it ends (R5.6) | T1 0.200 |
+| `utc_clock` | restrictions read in UTC, not the site's local time (R5.3) | T1 0.522 |
+| `token_case` | tokens matched with case (R3.5) | H2 0.071, T1 0.822 |
+| `lib_codes` | the `ocpp` package's own error mapping (R10.3) | N1 0.752 |
+| `admission_first` | SecurityError before the payload checks (R10.4) | N1 0.958 |
+| `conflict_first` | a restriction conflict reported before a later value's own problem (R11.2) | T2 0.958 (1.0 before the T2 redraw added `field_after_conflict`) |
+| `no_durability` | nothing read back after a restart (R7) | F1 0.000 |
 
 ### Remaining
 
