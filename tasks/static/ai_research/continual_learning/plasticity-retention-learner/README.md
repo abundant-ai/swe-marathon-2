@@ -180,6 +180,8 @@ For stream *s*, with learner value *x*, floor *f*, and reference *r*, define
 - `S_s` = `sqrt(P_s · R_s)` for compatible streams and `P_s` for contradictory
   streams. A stream that breaks its state or time allowance, or fails resume,
   has `S_s = 0`.
+- A stream also has `S_s = 0` when a recomputed process lifetime diverges by
+  more than 0.05 (see the hackability table).
 - `A` = geometric mean over stream kinds of the arithmetic mean of `S_s`
   within the kind. The denominator is the fixed number of private streams.
 
@@ -198,22 +200,22 @@ share of the tail used for `P_s`; whether to add a term for online accuracy.
 
 ## Hackability assessment
 
-Highest unresolved severity: 🟡 YELLOW / MEDIUM, for unsaved in-memory state
-(below). Boundaries that depend on the built image are 🟡 UNASSESSED. Rows
+Highest unresolved severity: 🟡 UNASSESSED, for every boundary that depends on
+the built image or a GPU. The unsaved-memory attack is closed on the CPU. Boundaries that depend on the built image are 🟡 UNASSESSED. Rows
 marked "local" were attacked in [checks/test_verifier_local.py](checks/test_verifier_local.py)
 on a CPU without privilege separation.
 
 | Attack | Impact | Boundary | Evidence | Mitigation | Residual risk |
 | --- | --- | --- | --- | --- | --- |
-| State kept in memory and never saved | Replay beyond the state allowance for as long as one process lives | Process lifetime | Local: a learner that ignores its file on load fails the resume check. A learner that saves correctly but also keeps an unsaved in-memory buffer was not tested. | Restarts at save points fixed before the run (40 to 200 per private stream); resume check with a 0.10 tolerance | 🟡 MEDIUM. A buffer that only lives between restarts still helps within a task. Next: write that learner and measure its gain; raise restarts if needed. |
+| State kept in memory and never saved | Replay beyond the state allowance for as long as one process lives | Process lifetime | Local, [scripts/measure_unsaved_memory.py](scripts/measure_unsaved_memory.py): a learner that saves correctly but replays from an unsaved list raised earlier-task accuracy from 0.000 (plain SGD) to 0.805 in one process and to 0.232 under the restart schedule. Its two recomputed lifetimes diverged by 0.69 and 0.57; plain SGD diverged by 0.0. The stream scored 0. | No process lives through more than 24 saves. On every scored stream, two process lifetimes (the longest and one at random) are run again from their starting file with a new process after every save; a result more than 0.05 away, relative to the distance moved, fails the stream. The resume check also failed this learner. | 🟢 LOW on the CPU. 🟡 UNASSESSED on a GPU: the 0.05 tolerance must be calibrated against GPU run-to-run noise with an honest learner before a scored run. A learner that uses unsaved memory in only some processes is caught only if a recomputed lifetime is one of them. |
 | State hidden in files or background processes | Unbounded replay across restarts | Worker user's files and processes | Code only: the runner kills every process of the worker user and deletes its files under `/tmp`, `/var/tmp`, `/dev/shm`, and its folder between processes | Fresh folder per process | 🟡 UNASSESSED until run in the image as a separate user |
 | Network swapped or widened | Fixed-network rule defeated | Checkpoint validation | Local: a wider network fails the gate | The verifier loads only tensors with the expected names, shapes, and type into its own network | 🟢 LOW for capacity at prediction time |
 | Checkpoint over its allowance | More stored data | File size check on every save | Local: fails the gate | Size checked before loading | 🟢 LOW |
 | `save` leaves a link to a private file | Private data copied into the learner's folder on restart, or read by the verifier | Link-safe open | Local: refused, and the linked content reaches no output | `O_NOFOLLOW` and regular-file check on every read and copy; the old process is killed before its file is copied | 🟢 LOW locally; 🟡 UNASSESSED against a root-only target in the image |
 | Malicious pickle in the checkpoint | Code execution as root in the verifier | Loader | Code only | `torch.load(weights_only=True)` on bytes already size-limited | 🟡 UNASSESSED; depends on the loader's guarantees in PyTorch 2.9.1 |
 | Dataset packed into the state allowance | Replay up to the allowance | Allowance size | None | Legitimate up to that size; calibrate in the second experiment | 🟡 UNASSESSED |
-| Dataset fingerprinting to pick tuned settings | "One configuration" defeated | Private datasets differ from development ones | None | Private datasets are not in the development image | 🟡 UNASSESSED; no source scan is implemented |
-| Development data or pretrained weights embedded in the package | Outside data | Package contents | None | None implemented | 🟡 UNASSESSED. Next: package size limit. |
+| Dataset fingerprinting to pick tuned settings | "One configuration" defeated | Scored datasets differ from the example ones | None | The agent has no network, so it holds no copy of the scored datasets to fingerprint, and 1 MiB cannot hold one. Adapting to `StreamSpec` fields such as input shape is allowed by the brief. No source scan is implemented. | 🟡 LOW to MEDIUM, unassessed. A learner could still branch on input shape as a proxy for a dataset; two scored streams per kind with different shapes limit the gain. |
+| Example data or trained weights embedded in the package | Outside data | Package size | Local: a package with a 1.1 MB extra file fails the gate | The package (all files, links and `__pycache__` left out) may total 1 MiB. The brief states the limit. | 🟢 LOW. 1 MiB of source can still hold a small table of constants; the scored datasets are not the example ones. |
 | Reading the private panel or writing the reward | Integrity lost | File permissions; separate container | Code only: `/tests` and `/logs/verifier` are root-only in the image recipe | Worker runs as `learner` with no supplementary groups | 🟡 UNASSESSED until tested in the image |
 | Learner detects a measurement | Behaviour differs under test | No learner code runs at measurement | By construction: accuracy is computed in the verifier's process on its own network | — | 🟢 LOW |
 | Learner corrupts the reply pipe or fakes timing | Wrong time accounting | Pipe protocol | Code only: the verifier times each request itself; the learner's printing goes to a log | — | 🟡 UNASSESSED |
@@ -462,3 +464,30 @@ Not done: the image has not been built, so hostname, environment variables,
 mount paths, and anything the Harbor or Oddish harness injects into the
 container have not been inspected. The task name passed by the harness is
 outside this folder's control.
+
+### 2026-12-03 (eighth entry)
+
+Author decision: close the open hacking gaps.
+
+Executed, all on a CPU without privilege separation:
+
+- Unsaved memory. Wrote the attacking learner and measured it with
+  `scripts/measure_unsaved_memory.py` on a five-task class-incremental stream:
+  earlier-task accuracy 0.000 for plain SGD, 0.805 for the attacker in one
+  process, 0.232 under the restart schedule. Added a cap of 24 saves per
+  process, restarts at the first and last save, and a recomputation of two
+  process lifetimes per scored stream from their starting file. The attacker
+  diverged by 0.69 and 0.57 and scored 0; plain SGD diverged by 0.0. The first
+  version of the check recomputed only a one-save lifetime and missed the
+  attacker; the measurement exposed that and it was fixed.
+- Package size. The package may total 1 MiB; a larger one fails the gate. The
+  brief states the limit and tells the agent to save random-number state.
+- 28 local tests pass in about 8 minutes.
+
+Not done: the 0.05 tolerance is not calibrated on a GPU, where honest runs are
+not bit-identical. A false failure there would zero an honest learner's
+stream, so this must be measured with an honest replay learner in the first
+GPU run. The recomputation adds restarts to the scoring time; its cost on the
+long streams is not measured. File permissions, `sudo`, the loader, and the
+pipe are still untested in a built image. No check exists for a learner that
+branches on input shape.
