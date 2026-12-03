@@ -62,6 +62,9 @@ DROP_INODES = 1000
 DISK_CHECK = 0.25  # seconds between free-space checks during a session
 IPC_RMID = 0
 IPC_TABLES = (("shm", "shmid"), ("msg", "msqid"), ("sem", "semid"))
+IPC_UNREAD: set[str] = (
+    set()
+)  # tables whose layout this kernel does not show as expected
 
 
 class LaneFault(Exception):
@@ -165,7 +168,8 @@ def remove_ipc(uid: int) -> int:
                 head.index("cuid"),
             )
         except ValueError:
-            raise LaneFault(f"unreadable /proc/sysvipc/{table} header") from None
+            IPC_UNREAD.add(table)
+            continue
         for row in rows[1:]:
             cols = row.split()
             if len(cols) <= max(i_id, i_uid, i_cuid):

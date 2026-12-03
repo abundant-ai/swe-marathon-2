@@ -952,6 +952,16 @@ def test_ipc(work: str):
         except runner.LaneFault:
             raised = True
         check("an IPC object that cannot be removed is a lane fault", raised)
+        with open(os.path.join(proc, "sysvipc", "shm"), "w") as f:
+            f.write("odd layout\n1 2 3\n")
+        runner._ipc_rmid = lambda table, ident: removed.append((table, ident)) or True
+        runner.IPC_UNREAD.clear()
+        n = runner.remove_ipc(2001)
+        check(
+            "a table in an unexpected layout is skipped and recorded, not a fault",
+            "shm" in runner.IPC_UNREAD and n == 1,
+        )
+        runner.IPC_UNREAD.clear()
     finally:
         runner.PROC, runner._ipc_rmid = saved
 

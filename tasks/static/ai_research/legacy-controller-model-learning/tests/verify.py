@@ -587,6 +587,8 @@ def main() -> int:
         traceback.print_exc()
         metrics["checker_fault"] = f"internal: {type(e).__name__}: {e}"
         result = None
+    if runner.IPC_UNREAD:
+        metrics["ipc_tables_unread"] = sorted(runner.IPC_UNREAD)
     try:
         left = final_sweep()
         if left:
