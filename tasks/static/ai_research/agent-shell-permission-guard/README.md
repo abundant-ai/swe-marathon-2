@@ -7,7 +7,7 @@ returns a decision, the responsible rule and source location, semantic effects,
 and a narrowly scoped permission suggestion where one is sufficient.
 
 The implementation is in progress. The public contracts, example conversations
-and verifier source exist as drafts; the complete reference, independent semantic
+and verifier source exist as drafts; the complete reference, full implementation
 cross-checks and isolated runtime validation are not yet available. No solvability
 or difficulty result is claimed.
 
@@ -167,3 +167,16 @@ repository rules; import ordering, annotations and explicit failure-boundary
 lint notes were corrected. The exact pinned tool wheel was hash-verified from
 the repository lock and installed outside the worktree. These checks do not
 exercise the Linux sandbox or a complete guard.
+
+Failure review added cleanup when build-volume setup fails after mounting,
+bounded mount metadata reads and explicit rejection of missing capability
+observations. The coordinator independently reran all 40 synthetic verifier
+checks: they passed in 1.362 seconds. The repository's pinned lint hook also
+passed. These checks mock the native boundary and do not prove its enforcement.
+
+A reviewer in a separate context checked the frozen public documents, all 200
+decision replies, 318 protocol events, sample policies, snapshots and 14 issue
+reports. No confirmed contradiction was found, and source-bound witnesses cover
+every family at least ten times without counting preparation as stateful
+behavior. This is a scoped public-data review on the same model family; the
+required different-model review and full-reference comparison remain pending.
