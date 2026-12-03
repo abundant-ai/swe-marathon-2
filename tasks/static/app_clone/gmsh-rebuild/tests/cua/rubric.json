@@ -1,111 +1,174 @@
 {
  "task": "gmsh-rebuild/gui",
- "description": "Comparative GUI rubric for the Gmsh rebuild. The CUA starts the SUBMISSION's gmsh (through /cua/bin/run-submission) and the REFERENCE's gmsh (/cua/bin/run-reference, the real Gmsh 4.15.2, run by the verifier only), each from its own terminal, performs the same actions in both (menus, the module tree on the left, dialogs, keyboard shortcuts, mouse), and judges whether the submission behaves like the reference. Every PASS needs a screenshot of the submission taken after the action, and for comparisons a screenshot of the reference in the same state. Exact pixels, anti-aliasing and window decorations do not matter; the entries, labels and order of menus, trees and dialogs, the drawing of the model, the numbers shown, the messages and the files written do. Files in /cua/sub and /cua/ref are compared with /cua/bin/inspect (`diff`, `head`, `identify`, ...).",
+ "description": "Comparative GUI rubric for the Gmsh rebuild. The CUA starts the SUBMISSION's gmsh (through /cua/bin/run-submission) and the REFERENCE's gmsh (/cua/bin/run-reference, the real Gmsh 4.15.2, run by the verifier only), each from its own terminal, on models generated for this trial (a STEP bracket, a parametric heat sink, a cantilever with transient results, a script with an error), performs the same actions in both (menus, the module tree on the left, dialogs, keyboard shortcuts, mouse), and judges whether the submission behaves like the reference. Every PASS needs a screenshot of the submission taken after the action, and for comparisons a screenshot of the reference in the same state. Exact pixels, anti-aliasing and window decorations do not matter; the entries, labels and order of menus, trees and dialogs, the drawing of the model, the numbers shown, the messages and the files written do. Files in /cua/sub and /cua/ref are compared with /cua/bin/inspect (`diff`, `head`, `identify`, ...). Values given in a criterion (sizes, offsets, names, parameter values) were drawn for this trial; the same value is used in both programs.",
  "criteria": [
   {
    "id": "main_window",
-   "label": "Opens a model with the same main window",
-   "weight": 1.0,
-   "passing_definition": "PASS requires ALL: (1) a main window with a menu bar (File, Tools, Window, Help), the module tree on the left (Geometry, Mesh, Solver, Post-processing, collapsed or expanded as in the reference), the graphics area drawing the geometry of t1.geo (the same points and curves in the same place and orientation as the reference, with the same axes/small axes) and the status bar with its buttons and message line; (2) File, Tools and Window menus list the same entries in the same order with the same keyboard shortcuts as the reference's; (3) expanding Geometry and Mesh in the tree shows the same sub-entries as the reference. PARTIAL if the window and drawing match but one or two menu or tree entries are missing or differ. FAIL if no window opens, the model is not drawn, or the menus/tree differ more.",
-   "procedure": "start both on `t1.geo`; screenshot both; open File, Tools and Window in each (screenshot each open menu in both); expand Geometry and Mesh in each tree; screenshot both."
-  },
-  {
-   "id": "mesh_actions",
-   "label": "Meshes from the module tree with the same result",
-   "weight": 1.0,
-   "passing_definition": "PASS requires ALL: (1) Mesh > 1D, then 2D, then 3D in the tree of t5.geo draws a mesh in both, looking alike (same element density and pattern where visible); (2) Tools > Statistics shows the same numbers of nodes, points, lines, triangles and tetrahedra (or the same element counts listed) in both after 3D; (3) Mesh > Set order 2 updates the statistics the same way in both; (4) the status bar / message line reports the meshing steps (e.g. 'Done meshing 3D') in both. PARTIAL if a mesh appears and (1) holds but some statistics differ. FAIL if meshing does nothing or crashes.",
-   "procedure": "start both on `t5.geo`; in each tree: Mesh > 1D, Mesh > 2D, Mesh > 3D (screenshot both after 3D); Tools > Statistics in each (screenshot both); Mesh > Set order 2, refresh the statistics (screenshot both)."
-  },
-  {
-   "id": "visibility_stats",
-   "label": "Visibility window lists and hides the same entities",
+   "label": "Opens a CAD part with the same main window",
    "weight": 0.75,
-   "passing_definition": "PASS requires ALL: (1) Tools > Visibility opens a window listing the same model entities (type, tag, name) in both for t5.geo; (2) unchecking one surface and applying hides the same surface in both drawings; (3) re-checking it shows it again. PARTIAL if the window opens with the same list but hiding does not work the same. FAIL if the window does not open or the list differs.",
-   "procedure": "with t5.geo meshed in 2D in both: Tools > Visibility (screenshot both); uncheck the first surface in the list and Apply in each (screenshot both); re-check it and Apply."
+   "passing_definition": "PASS requires ALL: (1) opening bracket.step shows a main window with the menu bar (File, Tools, Window, Help), the module tree (Geometry, Mesh, Solver, Post-processing), the graphics area drawing the bracket (a plate with two bolt holes, an upright with one hole, the rounded inner corner) in the same place, orientation and colours as the reference, and the status bar with its buttons and message line; (2) File, Tools and Window list the same entries in the same order with the same shortcuts; (3) expanding Geometry and Mesh in the tree shows the same sub-entries. PARTIAL if the window and drawing match but one or two menu or tree entries differ. FAIL if no window opens, the part is not drawn, or more differs.",
+   "procedure": "start both on `bracket.step`; screenshot both; open File, Tools and Window in each (screenshot each open menu in both); expand Geometry and Mesh in each tree; screenshot both."
+  },
+  {
+   "id": "cad_import",
+   "label": "STEP import: the same topology, labels and geometry statistics",
+   "weight": 1.0,
+   "passing_definition": "PASS requires ALL, on bracket.step: (1) Tools > Statistics, Geometry part, shows the same numbers of points, curves, surfaces and volumes in both; (2) Tools > Visibility, Elementary entities, lists the same entities (type and tag, same first and last rows, same number of rows) in both; (3) Tools > Options > Geometry > Visibility: turning on surface labels (tags) puts the same tags on the same faces in both, and turning on curve labels does the same for curves. PARTIAL if (1) and (2) hold but the labels differ. FAIL if the import fails or the counts differ.",
+   "procedure": "start both on `bracket.step`; Tools > Statistics (screenshot both, Geometry part); Tools > Visibility (screenshot both lists, scrolled to the end too); Tools > Options > Geometry > Visibility: check surface labels (screenshot both), then curve labels (screenshot both), uncheck them again."
+  },
+  {
+   "id": "mesh_3d",
+   "label": "3D meshing of the part at a chosen size",
+   "weight": 1.0,
+   "passing_definition": "PASS requires ALL, on bracket.step with Tools > Options > Mesh > General > Element size factor = {P:size_factor} in both: (1) Mesh > 1D, 2D, 3D in the tree draws a mesh in both, alike (same density and pattern on the holes and the rounded corner); (2) Tools > Statistics then shows the same numbers of nodes, triangles and tetrahedra in both; (3) the message line / terminal reports the same meshing steps ('Done meshing 3D' ...); (4) Mesh > Set order 2 updates the statistics the same way in both; (5) File > Export of the order-2 mesh to `bracket_o2.msh` (MSH 4.1 ASCII) writes files `/cua/bin/inspect diff` shows identical (or differing only in numbers' last digits): the second-order nodes lie on the curved CAD surfaces (the holes, the rounded corner) at the same positions, which equal counts alone do not show. PARTIAL if a 3D mesh appears and looks alike but some numbers differ or the order-2 files differ. FAIL if meshing does nothing, crashes or gives a visibly different mesh.",
+   "procedure": "start both on `bracket.step`; Tools > Options > Mesh > General: Element size factor = {P:size_factor}, Enter; in each tree: Mesh > 1D, 2D, 3D once each (screenshot both after 3D); Tools > Statistics (screenshot both, Mesh part); Mesh > Set order 2, Update in the statistics window (screenshot both); File > Export in each, type bracket_o2.msh, OK, accept the options dialog; `/cua/bin/inspect cmp` then `diff ... | head` of the two bracket_o2.msh."
+  },
+  {
+   "id": "mesh_quality",
+   "label": "Element quality: statistics, quality plots and optimisation",
+   "weight": 1.0,
+   "passing_definition": "PASS requires ALL, on bracket.step meshed in 3D with Element size factor {P:size_factor}: (1) Tools > Statistics shows the same quality measures (SICN, gamma, SIGE: min, average, max, or as listed) in both; (2) its Plot button for one measure (the same in both) adds the same post-processing view (name, kind of plot, range on its scale) in both; (3) Mesh > Optimize 3D (Netgen) in the tree changes the element count and the quality numbers the same way in both. PARTIAL if (1) holds but the plot or the optimisation differ. FAIL if quality numbers are missing or differ.",
+   "procedure": "start both on `bracket.step`; Tools > Options > Mesh > General: Element size factor = {P:size_factor}, Enter; Mesh > 3D once in each; Tools > Statistics (screenshot both, quality part); in the statistics window press the first quality measure's Plot button (X-Y plot if offered) in each (screenshot both, with the new view); then Mesh > Optimize 3D (Netgen) once in each tree, Update in the statistics window (screenshot both)."
+  },
+  {
+   "id": "visibility_physical",
+   "label": "Physical groups and visibility on a parametric model",
+   "weight": 0.75,
+   "passing_definition": "PASS requires ALL, on heatsink.geo: (1) Tools > Visibility, Physical groups, lists the same groups (sink, contact, convection) with the same dimensions and tags in both; (2) after Mesh > 2D, with every group selected but 'convection' (click its row, then '-', Invert selection), Apply changes the drawing the same way in both (the same faces hidden or kept, compared with the same view rotation; Apply works recursively by default, so faces bounding the still-selected volume group may stay drawn, in both alike), and selecting all again ('*') and Apply gives the same drawing in both; the selection method matters only through the list shown in the screenshots; (3) Visibility's Mesh entities or Elementary entities list has the same entries in both. PARTIAL if the lists match but hiding differs. FAIL if the window does not open or the lists differ.",
+   "procedure": "start both on `heatsink.geo`; Mesh > 2D in each; Tools > Visibility, select the Physical groups list (screenshot both); to hide 'convection': click its row once (a plain click selects only that row), then the '-' button at the top left of the list (Invert selection: every row but 'convection' selected), Apply (screenshot both lists and drawings; say in the report, for each program, which faces disappeared and which stayed; rotate both the same way to see the contact face if needed); then the '*' button at the top left (select all), Apply (screenshot both); show the Elementary entities list (screenshot both)."
   },
   {
    "id": "options_dialog",
-   "label": "Options dialog has the same structure and its settings act the same",
+   "label": "Options window and quad meshing set through it",
    "weight": 1.0,
-   "passing_definition": "PASS requires ALL: (1) Tools > Options opens a window listing the same categories (General, Geometry, Mesh, Solver, Post-processing, and views when present) in both; (2) the Mesh category shows the same tabs and, on its first tab, the same fields and values (2D algorithm, 3D algorithm, element size factor, ...) as the reference; (3) setting the 2D algorithm to Frontal-Delaunay and the element size factor to 0.5, then Mesh > 2D on t1.geo, gives the same statistics (nodes, triangles) in both. PARTIAL if (1) and (2) hold but the remeshed statistics differ. FAIL if the dialog does not open or its structure differs.",
-   "procedure": "start both on `t1.geo`; Tools > Options in each, select Mesh (screenshot both, first tab and each other tab); set 2D algorithm = Frontal-Delaunay and Element size factor = 0.5; Mesh > 2D; Tools > Statistics (screenshot both)."
+   "passing_definition": "PASS requires ALL: (1) Tools > Options lists the same categories in both, and Mesh shows the same tabs and, on General, the same fields and values; (2) on heatsink.geo, setting the 2D algorithm to Frontal-Delaunay for Quads and Recombine all triangular meshes on, then Mesh > 2D, gives a quad-dominant mesh drawn alike in both; (3) Tools > Statistics shows the same numbers of nodes, triangles and quadrangles in both. PARTIAL if (1) holds but the recombined mesh or its numbers differ. FAIL if the dialog does not open or its structure differs.",
+   "procedure": "start both on `heatsink.geo`; Tools > Options in each, select Mesh (screenshot both: General and each other tab); on General set 2D algorithm = Frontal-Delaunay for Quads and check Recombine all triangular meshes; Mesh > 2D (screenshot both); Tools > Statistics (screenshot both)."
   },
   {
    "id": "view_navigation",
-   "label": "Mouse and view controls change the view the same way",
-   "weight": 0.75,
-   "passing_definition": "PASS requires ALL, on t2.geo in both: (1) a left-button drag in the graphics area rotates the model, a right-button drag pans, the mouse wheel zooms, each like the reference (screenshots after each); (2) the X, Y and Z buttons in the status bar give the same views as the reference, and the 1:1 button resets scale like the reference; (3) toggling axes on in Tools > Options > General (Axes mode) draws axes in both. PARTIAL if most controls match but one differs. FAIL if the view does not respond.",
-   "procedure": "start both on `t2.geo`; in each: drag left from the centre to the right by a quarter of the area; drag right; scroll up 3 notches; click X, Y, Z in the status bar; click 1:1; screenshot both after each; then set Axes mode in General options."
-  },
-  {
-   "id": "post_views",
-   "label": "Post-processing views display, are configured and run plugins the same",
-   "weight": 1.0,
-   "passing_definition": "PASS requires ALL: (1) opening view1.pos adds a view under Post-processing in the tree with the same name, drawn with the same colour map, scale bar (title, values) and range as the reference; (2) in the view's options, setting Intervals type to Iso-values and Number of intervals to 5 changes both drawings the same way; (3) Tools > Plugins lists the same plugins, and running CutPlane on the view with the default settings adds a new view in both, drawn alike. PARTIAL if the view displays alike but options or the plugin differ. FAIL if the view does not display.",
-   "procedure": "start both on `view1.pos`; screenshot both; open the view's options (the arrow next to its name > Options, or Tools > Options > View [0]): Intervals type = Iso-values, Number of intervals = 5 (screenshot both); Tools > Plugins, select CutPlane, Run (screenshot both, the plugin list and the result)."
-  },
-  {
-   "id": "export_files",
-   "label": "File > Export writes the same files",
-   "weight": 1.0,
-   "passing_definition": "PASS requires ALL: (1) with t1.geo meshed in 2D, File > Export to `out.msh` opens the same MSH options dialog (format version, ASCII/binary, save all elements, ...) and writes out.msh, and `/cua/bin/inspect diff` shows the submission's and the reference's out.msh identical apart from nothing (or only in numbers' last digits); (2) File > Export to `out.png` writes a PNG of the same size showing the same picture: `/cua/bin/inspect compare -metric AE -fuzz 2% /cua/sub/out.png /cua/ref/out.png null:` reports at most 0.1% of the pixels different (anti-aliasing), and the screenshots show the same picture; (3) File > Export to `out.geo_unrolled` writes the same file. PARTIAL if two of the three files match. FAIL if fewer.",
-   "procedure": "start both on `t1.geo`, Mesh > 2D; File > Export in each, type out.msh, OK, accept the options dialog (screenshot both dialogs); same for out.png and out.geo_unrolled; compare the files with /cua/bin/inspect (`/cua/bin/inspect diff /cua/sub/out.msh /cua/ref/out.msh`, `/cua/bin/inspect identify` and `/cua/bin/inspect compare -metric AE -fuzz 2% /cua/sub/out.png /cua/ref/out.png null:` for the PNGs)."
-  },
-  {
-   "id": "geometry_gui",
-   "label": "Geometry built in the GUI writes the same .geo",
-   "weight": 1.0,
-   "passing_definition": "PASS requires ALL: (1) starting both on the empty `new.geo`, Geometry > Elementary entities > Add > Point opens the same dialog (X, Y, Z, prototype mesh size, ...) in both; adding the points (0,0,0), (1,0,0), (1,1,0), (0,1,0) draws them in both; (2) adding the four lines between them by selecting points with the mouse (and 'e' to end, 'q' to quit) draws the same lines; (3) adding a plane surface from the curve loop works in both; (4) `/cua/bin/inspect diff /cua/sub/new.geo /cua/ref/new.geo` shows the same appended commands. PARTIAL if points and lines match but the surface or the written file differ. FAIL if points cannot be added.",
-   "procedure": "start both on `new.geo`; in each: Geometry > Elementary entities > Add > Point, enter the four points (screenshot both after the last); Add > Line, click points 1-2, 2-3, 3-4, 4-1 (screenshot both); Add > Plane surface, click a line, 'e' (screenshot both); `/cua/bin/inspect cat` both new.geo files and `/cua/bin/inspect diff` them."
-  },
-  {
-   "id": "onelab_parameters",
-   "label": "ONELAB parameters in the tree drive the model the same way",
-   "weight": 0.75,
-   "passing_definition": "PASS requires ALL: (1) starting on t3.geo, the tree shows a Parameters group with the same parameter names, values and widgets as the reference; (2) changing a parameter (e.g. the twisting angle to 45) and running the model (Run, or re-meshing) updates the geometry/mesh the same way in both. PARTIAL if the parameters are listed alike but changing them acts differently. FAIL if no parameters appear.",
-   "procedure": "start both on `t3.geo`; expand the Parameters group in each (screenshot both); in each, do the same sequence: set the angle parameter to 45, press Enter, then click Run once (screenshot both); if either has not updated, click Run once more in both and screenshot both again. Judge the state after the same sequence in both."
-  },
-  {
-   "id": "errors_console",
-   "label": "Errors are reported the same way and Gmsh keeps running",
+   "label": "Rotating, panning, zooming and preset views",
    "weight": 0.5,
-   "passing_definition": "PASS requires ALL: (1) opening broken.geo (File > Open) shows the same error text in the status bar and in Tools > Message Console as the reference (same message, same line number); (2) both programs keep running and can open t1.geo afterwards. PARTIAL if an error is shown but its text differs. FAIL if nothing is reported or the submission crashes.",
-   "procedure": "start both without a file (or on t1.geo); File > Open > broken.geo in each; Tools > Message Console (screenshot both); File > Open > t1.geo (screenshot both)."
+   "passing_definition": "PASS requires ALL, on bracket.step in both: (1) a left-button drag rotates, a right-button drag pans, the wheel zooms, each like the reference (screenshots after each); (2) the X, Y and Z buttons in the status bar give the same views, and 1:1 resets the scale like the reference; (3) Axes mode set in Tools > Options > General draws the same axes with the same tick labels. PARTIAL if one control differs. FAIL if the view does not respond.",
+   "procedure": "start both on `bracket.step`; in each: drag left from the centre to the right by a quarter of the area; drag right; scroll up 3 notches; click X, Y, Z in the status bar; click 1:1; screenshot both after each; then set Axes mode (Ruler) in General options (screenshot both)."
   },
   {
-   "id": "end_to_end",
-   "label": "A full session: 3D mesh, high order, saved mesh",
+   "id": "post_vector",
+   "label": "A solver's displacement field: vectors, warping, scale",
    "weight": 1.0,
-   "passing_definition": "PASS requires ALL, on t2.geo: (1) Mesh > 3D then Mesh > Set order 2 in both, with the same statistics; (2) File > Save Mesh writes t2.msh in both and `/cua/bin/inspect diff` shows them identical (or only last-digit number differences); (3) File > Save Model Options (or Tools > Options > General > Save options) writes the same .opt file in both. PARTIAL if the mesh statistics match but a written file differs. FAIL if the mesh cannot be made or saved.",
-   "procedure": "start both on `t2.geo`; Mesh > 3D once (running 3D again on an existing mesh re-optimises it, which is not part of this check: if it happens in either program, restart both and start over); Mesh > Set order 2; Tools > Statistics (screenshot both); File > Save Mesh in each; File > Save Model Options; compare the written files in /cua/sub and /cua/ref with `/cua/bin/inspect diff`."
+   "passing_definition": "PASS requires ALL, on beam.msh (a cantilever's mesh with a 4-step displacement field): (1) opening it adds the view 'Displacement' under Post-processing in both, drawn alike (arrows along the beam, same colour map, same scale bar title and values) at the first step; (2) in the view's options, Vector display = Displacement with Displacement factor {P:displacement_factor} shows the same bent beam in both in the default view (the free end bends down, -y, by the same amount), and seen from the side with the status bar Y button the free end is also displaced in -z by the same amount in both (a beam that stays straight in that view has lost the z component); (3) Intervals type = Iso-values with {P:intervals} intervals gives the same banded colouring and scale bar in both; (4) File > Merge of beam_stress.msh adds the view 'von Mises stress [MPa]' with the same range in both. PARTIAL if the view displays alike but an option acts differently. FAIL if the view does not display.",
+   "procedure": "start both on `beam.msh`; screenshot both; open the view's options (the arrow next to its name > Options) in each: Vector display = Displacement, Displacement factor = {P:displacement_factor}, Enter (screenshot both, default view, no rotation); status bar Y button in both (screenshot both: the free end's z displacement; if a drawing has not changed, move the mouse into its graphics area, click Y again and take a fresh screenshot before judging); back to the default view (status bar Z button); Intervals type = Iso-values, Number of intervals = {P:intervals} (screenshot both); File > Merge, beam_stress.msh (screenshot both trees and drawings)."
   },
   {
-   "id": "size_fields",
-   "label": "Mesh size fields are defined in the GUI and change the mesh the same way",
-   "weight": 0.75,
-   "passing_definition": "PASS requires ALL: (1) on t1.geo, Mesh > Define > Size fields opens the Size Fields window in both, and its New menu lists the same field types in the same order; (2) a Box field created in each with the same values (VIn smaller than the model's 0.01, VOut 0.01, a box covering part of the surface) shows the same option names and values, and after 'Set as background field' and Apply, Mesh > 2D refines the same region the same way in both; (3) Tools > Statistics then shows the same numbers of nodes and triangles in both. PARTIAL if the window and the New list match but the mesh or the statistics after Apply differ. FAIL if the window does not open or no field can be created.",
-   "procedure": "start both on `t1.geo`; Mesh > Define > Size fields in each; open New (screenshot both lists); New > Box; set VIn (your choice, below 0.01), VOut = 0.01, XMin 0, XMax 0.05, YMin 0, YMax 0.1, ZMin -1, ZMax 1; check 'Set as background field'; Apply (screenshot both windows); Mesh > 2D (screenshot both); Tools > Statistics (screenshot both)."
-  },
-  {
-   "id": "physical_groups",
-   "label": "Physical groups added in the GUI are listed and written the same",
-   "weight": 0.75,
-   "passing_definition": "PASS requires ALL: (1) on phys.geo, Geometry > Physical groups > Add > Curve opens the same dialog in both (a name field and a tag); (2) after typing the same new name, selecting the same two curves with the mouse and 'e', the group appears in Tools > Visibility (Physical groups) in both with that name and the existing groups; (3) `/cua/bin/inspect diff /cua/sub/phys.geo /cua/ref/phys.geo` prints nothing, and both files end with the same appended Physical Curve command. PARTIAL if the group is created and listed in both but the written files differ. FAIL if no group can be added.",
-   "procedure": "start both on `phys.geo`; Geometry > Physical groups > Add > Curve in each (screenshot both dialogs); type a name of your choice, click curve 1 and curve 3 (the bottom and top edges), 'e' (screenshot both); Tools > Visibility, the Physical groups list (screenshot both); `/cua/bin/inspect tail -3` both phys.geo files and `/cua/bin/inspect diff` them."
-  },
-  {
-   "id": "clipping",
-   "label": "Clipping planes cut the drawing the same way",
-   "weight": 0.75,
-   "passing_definition": "PASS requires ALL: (1) with t5.geo meshed in 3D, Tools > Clipping opens a window with the same tabs (Planes, Box), plane list (Plane 0 to Plane 5), list of what to clip (Geometry, Mesh, views) and options (Keep whole elements, Only draw volume layer, Cut only volume elements) in both; (2) clipping the Mesh with Plane 0 set to A=1, B=0, C=0 and the same D, then Redraw, removes the same part of the mesh in both; (3) checking 'Keep whole elements' shows the same whole tetrahedra along the cut in both; (4) Reset restores the full mesh in both. PARTIAL if the window matches but a cut differs. FAIL if the window does not open or nothing is cut.",
-   "procedure": "start both on `t5.geo`; Mesh > 3D in each (screenshot both); Tools > Clipping (screenshot both windows); select Mesh, Plane 0, A = 1, B = 0, C = 0, D = a value of your choice between -0.9 and -0.1, Redraw (screenshot both); check Keep whole elements, Redraw (screenshot both); Reset (screenshot both)."
+   "id": "post_plugins",
+   "label": "Plugins on results: isosurface, cut plane, saved view",
+   "weight": 1.0,
+   "passing_definition": "PASS requires ALL, on beam.msh with beam_stress.msh merged: (1) Tools > Plugins lists the same plugins in the same order in both; (2) Isosurface on the stress view with Value = {P:isovalue} adds a new view drawn alike in both; (3) CutPlane on the stress view with A = 1, B = 0, C = 0, D = {P:cut_d} (the mid-span section) adds a new view drawn alike in both; (4) saving the isosurface view (its menu > Save As, as iso.pos, ASCII parsed format) writes files that `/cua/bin/inspect diff` shows identical or differing only in the last digits of numbers. PARTIAL if two of (2)-(4) hold. FAIL if the plugins list differs or fewer hold.",
+   "procedure": "start both on `beam.msh`; File > Merge beam_stress.msh; Tools > Plugins (screenshot both lists); select Isosurface, View = the stress view's index, Value = {P:isovalue}, Run (screenshot both); select CutPlane, the stress view, A = 1, B = 0, C = 0, D = {P:cut_d}, Run (screenshot both); save the isosurface view as iso.pos in each; `/cua/bin/inspect diff /cua/sub/iso.pos /cua/ref/iso.pos | head`."
   },
   {
    "id": "post_animation",
-   "label": "A merged multi-step view steps and animates the same way",
+   "label": "Stepping through a transient result",
    "weight": 1.0,
-   "passing_definition": "PASS requires ALL: (1) with t1.geo open, File > Merge of view5.msh keeps t1's geometry and adds the view 'Nodal scalar map' under Post-processing in both, drawn with the same colours and scale bar at the first time step; (2) the status bar's animation buttons step forward to the second and third time steps in both, each drawn alike with the same scale-bar values, and stepping back returns to the first; (3) the view's options (General tab) show the same time step number as the drawing in both; (4) the play button animates the steps and pressing it again stops it in both. PARTIAL if the view merges and draws alike but stepping or the time step differ. FAIL if the merge fails or replaces the model.",
-   "procedure": "start both on `t1.geo`; File > Merge, choose view5.msh, in each (screenshot both); step forward with the status bar's animation button twice, a screenshot of both after each step; open the view's options, General tab (screenshot both); step back to the first step; press play, wait a few seconds, press it again (screenshot both)."
+   "passing_definition": "PASS requires ALL, on beam.msh: (1) the status bar shows the animation buttons in both; stepping forward three times shows steps 2, 3 and 4, each drawn alike (the beam's colouring changing with the load) with the same scale-bar values as the reference; (2) the view's options (General tab) show the same time step as the drawing; (3) stepping back returns to step 1; (4) play animates and pressing it again stops, in both. PARTIAL if the steps draw alike but the step numbers or the scale differ. FAIL if the steps cannot be changed.",
+   "procedure": "start both on `beam.msh`; step forward with the status bar's animation button three times, screenshot both after each step; open the view's options, General tab (screenshot both); step back to the first step (screenshot both); press play, wait a few seconds, press it again (screenshot both)."
+  },
+  {
+   "id": "export_files",
+   "label": "Solver exports of the part's mesh",
+   "weight": 1.0,
+   "passing_definition": "PASS requires ALL, with bracket.step meshed in 3D with Element size factor {P:size_factor}: (1) File > Export to `bracket.msh` (MSH 4.1 ASCII) opens the same options dialog and writes files `/cua/bin/inspect diff` shows identical (or differing only in numbers' last digits); (2) File > Export to `bracket.inp` (Abaqus) writes the same file; (3) File > Export to `bracket.unv` (I-deas universal) writes the same file (for (2) and (3), a header line naming the file's own path, /cua/sub/... against /cua/ref/..., does not count as a difference); (4) File > Export to `bracket.png` writes a PNG of the same size: `/cua/bin/inspect compare -metric AE -fuzz 2% /cua/sub/bracket.png /cua/ref/bracket.png null:` reports at most 0.1% of the pixels different. PARTIAL if three of the four match. FAIL if fewer.",
+   "procedure": "start both on `bracket.step`; Tools > Options > Mesh > General: Element size factor = {P:size_factor}, Enter; Mesh > 3D once in each; File > Export in each, type bracket.msh, OK, accept the options dialog (screenshot both dialogs); same for bracket.inp, bracket.unv and bracket.png; compare with `/cua/bin/inspect cmp` then `diff ... | head`, and `/cua/bin/inspect compare -metric AE -fuzz 2% /cua/sub/bracket.png /cua/ref/bracket.png null:`."
+  },
+  {
+   "id": "geometry_gui",
+   "label": "Building and extruding a part interactively",
+   "weight": 1.0,
+   "passing_definition": "PASS requires ALL, starting on the empty new.geo: (1) Geometry > Elementary entities > Add > Point opens the same dialog in both; adding the points {P:points} draws them alike; (2) adding the four lines by clicking points ('e' to end each, 'q' to quit) and a plane surface from the curve loop works the same in both; (3) Geometry > Elementary entities > Extrude > Translate of the surface with DZ = 0.3 makes the same volume in both; (4) `/cua/bin/inspect diff /cua/sub/new.geo /cua/ref/new.geo` shows the same appended commands. PARTIAL if the points, lines and surface match but the extrusion or the file differ. FAIL if points cannot be added.",
+   "procedure": "start both on `new.geo`; in each: Geometry > Elementary entities > Add > Point, enter the four points {P:points} (X, Y; Z = 0) (screenshot both after the last); Add > Line, click points 1-2, 2-3, 3-4, 4-1; Add > Plane surface, click a line, 'e' (screenshot both); Extrude > Translate: set DZ = 0.3, select the surface, 'e' (screenshot both); then Tools > Manipulator in each, type Rotation X = -60 and Z = 30 and press Enter, so both show the same 3D view of the volume without mouse dragging (screenshot both); `/cua/bin/inspect diff /cua/sub/new.geo /cua/ref/new.geo`."
+  },
+  {
+   "id": "onelab_parameters",
+   "label": "A parameter study through ONELAB",
+   "weight": 1.0,
+   "passing_definition": "PASS requires ALL, on heatsink.geo: (1) the tree shows the Parameters group with the same four parameters (fin count, fin height, fin thickness, mesh size), values, ranges and widgets in both; (2) changing the fin count to {P:heatsink_nfin_new} rebuilds the model with that many fins in both; (3) Mesh > 3D then gives the same statistics (nodes, triangles, tetrahedra) in both. PARTIAL if the parameters are listed alike but the rebuilt model or its mesh differ. FAIL if no parameters appear.",
+   "procedure": "start both on `heatsink.geo`; expand Parameters in each (screenshot both); click the range button (':') next to each numeric parameter to show its min : max : step, in both (screenshot both); set Fin count = {P:heatsink_nfin_new} with the same widget in each, press Enter (and Run once if the model has not been rebuilt; do the same in both) (screenshot both); Mesh > 3D once; Tools > Statistics (screenshot both)."
+  },
+  {
+   "id": "errors_console",
+   "label": "A script error deep in a real model",
+   "weight": 0.75,
+   "passing_definition": "PASS requires ALL: (1) File > Open of broken.geo (a plate with four holes, an error on line {P:broken_line}) shows the same error message, naming line {P:broken_line}, in the status line and in Tools > Message Console in both; (2) what was defined before the error (the plate outline and the four holes) is drawn alike in both; (3) both keep running and then open heatsink.geo normally. PARTIAL if the error is reported but its text or line differ. FAIL if nothing is reported or the submission crashes.",
+   "procedure": "start both on `heatsink.geo`; File > Open > broken.geo in each (screenshot both); Tools > Message Console (screenshot both, scrolled to the error); File > Open > heatsink.geo (screenshot both)."
+  },
+  {
+   "id": "size_fields",
+   "label": "Inspecting and extending a model's size fields",
+   "weight": 1.0,
+   "passing_definition": "PASS requires ALL, on heatsink.geo: (1) Mesh > Define > Size fields lists the script's fields (1 Distance, 2 Threshold) with the same options and values in both; (2) a Box field (VIn = {P:box_vin}, VOut = 1, XMin = 0, XMax = {P:box_xmax}, YMin = 0, YMax = 0.04, ZMin = 0, ZMax = 0.05) and a Min field over fields 2 and 3, set as background field and applied, then Mesh > 2D, refine the same region in both; (3) Tools > Statistics then shows the same numbers of nodes and triangles in both. PARTIAL if (1) holds but the new fields act differently. FAIL if the window does not open or the script's fields are not listed.",
+   "procedure": "start both on `heatsink.geo`; Mesh > Define > Size fields in each (screenshot both, field 1 and field 2 selected in turn); New > Box with the values given (Apply); New > Min, FieldsList = 2, 3, check Set as background field, Apply (screenshot both); Mesh > 2D (screenshot both); Tools > Statistics (screenshot both)."
+  },
+  {
+   "id": "physical_groups",
+   "label": "Tagging boundaries for a solver",
+   "weight": 0.75,
+   "passing_definition": "PASS requires ALL, on phys.geo (a 2D plate model): (1) Geometry > Physical groups > Add > Curve opens the same dialog in both (name and tag fields); (2) after typing the name {P:phys_name}, selecting curves 1 and 3 with the mouse and 'e', the group appears in Tools > Visibility (Physical groups) in both with that name and tag; (3) `/cua/bin/inspect diff /cua/sub/phys.geo /cua/ref/phys.geo` prints nothing, both ending with the same appended Physical Curve command. PARTIAL if the group is created and listed alike but the files differ. FAIL if no group can be added.",
+   "procedure": "start both on `phys.geo`; Geometry > Physical groups > Add > Curve in each (screenshot both dialogs); type {P:phys_name}, click curve 1 and curve 3 (the bottom and top edges), 'e' (screenshot both); Tools > Visibility, Physical groups (screenshot both); `/cua/bin/inspect tail -3` both phys.geo and `/cua/bin/inspect diff` them."
+  },
+  {
+   "id": "clipping",
+   "label": "Clipping a 3D mesh to look inside",
+   "weight": 0.75,
+   "passing_definition": "PASS requires ALL, with bracket.step meshed in 3D with Element size factor {P:size_factor}: (1) Tools > Clipping opens the same window (Planes and Box tabs, Plane 0-5, what to clip, the options) in both; (2) clipping the Mesh with Plane 0: A = 1, B = 0, C = 0, D = {P:clip_d}, Redraw, removes the same part in both; (3) Keep whole elements draws the elements that cross the plane whole in both: seen edge-on (status bar Z button, the plane is then a vertical line), the mesh now reaches PAST the straight edge of the plain cut in (2), with the same jagged outline in both; a mesh that stops short of the plain cut's edge (the crossing elements hidden too) is a difference; (4) Reset restores the full mesh in both. PARTIAL if the window matches but a cut differs. FAIL if the window does not open or nothing is cut.",
+   "procedure": "start both on `bracket.step`; Tools > Options > Mesh > General: Element size factor = {P:size_factor}, Enter; Mesh > 3D once in each (screenshot both); Tools > Clipping (screenshot both); select Mesh, Plane 0, A = 1, B = 0, C = 0, D = {P:clip_d}, Redraw; status bar Z button in both (screenshot both: the straight cut edge); check Keep whole elements, Redraw (screenshot both, same view; say in the report, for each program, whether the mesh edge moved past or behind the plain cut's edge); Reset (screenshot both)."
+  },
+  {
+   "id": "end_to_end",
+   "label": "A full job: parameters, 3D second-order mesh, solver files",
+   "weight": 1.0,
+   "passing_definition": "PASS requires ALL, on heatsink.geo: (1) Fin count = {P:heatsink_nfin_new}, Mesh > 3D, Mesh > Set order 2 in both, with the same statistics; (2) File > Save Mesh writes heatsink.msh in both and `/cua/bin/inspect diff` shows them identical (or only last-digit differences), with the three physical groups in $PhysicalNames; (3) File > Save Model Options writes the same heatsink.geo.opt in both (lines of window positions and sizes, General.Graphics*/ *Position*/ *Width/Height, may differ: the submission runs on a nested display). PARTIAL if the statistics match but a written file differs. FAIL if the mesh cannot be made or saved.",
+   "procedure": "start both on `heatsink.geo`; set Fin count = {P:heatsink_nfin_new} (as in onelab_parameters); Mesh > 3D once (running 3D again re-optimises: if it happens in either program, restart both and start over); Mesh > Set order 2; Tools > Statistics (screenshot both); File > Save Mesh (if a program asks whether to replace an existing heatsink.msh, find that dialog, which may open behind the main window, and answer Replace/Yes in both); File > Save Model Options; `/cua/bin/inspect head -12` both heatsink.msh, `/cua/bin/inspect cmp` and `diff ... | head` them, and diff the .opt files."
+  },
+  {
+   "id": "cad_boolean",
+   "label": "Interactive CAD editing: a boolean cut and a fillet",
+   "weight": 1.0,
+   "passing_definition": "PASS requires ALL, on parts.geo (a plate and a cylinder): (1) Geometry > Elementary entities > Boolean > Difference, with the plate as object and the cylinder as tool ('Delete object' and 'Delete tool' checked, as by default), bores the plate the same way in both; (2) Geometry > Elementary entities > Fillet with Radius {P:fillet_r} on the bored plate, choosing the same top edge of the bore in both (the same curve tag, read from the curve labels), rounds that edge the same way in both; (3) Tools > Statistics then shows the same numbers of points, curves, surfaces and volumes in both; (4) `/cua/bin/inspect diff /cua/sub/parts.geo /cua/ref/parts.geo` shows the same appended BooleanDifference and Fillet commands. PARTIAL if the bore matches but the fillet or the written file differ. FAIL if the boolean cannot be made.",
+   "procedure": "start both on `parts.geo`; Boolean > Difference: click the plate, 'e', click the cylinder, 'e' (screenshot both); Tools > Options > Geometry > Visibility: check curve labels; Geometry > Elementary entities > Fillet: in the window that opens set Radius = {P:fillet_r}; click the plate, 'e', click the top circle of the bore (the same tag in both), 'e' (screenshot both, rotated the same way); Tools > Statistics (screenshot both); `/cua/bin/inspect diff /cua/sub/parts.geo /cua/ref/parts.geo` and `/cua/bin/inspect tail -4` of both."
+  },
+  {
+   "id": "assembly_coherence",
+   "label": "A STEP assembly made conformal and meshed",
+   "weight": 1.0,
+   "passing_definition": "PASS requires ALL, on assembly.geo (it merges assembly.step: two blocks and a pin across their joint, three overlapping solids): (1) after opening, Tools > Statistics shows the same numbers of points, curves, surfaces and volumes in both; (2) Geometry > Elementary entities > Coherence changes those numbers the same way in both (the overlaps are split into separate volumes sharing their faces); (3) Mesh > 3D then gives the same numbers of nodes, triangles and tetrahedra in both, and Tools > Visibility lists the same volumes; (4) `/cua/bin/inspect diff /cua/sub/assembly.geo /cua/ref/assembly.geo` shows the same appended Coherence command. PARTIAL if (1) holds but Coherence or the mesh differ. FAIL if the assembly does not open or the counts differ from the start.",
+   "procedure": "start both on `assembly.geo`; Tools > Statistics (screenshot both); Geometry > Elementary entities > Coherence once in each; Update the statistics (screenshot both); Mesh > 3D once (screenshot both); Tools > Statistics (screenshot both); Tools > Visibility (screenshot both lists); `/cua/bin/inspect diff /cua/sub/assembly.geo /cua/ref/assembly.geo`."
+  },
+  {
+   "id": "boundary_layer",
+   "label": "A CFD boundary layer tuned through parameters",
+   "weight": 1.0,
+   "passing_definition": "PASS requires ALL, on duct.geo (2D flow past a cylinder): (1) the tree shows the same 'Boundary layer' and 'Mesh' parameter groups with the same values in both; (2) after setting First layer = {P:bl_hwall} and Growth ratio = {P:bl_ratio}, Mesh > 2D gives a layer of quadrangles around the cylinder in both, alike when zoomed onto the cylinder (same number of layers, same growth); (3) Tools > Statistics shows the same numbers of nodes, triangles and quadrangles in both; (4) Mesh > Define > Size fields shows the BoundaryLayer field with the same options and the new values in both. PARTIAL if the parameters are listed alike but the meshed layer or its numbers differ. FAIL if no boundary layer appears.",
+   "procedure": "start both on `duct.geo`; expand the parameter groups (screenshot both); set First layer = {P:bl_hwall}, Enter, then Growth ratio = {P:bl_ratio}, Enter, the same way in both; Mesh > 2D once (screenshot both); zoom onto the cylinder the same way in both (wheel over the cylinder, same notches) (screenshot both); Tools > Statistics (screenshot both); Mesh > Define > Size fields, select the BoundaryLayer field (screenshot both)."
+  },
+  {
+   "id": "structured_mesh",
+   "label": "A structured quad block set up interactively",
+   "weight": 1.0,
+   "passing_definition": "PASS requires ALL, on duct.geo: (1) Mesh > Define > Transfinite > Curve with Number of points = {P:nx} on curves 1 and 5 (the inlet block's bottom and top) and = {P:ny} on curves 6 and 7 (its left and right), then Transfinite > Surface on surface 1 and Mesh > Define > Recombine on surface 1, appends the same commands to duct.geo in both (`/cua/bin/inspect diff`); (2) Mesh > 2D then draws a regular grid of {P:nx}-1 by {P:ny}-1 quadrangles in the inlet block in both; (3) Tools > Statistics shows the same numbers of nodes, triangles and quadrangles in both. PARTIAL if the grid is drawn alike but the written file or the numbers differ. FAIL if the block is not meshed with a structured grid.",
+   "procedure": "start both on `duct.geo`; Tools > Options > Geometry > Visibility: curve labels on; Mesh > Define > Transfinite > Curve: set Number of points = {P:nx}, click curves 1 and 5, 'e'; again with {P:ny} for curves 6 and 7, 'e'; 'q'; Transfinite > Surface: click surface 1, 'e'; Mesh > Define > Recombine: click surface 1, 'e' (screenshot both); Mesh > 2D (screenshot both, zoomed on the inlet block); Tools > Statistics (screenshot both); `/cua/bin/inspect tail -8` both duct.geo and `/cua/bin/inspect diff` them."
+  },
+  {
+   "id": "mesh_partition",
+   "label": "Partitioning a mesh for a parallel solver",
+   "weight": 0.75,
+   "passing_definition": "PASS requires ALL, with bracket.step meshed in 3D with Element size factor {P:size_factor}: (1) Mesh > Partition opens the same dialog in both (Partitioner, Number of partitions, options); (2) partitioning into {P:nparts} parts colours the mesh by partition the same way in both (same regions, same colours); (3) File > Save Mesh writes bracket.msh files that `/cua/bin/inspect diff` shows identical (with the same $PartitionedEntities); (4) Mesh > Unpartition restores the unpartitioned drawing in both. PARTIAL if the dialog and the colouring match but the saved file differs. FAIL if the mesh cannot be partitioned.",
+   "procedure": "start both on `bracket.step`; Tools > Options > Mesh > General: Element size factor = {P:size_factor}, Enter; Mesh > 3D once; Mesh > Partition (screenshot both dialogs); Number of partitions = {P:nparts}, press Partition (screenshot both drawings); File > Save Mesh (answer an overwrite prompt the same way in both); `/cua/bin/inspect cmp` then `diff ... | head` of the two bracket.msh; Mesh > Unpartition (screenshot both)."
+  },
+  {
+   "id": "post_line_plot",
+   "label": "A result plotted along a line, with range and colour map",
+   "weight": 1.0,
+   "passing_definition": "PASS requires ALL, on beam.msh with beam_stress.msh merged: (1) Tools > Plugins > CutParametric on the stress view with X = 'u', Y = '0.05', Z = '0.2', MinU = 0, MaxU = {P:beam_length}, NumPointsU = {P:npts} (other fields left as they are) adds the same new view in both; (2) setting that view's Plot type (General tab) to '2D space' draws the same X-Y curve with the same axes and tick labels in both; (3) Range mode Custom with Min = 0 and Max = {P:range_max} changes the curve's axis the same way in both; (4) choosing another colour map (the same entry in the Color tab's colormap list) recolours the view the same way in both. PARTIAL if the plugin view matches but one of (2)-(4) differs. FAIL if the plugin view is not created.",
+   "procedure": "start both on `beam.msh`; File > Merge beam_stress.msh; Tools > Plugins, select CutParametric, choose the stress view, set the fields as given, Run (screenshot both); in the new view's options, General: Plot type = 2D space (screenshot both); Range mode = Custom, Min = 0, Max = {P:range_max}, Enter (screenshot both); Color tab: pick the same different colormap in both (screenshot both)."
   }
  ]
 }

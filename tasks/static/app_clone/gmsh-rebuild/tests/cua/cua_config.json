@@ -17,32 +17,61 @@
  "batches": [
   [
    "main_window",
-   "mesh_actions",
-   "visibility_stats"
+   "cad_import"
   ],
   [
-   "options_dialog",
-   "view_navigation"
+   "mesh_3d",
+   "mesh_quality"
   ],
   [
-   "post_views",
-   "export_files"
+   "export_files",
+   "clipping"
   ],
   [
-   "geometry_gui",
+   "view_navigation",
+   "visibility_physical",
+   "errors_console"
+  ],
+  [
+   "options_dialog"
+  ],
+  [
+   "size_fields"
+  ],
+  [
    "onelab_parameters"
   ],
   [
-   "errors_console",
    "end_to_end"
   ],
   [
-   "size_fields",
+   "post_vector",
+   "post_animation"
+  ],
+  [
+   "post_plugins"
+  ],
+  [
    "physical_groups"
   ],
   [
-   "clipping",
-   "post_animation"
+   "geometry_gui"
+  ],
+  [
+   "cad_boolean"
+  ],
+  [
+   "assembly_coherence",
+   "mesh_partition"
+  ],
+  [
+   "boundary_layer"
+  ],
+  [
+   "structured_mesh"
+  ],
+  [
+   "post_line_plot"
   ]
  ]
 }

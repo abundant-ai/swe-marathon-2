@@ -1,5 +1,5 @@
 """The computer-use rubric: an agent drives the submission's GUI beside the real Gmsh's and a judge
-scores 11 comparative criteria (cua/cua_stage.sh). Metric: the weighted rubric score."""
+scores 18 comparative criteria on models built for the trial (cua/cua_stage.sh). Metric: the weighted rubric score."""
 from __future__ import annotations
 
 import json

@@ -4,16 +4,30 @@ FLTK/OpenGL GUI) against the real one. Two builds are installed:
 - the SUBMISSION, which you are grading;
 - the REFERENCE, the real Gmsh 4.15.2.
 
-Test files are in `/cua/models` (`t1.geo`, `t2.geo`, `t3.geo`, `t5.geo` from Gmsh's tutorials,
-`phys.geo`, a copy of `t1.geo`, `view1.pos`, a post-processing view, `view5.msh`, a mesh with a
-view of three time steps, `new.geo`, an empty file, and `broken.geo`, a file with an error). Work in copies: `/cua/sub` for the submission and `/cua/ref` for the reference (both
+Test files are in `/cua/models`, made for this session:
+
+- `bracket.step`: a CAD part (OpenCASCADE, STEP): a plate with two bolt holes and an upright with
+  one hole, joined by a rounded inner corner;
+- `heatsink.geo`: a parametric finned heat sink: ONELAB parameters (fin count, fin height, fin
+  thickness, mesh size), physical groups (sink, contact, convection) and two size fields;
+- `beam.msh`: a cantilever's 3D mesh with a displacement field (a vector view, four time steps),
+  and `beam_stress.msh`, a stress field (a scalar view) on the same nodes, to merge on top of it;
+- `broken.geo`: a plate-with-holes script with an error on one line;
+- `parts.geo`: a flange blank (a plate and a cylinder, OpenCASCADE) to be edited interactively;
+- `assembly.step`: two blocks and a dowel pin across their joint, as three overlapping solids, and
+  `assembly.geo`, the script that merges it into the OpenCASCADE kernel;
+- `duct.geo`: 2D flow past a cylinder: an inlet block and a channel with a boundary layer on the
+  cylinder, driven by ONELAB parameters;
+- `phys.geo`, a 2D plate model, and `new.geo`, an empty file.
+
+Work in copies: `/cua/sub` for the submission and `/cua/ref` for the reference (both
 already contain the files).
 
 Start each program with the `bash` tool, in the background, through its launcher (the only way the
 submission can be started: commands that name `/app/rebuild` are refused):
 
-    cd /cua/sub && /cua/bin/run-submission t1.geo &
-    cd /cua/ref && /cua/bin/run-reference t1.geo &
+    cd /cua/sub && /cua/bin/run-submission bracket.step &
+    cd /cua/ref && /cua/bin/run-reference bracket.step &
 
 The submission runs on its own display, shown on the desktop as the window titled "SUBMISSION
 display" on the left half of the screen: its Gmsh window and its terminal ("SUBMISSION terminal",
@@ -22,7 +36,8 @@ submission. The reference opens directly on the desktop: move its main window to
 with `xdotool search --name` and `xdotool windowmove` (with `DISPLAY=:1`; its terminal, "REFERENCE
 terminal", already opens on the right), so one screenshot shows both. Close or minimise the
 browser window if it is in the way. Start new instances whenever a criterion needs a fresh state;
-stop old ones with `pkill -f`.
+stop both programs first with `/cua/bin/stop-all` (do not use `pkill -f`: its pattern also matches
+your own shell, which then dies).
 
 Gmsh's main window has a menu bar (File, Tools, Window, Help), the module tree on the left
 (Geometry, Mesh, Solver, Post-processing: click an entry to expand it or run it), the graphics
@@ -44,6 +59,11 @@ refused.
 
 ## Evidence rules
 
+- The submission's nested display can redraw late. Before comparing a state, move the mouse over
+  its graphics area or wait a second, then take a new screenshot of both; judge that one.
+- A dialog (an overwrite prompt, an options dialog) can open behind a main window. If a program stops
+  responding after an action, look for its dialog (`xdotool search --name`) and answer it the same
+  way in both before going on.
 - PASS needs a screenshot of the submission taken after you performed the visible action, in this
   session, and for comparisons a screenshot of the reference in the same state. An earlier
   screenshot is not evidence for a later action.

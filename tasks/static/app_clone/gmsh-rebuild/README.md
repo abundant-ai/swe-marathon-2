@@ -9,7 +9,7 @@ rebuilt. One step, 12 hours; the instruction is `instruction.md`.
 
 Status (2026-11-30): real task on Oddish (`swe-m2_software-engineering_gmsh-rebuild-c1517c38`).
 v4: oracle 0.992, do-nothing 0.0. v5: oracle 0.999, do-nothing 0.0. v7 (typed verifier, v5 QA
-fixes): oracle 0.999 (deterministic 0.9990, CUA 1.0), do-nothing 0.0. v8 (15 GUI criteria): do-nothing 0.0, oracle lost to a sandbox disconnect. v9: oracle 0.977 (deterministic 1.0000; CUA agent slips). v10 (CUA procedure fixes): oracle **1.0**, do-nothing 0.0. v11 (log gate): oracle 1.0. v12 (network namespace, fd-safe grader): oracle 1.0, do-nothing 0.0. v13 (fail-closed network, build-environment wording): oracle 1.0 (rerun; first run 0.994, logs lost), do-nothing 0.0. `harbor check`
+fixes): oracle 0.999 (deterministic 0.9990, CUA 1.0), do-nothing 0.0. v8 (15 GUI criteria): do-nothing 0.0, oracle lost to a sandbox disconnect. v9: oracle 0.977 (deterministic 1.0000; CUA agent slips). v10 (CUA procedure fixes): oracle **1.0**, do-nothing 0.0. v11 (log gate): oracle 1.0. v12 (network namespace, fd-safe grader): oracle 1.0, do-nothing 0.0. v13 (fail-closed network, build-environment wording): oracle 1.0 (rerun; first run 0.994, logs lost), do-nothing 0.0. v14 (CUA on per-trial realistic models, 18 criteria): do-nothing 0.0; oracle cancelled after an API disconnect killed its CUA stage. v15 (per-session retry, stop-all): oracle 0.975 (deterministic 1.0, CUA 0.877: agent slips), do-nothing 0.0. v16 (CUA procedure fixes, 11 sessions): running. v17 (second wave: 24 criteria, 16 sessions): running. `harbor check`
 run on v5's files (2026-11-30, below); ratings in `task.toml`. Opus 5.5 trial (claude-code,
 12 h) launched on v13 on 2026-12-01 as trial 67; result pending.
 
@@ -805,3 +805,153 @@ This went into v9.
 - Oracle rerun (trial 66, unchanged v13): reward **1.0** (deterministic 1.0000, CUA 1.0, 15/15
   PASS; `netns: True`). The 0.9942 of trial 63 is taken as one-off agent/judge variance on a single
   criterion: four of five oracle runs on this rubric (v10, v11, v12, v13 rerun) scored 1.0.
+
+### 2026-12-01: CUA on realistic, per-trial models (v14)
+
+Compared with SWE-Marathon v1's GUI tasks (excel-clone 11 criteria, s3-clone 7, mastodon-clone
+10, slack-clone 9; one Computer1 session of 80-200 turns, no reference program to compare with),
+our CUA already compared live against the real Gmsh, but its inputs were toys: tutorials t1-t5
+(which the agent has in `/app/tutorials`), a 5-line broken script, a unit square, and fixed values
+in the rubric that a submission could special-case. v14 changes the inputs and the criteria:
+
+- `tests/cua/make_models.py` (new) builds this trial's models with the gold Gmsh when the stage
+  starts, with dimensions drawn per trial; none is in the agent's image:
+  - `bracket.step`: an OpenCASCADE mounting bracket (plate + upright, three bolt holes, a filleted
+    inner corner), exported to STEP;
+  - `heatsink.geo`: a parametric finned heat sink (ONELAB parameters, a loop of fins, booleans,
+    physical groups sink/contact/convection, a Distance + Threshold size field);
+  - `beam.msh` + `beam_stress.msh`: a cantilever's 3D mesh with a 4-step displacement field
+    (vector) and a stress field (scalar) on the same nodes, as a solver writes them;
+  - `broken.geo`: a 40-line plate-with-four-holes script with a syntax error on line 34 (the
+    parser recovers and warns on the next line).
+- Per-trial values (`params.json`, root-only; the rubric's `{P:name}` placeholders, filled by
+  `cua_verifier.py --params`, an unknown placeholder is a grader error): element size factor
+  (0.25-0.35, about 20k tetrahedra on the bracket), clip offset, displacement factor, number of
+  intervals, isovalue, cut plane, new fin count, Box-field bounds, point coordinates, physical
+  group name.
+- Rubric: 18 criteria (weight 16.25), 9 sessions of 150 turns. New: STEP import (topology,
+  statistics, labels), 3D meshing at a set size + order 2, element quality (statistics, quality
+  plot, Netgen optimisation), solver exports (`.msh`, Abaqus `.inp`, I-deas `.unv`, `.png`),
+  displacement warping and banding of a vector field, plugins on results (isosurface, cut plane,
+  a saved `.pos`), a ONELAB parameter study, quad recombination through the options, extending
+  the script's size fields (Box + Min), interactive build and extrude, and an end-to-end
+  heat-sink job (parameters, 3D order 2, saved mesh with physical names, saved options).
+- Model probes on Oddish (`swe-m2_gmsh-cua-models-probe-8154097c`): all models build in the
+  verifier image; the bracket meshes in about 1 s, the heat sink in 1 s (5.6k nodes, 30k elements),
+  the error reads `'broken.geo', line 34: syntax error (;)`. Fixed on the way: MathEval keeps its
+  Expression1/2 between runs (the stress view had come out as a vector).
+- Negative controls (`scripts/cua/make_cua_debug_task.sh`, CUA stage only, reference compiled into
+  the image): `stub` (a gmsh that opens no window; expect 0) and `mutant`
+  (`scripts/cua/controls/mutate_gmsh.py`: one local bug per criterion, e.g. the Abaqus writer's
+  element-set names, a Box field testing y against XMax, parse errors naming the next line, the
+  Netgen menu entry running Gmsh's optimiser; every criterion expected PARTIAL or FAIL). Reading
+  the source for the mutants also showed five rubric clauses that assumed behaviour the real Gmsh
+  may not have (recursive visibility, a growing scale bar, the Abaqus header naming its path,
+  window geometry in saved options); those clauses are now comparative or tolerate the difference.
+- `checks/test_gmsh_cua_rubric.py` (new): placeholders have values, `fill()` refuses unknown ones,
+  each criterion in exactly one session, the rubric names only provided files.
+- Submitted: real task v14 (oracle + do-nothing), `gmsh-cua-mutant-88e03714`,
+  `gmsh-cua-stub-c7a5ca3e`. Judge calibration for the 18 criteria follows from the v14 reports.
+
+### 2026-12-01: v14 runs; transient API failures; v15
+
+- v14 do-nothing (trial 70): 0.0.
+- Stub control: every criterion that ran was FAIL with concrete evidence (no window; the process
+  under the terminal is `sleep`). But after six of nine sessions an Anthropic API disconnect
+  ("Server disconnected") ended the whole CUA stage as a grader failure, and the v14 oracle (trial
+  69) and the mutant went to retry for the same reason: in a real trial one disconnect would error
+  a 12 h run. Fix: `run_session` reruns a session from a clean state (programs killed, the failed
+  log folder kept as `batchN-failedK`) on a transient API failure, up to three attempts; the judge
+  retries the same way; other errors still fail at once (`checks`: 35 tests).
+- One stub session lost its turns to `pkill -f`, whose pattern matched the agent's own shell:
+  the stage now provides `/cua/bin/stop-all` and the instruction points to it.
+- v14 oracle and mutant cancelled (trial 67 untouched); v15 submitted with both fixes (oracle +
+  do-nothing), mutant and stub controls resubmitted.
+
+### 2026-12-02: v15 results; v16
+
+- Oddish outage overnight: trial 67 (Opus, v13) lost its first ~10 h attempt and restarted on v13;
+  cancelled at the user's request, to be rerun on the final version. The v15 oracle restarted once.
+- v15 oracle (trial 77): reward **0.975** (deterministic 1.0000 on all 17 families; CUA 0.877, 15
+  PASS, 2 PARTIAL, 1 FAIL). All three are the agent's process, not the programs (the submission is
+  the reference): size_fields FAIL (the submission's 30-entry New menu was clipped at the top of
+  its nested display, and the reference's statistics were never screenshotted); end_to_end
+  PARTIAL (heatsink.msh existed, the reference's overwrite prompt opened out of sight and its file
+  stayed stale); post_vector PARTIAL (the status bar's Y button missed in the nested display; the
+  beam bent along z, invisible in the default view). v15 do-nothing: 0.0; stub control: 0.0.
+- v16: the beam bends along -y (visible in the default view, displacement factor 20-40, no
+  rotation needed); size_fields no longer compares the New menu's 30 entries (the deterministic
+  GUI cases cover menus); end_to_end says how to answer an overwrite prompt; the instruction adds
+  two rules (take a fresh screenshot before comparing, the nested display may redraw late; a
+  program that stops responding may have a dialog behind its window); 11 sessions (size_fields,
+  end_to_end, onelab_parameters and options_dialog alone).
+- Mutant control: six attempts failed on Oddish collecting /logs/verifier ("Failed to download
+  verifier directory"); resubmitted packing the session folders into one archive.
+- Trial files are read one at a time with `oddish cat TRIAL verifier/ux/cua_judge_report.json`;
+  `oddish pull --no-files` of a 9-session trial did not finish in 30 min.
+
+### 2026-12-02: second CUA wave (v17)
+
+Six more workflow criteria (24 in all, weight 22, 16 sessions), each on a model made for the trial:
+
+- `cad_boolean` (parts.geo, a flange blank): Boolean > Difference bores the plate, Fillet rounds the
+  bore's top edge with a drawn radius; geometry statistics and the appended commands compared.
+- `assembly_coherence` (assembly.geo merging assembly.step: two blocks and a dowel pin across their
+  joint, three overlapping solids): Coherence splits the overlaps into volumes sharing faces; counts
+  before and after, the 3D mesh and the appended command compared. The `.geo` wrapper avoids Gmsh's
+  "append to a non-.geo file?" prompt on a STEP file, whose answers run different kernels.
+- `boundary_layer` (duct.geo, 2D flow past a cylinder): first-layer size and growth ratio changed
+  through ONELAB parameters (the GUI cannot assign a BoundaryLayer field: "edit the file
+  directly"); the quad layer, the statistics and the field's options compared.
+- `structured_mesh` (duct.geo): Transfinite curves (drawn point counts), Transfinite surface and
+  Recombine set in the GUI on the inlet block; the grid, the statistics and the appended commands.
+- `mesh_partition` (bracket.step): METIS into a drawn number of parts; the colouring, the saved
+  partitioned mesh ($PartitionedEntities) and Unpartition.
+- `post_line_plot` (beam + stress): CutParametric along the beam's top, Plot type 2D space, a
+  custom range, a colour map change.
+
+Every menu path and dialog field was checked against the 4.15.2 source. `mutate_gmsh.py` gained
+one bug per new criterion (24 in all; two of the first 18 were narrowed so they cannot spill into
+the new criteria). Probe: all models build in the verifier image; duct.geo meshes (2,019 nodes;
+the boundary-layer parameters change it), the scripted transfinite block and METIS partitioning
+work. v17 (oracle + do-nothing) and the 24-bug mutant submitted.
+
+### 2026-12-02/03: v18-v23 (rate limits, log size, the nested display, mutant fixes)
+
+- **Rate limits.** 24 criteria in 17 sessions on one org-wide Opus quota (10M input tokens/min)
+  killed whole CUA stages (mutant trial 10, v18 oracle 93) as grader failures. Session restarts and
+  judge retries now back off 180 s × attempt on a rate-limit error (30 s × attempt otherwise), with
+  6 session attempts and 5 judge attempts (`backoff` in `cua_verifier.py`, tested).
+- **Log size.** Computer1 writes `debug.json` and `prompt.txt` with the whole conversation at
+  every step: 15-25 GB per run, which failed the log upload (EntityTooLarge). The stage now deletes
+  them and packs the sessions into `ux/sessions.tgz` (about 130 MB); the judge reads only
+  `trajectory.json`.
+- **Nested display.** Xephyr grabbed keyboard and mouse on Ctrl+Shift (used by Gmsh shortcuts), so
+  the agent lost its input and ran out of turns. Xephyr now runs with `-no-host-grab`; the
+  `post_plugins` and `physical_groups` session was split (17 sessions). The watchdog writes
+  `display_violation_detail.log` (environment, network namespace, parent chain, X client and
+  socket details) when it voids a stage; one unexplained void (mutant trial 10, session 7) has not
+  recurred.
+- **Mutant PASSes.** The 24-bug mutant (trial 19) got PASS on three criteria because the rubric did
+  not look where the bug was: `mesh_3d` now exports the order-2 mesh and diffs it (the planted bug
+  moves second-order nodes off the curved surfaces, counts unchanged); `clipping` checks Keep whole
+  elements edge-on (Z view) and requires the mesh to reach past the plain cut; `post_vector` checks
+  the side view (Y), where a lost z component shows as a straight beam (the field's z part was
+  raised to -0.4 a). Single-criterion runs (`scripts/cua/make_cua_debug_task.sh ... -part`): real
+  Gmsh PASS on all three, mutant PARTIAL on all three.
+- **`visibility_physical`.** The Visibility list is a multi-select browser and Apply is recursive,
+  so loosely worded steps gave different selections in the two programs (v21 oracle FAIL). The
+  procedure now spells out one click sequence (row, '-' invert, Apply, '*' all, Apply). Single
+  runs: real Gmsh PASS; mutant PARTIAL (drops the fin faces; '*' hides everything).
+- v21 oracle (trial 112): **0.993** (deterministic 1.0000, CUA 23/24 PASS). v22 oracle (trial 116):
+  **0.99** (deterministic 1.0000, CUA 0.932): `post_vector` PARTIAL (the submission's display did
+  not redraw after the Y button) and `geometry_gui` FAIL (the agent never rotated the extruded
+  volume, and said so). v22 do-nothing (trial 117): 0.0.
+- v23: `geometry_gui` rotates with Tools > Manipulator (typed angles, no dragging); `post_vector`
+  retries Y once if a drawing did not change. v23 oracle (trial 124) and the Opus trial (126)
+  submitted together.
+- Compared with SWE-Marathon v1's CUA (excel-clone): v1 runs one 200-turn session on 11 criteria,
+  the CUA grades its own work against an absolute spec, and the reward is binary. Here the agent
+  compares the submission with the real Gmsh side by side on models drawn per trial, a separate
+  judge grades its report against the action log, and the score is graded (PASS 1, PARTIAL 0.5).
+  The controls (do-nothing, stub, 24-bug mutant) and the calibrated judge have no v1 counterpart.

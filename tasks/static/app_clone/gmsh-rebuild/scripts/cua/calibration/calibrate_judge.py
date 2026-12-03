@@ -4,7 +4,7 @@
 calibrate_judge.py CUA_DIR CASES.json OUT.json [--repeats N]
 CUA_DIR holds cua_verifier.py, cua_config.json, rubric.json and judge_prompt.md. Needs
 GMSH_CUA_API_KEY. Records model, prompt/rubric/schema hashes, expected and observed verdicts,
-disagreements and run-to-run variation."""
+disagreements and run-to-run variation. The cases' params fill the rubric's {P:name} placeholders."""
 import argparse, collections, hashlib, json, os, sys, time
 ap = argparse.ArgumentParser()
 ap.add_argument("cua_dir"); ap.add_argument("cases"); ap.add_argument("out")
@@ -13,7 +13,6 @@ a = ap.parse_args()
 sys.path.insert(0, a.cua_dir)
 import cua_verifier as cv  # noqa: E402
 cfg = json.load(open(os.path.join(a.cua_dir, "cua_config.json")))
-criteria = cv.load_rubric(cv.HERE / cfg["rubric_path"])
 template = (cv.HERE / cfg["judge_prompt_path"]).read_text()
 try:
     import logfire
@@ -23,7 +22,10 @@ try:
 except Exception:
     from contextlib import nullcontext
     span = lambda n: nullcontext()
-cases = json.load(open(a.cases))
+data = json.load(open(a.cases))
+# cases.json: {"params": <a trial's params.json>, "cases": [...]} (or a bare list for a rubric without placeholders)
+params, cases = (data.get("params", {}), data["cases"]) if isinstance(data, dict) else ({}, data)
+criteria = cv.load_rubric(cv.HERE / cfg["rubric_path"], params)
 results, agree, total = [], 0, 0
 confusion = collections.Counter()
 for case in cases:

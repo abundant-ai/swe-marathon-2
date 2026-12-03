@@ -18,7 +18,9 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
@@ -147,10 +149,20 @@ def agent_model_resolved(out_dir: Path) -> str | None:
     return agent.get("model_name") or agent.get("model") or None
 
 
-def load_rubric(path: Path) -> list[Criterion]:
+def fill(text: str, params: dict) -> str:
+    """Put this trial's values (make_models.py's params.json) into a rubric text: {P:name}."""
+    def one(m: re.Match) -> str:
+        if m.group(1) not in params:
+            raise ValueError(f"rubric placeholder {m.group(0)} has no value in params.json")
+        return str(params[m.group(1)])
+    return re.sub(r"\{P:([a-z_0-9]+)\}", one, text)
+
+
+def load_rubric(path: Path, params: dict | None = None) -> list[Criterion]:
     raw = json.loads(path.read_text())
-    out = [Criterion(c["id"], c["label"], c["passing_definition"], float(c.get("weight", 1.0)),
-                     c.get("procedure", "")) for c in raw["criteria"]]
+    p = params or {}
+    out = [Criterion(c["id"], fill(c["label"], p), fill(c["passing_definition"], p), float(c.get("weight", 1.0)),
+                     fill(c.get("procedure", ""), p)) for c in raw["criteria"]]
     if not out or len({c.id for c in out}) != len(out):
         raise ValueError("rubric needs unique criterion ids")
     return out
@@ -210,17 +222,25 @@ JUDGE_INSTRUCTIONS = "You are an impartial verifier judge."
 JUDGE_SETTINGS = {"max_tokens": 8192}
 
 
-def judge(model: str, prompt: str, criteria: list[Criterion], retries: int = 2) -> tuple[dict[str, CriterionVerdict], str]:
+def judge(model: str, prompt: str, criteria: list[Criterion], retries: int = 5) -> tuple[dict[str, CriterionVerdict], str]:
     """The verdicts, and the model name the API reports for the accepted response."""
     from pydantic_ai import Agent, NativeOutput
     from pydantic_ai.models.anthropic import AnthropicModel
     from pydantic_ai.providers.anthropic import AnthropicProvider
     agent = Agent(AnthropicModel(model, provider=AnthropicProvider(api_key=os.environ["GMSH_CUA_API_KEY"])),
                   output_type=NativeOutput(Judgment), instructions=JUDGE_INSTRUCTIONS,
-                  model_settings=JUDGE_SETTINGS, retries=retries)
+                  model_settings=JUDGE_SETTINGS, retries=2)
     last: Exception | None = None
-    for _ in range(retries + 1):
-        res = agent.run_sync(prompt)
+    for k in range(retries + 1):
+        try:
+            res = agent.run_sync(prompt)
+        except Exception as e:  # noqa: BLE001 - only transient API failures are retried
+            text = f"{type(e).__name__}: {e}"
+            if k == retries or not any(t in text for t in TRANSIENT):
+                raise
+            last = e
+            time.sleep(backoff(text, k + 1))
+            continue
         try:
             resolved = next((m.model_name for m in reversed(res.all_messages())
                              if getattr(m, "model_name", None)), model)
@@ -251,17 +271,55 @@ async def run_agent(cfg: dict, instruction: str, out_dir: Path) -> str:
     return fa.read_text(errors="replace").strip() if fa.is_file() else ""
 
 
+TRANSIENT = ("InternalServerError", "ServiceUnavailable", "APIConnectionError", "RateLimitError",
+             "Timeout", "Server disconnected", "overloaded", "Overloaded", "Connection reset", "529", "502", "503")
+
+
+def backoff(text: str, k: int) -> int:
+    """Seconds to wait before retry k. A rate limit is the organisation's, shared with other runs:
+    wait minutes for it to drain, not seconds."""
+    return (180 if "RateLimitError" in text or "rate_limit" in text else 30) * k
+
+
+def reset_programs() -> None:
+    """Stop both programs a broken session left running, so the retry starts from a clean state."""
+    for cmd in (["pkill", "-KILL", "-u", "10001"], ["pkill", "-KILL", "-f", "/opt/gold/bin/gmsh"],
+                ["pkill", "-KILL", "-f", "REFERENCE terminal"]):
+        subprocess.run(cmd, check=False, capture_output=True)
+
+
+def run_session(cfg: dict, instruction: str, bdir: Path, attempts: int = 6) -> str:
+    """One Computer1 session; a transient API failure (disconnect, overload, rate limit) reruns the
+    whole session from a clean state, in a new log folder (the failed one is kept, renamed), up to
+    `attempts` times. Any other error is raised at once (a grader failure)."""
+    for k in range(1, attempts + 1):
+        try:
+            return asyncio.run(run_agent(cfg, instruction, bdir))
+        except Exception as e:  # noqa: BLE001
+            text = f"{type(e).__name__}: {e}"
+            if k == attempts or not any(t in text for t in TRANSIENT):
+                raise
+            print(f"[cua] {bdir.name}: transient failure ({text[:200]}); retry {k + 1}/{attempts}", file=sys.stderr)
+            reset_programs()
+            bdir.rename(bdir.with_name(f"{bdir.name}-failed{k}"))
+            bdir.mkdir(parents=True)
+            time.sleep(backoff(text, k))
+    return ""
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default=str(HERE / "cua_config.json"))
     ap.add_argument("--out-dir", default="/logs/verifier/ux")
     ap.add_argument("--report", help="judge an existing report instead of running the agent")
+    ap.add_argument("--params", help="this trial's values for the rubric's {P:name} placeholders (params.json)")
     args = ap.parse_args()
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
     (out / "reward.json").unlink(missing_ok=True)
     cfg = json.loads(Path(args.config).read_text())
-    criteria = load_rubric(HERE / cfg["rubric_path"])
+    params = json.loads(Path(args.params).read_text()) if args.params else {}
+    criteria = load_rubric(HERE / cfg["rubric_path"], params)
     judge_template = (HERE / cfg["judge_prompt_path"]).read_text()
     try:
         import logfire
@@ -292,7 +350,7 @@ def main() -> int:
                     instruction = ((HERE / cfg["instruction_path"]).read_text()
                                    .replace("{criteria}", criteria_text(part))
                                    .replace("{report_template}", report_template(part)))
-                    r = asyncio.run(run_agent(cfg, instruction, bdir))
+                    r = run_session(cfg, instruction, bdir)
                     if not r:
                         raise RuntimeError(f"Computer1 produced no report for batch {k}")
                     reports.append(r)
@@ -313,6 +371,7 @@ def main() -> int:
             "cua_instruction_sha256": hashlib.sha256((HERE / cfg["instruction_path"]).read_bytes()).hexdigest(),
             "judge_prompt_sha256": hashlib.sha256(judge_template.encode()).hexdigest(),
             "rubric_sha256": hashlib.sha256((HERE / cfg["rubric_path"]).read_bytes()).hexdigest(),
+            "params": params,
             "schema_sha256": hashlib.sha256(json.dumps(Judgment.model_json_schema(), sort_keys=True).encode()).hexdigest(),
             "report": report,
             "verdicts": {k: v.model_dump() for k, v in verdicts.items()}}, indent=1))

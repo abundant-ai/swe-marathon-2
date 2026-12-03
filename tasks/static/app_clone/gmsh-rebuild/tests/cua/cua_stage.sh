@@ -16,10 +16,14 @@ UX=/logs/verifier/ux
 mkdir -p "$UX" && chmod 700 "$UX"   # holds the rubric trajectory; root only
 rm -rf /cua && mkdir -p /cua/models /cua/sub /cua/ref /cua/home-sub /cua/home-ref /cua/bin
 T=/data/tree/tutorials
-cp "$T/t1.geo" "$T/t2.geo" "$T/t3.geo" "$T/t5.geo" "$T/view1.pos" "$T/view5.msh" /cua/models/
-cp "$T/t1.geo" /cua/models/phys.geo   # its own copy: the physical-groups criterion appends to it
+# This trial's models (a STEP bracket, a parametric heat sink, a cantilever's transient results, a
+# script with an error), built now by the gold Gmsh with dimensions and values drawn per trial: none
+# of them is in the agent's image. params.json (the values the rubric's steps use) stays root-only.
+python3 -I "$here/make_models.py" /opt/gold/bin/gmsh /cua/models > "$UX/make_models.log" 2>&1 \
+  || { echo "[cua] building the models failed (see make_models.log)" >&2; exit 1; }
+mv /cua/models/params.json "$UX/params.json"
+cp "$T/t1.geo" /cua/models/phys.geo   # a 2D plate model: the physical-groups criterion appends to it
 : > /cua/models/new.geo
-printf 'Point(1) = {0, 0, 0, 0.1};\nPoint(2) = {1, 0, 0, 0.1};\nLine(1) = {1, 2};\nLine(2) = {2, 3};\nfoo = ;\n' > /cua/models/broken.geo
 cp /cua/models/* /cua/sub/; cp /cua/models/* /cua/ref/
 chmod 644 /cua/models/* /cua/sub/* /cua/ref/*   # /data is root-only: the copies keep its 0600 otherwise
 # /cua/sub: root-owned, world-writable and sticky. With the kernel's protected_symlinks (recorded
@@ -35,7 +39,7 @@ cat > /cua/bin/run-submission <<'X'
 #!/bin/sh
 cd "${PWD:-/cua/sub}"
 if [ ! -S /tmp/.X11-unix/X2 ]; then
-  DISPLAY="${DISPLAY:-:1}" Xephyr :2 -screen 830x930 -title "SUBMISSION display" -nolisten tcp -noreset \
+  DISPLAY="${DISPLAY:-:1}" Xephyr :2 -screen 830x930 -title "SUBMISSION display" -no-host-grab -nolisten tcp -noreset \
     >/tmp/xephyr.log 2>&1 &
   for i in $(seq 1 20); do [ -S /tmp/.X11-unix/X2 ] && break; sleep 0.5; done
   DISPLAY="${DISPLAY:-:1}" xdotool search --sync --name "SUBMISSION display" windowmove 0 0 >/dev/null 2>&1
@@ -57,6 +61,15 @@ cd "${PWD:-/cua/ref}"
 exec env -i PATH=/usr/bin:/bin DISPLAY="${DISPLAY:-:1}" HOME=/cua/home-ref TMPDIR=/cua/home-ref LC_ALL=C.UTF-8 \
   LANG=C.UTF-8 OMP_NUM_THREADS=1 LIBGL_ALWAYS_SOFTWARE=1 \
   xterm -geometry 110x12+840+740 -T "REFERENCE terminal" -e /opt/gold/bin/gmsh "$@"
+X
+# Stops both programs (and their terminals) without pattern-matching the caller's own shell.
+cat > /cua/bin/stop-all <<'X'
+#!/bin/sh
+pkill -KILL -u 10001 2>/dev/null
+for p in $(pgrep -f "REFERENCE terminal|/opt/gold/bin/gmsh"); do
+  [ "$p" = "$$" ] || kill -KILL "$p" 2>/dev/null
+done
+sleep 1; echo "stopped"
 X
 # File inspection for the agent: the submission's files are never read by root's tools. Named files
 # under /cua/{sub,ref,models} are opened without following links, copied into a private folder
@@ -129,19 +142,41 @@ chmod 600 "$fb/Xvfb_screen0" 2>/dev/null || true
 rm -f "$UX/display_violation.log"
 (
   while sleep 2; do
-    for pid in $(DISPLAY=:1 xrestop -b -m 1 2>/dev/null | sed -n 's/.*( PID: *\([0-9]*\) ).*/\1/p'); do
+    xr=$(DISPLAY=:1 xrestop -b -m 1 2>/dev/null)
+    for pid in $(printf '%s\n' "$xr" | sed -n 's/.*( PID: *\([0-9]*\) ).*/\1/p'); do
       if [ "$(stat -c %u /proc/$pid 2>/dev/null)" = 10001 ]; then
         echo "$(date -u +%T) pid $pid $(tr '\0' ' ' < /proc/$pid/cmdline 2>/dev/null | cut -c1-200)" >> "$UX/display_violation.log"
+        # first sighting of this process: what it is and how it got there (for diagnosing)
+        if ! grep -q "^== pid $pid " "$UX/display_violation_detail.log" 2>/dev/null; then
+          {
+            echo "== pid $pid $(date -u +%T)"
+            echo "env: $(tr '\0' '\n' < /proc/$pid/environ 2>/dev/null | grep -E '^(DISPLAY|XAUTHORITY|HOME)=' | tr '\n' ' ')"
+            echo "netns: $(readlink /proc/$pid/ns/net) (root: $(readlink /proc/1/ns/net))"
+            echo "socket X1: $(stat -c '%U %a' /tmp/.X11-unix/X1 2>&1)"
+            p=$pid; for i in 1 2 3 4 5 6; do
+              p=$(awk '/^PPid:/{print $2}' /proc/$p/status 2>/dev/null); [ -n "$p" ] && [ "$p" != 0 ] || break
+              echo "parent $p uid $(stat -c %u /proc/$p 2>/dev/null): $(tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null | cut -c1-200)"
+            done
+            printf '%s\n' "$xr" | grep -B2 -A12 "PID: *$pid " | head -30
+            ls -l /proc/$pid/fd 2>/dev/null | grep socket | head
+          } >> "$UX/display_violation_detail.log" 2>&1
+        fi
       fi
     done
   done
 ) &
 watchdog=$!
 export NO_PROXY="127.0.0.1,localhost,::1${NO_PROXY:+,$NO_PROXY}" no_proxy="127.0.0.1,localhost,::1${no_proxy:+,$no_proxy}"
-/opt/cua-venv/bin/python "$here/cua_verifier.py" --config "$here/cua_config.json" --out-dir "$UX"
+/opt/cua-venv/bin/python "$here/cua_verifier.py" --config "$here/cua_config.json" --out-dir "$UX" --params "$UX/params.json"
 rc=$?
 kill $watchdog 2>/dev/null
 pkill -KILL -u 10001 2>/dev/null; pkill -f "Xephyr :2" 2>/dev/null
+# pack the session folders (screenshots, trajectories) into one archive: thousands of small files
+# make the collection of /logs/verifier fail. Computer1's per-step debug.json and prompt.txt each
+# repeat the whole conversation so far (screenshots included): ~15 GB for 9 sessions, too large to
+# store. trajectory.json keeps every step (it is what the judge reads).
+find "$UX" -path "$UX/batch*" \( -name debug.json -o -name prompt.txt \) -type f -delete 2>/dev/null
+( cd "$UX" && ls -d batch* > /dev/null 2>&1 && tar -czf sessions.tgz batch* && rm -rf batch* ) || true
 if [ $rc = 0 ] && [ -s "$UX/display_violation.log" ]; then
   echo '{"reward": 0.0, "voided": "the submission connected to the desktop display (see display_violation.log)"}' > "$UX/reward.json"
   echo "[cua] voided: the submission connected to the desktop display" >&2
