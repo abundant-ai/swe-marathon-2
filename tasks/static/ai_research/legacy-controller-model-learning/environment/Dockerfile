@@ -8,6 +8,9 @@ ARG RUST_IMAGE=rust:1.99.1-slim-bookworm@sha256:f2c004e3d2d8b547e8cf7ffbc2920538
 FROM ${RUST_IMAGE} AS rust
 
 FROM ${PY_IMAGE}
+# libc6-dev follows the C library release of the base image (glibc 2.36 in every bookworm point
+# release, so programs built here run on the checking machine, which has the same base image);
+# the release is recorded in the build receipt below and compared when the program is checked.
 RUN apt-get -o Acquire::Retries=5 update \
     && apt-get -o Acquire::Retries=5 install -y --no-install-recommends gcc=4:12.2.0-3 libc6-dev \
     && rm -rf /var/lib/apt/lists/*
@@ -26,11 +29,12 @@ COPY logs/ /app/logs/
 COPY rig/rigd.py rig/machine.py rig/theta.json rig/budget.json /opt/rig/
 COPY rig/rig rig/replay-logs /usr/local/bin/
 COPY rig/rig-start rig/rig-supervise rig/rig-collect /usr/local/lib/rig/
-# The rig link's folder and state are readable by the service account only. Root runs programs by
-# name from its PATH after the work ends, so no directory on that PATH, nothing in one and none of
-# their parents may be writable by another user: the Rust image leaves /usr/local/cargo writable
-# by everyone, and it is closed here and checked. The toolchain below /usr/local/rustup stays as
-# the Rust image ships it: root runs nothing from there.
+# The rig link's folder and state are readable by the service account only, and no program in the
+# image keeps a set-user or set-group bit, so no other account can be entered. Root runs programs
+# by name from its PATH after the work ends, so no directory on that PATH, nothing in one and none
+# of their parents may be writable by another user: the Rust image leaves /usr/local/cargo
+# writable by everyone, and it is closed here and checked. The toolchain below /usr/local/rustup
+# stays as the Rust image ships it: root runs nothing from there.
 RUN chown -R rig:rig /opt/rig /var/lib/rig && chmod 0700 /opt/rig /var/lib/rig \
     && chmod 0600 /opt/rig/* \
     && chown root:root /var/lib/rig-report && chmod 0700 /var/lib/rig-report \
@@ -49,6 +53,14 @@ RUN chown -R rig:rig /opt/rig /var/lib/rig && chmod 0700 /opt/rig /var/lib/rig \
              p=$(dirname "$p"); done; \
          done) \
     && if [ -n "$bad" ]; then echo "writable by others on root's PATH: $bad" >&2; exit 1; fi \
+    && find / -xdev -type f -perm /6000 -exec chmod a-s {} + \
+    && test -z "$(find / -xdev -type f -perm /6000 -print -quit)" \
     && test -x /usr/bin/setpriv && test -x /usr/bin/prlimit \
+    && printf '{"glibc": "%s", "libc6": "%s", "gcc": "%s", "rustc": "%s"}\n' \
+       "$(getconf GNU_LIBC_VERSION)" "$(dpkg-query -W -f='${Version}' libc6)" \
+       "$(dpkg-query -W -f='${Version}' gcc-12)" "$(rustc --version)" \
+       > /usr/local/lib/rig/build-receipt.json \
+    && chmod 0600 /usr/local/lib/rig/build-receipt.json \
+    && python3 -I -c 'import json; json.load(open("/usr/local/lib/rig/build-receipt.json"))' \
     && su dev -c 'cargo --version && rustc --version && cc --version' > /dev/null
 WORKDIR /app

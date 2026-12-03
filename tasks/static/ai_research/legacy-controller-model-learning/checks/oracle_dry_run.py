@@ -37,7 +37,7 @@ class LocalLane(runner.Lane):
     def command(self):
         return self.argv
 
-    def kill_all(self):
+    def kill_all(self, keep=None):
         return None
 
 

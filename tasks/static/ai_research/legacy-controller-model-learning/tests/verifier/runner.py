@@ -3,7 +3,9 @@
 The program is started fresh for every session, as an unprivileged lane user, with no network,
 resource limits and its own scratch folder. The runner writes one input line, then reads frames
 until a final frame arrives; only then is the next line written. A session ends early when the
-program exits, sends a malformed frame, or is too slow; unanswered steps never match.
+program exits, sends a malformed frame, is too slow, or fills the disk; unanswered steps never
+match. After a session every process of the lane user is killed, and the ones that were left to
+the checker (it adopts orphaned descendants) are reaped, so none counts against the next session.
 """
 
 from __future__ import annotations
@@ -26,31 +28,80 @@ PER_LINE = 0.040  # seconds of session allowance per input line
 PER_RESPONSE = 2.0  # seconds for any single response block
 MAX_FRAME = 4096
 MAX_FRAMES = 256
-AS_LIMIT = 2 * 1024 * 1024 * 1024
+AS_LIMIT = 1536 * 1024 * 1024
 NPROC_LIMIT = 64
+FSIZE_LIMIT = 64 * 1024 * 1024
+NOFILE_LIMIT = 1024
 SCRATCH_ROOT = "/var/tmp/emu"
+# A session is stopped for the disk only when it is the cause: free space (or free inodes) is
+# under the floor and has fallen by more than the margin since the session started.
+MIN_FREE_BYTES = 256 * 1024 * 1024
+DROP_BYTES = 64 * 1024 * 1024
+MIN_FREE_INODES = 2000
+DROP_INODES = 1000
+DISK_CHECK = 0.25  # seconds between free-space checks during a session
 
 
-def kill_uid(uid: int):
-    """Kill every process of one lane user, repeatedly, until none is left."""
+def _lane_processes(uid: int):
+    """(pid, is_zombie, parent pid) for every process of one user."""
+    out = []
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{name}/status", "rb") as f:
+                fields = dict(line.split(b":", 1) for line in f if b":" in line)
+            if int(fields[b"Uid"].split()[1]) != uid:
+                continue
+            zombie = fields[b"State"].strip().startswith(b"Z")
+            out.append((int(name), zombie, int(fields[b"PPid"].strip())))
+        except (OSError, ValueError, KeyError, IndexError):
+            continue
+    return out
+
+
+def kill_uid(uid: int, keep: int | None = None):
+    """Kill every live process of one lane user, repeatedly, until none is left, and reap the
+    zombies the checker was left as parent of. `keep` is the session's own child, which its
+    Popen object reaps."""
+    me = os.getpid()
     for _ in range(20):
-        found = False
-        for name in os.listdir("/proc"):
-            if not name.isdigit():
+        live = False
+        for pid, zombie, ppid in _lane_processes(uid):
+            if zombie:
+                if ppid == me and pid != keep:
+                    try:
+                        os.waitpid(pid, os.WNOHANG)
+                    except ChildProcessError:
+                        pass
                 continue
+            live = True
             try:
-                with open(f"/proc/{name}/status", "rb") as f:
-                    for line in f:
-                        if line.startswith(b"Uid:"):
-                            if int(line.split()[1]) == uid:
-                                found = True
-                                os.kill(int(name), signal.SIGKILL)
-                            break
-            except (OSError, ValueError, IndexError):
-                continue
-        if not found:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        if not live:
             return
         time.sleep(0.02)
+
+
+def disk_free(path: str) -> tuple[int, int] | None:
+    """Free bytes and free inodes (-1 when the file system does not count inodes)."""
+    try:
+        st = os.statvfs(path)
+    except OSError:
+        return None
+    return st.f_bavail * st.f_frsize, (st.f_favail if st.f_files > 0 else -1)
+
+
+def disk_low(path: str, start: tuple[int, int] | None) -> bool:
+    now = disk_free(path)
+    if now is None or start is None:
+        return False
+    (b0, i0), (b1, i1) = start, now
+    if b1 < MIN_FREE_BYTES and b0 - b1 > DROP_BYTES:
+        return True
+    return 0 <= i1 < MIN_FREE_INODES and i0 - i1 > DROP_INODES
 
 
 class Lane:
@@ -73,13 +124,15 @@ class Lane:
             "/usr/bin/prlimit",
             f"--as={AS_LIMIT}",
             f"--nproc={NPROC_LIMIT}",
+            f"--fsize={FSIZE_LIMIT}",
+            f"--nofile={NOFILE_LIMIT}",
             "--core=0",
             "--",
             PROGRAM,
         ]
 
-    def kill_all(self):
-        kill_uid(self.uid)
+    def kill_all(self, keep: int | None = None):
+        kill_uid(self.uid, keep)
 
     def _fresh_scratch(self):
         shutil.rmtree(self.scratch, ignore_errors=True)
@@ -89,6 +142,7 @@ class Lane:
     def run(self, inputs: list[str]) -> tuple[list[list[str] | None], str]:
         """Return the answered blocks (None for steps without a full answer) and how it ended."""
         self._fresh_scratch()
+        disk_at_start = disk_free(self.scratch)
         env = {
             "PATH": "/usr/local/bin:/usr/bin:/bin",
             "HOME": self.scratch,
@@ -114,6 +168,7 @@ class Lane:
         out_fd = proc.stdout.fileno()
         buf = b""
         deadline = time.monotonic() + START_ALLOWANCE + PER_LINE * len(inputs)
+        next_disk_check = 0.0
         try:
             for i, line in enumerate(inputs):
                 try:
@@ -153,11 +208,17 @@ class Lane:
                     if len(buf) > MAX_FRAME:
                         end = f"malformed-at-{i}"
                         break
-                    wait = step_deadline - time.monotonic()
+                    now = time.monotonic()
+                    wait = step_deadline - now
                     if wait <= 0:
                         end = f"slow-at-{i}"
                         break
-                    ready, _, _ = select.select([out_fd], [], [], wait)
+                    if now >= next_disk_check:
+                        next_disk_check = now + DISK_CHECK
+                        if disk_low(self.scratch, disk_at_start):
+                            end = f"disk-at-{i}"
+                            break
+                    ready, _, _ = select.select([out_fd], [], [], min(wait, DISK_CHECK))
                     if not ready:
                         continue
                     chunk = os.read(out_fd, 65536)
@@ -174,11 +235,12 @@ class Lane:
                 os.killpg(proc.pid, signal.SIGKILL)
             except OSError:
                 pass
-            self.kill_all()
+            self.kill_all(keep=proc.pid)
             try:
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 pass
+            self.kill_all(keep=proc.pid if proc.returncode is None else None)
             for stream in (proc.stdin, proc.stdout):
                 try:
                     stream.close()

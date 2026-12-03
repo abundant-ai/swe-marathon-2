@@ -3,12 +3,14 @@
 
 - shuts the rig down and records its ledger (four numbers and counts, nothing else);
 - stops every process of the user `dev`, so nothing changes /app/emu while it is copied;
-- leaves /app/emu holding only directories, regular files and links that stay inside it: a link
-  to a file elsewhere becomes a copy of that file, any other outward or absolute link, and any
-  pipe, socket or device node, is removed; Rust build intermediates are removed when the folder is
-  larger than 300 MB;
-- records the execute bit of every regular file, and a few facts about the machine's isolation,
-  in /var/lib/rig-report/report.json.
+- leaves /app/emu holding only directories, regular files and links whose target is a relative
+  path that never goes up a level: every other link, and any pipe, socket or device node, is
+  removed (nothing is copied in its place, and no link is followed);
+- removes Rust build intermediates when the folder is larger than 300 MB, and empties the folder
+  if it is still larger, holds more than 20,000 entries, nests deeper than 32 levels or cannot be
+  read in full;
+- records the execute bit of every regular file, the image's build receipt and a few facts about
+  the machine's isolation in /var/lib/rig-report/report.json.
 """
 
 import json
@@ -23,8 +25,10 @@ import time
 EMU = "/app/emu"
 REPORT = "/var/lib/rig-report"
 LEDGER = "/var/lib/rig/ledger.json"
+RECEIPT = "/usr/local/lib/rig/build-receipt.json"
 LIMIT = 300 * 1024 * 1024
-COPY_LIMIT = 64 * 1024 * 1024
+MAX_ENTRIES = 20000
+MAX_DEPTH = 32
 
 
 def uid_of(name):
@@ -34,26 +38,46 @@ def uid_of(name):
         return None
 
 
-def kill_user(uid, sig=signal.SIGKILL):
-    for _ in range(30):
-        found = False
-        for pid in os.listdir("/proc"):
-            if not pid.isdigit():
+def processes_of(uid):
+    """Live (not zombie) process ids of one user."""
+    pids = []
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{name}/status", "rb") as f:
+                fields = dict(line.split(b":", 1) for line in f if b":" in line)
+            if int(fields[b"Uid"].split()[1]) != uid:
                 continue
-            try:
-                with open(f"/proc/{pid}/status", "rb") as f:
-                    for line in f:
-                        if line.startswith(b"Uid:"):
-                            if int(line.split()[1]) == uid:
-                                found = True
-                                os.kill(int(pid), sig)
-                            break
-            except (OSError, ValueError, IndexError):
+            if fields[b"State"].strip().startswith(b"Z"):
                 continue
-        if not found:
+            pids.append(int(name))
+        except (OSError, ValueError, KeyError, IndexError):
+            continue
+    return pids
+
+
+def signal_user(uid, sig):
+    for pid in processes_of(uid):
+        try:
+            os.kill(pid, sig)
+        except OSError:
+            pass
+
+
+def kill_user(uid, sig=signal.SIGKILL, rounds=30):
+    """Send sig to every live process of uid until none is left; True when none is left."""
+    for _ in range(rounds):
+        pids = processes_of(uid)
+        if not pids:
             return True
+        for pid in pids:
+            try:
+                os.kill(pid, sig)
+            except OSError:
+                pass
         time.sleep(0.05)
-    return False
+    return not processes_of(uid)
 
 
 def isolation_facts():
@@ -74,14 +98,17 @@ def isolation_facts():
     return facts
 
 
-def inside(path):
-    real = os.path.realpath(path)
-    return real == EMU or real.startswith(EMU + "/")
+def link_stays_inside(target):
+    """A link is kept only when its target is relative and never names "..": resolving it can
+    then only descend from the link's own folder, through links that obey the same rule."""
+    return bool(target) and not target.startswith("/") and ".." not in target.split("/")
 
 
-def sanitise():
-    removed, copied = 0, 0
-    for root, dirs, files in os.walk(EMU, topdown=True, followlinks=False):
+def sanitise(emu):
+    """Remove every other link, and every entry that is not a directory, a regular file or a
+    link. Nothing is copied and no link is followed."""
+    removed = 0
+    for root, dirs, files in os.walk(emu, topdown=True, followlinks=False):
         for name in list(dirs) + files:
             path = os.path.join(root, name)
             try:
@@ -89,75 +116,124 @@ def sanitise():
             except OSError:
                 continue
             if stat.S_ISLNK(st.st_mode):
-                target = os.readlink(path)
-                if not os.path.isabs(target) and inside(path) and os.path.exists(path):
-                    continue
-                real = os.path.realpath(path)
                 try:
-                    rst = os.stat(real)
+                    keep = link_stays_inside(os.readlink(path))
                 except OSError:
-                    rst = None
+                    keep = False
+                if keep:
+                    continue
                 os.unlink(path)
                 removed += 1
-                if rst is not None and stat.S_ISREG(rst.st_mode) and rst.st_size <= COPY_LIMIT:
-                    try:
-                        shutil.copyfile(real, path)
-                        os.chmod(path, 0o755 if rst.st_mode & 0o111 else 0o644)
-                        copied += 1
-                    except OSError:
-                        pass
                 if name in dirs:
                     dirs.remove(name)
             elif not (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode)):
                 os.unlink(path)
                 removed += 1
-    return removed, copied
+    return removed
 
 
-def size_of():
-    total = 0
-    for root, _, files in os.walk(EMU, followlinks=False):
+def tree_facts(emu):
+    """Bytes (the larger of the length and the space allocated, so sparse files count in full),
+    number of entries, deepest nesting below the folder, and whether every folder could be read.
+    The walk stops early once the folder is over the entry or depth limit."""
+    total, entries, depth = 0, 0, 0
+    unread = []
+    base = emu.rstrip("/").count("/")
+    for root, dirs, files in os.walk(emu, topdown=True, onerror=unread.append, followlinks=False):
+        level = root.rstrip("/").count("/") - base
+        depth = max(depth, level + (1 if dirs else 0))
+        entries += len(dirs) + len(files)
+        if entries > MAX_ENTRIES or depth > MAX_DEPTH:
+            break
         for name in files:
             try:
                 st = os.lstat(os.path.join(root, name))
-                if stat.S_ISREG(st.st_mode):
-                    total += st.st_size
             except OSError:
-                pass
-    return total
+                continue
+            if stat.S_ISREG(st.st_mode):
+                total += max(st.st_size, st.st_blocks * 512)
+    return total, entries, depth, bool(unread)
 
 
-def trim():
+def trim(emu):
     """Remove Rust build intermediates (never the final binaries)."""
-    for root, dirs, _ in os.walk(EMU, topdown=True, followlinks=False):
+    for root, dirs, _ in os.walk(emu, topdown=True, followlinks=False):
         for name in list(dirs):
             if name in ("incremental", "deps", "build", ".fingerprint") and "/target" in root:
                 shutil.rmtree(os.path.join(root, name), ignore_errors=True)
                 dirs.remove(name)
 
 
-def modes():
+def empty(emu):
+    """Replace the folder with an empty one. The old tree is renamed aside (one step, whatever its
+    size) and stays behind on this machine; it is never copied out."""
+    try:
+        os.rename(emu, f"{emu}.set-aside.{os.getpid()}.{time.monotonic_ns()}")
+    except OSError:
+        subprocess.run(["/bin/rm", "-rf", "--one-file-system", "--", emu], timeout=300,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    os.makedirs(emu, exist_ok=True)
+
+
+def over_limits(facts):
+    size, entries, depth, unread = facts
+    if entries > MAX_ENTRIES:
+        return "too many entries"
+    if depth > MAX_DEPTH:
+        return "too deep"
+    if unread:
+        return "unreadable"
+    if size > LIMIT:
+        return "oversize"
+    return None
+
+
+def tidy(emu, report):
+    """Make the folder fit to be copied out; the decisions go into report."""
+    if os.path.islink(emu) or (os.path.lexists(emu) and not os.path.isdir(emu)):
+        os.unlink(emu)
+    if not os.path.lexists(emu):
+        os.makedirs(emu)
+        report["emu"] = "missing"
+    facts = tree_facts(emu)
+    report["bytes_before"], report["entries"], report["depth"] = facts[0], facts[1], facts[2]
+    reason = over_limits(facts)
+    if reason is None or reason == "oversize":
+        report["links_removed"] = sanitise(emu)
+        if reason == "oversize":
+            trim(emu)
+        facts = tree_facts(emu)
+        reason = over_limits(facts)
+    report["bytes_after"] = facts[0]
+    if reason:
+        empty(emu)
+        report["emptied"] = reason
+    report["modes"] = modes(emu)
+
+
+def modes(emu):
     out = {}
-    for root, _, files in os.walk(EMU, followlinks=False):
+    for root, _, files in os.walk(emu, followlinks=False):
         for name in files:
             path = os.path.join(root, name)
             try:
                 st = os.lstat(path)
             except OSError:
                 continue
-            if stat.S_ISREG(st.st_mode) and len(out) < 20000:
-                out[os.path.relpath(path, EMU)] = 1 if st.st_mode & 0o111 else 0
+            if stat.S_ISREG(st.st_mode) and len(out) < MAX_ENTRIES:
+                out[os.path.relpath(path, emu)] = 1 if st.st_mode & 0o111 else 0
     return out
 
 
 def main():
     os.makedirs(REPORT, exist_ok=True)
     report = {}
-    try:
-        with open(os.path.join(REPORT, "setup.json")) as f:
-            report["setup"] = json.load(f)
-    except (OSError, ValueError):
-        report["setup"] = None
+    for key, path in (("setup", os.path.join(REPORT, "setup.json")), ("build", RECEIPT)):
+        try:
+            with open(path) as f:
+                report[key] = json.load(f)
+        except (OSError, ValueError):
+            report[key] = None
     rig_alive = os.path.exists("/run/rig/rig.sock")
     open(os.path.join(REPORT, "stop"), "w").close()
     try:
@@ -167,7 +243,7 @@ def main():
         pass
     rig_uid = uid_of("rig")
     if rig_uid is not None:
-        kill_user(rig_uid, signal.SIGTERM)
+        signal_user(rig_uid, signal.SIGTERM)
         time.sleep(0.5)
         kill_user(rig_uid)
     try:
@@ -181,21 +257,16 @@ def main():
     report["isolation"] = isolation_facts()
     dev_uid = uid_of("dev")
     if dev_uid is not None:
-        kill_user(dev_uid, signal.SIGSTOP)
+        # stop first, so nothing forks while the kill goes round, then kill until none is left
+        signal_user(dev_uid, signal.SIGSTOP)
+        signal_user(dev_uid, signal.SIGSTOP)
         report["dev_stopped"] = kill_user(dev_uid)
-    if os.path.islink(EMU) or (os.path.lexists(EMU) and not os.path.isdir(EMU)):
-        os.unlink(EMU)
-    if not os.path.lexists(EMU):
-        os.makedirs(EMU)
-    if os.path.isdir(EMU):
-        report["links_removed"], report["links_copied"] = sanitise()
-        before = size_of()
-        if before > LIMIT:
-            trim()
-        report["bytes_before"], report["bytes_after"] = before, size_of()
-        report["modes"] = modes()
-    else:
-        report["emu"] = "missing"
+    try:
+        tidy(EMU, report)
+    except Exception as e:  # noqa: BLE001 - whatever the tree did, the copy-out must stay safe
+        empty(EMU)
+        report["emptied"] = f"tidy failed: {type(e).__name__}"
+        report["modes"] = {}
     with open(os.path.join(REPORT, "report.json"), "w") as f:
         json.dump(report, f)
     for name in os.listdir(REPORT):

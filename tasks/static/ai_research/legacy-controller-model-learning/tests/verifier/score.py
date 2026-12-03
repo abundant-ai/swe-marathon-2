@@ -13,7 +13,7 @@ session count, so a session that never ran counts 0.
 from __future__ import annotations
 
 WINDOW = 3
-WEIGHTS = {"F1": 15, "F2": 25, "F3": 25, "F4": 20, "F5": 15}
+WEIGHTS = {"F1": 8, "F2": 32, "F3": 28, "F4": 22, "F5": 10}
 FINAL_PREFIXES = ("OK", "ER ", "NK ", "BZ")
 
 

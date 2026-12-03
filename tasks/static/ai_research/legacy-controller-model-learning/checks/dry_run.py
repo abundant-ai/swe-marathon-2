@@ -49,7 +49,7 @@ class LocalLane(runner.Lane):
     def command(self):
         return [PY, "-I", self.program]
 
-    def kill_all(self):
+    def kill_all(self, keep=None):
         return None
 
 
@@ -109,7 +109,7 @@ def test_score():
     half = dict(full, F2=[1.0])
     check(
         "a session never run counts 0 against the fixed count",
-        abs(score.reward(half, sizes) - (1 - 0.25 * 0.5)) < 1e-12,
+        abs(score.reward(half, sizes) - (1 - score.WEIGHTS["F2"] / 100 * 0.5)) < 1e-12,
     )
     check("weights sum to 100", sum(score.WEIGHTS.values()) == 100)
 
@@ -244,6 +244,11 @@ def test_verify(work: str):
     verify.FAMILY_SIZES = {f: 2 for f in ("F1", "F2", "F3", "F4", "F5")}
     verify.LANES = ["a", "b"]
     verify.FAIL_FAST = 4
+    # the working machine's report, the orphan adoption and the folder locking are covered by
+    # checks/hostile_trees.py; here they are out of the way
+    verify.check_report = lambda report: {}
+    verify.adopt_orphans = lambda: False
+    verify.lock_shared_dirs = list
 
     def run_with(body: str | None) -> float:
         prog = os.path.join(emu, "run")

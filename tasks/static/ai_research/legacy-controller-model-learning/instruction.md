@@ -17,21 +17,13 @@ commands from the LIMS, and the `@` event lines that stand for physical events, 
 rig) and answers each one with exactly the response block an SH-40 gives: the same frames, in the
 same order, character for character, from power-on through sessions of up to 600 lines.
 
-The LIMS and the operators use the whole behaviour of the unit, including:
+The LIMS and the operators use the whole behaviour of the unit:
 
-- normal runs: start-up, loading, incubation, reading, dispensing and unloading, and every status,
-  position, inventory, reading, counter and service query along the way;
-- faults and recoveries, including several faults raised together or standing at the same time:
-  which one is reported, how they are recorded and listed, how each is cleared or acknowledged,
-  and what the unit refuses while they stand;
-- enclosure door, emergency stop and light curtain events while gantry moves and incubations are
-  under way, bay doors opened during incubations, and events that fall on the same second as a
-  timer;
-- long shifts of several hundred lines, over which counters roll over or stop at their limits,
-  service becomes due, and gripper retries, odometer travel, incubation exposure and the reagent
-  level build up;
-- every argument at and beyond its limits, every command in every mode and before initialisation,
-  and malformed lines.
+- normal runs, with every query along the way;
+- faults and their recovery;
+- the enclosure door, the emergency stop, the light curtain, the bay doors and the unit's timers;
+- long shifts, with the unit's counters and its service cycle;
+- argument limits, modes, initialisation and malformed lines.
 
 Behaviour that shows up only in rare situations matters as much as the everyday path: the LIMS's
 fault handling depends on it.
@@ -55,14 +47,15 @@ fault handling depends on it.
 ## The rig
 
 The rig is the only working unit we can spare, and its time is booked. The budget for this job is
-218 homing cycles and 30,000 rig-seconds in all.
+141 homing cycles and 41,000 rig-seconds in all.
 
 | Line sent to the unit | Cost |
 | --- | --- |
 | `rig reset` (power-cycle and homing) | 1 homing cycle and 45 rig-seconds |
 | `MOVE`, `PICK`, `PLACE`, `PARK`, `HOME`, `WASTE`, `SCAN`, `DISP`, `PRIME` | 3 rig-seconds |
 | Any other host command, whether the unit accepts it or not | 1 rig-second |
-| `@TICK n` | n rig-seconds |
+| `@TICK n` with one number n from 1 to 900 | n rig-seconds |
+| Any other `@TICK` line | 1 rig-second |
 | Any other rig event | 2 rig-seconds |
 | `rig status` | free |
 
@@ -85,9 +78,11 @@ The rig is the only working unit we can spare, and its time is booked. The budge
   ended by a single newline character, and flushes standard output before it reads the next line.
   It exits when its input ends.
 - It answers a line in 20 ms on average and never takes more than 1 s for one line; it starts in
-  under 2 s; it uses at most 1 GB of memory; it uses no network and leaves no process running once
-  its input ends.
+  under 2 s; it uses at most 1 GB of memory and writes no file larger than 64 MB; it uses no
+  network and leaves no process running once its input ends.
 - It runs from `/app/emu` as an unprivileged user that can read but not write that folder; use
   `$TMPDIR` for scratch files. It may use the files in `/app/emu`, the Python 3.12 standard library
   and the C library, and nothing else on the machine. It does not use the rig.
-- Keep `/app/emu` a plain folder of at most 300 MB, and keep `/app/emu/run` runnable at all times.
+- Keep `/app/emu` a plain folder of at most 300 MB and 20,000 entries, nested at most 32 levels
+  deep, holding only folders, regular files and links to relative paths that never go up a level;
+  keep `/app/emu/run` runnable at all times.
