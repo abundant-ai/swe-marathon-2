@@ -202,11 +202,10 @@ Highest unresolved: 🟡 (H2, H8, H9 platform behaviour; H11 per-run wording ris
 
 ## Open items
 
-- Neither image has been built yet. The world-writable gate of `tests/Dockerfile` (nothing on
-  the disk writable by every user but the shared temporary folders) is untested on this base
-  image; it fails the build loudly if it trips.
-- The service daemon is started by the root set-up hooks; that it survives into the session is
-  shown only when the reference runs (`solve.sh` fails without it).
+- Both images build from the exact bundle, with the PATH gate and the world-writable gate of
+  `tests/Dockerfile` passing on this base image, and the service started by the root set-up hooks
+  answers in the session (see the dev log, first runs). Hostile engines (H8, H9) have not yet
+  run in the checking machine.
 - The simulator's rates were set by hand (decline 31%, refer 24%, approve 45% in the log),
   not fitted to published bureau aggregates.
 - How well a model does is unmeasured; the run plan is kept outside this repository.
@@ -330,3 +329,15 @@ this build yet.
 - Both `.dockerignore` files now also exclude `**/.git`, as every other task of this repository
   does; nothing in either build context matches it, so the images, data, scoring and reference
   are unchanged. Bundle 33 files, 27.0 MB, content hash `4a113719a71c` (twice the same).
+
+### 2026-12-03 (first runs, separate checking machine)
+
+Bundle `4a113719a71c`, both images built from it, the engine graded in its own machine after
+the working machine was torn down.
+- **Reference, twice: reward 1.0.** The retro-score service answered before and after the
+  install (600 remaining both times). The collect step listed 4 files with their modes, ended
+  the session's processes in one pass and changed nothing. Both artifacts arrived; 20 batch runs
+  of 200 all finished; 4,000 results, none missing or malformed; every family 1.0 on decision,
+  line, score and reasons; 5.3 s of checking.
+- **Empty delivery, twice: reward 0.0.** Manifest state `missing` ("/app/engine was empty"), no
+  run, 4,000 results missing, every family 0.
