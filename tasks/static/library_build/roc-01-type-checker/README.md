@@ -600,6 +600,12 @@ overlap measure was not re-taken against the new programs.
   meter was right; the check never set up the case it meant to test. It now lowers the soft limit
   first, then the hard one, and exits 99 with its own message unless the hard limit really is one
   block when the meter starts. Nothing else changed.
-- v4 (bundle `7b963cccaf4a`): to be run on the platform: reference x2 and no-op x2, then the
-  verdict. The checking image (the Linux recording against the pinned gold digest, the graded-run
-  recording, the 3 s recording limit) has not yet been built on the platform for v3's cases.
+- v4 (bundle `7b963cccaf4a`, commit `2ad71a28`): both images built, the licence checks included;
+  reference 1.0 and 1.0, no-op 0.0 and 0.0, each on its first attempt. The reference's metrics: 592
+  projects checked in 6.8-8.3 s, every family 1.0 with no false report and no unfinished run,
+  `expected_reports.as_planned` true, no pair left out, gold digest `6bbdc8ed6ed3` (the Linux
+  recording equals the local macOS one), slowest recorded run 0.09-0.13 s. `data_limit` is true:
+  the reference reads 1.0 under the same data limit as any delivered checker. `memory_enforcement`
+  is `sampled` (the platform's cgroup tree is read-only), `namespaces` false and
+  `grader_protected_from_oom` false; output folder and `/logs`, `/logs/artifacts` closed. No-op:
+  "there is no /app/rebuild/roc-check", 0.0. The verdict comes next; no model run before it.
