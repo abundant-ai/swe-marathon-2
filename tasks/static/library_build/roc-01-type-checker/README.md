@@ -267,9 +267,8 @@ version, and the levers held for K1 are not.
 - **`network_mode = "no-network"` in `[environment]` and `[verifier.environment]` would stop the
   image builds.** Not changed: the accepted Dogwood rebuild, whose `task.toml` conventions this
   task copies, uses the same values with the same `ADD --checksum` fetch and `apt-get` installs,
-  and its images built on the platform (as did those of the accepted SymPy, BasedPL, back-office
-  and Carve versions). The first platform build confirms it; `TBS_VERIFIER_FORMAT` asks for
-  `no-network` in `[verifier.environment]`.
+  and its images built on the platform. The first platform build confirms it; `TBS_VERIFIER_FORMAT`
+  asks for `no-network` in `[verifier.environment]`.
 - **The record stage dropped pairs slower than 3 s,** making the gold depend on the builder's
   load. Time no longer drops a pair; a run past 120 s or a crash does. The family floor is now a
   fifth of its pairs, and the summary and every run's metrics carry the planned and kept counts,
@@ -343,3 +342,23 @@ version, and the levers held for K1 are not.
   and `TASK_HYGIENE` re-check of this round is still to do.
 - **Also in this round:** the generator's word list no longer contains the words `harbor` and
   `harborage`; the release archive listing is also checked for `.zig` files.
+
+### 2026-12-03, review round 2 (re-check of round 1)
+
+The re-check confirmed the round-1 fixes it read (the work folder, the licence lock, the run
+timeout and family floor, the false-report cap, the data limit, the brief). Its two open items:
+
+- **Set `[environment]` and `[verifier.environment]` to `public`, as "Dogwood" does, and the
+  verifier's `timeout_sec` to 4,500 s, "Dogwood's".** Not changed. Both values came from the
+  BasedPL rebuild's `task.toml` in an older checkout, not from the Dogwood rebuild. Dogwood's own
+  `task.toml` sets `no-network` in both tables and 6,000 s, with a build that fetches by
+  `ADD --checksum` and runs `apt-get`; its accepted version had no findings and ran model trials
+  under those values, and the current BasedPL copy is also `no-network` in both tables.
+  `TBS_VERIFIER_FORMAT` asks for `no-network` in `[verifier.environment]`. In the task runner,
+  `[environment]`'s mode is not a build setting: it is the agent container's policy outside the
+  agent phase, restored after it, so `public` there would let a process left running by the
+  agent reach the network before the collect step packs `/app/rebuild`. The worst case of the
+  check (606 programs at 8 s over four runners, about 1,200 s) is well inside 6,000 s.
+- **`open_internet_justification` said no phase has network access, against the builds.** Now
+  worded by container: no container has network access while it runs; only the two image builds
+  reach the network, for their pinned inputs.
