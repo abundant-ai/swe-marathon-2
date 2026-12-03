@@ -1,5 +1,9 @@
 """The fixed procedure a learner is run through: Continual ImageNet.
 
+The setting is the Continual ImageNet experiment of Dohare et al., "Loss of plasticity in deep continual
+learning" (Nature 2024), following the authors' code (github.com/shibhansh/loss-of-plasticity,
+lop/imagenet).
+
 A run is a long sequence of binary classification tasks. Every task takes two classes of ImageNet downsampled
 to 32x32 and trains the same small convolutional network to tell them apart: 250 epochs over the 1,200
 training images (600 per class) in mini-batches of 100, a new random order every epoch. At the start of a

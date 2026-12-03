@@ -1,5 +1,9 @@
 """The fixed procedure a learner is run through: Online Permuted MNIST.
 
+The setting is the Online Permuted MNIST experiment of Dohare et al., "Loss of plasticity in deep continual
+learning" (Nature 2024), following the authors' code (github.com/shibhansh/loss-of-plasticity,
+lop/permuted_mnist): 800 tasks, a network with three hidden layers of 2,000 ReLU units.
+
 A run is a sequence of tasks. Every task is MNIST with one fixed random permutation of the 784 pixels, new
 for each task. Within a task the 60,000 training images arrive once each, in random order, one at a time.
 For every image the learner is given the image and its label and changes the network in place. There are no
@@ -24,15 +28,15 @@ from pathlib import Path
 import numpy as np
 import torch
 
-TASKS = 400
+TASKS = 800
 EXAMPLES = 60_000
-HIDDEN = 100
+HIDDEN = 2000
 PIXELS, CLASSES = 784, 10
 DATA = "/app/data/mnist_train.npz"
 
 
 class Net(torch.nn.Module):
-    """784 -> 100 -> 100 -> 100 -> 10 with ReLU; `layers` holds the four Linear modules in order."""
+    """784 -> 2000 -> 2000 -> 2000 -> 10 with ReLU; `layers` holds the four Linear modules in order."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -48,11 +52,12 @@ class Net(torch.nn.Module):
 
 
 def init_network(net: Net, seed: int) -> None:
-    """Kaiming-uniform weights and zero biases."""
+    """Kaiming-uniform weights (gain for ReLU on the hidden layers, 1 on the output layer) and zero biases."""
     gen = torch.Generator().manual_seed(seed)
     with torch.no_grad():
-        for layer in net.layers:
-            bound = (6.0 / layer.in_features) ** 0.5
+        for i, layer in enumerate(net.layers):
+            gain = 6.0 if i < len(net.layers) - 1 else 3.0
+            bound = (gain / layer.in_features) ** 0.5
             layer.weight.copy_(
                 (torch.rand(layer.weight.shape, generator=gen) * 2 - 1) * bound
             )
@@ -99,6 +104,7 @@ def run_task(learner_path: str, seed: int, out: Path, task: int, stream: tuple) 
     Returns:
         The row written to `task_K.json`.
     """
+    device = "cuda" if torch.cuda.is_available() else "cpu"
     torch.set_num_threads(1)
     torch.manual_seed(seed * 100_000 + task)
     out.mkdir(parents=True, exist_ok=True)
@@ -109,16 +115,23 @@ def run_task(learner_path: str, seed: int, out: Path, task: int, stream: tuple) 
         net.load_state_dict(torch.load(out / f"task_{task - 1}.pt", weights_only=True))
     else:
         init_network(net, seed)
-    x, y = torch.from_numpy(stream[0]), torch.from_numpy(stream[1])
+    net.to(device)
+    x, y = (
+        torch.from_numpy(stream[0]).to(device),
+        torch.from_numpy(stream[1]).to(device),
+    )
     learner = load_learner(learner_path)(net, str(state_dir))
     learner.start_task(task, len(x))
-    hits, started = 0, time.time()
+    hits, started = torch.zeros((), dtype=torch.long, device=device), time.time()
     for i in range(len(x)):
         with torch.no_grad():
-            hits += int(net(x[i]).argmax()) == int(y[i])
+            hits += net(x[i]).argmax() == y[i]
         learner.update(x[i], y[i])
     learner.end_task()
-    torch.save(net.state_dict(), out / f"task_{task}.pt")
+    hits = int(hits)
+    torch.save(
+        {k: v.cpu() for k, v in net.state_dict().items()}, out / f"task_{task}.pt"
+    )
     row = {
         "task": task,
         "examples": len(x),

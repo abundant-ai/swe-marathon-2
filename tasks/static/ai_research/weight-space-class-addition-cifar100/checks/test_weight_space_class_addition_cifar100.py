@@ -134,7 +134,12 @@ def test_validation_split_does_not_depend_on_other_classes(tmp_path: Path) -> No
 
 @pytest.mark.parametrize(
     "learner",
-    ["environment/app/base_learner.py", "solution/learner.py", "scripts/reference_learners/scratch_learner.py"],
+    [
+        "environment/app/base_learner.py",
+        "solution/learner.py",
+        "scripts/reference_learners/scratch_learner.py",
+        "scripts/reference_learners/shrink_perturb_learner.py",
+    ],
 )
 def test_learners_run_through_the_protocol(learner: str, tmp_path: Path) -> None:
     """Each shipped learner completes two increments of one epoch and saves loadable weights."""

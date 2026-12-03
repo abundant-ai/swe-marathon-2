@@ -1,6 +1,6 @@
-"""Assemble an author-only Oddish bundle that runs learners through the protocol on CPUs.
+"""Assemble an author-only Oddish bundle that runs learners through the protocol on one GPU.
 
-usage: python scripts/replication/mkbundle.py NAME SEEDS(comma) TASKS EXAMPLES TIMEOUT_SEC
+usage: python scripts/replication/mkbundle.py NAME SEEDS(comma) TASKS EXAMPLES TIMEOUT_SEC [GPU]
 
 Every (learner, seed) pair runs as its own process. Results land in /app/out/<learner>_s<seed>/task_K.json.
 """
@@ -11,6 +11,7 @@ from pathlib import Path
 
 TASK = Path(__file__).resolve().parents[2]
 name, seeds, tasks, examples, timeout = sys.argv[1:6]
+gpu = sys.argv[6] if len(sys.argv) > 6 else "A100"
 out = TASK / "experiment" / "dist" / name
 if out.exists():
     shutil.rmtree(out)
@@ -19,7 +20,7 @@ for d in ("environment", "tests", "solution"):
 (out / "environment" / "Dockerfile").write_text(
     "FROM python:3.12-slim-bookworm\n"
     "ENV PIP_NO_CACHE_DIR=1 PYTHONDONTWRITEBYTECODE=1\n"
-    "RUN pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu\n"
+    "RUN pip install torch==2.15.0\n"
     "RUN pip install numpy==2.2.6\n"
     "RUN python3 - <<'PY'\n"
     "import gzip, os, urllib.request, numpy as np\n"
@@ -95,6 +96,8 @@ network_mode = "allowlist"
 allowed_hosts = ["pypi.org", "files.pythonhosted.org", "download.pytorch.org", "download-r2.pytorch.org", "deb.debian.org", "ossci-datasets.s3.amazonaws.com"]
 build_timeout_sec = 3600
 cpus = 8
+gpus = 1
+gpu_types = ["{gpu}"]
 memory_mb = 16384
 storage_mb = 20000
 workdir = "/app"

@@ -14,12 +14,14 @@ final network, after all hundred classes, against a network trained from scratch
 
 - **Network:** ResNet-18 for 32x32 images (3x3 first convolution, no initial pooling, batch
   normalisation, four stages of two basic blocks with 64, 128, 256 and 512 channels, global
-  average pooling, a dense layer 512 -> 100). Kaiming-normal initial weights.
+  average pooling, a dense layer 512 -> 100). Every convolution has a bias. Kaiming-normal
+  initial weights, zero biases.
 - **Increments:** twenty. The hundred classes arrive five at a time in an order drawn from a
-  seed. When five classes arrive, their five output units are re-initialised.
+  seed. Nothing in the network is reset when classes arrive; outputs of classes not yet seen
+  are masked out.
 - **Training:** at each increment, 200 epochs over all training images of all classes available
-  so far (450 per class), in mini-batches of 90, each image randomly flipped, shifted by up to
-  4 pixels and rotated by up to 15 degrees.
+  so far (450 per class), in mini-batches of 90. Each image is randomly flipped, cropped at
+  random from a copy padded by 4 pixels, and rotated by 0 to 15 degrees.
 - **Validation:** 50 images per class are held out. After every epoch the network is evaluated
   on those of the available classes. The weights with the best validation accuracy of the
   increment are the result of that increment, and the next increment starts from them.
@@ -37,7 +39,8 @@ One file, `/app/submission/learner.py`, defining a class `Learner` with the five
 
 `base_learner.py` is a complete learner and your starting point: stochastic gradient descent
 with momentum 0.9, weight decay 5e-4 and a learning rate that starts at 0.1 and is divided by
-5 after 30%, 60% and 80% of each increment.
+5 after 30%, 60% and 80% of each increment. It keeps its momentum from one increment to the
+next.
 
 The protocol builds a new `Learner` object at the start of every increment. Nothing kept on
 the object survives; write what you want to carry over to `state_dir` and read it back.
@@ -98,4 +101,4 @@ the reward: `B` = 0.7054, the base learner run through the same twenty increment
 
 The base learner scores 0. A learner whose final network is as good as one trained from
 scratch scores 1. The setting follows Dohare et al., "Loss of plasticity in deep continual
-learning" (Nature 2024).
+learning" (Nature 2024), and the protocol follows the authors' published code.

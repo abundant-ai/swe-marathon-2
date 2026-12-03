@@ -11,7 +11,7 @@ from pathlib import Path
 
 TASK = Path(__file__).resolve().parents[2]
 name, seeds, segments, steps, timeout = sys.argv[1:6]
-labels = sys.argv[6].split(",") if len(sys.argv) > 6 else ["base", "l2", "cbp"]
+labels = sys.argv[6].split(",") if len(sys.argv) > 6 else ["base", "ns", "l2", "cbp"]
 out = TASK / "experiment" / "dist" / name
 if out.exists():
     shutil.rmtree(out)
@@ -46,6 +46,8 @@ shutil.copy2(TASK / "environment" / "app" / "protocol.py", sol / "protocol.py")
 shutil.copy2(TASK / "environment" / "app" / "base_learner.py", sol / "base.py")
 shutil.copy2(TASK / "solution" / "learner.py", sol / "learner.py")
 shutil.copy2(TASK / "scripts" / "reference_learners" / "l2_learner.py", sol / "l2.py")
+shutil.copy2(TASK / "scripts" / "reference_learners" / "ns_learner.py", sol / "ns.py")
+shutil.copy2(TASK / "environment" / "app" / "frictions.npy", sol / "frictions.npy")
 (sol / "run.py").write_text(
     "import os, subprocess, sys\n"
     "here = os.path.dirname(os.path.abspath(__file__))\n"
@@ -53,7 +55,7 @@ shutil.copy2(TASK / "scripts" / "reference_learners" / "l2_learner.py", sol / "l
     "procs = []\n"
     f"for seed in [{seeds}]:\n"
     f"    for label in {labels!r}:\n"
-    '        file = {"base": "base.py", "l2": "l2.py", "cbp": "learner.py"}[label]\n'
+    '        file = {"base": "base.py", "ns": "ns.py", "l2": "l2.py", "cbp": "learner.py"}[label]\n'
     '        out = f"/app/out/{label}_s{seed}"\n'
     "        os.makedirs(out, exist_ok=True)\n"
     '        cmd = [sys.executable, "-W", "ignore", os.path.join(here, "protocol.py"), os.path.join(here, file),'

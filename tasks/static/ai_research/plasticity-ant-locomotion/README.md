@@ -11,9 +11,9 @@ friction schedule are fixed.
 
 | | |
 | --- | --- |
-| Environment | MuJoCo Ant (`Ant-v4` in gymnasium 1.0.0: 27 observations, 8 actions, episodes of at most 1,000 steps) |
+| Environment | MuJoCo Ant (`Ant-v4` in gymnasium 1.0.0, padded to the 111 observations of `Ant-v3`; 8 actions, episodes of at most 1,000 steps) |
 | Non-stationarity | sliding friction of all geoms redrawn log-uniformly from [0.02, 2] at the start of every segment |
-| Run | 20 segments of 1,000,000 steps (draft scale; the paper uses 2,000,000-step segments over 50 million steps) |
+| Run | 10 segments of 2,000,000 steps, as in the release's `cfg/sant` files; frictions from the release's `cfg/frictions` |
 | Networks | policy and value: two ReLU layers of 256 units each, weights uniform in +-sqrt(3 / fan_in); a free log standard deviation |
 | Deliverable (planned) | `learner.py` with a class `Learner`; `update(batch)` receives every 2,048 transitions |
 | Base learner | PPO: GAE 0.99/0.95, clip 0.2, 10 epochs, mini-batch 128, Adam 1e-4 with default betas |
@@ -91,3 +91,40 @@ from its configuration files and compared with this draft:
   1,000,000-step segments. The release sets the friction of the floor only; this draft sets it on
   every geom. MuJoCo combines the two bodies' values by taking the larger, and the ant's own geoms
   default to 1, so the two choices are not equivalent for values below 1. Not examined further.
+
+### 2026-12-03 (09:10 UTC: aligned to the paper's code)
+
+Read `lop/rl/run_ppo.py`, `lop/algos/rl/ppo.py`, `lop/algos/gnt.py`, `lop/envs/slippery_ant.py` and
+`lop/rl/cfg/sant/*.yml` line by line and changed the draft to match:
+
+- **Run length.** 10 segments of 2,000,000 steps (`change_time` 2e6, `n_steps` 2e7); was 20 of 1,000,000.
+- **Frictions.** The release's stored sequences, copied to `environment/app/frictions.npy` (MIT licence);
+  row = seed.
+- **Observations.** 111 numbers, the 27 sensed ones followed by 84 zeros. The release's `Ant-v3` appends
+  contact forces, which are all zero under MuJoCo 2; the padding keeps the first layer's size and
+  initial scale the same.
+- **Actions** reach the simulator as sampled; MuJoCo limits the torques and the control cost is charged
+  on the sampled values, as in `Ant-v3`. Was clipped before the step.
+- **Episode ends.** The base learner treats every episode end as the end of the return, including the
+  1,000-step limit, and normalises advantages by their standard deviation without an epsilon.
+- **Continual backpropagation** (`solution/learner.py`): bias-corrected utility from the mean outgoing
+  weight magnitude; the release does not accumulate fractions in this experiment, so each layer replaces
+  one unit with probability rate x (mature units) per update; Adam's moments are not reset (the release
+  resets them only for its own `AdamGnT`, and the PPO script uses `torch.optim.Adam`). The bias
+  compensation in `gnt.py` has no effect there, because the mean activation is cleared before it is used,
+  and is left out.
+- New `scripts/reference_learners/ns_learner.py`: Adam betas (0.99, 0.99) only, the release's `ns.yml`.
+
+One point is not copied. The release writes the friction into the floor geom only. MuJoCo takes the larger
+friction of two touching geoms, and the ant's own geoms have friction 1, so a floor value below 1 would
+change nothing; checked here with MuJoCo 3 (contact friction stays 1.0 with a floor value of 0.02). About
+85% of the stored frictions are below 1. Whether the MuJoCo version the authors used behaved the same
+could not be checked. The protocol gives the floor geom priority, so the stored value is the contact
+friction in every segment. This needs the task owner's view.
+
+Still different: a segment ends exactly at 2,000,000 steps and the ant is reset (the release changes the
+friction at the first episode end after the mark); each segment is its own process.
+
+The earlier runs (`ant-lop2-a`, `ant-lop2-b`) were cancelled. Resubmitted as `ant-al-a` (seeds 0, 1) and
+`ant-al-b` (seeds 2, 3): base, tuned Adam, L2 and continual backpropagation, 20 million steps each, about
+5 to 6 hours on 8 CPUs. Experiment: https://www.oddish.app/experiments/0e9bbd95

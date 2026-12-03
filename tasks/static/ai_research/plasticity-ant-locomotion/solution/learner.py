@@ -1,18 +1,19 @@
 """Reference learner: PPO with L2 regularisation and continual backpropagation.
 
 Three changes to the base learner, after Dohare et al., "Loss of plasticity in deep continual learning"
-(Nature 2024):
+(Nature 2024) and the authors' code (lop/algos/rl/ppo.py, lop/algos/gnt.py, lop/rl/cfg/sant/cbp.yml):
 
 - Adam with betas (0.99, 0.99), so the two moment estimates track the same horizon.
-- Weight decay 1e-4 on all weights, applied as an L2 penalty in the gradient.
+- Weight decay 1e-4 on all parameters, applied as an L2 term in the gradient.
 - Continual backpropagation on the four hidden layers (two in the policy, two in the value network). Each
-  hidden unit has a utility, a running average (decay 0.99) of its mean absolute activation times the summed
-  magnitude of its outgoing weights. After every mini-batch update, a fraction REPLACEMENT_RATE of the units
-  older than MATURITY updates is due for replacement in each layer; the fractions accumulate, and when one
-  whole unit is due the mature unit with the lowest utility gets fresh incoming weights, zero outgoing
-  weights, and zeroed Adam moments.
+  hidden unit has a utility: a running average (decay 0.99, bias-corrected by the unit's age) of its mean
+  absolute activation over the mini-batch times the mean magnitude of its outgoing weights. After every
+  mini-batch update, each layer replaces REPLACEMENT_RATE times its number of units older than MATURITY
+  updates; that number is below one, so it is the probability of replacing a single unit. The mature unit
+  with the lowest utility gets fresh incoming weights, a zero bias and zero outgoing weights. Adam's moments
+  are left as they are.
 
-The Adam state, utilities, ages and accumulated fractions are kept in `state_dir` between segments.
+The Adam state, utilities, ages and the random generator are kept in `state_dir` between segments.
 """
 
 import math
@@ -42,17 +43,20 @@ def log_prob(
 def advantages(
     agent: torch.nn.Module, batch: dict
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """(advantages, value targets) by generalised advantage estimation over one rollout."""
+    """(normalised advantages, value targets) by generalised advantage estimation over one rollout."""
     with torch.no_grad():
         value = agent.value(batch["obs"]).squeeze(-1)
         next_value = agent.value(batch["next_obs"]).squeeze(-1)
-    delta = batch["reward"] + GAMMA * next_value * (1 - batch["terminated"]) - value
+    go_on = 1 - batch["done"]
+    delta = batch["reward"] + GAMMA * next_value * go_on - value
     adv = torch.zeros_like(delta)
     running = 0.0
     for t in range(len(delta) - 1, -1, -1):
-        running = delta[t] + GAMMA * LAMBDA * (1 - batch["done"][t]) * running
+        running = delta[t] + GAMMA * LAMBDA * go_on[t] * running
         adv[t] = running
-    return adv, adv + value
+    target = adv + value
+    adv = adv - adv.mean()
+    return adv / adv.std(), target
 
 
 class Learner:
@@ -68,66 +72,65 @@ class Learner:
         ]
         self.utility = [torch.zeros(g[0].out_features) for g in self.groups]
         self.age = [torch.zeros(g[0].out_features) for g in self.groups]
-        self.due = [0.0 for _ in self.groups]
         self.replaced = 0
+        self.gen = torch.Generator()
         if self.path.exists():
             saved = torch.load(self.path, weights_only=True)
             self.optimizer.load_state_dict(saved["optimizer"])
-            self.utility, self.age, self.due = (
+            self.utility, self.age, self.replaced = (
                 saved["utility"],
                 saved["age"],
-                saved["due"],
+                saved["replaced"],
             )
-            self.replaced = saved["replaced"]
+            self.gen.set_state(saved["generator"])
         self.activations: list[torch.Tensor | None] = [None] * len(self.groups)
-        for j, (incoming, _) in enumerate(self.groups):
-            incoming.register_forward_hook(
-                lambda _m, _i, out, j=j: self.activations.__setitem__(j, out.detach())
-            )
+        for j, net in enumerate((agent.policy, agent.value)):
+            for i in (1, 3):  # the two ReLU modules
+                index = 2 * j + i // 2
+                net[i].register_forward_hook(
+                    lambda _m, _i, out, k=index: self.activations.__setitem__(
+                        k, out.detach()
+                    )
+                )
 
     def start_segment(self, segment: int, steps: int) -> None:
         """Nothing to prepare."""
 
-    def reinitialise(self, j: int, unit: int) -> None:
-        """Give one hidden unit fresh incoming weights and take it out of the function the network computes."""
-        incoming, outgoing = self.groups[j]
-        bound = math.sqrt(3.0 / incoming.in_features)
-        with torch.no_grad():
-            incoming.weight[unit].uniform_(-bound, bound)
-            incoming.bias[unit] = 0.0
-            outgoing.weight[:, unit] = 0.0
-        for p, index in (
-            (incoming.weight, unit),
-            (incoming.bias, unit),
-            (outgoing.weight, (slice(None), unit)),
-        ):
-            state = self.optimizer.state.get(p)
-            if state:
-                state["exp_avg"][index] = 0.0
-                state["exp_avg_sq"][index] = 0.0
-        self.utility[j][unit] = 0.0
-        self.age[j][unit] = 0.0
-        self.replaced += 1
-
+    @torch.no_grad()
     def replace_units(self) -> None:
         """Update utilities from the last forward pass and replace the units that are due."""
-        for j, (_, outgoing) in enumerate(self.groups):
-            h = torch.relu(self.activations[j])
-            contribution = h.abs().mean(0) * outgoing.weight.detach().abs().sum(0)
-            self.utility[j].mul_(UTILITY_DECAY).add_((1 - UTILITY_DECAY) * contribution)
+        for j, (incoming, outgoing) in enumerate(self.groups):
             self.age[j] += 1
-            mature = self.age[j] > MATURITY
-            self.due[j] += REPLACEMENT_RATE * int(mature.sum())
-            while self.due[j] >= 1.0 and mature.any():
-                self.due[j] -= 1.0
-                unit = int(torch.where(mature, self.utility[j], torch.inf).argmin())
-                self.reinitialise(j, unit)
-                mature[unit] = False
+            contribution = outgoing.weight.abs().mean(0) * self.activations[
+                j
+            ].abs().mean(0)
+            self.utility[j].mul_(UTILITY_DECAY).add_((1 - UTILITY_DECAY) * contribution)
+            mature = torch.where(self.age[j] > MATURITY)[0]
+            if len(mature) == 0:
+                continue
+            expected = REPLACEMENT_RATE * len(mature)
+            count = (
+                int(expected)
+                if expected >= 1
+                else int(torch.rand(1, generator=self.gen).item() <= expected)
+            )
+            if count == 0:
+                continue
+            corrected = self.utility[j] / (1 - UTILITY_DECAY ** self.age[j])
+            units = mature[torch.topk(-corrected[mature], count)[1]]
+            bound = math.sqrt(3.0 / incoming.in_features)
+            incoming.weight[units] = torch.empty(count, incoming.in_features).uniform_(
+                -bound, bound, generator=self.gen
+            )
+            incoming.bias[units] = 0.0
+            outgoing.weight[:, units] = 0.0
+            self.utility[j][units] = 0.0
+            self.age[j][units] = 0.0
+            self.replaced += count
 
     def update(self, batch: dict) -> None:
         """PPO on one rollout, with unit replacement after every mini-batch."""
         adv, target = advantages(self.agent, batch)
-        adv = (adv - adv.mean()) / (adv.std() + 1e-8)
         n = len(adv)
         for _ in range(EPOCHS):
             perm = torch.randperm(n)
@@ -155,13 +158,12 @@ class Learner:
 
     def end_segment(self) -> None:
         """Save what the next segment's object needs."""
+        state = {
+            "optimizer": self.optimizer.state_dict(),
+            "utility": self.utility,
+            "age": self.age,
+        }
         torch.save(
-            {
-                "optimizer": self.optimizer.state_dict(),
-                "utility": self.utility,
-                "age": self.age,
-                "due": self.due,
-                "replaced": self.replaced,
-            },
+            {**state, "replaced": self.replaced, "generator": self.gen.get_state()},
             self.path,
         )

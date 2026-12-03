@@ -23,7 +23,9 @@ algorithm; the network, data, order and number of updates are fixed.
 The task needs ImageNet downsampled to 32x32 (about 2 GB for 700 images of each of 1,000 classes).
 
 - **Access.** It is not in this repository and could not be fetched from the development container.
-  A probe on Oddish (`cin-data-probe`) checks which sources a task build can reach.
+  A probe on Oddish (`cin-data-probe`) found an ungated copy a task build can reach: the Hugging Face
+  dataset `benjamin-paine/imagenet-1k-32x32` (parquet, about 600 MB of training images). Nothing was
+  downloaded.
 - **Licence.** ImageNet is released for non-commercial research and its terms do not allow
   redistribution. Putting the images into a task image may not be permitted. This needs a decision
   from the task owner before any image with the data is built.
@@ -83,3 +85,23 @@ from its configuration files and compared with this draft:
   answers where the 32x32 data can come from; the licence question above is unchanged.
 - The release states one run of 2,000 tasks takes about 12 hours on an A100. The speed of this
   protocol on a GPU has not been measured.
+
+### 2026-12-03 (09:10 UTC: aligned to the paper's code; data probe)
+
+Read `lop/imagenet/single_expr.py`, `lop/algos/convCBP.py`, `lop/algos/convGnT.py`, `lop/nets/conv_net.py`
+and the `cfg` files line by line. The protocol already matched (network, 250 epochs, batch 100, 600 and
+100 images per class, zeroed output units, a new class permutation on every pass, PyTorch's default
+initial weights). The reference learner was rewritten:
+
+- utility is the release's "adaptable contribution": mean |feature - bias-corrected mean feature| times
+  mean outgoing magnitude, over mean incoming magnitude, on the pooled features;
+- a layer adds rate x (its number of units) per update once any unit is mature;
+- fresh weights are uniform within 1 / sqrt(fan-in) and the bias is zero;
+- the momentum buffers are not reset.
+
+Not settled: the release feeds the stored arrays to the network as they are. Whether those arrays are
+0 to 255 or already scaled cannot be seen without the archive; this protocol scales to [-1, 1]. The
+release runs backpropagation for 2,000 tasks and the other methods for 5,000; this draft uses 2,000.
+
+The data probe finished: a build can reach the Hugging Face copy named above. The licence question is
+unchanged and nothing will be built with the images until the task owner decides.

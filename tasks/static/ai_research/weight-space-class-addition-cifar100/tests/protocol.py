@@ -1,15 +1,16 @@
 """Class-incremental CIFAR-100: the fixed protocol a learner is run through.
 
 The protocol is the class-incremental CIFAR-100 experiment of Dohare et al., "Loss of plasticity in deep
-continual learning" (Nature 2024):
+continual learning" (Nature 2024), following the authors' code (github.com/shibhansh/loss-of-plasticity,
+lop/incremental_cifar):
 
-- The network is ResNet-18 for 32x32 images with 100 outputs.
+- The network is ResNet-18 for 32x32 images with 100 outputs; every convolution has a bias.
 - Classes arrive five at a time: 5, 10, ..., 100, in an order drawn from the seed.
 - At every increment the network is trained for EPOCHS epochs on all training images of all classes
-  available so far (450 per class; 50 per class are held out for validation).
-- Mini-batches of 90 images, each randomly flipped, shifted by up to 4 pixels and rotated by up to 15
-  degrees, after per-channel normalisation.
-- When five classes arrive, their five output units are re-initialised.
+  available so far (450 per class; the first 50 of each class in the file are held out for validation).
+- Mini-batches of 90 images, after per-channel normalisation; each image is randomly flipped, cropped at
+  random from a copy padded by 4 pixels of reflection, and rotated by 0 to 15 degrees.
+- Nothing in the network is reset when classes arrive. Outputs of classes not yet seen are masked out.
 - After every epoch the network is evaluated on the validation images of the available classes. The weights
   with the best validation accuracy of the increment are the result of that increment: they are saved, and
   the next increment starts from them.
@@ -62,19 +63,21 @@ class Block(nn.Module):
 
     def __init__(self, cin: int, cout: int, stride: int) -> None:
         super().__init__()
-        self.conv1 = nn.Conv2d(cin, cout, 3, stride, 1, bias=False)
+        self.conv1 = nn.Conv2d(cin, cout, 3, stride, 1)
         self.bn1 = nn.BatchNorm2d(cout)
-        self.conv2 = nn.Conv2d(cout, cout, 3, 1, 1, bias=False)
+        self.conv2 = nn.Conv2d(cout, cout, 3, 1, 1)
         self.bn2 = nn.BatchNorm2d(cout)
         self.short = None
         if stride != 1 or cin != cout:
-            self.short = nn.Sequential(nn.Conv2d(cin, cout, 1, stride, bias=False), nn.BatchNorm2d(cout))
+            self.short = nn.Sequential(nn.Conv2d(cin, cout, 1, stride), nn.BatchNorm2d(cout))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Block output. The inner activation (after bn1 and ReLU) is kept in `self.inner`."""
+        """Block output. The inner activation (after bn1 and ReLU) is kept in `self.inner`, the output in
+        `self.out`."""
         self.inner = F.relu(self.bn1(self.conv1(x)))
         out = self.bn2(self.conv2(self.inner))
-        return F.relu(out + (x if self.short is None else self.short(x)))
+        self.out = F.relu(out + (x if self.short is None else self.short(x)))
+        return self.out
 
 
 class Net(nn.Module):
@@ -82,7 +85,7 @@ class Net(nn.Module):
 
     def __init__(self) -> None:
         super().__init__()
-        self.conv1 = nn.Conv2d(3, 64, 3, 1, 1, bias=False)
+        self.conv1 = nn.Conv2d(3, 64, 3, 1, 1)
         self.bn1 = nn.BatchNorm2d(64)
         self.blocks = nn.ModuleList([Block(*w) for w in WIDTHS])
         self.fc = nn.Linear(512, CLASSES)
@@ -91,10 +94,11 @@ class Net(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Logits [N, 100] for normalised images [N, 3, 32, 32].
 
-        Kept for learners that want them: `self.blocks[i].inner` (the inner activation of each block) and
-        `self.features` (the 512 pooled activations that feed the linear layer).
+        Kept for learners that want them: `self.stem` (the activation after the first convolution),
+        `self.blocks[i].inner` and `self.blocks[i].out` (the inner activation and the output of each block)
+        and `self.features` (the 512 pooled activations that feed the linear layer).
         """
-        x = F.relu(self.bn1(self.conv1(x)))
+        x = self.stem = F.relu(self.bn1(self.conv1(x)))
         for block in self.blocks:
             x = block(x)
         self.features = x.mean(dim=(2, 3))
@@ -102,16 +106,18 @@ class Net(nn.Module):
 
 
 def init_network(net: nn.Module) -> None:
-    """Initial distribution: Kaiming-normal weights, zero biases, batch norm at identity with fresh statistics."""
+    """Initial distribution: Kaiming-normal weights (gain for ReLU in the convolutions, 1 in the linear
+    layer), zero biases, batch-norm scale 1 and shift 0. Running statistics are left as they are."""
     for m in net.modules():
-        if isinstance(m, (nn.Conv2d, nn.Linear)):
+        if isinstance(m, nn.Conv2d):
             nn.init.kaiming_normal_(m.weight, nonlinearity="relu")
-            if m.bias is not None:
-                nn.init.zeros_(m.bias)
+            nn.init.zeros_(m.bias)
+        elif isinstance(m, nn.Linear):
+            nn.init.kaiming_normal_(m.weight, nonlinearity="linear")
+            nn.init.zeros_(m.bias)
         elif isinstance(m, nn.BatchNorm2d):
             nn.init.ones_(m.weight)
             nn.init.zeros_(m.bias)
-            m.reset_running_stats()
 
 
 def class_order(seed: int) -> np.ndarray:
@@ -132,7 +138,7 @@ def load_split(data: str, seed: int, device: str) -> dict[str, torch.Tensor]:
     Args:
         data: npz with `images` uint8 [N, 32, 32, 3] and `labels` int64 [N]. It may hold only some of the
             classes; the split of a class does not depend on the others.
-        seed: Decides which 50 images of each class are held out for validation.
+        seed: Unused; the first 50 images of each class in the file are held out for validation.
         device: Where the tensors are placed.
 
     Returns:
@@ -142,9 +148,7 @@ def load_split(data: str, seed: int, device: str) -> dict[str, torch.Tensor]:
     images, labels = d["images"], d["labels"]
     held = np.zeros(len(labels), dtype=bool)
     for c in np.unique(labels):
-        members = np.flatnonzero(labels == c)
-        rng = np.random.default_rng([seed, int(c)])
-        held[rng.choice(members, VALIDATION_PER_CLASS, replace=False)] = True
+        held[np.flatnonzero(labels == c)[:VALIDATION_PER_CLASS]] = True
     return {
         "train_x": normalise(images[~held], device),
         "train_y": torch.from_numpy(labels[~held]).to(device).long(),
@@ -154,19 +158,25 @@ def load_split(data: str, seed: int, device: str) -> dict[str, torch.Tensor]:
 
 
 def augment(x: torch.Tensor) -> torch.Tensor:
-    """Random horizontal flip, shift of up to 4 pixels and rotation of up to 15 degrees."""
+    """Random horizontal flip, random 32x32 crop from a reflection-padded copy, then a counter-clockwise
+    rotation by 0 to 15 degrees with nearest-pixel sampling and zeros outside the image."""
     n, device = len(x), x.device
-    flip = torch.where(torch.rand(n, device=device) < 0.5, -1.0, 1.0)
-    angle = (torch.rand(n, device=device) * 2 - 1) * (15 * math.pi / 180)
+    x = torch.where(torch.rand(n, 1, 1, 1, device=device) < 0.5, x.flip(3), x)
+    padded = F.pad(x, (4, 4, 4, 4), mode="reflect")
+    base = torch.arange(32, device=device)
+    rows = (torch.randint(0, 9, (n, 1), device=device) + base).view(n, 1, 32, 1)
+    cols = (torch.randint(0, 9, (n, 1), device=device) + base).view(n, 1, 1, 32)
+    x = padded[
+        torch.arange(n, device=device).view(n, 1, 1, 1), torch.arange(3, device=device).view(1, 3, 1, 1), rows, cols
+    ]
+    angle = torch.rand(n, device=device) * (15 * math.pi / 180)
     theta = torch.zeros(n, 2, 3, device=device)
-    theta[:, 0, 0] = torch.cos(angle) * flip
+    theta[:, 0, 0] = torch.cos(angle)
     theta[:, 0, 1] = -torch.sin(angle)
-    theta[:, 0, 2] = torch.randint(-4, 5, (n,), device=device).float() / 16
-    theta[:, 1, 0] = torch.sin(angle) * flip
+    theta[:, 1, 0] = torch.sin(angle)
     theta[:, 1, 1] = torch.cos(angle)
-    theta[:, 1, 2] = torch.randint(-4, 5, (n,), device=device).float() / 16
     grid = F.affine_grid(theta, x.shape, align_corners=False)
-    return F.grid_sample(x, grid, padding_mode="zeros", align_corners=False)
+    return F.grid_sample(x, grid, mode="nearest", padding_mode="zeros", align_corners=False)
 
 
 @torch.no_grad()
@@ -214,9 +224,6 @@ def run_increment(learner_path: str, seed: int, out: Path, increment: int, epoch
     torch.backends.cudnn.benchmark = True
     order = class_order(seed)
     available = torch.from_numpy(order[: CLASSES_PER_INCREMENT * increment]).to(device)
-    arriving = torch.from_numpy(order[CLASSES_PER_INCREMENT * (increment - 1) : CLASSES_PER_INCREMENT * increment]).to(
-        device
-    )
     mask = torch.full((CLASSES,), -1e9, device=device)
     mask[available] = 0.0
     split = load_split(data, seed, device)
@@ -228,11 +235,6 @@ def run_increment(learner_path: str, seed: int, out: Path, increment: int, epoch
     net = Net().to(device).to(memory_format=torch.channels_last)
     if increment > 1:
         net.load_state_dict(torch.load(out / f"increment_{increment - 1}.pt", map_location=device, weights_only=True))
-    with torch.no_grad():
-        fresh = torch.empty(CLASSES_PER_INCREMENT, 512, device=device)
-        nn.init.kaiming_normal_(fresh, nonlinearity="relu")
-        net.fc.weight[arriving] = fresh
-        net.fc.bias[arriving] = 0.0
 
     state_dir = out / "state"
     state_dir.mkdir(parents=True, exist_ok=True)

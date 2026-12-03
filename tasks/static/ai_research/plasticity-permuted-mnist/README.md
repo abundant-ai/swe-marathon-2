@@ -9,13 +9,13 @@ last. The candidate writes the learning algorithm; the network, the data stream 
 
 | | |
 | --- | --- |
-| Stream | 400 tasks (draft scale; the paper uses 800); each is MNIST under a new pixel permutation, 60,000 images once each in random order |
+| Stream | 800 tasks, as in the paper; each is MNIST under a new pixel permutation, 60,000 images once each in random order |
 | Updates | one image per update; no mini-batches, no second pass |
 | Network | 784 -> 100 -> 100 -> 100 -> 10, ReLU, Kaiming-uniform weights (the paper's main network has 2,000 units per layer; 100 is one of its sizes) |
 | Deliverable (planned) | `learner.py` with a class `Learner`; `update(x, y)` is called for every image |
 | Base learner | SGD, step size 0.003 |
 | Reference learner | continual backpropagation (replacement rate 1e-5, maturity 100, decay 0.99), hand-written forward and backward pass |
-| Budget | CPU only; one run uses one core, about 43 s per task locally |
+| Budget | one GPU (three hidden layers of 2,000 units, one image at a time); speed being measured |
 
 ## Planned verification and reward
 
@@ -66,3 +66,22 @@ from its configuration files and compared with this draft:
   100, decay 0.99. The release sweeps replacement rates 1e-4, 1e-5 and 1e-6; this draft uses 1e-5.
 - Different by choice: 100 units per layer and 400 tasks here, 2,000 units and 800 tasks in the
   release's main configuration (which runs on a GPU).
+
+### 2026-12-03 (09:10 UTC: aligned to the paper's code)
+
+Read `lop/permuted_mnist/online_expr.py`, `lop/algos/cbp.py`, `lop/algos/gnt.py`, `lop/nets/deep_ffnn.py`
+and the `cfg` files line by line and changed the draft to match:
+
+- **Scale.** Three hidden layers of 2,000 units and 800 tasks (was 100 units and 400 tasks). The
+  protocol now runs on the GPU when there is one; at this width a CPU core manages about 40 images per
+  second.
+- **Initial weights.** The output layer uses the gain for a linear layer (bound sqrt(3 / fan-in)); the
+  hidden layers keep sqrt(6 / fan-in).
+- **Continual backpropagation.** Mean instead of summed weight magnitudes (the ranking within a layer is
+  the same). The bias compensation is removed: in `gnt.py` the mean activation is cleared before the
+  compensation reads it, so the release adds nothing.
+
+The 100-unit runs (`pmnist-lop-a`) are left to finish as a small-network data point; the release has a
+100-unit configuration for backpropagation (`cfg/bp/small_net.json`). A three-task probe at the aligned
+size is on an A100 (`pmnist-al-probe`) to measure the time per task before the 800-task runs are
+submitted. Experiment: https://www.oddish.app/experiments/82e88266

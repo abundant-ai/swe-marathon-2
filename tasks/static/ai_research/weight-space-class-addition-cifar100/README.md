@@ -2,7 +2,7 @@
 
 Author notes. Candidates see `instruction.md` and what the agent image puts in `/app`.
 
-Version c100-v2. The task follows the class-incremental CIFAR-100 experiment of Dohare et al.,
+Version c100-v3 (c100-v2 with the protocol aligned to the paper's code; anchors are being re-measured). The task follows the class-incremental CIFAR-100 experiment of Dohare et al.,
 "Loss of plasticity in deep continual learning" (Nature 2024). A ResNet-18 is trained on five
 classes, then ten, up to all hundred. At each of the twenty increments it trains on all images of
 all classes seen so far, so nothing has to be remembered without data. What is tested is whether the
@@ -14,11 +14,11 @@ previous file and new classes only; it measured forgetting). Its results are in 
 
 | | |
 | --- | --- |
-| Network | ResNet-18 for 32x32 images, full width (64 to 512 channels), linear 512 -> 100; `environment/app/protocol.py` |
-| Increments | twenty of five classes; order `numpy.random.default_rng(seed).permutation(100)`; arriving output units are re-initialised |
-| Data per increment | all classes seen so far, 450 training and 50 validation images per class |
-| Training | 200 epochs per increment, batch 90, flip, shift up to 4 pixels, rotation up to 15 degrees; the best-validation weights of an increment start the next one |
-| Deliverable | `/app/submission/learner.py` with a class `Learner` (five methods; `environment/app/base_learner.py` is the base system: SGD 0.1 stepped down, momentum 0.9, weight decay 5e-4) |
+| Network | ResNet-18 for 32x32 images, full width (64 to 512 channels), a bias on every convolution, linear 512 -> 100; `environment/app/protocol.py` |
+| Increments | twenty of five classes; order `numpy.random.default_rng(seed).permutation(100)`; nothing is reset when classes arrive |
+| Data per increment | all classes seen so far, 450 training and 50 validation images per class (the first 50 of each class in the file) |
+| Training | 200 epochs per increment, batch 90, flip, random crop from a reflection-padded copy (4 pixels), rotation by 0 to 15 degrees; the best-validation weights of an increment start the next one |
+| Deliverable | `/app/submission/learner.py` with a class `Learner` (five methods; `environment/app/base_learner.py` is the base system: SGD 0.1 stepped down, momentum 0.9 carried across increments, weight decay 5e-4) |
 | Metric | 100 x (test accuracy on all 100 classes after increment 20 - 0.752, the from-scratch test accuracy on 100 classes), in points |
 | Reward | `clip((A - 0.7054) / (0.7521 - 0.7054), 0, 1)`: 0 at the base learner's final accuracy, 1 at the from-scratch level |
 | Budget | one A100, 8 CPUs, 32 GB, 8 hours for the candidate; no network |
@@ -79,7 +79,8 @@ Upload with the pinned wrapper (`experiment/oddish_pin.py`), which is needed for
 | Version | Task Definition | Key Changes | Experiment Link | QA Results |
 | --- | --- | --- | --- | --- |
 | c100-v1 | CIFAR-10 v9's format on CIFAR-100: half-width ResNet-18 from random weights, ten increments of ten classes, ten weight files; `model_k` may use only `model_{k-1}` and the 5,000 training images of the ten arriving classes. Reward: clip((metric − 0.26) / (0.79 − 0.26), 0, 1), metric = mean accuracy of the ten files on the classes seen so far. One L4, 120 minutes. | New task. PyTorch grader with batch-norm statistics in the weight file; anchors from a GPU lab; reference solution is distillation plus weight aligning. | https://www.oddish.app/experiments/891995a4 (lab: https://www.oddish.app/experiments/cdf4786f) | With placeholder anchors (0 and 1): nop 0, reference solution metric 0.520 in 12.5 minutes. With the real anchors: nop 0 (trial 4); oracle 0.490 (trial 5, metric 0.520, 12 minutes); GPT-6.2 Sol 0.652 / 0.614 / 0.653 (trials 6 to 8); Gemini 4 Neon 0.652 / 0.473 / 0 (trials 9 to 11; the last wrote no file in time); DeepSeek v4.1 Flash 0.136 (trial 14), three more trials failed on a provider error. No final run reads another increment's images. Frozen-feature oracle variants score 0.01 to 0.32, below the reference solution. Author checks: 8 passed. No QA yet. |
-| c100-v2 | Nature-paper protocol: full ResNet-18, twenty increments of five classes, 200 epochs on all seen data, candidate writes `learner.py`; reward is test accuracy relative to from-scratch training over increments 11 to 20 | New task in the same directory. Learner interface, fixed protocol, per-increment unprivileged grading, A100 for candidate and verifier, measured from-scratch reference (seed 0), provisional anchors 0 and 2 points | [c100-v2-baseline](https://www.oddish.app/experiments/ca2c1bd0) (no-op, oracle; running) | none yet |
+| c100-v2 | Nature-paper protocol: full ResNet-18, twenty increments of five classes, 200 epochs on all seen data, candidate writes `learner.py`; reward is test accuracy relative to from-scratch training over increments 11 to 20 | New task in the same directory. Learner interface, fixed protocol, per-increment unprivileged grading, A100 for candidate and verifier, measured from-scratch reference (seed 0), provisional anchors 0 and 2 points | [c100-v2-baseline](https://www.oddish.app/experiments/ca2c1bd0) (no-op, oracle), [c100-v2-solvers](https://www.oddish.app/experiments/3c40ebb9) (one trial per agent; running) | none yet |
+| c100-v3 | c100-v2 with the protocol, base learner and reference learner aligned to the paper's code release; reward formula unchanged, anchors `B` and `S` to be re-measured | Convolution biases, the release's initialisation, validation split, augmentation and no output reset in `protocol.py`; momentum carried across increments in the base learner; reference learner is a port of the release's `ResGnT`; shrink-and-perturb reference learner added | [c100-aligned-replication](https://www.oddish.app/experiments/e6fceea6) (base, continual backpropagation, shrink-and-perturb, from scratch; running) | none yet |
 
 ### 2026-12-02 (task built)
 
@@ -182,3 +183,35 @@ backpropagation (`reset_head` is false; head resetting is a separate ablation), 
 up to 15 degrees either way. Not changed: solver trials are running against the current protocol.
 
 Whether these differences explain why our run ended 1.2 points below from-scratch has not been tested.
+
+### 2026-12-03 (09:10 UTC: c100-v3, aligned to the paper's code)
+
+The user asked for the implementation to be aligned with the official release. Changed, each after the
+file named:
+
+- `protocol.py` (`lop/nets/torchvision_modified_resnet.py`, `lop/incremental_cifar/incremental_cifar_experiment.py`,
+  the `mlproj_manager` transforms): a bias on every convolution; Kaiming-normal convolutions, the linear
+  layer with gain 1, zero biases; the first 50 images of each class held out for validation (was a seeded
+  random 50); augmentation is flip, then a random 32x32 crop from a copy padded by 4 pixels of reflection,
+  then a rotation by 0 to 15 degrees with nearest-pixel sampling (was a shift by up to 4 and a rotation by
+  -15 to 15 degrees); the output units of arriving classes are no longer re-initialised.
+- `base_learner.py`: the momentum buffers are kept across increments, as the release never rebuilds its
+  optimiser.
+- `solution/learner.py`: rewritten as a port of `lop/algos/res_gnt.py`. All 17 convolutions and the pooled
+  features are covered; a layer adds rate x (its number of units) per step once any unit is mature; the
+  activation statistic is the release's undecayed sum; fresh weights are normal with standard deviation
+  sqrt(2 / fan-in); the optimiser is not touched.
+- `scripts/reference_learners/`: the from-scratch learner re-applies the protocol's initialisation at
+  every increment (the release's `reset_network`); new `shrink_perturb_learner.py` (noise of standard
+  deviation 1e-5 on every parameter after every update).
+
+Kept different on purpose: mixed precision in the base and reference learners (the release trains in
+full precision; this keeps a run near 2 hours on an A100), and one process per increment in the verifier.
+
+The anchors in `tests/reference.json` and the instruction (0.7054 and 0.7521) were measured with the
+c100-v2 protocol and are stale until the aligned runs finish. Six jobs on A100s re-measure them through
+this task's own `protocol.py` (`scripts/replication/`): base, continual backpropagation,
+shrink-and-perturb, and from-scratch in three parts, seed 0. Projected cost about 20 to 28 A100-hours.
+The three solver trials started at 08:13 UTC run c100-v2 and will be repeated on c100-v3.
+
+Author checks: 10 passed (the shrink-and-perturb learner joined the run-through test).

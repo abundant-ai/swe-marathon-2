@@ -1,5 +1,5 @@
-"""Reference at the bottom of the comparison: the base learner on a network re-initialised at the start of
-every increment, so nothing is carried over from earlier classes (the paper's "trained from scratch"
+"""Reference at the bottom of the comparison: the base learner on a network whose weights are re-initialised at
+the start of every increment, as with `reset_network` in the authors' code (the paper's "trained from scratch"
 network). Author-side; not shipped to the candidate. Its per-increment test accuracy is what
 tests/reference.json holds under "scratch"."""
 

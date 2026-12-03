@@ -3,12 +3,15 @@
 Stochastic gradient descent with momentum 0.9 and weight decay 5e-4 on the cross-entropy of the available
 classes. The learning rate starts at 0.1 and is divided by 5 after 30%, 60% and 80% of an increment's epochs
 (0.1, 0.02, 0.004, 0.0008 from epochs 0, 60, 120, 160 of 200), and starts again at 0.1 with every increment.
-The forward and backward passes use mixed precision on a GPU.
+The momentum buffers carry over from one increment to the next. The forward and backward passes use mixed
+precision on a GPU.
 
 A learner is any class named `Learner` with these five methods. The protocol builds a new object at the start
 of every increment, so nothing kept on `self` survives an increment; write what you need to `state_dir` in
-`end_increment` and read it back in `__init__`.
+`end_increment` and read it back in `__init__`. The base learner keeps its momentum buffers this way.
 """
+
+from pathlib import Path
 
 import torch
 import torch.nn.functional as F
@@ -23,9 +26,9 @@ class Learner:
         """Called at the start of every increment.
 
         Args:
-            net: The network to train, in training mode, already holding the previous increment's result and
-                freshly initialised output units for the five arriving classes. Change its parameters (and
-                batch-norm statistics) in place; do not replace the object or its layers.
+            net: The network to train, in training mode, holding the previous increment's result (its
+                best-validation weights). Change its parameters (and batch-norm statistics) in place; do not
+                replace the object or its layers.
             state_dir: A directory that persists across the increments of one run.
             device: "cuda" or "cpu".
         """
@@ -33,6 +36,9 @@ class Learner:
         self.amp = device == "cuda"
         self.device = device
         self.optimizer = torch.optim.SGD(net.parameters(), lr=LR, momentum=MOMENTUM, weight_decay=WEIGHT_DECAY)
+        self.optimizer_path = Path(state_dir) / "optimizer.pt"
+        if self.optimizer_path.exists():
+            self.optimizer.load_state_dict(torch.load(self.optimizer_path, map_location=device, weights_only=True))
         self.scaler = torch.amp.GradScaler(enabled=self.amp)
 
     def start_increment(self, increment: int, classes: list[int], epochs: int, steps_per_epoch: int) -> None:
@@ -71,3 +77,4 @@ class Learner:
 
     def end_increment(self) -> None:
         """Called after the last epoch, when the best-validation weights are back in `net`."""
+        torch.save(self.optimizer.state_dict(), self.optimizer_path)

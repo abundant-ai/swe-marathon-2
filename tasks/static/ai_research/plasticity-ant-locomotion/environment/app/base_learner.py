@@ -3,7 +3,8 @@
 Generalised advantage estimation (gamma 0.99, lambda 0.95), then 10 epochs of clipped-surrogate updates
 (clip 0.2) over the 2,048 transitions in mini-batches of 128, with Adam at learning rate 1e-4 and its
 default betas, and advantages normalised over the rollout. The value network is trained on the squared
-error to the returns.
+error to the returns. The end of an episode is treated as the end of the return, whether the ant fell or
+the 1,000 steps ran out. This is the PPO of the paper's code.
 
 A learner is any class named `Learner` with these four methods. The protocol builds a new object at the
 start of every segment, so nothing kept on `self` survives a segment; write what you need to `state_dir`
@@ -31,17 +32,20 @@ def log_prob(
 def advantages(
     agent: torch.nn.Module, batch: dict
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """(advantages, value targets) by generalised advantage estimation over one rollout."""
+    """(normalised advantages, value targets) by generalised advantage estimation over one rollout."""
     with torch.no_grad():
         value = agent.value(batch["obs"]).squeeze(-1)
         next_value = agent.value(batch["next_obs"]).squeeze(-1)
-    delta = batch["reward"] + GAMMA * next_value * (1 - batch["terminated"]) - value
+    go_on = 1 - batch["done"]
+    delta = batch["reward"] + GAMMA * next_value * go_on - value
     adv = torch.zeros_like(delta)
     running = 0.0
     for t in range(len(delta) - 1, -1, -1):
-        running = delta[t] + GAMMA * LAMBDA * (1 - batch["done"][t]) * running
+        running = delta[t] + GAMMA * LAMBDA * go_on[t] * running
         adv[t] = running
-    return adv, adv + value
+    target = adv + value
+    adv = adv - adv.mean()
+    return adv / adv.std(), target
 
 
 class Learner:
@@ -66,13 +70,11 @@ class Learner:
         """Learn from the 2,048 transitions just collected.
 
         Args:
-            batch: Tensors in time order: `obs` [2048, 27], `action` [2048, 8] (as sampled, before
-                clipping), `log_prob` [2048] (of `action` under the policy that acted), `reward` [2048],
-                `next_obs` [2048, 27], `terminated` [2048] (1 where the ant fell) and `done` [2048] (1
+            batch: Tensors in time order: `obs` [2048, 111], `action` [2048, 8] (as sampled), `log_prob` [2048] (of `action` under the policy that acted), `reward` [2048],
+                `next_obs` [2048, 111], `terminated` [2048] (1 where the ant fell) and `done` [2048] (1
                 where the episode ended for any reason; the next row starts a new episode).
         """
         adv, target = advantages(self.agent, batch)
-        adv = (adv - adv.mean()) / (adv.std() + 1e-8)
         n = len(adv)
         for _ in range(EPOCHS):
             perm = torch.randperm(n)

@@ -32,7 +32,7 @@ class Learner:
         """Learn from one image.
 
         Args:
-            x: The permuted image, [784] float32 in [0, 1].
+            x: The permuted image, [784] float32 in [0, 1], on the device the network is on.
             y: Its class, a 0-dimensional int64 tensor.
         """
         loss = F.cross_entropy(self.net(x).unsqueeze(0), y.unsqueeze(0))
