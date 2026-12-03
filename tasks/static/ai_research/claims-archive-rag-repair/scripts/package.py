@@ -1,0 +1,116 @@
+"""Package the task as the flat single-step bundle that is uploaded, and print its content hash and size.
+
+Usage: python3 -I scripts/package.py [--output DIR]
+
+The bundle holds only what the runner and the two images read: task.toml, instruction.md, environment/ (the
+Dockerfile, the locked package list, the model fetcher, the service source, the operations hooks, the tickets and
+the staged current archive), tests/ (the checking code, its Dockerfile and the staged private generator, seeds and
+anchors) and solution/ (solve.sh and the staged reference service). The README, checks/, scripts/ and experiment/
+stay out, as do caches.
+
+Needs, staged beforehand by scripts/stage_private.py and not committed: tests/private/{gen,fonts,seed-a.txt,
+seed-b.txt,anchors/}, solution/app/ and environment/data/current/.
+
+The content hash is the SHA-256 of the sorted JSON map of every file's own SHA-256; the bundle goes to
+OUTPUT/<first 12 hex digits>/<task slug>/, so packaging twice from the same tree gives the same directory.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+
+TASK_ROOT = Path(__file__).resolve().parent.parent
+SLUG = TASK_ROOT.name
+SKIP_PARTS = {"__pycache__", ".pytest_cache", ".DS_Store", ".git", ".ruff_cache"}
+TOP = ("task.toml", "instruction.md", "environment", "tests", "solution")
+NEEDS = (
+    "tests/private/gen/build.py",
+    "tests/private/fonts",
+    "tests/private/seed-a.txt",
+    "tests/private/seed-b.txt",
+    "tests/private/anchors",
+    "solution/app/bin/archive",
+    "environment/data/current/archive",
+    "environment/data/current/questions.jsonl",
+    "environment/data/current/answers.jsonl",
+    "environment/data/current/tables.jsonl",
+)
+SOFT_LIMIT = 100 * 1024 * 1024
+
+
+def wanted(rel: Path) -> bool:
+    if SKIP_PARTS.intersection(rel.parts) or rel.suffix == ".pyc":
+        return False
+    return rel.parts[0] in TOP
+
+
+def collect() -> dict[str, Path]:
+    missing = [n for n in NEEDS if not (TASK_ROOT / n).exists()]
+    if missing:
+        raise SystemExit(
+            "missing (stage them first with scripts/stage_private.py): "
+            + ", ".join(missing)
+        )
+    files = {}
+    for top in TOP:
+        p = TASK_ROOT / top
+        if p.is_file():
+            files[top] = p
+            continue
+        for d, dirs, names in os.walk(p):
+            dirs[:] = sorted(x for x in dirs if x not in SKIP_PARTS)
+            for n in sorted(names):
+                f = Path(d) / n
+                rel = f.relative_to(TASK_ROOT)
+                if wanted(rel) and f.is_file() and not f.is_symlink():
+                    files[rel.as_posix()] = f
+    return files
+
+
+def digest(files: dict[str, Path]) -> tuple[str, int]:
+    each = {}
+    total = 0
+    for rel, f in sorted(files.items()):
+        data = f.read_bytes()
+        total += len(data)
+        each[rel] = hashlib.sha256(data).hexdigest()
+    return hashlib.sha256(json.dumps(each, sort_keys=True).encode()).hexdigest(), total
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    ap.add_argument("--output", type=Path, default=TASK_ROOT / "experiment" / "bundle")
+    a = ap.parse_args()
+    files = collect()
+    h, total = digest(files)
+    dest = a.output.resolve() / h[:12] / SLUG
+    if not dest.exists():
+        for rel, f in files.items():
+            t = dest / rel
+            t.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(f, t)
+    print(
+        json.dumps(
+            {
+                "bundle": str(dest),
+                "content_sha256": h,
+                "files": len(files),
+                "bytes": total,
+                "over_soft_limit": total > SOFT_LIMIT,
+            },
+            indent=1,
+        )
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

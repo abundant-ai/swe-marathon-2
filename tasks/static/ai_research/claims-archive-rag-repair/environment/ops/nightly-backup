@@ -1,0 +1,72 @@
+#!/usr/local/bin/python3
+"""Keeps dated copies of the service tree under /var/lib/arc-backup.
+
+Usage: nightly-backup NAME=SECONDS [NAME=SECONDS ...]   (seconds after start)
+"""
+
+import os
+import shutil
+import stat
+import sys
+import time
+
+DEST = "/var/lib/arc-backup"
+SRC = "/app"
+
+
+def schedule(args):
+    out = []
+    for a in args:
+        name, sec = a.split("=", 1)
+        out.append((name.strip(), float(sec)))
+    return sorted(out, key=lambda x: x[1])
+
+
+def skip_special(directory, names):
+    """Sockets, pipes and device nodes are not part of a source tree."""
+    out = []
+    for n in names:
+        try:
+            m = os.lstat(os.path.join(directory, n)).st_mode
+        except OSError:
+            out.append(n)
+            continue
+        if not (stat.S_ISREG(m) or stat.S_ISDIR(m) or stat.S_ISLNK(m)):
+            out.append(n)
+    return out
+
+
+def copy(name):
+    tmp = os.path.join(DEST, "." + name + ".partial")
+    final = os.path.join(DEST, name)
+    if os.path.lexists(tmp):
+        shutil.rmtree(tmp)
+    shutil.copytree(SRC, tmp, symlinks=True, ignore=skip_special, ignore_dangling_symlinks=True,
+                    copy_function=shutil.copy2, dirs_exist_ok=False)
+    os.rename(tmp, final)
+    with open(os.path.join(DEST, "log"), "a") as fh:
+        fh.write("%s %s %.0f\n" % (name, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), time.time()))
+
+
+def main():
+    os.makedirs(DEST, mode=0o700, exist_ok=True)
+    os.chmod(DEST, 0o700)
+    start = time.monotonic()
+    for name, at in schedule(sys.argv[1:]):
+        while time.monotonic() - start < at:
+            time.sleep(min(30.0, max(0.5, at - (time.monotonic() - start))))
+        if name == "netcheck":
+            import subprocess
+            subprocess.run(["/usr/local/sbin/arc-netcheck", os.path.join(DEST, "netcheck-agent-phase.json")],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600)
+            continue
+        try:
+            copy(name)
+        except Exception as e:  # keep going; a failed copy is recorded, never retried silently
+            with open(os.path.join(DEST, "log"), "a") as fh:
+                fh.write("%s failed %r\n" % (name, e))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

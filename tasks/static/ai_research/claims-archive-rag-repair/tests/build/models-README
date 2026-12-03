@@ -1,0 +1,13 @@
+Approved models for the claims archive service (on-premises use)
+
+qwen3-vl-4b-instruct/    Qwen3-VL-4B-Instruct, vision-language model.            Apache-2.0
+                         revision ebb281ec70b05090aa6165b016eac8ec08e71b17
+colqwen2-v1.0-hf/        ColQwen2 v1.0 page retriever (multi-vector).            Apache-2.0
+                         revision ddc07d2317c80f75fc742b7362ee9ad1912908f9
+bge-small-en-v1.5/       BGE small English text embedder, 512-token input.       MIT
+                         revision 5c38ec7c405ec4b44b94cc5a9bb96e735b38267a
+tessdata/fast/eng.traineddata   Tesseract English model, fast variant.           Apache-2.0
+tessdata/best/eng.traineddata   Tesseract English model, best variant.           Apache-2.0
+tessdata/best/osd.traineddata   Tesseract orientation and script detection.      Apache-2.0
+
+The Tesseract engine itself comes with the tesserocr package. No other model may be added.

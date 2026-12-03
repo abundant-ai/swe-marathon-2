@@ -1,0 +1,11 @@
+# Staged at packaging time by scripts/stage_private.py; never committed.
+# tests/private/: the document generator for next quarter's archive, its seeds and fonts, and the anchors.
+# solution/app/: the in-house reference service, whose per-layout readers describe layouts the
+#   current archive does not show.
+# environment/data/: the rendered current archive with its audited answers (about 100 MB).
+tests/private/
+solution/app/
+environment/data/
+experiment/
+**/__pycache__/
+*.pyc

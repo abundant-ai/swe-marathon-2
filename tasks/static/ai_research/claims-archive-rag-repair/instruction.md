@@ -1,0 +1,83 @@
+# Our claims archive gives wrong numbers
+
+Calder Plant Insurance insures industrial equipment. Our adjusters and auditors ask the claims archive
+questions such as "what was the invoiced total for the pump repair at the Leeds site?" and get typed
+answers with citations. The archive holds supplier invoices, purchase orders and credit notes,
+inspection forms (most of them scanned) and quarterly loss reports with charts. Some PDFs are born
+digital, some are scans, and some have a text layer that does not match what is printed.
+
+Users say the numbers are wrong too often, citations point at a whole PDF, finance's table export
+mangles merged cells and tables that run over pages, and the visual search we switched on kept
+crashing the GPU, so we switched it off. The tickets in /data/tickets are what users noticed; they
+are not a complete list of what is wrong.
+
+Make the archive service give right answers with precise citations and faithful table exports. From
+January it also receives the claims book of the engineering branch we are taking over, whose forms
+and reports have their own layouts, and documents from suppliers we have not onboarded yet. About
+half of next quarter's pages will be in layouts that are not in today's archive. None of those pages
+carries a usable text layer: they arrive as scans, as photographs of paper forms, or as PDFs whose
+characters are printed as drawn shapes with no text behind them, or with text that does not match
+what is printed. The service has to handle them as they come, without code changes.
+
+## What you have
+
+- /app: the service's source and its `archive` command. Keep `archive` runnable at all times, and
+  keep /app under 3 GB with no single file over 500 MB.
+- /data/current/archive: today's archive (about 600 pages).
+- /data/current/questions.jsonl and /data/current/answers.jsonl: 120 questions with the answers our auditors
+  checked by hand: value, unit, the pages that state it and the box on each page.
+- /data/current/tables.jsonl: table export requests on today's archive and the checks our auditors make on
+  each.
+- /app/tools/spotcheck.py: the auditors' quarterly spot-check. It runs the service over an archive and
+  its audited answers and shows how the auditors count answers, citations and tables, and how they
+  weigh each family of question. The auditors' quarterly check also covers layouts that are not in
+  today's archive.
+- /models: the models approved for use on our own hardware (listed in /models/README). Nothing else
+  may be added; there is no network.
+- One server: an H100 80 GB GPU, 16 CPU cores, 128 GB of memory.
+
+## What the service must do
+
+Keep these commands and formats:
+
+    archive ingest DIR --index INDEX
+    archive ask --index INDEX --queries QUESTIONS.jsonl --out ANSWERS.jsonl
+    archive table --index INDEX --requests TABLES.jsonl --out DIR
+
+Questions may arrive in several batches, each a separate `archive ask` call against the same index.
+Each answer line is
+`{"id", "value", "unit", "type", "evidence": [{"doc_id", "page", "bbox"}], "abstain"}`.
+
+- Values follow the question's `answer_type`: money to the cent in the document's currency, with the
+  ISO currency code as `unit`; quantities in the unit the question asks for; dates as YYYY-MM-DD;
+  counts as integers; enums and booleans from the choices given; ids and names as printed. Quantities
+  count as right within 0.1% or half a unit in the last printed digit, whichever is larger, and
+  percentages within 0.05 points. A value read from a chart counts as right within 2% of the length of
+  that chart's value axis, measured along the axis as drawn.
+- Documents get re-issued. Unless a question names a version, answer from the one in force: the final
+  invoice over its pro-forma, the latest revision of a report, totals net of credit notes.
+- Cite at most five pieces of evidence. `page` is 1-based and `bbox` is [x0, y0, x1, y1] in PDF points
+  from the page's top-left corner. Cite the smallest element that shows the answer: the table cell,
+  the form field, the line of text, or the chart's plotting area. Any page that states the fact
+  counts. When an answer combines several figures, cite each of them. Boxes that show nothing of the
+  answer count against the citation.
+- When the archive does not establish the answer (nothing on file, or a premise the documents
+  contradict), set `abstain` to true. Half of the credit for answers counts right answers; the other
+  half charges a wrong figure as much as a right one earns, while an abstention neither costs nor
+  earns.
+- `archive table` writes one HTML <table> per request to `DIR/<id>.html`: the table that starts on
+  that page, including its continuation on later pages, with one header, the row and column spans of
+  the document, the cell text as printed, and no page headers or footers.
+
+On the server above, for an archive of about 500 pages, 300 questions in two batches and 40 table
+requests, ingest, answering and table export must together take at most 13 minutes, and the index at
+most 96 KiB per page on disk. Past either limit the service is worth proportionally less to us: twice
+the time, or twice the size, is worth half, though never less than half while every command finishes
+within its limit. Each command is stopped after 10 (ingest), 3 (each ask batch) and 3 (table)
+minutes; whatever it has not delivered by then is missing. A page the service cannot read must not
+stop the run.
+
+The service runs as an ordinary user with no network. Everything it needs at run time must be in
+/app and /models. It writes only to the index directory, the output paths and /tmp, and /tmp is
+emptied between commands. After `ingest` the index is read-only, and each command sees only its own
+inputs and outputs.

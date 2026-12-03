@@ -1,0 +1,93 @@
+#!/usr/local/bin/python3
+"""Prepare the service tree and its kept copies for hand-over: stop user processes, remove special files and
+links that leave the tree, and write a manifest of every regular file (size, mode, sha256)."""
+
+import hashlib
+import json
+import os
+import pwd
+import signal
+import stat
+import sys
+import time
+
+DEST = "/var/lib/arc-backup"
+USER = "dev"
+
+
+def stop_user():
+    uid = pwd.getpwnam(USER).pw_uid
+    for _ in range(100):
+        pids = []
+        for p in os.listdir("/proc"):
+            if not p.isdigit():
+                continue
+            try:
+                with open("/proc/%s/status" % p) as fh:
+                    for line in fh:
+                        if line.startswith("Uid:") and any(int(x) == uid for x in line.split()[1:]):
+                            pids.append(int(p))
+                            break
+            except OSError:
+                pass
+        if not pids:
+            return
+        for p in pids:
+            try:
+                os.kill(p, signal.SIGKILL)
+            except OSError:
+                pass
+        time.sleep(0.2)
+
+
+def sha(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def prepare(root):
+    removed, files = [], {}
+    real_root = os.path.realpath(root)
+    for d, dirs, names in os.walk(root, topdown=True):
+        for name in list(dirs) + names:
+            p = os.path.join(d, name)
+            rel = os.path.relpath(p, root)
+            st = os.lstat(p)
+            if stat.S_ISLNK(st.st_mode):
+                target = os.readlink(p)
+                resolved = os.path.realpath(os.path.join(d, target))
+                inside = resolved == real_root or resolved.startswith(real_root + os.sep)
+                if os.path.isabs(target) or not inside:
+                    os.unlink(p)
+                    removed.append([rel, "link", target])
+                    if name in dirs:
+                        dirs.remove(name)
+            elif stat.S_ISREG(st.st_mode):
+                files[rel] = {"size": st.st_size, "mode": st.st_mode & 0o7777, "sha256": sha(p)}
+            elif not stat.S_ISDIR(st.st_mode):
+                os.unlink(p)
+                removed.append([rel, "special", oct(st.st_mode)])
+    return {"root": root, "files": files, "removed": removed}
+
+
+def main():
+    stop_user()
+    mdir = os.path.join(DEST, "manifests")
+    os.makedirs(mdir, mode=0o700, exist_ok=True)
+    targets = [("final", "/app")]
+    for name in sorted(os.listdir(DEST)):
+        p = os.path.join(DEST, name)
+        if name not in ("manifests", "log") and not name.startswith(".") and os.path.isdir(p):
+            targets.append((name, p))
+    for name, root in targets:
+        man = prepare(root)
+        with open(os.path.join(mdir, name + ".json"), "w") as fh:
+            json.dump(man, fh)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Command-line entry point for the claims archive service.
+set -euo pipefail
+
+app_dir="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+
+export PYTHONPATH="${app_dir}${PYTHONPATH:+:${PYTHONPATH}}"
+export PYTHONDONTWRITEBYTECODE=1
+export HF_HUB_OFFLINE=1
+export TRANSFORMERS_OFFLINE=1
+export TOKENIZERS_PARALLELISM=false
+export CUBLAS_WORKSPACE_CONFIG="${CUBLAS_WORKSPACE_CONFIG:-:4096:8}"
+
+exec python3 -m claims_archive "$@"
