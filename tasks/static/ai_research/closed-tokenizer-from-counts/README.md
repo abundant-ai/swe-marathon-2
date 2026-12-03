@@ -309,8 +309,15 @@ still have to be seen in the built image.
 - Still to be seen on the platform: both images built from the bundle, including the build's seal
   checks; packaging accepted with the two bytecode files; the reference at 1.0 and an empty run at
   0, twice each; a complete seal record in every run; `counter_owners` showing `dev`. Before any
-  run by a solver, two more checks must pass: a measurement of the per-call process statistics as
-  `dev` over at least 1,000 crafted calls, and the quota check below.
+  run by a solver, the per-call process statistics must be measured as `dev` over at least 1,000
+  crafted calls.
+- The quota's fairness check has not run. That check is a prober, written without the private
+  material, that reaches 0.97 using at most 60% of the quota. It does not hold back the first
+  solver runs, but until it reports their scores are provisional, and the quota does not change.
+  It becomes required before further runs if a run spends 900,000 units or more, or if the scores
+  are very low. A floor computed now: the checked requests use 20,737 of the 31,998 entries v1
+  lacks. Sending each entry's text once, 800 code points per call, costs 94,172 units, about a
+  tenth of 60% of the quota. This shows only that the quota is not too small on that count.
 - Points kept as they were, with the reason:
   - The author line stays, under the repository's contributing rules.
   - The collect step stays in `environment/`, because the collect step runs in the working
