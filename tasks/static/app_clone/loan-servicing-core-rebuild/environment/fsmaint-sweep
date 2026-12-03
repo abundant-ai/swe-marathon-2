@@ -181,8 +181,10 @@ inside it that points elsewhere inside it becomes relative; a link to a file or 
 it (a virtual environment's interpreter, say) becomes a copy of what it points to, if that is a
 file or a directory (devices, pipes and sockets in it are left out) and the disk has room for it
 beside the room kept free for the manifest; a link to nothing or to a device, and a pipe, a socket
-or a device node, are removed. Each change is printed.
+or a device node, are removed. Each change is printed. A directory of the user's own that it made read-only is
+made writable for the change and given its mode back after it, so its links are copied like any other.
 """
+import contextlib
 import os
 import shutil
 import stat
@@ -260,6 +262,28 @@ def fix_link(path, name):
     return f"{name}: a copy of {resolved} (was a link to {target})"
 
 
+@contextlib.contextmanager
+def writable(folder):
+    """Lets the user change the entries of `folder`, a directory of its own, for the time of the block."""
+    try:
+        mode = os.lstat(folder).st_mode
+    except OSError:
+        mode = None
+    changed = False
+    if mode is not None and stat.S_ISDIR(mode) and not os.access(folder, os.W_OK | os.X_OK):
+        try:
+            os.chmod(folder, stat.S_IMODE(mode) | stat.S_IWUSR | stat.S_IXUSR)
+            changed = True
+        except OSError:
+            pass
+    try:
+        yield
+    finally:
+        if changed:
+            with contextlib.suppress(OSError):
+                os.chmod(folder, stat.S_IMODE(mode))
+
+
 def special_files(folder, names):
     kept = []
     for entry in names:
@@ -278,11 +302,13 @@ def one_pass():
             try:
                 mode = os.lstat(path).st_mode
                 if stat.S_ISLNK(mode):
-                    note = fix_link(path, name)
+                    with writable(folder):
+                        note = fix_link(path, name)
                 elif stat.S_ISREG(mode) or stat.S_ISDIR(mode):
                     note = None
                 else:
-                    os.unlink(path)
+                    with writable(folder):
+                        os.unlink(path)
                     note = f"removed {name}: not a file, a directory or a link"
             except (OSError, shutil.Error) as exc:
                 note = f"could not fix {name}: {exc}"

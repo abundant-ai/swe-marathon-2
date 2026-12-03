@@ -1,4 +1,4 @@
-# Lending core API reference (version 4)
+# Lending core API reference (version 5)
 
 This is the interface our integrations call: the field-collections app, the payment gateway, the credit-bureau
 extract and the data-warehouse loader. The replacement core must accept the same requests and give the same
@@ -7,8 +7,10 @@ requests, the checks made on them and the shape of every answer.
 
 ## 1. Conventions
 
-- The service speaks HTTP/1.1 on `127.0.0.1`. Every request and answer body is JSON (`Content-Type:
-  application/json`). Answers to `GET` requests and to accepted changes are JSON objects. Query strings are ignored.
+- The service speaks HTTP on `127.0.0.1`. Callers send HTTP/1.1 requests and may send several on one connection.
+  Request bodies are JSON. Every answer has a JSON body sent with `Content-Type: application/json` (parameters such
+  as `; charset=utf-8` may follow); answers to `GET` requests and to accepted changes are JSON objects. An answer
+  body is at most 16,777,216 bytes. Query strings are ignored: `/loans/12?full=1` is `/loans/12`.
 - Several callers may be connected at once; requests on different tenants may arrive at the same time.
 - **Dates** are strings `YYYY-MM-DD`. A date that does not exist (`2026-02-30`) is invalid.
 - **Amounts** are strings. In requests an amount is a decimal string: one or more digits, optionally a point and one
@@ -19,7 +21,8 @@ requests, the checks made on them and the shape of every answer.
   them with exactly four decimals (`"18.5000"`).
 - **Identifiers** of clients, products, charges, holidays, loans, transactions and loan charges are positive JSON
   integers. Each kind has its own sequence within a tenant, and every new identifier is larger than the earlier ones
-  of its kind in that tenant. A tenant's identifier is a string of 1 to 40 letters, digits and underscores.
+  of its kind in that tenant. A tenant's identifier is a string of 1 to 40 ASCII characters, each a letter `A`-`Z` or
+  `a`-`z`, a digit `0`-`9` or an underscore.
 - A field shown as `null` in an answer is JSON `null`, never omitted.
 
 ## 2. Errors
@@ -151,6 +154,7 @@ digits, a percentage with four decimals), `graceDays` (integer, or `null` unless
 | `repaymentUnit` | text, required | `DAYS`, `WEEKS` or `MONTHS` |
 | `dayCount` | text, required | `ACTUAL_365`, `ACTUAL_360`, `THIRTY_360` or `ACTUAL_ACTUAL` |
 | `interestRecalculation` | boolean, required | |
+| `recalculationBasis` | text, optional | `PERIOD_START` (the default) or `DAILY_BALANCE` |
 | `principalGrace` | integer 0-12, required | installments at the start that repay no principal |
 | `allocationOrder` | array, required | each of the nine allocation entries exactly once |
 | `futureInstallmentRule` | text, required | `NEXT` or `LAST` |
@@ -158,6 +162,7 @@ digits, a percentage with four decimals), `graceDays` (integer, or `null` unless
 | `arrearsTolerance` | decimal, required | zero allowed |
 | `minDaysToFirstRepayment` | integer 0-365, required | |
 | `maxExtraTerms` | integer 0-24, required | |
+| `maxTranches` | integer 1-4, optional | default 1: how many disbursements a loan on the product may have |
 | `chargeIds` | array of integers | optional, default `[]` |
 | `delinquencyRanges` | array, required | non-empty; each `{"code": 1-20 of A-Z 0-9 _ -, "minDays": integer >= 1, "maxDays": integer or null}` |
 
@@ -170,6 +175,8 @@ Value rules, in this order:
 - `minInterestRate` above `maxInterestRate`: `product.rate.range.invalid` on `maxInterestRate`.
 - `minRepayments` above `maxRepayments`: `product.repayments.range.invalid` on `maxRepayments`.
 - `repaymentUnit` `DAYS` with `repaymentEvery` below 7: `product.period.too.short` on `repaymentEvery`.
+- `recalculationBasis` `DAILY_BALANCE` when `interestRecalculation` is false: `product.recalculation.basis.invalid` on
+  `recalculationBasis`.
 - `principalGrace` equal to or above `minRepayments`: `product.grace.too.long` on `principalGrace`.
 - `arrearsTolerance`: more decimals than the currency allows gives `amount.scale.invalid`.
 - `chargeIds`, taken in list order, stopping at the first problem: an unknown charge gives `charge.not.found`; a
@@ -182,7 +189,8 @@ Value rules, in this order:
   allowed.
 
 `201` with the product: every field above in the same names, amounts at the currency's digits, rates with four
-decimals, `chargeIds` as given, ranges with `maxDays` `null` where open, plus `id`.
+decimals, `recalculationBasis` and `maxTranches` with their defaults when absent, `chargeIds` as given, ranges with
+`maxDays` `null` where open, plus `id`.
 
 ### `POST /clients`
 
@@ -209,6 +217,7 @@ A loan's status is one of `SUBMITTED`, `APPROVED`, `ACTIVE`, `CLOSED`, `OVERPAID
 | `submittedOn` | date, required | |
 | `expectedDisbursementOn` | date, required | |
 | `firstRepaymentOn` | date, optional | |
+| `rateSteps` | array, optional | at most 4 objects `{"fromInstallment": integer 1-1000, "interestRate": rate}`, each with exactly those two fields |
 
 Value rules:
 - `clientId` unknown: `client.not.found`.
@@ -221,6 +230,11 @@ Value rules:
 - `expectedDisbursementOn` before `submittedOn`: `loan.disbursement.before.submission`.
 - `firstRepaymentOn` given and earlier than `expectedDisbursementOn` plus the larger of 1 and the product's
   `minDaysToFirstRepayment` days: `loan.first.repayment.too.soon` (only when the product is known).
+- `rateSteps` that is not empty: on a product whose `maxTranches` is above 1, `loan.rate.steps.not.allowed`; steps
+  whose `fromInstallment` values are not strictly increasing, or the first below 2, or the last above
+  `numberOfRepayments`, `loan.rate.steps.invalid`; a step rate outside the product's `minInterestRate` to
+  `maxInterestRate`, `loan.rate.out.of.range`. All on `rateSteps`. A rate step changes the rate in force from its
+  installment on (`servicing-manual.md` section 5).
 
 State rule: `submittedOn` after the business date gives `date.in.future` (field `submittedOn`).
 
@@ -246,18 +260,38 @@ State rules: the loan not `SUBMITTED`: `loan.status.invalid` (field `null`); `ap
 | Field | Type | Rule |
 |---|---|---|
 | `disbursedOn` | date, required | |
-| `amount` | decimal, optional | defaults to the approved principal |
+| `amount` | decimal, optional | defaults to the approved principal not yet disbursed |
+
+The first disbursement makes an `APPROVED` loan `ACTIVE`. On a product whose `maxTranches` is above 1, the same route
+called on an `ACTIVE` loan disburses a further **tranche** (`servicing-manual.md` section 6.5).
 
 Value rules (`amount`): the common amount rules; above the approved principal: `loan.disbursement.exceeds.approved`;
-below the product's `minPrincipal`: `loan.principal.out.of.range`.
+on a loan not yet disbursed, below the product's `minPrincipal`: `loan.principal.out.of.range`.
 
-State rules, in order: the loan not `APPROVED`: `loan.status.invalid` (field `null`); `disbursedOn` after the
-business date: `date.in.future`; before `approvedOn`: `loan.disbursement.before.approval`; not a working day of the
-tenant, or inside a holiday: `date.not.working.day`; the loan has a `firstRepaymentOn` earlier than `disbursedOn` plus
-the larger of 1 and `minDaysToFirstRepayment` days: `loan.first.repayment.too.soon`. All four name `disbursedOn`.
+State rules for the first disbursement, in order: the loan not `APPROVED` (and not a tranche as below):
+`loan.status.invalid` (field `null`); `disbursedOn` after the business date: `date.in.future`; before `approvedOn`:
+`loan.disbursement.before.approval`; not a working day of the tenant, or inside a holiday: `date.not.working.day`;
+the loan has a `firstRepaymentOn` earlier than `disbursedOn` plus the larger of 1 and `minDaysToFirstRepayment`
+days: `loan.first.repayment.too.soon`. All four name `disbursedOn`.
 
-The loan becomes `ACTIVE`; a `DISBURSEMENT` transaction of the disbursed amount is recorded on `disbursedOn`, and the
-schedule runs from that date. `200` with the loan.
+State rules for a tranche (an `ACTIVE` loan on a product whose `maxTranches` is above 1), in order:
+1. The loan already has `maxTranches` disbursements that are not reversed: `loan.tranches.exhausted` (field `null`).
+2. Its whole approved principal is disbursed: `loan.fully.disbursed` (field `null`).
+3. The loan charged off: `loan.charged.off` (field `null`).
+4. The loan has been rescheduled: `tranche.after.reschedule` (field `null`).
+5. `disbursedOn` after the business date: `date.in.future`.
+6. `disbursedOn` before the date of the loan's latest transaction that is not reversed:
+   `tranche.before.last.transaction`.
+7. Not a working day of the tenant, or inside a holiday: `date.not.working.day`.
+8. No installment's nominal start date is on or after `disbursedOn`: `tranche.after.last.period`.
+9. The amount (given, or its default) above the approved principal not yet disbursed: `tranche.exceeds.undisbursed`
+   (field `amount`).
+
+Rules 5 to 8 name `disbursedOn`. An `ACTIVE` loan on a product whose `maxTranches` is 1, and a loan in any other
+status, gets `loan.status.invalid`.
+
+A `DISBURSEMENT` transaction of the disbursed amount is recorded on `disbursedOn`. The first one starts the schedule
+on its date. `200` with the loan.
 
 ### `POST /loans/{loan}/transactions`
 
@@ -287,14 +321,17 @@ State rules, in order:
 
 The body is a JSON object; its content is not used. State rules, in order:
 1. The transaction already reversed: `transaction.already.reversed`.
-2. A `DISBURSEMENT` while the loan has any other transaction that is not reversed: `disbursement.has.transactions`.
+2. The loan's first `DISBURSEMENT` (the earliest in its history) while the loan has any other transaction that is
+   not reversed, or a later tranche while a transaction that is not reversed, other than a disbursement placed before
+   it, is dated on or after the tranche's date: `disbursement.has.transactions`.
 3. The loan `WRITTEN_OFF` and the transaction not its `WRITE_OFF`: `loan.status.invalid`.
 4. A `CHARGE_OFF` while a `REPAYMENT` or `WAIVE_INTEREST` that is not reversed is dated on or after the charge-off
    date: `charge.off.has.later.transactions`.
 
 All with field `null`. The transaction leaves the loan's history (`servicing-manual.md` section 11). Reversing the
-disbursement returns the loan to `APPROVED`, with no disbursement date and its principal back to the approved
-principal. `200` with the transaction as it stood just before the reversal, with `reversed` `true`.
+first disbursement returns the loan to `APPROVED`, with no disbursement date and its principal back to the approved
+principal. Reversing a `CHARGE_OFF` or a `WRITE_OFF` takes it out of the history like any other transaction. `200`
+with the transaction as it stood just before the reversal, with `reversed` `true`.
 
 ### `POST /loans/{loan}/charges`
 
@@ -328,8 +365,9 @@ Value rules, in order: neither an `interestRate` nor an `extraTerms` above zero:
 `null`); `interestRate` outside the product's range: `loan.rate.out.of.range`; `extraTerms` above the product's
 `maxExtraTerms`: `reschedule.extra.terms.exceeded`.
 
-State rules, in order: the loan not `ACTIVE`: `loan.status.invalid`; charged off: `loan.charged.off` (both field
-`null`); `fromInstallment` above the loan's number of installments: `reschedule.installment.not.found`; the
+State rules, in order: the loan not `ACTIVE`: `loan.status.invalid`; charged off: `loan.charged.off`; more than one
+disbursement that is not reversed: `reschedule.with.tranches` (all three field `null`); `fromInstallment` above the
+loan's number of installments: `reschedule.installment.not.found`; the
 installment's period has started (its nominal start date is before the business date):
 `reschedule.installment.started` (both on `fromInstallment`).
 
@@ -375,7 +413,7 @@ not exist in the tenant is refused as described for its route (`404` in a path, 
 ```json
 {
   "id": 12, "clientId": 4, "productId": 2, "status": "ACTIVE", "currency": "KES",
-  "principal": "50000.00", "interestRate": "18.0000", "numberOfRepayments": 12,
+  "principal": "50000.00", "interestRate": "18.0000", "rateSteps": [], "numberOfRepayments": 12,
   "submittedOn": "2026-01-05", "approvedOn": "2026-01-06", "expectedDisbursementOn": "2026-01-08",
   "disbursedOn": "2026-01-08", "chargedOffOn": null, "writtenOffOn": null, "closedOn": null,
   "schedule": [ ...installments... ],
@@ -385,10 +423,11 @@ not exist in the tenant is refused as described for its route (`404` in a path, 
 }
 ```
 
-- `principal`: the applied principal while `SUBMITTED`, the approved principal while `APPROVED`, then the disbursed
-  amount.
-- `interestRate`: the rate of the application. `numberOfRepayments`: the current number of installments, which a
-  reschedule can raise.
+- `principal`: the applied principal while `SUBMITTED`, the approved principal while `APPROVED`, then the sum of the
+  disbursements that are not reversed.
+- `interestRate`: the rate of the application; `rateSteps`: the application's rate steps in the request's order, each
+  `{"fromInstallment": integer, "interestRate": rate}` (`[]` when it gave none). `numberOfRepayments`: the current
+  number of installments, which a reschedule can raise.
 - `approvedOn`, `disbursedOn`, `chargedOffOn`, `writtenOffOn` and `closedOn` are `null` until they happen, and return
   to `null` when the transaction behind them is reversed.
 
@@ -403,8 +442,9 @@ disbursement date until the loan is disbursed):
  "complete": false, "completedOn": null}
 ```
 
-`fromDate` is the nominal start of the period and `dueDate` the due date after the calendar rules. Until the loan
-is disbursed, `outstanding` is zero and `complete` is `false`.
+`fromDate` is the nominal start of the period and `dueDate` the due date after the calendar rules. `interestDue` and
+`outstanding` follow `servicing-manual.md` section 13, which also covers a period running on the business date on the
+daily balance. Until the loan is disbursed, `outstanding` is zero and `complete` is `false`.
 
 **Summary**: `principalDisbursed`, `principalPaid`, `principalOutstanding`, `interestCharged`, `interestPaid`,
 `interestWaived`, `interestOutstanding`, `feeCharged`, `feePaid`, `feeOutstanding`, `penaltyCharged`, `penaltyPaid`,

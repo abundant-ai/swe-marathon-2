@@ -37,9 +37,14 @@ INSTALLMENT_STATE = (
     "completedOn",
 )
 LOAN_HEADER = (
+    "id",
+    "clientId",
+    "productId",
+    "currency",
     "status",
     "principal",
     "interestRate",
+    "rateSteps",
     "numberOfRepayments",
     "submittedOn",
     "approvedOn",
@@ -53,13 +58,25 @@ LOAN_HEADER = (
 
 
 def named(kind: str, value: Any, names: dict[str, dict[Any, str]]) -> Any:
+    if kind == "T":  # a tenant's identifier is text
+        return (
+            names.get(kind, {}).get(value, f"?{value}")
+            if isinstance(value, str)
+            else MISSING
+        )
     if isinstance(value, bool) or not isinstance(value, int):
         return MISSING
     return names.get(kind, {}).get(value, f"?{value}")
 
 
+def renamed(body: dict, key: str, kind: str, names: dict[str, dict[Any, str]]) -> None:
+    if key in body:
+        body[key] = named(kind, body[key], names)
+
+
 def symbolize(shape: str, body: Any, names: dict[str, dict[Any, str]]) -> Any:
-    """`body` with the identifiers of a `shape` answer ("loan", "tx", "board", "charge" or "error") replaced."""
+    """`body` with the identifiers of a `shape` answer replaced: "loan", "tx", "board", "charge" (a loan charge),
+    "tenant", "chargetype", "product", "client", "holiday", "holidays", or "plain" and "error" (none)."""
     if not isinstance(body, dict):
         return body
     body = dict(body)
@@ -86,10 +103,28 @@ def symbolize(shape: str, body: Any, names: dict[str, dict[Any, str]]) -> Any:
                 for row in body["loans"]
             ]
     elif shape == "charge":
-        if "id" in body:
-            body["id"] = named("Q", body["id"], names)
-        if "chargeId" in body:
-            body["chargeId"] = named("K", body["chargeId"], names)
+        renamed(body, "id", "Q", names)
+        renamed(body, "chargeId", "K", names)
+    elif shape in ("tenant", "chargetype", "client", "holiday"):
+        renamed(
+            body,
+            "id",
+            {"tenant": "T", "chargetype": "K", "client": "C", "holiday": "H"}[shape],
+            names,
+        )
+    elif shape == "product":
+        renamed(body, "id", "P", names)
+        if isinstance(body.get("chargeIds"), list):
+            body["chargeIds"] = [
+                named("K", value, names) for value in body["chargeIds"]
+            ]
+    elif shape == "holidays" and isinstance(body.get("holidays"), list):
+        body["holidays"] = [
+            dict(row, id=named("H", row.get("id"), names))
+            if isinstance(row, dict)
+            else row
+            for row in body["holidays"]
+        ]
     return body
 
 
@@ -130,8 +165,9 @@ def project(view: str, status: int, body: Any) -> Any:
         ]
     if view == "delinquency":
         return [status, body.get("delinquency", MISSING)]
-    # a loan read as a whole (a gate for what follows on the loan): its terms, its state and its delinquency
-    if view == "read":
+    # a loan as a whole (a read, a gate for what follows on the loan, or a command's answer): its terms, its state and
+    # its delinquency
+    if view in ("read", "loan"):
         return [
             status,
             rows(body, INSTALLMENT_TERMS),
@@ -149,8 +185,7 @@ def project(view: str, status: int, body: Any) -> Any:
             body.get("status", MISSING),
             body.get("disbursedOn", MISSING),
         ]
-    if (
-        view == "loan"
-    ):  # the answer to a command that returns the loan: its terms and its header
-        return [status, rows(body, INSTALLMENT_TERMS), header(body)]
-    return [status, body]  # a transaction, a loan charge or the delinquency list, whole
+    return [
+        status,
+        body,
+    ]  # any other answer, whole: a transaction, a loan charge, the delinquency list, set-up

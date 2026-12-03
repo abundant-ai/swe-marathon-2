@@ -239,6 +239,7 @@
      "repaymentUnit": "MONTHS",
      "dayCount": "THIRTY_360",
      "interestRecalculation": false,
+     "recalculationBasis": "PERIOD_START",
      "principalGrace": 0,
      "allocationOrder": [
       "PAST_DUE_PENALTY",
@@ -256,6 +257,7 @@
      "arrearsTolerance": "0.00",
      "minDaysToFirstRepayment": 0,
      "maxExtraTerms": 3,
+     "maxTranches": 1,
      "chargeIds": [],
      "delinquencyRanges": [
       {
@@ -379,6 +381,7 @@
      "currency": "KES",
      "principal": "5000.00",
      "interestRate": "10.0000",
+     "rateSteps": [],
      "numberOfRepayments": 3,
      "submittedOn": "2026-03-02",
      "approvedOn": null,
@@ -531,6 +534,7 @@
      "currency": "KES",
      "principal": "5000.00",
      "interestRate": "10.0000",
+     "rateSteps": [],
      "numberOfRepayments": 3,
      "submittedOn": "2026-03-02",
      "approvedOn": "2026-03-02",
@@ -643,6 +647,7 @@
      "currency": "KES",
      "principal": "5000.00",
      "interestRate": "10.0000",
+     "rateSteps": [],
      "numberOfRepayments": 3,
      "submittedOn": "2026-03-02",
      "approvedOn": "2026-03-02",

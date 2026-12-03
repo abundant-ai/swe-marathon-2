@@ -18,10 +18,14 @@ dies, hangs or is too slow loses the units it did not answer and nothing else.
   next attempt, as often as needed while the deadline holds; after START_FAILURES starts in a row that never answer
   it is given up. Every start uses the same DATA_DIR.
 - Second tries: a session in flight when the server stopped is played once more after the others, alone, on a clean
-  slate, while the units they decide stay within RETRY_SHARE of all units; a second try decides only the units the
-  first left unanswered. A wrong answer, or a request the live server left unanswered, is final.
+  slate, while the units they decide stay within RETRY_SHARE of all units; which sessions get one depends only on where
+  they were interrupted, never on whether their answers were right. A second try decides only the units the first
+  left unanswered. A wrong answer, or a request the live server left unanswered, is final.
 - Planned restarts: after a step marked `restart` the server is stopped (SIGTERM, or SIGKILL straight after the
-  answer) and started again on the same DATA_DIR, and the session goes on in the same tenant.
+  answer) and started again on the same DATA_DIR, and the session goes on in the same tenant. Before any start but
+  the first, what the server's user left outside DATA_DIR in the places it can write is removed.
+- Answers: a body sent with any Content-Type but application/json matches nothing. An identifier a creation answer
+  gives must be positive and larger than every earlier one of its kind in the session, or it is not taken.
 - Nothing the server sends or does makes the check fail: a reply that is not HTTP, not JSON, too large or nested too
   deeply is an answer that matches nothing. The server runs as an unprivileged user under limits on threads, file
   size and memory, cannot write its own files, is the first process ended when memory runs out, writes its output
@@ -110,6 +114,7 @@ START_SEC = 60
 REQUEST_SEC = (
     30  # wall clock for one request; the reference answers each in well under a second
 )
+HEALTH_PROBE_SEC = 5  # the longest one health check waits while the server runs and its first answer is not due
 # the whole replay; the step allows 6,000 s for everything, copying the tests in and the results out included
 DEADLINE_SEC = 5400
 HEALTH_SEC = 30  # how long a live server may leave its health check unanswered before it is restarted
@@ -125,7 +130,7 @@ ANSWER_LIMIT = 16 << 20  # bytes read of one answer
 HEADER_ROOM = (
     8 << 20
 )  # bytes allowed besides the answer itself: status line, headers, chunk sizes and trailers
-JSON_LIMIT = 4_000_000  # a longer JSON answer is not parsed; the longest recorded one is far shorter
+JSON_LIMIT = ANSWER_LIMIT  # the answer size api-reference.md states; the longest recorded one is far shorter
 LOG_KEEP = 1 << 20  # bytes of the server's output kept from its start and from its end
 GUARD_SEC = 0.01  # how often the guard wakes: the server's memory is read every tick where one file reports it
 OOM_EVERY = (
@@ -141,12 +146,13 @@ MEMINFO_MACHINE = (
     16 << 30
 )  # /proc/meminfo is taken for this machine's own only when it reports at most this much
 BALLAST = 256 << 20  # set aside before the server starts and given back for the results
-TENANT_ID = re.compile(r"[A-Za-z0-9_]{1,40}")
+TENANT_ID = re.compile(r"[A-Za-z0-9_]{1,40}", re.ASCII)
 PLACEHOLDER = re.compile(r"\{([A-Z][0-9]+)\}")
 THEME_WEIGHTS = {
-    "boundary": 0.42,  # requests at a money boundary of the loan's exact state, refused and accepted
-    "refusal": 0.06,  # ordered refusals on fields, dates and status
+    "boundary": 0.40,  # requests at a money boundary of the loan's exact state, refused and accepted
+    "refusal": 0.06,  # ordered refusals on routes, bodies, fields, values and status
     "command": 0.10,
+    "setup": 0.02,  # health, tenant, charges, products, clients, holidays, business date: their answers
     "terms": 0.12,  # each loan read's installment terms
     "state": 0.20,  # each loan read's paid amounts, transactions, header and summary
     "delinquency": 0.10,
@@ -345,8 +351,8 @@ def free_port() -> int:
         return probe.getsockname()[1]
 
 
-def healthy(port: int, clock: Clock, seconds: float = 5) -> bool:
-    """Whether the server answers GET /api/health with 200 in time; any other reply, or none, is no."""
+def healthy(port: int, clock: Clock, seconds: float = HEALTH_PROBE_SEC) -> bool:
+    """Whether the server answers GET /api/health with 200 within `seconds`; any other reply, or none, is no."""
     connection = connect(port, seconds, 1 << 20)
     try:
         with clock.limit(connection, seconds):
@@ -1070,11 +1076,29 @@ class Candidate:
                     1  # the next attempt tries again, as after a crash
                 )
 
+    def sweep_outside_data(self) -> None:
+        """What the server's user left in the places it can write besides DATA_DIR goes before it starts again: only
+        DATA_DIR is kept across restarts."""
+        aside = self.work / "set-aside"
+        with contextlib.suppress(OSError):
+            aside.mkdir(mode=0o700, exist_ok=True)
+            os.chmod(aside, 0o700)
+        budget = min(SWEEP_SEC, max(1.0, self.clock.left() - RETRY_MARGIN_SEC))
+        remove_user_files(
+            self.uid,
+            roots=SCRATCH,
+            until=time.monotonic() + budget,
+            aside=aside,
+            skip=(str(self.work), str(self.source)),
+        )
+
     def start(self) -> bool:
         """Start the server on the shared data directory and wait for its health check; False if it does not come up."""
         self.stop()
         if self.halted:
             return False
+        if self.sandbox and self.generation:
+            self.sweep_outside_data()
         self.generation += 1
         try:
             self.port = free_port()
@@ -1107,7 +1131,8 @@ class Candidate:
             return False
         end = min(time.monotonic() + START_SEC, self.clock.deadline)
         while time.monotonic() < end and self.proc.poll() is None and not self.halted:
-            if healthy(self.port, self.clock):
+            # a probe may wait for all of the start's time left: the first answer is due by its end, not sooner
+            if healthy(self.port, self.clock, max(1.0, end - time.monotonic())):
                 return True
             time.sleep(0.25)
         self.stop()
@@ -1166,7 +1191,7 @@ class Candidate:
                 return True
             end = min(time.monotonic() + HEALTH_SEC, self.clock.deadline)
             while self.proc.poll() is None:
-                if healthy(self.port, self.clock):
+                if healthy(self.port, self.clock, max(1.0, end - time.monotonic())):
                     return False
                 if time.monotonic() >= end:
                     break
@@ -1329,6 +1354,7 @@ def exchange(
             connection.close()
             return 0, TOO_LARGE
         break
+    media = (response.getheader("Content-Type") or "").split(";", 1)[0].strip().lower()
     kept, size = bytearray(), 0
     try:
         while size <= ANSWER_LIMIT:
@@ -1348,6 +1374,8 @@ def exchange(
         return response.status, TOO_LARGE
     if size > JSON_LIMIT:
         return response.status, TOO_LARGE
+    if media != "application/json":  # the API sends every answer as application/json
+        return response.status, NOT_JSON
     try:
         return response.status, json.loads(kept.decode("utf-8"))
     except (ValueError, UnicodeDecodeError, RecursionError, MemoryError):
@@ -1419,7 +1447,9 @@ def fill(value: Any, captured: dict[str, Any]) -> Any:
 
 
 def captured_id(how: str, kind: str, status: int, answer: Any) -> Any:
-    """The identifier a creation answer gives, or None when the answer gives none of the right shape."""
+    """The identifier a creation answer gives, or None when the answer gives none of the right shape: a tenant's text
+    of the documented form, or a positive integer (whether it is larger than the earlier ones of its kind is checked
+    by the caller). A disbursement's is that of the loan's newest disbursement that is not reversed."""
     if status >= 300 or not isinstance(answer, dict):
         return None
     if how == "id":
@@ -1428,16 +1458,21 @@ def captured_id(how: str, kind: str, status: int, answer: Any) -> Any:
             return (
                 value if isinstance(value, str) and TENANT_ID.fullmatch(value) else None
             )
-        return value if isinstance(value, int) and not isinstance(value, bool) else None
-    found = None  # the loan's live disbursement
-    for tx in answer.get("transactions") or ():
-        if (
-            isinstance(tx, dict)
-            and tx.get("type") == "DISBURSEMENT"
-            and tx.get("reversed") is False
-        ):
-            found = tx.get("id")
-    return found if isinstance(found, int) and not isinstance(found, bool) else None
+    else:
+        value = None
+        transactions = answer.get("transactions")
+        if not isinstance(transactions, list):
+            return None
+        for tx in transactions:
+            if (
+                isinstance(tx, dict)
+                and tx.get("type") == "DISBURSEMENT"
+                and tx.get("reversed") is False
+            ):
+                value = tx.get("id")
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return None
 
 
 # ------------------------------------------------------------------ sessions
@@ -1617,11 +1652,18 @@ def attempt(
             and unit not in waiting
             for unit in range(count)
         ]
+        # units not played to the end, whatever the answers so far: what decides whether a second try is given
+        unplayed = sum(
+            1
+            for unit in range(count)
+            if answered[unit] < needed[unit] or unit in waiting
+        )
         return {
             "id": session["id"],
             "matched": all(verdicts),
             "units": verdicts,
             "settled": settled,
+            "unplayed": unplayed,
             "failed_step": failed_step,
             "reason": reason,
         }
@@ -1638,6 +1680,7 @@ def attempt(
     connection = connect(port, REQUEST_SEC)
     captured: dict[str, Any] = {}
     names: dict[str, dict[Any, str]] = collections.defaultdict(dict)
+    top: dict[str, int] = {}  # the largest identifier taken so far of each kind
     index = 0
     try:
         for index, step in enumerate(steps, start=1):
@@ -1666,10 +1709,14 @@ def attempt(
             if "capture" in step:
                 kind, how, symbol = step["capture"]
                 value = captured_id(how, kind, status, answer)
+                if value is not None and kind != "T":
+                    if value <= top.get(kind, 0):
+                        value = None  # not new, or not larger than an earlier identifier of its kind
+                    else:
+                        top[kind] = value
                 if value is not None and symbol not in captured:
                     captured[symbol] = value
-                    if kind != "T":
-                        names[kind].setdefault(value, symbol)
+                    names[kind].setdefault(value, symbol)
                 if kind == "T" and "T1" not in captured:
                     for unit in range(count):
                         wrong[unit] = True
@@ -1716,6 +1763,7 @@ def not_played(themes: list[str], session_id: str, reason: str) -> dict[str, Any
         "matched": False,
         "units": [False] * count,
         "settled": [False] * count,
+        "unplayed": count,
         "failed_step": 0,
         "reason": reason,
     }
@@ -1726,7 +1774,7 @@ def merge_retry(first: dict[str, Any], second: dict[str, Any]) -> dict[str, Any]
 
     A session goes on after a wrong answer and later requests echo earlier answers, so a server could read a whole
     session on the first try, give no answer near the end to earn a second, and replay what it learned. The units it
-    answered on the first try keep the first try's verdicts.
+    answered on the first try keep the first try's verdicts, right or wrong.
     """
     units = [
         old if settled else new
@@ -1837,13 +1885,13 @@ def play_all(
     again = [
         index
         for index in order
-        if results[index]["reason"] in (CRASHED, DOWN)
-        and results[index]["settled"].count(False)
+        if results[index]["reason"] in (CRASHED, DOWN) and results[index]["unplayed"]
     ]
     if again and not candidate.halted and clock.left() > RETRY_MARGIN_SEC:
         candidate.clean_slate()
         for index in again:
-            open_units = results[index]["settled"].count(False)
+            # by where the session was interrupted, never by whether its answers were right
+            open_units = results[index]["unplayed"]
             if open_units > budget:
                 continue
             if clock.left() <= 0 or candidate.halted:
