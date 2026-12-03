@@ -18,7 +18,7 @@ KEY = os.path.join(TASK, "tests", "private", "key")
 
 
 def main():
-    gold = score.read_jsonl(os.path.join(KEY, "gold.jsonl"))
+    gold = score.read_jsonl(os.path.join(KEY, "gold.jsonl"), max_bytes=1 << 30)
     with open(os.path.join(KEY, "graph.json")) as f:
         graph = json.load(f)
     with open(os.path.join(KEY, "survival.json")) as f:

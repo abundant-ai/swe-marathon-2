@@ -26,6 +26,12 @@ class DisjointSet:
         self.parent[rb] = ra
         return True
 
+    def groups(self):
+        out = {}
+        for x in self.parent:
+            out.setdefault(self.find(x), []).append(x)
+        return out
+
 
 def resolve(crm: dict, merges: list) -> dict:
     """crm_id -> a representative id of its customer."""
@@ -41,7 +47,13 @@ def resolve(crm: dict, merges: list) -> dict:
         for r in ids
     }
 
-    # 1. the registration number
+    # 1. merges are final: the records of both customers at the merge stay together
+    for m in merges:
+        live = [r for r in [m["winner"], *m["joined"]] if r in crm]
+        for r in live[1:]:
+            ds.union(live[0], r)
+
+    # 2. the registration number
     first_with = {}
     for r in ids:
         if reg[r]:
@@ -50,64 +62,66 @@ def resolve(crm: dict, merges: list) -> dict:
             else:
                 first_with[reg[r]] = r
 
-    # 2. the web domain
-    numbers_on = {}
-    for r in ids:
-        if reg[r] and dom[r]:
-            numbers_on.setdefault(dom[r], set()).add(reg[r])
-    attached = set()
-    loose = {}
-    for r in ids:
-        if reg[r] or not dom[r]:
+    # 3. the web domain, decided on the customers of steps 1 and 2
+    after2 = ds.groups()
+    numbered = {c for c, rows in after2.items() if any(reg[r] for r in rows)}
+    users = {}
+    for c in numbered:
+        for r in after2[c]:
+            if dom[r]:
+                users.setdefault(dom[r], set()).add(c)
+    unattached = []
+    for c, rows in after2.items():
+        if c in numbered:
             continue
-        numbers = numbers_on.get(dom[r], set())
-        if len(numbers) == 1:
-            ds.union(first_with[next(iter(numbers))], r)
-            attached.add(r)
-        elif not numbers:
-            loose.setdefault(dom[r], []).append(r)
-    for rows in loose.values():
-        for r in rows[1:]:
-            ds.union(rows[0], r)
+        points = set()
+        for r in rows:
+            owners = users.get(dom[r], set())
+            if len(owners) == 1:
+                points |= owners
+        if len(points) == 1:
+            ds.union(c, points.pop())
+        else:
+            unattached.append(c)
+    sharing = {}
+    for c in unattached:
+        for r in after2[c]:
+            if dom[r] and dom[r] not in users:
+                sharing.setdefault(dom[r], []).append(c)
+    for cs in sharing.values():
+        for c in cs[1:]:
+            ds.union(cs[0], c)
 
-    # 3. name and postcode, for records still without a numbered customer
-    by_key = {}
+    # 4. name and postcode, by groups of linked customers, decided on the customers of step 3
+    after3 = ds.groups()
+    cust_of = {r: c for c, rows in after3.items() for r in rows}
+    with_number = {c for c, rows in after3.items() if any(reg[r] for r in rows)}
+    holders = {}
     for r in ids:
         if key[r][1]:
-            by_key.setdefault(key[r], []).append(r)
-
-    def numbered(root):
-        return any(reg[m] for m in members.get(root, ()))
-
-    changed = True
-    while changed:
-        changed = False
-        members = {}
-        for r in ids:
-            members.setdefault(ds.find(r), []).append(r)
-        for r in ids:
-            if reg[r] or r in attached or not key[r][1]:
+            holders.setdefault(key[r], set()).add(cust_of[r])
+    links = {c: set() for c in after3}
+    for cs in holders.values():
+        for c in cs:
+            if c in with_number:
                 continue
-            mine = ds.find(r)
-            if numbered(mine):
+            for other in cs - {c}:
+                links[c].add(other)
+                links[other].add(c)
+    done = set()
+    for c in sorted(after3):
+        if c in done or not links[c]:
+            continue
+        group, todo = set(), [c]
+        while todo:
+            x = todo.pop()
+            if x in group:
                 continue
-            others = {ds.find(o) for o in by_key[key[r]]} - {mine}
-            with_number = [c for c in others if numbered(c)]
-            if len(with_number) == 1:
-                targets = with_number
-            elif not with_number:
-                targets = sorted(others)
-            else:
-                continue
-            for t in targets:
-                if ds.union(mine, t):
-                    changed = True
-            if changed:
-                break
-
-    # 4. merges are final
-    for m in merges:
-        live = [r for r in [m["winner"], *m["joined"]] if r in crm]
-        for r in live[1:]:
-            ds.union(live[0], r)
+            group.add(x)
+            todo.extend(links[x] - group)
+        done |= group
+        if len(group & with_number) <= 1:
+            first, *rest = sorted(group)
+            for x in rest:
+                ds.union(first, x)
     return {r: ds.find(r) for r in ids}

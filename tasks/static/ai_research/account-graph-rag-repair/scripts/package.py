@@ -25,12 +25,13 @@ EXECUTABLE = {
     "environment/ops/acct-collect",
     "environment/app/bin/acctgraph",
     "solution/app/bin/acctgraph",
+    "tests/svc-limits",
 }
 NEEDED = (
     "environment/data/current/snapshot/crm/accounts.csv",
     "tests/private/anchors.json",
     "tests/private/key/gold.jsonl",
-    "tests/private/served/night-2/changes.jsonl",
+    "tests/private/served/night-3/changes.jsonl",
 )
 
 

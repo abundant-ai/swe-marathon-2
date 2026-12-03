@@ -152,15 +152,20 @@ def main():
     }
     m = score.answer_metrics(GOLD, blank)
     check(
-        "blanket abstention earns nothing on a twin pair", m["counts_1"]["right"] == 0
+        "blanket abstention earns nothing and costs nothing",
+        m["acc_1"] == 0
+        and m["priced_1"] == 0
+        and m["acc_2"] == 0
+        and m["priced_2"] == 0,
     )
     check(
-        "blanket abstention earns the twinless repeat only",
-        m["counts_2"]["right"] == 1 and m["acc_2"] == 0.5,
+        "an abstention where there is no answer counts neither way",
+        m["counts_2"] == {"answerable": 1, "right": 0, "wrong": 0, "requests": 2},
     )
     check(
         "missing answers count as abstentions",
-        score.answer_metrics(GOLD, {})["counts_1"] == {"n": 7, "right": 0, "wrong": 0},
+        score.answer_metrics(GOLD, {})["counts_1"]
+        == {"answerable": 6, "right": 0, "wrong": 0, "requests": 7},
     )
 
     wrong = dict(PERFECT)
@@ -169,9 +174,12 @@ def main():
     m = score.answer_metrics(GOLD, wrong)
     check(
         "a wrong tier and an answered unanswerable are two wrongs",
-        m["counts_1"] == {"n": 7, "right": 5, "wrong": 2},
+        m["counts_1"] == {"answerable": 6, "right": 5, "wrong": 2, "requests": 7},
     )
-    check("priced = (c - w) / N", abs(m["priced_1"] - 3 / 7) < 1e-12)
+    check(
+        "acc = c / N and priced = (c - w) / N over the answerable requests",
+        abs(m["acc_1"] - 5 / 6) < 1e-12 and abs(m["priced_1"] - 3 / 6) < 1e-12,
+    )
 
     alt = dict(PERFECT)
     alt["d"] = {
@@ -191,7 +199,7 @@ def main():
     m = score.answer_metrics(GOLD, alt)
     check(
         "money as a number is right; a list in another order is right",
-        m["counts_1"]["right"] == 5,
+        m["counts_1"]["right"] == 4,
     )
     check("True is not 3 and 0 is not False", m["counts_1"]["wrong"] == 2)
     dup = dict(PERFECT)
@@ -335,11 +343,21 @@ def main():
     )
     check(
         f"survival: a listed loser fails; gone counts for nothing without the expected edges ({fam})",
-        fam["merge"] == 0.0 and fam["moved"] == 0.0 and fam["gone"] == 0.0,
+        fam["merge"] == 0.0 and fam["moved"] == 0.5 and fam["gone"] == 0.0,
     )
+    raised = edges + [
+        {
+            "type": "raised",
+            "from": "DL-1",
+            "to": "A",
+            "from_date": None,
+            "to_date": None,
+        }
+    ]
+    s, fam = score.survival(checks, cust, raised, gold_s, {}, edges)
     check(
-        "survival: a ticket expected to belong to nobody is not checked",
-        "raised" not in json.dumps(fam),
+        f"survival: a ticket expected to belong to nobody fails when exported for a customer ({fam})",
+        fam["moved"] == 0.5,
     )
 
     anchors = {k: 0.4 for k in score.WEIGHTS}
@@ -350,13 +368,15 @@ def main():
     check("the unchanged service's results give 0", r == 0.0)
     r, _ = score.reward({k: 0.41 for k in score.WEIGHTS}, anchors)
     check("within the deadband above the anchor gives 0", r == 0.0)
+    r, _ = score.reward({k: 0.995 for k in score.WEIGHTS}, anchors)
+    check(f"anything short of the expected result is under 1 ({r:.6f})", r < 1.0)
     anchors2 = dict(anchors, G_er=0.97)
     r, parts = score.reward(dict(raw, G_er=0.0), anchors2)
     check(
         "a metric with a span under 0.05 is left out and its weight spread",
         parts["G_er"].get("left_out") and abs(r - 1.0) < 1e-12,
     )
-    half_raw = {k: 0.4 + 0.5 * 0.58 + 0.01 for k in score.WEIGHTS}
+    half_raw = {k: 0.4 + 0.5 * 0.59 + 0.01 for k in score.WEIGHTS}
     r, _ = score.reward(half_raw, anchors)
     check(
         f"halfway between anchor and expected gives 0.5 ({r:.6f})", abs(r - 0.5) < 1e-9
@@ -374,12 +394,39 @@ def main():
             got == {"a": {"id": "a", "value": "x"}},
         )
         check(
+            "only the expected request ids are kept",
+            score.answers_by_id([p], wanted={"b"}) == {},
+        )
+        q = os.path.join(d, "hostile.jsonl")
+        with open(q, "w") as f:
+            f.write('{"id": "x", "pad": "' + "y" * (score.MAX_LINE_BYTES + 10) + '"}\n')
+            f.write('{"id": "deep", "v": ' + "[" * 20000 + "]" * 20000 + "}\n")
+            f.write('{"id": "z", "value": 1}\n')
+        got = score.answers_by_id([q])
+        check(
+            f"an over-long line and a too-deep line are skipped, the next line kept ({sorted(got)})",
+            sorted(got) == ["z"],
+        )
+        big = os.path.join(d, "big.jsonl")
+        with open(big, "w") as f:
+            line = '{"id": "n%d", "value": "' + "v" * 1000 + '"}\n'
+            f.writelines(line % i for i in range(30000))
+        got = score.read_jsonl(big, max_bytes=1 << 20)
+        check(
+            f"reading stops at the byte bound ({len(got)} lines)", 900 < len(got) < 1100
+        )
+        got = score.read_jsonl(big, most=7)
+        check("reading stops at the line bound", len(got) == 7)
+        check(
             "a missing file reads as no answers",
             score.answers_by_id([os.path.join(d, "none")]) == {},
         )
         empty = os.path.join(d, "graph")
         os.makedirs(empty)
-        check("a missing export reads as empty", score.read_export(empty) == ([], []))
+        check(
+            "a missing export reads as empty",
+            score.read_export(empty, {"customers": [], "edges": []}) == ([], []),
+        )
     print(json.dumps({"failed": check.failed}))
     return 1 if check.failed else 0
 

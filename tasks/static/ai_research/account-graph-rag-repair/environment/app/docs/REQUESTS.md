@@ -68,3 +68,11 @@ inclusive, `null` where the type has none or the period is open-ended:
 
 A stretch starts on the day a change takes effect and ends the day before the next change of that
 fact (or at the end of the contract's life); consecutive days with the same fact are one stretch.
+
+For example (made-up ids), a customer and two of its edges:
+
+```
+{"key": "CRM-000001", "records": ["CRM-000001", "CRM-000002"]}
+{"type": "holds", "from": "CRM-000001", "to": "MSA-2020-0001", "from_date": "2020-01-01", "to_date": "2020-12-31"}
+{"type": "raised", "from": "DL-000001", "to": "CRM-000001", "from_date": null, "to_date": null}
+```

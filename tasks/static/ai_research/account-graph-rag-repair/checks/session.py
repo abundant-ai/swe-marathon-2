@@ -2,8 +2,9 @@
 
 Usage: python3 -I checks/session.py APP_DIR DRAW_DIR WORK_DIR [--anchors FILE] [--walls ingest,update,ask,export]
 
-DRAW_DIR holds served/ (the export, night-1, night-2, requests-*.jsonl) and key/ (gold.jsonl,
-graph.json, survival.json). Prints the raw metrics, and the reward when anchors are given.
+DRAW_DIR holds served/ (the export, night-1 to night-3, requests-*.jsonl) and key/ (gold.jsonl,
+graph.json, survival.json). The walls default to the brief's. Prints the raw metrics and each
+command's seconds, and the reward when anchors are given.
 """
 
 from __future__ import annotations
@@ -49,7 +50,7 @@ def main():
     ap.add_argument("draw")
     ap.add_argument("work")
     ap.add_argument("--anchors")
-    ap.add_argument("--walls", default="600,300,180,120")
+    ap.add_argument("--walls", default="300,120,120,60")
     ap.add_argument("--python", default=sys.executable)
     a = ap.parse_args()
     w_ingest, w_update, w_ask, w_export = (float(x) for x in a.walls.split(","))
@@ -68,7 +69,7 @@ def main():
         w_ingest,
         log,
     )
-    for k in (1, 2, 3):
+    for k in score.SETS:
         if k > 1:
             timing[f"update{k - 1}"] = run(
                 tool
@@ -98,13 +99,17 @@ def main():
     timing["export"] = run(
         tool + ["export", "--index", index, "--out", graph_dir], w_export, log
     )
-    gold = score.read_jsonl(os.path.join(key, "gold.jsonl"))
+    gold = score.read_jsonl(os.path.join(key, "gold.jsonl"), max_bytes=1 << 30)
     with open(os.path.join(key, "graph.json")) as f:
         graph = json.load(f)
     with open(os.path.join(key, "survival.json")) as f:
         checks = json.load(f)
     raw = score.raw_metrics(
-        gold, score.answers_by_id(answers), graph, checks, graph_dir
+        gold,
+        score.answers_by_id(answers, {g["id"] for g in gold}),
+        graph,
+        checks,
+        graph_dir,
     )
     out = {"timing": timing, "raw": raw}
     if a.anchors:

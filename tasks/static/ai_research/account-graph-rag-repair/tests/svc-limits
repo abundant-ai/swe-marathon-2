@@ -1,0 +1,32 @@
+#!/usr/local/bin/python3 -I
+"""Run a command under the limits the brief states for the service: at most 512 processes and
+threads, 6 GiB of address space per process, no file over 1 GiB and no core files. The command's
+processes are also the first the kernel stops if the machine runs out of memory."""
+
+import os
+import resource
+import sys
+
+LIMITS = {
+    resource.RLIMIT_NPROC: 512,
+    resource.RLIMIT_AS: 6 << 30,
+    resource.RLIMIT_FSIZE: 1 << 30,
+    resource.RLIMIT_CORE: 0,
+}
+
+
+def main():
+    for res, value in LIMITS.items():
+        _soft, hard = resource.getrlimit(res)
+        cap = value if hard == resource.RLIM_INFINITY else min(value, hard)
+        resource.setrlimit(res, (cap, cap))
+    try:
+        with open("/proc/self/oom_score_adj", "w") as fh:
+            fh.write("1000")
+    except OSError:
+        pass
+    os.execvp(sys.argv[1], sys.argv[1:])
+
+
+if __name__ == "__main__":
+    main()

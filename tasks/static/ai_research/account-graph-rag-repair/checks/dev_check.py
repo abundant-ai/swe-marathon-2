@@ -1,7 +1,7 @@
 """Run a service tree over today's data the way /data/current describes it and compare with the
-checked answers and the corrected graph.
+checked answers and, when given, the graph the generator recorded for today's data (not shipped).
 
-Usage: python3 -I checks/dev_check.py APP_DIR CURRENT_DIR WORK_DIR [--python PYTHON]
+Usage: python3 -I checks/dev_check.py APP_DIR CURRENT_DIR WORK_DIR [--graph DIR] [--python PYTHON]
 Exits 1 when any answer's value or abstention, or the graph, differs.
 """
 
@@ -26,6 +26,7 @@ def main():
     ap.add_argument("current")
     ap.add_argument("work")
     ap.add_argument("--python", default=sys.executable)
+    ap.add_argument("--graph")
     a = ap.parse_args()
     if os.path.exists(a.work):
         shutil.rmtree(a.work)
@@ -91,10 +92,9 @@ def main():
                         g.get("value"),
                         g.get("abstain"),
                     )
-    for name in ("customers.jsonl", "edges.jsonl"):
+    for name in ("customers.jsonl", "edges.jsonl") if a.graph else ():
         want = sorted(
-            json.dumps(r, sort_keys=True)
-            for r in jsonl(os.path.join(cur, "graph", name))
+            json.dumps(r, sort_keys=True) for r in jsonl(os.path.join(a.graph, name))
         )
         got = sorted(
             json.dumps(r, sort_keys=True)

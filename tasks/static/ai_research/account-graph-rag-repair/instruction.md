@@ -32,7 +32,6 @@ change feeds from the same systems, with customers, names and changes it has nev
   records and the answers our analysts checked by hand; `requests-2.jsonl` with `answers-2.jsonl`:
   requests after tonight's changes, with their checked answers. Each checked answer cites one
   acceptable record per piece of evidence.
-- `/data/current/graph/`: the graph export our analysts corrected by hand, after tonight's changes.
 - `/data/tickets/`: the users' reports.
 
 ## What the service must do
@@ -56,9 +55,11 @@ Keep these commands and formats:
   longer on file.
 
 The service runs as an ordinary user with no network, using only Python 3.12 and its standard
-library. Everything it needs at run time must be in `/app`; it writes only to the index directory,
-the output paths and `/tmp`. For an export of about 10,000 records, change feeds of about 1,000
-changes and request files of about 200 requests, each command must finish within these limits:
-`ingest` 5 minutes, each `update` 2 minutes, each `ask` 2 minutes and `export` 1 minute. A
-command still running at its limit is stopped, and whatever it has not written by then is
-missing: a missing answer counts as an abstention, a missing export as an empty one.
+library. Everything it needs at run time must be in `/app`, which must stay under 1 GB and 20,000
+files with no file over 256 MB; it writes only to the index directory, the output paths and
+`/tmp`. Each command may use at most 512 processes and threads, 6 GB of address space per process
+and 1 GB per file it writes. For an export of about 10,000 records across all its sources, change
+feeds of about 1,000 changes and request files of about 200 requests, each command must finish
+within these limits: `ingest` 5 minutes, each `update` 2 minutes, each `ask` 2 minutes and
+`export` 1 minute. A command still running at its limit, or stopped by one of the other limits,
+writes nothing more: a missing answer counts as an abstention, a missing export as an empty one.

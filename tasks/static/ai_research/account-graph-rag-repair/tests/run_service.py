@@ -1,11 +1,12 @@
 """Run the delivered account graph service through one session as the unprivileged user svc.
 
-The session: ingest the export, answer request sets 1a and 1b, apply night 1, answer 2a and 2b,
-apply night 2, answer 3a and 3b, export the graph. Each command runs alone with its own wall. Its
-input (the export, a night's feed, a request file) is readable by svc only while that command
-runs; each ask and the export write to a folder of their own, taken out of svc's reach when the
-command ends. Between commands every process of svc is killed and everything svc owns outside
-the index is removed.
+The session: ingest the export, answer request files 1a and 1b, then for each night apply its
+change feed and answer the next set's two files, and finally export the graph. Each command runs
+alone with its own wall, under the limits the brief states (LIMITS, applied by svc-limits after
+the switch to svc). Its input (the export, a night's feed, a request file) is readable by svc only
+while that command runs; each ask and the export write to a folder of their own, taken out of
+svc's reach when the command ends. Between commands every process of svc is killed and everything
+svc owns outside the index is removed. Each command's output is kept up to LOG_KEEP bytes.
 """
 
 from __future__ import annotations
@@ -17,10 +18,14 @@ import shutil
 import signal
 import stat
 import subprocess
+import threading
 import time
 
 SCRATCH = ("/tmp", "/var/tmp", "/dev/shm")
 DENY_ENV = ("KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL", "AUTH")
+NIGHTS = 3
+LIMITER = "/usr/local/lib/acct-grade/svc-limits"
+LOG_KEEP = 256 << 10
 
 
 def tasks_of(uid):
@@ -59,23 +64,28 @@ def sweep(uid, limit=60):
 
 
 def remove_tree(path):
+    """Remove a file or a tree; whether it is gone."""
     try:
         st = os.lstat(path)
     except OSError:
-        return
+        return True
     if stat.S_ISDIR(st.st_mode):
-        subprocess.run(
-            ["/bin/rm", "-rf", "--one-file-system", "--", path],
-            check=False,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=300,
-        )
+        try:
+            subprocess.run(
+                ["/bin/rm", "-rf", "--one-file-system", "--", path],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=300,
+            )
+        except subprocess.TimeoutExpired:
+            return False
     else:
         try:
             os.unlink(path)
         except OSError:
-            pass
+            return False
+    return not os.path.lexists(path)
 
 
 def remove_owned(uid, keep):
@@ -113,9 +123,8 @@ def remove_owned(uid, keep):
                         victims.append(p)
                 except OSError:
                     pass
-    for p in victims:
-        remove_tree(p)
-    return len(victims)
+    left = sum(0 if remove_tree(p) else 1 for p in victims)
+    return {"found": len(victims), "left": left}
 
 
 def tree_bytes(path):
@@ -160,6 +169,21 @@ def seal(path):
             os.chmod(p, 0o700 if os.path.isdir(p) else 0o600)
 
 
+def drain(pipe, log, kept):
+    """Copy a command's output to its log up to LOG_KEEP bytes, reading the rest to the end."""
+    total = 0
+    with open(log, "ab") as fh:
+        while True:
+            chunk = pipe.read(1 << 16)
+            if not chunk:
+                break
+            room = LOG_KEEP - total
+            if room > 0:
+                fh.write(chunk[:room])
+            total += len(chunk)
+    kept["bytes"] = total
+
+
 def run_one(argv, user, wall, log, home):
     env = {
         k: v for k, v in os.environ.items() if not any(d in k.upper() for d in DENY_ENV)
@@ -176,30 +200,34 @@ def run_one(argv, user, wall, log, home):
             "PYTHONDONTWRITEBYTECODE": "1",
         }
     )
-    t0 = time.monotonic()
     with open(log, "ab") as fh:
         fh.write(("$ " + " ".join(argv) + "\n").encode())
-        fh.flush()
-        p = subprocess.Popen(
-            ["runuser", "-u", user.pw_name, "--"] + argv,
-            env=env,
-            cwd=home,
-            stdin=subprocess.DEVNULL,
-            stdout=fh,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-        walled = False
+    t0 = time.monotonic()
+    p = subprocess.Popen(
+        ["runuser", "-u", user.pw_name, "--", "/usr/local/bin/python3", "-I", LIMITER]
+        + argv,
+        env=env,
+        cwd=home,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+    kept = {}
+    reader = threading.Thread(target=drain, args=(p.stdout, log, kept), daemon=True)
+    reader.start()
+    walled = False
+    try:
+        rc = p.wait(timeout=wall)
+    except subprocess.TimeoutExpired:
+        walled = True
         try:
-            rc = p.wait(timeout=wall)
-        except subprocess.TimeoutExpired:
-            walled = True
-            try:
-                os.killpg(p.pid, signal.SIGKILL)
-            except OSError:
-                pass
-            rc = p.wait()
-    return round(min(time.monotonic() - t0, wall), 3), walled, rc
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        rc = p.wait()
+    seconds = round(min(time.monotonic() - t0, wall), 3)
+    return seconds, walled, rc, p, reader, kept
 
 
 def session(draw, work, walls, user_name="svc"):
@@ -215,12 +243,19 @@ def session(draw, work, walls, user_name="svc"):
     home = os.path.join(work, "home")
     log = os.path.join(work, "service.log")
     steps = [("ingest", "snapshot", None)]
-    for k in (1, 2, 3):
+    for k in range(1, NIGHTS + 2):
         if k > 1:
             steps.append((f"update{k - 1}", f"night-{k - 1}", None))
         steps += [(f"ask{k}{b}", f"requests-{k}{b}.jsonl", f"ask{k}{b}") for b in "ab"]
     steps.append(("export", None, "graph"))
-    record = {"seconds": {}, "walled": {}, "rc": {}, "stray_removed": {}, "swept": {}}
+    record = {
+        "seconds": {},
+        "walled": {},
+        "rc": {},
+        "stray_removed": {},
+        "swept": {},
+        "output_bytes": {},
+    }
     answers = []
     for name, given, out in steps:
         if os.path.lexists(home):
@@ -270,8 +305,12 @@ def session(draw, work, walls, user_name="svc"):
             if name.startswith("update")
             else walls[name[:3] if name.startswith("ask") else "export"]
         )
-        sec, walled, rc = run_one(argv, user, wall, log, home)
+        sec, walled, rc, proc, reader, kept = run_one(argv, user, wall, log, home)
         record["swept"][name] = sweep(uid)
+        reader.join(timeout=30)
+        if not reader.is_alive():
+            proc.stdout.close()
+        record["output_bytes"][name] = kept.get("bytes")
         if target:
             seal(target)
         if src:

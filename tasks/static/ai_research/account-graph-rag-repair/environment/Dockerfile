@@ -1,13 +1,10 @@
 # The working machine: Python 3.12 with its standard library, the account graph service in /app
 # (with the record-keeping guide and the request reference in /app/docs), last night's export with
-# tonight's change feed, the checked answers and the corrected graph in /data/current, and the
-# users' reports in /data/tickets.
+# tonight's change feed and the checked answers in /data/current, and the users' reports in
+# /data/tickets.
 FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
 
-ENV DEBIAN_FRONTEND=noninteractive PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 LANG=C.UTF-8 LC_ALL=C.UTF-8
-RUN apt-get -o Acquire::Retries=5 update \
-    && apt-get -o Acquire::Retries=5 install -y --no-install-recommends procps \
-    && rm -rf /var/lib/apt/lists/*
+ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 LANG=C.UTF-8 LC_ALL=C.UTF-8
 
 RUN useradd -m -u 1000 -s /bin/bash dev
 

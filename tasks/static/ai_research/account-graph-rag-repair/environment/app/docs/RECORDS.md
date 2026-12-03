@@ -57,21 +57,34 @@ office, created for a trading name, or never cleaned up after a rename. A record
 
 Records are compared on the normalised forms above. Names compare equal when they are equal after
 case-folding, writing `&` as `and`, turning every run of other characters that are not letters or
-digits into one space, and dropping one legal form from the end.
+digits into one space, and dropping one legal form from the end. A record without a postcode
+matches no record on name and postcode.
 
-1. Records with the same registration number are one customer. Records with different numbers are
-   different customers, however alike they look, unless the CRM merges them (2.4).
-2. A record without a number belongs with the numbered customer whose records use its web domain,
-   when exactly one numbered customer uses that domain. Group companies sometimes share a domain;
-   a domain used by two or more numbered customers identifies none of them. Records without a
-   number that share a domain no numbered customer uses are one customer.
-3. A record that rules 1 and 2 leave without a numbered customer belongs with the customer that
-   has a record with the same name and the same postcode, when exactly one numbered customer has
-   one; if none does, it joins the customers without a number that have one. A postcode alone, or
-   a name alone, never makes two records one customer: business parks hold many companies, and
-   unrelated companies share names.
-4. Contacts, contracts, tickets and the rest never decide who is the same customer; they only
-   point at CRM records.
+The customers are worked out from the CRM records on file in four steps. Each step starts from
+the customers the steps before it made, and a *numbered customer* is one with at least one record
+that carries a registration number.
+
+1. **Merges.** Records the CRM has merged stay one customer (2.4).
+2. **Registration numbers.** Records with the same registration number are one customer. Records
+   with different numbers are different customers, however alike they look, unless step 1 joined
+   them; no later step joins two numbered customers.
+3. **Web domains**, decided on the customers as steps 1 and 2 left them. A customer without a
+   number joins the numbered customer whose records use one of its records' web domains, when that
+   points at exactly one numbered customer. Group companies sometimes share a domain: a domain
+   used by two or more numbered customers points at none of them, and a customer whose domains
+   point at two or more numbered customers joins none. Customers without a number that this leaves
+   without one, and whose records share a domain that no numbered customer uses, are one customer.
+4. **Name and postcode**, decided on the customers as step 3 left them. Link each customer that
+   is still without a number to every other customer that has a record with the same name and the
+   same postcode as one of its records (two numbered customers are never linked to each other).
+   Customers linked to one another, directly or through others, form a group. A group with at most
+   one numbered customer is one customer. A group with two or more numbered customers changes
+   nothing: each of its customers stays as step 3 left it. A postcode alone, or a name alone, never
+   makes two records one customer: business parks hold many companies, and unrelated companies
+   share names.
+
+Contacts, contracts, tickets and the rest never decide who is the same customer; they only point
+at CRM records.
 
 ### 2.3 The customer's key
 
@@ -81,13 +94,20 @@ away, deleted or added; the key is always the one in force when the question is 
 
 ### 2.4 Merges and deletions in the CRM
 
-The change feed (section 8) can merge one CRM record into another. A merge is final: from then on
-the two customers are one, and so is every record that belongs, or later comes to belong, to
-either of them. The merged-away record is gone, but its id still stands for the record it was
-merged into (and, if that record is merged in turn, for the one it went into) wherever it appears:
-in requests, and in contacts, contracts and other records that point at it. Its name likewise
-keeps naming the customer of the record it was merged into. Once that record is deleted, the
-merged-away id and name name nothing.
+The change feed (section 8) can merge one CRM record (the merged-away record) into another. A
+merge is final. Take the two records' customers as section 2.2 makes them at that moment, with
+every change before the merge in the feed applied: from then on, every record of either customer
+except the merged-away one stays one customer with the others (step 1), whatever later changes do
+to their fields or to other records, and records that later join any of them join all of them.
+Merging two records of the same customer holds that customer's records together in the same way.
+A record of a merge that is deleted leaves it; if it is put back later, it is the same record and
+rejoins it.
+
+The merged-away record is gone, but its id still stands for the record it was merged into (and,
+if that record is merged in turn, for the one it went into) wherever it appears: in requests, and
+in contacts, contracts and other records that point at it. Its name likewise keeps naming the
+customer of the record it was merged into. Once that record is deleted, the merged-away id and
+name name nothing.
 
 A deleted CRM record is simply gone: its id names nothing, its name no longer names anyone, and
 records that point at it (contacts, contracts, name history, trading names) belong to no customer
@@ -133,6 +153,19 @@ when it was written, and it names teams as they were called on that date. A serv
 day is set by the latest change effective on or before that day (the catalogue, then memos by
 `Effective`, then by memo id). Renames change only a team's name, never its id.
 
+A memo's body says what it does in one of these wordings (`<team>` is a team's name as it was on
+the memo's `Date:`, `<new name>` the name a renamed team takes, dates written as `3 March 2025`):
+
+| Memo | Wording |
+| --- | --- |
+| move | `From <date> the <team> team owns <service name> (<service id>), taking it over from the <team> team.` |
+| move | `<service name> (<service id>) moves from the <team> team to the <team> team on <date>.` |
+| move | `Ownership of <service name> (<service id>) passes to the <team> team with effect from <date>; the <team> team hands it over.` |
+| rename | `From <date> the <team> team is called <new name>.` |
+| rename | `The <team> team becomes <new name> on <date>.` |
+
+A move's previous team is written `previous` when the service had no owner before.
+
 ## 5. The on-call rota
 
 `org/rota.csv` assigns an engineer to each team for a period from `start` (included) to `end`
@@ -160,7 +193,8 @@ Tracewell (newer):
 A ticket belongs to:
 
 1. the customer of the contact whose `email` equals the requester's (ignoring case), when that
-   contact belongs to a customer;
+   contact belongs to a customer (if several contacts have that address, the one with the smallest
+   `contact_id` among those that belong to a customer);
 2. otherwise, the customer whose web domain is the requester's email domain, when exactly one
    customer uses that domain;
 3. otherwise, the customer its typed name names on the day it was opened (2.5);

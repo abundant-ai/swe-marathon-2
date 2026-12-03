@@ -1,10 +1,10 @@
 """Count a session's results against the expected answers, graph and survival checks.
 
 Raw metrics (each in [0, 1]):
-- acc_k, priced_k for request sets k = 1, 2, 3: c/N and max(0, (c - w)/N), where c counts right
-  answers (an abstention on a request with no answer is right, but for a request drawn with an
-  answerable twin only when the twin is answered right) and w counts answers given that are not
-  right; a missing answer is an abstention.
+- acc_k, priced_k for request sets k = 1..4: c/N and max(0, (c - w)/N), where N counts the requests
+  of the set that have an answer, c the right answers to them, and w the answers given that are not
+  right (to any request, including one that has no answer). An abstention counts neither way, and a
+  missing answer is an abstention.
 - E: evidence F1 over requests whose expected answer has evidence; 0 unless the answer is right.
 - G_er: B-cubed F1 of the exported customers over the CRM records on file.
 - G_tr: F1 of the exported edges against the expected edges, exact on all five fields.
@@ -12,11 +12,16 @@ Raw metrics (each in [0, 1]):
   merged-away record is neither exported nor cited after its night; this share is multiplied by
   the share of expected edges exported, so an empty export earns nothing here), merge (the
   surviving record's customer has the expected key) and moved (a contract's holder or a ticket's
-  customer that changed is exported as expected).
+  customer that changed, to another customer or to nobody, is exported as expected).
+
+Delivered files are read with fixed bounds: answers only for the expected request ids and at most
+MAX_ANSWER_BYTES per file, the export at most EXPORT_FACTOR times the expected number of lines and
+MAX_EXPORT_BYTES per file; lines over MAX_LINE_BYTES or not JSON objects are skipped.
 
 The reward normalises each metric between the unchanged service (b) and the expected results (1):
-n(x) = clip((x - b - D) / (1 - b - 2D), 0, 1), weighted as WEIGHTS; a metric whose span
-1 - b - 2D is under MIN_SPAN is left out and its weight spread over the others.
+n(x) = clip((x - b - D) / (1 - b - D), 0, 1), weighted as WEIGHTS; only a result D above the
+unchanged service's counts, and only the expected result scores 1. A metric whose span 1 - b - D is
+under MIN_SPAN is left out and its weight spread over the others.
 """
 
 from __future__ import annotations
@@ -25,13 +30,16 @@ import json
 import os
 from decimal import Decimal, InvalidOperation
 
+SETS = (1, 2, 3, 4)
 WEIGHTS = {
-    "acc_1": 0.075,
-    "priced_1": 0.075,
-    "acc_2": 0.075,
-    "priced_2": 0.075,
-    "acc_3": 0.10,
-    "priced_3": 0.10,
+    "acc_1": 0.05,
+    "priced_1": 0.05,
+    "acc_2": 0.05,
+    "priced_2": 0.05,
+    "acc_3": 0.075,
+    "priced_3": 0.075,
+    "acc_4": 0.075,
+    "priced_4": 0.075,
     "E": 0.10,
     "G_er": 0.10,
     "G_tr": 0.10,
@@ -40,25 +48,36 @@ WEIGHTS = {
 D = 0.01
 MIN_SPAN = 0.05
 CAP = 5
-MAX_LINES = 2_000_000
-MAX_LINE_BYTES = 1 << 20
-MAX_FILE_BYTES = 256 << 20
+MAX_LINE_BYTES = 64 << 10
+MAX_ANSWER_BYTES = 16 << 20
+MAX_EXPORT_BYTES = 64 << 20
+EXPORT_FACTOR = 4
 
 
-def read_jsonl(path, most=MAX_LINES):
+def read_jsonl(path, most=None, max_bytes=MAX_ANSWER_BYTES):
+    """JSON objects from a file, one per line, within the bounds; a line over MAX_LINE_BYTES is
+    read past without being kept."""
     out = []
     seen = 0
     try:
         with open(path, "rb") as f:
-            for i, raw in enumerate(f):
+            while most is None or len(out) < most:
+                raw = f.readline(MAX_LINE_BYTES + 1)
+                if not raw:
+                    break
                 seen += len(raw)
-                if i >= most or seen > MAX_FILE_BYTES:
+                if seen > max_bytes:
                     break
                 if len(raw) > MAX_LINE_BYTES:
+                    while raw and not raw.endswith(b"\n"):
+                        raw = f.readline(MAX_LINE_BYTES + 1)
+                        seen += len(raw)
+                        if seen > max_bytes:
+                            return out
                     continue
                 try:
                     obj = json.loads(raw.decode("utf-8"))
-                except (ValueError, UnicodeDecodeError):
+                except (ValueError, UnicodeDecodeError, RecursionError):
                     continue
                 if isinstance(obj, dict):
                     out.append(obj)
@@ -67,12 +86,17 @@ def read_jsonl(path, most=MAX_LINES):
     return out
 
 
-def answers_by_id(paths):
+def answers_by_id(paths, wanted=None):
+    """The first answer to each request id (only ids in `wanted`, when given)."""
     got = {}
     for p in paths:
         for a in read_jsonl(p):
             rid = a.get("id")
-            if isinstance(rid, str) and rid not in got:
+            if (
+                isinstance(rid, str)
+                and rid not in got
+                and (wanted is None or rid in wanted)
+            ):
                 got[rid] = a
     return got
 
@@ -116,31 +140,33 @@ def right_answer(g, a):
 
 
 def answer_metrics(gold, answers):
-    by_id = {g["id"]: g for g in gold}
     out = {}
-    for k in (1, 2, 3):
+    for k in SETS:
         rows = [g for g in gold if g["set"] == k]
         if not rows:
             continue
-        c = w = 0
+        n = c = w = 0
         for g in rows:
             a = answers.get(g["id"])
-            if not g["abstain"]:
-                if right_answer(g, a):
-                    c += 1
-                elif not is_abstention(a):
-                    w += 1
+            if is_abstention(a):
+                n += 0 if g["abstain"] else 1
+                continue
+            if g["abstain"]:
+                w += 1
+                continue
+            n += 1
+            if right_answer(g, a):
+                c += 1
             else:
-                if is_abstention(a):
-                    twin = by_id.get(g["twin"]) if g.get("twin") else None
-                    if twin is None or right_answer(twin, answers.get(twin["id"])):
-                        c += 1
-                else:
-                    w += 1
-        n = len(rows)
-        out[f"acc_{k}"] = c / n
-        out[f"priced_{k}"] = max(0.0, (c - w) / n)
-        out[f"counts_{k}"] = {"n": n, "right": c, "wrong": w}
+                w += 1
+        out[f"acc_{k}"] = c / n if n else 1.0
+        out[f"priced_{k}"] = max(0.0, (c - w) / n) if n else 1.0
+        out[f"counts_{k}"] = {
+            "answerable": n,
+            "right": c,
+            "wrong": w,
+            "requests": len(rows),
+        }
     return out
 
 
@@ -174,11 +200,19 @@ def evidence_metric(gold, answers):
     return total / n if n else 1.0
 
 
-def read_export(export_dir):
-    customers = (
-        read_jsonl(os.path.join(export_dir, "customers.jsonl")) if export_dir else []
+def read_export(export_dir, graph):
+    if not export_dir:
+        return [], []
+    customers = read_jsonl(
+        os.path.join(export_dir, "customers.jsonl"),
+        most=EXPORT_FACTOR * len(graph["customers"]) + 100,
+        max_bytes=MAX_EXPORT_BYTES,
     )
-    edges = read_jsonl(os.path.join(export_dir, "edges.jsonl")) if export_dir else []
+    edges = read_jsonl(
+        os.path.join(export_dir, "edges.jsonl"),
+        most=EXPORT_FACTOR * len(graph["edges"]) + 100,
+        max_bytes=MAX_EXPORT_BYTES,
+    )
     return customers, edges
 
 
@@ -252,7 +286,7 @@ def survival(checks, customers, edges, gold, answers, gold_edges):
             holds.setdefault(k[2], set()).add(k[1])
         elif k[0] == "raised":
             raised.setdefault(k[1], set()).add(k[2])
-    cited_after = {1: set(), 2: set()}
+    cited_after = {night: set() for night in SETS[:-1]}
     for g in gold:
         a = answers.get(g["id"])
         ev = (
@@ -261,10 +295,9 @@ def survival(checks, customers, edges, gold, answers, gold_edges):
             else []
         )
         ev = {x for x in ev if isinstance(x, str)}
-        if g["set"] >= 2:
-            cited_after[1] |= ev
-        if g["set"] >= 3:
-            cited_after[2] |= ev
+        for night in cited_after:
+            if g["set"] > night:
+                cited_after[night] |= ev
     expected = {edge_key(e) for e in gold_edges}
     recall = (
         len(expected & {edge_key(e) for e in edges}) / len(expected)
@@ -274,8 +307,6 @@ def survival(checks, customers, edges, gold, answers, gold_edges):
     fam = {}
     for ch in checks:
         f = ch["family"]
-        if f == "moved" and not ch["key"]:
-            continue
         if f == "gone":
             ok = (
                 ch["id"] not in listed
@@ -304,7 +335,7 @@ def survival(checks, customers, edges, gold, answers, gold_edges):
 def raw_metrics(gold, answers, graph, checks, export_dir):
     out = answer_metrics(gold, answers)
     out["E"] = evidence_metric(gold, answers)
-    customers, edges = read_export(export_dir)
+    customers, edges = read_export(export_dir, graph)
     out["G_er"] = bcubed(graph["customers"], customers)
     out["G_tr"] = edge_f1(graph["edges"], edges)
     out["S"], out["S_families"] = survival(
@@ -318,7 +349,7 @@ def reward(raw, anchors):
     used, parts = {}, {}
     for m, w in WEIGHTS.items():
         b = anchors.get(m, 0.0)
-        span = 1.0 - b - 2 * D
+        span = 1.0 - b - D
         if span < MIN_SPAN:
             parts[m] = {"raw": raw[m], "base": b, "left_out": True}
             continue

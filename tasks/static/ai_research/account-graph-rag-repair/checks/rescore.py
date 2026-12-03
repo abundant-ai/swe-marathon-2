@@ -23,13 +23,14 @@ def main():
     ap.add_argument("--anchors")
     ap.add_argument("--write-anchors")
     a = ap.parse_args()
-    gold = score.read_jsonl(os.path.join(a.key, "gold.jsonl"))
+    gold = score.read_jsonl(os.path.join(a.key, "gold.jsonl"), max_bytes=1 << 30)
     with open(os.path.join(a.key, "graph.json")) as f:
         graph = json.load(f)
     with open(os.path.join(a.key, "survival.json")) as f:
         checks = json.load(f)
     answers = score.answers_by_id(
-        sorted(glob.glob(os.path.join(a.work, "ask*", "answers.jsonl")))
+        sorted(glob.glob(os.path.join(a.work, "ask*", "answers.jsonl"))),
+        {g["id"] for g in gold},
     )
     raw = score.raw_metrics(gold, answers, graph, checks, os.path.join(a.work, "graph"))
     out = {"raw": raw}
