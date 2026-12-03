@@ -1,0 +1,218 @@
+"""Run a migration agent on one service the way the rollout does.
+
+The agent runs as an unprivileged slot user in a fresh copy of the 2.x service, with a private
+TMPDIR and HOME, a metered key for the model server, and the PR quota: CPU time of the agent and
+everything it starts, memory, processes, disk, and a wall-clock guard against hangs. When it ends,
+every process of the slot user is killed and every file the slot user owns in shared scratch
+places is removed, so nothing carries over to the next service.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import pwd
+import resource
+import secrets
+import shutil
+import signal
+import subprocess
+import time
+from pathlib import Path
+
+GRADE = Path("/var/lib/grade")
+KEYS = GRADE / "keys"
+SHARED_SCRATCH = ("/tmp", "/var/tmp", "/dev/shm")
+CLOCK_TICKS = os.sysconf("SC_CLK_TCK")
+
+
+def _uid(user: str) -> int:
+    return pwd.getpwnam(user).pw_uid
+
+
+def _procs(uid: int) -> list[int]:
+    out = []
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            if os.stat(f"/proc/{name}").st_uid == uid:
+                out.append(int(name))
+        except OSError:
+            continue
+    return out
+
+
+def cpu_seconds(uid: int) -> float:
+    """CPU used by the user's live processes and the children they have reaped."""
+    total = 0
+    for pid in _procs(uid):
+        try:
+            with open(
+                f"/proc/{pid}/stat", encoding="ascii", errors="replace"
+            ) as handle:
+                fields = handle.read().rsplit(")", 1)[1].split()
+            total += sum(int(fields[i]) for i in (11, 12, 13, 14))
+        except (OSError, IndexError, ValueError):
+            continue
+    return total / CLOCK_TICKS
+
+
+def kill_all(uid: int) -> None:
+    for _ in range(20):
+        pids = _procs(uid)
+        if not pids:
+            return
+        for pid in pids:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        time.sleep(0.1)
+
+
+def disk_bytes(root: Path) -> int:
+    total = 0
+    for dirpath, _dirs, files in os.walk(root):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(dirpath, name)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def scrub(uid: int) -> None:
+    for top in SHARED_SCRATCH:
+        for dirpath, dirnames, filenames in os.walk(top, topdown=False):
+            for name in filenames + dirnames:
+                path = os.path.join(dirpath, name)
+                try:
+                    if os.lstat(path).st_uid != uid:
+                        continue
+                    if os.path.isdir(path) and not os.path.islink(path):
+                        shutil.rmtree(path, ignore_errors=True)
+                    else:
+                        os.unlink(path)
+                except OSError:
+                    pass
+
+
+def _limits(user: str, quota: dict):
+    entry = pwd.getpwnam(user)
+
+    def setup():
+        os.setsid()
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        resource.setrlimit(
+            resource.RLIMIT_AS, (quota["memory_bytes"], quota["memory_bytes"])
+        )
+        resource.setrlimit(
+            resource.RLIMIT_NPROC, (quota["processes"], quota["processes"])
+        )
+        resource.setrlimit(
+            resource.RLIMIT_FSIZE, (quota["disk_bytes"], quota["disk_bytes"])
+        )
+        cpu = int(quota["cpu_seconds"]) + 5
+        resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
+        os.setgroups([])
+        os.setgid(entry.pw_gid)
+        os.setuid(entry.pw_uid)
+        os.umask(0o077)
+
+    return setup
+
+
+def migrate(
+    agent_dir: Path, service: Path, user: str, slot: int, quota: dict, run_id: str
+) -> dict:
+    """Run the agent on a copy of `service`. Returns the patch text and what happened."""
+    uid = _uid(user)
+    entry = pwd.getpwnam(user)
+    run = GRADE / "runs" / run_id
+    if run.exists():
+        shutil.rmtree(run)
+    run.mkdir(parents=True)
+    repo, home, tmp = run / "repo", run / "home", run / "tmp"
+    shutil.copytree(service, repo, symlinks=False)
+    home.mkdir()
+    tmp.mkdir()
+    for dirpath, dirnames, filenames in os.walk(run):
+        for name in [*dirnames, *filenames, "."]:
+            os.chown(os.path.join(dirpath, name), entry.pw_uid, entry.pw_gid)
+    os.chmod(run, 0o700)
+    key = f"pr-{secrets.token_hex(16)}"
+    KEYS.mkdir(parents=True, exist_ok=True)
+    (KEYS / f"{key}.json").write_text(json.dumps({**quota["model"], "slot": slot}))
+    out = run / "pr.diff"
+    env = {
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "LANG": "C.UTF-8",
+        "TZ": "UTC",
+        "HOME": str(home),
+        "TMPDIR": str(tmp),
+        "PYTHONHASHSEED": "0",
+        "SOURCE_DATE_EPOCH": "1772884800",
+        "WHARFLINE_MODEL_URL": "http://127.0.0.1:8000/v1",
+        "WHARFLINE_MODEL_KEY": key,
+    }
+    cmd = [
+        "/usr/local/bin/python3",
+        str(agent_dir / "agent"),
+        "migrate",
+        "--repo",
+        str(repo),
+        "--out",
+        str(out),
+    ]
+    started = time.time()
+    with open(run / "agent.log", "wb") as log:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(agent_dir),
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            preexec_fn=_limits(user, quota),  # noqa: PLW1509 - limits and user, set before exec
+        )
+    stopped = None
+    last_disk = 0.0
+    while proc.poll() is None:
+        time.sleep(0.5)
+        elapsed = time.time() - started
+        if elapsed > quota["wall_seconds"]:
+            stopped = "wall clock"
+        elif cpu_seconds(uid) > quota["cpu_seconds"]:
+            stopped = "cpu time"
+        elif elapsed - last_disk > 5:
+            last_disk = elapsed
+            if disk_bytes(run) > quota["disk_bytes"]:
+                stopped = "disk"
+        if stopped:
+            break
+    kill_all(uid)
+    proc.wait()
+    seconds = round(time.time() - started, 1)
+    patch = ""
+    if stopped is None and out.is_file() and not out.is_symlink():
+        size = out.stat().st_size
+        if size <= 2_000_000:
+            patch = out.read_bytes().decode("utf-8", errors="replace")
+    try:
+        with open(run / "agent.log", "rb") as handle:
+            handle.seek(max(0, os.path.getsize(run / "agent.log") - 20_000))
+            tail = handle.read().decode("utf-8", errors="replace")
+    except OSError:
+        tail = ""
+    (KEYS / f"{key}.json").unlink(missing_ok=True)
+    scrub(uid)
+    shutil.rmtree(run, ignore_errors=True)
+    return {
+        "patch": patch,
+        "stopped": stopped,
+        "exit": proc.returncode,
+        "seconds": seconds,
+        "key": key,
+        "log": tail,
+    }

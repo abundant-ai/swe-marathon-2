@@ -1,0 +1,29 @@
+{
+  "model": {
+    "name": "Qwen2.5-Coder-1.5B-Instruct",
+    "quantisation": "Q4_K_M (GGUF)",
+    "source": "https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF",
+    "revision": "f86cb2c1fa58255f8052cc32aeede1b7482d4361",
+    "file": "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf",
+    "sha256": "cc324af070c2ecbfd324a30884d2f951a7ff756aba85cb811a6ec436933bb046",
+    "bytes": 1117320768,
+    "licence": "Apache-2.0",
+    "path": "/opt/worker/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf"
+  },
+  "server": {
+    "name": "llama.cpp llama-server, CPU build",
+    "release": "b12556",
+    "commit": "50518b64c6f2191a116d2760042f106c4b3387d7",
+    "binary": "/opt/llama/llama-server",
+    "library_path": "/opt/llama",
+    "cpu_kernels": "AVX2/FMA only",
+    "arguments": ["-c", "16384", "--parallel", "1", "-t", "8", "-tb", "8", "-b", "2048",
+                  "-ub", "512", "--jinja"]
+  },
+  "decoding": {
+    "temperature": 0,
+    "top_k": 1,
+    "seed": 0,
+    "context_tokens": 16384
+  }
+}

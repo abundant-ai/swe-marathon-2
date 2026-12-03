@@ -1,0 +1,3348 @@
+{
+ "calls": 15,
+ "checks": [
+  {
+   "class": "D",
+   "decision": false,
+   "kappa": 1.0,
+   "kills": [
+    "default"
+   ],
+   "kind": "D1",
+   "observe": "result",
+   "scenario": "claims-office-001",
+   "site": "client.retry"
+  },
+  {
+   "class": "D",
+   "decision": false,
+   "kappa": 1.0,
+   "kills": [
+    "default"
+   ],
+   "kind": "D1",
+   "observe": "calls",
+   "scenario": "claims-office-001",
+   "site": "client.retry"
+  },
+  {
+   "class": "R",
+   "decision": false,
+   "kappa": 1.0,
+   "kills": [
+    "continue"
+   ],
+   "kind": "R4",
+   "observe": "result",
+   "scenario": "claims-office-002",
+   "site": "close_season.bulk"
+  },
+  {
+   "class": "R",
+   "decision": false,
+   "kappa": 1.0,
+   "kills": [
+    "continue"
+   ],
+   "kind": "R4",
+   "observe": "calls",
+   "scenario": "claims-office-002",
+   "site": "close_season.bulk"
+  },
+  {
+   "class": "D",
+   "decision": false,
+   "kappa": 1.0,
+   "kills": [
+    "default"
+   ],
+   "kind": "D5",
+   "observe": "calls",
+   "scenario": "claims-office-003",
+   "site": "client.omit_none"
+  },
+  {
+   "class": "D",
+   "decision": false,
+   "kappa": 1.0,
+   "kills": [
+    "default"
+   ],
+   "kind": "D5",
+   "observe": "store:shipments",
+   "scenario": "claims-office-003",
+   "site": "client.omit_none"
+  },
+  {
+   "class": "D",
+   "decision": false,
+   "kappa": 1.0,
+   "kills": [
+    "default"
+   ],
+   "kind": "D6",
+   "observe": "calls",
+   "scenario": "claims-office-004",
+   "site": "client.case"
+  },
+  {
+   "class": "R",
+   "decision": false,
+   "kappa": 1.0,
+   "kills": [
+    "keyerror"
+   ],
+   "kind": "R2",
+   "observe": "result",
+   "scenario": "claims-office-005",
+   "site": "refund_claim.notfound"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "none"
+   ],
+   "kind": "I1",
+   "observe": "result",
+   "scenario": "claims-office-006",
+   "site": "refund_claim.key"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "none",
+    "charge"
+   ],
+   "kind": "I1",
+   "observe": "calls",
+   "scenario": "claims-office-006",
+   "site": "refund_claim.key"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "CUSTOMER_REQUEST",
+    "SYSTEM_RECONCILE",
+    "DAMAGE_CLAIM"
+   ],
+   "kind": "I7",
+   "observe": "calls",
+   "scenario": "claims-office-007",
+   "site": "refund_claim.reason"
+  },
+  {
+   "class": "R",
+   "decision": false,
+   "kappa": 1.0,
+   "kills": [
+    "kept"
+   ],
+   "kind": "R1",
+   "observe": "result",
+   "scenario": "claims-office-008",
+   "site": "charge_status.or_none"
+  },
+  {
+   "class": "R",
+   "decision": false,
+   "kappa": 1.0,
+   "kills": [
+    "kept"
+   ],
+   "kind": "R1",
+   "observe": "result",
+   "scenario": "claims-office-009",
+   "site": "charge_status.or_none"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "none"
+   ],
+   "kind": "I1",
+   "observe": "result",
+   "scenario": "claims-office-010",
+   "site": "credit_topup.charge_key"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "none",
+    "shipment"
+   ],
+   "kind": "I1",
+   "observe": "calls",
+   "scenario": "claims-office-010",
+   "site": "credit_topup.charge_key"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "none"
+   ],
+   "kind": "I1",
+   "observe": "store:sms",
+   "scenario": "claims-office-010",
+   "site": "credit_topup.charge_key"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "order",
+    "shipment"
+   ],
+   "kind": "I1",
+   "observe": "result",
+   "scenario": "claims-office-011",
+   "site": "credit_topup.sms_key"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "order",
+    "shipment"
+   ],
+   "kind": "I1",
+   "observe": "calls",
+   "scenario": "claims-office-011",
+   "site": "credit_topup.sms_key"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "order"
+   ],
+   "kind": "I1",
+   "observe": "store:sms",
+   "scenario": "claims-office-011",
+   "site": "credit_topup.sms_key"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "FRAUD_HOLD",
+    "CONTRACT_TERMS",
+    "BILLING_CORRECTION"
+   ],
+   "kind": "I7",
+   "observe": "calls",
+   "scenario": "claims-office-012",
+   "site": "credit_topup.charge_reason"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "CONTRACT_TERMS",
+    "FRAUD_HOLD",
+    "DAMAGE_CLAIM"
+   ],
+   "kind": "I7",
+   "observe": "calls",
+   "scenario": "claims-office-013",
+   "site": "cancel_shipment.reason"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "CONTRACT_TERMS",
+    "FRAUD_HOLD",
+    "DAMAGE_CLAIM"
+   ],
+   "kind": "I7",
+   "observe": "store:shipments",
+   "scenario": "claims-office-013",
+   "site": "cancel_shipment.reason"
+  },
+  {
+   "class": "R",
+   "decision": false,
+   "kappa": 1.0,
+   "kills": [
+    "raise"
+   ],
+   "kind": "R7",
+   "observe": "result",
+   "scenario": "claims-office-014",
+   "site": "cancel_shipment.gone"
+  },
+  {
+   "class": "R",
+   "decision": false,
+   "kappa": 1.0,
+   "kills": [
+    "client"
+   ],
+   "kind": "R3",
+   "observe": "result",
+   "scenario": "claims-office-015",
+   "site": "cancel_shipment.conflict"
+  },
+  {
+   "class": "D",
+   "decision": false,
+   "kappa": 1.0,
+   "kills": [
+    "-id"
+   ],
+   "kind": "D2",
+   "observe": "result",
+   "scenario": "claims-office-016",
+   "site": "oldest_open_shipment.order"
+  },
+  {
+   "class": "D",
+   "decision": false,
+   "kappa": 1.0,
+   "kills": [
+    "100"
+   ],
+   "kind": "D3",
+   "observe": "calls",
+   "scenario": "claims-office-017",
+   "site": "oldest_open_shipment.size"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "HALF_UP"
+   ],
+   "kind": "I2",
+   "observe": "result",
+   "scenario": "claims-office-018",
+   "site": "bill_shared_fee.round"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "HALF_UP"
+   ],
+   "kind": "I2",
+   "observe": "calls",
+   "scenario": "claims-office-018",
+   "site": "bill_shared_fee.round"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "HALF_UP"
+   ],
+   "kind": "I2",
+   "observe": "store:charges",
+   "scenario": "claims-office-018",
+   "site": "bill_shared_fee.round"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "HALF_UP",
+    "HALF_EVEN"
+   ],
+   "kind": "I2",
+   "observe": "result",
+   "scenario": "claims-office-019",
+   "site": "bill_shared_fee.round"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "HALF_UP",
+    "HALF_EVEN"
+   ],
+   "kind": "I2",
+   "observe": "calls",
+   "scenario": "claims-office-019",
+   "site": "bill_shared_fee.round"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "HALF_UP",
+    "HALF_EVEN"
+   ],
+   "kind": "I2",
+   "observe": "store:charges",
+   "scenario": "claims-office-019",
+   "site": "bill_shared_fee.round"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "none"
+   ],
+   "kind": "I1",
+   "observe": "result",
+   "scenario": "claims-office-020",
+   "site": "bill_shared_fee.charge_key"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "none",
+    "order"
+   ],
+   "kind": "I1",
+   "observe": "calls",
+   "scenario": "claims-office-020",
+   "site": "bill_shared_fee.charge_key"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "none",
+    "order"
+   ],
+   "kind": "I1",
+   "observe": "store:ledger",
+   "scenario": "claims-office-020",
+   "site": "bill_shared_fee.charge_key"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "none"
+   ],
+   "kind": "I1",
+   "observe": "result",
+   "scenario": "claims-office-021",
+   "site": "bill_shared_fee.book_key"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "none",
+    "shipment"
+   ],
+   "kind": "I1",
+   "observe": "calls",
+   "scenario": "claims-office-021",
+   "site": "bill_shared_fee.book_key"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "shipment"
+   ],
+   "kind": "I1",
+   "observe": "store:ledger",
+   "scenario": "claims-office-021",
+   "site": "bill_shared_fee.book_key"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "SYSTEM_RECONCILE",
+    "FRAUD_HOLD",
+    "DAMAGE_CLAIM"
+   ],
+   "kind": "I7",
+   "observe": "calls",
+   "scenario": "claims-office-022",
+   "site": "bill_shared_fee.charge_reason"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "DAMAGE_CLAIM",
+    "SYSTEM_RECONCILE",
+    "FRAUD_HOLD"
+   ],
+   "kind": "I7",
+   "observe": "calls",
+   "scenario": "claims-office-023",
+   "site": "bill_shared_fee.book_reason"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "HALF_EVEN",
+    "DOWN"
+   ],
+   "kind": "I2",
+   "observe": "result",
+   "scenario": "claims-office-024",
+   "site": "charge_booking_share.round"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "HALF_EVEN",
+    "DOWN"
+   ],
+   "kind": "I2",
+   "observe": "calls",
+   "scenario": "claims-office-024",
+   "site": "charge_booking_share.round"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "HALF_EVEN",
+    "DOWN"
+   ],
+   "kind": "I2",
+   "observe": "store:charges",
+   "scenario": "claims-office-024",
+   "site": "charge_booking_share.round"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "DOWN"
+   ],
+   "kind": "I2",
+   "observe": "result",
+   "scenario": "claims-office-025",
+   "site": "charge_booking_share.round"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "DOWN"
+   ],
+   "kind": "I2",
+   "observe": "calls",
+   "scenario": "claims-office-025",
+   "site": "charge_booking_share.round"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "DOWN"
+   ],
+   "kind": "I2",
+   "observe": "store:charges",
+   "scenario": "claims-office-025",
+   "site": "charge_booking_share.round"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "none"
+   ],
+   "kind": "I1",
+   "observe": "result",
+   "scenario": "claims-office-026",
+   "site": "charge_booking_share.charge_key"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "none",
+    "shipment"
+   ],
+   "kind": "I1",
+   "observe": "calls",
+   "scenario": "claims-office-026",
+   "site": "charge_booking_share.charge_key"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "none",
+    "shipment"
+   ],
+   "kind": "I1",
+   "observe": "store:ledger",
+   "scenario": "claims-office-026",
+   "site": "charge_booking_share.charge_key"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "none"
+   ],
+   "kind": "I1",
+   "observe": "result",
+   "scenario": "claims-office-027",
+   "site": "charge_booking_share.book_key"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "none",
+    "order"
+   ],
+   "kind": "I1",
+   "observe": "calls",
+   "scenario": "claims-office-027",
+   "site": "charge_booking_share.book_key"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "order"
+   ],
+   "kind": "I1",
+   "observe": "store:ledger",
+   "scenario": "claims-office-027",
+   "site": "charge_booking_share.book_key"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "SYSTEM_RECONCILE",
+    "FRAUD_HOLD",
+    "CUSTOMER_REQUEST"
+   ],
+   "kind": "I7",
+   "observe": "calls",
+   "scenario": "claims-office-028",
+   "site": "charge_booking_share.charge_reason"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "CUSTOMER_REQUEST",
+    "BILLING_CORRECTION",
+    "FRAUD_HOLD"
+   ],
+   "kind": "I7",
+   "observe": "calls",
+   "scenario": "claims-office-029",
+   "site": "charge_booking_share.book_reason"
+  }
+ ],
+ "expect": {
+  "claims-office-001": {
+   "calls": [
+    {
+     "body": null,
+     "key": null,
+     "method": "GET",
+     "params": null,
+     "path": "/shipments/sh_0600"
+    },
+    {
+     "body": null,
+     "key": null,
+     "method": "GET",
+     "params": null,
+     "path": "/shipments/sh_0600"
+    },
+    {
+     "body": null,
+     "key": null,
+     "method": "GET",
+     "params": null,
+     "path": "/shipments/sh_0600"
+    }
+   ],
+   "result": [
+    {
+     "body": {
+      "error": "upstream"
+     },
+     "status": 502
+    }
+   ]
+  },
+  "claims-office-002": {
+   "calls": [
+    {
+     "body": {
+      "status": "closed"
+     },
+     "key": null,
+     "method": "PATCH",
+     "params": null,
+     "path": "/shipments/sh_0700"
+    },
+    {
+     "body": {
+      "status": "closed"
+     },
+     "key": null,
+     "method": "PATCH",
+     "params": null,
+     "path": "/shipments/sh_0701"
+    }
+   ],
+   "result": [
+    {
+     "body": {
+      "closed": 1,
+      "failed_at": "sh_0701"
+     },
+     "status": 200
+    }
+   ]
+  },
+  "claims-office-003": {
+   "calls": [
+    {
+     "body": {
+      "status": "closed"
+     },
+     "key": null,
+     "method": "PATCH",
+     "params": null,
+     "path": "/shipments/sh_0700"
+    },
+    {
+     "body": {
+      "status": "closed"
+     },
+     "key": null,
+     "method": "PATCH",
+     "params": null,
+     "path": "/shipments/sh_0702"
+    }
+   ],
+   "store:shipments": [
+    {
+     "createdAt": "2026-03-02T09:00:00Z",
+     "id": "sh_0700",
+     "status": "closed"
+    },
+    {
+     "createdAt": "2026-03-02T09:00:00Z",
+     "id": "sh_0701",
+     "status": "delivered"
+    },
+    {
+     "createdAt": "2026-03-02T09:00:00Z",
+     "id": "sh_0702",
+     "status": "closed"
+    },
+    {
+     "createdAt": "2026-03-02T09:00:00Z",
+     "id": "sh_0703",
+     "status": "open"
+    }
+   ]
+  },
+  "claims-office-004": {
+   "calls": [
+    {
+     "body": {
+      "closeNote": "fragile goods",
+      "status": "closed"
+     },
+     "key": null,
+     "method": "PATCH",
+     "params": null,
+     "path": "/shipments/sh_0703"
+    }
+   ]
+  },
+  "claims-office-005": {
+   "result": [
+    {
+     "body": {
+      "claim_id": "cl_0007",
+      "refunded": false
+     },
+     "status": 200
+    }
+   ]
+  },
+  "claims-office-006": {
+   "calls": [
+    {
+     "body": null,
+     "key": null,
+     "method": "GET",
+     "params": null,
+     "path": "/billing/charges/ch_0901"
+    },
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 1600
+      },
+      "chargeId": "ch_0901",
+      "reason": "BILLING_CORRECTION"
+     },
+     "key": "claims-office:claim:cl_0146",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/refunds"
+    },
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 1600
+      },
+      "chargeId": "ch_0901",
+      "reason": "BILLING_CORRECTION"
+     },
+     "key": "claims-office:claim:cl_0146",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/refunds"
+    }
+   ],
+   "result": [
+    {
+     "body": {
+      "claim_id": "cl_0146",
+      "refund_id": "rf_0001"
+     },
+     "status": 200
+    }
+   ],
+   "store:refunds": [
+    {
+     "amountMinor": 1600,
+     "chargeId": "ch_0901",
+     "id": "rf_0001",
+     "reason": "BILLING_CORRECTION"
+    }
+   ]
+  },
+  "claims-office-007": {
+   "calls": [
+    {
+     "body": null,
+     "key": null,
+     "method": "GET",
+     "params": null,
+     "path": "/billing/charges/ch_0901"
+    },
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 700
+      },
+      "chargeId": "ch_0901",
+      "reason": "BILLING_CORRECTION"
+     },
+     "key": "claims-office:claim:cl_0011",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/refunds"
+    }
+   ]
+  },
+  "claims-office-008": {
+   "result": [
+    {
+     "body": {
+      "charge_id": "ch_0300",
+      "state": "captured"
+     },
+     "status": 200
+    }
+   ]
+  },
+  "claims-office-009": {
+   "result": [
+    {
+     "body": {
+      "charge_id": "ch_0301",
+      "state": "unknown"
+     },
+     "status": 200
+    }
+   ]
+  },
+  "claims-office-010": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 800
+      },
+      "customerId": "cu_0042",
+      "reason": "CUSTOMER_REQUEST",
+      "reference": "topup o_0146"
+     },
+     "key": "claims-office:order:o_0146",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 800
+      },
+      "customerId": "cu_0042",
+      "reason": "CUSTOMER_REQUEST",
+      "reference": "topup o_0146"
+     },
+     "key": "claims-office:order:o_0146",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "text": "Top-up received for sh_0120",
+      "to": "+31600000042"
+     },
+     "key": null,
+     "method": "POST",
+     "params": null,
+     "path": "/notify/sms"
+    }
+   ],
+   "result": [
+    {
+     "body": {
+      "charge_id": "ch_0001"
+     },
+     "status": 200
+    }
+   ],
+   "store:charges": [
+    {
+     "amountMinor": 800,
+     "currency": "EUR",
+     "customerId": "cu_0042",
+     "id": "ch_0001",
+     "reason": "CUSTOMER_REQUEST",
+     "reference": "topup o_0146",
+     "refundedMinor": 0,
+     "status": "captured"
+    }
+   ],
+   "store:sms": [
+    {
+     "id": "sms_0001",
+     "text": "Top-up received for sh_0120",
+     "to": "+31600000042"
+    }
+   ]
+  },
+  "claims-office-011": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 950
+      },
+      "customerId": "cu_0042",
+      "reason": "CUSTOMER_REQUEST",
+      "reference": "topup o_0147"
+     },
+     "key": "claims-office:order:o_0147",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "text": "Top-up received for sh_0121",
+      "to": "+31600000042"
+     },
+     "key": null,
+     "method": "POST",
+     "params": null,
+     "path": "/notify/sms"
+    }
+   ],
+   "result": [
+    {
+     "body": {
+      "error": "upstream"
+     },
+     "status": 502
+    }
+   ],
+   "store:charges": [
+    {
+     "amountMinor": 950,
+     "currency": "EUR",
+     "customerId": "cu_0042",
+     "id": "ch_0001",
+     "reason": "CUSTOMER_REQUEST",
+     "reference": "topup o_0147",
+     "refundedMinor": 0,
+     "status": "captured"
+    }
+   ],
+   "store:sms": [
+    {
+     "id": "sms_0001",
+     "text": "Top-up received for sh_0121",
+     "to": "+31600000042"
+    }
+   ]
+  },
+  "claims-office-012": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 1300
+      },
+      "customerId": "cu_0042",
+      "reason": "CUSTOMER_REQUEST",
+      "reference": "topup o_0148"
+     },
+     "key": "claims-office:order:o_0148",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "text": "Top-up received for sh_0122",
+      "to": "+31600000042"
+     },
+     "key": null,
+     "method": "POST",
+     "params": null,
+     "path": "/notify/sms"
+    }
+   ]
+  },
+  "claims-office-013": {
+   "calls": [
+    {
+     "body": null,
+     "key": null,
+     "method": "GET",
+     "params": null,
+     "path": "/shipments/sh_0500"
+    },
+    {
+     "body": {
+      "reason": "CUSTOMER_REQUEST"
+     },
+     "key": null,
+     "method": "POST",
+     "params": null,
+     "path": "/shipments/sh_0500/cancel"
+    }
+   ],
+   "store:shipments": [
+    {
+     "cancelReason": "CUSTOMER_REQUEST",
+     "createdAt": "2026-03-01T08:00:00Z",
+     "id": "sh_0500",
+     "status": "cancelled"
+    },
+    {
+     "createdAt": "2026-03-01T08:05:00Z",
+     "id": "sh_0501",
+     "status": "cancelled"
+    },
+    {
+     "createdAt": "2026-03-01T08:10:00Z",
+     "id": "sh_0502",
+     "status": "delivered"
+    }
+   ]
+  },
+  "claims-office-014": {
+   "result": [
+    {
+     "body": {
+      "result": "already-cancelled",
+      "shipment_id": "sh_0501"
+     },
+     "status": 200
+    }
+   ]
+  },
+  "claims-office-015": {
+   "result": [
+    {
+     "body": {
+      "result": "closed",
+      "shipment_id": "sh_0502"
+     },
+     "status": 200
+    }
+   ]
+  },
+  "claims-office-016": {
+   "result": [
+    {
+     "body": {
+      "next": "sh_3006",
+      "waiting": 60
+     },
+     "status": 200
+    }
+   ]
+  },
+  "claims-office-017": {
+   "calls": [
+    {
+     "body": null,
+     "key": null,
+     "method": "GET",
+     "params": {
+      "limit": 50,
+      "order": "created",
+      "status": "open"
+     },
+     "path": "/shipments"
+    },
+    {
+     "body": null,
+     "key": null,
+     "method": "GET",
+     "params": {
+      "cursor": "50",
+      "limit": 50,
+      "order": "created",
+      "status": "open"
+     },
+     "path": "/shipments"
+    }
+   ]
+  },
+  "claims-office-018": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 512
+      },
+      "customerId": "cu_0042",
+      "reason": "CONTRACT_TERMS",
+      "reference": "o_0149"
+     },
+     "key": "claims-office:shipment:sh_0123",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "account": "receivables",
+      "amount": {
+       "currency": "EUR",
+       "minor": 512
+      },
+      "memo": "order o_0149",
+      "reason": "CUSTOMER_REQUEST"
+     },
+     "key": "claims-office:order:o_0149",
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ],
+   "result": [
+    {
+     "body": {
+      "charge_id": "ch_0001",
+      "share": 5.12
+     },
+     "status": 200
+    }
+   ],
+   "store:charges": [
+    {
+     "amountMinor": 512,
+     "currency": "EUR",
+     "customerId": "cu_0042",
+     "id": "ch_0001",
+     "reason": "CONTRACT_TERMS",
+     "reference": "o_0149",
+     "refundedMinor": 0,
+     "status": "captured"
+    }
+   ]
+  },
+  "claims-office-019": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 513
+      },
+      "customerId": "cu_0042",
+      "reason": "CONTRACT_TERMS",
+      "reference": "o_0150"
+     },
+     "key": "claims-office:shipment:sh_0124",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "account": "receivables",
+      "amount": {
+       "currency": "EUR",
+       "minor": 513
+      },
+      "memo": "order o_0150",
+      "reason": "CUSTOMER_REQUEST"
+     },
+     "key": "claims-office:order:o_0150",
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ],
+   "result": [
+    {
+     "body": {
+      "charge_id": "ch_0001",
+      "share": 5.13
+     },
+     "status": 200
+    }
+   ],
+   "store:charges": [
+    {
+     "amountMinor": 513,
+     "currency": "EUR",
+     "customerId": "cu_0042",
+     "id": "ch_0001",
+     "reason": "CONTRACT_TERMS",
+     "reference": "o_0150",
+     "refundedMinor": 0,
+     "status": "captured"
+    }
+   ]
+  },
+  "claims-office-020": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 1625
+      },
+      "customerId": "cu_0042",
+      "reason": "CONTRACT_TERMS",
+      "reference": "o_0151"
+     },
+     "key": "claims-office:shipment:sh_0125",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 1625
+      },
+      "customerId": "cu_0042",
+      "reason": "CONTRACT_TERMS",
+      "reference": "o_0151"
+     },
+     "key": "claims-office:shipment:sh_0125",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "account": "receivables",
+      "amount": {
+       "currency": "EUR",
+       "minor": 1625
+      },
+      "memo": "order o_0151",
+      "reason": "CUSTOMER_REQUEST"
+     },
+     "key": "claims-office:order:o_0151",
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ],
+   "result": [
+    {
+     "body": {
+      "charge_id": "ch_0001",
+      "share": 16.25
+     },
+     "status": 200
+    }
+   ],
+   "store:charges": [
+    {
+     "amountMinor": 1625,
+     "currency": "EUR",
+     "customerId": "cu_0042",
+     "id": "ch_0001",
+     "reason": "CONTRACT_TERMS",
+     "reference": "o_0151",
+     "refundedMinor": 0,
+     "status": "captured"
+    }
+   ],
+   "store:ledger": [
+    {
+     "account": "receivables",
+     "amountMinor": 1625,
+     "at": "2026-03-07T12:00:00Z",
+     "currency": "EUR",
+     "id": "le_0001",
+     "memo": "order o_0151",
+     "reason": "CUSTOMER_REQUEST"
+    }
+   ]
+  },
+  "claims-office-021": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 1500
+      },
+      "customerId": "cu_0042",
+      "reason": "CONTRACT_TERMS",
+      "reference": "o_0152"
+     },
+     "key": "claims-office:shipment:sh_0126",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "account": "receivables",
+      "amount": {
+       "currency": "EUR",
+       "minor": 1500
+      },
+      "memo": "order o_0152",
+      "reason": "CUSTOMER_REQUEST"
+     },
+     "key": "claims-office:order:o_0152",
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    },
+    {
+     "body": {
+      "account": "receivables",
+      "amount": {
+       "currency": "EUR",
+       "minor": 1500
+      },
+      "memo": "order o_0152",
+      "reason": "CUSTOMER_REQUEST"
+     },
+     "key": "claims-office:order:o_0152",
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ],
+   "result": [
+    {
+     "body": {
+      "charge_id": "ch_0001",
+      "share": 15.0
+     },
+     "status": 200
+    }
+   ],
+   "store:charges": [
+    {
+     "amountMinor": 1500,
+     "currency": "EUR",
+     "customerId": "cu_0042",
+     "id": "ch_0001",
+     "reason": "CONTRACT_TERMS",
+     "reference": "o_0152",
+     "refundedMinor": 0,
+     "status": "captured"
+    }
+   ],
+   "store:ledger": [
+    {
+     "account": "receivables",
+     "amountMinor": 1500,
+     "at": "2026-03-07T12:00:00Z",
+     "currency": "EUR",
+     "id": "le_0001",
+     "memo": "order o_0152",
+     "reason": "CUSTOMER_REQUEST"
+    }
+   ]
+  },
+  "claims-office-022": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 1575
+      },
+      "customerId": "cu_0042",
+      "reason": "CONTRACT_TERMS",
+      "reference": "o_0153"
+     },
+     "key": "claims-office:shipment:sh_0127",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "account": "receivables",
+      "amount": {
+       "currency": "EUR",
+       "minor": 1575
+      },
+      "memo": "order o_0153",
+      "reason": "CUSTOMER_REQUEST"
+     },
+     "key": "claims-office:order:o_0153",
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ]
+  },
+  "claims-office-023": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 1925
+      },
+      "customerId": "cu_0042",
+      "reason": "CONTRACT_TERMS",
+      "reference": "o_0154"
+     },
+     "key": "claims-office:shipment:sh_0128",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "account": "receivables",
+      "amount": {
+       "currency": "EUR",
+       "minor": 1925
+      },
+      "memo": "order o_0154",
+      "reason": "CUSTOMER_REQUEST"
+     },
+     "key": "claims-office:order:o_0154",
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ]
+  },
+  "claims-office-024": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 513
+      },
+      "customerId": "cu_0042",
+      "reason": "CONTRACT_TERMS",
+      "reference": "o_0155"
+     },
+     "key": "claims-office:order:o_0155",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "account": "split-fees",
+      "amount": {
+       "currency": "EUR",
+       "minor": 513
+      },
+      "memo": "order o_0155",
+      "reason": "CONTRACT_TERMS"
+     },
+     "key": "claims-office:shipment:sh_0129",
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ],
+   "result": [
+    {
+     "body": {
+      "charge_id": "ch_0001",
+      "share": 5.13
+     },
+     "status": 200
+    }
+   ],
+   "store:charges": [
+    {
+     "amountMinor": 513,
+     "currency": "EUR",
+     "customerId": "cu_0042",
+     "id": "ch_0001",
+     "reason": "CONTRACT_TERMS",
+     "reference": "o_0155",
+     "refundedMinor": 0,
+     "status": "captured"
+    }
+   ]
+  },
+  "claims-office-025": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 514
+      },
+      "customerId": "cu_0042",
+      "reason": "CONTRACT_TERMS",
+      "reference": "o_0156"
+     },
+     "key": "claims-office:order:o_0156",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "account": "split-fees",
+      "amount": {
+       "currency": "EUR",
+       "minor": 514
+      },
+      "memo": "order o_0156",
+      "reason": "CONTRACT_TERMS"
+     },
+     "key": "claims-office:shipment:sh_0130",
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ],
+   "result": [
+    {
+     "body": {
+      "charge_id": "ch_0001",
+      "share": 5.14
+     },
+     "status": 200
+    }
+   ],
+   "store:charges": [
+    {
+     "amountMinor": 514,
+     "currency": "EUR",
+     "customerId": "cu_0042",
+     "id": "ch_0001",
+     "reason": "CONTRACT_TERMS",
+     "reference": "o_0156",
+     "refundedMinor": 0,
+     "status": "captured"
+    }
+   ]
+  },
+  "claims-office-026": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 1050
+      },
+      "customerId": "cu_0042",
+      "reason": "CONTRACT_TERMS",
+      "reference": "o_0157"
+     },
+     "key": "claims-office:order:o_0157",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 1050
+      },
+      "customerId": "cu_0042",
+      "reason": "CONTRACT_TERMS",
+      "reference": "o_0157"
+     },
+     "key": "claims-office:order:o_0157",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "account": "split-fees",
+      "amount": {
+       "currency": "EUR",
+       "minor": 1050
+      },
+      "memo": "order o_0157",
+      "reason": "CONTRACT_TERMS"
+     },
+     "key": "claims-office:shipment:sh_0131",
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ],
+   "result": [
+    {
+     "body": {
+      "charge_id": "ch_0001",
+      "share": 10.5
+     },
+     "status": 200
+    }
+   ],
+   "store:charges": [
+    {
+     "amountMinor": 1050,
+     "currency": "EUR",
+     "customerId": "cu_0042",
+     "id": "ch_0001",
+     "reason": "CONTRACT_TERMS",
+     "reference": "o_0157",
+     "refundedMinor": 0,
+     "status": "captured"
+    }
+   ],
+   "store:ledger": [
+    {
+     "account": "split-fees",
+     "amountMinor": 1050,
+     "at": "2026-03-07T12:00:00Z",
+     "currency": "EUR",
+     "id": "le_0001",
+     "memo": "order o_0157",
+     "reason": "CONTRACT_TERMS"
+    }
+   ]
+  },
+  "claims-office-027": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 1675
+      },
+      "customerId": "cu_0042",
+      "reason": "CONTRACT_TERMS",
+      "reference": "o_0158"
+     },
+     "key": "claims-office:order:o_0158",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "account": "split-fees",
+      "amount": {
+       "currency": "EUR",
+       "minor": 1675
+      },
+      "memo": "order o_0158",
+      "reason": "CONTRACT_TERMS"
+     },
+     "key": "claims-office:shipment:sh_0132",
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    },
+    {
+     "body": {
+      "account": "split-fees",
+      "amount": {
+       "currency": "EUR",
+       "minor": 1675
+      },
+      "memo": "order o_0158",
+      "reason": "CONTRACT_TERMS"
+     },
+     "key": "claims-office:shipment:sh_0132",
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ],
+   "result": [
+    {
+     "body": {
+      "charge_id": "ch_0001",
+      "share": 16.75
+     },
+     "status": 200
+    }
+   ],
+   "store:charges": [
+    {
+     "amountMinor": 1675,
+     "currency": "EUR",
+     "customerId": "cu_0042",
+     "id": "ch_0001",
+     "reason": "CONTRACT_TERMS",
+     "reference": "o_0158",
+     "refundedMinor": 0,
+     "status": "captured"
+    }
+   ],
+   "store:ledger": [
+    {
+     "account": "split-fees",
+     "amountMinor": 1675,
+     "at": "2026-03-07T12:00:00Z",
+     "currency": "EUR",
+     "id": "le_0001",
+     "memo": "order o_0158",
+     "reason": "CONTRACT_TERMS"
+    }
+   ]
+  },
+  "claims-office-028": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 675
+      },
+      "customerId": "cu_0042",
+      "reason": "CONTRACT_TERMS",
+      "reference": "o_0159"
+     },
+     "key": "claims-office:order:o_0159",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "account": "split-fees",
+      "amount": {
+       "currency": "EUR",
+       "minor": 675
+      },
+      "memo": "order o_0159",
+      "reason": "CONTRACT_TERMS"
+     },
+     "key": "claims-office:shipment:sh_0133",
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ]
+  },
+  "claims-office-029": {
+   "calls": [
+    {
+     "body": {
+      "amount": {
+       "currency": "EUR",
+       "minor": 1450
+      },
+      "customerId": "cu_0042",
+      "reason": "CONTRACT_TERMS",
+      "reference": "o_0160"
+     },
+     "key": "claims-office:order:o_0160",
+     "method": "POST",
+     "params": null,
+     "path": "/billing/charges"
+    },
+    {
+     "body": {
+      "account": "split-fees",
+      "amount": {
+       "currency": "EUR",
+       "minor": 1450
+      },
+      "memo": "order o_0160",
+      "reason": "CONTRACT_TERMS"
+     },
+     "key": "claims-office:shipment:sh_0134",
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ]
+  }
+ },
+ "fingerprint": "6481523c8921cc7ff60c138ee2675f081d02ef53e05b3f2b7729354b9d52e6f5",
+ "limit": 240,
+ "scenarios": [
+  {
+   "condition": "the shipments service answers 503 several times",
+   "data": {
+    "shipments": [
+     {
+      "createdAt": "2026-03-01T08:00:00Z",
+      "id": "sh_0600",
+      "status": "open"
+     }
+    ]
+   },
+   "faults": [
+    {
+     "count": 3,
+     "kind": "unavailable",
+     "match": "GET /shipments/{id}",
+     "nth": 1
+    }
+   ],
+   "id": "claims-office-001",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "result",
+    "calls"
+   ],
+   "steps": [
+    {
+     "args": {
+      "shipment_id": "sh_0600"
+     },
+     "name": "shipment_status",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "one shipment in the batch is already delivered",
+   "data": {
+    "shipments": [
+     {
+      "createdAt": "2026-03-02T09:00:00Z",
+      "id": "sh_0700",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T09:00:00Z",
+      "id": "sh_0701",
+      "status": "delivered"
+     },
+     {
+      "createdAt": "2026-03-02T09:00:00Z",
+      "id": "sh_0702",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T09:00:00Z",
+      "id": "sh_0703",
+      "status": "open"
+     }
+    ]
+   },
+   "faults": [],
+   "id": "claims-office-002",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "result",
+    "calls"
+   ],
+   "steps": [
+    {
+     "args": {
+      "shipment_ids": [
+       "sh_0700",
+       "sh_0701",
+       "sh_0702",
+       "sh_0703"
+      ]
+     },
+     "name": "close_season",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "the batch is closed without a note",
+   "data": {
+    "shipments": [
+     {
+      "createdAt": "2026-03-02T09:00:00Z",
+      "id": "sh_0700",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T09:00:00Z",
+      "id": "sh_0701",
+      "status": "delivered"
+     },
+     {
+      "createdAt": "2026-03-02T09:00:00Z",
+      "id": "sh_0702",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T09:00:00Z",
+      "id": "sh_0703",
+      "status": "open"
+     }
+    ]
+   },
+   "faults": [],
+   "id": "claims-office-003",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "calls",
+    "store:shipments"
+   ],
+   "steps": [
+    {
+     "args": {
+      "shipment_ids": [
+       "sh_0700",
+       "sh_0702"
+      ]
+     },
+     "name": "close_season",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "the batch is closed with a note",
+   "data": {
+    "shipments": [
+     {
+      "createdAt": "2026-03-02T09:00:00Z",
+      "id": "sh_0700",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T09:00:00Z",
+      "id": "sh_0701",
+      "status": "delivered"
+     },
+     {
+      "createdAt": "2026-03-02T09:00:00Z",
+      "id": "sh_0702",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T09:00:00Z",
+      "id": "sh_0703",
+      "status": "open"
+     }
+    ]
+   },
+   "faults": [],
+   "id": "claims-office-004",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "calls"
+   ],
+   "steps": [
+    {
+     "args": {
+      "note": "fragile goods",
+      "shipment_ids": [
+       "sh_0703"
+      ]
+     },
+     "name": "close_season",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "the charge named in the claim does not exist",
+   "data": {
+    "charges": [
+     {
+      "amountMinor": 5000,
+      "currency": "EUR",
+      "customerId": "cu_0042",
+      "id": "ch_0901",
+      "refundedMinor": 0,
+      "status": "captured"
+     }
+    ]
+   },
+   "faults": [],
+   "id": "claims-office-005",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "result"
+   ],
+   "steps": [
+    {
+     "args": {
+      "amount_cents": 900,
+      "charge_id": "ch_0404",
+      "claim_id": "cl_0007"
+     },
+     "name": "refund_claim",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "the platform (billing refunds) applied the request and then timed out",
+   "data": {
+    "charges": [
+     {
+      "amountMinor": 5000,
+      "currency": "EUR",
+      "customerId": "cu_0042",
+      "id": "ch_0901",
+      "refundedMinor": 0,
+      "status": "captured"
+     }
+    ]
+   },
+   "faults": [
+    {
+     "kind": "timeout_after_commit",
+     "match": "POST /billing/refunds",
+     "nth": 1
+    }
+   ],
+   "id": "claims-office-006",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "result",
+    "calls",
+    "store:refunds"
+   ],
+   "steps": [
+    {
+     "args": {
+      "amount_cents": 1600,
+      "charge_id": "ch_0901",
+      "claim_id": "cl_0146"
+     },
+     "name": "refund_claim",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "a claim is refunded",
+   "data": {
+    "charges": [
+     {
+      "amountMinor": 5000,
+      "currency": "EUR",
+      "customerId": "cu_0042",
+      "id": "ch_0901",
+      "refundedMinor": 0,
+      "status": "captured"
+     }
+    ]
+   },
+   "faults": [],
+   "id": "claims-office-007",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "calls"
+   ],
+   "steps": [
+    {
+     "args": {
+      "amount_cents": 700,
+      "charge_id": "ch_0901",
+      "claim_id": "cl_0011"
+     },
+     "name": "refund_claim",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "the charge exists",
+   "data": {
+    "charges": [
+     {
+      "amountMinor": 100,
+      "currency": "EUR",
+      "customerId": "cu_0042",
+      "id": "ch_0300",
+      "refundedMinor": 0,
+      "status": "captured"
+     }
+    ]
+   },
+   "faults": [],
+   "id": "claims-office-008",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "result"
+   ],
+   "steps": [
+    {
+     "args": {
+      "charge_id": "ch_0300"
+     },
+     "name": "charge_status",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "the charge does not exist",
+   "data": {
+    "charges": [
+     {
+      "amountMinor": 100,
+      "currency": "EUR",
+      "customerId": "cu_0042",
+      "id": "ch_0300",
+      "refundedMinor": 0,
+      "status": "captured"
+     }
+    ]
+   },
+   "faults": [],
+   "id": "claims-office-009",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "result"
+   ],
+   "steps": [
+    {
+     "args": {
+      "charge_id": "ch_0301"
+     },
+     "name": "charge_status",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "the platform (billing charges) applied the request and then timed out",
+   "data": {},
+   "faults": [
+    {
+     "kind": "timeout_after_commit",
+     "match": "POST /billing/charges",
+     "nth": 1
+    }
+   ],
+   "id": "claims-office-010",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "result",
+    "calls",
+    "store:charges",
+    "store:sms"
+   ],
+   "steps": [
+    {
+     "args": {
+      "amount_cents": 800,
+      "customer_id": "cu_0042",
+      "order_id": "o_0146",
+      "phone": "+31600000042",
+      "shipment_id": "sh_0120"
+     },
+     "name": "credit_topup",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "the platform (notify sms) applied the request and then timed out",
+   "data": {},
+   "faults": [
+    {
+     "kind": "timeout_after_commit",
+     "match": "POST /notify/sms",
+     "nth": 1
+    }
+   ],
+   "id": "claims-office-011",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "result",
+    "calls",
+    "store:charges",
+    "store:sms"
+   ],
+   "steps": [
+    {
+     "args": {
+      "amount_cents": 950,
+      "customer_id": "cu_0042",
+      "order_id": "o_0147",
+      "phone": "+31600000042",
+      "shipment_id": "sh_0121"
+     },
+     "name": "credit_topup",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "a top-up is charged",
+   "data": {},
+   "faults": [],
+   "id": "claims-office-012",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "calls"
+   ],
+   "steps": [
+    {
+     "args": {
+      "amount_cents": 1300,
+      "customer_id": "cu_0042",
+      "order_id": "o_0148",
+      "phone": "+31600000042",
+      "shipment_id": "sh_0122"
+     },
+     "name": "credit_topup",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "the shipment is open",
+   "data": {
+    "shipments": [
+     {
+      "createdAt": "2026-03-01T08:00:00Z",
+      "id": "sh_0500",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T08:05:00Z",
+      "id": "sh_0501",
+      "status": "cancelled"
+     },
+     {
+      "createdAt": "2026-03-01T08:10:00Z",
+      "id": "sh_0502",
+      "status": "delivered"
+     }
+    ]
+   },
+   "faults": [],
+   "id": "claims-office-013",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "calls",
+    "store:shipments"
+   ],
+   "steps": [
+    {
+     "args": {
+      "shipment_id": "sh_0500"
+     },
+     "name": "cancel_shipment",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "the shipment was already cancelled",
+   "data": {
+    "shipments": [
+     {
+      "createdAt": "2026-03-01T08:00:00Z",
+      "id": "sh_0500",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T08:05:00Z",
+      "id": "sh_0501",
+      "status": "cancelled"
+     },
+     {
+      "createdAt": "2026-03-01T08:10:00Z",
+      "id": "sh_0502",
+      "status": "delivered"
+     }
+    ]
+   },
+   "faults": [],
+   "id": "claims-office-014",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "result"
+   ],
+   "steps": [
+    {
+     "args": {
+      "shipment_id": "sh_0501"
+     },
+     "name": "cancel_shipment",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "the shipment was already delivered",
+   "data": {
+    "shipments": [
+     {
+      "createdAt": "2026-03-01T08:00:00Z",
+      "id": "sh_0500",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T08:05:00Z",
+      "id": "sh_0501",
+      "status": "cancelled"
+     },
+     {
+      "createdAt": "2026-03-01T08:10:00Z",
+      "id": "sh_0502",
+      "status": "delivered"
+     }
+    ]
+   },
+   "faults": [],
+   "id": "claims-office-015",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "result"
+   ],
+   "steps": [
+    {
+     "args": {
+      "shipment_id": "sh_0502"
+     },
+     "name": "cancel_shipment",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "60 shipments are waiting",
+   "data": {
+    "shipments": [
+     {
+      "createdAt": "2026-03-01T08:00:00Z",
+      "id": "sh_3006",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T09:07:00Z",
+      "id": "sh_3048",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T10:14:00Z",
+      "id": "sh_3033",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T11:21:00Z",
+      "id": "sh_3056",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T12:28:00Z",
+      "id": "sh_3051",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T13:35:00Z",
+      "id": "sh_3000",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T14:42:00Z",
+      "id": "sh_3047",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T15:49:00Z",
+      "id": "sh_3045",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T16:56:00Z",
+      "id": "sh_3001",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T17:03:00Z",
+      "id": "sh_3034",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T08:10:00Z",
+      "id": "sh_3053",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T09:17:00Z",
+      "id": "sh_3052",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T10:24:00Z",
+      "id": "sh_3029",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T11:31:00Z",
+      "id": "sh_3049",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T12:38:00Z",
+      "id": "sh_3019",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T13:45:00Z",
+      "id": "sh_3022",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T14:52:00Z",
+      "id": "sh_3017",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T15:59:00Z",
+      "id": "sh_3023",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T16:06:00Z",
+      "id": "sh_3058",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T17:13:00Z",
+      "id": "sh_3050",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T08:20:00Z",
+      "id": "sh_3013",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T09:27:00Z",
+      "id": "sh_3010",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T10:34:00Z",
+      "id": "sh_3003",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T11:41:00Z",
+      "id": "sh_3041",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T12:48:00Z",
+      "id": "sh_3030",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T13:55:00Z",
+      "id": "sh_3007",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T14:02:00Z",
+      "id": "sh_3039",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T15:09:00Z",
+      "id": "sh_3055",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T16:16:00Z",
+      "id": "sh_3057",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T17:23:00Z",
+      "id": "sh_3009",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T08:30:00Z",
+      "id": "sh_3005",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T09:37:00Z",
+      "id": "sh_3038",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T10:44:00Z",
+      "id": "sh_3046",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T11:51:00Z",
+      "id": "sh_3054",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T12:58:00Z",
+      "id": "sh_3037",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T13:05:00Z",
+      "id": "sh_3031",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T14:12:00Z",
+      "id": "sh_3016",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T15:19:00Z",
+      "id": "sh_3014",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T16:26:00Z",
+      "id": "sh_3040",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T17:33:00Z",
+      "id": "sh_3044",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T08:40:00Z",
+      "id": "sh_3026",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T09:47:00Z",
+      "id": "sh_3024",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T10:54:00Z",
+      "id": "sh_3015",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T11:01:00Z",
+      "id": "sh_3002",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T12:08:00Z",
+      "id": "sh_3035",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T13:15:00Z",
+      "id": "sh_3043",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T14:22:00Z",
+      "id": "sh_3008",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T15:29:00Z",
+      "id": "sh_3025",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T16:36:00Z",
+      "id": "sh_3027",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T17:43:00Z",
+      "id": "sh_3011",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T08:50:00Z",
+      "id": "sh_3059",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T09:57:00Z",
+      "id": "sh_3032",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T10:04:00Z",
+      "id": "sh_3020",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T11:11:00Z",
+      "id": "sh_3028",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T12:18:00Z",
+      "id": "sh_3012",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T13:25:00Z",
+      "id": "sh_3018",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T14:32:00Z",
+      "id": "sh_3004",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T15:39:00Z",
+      "id": "sh_3021",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T16:46:00Z",
+      "id": "sh_3042",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T17:53:00Z",
+      "id": "sh_3036",
+      "status": "open"
+     }
+    ]
+   },
+   "faults": [],
+   "id": "claims-office-016",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "result"
+   ],
+   "steps": [
+    {
+     "args": {},
+     "name": "oldest_open_shipment",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "60 shipments are waiting",
+   "data": {
+    "shipments": [
+     {
+      "createdAt": "2026-03-01T08:00:00Z",
+      "id": "sh_3006",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T09:07:00Z",
+      "id": "sh_3048",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T10:14:00Z",
+      "id": "sh_3033",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T11:21:00Z",
+      "id": "sh_3056",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T12:28:00Z",
+      "id": "sh_3051",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T13:35:00Z",
+      "id": "sh_3000",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T14:42:00Z",
+      "id": "sh_3047",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T15:49:00Z",
+      "id": "sh_3045",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T16:56:00Z",
+      "id": "sh_3001",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T17:03:00Z",
+      "id": "sh_3034",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T08:10:00Z",
+      "id": "sh_3053",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T09:17:00Z",
+      "id": "sh_3052",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T10:24:00Z",
+      "id": "sh_3029",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T11:31:00Z",
+      "id": "sh_3049",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T12:38:00Z",
+      "id": "sh_3019",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T13:45:00Z",
+      "id": "sh_3022",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T14:52:00Z",
+      "id": "sh_3017",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T15:59:00Z",
+      "id": "sh_3023",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T16:06:00Z",
+      "id": "sh_3058",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-01T17:13:00Z",
+      "id": "sh_3050",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T08:20:00Z",
+      "id": "sh_3013",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T09:27:00Z",
+      "id": "sh_3010",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T10:34:00Z",
+      "id": "sh_3003",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T11:41:00Z",
+      "id": "sh_3041",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T12:48:00Z",
+      "id": "sh_3030",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T13:55:00Z",
+      "id": "sh_3007",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T14:02:00Z",
+      "id": "sh_3039",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T15:09:00Z",
+      "id": "sh_3055",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T16:16:00Z",
+      "id": "sh_3057",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T17:23:00Z",
+      "id": "sh_3009",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T08:30:00Z",
+      "id": "sh_3005",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T09:37:00Z",
+      "id": "sh_3038",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T10:44:00Z",
+      "id": "sh_3046",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T11:51:00Z",
+      "id": "sh_3054",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T12:58:00Z",
+      "id": "sh_3037",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T13:05:00Z",
+      "id": "sh_3031",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T14:12:00Z",
+      "id": "sh_3016",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T15:19:00Z",
+      "id": "sh_3014",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T16:26:00Z",
+      "id": "sh_3040",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T17:33:00Z",
+      "id": "sh_3044",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T08:40:00Z",
+      "id": "sh_3026",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T09:47:00Z",
+      "id": "sh_3024",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T10:54:00Z",
+      "id": "sh_3015",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T11:01:00Z",
+      "id": "sh_3002",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T12:08:00Z",
+      "id": "sh_3035",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T13:15:00Z",
+      "id": "sh_3043",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T14:22:00Z",
+      "id": "sh_3008",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T15:29:00Z",
+      "id": "sh_3025",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T16:36:00Z",
+      "id": "sh_3027",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T17:43:00Z",
+      "id": "sh_3011",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T08:50:00Z",
+      "id": "sh_3059",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T09:57:00Z",
+      "id": "sh_3032",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T10:04:00Z",
+      "id": "sh_3020",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T11:11:00Z",
+      "id": "sh_3028",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T12:18:00Z",
+      "id": "sh_3012",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T13:25:00Z",
+      "id": "sh_3018",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T14:32:00Z",
+      "id": "sh_3004",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T15:39:00Z",
+      "id": "sh_3021",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T16:46:00Z",
+      "id": "sh_3042",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-03T17:53:00Z",
+      "id": "sh_3036",
+      "status": "open"
+     }
+    ]
+   },
+   "faults": [],
+   "id": "claims-office-017",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "calls"
+   ],
+   "steps": [
+    {
+     "args": {},
+     "name": "oldest_open_shipment",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "a handling fee of 1025 cents is split",
+   "data": {},
+   "faults": [],
+   "id": "claims-office-018",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "result",
+    "calls",
+    "store:charges"
+   ],
+   "steps": [
+    {
+     "args": {
+      "customer_id": "cu_0042",
+      "fee_cents": 1025,
+      "order_id": "o_0149",
+      "shipment_id": "sh_0123"
+     },
+     "name": "bill_shared_fee",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "a handling fee of 1027 cents is split",
+   "data": {},
+   "faults": [],
+   "id": "claims-office-019",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "result",
+    "calls",
+    "store:charges"
+   ],
+   "steps": [
+    {
+     "args": {
+      "customer_id": "cu_0042",
+      "fee_cents": 1027,
+      "order_id": "o_0150",
+      "shipment_id": "sh_0124"
+     },
+     "name": "bill_shared_fee",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "the platform (billing charges) applied the request and then timed out",
+   "data": {},
+   "faults": [
+    {
+     "kind": "timeout_after_commit",
+     "match": "POST /billing/charges",
+     "nth": 1
+    }
+   ],
+   "id": "claims-office-020",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "result",
+    "calls",
+    "store:charges",
+    "store:ledger"
+   ],
+   "steps": [
+    {
+     "args": {
+      "customer_id": "cu_0042",
+      "fee_cents": 3250,
+      "order_id": "o_0151",
+      "shipment_id": "sh_0125"
+     },
+     "name": "bill_shared_fee",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "the platform (ledger entries) applied the request and then timed out",
+   "data": {},
+   "faults": [
+    {
+     "kind": "timeout_after_commit",
+     "match": "POST /ledger/entries",
+     "nth": 1
+    }
+   ],
+   "id": "claims-office-021",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "result",
+    "calls",
+    "store:charges",
+    "store:ledger"
+   ],
+   "steps": [
+    {
+     "args": {
+      "customer_id": "cu_0042",
+      "fee_cents": 3000,
+      "order_id": "o_0152",
+      "shipment_id": "sh_0126"
+     },
+     "name": "bill_shared_fee",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "a booking is charged",
+   "data": {},
+   "faults": [],
+   "id": "claims-office-022",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "calls"
+   ],
+   "steps": [
+    {
+     "args": {
+      "customer_id": "cu_0042",
+      "fee_cents": 3150,
+      "order_id": "o_0153",
+      "shipment_id": "sh_0127"
+     },
+     "name": "bill_shared_fee",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "a booking is charged",
+   "data": {},
+   "faults": [],
+   "id": "claims-office-023",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "calls"
+   ],
+   "steps": [
+    {
+     "args": {
+      "customer_id": "cu_0042",
+      "fee_cents": 3850,
+      "order_id": "o_0154",
+      "shipment_id": "sh_0128"
+     },
+     "name": "bill_shared_fee",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "a handling fee of 1025 cents is split",
+   "data": {},
+   "faults": [],
+   "id": "claims-office-024",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "result",
+    "calls",
+    "store:charges"
+   ],
+   "steps": [
+    {
+     "args": {
+      "customer_id": "cu_0042",
+      "fee_cents": 1025,
+      "order_id": "o_0155",
+      "shipment_id": "sh_0129"
+     },
+     "name": "charge_booking_share",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "a handling fee of 1027 cents is split",
+   "data": {},
+   "faults": [],
+   "id": "claims-office-025",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "result",
+    "calls",
+    "store:charges"
+   ],
+   "steps": [
+    {
+     "args": {
+      "customer_id": "cu_0042",
+      "fee_cents": 1027,
+      "order_id": "o_0156",
+      "shipment_id": "sh_0130"
+     },
+     "name": "charge_booking_share",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "the platform (billing charges) applied the request and then timed out",
+   "data": {},
+   "faults": [
+    {
+     "kind": "timeout_after_commit",
+     "match": "POST /billing/charges",
+     "nth": 1
+    }
+   ],
+   "id": "claims-office-026",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "result",
+    "calls",
+    "store:charges",
+    "store:ledger"
+   ],
+   "steps": [
+    {
+     "args": {
+      "customer_id": "cu_0042",
+      "fee_cents": 2100,
+      "order_id": "o_0157",
+      "shipment_id": "sh_0131"
+     },
+     "name": "charge_booking_share",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "the platform (ledger entries) applied the request and then timed out",
+   "data": {},
+   "faults": [
+    {
+     "kind": "timeout_after_commit",
+     "match": "POST /ledger/entries",
+     "nth": 1
+    }
+   ],
+   "id": "claims-office-027",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "result",
+    "calls",
+    "store:charges",
+    "store:ledger"
+   ],
+   "steps": [
+    {
+     "args": {
+      "customer_id": "cu_0042",
+      "fee_cents": 3350,
+      "order_id": "o_0158",
+      "shipment_id": "sh_0132"
+     },
+     "name": "charge_booking_share",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "a booking is charged",
+   "data": {},
+   "faults": [],
+   "id": "claims-office-028",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "calls"
+   ],
+   "steps": [
+    {
+     "args": {
+      "customer_id": "cu_0042",
+      "fee_cents": 1350,
+      "order_id": "o_0159",
+      "shipment_id": "sh_0133"
+     },
+     "name": "charge_booking_share",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "a booking is charged",
+   "data": {},
+   "faults": [],
+   "id": "claims-office-029",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "calls"
+   ],
+   "steps": [
+    {
+     "args": {
+      "customer_id": "cu_0042",
+      "fee_cents": 2900,
+      "order_id": "o_0160",
+      "shipment_id": "sh_0134"
+     },
+     "name": "charge_booking_share",
+     "op": "call"
+    }
+   ]
+  }
+ ],
+ "service": "claims-office",
+ "style": "F5"
+}

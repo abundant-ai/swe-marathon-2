@@ -1,0 +1,3 @@
+service: batch-fees
+wave: 3
+publishes: {}

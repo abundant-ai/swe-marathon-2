@@ -1,0 +1,13 @@
+service: linehaul-events
+wave: 3
+publishes:
+  linehaul.status:
+    - consumer: partner-bridge
+      sdk_major: {wave1: 2, wave2: 2, wave3: 3}
+    - consumer: finance-feed
+      sdk_major: {wave1: 2, wave2: 2, wave3: 3}
+  linehaul.updates:
+    - consumer: customer-portal
+      sdk_major: {wave1: 2, wave2: 2, wave3: 3}
+    - consumer: finance-feed
+      sdk_major: {wave1: 2, wave2: 2, wave3: 3}

@@ -1,0 +1,12 @@
+[project]
+name = "booking-desk"
+version = "6.2.1"
+description = "booking-desk handles the money side of shipments: fees, top-ups and claims"
+requires-python = ">=3.12"
+
+[tool.wharfline]
+service = "booking_desk.service:SERVICE"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

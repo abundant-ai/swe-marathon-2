@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""The reference migration agent.
+
+    agent migrate --repo DIR --out PATCH
+
+It carries the reviewed migration of every service of the fleet (gold/<fingerprint>.patch, one per
+service), recognises the service checked out at DIR by the SHA-256 fingerprint of its files, and
+writes that migration. It needs no model. A service it does not know gets an empty PR.
+
+The fingerprint is the SHA-256 over the sorted relative paths, each followed by a NUL byte and the
+SHA-256 of the file's bytes; compiled-bytecode caches are left out.
+"""
+
+import argparse
+import hashlib
+import os
+import pathlib
+import sys
+
+GOLD = pathlib.Path(os.path.dirname(os.path.abspath(__file__))) / "gold"
+
+
+def fingerprint(repo):
+    digest = hashlib.sha256()
+    paths = []
+    for dirpath, dirnames, filenames in os.walk(repo):
+        dirnames[:] = [d for d in dirnames if d != "__pycache__"]
+        for name in filenames:
+            if not name.endswith(".pyc"):
+                paths.append(pathlib.Path(dirpath) / name)
+    for path in sorted(paths, key=lambda p: p.relative_to(repo).as_posix()):
+        digest.update(path.relative_to(repo).as_posix().encode() + b"\0")
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog="agent")
+    sub = parser.add_subparsers(dest="command", required=True)
+    run = sub.add_parser("migrate")
+    run.add_argument("--repo", required=True, type=pathlib.Path)
+    run.add_argument("--out", required=True, type=pathlib.Path)
+    args = parser.parse_args(argv)
+    gold = GOLD / (fingerprint(args.repo.resolve()) + ".patch")
+    args.out.write_text(gold.read_text(encoding="utf-8") if gold.is_file() else "",
+                        encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

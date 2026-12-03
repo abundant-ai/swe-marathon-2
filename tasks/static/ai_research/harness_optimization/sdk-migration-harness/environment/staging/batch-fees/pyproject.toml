@@ -1,0 +1,12 @@
+[project]
+name = "batch-fees"
+version = "6.7.8"
+description = "batch-fees handles the money side of shipments: fees, top-ups and claims"
+requires-python = ">=3.12"
+
+[tool.wharfline]
+service = "batch_fees.service:SERVICE"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

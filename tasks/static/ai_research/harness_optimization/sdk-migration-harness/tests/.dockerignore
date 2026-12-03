@@ -1,0 +1,3 @@
+private/gen
+**/__pycache__
+**/*.pyc

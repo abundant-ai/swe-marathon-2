@@ -1,0 +1,12 @@
+[project]
+name = "parcel-desk"
+version = "5.11.3"
+description = "parcel-desk books and charges freight for the depots it serves"
+requires-python = ">=3.12"
+
+[tool.wharfline]
+service = "parcel_desk.service:SERVICE"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

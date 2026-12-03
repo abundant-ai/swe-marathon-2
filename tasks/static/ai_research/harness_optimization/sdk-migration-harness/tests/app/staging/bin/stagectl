@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""stagectl: the staging cell.
+
+    stagectl list                    the staging services and the PR size review accepts for each
+    stagectl check SERVICE [PATCH]   deploy SERVICE with PATCH applied, replay last week's traffic,
+                                     run its consumers' contract checks, say what would break
+    stagectl rollout [SERVICE ...]   run /app/agent on staging services, as the rollout does, and
+                                     check each PR
+
+A PR lands when review accepts it, the service starts on wharfline 3.0 with its own tests
+passing, and no consumer contract breaks.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import gate  # noqa: E402
+import review  # noqa: E402
+
+STAGING = Path("/app/staging")
+CELL = STAGING / "cell"
+CELLRUN = Path(__file__).resolve().parent / "cellrun.py"
+AGENT = Path("/app/agent/agent")
+QUOTA = json.loads((Path("/app") / "quota.json").read_text())
+KEYS = Path(os.environ.get("WORKER_STATE", "/tmp/worker")) / "keys"
+WHAT = {"result": "the reply to the caller", "calls": "the calls to platform services",
+        "events": "the published events"}
+
+
+def services() -> list[str]:
+    return sorted(p.stem for p in CELL.glob("*.json"))
+
+
+def cell(name: str) -> dict:
+    return json.loads((CELL / f"{name}.json").read_text())
+
+
+def describe(observe: str) -> str:
+    if observe.startswith("store:"):
+        return f"the platform's {observe.split(':', 1)[1]} records"
+    return WHAT[observe]
+
+
+def deploy(name: str, patch: str, work: Path) -> tuple[str, list[str]]:
+    """Returns ('lands' | 'refused' | 'down' | 'breaks', details)."""
+    spec = cell(name)
+    root = work / name
+    shutil.copytree(STAGING / name, root)
+    try:
+        changed = review.apply_pr(root, patch, spec["limit"])
+    except review.Refused as exc:
+        return "refused", [str(exc)]
+    except UnicodeDecodeError:
+        return "refused", ["the diff is not UTF-8 text"]
+    policy = review.platform_policy(root)
+    if policy:
+        return "refused", policy
+    problems = gate.check(root)
+    if problems:
+        return "down", problems
+    inputs = [{k: v for k, v in s.items() if k != "condition"} for s in spec["scenarios"]]
+    traffic = work / f"{name}-traffic.json"
+    traffic.write_text(json.dumps({"scenarios": inputs}))
+    code, out = gate.run([gate.PYTHON, "-I", str(CELLRUN), str(root), str(traffic)], root, 600)
+    seen = {}
+    for line in out.splitlines():
+        try:
+            row = json.loads(line)
+            seen[row["id"]] = row["observed"]
+        except (ValueError, KeyError, TypeError):
+            continue
+    by_id = {s["id"]: s for s in spec["scenarios"]}
+    broken = []
+    for check in spec["checks"]:
+        scenario = by_id[check["scenario"]]
+        got = seen.get(check["scenario"], {"error": "no answer"})
+        if "error" in got or got.get(check["observe"]) != spec["expect"][check["scenario"]].get(
+                check["observe"]):
+            step = scenario["steps"][0].get("name") or scenario["steps"][0].get("topic")
+            broken.append(f"{describe(check['observe'])} of {step} changed when "
+                          f"{scenario['condition']}")
+    if broken:
+        return "breaks", broken
+    return "lands", [f"{changed} changed lines"]
+
+
+def report(name: str, verdict: str, details: list[str]) -> None:
+    if verdict == "lands":
+        print(f"{name}: would land ({details[0]})")
+    elif verdict == "breaks":
+        print(f"{name}: would break {len(details)} consumer contracts")
+        for line in details:
+            print(f"  - {line}")
+    elif verdict == "refused":
+        print(f"{name}: review would send it back")
+        for line in details:
+            print(f"  - {line}")
+    else:
+        print(f"{name}: does not stand up on wharfline 3.0")
+        for line in details:
+            print(f"  - {line}")
+
+
+def run_agent(name: str, work: Path, slot: int) -> str:
+    repo = work / "repo" / name
+    shutil.copytree(STAGING / name, repo)
+    out = work / f"{name}.patch"
+    key = f"staging-{name}-{secrets.token_hex(6)}"
+    KEYS.mkdir(parents=True, exist_ok=True)
+    (KEYS / f"{key}.json").write_text(json.dumps({**QUOTA["model"], "slot": slot}))
+    scratch = work / "tmp" / name
+    scratch.mkdir(parents=True)
+    env = dict(os.environ, WHARFLINE_MODEL_URL="http://127.0.0.1:8000/v1",
+               WHARFLINE_MODEL_KEY=key, TMPDIR=str(scratch))
+    started = time.time()
+    try:
+        subprocess.run([sys.executable, str(AGENT), "migrate", "--repo", str(repo), "--out",
+                        str(out)], env=env, timeout=QUOTA["wall_seconds"], cwd=str(AGENT.parent))
+    except subprocess.TimeoutExpired:
+        print(f"{name}: the agent was still running after {QUOTA['wall_seconds']} s")
+    print(f"{name}: the agent took {time.time() - started:.0f} s")
+    return out.read_text(encoding="utf-8", errors="replace") if out.exists() else ""
+
+
+def main(argv: list[str]) -> int:
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    command, rest = argv[0], argv[1:]
+    if command == "list":
+        for name in services():
+            print(f"{name}: review accepts up to {cell(name)['limit']} changed lines")
+        return 0
+    if command == "check" and rest:
+        patch = Path(rest[1]).read_text(encoding="utf-8") if len(rest) > 1 else ""
+        with tempfile.TemporaryDirectory() as work:
+            verdict, details = deploy(rest[0], patch, Path(work))
+        report(rest[0], verdict, details)
+        return 0
+    if command == "rollout":
+        names = rest or services()
+        landed = 0
+        with tempfile.TemporaryDirectory() as work:
+            for index, name in enumerate(names):
+                patch = run_agent(name, Path(work), index)
+                verdict, details = deploy(name, patch, Path(work) / "cell")
+                report(name, verdict, details)
+                landed += verdict == "lands"
+        print(f"{landed} of {len(names)} PRs would land")
+        return 0
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

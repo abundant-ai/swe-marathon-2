@@ -1,0 +1,103 @@
+#!/usr/local/bin/python3 -I
+"""Prepare /app/agent to be handed over, once the work has ended.
+
+1. Stop every process of the working user `dev`, so nothing changes the tree while it is copied.
+2. Make the tree copyable: a link to a file inside the tree becomes a copy of that file; any other
+   link, pipe, socket or device is removed. Each change is recorded.
+3. Record every regular file with its SHA-256 in /var/lib/agent-handover/manifest.json, which is
+   handed over beside the tree, so that a file lost on the way is noticed rather than missed.
+"""
+
+import hashlib
+import json
+import os
+import pwd
+import shutil
+import signal
+import stat
+import time
+
+TREE = "/app/agent"
+OUT = "/var/lib/agent-handover"
+USER = "dev"
+MAX_ENTRIES = 20000
+
+
+def stop_user():
+    uid = pwd.getpwnam(USER).pw_uid
+    for _ in range(50):
+        pids = []
+        for name in os.listdir("/proc"):
+            if name.isdigit():
+                try:
+                    if os.stat(f"/proc/{name}").st_uid == uid:
+                        pids.append(int(name))
+                except OSError:
+                    pass
+        if not pids:
+            return
+        for pid in pids:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        time.sleep(0.1)
+
+
+def neutralise(changes):
+    real_root = os.path.realpath(TREE)
+    seen = 0
+    for dirpath, dirnames, filenames in os.walk(TREE, followlinks=False):
+        for name in list(dirnames) + filenames:
+            seen += 1
+            if seen > MAX_ENTRIES:
+                return False
+            path = os.path.join(dirpath, name)
+            mode = os.lstat(path).st_mode
+            rel = os.path.relpath(path, TREE)
+            if stat.S_ISLNK(mode):
+                target = os.path.realpath(path)
+                os.unlink(path)
+                if target.startswith(real_root + os.sep) and os.path.isfile(target) \
+                        and not os.path.islink(target):
+                    shutil.copyfile(target, path)
+                    changes.append(f"{rel}: link replaced by a copy")
+                else:
+                    changes.append(f"{rel}: link removed")
+                if name in dirnames:
+                    dirnames.remove(name)
+            elif not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
+                os.unlink(path)
+                changes.append(f"{rel}: special file removed")
+    return True
+
+
+def main():
+    stop_user()
+    os.makedirs(OUT, exist_ok=True)
+    os.chmod(OUT, 0o755)
+    changes = []
+    files = {}
+    complete = True
+    if os.path.isdir(TREE) and not os.path.islink(TREE):
+        complete = neutralise(changes)
+        for dirpath, dirnames, filenames in os.walk(TREE):
+            dirnames.sort()
+            for name in sorted(filenames):
+                if len(files) >= MAX_ENTRIES:
+                    complete = False
+                    break
+                path = os.path.join(dirpath, name)
+                if not os.path.isfile(path) or os.path.islink(path):
+                    continue
+                digest = hashlib.sha256()
+                with open(path, "rb") as handle:
+                    for block in iter(lambda: handle.read(1 << 20), b""):
+                        digest.update(block)
+                files[os.path.relpath(path, TREE)] = digest.hexdigest()
+    with open(os.path.join(OUT, "manifest.json"), "w", encoding="utf-8") as handle:
+        json.dump({"files": files, "changes": changes[:200], "complete": complete}, handle)
+
+
+if __name__ == "__main__":
+    main()

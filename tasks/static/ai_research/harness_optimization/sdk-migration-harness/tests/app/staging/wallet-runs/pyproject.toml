@@ -1,0 +1,12 @@
+[project]
+name = "wallet-runs"
+version = "5.2.1"
+description = "wallet-runs books and charges freight for the depots it serves"
+requires-python = ">=3.12"
+
+[tool.wharfline]
+service = "wallet_runs.service:SERVICE"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

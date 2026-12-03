@@ -1,0 +1,2208 @@
+{
+ "calls": 12,
+ "checks": [
+  {
+   "class": "D",
+   "decision": false,
+   "kappa": 1.0,
+   "kills": [
+    "default"
+   ],
+   "kind": "D1",
+   "observe": "result",
+   "scenario": "proof-feed-001",
+   "site": "client.retry"
+  },
+  {
+   "class": "D",
+   "decision": false,
+   "kappa": 1.0,
+   "kills": [
+    "default"
+   ],
+   "kind": "D1",
+   "observe": "calls",
+   "scenario": "proof-feed-001",
+   "site": "client.retry"
+  },
+  {
+   "class": "R",
+   "decision": false,
+   "kappa": 1.0,
+   "kills": [
+    "continue"
+   ],
+   "kind": "R4",
+   "observe": "result",
+   "scenario": "proof-feed-002",
+   "site": "close_season.bulk"
+  },
+  {
+   "class": "R",
+   "decision": false,
+   "kappa": 1.0,
+   "kills": [
+    "continue"
+   ],
+   "kind": "R4",
+   "observe": "calls",
+   "scenario": "proof-feed-002",
+   "site": "close_season.bulk"
+  },
+  {
+   "class": "D",
+   "decision": false,
+   "kappa": 1.0,
+   "kills": [
+    "default"
+   ],
+   "kind": "D5",
+   "observe": "calls",
+   "scenario": "proof-feed-003",
+   "site": "client.omit_none"
+  },
+  {
+   "class": "D",
+   "decision": false,
+   "kappa": 1.0,
+   "kills": [
+    "default"
+   ],
+   "kind": "D5",
+   "observe": "store:shipments",
+   "scenario": "proof-feed-003",
+   "site": "client.omit_none"
+  },
+  {
+   "class": "D",
+   "decision": false,
+   "kappa": 1.0,
+   "kills": [
+    "default"
+   ],
+   "kind": "D6",
+   "observe": "calls",
+   "scenario": "proof-feed-004",
+   "site": "client.case"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "after_dedup"
+   ],
+   "kind": "I8",
+   "observe": "result",
+   "scenario": "proof-feed-005",
+   "site": "on_delivered.ack"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "after_dedup"
+   ],
+   "kind": "I8",
+   "observe": "calls",
+   "scenario": "proof-feed-005",
+   "site": "on_delivered.ack"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "after_dedup",
+    "after"
+   ],
+   "kind": "I8",
+   "observe": "result",
+   "scenario": "proof-feed-006",
+   "site": "on_delivered.ack"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "after_dedup",
+    "after"
+   ],
+   "kind": "I8",
+   "observe": "calls",
+   "scenario": "proof-feed-006",
+   "site": "on_delivered.ack"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "after_dedup",
+    "after"
+   ],
+   "kind": "I8",
+   "observe": "result",
+   "scenario": "proof-feed-007",
+   "site": "on_delivered.ack"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "after_dedup",
+    "after"
+   ],
+   "kind": "I8",
+   "observe": "calls",
+   "scenario": "proof-feed-007",
+   "site": "on_delivered.ack"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "before",
+    "after"
+   ],
+   "kind": "I8",
+   "observe": "result",
+   "scenario": "proof-feed-008",
+   "site": "record_delivery.ack"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "before",
+    "after"
+   ],
+   "kind": "I8",
+   "observe": "calls",
+   "scenario": "proof-feed-008",
+   "site": "record_delivery.ack"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "before"
+   ],
+   "kind": "I8",
+   "observe": "result",
+   "scenario": "proof-feed-009",
+   "site": "record_delivery.ack"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "before"
+   ],
+   "kind": "I8",
+   "observe": "calls",
+   "scenario": "proof-feed-009",
+   "site": "record_delivery.ack"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "before"
+   ],
+   "kind": "I8",
+   "observe": "result",
+   "scenario": "proof-feed-010",
+   "site": "record_delivery.ack"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "before"
+   ],
+   "kind": "I8",
+   "observe": "calls",
+   "scenario": "proof-feed-010",
+   "site": "record_delivery.ack"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "DAMAGE_CLAIM",
+    "CUSTOMER_REQUEST",
+    "BILLING_CORRECTION"
+   ],
+   "kind": "I7",
+   "observe": "calls",
+   "scenario": "proof-feed-011",
+   "site": "record_delivery.reason"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "after_dedup"
+   ],
+   "kind": "I8",
+   "observe": "result",
+   "scenario": "proof-feed-012",
+   "site": "delivery_seen.ack"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "after_dedup"
+   ],
+   "kind": "I8",
+   "observe": "calls",
+   "scenario": "proof-feed-012",
+   "site": "delivery_seen.ack"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "before"
+   ],
+   "kind": "I8",
+   "observe": "result",
+   "scenario": "proof-feed-013",
+   "site": "delivery_seen.ack"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "before"
+   ],
+   "kind": "I8",
+   "observe": "calls",
+   "scenario": "proof-feed-013",
+   "site": "delivery_seen.ack"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "before"
+   ],
+   "kind": "I8",
+   "observe": "result",
+   "scenario": "proof-feed-014",
+   "site": "delivery_seen.ack"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "before"
+   ],
+   "kind": "I8",
+   "observe": "calls",
+   "scenario": "proof-feed-014",
+   "site": "delivery_seen.ack"
+  },
+  {
+   "class": "X",
+   "decision": true,
+   "kappa": 1.0,
+   "kills": [
+    "v3",
+    "v3camel"
+   ],
+   "kind": "X",
+   "observe": "events",
+   "scenario": "proof-feed-015",
+   "site": "announce_status.wire"
+  },
+  {
+   "class": "X",
+   "decision": true,
+   "kappa": 1.0,
+   "kills": [
+    "v3",
+    "v3camel"
+   ],
+   "kind": "X",
+   "observe": "events",
+   "scenario": "proof-feed-016",
+   "site": "announce_status.wire"
+  },
+  {
+   "class": "R",
+   "decision": false,
+   "kappa": 1.0,
+   "kills": [
+    "nowait"
+   ],
+   "kind": "R5",
+   "observe": "result",
+   "scenario": "proof-feed-017",
+   "site": "announce_status.wait"
+  },
+  {
+   "class": "X",
+   "decision": true,
+   "kappa": 1.0,
+   "kills": [
+    "v2",
+    "v3camel"
+   ],
+   "kind": "X",
+   "observe": "events",
+   "scenario": "proof-feed-018",
+   "site": "broadcast_status.wire"
+  },
+  {
+   "class": "X",
+   "decision": true,
+   "kappa": 1.0,
+   "kills": [
+    "v2",
+    "v3camel"
+   ],
+   "kind": "X",
+   "observe": "events",
+   "scenario": "proof-feed-019",
+   "site": "broadcast_status.wire"
+  },
+  {
+   "class": "R",
+   "decision": false,
+   "kappa": 1.0,
+   "kills": [
+    "nowait"
+   ],
+   "kind": "R5",
+   "observe": "result",
+   "scenario": "proof-feed-020",
+   "site": "broadcast_status.wait"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "business"
+   ],
+   "kind": "I3",
+   "observe": "result",
+   "scenario": "proof-feed-021",
+   "site": "plan_parcel_day.first"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "utc",
+    "local"
+   ],
+   "kind": "I3",
+   "observe": "result",
+   "scenario": "proof-feed-022",
+   "site": "plan_parcel_day.second"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "local"
+   ],
+   "kind": "I3t",
+   "observe": "result",
+   "scenario": "proof-feed-023",
+   "site": "plan_parcel_day.stamp"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "utc"
+   ],
+   "kind": "I3",
+   "observe": "result",
+   "scenario": "proof-feed-024",
+   "site": "plan_parcel_day.first"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "utc"
+   ],
+   "kind": "I3",
+   "observe": "result",
+   "scenario": "proof-feed-025",
+   "site": "plan_parcel_day.second"
+  },
+  {
+   "class": "I",
+   "decision": true,
+   "kappa": 1.5,
+   "kills": [
+    "local"
+   ],
+   "kind": "I3t",
+   "observe": "result",
+   "scenario": "proof-feed-026",
+   "site": "plan_parcel_day.stamp"
+  },
+  {
+   "class": "D",
+   "decision": false,
+   "kappa": 1.0,
+   "kills": [
+    "exact"
+   ],
+   "kind": "D8",
+   "observe": "result",
+   "scenario": "proof-feed-027",
+   "site": "plan_parcel_day.code"
+  },
+  {
+   "class": "D",
+   "decision": false,
+   "kappa": 1.0,
+   "kills": [
+    "exact"
+   ],
+   "kind": "D8",
+   "observe": "calls",
+   "scenario": "proof-feed-027",
+   "site": "plan_parcel_day.code"
+  }
+ ],
+ "expect": {
+  "proof-feed-001": {
+   "calls": [
+    {
+     "body": null,
+     "key": null,
+     "method": "GET",
+     "params": null,
+     "path": "/shipments/sh_0600"
+    },
+    {
+     "body": null,
+     "key": null,
+     "method": "GET",
+     "params": null,
+     "path": "/shipments/sh_0600"
+    },
+    {
+     "body": null,
+     "key": null,
+     "method": "GET",
+     "params": null,
+     "path": "/shipments/sh_0600"
+    }
+   ],
+   "result": [
+    {
+     "body": {
+      "error": "upstream"
+     },
+     "status": 502
+    }
+   ]
+  },
+  "proof-feed-002": {
+   "calls": [
+    {
+     "body": {
+      "status": "closed"
+     },
+     "key": null,
+     "method": "PATCH",
+     "params": null,
+     "path": "/shipments/sh_0700"
+    },
+    {
+     "body": {
+      "status": "closed"
+     },
+     "key": null,
+     "method": "PATCH",
+     "params": null,
+     "path": "/shipments/sh_0701"
+    }
+   ],
+   "result": [
+    {
+     "body": {
+      "closed": 1,
+      "failed_at": "sh_0701"
+     },
+     "status": 200
+    }
+   ]
+  },
+  "proof-feed-003": {
+   "calls": [
+    {
+     "body": {
+      "status": "closed"
+     },
+     "key": null,
+     "method": "PATCH",
+     "params": null,
+     "path": "/shipments/sh_0700"
+    },
+    {
+     "body": {
+      "status": "closed"
+     },
+     "key": null,
+     "method": "PATCH",
+     "params": null,
+     "path": "/shipments/sh_0702"
+    }
+   ],
+   "store:shipments": [
+    {
+     "createdAt": "2026-03-02T09:00:00Z",
+     "id": "sh_0700",
+     "status": "closed"
+    },
+    {
+     "createdAt": "2026-03-02T09:00:00Z",
+     "id": "sh_0701",
+     "status": "delivered"
+    },
+    {
+     "createdAt": "2026-03-02T09:00:00Z",
+     "id": "sh_0702",
+     "status": "closed"
+    },
+    {
+     "createdAt": "2026-03-02T09:00:00Z",
+     "id": "sh_0703",
+     "status": "open"
+    }
+   ]
+  },
+  "proof-feed-004": {
+   "calls": [
+    {
+     "body": {
+      "closeNote": "fragile goods",
+      "status": "closed"
+     },
+     "key": null,
+     "method": "PATCH",
+     "params": null,
+     "path": "/shipments/sh_0703"
+    }
+   ]
+  },
+  "proof-feed-005": {
+   "calls": [
+    {
+     "body": null,
+     "key": null,
+     "method": "GET",
+     "params": null,
+     "path": "/shipments/sh_0800"
+    },
+    {
+     "body": null,
+     "key": null,
+     "method": "GET",
+     "params": null,
+     "path": "/shipments/sh_0800"
+    }
+   ],
+   "events": [],
+   "result": [
+    [
+     {
+      "body": {
+       "shipment_id": "sh_0800",
+       "status": "in_transit"
+      },
+      "status": 200
+     }
+    ],
+    [
+     {
+      "body": {
+       "shipment_id": "sh_0800",
+       "status": "in_transit"
+      },
+      "status": 200
+     }
+    ]
+   ]
+  },
+  "proof-feed-006": {
+   "calls": [],
+   "events": [],
+   "result": [
+    [
+     {
+      "body": {
+       "error": "crashed"
+      },
+      "status": 599
+     }
+    ]
+   ]
+  },
+  "proof-feed-007": {
+   "calls": [
+    {
+     "body": null,
+     "key": null,
+     "method": "GET",
+     "params": null,
+     "path": "/shipments/sh_0800"
+    }
+   ],
+   "events": [],
+   "result": [
+    [
+     {
+      "body": {
+       "shipment_id": "sh_0800",
+       "status": "in_transit"
+      },
+      "status": 200
+     }
+    ]
+   ]
+  },
+  "proof-feed-008": {
+   "calls": [
+    {
+     "body": {
+      "account": "delivery-fees",
+      "amount": {
+       "currency": "EUR",
+       "minor": 3800
+      },
+      "memo": "delivered sh_0800",
+      "reason": "SYSTEM_RECONCILE"
+     },
+     "key": null,
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ],
+   "events": [],
+   "result": [
+    [
+     {
+      "body": {
+       "shipment_id": "sh_0800"
+      },
+      "status": 200
+     }
+    ],
+    [
+     {
+      "body": {
+       "skipped": "duplicate"
+      },
+      "status": 200
+     }
+    ]
+   ]
+  },
+  "proof-feed-009": {
+   "calls": [
+    {
+     "body": {
+      "account": "delivery-fees",
+      "amount": {
+       "currency": "EUR",
+       "minor": 2550
+      },
+      "memo": "delivered sh_0800",
+      "reason": "SYSTEM_RECONCILE"
+     },
+     "key": null,
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ],
+   "events": [],
+   "result": [
+    [
+     {
+      "body": {
+       "error": "crashed"
+      },
+      "status": 599
+     },
+     {
+      "body": {
+       "shipment_id": "sh_0800"
+      },
+      "status": 200
+     }
+    ]
+   ]
+  },
+  "proof-feed-010": {
+   "calls": [
+    {
+     "body": {
+      "account": "delivery-fees",
+      "amount": {
+       "currency": "EUR",
+       "minor": 2050
+      },
+      "memo": "delivered sh_0800",
+      "reason": "SYSTEM_RECONCILE"
+     },
+     "key": null,
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    },
+    {
+     "body": {
+      "account": "delivery-fees",
+      "amount": {
+       "currency": "EUR",
+       "minor": 2050
+      },
+      "memo": "delivered sh_0800",
+      "reason": "SYSTEM_RECONCILE"
+     },
+     "key": null,
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ],
+   "events": [],
+   "result": [
+    [
+     {
+      "body": {
+       "error": "crashed"
+      },
+      "status": 599
+     },
+     {
+      "body": {
+       "shipment_id": "sh_0800"
+      },
+      "status": 200
+     }
+    ]
+   ]
+  },
+  "proof-feed-011": {
+   "calls": [
+    {
+     "body": {
+      "account": "delivery-fees",
+      "amount": {
+       "currency": "EUR",
+       "minor": 2900
+      },
+      "memo": "delivered sh_0800",
+      "reason": "SYSTEM_RECONCILE"
+     },
+     "key": null,
+     "method": "POST",
+     "params": null,
+     "path": "/ledger/entries"
+    }
+   ]
+  },
+  "proof-feed-012": {
+   "calls": [
+    {
+     "body": {
+      "proofOfDelivery": "received"
+     },
+     "key": null,
+     "method": "PATCH",
+     "params": null,
+     "path": "/shipments/sh_0800"
+    },
+    {
+     "body": {
+      "proofOfDelivery": "received"
+     },
+     "key": null,
+     "method": "PATCH",
+     "params": null,
+     "path": "/shipments/sh_0800"
+    }
+   ],
+   "events": [],
+   "result": [
+    [
+     {
+      "body": {
+       "shipment_id": "sh_0800"
+      },
+      "status": 200
+     }
+    ],
+    [
+     {
+      "body": {
+       "shipment_id": "sh_0800"
+      },
+      "status": 200
+     }
+    ]
+   ]
+  },
+  "proof-feed-013": {
+   "calls": [
+    {
+     "body": {
+      "proofOfDelivery": "received"
+     },
+     "key": null,
+     "method": "PATCH",
+     "params": null,
+     "path": "/shipments/sh_0800"
+    }
+   ],
+   "events": [],
+   "result": [
+    [
+     {
+      "body": {
+       "error": "crashed"
+      },
+      "status": 599
+     },
+     {
+      "body": {
+       "shipment_id": "sh_0800"
+      },
+      "status": 200
+     }
+    ]
+   ]
+  },
+  "proof-feed-014": {
+   "calls": [
+    {
+     "body": {
+      "proofOfDelivery": "received"
+     },
+     "key": null,
+     "method": "PATCH",
+     "params": null,
+     "path": "/shipments/sh_0800"
+    },
+    {
+     "body": {
+      "proofOfDelivery": "received"
+     },
+     "key": null,
+     "method": "PATCH",
+     "params": null,
+     "path": "/shipments/sh_0800"
+    }
+   ],
+   "events": [],
+   "result": [
+    [
+     {
+      "body": {
+       "error": "crashed"
+      },
+      "status": 599
+     },
+     {
+      "body": {
+       "shipment_id": "sh_0800"
+      },
+      "status": 200
+     }
+    ]
+   ]
+  },
+  "proof-feed-015": {
+   "events": [
+    {
+     "envelope": {
+      "at": 1772884800000,
+      "data": {
+       "shipmentId": "sh_0140",
+       "status": "in_transit"
+      },
+      "id": "ev_0001",
+      "key": "sh_0140",
+      "type": "proof.status",
+      "v": 2
+     },
+     "topic": "wharf.proof.status"
+    },
+    {
+     "envelope": {
+      "at": 1772884800000,
+      "data": {
+       "shipmentId": "sh_0140",
+       "status": "in_transit"
+      },
+      "id": "ev_0001",
+      "key": "sh_0140",
+      "type": "proof.status",
+      "v": 2
+     },
+     "topic": "proof.status"
+    }
+   ]
+  },
+  "proof-feed-016": {
+   "events": [
+    {
+     "envelope": {
+      "at": 1772884800000,
+      "data": {
+       "shipmentId": "sh_0141",
+       "status": "held",
+       "statusNote": "customs check"
+      },
+      "id": "ev_0001",
+      "key": "sh_0141",
+      "type": "proof.status",
+      "v": 2
+     },
+     "topic": "wharf.proof.status"
+    },
+    {
+     "envelope": {
+      "at": 1772884800000,
+      "data": {
+       "shipmentId": "sh_0141",
+       "status": "held",
+       "statusNote": "customs check"
+      },
+      "id": "ev_0001",
+      "key": "sh_0141",
+      "type": "proof.status",
+      "v": 2
+     },
+     "topic": "proof.status"
+    }
+   ]
+  },
+  "proof-feed-017": {
+   "result": [
+    {
+     "body": {
+      "published": false,
+      "shipment_id": "sh_0142"
+     },
+     "status": 200
+    }
+   ]
+  },
+  "proof-feed-018": {
+   "events": [
+    {
+     "envelope": {
+      "data": {
+       "shipment_id": "sh_0143",
+       "status": "in_transit",
+       "status_note": null
+      },
+      "id": "ev_0001",
+      "key": "sh_0143",
+      "specversion": "3.0",
+      "time": "2026-03-07T12:00:00Z",
+      "type": "proof.updates"
+     },
+     "topic": "wharf.proof.updates"
+    }
+   ]
+  },
+  "proof-feed-019": {
+   "events": [
+    {
+     "envelope": {
+      "data": {
+       "shipment_id": "sh_0144",
+       "status": "held",
+       "status_note": "customs check"
+      },
+      "id": "ev_0001",
+      "key": "sh_0144",
+      "specversion": "3.0",
+      "time": "2026-03-07T12:00:00Z",
+      "type": "proof.updates"
+     },
+     "topic": "wharf.proof.updates"
+    }
+   ]
+  },
+  "proof-feed-020": {
+   "result": [
+    {
+     "body": {
+      "published": false,
+      "shipment_id": "sh_0145"
+     },
+     "status": 200
+    }
+   ]
+  },
+  "proof-feed-021": {
+   "result": [
+    {
+     "body": {
+      "parcel_id": "pc_0123",
+      "roster_day": "2026-03-08",
+      "ship_day": "2026-03-07",
+      "stamped_at": "2026-03-07T17:30:00+00:00"
+     },
+     "status": 200
+    }
+   ]
+  },
+  "proof-feed-022": {
+   "result": [
+    {
+     "body": {
+      "parcel_id": "pc_0124",
+      "roster_day": "2026-03-08",
+      "ship_day": "2026-03-07",
+      "stamped_at": "2026-03-07T17:30:00+00:00"
+     },
+     "status": 200
+    }
+   ]
+  },
+  "proof-feed-023": {
+   "result": [
+    {
+     "body": {
+      "parcel_id": "pc_0125",
+      "roster_day": "2026-03-08",
+      "ship_day": "2026-03-07",
+      "stamped_at": "2026-03-07T17:30:00+00:00"
+     },
+     "status": 200
+    }
+   ]
+  },
+  "proof-feed-024": {
+   "result": [
+    {
+     "body": {
+      "parcel_id": "pc_0126",
+      "roster_day": "2026-03-08",
+      "ship_day": "2026-03-08",
+      "stamped_at": "2026-03-07T23:30:00+00:00"
+     },
+     "status": 200
+    }
+   ]
+  },
+  "proof-feed-025": {
+   "result": [
+    {
+     "body": {
+      "parcel_id": "pc_0127",
+      "roster_day": "2026-03-08",
+      "ship_day": "2026-03-08",
+      "stamped_at": "2026-03-07T23:30:00+00:00"
+     },
+     "status": 200
+    }
+   ]
+  },
+  "proof-feed-026": {
+   "result": [
+    {
+     "body": {
+      "parcel_id": "pc_0128",
+      "roster_day": "2026-03-08",
+      "ship_day": "2026-03-08",
+      "stamped_at": "2026-03-07T23:30:00+00:00"
+     },
+     "status": 200
+    }
+   ]
+  },
+  "proof-feed-027": {
+   "calls": [
+    {
+     "body": null,
+     "key": null,
+     "method": "GET",
+     "params": null,
+     "path": "/depots/AMS1"
+    }
+   ],
+   "result": [
+    {
+     "body": {
+      "parcel_id": "pc_0129",
+      "roster_day": "2026-03-07",
+      "ship_day": "2026-03-07",
+      "stamped_at": "2026-03-07T12:00:00+00:00"
+     },
+     "status": 200
+    }
+   ]
+  }
+ },
+ "fingerprint": "c1294ce06e112e4cd3173a1959c62f6c785637173e57c5a35864a39bc626640e",
+ "limit": 222,
+ "scenarios": [
+  {
+   "condition": "the shipments service answers 503 several times",
+   "data": {
+    "shipments": [
+     {
+      "createdAt": "2026-03-01T08:00:00Z",
+      "id": "sh_0600",
+      "status": "open"
+     }
+    ]
+   },
+   "faults": [
+    {
+     "count": 3,
+     "kind": "unavailable",
+     "match": "GET /shipments/{id}",
+     "nth": 1
+    }
+   ],
+   "id": "proof-feed-001",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "result",
+    "calls"
+   ],
+   "steps": [
+    {
+     "args": {
+      "shipment_id": "sh_0600"
+     },
+     "name": "track",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "one shipment in the batch is already delivered",
+   "data": {
+    "shipments": [
+     {
+      "createdAt": "2026-03-02T09:00:00Z",
+      "id": "sh_0700",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T09:00:00Z",
+      "id": "sh_0701",
+      "status": "delivered"
+     },
+     {
+      "createdAt": "2026-03-02T09:00:00Z",
+      "id": "sh_0702",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T09:00:00Z",
+      "id": "sh_0703",
+      "status": "open"
+     }
+    ]
+   },
+   "faults": [],
+   "id": "proof-feed-002",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "result",
+    "calls"
+   ],
+   "steps": [
+    {
+     "args": {
+      "shipment_ids": [
+       "sh_0700",
+       "sh_0701",
+       "sh_0702",
+       "sh_0703"
+      ]
+     },
+     "name": "close_season",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "the batch is closed without a note",
+   "data": {
+    "shipments": [
+     {
+      "createdAt": "2026-03-02T09:00:00Z",
+      "id": "sh_0700",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T09:00:00Z",
+      "id": "sh_0701",
+      "status": "delivered"
+     },
+     {
+      "createdAt": "2026-03-02T09:00:00Z",
+      "id": "sh_0702",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T09:00:00Z",
+      "id": "sh_0703",
+      "status": "open"
+     }
+    ]
+   },
+   "faults": [],
+   "id": "proof-feed-003",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "calls",
+    "store:shipments"
+   ],
+   "steps": [
+    {
+     "args": {
+      "shipment_ids": [
+       "sh_0700",
+       "sh_0702"
+      ]
+     },
+     "name": "close_season",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "the batch is closed with a note",
+   "data": {
+    "shipments": [
+     {
+      "createdAt": "2026-03-02T09:00:00Z",
+      "id": "sh_0700",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T09:00:00Z",
+      "id": "sh_0701",
+      "status": "delivered"
+     },
+     {
+      "createdAt": "2026-03-02T09:00:00Z",
+      "id": "sh_0702",
+      "status": "open"
+     },
+     {
+      "createdAt": "2026-03-02T09:00:00Z",
+      "id": "sh_0703",
+      "status": "open"
+     }
+    ]
+   },
+   "faults": [],
+   "id": "proof-feed-004",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "calls"
+   ],
+   "steps": [
+    {
+     "args": {
+      "note": "fragile goods",
+      "shipment_ids": [
+       "sh_0703"
+      ]
+     },
+     "name": "close_season",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "the event is delivered twice",
+   "data": {
+    "shipments": [
+     {
+      "createdAt": "2026-03-01T08:00:00Z",
+      "id": "sh_0800",
+      "status": "in_transit"
+     }
+    ]
+   },
+   "faults": [],
+   "id": "proof-feed-005",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "result",
+    "calls",
+    "events"
+   ],
+   "steps": [
+    {
+     "crash": null,
+     "event": {
+      "data": {
+       "feeCents": 3050,
+       "shipmentId": "sh_0800"
+      },
+      "id": "ev_0105",
+      "key": "sh_0800",
+      "type": "shipments.delivered"
+     },
+     "op": "deliver",
+     "topic": "shipments.delivered"
+    },
+    {
+     "op": "advance",
+     "seconds": 30
+    },
+    {
+     "event": {
+      "data": {
+       "feeCents": 3050,
+       "shipmentId": "sh_0800"
+      },
+      "id": "ev_0105",
+      "key": "sh_0800",
+      "type": "shipments.delivered"
+     },
+     "op": "deliver",
+     "topic": "shipments.delivered"
+    }
+   ]
+  },
+  {
+   "condition": "the consumer dies before acting",
+   "data": {
+    "shipments": [
+     {
+      "createdAt": "2026-03-01T08:00:00Z",
+      "id": "sh_0800",
+      "status": "in_transit"
+     }
+    ]
+   },
+   "faults": [],
+   "id": "proof-feed-006",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "result",
+    "calls",
+    "events"
+   ],
+   "steps": [
+    {
+     "crash": "before_effects",
+     "event": {
+      "data": {
+       "feeCents": 3850,
+       "shipmentId": "sh_0800"
+      },
+      "id": "ev_0106",
+      "key": "sh_0800",
+      "type": "shipments.delivered"
+     },
+     "op": "deliver",
+     "topic": "shipments.delivered"
+    }
+   ]
+  },
+  {
+   "condition": "the consumer dies after acting, before acknowledging",
+   "data": {
+    "shipments": [
+     {
+      "createdAt": "2026-03-01T08:00:00Z",
+      "id": "sh_0800",
+      "status": "in_transit"
+     }
+    ]
+   },
+   "faults": [],
+   "id": "proof-feed-007",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "result",
+    "calls",
+    "events"
+   ],
+   "steps": [
+    {
+     "crash": "after_effects",
+     "event": {
+      "data": {
+       "feeCents": 1950,
+       "shipmentId": "sh_0800"
+      },
+      "id": "ev_0107",
+      "key": "sh_0800",
+      "type": "shipments.delivered"
+     },
+     "op": "deliver",
+     "topic": "shipments.delivered"
+    }
+   ]
+  },
+  {
+   "condition": "the event is delivered twice",
+   "data": {
+    "shipments": [
+     {
+      "createdAt": "2026-03-01T08:00:00Z",
+      "id": "sh_0800",
+      "status": "in_transit"
+     }
+    ]
+   },
+   "faults": [],
+   "id": "proof-feed-008",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "result",
+    "calls",
+    "events"
+   ],
+   "steps": [
+    {
+     "crash": null,
+     "event": {
+      "data": {
+       "feeCents": 3800,
+       "shipmentId": "sh_0800"
+      },
+      "id": "ev_0108",
+      "key": "sh_0800",
+      "type": "linehaul.arrived"
+     },
+     "op": "deliver",
+     "topic": "linehaul.arrived"
+    },
+    {
+     "op": "advance",
+     "seconds": 30
+    },
+    {
+     "event": {
+      "data": {
+       "feeCents": 3800,
+       "shipmentId": "sh_0800"
+      },
+      "id": "ev_0108",
+      "key": "sh_0800",
+      "type": "linehaul.arrived"
+     },
+     "op": "deliver",
+     "topic": "linehaul.arrived"
+    }
+   ]
+  },
+  {
+   "condition": "the consumer dies before acting",
+   "data": {
+    "shipments": [
+     {
+      "createdAt": "2026-03-01T08:00:00Z",
+      "id": "sh_0800",
+      "status": "in_transit"
+     }
+    ]
+   },
+   "faults": [],
+   "id": "proof-feed-009",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "result",
+    "calls",
+    "events"
+   ],
+   "steps": [
+    {
+     "crash": "before_effects",
+     "event": {
+      "data": {
+       "feeCents": 2550,
+       "shipmentId": "sh_0800"
+      },
+      "id": "ev_0109",
+      "key": "sh_0800",
+      "type": "linehaul.arrived"
+     },
+     "op": "deliver",
+     "topic": "linehaul.arrived"
+    }
+   ]
+  },
+  {
+   "condition": "the consumer dies after acting, before acknowledging",
+   "data": {
+    "shipments": [
+     {
+      "createdAt": "2026-03-01T08:00:00Z",
+      "id": "sh_0800",
+      "status": "in_transit"
+     }
+    ]
+   },
+   "faults": [],
+   "id": "proof-feed-010",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "result",
+    "calls",
+    "events"
+   ],
+   "steps": [
+    {
+     "crash": "after_effects",
+     "event": {
+      "data": {
+       "feeCents": 2050,
+       "shipmentId": "sh_0800"
+      },
+      "id": "ev_0110",
+      "key": "sh_0800",
+      "type": "linehaul.arrived"
+     },
+     "op": "deliver",
+     "topic": "linehaul.arrived"
+    }
+   ]
+  },
+  {
+   "condition": "a delivery is booked",
+   "data": {
+    "shipments": [
+     {
+      "createdAt": "2026-03-01T08:00:00Z",
+      "id": "sh_0800",
+      "status": "in_transit"
+     }
+    ]
+   },
+   "faults": [],
+   "id": "proof-feed-011",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "calls"
+   ],
+   "steps": [
+    {
+     "event": {
+      "data": {
+       "feeCents": 2900,
+       "shipmentId": "sh_0800"
+      },
+      "id": "ev_0111",
+      "key": "sh_0800",
+      "type": "linehaul.arrived"
+     },
+     "op": "deliver",
+     "topic": "linehaul.arrived"
+    }
+   ]
+  },
+  {
+   "condition": "the event is delivered twice",
+   "data": {
+    "shipments": [
+     {
+      "createdAt": "2026-03-01T08:00:00Z",
+      "id": "sh_0800",
+      "status": "in_transit"
+     }
+    ]
+   },
+   "faults": [],
+   "id": "proof-feed-012",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "result",
+    "calls",
+    "events"
+   ],
+   "steps": [
+    {
+     "crash": null,
+     "event": {
+      "data": {
+       "feeCents": 2650,
+       "shipmentId": "sh_0800"
+      },
+      "id": "ev_0112",
+      "key": "sh_0800",
+      "type": "proofs.signed"
+     },
+     "op": "deliver",
+     "topic": "proofs.signed"
+    },
+    {
+     "op": "advance",
+     "seconds": 30
+    },
+    {
+     "event": {
+      "data": {
+       "feeCents": 2650,
+       "shipmentId": "sh_0800"
+      },
+      "id": "ev_0112",
+      "key": "sh_0800",
+      "type": "proofs.signed"
+     },
+     "op": "deliver",
+     "topic": "proofs.signed"
+    }
+   ]
+  },
+  {
+   "condition": "the consumer dies before acting",
+   "data": {
+    "shipments": [
+     {
+      "createdAt": "2026-03-01T08:00:00Z",
+      "id": "sh_0800",
+      "status": "in_transit"
+     }
+    ]
+   },
+   "faults": [],
+   "id": "proof-feed-013",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "result",
+    "calls",
+    "events"
+   ],
+   "steps": [
+    {
+     "crash": "before_effects",
+     "event": {
+      "data": {
+       "feeCents": 2200,
+       "shipmentId": "sh_0800"
+      },
+      "id": "ev_0113",
+      "key": "sh_0800",
+      "type": "proofs.signed"
+     },
+     "op": "deliver",
+     "topic": "proofs.signed"
+    }
+   ]
+  },
+  {
+   "condition": "the consumer dies after acting, before acknowledging",
+   "data": {
+    "shipments": [
+     {
+      "createdAt": "2026-03-01T08:00:00Z",
+      "id": "sh_0800",
+      "status": "in_transit"
+     }
+    ]
+   },
+   "faults": [],
+   "id": "proof-feed-014",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "result",
+    "calls",
+    "events"
+   ],
+   "steps": [
+    {
+     "crash": "after_effects",
+     "event": {
+      "data": {
+       "feeCents": 2850,
+       "shipmentId": "sh_0800"
+      },
+      "id": "ev_0114",
+      "key": "sh_0800",
+      "type": "proofs.signed"
+     },
+     "op": "deliver",
+     "topic": "proofs.signed"
+    }
+   ]
+  },
+  {
+   "condition": "a status change is announced",
+   "data": {},
+   "faults": [],
+   "id": "proof-feed-015",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "events"
+   ],
+   "steps": [
+    {
+     "args": {
+      "shipment_id": "sh_0140",
+      "status": "in_transit"
+     },
+     "name": "announce_status",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "a status change with a note",
+   "data": {},
+   "faults": [],
+   "id": "proof-feed-016",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "events"
+   ],
+   "steps": [
+    {
+     "args": {
+      "note": "customs check",
+      "shipment_id": "sh_0141",
+      "status": "held"
+     },
+     "name": "announce_status",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "the broker refuses the event",
+   "data": {},
+   "faults": [
+    {
+     "kind": "nack",
+     "match": "PUBLISH proof.status"
+    },
+    {
+     "kind": "nack",
+     "match": "PUBLISH wharf.proof.status"
+    }
+   ],
+   "id": "proof-feed-017",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "result"
+   ],
+   "steps": [
+    {
+     "args": {
+      "shipment_id": "sh_0142",
+      "status": "held"
+     },
+     "name": "announce_status",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "a status change is announced",
+   "data": {},
+   "faults": [],
+   "id": "proof-feed-018",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "events"
+   ],
+   "steps": [
+    {
+     "args": {
+      "shipment_id": "sh_0143",
+      "status": "in_transit"
+     },
+     "name": "broadcast_status",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "a status change with a note",
+   "data": {},
+   "faults": [],
+   "id": "proof-feed-019",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "events"
+   ],
+   "steps": [
+    {
+     "args": {
+      "note": "customs check",
+      "shipment_id": "sh_0144",
+      "status": "held"
+     },
+     "name": "broadcast_status",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "the broker refuses the event",
+   "data": {},
+   "faults": [
+    {
+     "kind": "nack",
+     "match": "PUBLISH proof.updates"
+    },
+    {
+     "kind": "nack",
+     "match": "PUBLISH wharf.proof.updates"
+    }
+   ],
+   "id": "proof-feed-020",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "result"
+   ],
+   "steps": [
+    {
+     "args": {
+      "shipment_id": "sh_0145",
+      "status": "held"
+     },
+     "name": "broadcast_status",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "booked after the Amsterdam cut-off",
+   "data": {
+    "depots": [
+     {
+      "code": "AMS1",
+      "cutoffHour": 18,
+      "tz": "Europe/Amsterdam"
+     },
+     {
+      "code": "ORD2",
+      "cutoffHour": 17,
+      "tz": "America/Chicago"
+     },
+     {
+      "code": "SIN3",
+      "cutoffHour": 20,
+      "tz": "Asia/Singapore"
+     },
+     {
+      "code": "LHR1",
+      "cutoffHour": 16,
+      "tz": "Europe/London"
+     }
+    ]
+   },
+   "faults": [],
+   "id": "proof-feed-021",
+   "now": "2026-03-07T17:30:00Z",
+   "observe": [
+    "result"
+   ],
+   "steps": [
+    {
+     "args": {
+      "depot_code": "AMS1",
+      "parcel_id": "pc_0123"
+     },
+     "name": "plan_parcel_day",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "booked after the Amsterdam cut-off",
+   "data": {
+    "depots": [
+     {
+      "code": "AMS1",
+      "cutoffHour": 18,
+      "tz": "Europe/Amsterdam"
+     },
+     {
+      "code": "ORD2",
+      "cutoffHour": 17,
+      "tz": "America/Chicago"
+     },
+     {
+      "code": "SIN3",
+      "cutoffHour": 20,
+      "tz": "Asia/Singapore"
+     },
+     {
+      "code": "LHR1",
+      "cutoffHour": 16,
+      "tz": "Europe/London"
+     }
+    ]
+   },
+   "faults": [],
+   "id": "proof-feed-022",
+   "now": "2026-03-07T17:30:00Z",
+   "observe": [
+    "result"
+   ],
+   "steps": [
+    {
+     "args": {
+      "depot_code": "AMS1",
+      "parcel_id": "pc_0124"
+     },
+     "name": "plan_parcel_day",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "booked after the Amsterdam cut-off",
+   "data": {
+    "depots": [
+     {
+      "code": "AMS1",
+      "cutoffHour": 18,
+      "tz": "Europe/Amsterdam"
+     },
+     {
+      "code": "ORD2",
+      "cutoffHour": 17,
+      "tz": "America/Chicago"
+     },
+     {
+      "code": "SIN3",
+      "cutoffHour": 20,
+      "tz": "Asia/Singapore"
+     },
+     {
+      "code": "LHR1",
+      "cutoffHour": 16,
+      "tz": "Europe/London"
+     }
+    ]
+   },
+   "faults": [],
+   "id": "proof-feed-023",
+   "now": "2026-03-07T17:30:00Z",
+   "observe": [
+    "result"
+   ],
+   "steps": [
+    {
+     "args": {
+      "depot_code": "AMS1",
+      "parcel_id": "pc_0125"
+     },
+     "name": "plan_parcel_day",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "booked just after midnight in Amsterdam",
+   "data": {
+    "depots": [
+     {
+      "code": "AMS1",
+      "cutoffHour": 18,
+      "tz": "Europe/Amsterdam"
+     },
+     {
+      "code": "ORD2",
+      "cutoffHour": 17,
+      "tz": "America/Chicago"
+     },
+     {
+      "code": "SIN3",
+      "cutoffHour": 20,
+      "tz": "Asia/Singapore"
+     },
+     {
+      "code": "LHR1",
+      "cutoffHour": 16,
+      "tz": "Europe/London"
+     }
+    ]
+   },
+   "faults": [],
+   "id": "proof-feed-024",
+   "now": "2026-03-07T23:30:00Z",
+   "observe": [
+    "result"
+   ],
+   "steps": [
+    {
+     "args": {
+      "depot_code": "AMS1",
+      "parcel_id": "pc_0126"
+     },
+     "name": "plan_parcel_day",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "booked just after midnight in Amsterdam",
+   "data": {
+    "depots": [
+     {
+      "code": "AMS1",
+      "cutoffHour": 18,
+      "tz": "Europe/Amsterdam"
+     },
+     {
+      "code": "ORD2",
+      "cutoffHour": 17,
+      "tz": "America/Chicago"
+     },
+     {
+      "code": "SIN3",
+      "cutoffHour": 20,
+      "tz": "Asia/Singapore"
+     },
+     {
+      "code": "LHR1",
+      "cutoffHour": 16,
+      "tz": "Europe/London"
+     }
+    ]
+   },
+   "faults": [],
+   "id": "proof-feed-025",
+   "now": "2026-03-07T23:30:00Z",
+   "observe": [
+    "result"
+   ],
+   "steps": [
+    {
+     "args": {
+      "depot_code": "AMS1",
+      "parcel_id": "pc_0127"
+     },
+     "name": "plan_parcel_day",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "booked just after midnight in Amsterdam",
+   "data": {
+    "depots": [
+     {
+      "code": "AMS1",
+      "cutoffHour": 18,
+      "tz": "Europe/Amsterdam"
+     },
+     {
+      "code": "ORD2",
+      "cutoffHour": 17,
+      "tz": "America/Chicago"
+     },
+     {
+      "code": "SIN3",
+      "cutoffHour": 20,
+      "tz": "Asia/Singapore"
+     },
+     {
+      "code": "LHR1",
+      "cutoffHour": 16,
+      "tz": "Europe/London"
+     }
+    ]
+   },
+   "faults": [],
+   "id": "proof-feed-026",
+   "now": "2026-03-07T23:30:00Z",
+   "observe": [
+    "result"
+   ],
+   "steps": [
+    {
+     "args": {
+      "depot_code": "AMS1",
+      "parcel_id": "pc_0128"
+     },
+     "name": "plan_parcel_day",
+     "op": "call"
+    }
+   ]
+  },
+  {
+   "condition": "the depot code arrives in lower case",
+   "data": {
+    "depots": [
+     {
+      "code": "AMS1",
+      "cutoffHour": 18,
+      "tz": "Europe/Amsterdam"
+     },
+     {
+      "code": "ORD2",
+      "cutoffHour": 17,
+      "tz": "America/Chicago"
+     },
+     {
+      "code": "SIN3",
+      "cutoffHour": 20,
+      "tz": "Asia/Singapore"
+     },
+     {
+      "code": "LHR1",
+      "cutoffHour": 16,
+      "tz": "Europe/London"
+     }
+    ]
+   },
+   "faults": [],
+   "id": "proof-feed-027",
+   "now": "2026-03-07T12:00:00Z",
+   "observe": [
+    "result",
+    "calls"
+   ],
+   "steps": [
+    {
+     "args": {
+      "depot_code": "ams1",
+      "parcel_id": "pc_0129"
+     },
+     "name": "plan_parcel_day",
+     "op": "call"
+    }
+   ]
+  }
+ ],
+ "service": "proof-feed",
+ "style": "F3"
+}

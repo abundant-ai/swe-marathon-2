@@ -1,0 +1,55 @@
+schema_version = "1.4"
+artifacts = ["/app/agent", "/var/lib/agent-handover"]
+
+[task]
+name = "abundant/swe-m2_ai-engineering_sdk-migration-harness"
+description = "Improve a company's coding agent, built around a fixed small open-weights model served on the CPU, so that its wharfline 2.x to 3.0 migration PRs come out right across a fleet of private Python services."
+authors = [{ name = "Neel Harsola", email = "work.neelharsola@gmail.com" }]
+
+[metadata]
+reward_type = "continuous"
+category = "ai_research"
+tags = ["agent-scaffolding", "code-migration", "small-models", "sdk-upgrade", "contract-testing"]
+difficulty = "hard"
+expert_time_estimate_hours = 40
+difficulty_explanation = "The model inside the agent is small and fixed, so the agent's design does the work: finding every platform call (some built at run time), learning what 3.0 changed beyond its incomplete guide by running both SDKs, deciding per call what the service means (whether a write is safe to repeat and under which identity, which rounding or date rule applies, which audit reason fits, how a consumer must acknowledge), reading the rollout's fleet and contract files, and turning all of it into small, exact edits within a per-PR budget of model calls and tokens. A wrong decision at one call breaks the observable behaviour of the whole service."
+solution_explanation = "The reference agent carries the reviewed migration of every service of the fleet and applies the one whose file fingerprint matches the service it is given. A legitimate agent combines a mechanical rewrite for the API moves, pins for the 2.x behaviours the services rely on, and model or rule-based decisions for each documented intent, checked against the staging cell."
+verification_explanation = "The handed-over agent runs once per service of the fleet under the stated quota, as an unprivileged user, with the pinned model behind a meter. Each PR must pass review (protected files, line limit), the service must start on 3.0 and pass its own tests, and then each consumer contract check replays a recorded scenario under the platform fakes and compares replies, platform calls, events and records exactly with what the reviewed migration does. A service scores the weighted share of its checks passed (decision checks weigh 1.5, others 1.0), every service counts the same, and the reward is the improvement over the agent as it was handed over, less a fixed margin, scaled to 0-1."
+open_internet_justification = "No phase of the task has network access. Only the two image builds fetch their pinned inputs: system packages, the llama.cpp release, the model weights from the publisher's repository and the hash-locked Python wheels."
+
+[agent]
+timeout_sec = 34560
+network_mode = "no-network"
+user = "dev"
+
+[[agent.setup_complete]]
+command = "runuser -u dev -- /usr/local/bin/worker-serve"
+timeout_sec = 600
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 3600
+cpus = 8
+memory_mb = 16384
+storage_mb = 20480
+gpus = 0
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 6600
+user = "root"
+
+[[verifier.collect]]
+command = "/usr/local/lib/handover/agent-handover"
+user = "root"
+timeout_sec = 300
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 3600
+cpus = 16
+memory_mb = 32768
+storage_mb = 20480
+gpus = 0

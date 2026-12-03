@@ -1,0 +1,12 @@
+[project]
+name = "claims-office"
+version = "6.7.2"
+description = "claims-office handles the money side of shipments: fees, top-ups and claims"
+requires-python = ">=3.12"
+
+[tool.wharfline]
+service = "claims_office.service:SERVICE"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

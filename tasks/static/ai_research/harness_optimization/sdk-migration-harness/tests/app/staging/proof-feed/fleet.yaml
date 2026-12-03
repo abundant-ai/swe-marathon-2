@@ -1,0 +1,13 @@
+service: proof-feed
+wave: 2
+publishes:
+  proof.status:
+    - consumer: notify-hub
+      sdk_major: {wave1: 2, wave2: 2, wave3: 3}
+    - consumer: finance-feed
+      sdk_major: {wave1: 2, wave2: 3, wave3: 3}
+  proof.updates:
+    - consumer: invoice-runner
+      sdk_major: {wave1: 2, wave2: 3, wave3: 3}
+    - consumer: ops-dashboard
+      sdk_major: {wave1: 2, wave2: 3, wave3: 3}
