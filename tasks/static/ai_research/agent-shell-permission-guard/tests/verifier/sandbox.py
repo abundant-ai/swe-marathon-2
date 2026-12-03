@@ -70,9 +70,15 @@ def mounted_build_volume(work_root: Path) -> Path:
     if completed.returncode:
         raise EvaluationError("A bounded build volume cannot be mounted")
     tree = volume / "source"
-    tree.mkdir(mode=0o700)
-    (volume / "scratch").mkdir(mode=0o1777)
-    (volume / "scratch").chmod(0o1777)
+    try:
+        tree.mkdir(mode=0o700)
+        (volume / "scratch").mkdir(mode=0o1777)
+        (volume / "scratch").chmod(0o1777)
+    except BaseException:
+        # The caller has no returned tree yet, so it cannot perform this
+        # cleanup. Release only the mount this function just established.
+        unmount_build_volume(tree)
+        raise
     return tree
 
 

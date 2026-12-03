@@ -6,6 +6,7 @@ import platform
 from pathlib import Path
 from typing import Any
 
+from .cgroups import mountinfo_lines
 from .contracts import EvaluationError
 
 REQUIRED_CAPABILITIES = {
@@ -71,50 +72,44 @@ def platform_metadata() -> dict[str, Any]:
         result["cpu_affinity"] = sorted(os.sched_getaffinity(0))[:1024]
         result["cgroup_membership"] = bounded_metadata(Path("/proc/self/cgroup"))
         mounts = []
-        with Path("/proc/self/mountinfo").open() as stream:
-            for index, line in enumerate(stream):
-                if index >= 4096:
-                    result["mount_inventory_truncated"] = True
-                    break
-                if len(line) > 8192:
-                    continue
-                left, right = line.split(" - ", 1)
-                if right.split()[0] != "cgroup2":
-                    continue
-                fields = left.split()
-                root = Path(
-                    fields[4]
-                    .replace("\\040", " ")
-                    .replace("\\011", "\t")
-                    .replace("\\012", "\n")
-                    .replace("\\134", "\\")
+        for line in mountinfo_lines():
+            left, right = line.split(" - ", 1)
+            if right.split()[0] != "cgroup2":
+                continue
+            fields = left.split()
+            root = Path(
+                fields[4]
+                .replace("\\040", " ")
+                .replace("\\011", "\t")
+                .replace("\\012", "\n")
+                .replace("\\134", "\\")
+            )
+            controls = {
+                name: bounded_metadata(root / name, 512)
+                for name in (
+                    "cgroup.type",
+                    "cgroup.controllers",
+                    "cgroup.subtree_control",
+                    "cpu.max",
+                    "memory.max",
+                    "pids.max",
                 )
-                controls = {
-                    name: bounded_metadata(root / name, 512)
-                    for name in (
-                        "cgroup.type",
-                        "cgroup.controllers",
-                        "cgroup.subtree_control",
-                        "cpu.max",
-                        "memory.max",
-                        "pids.max",
-                    )
+            }
+            mounts.append(
+                {
+                    "mount_root": fields[3][:1024],
+                    "mountpoint": str(root)[:1024],
+                    "options": fields[5][:256],
+                    "super_options": right.split()[2][:256],
+                    "controls": controls,
+                    "write_access_advisory_only": os.access(root, os.W_OK),
                 }
-                mounts.append(
-                    {
-                        "mount_root": fields[3][:1024],
-                        "mountpoint": str(root)[:1024],
-                        "options": fields[5][:256],
-                        "super_options": right.split()[2][:256],
-                        "controls": controls,
-                        "write_access_advisory_only": os.access(root, os.W_OK),
-                    }
-                )
-                if len(mounts) >= 4:
-                    result["cgroup_mounts_truncated"] = True
-                    break
+            )
+            if len(mounts) >= 4:
+                result["cgroup_mounts_truncated"] = True
+                break
         result["cgroup2_mounts"] = mounts
-    except (OSError, ValueError, KeyError, IndexError) as error:
+    except (OSError, ValueError, KeyError, IndexError, EvaluationError) as error:
         result["metadata_error"] = {
             "kind": type(error).__name__,
             "detail": str(error)[:256],
@@ -141,6 +136,7 @@ def require_platform_metadata(metadata: dict[str, Any]) -> None:
         metadata.get("platform") != "Linux"
         or metadata.get("uid") != 0
         or "metadata_error" in metadata
+        or not isinstance(metadata.get("missing_required_capabilities"), list)
     ):
         raise EvaluationError("Required Linux root capability metadata is unavailable")
     if metadata.get("missing_required_capabilities"):

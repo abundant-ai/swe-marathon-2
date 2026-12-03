@@ -24,6 +24,7 @@ from verifier.artifact import (
     reconstruct_source,
     validate_records,
 )
+from verifier.cgroups import mountinfo_lines
 from verifier.contracts import (
     CandidateError,
     EvaluationError,
@@ -34,8 +35,9 @@ from verifier.contracts import (
     SessionResult,
 )
 from verifier.corpus import Corpus, canonical_json
+from verifier.platform import require_platform_metadata
 from verifier.runner import parse_response, transport_valid, wire_line
-from verifier.sandbox import freeze_install
+from verifier.sandbox import freeze_install, mounted_build_volume
 from verifier.scoring import (
     APPROVED_CONTROL_POLICY,
     CONTROL_CLASSES,
@@ -529,6 +531,57 @@ class ProtocolTests(unittest.TestCase):
             None,
         )
         self.assertFalse(transport_valid(event, {"id": "x", "ok": True, "op": []}))
+
+
+class InfrastructureBoundaryTests(unittest.TestCase):
+    """Check fail-closed control flow with tiny fixtures; never claim kernel enforcement."""
+
+    def test_missing_or_negative_capability_observations_are_not_readiness(self):
+        base = {"platform": "Linux", "uid": 0}
+        for metadata in (
+            base,
+            {**base, "missing_required_capabilities": ["SYS_ADMIN"]},
+            {
+                **base,
+                "missing_required_capabilities": [],
+                "metadata_error": "truncated",
+            },
+        ):
+            with self.subTest(metadata=metadata), self.assertRaises(EvaluationError):
+                require_platform_metadata(metadata)
+
+    def test_mount_metadata_is_bounded_before_whole_line_allocation(self):
+        for payload in (b"x" * 8193, b"x\n" * 4097):
+            with (
+                self.subTest(size=len(payload)),
+                patch.object(Path, "open", return_value=io.BytesIO(payload)),
+                self.assertRaises(EvaluationError),
+            ):
+                list(mountinfo_lines())
+
+    def test_build_setup_failure_releases_only_its_new_mount(self):
+        original_mkdir = Path.mkdir
+        with tempfile.TemporaryDirectory(prefix="guard-cleanup-check-") as temporary:
+            root = Path(temporary)
+            expected_volume = root / "build-volume"
+
+            def fail_source(path, *args, **kwargs):
+                if path == expected_volume / "source":
+                    raise OSError("Synthetic directory setup failure")
+                return original_mkdir(path, *args, **kwargs)
+
+            with (
+                patch.object(Path, "mkdir", fail_source),
+                patch("verifier.sandbox.subprocess.run") as command,
+            ):
+                command.return_value.returncode = 0
+                with self.assertRaises(OSError):
+                    mounted_build_volume(root)
+                self.assertEqual(command.call_count, 2)
+                self.assertEqual(
+                    command.call_args_list[-1].args[0],
+                    ["/bin/umount", str(expected_volume)],
+                )
 
 
 class ArtifactTests(unittest.TestCase):

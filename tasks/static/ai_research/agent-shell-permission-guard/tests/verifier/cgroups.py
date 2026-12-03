@@ -35,6 +35,25 @@ def control_write(path: Path, value: str) -> None:
         os.close(descriptor)
 
 
+def mountinfo_lines() -> Iterator[str]:
+    """Read only this process's mount metadata with explicit byte/work bounds."""
+    with Path("/proc/self/mountinfo").open("rb") as stream:
+        for _ in range(4096):
+            raw = stream.readline(8193)
+            if not raw:
+                return
+            if len(raw) > 8192:
+                raise EvaluationError(
+                    "A mount metadata line exceeds its observation bound"
+                )
+            try:
+                yield raw.decode("utf-8")
+            except UnicodeError as error:
+                raise EvaluationError("Mount metadata is not valid UTF-8") from error
+        if stream.read(1):
+            raise EvaluationError("Mount metadata exceeds its observation count bound")
+
+
 def current_cgroup() -> tuple[Path, Path]:
     """Locate only the controller's current cgroup, never an arbitrary ancestor.
 
@@ -45,14 +64,14 @@ def current_cgroup() -> tuple[Path, Path]:
     """
     memberships = [
         line[3:]
-        for line in Path("/proc/self/cgroup").read_text().splitlines()
+        for line in control_read(Path("/proc/self/cgroup")).splitlines()
         if line.startswith("0::")
     ]
     if len(memberships) != 1:
         raise EvaluationError("Unified cgroup membership cannot be established")
     membership = Path(memberships[0])
     candidates = []
-    for line in Path("/proc/self/mountinfo").read_text().splitlines():
+    for line in mountinfo_lines():
         left, right = line.split(" - ", 1)
         if right.split()[0] != "cgroup2":
             continue
@@ -83,7 +102,7 @@ def current_cgroup() -> tuple[Path, Path]:
 
 
 def check_cpu_quota(workers: int) -> None:
-    """Reject visible CPU throttling that cannot sustain the declared disjoint workers."""
+    """Read inherited quotas within the visible mount, never selecting a writable parent."""
     current, mountpoint = current_cgroup()
     while True:
         quota = current / "cpu.max"
@@ -115,7 +134,7 @@ def ensure_delegated(root: Path) -> None:
     ):
         raise EvaluationError("The delegated cgroup root is not protected")
     mounts: list[tuple[int, str]] = []
-    for line in Path("/proc/self/mountinfo").read_text().splitlines():
+    for line in mountinfo_lines():
         left, right = line.split(" - ", 1)
         raw = left.split()[4]
         for encoded, decoded in (
