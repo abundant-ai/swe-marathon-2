@@ -97,10 +97,10 @@ months of work; a useful partial checker is days.
      per identical error signature over all areas;
    - then up to 10 larger pairs per area F2-F9 (`choose_multi`).
 
-   The build fails if any area has fewer than 20 pairs or any named feature has none. If the
-   recording agrees with the first check, the checked set is 552 pairs: F0 50, F1 50, F2 60, F3 60,
-   F4 54, F5 48, F6 41, F7 54, F8 52, F9 50, F10 33. The real numbers are in the verifier build
-   log, in `/tests/private/report.json` and in every `metrics.json`.
+   The build fails if any area has fewer than 20 pairs or any named feature has none. The macOS
+   screen predicted 552 pairs; the Linux recording on the platform (v2) chose 480: F0 50, F1 44,
+   F2 59, F3 46, F4 42, F5 30, F6 39, F7 54, F8 39, F9 44, F10 33. The numbers are in
+   `/tests/private/report.json` and in every `metrics.json`.
 5. **Examples (working image build).** `environment/examples-src/record_examples.py` records the
    428 candidates twice and chooses up to about 260: every project that shows an error code
    (error or warning) no earlier one shows, every multi-file and settings project, then more per
@@ -171,9 +171,10 @@ seconds and peak memory.
 | H9 | Break the artifact transfer so honest work scores 0 (pipe, outward link) | Working image → verifier | `pack-rebuild` removes or rewrites them before transfer; the record check turns a bad transfer into no reward | 🟢 LOW |
 | H10 | Plant a `tar` on root's PATH in the working image | Working image | PATH gate at build | 🟢 LOW |
 | H11 | Accept-all, reject-all, table answers | Reward | Pair scoring | 🟢 LOW |
-| H12 | Shared-memory or sandbox behaviour of the release build on the platform | Image builds, oracle | Not run on Linux yet; the recording stops the build when most of its first 20 runs fail, and runs two at a time when `/dev/shm` is under 256 MB | 🟡 UNASSESSED |
+| H12 | Shared-memory or sandbox behaviour of the release build on the platform | Image builds, oracle | Both images built on the platform (v2) and the oracle matched 960 of 960 projects twice (peak 517.6 MB, slowest run 2.96 s); the recording stops the build when most of its first 20 runs fail, and runs two at a time when `/dev/shm` is under 256 MB | 🟢 LOW |
 
-Highest unresolved: 🟡 UNASSESSED (H12) until the images build and the baselines run.
+Highest unresolved: 🟡 MEDIUM (H3, difficulty rather than integrity). The platform's pre-trial
+audit of v2 has open findings that are not yet answered here.
 
 ## Packaging and validation
 
@@ -211,6 +212,11 @@ Highest unresolved: 🟡 UNASSESSED (H12) until the images build and the baselin
   examples' codes in a fourth; `--choose` gives exactly the checked set one recording gives
   (a new self-check compares the two, and checks a missing or doubled share is refused). The
   expected results, the choice rules and the grader are unchanged.
+- **v2 (bundle `3bcedc93c6df`):** the checking image built in about 23 minutes. Reference 1.0
+  twice (480 of 480 pairs, 960 of 960 projects; peak 517.6 MB, slowest run 2.96 s, checking
+  875 s); empty submission 0.0 twice ("there is no /app/rebuild/flow"). The platform's
+  pre-trial audit of v2 rejects with 13 open findings (12 high, 1 low), to be answered in the
+  next version before any model run.
 
 ### 2026-12-03, second build
 
