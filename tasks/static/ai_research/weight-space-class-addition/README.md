@@ -943,3 +943,23 @@ Graded accuracy only, no method audit. Score = clip((accuracy − baseline) / (0
 
 - DeepSeek trial 91 finished on its second attempt: metric 0.352, reward 0. All nine trials are in:
   GPT-6.2 Sol 0.78 / 0.87 / 0.88, Gemini 4 Neon 0.71 / 0.78 / 0.50, DeepSeek v4.1 Flash 0.004 / 0 / 0.
+
+### 2026-12-03 (05:00 UTC: Nature replication on CIFAR-100 running)
+
+- The user pointed out that the class-addition results do not match the Nature paper. They cannot:
+  those tasks show each increment only its new classes, so the gap to a from-scratch network is
+  forgetting (tens of points), while the paper's learner keeps all data seen so far and loses a few
+  points to loss of plasticity. At the user's request the paper's CIFAR-100 experiment is being run:
+  full ResNet-18, 20 increments of 5 classes, 200 epochs each on all classes seen so far, seed 0.
+- Runs, experiment `lop-replication` (https://www.oddish.app/experiments/7b4db57c), one A100 each,
+  submitted through the Harbor pin: `lop-c100-a100-base-3b982dd9`, `lop-c100-a100-cbp-f05eebcf`,
+  `lop-c100-a100-sp-4687a2b3`, and the from-scratch reference split into four independent parts
+  (`lop-c100-scratch-p0-e4f3afa6` to `-p3-8c1401bf`; increments with index mod 4 equal to the part
+  number). The split is possible because the reference re-initialises at every increment. A batch of
+  90 is too small for several GPUs to speed up one run, so the sequential methods got a faster card.
+- Four L4 runs submitted first (about 10 hours each) were cancelled once the A100 runs were training.
+- Live curves: the training script logs to Weights & Biases (project `lop-cifar100`) when a key is
+  present, and a probe (`lop-wbprobe-fe67aaa4`) showed the sandbox can reach `api.wandb.ai` and
+  receives variables passed with `--agent-env`. The user saved a key on the cloud environment, but
+  the authoring container had not loaded it, so the current runs log nothing to W&B.
+  `experiment/relaunch_wb.sh` restarts them with logging once the key is visible.
