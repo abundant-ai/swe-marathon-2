@@ -134,8 +134,15 @@ A100 jobs, about 30 minutes each). The base, continual-backpropagation and Shrin
 replication runs were still going at this time, so the HIGH anchor is a placeholder. No-op and
 oracle trials submitted as task version 3 on Oddish.
 
-### 2026-12-03 (06:35 UTC: reward anchored on the final network)
+### 2026-12-03 (06:20 UTC: reward anchored on the final network)
 
 Scoring changed from the mean gap over increments 11 to 20 to the gap on all 100 classes after the
 last increment: reward 0 at the from-scratch test accuracy 0.752, reward 1 at the accuracy of our
 continual-backpropagation replication run (still training; 2 points stands in until it ends).
+
+### 2026-12-03 (08:10 UTC: the planned top anchor is unusable)
+
+Our continual-backpropagation replication run ended at 0.740 on 100 classes, 1.2 points below
+from-scratch (0.752), so it cannot be the reward-1 level of a reward that is 0 at from-scratch. The
+base learner ended at 0.705 and Shrink and Perturb at 0.749. `reference.json` still holds the
+2-point placeholder. Solver trials are on hold until the anchors are decided.

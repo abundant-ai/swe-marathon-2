@@ -971,3 +971,22 @@ Test accuracy of a fresh ResNet-18 trained 200 epochs on the available classes, 
 classes, 0.864 on 20, 0.773 on 50, 0.769 on 75, 0.752 on 100. These values are now the from-scratch
 reference of the rebuilt CIFAR-100 task (`../weight-space-class-addition-cifar100/tests/reference.json`).
 The base, continual-backpropagation and Shrink and Perturb runs were still training.
+
+### 2026-12-03 (08:10 UTC: CIFAR-100 replication complete)
+
+All seven A100 runs ended (base 2 h 42 min, Shrink and Perturb and continual backpropagation about
+3 h 15 min each). Merged per-increment numbers: `common/plasticity/results/cifar100_replication_seed0.json`.
+One seed per method; the runs logged one row per increment, so there are no per-epoch curves.
+
+| Method | Test accuracy, 100 classes | Gap to from-scratch (points) | Mean gap, increments 11 to 20 |
+| --- | --- | --- | --- |
+| From-scratch | 0.752 | 0 | 0 |
+| Base | 0.705 | -4.7 | -2.9 |
+| Continual backpropagation | 0.740 | -1.2 | -0.8 |
+| Shrink and Perturb | 0.749 | -0.3 | -1.0 |
+
+Loss of plasticity reproduces: the base learner is ahead of from-scratch early (+4.2 points on 5
+classes), level around 35 to 50 classes and 4.7 points behind at 100. Continual backpropagation
+(25,253 units re-initialised over the run) and Shrink and Perturb remove most of that gap, but
+neither ends above from-scratch in this single seed. We could not read the paper's numbers from this
+environment, so no numerical comparison with its figure is recorded here.
