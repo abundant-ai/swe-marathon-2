@@ -568,3 +568,33 @@ Executed:
   write the task's page description. `--no-qa` does not turn that off.
 
 Not done: no reference has been measured yet.
+
+### 2026-12-03 (thirteenth entry)
+
+Executed: smoke reference run on Oddish, collection
+`plasticity-retention-learner` (`42d94e4b`), task
+`swe-m2_ai-research_plasticity-retention-learner-references-ff7aeefa`
+version 2, trial `-3` (`nop`, Thunder backend). Status success, 46 minutes
+wall clock, GPU NVIDIA A100-SXM4-80GB. One seed, two streams. Files saved in
+`experiment/oddish/smoke-trial-3/`.
+
+| Stream | Plasticity floor (SGD) | Plasticity ceiling | Retention floor (SGD) | Retention ceiling | Seconds |
+| --- | --- | --- | --- | --- | --- |
+| `mnist-class-incremental` (5 tasks) | 0.983 | 0.988 | 0.000 | 0.965 | 92 |
+| `fashion-permuted-50` | 0.785 | 0.792 | 0.458 | 0.783 | 2,295 |
+
+Findings:
+
+- Both images build and the evaluation runs on the GPU backend.
+- Plain SGD loses almost no plasticity on these two streams: the gap between
+  floor and ceiling is 0.005 and 0.007. The plasticity term
+  `(x - floor) / (ceiling - floor)` is then decided by noise. The reward
+  formula needs a rule for streams where the gap is small.
+- The retention gap is large (0.46 to 0.78, and 0.00 to 0.96), as intended.
+- Cost: one seed of one 50-task stream took 38 minutes, almost all of it in
+  the ceilings (SGD's own pass took 31 seconds). Three seeds of all twelve
+  streams, several of them much longer, will not fit one 12-hour evaluation.
+
+Not done: one seed only, so no spread. The long streams, where loss of
+plasticity is expected, are not measured. No change was made to the reward
+formula or to the measurement.
