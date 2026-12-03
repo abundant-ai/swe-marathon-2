@@ -1,0 +1,54 @@
+schema_version = "1.4"
+artifacts = ["/app/audit.wasm"]
+
+[task]
+name = "abundant/swe-m2_game-development_sluice-level-qa-optimal-solver"
+description = "Build the level editor's QA plugin for a block-pushing puzzle game with ice, water, plates and gates: a fuel-metered WebAssembly module that decides whether each level can be won, finds an exact move-optimal par plan, and answers teaching checks (can the level be won without a given plate, gate colour or water), on unseen levels up to full release scale."
+authors = [{ name = "Neel Harsola", email = "work.neelharsola@gmail.com" }]
+
+[metadata]
+category = "game_dev"
+tags = ["game-development", "level-tooling", "puzzle-solver", "webassembly"]
+reward_type = "continuous"
+difficulty = "hard"
+domain = "games"
+field = "game-development"
+subfield = "level-design-tooling"
+expert_time_estimate_hours = 60
+difficulty_explanation = "Each level asks for exact decisions from one coupled search core: an exact move-optimal par (walking counts, so the search runs over pushes with walk costs), a sound proof when a level cannot be won, and constrained solvability for each teaching check. The mechanics break the usual block-pushing shortcuts: crates slide on ice, sink into and fill water, may outnumber targets, and hold gates open on plates, so distance bounds and deadlock rules that are standard for the classic game are wrong here, and an unsound rule turns into a wrong verdict worth -1. The fuel budget per level rules out plain exhaustive search on the larger levels, so the plugin needs sound pruning and an admissible bound that are right for every mechanic, implemented efficiently in WebAssembly."
+solution_explanation = "The reference plugin is A* over positions after each push, where an edge is the shortest walk to a push position plus the push, so path cost is the plan's move count. Its bound is a minimum-cost assignment of crates to targets over a relaxation that lets a sliding crate stop on any ice cell, treats every gate as possibly open and every water cell as possibly filled, and ignores other crates, so it never overestimates; positions with no finite assignment, counting crates frozen against walls, are dropped. The same search kept away from a feature's cells gives a witness or, when exhausted, proves the feature is needed. It is built for wasm32-wasip1 with the standard library only."
+verification_explanation = "A separate image runs the delivered module on every level of a private release set, one fresh host process per level, under the same fuel and memory limits as the agent's levelcheck, as an unprivileged user. The report is the last complete output line. Every plan and witness is replayed with the Sluice simulator. The expected answers come from exhaustive uniform-cost search with no pruning (stopped at the first won position for par, run to exhaustion for unsolvable levels and needed features), and agree with an independent breadth-first search on the simulator wherever that fits. Values per level, pair and teaching check follow the instruction; each family's mean is floored at 0 and the families are weighted 5, 8, 20, 22, 30 and 15."
+open_internet_justification = "No phase of the task has network access: the work and the check both run offline. Only the two image builds fetch their pinned inputs, each by sha256: the official Rust and Python base images, the wasm32-wasip1 standard library, the wasmtime 51.0.0 C API and the wasi-sdk 34 package."
+
+[agent]
+timeout_sec = 34560
+network_mode = "no-network"
+user = "dev"
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 3600
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 3600
+user = "root"
+
+[[verifier.collect]]
+command = "/usr/local/lib/sluice/sluice-collect"
+user = "root"
+timeout_sec = 120
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 1800
+cpus = 8
+memory_mb = 16384
+storage_mb = 10240
+gpus = 0

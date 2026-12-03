@@ -1,0 +1,6 @@
+# The release set and its answers are private and staged into tests/private/ at packaging time;
+# build output and local runs stay out of the repository.
+tests/private/
+experiment/
+target/
+__pycache__/

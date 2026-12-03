@@ -1,0 +1,16 @@
+sluice 1
+name spare-crate-02
+size 10 6
+board
+##########
+#.....#..#
+#.....A.x#
+#.....#..#
+#..a.....#
+##########
+player 2 3
+crate 2 2
+crate 4 2
+crate 2 4
+feature amber-lock gate a
+end
