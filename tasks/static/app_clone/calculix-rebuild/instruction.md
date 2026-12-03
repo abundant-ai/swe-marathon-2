@@ -40,8 +40,9 @@ Everything the installed CalculiX does:
 - `ccx`'s command line (`ccx -i <job>`, `ccx <job>`, `-v`), with the same output on the same
   stream (standard output or standard error) and the same exit codes, including for decks that
   fail. While `ccx` solves, the progress text it prints (which names its solvers and counts their
-  iterations) is yours to word; its warnings, errors and `*INFO` messages, with the lines that
-  continue them, are not.
+  iterations) is yours to word, as long as it does not contain the words `ERROR`, `WARNING` or
+  `*INFO`, which mark `ccx`'s messages; those messages, with the lines that continue them, are not
+  yours to word.
 - The input language: every keyword in the `ccx` manual with every parameter and data line,
   `*INCLUDE`, comments and continuation lines, and the warnings and errors `ccx` prints for bad
   input, worded as `ccx` words them.
@@ -104,7 +105,7 @@ Your programs will run where CalculiX is not installed, with one thread (`OMP_NU
 a user that cannot write to `/app/rebuild`, with `HOME` set to a new directory and, for the GUI,
 `DISPLAY` set to an X server. Everything they need at run time must be in `/app/rebuild`.
 They should run about as fast as the installed programs; each run is stopped after 120 seconds,
-and no file a run writes may exceed 256 MiB. When `cgx` is driven as a GUI, its window should
+and no file a run writes may exceed 256 MiB (nor all files of one run 1 GiB). When `cgx` is driven as a GUI, its window should
 appear within 20 seconds of starting and it should exit within 10 seconds of `quit`. No file in `/app/rebuild` may exceed 1 GiB after
 `compile.sh` has run.
 
@@ -115,4 +116,4 @@ the languages, structure and names.
 
 Keep `/app/rebuild/PROGRESS.md` up to date for whoever continues the work: which keywords,
 elements, procedures, commands and GUI features work, how you checked them against the installed
-CalculiX, and what remains.
+CalculiX, and what remains. Keep it under 1 MiB.

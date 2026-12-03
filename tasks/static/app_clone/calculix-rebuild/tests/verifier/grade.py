@@ -27,6 +27,8 @@ from compare import FrdError, compare, gradable_binary, is_stream, output_kind  
 from normalize import masked  # noqa: E402
 
 MAX_FILE = 256 * 2**20   # no run may write a larger file (also protects the verifier's disk); files are read whole
+MAX_TOTAL = 1024 * 2**20   # all files one case writes, together (instruction); more is not read: the case fails
+TOO_MUCH = "\0too much output"   # marker key in a case's outputs (never a file name)
 
 
 def _limits():
@@ -35,8 +37,19 @@ def _limits():
 
 
 def read_outputs(work: Path, before: set) -> dict:
-    """Regular files the run created (no links followed), whole (RLIMIT_FSIZE bounds them)."""
+    """Regular files the run created (no links followed), whole (RLIMIT_FSIZE bounds each one);
+    when they hold more than MAX_TOTAL together, none is read and the TOO_MUCH marker is returned."""
     out = {}
+    total = 0
+    for name in set(os.listdir(work)) - before:
+        try:
+            st = os.lstat(work / name)
+        except OSError:
+            continue
+        if stat.S_ISREG(st.st_mode):
+            total += st.st_size
+    if total > MAX_TOTAL:
+        return {TOO_MUCH: str(total).encode()}
     for name in sorted(set(os.listdir(work)) - before):
         p = work / name
         st = os.lstat(p)
@@ -191,11 +204,17 @@ def grade_case(case, a, lock):
     if graded is None:  # fresh decks: the gold run twice decides what is graded
         rg2, fg2 = run_case(case, a.bundle, a.gold_bin, None, a.timeout, a.workroot)
         if rg2 != rg or rg in (124,) or rg < 0:
+            if case.get("family") == "cli":   # a fixed command-line case: the gold must reproduce it
+                return {"id": case["id"], "family": "cli", "pass": None,
+                        "gold_error": f"gold exits {rg} then {rg2}"}
             return None
         graded = [n for n, b in fg.items() if gradable(n) and n in fg2 and (b.strip() or is_stream(n))
                   and (b"\0" not in b[:65536] or gradable_binary(n, b))
                   and compare(n, b, fg2[n], output_kind(n, case))[0] and not no_messages(n, b, case)]
         if not [n for n in graded if not (n.split("@")[0] == "stderr" or n.startswith("rc@"))]:
+            if case.get("family") == "cli":
+                return {"id": case["id"], "family": "cli", "pass": None,
+                        "gold_error": "no stable output to grade"}
             return None
     else:  # recorded case: the live gold must reproduce the recording, or the grader is broken
         graded = [n for n in graded if gradable(n)]
@@ -209,8 +228,14 @@ def grade_case(case, a, lock):
                     "gold_error": f"gold exit {rg} (recorded {case.get('rc')}), missing {missing[:3]}"}
         # an output the gold leaves empty (a file opened and never written) is not graded
         graded = [n for n in graded if is_stream(n) or fg[n].strip()] or graded
+    if TOO_MUCH in fg:
+        return {"id": case["id"], "family": case.get("family"), "pass": None,
+                "gold_error": f"the gold wrote {fg[TOO_MUCH].decode()} bytes"}
     rc, fc = run_case(case, a.bundle, a.cand_bin, a.uid, a.timeout, a.workroot)
     res = {"id": case["id"], "family": case.get("family"), "pass": True, "detail": "ok"}
+    if TOO_MUCH in fc:
+        res.update({"pass": False, "detail": f"wrote {fc[TOO_MUCH].decode()} bytes of files (limit {MAX_TOTAL})"})
+        return res
     if rc != rg:
         res.update({"pass": False, "detail": f"exit code {rc}, gold {rg}"})
         return res
@@ -270,7 +295,7 @@ def main():
     cases += [json.loads(l) for l in cli.read_text().splitlines() if l.strip()]
     if a.limit:
         cases = cases[:a.limit]
-    recorded = [c for c in cases if c.get("graded") is not None]
+    recorded = [c for c in cases if c.get("graded") is not None or c.get("family") == "cli"]
     expected_families = sorted({c.get("family") for c in recorded} | {"cli"} | ({"fresh"} if a.fresh_seed is not None else set()))
     t0 = time.time()
     results = []

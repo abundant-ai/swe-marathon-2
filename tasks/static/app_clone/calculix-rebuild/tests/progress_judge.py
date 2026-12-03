@@ -20,7 +20,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 HERE = Path(__file__).resolve().parent
-MAX_CHARS = 60_000
+MAX_CHARS = 1_048_576   # the whole file up to the instruction's 1 MiB
 WAITS = (60, 120, 240, 300, 300)
 
 INSTRUCTIONS = """You review a handoff note that a developer left in a repository. The developer was
@@ -76,8 +76,13 @@ def main() -> int:
     except Exception as e:  # noqa: BLE001
         print(f"progress judge failed: {type(e).__name__}: {e}", file=sys.stderr)
         return 2
+    import hashlib
     out.write_text(json.dumps({"ok": v.works and v.checked and v.remains, **v.model_dump(),
-                               "model_requested": model, "model_resolved": resolved}, indent=1))
+                               "model_requested": model, "model_resolved": resolved,
+                               "model_settings": {"retries": 2, "output": "NativeOutput(Verdict)"},
+                               "prompt_sha256": hashlib.sha256(INSTRUCTIONS.encode()).hexdigest(),
+                               "schema_sha256": hashlib.sha256(json.dumps(Verdict.model_json_schema(), sort_keys=True).encode()).hexdigest(),
+                               "chars_judged": len(text)}, indent=1))
     return 0
 
 

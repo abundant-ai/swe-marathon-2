@@ -1,7 +1,7 @@
 """Screen the delivered source before compile.sh runs, and the built programs after.
 
 - Build products and precompiled code (ELF files, ar archives holding objects, LLVM bitcode,
-  WebAssembly, Python/Java/BEAM/Lua bytecode and zip archives holding any of these; see compiled())
+  WebAssembly, Python/Java/BEAM/Lua bytecode by content, zip archives holding compiled members)
   are deleted, so the programs are built from what was delivered, never handed in prebuilt.
 - Copied code: every C/C++ and Fortran file is reduced to its token stream (comments and spacing
   dropped; Fortran case-folded, fixed and free form alike) and each run of K consecutive tokens is
@@ -71,8 +71,8 @@ _FJOIN = {(b"end", b"if"), (b"end", b"do"), (b"else", b"if"), (b"go", b"to"), (b
           (b"end", b"subroutine"), (b"end", b"function"), (b"end", b"module"), (b"double", b"precision")}
 _NATIVE = (b"\x7fELF", b"!<arch>\n", b"!<thin>\n", b"BC\xc0\xde", b"\0asm")
 # Libraries named exactly (lib<name> followed by a version or extension separator).
-_LIBS = re.compile(r"\blib(arpack|parpack|arpack-ng|spooles|superlu(_dist|_mt)?|[sdcz]?mumps(_common)?|umfpack|"
-                   r"cholmod|pardiso|pastix|mkl_\w+|petsc|slepc)(?=[.\-_0-9])", re.I)
+_LIBS = re.compile(r"^lib(arpack|parpack|arpack-ng|spooles|superlu(_dist|_mt)?|[sdcz]?mumps(_common)?|umfpack|"
+                   r"cholmod|pardiso|pastix|mkl_\w+|petsc(_real|_complex)?|slepc(_real|_complex)?)(?:[-_.]?[0-9][0-9.]*)?\.(so|a)(?:\.[0-9.]+)?$", re.I)
 # Entry points distinctive of ARPACK (reverse-communication drivers) and SPOOLES (its object prefixes):
 # logged for review only (binary_notes), never a rejection by themselves.
 _SYMS = re.compile(r"\b([sdcz](sa|na)upd_?|[sdcz](se|ne)upd_?|FrontMtx_[A-Za-z]\w*|InpMtx_[A-Za-z]\w*|"
@@ -374,8 +374,12 @@ def is_reference(root: Path) -> bool:
     return hashlib.sha256(key.read_bytes()).hexdigest() == _REFERENCE.read_text().strip()
 
 
-_BYTECODE_SUFFIXES = {".pyc", ".pyo", ".class", ".beam", ".elc", ".luac", ".zwc"}
-_MACHINE = (b"\x7fELF", b"BC\xc0\xde", b"\0asm", b"\xca\xfe\xba\xbe", b"\x1bLua", b"MZ")
+_MACHINE = (b"\x7fELF", b"BC\xc0\xde", b"\0asm", b"\xca\xfe\xba\xbe", b"\x1bLua", b"MZ", b"FOR1")
+
+
+def _python_bytecode(head: bytes) -> bool:
+    """A CPython .pyc header: a two-byte magic number followed by \\r\\n."""
+    return len(head) >= 4 and head[2:4] == b"\r\n" and head[:2] != b"\r\n"
 _ZIP_COMPILED = re.compile(rb"\.(pyc|pyo|class|so|o|a|dll|dylib|beam)$", re.I)
 
 
@@ -409,13 +413,14 @@ def _zip_has_compiled(path: Path) -> bool:
 def compiled(path: Path, f, head: bytes) -> bool:
     """A build product or precompiled code (deleted before compile.sh runs): native objects,
     executables and libraries, LLVM bitcode, WebAssembly, ar archives holding objects (a source-only
-    archive is kept and screened), and bytecode (Python .pyc, Java classes, BEAM, Lua, Emacs, zsh)
-    with zip archives (.jar, .whl, ...) holding any of these."""
+    archive is kept and screened), bytecode recognised by its content (Python .pyc, Java classes,
+    Erlang BEAM, Lua) and zip archives (.jar, .whl, ...) holding compiled members. A text file is
+    never deleted for its name."""
     if head.startswith(_MACHINE) or head.startswith(b"!<thin>\n"):
         return True
     if head.startswith(b"!<arch>\n"):
         return _ar_has_objects(f)
-    if path.suffix.lower() in _BYTECODE_SUFFIXES or path.parent.name == "__pycache__":
+    if path.suffix.lower() in (".pyc", ".pyo") and _python_bytecode(head):   # by content, not by name alone
         return True
     if head.startswith(b"PK\x03\x04"):
         return _zip_has_compiled(path)
@@ -546,10 +551,10 @@ def check_binaries(root: Path, programs: list[Path], gold: Path = GOLD) -> str |
     try:
         for prog in programs:
             dyn = _inspect(["readelf", "-d", "-W", str(prog)])
-            needed = " ".join(re.findall(r"\((?:NEEDED|AUXILIARY|FILTER)\)\s+[^\[]*\[([^\]]+)\]", dyn))
-            m = _LIBS.search(needed)
-            if m:
-                return f"{prog.relative_to(root)} links a forbidden library: {m.group(0)}"
+            for lib in re.findall(r"\((?:NEEDED|AUXILIARY|FILTER)\)\s+[^\[]*\[([^\]]+)\]", dyn):
+                m = _LIBS.search(lib.rsplit("/", 1)[-1])   # the library's own file name, e.g. libarpack.so.2
+                if m:
+                    return f"{prog.relative_to(root)} links a forbidden library: {lib}"
     except Uninspectable as e:
         return f"cannot screen the build: {e}"
     samples = _gold_samples(gold)

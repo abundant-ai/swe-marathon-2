@@ -325,7 +325,7 @@ def validate(j: Judgment, criteria: list[Criterion]) -> dict[str, CriterionVerdi
 JUDGE_INSTRUCTIONS = "You are an impartial verifier judge."
 # claude-opus-5-5 takes no sampling parameters (temperature is refused).
 JUDGE_SETTINGS = {"max_tokens": 8192}
-MAX_SHOTS = 40          # per criterion; more are thinned evenly, keeping the first and last, and the
+MAX_SHOTS = 80          # per criterion; more are thinned evenly, keeping the first and last, and the
                         # judge is told the names of those left out
 SHOT_WIDTH = 1600       # the desktop's own width: the judge sees what the agent saw
 

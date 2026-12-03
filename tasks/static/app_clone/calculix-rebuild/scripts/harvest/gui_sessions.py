@@ -36,7 +36,8 @@ HARNESS = {"terminal.log", "status", "exit", "collided"}
 
 def harness_name(f: str) -> bool:
     return f in HARNESS or f.startswith("shot-")
-QUIT_WAIT = 10   # seconds cgx has to exit after `quit`
+QUIT_WAIT = 10   # seconds cgx has to exit after `quit` (instruction)
+START_WAIT = 20  # seconds for cgx's window to appear (instruction)
 # cgx's GL is Mesa's software renderer on Xvfb for gold and candidate alike
 GL_ENV = "LIBGL_ALWAYS_SOFTWARE=1"
 
@@ -199,14 +200,17 @@ class Session:
                    **({} if RUN_AS else {"HOME": str(self.work)}))
         self.term = subprocess.Popen(["bash", "-c", cmd], env=env, stdout=subprocess.DEVNULL,
                                      stderr=subprocess.DEVNULL)
-        for _ in range(40):
+        # the instruction's 20 s from start, on a monotonic clock, with a last search at the deadline
+        deadline = time.monotonic() + START_WAIT
+        while True:
+            last = time.monotonic() >= deadline
             r = self.xdo("search", "--name", r"^(cgx|CalculiX|.*\.(frd|fbd|inp|stp|stl|vol)|couette)")
             ids = [w for w in r.stdout.split() if w]
             if ids:
                 self.wid = ids[0]; break
-            time.sleep(0.5)
-        else:
-            return False
+            if last:
+                return False
+            time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
         self.xdo("windowmove", self.wid, 0, 0); time.sleep(1.5)
         return True
 
@@ -241,10 +245,14 @@ class Session:
         code = None
         if self.term:
             self.cmd("quit", 0)
-            for _ in range(QUIT_WAIT * 4):
+            deadline = time.monotonic() + QUIT_WAIT
+            while True:
+                last = time.monotonic() >= deadline
                 if self.term.poll() is not None:
                     code = self.term.returncode; break
-                time.sleep(0.25)
+                if last:
+                    break
+                time.sleep(min(0.25, max(0.0, deadline - time.monotonic())))
         for p in (self.term, self.xvfb):
             if p and p.poll() is None:
                 p.terminate()

@@ -141,7 +141,10 @@ def progress_check() -> dict:
     if p.is_symlink() or not p.is_file():
         return {"ok": False, "detail": "PROGRESS.md missing"}
     snap = OUTPUT / "PROGRESS.delivered.md"
-    snap.write_bytes(p.read_bytes()[:1 << 20])
+    data = p.read_bytes()
+    if len(data) > 1 << 20:
+        return {"ok": False, "detail": "PROGRESS.md is over 1 MiB"}
+    snap.write_bytes(data)
     if not snap.read_bytes().strip():
         return {"ok": False, "detail": "PROGRESS.md is empty"}
     out = OUTPUT / "progress.json"

@@ -712,6 +712,29 @@ v24's came back). Addressed in v26:
 - Not changed: ccx's 12-line message blocks (the recorded graded set uses them) and extra files in
   the CUA session (the session is judged on behaviour).
 
+**v25 oracle: 1.000** (all 18 families 1.0 with cgx_gap and the GUI screenshots; CUA 22/22 PASS;
+PROGRESS.md ok; verifier 14,668 s).
+
+**v26** (2026-12-03): do-nothing **0.0**. QA: **14 must-fix, 1 should-fix**, all new. Addressed in
+v27:
+- `.frd` records: every value must sit in the gold's fixed-width slot (a blank slot with the value
+  shifted passed); a binary gold `.frd` needs a binary candidate file in the same float/double
+  encoding.
+- Bytecode is recognised by content only (a text file named `.beam` is kept); `.pyc` by its header.
+- Forbidden libraries are matched on the linked library's file name (`libarpack.so.2`, Debian's
+  `libpetsc_real.so`), not on a prefix (`libspooles-logging.so` passes).
+- The GUI's 20 s start and 10 s quit deadlines on a monotonic clock with a last check at the deadline.
+- A case whose files together exceed 1 GiB fails without being read (stated in the instruction).
+- A command-line case the gold does not reproduce is a grader error, never dropped.
+- Up to 80 shots per criterion reach the judge; PROGRESS.md is judged whole (up to 1 MiB, stated)
+  and its verdict records the prompt and schema digests.
+- The instruction says ccx's free progress text may not contain ERROR, WARNING or *INFO.
+- Not changed: modularity has no automated check (a stated requirement that no grader can judge
+  fairly); `task.toml`'s rating block is required by the repository's rating policy; the two failing
+  substructure decks grade only their `.frd` because their stderr differs between two gold runs and
+  their stdout in the alternative build (recorded); `hcpy_0.*` of the hardcopy menu session stays
+  uncollected until its stability is measured.
+
 **v25 CUA stage.** The observer agent's bash tool runs as `cuaobs` (uid 10002) with no credentials;
 the reference runs as `cuaobs` from execute-only copies of the gold; a root broker
 (`tests/cua/cua_broker.py`, socket reachable by root and `cuaobs` only) starts the submission as

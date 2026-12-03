@@ -308,6 +308,13 @@ def _frd_start(line):
     return 13 if (f == "" or f.isdigit()) else 8
 
 
+def _frd_slots(line, width=12):
+    """Which fixed-width value slots of a -1/-2 record are filled (blank ones count too)."""
+    start = _frd_start(line)
+    rest = line[start:].rstrip("\n").rstrip()
+    return [bool(rest[i:i + width].strip()) for i in range(0, len(rest), width)]
+
+
 def _frd_fields(line, start=None, width=12):
     start = _frd_start(line) if start is None else start
     rest = line[start:].rstrip("\n")
@@ -391,6 +398,8 @@ def compare_frd(gold: bytes, cand: bytes):
             if a[:k0] != b[:k0]:
                 return False, f"line {i + 1}: record '{b[:k0].strip()}' != gold '{a[:k0].strip()}'"
             fa, fb = _frd_fields(a), _frd_fields(b)
+            if _frd_slots(a) != _frd_slots(b):   # every value in its own fixed-width slot
+                return False, f"line {i + 1}: values not in the gold's columns"
             if len(fa) != len(fb):
                 return False, f"line {i + 1}: {len(fb)} values != {len(fa)}"
             try:
@@ -495,6 +504,14 @@ class FrdError(ValueError):
     pass
 
 
+def _frd_flags(data: bytes) -> list[str]:
+    """The format flags (columns 74-75) of the 2C, 3C and 100C records of an .frd file, in order."""
+    out = []
+    for m in re.finditer(rb"(?m)^(    2C|    3C|  100C)[^\n]*", data):
+        out.append(m.group(0)[73:75].decode("latin-1").strip())
+    return out
+
+
 def frd_binary_to_text(data: bytes) -> bytes:
     """Decode an .frd file with binary blocks (format flag 2 or 3 in columns 74-75 of a 2C, 3C or
     100C record, as ccx and cgx write them) into the text form compare_frd reads: the records as
@@ -587,7 +604,12 @@ def compare(name: str, gold: bytes, cand: bytes, kind: str = None):
     if is_binary(gold):
         if kind != "frd":
             return True, "binary (not graded)"
+        gold_flags = _frd_flags(gold)
         gold = frd_binary_to_text(gold)   # FrdError: the gold's file does not decode (a grader failure)
+        if not is_binary(cand):
+            return False, "written as text where the gold's .frd is binary"
+        if _frd_flags(cand) != gold_flags:
+            return False, "binary .frd blocks in another encoding (float/double) than the gold's"
         try:
             cand = frd_binary_to_text(cand) if is_binary(cand) else cand
         except FrdError as e:
