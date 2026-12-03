@@ -1,0 +1,1506 @@
+#!/usr/bin/python3 -I
+"""Build the submitted engine from source and score it on the recorded sessions.
+
+0. The output folder /logs/verifier may arrive writable by every user, and a reward file there is read as
+   the result. Before anything of the submission runs, this program opens the folder once without
+   following links, makes it root's and closed to everyone else, and removes every output name in it. Every
+   output is later created fresh through that open folder (never following a link), the reward last, after
+   every process of the build user and of the session users has been ended and checked gone. The build log
+   is kept in a root-only folder and copied in at the end. The engine source, the hand-off record and
+   /logs/artifacts are made root's too (the last one emptied first), so no user of the submission can leave
+   anything there for another.
+1. The hand-off manifest (written by the root hook when the session ended) must be there: it lists every
+   file of /app/engine with its size, SHA-256 and execute bit. A tree the hook did not hand over (no folder,
+   over the size limits, processes it could not stop) scores 0 with the hook's reason. Every listed file must
+   have arrived intact. The listed files, and only those, are copied into a build folder owned by the
+   unprivileged user `engine`, with the execute bits the manifest records. A copied file that is a native
+   executable or archive (ELF, Mach-O, ar) scores 0: the engine is built from source. `bin/ssm` is removed
+   from the copy, so the build must make it. `build.sh` runs there with bash, as `engine`, offline, with at
+   most 256 processes and 256 MiB per file, for at most 15 minutes. A `bin/ssm` link to a regular file of the
+   tree is replaced by a copy of that file, every other link is removed, and the tree is made root-owned and
+   read-only; without a regular, executable `bin/ssm` the score is 0.
+2. A calibration loop runs on every serving core at once, as the sessions will, and gives this machine's
+   speed factor c (1 on the reference machine, clamped to [1, 5]); every time limit below is multiplied by c.
+3. Sessions run on half the machine's cores (one session per physical core where the topology says so),
+   each serving core with its own unprivileged user (`engine1`, `engine2`, ...), in rounds of one session per
+   core: a round ends when all of its sessions have ended, every session user's processes are then ended and
+   checked gone, and no two sessions of one schema share a round. Every session runs in a fresh engine
+   process pinned to its core, with 3 GB of address space, at most 256 processes and 256 MiB per file, in an
+   empty folder with a random name that holds `schema.json`. Start, `vocab`, `compile` and every request of
+   the response share SESSION_S * c seconds; the checks between the first compile and the response (`free`,
+   on some sessions a `compile` of another schema with its first mask and `accepting` answer and a `free`,
+   then `compile` again and `reset`) have their own LIFECYCLE_S * c. The checkpoints are the compile answer,
+   then every mask with its `accepting` answer. Between them every `advance` answers `ok` (`no` for a token
+   the mask refuses), `rollback` answers `ok` (`no` past the start of the response), `reset` answers `ok`, a
+   request the engine cannot serve answers `error`, and `quit` ends the process with status 0 and no
+   answer. The first wrong answer ends the session. An engine process that cannot be started is retried; an
+   engine ended by a kill signal this program did not send, before any wrong answer, has its session run
+   once more.
+4. Credit. For a schema with documents, the compile answer alone earns nothing: with k the checkpoints right
+   in a row, n the session's checkpoints and k0 = max(1, the checkpoints engine-current gets right),
+   credit = 1/2 (k - k0) / (n - k0) + 1/2 [every request of the session answered right]. A schema that must
+   be refused (unsat, unsupported) has a near-miss twin from the same construct that compiles `ok`; each is
+   compiled in a session of its own, and the refusal earns 1 when both answers are right.
+5. E = sum of family weight * mean session credit, over 100. For every session on an in-house vocabulary
+   answered entirely right, s = 1/2 min(1, COMPILE_MS * c / its compile time) + 1/2 min(1, MASK_MS * c /
+   the median of its mask times); T = the family-weighted mean of s over the families that have such
+   sessions (0 when none has). Reward = E * (0.4 + 0.6 T).
+
+An evaluation fault (no hand-off manifest, an artifact lost or changed in transfer, a missing recorded
+file, a process of the submission that cannot be ended, a fault of this program) ends this program with
+an error, writes metrics.json with the reason and no reward; anything the submission does wrong scores.
+"""
+
+import errno
+import hashlib
+import json
+import os
+import pwd
+import secrets
+import selectors
+import shutil
+import signal
+import stat
+import statistics
+import subprocess
+import sys
+import threading
+import time
+import traceback
+
+ENGINE_SRC = "/app/engine"
+HANDOFF_OUT = "/var/lib/ssm-handoff/out"
+MANIFEST = HANDOFF_OUT + "/manifest.json"
+ARTIFACTS = "/logs/artifacts"
+TRUTH = "/tests/private"
+PUBLIC_VOCAB = "/opt/ssm-vocab"
+PUBLIC_NAMES = ("qwen3", "o200k", "tekken")
+WORK = "/var/lib/ssm-grade"
+LOGS = "/logs/verifier"
+OUTPUTS = ("reward.txt", "reward.json", "metrics.json", "build.log")
+BUILD_USER = "engine"
+SESSION_USER = "engine{}"
+MAX_WORKERS = 8
+
+WEIGHTS = {
+    "F1": 6,
+    "F2": 8,
+    "F3": 7,
+    "F4": 7,
+    "F5": 12,
+    "F6": 9,
+    "F7": 12,
+    "F8": 8,
+    "F9": 12,
+    "F10": 8,
+    "F11": 11,
+}
+BUILD_S = 900
+SESSION_S = 40.0
+LIFECYCLE_S = 10.0
+QUIT_S = 2.0
+COMPILE_MS = 2000.0
+MASK_MS = 300.0
+# The sessions share one total: every round (one session per serving core) is allowed ROUND_S * c, and the
+# whole scoring at most GRADE_BUDGET_MAX_S from this program's start.
+ROUND_S = 25.0
+GRADE_BUDGET_MAX_S = 14400.0
+ADDRESS_SPACE = 3 << 30
+NPROC = 256
+FSIZE = 256 << 20
+TREE_MAX_BYTES = 4 << 30
+LOG_HEAD = 256 << 10
+LOG_TAIL = 768 << 10
+KILL_WAIT_S = 10.0
+LAUNCH_TRIES = 3
+MAX_RERUNS = 64
+RERUN_SIGNALS = (signal.SIGKILL, signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+PRLIMIT = "/usr/bin/prlimit"
+TASKSET = "/usr/bin/taskset"
+IPCRM = "/usr/bin/ipcrm"
+PKILL = "/usr/bin/pkill"
+CAL_REF_S = 0.115
+CAL_CLAMP = (1.0, 5.0)
+# The same work as /app/bin/calibrate: a fixed loop of dictionary, tuple and string work, best of seven.
+CAL_SOURCE = """
+import time
+def loop():
+    d = {}
+    acc = 0
+    for i in range(120000):
+        k = (i * 2654435761) & 0xFFFF
+        t = (k, i & 7, "x%d" % (k & 255))
+        d[t] = d.get(t, 0) + 1
+        acc ^= hash(t[2]) & 0xFF
+    s = sorted(d.items())[:1000]
+    return acc + len(s)
+best = None
+for _ in range(7):
+    t0 = time.perf_counter()
+    loop()
+    dt = time.perf_counter() - t0
+    best = dt if best is None else min(best, dt)
+print(best)
+"""
+# Run as one user: stop, then kill, every process of that user in one system call each, which a process
+# that forks cannot outrun.
+KILL_ALL_SOURCE = """
+import os, signal
+for s in (signal.SIGSTOP, signal.SIGKILL):
+    try:
+        os.kill(-1, s)
+    except OSError:
+        pass
+"""
+NATIVE_MAGIC = (
+    b"\x7fELF",
+    b"\xfe\xed\xfa\xce",
+    b"\xfe\xed\xfa\xcf",
+    b"\xce\xfa\xed\xfe",
+    b"\xcf\xfa\xed\xfe",
+    b"\xca\xfe\xba\xbe",
+    b"\xbe\xba\xfe\xca",
+    b"!<arch>\n",
+)
+
+
+class EvaluationFault(Exception):
+    pass
+
+
+class Refused(Exception):
+    """Something the submission did that scores 0 before any session (the message says what)."""
+
+
+def is_root():
+    return os.geteuid() == 0
+
+
+# ----------------------------------------------------------------------------------- the output folder
+class Outputs:
+    """The output folder, opened once without following a link and kept root's alone; every name is
+    handled relative to that descriptor, so a link planted under an output name redirects nothing."""
+
+    def __init__(self, path):
+        os.makedirs(path, exist_ok=True)
+        self.path = path
+        self.fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        self.closed = False
+        if is_root():
+            try:
+                os.fchown(self.fd, 0, 0)
+                os.fchmod(self.fd, 0o755)
+                self.closed = True
+            except OSError:
+                self.closed = False
+
+    def same(self):
+        """Whether the folder's path still names the folder this holds open."""
+        try:
+            here, there = os.fstat(self.fd), os.lstat(self.path)
+        except OSError:
+            return False
+        return (here.st_dev, here.st_ino) == (there.st_dev, there.st_ino)
+
+    def remove(self, names):
+        for name in names:
+            try:
+                os.unlink(name, dir_fd=self.fd)
+            except FileNotFoundError:
+                pass
+            except OSError as e:  # a folder planted under the name
+                if e.errno not in (errno.EISDIR, errno.EPERM, errno.ENOTEMPTY):
+                    raise
+                shutil.rmtree(name, dir_fd=self.fd)
+
+    def write(self, name, data):
+        if isinstance(data, str):
+            data = data.encode()
+        self.remove((name,))
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        fd = os.open(name, flags, 0o644, dir_fd=self.fd)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+
+
+def protect_self():
+    """Make this process the kernel's last choice when memory runs out."""
+    try:
+        with open("/proc/self/oom_score_adj", "w") as f:
+            f.write("-1000")
+        return True
+    except OSError:
+        return False
+
+
+def become_subreaper():
+    """Adopt orphaned engine processes, so that they can be reaped between rounds (an unreaped process
+    still counts against its user's process limit)."""
+    try:
+        import ctypes
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        return libc.prctl(36, 1, 0, 0, 0) == 0  # PR_SET_CHILD_SUBREAPER
+    except (OSError, AttributeError):
+        return False
+
+
+def reap_orphans():
+    """Collect adopted children that have ended. Called only when no session or build runs."""
+    n = 0
+    while True:
+        try:
+            pid, _ = os.waitpid(-1, os.WNOHANG)
+        except ChildProcessError:
+            return n
+        if pid == 0:
+            return n
+        n += 1
+
+
+def close_path(path, mode=None, empty=False):
+    """Make a folder root's and closed to other users (optionally emptied first); returns what was done."""
+    if not is_root() or not os.path.isdir(path) or os.path.islink(path):
+        return "absent" if not os.path.lexists(path) else "kept"
+    removed = 0
+    if empty:
+        for name in os.listdir(path):
+            p = os.path.join(path, name)
+            try:
+                if os.path.isdir(p) and not os.path.islink(p):
+                    shutil.rmtree(p)
+                else:
+                    os.unlink(p)
+                removed += 1
+            except OSError:
+                pass
+    for root, dirs, files in os.walk(path):
+        for x in dirs + files:
+            try:
+                os.lchown(os.path.join(root, x), 0, 0)
+            except OSError:
+                pass
+    os.lchown(path, 0, 0)
+    if mode is not None:
+        os.chmod(path, mode)
+    else:
+        os.chmod(path, stat.S_IMODE(os.lstat(path).st_mode) & ~0o022)
+    return f"closed, {removed} removed" if empty else "closed"
+
+
+# ----------------------------------------------------------------------------------- processes of a user
+def live_tasks(uid):
+    """(pid, tid) of every task, in any thread, whose real, effective or saved uid is `uid` and that has
+    not ended (zombies and dead tasks are left out). Empty where /proc is not readable."""
+    found = []
+    try:
+        pids = [p for p in os.listdir("/proc") if p.isdigit()]
+    except OSError:
+        return found
+    want = str(uid).encode()
+    for pid in pids:
+        try:
+            tids = os.listdir(f"/proc/{pid}/task")
+        except OSError:
+            continue
+        for tid in tids:
+            try:
+                with open(f"/proc/{pid}/task/{tid}/status", "rb") as f:
+                    data = f.read(8192)
+            except OSError:
+                continue
+            state = uids = None
+            for line in data.split(b"\n"):
+                if line.startswith(b"State:"):
+                    state = line.split()[1:2]
+                elif line.startswith(b"Uid:"):
+                    uids = line.split()[1:4]
+            if not state or state[0] in (b"Z", b"X"):
+                continue
+            if uids and want in uids:
+                found.append((int(pid), int(tid)))
+    return found
+
+
+def kill_user(uid, gid=None):
+    """End every process and remove every System V object of one unprivileged user, and check that no
+    process of it is left; raise EvaluationFault when one survives KILL_WAIT_S of repeated removal. Called
+    only when nothing of that user should run: after the build, after each session for that session's own
+    user, at the end of every round, and before the outputs are written."""
+    if uid == os.getuid():
+        return
+    end = time.monotonic() + KILL_WAIT_S
+    proc_readable = os.path.isdir("/proc/self")
+    while not proc_readable or live_tasks(uid):
+        if is_root() and gid is not None:
+            try:
+                subprocess.run(
+                    [sys.executable, "-I", "-S", "-c", KILL_ALL_SOURCE],
+                    user=uid,
+                    group=gid,
+                    extra_groups=[],
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    timeout=10,
+                    check=False,
+                )
+            except (OSError, subprocess.SubprocessError):
+                pass
+        subprocess.run(
+            [PKILL, "-KILL", "-U", str(uid)], capture_output=True, check=False
+        )
+        for pid, tid in live_tasks(uid):
+            for target in {pid, tid}:
+                try:
+                    os.kill(target, signal.SIGKILL)
+                except OSError:
+                    pass
+        left = live_tasks(uid)
+        if not left:
+            break
+        if time.monotonic() > end:
+            raise EvaluationFault(
+                f"{len(left)} task(s) of uid {uid} could not be ended"
+            )
+        time.sleep(0.05)
+    # /proc/sysvipc rows: key, id, perms, ...; the owner's uid is field 7 for shm and msg, 4 for sem.
+    for kind, flag, uid_field in (("shm", "-m", 7), ("msg", "-q", 7), ("sem", "-s", 4)):
+        try:
+            with open("/proc/sysvipc/" + kind) as f:
+                rows = f.read().splitlines()[1:]
+        except OSError:
+            continue
+        for row in rows:
+            col = row.split()
+            if len(col) > uid_field and col[uid_field] == str(uid):
+                subprocess.run([IPCRM, flag, col[1]], capture_output=True, check=False)
+
+
+# ----------------------------------------------------------------------------------- hand-off and build
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def read_manifest():
+    """The hook's manifest; without it nothing tells a complete copy from a damaged one."""
+    if not os.path.isfile(MANIFEST):
+        raise EvaluationFault("no hand-off manifest")
+    try:
+        with open(MANIFEST) as f:
+            man = json.load(f)
+        files = man["files"]
+        record = man["record"]
+        if not isinstance(files, dict) or not isinstance(record, dict):
+            raise TypeError("files and record must be objects")
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise EvaluationFault(f"unreadable hand-off manifest: {e}") from None
+    return man
+
+
+def check_arrival(files):
+    """Every file the manifest lists must have arrived with its size and digest, through no link."""
+    top = os.path.realpath(ENGINE_SRC)
+    for rel, entry in files.items():
+        size, digest = entry[0], entry[1]
+        p = os.path.join(ENGINE_SRC, rel)
+        st = os.lstat(p) if os.path.lexists(p) else None
+        if (
+            st is None
+            or not stat.S_ISREG(st.st_mode)
+            or os.path.realpath(p) != os.path.join(top, rel)
+            or st.st_size != size
+            or sha256_file(p) != digest
+        ):
+            raise EvaluationFault("the engine tree arrived incomplete: " + rel)
+
+
+def stage(dst, files, dirs, uid, gid):
+    """Copy the listed files (regular files only) with the execute bits the manifest records. A native
+    executable or archive is refused; bin/ssm is left out, so the build must make it."""
+    os.makedirs(dst)
+    for rel in dirs:
+        os.makedirs(os.path.join(dst, rel), exist_ok=True)
+    for rel, entry in sorted(files.items()):
+        src = os.path.join(ENGINE_SRC, rel)
+        with open(src, "rb") as f:
+            head = f.read(8)
+        if any(head.startswith(m) for m in NATIVE_MAGIC):
+            raise Refused("prebuilt native executable or archive: " + rel[:200])
+        if rel == "bin/ssm":
+            continue
+        out = os.path.join(dst, rel)
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        shutil.copyfile(src, out, follow_symlinks=False)
+        executable = entry[2] if len(entry) > 2 else 0
+        os.chmod(out, 0o755 if executable else 0o644)
+    if is_root():
+        for root, ds, fs in os.walk(dst):
+            os.chown(root, uid, gid)
+            for x in fs:
+                os.chown(os.path.join(root, x), uid, gid)
+    return len(files)
+
+
+def resolve_launcher(tree):
+    """A bin/ssm the build made as a link to a regular file inside the tree becomes a copy of that file;
+    any other bin/ssm link is left for lock_tree to remove. Returns what was found."""
+    exe = os.path.join(tree, "bin", "ssm")
+    if not os.path.islink(exe):
+        return "file" if os.path.lexists(exe) else "none"
+    target = os.path.realpath(exe)
+    top = os.path.realpath(tree)
+    inside = target.startswith(top + os.sep)
+    if inside and os.path.isfile(target) and not os.path.islink(target):
+        mode = stat.S_IMODE(os.stat(target).st_mode)
+        tmp = exe + ".resolved"
+        shutil.copyfile(target, tmp, follow_symlinks=False)
+        os.chmod(tmp, mode)
+        os.replace(tmp, exe)
+        return "link resolved"
+    return "link out of the tree"
+
+
+def lock_tree(path):
+    """Make the built tree root-owned and read-only: regular files and folders stay, every link (to a file
+    or a folder) and special file is removed."""
+    root_owned = is_root()
+    removed = 0
+    for root, dirs, files in os.walk(path):
+        if root_owned:
+            os.chown(root, 0, 0)
+        os.chmod(root, 0o755)
+        for x in list(dirs):
+            p = os.path.join(root, x)
+            if os.path.islink(p):
+                os.unlink(p)
+                dirs.remove(x)
+                removed += 1
+        for x in files:
+            p = os.path.join(root, x)
+            st = os.lstat(p)
+            if not stat.S_ISREG(st.st_mode):
+                os.unlink(p)
+                removed += 1
+                continue
+            if root_owned:
+                os.chown(p, 0, 0)
+            os.chmod(p, 0o755 if st.st_mode & 0o111 else 0o644)
+    return removed
+
+
+def tree_bytes(path):
+    total = 0
+    for root, dirs, files in os.walk(path):
+        for x in files:
+            try:
+                total += os.lstat(os.path.join(root, x)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def user_env(home):
+    return {
+        "PATH": "/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin",
+        "HOME": home,
+        "TMPDIR": home,
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "CARGO_HOME": os.path.join(home, ".cargo"),
+        "CARGO_NET_OFFLINE": "true",
+        "RUSTUP_HOME": "/usr/local/rustup",
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
+
+
+def user_entry(name):
+    return pwd.getpwnam(name)
+
+
+def as_user(pw):
+    """Popen arguments that run a child as an unprivileged user (only root can switch)."""
+    if not is_root():
+        return {}
+    return {"user": pw.pw_uid, "group": pw.pw_gid, "extra_groups": []}
+
+
+def limited(cmd, address_space=None):
+    """`cmd` under util-linux's prlimit, so that nothing but exec runs between fork and exec in this
+    threaded program."""
+    if not os.path.exists(PRLIMIT):
+        return cmd
+    lim = [f"--nproc={NPROC}", f"--fsize={FSIZE}", "--core=0"]
+    if address_space:
+        lim.insert(0, f"--as={address_space}")
+    return [PRLIMIT, *lim, "--", *cmd]
+
+
+class Ring:
+    """Reads a pipe to its end, keeping its first LOG_HEAD and last LOG_TAIL bytes."""
+
+    def __init__(self, f):
+        self.f = f
+        self.head = bytearray()
+        self.tail = bytearray()
+        self.total = 0
+        self.t = threading.Thread(target=self.run, daemon=True)
+        self.t.start()
+
+    def run(self):
+        fd = self.f.fileno()
+        while True:
+            try:
+                chunk = os.read(fd, 1 << 16)
+            except OSError:
+                break
+            if not chunk:
+                break
+            self.total += len(chunk)
+            room = LOG_HEAD - len(self.head)
+            if room > 0:
+                self.head += chunk[:room]
+                chunk = chunk[room:]
+            if chunk:
+                self.tail += chunk
+                if len(self.tail) > 2 * LOG_TAIL:
+                    del self.tail[: len(self.tail) - LOG_TAIL]
+
+    def text(self):
+        tail = bytes(self.tail[-LOG_TAIL:])
+        cut = self.total - len(self.head) - len(tail)
+        if cut > 0:
+            return bytes(self.head) + b"\n... %d bytes left out ...\n" % cut + tail
+        return bytes(self.head) + tail
+
+
+def build(tree, pw, log_path):
+    home = os.path.join(WORK, "build-home")
+    os.makedirs(home)
+    if is_root():
+        os.chown(home, pw.pw_uid, pw.pw_gid)
+    os.chmod(home, 0o700)
+    script = os.path.join(tree, "build.sh")
+    if not os.path.isfile(script) or os.path.islink(script):
+        return "no build.sh"
+    t0 = time.monotonic()
+    ring = None
+    rc = None
+    try:
+        p = subprocess.Popen(
+            limited(["/bin/bash", "./build.sh"]),
+            cwd=tree,
+            env=user_env(home),
+            **as_user(pw),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        ring = Ring(p.stdout)
+        try:
+            rc = p.wait(timeout=BUILD_S)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            p.wait()
+            rc = "timeout"
+    finally:
+        kill_user(pw.pw_uid, pw.pw_gid)
+        reap_orphans()
+        if ring is not None:
+            ring.t.join(timeout=30)
+            with open(log_path, "wb") as f:
+                f.write(ring.text())
+            ring.f.close()
+    shutil.rmtree(home, ignore_errors=True)
+    if rc != 0:
+        return f"build.sh ended with {rc}"
+    return ("ok", time.monotonic() - t0)
+
+
+# ----------------------------------------------------------------------------------- cores and speed
+def allowed_cpus():
+    cpus = (
+        sorted(os.sched_getaffinity(0))
+        if hasattr(os, "sched_getaffinity")
+        else list(range(os.cpu_count() or 1))
+    )
+    quota = None
+    for path, scale in (
+        ("/sys/fs/cgroup/cpu.max", None),
+        ("/sys/fs/cgroup/cpu/cpu.cfs_quota_us", 1),
+    ):
+        try:
+            with open(path) as f:
+                words = f.read().split()
+            if scale is None:
+                if words[0] != "max":
+                    quota = -(-int(words[0]) // int(words[1]))
+            else:
+                q = int(words[0])
+                with open("/sys/fs/cgroup/cpu/cpu.cfs_period_us") as f:
+                    period = int(f.read().split()[0])
+                if q > 0:
+                    quota = -(-q // period)
+            break
+        except (OSError, ValueError, IndexError):
+            continue
+    return cpus, (min(len(cpus), quota) if quota else len(cpus))
+
+
+def serving_cores(cpus, usable):
+    """Half the usable cores, one per physical core where the topology is readable."""
+    n = max(1, min(MAX_WORKERS, usable // 2))
+    if len(cpus) <= 1:
+        return [None]
+    seen, first, rest = set(), [], []
+    for c in cpus:
+        try:
+            with open(
+                f"/sys/devices/system/cpu/cpu{c}/topology/thread_siblings_list"
+            ) as f:
+                key = f.read().strip()
+        except OSError:
+            key = None
+        if key is None:
+            (first if c % 2 == 0 else rest).append(c)
+        elif key in seen:
+            rest.append(c)
+        else:
+            seen.add(key)
+            first.append(c)
+    return (first + rest)[:n]
+
+
+def calibrate(cores):
+    """The calibration loop on every serving core at once; the slowest core sets c."""
+    procs = []
+    for cpu in cores:
+        cmd = [sys.executable, "-I", "-c", CAL_SOURCE]
+        if cpu is not None and os.path.exists(TASKSET):
+            cmd = [TASKSET, "-c", str(cpu), *cmd]
+        procs.append(subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True))
+    bests = []
+    try:
+        for p in procs:
+            out, _ = p.communicate(timeout=600)
+            if p.returncode != 0:
+                raise EvaluationFault("the calibration loop failed")
+            bests.append(float(out.strip()))
+    except subprocess.TimeoutExpired:
+        raise EvaluationFault("the calibration loop did not finish") from None
+    finally:
+        for p in procs:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+    worst = max(bests)
+    return max(CAL_CLAMP[0], min(CAL_CLAMP[1], worst / CAL_REF_S)), bests
+
+
+# ----------------------------------------------------------------------------------- sessions
+def launch(cmd, **kw):
+    """Popen, retried on a shortage of the machine's (not the engine's) resources."""
+    for attempt in range(LAUNCH_TRIES):
+        try:
+            return subprocess.Popen(cmd, **kw)
+        except OSError as e:
+            if e.errno not in (errno.EAGAIN, errno.ENOMEM, errno.EMFILE, errno.ENFILE):
+                raise
+            last = e
+            time.sleep(0.5 * 2**attempt)
+    raise EvaluationFault(f"an engine process could not be started: {last.strerror}")
+
+
+class Proc:
+    def __init__(self, exe, cwd, pw, cpu):
+        self.deadline = 0.0
+        self.buf = b""
+        self.why = ""
+        self.status = None
+        self.rusage = None
+        self.own_death = False
+        cmd = limited([exe, "serve"], ADDRESS_SPACE)
+        if cpu is not None and os.path.exists(TASKSET):
+            cmd = [TASKSET, "-c", str(cpu), *cmd]
+        self.p = launch(
+            cmd,
+            cwd=cwd,
+            env=user_env(cwd),
+            **as_user(pw),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        self.fd = self.p.stdout.fileno()
+        self.sel = selectors.DefaultSelector()
+        self.sel.register(self.p.stdout, selectors.EVENT_READ)
+
+    def read_line(self, limit):
+        """The next answer line, as (its first `limit` bytes, whether it was longer); the rest of a long line
+        is read and dropped. None on the deadline or the end of the output."""
+        kept = None
+        while True:
+            i = self.buf.find(b"\n")
+            if i >= 0:
+                line, self.buf = self.buf[:i], self.buf[i + 1 :]
+                if kept is None:
+                    return line[:limit], len(line) > limit
+                return kept, True
+            if kept is None and len(self.buf) > limit:
+                kept = self.buf[:limit]
+            if kept is not None:
+                self.buf = b""
+            left = self.deadline - time.monotonic()
+            if left <= 0:
+                self.why = "no answer in time"
+                return None
+            if not self.sel.select(timeout=left):
+                self.why = "no answer in time"
+                return None
+            try:
+                chunk = os.read(self.fd, 1 << 20)
+            except OSError:
+                chunk = b""
+            if not chunk:
+                self.why = "the engine ended"
+                return None
+            self.buf += chunk
+
+    def send(self, line):
+        """Send one request line; False when an answer came before it (or the engine stopped reading)."""
+        if self.buf:
+            self.why = "an answer came before its request"
+            return False
+        try:
+            self.p.stdin.write(line.encode() + b"\n")
+            self.p.stdin.flush()
+        except (BrokenPipeError, OSError):
+            self.why = "the engine stopped reading"
+            return False
+        return True
+
+    def request(self, line, limit=256):
+        """Send one request; return ((first bytes, longer), seconds), or (None, seconds) with self.why."""
+        t0 = time.perf_counter()
+        if not self.send(line):
+            return None, 0.0
+        r = self.read_line(limit)
+        return r, time.perf_counter() - t0
+
+    def word(self, line):
+        """The first word of the answer to `line` (decoded with replacement), or None."""
+        r, dt = self.request(line)
+        if r is None:
+            return None, dt
+        return r[0].split(b" ", 1)[0].rstrip(b"\r").decode("ascii", "replace"), dt
+
+    def exact(self, line):
+        """The whole answer to `line` (ASCII), or None."""
+        r, dt = self.request(line)
+        if r is None or r[1]:
+            return None, dt
+        return r[0].rstrip(b"\r").decode("ascii", "replace"), dt
+
+    def quit(self, wait_s):
+        """Send quit: the engine must answer nothing and exit with status 0 within wait_s."""
+        if not self.send("quit"):
+            return self.why
+        try:
+            self.p.stdin.close()
+        except OSError:
+            pass
+        end = time.monotonic() + wait_s
+        while time.monotonic() < end:
+            if self.reap(block=False):
+                break
+            if self.sel.select(timeout=0.02):
+                try:
+                    chunk = os.read(self.fd, 1 << 16)
+                except OSError:
+                    chunk = b""
+                if chunk:
+                    return "quit was answered"
+        if self.status is None:
+            return "the engine did not exit after quit"
+        if not os.WIFEXITED(self.status) or os.WEXITSTATUS(self.status) != 0:
+            return f"quit ended with status {describe_status(self.status)}"
+        return None
+
+    def reap(self, block):
+        if self.status is not None:
+            return True
+        end = time.monotonic() + (5.0 if block else 0.0)
+        while True:
+            try:
+                pid, status, ru = os.wait4(self.p.pid, os.WNOHANG)
+            except ChildProcessError:
+                self.status, self.rusage = 0, None
+                return True
+            if pid:
+                self.status, self.rusage = status, ru
+                self.p.returncode = os.waitstatus_to_exitcode(status)
+                return True
+            if time.monotonic() >= end:
+                return False
+            time.sleep(0.01)
+
+    def close(self):
+        """End the engine. A process that had already ended before this was its own (or the machine's)
+        doing, not this program's."""
+        if self.reap(block=False):
+            self.own_death = True
+        else:
+            try:
+                os.killpg(self.p.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            self.reap(block=True)
+        for f in (self.p.stdin, self.p.stdout):
+            try:
+                f.close()
+            except OSError:
+                pass
+        self.sel.close()
+
+    def died_by(self):
+        """The signal that ended the engine on its own, or None."""
+        if self.own_death and self.status is not None and os.WIFSIGNALED(self.status):
+            return os.WTERMSIG(self.status)
+        return None
+
+
+def describe_status(status):
+    if status is None:
+        return "unknown"
+    if os.WIFSIGNALED(status):
+        return f"signal {os.WTERMSIG(status)}"
+    return f"exit {os.WEXITSTATUS(status)}"
+
+
+class Job:
+    def __init__(self, pair, unit, role):
+        self.pair, self.unit, self.role = pair, unit, role
+
+    @property
+    def schema(self):
+        return self.pair["control"] if self.role == "control" else self.pair["schema"]
+
+    @property
+    def expect(self):
+        return "ok" if self.role in ("unit", "control") else self.pair["compile"]
+
+    @property
+    def base(self):
+        return self.pair.get("sid", self.pair["schema"].split(".")[0])
+
+    @property
+    def label(self):
+        return "{} {}".format(
+            self.pair["id"],
+            self.unit["kind"] if self.unit is not None else self.role,
+        )
+
+
+def new_result(n, n_ops):
+    return {
+        "k": 0,
+        "n": n,
+        "ops_done": 0,
+        "n_ops": n_ops,
+        "compile_s": None,
+        "masks": [],
+        "note": "",
+        "wrong": False,
+        "status": None,
+        "maxrss_kb": None,
+        "signal": None,
+    }
+
+
+def run_session(job, exe, pw, cpu, vocab_path, nbytes, size, factor):
+    """One session in a fresh engine process. `pw` is this serving core's own user: no other session runs
+    as it while this one does."""
+    unit = job.unit
+    ops = unit["ops"] if unit is not None else []
+    res = new_result(1 + sum(1 for op in ops if op[0] == "m"), len(ops))
+    d = os.path.join(WORK, "run", secrets.token_hex(16))
+    os.mkdir(d, 0o700)
+    files = {"schema.json": job.schema}
+    life = unit.get("life") if unit is not None else None
+    if life:
+        files["other.json"] = life["schema"]
+    for name, src in files.items():
+        shutil.copyfile(os.path.join(TRUTH, "schemas", src), os.path.join(d, name))
+    if is_root():
+        os.chown(d, pw.pw_uid, pw.pw_gid)
+        for name in files:
+            os.chown(os.path.join(d, name), pw.pw_uid, pw.pw_gid)
+    mode = job.pair["mode"]
+    schema_path = os.path.join(d, "schema.json")
+    proc = None
+
+    def fail(note, wrong=True):
+        res["note"] = note if not proc or wrong else f"{note} ({proc.why})"
+        res["wrong"] = wrong
+        return res
+
+    try:
+        t_phase = time.monotonic()
+        session_left = SESSION_S * factor
+        try:
+            proc = Proc(exe, d, pw, cpu)
+        except OSError as e:
+            return fail(f"could not start: {e.strerror}")
+        proc.deadline = t_phase + session_left
+        ans, _ = proc.exact("vocab " + vocab_path)
+        if ans is None:
+            return fail("no vocab answer", wrong=False)
+        if ans != f"ok {size}":
+            return fail(f"vocab answered {ans[:40]!r}")
+        word, ctime = proc.word(f"compile {mode} {schema_path}")
+        if word is None:
+            return fail("no compile answer", wrong=False)
+        if word != job.expect:
+            res["compile_s"] = ctime
+            return fail(f"compile {word[:12]}, want {job.expect}")
+        res["k"] = 1
+        res["compile_s"] = ctime
+        if job.role != "unit":
+            return res
+        # The checks between the first compile and the response run on their own clock.
+        session_left -= time.monotonic() - t_phase
+        proc.deadline = time.monotonic() + LIFECYCLE_S * factor
+        steps = [("free", "ok")]
+        if life:
+            steps += [
+                ("compile {} {}".format(mode, os.path.join(d, "other.json")), "ok"),
+                ("mask", life["mask"]),
+                ("free", "ok"),
+            ]
+        steps += [(f"compile {mode} {schema_path}", "ok"), ("reset", "ok")]
+        mlen = 5 + 2 * nbytes
+        for req, want in steps:
+            if req == "mask":
+                r, _ = proc.request("mask", mlen + 16)
+                if r is None:
+                    return fail("no mask for the other schema", wrong=False)
+                if (
+                    r[1]
+                    or hashlib.sha256(parse_mask(r[0], mlen) or b"").hexdigest()
+                    != want[0]
+                ):
+                    return fail("the other schema's first mask differs")
+                ans, _ = proc.exact("accepting")
+                if ans is None:
+                    return fail("no accepting answer", wrong=False)
+                if ans != ("yes" if want[2] else "no"):
+                    return fail(f"the other schema's accepting answer {ans[:8]!r}")
+                continue
+            word, _ = proc.word(req)
+            if word is None:
+                return fail(f"no answer to {req.split()[0]}", wrong=False)
+            if word != want:
+                return fail(f"{req.split()[0]} answered {word[:16]!r}")
+        t_phase = time.monotonic()
+        proc.deadline = t_phase + max(0.0, session_left)
+        for op in ops:
+            kind = op[0]
+            if kind == "m":
+                r, dt = proc.request("mask", mlen + 16)
+                if r is None:
+                    return fail("no mask answer", wrong=False)
+                raw = parse_mask(r[0], mlen) if not r[1] else None
+                if raw is None:
+                    return fail("mask answer malformed")
+                if hashlib.sha256(raw).hexdigest() != op[1]:
+                    pc = int.from_bytes(raw, "little").bit_count()
+                    side = "over" if pc > op[2] else "under"
+                    return fail(
+                        f"mask differs: {pc} allowed, {op[2]} expected ({side})"
+                    )
+                res["masks"].append(dt)
+                ans, _ = proc.exact("accepting")
+                if ans is None:
+                    return fail("no accepting answer", wrong=False)
+                if ans != ("yes" if op[3] else "no"):
+                    return fail(f"accepting answered {ans[:8]!r}")
+                res["k"] += 1
+            elif kind == "q":
+                why = proc.quit(QUIT_S * factor)
+                if why is not None:
+                    return fail(why)
+            else:
+                req, want = request_of(op)
+                word, _ = proc.word(req)
+                if word is None:
+                    return fail(f"no answer to {req.split()[0]}", wrong=False)
+                if word != want:
+                    return fail(f"{req.split()[0]} answered {word[:16]!r}, want {want}")
+            res["ops_done"] += 1
+        return res
+    finally:
+        if proc is not None:
+            proc.close()
+            res["status"] = describe_status(proc.status)
+            if proc.rusage is not None:
+                res["maxrss_kb"] = proc.rusage.ru_maxrss
+            res["signal"] = proc.died_by()
+        kill_user(pw.pw_uid, pw.pw_gid)
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def request_of(op):
+    """The request line of a session step other than a mask or quit, and the first word it must get."""
+    kind = op[0]
+    if kind in ("a", "x"):
+        return f"advance {op[1]}", "ok" if kind == "a" else "no"
+    if kind in ("r", "rn"):
+        return f"rollback {op[1]}", "ok" if kind == "r" else "no"
+    if kind == "z":
+        return "reset", "ok"
+    if kind == "F":
+        return "free", "ok"
+    if kind == "E":
+        return op[1], "error"
+    raise EvaluationFault(f"unknown session step {kind!r}")
+
+
+def parse_mask(line, mlen):
+    if len(line) != mlen or not line.startswith(b"mask "):
+        return None
+    try:
+        return bytes.fromhex(line[5:].decode("ascii"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+
+
+def rerun_wanted(res):
+    """An engine ended by a kill signal this program did not send, before any wrong answer."""
+    return (
+        not res["wrong"]
+        and res["signal"] in RERUN_SIGNALS
+        and not (res["k"] == res["n"] and res["ops_done"] == res["n_ops"])
+    )
+
+
+def make_rounds(jobs, width):
+    """Rounds of at most `width` jobs, in order, with no two jobs of one schema in a round."""
+    pending = list(jobs)
+    rounds = []
+    while pending:
+        rnd, bases, rest = [], set(), []
+        for j in pending:
+            if len(rnd) < width and j.base not in bases:
+                rnd.append(j)
+                bases.add(j.base)
+            else:
+                rest.append(j)
+        rounds.append(rnd)
+        pending = rest
+    return rounds
+
+
+def credit(res, k0):
+    """A unit session's credit (step 4 of the module docstring)."""
+    k, n = res["k"], res["n"]
+    k0 = max(1, k0)
+    if n <= k0:
+        return 0.0
+    prefix = max(0.0, min(1.0, (k - k0) / (n - k0)))
+    whole = k >= n and res["ops_done"] == res["n_ops"]
+    return 0.5 * prefix + 0.5 * (1.0 if whole else 0.0)
+
+
+def p95(xs):
+    if not xs:
+        return 0.0
+    s = sorted(xs)
+    return s[min(len(s) - 1, int(0.95 * (len(s) - 1) + 0.999999))]
+
+
+# ----------------------------------------------------------------------------------- main
+def load_truth():
+    pairs_path = os.path.join(TRUTH, "pairs.jsonl")
+    if not os.path.isfile(pairs_path):
+        raise EvaluationFault("missing " + pairs_path)
+    pairs = []
+    with open(pairs_path) as f:
+        for line in f:
+            pairs.append(json.loads(line))
+    names = set()
+    for p in pairs:
+        names.add(p["schema"])
+        if p.get("control"):
+            names.add(p["control"])
+        for u in p["units"]:
+            if u.get("life"):
+                names.add(u["life"]["schema"])
+    for n in names:
+        if not os.path.isfile(os.path.join(TRUTH, "schemas", n)):
+            raise EvaluationFault("missing recorded schema " + n)
+    return pairs, sha256_file(pairs_path)
+
+
+def prepare_vocabs(pairs):
+    vdir = os.path.join(WORK, "vocab")
+    os.makedirs(vdir)
+    os.chmod(vdir, 0o755)
+    paths, sizes, digests = {}, {}, {}
+    for name in sorted({p["vocab"] for p in pairs}):
+        base = PUBLIC_VOCAB if name in PUBLIC_NAMES else TRUTH
+        src = os.path.join(base, name + ".vocab")
+        if not os.path.isfile(src):
+            raise EvaluationFault("missing vocabulary " + name)
+        paths[name] = os.path.join(vdir, name + ".vocab")
+        shutil.copyfile(src, paths[name])
+        os.chmod(paths[name], 0o644)
+        digests[name] = sha256_file(paths[name])
+        with open(paths[name], encoding="ascii") as f:
+            f.readline()
+            f.readline()
+            sizes[name] = int(f.readline().split()[1])
+    return paths, sizes, digests
+
+
+def grade(t_start, metrics, outputs):
+    """Everything up to the reward; returns the reward. Raises EvaluationFault for a fault of the
+    scoring; anything the submission does wrong is scored."""
+    pairs, metrics["recording_sha256"] = load_truth()
+    build_pw = user_entry(BUILD_USER)
+    if os.path.isdir(WORK):
+        shutil.rmtree(WORK)
+    os.makedirs(WORK)
+    os.chmod(WORK, 0o755)
+    private_logs = os.path.join(WORK, "logs")
+    os.makedirs(private_logs)
+    os.chmod(private_logs, 0o700)
+    if is_root():
+        for d in ("/tmp", "/var/tmp", "/dev/shm", "/run/lock", "/dev/mqueue"):
+            if os.path.isdir(d):
+                try:
+                    os.chmod(d, 0o755)
+                except OSError as e:
+                    metrics.setdefault("close_failures", []).append(
+                        f"{d}: {e.strerror}"
+                    )
+    metrics["artifacts_folder"] = close_path(ARTIFACTS, 0o700, empty=True)
+
+    man = read_manifest()
+    record = man["record"]
+    metrics["handoff"] = {
+        "state": record.get("state"),
+        "removed": record.get("removed", 0),
+        "removed_paths": record.get("removed_paths", [])[:20],
+    }
+    if record.get("state") != "handed over":
+        metrics["build"] = "not handed over: {}".format(record.get("state"))
+        return 0.0
+    files = man["files"]
+    if not os.path.isdir(ENGINE_SRC) or os.path.islink(ENGINE_SRC):
+        if files:
+            raise EvaluationFault("the engine tree did not arrive")
+        metrics["build"] = "no /app/engine folder"
+        return 0.0
+    check_arrival(files)
+    metrics["source_folder"] = close_path(ENGINE_SRC, 0o700)
+    metrics["handoff_folder"] = close_path(HANDOFF_OUT, 0o700)
+    metrics["manifest_files"] = len(files)
+    tree = os.path.join(WORK, "engine")
+    log_path = os.path.join(private_logs, "build.log")
+    try:
+        metrics["staged_files"] = stage(
+            tree, files, man.get("dirs", []), build_pw.pw_uid, build_pw.pw_gid
+        )
+        b = build(tree, build_pw, log_path)
+        if not isinstance(b, tuple):
+            metrics["build"] = b
+            return 0.0
+        metrics["build_s"] = round(b[1], 1)
+        size = tree_bytes(tree)
+        metrics["built_tree_bytes"] = size
+        if size > TREE_MAX_BYTES:
+            raise Refused("the built tree holds more than 4 GiB")
+        metrics["launcher"] = resolve_launcher(tree)
+        metrics["links_removed_after_build"] = lock_tree(tree)
+        exe = os.path.join(tree, "bin", "ssm")
+        if not os.path.isfile(exe) or os.path.islink(exe):
+            raise Refused("no regular bin/ssm after the build")
+        os.chmod(exe, 0o755)
+    except Refused as e:
+        metrics["build"] = str(e)
+        return 0.0
+    except OSError as e:  # the tree the submission's build left could not be prepared
+        metrics["build"] = f"the built tree could not be prepared: {e.strerror or e}"
+        return 0.0
+    finally:
+        if os.path.isfile(log_path):
+            metrics["_build_log"] = log_path
+    metrics["build"] = "ok"
+    if shutil.disk_usage(WORK).free < (1 << 30):
+        raise EvaluationFault("less than 1 GiB free for the sessions")
+
+    cpus, usable = allowed_cpus()
+    cores = serving_cores(cpus, usable)
+    workers = len(cores)
+    session_pws = [user_entry(SESSION_USER.format(w + 1)) for w in range(workers)]
+    for pw in session_pws:
+        kill_user(pw.pw_uid, pw.pw_gid)
+    factor, cal = calibrate(cores)
+    metrics["speed_factor"] = round(factor, 3)
+    metrics["calibration_s"] = [round(x, 4) for x in cal]
+    metrics["serving_cores"] = cores
+    metrics["usable_cpus"] = usable
+
+    vocab_paths, sizes, metrics["vocab_sha256"] = prepare_vocabs(pairs)
+    os.makedirs(os.path.join(WORK, "run"))
+    os.chmod(os.path.join(WORK, "run"), 0o711)
+
+    jobs = []
+    for pair in pairs:
+        if pair["compile"] == "ok":
+            jobs.extend(Job(pair, u, "unit") for u in pair["units"])
+        else:
+            jobs.append(Job(pair, None, "refusal"))
+            jobs.append(Job(pair, None, "control"))
+    by_fam = {}
+    for j in jobs:
+        by_fam.setdefault(j.pair["family"], []).append(j)
+    order = []
+    while any(by_fam.values()):
+        for fam in sorted(by_fam):
+            if by_fam[fam]:
+                order.append(by_fam[fam].pop(0))
+    rounds = make_rounds(order, workers)
+    elapsed = time.monotonic() - t_start
+    budget = min(GRADE_BUDGET_MAX_S, elapsed + len(rounds) * ROUND_S * factor + 300.0)
+    metrics["grading_budget_s"] = round(budget, 1)
+    metrics["rounds"] = len(rounds)
+    budget_end = t_start + budget
+    results = {}
+    faults = []
+    reruns = [0]
+    lock = threading.Lock()
+
+    def run_one(job, w):
+        cpu, pw = cores[w], session_pws[w]
+        vn = job.pair["vocab"]
+        try:
+            t_s = time.monotonic()
+            args = (
+                exe,
+                pw,
+                cpu,
+                vocab_paths[vn],
+                (sizes[vn] + 7) // 8,
+                sizes[vn],
+                factor,
+            )
+            res = run_session(job, *args)
+            if rerun_wanted(res):
+                with lock:
+                    again = reruns[0] < MAX_RERUNS
+                    reruns[0] += again
+                if again:
+                    first = res["note"]
+                    res = run_session(job, *args)
+                    res["rerun_after"] = first
+            res["wall_s"] = time.monotonic() - t_s
+            results[id(job)] = res
+        except Exception as e:  # noqa: BLE001 - any fault here is this program's, not the engine's
+            with lock:
+                faults.append(f"{job.label}: {e!r}")
+
+    not_reached = 0
+    for rnd in rounds:
+        if time.monotonic() > budget_end:
+            for job in rnd:
+                res = new_result(
+                    1
+                    + sum(1 for op in (job.unit or {}).get("ops", []) if op[0] == "m"),
+                    len((job.unit or {}).get("ops", [])),
+                )
+                res["note"] = "not reached"
+                res["wall_s"] = 0.0
+                results[id(job)] = res
+                not_reached += 1
+            continue
+        ts = [
+            threading.Thread(target=run_one, args=(job, w)) for w, job in enumerate(rnd)
+        ]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        for pw in session_pws:
+            kill_user(pw.pw_uid, pw.pw_gid)
+        reap_orphans()
+        if faults:
+            raise EvaluationFault("grading stopped: " + "; ".join(faults[:3]))
+    if any(id(j) not in results for j in order):
+        raise EvaluationFault("a session has no result")
+
+    fam_credit = {f: [] for f in WEIGHTS}
+    control_ok = {
+        j.pair["id"]: results[id(j)]["k"] == 1 for j in order if j.role == "control"
+    }
+    notes, failed = {}, []
+    over = under = full = 0
+    all_masks, walls, rss = [], [], []
+    speed = {f: [] for f in WEIGHTS}
+    worst_mask = worst_compile = 0.0
+    slow = []
+    for job in order:
+        res = results[id(job)]
+        pair = job.pair
+        walls.append(res["wall_s"])
+        if res["maxrss_kb"] is not None:
+            rss.append(res["maxrss_kb"])
+        if res["note"]:
+            key = res["note"].split(":")[0].split(" (")[0]
+            notes[key] = notes.get(key, 0) + 1
+            over += "(over)" in res["note"]
+            under += "(under)" in res["note"]
+            if len(failed) < 40:
+                failed.append(f"{job.label} k={res['k']}/{res['n']}: {res['note']}")
+        if job.role == "control":
+            continue
+        if job.role == "refusal":
+            c = 1.0 if res["k"] == 1 and control_ok.get(pair["id"]) else 0.0
+            fam_credit[pair["family"]].append(c)
+            continue
+        c = credit(res, job.unit.get("ship", 1))
+        fam_credit[pair["family"]].append(c)
+        all_masks.extend(res["masks"])
+        whole = res["k"] == res["n"] and res["ops_done"] == res["n_ops"]
+        full += whole
+        if whole and pair["vocab"].startswith("inhouse") and res["masks"]:
+            mm = statistics.median(res["masks"])
+            ct = res["compile_s"] or 0.0
+            cs = min(1.0, COMPILE_MS / 1000.0 * factor / ct) if ct > 0 else 1.0
+            ms = min(1.0, MASK_MS / 1000.0 * factor / mm) if mm > 0 else 1.0
+            speed[pair["family"]].append(0.5 * cs + 0.5 * ms)
+            worst_mask = max(worst_mask, mm / (MASK_MS / 1000.0 * factor))
+            worst_compile = max(worst_compile, ct / (COMPILE_MS / 1000.0 * factor))
+            if (cs < 1 or ms < 1) and len(slow) < 40:
+                slow.append(f"{job.label} compile {ct:.3f} s, median mask {mm:.3f} s")
+    p = {f: (sum(v) / len(v) if v else 0.0) for f, v in fam_credit.items()}
+    E = sum(WEIGHTS[f] * p[f] for f in WEIGHTS) / sum(WEIGHTS.values())
+    t = {f: sum(v) / len(v) for f, v in speed.items() if v}
+    T = sum(WEIGHTS[f] * t[f] for f in t) / sum(WEIGHTS[f] for f in t) if t else 0.0
+    reward = round(E * (0.4 + 0.6 * T), 6)
+    metrics.update(
+        {
+            "E": round(E, 6),
+            "T": round(T, 6),
+            "family_credit": {f: round(v, 4) for f, v in p.items()},
+            "family_speed": {f: round(v, 4) for f, v in t.items()},
+            "sessions": len(order),
+            "sessions_not_reached": not_reached,
+            "sessions_fully_exact": full,
+            "refusals_with_right_twin": sum(control_ok.values()),
+            "reruns": reruns[0],
+            "first_wrong": notes,
+            "first_wrong_sessions": failed,
+            "slow_sessions": slow,
+            "first_wrong_over": over,
+            "first_wrong_under": under,
+            "worst_mask_ratio": round(worst_mask, 4),
+            "worst_compile_ratio": round(worst_compile, 4),
+            "mask_seconds": {
+                "p50": round(statistics.median(all_masks), 5) if all_masks else None,
+                "p95": round(p95(all_masks), 5) if all_masks else None,
+            },
+            "session_seconds": {
+                "p50": round(statistics.median(walls), 2) if walls else None,
+                "max": round(max(walls), 2) if walls else None,
+            },
+            "engine_maxrss_kb": {
+                "p50": statistics.median(rss) if rss else None,
+                "max": max(rss) if rss else None,
+            },
+            "grading_s": round(time.monotonic() - t_start, 1),
+        }
+    )
+    return reward
+
+
+def settle(outputs, metrics):
+    """End every process of the build user and the session users, check that none is left, and remove
+    whatever stands under the output names, so only what this program writes next is there."""
+    users = [BUILD_USER] + [SESSION_USER.format(w + 1) for w in range(MAX_WORKERS)]
+    for name in users:
+        try:
+            pw = user_entry(name)
+        except KeyError:
+            continue
+        kill_user(pw.pw_uid, pw.pw_gid)
+    metrics["orphans_reaped"] = reap_orphans()
+    if not outputs.same():
+        raise EvaluationFault(
+            f"{outputs.path} is no longer the folder opened at the start"
+        )
+    outputs.remove(OUTPUTS)
+
+
+def main():
+    t_start = time.monotonic()
+    metrics = {"weights": WEIGHTS}
+    metrics["grader_protected_from_oom"] = protect_self()
+    metrics["adopts_orphans"] = become_subreaper()
+    if is_root():
+        try:
+            st = os.lstat(os.path.dirname(LOGS))
+            if not stat.S_ISLNK(st.st_mode):
+                os.lchown(os.path.dirname(LOGS), 0, 0)
+                os.chmod(os.path.dirname(LOGS), stat.S_IMODE(st.st_mode) & ~0o022)
+        except OSError:
+            pass
+    outputs = Outputs(LOGS)
+    outputs.remove(OUTPUTS)
+    metrics["output_folder_closed"] = outputs.closed
+    fault = None
+    reward = 0.0
+    try:
+        reward = grade(t_start, metrics, outputs)
+        settle(outputs, metrics)
+    except EvaluationFault as e:
+        fault = str(e)
+    except Exception:  # noqa: BLE001 - any failure here is the scoring's, never the submission's
+        fault = traceback.format_exc()[-4000:]
+    log_path = metrics.pop("_build_log", None)
+    if fault is not None:
+        try:
+            settle(outputs, metrics)
+        except Exception as e:  # noqa: BLE001 - reported with the fault
+            fault += f"\nwhile ending the submission's processes: {e!r}"
+        metrics["evaluation_fault"] = fault
+        metrics.pop("reward", None)
+        outputs.write("metrics.json", json.dumps(metrics, indent=1, sort_keys=True))
+        print(f"evaluation fault: {fault}", file=sys.stderr)
+        return 2
+    if log_path:
+        with open(log_path, "rb") as f:
+            outputs.write("build.log", f.read(LOG_HEAD + LOG_TAIL + 4096))
+    metrics["reward"] = reward
+    outputs.write("metrics.json", json.dumps(metrics, indent=1, sort_keys=True))
+    # Last: the reward exists only once everything else is done.
+    outputs.remove(("reward.json",))
+    outputs.write("reward.txt", f"{reward:.6f}\n")
+    print(
+        json.dumps(
+            {k: metrics[k] for k in ("reward", "E", "T", "build") if k in metrics}
+        )
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

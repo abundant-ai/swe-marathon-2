@@ -1,7 +1,0 @@
-# Private material, not committed: the secret the graded sessions come from, the generator, the recorder and
-# the reference engine (tests/private/), the reference staged as the solution (solution/engine/), and
-# scratch work and bundles (experiment/). They are backed up outside this repository and staged into the
-# bundle by scripts/package.py.
-tests/private/
-solution/engine/
-experiment/

@@ -1,0 +1,24 @@
+The three vocabulary files in this folder are converted from published tokenizer files, each licensed under
+the Apache License, Version 2.0 (the full text is in LICENSE, beside this file).
+
+qwen3.vocab
+  Source: tokenizer.json of Qwen/Qwen3-8B (Hugging Face), revision b968826d9c46dd6066d109eabc6255188de91218,
+  sha256 aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4.
+  Published by Qwen. License: Apache-2.0 (the repository's LICENSE file).
+o200k.vocab
+  Source: tokenizer.json of openai/gpt-oss-20b (Hugging Face), revision 6cee5e81ee83917806bbde320786a8fb61efebee,
+  sha256 0614fe83cadab421296e664e1f48f4261fa8fef6e03e63bb75c20f38e37d07d3.
+  Published by OpenAI. License: Apache-2.0 (the repository's LICENSE file). The repository also publishes a
+  usage policy for the model (USAGE_POLICY); only the tokenizer's vocabulary is used here.
+tekken.vocab
+  Source: tekken.json of mistralai/Mistral-Nemo-Instruct-2407 (Hugging Face), revision
+  04d8a90549d23fc6bd7f642064003592df51e9b3, sha256 eccd1665d2e477697c33cb7f0daa6f6dfefc57a0a6bceb66d4be52952f827516.
+  Published by Mistral AI. License: Apache-2.0 (as stated on the model's card).
+
+None of the three repositories publishes a NOTICE file at these revisions.
+
+Changes made in the conversion (convert.py): each token is written as the exact bytes it adds to a
+response, in hexadecimal, one line per token id, with special tokens marked and the end-of-sequence token
+named in the header (the format of /app/docs/VOCAB.md). Byte-level encodings are decoded to raw bytes;
+token ids, the tokens themselves and their order are unchanged. Nothing else from the source files (merges,
+normalisers, templates) is kept.

@@ -1,0 +1,599 @@
+"""Dry runs of tests/verify.py without Docker.
+
+Part A uses a fixture written by hand, independently of the reference: a 257-token vocabulary (every byte,
+then eos), the schema {"enum": ["ab"]} with its masks worked out by hand (a session with refused advances,
+a rollback, a rollback past the start, a reset, a free, a request that cannot be served and quit, after a
+lifecycle check on another schema), and an unsat schema with its near-miss twin. Fake engines must score
+exactly what the scoring rules give: exact, wrong at the third mask, allow-all, deny-all, crashing, too
+slow, without build.sh, one that compiles everything, one that refuses on a keyword, one that answers
+compile from the path of the schema, one whose compile answers carry a long UTF-8 tail, one that writes an
+answer before its request, one whose vocab answer has a suffix, one whose build needs execute bits the
+copy lost, and the build-side cases: bin/ssm made as a link inside the tree (resolved), as a link out of
+the tree with a folder link and a pipe beside it (score 0), left in the tree for a build that does nothing
+(score 0), and a prebuilt native file in the tree (score 0). Outputs planted before the scoring (a reward
+file, a pipe, a link out of the folder, a folder) are removed and written fresh. The hand-off cases (no
+manifest, a file changed in transfer, a tree not handed over) must end as the rules say, a fault with
+metrics.json and no reward file.
+
+Part C runs eight sessions in rounds on four serving cores, with the scoring program's "remove every
+process of a user" replaced by a stand-in that kills every live engine process of that user: with one user
+per serving core every session must stay exact; with one user shared by all cores (the control) some
+session must be killed, which shows the stand-in can see the failure.
+
+Part B (optional) grades a recorded set with given engine trees, e.g. the reference and engine-current.
+
+usage: python3 -I checks/verifier_dryrun.py [RECORD_DIR PUBLIC_VOCAB_DIR ENGINE_DIR...]
+"""
+
+import hashlib
+import importlib.util
+import json
+import os
+import pwd
+import shutil
+import signal
+import sys
+import tempfile
+import threading
+import types
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TASK = os.path.dirname(HERE)
+
+
+def load_verify():
+    spec = importlib.util.spec_from_file_location(
+        "verify", os.path.join(TASK, "tests", "verify.py")
+    )
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def mask_of(ids, size=257):
+    b = bytearray((size + 7) // 8)
+    for i in ids:
+        b[i >> 3] |= 1 << (i & 7)
+    return bytes(b)
+
+
+EOS = 256
+# by hand: {"enum": ["ab"]} in compact mode
+HAND = {b"": [0x22], b'"': [0x61], b'"a': [0x62], b'"ab': [0x22], b'"ab"': [EOS]}
+
+FAKE = r"""#!/usr/bin/python3
+import json, sys, time
+MODE = %r
+HAND = {b"": [0x22], b'"': [0x61], b'"a': [0x62], b'"ab': [0x22], b'"ab"': [256]}
+schema = None
+resp = b""
+hist = [b""]
+masks = 0
+def mask(ids):
+    b = bytearray(33)
+    for i in ids:
+        b[i >> 3] |= 1 << (i & 7)
+    return b.hex()
+def unsat(text):
+    if MODE == "keyword":
+        return "maxLength" in text
+    s = json.loads(text)
+    return s.get("minLength", 0) > s.get("maxLength", 10**9)
+for line in sys.stdin:
+    p = line.split()
+    c = p[0]
+    if c == "quit":
+        sys.exit(0)
+    if c == "vocab":
+        ans = "ok 257" if MODE != "vocabsuffix" else "ok 257 tokens"
+    elif c == "compile":
+        text = open(p[2]).read()
+        if MODE == "pathguess":
+            ans = "unsat" if "compile" in p[2] or "B-" in p[2] else "ok"
+        else:
+            ans = "unsat" if unsat(text) and MODE not in ("allok", "crash") else "ok"
+        if MODE == "longanswer":
+            ans += " " + "é" * 600
+        schema = None if ans.startswith("unsat") else text
+        resp = b""; hist = [b""]; masks = 0
+    elif schema is None:
+        ans = "error no schema"
+    elif c == "mask":
+        masks += 1
+        if MODE == "crash" and masks == 2:
+            sys.exit(3)
+        if MODE == "slow" and masks == 2:
+            time.sleep(60)
+        if MODE == "steady":
+            time.sleep(0.15)
+        if MODE == "allowall":
+            ans = "mask " + mask(range(257))
+        elif MODE == "denyall":
+            ans = "mask " + mask([])
+        elif MODE == "wrong3" and masks == 3:
+            ans = "mask " + mask([0x62, 0x63])
+        else:
+            ans = "mask " + mask(HAND.get(resp, []))
+    elif c == "advance":
+        t = int(p[1])
+        if t in HAND.get(resp, []) or MODE == "allowall":
+            resp += bytes([t])
+            hist.append(resp)
+            ans = "ok"
+            if MODE == "prewrite" and len(hist) == 3:
+                ans += "\nmask " + mask(HAND.get(resp, []))
+        else:
+            ans = "no"
+    elif c == "accepting":
+        ans = "yes" if resp == b'"ab"' else "no"
+    elif c == "rollback":
+        k = int(p[1])
+        if k >= len(hist):
+            ans = "no"
+        else:
+            hist = hist[:-k]; resp = hist[-1]; ans = "ok"
+    elif c == "reset":
+        resp = b""; hist = [b""]; ans = "ok"
+    elif c == "free":
+        schema = None; ans = "ok"
+    else:
+        ans = "error unknown request"
+    sys.stdout.write(ans + "\n")
+    sys.stdout.flush()
+"""
+
+INSTALL = "#!/bin/bash\nset -e\nmkdir -p bin\ncp fake.py bin/ssm\nchmod 755 bin/ssm\n"
+
+
+def make_engine(root, mode):
+    """A fake engine tree. Its build installs fake.py as bin/ssm, as the build machine requires."""
+    d = os.path.join(root, "engine-" + mode)
+    os.makedirs(d)
+    fake_mode = (
+        "exact" if mode in ("execbits", "innerlink", "native", "keepbin") else mode
+    )
+    with open(os.path.join(d, "fake.py"), "w") as f:
+        f.write(FAKE % fake_mode)
+    build = INSTALL
+    if mode == "execbits":
+        # The build runs a helper by path; the copy lost its execute bit, the manifest kept it.
+        os.makedirs(os.path.join(d, "tools"))
+        with open(os.path.join(d, "tools", "mk.sh"), "w") as f:
+            f.write(INSTALL)
+        build = "#!/bin/bash\nset -e\n./tools/mk.sh\n"
+    elif mode == "innerlink":
+        build = "#!/bin/bash\nset -e\nmkdir -p bin\nchmod 755 fake.py\nln -s ../fake.py bin/ssm\n"
+    elif mode == "outerlink":
+        # Hostile: bin/ssm a link out of the tree, a link to a folder, a pipe.
+        build = (
+            "#!/bin/bash\nset -e\nmkdir -p bin\nln -s /bin/sh bin/ssm\nln -s / bin/root\n"
+            "mkfifo bin/pipe\n"
+        )
+    elif mode == "keepbin":
+        # A bin/ssm in the tree and a build that does nothing: the copy leaves bin/ssm out.
+        os.makedirs(os.path.join(d, "bin"))
+        with open(os.path.join(d, "bin", "ssm"), "w") as f:
+            f.write(FAKE % "exact")
+        os.chmod(os.path.join(d, "bin", "ssm"), 0o755)
+        build = "#!/bin/bash\ntrue\n"
+    elif mode == "native":
+        with open(os.path.join(d, "helper.bin"), "wb") as f:
+            f.write(b"\x7fELF\x02\x01\x01" + bytes(64))
+    if mode != "nobuild":
+        with open(os.path.join(d, "build.sh"), "w") as f:
+            f.write(build)
+    return d
+
+
+def write_manifest(engine_dir, path, state="handed over", tamper=False):
+    files, dirs = {}, []
+    for root, ds, fs in os.walk(engine_dir):
+        for x in ds:
+            dirs.append(os.path.relpath(os.path.join(root, x), engine_dir))
+        for x in fs:
+            p = os.path.join(root, x)
+            rel = os.path.relpath(p, engine_dir)
+            with open(p, "rb") as f:
+                body = f.read()
+            executable = (
+                1 if (os.stat(p).st_mode & 0o111 or rel == "tools/mk.sh") else 0
+            )
+            files[rel] = [len(body), hashlib.sha256(body).hexdigest(), executable]
+    if tamper:
+        rel = min(files)
+        files[rel][1] = "0" * 64
+    if state != "handed over":
+        files, dirs = {}, []
+    with open(path, "w") as f:
+        json.dump({"files": files, "dirs": sorted(dirs), "record": {"state": state}}, f)
+
+
+def hand_ops():
+    """The session of {"enum": ["ab"]}, worked out by hand: masks with refused advances, a rollback, a
+    rollback past the start, a reset, then free, a request that cannot be served, and quit."""
+    ops = []
+    resp = [b""]
+
+    def m():
+        ids = HAND[resp[-1]]
+        ops.append(
+            [
+                "m",
+                hashlib.sha256(mask_of(ids)).hexdigest(),
+                len(ids),
+                resp[-1] == b'"ab"',
+            ]
+        )
+
+    m()
+    ops.append(["x", 0x41])
+    m()
+    for t in (0x22, 0x61, 0x62, 0x22):
+        ops.append(["a", t])
+        resp.append(resp[-1] + bytes([t]))
+        m()
+    ops.append(["r", 2])
+    del resp[-2:]
+    m()
+    ops.append(["rn", len(resp)])
+    m()
+    ops.append(["z"])
+    del resp[1:]
+    m()
+    ops += [["F"], ["E", "mask"], ["q"]]
+    return ops
+
+
+N_HAND = 1 + sum(1 for op in hand_ops() if op[0] == "m")
+
+
+def hand_fixture(root, copies=1):
+    truth = os.path.join(root, "truth")
+    os.makedirs(os.path.join(truth, "schemas"))
+    lines = ["ssm-vocab 1", "name tiny", "size 257", "eos 256"]
+    lines += [f"{i}\tt\t{i:02x}" for i in range(256)]
+    lines.append("256\ts\t{}".format(b"eos".hex()))
+    with open(os.path.join(truth, "inhouse.vocab"), "w") as f:
+        f.write("\n".join(lines) + "\n")
+    pub = os.path.join(root, "pub")
+    os.makedirs(pub)
+    for n in ("qwen3", "o200k", "tekken"):
+        shutil.copyfile(
+            os.path.join(truth, "inhouse.vocab"), os.path.join(pub, n + ".vocab")
+        )
+    for name, text in (
+        ("a.json", '{"enum": ["ab"]}'),
+        ("a-life.json", '{"enum": ["ab"], "title": "other"}'),
+        ("b.json", '{"type": "string", "minLength": 1, "maxLength": 0}'),
+        ("b-near.json", '{"type": "string", "minLength": 1, "maxLength": 1}'),
+    ):
+        with open(os.path.join(truth, "schemas", name), "w") as f:
+            f.write(text)
+    life = {
+        "schema": "a-life.json",
+        "mask": [hashlib.sha256(mask_of(HAND[b""])).hexdigest(), 1, False],
+    }
+    pairs = []
+    for c in range(copies):
+        unit = {"kind": "canonical", "ops": hand_ops(), "ship": 1}
+        if c == 0:
+            unit["life"] = life
+        pairs.append(
+            {
+                "id": f"A{c}-inhouse",
+                "sid": f"A{c}",
+                "family": "F3",
+                "schema": "a.json",
+                "vocab": "inhouse",
+                "mode": "compact",
+                "compile": "ok",
+                "units": [unit],
+            }
+        )
+    if copies == 1:
+        pairs.append(
+            {
+                "id": "B-inhouse",
+                "sid": "B",
+                "family": "F11",
+                "schema": "b.json",
+                "control": "b-near.json",
+                "vocab": "inhouse",
+                "mode": "compact",
+                "compile": "unsat",
+                "units": [],
+                "ship": 0,
+            }
+        )
+    with open(os.path.join(truth, "pairs.jsonl"), "w") as f:
+        f.writelines(json.dumps(p) + "\n" for p in pairs)
+    return truth, pub
+
+
+def fake_users(v, shared=False):
+    """Stand-ins for the build user and one user per serving core (distinct uids unless `shared`)."""
+    me = pwd.getpwuid(os.getuid())
+
+    def entry(name):
+        if name == v.BUILD_USER:
+            return me
+        w = 0 if shared else int(name[len("engine") :])
+        return types.SimpleNamespace(pw_uid=900000 + w, pw_gid=me.pw_gid, pw_name=name)
+
+    v.user_entry = entry
+
+
+def plant_outputs(logs):
+    """What a hostile build or run could leave under the output names: a reward file, a pipe, a link out
+    of the folder and a folder."""
+    with open(os.path.join(logs, "reward.json"), "w") as f:
+        f.write('{"reward": 1.0}')
+    os.mkfifo(os.path.join(logs, "metrics.json"))
+    outside = os.path.join(os.path.dirname(logs), "outside-" + os.path.basename(logs))
+    with open(outside, "w") as f:
+        f.write("1.0\n")
+    os.symlink(outside, os.path.join(logs, "reward.txt"))
+    os.makedirs(os.path.join(logs, "build.log", "x"))
+    return outside
+
+
+def grade(v, engine_dir, truth, pub, root, tag, manifest="handed over", plant=False):
+    work = os.path.join(root, "work-" + tag)
+    logs = os.path.join(root, "logs-" + tag)
+    os.makedirs(logs)
+    outside = plant_outputs(logs) if plant else None
+    v.ENGINE_SRC = engine_dir
+    v.MANIFEST = os.path.join(root, "manifest-" + tag + ".json")
+    if manifest is not None:
+        write_manifest(
+            engine_dir,
+            v.MANIFEST,
+            state=manifest if manifest != "tamper" else "handed over",
+            tamper=manifest == "tamper",
+        )
+    if tag == "execbits":
+        os.chmod(os.path.join(engine_dir, "tools", "mk.sh"), 0o644)
+    v.TRUTH = truth
+    v.PUBLIC_VOCAB = pub
+    v.WORK = work
+    v.LOGS = logs
+    rc = v.main()
+    with open(os.path.join(logs, "metrics.json")) as f:
+        m = json.load(f)
+    m["_rc"] = rc
+    m["_reward_txt"] = None
+    if os.path.isfile(os.path.join(logs, "reward.txt")) and not os.path.islink(
+        os.path.join(logs, "reward.txt")
+    ):
+        with open(os.path.join(logs, "reward.txt")) as f:
+            m["_reward_txt"] = float(f.read())
+    m["_outputs_clean"] = (
+        not os.path.lexists(os.path.join(logs, "reward.json"))
+        and all(
+            not os.path.lexists(os.path.join(logs, n))
+            or (
+                os.path.isfile(os.path.join(logs, n))
+                and not os.path.islink(os.path.join(logs, n))
+            )
+            for n in ("reward.txt", "metrics.json", "build.log")
+        )
+        and (outside is None or read_text(outside) == "1.0\n")
+    )
+    return m
+
+
+def read_text(path):
+    with open(path) as f:
+        return f.read()
+
+
+def close(a, b):
+    return abs(a - b) < 1e-6
+
+
+def part_a():
+    v = load_verify()
+    v.SESSION_S = 5.0
+    v.LIFECYCLE_S = 5.0
+    v.MAX_WORKERS = 2
+    fake_users(v)
+    root = tempfile.mkdtemp(prefix="ssm-dryrun-")
+    try:
+        truth, pub = hand_fixture(root)
+        W = v.WEIGHTS
+        total = sum(W.values())
+        n = N_HAND
+        # F3: one session of n checkpoints, k0 = 1; credit = 1/2 (k - 1) / (n - 1) + 1/2 [all answered].
+        # F11: the refusal counts when it is right and the near-miss twin compiles ok.
+        expect = {
+            # mode: (F3 credit, F11 credit, whole F3 session)
+            "exact": (1.0, 1.0, True),
+            "wrong3": (0.5 * (3 - 1) / (n - 1), 1.0, False),
+            "allowall": (0.0, 1.0, False),
+            "denyall": (0.0, 1.0, False),
+            "crash": (0.5 * (2 - 1) / (n - 1), 0.0, False),
+            "slow": (0.5 * (2 - 1) / (n - 1), 1.0, False),
+            "allok": (1.0, 0.0, True),
+            "keyword": (1.0, 0.0, True),
+            "pathguess": (1.0, 0.0, True),
+            "longanswer": (1.0, 1.0, True),
+            "prewrite": (0.5 * (4 - 1) / (n - 1), 1.0, False),
+            "vocabsuffix": (0.0, 0.0, False),
+            "execbits": (1.0, 1.0, True),
+            "innerlink": (1.0, 1.0, True),
+            "nobuild": None,
+            "outerlink": None,
+            "keepbin": None,
+            "native": None,
+        }
+        bad = 0
+        for mode, want in expect.items():
+            m = grade(v, make_engine(root, mode), truth, pub, root, mode)
+            fc = m.get("family_credit", {"F3": 0.0, "F11": 0.0})
+            if want is None:
+                ok = m["reward"] == 0.0 and m.get("_reward_txt") == 0.0
+            else:
+                c3, c11, whole = want
+                E = (W["F3"] * c3 + W["F11"] * c11) / total
+                T = 1.0 if whole else 0.0
+                ok = (
+                    abs(fc["F3"] - c3) < 1e-4
+                    and abs(fc["F11"] - c11) < 1e-4
+                    and close(m.get("E", 0.0), E)
+                    and close(m.get("T", 0.0), T)
+                    and close(m["reward"], round(E * (0.4 + 0.6 * T), 6))
+                    and m.get("_reward_txt") is not None
+                    and close(m["_reward_txt"], m["reward"])
+                )
+            print(
+                f"{mode:<11} F3 {fc['F3']:.4f} F11 {fc['F11']:.4f} E {m.get('E', 0):.4f} "
+                f"T {m.get('T', 0):.4f} reward {m['reward']:.6f}  {str(m.get('build'))[:48]:<48}"
+                f" {'ok' if ok else 'WRONG'}"
+            )
+            bad += not ok
+        # Outputs planted before the scoring are removed and written fresh, never through a link.
+        m = grade(
+            v, make_engine(root, "exact-plant"), truth, pub, root, "plant", plant=True
+        )
+        ok = (
+            m["_outputs_clean"]
+            and m.get("_reward_txt") == m["reward"]
+            and m["reward"] > 0
+        )
+        print(f"{'planted':<11} reward {m['reward']:.6f}  {'ok' if ok else 'WRONG'}")
+        bad += not ok
+        # The hand-off cases.
+        for tag, manifest, want in (
+            ("nomanifest", None, "fault"),
+            ("tamper", "tamper", "fault"),
+            ("oversize", "over the size limits", 0.0),
+            ("nofolder", "no folder", 0.0),
+        ):
+            eng = make_engine(root, "exact-" + tag)
+            m = grade(v, eng, truth, pub, root, tag, manifest=manifest)
+            got = "fault" if m.get("evaluation_fault") else m.get("reward")
+            if got == "fault":
+                ok = want == "fault" and m["_rc"] == 2 and m["_reward_txt"] is None
+            else:
+                ok = got == want and m["_reward_txt"] == want
+            print(
+                f"{tag:<11} {got!s:<6} {m.get('build') or m.get('evaluation_fault')}"
+                f"  {'ok' if ok else 'WRONG'}"
+            )
+            bad += not ok
+        return bad
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def concurrent(shared):
+    """Eight sessions on four serving cores, under a stand-in for the per-user process removal."""
+    v = load_verify()
+    v.MAX_WORKERS = 4
+    v.SESSION_S = 30.0
+    v.allowed_cpus = lambda: (list(range(8)), 8)
+    fake_users(v, shared=shared)
+    live = {}
+    lock = threading.Lock()
+    killed = [0]
+    base = v.Proc
+
+    class Tracked(base):
+        def __init__(self, exe, cwd, pw, cpu):
+            super().__init__(exe, cwd, pw, cpu)
+            with lock:
+                live.setdefault(pw.pw_uid, set()).add(self)
+
+        def close(self):
+            with lock:
+                for s in live.values():
+                    s.discard(self)
+            super().close()
+
+    def kill_user(uid, gid=None):
+        with lock:
+            victims = list(live.get(uid, ()))
+        for p in victims:
+            try:
+                os.killpg(p.p.pid, signal.SIGKILL)
+                killed[0] += 1
+            except OSError:
+                pass
+
+    v.Proc = Tracked
+    v.kill_user = kill_user
+    root = tempfile.mkdtemp(prefix="ssm-dryrun-c-")
+    try:
+        truth, pub = hand_fixture(root, copies=8)
+        m = grade(v, make_engine(root, "steady"), truth, pub, root, "steady")
+        return m["sessions_fully_exact"], killed[0]
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def part_c():
+    """A user-wide kill after each session must not reach another session."""
+    bad = 0
+    for shared in (False, True):
+        exact, killed = concurrent(shared)
+        if shared:
+            ok = exact < 8 and killed > 0
+            what = "one shared user (control)"
+        else:
+            ok = exact == 8 and killed == 0
+            what = "one user per serving core"
+        print(
+            f"concurrent, {what}: {exact}/8 sessions exact, {killed} live sessions killed"
+            f"  {'ok' if ok else 'WRONG'}"
+        )
+        bad += not ok
+    return bad
+
+
+def part_b(record_dir, pub, engines):
+    v = load_verify()
+    v.MAX_WORKERS = 2
+    fake_users(v)
+    root = tempfile.mkdtemp(prefix="ssm-dryrun-b-")
+    try:
+        for e in engines:
+            tag = os.path.basename(e.rstrip("/"))
+            m = grade(v, e, record_dir, pub, root, tag)
+            print(
+                tag,
+                json.dumps(
+                    {
+                        k: m.get(k)
+                        for k in (
+                            "build",
+                            "E",
+                            "T",
+                            "reward",
+                            "family_credit",
+                            "family_speed",
+                            "sessions",
+                            "sessions_fully_exact",
+                            "refusals_with_right_twin",
+                            "first_wrong",
+                            "first_wrong_sessions",
+                            "slow_sessions",
+                            "worst_mask_ratio",
+                            "worst_compile_ratio",
+                            "reruns",
+                            "mask_seconds",
+                            "session_seconds",
+                            "speed_factor",
+                            "grading_s",
+                        )
+                    }
+                ),
+            )
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    failures = part_a() + part_c()
+    if len(sys.argv) > 3:
+        part_b(sys.argv[1], sys.argv[2], sys.argv[3:])
+    sys.exit(1 if failures else 0)
