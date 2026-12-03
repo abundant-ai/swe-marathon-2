@@ -167,6 +167,41 @@ def problems(w, res, workdir):
     return None
 
 
+EXPLAIN_LIMIT = 4
+_explained = [0]
+
+
+def explain(w, res, workdir, why):
+    """Prints, for the first few left-out runs only, what the run saw: the missing entries, the
+    entries published, and the end of Envoy Gateway's log. Bounded, so a build log stays short."""
+    if _explained[0] >= EXPLAIN_LIMIT:
+        return
+    _explained[0] += 1
+    lines = [
+        f"  [{w.name}] {why}; error={res.get('error')!r} sync_s={res.get('sync_s')}"
+    ]
+    entries = res.get("statuses") or {}
+    if entries:
+        gaps = record_gaps(w.objects(1), entries)
+        lines.append(f"  missing {len(gaps)}: {gaps[:4]}")
+        lines.append(f"  published {len(entries)}: {sorted(entries)[:6]}")
+    log = os.path.join(workdir, "data", "eg", "envoy-gateway.log")
+    try:
+        with open(log, encoding="utf-8", errors="replace") as h:
+            text = h.read().splitlines()
+    except OSError:
+        text = []
+    kinds = {}
+    for t in text:
+        if "Got new status for " in t:
+            k = t.split("Got new status for ", 1)[1].split("\\n", 1)[0][:40]
+            kinds[k] = kinds.get(k, 0) + 1
+    lines.append(f"  status records by kind: {kinds}; log lines {len(text)}")
+    for t in [t for t in text if '"error"' in t][-6:] + text[-4:]:
+        lines.append("  | " + t[:400])
+    print("\n".join(lines), flush=True)
+
+
 def record_world(w, adapter, eg_bin, workdir, replays):
     """Returns (runs, reason): the list of agreeing runs, or the reason the world was discarded."""
     runs = []
@@ -184,10 +219,30 @@ def record_world(w, adapter, eg_bin, workdir, replays):
             shutil.rmtree(wd, ignore_errors=True)
             return None, f"the lab could not run the world ({type(e).__name__})"
         why = problems(w, res, wd)
+        if why:
+            try:
+                explain(w, res, wd, why)
+            except Exception as e:  # noqa: BLE001 - the explanation is best effort
+                print(f"  (no explanation: {type(e).__name__})", flush=True)
         shutil.rmtree(wd, ignore_errors=True)
         if why:
             return None, why
         if runs and fingerprint(res) != fingerprint(runs[0]):
+            if _explained[0] < EXPLAIN_LIMIT:
+                _explained[0] += 1
+                a, b = runs[0], res
+                keys = sorted(
+                    k
+                    for k in set(a["statuses"]) | set(b["statuses"])
+                    if a["statuses"].get(k) != b["statuses"].get(k)
+                )
+                n = sum(1 for x, y in zip(a["outcomes"], b["outcomes"]) if x != y)
+                print(
+                    f"  [{w.name}] runs disagree: statuses {keys[:4]}, outcomes {n}, "
+                    f"steps {[s['synced'] for s in a['steps']]} vs "
+                    f"{[s['synced'] for s in b['steps']]}",
+                    flush=True,
+                )
             return None, "runs disagree"
         runs.append(res)
     return runs, None

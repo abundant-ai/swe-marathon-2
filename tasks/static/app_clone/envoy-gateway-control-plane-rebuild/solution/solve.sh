@@ -2,8 +2,9 @@
 # The reference Portreeve: Envoy Gateway v1.10.0 itself, in standalone mode, behind a small adapter
 # (adapter/portreeve_eg.py) that turns its status records into /v1/statuses and /v1/sync and relays
 # the proxies' delta ADS streams to its xDS server. The tree carries the reference seal, a value only
-# this solution holds; the checking machine recognises the seal and installs the Envoy Gateway
-# v1.10.0 release program (pinned by sha256 there) at egref/envoy-gateway.
+# this solution holds; the checking machine recognises the seal and installs its Envoy Gateway
+# v1.10.0 program (built there from the release source, with the standalone route-status fix) at
+# egref/envoy-gateway.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 dst=/app/portreeve

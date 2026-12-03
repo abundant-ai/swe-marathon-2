@@ -2,9 +2,10 @@
 # The working machine for Portreeve: Python 3.12 with grpcio and PyYAML, Go 1.27.3 with an offline
 # module cache (go-control-plane, the Gateway API types and their dependencies), the official Envoy
 # 1.40.2 binary the proxies run, the integration lab and its recordings, the Envoy Gateway v1.10 and
-# Gateway API v1.6.1 documentation, Portreeve's own documents, and the vendor sandbox, which runs the
-# Envoy Gateway v1.10.0 release under its own user. Every fetched file is pinned by its sha256 or, for
-# documentation, by its commit and a digest of the file list.
+# Gateway API v1.6.1 documentation, Portreeve's own documents, and the vendor sandbox, which runs
+# Envoy Gateway v1.10.0 under its own user. Every fetched file is pinned by its sha256 (the Envoy
+# Gateway source by its Go module hash) or, for documentation, by its commit and a digest of the file
+# list.
 ARG BASE=python:3.12.13-slim-bookworm@sha256:4766d8b510c428e595d74b9cc5bbb2fae8e26316fffb4adc89908d79aacd58a2
 
 FROM ${BASE} AS base
@@ -24,18 +25,15 @@ ADD --checksum=sha256:1d64506e25c1844f146162ddb2ece7010fa4e784faddb40a079021491f
     https://github.com/envoyproxy/envoy/releases/download/v1.40.2/envoy-1.40.2-linux-x86_64 /opt/envoy/bin/envoy
 RUN chmod 0755 /opt/envoy/bin/envoy && /opt/envoy/bin/envoy --version
 
-# Envoy Gateway v1.10.0 as released (linux amd64); only the envoy-gateway program is kept.
+# Envoy Gateway v1.10.0 built from its release source (the Go module proxy's copy of the tag, checked
+# against the Go checksum database and pinned by its hash) with one fix to the standalone status
+# writer, described in build/eg_build.py; only the envoy-gateway program is kept.
 FROM base AS egref
-ADD --checksum=sha256:313a92e629861ccdee71335571366fbe62b50800a3b48bd291306fb0d8d4ea8c \
-    https://github.com/envoyproxy/gateway/releases/download/v1.10.0/envoy-gateway_v1.10.0_linux_amd64.tar.gz /tmp/eg.tar.gz
-RUN mkdir -p /tmp/eg /opt/egref/bin \
-    && tar -xzf /tmp/eg.tar.gz -C /tmp/eg --no-same-owner \
-    && bin=$(find /tmp/eg -type f -name envoy-gateway | head -n 1) \
-    && test -n "$bin" \
-    && cp "$bin" /opt/egref/bin/envoy-gateway \
-    && chmod 0755 /opt/egref/bin/envoy-gateway \
-    && /opt/egref/bin/envoy-gateway version \
-    && rm -rf /tmp/eg /tmp/eg.tar.gz
+ADD --checksum=sha256:65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40 \
+    https://go.dev/dl/go1.27.3.linux-amd64.tar.gz /tmp/go.tar.gz
+COPY build/eg_build.py /build/eg_build.py
+RUN tar -C /usr/local -xzf /tmp/go.tar.gz && rm /tmp/go.tar.gz \
+    && python3 -I -B /build/eg_build.py /opt/egref/bin/envoy-gateway
 
 # The documentation, at pinned commits.
 FROM base AS docs

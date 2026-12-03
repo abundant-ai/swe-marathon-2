@@ -1,10 +1,12 @@
 """Keeps the shared code identical in every build context.
 
-The lab package lives in environment/lab/portlab/ and the reference adapter in solution/adapter/.
+The lab package lives in environment/lab/portlab/, the reference adapter in solution/adapter/ and
+the Envoy Gateway build script in environment/build/.
 Both Docker build contexts need copies, because a build sees only its own folder:
 
     environment/lab/portlab/         -> tests/lab/portlab/
     solution/adapter/portreeve_eg.py -> environment/refgate/adapter/, tests/adapter/
+    environment/build/eg_build.py    -> tests/build/eg_build.py
 
     python3 scripts/sync_shared.py          copy
     python3 scripts/sync_shared.py --check  exit 1 if any copy differs
@@ -20,6 +22,7 @@ PAIRS = [
     ("environment/lab/portlab", "tests/lab/portlab"),
     ("solution/adapter/portreeve_eg.py", "environment/refgate/adapter/portreeve_eg.py"),
     ("solution/adapter/portreeve_eg.py", "tests/adapter/portreeve_eg.py"),
+    ("environment/build/eg_build.py", "tests/build/eg_build.py"),
 ]
 
 

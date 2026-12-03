@@ -24,7 +24,7 @@ A published status is read as a set of **entries**:
 
 - **GatewayClass.** Only classes whose `controllerName` is `gateway.envoyproxy.io/gatewayclass-controller` get a status. A class with another controller gets none, and neither do its Gateways.
 - **Gateway.** Every Gateway of a managed class gets one, with one listener entry for each listener in its spec.
-- **Routes.** A route gets one parent entry for each `parentRef` that names a Gateway of a managed class. A `parentRef` naming anything else (another controller's Gateway, a missing Gateway) produces no entry. A route with no such `parentRef` gets no status.
+- **Routes.** A route gets one parent entry for each `parentRef` that names a Gateway of a managed class. A `parentRef` naming anything else (another controller's Gateway, a missing Gateway) produces no entry. A route with no such `parentRef` gets no status. The depots' Envoy Gateway v1.10.0 carries one local fix here: the released program's standalone status writer drops every route's parent entries. The statuses in this document, in the recordings and in the sandbox are those of the fixed program.
 - **Policies.** A policy gets ancestor entries for the Gateways its targets lead to: the targeted Gateway, the Gateway of a targeted listener (with its `sectionName`), or the parent Gateways of a targeted route. A policy whose target does not exist, or is in another namespace, gets no status.
 - **Backend.** Every Backend gets a status.
 - **Other kinds** (EnvoyProxy, HTTPRouteFilter, ReferenceGrant, Secret, ConfigMap, Namespace) are not read, whatever is published for them.

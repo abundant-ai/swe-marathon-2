@@ -12,7 +12,7 @@ single-turn and CPU-only.
 | --- | --- |
 | `instruction.md` | The short brief. The requirements live in `environment/docs/portreeve/` (REQUEST, API, SCOPE, STATUS, TRAFFIC). |
 | `environment/` | The working machine: Go 1.27.3 with an offline module cache, Envoy 1.40.2, docs at pinned commits, the lab (`lab/portlab`), 13 example worlds (recorded at image build), the vendor sandbox (`refgate/`), and the root collect hooks (`collect/`). |
-| `solution/` | The reference: Envoy Gateway v1.10.0 itself behind `adapter/portreeve_eg.py`, and the reference seal (`reference-seal`, git-ignored and added at packaging). The checking machine recognises the seal by its sha256 and installs the pinned release program into the reference tree. |
+| `solution/` | The reference: Envoy Gateway v1.10.0 itself behind `adapter/portreeve_eg.py`, and the reference seal (`reference-seal`, git-ignored and added at packaging). The checking machine recognises the seal by its sha256 and installs its own Envoy Gateway program into the reference tree. Both images build that program from the v1.10.0 release source with one fix (`environment/build/eg_build.py`, see the development log of 2026-12-03, third pass). |
 | `tests/` | The separate checking machine. `record.py` records the reference behaviour while the image builds. `verify.py` plays every private world against the delivery. `score.py` computes the reward. `lab/` and `adapter/` are synced copies. |
 | `scripts/` | Authoring tools, not packaged: `sync_shared.py` (keeps the shared copies identical), `make_visible_worlds.py` (the example worlds), `package.py`. |
 | `checks/` | Local checks, not packaged: `dry_run.py` (hand-built fixtures for the lab, the sandbox's world checks, the collect step and the scoring) and `scan_brief.py`. |
@@ -155,3 +155,17 @@ Collect step and sandbox:
 - **Listening rule.** REQUEST.md and API.md now allow internal ports from the reserved set, which the reference's Envoy Gateway uses.
 
 Validation (no Docker, Envoy or Envoy Gateway): ruff format and check; `checks/dry_run.py` on hand-built fixtures; `checks/scan_brief.py`; `scripts/sync_shared.py --check`; `scripts/package.py --check-only`; the private generator's structural CRD validation of every candidate.
+
+### 2026-12-03 (third pass: the first image build)
+
+- **The first build on the platform (v1) failed in the working image's recording step.** All 13 example worlds were left out with "the record lacks an entry Envoy Gateway always publishes", about 4 s each, so Envoy Gateway was up and publishing.
+- **Cause: Envoy Gateway v1.10.0 itself publishes no route parents in standalone mode.**
+  - The file provider's status writer (`internal/provider/file/status.go`) applies every update to an empty object, never to the stored one.
+  - The v1.10.0 cherry-pick (commit 02e9f89d, from upstream #9587) made the route status merge (`mergeRouteParentStatus` in `internal/provider/kubernetes/status.go`) keep only parents named in the route's spec. With an empty object that is none.
+  - So the release logs every HTTPRoute, GRPCRoute, TLSRoute and TCPRoute status as `parents: []`. Gateways, listeners, policies and Backends are not affected. v1.9.x and v1.10.0-rc.1 do not have the spec filter, and upstream has no later fix yet.
+- **Decision: keep the brief and fix the reference.** STATUS.md already states route parent entries, and the A and P families depend on them. Grading against the empty route statuses would require copying an upstream defect and would drop most of A and P.
+  - Both images now build the reference program from the v1.10.0 source, the Go module proxy's copy of the tag, which the go command checks against the Go checksum database and whose h1 hash is pinned.
+  - One guard is added (`environment/build/eg_build.py`): when the merge sees neither a spec nor an old status, which only the standalone writer does, it returns the computed parents. Kubernetes mode and every other status are unchanged.
+  - STATUS.md says in one sentence that the depots run v1.10.0 with this one fix.
+- **The recorder now explains left-out runs.** For the first four runs it leaves out, it prints the missing and published entries, the status records by kind and the end of Envoy Gateway's log. For runs that disagree, it prints which entries and how many outcomes differ.
+- **The checking image's build limit** goes from 9,000 s to 10,800 s, because that image now also compiles Envoy Gateway before it records.
