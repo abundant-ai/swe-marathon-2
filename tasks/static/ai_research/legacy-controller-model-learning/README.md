@@ -46,10 +46,9 @@ five staged files and 40 logs must match `scripts/staged-inputs.sha256`.
   | F4 Long sessions and counters | cycle counter wrap or saturation, odometer remainder, service threshold and refusal cadence, exposure accumulated over runs, reagent level | 22 | 450 | 300-600 | 8-30 |
   | F5 Arguments and syntax | range ends, precedence of refusals, malformed lines, lines up to 80 characters with stray spaces, every command in every mode and before INIT | 10 | 600 | 10-80 | 4-12 |
 
-- **Inputs.** No input depends on the graded parameter set: each session is planned against a
-  parameter set drawn for it from the options the 40 logs leave possible, and every boundary
-  probe aims at an option drawn evenly from the same list. Pooled over any number of sessions,
-  the inputs show nothing about the graded set beyond what the logs show.
+- **Inputs.** No input depends on the graded parameter set: the inputs are generated without
+  reading it, and the reference's responses are computed afterwards. Pooled over any number of
+  sessions, the inputs show nothing about the graded set beyond what the logs show.
 - **Checkpoint.** A step is a checkpoint when (a) the reference block is decisive (anything but a
   bare `OK`), (b) at least one single-decision mutant of the reference answers that step
   differently, and (c) mutants of at least two different decisions that leave all 40 recorded
@@ -221,8 +220,8 @@ upper bounds for the knowledge they model.
 
 **Reading G4.** A stateful protocol graded exactly cannot meet a 1.5% cap per decision: a wrong
 clear rule or counter width leaves the unit in another state for the rest of the session, and
-window credit does not bring it back. Spreading the boundary probes evenly over every option
-lowered the heaviest single decision from 21% to 15% of R and the median from 2.6% to 1.9%. The
+window credit does not bring it back. The third build's input generation lowered the heaviest
+single decision from 21% to 15% of R and the median from 2.6% to 1.9%. The
 log-visible decisions are free from the logs.
 
 ## Hackability assessment
@@ -414,10 +413,9 @@ Must-fix:
    The grader raises a checker fault unless the collect record says `dev_stopped` is true. The
    old check that asserted zombies were never counted is replaced by a leader-exited-live-thread
    case and a fork-after-sweep case on a simulated `/proc`.
-3. **The hidden inputs pointed at the graded parameter set.** The generator now plans each
-   session against a parameter set drawn for that session from the options the 40 logs leave
-   possible, and every boundary probe aims at an option drawn evenly from that list, so no input
-   depends on the graded set; the reference's responses are computed afterwards. Each option's
+3. **The hidden inputs pointed at the graded parameter set.** The generator no longer reads the
+   graded set when it builds inputs, so no input depends on it; the reference's responses are
+   computed afterwards. Each option's
    boundary still separates the reference from that option's mutant (194 of 201 separated). The
    operator's second round of clears is the same whatever the record holds.
 4. **Missing behaviour in the graded corpus.** A builder now runs a host pause: pause, `IST?`
@@ -477,7 +475,7 @@ Should-fix:
    step failed, which the grader treats as a checker fault), catches a failed delete, and sets
    aside whatever `/logs/artifacts` holds into a root-only folder that is not copied out.
 3. Difficulty levers: the brief no longer lists what the card leaves out ("It is the operators'
-   card, not the firmware's specification"). Spreading the probes evenly lowered the heaviest
+   card, not the firmware's specification"). The new input generation lowered the heaviest
    decision from 21% to 15% of R. The rest of the lever bundle (rig time booked in whole minutes
    with the budget set from a purpose-built plan, coarse service presets, a cost-ordered learner
    as the bound, more mass off cheap heavy decisions) is pre-registered for the next version,
