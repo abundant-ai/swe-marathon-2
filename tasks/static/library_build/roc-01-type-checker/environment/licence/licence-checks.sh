@@ -4,10 +4,15 @@
 #  - the release build cannot be read or run except through the meter, and the meter's code and
 #    state cannot be read or written;
 #  - only `version`, `--help` and `check [--no-color] PATH` are accepted;
-#  - a run counts one unit per printed report (at least one), runs started together are counted
-#    exactly, and a run that would pass the licence passes on only what is left;
-#  - projects with string imports, headers, links, hard links, pipes or too much source, and
-#    paths outside /app or through links, are refused and cost nothing;
+#  - the release build is executable but not readable by the meter's group;
+#  - a run costs the largest of one unit, its printed reports, its type text per started 1,024
+#    bytes and its source per started 250 lines; runs started together are counted exactly, and a
+#    run that would pass the licence passes on only what is left;
+#  - projects with the word import (however it is split or spaced), headers, links, hard links,
+#    pipes or too much source, names starting with `-`, and paths outside /app or through links,
+#    are refused and cost nothing;
+#  - the caller's resource limits are reset, and a run whose caller's hard limit is too low is
+#    refused at no cost;
 #  - the caller's environment does not reach the meter or the build;
 #  - a process started through a set-group-ID launcher cannot be inspected, traced or dumped;
 #  - runs leave nothing behind outside their own folder;
@@ -43,6 +48,7 @@ touch "$STAMP"
 sleep 1
 
 # The build, the meter and its count.
+[ "$(stat -c %a:%U:%G /opt/roc-ref/roc)" = 710:root:rocref ] || fail "the release build is not 0710 root:rocref"
 if as_dev cat /opt/roc-ref/roc > /dev/null 2>&1; then fail "dev can read the release build"; fi
 if as_dev /opt/roc-ref/roc version > /dev/null 2>&1; then fail "dev can run the release build"; fi
 if as_dev ls /var/lib/rocref > /dev/null 2>&1; then fail "dev can list the meter's state"; fi
@@ -112,6 +118,33 @@ set -e
 [ "$code" = 75 ] || fail "a run after the licence ran out exited $code, not 75"
 printf 0 > /var/lib/rocref/units
 
+# Volume: a clean project of 593 lines costs three units; one report whose type text passes
+# 1,024 bytes costs at least two.
+as_dev mkdir -p "$W/lines"
+as_dev sh -c "yes '# a line of notes' | head -n 590 > '$W/lines/main.roc'"
+printf '%s\n' 'main! = |_args| {' '    Ok({})' '}' | as_dev tee -a "$W/lines/main.roc" > /dev/null
+before=$(units)
+out=$(as_dev "$REF" check --no-color "$W/lines/main.roc" 2>&1) || fail "the clean 593-line project did not check: $out"
+[ "$(printf '%s\n' "$out" | headers)" = 0 ] || fail "the clean 593-line project printed a report: $out"
+[ "$(($(units) - before))" = 3 ] || fail "593 lines cost $(($(units) - before)) units, not 3"
+fields=$(i=1; while [ "$i" -le 60 ]; do printf 'licence_field_%02d : Str, ' "$i"; i=$((i + 1)); done)
+project wide << EOF
+wide : { ${fields}last_field : Str }
+wide = 7
+
+main! = |_args| {
+    echo!(wide.last_field)
+    Ok({})
+}
+EOF
+before=$(units)
+set +e
+out=$(as_dev "$REF" check --no-color "$W/wide/main.roc" 2>&1)
+set -e
+[ "$(printf '%s\n' "$out" | headers)" = 1 ] || fail "the wide record did not print one report: $out"
+[ "$(($(units) - before))" -ge 2 ] || fail "a report with over 1,024 bytes of type text cost $(($(units) - before)) units"
+printf 0 > /var/lib/rocref/units
+
 # Refused projects and paths, at no cost.
 project import-late << 'EOF'
 label : Str
@@ -140,6 +173,53 @@ main! = |_args| {
 }
 EOF
 refused "an app header" "$W/header/main.roc"
+project import-comment << 'EOF'
+import # the notes
+    "notes.txt" as notes : Str
+
+main! = |_args| {
+    Ok({})
+}
+EOF
+refused "an import split by a comment" "$W/import-comment/main.roc"
+as_dev mkdir -p "$W/import-crlf"
+printf 'import\r\n"notes.txt" as notes : Str\r\n\r\nmain! = |_args| {\r\n    Ok({})\r\n}\r\n' | as_dev tee "$W/import-crlf/main.roc" > /dev/null
+refused "an import split by a CRLF line end" "$W/import-crlf/main.roc"
+project import-build << 'EOF'
+import "../../../../opt/roc-ref/roc" as raw : List(U8)
+
+main! = |_args| {
+    echo!(raw.len().to_str())
+    Ok({})
+}
+EOF
+refused "an import of the release build" "$W/import-build/main.roc"
+project import-self << 'EOF'
+import "/proc/self/exe" as raw : List(U8)
+
+main! = |_args| {
+    echo!(raw.len().to_str())
+    Ok({})
+}
+EOF
+refused "an import of /proc/self/exe" "$W/import-self/main.roc"
+project header-comment << 'EOF'
+app # the app
+    [main!] { pf: platform "./platform/main.roc" }
+
+main! = |_args| {
+    Ok({})
+}
+EOF
+refused "an app header split by a comment" "$W/header-comment/main.roc"
+as_dev mkdir -p "$W/dash"
+as_dev cp "$W/two/main.roc" "$W/dash/--main=x.roc"
+refused "a file name that starts with -" "$W/dash/--main=x.roc"
+set +e
+as_dev sh -c "ulimit -H -f 1; ulimit -S -f 1; '$REF' check --no-color '$W/two/main.roc'" > /dev/null 2>&1
+code=$?
+set -e
+[ "$code" = 64 ] || fail "a caller with a hard file-size limit of one block: exit $code, not 64"
 as_dev mkdir -p "$W/soft" "$W/hard" "$W/pipe" "$W/many" "$W/long" /home/dev/.licence-check
 as_dev cp "$W/two/main.roc" "$W/soft/main.roc"
 as_dev ln -s /opt/roc-ref/roc "$W/soft/build.roc"
@@ -165,6 +245,12 @@ as_dev rm /app/rebuild/main.roc
 refused "a path that is not a .roc file" /proc/self/exe
 refused "two paths" "$W/two/main.roc" "$W/two/main.roc"
 [ "$(units)" = 0 ] || fail "refused runs counted $(units) units"
+set +e
+out=$(as_dev sh -c "ulimit -S -f 1; '$REF' check --no-color '$W/two/main.roc'" 2>&1)
+set -e
+[ "$(printf '%s\n' "$out" | headers)" = 2 ] || fail "a caller with a soft file-size limit changed the run: $out"
+[ "$(units)" = 2 ] || fail "a caller with a soft file-size limit was counted $(units) units, not 2"
+printf 0 > /var/lib/rocref/units
 
 # The caller's environment reaches neither the meter nor the build.
 as_dev mkdir -p "$W/py"
@@ -215,5 +301,6 @@ if grep -rlI '^# EXPECTED' /app /usr/local/lib 2> /dev/null; then fail "expected
 
 rm -f "$STAMP"
 printf 0 > /var/lib/rocref/units
+printf 0 > /var/lib/rocref/refused
 : > /var/lib/rocref/usage.jsonl
 echo "licence checks passed"

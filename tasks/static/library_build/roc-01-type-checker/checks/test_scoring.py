@@ -154,6 +154,8 @@ def test_project_credit_matching_false_reports_and_failed_runs():
     many = [rep(("✗", "name not in scope", "main.roc", i, 1)) for i in range(1, 6)]
     assert score.project_credit([], many) == (0.0, 2, 0)
     assert score.project_credit(expected, None) == (0.0, 0, 0)
+    # a clean twin whose run did not finish counts its full allowance of false reports
+    assert score.project_credit([], None) == (0.0, 2, 0)
 
 
 def test_family_scores_floor_and_fixed_denominator():
@@ -170,13 +172,44 @@ def test_family_scores_floor_and_fixed_denominator():
         "b/broken": None,
         "b/clean": [],
     }
-    fam = score.family_scores(projects, results)
+    fam = score.family_scores(projects, score.credits_of(projects, results))
     assert abs(fam["F1"]["score"] - 0.5) < 1e-9
     assert fam["F6"]["score"] == 0.0
     assert fam["F6"]["failed"] == 1
     results = {"a/broken": [], "a/clean": junk * 3, "b/broken": [], "b/clean": []}
-    assert score.family_scores(projects, results)["F1"]["score"] == 0.0
+    assert (
+        score.family_scores(projects, score.credits_of(projects, results))["F1"][
+            "score"
+        ]
+        == 0.0
+    )
     assert abs(score.reward(fam) - 0.26 * 0.5) < 1e-9
+    # the denominator is the planned count, not the recorded one
+    perfect = {
+        "a/broken": [rep(K1, ["I64"])],
+        "a/clean": [],
+        "b/broken": [rep(K2)],
+        "b/clean": [],
+    }
+    fam = score.family_scores(
+        projects, score.credits_of(projects, perfect), {"F1": 2, "F6": 1}
+    )
+    assert abs(fam["F1"]["score"] - 0.5) < 1e-9 and fam["F6"]["score"] == 1.0
+    # a project missing from the credits counts as not run
+    fam = score.family_scores(projects, {})
+    assert fam["F1"]["false"] == 2 and fam["F1"]["failed"] == 2
+
+
+def test_failing_every_clean_twin_costs_what_a_flood_would():
+    projects = []
+    for i in range(4):
+        projects.append(
+            {"id": f"{i}/broken", "family": "F1", "expected": [rep(K1, ["I64"])]}
+        )
+        projects.append({"id": f"{i}/clean", "family": "F1", "expected": []})
+    results = {p["id"]: (p["expected"] if p["expected"] else None) for p in projects}
+    fam = score.family_scores(projects, score.credits_of(projects, results))
+    assert fam["F1"]["score"] == 0.0
 
 
 def test_bare_underscore_is_a_pattern_not_a_variable():
@@ -215,9 +248,66 @@ def test_a_flood_of_reports_scores_zero():
         projects.append({"id": f"{i}/broken", "family": "F6", "expected": exp})
         projects.append({"id": f"{i}/clean", "family": "F6", "expected": []})
     results = {p["id"]: flood for p in projects}
-    fam = score.family_scores(projects, results)
+    fam = score.family_scores(projects, score.credits_of(projects, results))
     assert fam["F6"]["matched"] == 11
     assert fam["F6"]["score"] == 0.0
+
+
+def test_a_dash_line_in_prose_does_not_end_a_report():
+    text = "\n".join(
+        [
+            header("✗", "type mismatch", "main.roc:3:5"),
+            "",
+            "── a rule the release build draws in its prose",
+            "It has the type:",
+            "",
+            "    I64",
+            f"{H} 1 error and 0 warnings {'─' * 9} main.roc",
+            "It has the type:",
+            "",
+            "    Str",
+        ]
+    )
+    reps = report.reports(text)
+    assert len(reps) == 1 and reps[0]["types"] == ["I64"]
+    assert report.unread_rules(text) == [
+        "── a rule the release build draws in its prose"
+    ]
+
+
+def test_the_summary_line_forms():
+    for line in (
+        f"{H} 1 error and 0 warnings {'─' * 5} main.roc",
+        f"{H} 2 errors and 1 warning {'─' * 5} main.roc",
+        f"{H} 3 warnings {'─' * 5} main.roc",
+        f"{H} 1 error {'─' * 5} main.roc",
+    ):
+        assert report.SUMMARY.match(line), line
+    assert not report.SUMMARY.match(f"{H} errors {'─' * 5} main.roc")
+
+
+def test_an_oversized_location_is_not_read_as_a_number():
+    text = header("✗", "type mismatch", "main.roc:" + "9" * 5000 + ":1")
+    key = report.reports(text)[0]["key"]
+    assert key[3] == 0 and key[4] == 0
+
+
+def test_where_is_not_a_type_variable():
+    block = "a where [a.from_numeral : Numeral -> Try(a, [InvalidNumeral(Str)])]"
+    other = block.replace("where", "nonsense", 1)
+    assert report.normal_types([block]) != report.normal_types([other])
+    assert "where" in report.normal_types([block])[0]
+
+
+def test_each_stream_is_read_on_its_own():
+    err = "\n".join(
+        [header("✗", "type mismatch", "main.roc:2:9"), "", "It has the type:"]
+    )
+    out = "\n    I64\nNo errors found"
+    joined = report.reports(err + "\n" + out)
+    split = report.reports_of(err, out)
+    assert joined[0]["types"] == ["I64"]
+    assert split[0]["types"] == []
 
 
 def test_the_example_runner_reads_types_as_the_checker_does():
@@ -253,6 +343,54 @@ def test_the_example_runner_reads_types_as_the_checker_does():
         "    - name",
     ]
     assert run_examples.blocks(body) == report.blocks(body)
+    block = "a where [a.from_numeral : Numeral -> Try(a, [InvalidNumeral(Str)])]"
+    assert run_examples.normal([block]) == report.normal_types([block])
+    text = "\n".join(
+        [
+            header("✗", "type mismatch", "main.roc:3:5"),
+            "── prose",
+            "It has the type:",
+            "",
+            "    I64",
+        ]
+    )
+    assert [t for _, t in run_examples.stream_reports(text)] == [
+        r["types"] for r in report.reports(text)
+    ]
+
+
+def test_the_example_runner_agrees_with_the_checker_on_recorded_outputs():
+    """Over a recorded outputs.json (set ROC_EXAMPLE_OUTPUTS to its path), the runner's reader and
+    the checker's reader give the same keys and type text for every example."""
+    path = os.environ.get("ROC_EXAMPLE_OUTPUTS")
+    if not path or not os.path.exists(path):
+        print("  (skipped: ROC_EXAMPLE_OUTPUTS not set)")
+        return
+    sys.path.insert(
+        0,
+        os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            "..",
+            "environment",
+            "examples-src",
+        ),
+    )
+    import json
+
+    import run_examples
+
+    with open(path, encoding="utf-8") as h:
+        outputs = json.load(h)
+    for name, rec in outputs.items():
+        mine = [
+            ((r["key"][0], r["key"][1]), r["types"])
+            for r in report.reports_of(rec["stderr"], rec["stdout"])
+        ]
+        theirs = [
+            ((k[0], k[1]), t)
+            for k, t in run_examples.reports(rec["stderr"], rec["stdout"])
+        ]
+        assert mine == theirs, name
 
 
 if __name__ == "__main__":

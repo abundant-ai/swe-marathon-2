@@ -9,7 +9,9 @@ the recorder and the private case pairs) and `solution/` (`solve.sh`, `roc-check
 The README, `scripts/`, `checks/` and `experiment/` stay out.
 
 Needs, from the private folder (outside this repository): cases.jsonl (the case pairs) and
-reference-seal (the seal value whose SHA-256 tests/verify.py holds).
+reference-seal (the seal value whose SHA-256 tests/verify.py holds). Each pair is shipped with
+only what the recording reads: its id, family, the clean and broken programs, and each planted
+problem's marker, title, path, line and column.
 
 The content hash is the SHA-256 of the sorted JSON map of every file's own SHA-256; the bundle
 goes to OUTPUT/flat/<first 12 hex digits>/<task slug>/, so packaging twice gives the same folder.
@@ -34,6 +36,23 @@ EXECUTABLE = {
 }
 
 
+PAIR_FIELDS = ("pair", "family", "clean", "broken")
+EDIT_FIELDS = ("marker", "title", "path", "line", "col")
+
+
+def export_cases(data):
+    """The case pairs reduced to what tests/record.py reads, one JSON object per line."""
+    out = []
+    for line in data.decode("utf-8").splitlines():
+        if not line.strip():
+            continue
+        pair = json.loads(line)
+        row = {k: pair[k] for k in PAIR_FIELDS}
+        row["edits"] = [{k: e[k] for k in EDIT_FIELDS} for e in pair["edits"]]
+        out.append(json.dumps(row, sort_keys=True, ensure_ascii=False))
+    return ("\n".join(out) + "\n").encode("utf-8")
+
+
 def wanted(rel):
     return not (SKIP_PARTS.intersection(rel.parts) or rel.suffix == ".pyc")
 
@@ -52,7 +71,7 @@ def collect(private):
     content = {
         "task.toml": (TASK / "task.toml").read_bytes(),
         "instruction.md": (TASK / "instruction.md").read_bytes(),
-        "tests/private/cases.jsonl": cases.read_bytes(),
+        "tests/private/cases.jsonl": export_cases(cases.read_bytes()),
         "solution/reference-seal": seal.read_bytes(),
     }
     for top in ("environment", "tests", "solution"):

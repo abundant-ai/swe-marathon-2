@@ -6,6 +6,7 @@
 ARG BASE_IMAGE=rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126
 
 # Expected reports: every private project checked three times by the release build (record.py).
+# The expected reports must be exactly those this version was made with: their digest is checked.
 FROM ${BASE_IMAGE} AS record
 ARG RECORD_JOBS=4
 RUN apt-get -o Acquire::Retries=5 update \
@@ -29,6 +30,7 @@ RUN useradd --system --create-home --shell /usr/sbin/nologin recorder \
     && mkdir /record/out && chown recorder /record/out
 USER recorder
 RUN python3 -I -B /record/record.py /record/roc /record/private/cases.jsonl /record/out "${RECORD_JOBS}"
+RUN echo "GOLD_SHA256_PLACEHOLDER  /record/out/gold.json" | sha256sum -c -
 USER root
 
 # The checking machine. Root runs programs by name from its PATH while the check works and after
@@ -38,7 +40,7 @@ USER root
 # checks that nothing on the disk is writable by every user but the shared temporary folders.
 FROM ${BASE_IMAGE}
 RUN apt-get -o Acquire::Retries=5 update \
-    && apt-get -o Acquire::Retries=5 install -y --no-install-recommends python3 golang-go g++ \
+    && apt-get -o Acquire::Retries=5 install -y --no-install-recommends python3 golang-go g++ procps \
     && rm -rf /var/lib/apt/lists/*
 ENV PYTHONDONTWRITEBYTECODE=1 LANG=C.UTF-8 LC_ALL=C.UTF-8 \
     PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -58,7 +60,7 @@ RUN for tool in unshare setpriv prlimit ipcrm; do command -v "$tool" > /dev/null
 COPY --from=record /record/roc /opt/reference/roc
 COPY test.sh verify.py /tests/
 COPY roccheck/ /tests/roccheck/
-COPY --from=record /record/out/gold.json /record/out/reference.json /tests/private/
+COPY --from=record /record/out/gold.json /record/out/timing.json /record/out/reference.json /tests/private/
 RUN mkdir -p /app/rebuild /logs/verifier \
     && mkdir -p -m 0700 /var/lib/rebuild-pack /var/lib/rebuild-pack/out \
     && chown -R root:root /tests /opt/reference \

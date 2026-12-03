@@ -1,43 +1,65 @@
 """Check /app/rebuild/roc-check against the reports Roc 0.1.0's release build gave on the private projects.
 
+0. The output folder may be writable by every user, and a reward file there is read as the result.
+   So before anything delivered runs, the check opens /logs/verifier once without following a link
+   and makes it root's alone (0755), makes /logs and /logs/artifacts root's and closed to other
+   users, removes whatever stands under its output names, and closes the folders on root's PATH
+   (with their parents) and Python's package folders to other users. It also asks the kernel's
+   out-of-memory killer to spare it and to take the runs first.
 1. The delivered folder is compared with the record made where it was produced
    (/var/lib/rebuild-pack/out/manifest.json): every listed file must have arrived with its size and
-   digest, and its mode is restored from the record. A folder that does not match its record was
-   not delivered whole, so no result is written. A folder the record refuses (over 500 MB or
-   100,000 entries, or not a folder) scores 0.
+   digest. A folder that does not match its record was not delivered whole, so no result is
+   written. A folder the record refuses (over 500 MB or 100,000 entries, or not a folder) scores
+   0. Every entry is made root's; a file's mode becomes its recorded mode without set-ID bits and
+   without write access for others, readable by all, and executable by all when any execute bit
+   was set (folders 0755).
 2. A delivered folder that holds a copy of the release build scores 0, unless it is the reference
    tree itself (its seal file carries the value only the reference solution holds); in that case
-   the release build kept in this image is made runnable for the check.
-3. Each project is written to a new folder and checked with `/app/rebuild/roc-check --no-color
-   main.roc`, from inside that folder, by an unprivileged user that owns nothing else, with a new
-   home and temporary folder, in its own IPC and network namespaces where the machine allows them.
-   A run is stopped after 8 seconds or once that user's processes hold over 1 GB of memory
-   together (each process is also limited to 1 GB of data with prlimit, when prlimit works here;
-   not for the release build's own runs), and every process of that user is
-   ended after each project. A user whose processes cannot be ended takes no further projects;
-   the projects no user is left to run earn nothing. While the check runs, the shared temporary
-   folders are closed to those users, so nothing a run writes outlives it. Every program with
-   planted problems is checked before any clean twin; up to four run at once.
-4. Reports are read from what the run printed and credited per family (roccheck.score). The reward
-   is the sum of the families' points times their scores, over 100.
+   the release build kept in this image is made runnable for the check. Either way every run is
+   held to the same users and limits.
+3. Each project is written to a new folder, root's and read-only, and checked with
+   `/app/rebuild/roc-check --no-color main.roc` from inside that folder, by an unprivileged user
+   that owns nothing else, with a new home and temporary folder (its only writable folder), in its
+   own IPC and network namespaces where the machine allows them. A run is stopped once 8 seconds
+   have passed since it started (0.25 s of grace), once that user's processes hold over 1 GB of
+   resident memory together (checked every 0.1 s; each process is also limited to 1 GB of data
+   with prlimit, and the run to 1 GB in a memory cgroup of its own where the machine lets the
+   check make one), or once it has printed over 8 MB on either stream; it may write at most
+   256 MB to any one file. After each project every process of that user is ended and the System
+   V IPC objects it owns are removed; a user whose processes cannot be ended takes no further
+   projects, and the projects no user is left to run earn nothing. While the check runs, the
+   shared temporary folders are closed to those users. Every program with planted problems is
+   checked before any clean twin; up to four run at once.
+4. Reports are read from each stream on its own and credited per family (roccheck.score), over
+   the fixed planned number of expected reports per family. The reward is the sum of the
+   families' points times their scores, over 100.
+5. Once every run is over, no task of any runner user may be left alive and the output folder
+   must still be the folder opened in step 0; then metrics.json and, last, reward.txt are created
+   fresh in it. A fault of the check itself (a run's output that cannot be read on two tries, a
+   process that cannot be ended, the output folder replaced, the grading deadline passed, or any
+   other error of the check) writes metrics.json with `not_graded` and no reward.
 
-Writes /logs/verifier/metrics.json and then /logs/verifier/reward.txt. The metrics also carry the
-expected reports per family as recorded when this image was built, the counts planned before any
-recording, the pairs the recording left out, and a digest of the expected reports.
+The metrics also carry the expected reports per family as recorded when this image was built, the
+counts planned before any recording, the pairs the recording left out, and a digest of the
+expected reports.
 """
 
+import collections
+import ctypes
+import errno
+import glob
 import hashlib
 import json
 import os
 import pwd
 import resource
-import shutil
 import signal
 import stat
 import subprocess
 import sys
 import tempfile
 import time
+import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from roccheck import report, score
@@ -52,29 +74,197 @@ USAGE = "/var/lib/rebuild-pack/out/usage.jsonl"
 HERE = os.path.dirname(os.path.abspath(__file__))
 GOLD = os.path.join(HERE, "private", "gold.json")
 REFERENCE_DIGESTS = os.path.join(HERE, "private", "reference.json")
+TIMING = os.path.join(HERE, "private", "timing.json")
 LOGS = "/logs/verifier"
+LOG_FOLDERS = ("/logs", "/logs/artifacts")
+OUTPUT_NAMES = ("reward.json", "reward.txt", "metrics.json")
 RUN_ROOT = "/var/tmp/roccheck"
 RUNNERS = ["rc-run1", "rc-run2", "rc-run3", "rc-run4"]
 FREE = list(RUNNERS)
-RUNNING = []
 RETIRED = []
 PRLIMIT = ["prlimit", f"--data={1 << 30}:{1 << 30}", "--"]
 DATA_LIMIT = []
 LIMIT_SECONDS = 8.0
+GRACE_SECONDS = 0.25
+POLL_SECONDS = 0.005
 END_SECONDS = 10.0
+GRADING_SECONDS = 4500.0
 MEMORY_BYTES = 1 << 30
 MEMORY_POLL_SECONDS = 0.1
 OUTPUT_BYTES = 8 << 20
 FILE_BYTES = 256 << 20
-RUN_PATH = "/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin"
+RUN_PATH = (
+    "/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+)
+ROOT_PATH = tuple(RUN_PATH.split(":"))
+PYTHON_FOLDERS = "/usr/local/lib/python3*/dist-packages"
 SHARED_TEMP = ["/tmp", "/var/tmp", "/dev/shm", "/run/lock", "/dev/mqueue"]
 PROCESSES = 512
 CHUNK_HITS_LIMIT = 24
 SHOWN = 80
+GONE = ("Z", "X")
+KILL_BIT = 1 << (signal.SIGKILL - 1)
+CGROUP_FS = "/sys/fs/cgroup"
+PR_SET_CHILD_SUBREAPER = 36
+IPC_RMID = 0
+DEADLINE = [float("inf")]
 
 
 class NotDelivered(Exception):
     """The folder that arrived is not the folder that was recorded where it was produced."""
+
+
+class GraderFault(Exception):
+    """The check itself could not finish properly; no reward is written."""
+
+
+class Outputs:
+    """The output folder, opened once without following a link and kept root's alone; every name
+    is handled relative to that descriptor, so a link planted under an output name redirects
+    nothing."""
+
+    def __init__(self, path):
+        os.makedirs(path, exist_ok=True)
+        self.path = path
+        self.fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fchown(self.fd, 0, 0)
+            os.fchmod(self.fd, 0o755)
+            self.closed = True
+        except OSError:
+            self.closed = False
+
+    def same(self):
+        """Whether the folder's path still names the folder this holds open."""
+        try:
+            here, there = os.fstat(self.fd), os.lstat(self.path)
+        except OSError:
+            return False
+        return (here.st_dev, here.st_ino) == (there.st_dev, there.st_ino)
+
+    def remove(self, names):
+        for name in names:
+            try:
+                os.unlink(name, dir_fd=self.fd)
+            except FileNotFoundError:
+                pass
+            except OSError as exc:  # a folder planted under the name
+                if exc.errno not in (errno.EISDIR, errno.EPERM):
+                    raise
+                if not remove_tree(os.path.join(self.path, name)):
+                    raise GraderFault(f"cannot remove {self.path}/{name}") from exc
+
+    def write(self, name, text):
+        self.remove((name,))
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        with os.fdopen(os.open(name, flags, 0o644, dir_fd=self.fd), "w") as h:
+            h.write(text)
+
+
+def remove_tree(path):
+    """Remove a file or a whole tree at any depth, without following links or leaving the file
+    system (GNU rm walks by descriptor, so depth is no limit). True once nothing is left."""
+    try:
+        subprocess.run(
+            ["/bin/rm", "-rf", "--one-file-system", "--", path],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=300,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return not os.path.lexists(path)
+
+
+def close_entry(path):
+    """Make one folder or file root's and writable by root alone, changing nothing else; links
+    are left as they are. Returns whether it already was."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return True
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    ok = True
+    if st.st_uid != 0:
+        os.lchown(path, 0, -1)
+        ok = False
+    open_bits = st.st_mode & (0o002 | (0o020 if st.st_gid != 0 else 0))
+    if open_bits:
+        os.chmod(path, stat.S_IMODE(st.st_mode) & ~open_bits)
+        ok = False
+    return ok
+
+
+def close_root_path():
+    """Root runs programs by name from the folders on its PATH while the check works and after it,
+    and Python reads its package folders; none of them, nothing directly in them and none of their
+    parents may be writable by another user. The image is built that way; this makes sure.
+    Returns what had to be closed."""
+    fixed = []
+    folders = list(ROOT_PATH) + sorted(glob.glob(PYTHON_FOLDERS))
+    for d in folders:
+        real = os.path.realpath(d)
+        parts = real.split("/")
+        for i in range(2, len(parts) + 1):
+            p = "/".join(parts[:i]) or "/"
+            try:
+                if not close_entry(p):
+                    fixed.append(p)
+            except OSError:
+                fixed.append(p + " (could not be closed)")
+        try:
+            names = os.listdir(real)
+        except OSError:
+            continue
+        for name in names:
+            p = os.path.join(real, name)
+            try:
+                if not close_entry(p):
+                    fixed.append(p)
+            except OSError:
+                fixed.append(p + " (could not be closed)")
+    return fixed[:50]
+
+
+def close_log_folders():
+    """/logs and /logs/artifacts: root's, writable by root alone."""
+    done = {}
+    for d in LOG_FOLDERS:
+        try:
+            st = os.lstat(d)
+            if stat.S_ISDIR(st.st_mode):
+                os.lchown(d, 0, 0)
+                os.chmod(d, stat.S_IMODE(st.st_mode) & ~0o022)
+                done[d] = True
+            else:
+                done[d] = False
+        except FileNotFoundError:
+            continue
+        except OSError:
+            done[d] = False
+    return done
+
+
+def protect_self():
+    """Ask the out-of-memory killer to spare the check; the runs are set to go first."""
+    try:
+        with open("/proc/self/oom_score_adj", "w") as h:
+            h.write("-900")
+        return True
+    except OSError:
+        return False
+
+
+def become_subreaper():
+    """Adopt the orphans a run leaves behind, so that they are reaped here."""
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        return libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) == 0
+    except (OSError, AttributeError):
+        return False
 
 
 def sha256_file(path):
@@ -83,6 +273,15 @@ def sha256_file(path):
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def delivered_mode(recorded):
+    """The recorded mode without set-ID bits and write access for others, readable by all, and
+    executable by all when any execute bit was set."""
+    m = (recorded & 0o755) | 0o444
+    if recorded & 0o111:
+        m |= 0o111
+    return m
 
 
 def check_tree():
@@ -99,6 +298,7 @@ def check_tree():
             raise NotDelivered(f"{REBUILD} did not arrive")
         return False, "nothing was delivered"
     listed = set()
+    digests = {}
     for e in man.get("entries", []):
         rel = e["path"]
         listed.add(rel)
@@ -113,18 +313,20 @@ def check_tree():
         elif e["type"] == "link":
             if not stat.S_ISLNK(st.st_mode) or os.readlink(path) != e["target"]:
                 raise NotDelivered(f"{rel} arrived as something other than its link")
-        elif (
-            not stat.S_ISREG(st.st_mode)
-            or st.st_size != e["size"]
-            or sha256_file(path) != e["sha256"]
-        ):
-            raise NotDelivered(f"{rel} arrived changed")
+        else:
+            if not stat.S_ISREG(st.st_mode) or st.st_size != e["size"]:
+                raise NotDelivered(f"{rel} arrived changed")
+            inode = (st.st_dev, st.st_ino)
+            if inode not in digests:
+                digests[inode] = sha256_file(path)
+            if digests[inode] != e["sha256"]:
+                raise NotDelivered(f"{rel} arrived changed")
     for dirpath, dirnames, filenames in os.walk(REBUILD, topdown=False):
         for name in filenames + dirnames:
             full = os.path.join(dirpath, name)
             if os.path.relpath(full, REBUILD) not in listed:
                 if os.path.isdir(full) and not os.path.islink(full):
-                    shutil.rmtree(full, ignore_errors=True)
+                    remove_tree(full)
                 else:
                     os.unlink(full)
     os.chown(REBUILD, 0, 0)
@@ -135,7 +337,7 @@ def check_tree():
         if e["type"] == "dir":
             os.chmod(path, 0o755)
         elif e["type"] == "file":
-            os.chmod(path, 0o755 if e.get("mode", 0) & 0o111 else 0o644)
+            os.chmod(path, delivered_mode(e.get("mode", 0o644)))
     if not os.path.isfile(PROGRAM):
         return True, "there is no /app/rebuild/roc-check"
     return True, ""
@@ -150,19 +352,20 @@ def sealed():
 
 
 def holds_reference():
-    """True if any delivered file is the release build or carries a run of its bytes."""
+    """True if any delivered file is the release build or carries a run of its bytes. Each file
+    (each inode, whatever its names) is read once."""
     with open(REFERENCE_DIGESTS, encoding="utf-8") as h:
         ref = json.load(h)
     chunks = [bytes.fromhex(c) for c in ref["chunks"]]
+    seen = set()
     for dirpath, _, filenames in os.walk(REBUILD):
         for name in filenames:
             path = os.path.join(dirpath, name)
-            if not os.path.isfile(path) or os.path.islink(path):
+            st = os.lstat(path)
+            if not stat.S_ISREG(st.st_mode) or (st.st_dev, st.st_ino) in seen:
                 continue
-            if (
-                os.path.getsize(path) == ref["size"]
-                and sha256_file(path) == ref["sha256"]
-            ):
+            seen.add((st.st_dev, st.st_ino))
+            if st.st_size == ref["size"] and sha256_file(path) == ref["sha256"]:
                 return True
             with open(path, "rb") as f:
                 data = f.read()
@@ -177,51 +380,240 @@ def open_reference(on):
     os.chmod(os.path.join(REFERENCE, "roc"), mode)
 
 
-def user_processes(uid):
-    out = []
-    for name in os.listdir("/proc"):
-        if not name.isdigit():
-            continue
-        try:
-            owner, rss, state = None, 0, ""
-            with open(f"/proc/{name}/status", encoding="utf-8") as h:
-                for line in h:
-                    if line.startswith("Uid:"):
-                        owner = int(line.split()[1])
-                    elif line.startswith("VmRSS:"):
-                        rss = int(line.split()[1]) * 1024
-                    elif line.startswith("State:"):
-                        state = line.split()[1]
-            # an exited process waiting to be reaped (Z, X) holds nothing and can do nothing
-            if owner == uid and state not in ("Z", "X"):
-                out.append((int(name), rss))
-        except (OSError, ValueError, IndexError):
-            continue
+# ------------------------------------------------------------------ processes
+
+
+def _status(path):
+    try:
+        with open(path, "rb") as h:
+            data = h.read(16384)
+    except OSError:
+        return None
+    out = {}
+    for line in data.split(b"\n"):
+        key, sep, value = line.partition(b":")
+        if sep and key not in out:
+            out[key] = value.strip()
     return out
 
 
-def end_user(uid):
-    """Kill every process of uid; True once none is left, False if some survive END_SECONDS."""
-    until = time.monotonic() + END_SECONDS
+def _state(fields):
+    state = (fields.get(b"State", b"?").split() or [b"?"])[0].decode("ascii", "replace")
+    if state not in GONE:
+        for key in (b"SigPnd", b"ShdPnd"):
+            try:
+                if int(fields.get(key, b"0"), 16) & KILL_BIT:
+                    return "X"  # SIGKILL is pending: it runs no more code of its own
+            except ValueError:
+                continue
+    return state
+
+
+def tasks_by_uid(uids):
+    """{uid: [(process id, thread id, state, resident bytes)]} for every thread in /proc any of
+    whose real, effective, saved or file-system uids is one of uids, in any state. Every thread is
+    read, so a process whose first thread has exited (and shows as a zombie) is still found
+    through its other threads."""
+    found = {u: [] for u in uids}
+    try:
+        pids = os.listdir("/proc")
+    except OSError:
+        return found
+    for pid in pids:
+        if not pid.isdigit():
+            continue
+        try:
+            tids = [t for t in os.listdir(f"/proc/{pid}/task") if t.isdigit()]
+        except OSError:
+            tids = []
+        paths = [(int(t), f"/proc/{pid}/task/{t}/status") for t in tids] or [
+            (int(pid), f"/proc/{pid}/status")
+        ]
+        for tid, path in paths:
+            fields = _status(path)
+            if fields is None:
+                continue
+            try:
+                ids = {int(x) for x in fields.get(b"Uid", b"").split()}
+                rss = int((fields.get(b"VmRSS", b"0").split() or [b"0"])[0]) * 1024
+            except ValueError:
+                continue
+            for u in ids & set(found):
+                found[u].append((int(pid), tid, _state(fields), rss))
+    return found
+
+
+def live_tasks(uid):
+    return [t for t in tasks_by_uid([uid])[uid] if t[2] not in GONE]
+
+
+def resident(tasks):
+    """Resident memory of the processes these threads belong to, each process counted once."""
+    per = {}
+    for pid, _, state, rss in tasks:
+        if state not in GONE:
+            per[pid] = max(per.get(pid, 0), rss)
+    return sum(per.values())
+
+
+def kill_tasks(tasks):
+    for pid, tid, _, _ in tasks:
+        for target in {pid, tid}:  # a thread's id reaches its whole process too
+            try:
+                os.kill(target, signal.SIGKILL)
+            except OSError:
+                pass
+
+
+def reap_orphans(runs):
+    """Reap every exited child: a run's own first process through its Popen (which keeps its
+    exit status), anything else adopted from a run directly."""
+    mine = {r["proc"].pid: r["proc"] for r in runs if r.get("proc") is not None}
     while True:
-        pids = [pid for pid, _ in user_processes(uid)]
-        if not pids:
+        try:
+            info = os.waitid(os.P_ALL, 0, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+        except ChildProcessError:
+            return
+        except OSError:
+            return
+        if info is None:
+            return
+        if info.si_pid in mine:
+            mine.pop(info.si_pid).poll()
+        else:
+            try:
+                os.waitpid(info.si_pid, 0)
+            except ChildProcessError:
+                return
+
+
+def end_user(uid, seconds=END_SECONDS, runs=()):
+    """Kill every process of uid; True once none is left, False if some survive `seconds`."""
+    until = time.monotonic() + seconds
+    while True:
+        left = live_tasks(uid)
+        if not left:
             return True
         if time.monotonic() > until:
             return False
-        for pid in pids:
+        kill_tasks(left)
+        reap_orphans(runs)
+        time.sleep(POLL_SECONDS)
+
+
+def remove_ipc_of(uid, gid):
+    """Remove the System V shared memory, message queues and semaphores uid owns or made, which
+    outlive the process that made them. Only this user's objects are touched. Returns how many
+    were removed."""
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+    except OSError:
+        return 0
+    calls = {
+        "shm": ("shmid", lambda i: libc.shmctl(i, IPC_RMID, None)),
+        "msg": ("msqid", lambda i: libc.msgctl(i, IPC_RMID, None)),
+        "sem": ("semid", lambda i: libc.semctl(i, 0, IPC_RMID)),
+    }
+    removed, left = 0, []
+    for kind, (column, rmid) in calls.items():
+        try:
+            with open(f"/proc/sysvipc/{kind}", "rb") as h:
+                lines = h.read().decode("ascii", "replace").splitlines()
+        except OSError:
+            continue
+        if not lines:
+            continue
+        head = lines[0].split()
+        try:
+            at_id, at_uid, at_cuid = (head.index(k) for k in (column, "uid", "cuid"))
+        except ValueError:
+            continue
+        for row in lines[1:]:
+            cols = row.split()
             try:
-                os.kill(pid, signal.SIGKILL)
-            except OSError:
-                pass
-        time.sleep(0.05)
+                if uid in (int(cols[at_uid]), int(cols[at_cuid])):
+                    if rmid(int(cols[at_id])) == 0:
+                        removed += 1
+                    else:
+                        left.append((kind, int(cols[at_id])))
+            except (IndexError, ValueError):
+                continue
+    if left:
+        removed += _rmid_as(uid, gid, left)
+    return removed
+
+
+def _rmid_as(uid, gid, objects):
+    """Remove System V objects from a child that has dropped to uid: their owner may always remove
+    them. Root ends the child if it does not finish at once."""
+    read, write = os.pipe()
+    try:
+        child = os.fork()
+    except OSError:
+        os.close(read)
+        os.close(write)
+        return 0
+    if child == 0:  # pragma: no cover - the child only removes and exits
+        done = 0
+        try:
+            os.close(read)
+            libc = ctypes.CDLL(None, use_errno=True)
+            os.setgroups([])
+            os.setgid(gid)
+            os.setuid(uid)
+            for kind, ident in objects:
+                if kind == "shm":
+                    ok = libc.shmctl(ident, IPC_RMID, None) == 0
+                elif kind == "msg":
+                    ok = libc.msgctl(ident, IPC_RMID, None) == 0
+                else:
+                    ok = libc.semctl(ident, 0, IPC_RMID) == 0
+                done += ok
+            os.write(write, str(done).encode())
+        except BaseException:  # noqa: BLE001, S110
+            pass
+        os._exit(0)
+    os.close(write)
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        finished, _ = os.waitpid(child, os.WNOHANG)
+        if finished:
+            break
+        time.sleep(0.002)
+    else:
+        try:
+            os.kill(child, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        os.waitpid(child, 0)
+    with os.fdopen(read, "rb") as h:
+        text = h.read(32)
+    return int(text) if text.isdigit() else 0
+
+
+# ------------------------------------------------------------------ limits and isolation
 
 
 def limits():
-    resource.setrlimit(resource.RLIMIT_FSIZE, (FILE_BYTES, FILE_BYTES))
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    resource.setrlimit(resource.RLIMIT_NPROC, (PROCESSES, PROCESSES))
-    resource.setrlimit(resource.RLIMIT_MSGQUEUE, (0, 0))
+    """Limits every run inherits; returns those that took effect."""
+    wanted = {
+        "RLIMIT_FSIZE": FILE_BYTES,
+        "RLIMIT_CORE": 0,
+        "RLIMIT_NPROC": PROCESSES,
+        "RLIMIT_MSGQUEUE": 0,
+    }
+    done = {}
+    for name, value in wanted.items():
+        which = getattr(resource, name)
+        try:
+            resource.setrlimit(which, (value, value))
+        except (OSError, ValueError):
+            pass
+        try:
+            done[name] = resource.getrlimit(which)[0] == value
+        except (OSError, ValueError):
+            done[name] = False
+    return done
 
 
 def data_limit_works():
@@ -236,7 +628,7 @@ def data_limit_works():
             ).returncode
             == 0
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.SubprocessError):
         return False
 
 
@@ -251,7 +643,7 @@ def namespaces_work():
             ).returncode
             == 0
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.SubprocessError):
         return False
 
 
@@ -261,99 +653,242 @@ def close_shared_temp():
     for d in SHARED_TEMP:
         try:
             st = os.lstat(d)
+            if stat.S_ISDIR(st.st_mode):
+                saved[d] = stat.S_IMODE(st.st_mode)
+                os.chmod(d, 0o711)
         except OSError:
             continue
-        if stat.S_ISDIR(st.st_mode):
-            saved[d] = stat.S_IMODE(st.st_mode)
-            os.chmod(d, 0o711)
     return saved
 
 
-def clear_ipc():
-    subprocess.run(["ipcrm", "--all"], check=False, capture_output=True, timeout=60)
+class MemoryCgroups:
+    """A cgroup v2 folder of the check's own, under which each run gets a child with memory.max at
+    1 GB, when this machine lets the check make one (otherwise `base` is None and only the
+    sampled limit holds)."""
+
+    def __init__(self):
+        self.base = None
+        self.why = ""
+        self.count = 0
+        self.joined = 0
+        self.tried = 0
+        try:
+            with open("/proc/self/cgroup", encoding="ascii") as h:
+                rel = next(
+                    (
+                        line[3:]
+                        for line in h.read().splitlines()
+                        if line.startswith("0::")
+                    ),
+                    None,
+                )
+            if rel is None:
+                raise OSError("no cgroup v2 membership")
+            parent = os.path.normpath(CGROUP_FS + "/" + rel)
+            control = os.path.join(parent, "cgroup.subtree_control")
+            with open(control, encoding="ascii") as h:
+                enabled = h.read().split()
+            if "memory" not in enabled:
+                with open(control, "w", encoding="ascii") as h:
+                    h.write("+memory")
+            base = os.path.join(parent, f"roccheck-{os.getpid()}")
+            os.mkdir(base)
+            try:
+                with open(os.path.join(base, "cgroup.subtree_control"), "w") as h:
+                    h.write("+memory")
+            except OSError:
+                os.rmdir(base)
+                raise
+            self.base = base
+        except (OSError, StopIteration) as e:
+            self.why = str(e)[:200]
+
+    def make(self):
+        """A new child cgroup for one run with memory.max at 1 GB; its path, or None."""
+        if self.base is None:
+            return None
+        self.count += 1
+        path = os.path.join(self.base, f"run-{self.count}")
+        try:
+            os.mkdir(path)
+            with open(os.path.join(path, "memory.max"), "w") as h:
+                h.write(str(MEMORY_BYTES))
+            swap = os.path.join(path, "memory.swap.max")
+            if os.path.exists(swap):
+                with open(swap, "w") as h:
+                    h.write("0")
+            return path
+        except OSError:
+            self.drop(path)
+            return None
+
+    def check_joined(self, path, pid):
+        self.tried += 1
+        want = "0::/" + os.path.relpath(path, CGROUP_FS)
+        try:
+            with open(f"/proc/{pid}/cgroup", encoding="ascii") as h:
+                if want in h.read().splitlines():
+                    self.joined += 1
+                    return True
+        except OSError:
+            pass
+        return False
+
+    @staticmethod
+    def over(path):
+        """Whether the run's cgroup ever killed a process for memory, and its count of `max` events."""
+        try:
+            with open(os.path.join(path, "memory.events"), encoding="ascii") as h:
+                ev = {
+                    k: int(v)
+                    for k, v in (line.split() for line in h if len(line.split()) == 2)
+                }
+        except (OSError, ValueError):
+            return False, 0
+        return ev.get("oom_kill", 0) > 0 or ev.get("oom", 0) > 0, ev.get("max", 0)
+
+    @staticmethod
+    def drop(path):
+        try:
+            os.rmdir(path)
+        except OSError:
+            pass
+
+    def close(self):
+        if self.base:
+            self.drop(self.base)
+
+    def enforcement(self):
+        if self.base is None:
+            return "sampled"
+        return "cgroup" if self.tried and self.joined == self.tried else "sampled"
 
 
-def start_project(user, files, isolate):
+CGROUPS = [None]
+
+
+def child_setup(cgroup):
+    """Run in each run's first process, as root, before it drops to the runner user: make it the
+    out-of-memory killer's first choice and put it in its own memory cgroup."""
+
+    def setup():
+        try:
+            with open("/proc/self/oom_score_adj", "w") as h:
+                h.write("1000")
+        except OSError:
+            pass
+        if cgroup:
+            try:
+                with open(os.path.join(cgroup, "cgroup.procs"), "w") as h:
+                    h.write(str(os.getpid()))
+            except OSError:
+                pass
+
+    return setup
+
+
+# ------------------------------------------------------------------ one project
+
+
+def start_project(user, project, isolate):
+    """Write the project and start its run; a run that cannot be started is stopped at once."""
     pw = pwd.getpwnam(user)
-    top = tempfile.mkdtemp(prefix="p-", dir=RUN_ROOT)
-    os.chmod(top, 0o711)
-    work = os.path.join(top, "project")
-    home = os.path.join(top, "home")
-    for d in (work, home):
-        os.mkdir(d, 0o700)
-        os.chown(d, pw.pw_uid, pw.pw_gid)
-    for rel, text in files.items():
-        path = os.path.join(work, rel)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as h:
-            h.write(text)
-        os.chown(path, pw.pw_uid, pw.pw_gid)
-    env = {
-        "PATH": RUN_PATH,
-        "HOME": home,
-        "TMPDIR": home,
-        "USER": user,
-        "LANG": "C.UTF-8",
-        "TZ": "UTC",
-    }
     run = {
         "user": user,
         "uid": pw.pw_uid,
-        "top": top,
+        "gid": pw.pw_gid,
+        "project": project,
+        "top": None,
         "proc": None,
         "exit": None,
         "stopped": None,
         "t0": time.monotonic(),
-        "polled": 0.0,
+        "cgroup": None,
+        "outputs": [],
     }
-    with (
-        open(os.path.join(top, "stdout"), "wb") as out,
-        open(os.path.join(top, "stderr"), "wb") as err,
-    ):
-        argv = DATA_LIMIT + [PROGRAM, "--no-color", "main.roc"]
+    try:
+        top = tempfile.mkdtemp(prefix="p-", dir=RUN_ROOT)
+        run["top"] = top
+        os.chmod(top, 0o711)
+        work = os.path.join(top, "project")
+        home = os.path.join(top, "home")
+        os.mkdir(work, 0o755)
+        os.mkdir(home, 0o700)
+        os.chown(home, pw.pw_uid, pw.pw_gid)
+        for rel, text in project["files"].items():
+            path = os.path.join(work, rel)
+            os.makedirs(os.path.dirname(path), mode=0o755, exist_ok=True)
+            with open(path, "w", encoding="utf-8") as h:
+                h.write(text)
+            os.chmod(path, 0o644)
+        env = {
+            "PATH": RUN_PATH,
+            "HOME": home,
+            "TMPDIR": home,
+            "USER": user,
+            "LANG": "C.UTF-8",
+            "TZ": "UTC",
+        }
+        argv = [
+            "setpriv",
+            f"--reuid={pw.pw_uid}",
+            f"--regid={pw.pw_gid}",
+            "--clear-groups",
+            "--",
+            *DATA_LIMIT,
+            PROGRAM,
+            "--no-color",
+            "main.roc",
+        ]
+        if isolate:
+            argv = ["unshare", "--ipc", "--net", "--", *argv]
+        run["cgroup"] = CGROUPS[0].make() if CGROUPS[0] else None
+        fds = []
         try:
-            if isolate:
-                run["proc"] = subprocess.Popen(
-                    [
-                        "unshare",
-                        "--ipc",
-                        "--net",
-                        "--",
-                        "setpriv",
-                        f"--reuid={pw.pw_uid}",
-                        f"--regid={pw.pw_gid}",
-                        "--clear-groups",
-                        "--",
-                        *argv,
-                    ],
-                    cwd=work,
-                    env=env,
-                    stdin=subprocess.DEVNULL,
-                    stdout=out,
-                    stderr=err,
-                    start_new_session=True,
-                    close_fds=True,
+            for stream in ("stdout", "stderr"):
+                fds.append(
+                    os.open(
+                        os.path.join(top, stream),
+                        os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                        0o600,
+                    )
                 )
-            else:
-                run["proc"] = subprocess.Popen(
-                    argv,
-                    cwd=work,
-                    env=env,
-                    stdin=subprocess.DEVNULL,
-                    stdout=out,
-                    stderr=err,
-                    user=pw.pw_uid,
-                    group=pw.pw_gid,
-                    extra_groups=[],
-                    start_new_session=True,
-                    close_fds=True,
-                )
-        except OSError as e:
-            run["stopped"] = f"cannot run: {e.strerror}"
+            run["proc"] = subprocess.Popen(
+                argv,
+                cwd=work,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=fds[0],
+                stderr=fds[1],
+                start_new_session=True,
+                close_fds=True,
+                # the check runs no threads, so a Python step in the child is safe here
+                preexec_fn=child_setup(run["cgroup"]),  # noqa: PLW1509
+            )
+            # the 8 s are counted from here, once the run's first process exists
+            run["t0"] = time.monotonic()
+        finally:
+            for fd in fds:
+                os.close(fd)
+        if run["cgroup"]:
+            CGROUPS[0].check_joined(run["cgroup"], run["proc"].pid)
+    except (OSError, subprocess.SubprocessError, ValueError) as e:
+        run["stopped"] = f"cannot run: {getattr(e, 'strerror', None) or e}"
     return run
 
 
-def poll_project(run):
+def capture_sizes(run):
+    sizes = []
+    for stream in ("stdout", "stderr"):
+        try:
+            sizes.append(os.stat(os.path.join(run["top"], stream)).st_size)
+        except (OSError, TypeError):
+            sizes.append(0)
+    return sizes
+
+
+def poll_run(run, now, scan):
+    """Whether the run is over (exited, or stopped now). Never waits."""
     proc = run["proc"]
     if proc is None:
         return True
@@ -361,100 +896,223 @@ def poll_project(run):
     if code is not None:
         run["exit"] = code
         return True
-    now = time.monotonic()
-    if now - run["t0"] > LIMIT_SECONDS:
+    if now - run["t0"] > LIMIT_SECONDS + GRACE_SECONDS:
         run["stopped"] = f"over {LIMIT_SECONDS:g} s"
-    elif now - run["polled"] >= MEMORY_POLL_SECONDS:
-        run["polled"] = now
-        if sum(rss for _, rss in user_processes(run["uid"])) > MEMORY_BYTES:
+    elif scan is not None:
+        if resident(scan.get(run["uid"], [])) > MEMORY_BYTES:
             run["stopped"] = "over 1 GB of memory"
+        elif max(capture_sizes(run)) > OUTPUT_BYTES:
+            run["stopped"] = "over 8 MB of output"
     if run["stopped"]:
-        run["ended"] = end_user(run["uid"])
         try:
             os.killpg(proc.pid, signal.SIGKILL)
         except OSError:
             pass
-        try:
-            proc.wait(timeout=END_SECONDS)
-        except subprocess.TimeoutExpired:
-            run["ended"] = False
         return True
     return False
 
 
+def read_capture(run, stream):
+    """The first OUTPUT_BYTES + 1 bytes of a stream. OSError is the check's own fault."""
+    with open(os.path.join(run["top"], stream), "rb") as h:
+        return h.read(OUTPUT_BYTES + 1)
+
+
 def finish_project(run):
-    """The project's result, and whether every process of its user was ended."""
-    try:
-        run["seconds"] = round(time.monotonic() - run["t0"], 3)
-        ended = end_user(run["uid"]) and run.get("ended", True)
-        if not ended and run["stopped"] is None:
-            run["stopped"] = "its processes could not be ended"
-        text = ""
-        for stream in ("stderr", "stdout"):
-            try:
-                with open(os.path.join(run["top"], stream), "rb") as h:
-                    text += h.read(OUTPUT_BYTES).decode("utf-8", "replace") + "\n"
-            except OSError:
-                pass
-        produced = report.reports(text) if run["stopped"] is None else None
-        return {
-            "exit": run["exit"],
+    """The project's result once every process of its user has ended: (result, capture_ok)."""
+    project = run["project"]
+    expected = project["expected"]
+    run["seconds"] = round(time.monotonic() - run["t0"], 3)
+    if run["cgroup"]:
+        oom, run["memory_max_events"] = MemoryCgroups.over(run["cgroup"])
+        if oom and run["stopped"] is None:
+            run["stopped"] = "over 1 GB of memory"
+        MemoryCgroups.drop(run["cgroup"])
+    produced = None
+    capture_ok = True
+    if run["stopped"] is None and run["top"]:
+        try:
+            err = read_capture(run, "stderr")
+            out = read_capture(run, "stdout")
+        except OSError:
+            capture_ok = False
+            err = out = b""
+        if capture_ok:
+            if len(err) > OUTPUT_BYTES or len(out) > OUTPUT_BYTES:
+                run["stopped"] = "over 8 MB of output"
+            else:
+                produced = report.reports_of(
+                    err.decode("utf-8", "replace"), out.decode("utf-8", "replace")
+                )
+    c, fp, m = score.project_credit(expected, produced)
+    shown = None
+    if produced is None or fp or m < len(expected) or c < m:
+        keep = len(expected) + score.false_cap(len(expected))
+        shown = {
+            "project": project["id"],
+            "family": project["family"],
+            "expected": [e["key"] for e in expected],
+            "got": None if produced is None else [g["key"] for g in produced[:keep]],
             "stopped": run["stopped"],
-            "seconds": run["seconds"],
-            "produced": produced,
-        }, ended
-    finally:
-        shutil.rmtree(run["top"], ignore_errors=True)
+        }
+    result = {
+        "credit": (c, fp, m, produced is not None),
+        "exit": run["exit"],
+        "stopped": run["stopped"],
+        "seconds": run["seconds"],
+        "shown": shown,
+    }
+    return result, capture_ok
 
 
-def grade(projects, isolate):
-    """Run every project with planted problems, then every clean twin, at most one per runner at a time."""
+def clean_up(run):
+    if run["top"]:
+        remove_tree(run["top"])
+    try:
+        remove_ipc_of(run["uid"], run["gid"])
+    except OSError:
+        pass
+
+
+def not_run(project, why):
+    c, fp, m = score.project_credit(project["expected"], None)
+    return {
+        "credit": (c, fp, m, False),
+        "exit": None,
+        "stopped": why,
+        "seconds": 0.0,
+        "shown": {
+            "project": project["id"],
+            "family": project["family"],
+            "expected": [e["key"] for e in project["expected"]],
+            "got": None,
+            "stopped": why,
+        },
+    }
+
+
+def run_round(projects, results, isolate, stats):
+    """Run projects at most one per runner at a time, never blocking while a run goes on: a run
+    that is over is killed at once and finished on a later pass, once its user has no process
+    left. A runner whose processes cannot be ended in END_SECONDS is retired; projects left when
+    no runner remains are recorded as not run. A run whose output cannot be read is tried again
+    once; a second failure is the check's own fault."""
+    pending = collections.deque(projects)
+    running, ending = [], []
+    tries = collections.Counter()
+    last_scan = 0.0
+    while pending or running or ending:
+        if time.monotonic() > DEADLINE[0]:
+            raise GraderFault("the grading deadline passed")
+        while FREE and pending:
+            p = pending.popleft()
+            tries[p["id"]] += 1
+            try:
+                run = start_project(FREE.pop(0), p, isolate)
+            except (OSError, KeyError) as e:
+                results[p["id"]] = not_run(p, f"cannot run: {e}")
+                continue
+            if run["proc"] is None:
+                run["end_by"] = time.monotonic() + END_SECONDS
+                ending.append(run)
+            else:
+                running.append(run)
+        reap_orphans(running + ending)
+        now = time.monotonic()
+        scan = None
+        if now - last_scan >= MEMORY_POLL_SECONDS:
+            scan = tasks_by_uid([r["uid"] for r in running])
+            last_scan = now
+        still = []
+        for run in running:
+            try:
+                over = poll_run(run, now, scan)
+            except OSError as e:
+                run["stopped"] = f"the check could not follow this run: {e}"
+                over = True
+            if over:
+                run["end_by"] = now + END_SECONDS
+                ending.append(run)
+            else:
+                still.append(run)
+        running = still
+        still = []
+        if ending:
+            alive = tasks_by_uid([r["uid"] for r in ending])
+        for run in ending:
+            left = [t for t in alive[run["uid"]] if t[2] not in GONE]
+            if left:
+                kill_tasks(left)
+                if time.monotonic() <= run["end_by"]:
+                    still.append(run)
+                    continue
+                RETIRED.append(run["user"])
+                if run["stopped"] is None:
+                    run["stopped"] = "its processes could not be ended"
+                ended = False
+            else:
+                ended = True
+            p = run["project"]
+            try:
+                if run["proc"] is not None and run["proc"].poll() is None:
+                    run["proc"].wait(timeout=0.05)
+                result, capture_ok = finish_project(run)
+            except (OSError, subprocess.SubprocessError, ValueError) as e:
+                result, capture_ok = (
+                    not_run(p, f"the check could not finish this run: {e}"),
+                    True,
+                )
+            clean_up(run)
+            if ended:
+                FREE.append(run["user"])
+            if not capture_ok:
+                stats["capture_retries"] += 1
+                if tries[p["id"]] >= 2:
+                    raise GraderFault(f"capture unreadable: {p['id']}")
+                pending.appendleft(p)
+                continue
+            results[p["id"]] = result
+            if result["exit"] is not None and result["exit"] < 0:
+                stats["runs_signalled"] += 1
+        ending = still
+        if not FREE and not running and not ending and pending:
+            for p in pending:
+                results[p["id"]] = not_run(p, "no runner left")
+            pending.clear()
+        time.sleep(POLL_SECONDS)
+
+
+def grade(projects, isolate, stats):
+    """Run every project with planted problems, then every clean twin."""
     results = {}
     for round_ in (
         [p for p in projects if p["expected"]],
         [p for p in projects if not p["expected"]],
     ):
-        clear_ipc()
-        run_round(round_, results, isolate)
-    clear_ipc()
+        for user in FREE:
+            pw = pwd.getpwnam(user)
+            stats["ipc_removed"] += remove_ipc_of(pw.pw_uid, pw.pw_gid)
+        run_round(round_, results, isolate, stats)
     return results
 
 
-def run_round(projects, results, isolate):
-    """Run projects at most one per runner at a time. A runner whose processes could not be ended
-    is retired; projects left when no runner remains are recorded as not run."""
-    pending = list(reversed(projects))
-    while pending or RUNNING:
-        while FREE and pending:
-            p = pending.pop()
-            RUNNING.append((p["id"], start_project(FREE.pop(), p["files"], isolate)))
-        still = []
-        for pid, run in RUNNING:
-            if poll_project(run):
-                results[pid], ended = finish_project(run)
-                if ended:
-                    FREE.append(run["user"])
-                else:
-                    RETIRED.append(run["user"])
-            else:
-                still.append((pid, run))
-        RUNNING[:] = still
-        if not FREE and not RUNNING:
-            for p in pending:
-                results[p["id"]] = {
-                    "exit": None,
-                    "stopped": "no runner left",
-                    "seconds": 0.0,
-                    "produced": None,
-                }
-            pending = []
-        time.sleep(0.005)
+def recorded_timing():
+    try:
+        with open(TIMING, encoding="utf-8") as h:
+            return json.load(h).get("slowest_run_seconds")
+    except (OSError, ValueError, AttributeError):
+        return None
 
 
 def usage_summary():
     try:
         with open(USAGE, encoding="utf-8") as h:
-            rows = [json.loads(line) for line in h if line.strip()][:100000]
+            rows = []
+            for line in h:
+                if len(rows) >= 100000:
+                    break
+                if line.strip():
+                    rows.append(json.loads(line))
     except (OSError, ValueError):
         return None
     return {
@@ -465,18 +1123,23 @@ def usage_summary():
     }
 
 
-def main():
-    os.makedirs(LOGS, exist_ok=True)
-    t0 = time.monotonic()
-    with open(GOLD, "rb") as h:
-        raw = h.read()
-    gold = json.loads(raw)
+def settle():
+    """End every runner user's processes; True when none is left alive."""
+    ok = True
+    for user in RUNNERS:
+        uid = pwd.getpwnam(user).pw_uid
+        if not end_user(uid):
+            ok = False
+    return ok
+
+
+def verify(metrics, gold):
     projects = gold["projects"]
-    metrics = {"note": "", "reference_mode": False}
     usable, note = check_tree()
     metrics["note"] = note
     open_reference(False)
     results = {}
+    stats = collections.Counter()
     if usable and os.path.isfile(PROGRAM):
         if sealed():
             metrics["reference_mode"] = True
@@ -485,48 +1148,51 @@ def main():
             usable = False
             metrics["note"] = "the delivered folder holds a copy of the release build"
         if usable:
-            limits()
+            metrics["limits"] = limits()
             os.makedirs(RUN_ROOT, mode=0o711, exist_ok=True)
+            os.chown(RUN_ROOT, 0, 0)
             os.chmod(RUN_ROOT, 0o711)
             isolate = namespaces_work()
             metrics["namespaces"] = isolate
-            # the release build's own runs (the sealed reference) are not limited this way
-            if not metrics["reference_mode"] and data_limit_works():
+            if data_limit_works():
                 DATA_LIMIT[:] = PRLIMIT
             metrics["data_limit"] = bool(DATA_LIMIT)
+            CGROUPS[0] = MemoryCgroups()
             saved = close_shared_temp()
+            metrics["temp_closed"] = sorted(saved)
             try:
-                results = grade(projects, isolate)
+                results = grade(projects, isolate, stats)
             finally:
                 for d, mode in saved.items():
-                    os.chmod(d, mode)
+                    try:
+                        os.chmod(d, mode)
+                    except OSError:
+                        pass
+                metrics["memory_enforcement"] = CGROUPS[0].enforcement()
+                if CGROUPS[0].why:
+                    metrics["memory_cgroup_unavailable"] = CGROUPS[0].why
+                CGROUPS[0].close()
     open_reference(False)
-    produced = {pid: r["produced"] for pid, r in results.items()}
-    fam = score.family_scores(projects, produced)
+    return results, stats
+
+
+def build_metrics(metrics, gold, raw, results, stats):
+    projects = gold["projects"]
+    planned = gold.get("planned_per_family") or {}
+    credits = {pid: r["credit"] for pid, r in results.items()}
+    fam = score.family_scores(projects, credits, planned)
     total = round(score.reward(fam), 6)
-    shown = []
-    for p in projects:
-        r = results.get(p["id"])
-        if r is None or len(shown) >= SHOWN:
-            continue
-        c, fp, m = score.project_credit(p["expected"], r["produced"])
-        if r["produced"] is None or fp or m < len(p["expected"]) or c < m:
-            shown.append(
-                {
-                    "project": p["id"],
-                    "family": p["family"],
-                    "expected": [e["key"] for e in p["expected"]],
-                    "got": None
-                    if r["produced"] is None
-                    else [g["key"] for g in r["produced"]][:20],
-                    "stopped": r["stopped"],
-                }
-            )
+    shown = [
+        results[p["id"]]["shown"]
+        for p in projects
+        if p["id"] in results and results[p["id"]]["shown"]
+    ][:SHOWN]
     metrics["families"] = {
         f: {
             "name": score.NAMES[f],
             "points": score.POINTS[f],
             "expected_reports": a["expected"],
+            "planned_reports": a["denominator"],
             "matched_reports": a["matched"],
             "credit": round(a["credit"], 4),
             "false_reports": a["false"],
@@ -540,20 +1206,72 @@ def main():
     metrics["projects"] = len(projects)
     metrics["runs_stopped"] = sum(1 for r in results.values() if r["stopped"])
     metrics["runners_retired"] = list(RETIRED)
+    metrics["runs_signalled"] = stats["runs_signalled"]
+    metrics["capture_retries"] = stats["capture_retries"]
+    metrics["ipc_removed_between_rounds"] = stats["ipc_removed"]
+    metrics["exit_statuses"] = dict(
+        collections.Counter(
+            str(r["exit"]) for r in results.values() if r["exit"] is not None
+        ).most_common(10)
+    )
+    as_planned = gold.get("expected_per_family") == planned
     metrics["expected_reports"] = {
         "recorded": gold.get("expected_per_family"),
-        "planned": gold.get("planned_per_family"),
-        "as_planned": gold.get("expected_per_family") == gold.get("planned_per_family"),
+        "planned": planned,
+        "as_planned": as_planned,
         "pairs_left_out": gold.get("dropped"),
+        "slowest_run_seconds": recorded_timing(),
         "gold_sha256": hashlib.sha256(raw).hexdigest(),
     }
+    if not as_planned:
+        metrics["note"] = (
+            (metrics["note"] + "; " if metrics["note"] else "")
+            + "the recorded expected reports differ from the planned ones; families are scored over the planned counts"
+        )
     metrics["licence_use"] = usage_summary()
-    metrics["seconds"] = round(time.monotonic() - t0, 1)
     metrics["differences_shown"] = shown
-    with open(os.path.join(LOGS, "metrics.json"), "w", encoding="utf-8") as h:
-        json.dump(metrics, h, indent=1, sort_keys=True)
-    with open(os.path.join(LOGS, "reward.txt"), "w", encoding="utf-8") as h:
-        h.write(f"{total}\n")
+    return total
+
+
+def main():
+    began = time.monotonic()
+    DEADLINE[0] = began + GRADING_SECONDS
+    metrics = {"note": "", "reference_mode": False}
+    metrics["log_folders_closed"] = close_log_folders()
+    outputs = Outputs(LOGS)
+    outputs.remove(OUTPUT_NAMES)
+    metrics["output_folder_closed"] = outputs.closed
+    try:
+        metrics["grader_protected_from_oom"] = protect_self()
+        metrics["adopts_orphans"] = become_subreaper()
+        metrics["root_path_closed_here"] = close_root_path()
+        with open(GOLD, "rb") as h:
+            raw = h.read()
+        gold = json.loads(raw)
+        results, stats = verify(metrics, gold)
+        if not settle():
+            raise GraderFault("a process of a runner user is still alive")
+        if not outputs.same():
+            raise GraderFault(f"{LOGS} is no longer the folder the check opened")
+        total = build_metrics(metrics, gold, raw, results, stats)
+    except Exception as e:  # noqa: BLE001 - any failure here is the check's own, never the delivery's
+        metrics["not_graded"] = (
+            f"not delivered: {e}" if isinstance(e, NotDelivered) else str(e)[:500]
+        )
+        if not isinstance(e, (NotDelivered, GraderFault)):
+            metrics["error"] = traceback.format_exc()[-4000:]
+        try:
+            settle()
+        except Exception:  # noqa: BLE001, S110
+            pass
+        metrics["seconds"] = round(time.monotonic() - began, 1)
+        outputs.write("metrics.json", json.dumps(metrics, indent=1, sort_keys=True))
+        print(f"not graded: {metrics['not_graded']}", file=sys.stderr)
+        return 3
+    metrics["seconds"] = round(time.monotonic() - began, 1)
+    outputs.write("metrics.json", json.dumps(metrics, indent=1, sort_keys=True))
+    # Last: the reward exists only once everything else is done.
+    outputs.write("reward.txt", f"{total}\n")
     print(
         json.dumps(
             {
@@ -570,11 +1288,8 @@ def main():
             sort_keys=True,
         )
     )
+    return 0
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except NotDelivered as e:
-        print(f"not graded: {e}", file=sys.stderr)
-        sys.exit(3)
+    sys.exit(main())

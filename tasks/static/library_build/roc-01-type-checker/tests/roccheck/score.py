@@ -6,8 +6,12 @@ line, column). A matched report earns 1.0, or, for a title with type text, 0.4 p
 the share of its blocks that are equal in position (over the larger of the two block counts).
 Every produced report left unmatched is a false report; a project counts at most twice its number
 of expected reports plus two (so at most two on a clean twin). A family's score is
-max(0, credit - 0.5 * false reports) over its fixed number of expected reports. A run that did not
-finish (stopped, over its limits) earns nothing for that project and counts no false report.
+max(0, credit - 0.5 * false reports) over its fixed number of planned expected reports.
+
+A run that did not finish (stopped over a limit, never started, or never scheduled because no
+runner was left) earns nothing for that project. On a broken program it counts no false report;
+on a clean twin it counts that twin's full allowance of false reports (two), so a checker that
+fails to finish on correct files loses what one that floods them would.
 
 With these rules a checker that prints many reports everywhere loses more on every pair than it
 can earn there: a broken project with e expected reports earns at most e and, flooded, counts
@@ -49,9 +53,10 @@ def report_credit(want, got):
 
 
 def project_credit(expected, produced):
-    """(credit, false reports, matched count) for one project. produced is None for a run that failed."""
+    """(credit, false reports, matched count) for one project. produced is None for a run that did
+    not finish: nothing earned, and on a clean twin its full allowance of false reports."""
     if produced is None:
-        return 0.0, 0, 0
+        return 0.0, (false_cap(0) if not expected else 0), 0
     pool = defaultdict(list)
     for r in produced:
         pool[tuple(r["key"])].append(r)
@@ -67,8 +72,10 @@ def project_credit(expected, produced):
     return credit, min(false_cap(len(expected)), left), matched
 
 
-def family_scores(projects, results):
-    """projects: [{id, family, expected}]; results: {id: produced or None}. Returns {family: detail}."""
+def family_scores(projects, credits, planned=None):
+    """projects: [{id, family, expected}]; credits: {id: (credit, false, matched, finished)}, a
+    project missing from credits counting as not finished. planned: {family: expected reports},
+    the fixed denominators (the recorded counts when not given). Returns {family: detail}."""
     acc = {
         f: {
             "credit": 0.0,
@@ -82,21 +89,37 @@ def family_scores(projects, results):
     }
     for p in projects:
         a = acc[p["family"]]
-        produced = results.get(p["id"])
-        c, fp, m = project_credit(p["expected"], produced)
+        if p["id"] in credits:
+            c, fp, m, finished = credits[p["id"]]
+        else:
+            c, fp, m = project_credit(p["expected"], None)
+            finished = False
         a["credit"] += c
         a["false"] += fp
         a["matched"] += m
         a["expected"] += len(p["expected"])
         a["projects"] += 1
-        a["failed"] += produced is None
-    for a in acc.values():
+        a["failed"] += not finished
+    for f, a in acc.items():
+        denominator = (planned or {}).get(f) or a["expected"]
+        a["denominator"] = denominator
         a["score"] = (
-            max(0.0, a["credit"] - FALSE_WEIGHT * a["false"]) / a["expected"]
-            if a["expected"]
+            max(0.0, a["credit"] - FALSE_WEIGHT * a["false"]) / denominator
+            if denominator
             else 0.0
         )
     return acc
+
+
+def credits_of(projects, results):
+    """credits for family_scores from {id: produced reports or None}."""
+    out = {}
+    for p in projects:
+        if p["id"] in results:
+            produced = results[p["id"]]
+            c, fp, m = project_credit(p["expected"], produced)
+            out[p["id"]] = (c, fp, m, produced is not None)
+    return out
 
 
 def reward(scores):

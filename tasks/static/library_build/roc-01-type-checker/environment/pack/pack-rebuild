@@ -1,17 +1,24 @@
 #!/usr/bin/python3 -I
 """Prepare /app/rebuild to be copied, as root, once the work on this machine has ended.
 
-1. Stop, then end, every process of the user `dev`.
+1. Close the folders on root's PATH (and their parents) and Python's package folders to other
+   users, then stop, then end, every process of the user `dev`, reading every thread of every
+   process; if any of them is still alive afterwards, the folder is refused.
 2. If /app/rebuild is not a folder, it is moved aside and an empty folder takes its place.
-3. Walk the folder without following links: pipes, sockets and device files are removed; a link
-   that resolves to an entry inside the folder becomes a relative link to that entry; any other
-   link is removed.
-4. If the folder then holds over 100,000 entries or over 500 MB of file data, it is moved aside
-   and an empty folder takes its place, and the record says why.
+3. Walk the folder without following links: pipes, sockets and device files are removed. A link
+   whose target, read as written from the link's own folder, and whose resolved target both lie
+   inside the folder is kept as it is (a target written as an absolute path inside the folder is
+   rewritten as the same path relative to the link's folder), even when nothing is there yet; any
+   other link is removed.
+4. If the folder then holds over 100,000 entries or over 500 MB of file data (every name of a
+   file counted with its full size), it is moved aside and an empty folder takes its place, and
+   the record says why. Any error while doing this also moves it aside and is recorded.
 5. Write the record of the folder as it is to be copied (OUT/manifest.json): each entry's path
-   and type, a file's size, digest, mode and modification time, and a link's target.
+   and type, a file's size, digest, mode and modification time, and a link's target. The licence
+   meter's usage log is copied beside it, at most its first 2 MB.
 """
 
+import glob
 import hashlib
 import json
 import os
@@ -28,47 +35,125 @@ USER = "dev"
 LIMIT_ENTRIES = 100_000
 LIMIT_BYTES = 500 * 1000 * 1000
 USAGE = "/var/lib/rocref/usage.jsonl"
+USAGE_BYTES = 2 << 20
+ROOT_PATH = (
+    "/usr/local/cargo/bin",
+    "/usr/local/sbin",
+    "/usr/local/bin",
+    "/usr/sbin",
+    "/usr/bin",
+    "/sbin",
+    "/bin",
+)
+PYTHON_FOLDERS = "/usr/local/lib/python3*/dist-packages"
+GONE = ("Z", "X")
 
 
-def pids_of(uid):
-    out = []
-    for name in os.listdir("/proc"):
-        if not name.isdigit():
+class Refused(Exception):
+    """The folder cannot be copied as it is."""
+
+
+def close_entry(path):
+    """Make one folder or file root's and writable by root alone; links are left as they are."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return
+    if stat.S_ISLNK(st.st_mode):
+        return
+    if st.st_uid != 0:
+        os.lchown(path, 0, -1)
+    open_bits = st.st_mode & (0o002 | (0o020 if st.st_gid != 0 else 0))
+    if open_bits:
+        os.chmod(path, stat.S_IMODE(st.st_mode) & ~open_bits)
+
+
+def close_root_path():
+    for d in list(ROOT_PATH) + sorted(glob.glob(PYTHON_FOLDERS)):
+        real = os.path.realpath(d)
+        parts = real.split("/")
+        for i in range(2, len(parts) + 1):
+            try:
+                close_entry("/".join(parts[:i]) or "/")
+            except OSError:
+                pass
+        try:
+            names = os.listdir(real)
+        except OSError:
+            continue
+        for name in names:
+            try:
+                close_entry(os.path.join(real, name))
+            except OSError:
+                pass
+
+
+def tasks_of(uid):
+    """(process id, thread id, state) of every thread in /proc that runs as uid, in any state."""
+    found = []
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
             continue
         try:
-            with open(f"/proc/{name}/status", encoding="utf-8") as h:
-                for line in h:
-                    if line.startswith("Uid:"):
-                        if int(line.split()[1]) == uid:
-                            out.append(int(name))
-                        break
-        except (OSError, ValueError):
-            continue
-    return out
+            tids = [t for t in os.listdir(f"/proc/{pid}/task") if t.isdigit()]
+        except OSError:
+            tids = []
+        paths = [(int(t), f"/proc/{pid}/task/{t}/status") for t in tids] or [
+            (int(pid), f"/proc/{pid}/status")
+        ]
+        for tid, path in paths:
+            try:
+                with open(path, encoding="utf-8", errors="replace") as h:
+                    fields = dict(
+                        line.split(":", 1) for line in h.read(16384).splitlines() if ":" in line
+                    )
+                ids = {int(x) for x in fields.get("Uid", "").split()}
+                state = (fields.get("State", "?").split() or ["?"])[0]
+            except (OSError, ValueError):
+                continue
+            if uid in ids:
+                found.append((int(pid), tid, state))
+    return found
+
+
+def live(uid):
+    return [t for t in tasks_of(uid) if t[2] not in GONE]
+
+
+def signal_tasks(tasks, sig):
+    for pid, tid, _ in tasks:
+        for target in {pid, tid}:
+            try:
+                os.kill(target, sig)
+            except OSError:
+                pass
 
 
 def end_user(uid):
-    for sig in (signal.SIGSTOP, signal.SIGKILL):
-        for pid in pids_of(uid):
-            try:
-                os.kill(pid, sig)
-            except OSError:
-                pass
+    """Stop, then kill, every thread of uid; True once none is alive."""
+    signal_tasks(live(uid), signal.SIGSTOP)
+    signal_tasks(live(uid), signal.SIGKILL)
     until = time.monotonic() + 30
-    while pids_of(uid) and time.monotonic() < until:
-        for pid in pids_of(uid):
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except OSError:
-                pass
-        time.sleep(0.1)
+    while time.monotonic() < until:
+        left = live(uid)
+        if not left:
+            return True
+        signal_tasks(left, signal.SIGKILL)
+        time.sleep(0.05)
+    return not live(uid)
 
 
 def move_aside(reason):
     os.makedirs(STATE, mode=0o700, exist_ok=True)
     aside = os.path.join(STATE, f"aside-{time.time_ns()}")
     if os.path.lexists(TREE):
-        os.rename(TREE, aside)
+        try:
+            os.rename(TREE, aside)
+        except OSError:
+            if os.path.isdir(TREE) and not os.path.islink(TREE):
+                shutil.rmtree(TREE, ignore_errors=True)
+            else:
+                os.unlink(TREE)
     os.mkdir(TREE, 0o755)
     return reason
 
@@ -87,21 +172,21 @@ def inside(path):
 
 
 def tidy():
-    """Remove what cannot be copied and make inward links relative."""
+    """Remove what cannot be copied: special files, and links that lead outside the folder."""
     for dirpath, dirnames, filenames in os.walk(TREE):
         for name in dirnames + filenames:
             path = os.path.join(dirpath, name)
             st = os.lstat(path)
             if stat.S_ISLNK(st.st_mode):
-                target = os.path.realpath(path)
+                target = os.readlink(path)
                 here = os.path.realpath(dirpath)
+                lexical = os.path.normpath(os.path.join(here, target))
+                resolved = os.path.realpath(path)
                 os.unlink(path)
-                if (
-                    inside(target)
-                    and os.path.exists(target)
-                    and target != os.path.join(here, name)
-                ):
-                    os.symlink(os.path.relpath(target, here), path)
+                if inside(lexical) and inside(resolved) and lexical != os.path.join(here, name):
+                    if os.path.isabs(target):
+                        target = os.path.relpath(lexical, here)
+                    os.symlink(target, path)
                 if name in dirnames:
                     dirnames.remove(name)
             elif not (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)):
@@ -109,7 +194,7 @@ def tidy():
 
 
 def record():
-    entries, total, seen = [], 0, set()
+    entries, total = [], 0
     for dirpath, dirnames, filenames in os.walk(TREE):
         dirnames.sort()
         for name in sorted(dirnames + filenames):
@@ -123,9 +208,7 @@ def record():
             elif stat.S_ISDIR(st.st_mode):
                 entries.append({"path": rel, "type": "dir"})
             elif stat.S_ISREG(st.st_mode):
-                if (st.st_dev, st.st_ino) not in seen:
-                    seen.add((st.st_dev, st.st_ino))
-                    total += st.st_size
+                total += st.st_size
                 entries.append(
                     {
                         "path": rel,
@@ -139,38 +222,70 @@ def record():
                 return None, f"over {LIMIT_ENTRIES} entries"
             if total > LIMIT_BYTES:
                 return None, "over 500 MB"
+    digests = {}
     for e in entries:
         if e["type"] == "file":
-            e["sha256"] = sha256_file(os.path.join(TREE, e["path"]))
+            path = os.path.join(TREE, e["path"])
+            st = os.lstat(path)
+            inode = (st.st_dev, st.st_ino)
+            if inode not in digests:
+                digests[inode] = sha256_file(path)
+            e["sha256"] = digests[inode]
     return entries, None
 
 
-def main():
-    os.makedirs(OUT, mode=0o700, exist_ok=True)
+def pack():
+    """(entries, refused reason or None)."""
     try:
-        end_user(pwd.getpwnam(USER).pw_uid)
+        uid = pwd.getpwnam(USER).pw_uid
     except KeyError:
-        pass
-    refused = None
+        uid = None
+    if uid is not None and not end_user(uid):
+        raise Refused("a process of dev could not be ended")
     st = os.lstat(TREE) if os.path.lexists(TREE) else None
+    refused = None
     if st is None or not stat.S_ISDIR(st.st_mode):
         refused = move_aside("/app/rebuild was not a folder")
     tidy()
     entries, why = record()
     if why:
-        refused = move_aside("the folder was " + why)
-        entries = []
-    manifest = {"entries": entries, "refused": refused}
-    tmp = os.path.join(OUT, ".manifest.json")
+        raise Refused("the folder was " + why)
+    return entries, refused
+
+
+def write_json(path, value):
+    tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as h:
-        json.dump(manifest, h, sort_keys=True)
-    os.rename(tmp, os.path.join(OUT, "manifest.json"))
+        json.dump(value, h, sort_keys=True)
+    os.rename(tmp, path)
+
+
+def copy_usage():
     try:
         fd = os.open(USAGE, os.O_RDONLY | os.O_NOFOLLOW)
         with os.fdopen(fd, "rb") as src, open(os.path.join(OUT, "usage.jsonl"), "wb") as dst:
-            shutil.copyfileobj(src, dst)
+            data = src.read(USAGE_BYTES)
+            if len(data) == USAGE_BYTES:
+                data = data[: data.rfind(b"\n") + 1]
+            dst.write(data)
     except OSError:
         pass
+
+
+def main():
+    os.makedirs(OUT, mode=0o700, exist_ok=True)
+    close_root_path()
+    try:
+        entries, refused = pack()
+    except (Refused, OSError) as e:
+        entries = []
+        why = str(e) if isinstance(e, Refused) else f"the folder could not be prepared: {e}"
+        try:
+            refused = move_aside(why)
+        except OSError as again:
+            refused = f"{why}; it could not be moved aside either: {again}"
+    write_json(os.path.join(OUT, "manifest.json"), {"entries": entries, "refused": refused})
+    copy_usage()
 
 
 if __name__ == "__main__":

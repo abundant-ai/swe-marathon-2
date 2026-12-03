@@ -55,7 +55,8 @@ RUN cc -O2 -Wall -Wextra -Werror -o /src/roc-ref /src/roc-ref.c \
 # nothing in one and none of their parents may be writable by another user: the Rust image leaves
 # /usr/local/cargo and /usr/local/rustup writable by everyone, and they are closed here and checked.
 # The user `dev` builds with its own CARGO_HOME. The release build can be run only through the
-# meter, which runs with the group `rocref`; `dev` is not in that group.
+# meter, which runs with the group `rocref`; `dev` is not in that group, and the group may run the
+# build but not read it.
 FROM ${BASE_IMAGE}
 RUN apt-get -o Acquire::Retries=5 update \
     && apt-get -o Acquire::Retries=5 install -y --no-install-recommends python3 golang-go g++ procps \
@@ -80,13 +81,13 @@ COPY examples-src/run_examples.py /app/examples/run_examples.py
 COPY pack/ /usr/local/lib/rebuild-pack/
 COPY licence/licence-checks.sh /usr/local/lib/rocref-checks/licence-checks.sh
 RUN set -eu; \
-    chown root:rocref /opt/roc-ref /opt/roc-ref/roc && chmod 0710 /opt/roc-ref && chmod 0750 /opt/roc-ref/roc; \
+    chown root:rocref /opt/roc-ref /opt/roc-ref/roc && chmod 0710 /opt/roc-ref && chmod 0710 /opt/roc-ref/roc; \
     chown -R root:rocref /usr/local/lib/rocref && chmod 0750 /usr/local/lib/rocref && chmod 0640 /usr/local/lib/rocref/meter.py; \
     chown root:rocref /usr/local/lib/rocref-hold && chmod 2755 /usr/local/lib/rocref-hold; \
     mkdir -p /var/lib/rocref/run; \
-    printf 0 > /var/lib/rocref/units; : > /var/lib/rocref/usage.jsonl; \
+    printf 0 > /var/lib/rocref/units; printf 0 > /var/lib/rocref/refused; : > /var/lib/rocref/usage.jsonl; \
     chown -R root:rocref /var/lib/rocref; \
-    chmod 0770 /var/lib/rocref /var/lib/rocref/run; chmod 0660 /var/lib/rocref/units /var/lib/rocref/usage.jsonl; \
+    chmod 0770 /var/lib/rocref /var/lib/rocref/run; chmod 0660 /var/lib/rocref/units /var/lib/rocref/refused /var/lib/rocref/usage.jsonl; \
     chown root:rocref /app/bin/roc-ref && chmod 2755 /app/bin/roc-ref && chmod 0755 /app/bin; \
     chown -R root:root /app/docs /app/examples /app/CHECKING.md /usr/local/lib/rebuild-pack /usr/local/lib/rocref-checks; \
     chmod -R a+rX,go-w /app/docs /app/examples /app/CHECKING.md /usr/local/lib/rocref-checks; \
@@ -94,7 +95,7 @@ RUN set -eu; \
     mkdir -p -m 0700 /var/lib/rebuild-pack /var/lib/rebuild-pack/out; \
     sh /usr/local/lib/rocref-checks/licence-checks.sh; \
     rm -rf /usr/local/lib/rocref-checks /usr/local/lib/rocref-hold /app/work/.licence-check; \
-    printf 0 > /var/lib/rocref/units; : > /var/lib/rocref/usage.jsonl; \
+    printf 0 > /var/lib/rocref/units; printf 0 > /var/lib/rocref/refused; : > /var/lib/rocref/usage.jsonl; \
     for d in /var/lib/rocref/run /app/work; do \
       if [ -n "$(ls -A "$d")" ]; then echo "leftovers after the licence checks in $d: $(ls -A "$d")" >&2; exit 1; fi; \
     done; \

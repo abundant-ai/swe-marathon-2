@@ -24,8 +24,12 @@ with a header line:
 After all reports, the build prints a summary line (`── 2 errors and 1 warning ─── main.roc`), which
 has no marker and is not a report. On a file with no problems it prints nothing on standard error
 and `No errors found in <time> for main.roc` on standard output. The editor reads report headers
-from both streams; it does not read the summary line, the exit status, the prose, the source
-excerpt or the carets under it, and it does not read the order of the reports.
+from both streams, each stream on its own: a report's text runs from its header to the next
+header or summary line on the same stream, and a report printed on both streams is read twice.
+Any other line, whatever it starts with, is part of the report above it. It does not read the
+summary line, the exit status, the prose, the source excerpt or the carets under it, and it does
+not read the order of the reports. It reads at most 8 MB of each stream; a run that prints more
+on either one is treated as a run that did not finish (C8).
 
 ## C2. Titles and where each report starts
 
@@ -65,8 +69,8 @@ Where a report starts, by situation:
 - A record literal whose fields differ from the record type it must have (a field missing, or a
   field the type does not have): at the record literal's `{`.
 - A list literal whose elements' types conflict with each other, where no literal inside an
-  element is to blame (for example one record element missing a field): at the first element
-  whose type conflicts with the elements before it.
+  element is to blame (for example a tuple among records): at the first element whose type
+  conflicts with the elements before it.
 - A record update `{ ..base, field: value }` that names a field the record's type does not have:
   at the first character of `base`.
 - An interpolated expression (`${...}` inside a string) whose type is not `Str`: at the first
@@ -74,14 +78,13 @@ Where a report starts, by situation:
 - A field access on a record type that has no such field: at the `.` before the field name.
 - A function whose number of parameters differs from its annotation, or an effectful function
   (`=>`) defined where its annotation says pure (`->`): at the lambda's first `|`.
-- A function body whose type differs from the annotation's return type (for example a number
-  where `Str` is declared): at the first character of the body expression.
-- The `else` branch of an `if` whose type conflicts with the declared type (for example a tag the
-  declared closed tag union does not have): at the start of that branch.
+- A function body whose type differs from the annotation's return type (for example a list
+  where a record is declared): at the first character of the body expression.
+- The `else` branch of an `if` whose type conflicts with the declared type (for example an empty
+  list where `Str` is declared): at the start of that branch.
 - An argument whose type conflicts with the parameter type, where no literal inside it is to blame
-  (a record argument missing a field, an effectful lambda passed where a pure function is
-  needed): at the first character of the argument. The parameter type may be annotated or
-  inferred.
+  (for example a tag passed where a record is needed): at the first character of the argument.
+  The parameter type may be annotated or inferred.
 - A method call with a number of arguments the method does not take: at the first character of
   the receiver (the expression before the `.`).
 - A top-level value defined as another value whose type was already fixed differently by an
@@ -91,19 +94,20 @@ Where a report starts, by situation:
 - A method call on a value whose type has no such method (including a method called on a type
   variable whose `where` clause does not list it): at the method name after the `.`.
 - An arithmetic operator (`+`, `-`, `*`, `/`) on a type that has no method for it, such as a
-  record: at the first character of the left operand.
+  list: at the first character of the left operand.
 - A call passing a value whose type lacks a method a `where` clause of the called function
   requires, whether the clause is written in its annotation or inferred from its body: at the
   first character of the called function's name.
 
-**type does not support equality** - `==` or `!=` on a type without equality (such as a
-function): at the first character of the left operand.
+**type does not support equality** - `==` or `!=` on a type without equality (such as a record
+that holds a function): at the first character of the left operand.
 
 **non exhaustive match** - a `match` that does not cover every value of its subject's type
 (`if` guards cover nothing): at the `match` keyword.
 
 **non exhaustive destructure** - a `=` whose left side is a pattern that does not cover every
-value (such as `Ok(x) = result`): at the first character of the pattern.
+value (such as `Circle(r) = shape` where `shape` may also be a `Square`): at the first character
+of the pattern.
 
 **redundant pattern** - a branch that can never match because earlier branches cover everything
 it would match: at the first character of that branch's pattern.
@@ -136,10 +140,13 @@ the first character of the qualified name.
 
 ## C3. Type text
 
-For the titles marked "types" in C2, the editor reads the report's type text: every block of
-lines indented by four or more spaces that comes right after a line ending in a colon (with at most
-one blank line between them), in the order printed, except a list of suggestions (a block whose
-first line starts with `- `). For example, in
+For the titles marked "types" in C2, the editor reads the report's type text: its blocks, in the
+order printed. A block starts right after a line that ends in a colon and starts in column 1 (with
+neither a space nor a tab before it), with at most one blank line between them; it is the run of
+lines indented by four or more spaces that follows, and it ends at its first blank line or at a
+line indented by fewer than four spaces. A block whose first line starts with `- ` is a list of
+suggestions, not type text. Some reports of these titles print no type text at all (a field
+name that is not in the record prints only suggestions); their type text is empty. For example, in
 
     It has the type:
 
@@ -184,10 +191,28 @@ Everything else does. Types print as follows:
 
 ## C4. Pattern text
 
-For `non exhaustive match` and `non exhaustive destructure`, the type text is the type of the value
-being matched followed by the missing patterns, one per line, as one block: a tag with its
-payloads as `_` (`Circle(_)`, `Err(_)`), `[]` or `[_]` for list lengths, `False` for a Boolean,
-and `_` where only a catch-all would do (numbers, strings).
+For `non exhaustive match` and `non exhaustive destructure`, the type text is two blocks, in this
+order: the type of the value being matched, then the missing patterns, one per line. For example,
+a `match` on a `Priority` that leaves out `Urgent` prints
+
+    The value being matched on has type:
+            Priority
+
+    Missing patterns:
+            Urgent
+
+and `Circle(r) = shape`, where `shape` is a `[Circle(Dec), Square(Dec)]`, prints
+
+    The value being destructured has type:
+            [Circle(Dec), Square(Dec)]
+
+    Missing patterns:
+            Square(_)
+
+so the type text is `Priority` then `Urgent`, and `[Circle(Dec), Square(Dec)]` then `Square(_)`.
+A missing pattern prints as a tag with its payloads as `_` (`Circle(_)`, `Err(_)`), `[]` or `[_]`
+for list lengths, `False` for a Boolean, and `_` where only a catch-all would do (numbers,
+strings).
 
 - A missing pattern inside a covered one prints nested, as deep as the uncovered part:
   `Ring(Err(_))` when `Ring(Ok(_))` is covered, `Err(Lost)` when `Err(Gone(_))` is covered.
@@ -225,28 +250,37 @@ error produces no second report). Correct files produce no report at all.
 
 `/app/bin/roc-ref check [--no-color] PATH` runs the 0.1.0 release build on a private copy of
 PATH's folder, from that folder, so a report's path is the file's own name. PATH is a `.roc` file
-under `/app` outside `/app/bin` and `/app/rebuild`; put your own projects in `/app/work`, one
-folder per project, since the whole folder is copied. `/app/bin/roc-ref --help` describes what it
-accepts. The licence counts each report the build prints, and at least one per run, up to 300 in
-all. Runs take turns: one run holds the licence from its start until its output is passed on. A
-run starts only while fewer than 300 have been counted; if it prints more reports than the
-licence has left, only that many are passed on and the rest of its output is withheld. Later runs
-are refused. `version` and `--help` are not counted.
+under `/app` outside `/app/bin` and `/app/rebuild`, and its name does not start with `-`; put your
+own projects in `/app/work`, one folder per project, since the whole folder is copied. A project
+whose source contains the word `import`, or a line starting with a header keyword, is refused.
+`/app/bin/roc-ref --help` describes what it accepts.
 
-## C8. How our customers weigh problems
+The licence holds 300 units. A run costs the largest of:
 
-Customers value the editor's agreement with the release build differently by kind of problem.
-Out of 100: 26 for type mismatches of records, tag unions, lists, functions and annotations; 19
-for method calls, `where` clauses, operators and equality; 15 for `match` coverage and redundant
-branches; 9 for effects; 13 for generalisation, recursive types and numbers; 8 for names; and 10
-for problems in files whose functions are all annotated and whose problems involve only plain
-types (`Str`, `I64`, `Bool`, lists of them, closed records and tags without payloads). Within a
-kind, every problem the release build reports counts the same.
+- one unit;
+- the number of reports the build prints;
+- the type text of those reports (C3), counted in bytes without the indentation: one unit per
+  started 1,024 bytes;
+- the lines of source in the project: one unit per started 250 lines.
 
-- A report with the right header earns that problem's full share if its title carries no type
-  text, and otherwise 0.4 of it plus 0.6 times the share of its type blocks printed the same
-  (block by block, in order, out of the larger of the two block counts).
-- A report the release build would not print costs half a share. A file counts at most twice its
-  number of real problems plus two such reports, so a correct file counts at most two.
-- A run that passes its time or memory limit, or cannot be started, earns nothing for that file
-  and costs nothing. Otherwise what it printed is read whatever its exit status.
+So a run of a correct 600-line file costs 3 units, and one report whose type text is a record of
+two hundred fields costs several. Runs take turns: one run holds the licence from its start until
+its output is passed on. A run starts only if what its lines cost fits in what the licence has
+left; if what it prints would cost more than is left, its reports are passed on in printed order
+only as far as the licence reaches, and the rest of its output is withheld. Once nothing is left,
+runs are refused. `version` and `--help` are not counted.
+
+## C8. What matters most to our customers
+
+Customers care most that the editor agrees with the release build on type mismatches, on method
+calls (static dispatch, `where` clauses, operators and equality) and on `match` coverage. Every
+other kind of problem in C2 matters too, each less: effects, generalisation, recursive types and
+numbers, names, and the problems of plain files whose functions are all annotated and use only
+plain types (`Str`, `I64`, `Bool`, lists of them, closed records and tags without payloads).
+
+- A report with the right header counts for that problem; for the titles with type text, how much
+  of its type text is printed the same matters as well.
+- A report the release build would not print counts against the file.
+- A run that does not finish within its limits (C1 and the brief), or cannot be started, counts as
+  wrong: it earns nothing on a file with problems, and on a correct file it counts as wrong
+  reports would. Otherwise what it printed is read whatever its exit status.
