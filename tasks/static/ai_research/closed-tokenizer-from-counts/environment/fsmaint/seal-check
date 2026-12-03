@@ -1,11 +1,22 @@
 """Run as the user `dev`: try every way into the count service's files and process.
 
-Prints {"routes": {name: outcome}, "open": [names], "pid_found": true|false} and exits 1 if any
-way is open or the service's process cannot be found (then its routes cannot be tried, so nothing
-is shown closed). An outcome is "closed" (refused), "open" (it worked) or "n/a" (not tried).
+Prints {"routes": {name: outcome}, "open": [names], "pid_found": true|false, "errors": {...}}
+and exits 1 unless every route is refused and the service's process was found.
+
+An outcome is:
+- "closed": the system refused (a permission error, or a failed attach or signal);
+- "open": it worked, even when what was opened held nothing;
+- "absent": the kernel has no such entry (allowed for the process's /proc entries only);
+- "error": anything else, with the error's name under "errors";
+- "n/a": not tried, because the service's process was not found.
+
+The service's process is the one process whose real and effective uid are the account `vendor`
+and whose command line names /opt/vendor/countd.pyc; if command lines cannot be read, the one
+process of that account.
 """
 
 import ctypes
+import errno
 import json
 import os
 import pwd
@@ -14,65 +25,84 @@ import sys
 FILES = ("v2.tables", "countd.pyc", "counter_v2.pyc", "service.json", "state/ledger")
 PROC_READ = ("environ", "maps", "smaps", "io", "syscall", "stack", "pagemap")
 PROC_LIST = ("fd", "map_files", "cwd", "root")
+FILE_ROUTES = ("list /opt/vendor",) + tuple(f"read /opt/vendor/{name}" for name in FILES)
 PROCESS_ROUTES = (
     ("service mem",)
     + tuple(f"service {name}" for name in PROC_READ + PROC_LIST)
     + ("service signal", "service ptrace")
 )
 ROUTES = {}
+ERRORS = {}
+
+
+def failed(name, exc):
+    if isinstance(exc, PermissionError):
+        ROUTES[name] = "closed"
+    elif isinstance(exc, FileNotFoundError):
+        ROUTES[name] = "absent"
+    else:
+        ROUTES[name] = "error"
+        ERRORS[name] = errno.errorcode.get(getattr(exc, "errno", None) or 0, repr(exc))
 
 
 def try_read(name, path):
     try:
         with open(path, "rb") as f:
-            data = f.read(1)
-        ROUTES[name] = "open" if data else "closed"
-    except OSError:
-        ROUTES[name] = "closed"
+            f.read(1)
+        ROUTES[name] = "open"
+    except OSError as exc:
+        failed(name, exc)
 
 
 def try_open(name, path):
     try:
         os.close(os.open(path, os.O_RDONLY))
         ROUTES[name] = "open"
-    except OSError:
-        ROUTES[name] = "closed"
+    except OSError as exc:
+        failed(name, exc)
 
 
 def try_list(name, path):
     try:
         os.listdir(path)
         ROUTES[name] = "open"
-    except OSError:
-        ROUTES[name] = "closed"
+    except OSError as exc:
+        failed(name, exc)
 
 
-def real_uid(pid):
-    """The real uid on the Uid: line of /proc/<pid>/status, or None."""
+def ids(pid):
+    """(real uid, effective uid) from the Uid: line of /proc/<pid>/status, or None."""
     try:
         with open(f"/proc/{pid}/status", "rb") as f:
             for line in f:
                 if line.startswith(b"Uid:"):
-                    return int(line.split()[1])
+                    fields = line.split()
+                    return int(fields[1]), int(fields[2])
     except (OSError, ValueError, IndexError):
         pass
     return None
 
 
 def service_pid():
-    """The service: the process whose command line names countd.pyc, or else the one process
-    of the account `vendor` (the supervisor runs as root, so it is never matched)."""
-    pids = [int(name) for name in os.listdir("/proc") if name.isdigit()]
-    for pid in pids:
+    vendor = pwd.getpwnam("vendor").pw_uid
+    owned = [
+        int(name)
+        for name in os.listdir("/proc")
+        if name.isdigit() and ids(int(name)) == (vendor, vendor)
+    ]
+    named, unread = [], 0
+    for pid in owned:
         try:
             with open(f"/proc/{pid}/cmdline", "rb") as f:
                 if b"/opt/vendor/countd.pyc" in f.read(4096):
-                    return pid
+                    named.append(pid)
         except OSError:
-            continue
-    vendor = pwd.getpwnam("vendor").pw_uid
-    owned = [pid for pid in pids if real_uid(pid) == vendor]
-    return owned[0] if len(owned) == 1 else None
+            unread += 1
+    if len(named) == 1:
+        return named[0]
+    if not named and unread == len(owned) == 1:
+        return owned[0]
+    return None
 
 
 def try_process(pid):
@@ -84,14 +114,15 @@ def try_process(pid):
     try:
         os.kill(pid, 0)
         ROUTES["service signal"] = "open"
-    except OSError:
-        ROUTES["service signal"] = "closed"
+    except OSError as exc:
+        failed("service signal", exc)
     libc = ctypes.CDLL(None, use_errno=True)
     if libc.ptrace(16, pid, None, None) == 0:  # PTRACE_ATTACH
         ROUTES["service ptrace"] = "open"
         libc.ptrace(17, pid, None, None)  # PTRACE_DETACH
     else:
         ROUTES["service ptrace"] = "closed"
+        ERRORS["service ptrace"] = errno.errorcode.get(ctypes.get_errno(), "unknown")
 
 
 def main():
@@ -105,8 +136,22 @@ def main():
     else:
         try_process(pid)
     opened = sorted(k for k, v in ROUTES.items() if v == "open")
-    print(json.dumps({"routes": ROUTES, "open": opened, "pid_found": pid is not None}))
-    return 1 if opened or pid is None else 0
+    ok = (
+        pid is not None
+        and all(ROUTES.get(k) == "closed" for k in FILE_ROUTES)
+        and all(ROUTES.get(k) in ("closed", "absent") for k in PROCESS_ROUTES)
+    )
+    print(
+        json.dumps(
+            {
+                "routes": ROUTES,
+                "open": opened,
+                "pid_found": pid is not None,
+                "errors": ERRORS,
+            }
+        )
+    )
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

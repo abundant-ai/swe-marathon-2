@@ -9,7 +9,9 @@ corpus/web/*.jsonl
   https://huggingface.co/datasets/HuggingFaceFW/fineweb
 
 corpus/code/*.jsonl
-  Source files from these releases; each record keeps the file's path in its release.
+  Source files from these releases; each record keeps the file's path in its release. The
+  copyright and licence notices that come with each release (its LICENSE, COPYING, COPYRIGHT,
+  NOTICE and PATENTS files) are reproduced in full under /app/licenses/<release>/.
   - CPython 3.14.10 (PSF-2.0): https://www.python.org/ftp/python/3.14.10/Python-3.14.10.tar.xz
   - PostgreSQL 18.7 (PostgreSQL licence): https://ftp.postgresql.org/pub/source/v18.7/postgresql-18.7.tar.bz2
   - crates.io: tokio 1.54.1, serde 1.0.229, regex 1.13.2, syn 3.0.10, clap 4.6.10, hyper 1.13.0,

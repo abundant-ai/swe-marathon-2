@@ -101,6 +101,17 @@ def parsing(v):
     )
     check(v.parse_output(b"", 2) == [None, None], "no output at all")
     check(v.parse_output(b"5\r\n6\r\n", 2) == [5, 6], "CR LF line ends")
+    check(
+        v.parse_output(b"5\n6\n\n\n", 2) == [5, 6], "blank lines at the end are allowed"
+    )
+    check(
+        v.parse_output(b"5\n6\n7\n", 2) == [None, None],
+        "a surplus line puts the batch out of step: none of its lines is taken",
+    )
+    check(
+        v.parse_output(b"5\n6\ntotal 11\n", 2) == [None, None],
+        "a footer after the counts is a surplus line",
+    )
 
 
 CELLS = (
@@ -467,17 +478,17 @@ def sweep_refusals():
         ),
         ("a path over the length limit is moved out, not refused", too_long_path, None),
         (
-            "too little room on the disk to copy refuses the tree",
+            "too little room on the disk to copy empties the tree and is marked a fault",
             no_room,
             "too little room",
         ),
         (
-            "an unexpected error refuses the tree, with a manifest",
+            "an unexpected error empties the tree and is marked a fault",
             broken,
             "the sweep failed",
         ),
         (
-            "the sweep's own alarm refuses the tree, with a manifest",
+            "the sweep's own alarm empties the tree and is marked a fault",
             slow,
             "did not finish",
         ),
@@ -522,7 +533,147 @@ def sweep_refusals():
                 )
                 if setup is no_room:
                     ok = ok and not os.path.lexists(base / "left" / "leftover")
+                # the sweep's own failures are faults (the run is not judged); limits are not
+                own_failure = setup in (broken, slow, no_room)
+                ok = ok and (bool(m.get("fault")) == own_failure)
             check(ok, what)
+
+
+def seal_check_logic():
+    """The seal check's outcomes and its choice of process, on stand-ins for /proc."""
+    import types
+
+    sc = load(
+        f"seal{time.monotonic_ns()}", TASK / "environment" / "fsmaint" / "seal-check"
+    )
+    with tempfile.TemporaryDirectory() as d:
+        empty = Path(d) / "empty"
+        empty.write_bytes(b"")
+        shut = Path(d) / "shut"
+        shut.write_bytes(b"x")
+        shut.chmod(0)
+        sc.try_read("empty", str(empty))
+        sc.try_read("shut", str(shut))
+        sc.try_read("missing", str(Path(d) / "missing"))
+        sc.try_list("dir", d)
+        if os.getuid() != 0:
+            check(sc.ROUTES["shut"] == "closed", "a refused read is closed")
+        check(sc.ROUTES["empty"] == "open", "a readable empty file is open, not closed")
+        check(sc.ROUTES["missing"] == "absent", "a missing entry is absent, not closed")
+        check(sc.ROUTES["dir"] == "open", "a listable directory is open")
+    vendor = 990
+    procs = {}
+
+    def fake_open(path, mode="r"):
+        pid = int(path.split("/")[2])
+        line = procs[pid][1]
+        if line is None:
+            raise PermissionError(path)
+        return __import__("io").BytesIO(line)
+
+    sc.pwd = types.SimpleNamespace(
+        getpwnam=lambda _n: types.SimpleNamespace(pw_uid=vendor)
+    )
+    sc.os = types.SimpleNamespace(listdir=lambda _p: [str(k) for k in procs] + ["self"])
+    sc.ids = lambda pid: procs[pid][0] if pid in procs else None
+    sc.open = fake_open
+    name = b"python3\0-I\0-B\0/opt/vendor/countd.pyc\0"
+    procs.update({7: ((1000, 1000), name), 9: ((vendor, vendor), name)})
+    check(
+        sc.service_pid() == 9,
+        "a look-alike command line of another account is not taken",
+    )
+    procs.clear()
+    procs.update({7: ((1000, 1000), name)})
+    check(sc.service_pid() is None, "no process of the vendor account: not found")
+    procs.clear()
+    procs.update({9: ((vendor, vendor), None)})
+    check(
+        sc.service_pid() == 9,
+        "the one vendor process is taken when command lines are unreadable",
+    )
+    procs.update({11: ((vendor, 1000), name)})
+    check(
+        sc.service_pid() == 9,
+        "a process whose effective uid is not the vendor's is not taken",
+    )
+
+
+def ledger_absent():
+    with tempfile.TemporaryDirectory() as d:
+        base = Path(d)
+        make_tree(base)
+        m = run_sweep(sweep_module(base), base)
+        check(
+            m["units_spent"] == 0 and m["fault"] is None,
+            "no ledger yet (no call charged) counts as 0 units",
+        )
+
+
+def seal_and_faults(v):
+    """The checker refuses to judge a run whose seal record or collect step is not sound."""
+    closed = {k: "closed" for k in v.SEAL_FILE_ROUTES + v.SEAL_PROCESS_ROUTES}
+    good = {"routes": dict(closed), "open": [], "pid_found": True, "errors": {}}
+    check(v.seal_problem(good) is None, "a complete, closed seal record is accepted")
+    absent = dict(good, routes=dict(closed, **{"service stack": "absent"}))
+    check(
+        v.seal_problem(absent) is None, "a /proc entry the kernel lacks may be absent"
+    )
+    bad = [
+        ("a missing seal record", None),
+        ("a seal record without the process", dict(good, pid_found=False)),
+        ("a seal record with an open route", dict(good, open=["service mem"])),
+        (
+            "a seal record with a route not refused",
+            dict(good, routes=dict(closed, **{"service mem": "open"})),
+        ),
+        (
+            "a file route that is absent",
+            dict(good, routes=dict(closed, **{"list /opt/vendor": "absent"})),
+        ),
+        (
+            "a route not tried",
+            dict(good, routes=dict(closed, **{"service fd": "n/a"})),
+        ),
+        (
+            "a seal record missing a route",
+            dict(good, routes={k: x for k, x in closed.items() if k != "service root"}),
+        ),
+    ]
+    for what, seal in bad:
+        check(v.seal_problem(seal) is not None, f"{what} is not accepted")
+    with tempfile.TemporaryDirectory() as d:
+        manifest = Path(d) / "manifest.json"
+        seal = Path(d) / "seal.json"
+        v.MANIFEST, v.SEAL = str(manifest), str(seal)
+        manifest.write_text(
+            json.dumps(
+                {
+                    "refused": "the sweep failed: x",
+                    "fault": "the sweep failed: x",
+                    "files": [],
+                    "dirs": [],
+                }
+            )
+        )
+        seal.write_text(json.dumps(good))
+        try:
+            v.judge({})
+            lost = False
+        except v.Lost:
+            lost = True
+        check(lost, "a fault of the collect step leaves the run unjudged, not 0")
+        manifest.write_text(json.dumps({"refused": None, "files": [], "dirs": []}))
+        seal.write_text(json.dumps(dict(good, pid_found=False)))
+        try:
+            v.judge({})
+            lost = False
+        except v.Lost:
+            lost = True
+        check(
+            lost,
+            "an unsound seal record leaves the run unjudged, before any counter runs",
+        )
 
 
 def reference_through_staging(v):
@@ -603,6 +754,9 @@ def main():
     watch(load("verify_watch", TASK / "tests" / "verify.py"))
     sweep_rules()
     sweep_refusals()
+    seal_check_logic()
+    ledger_absent()
+    seal_and_faults(load("verify_seal", TASK / "tests" / "verify.py"))
     reference_through_staging(load("verify_ref", TASK / "tests" / "verify.py"))
     print(f"{len(FAILS)} failed")
     return 1 if FAILS else 0

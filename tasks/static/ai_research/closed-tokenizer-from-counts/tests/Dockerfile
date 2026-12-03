@@ -10,10 +10,9 @@ ADD --checksum=sha256:ab4a0c5cd3df4b93841ba4a419a5438b2a4c78a4e418682fc674e3f50d
     /tmp/regex-2026.11.9-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
 RUN pip install --no-index --no-cache-dir --no-deps /tmp/regex-*.whl && rm /tmp/regex-*.whl
 
-# The expected counts were recorded with the vendor's counter. On this base system this stage
-# counts every request again with it and with an independent implementation (its own code and
-# its own tables, built from the Unicode files and the rank list), checks the pieces worked out by
-# hand from the rules, and compares both implementations on 20,000 fuzzed requests. Any
+# On this base system this stage counts every request with the vendor's counter and with an
+# independent implementation (its own code and tables), compares each count with the expected
+# one, checks the rule cases, and compares both implementations on 20,000 fuzzed requests. Any
 # difference stops the build.
 FROM base AS agree
 COPY private/oracle/ /agree/oracle/

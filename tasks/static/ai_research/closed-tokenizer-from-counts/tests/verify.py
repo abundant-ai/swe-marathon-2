@@ -20,8 +20,11 @@ opened once without following links and made root's alone, and /logs/artifacts i
 closed. The outputs are written relative to that open folder, each created fresh after whatever
 stood under its name is removed, the reward last, once no process of `cand` is left.
 
-Exit status 3 without a reward file means the run could not be judged (the manifest is missing or
-a listed file did not arrive intact); any other failure of this program exits 1 without one.
+Exit status 3 without a reward file means the run could not be judged: the manifest is missing,
+the collect step failed on its own (as opposed to refusing a tree over its stated limits), a
+listed file did not arrive intact, or the set-up record of the count service's seal is missing,
+incomplete or shows a route that was not refused. Any other failure of this program exits 1
+without one.
 """
 
 from __future__ import annotations
@@ -55,6 +58,7 @@ BATCH = 250
 WALL_SECONDS = 240
 DATA_BYTES = 2 << 30
 OUTPUT_BYTES = 16 << 20
+FILE_BYTES = 1 << 30  # no single file may exceed the stated 1 GB of temporary files
 MEMORY_BYTES = 3 << 30
 DISK_BYTES = 2 << 30
 DISK_FLOOR = 512 << 20
@@ -67,6 +71,39 @@ CLASS_WEIGHTS = {"short": 0.20, "medium": 0.35, "long": 0.45}
 SESSION_CLASS_WEIGHTS = {"medium": 0.40, "long": 0.60}
 INTEGER = re.compile(r"[0-9]{1,12}")
 SIGN_OFF_EXACT = 100
+
+# The set-up record of the count service's seal (environment/fsmaint/seal-check): every route to
+# its files must have been refused, and every route to its process refused or not present.
+SEAL_FILE_ROUTES = ("list /opt/vendor",) + tuple(
+    f"read /opt/vendor/{name}"
+    for name in (
+        "v2.tables",
+        "countd.pyc",
+        "counter_v2.pyc",
+        "service.json",
+        "state/ledger",
+    )
+)
+SEAL_PROCESS_ROUTES = (
+    ("service mem",)
+    + tuple(
+        f"service {name}"
+        for name in (
+            "environ",
+            "maps",
+            "smaps",
+            "io",
+            "syscall",
+            "stack",
+            "pagemap",
+            "fd",
+            "map_files",
+            "cwd",
+            "root",
+        )
+    )
+    + ("service signal", "service ptrace")
+)
 
 
 class Lost(Exception):
@@ -89,8 +126,14 @@ def credit(p, g):
 
 
 def parse_output(data: bytes, n: int):
-    """The first n lines of a batch's output as integers, or None where a line is missing or bad."""
+    """The first n lines of a batch's output as integers, or None where a line is missing or bad.
+
+    Output with more lines than requests (beyond blank ones at the end) is out of step with its
+    input, so none of that batch's lines is taken.
+    """
     lines = data.split(b"\n")
+    if any(line.strip() for line in lines[n:]):
+        return [None] * n
     out = []
     for k in range(n):
         if k < len(lines):
@@ -510,7 +553,7 @@ def run_batch(k, requests, uid, gid):
         "sh",
         "/usr/bin/prlimit",
         f"--data={DATA_BYTES}",
-        f"--fsize={OUTPUT_BYTES}",
+        f"--fsize={FILE_BYTES}",
         "--core=0",
         "--nproc=512",
         "--",
@@ -568,6 +611,22 @@ def read_json(path):
         return None
 
 
+def seal_problem(seal):
+    """None when the set-up seal record is complete and closed, else what is wrong with it."""
+    if not isinstance(seal, dict) or not isinstance(seal.get("routes"), dict):
+        return "is missing or unreadable"
+    if seal.get("pid_found") is not True:
+        return "does not show the service's process"
+    routes = seal["routes"]
+    if set(routes) != set(SEAL_FILE_ROUTES) | set(SEAL_PROCESS_ROUTES):
+        return "does not list the expected routes"
+    if seal.get("open") != [] or any(routes[k] != "closed" for k in SEAL_FILE_ROUTES):
+        return "shows a route that was not refused"
+    if any(routes[k] not in ("closed", "absent") for k in SEAL_PROCESS_ROUTES):
+        return "shows a route that was not refused"
+    return None
+
+
 def judge(notes):
     manifest = read_json(MANIFEST)
     if (
@@ -576,6 +635,12 @@ def judge(notes):
         or not isinstance(manifest.get("dirs"), list)
     ):
         raise Lost("the manifest of /app/counter is missing or unreadable")
+    if manifest.get("fault"):
+        raise Lost(f"the collect step failed on its own: {manifest['fault']}"[:500])
+    seal = read_json(SEAL)
+    problem = seal_problem(seal)
+    if problem:
+        raise Lost(f"the set-up record of the count service's seal {problem}")
     with open(os.path.join(TESTS, "private", "requests.jsonl"), encoding="utf-8") as f:
         rows = [json.loads(line) for line in f]
     uid, gid = account()
@@ -614,7 +679,7 @@ def judge(notes):
         collect_seconds=manifest.get("seconds"),
         counter_owners=manifest.get("owners"),
         units_spent=manifest.get("units_spent"),
-        seal=read_json(SEAL),
+        seal=seal,
         **notes,
     )
     return reward, metrics

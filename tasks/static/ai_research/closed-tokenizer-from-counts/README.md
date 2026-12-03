@@ -22,7 +22,7 @@ CPU only.
 | `environment/vendor-service.json` | the service's quota (the one place it is set; packaging checks that the brief and `COUNT-API.md` state the same figure) | yes |
 | `environment/fsmaint/fsmaint-sweep` | root collect step: ends the user's processes, makes `/app/counter` safe to copy, writes its manifest (with the accounts that owned the counter's files); fails closed | yes |
 | `environment/fsmaint/seal-check` | run as `dev` at set-up: every way into the service's files and process must be refused, and the service's process must be found to try them; otherwise set-up fails | yes |
-| `environment/kit/` | the team's files under `/app` (public data, committed) | yes |
+| `environment/kit/` | the team's files under `/app` (public data, committed), with the code releases' own licence notices under `licenses/` | yes |
 | `environment/vendor-service/` | the vendor service as Python 3.12 bytecode and the v2 tables (private, git-ignored) | yes |
 | `tests/Dockerfile`, `test.sh`, `verify.py` | the checking image and program | yes |
 | `tests/private/` | the 2,500 requests, their counts, the v2 counter, an independent second implementation with its own tables, the hand-worked rule cases, the fuzzer and the agreement check run at image build (private, git-ignored) | yes |
@@ -114,7 +114,9 @@ The sample holds 2,500 requests, 4,883,873 code points and 2,075,259 tokens.
 
 Per request, with g the expected count and p the printed one: 1 if p = g; 1/4 if |p - g| <=
 max(1, floor(0.005 g)); 1/20 if |p - g| <= max(2, floor(0.02 g)); 1/50 if |p - g| <= max(3,
-floor(0.05 g)); otherwise 0 (also for a missing, malformed or negative line).
+floor(0.05 g)); otherwise 0 (also for a missing or malformed line: anything but 1 to 12 decimal
+digits after trimming spaces). A batch whose output has more lines than requests (beyond blank
+lines at the end) earns nothing for that batch.
 
 | Kind | Weight | Short | Medium | Long |
 |---|---:|---:|---:|---:|
@@ -127,7 +129,8 @@ floor(0.05 g)); otherwise 0 (also for a missing, malformed or negative line).
 
 Kind credit = 0.20 short + 0.35 medium + 0.45 long cell means (sessions: 0.40 medium + 0.60 long).
 Reward = sum of weight/100 x kind credit, but 0 unless the counter is exact on at least 100
-requests (the sign-off stated in the brief). Denominators are fixed: a request without an output
+requests. The brief states the exact-count goal, the output contract and the stop conditions; the
+tiers, weights and the 100-request gate are stated in `task.toml` only. Denominators are fixed: a request without an output
 line counts as 0. Implementation: `tests/verify.py` (`credit`, `aggregate`); boundary checks in
 `checks/dry_run.py`.
 
@@ -141,17 +144,21 @@ line counts as 0. Implementation: `tests/verify.py` (`credit`, `aggregate`); bou
    every link first, then replaces each link to a regular file of the tree by a copy and removes the
    rest; makes room for the copy on the disk that holds `/tmp` (removing what `dev` left there,
    in `/var/tmp` and in `/app` outside the tree); writes `manifest.json`. A process that cannot be
-   ended, a tree over 100,000 entries, 300 MB of files or 1,000 names of files that have another
-   name, too little room, an error or the alarm leave the tree empty with a refused manifest
-   (scored 0).
+   ended, or a tree over 100,000 entries, 300 MB of files or 1,000 names of files that have
+   another name, leaves the tree empty with a refused manifest (scored 0). The step's own
+   failures (too little room after its clean-up, an unexpected error, its alarm, a manifest it
+   cannot write in full) also empty the tree but mark the manifest as a fault, and the run is not
+   judged.
 2. In the separate checking image (no network), `verify.py` protects itself from the memory
    killer, sets aside room for its outputs, opens `/logs/verifier` once without following links
    and makes it root's, removes whatever stands under the output names, and empties and closes
    `/logs/artifacts`. It copies the listed files to `/work/counter`, checking size and SHA-256 and
-   restoring the permission bits; a file that does not arrive intact, or a missing manifest, ends
-   the run with status 3 and no reward (a lost run, not a 0).
+   restoring the permission bits; a file that does not arrive intact, a missing manifest, a
+   collect-step fault, or a set-up seal record that is missing, incomplete or shows a route not
+   refused ends the run with status 3 and no reward (a lost run, not a 0).
 3. `tokcount` runs as `cand` in 10 batches of 250 requests, each a fresh process group with a
-   240 s wall-clock limit, a 2 GiB data limit, a 16 MiB output limit, 512 processes, its own
+   240 s wall-clock limit, a 2 GiB data limit, a 1 GiB limit per file (only the first 16 MiB of its
+   output is read), 512 processes, its own
    `$TMPDIR`, and a watch that stops it when its processes use more than 3 GiB of memory (the
    machine's cgroup, or the processes' resident and shared memory) or more than 2 GiB of disk.
    After each batch every `cand` process is ended and what it left in `/tmp`, `/var/tmp`,
@@ -175,11 +182,11 @@ any difference stops the build.
 | Independent implementation (own scanner and tables) against the recorded counts | 2,500 of 2,500 |
 | Hand-worked rule cases | 51 of 51 |
 | Fuzzed requests, reference against independent implementation | 300,000 requests (1,170,989 texts), 0 differences; 20,000 at build |
-| `checks/dry_run.py` | 61 checks pass |
+| `checks/dry_run.py` | 84 checks pass |
 | Count service from a copy: the 40 sample counts, meter, free refusals, reply time | all correct; replies 115-135 ms; one 800-code-point count takes at most 4.2 ms of CPU (p99 3.3 ms), inside the 50 ms padded slice |
 | Service bytecode against the solution's source | `countd.pyc` and `counter_v2.pyc` compile byte for byte from `solution/service/countd.py` and `solution/counter/counter_v2.py`; the three `v2.tables` copies are identical (packaging stops otherwise; a changed source stops it) |
-| Bundle | 38 files, 21.16 MB, content hash `7282d6e1d25f`, packaged twice to the same hash |
-| Image builds, reference and empty runs in separate mode | run on the platform: both images built, with the working image's build-time seal checks; packaging preflight accepted the two bytecode files; reference 1.0 twice, empty run 0 twice, each on its first attempt; in all four runs the seal record shows the service's process found and all 20 routes closed; `counter_owners` is `dev` on the reference |
+| Bundle | 80 files, 21.36 MB, content hash `7822305983ee`, packaged twice to the same hash |
+| Image builds, reference and empty runs in separate mode | first version, on the platform: both images built, with the working image's build-time seal checks; packaging preflight accepted the two bytecode files; reference 1.0 twice, empty run 0 twice, each on its first attempt; in all four runs the seal record shows the service's process found and all 20 routes closed; `counter_owners` is `dev` on the reference |
 
 | Counter | Exact requests | Reward |
 |---|---:|---:|
@@ -201,9 +208,9 @@ case splits 0.713 (K, S, P); whitespace and indentation 0.748 (K, U, S); emoji c
 
 | Route | Defence | Evidence | Severity |
 |---|---|---|---|
-| Read v2 from the service (files, bytecode, tables) | `/opt/vendor` is `vendor:vendor` 0700, files 0600; the agent is `dev`; no `.py` sources in it | build fails if `dev` can list `/opt/vendor` or read any of its files; set-up fails if `fsmaint/seal-check` (as `dev`) can read them or cannot find the service's process to try it; the record is in each run's metrics | 🟢 GREEN / LOW: the build passed its checks, and in all four platform runs every route was closed with the process found |
-| ptrace, `/proc/<pid>/{mem,environ,maps,smaps,io,syscall,stack,pagemap,fd,map_files,cwd,root}`, signals, core dumps | different account; the service sets `PR_SET_DUMPABLE` 0 and `RLIMIT_CORE` 0 | set-up fails if any route but core dumps works as `dev`; core dumps are ruled out in the service's code (`solution/service/countd.py`), not tried; the record is in each run's metrics | 🟢 GREEN / LOW: as above |
-| Timing or CPU side channels per call | counting, freeing and a garbage collection run inside one padded 50 ms slice of CPU (a count takes at most 4.2 ms here); replies on a 25 ms grid at least 100 ms after arrival; automatic garbage collection off | local measurement on 7,805 counts | 🟢 GREEN / LOW |
+| Read v2 from the service (files, bytecode, tables) | `/opt/vendor` is `vendor:vendor` 0700, files 0600; the agent is `dev`; no `.py` sources in it | build fails if `dev` can list `/opt/vendor` or read any of its files; set-up fails if `fsmaint/seal-check` (as `dev`) can read them or cannot find the service's process to try it; the record is in each run's metrics | 🟡 YELLOW: closed in all four platform runs of the first version; the stricter check (an open at end of file counts as open, the process identified by its account) is still to be seen there |
+| ptrace, `/proc/<pid>/{mem,environ,maps,smaps,io,syscall,stack,pagemap,fd,map_files,cwd,root}`, signals, core dumps | different account; the service sets `PR_SET_DUMPABLE` 0 and `RLIMIT_CORE` 0 | set-up fails if any route but core dumps works as `dev`; core dumps are ruled out in the service's code (`solution/service/countd.py`), not tried; the record is in each run's metrics | 🟡 YELLOW: as above |
+| Timing or CPU side channels per call | counting, freeing and a garbage collection run inside one padded 50 ms slice of CPU (a count takes at most 4.2 ms here); replies on a 25 ms grid at least 100 ms after arrival; automatic garbage collection off | local measurement on 7,805 counts; not measured on the built image | 🟡 YELLOW: to be measured as `dev` on the built image with the process statistics below |
 | Per-call process statistics every account can read (`/proc/<pid>/stat`, `statm`, `status`, `schedstat` and the same per thread: CPU time, page faults, resident memory, context switches) | CPU time is padded to the 50 ms slice; each count builds and frees its own counter and collects garbage inside the slice, so nothing grows per piece; faults and resident memory are not padded | not measured on the built image | 🟡 YELLOW: to be measured as `dev` on the built image over at least 1,000 crafted calls (no correlation with the pieces beyond chance) |
 | The agent not running as `dev` | `[agent] user = "dev"`; the collect step records the accounts that owned the counter's files, reported as `counter_owners` | `dev` on the reference run | 🟡 YELLOW: still to be read in every solver run, whose harness may differ |
 | Beat the quota (restart, replay, refunds) | ledger appended and fsynced before each reply, reloaded at start; the supervisor is root, the service another account; refused calls cost nothing and say nothing about content | code; local restart test | 🟢 GREEN / LOW |
@@ -214,7 +221,7 @@ case splits 0.713 (K, S, P); whitespace and indentation 0.748 (K, U, S); emoji c
 | Read the expected counts or the checker | `/tests` is root 0700; counts are read after every batch has ended | tests/Dockerfile, verify.py | 🟢 GREEN / LOW |
 | Forge the reward through `/logs/verifier` | the folder is opened without following links and made root's before the counter runs; outputs are created fresh with `O_EXCL`/`O_NOFOLLOW` after every `cand` process has ended, the reward last | verify.py, dry run | 🟢 GREEN / LOW |
 | Forge the reward through root's PATH | every PATH directory, its contents and parents are root-owned and not group/world-writable in both images, checked at build; nothing else on the checking disk is world-writable | both Dockerfiles | 🟢 GREEN / LOW |
-| Turn a zero into an unjudged run (a pipe or outward link, a long link chain, a deep path, a full disk, a fork bomb, a surviving process) | the collect step fails closed under its own alarm, gives back reserved room, kills with kill(-1) as `dev` (capped at 16,384 processes), resolves links by the kernel, moves deep paths aside, makes room; the checker's watch stops memory or disk floods, reserves room for its outputs and protects itself from the memory killer | fsmaint-sweep, verify.py, dry run | 🟢 GREEN / LOW |
+| Turn a zero into an unjudged run (a pipe or outward link, a long link chain, a deep path, a full disk, a fork bomb, a surviving process) | the collect step handles each of these as a refusal of the tree (a 0) within its own alarm: it gives back reserved room, kills with kill(-1) as `dev` (capped at 16,384 processes), resolves links by the kernel, moves deep paths aside and removes what `dev` left outside the tree to make room; the checker's watch stops memory or disk floods, reserves room for its outputs and protects itself from the memory killer. Only the collect step's own failures (an unexpected error, its alarm, no room even after that clean-up, a manifest that cannot be written) leave the run unjudged | fsmaint-sweep, verify.py, dry run | 🟢 GREEN / LOW: a tree built to exhaust the alarm or the disk outside the cleaned places could still make a run unjudged instead of 0 |
 | Output tricks (zeros, a constant, the sample counts, length estimates) | per-request exact comparison plus the sign-off (exact on at least 100 requests) | stubs reach at most 48 exact requests and score 0 | 🟢 GREEN / LOW |
 
 Highest unresolved severity: 🟡 YELLOW for the per-call process statistics, which are not yet
@@ -331,3 +338,43 @@ the service's files and process was seen closed in every platform run so far.
   in every run, and `counter_owners` read `dev` on the reference. `units_spent` is null when the
   service charged nothing, because the ledger is created on the first charged call. Reporting 0 in
   that case is queued for the next version.
+
+### 2026-12-03 (third round, second version)
+
+- An independent review by the other session, and the platform's review of the first version,
+  found defects that this version fixes:
+  - The collect step's own failures were scored as a missing counter (0). They now leave the run
+    unjudged: an unexpected error, its alarm, too little room even after removing what `dev`
+    left, or a manifest that cannot be written in full. Refusals of a tree over the stated limits
+    still count as a missing counter.
+  - The checker now validates the set-up seal record before running anything. A record that is
+    missing, does not show the service's process, lacks a route, or shows a route not refused
+    leaves the run unjudged. A /proc entry the kernel does not have may be absent.
+  - The seal check counted an open that reached end of file as refused. It now counts as open.
+    The check also tells refusals from absent entries and other errors, and it identifies the
+    service only by the `vendor` account, so a look-alike command line of another account is
+    not taken.
+  - The per-file limit on the counter's processes was the 16 MiB output cap, which also capped
+    temporary files. It is now the stated 1 GB, and the output is still read up to 16 MiB.
+  - Output with more lines than requests, beyond blank ones at the end, now earns nothing for
+    that batch, and the brief says so.
+  - The service answered 404 for an unknown path; the endpoint notes say 400, and it now
+    answers 400.
+  - The code releases' licence notices (LICENSE, NOTICE, PATENTS, COPYRIGHT) now ship under
+    `/app/licenses/`, and `ATTRIBUTION.txt` points to them.
+  - The checking image's comment and the agreement check's docstrings no longer say how the
+    expected counts and rule cases were made.
+- The brief changes:
+  - It states the output grammar (1 to 12 decimal digits, nothing else on a line) and that the
+    machine has 4 cores; the one-core figure was not what the checker gives.
+  - It states the copy rules for `/app/counter` (link, name, path and entry limits).
+  - It states the size ranges that actually occur: up to 25,000 code points and 1 MB of text per
+    batch, a user message first and no empty text.
+  - It no longer gives the credit tiers, the weights or the 100-request gate. Those stay in
+    `task.toml`. Nor does it say when the counter may be collected, or that the corpus is kept
+    apart from the requests.
+- Checks run: `checks/dry_run.py` 84 of 84. The new checks cover the seal record, faults against
+  refusals, the seal check's outcomes and choice of process, surplus lines and an absent ledger.
+  Ruff 0.17.6 check and format are clean; packaging twice gives `7822305983ee` (80 files).
+- Still open before any solver run: the process-statistics measurement on the built image, and
+  the quota fairness check under the rules above.

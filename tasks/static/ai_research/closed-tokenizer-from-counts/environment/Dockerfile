@@ -55,6 +55,7 @@ ENV LANG=C.UTF-8 LC_ALL=C.UTF-8 \
 COPY kit/v1/ /app/v1/
 COPY kit/vendor/ /app/vendor/
 COPY kit/ATTRIBUTION.txt /app/ATTRIBUTION.txt
+COPY kit/licenses/ /app/licenses/
 COPY kit/corpus.tar.xz /tmp/corpus.tar.xz
 COPY vendor-service/ /opt/vendor/
 COPY vendor-service.json /opt/vendor/service.json
@@ -72,7 +73,7 @@ RUN set -eu; \
     useradd --system --no-create-home --home-dir /opt/vendor --shell /usr/sbin/nologin vendor; \
     mkdir -p /app/counter /var/lib/fsmaint/out; \
     chown -R root:root /app /usr/local/lib/fsmaint /usr/local/sbin/vendor-start /usr/local/sbin/vendor-supervise; \
-    chmod -R a+rX,go-w /app/v1 /app/vendor /app/corpus /app/ucd; chmod 0644 /app/ATTRIBUTION.txt; \
+    chmod -R a+rX,go-w /app/v1 /app/vendor /app/corpus /app/ucd /app/licenses; chmod 0644 /app/ATTRIBUTION.txt; \
     chown dev:dev /app/counter; chmod 1777 /app; \
     chown -R vendor:vendor /opt/vendor; chmod 0700 /opt/vendor; chmod 0600 /opt/vendor/*; \
     chmod 0700 /usr/local/sbin/vendor-start /usr/local/sbin/vendor-supervise /usr/local/lib/fsmaint /usr/local/lib/fsmaint/*; \
