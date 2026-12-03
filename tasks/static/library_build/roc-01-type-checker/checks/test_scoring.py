@@ -1,0 +1,186 @@
+"""Checks of the report reader and the credit rules on small hand-written outputs.
+
+usage: python3 -m pytest checks/test_scoring.py   (or: python3 checks/test_scoring.py)
+
+Every fixture is written from the rule it checks, not copied from a run of the release build.
+"""
+
+import os
+import sys
+
+sys.path.insert(
+    0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tests")
+)
+
+from roccheck import report, score
+
+H = "──"
+
+
+def header(marker, title, loc):
+    return f"{H} {marker} {title} {'─' * 7} {loc}"
+
+
+def test_header_fields_and_summary_line():
+    text = "\n".join(
+        [
+            header("✗", "type mismatch", "main.roc:12:5"),
+            "",
+            "Some prose.",
+            header("●", "unused variable", "main.roc:3:9"),
+            header("✗", "missing `main!` function", "main.roc"),
+            f"{H} 2 errors and 1 warning {'─' * 9} main.roc",
+            "No errors found in 3ms for main.roc",
+        ]
+    )
+    keys = [r["key"] for r in report.reports(text)]
+    assert keys == [
+        ("✗", "type mismatch", "main.roc", 12, 5),
+        ("●", "unused variable", "main.roc", 3, 9),
+        ("✗", "missing `main!` function", "main.roc", 0, 0),
+    ]
+
+
+def test_blocks_follow_a_colon_line_with_at_most_one_blank():
+    body = [
+        "It has the type:",
+        "",
+        "    I64 => I64",
+        "",
+        "But the annotation says it should be:",
+        "",
+        "    I64 -> I64",
+        "",
+        "Missing patterns:",
+        "        Circle(_)",
+        "        Dot",
+        "",
+        "The most similar fields are:",
+        "",
+        "    - name",
+        "    - age",
+        "",
+        "A line ending in a colon:",
+        "",
+        "",
+        "    too far below",
+        "Prose that does not end in a colon",
+        "    indented but not a block",
+    ]
+    assert report.blocks(body) == ["I64 => I64", "I64 -> I64", "Circle(_) Dot"]
+
+
+def test_normal_form_ignores_spacing_trailing_commas_and_variable_names():
+    a = report.normal_types(
+        [
+            "{ x: a, y: b }",
+            "a where [a.from_numeral : Numeral -> Try(a, [InvalidNumeral(Str)])]",
+        ]
+    )
+    b = report.normal_types(
+        [
+            "{x:zed,y:_q}",
+            "zed where [ zed.from_numeral : Numeral -> Try(zed, [InvalidNumeral(Str)]), ]",
+        ]
+    )
+    assert a == b
+    # the same variable must keep one name across the report
+    c = report.normal_types(["{ x: a, y: a }"])
+    d = report.normal_types(["{ x: a, y: b }"])
+    assert c != d
+    # field names, method names and type names are not renamed
+    assert report.normal_types(["{ total: I64 }"]) != report.normal_types(
+        ["{ count: I64 }"]
+    )
+    assert report.normal_types(
+        ["a where [a.to_str : a -> Str]"]
+    ) != report.normal_types(["a where [a.show : a -> Str]"])
+    assert report.normal_types(["List(Str)"]) != report.normal_types(["List(I64)"])
+
+
+def test_only_typed_titles_carry_types():
+    text = "\n".join(
+        [
+            header("✗", "invalid number", "main.roc:2:9"),
+            "",
+            "The inferred type is:",
+            "",
+            "    U8",
+        ]
+    )
+    assert report.reports(text)[0]["types"] is None
+    text = "\n".join(
+        [
+            header("✗", "type mismatch", "main.roc:2:9"),
+            "",
+            "The type was determined to be:",
+            "",
+            "    U8",
+        ]
+    )
+    assert report.reports(text)[0]["types"] == ["U8"]
+
+
+def rep(key, types=None):
+    return {"key": key, "types": types}
+
+
+K1 = ("✗", "type mismatch", "main.roc", 4, 7)
+K2 = ("●", "unused variable", "main.roc", 9, 5)
+
+
+def test_report_credit():
+    want = rep(K1, ["I64", "Str"])
+    assert score.report_credit(want, rep(K1, ["I64", "Str"])) == 1.0
+    assert abs(score.report_credit(want, rep(K1, ["I64", "Dec"])) - 0.7) < 1e-9
+    assert abs(score.report_credit(want, rep(K1, [])) - 0.4) < 1e-9
+    # extra blocks dilute the share
+    assert (
+        abs(
+            score.report_credit(want, rep(K1, ["I64", "Str", "Bool"]))
+            - (0.4 + 0.6 * 2 / 3)
+        )
+        < 1e-9
+    )
+    assert score.report_credit(rep(K2), rep(K2)) == 1.0
+
+
+def test_project_credit_matching_false_reports_and_failed_runs():
+    expected = [rep(K1, ["I64"]), rep(K2)]
+    assert score.project_credit(expected, [rep(K2), rep(K1, ["I64"])]) == (2.0, 0, 2)
+    off = ("✗", "type mismatch", "main.roc", 4, 8)
+    c, fp, m = score.project_credit(expected, [rep(off, ["I64"]), rep(K2)])
+    assert (c, fp, m) == (1.0, 1, 1)
+    many = [rep(("✗", "name not in scope", "main.roc", i, 1)) for i in range(1, 6)]
+    assert score.project_credit([], many) == (0.0, 2, 0)
+    assert score.project_credit(expected, None) == (0.0, 0, 0)
+
+
+def test_family_scores_floor_and_fixed_denominator():
+    projects = [
+        {"id": "a/broken", "family": "F1", "expected": [rep(K1, ["I64"])]},
+        {"id": "a/clean", "family": "F1", "expected": []},
+        {"id": "b/broken", "family": "F6", "expected": [rep(K2)]},
+        {"id": "b/clean", "family": "F6", "expected": []},
+    ]
+    junk = [rep(("✗", "name not in scope", "main.roc", 1, 1))]
+    results = {
+        "a/broken": [rep(K1, ["I64"])],
+        "a/clean": junk,
+        "b/broken": None,
+        "b/clean": [],
+    }
+    fam = score.family_scores(projects, results)
+    assert abs(fam["F1"]["score"] - 0.5) < 1e-9
+    assert fam["F6"]["score"] == 0.0
+    assert fam["F6"]["failed"] == 1
+    results = {"a/broken": [], "a/clean": junk * 3, "b/broken": [], "b/clean": []}
+    assert score.family_scores(projects, results)["F1"]["score"] == 0.0
+    assert abs(score.reward(fam) - 0.26 * 0.5) < 1e-9
+
+
+if __name__ == "__main__":
+    for name, fn in sorted(globals().items()):
+        if name.startswith("test_"):
+            fn()
+            print("ok", name)

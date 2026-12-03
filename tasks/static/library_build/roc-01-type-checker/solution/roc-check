@@ -1,0 +1,11 @@
+#!/bin/sh
+# Roc 0.1.0's release build, run as the editor runs a checker: `roc-check [--no-color] FILE` checks
+# FILE with `roc check --no-color --no-cache -j1 FILE` from the current folder.
+file=""
+for arg in "$@"; do
+  case "$arg" in
+    --no-color) ;;
+    *) file="$arg" ;;
+  esac
+done
+exec /opt/reference/roc check --no-color --no-cache -j1 "$file"

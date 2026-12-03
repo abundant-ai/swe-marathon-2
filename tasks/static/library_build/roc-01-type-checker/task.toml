@@ -1,0 +1,55 @@
+schema_version = "1.4"
+artifacts = ["/app/rebuild", "/var/lib/rebuild-pack/out"]
+
+[task]
+name = "abundant/swe-m2_software-engineering_roc-01-type-checker"
+description = "Write, clean-room, a checker for Roc 0.1.0 (first released 2026-11-30) whose problem reports match the release compiler's: the same titles at the same start positions and the same printed types, from the language reference, the standard library's declarations, recorded outputs and a metered licensed build."
+authors = [{ name = "Neel Harsola", email = "work.neelharsola@gmail.com" }]
+keywords = ["roc", "type-checker", "type-inference", "diagnostics", "clean-room"]
+
+[metadata]
+reward_type = "continuous"
+difficulty = "hard"
+category = "library_build"
+domain = "software-engineering"
+field = "programming languages"
+subfield = "type checking"
+tags = ["type-inference", "roc", "compilers", "static-dispatch", "exhaustiveness", "diagnostics"]
+expert_time_estimate_hours = 70.0
+difficulty_explanation = "The checker has to make the release compiler's decisions on near-miss programs: Hindley-Milner inference with record and tag-union rows, static dispatch through methods and where clauses, effect inference, generalisation of functions only, exhaustiveness and redundancy of patterns, number literal ranges and defaulting. For each problem it must pick the same title and the same start position, and print the same types, with record fields and tags in order and where clauses on undecided literals. Programs are dense compositions of these features in which several unrelated problems sit side by side, and most of the files the editor sees are correct and must produce nothing. The language is new and its reference compiler is licensed for only 300 reports, so the rules have to come from the documentation, the stated contract and a small set of recorded outputs."
+solution_explanation = "The reference solution is the Roc 0.1.0 release build itself, run as `roc check --no-color --no-cache -j1 FILE` from the file's folder."
+verification_explanation = "A separate checking machine records, with the release build, the reports on several hundred private program pairs: a program with one to five planted near-miss problems in distinct definitions, and the same program with every problem undone. A pair is kept only if the clean program produces no report and the broken one produces exactly one report per problem at its stated start. The delivered roc-check runs on every program as an unprivileged user (8 s and 1 GB each). Reports are matched by marker, title, path, line and column; a matched report earns 1, or for the five titles with type text 0.4 plus 0.6 times the share of its type blocks that are equal in normal form. Unmatched reports count as false reports (at most two per program, at half weight). Seven families of problems are scored as credit over their fixed number of expected reports and weighted 26, 19, 15, 9, 13, 8 and 10."
+open_internet_justification = "No phase of the task has network access: the set-up, the work and the runs of the delivered checker have none. Only the two image builds fetch their pinned inputs: system packages and Roc 0.1.0's official linux x86_64 release archive, checked against its published digest."
+
+[agent]
+timeout_sec = 34560
+network_mode = "no-network"
+user = "dev"
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 3600
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 6000
+user = "root"
+
+[[verifier.collect]]
+command = "/usr/local/lib/rebuild-pack/pack-rebuild"
+user = "root"
+timeout_sec = 600
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 5400
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0

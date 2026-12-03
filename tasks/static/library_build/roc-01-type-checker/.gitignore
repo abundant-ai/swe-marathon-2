@@ -1,0 +1,9 @@
+# Private or staged material for this task. None of it is committed: the case pairs come from a
+# private generator and seed kept outside this repository, and the reference seal is staged into
+# solution/ at packaging time.
+tests/private/
+solution/reference-seal
+experiment/
+**/__pycache__
+**/*.pyc
+**/.ruff_cache
