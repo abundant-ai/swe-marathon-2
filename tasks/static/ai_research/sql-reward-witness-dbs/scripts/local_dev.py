@@ -3,11 +3,17 @@
 usage: PY local_dev.py build KEYFILE OUTDIR [--families F01,F16] [--refs 3] [--workers 1] [--set NAME=VALUE ...]
        PY local_dev.py score OUTDIR PROGRAM_DIR [--cpu SECONDS]
        PY local_dev.py same OUTDIR_A OUTDIR_B
+       PY local_dev.py yield OUTDIR [--full N]
 
 PY is a Python 3.12 with duckdb 1.5.6; the script restarts itself with PYTHONHASHSEED=0 when needed. `build` runs
 the shipped case builder (tests/grader/casegen.py) on a few families and references; --set overrides one of the
 builder's work counts (casegen.TUNABLE) for a quick run of every step, and the build records what it used.
 `same` says whether two builds wrote identical case files.
+`yield` reads a build's stats.json and build.json and projects what a build of N candidates a family (default
+casegen.REFS_PER_FAMILY) would select: per family, the candidates tried, the ones that kept a pool of at least MIN_NE
+distinct behaviours, that share, and the projected selection (capped at PER_FAMILY); then the drop reasons over all
+families. It exits 0 when the share over all families reaches PER_FAMILY / N and every family kept at least one
+reference, and 1 otherwise (the filter size, the pool minimum or the certifying work then change before that build).
 The checking image runs each program as its own unprivileged user, pinned to one core, with limits read from /proc;
 none of that exists here, so `score` replaces runner.run with a version that runs the program as the current user
 under `ulimit -t` and measures it with getrusage. Everything else (judging, aggregation) is the shipped code.
@@ -178,6 +184,57 @@ def same(a, b):
     return 1 if diff else 0
 
 
+def yield_readout(outdir, full):
+    with open(os.path.join(outdir, "stats.json"), encoding="utf-8") as h:
+        stats = json.load(h)
+    with open(os.path.join(outdir, "build.json"), encoding="utf-8") as h:
+        record = json.load(h)
+    tried = record["references_per_family"]
+    cap = record["params"]["PER_FAMILY"]
+    need = cap / full
+    reasons = {}
+    kept_total = 0
+    empty = []
+    print(
+        "%-6s %6s %6s %6s %7s  %s"
+        % ("family", "tried", "made", "kept", "share", "projected at %d" % full)
+    )
+    for fam, st in sorted(stats["families"].items()):
+        dropped = sum(st["dropped"].values())
+        kept = st["candidates"] - dropped
+        kept_total += kept
+        if not kept:
+            empty.append(fam)
+        for why, n in st["dropped"].items():
+            reasons[why] = reasons.get(why, 0) + n
+        share = kept / tried
+        print(
+            "%-6s %6d %6d %6d %7.3f  %d"
+            % (fam, tried, st["candidates"], kept, share, min(cap, round(share * full)))
+        )
+    n_fam = len(stats["families"])
+    share = kept_total / (tried * n_fam) if n_fam else 0.0
+    print(
+        "all    %6d %6s %6d %7.3f  needed %.3f for %d a family"
+        % (tried * n_fam, "", kept_total, share, need, cap)
+    )
+    print("drop reasons:")
+    for why, n in sorted(reasons.items(), key=lambda x: -x[1]):
+        print("  %5d  %s" % (n, why))
+    ok = share >= need and not empty
+    if empty:
+        print("families that kept nothing: %s" % ", ".join(empty))
+    print(
+        "full build: %s"
+        % (
+            "go"
+            if ok
+            else "change the filter size, the pool minimum or the certifying work first"
+        )
+    )
+    return 0 if ok else 1
+
+
 def _opt(a, name, default):
     return a[a.index(name) + 1] if name in a else default
 
@@ -210,5 +267,9 @@ if __name__ == "__main__":
         score_local(a[2], os.path.abspath(a[3]))
     elif len(a) == 4 and a[1] == "same":
         sys.exit(same(a[2], a[3]))
+    elif len(a) in (3, 5) and a[1] == "yield":
+        if len(a) == 5 and a[3] != "--full":
+            sys.exit(__doc__)
+        sys.exit(yield_readout(a[2], int(_opt(a, "--full", casegen.REFS_PER_FAMILY))))
     else:
         sys.exit(__doc__)

@@ -301,6 +301,42 @@ def main():
         r["v"] == 0 and r.get("check_error") and "RecursionError" in r["reason"],
     )
 
+    digests = iter(("a" * 64, "b" * 64))
+
+    def drifting(*a, **k):
+        return {
+            "ok": True,
+            "why": "",
+            "objs": [{}],
+            "digest": next(digests),
+            "cpu": 1.0,
+            "wall": 1.0,
+            "left": 0,
+        }
+
+    runner.run = drifting
+    try:
+        r = score.score_one(
+            {
+                "q": {
+                    "qid": "F01-001",
+                    "family": "F01",
+                    "query": ref,
+                    "orders": list(ORDERS),
+                    "pool": [{"sql": pool[0]}],
+                },
+                "schema": {"ddl": DDL, "fixture": {}},
+                "program": "/nonexistent",
+                "twice": True,
+            }
+        )
+    finally:
+        runner.run = real
+    check(
+        "different bytes on the second run score the reference 0",
+        r["v"] == 0 and r.get("twice") and "different bytes" in r["reason"],
+    )
+
     rows = [
         {
             "family": "F01",
