@@ -1,0 +1,54 @@
+schema_version = "1.4"
+artifacts = ["/app", "/var/lib/acct-collect"]
+
+[task]
+name = "abundant/swe-m2_ai-engineering_account-graph-rag-repair"
+description = "Repair a managed-services company's account graph service so that it resolves duplicate customer records, applies nightly change feeds of puts, deletions and CRM merges without rebuilding, answers dated console requests exactly with evidence or abstains, and exports the graph with validity periods."
+authors = [{ name = "Neel Harsola", email = "work.neelharsola@gmail.com" }]
+
+[metadata]
+reward_type = "continuous"
+category = "ai_engineering"
+domain = "AI applications"
+field = "Knowledge graphs"
+subfield = "Graph retrieval with entity resolution and incremental updates"
+tags = ["graph-rag", "entity-resolution", "incremental-indexing", "temporal-data", "abstention", "brownfield-repair"]
+difficulty = "hard"
+expert_time_estimate_hours = 40
+difficulty_explanation = "The service is a working but wrong Python pipeline: it keys customers by display name, never normalises registration numbers, web domains or legal forms, keeps deleted records and names, rebuilds the whole graph for every deletion, caches answers forever, ignores the day a request asks about, flattens amendments, memos and team renames, drops one of the two ticket tools, reads contract tiers from prose, and answers with the closest name when nothing matches. The users' reports name a few symptoms; the rest show up only against the checked answers and graph. Every answer depends on one coupled chain of decisions (which records are one customer, what a name means on a day, which facts are in force, what each change did), and the service is run on a different company's records through two nights of changes that merge, rename, delete and restore records, so a mistake early in the chain spreads through later answers."
+solution_explanation = "A corrected service keeps every record in its index, applies each change in order (recording each CRM merge with the records it joins), and derives the graph from the records on file: registration numbers, domains, names and postcodes normalised and combined in the guide's order with merges on top; customer keys from the oldest record on file; a dated name index that includes former, trading, merged-away and codenames and refuses ambiguous names; contract terms, ownership and team names applied by effective date; rota swaps; both ticket tools with the requester, domain and name rules; and abstention wherever the records establish no answer."
+verification_explanation = "A separate checking machine holds a private export of a different company, two nights of change feeds and three sets of console requests, each split into two files, with expected answers, evidence, graph and survival checks derived from the generator's own world rather than from any implementation. It runs the delivered service as an unprivileged user with no network through ingest, the six request files, the two updates and the export, each command alone under its stated limit and given its input only while it runs. Answers are compared exactly (abstaining on a request drawn with an answerable twin counts only when the twin is answered right), evidence by F1 against the acceptable records, the exported customers by B-cubed F1 and the edges exactly with their periods, and the survival checks count deleted records that stay gone, merges with the right key and records that moved customer. Each metric is scaled from the unchanged service's result to the expected result and weighted as fixed in the grader."
+open_internet_justification = "No phase of the task has network access: the work, the later runs of the delivered service and the checks have none. Only the two image builds fetch the pinned Python base image and the Debian package index for procps."
+
+[agent]
+timeout_sec = 34560
+network_mode = "no-network"
+user = "dev"
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 1800
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 3600
+user = "root"
+
+[[verifier.collect]]
+command = "/usr/local/sbin/acct-collect"
+user = "root"
+timeout_sec = 600
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 1800
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0

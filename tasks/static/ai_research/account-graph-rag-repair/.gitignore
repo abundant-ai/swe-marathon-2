@@ -1,0 +1,9 @@
+# Made by scripts/stage.py from the private generator in scripts/private/ and never committed:
+# environment/data/: today's export, change feed, checked answers and graph (about 5 MB);
+# tests/private/: the grading draw, its expected results and the unchanged service's results.
+scripts/private/
+environment/data/
+tests/private/
+experiment/
+**/__pycache__/
+*.pyc

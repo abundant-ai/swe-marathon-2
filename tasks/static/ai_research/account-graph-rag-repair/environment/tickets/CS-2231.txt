@@ -1,0 +1,8 @@
+Ticket CS-2231
+From: service desk lead
+Subject: it makes up a customer
+
+We typed a prospect's name that is not in the CRM at all and the console came back with one of
+our customers, a completely different company with a vaguely similar name. Same when the name we
+typed belongs to two different companies: it just picks one. I would rather it told us it does
+not know.
