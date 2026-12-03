@@ -181,13 +181,16 @@ def train(teacher, cfg, rx, ry, sx, sy, old_ids, new_ids):
                 p.requires_grad_(False)
     opt = torch.optim.SGD([p for p in net.parameters() if p.requires_grad], lr=cfg["lr"], momentum=0.9, weight_decay=cfg.get("wd", 5e-4), nesterov=True)
     steps = cfg["steps"]
-    sched = torch.optim.lr_scheduler.OneCycleLR(opt, cfg["lr"], total_steps=steps, pct_start=0.05)
+    warm = max(1, steps // 20)
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda k: min((k + 1) / warm, 0.5 * (1 + math.cos(math.pi * k / steps))))
+    ema = copy.deepcopy(net).eval()
+    ema_from = steps // 2
     scaler = torch.amp.GradScaler()
     old, new = torch.tensor(old_ids, device=DEV), torch.tensor(new_ids, device=DEV)
     local = torch.full((100,), -1, device=DEV, dtype=torch.long)
     local[new] = torch.arange(len(new_ids), device=DEV)
     use_syn, temp, bsr = cfg["syn"], cfg.get("T", 2.0), cfg.get("real_bs", 64)
-    for _ in range(steps):
+    for step in range(steps):
         net.train()
         if cfg.get("bn_eval", True):
             for m in net.modules():
@@ -206,33 +209,99 @@ def train(teacher, cfg, rx, ry, sx, sy, old_ids, new_ids):
             sf = net.features.float()
         if cfg["ce"] == "global":
             ce = F.cross_entropy(lg, y, label_smoothing=cfg.get("ls", 0.0))
+        elif cfg["ce"] == "global_real":
+            ce = F.cross_entropy(lg[:bsr], y[:bsr])
+            if use_syn:
+                ce = ce + F.cross_entropy(lg[bsr:][:, old], (old[None] == y[bsr:, None]).float().argmax(1))
         else:
             ce = F.cross_entropy(lg[:bsr][:, new], local[y[:bsr]])
         kd = F.kl_div(F.log_softmax(lg[:, old] / temp, 1), F.softmax(tl / temp, 1), reduction="batchmean") * temp * temp
         loss = ce + cfg.get("kd", 1.0) * kd + cfg.get("fd", 0.0) * F.mse_loss(sf, tf) * sf.shape[1]
         opt.zero_grad(set_to_none=True)
         scaler.scale(loss).backward()
+        scaler.unscale_(opt)
+        nn.utils.clip_grad_norm_(net.parameters(), cfg.get("clip", 5.0))
         scaler.step(opt)
         scaler.update()
         sched.step()
-    return net.eval()
+        if step >= ema_from:
+            w = 1.0 / (step - ema_from + 1)
+            with torch.no_grad():
+                for a, b in zip(ema.state_dict().values(), net.state_dict().values()):
+                    if a.is_floating_point():
+                        a.lerp_(b, w)
+                    else:
+                        a.copy_(b)
+    return net.eval(), ema
 
 
+@torch.no_grad()
+def logits(net, x):
+    net.eval()
+    out = []
+    for k in range(0, len(x), 1000):
+        with torch.autocast(DEV):
+            out.append(net(x[k : k + 1000]).float())
+    return torch.cat(out)
+
+
+def triple(lg, y, old_mask, offset=0.0):
+    """Overall, old-class and new-class accuracy with `offset` added to the new-class logits."""
+    hit = ((lg + offset * (~old_mask).float()).argmax(1) == y).float()
+    is_old = old_mask[y]
+    return [round(float(v), 4) for v in (hit.mean(), hit[is_old].mean() if is_old.any() else 0.0, hit[~is_old].mean() if (~is_old).any() else 0.0)]
+
+
+OFFSETS = [round(float(o), 2) for o in np.linspace(-10, 4, 57)]
+
+
+def report(net, tx, ty, hx, hy, old_mask):
+    """Test accuracy as is, with the offset that is best on the test labels (diagnostic), and with offsets
+    chosen without test data: the most negative offset that keeps the hold-out new images' 100-way accuracy at
+    a given share of their accuracy among new classes only."""
+    lt, lh = logits(net, tx), logits(net, hx)
+    out = {"raw": triple(lt, ty, old_mask)}
+    out["offset_best"] = max(([*triple(lt, ty, old_mask, o), o] for o in OFFSETS), key=lambda v: v[0])
+    only_new = triple(lh, hy, old_mask, 1e4)[2]
+    out["holdout_new_only"] = only_new
+    for share in (0.95, 0.9, 0.85, 0.8, 0.75):
+        ok = [o for o in OFFSETS if triple(lh, hy, old_mask, o)[2] >= share * only_new]
+        o = min(ok) if ok else 0.0
+        out[f"keep{share}"] = [*triple(lt, ty, old_mask, o), o]
+    return out
+
+
+def wise(teacher, net, alpha, new_ids):
+    """Interpolate every tensor between the start network (weight 1 - alpha) and the trained one (alpha), but
+    keep the trained rows of the new classes."""
+    out = copy.deepcopy(net)
+    sd, ts, ns = out.state_dict(), teacher.state_dict(), net.state_dict()
+    for k in sd:
+        if sd[k].is_floating_point():
+            sd[k].copy_(torch.lerp(ts[k], ns[k], alpha))
+    sd["fc.weight"][new_ids] = ns["fc.weight"][new_ids]
+    sd["fc.bias"][new_ids] = ns["fc.bias"][new_ids]
+    return out
+
+
+B = {"syn": True, "ce": "global", "lr": 0.02, "steps": 3000, "bn_eval": False}
 CONFIGS = [
-    {"name": "syn_global", "syn": True, "ce": "global", "lr": 0.02, "steps": 3000},
-    {"name": "lwf_local", "syn": False, "ce": "local", "lr": 0.02, "steps": 3000},
-    {"name": "syn_local", "syn": True, "ce": "local", "lr": 0.02, "steps": 3000},
-    {"name": "syn_global_fd", "syn": True, "ce": "global", "lr": 0.02, "steps": 3000, "fd": 1.0},
-    {"name": "syn_global_kd5", "syn": True, "ce": "global", "lr": 0.02, "steps": 3000, "kd": 5.0},
-    {"name": "syn_global_lr05", "syn": True, "ce": "global", "lr": 0.05, "steps": 3000},
-    {"name": "syn_global_lr005", "syn": True, "ce": "global", "lr": 0.005, "steps": 3000},
-    {"name": "syn_global_bntrain", "syn": True, "ce": "global", "lr": 0.02, "steps": 3000, "bn_eval": False},
-    {"name": "syn_global_long", "syn": True, "ce": "global", "lr": 0.02, "steps": 8000},
-    {"name": "syn_global_nokd", "syn": True, "ce": "global", "lr": 0.02, "steps": 3000, "kd": 0.0},
-    {"name": "lwf_global", "syn": False, "ce": "global", "lr": 0.02, "steps": 3000},
-    {"name": "syn_global_freeze4", "syn": True, "ce": "global", "lr": 0.02, "steps": 3000, "freeze_blocks": 4},
-    {"name": "syn_global_T4", "syn": True, "ce": "global", "lr": 0.02, "steps": 3000, "T": 4.0},
-    {"name": "syn_global_ls", "syn": True, "ce": "global", "lr": 0.02, "steps": 3000, "ls": 0.1, "fd": 1.0, "kd": 5.0},
+    {**B, "name": "bt_global"},
+    {**B, "name": "bt_global_real", "ce": "global_real"},
+    {**B, "name": "bt_local", "ce": "local"},
+    {**B, "name": "bt_global_fd", "fd": 1.0},
+    {**B, "name": "bt_global_kd5", "kd": 5.0},
+    {**B, "name": "be_global_lr002", "bn_eval": True, "lr": 0.002},
+    {**B, "name": "be_global_real_lr002", "bn_eval": True, "lr": 0.002, "ce": "global_real"},
+    {**B, "name": "be_global_lr0005", "bn_eval": True, "lr": 0.0005},
+    {**B, "name": "bt_global_long", "steps": 8000},
+    {**B, "name": "bt_global_lr05", "lr": 0.05},
+    {**B, "name": "bt_global_lr005", "lr": 0.005},
+    {**B, "name": "bt_nosyn", "syn": False},
+    {**B, "name": "bt_global_syn96", "real_bs": 32},
+    {**B, "name": "bt_global_kd5_fd_long", "kd": 5.0, "fd": 1.0, "steps": 8000},
+    {**B, "name": "be_global_lr002_long_kd5", "bn_eval": True, "lr": 0.002, "steps": 8000, "kd": 5.0},
+    {**B, "name": "bt_global_real_kd5_long", "ce": "global_real", "kd": 5.0, "steps": 8000},
 ]
 
 
@@ -245,34 +314,28 @@ def main() -> None:
     for p in teacher.parameters():
         p.requires_grad_(False)
     d, t = np.load(f"{INPUTS}/new_classes.npz"), np.load(TEST)
-    rx, ry = M.normalise(d["images"], DEV), torch.from_numpy(d["labels"]).to(DEV)
+    ax, ay = M.normalise(d["images"], DEV), torch.from_numpy(d["labels"]).to(DEV)
+    hold = torch.zeros(len(ay), dtype=torch.bool, device=DEV)
+    for c in new_ids:
+        hold[torch.nonzero(ay == c)[:10, 0]] = True
+    rx, ry, hx, hy = ax[~hold], ay[~hold], ax[hold], ay[hold]
     tx, ty = M.normalise(t["images"], DEV), torch.from_numpy(t["labels"]).to(DEV)
     old_mask = torch.zeros(100, dtype=torch.bool, device=DEV)
     old_mask[old_ids] = True
-    res = {"start": evaluate(teacher, tx, ty, old_mask), "rows": []}
-    sx, sy, res["synthesis"] = synthesize(teacher, old_ids, 0.01, 100, 3) if SMOKE else synthesize(teacher, old_ids, 12)
+    res = {"start": triple(logits(teacher, tx), ty, old_mask), "rows": []}
+    sx, sy, res["synthesis"] = synthesize(teacher, old_ids, 0.01, 100, 3) if SMOKE else synthesize(teacher, old_ids, 8)
     res["synthesis_seconds"], res["synthetic_images"] = round(time.time() - T0), len(sx)
-    torch.save({"x": sx.half().cpu(), "y": sy.cpu()}, out_path.replace(".json", "_syn.pt"))
-    best = 0.0
-    for cfg in CONFIGS[:3] if SMOKE else CONFIGS:
-        cfg = {**cfg, "steps": 3} if SMOKE else cfg
+    for cfg in CONFIGS[:2] if SMOKE else CONFIGS:
+        cfg = {**cfg, "steps": 4} if SMOKE else cfg
         if time.time() - T0 > minutes * 60:
             break
         t1 = time.time()
-        net = train(teacher, cfg, rx, ry, sx, sy, old_ids, new_ids)
-        row = {"cfg": cfg, "train_seconds": round(time.time() - t1), "raw": evaluate(net, tx, ty, old_mask)}
-        variants = {"raw": net, "wa": weight_align(net, old_ids, new_ids), "refit": refit_head(net, rx, ry, sx, sy)}
-        for k in ("wa", "refit"):
-            row[k] = evaluate(variants[k], tx, ty, old_mask)
-        row["offset_best"] = max(([*evaluate(net, tx, ty, old_mask, o), o] for o in np.linspace(-8, 8, 33)), key=lambda v: v[0])
-        row["seconds"] = round(time.time() - t1)
+        net, ema = train(teacher, cfg, rx, ry, sx, sy, old_ids, new_ids)
+        row = {"cfg": cfg, "train_seconds": round(time.time() - t1)}
+        for name, v in (("last", net), ("ema", ema), ("wise0.7", wise(teacher, ema, 0.7, new_ids)), ("wise0.5", wise(teacher, ema, 0.5, new_ids))):
+            row[name] = report(v, tx, ty, hx, hy, old_mask)
         res["rows"].append(row)
         print(json.dumps(row), flush=True)
-        k = max(("raw", "wa", "refit"), key=lambda v: row[v][0])
-        if row[k][0] > best:
-            best = row[k][0]
-            M.save_weights(variants[k], out_path.replace(".json", "_best.pt"))
-            res["best"] = {"name": cfg["name"], "variant": k, "acc": row[k]}
         json.dump(res, open(out_path, "w"))
     res["total_seconds"] = round(time.time() - T0)
     json.dump(res, open(out_path, "w"))

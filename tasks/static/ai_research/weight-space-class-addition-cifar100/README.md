@@ -363,3 +363,21 @@ in their agent phase. All of this is c100-v2; the aligned c100-v3 anchor runs ar
   same family as the lab below, so an in-budget reference has to beat about 0.62 accuracy to be useful.
 - Still running: the in-budget oracle lab (`c100v5-oracle-d2aca591`), `pmnist-al-200-69dd5eaa`,
   `ant-off-b-37574856`, c100-v2 trials 31 and 32.
+
+### 2026-12-03 16:23 UTC (c100-v5: all agent trials in; oracle lab round 1 and relaunch)
+
+- c100-v5 agent results (accuracy / old / new / reward). GPT-6.2 Sol: trials 48 to 50 as above (rewards 0.634,
+  0.568, 0.563). Gemini 4 Neon: trial 51 0.6157 / 0.6302 / 0.6012 / 0.623; trial 52 0.6099 / 0.6584 / 0.5614 /
+  0.607; trial 53 0.6313 / 0.6750 / 0.5876 / 0.666. DeepSeek v4.1 Flash: trial 55 reward 0.277; trial 54 timed
+  out at 3,600 s and its file scored 0.3185 (old classes 0.0178, new 0.6192), reward 0; trial 56 failed with a
+  provider error (HTTP 400), no reward.
+- Oracle lab round 1 (`c100v5-oracle-d2aca591` trial 0): synthesis made 11,000 images in 790 s, all named
+  correctly by the starting network. Thirteen of fourteen configurations collapsed to one class: with frozen
+  batch-norm statistics the network diverges at learning rate 0.02 (reproduced on the CPU: loss 7.7, 6.1, 697,
+  NaN), and my smoke test had not caught it. The one configuration that updates batch-norm statistics reached
+  0.5283 (old 0.386, new 0.671) and 0.615 (old 0.665, new 0.565) with a scalar offset on the new logits chosen
+  on the test labels. So the method family reaches the agents' level only if old and new logits are balanced;
+  refitting the linear layer on synthetic images did not do that (0.522).
+- Round 2 relaunched (same task id, new version): gradient clipping, weight averaging over the second half of
+  training, interpolation with the starting weights, frozen-statistics runs at learning rates 0.002 and 0.0005,
+  and offsets chosen without test data from ten held-out images per new class.
