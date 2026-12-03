@@ -1,0 +1,245 @@
+#!/usr/local/bin/python3 -I
+"""Prepare /app/engine to be copied, as root, once the working session has ended.
+
+1. Stop, then end, every process of the user `dev`, from root.
+2. Make /app/engine a directory (anything else at that path is moved aside).
+3. Apply the copy rules: remove pipes, sockets and devices, names that are not UTF-8, entries
+   nested too deep and paths too long, and links to directories, outside the tree or to
+   nothing; a link to a file of the tree becomes the relative path to that file. A tree over the
+   copy limits is refused (left empty).
+4. Empty /logs/artifacts, which nothing reads.
+5. Write the manifest of the tree as it is to be copied (every entry with its kind, size, digest
+   and mode) to /var/lib/engine-collect/out/manifest.json.
+"""
+
+import hashlib
+import json
+import os
+import shutil
+import stat
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import sessionprocs  # noqa: E402
+
+TREE = "/app/engine"
+STATE = "/var/lib/engine-collect"
+OUT = os.path.join(STATE, "out")
+ASIDE = os.path.join(STATE, "aside")
+ARTIFACTS = "/logs/artifacts"
+USER = "dev"
+MAX_DEPTH = 32
+MAX_PATH = 1000
+LIMIT_ENTRIES = 20000
+LIMIT_BYTES = 500 << 20
+
+
+def write(name, data):
+    os.makedirs(OUT, mode=0o700, exist_ok=True)
+    path = os.path.join(OUT, name)
+    tmp = path + ".tmp"
+    try:
+        os.unlink(tmp)
+    except FileNotFoundError:
+        pass
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f, ensure_ascii=True, separators=(",", ":"))
+    os.replace(tmp, path)
+
+
+def remove(path):
+    """Remove one entry or a whole tree without following links: a directory is first moved
+    aside under STATE."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return
+    if stat.S_ISDIR(st.st_mode):
+        os.makedirs(ASIDE, mode=0o700, exist_ok=True)
+        os.rename(path, os.path.join(os.fsencode(ASIDE), os.urandom(8).hex().encode()))
+    else:
+        os.unlink(path)
+
+
+def walk(root):
+    """(relative bytes path, absolute path, lstat) of every entry below root, without following
+    links, directories before their contents."""
+    stack = [(root, b"", 0)]
+    while stack:
+        here, rel_here, depth = stack.pop()
+        try:
+            names = sorted(os.listdir(here))
+        except OSError:
+            continue
+        below = []
+        for name in names:
+            path = here + b"/" + name
+            rel = rel_here + b"/" + name if rel_here else name
+            try:
+                st = os.lstat(path)
+            except OSError:
+                continue
+            yield rel, path, st, depth
+            if stat.S_ISDIR(st.st_mode):
+                below.append((path, rel, depth + 1))
+        stack.extend(reversed(below))
+
+
+def left_out(rel, st, depth):
+    try:
+        rel.decode("utf-8")
+    except UnicodeDecodeError:
+        return "a name that is not UTF-8"
+    if depth > MAX_DEPTH:
+        return "nested too deep"
+    if len(rel) > MAX_PATH:
+        return "a path too long"
+    mode = st.st_mode
+    if not (stat.S_ISDIR(mode) or stat.S_ISREG(mode) or stat.S_ISLNK(mode)):
+        return "a pipe, socket or device"
+    return None
+
+
+def tidy(changes):
+    """Apply the copy rules until a pass changes nothing; return the kept counts or a reason
+    for refusing the tree."""
+    root = os.fsencode(TREE)
+    for _ in range(8):
+        changed = False
+        files = {}
+        links = []
+        count = size = 0
+        for rel, path, st, depth in walk(root):
+            why = left_out(rel, st, depth)
+            if why:
+                remove(path)
+                changes.append([rel.decode("utf-8", "backslashreplace")[:300], "removed: " + why])
+                changed = True
+                continue
+            count += 1
+            if count > LIMIT_ENTRIES:
+                return f"more than {LIMIT_ENTRIES} entries"
+            if stat.S_ISREG(st.st_mode):
+                files.setdefault((st.st_dev, st.st_ino), path)
+                size += st.st_size
+                if size > LIMIT_BYTES:
+                    return f"more than {LIMIT_BYTES} bytes"
+            elif stat.S_ISLNK(st.st_mode):
+                links.append((rel, path, st))
+        for rel, path, st in links:
+            target = None
+            try:
+                tst = os.stat(path)
+                if stat.S_ISREG(tst.st_mode):
+                    target = files.get((tst.st_dev, tst.st_ino))
+            except OSError:
+                pass
+            shown = rel.decode("utf-8", "backslashreplace")[:300]
+            if target is None:
+                os.unlink(path)
+                changes.append([shown, "removed: a link to a directory, outside the tree or to nothing"])
+                changed = True
+                continue
+            wanted = os.path.relpath(target, os.path.dirname(path))
+            if os.readlink(path) != wanted or st.st_nlink > 1:
+                os.unlink(path)
+                os.symlink(wanted, path)
+                changes.append([shown, "link made relative"])
+                changed = True
+        if not changed:
+            return None
+    return "the copy rules did not settle"
+
+
+def sha256_of(path):
+    h = hashlib.sha256()
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        while True:
+            chunk = os.read(fd, 1 << 20)
+            if not chunk:
+                break
+            h.update(chunk)
+    finally:
+        os.close(fd)
+    return h.hexdigest()
+
+
+def listing():
+    out = []
+    for rel, path, st, _depth in walk(os.fsencode(TREE)):
+        name = rel.decode("utf-8")
+        mode = stat.S_IMODE(st.st_mode)
+        if stat.S_ISDIR(st.st_mode):
+            out.append([name, "d", 0, None, mode])
+        elif stat.S_ISLNK(st.st_mode):
+            out.append([name, "l", 0, os.readlink(path).decode("utf-8", "backslashreplace"), mode])
+        else:
+            out.append([name, "f", st.st_size, sha256_of(path), mode])
+    out.sort(key=lambda e: e[0])
+    return out
+
+
+def empty_artifacts():
+    try:
+        names = os.listdir(os.fsencode(ARTIFACTS))
+    except OSError:
+        return 0
+    for name in names:
+        try:
+            remove(os.fsencode(ARTIFACTS) + b"/" + name)
+        except OSError:
+            pass
+    return len(names)
+
+
+def main():
+    started = time.time()
+    record = {"started_at": started}
+    record["stop"] = sessionprocs.stop(USER, 15)
+    record["end"] = sessionprocs.end(USER, 30)
+    state, reason = "listed", None
+    try:
+        st = os.lstat(TREE)
+        if not stat.S_ISDIR(st.st_mode):
+            os.makedirs(ASIDE, mode=0o700, exist_ok=True)
+            os.rename(TREE, os.path.join(ASIDE, "not-a-directory"))
+            os.mkdir(TREE, 0o755)
+            state, reason = "missing", f"{TREE} was not a directory"
+    except FileNotFoundError:
+        os.mkdir(TREE, 0o755)
+        state, reason = "missing", f"{TREE} was not there"
+    changes = []
+    if record["end"].get("left_alive"):
+        refused = "a process of the user could not be ended"
+    else:
+        refused = tidy(changes)
+    if refused:
+        for name in os.listdir(os.fsencode(TREE)):
+            remove(os.fsencode(TREE) + b"/" + name)
+        state, reason = "refused", refused
+    record["changes"] = changes[:1000]
+    record["artifacts_removed"] = empty_artifacts()
+    entries = listing()
+    if state == "listed" and not entries:
+        state, reason = "missing", f"{TREE} was empty"
+    manifest = {
+        "tree": TREE,
+        "state": state,
+        "reason": reason,
+        "entries": entries,
+        "digest": hashlib.sha256(json.dumps(entries, separators=(",", ":")).encode()).hexdigest(),
+    }
+    write("manifest.json", manifest)
+    record["finished_at"] = time.time()
+    write("record.json", record)
+    if os.path.isdir(ASIDE):
+        shutil.rmtree(ASIDE, ignore_errors=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

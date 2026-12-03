@@ -1,0 +1,62 @@
+schema_version = "1.4"
+artifacts = ["/app/engine", "/var/lib/engine-collect/out"]
+
+[task]
+name = "abundant/swe-m2_ai-research_lost-credit-decision-engine"
+description = "Rebuild a credit union's retired card-decision engine (decision, score, line and adverse-action reasons) from a partial 2019 model document, 25,000 logged decisions and 1,500 paid re-scores of archived applications."
+authors = [{ name = "Neel Harsola", email = "work.neelharsola@gmail.com" }]
+
+[metadata]
+reward_type = "continuous"
+open_internet_justification = "No phase of the task has network access: the set-up, the work and the runs of the delivered engine have none. Only the two image builds fetch their pinned inputs: the Python base image, pinned by digest, and the Python wheels, pinned by sha256."
+difficulty = "hard"
+category = "ai_research"
+tags = ["credit-risk", "scorecard", "model-recovery", "reverse-engineering", "python"]
+domain = "software-engineering"
+field = "financial-services"
+subfield = "credit-decisioning"
+expert_time_estimate_hours = 48
+difficulty_explanation = "The configuration is lost: 64 attribute definitions known only by one-line descriptions, six segments with unknown criteria, per-segment scorecards with unknown bins and points, cut-offs, a line table and a headroom ratio all have to be recovered from logged outcomes, and the attributes share their underlying trade predicates, so one wrong reading spreads across many attributes, segments and reason rankings. Most applications in scope sit exactly on the edges where plausible readings part: window edges and month ends, authorised-user, terminated, stale, closed and disputed trades, zero-limit revolving trades, policy thresholds, and reason-code ties. No input can be constructed and re-scored: the only source of new outputs is a budget of 1,500 re-scores of existing archive applications, which pays only for readings already hypothesised."
+solution_explanation = "The reference is the engine itself in standard-library Python: integer calendar arithmetic per the stated conventions, the 64 attributes over shared trade predicates, segment selection, scorecard points, policy knock-outs, the unscorable rule, cut-offs, the headroom-capped line and the ranked, de-duplicated reason codes. A rebuild infers the same from the log: candidate readings of each attribute computed over every logged file, segments from reason-code signatures, integer points per bin by exact fitting of scores, then purchases of archive re-scores where competing readings disagree."
+verification_explanation = "The delivered engine runs as an unprivileged user in a separate machine on 4,000 private applications from five families (clean thick files, thin and young files, derogatory and policy-threshold files, boundary-dense files and tie-dense files, weighted 0.10, 0.10, 0.15, 0.45 and 0.20). Each family scores chance-corrected decision accuracy (0.10), the exact line on expected approvals (0.10), the exact score (0.30) and the ordered reason codes by longest common prefix (0.50). The weighted sum is rescaled so the best of the fixed simple stubs scores 0 and the reference scores 1."
+
+[agent]
+timeout_sec = 34560
+network_mode = "no-network"
+user = "dev"
+
+[[agent.setup_begin]]
+command = "/usr/local/lib/rescore/start"
+timeout_sec = 120
+
+[[agent.setup_complete]]
+command = "/usr/local/lib/rescore/start"
+timeout_sec = 120
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 3600
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 4800
+user = "root"
+
+[[verifier.collect]]
+command = "/usr/local/lib/engine-collect/collect"
+user = "root"
+timeout_sec = 600
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 1800
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0
