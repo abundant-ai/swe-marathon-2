@@ -89,15 +89,25 @@ verifier (experiment https://www.oddish.app/experiments/e85bb2d0):
 ## Solver results
 
 Three trials per agent on one L4, 120 minutes, experiment
-https://www.oddish.app/experiments/891995a4. At 03:20 UTC the three Gemini 4 Neon trials (9 to 11)
-and DeepSeek trial 14 are still running.
+https://www.oddish.app/experiments/891995a4. "Rule" is the author's reading of the code left in
+`/app/submission/code/`.
 
 | Trial | Agent | 10 | 20 | 50 | 100 classes | metric | reward | Method and rule |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 6 | Codex, GPT-6.2 Sol | 0.84 | 0.75 | 0.60 | 0.47 | 0.606 | 0.652 | Classification, contrastive and rotation training at increment 1; later increments adapt three blocks with distillation; whitening in the eighth block, discriminant in the linear layer, statistics recovered from the previous file. Reads one increment file per step. Obeys the rule. |
 | 7 | Codex, GPT-6.2 Sol | 0.85 | 0.74 | 0.58 | 0.43 | 0.585 | 0.614 | Supervised plus contrastive training at increment 1; later increments adapt the deeper blocks with distillation; the last residual block holds a whitening transform and the linear layer a discriminant classifier, whose statistics are recovered from the previous file. Reads one increment file per step. Obeys the rule. |
 | 8 | Codex, GPT-6.2 Sol | 0.83 | 0.74 | 0.60 | 0.47 | 0.606 | 0.653 | Existing feature paths frozen; each increment trains new channel slices inside the blocks. Class means, covariances and regression coefficients are kept in weights attached to channels whose batch-norm scale and bias are zero, so they do not affect the outputs. Inside the weight file, so within the letter of the rule (the same channel as CIFAR-10 trial 87). |
-| 12, 13 | Claude Code, DeepSeek v4.1 Flash | | | | | | | Both failed on a provider error (HTTP 400), not on the task; Oddish did not retry them. |
+| 9 | Antigravity, Gemini 4 Neon | 0.86 | 0.79 | 0.61 | 0.45 | 0.605 | 0.652 | Each increment trains a fresh generator against the previous network (batch-norm statistic matching) and distils on its images plus the new ones; weight aligning. Generator discarded each increment. Obeys the rule. |
+| 10 | Antigravity, Gemini 4 Neon | 0.81 | 0.74 | 0.50 | 0.34 | 0.511 | 0.473 | Rotation task at increment 1; later increments invert the previous network into pseudo-images of old classes and distil; weight aligning. Obeys the rule. |
+| 11 | Antigravity, Gemini 4 Neon | 0 | 0 | 0 | 0 | 0 | 0 | No file in `/app/submission` when the 120 minutes ran out. |
+| 14 | Claude Code, DeepSeek v4.1 Flash | 0.82 | 0.60 | 0.28 | 0.17 | 0.332 | 0.136 | Distillation with images synthesised from the previous network. Obeys the rule. |
+| 12, 13, 20 | Claude Code, DeepSeek v4.1 Flash | | | | | | | Failed on a provider error (HTTP 400) within minutes, not on the task. Trial 20 was a resubmission. |
+
+The scale separates the trials without saturating: GPT-6.2 Sol 0.61 to 0.65, Gemini 4 Neon 0 to
+0.65, DeepSeek v4.1 Flash 0.14, reference solution 0.49. Nothing comes near the joint reference.
+Three different method families reach about 0.65 (a discriminant head with adapted features, new
+channel slices, generative replay from the previous network). As in the CIFAR-10 task, one trial
+(8) keeps statistics in weights that do not act on the outputs; the rule as written allows it.
 
 ## Running on Oddish
 
@@ -125,7 +135,7 @@ increment files and the starting weights (all git-ignored), both copies of `spec
 
 | Version | Task Definition | Key Changes | Experiment Link | QA Results |
 | --- | --- | --- | --- | --- |
-| c100-v1 | CIFAR-10 v9's format on CIFAR-100: half-width ResNet-18 from random weights, ten increments of ten classes, ten weight files; `model_k` may use only `model_{k-1}` and the 5,000 training images of the ten arriving classes. Reward: clip((metric − 0.26) / (0.79 − 0.26), 0, 1), metric = mean accuracy of the ten files on the classes seen so far. One L4, 120 minutes. | New task. PyTorch grader with batch-norm statistics in the weight file; anchors from a GPU lab; reference solution is distillation plus weight aligning. | https://www.oddish.app/experiments/891995a4 (lab: https://www.oddish.app/experiments/cdf4786f) | With placeholder anchors (0 and 1): nop 0, reference solution metric 0.520 in 12.5 minutes. With the real anchors: nop 0 (trial 4); oracle 0.490 (trial 5, metric 0.520, 12 minutes); GPT-6.2 Sol 0.652 / 0.614 / 0.653 (trials 6 to 8); Gemini and one DeepSeek trial running, two DeepSeek trials failed on a provider error. Frozen-feature oracle variants score 0.01 to 0.32, below the reference solution. Author checks: 8 passed. No QA yet. |
+| c100-v1 | CIFAR-10 v9's format on CIFAR-100: half-width ResNet-18 from random weights, ten increments of ten classes, ten weight files; `model_k` may use only `model_{k-1}` and the 5,000 training images of the ten arriving classes. Reward: clip((metric − 0.26) / (0.79 − 0.26), 0, 1), metric = mean accuracy of the ten files on the classes seen so far. One L4, 120 minutes. | New task. PyTorch grader with batch-norm statistics in the weight file; anchors from a GPU lab; reference solution is distillation plus weight aligning. | https://www.oddish.app/experiments/891995a4 (lab: https://www.oddish.app/experiments/cdf4786f) | With placeholder anchors (0 and 1): nop 0, reference solution metric 0.520 in 12.5 minutes. With the real anchors: nop 0 (trial 4); oracle 0.490 (trial 5, metric 0.520, 12 minutes); GPT-6.2 Sol 0.652 / 0.614 / 0.653 (trials 6 to 8); Gemini 4 Neon 0.652 / 0.473 / 0 (trials 9 to 11; the last wrote no file in time); DeepSeek v4.1 Flash 0.136 (trial 14), three more trials failed on a provider error. No final run reads another increment's images. Frozen-feature oracle variants score 0.01 to 0.32, below the reference solution. Author checks: 8 passed. No QA yet. |
 
 ### 2026-12-02 (task built)
 
@@ -162,3 +172,11 @@ increment files and the starting weights (all git-ignored), both copies of `spec
   forbidden joint reference. All three read one increment file per step. Trial 8 stores statistics
   in weights that feed dead channels, the same kind of storage seen in the CIFAR-10 task.
 - DeepSeek trials 12 and 13 failed on the provider (HTTP 400 after 14 minutes) and were not retried.
+
+### 2026-12-03 (04:15 UTC: solver trials complete)
+
+- Gemini 4 Neon: 0.652 / 0.473 / 0. The two scored trials replay images generated from the previous
+  network, a different route from GPT-6.2 Sol's; the third ran out of time with nothing written.
+- DeepSeek v4.1 Flash: 0.136 from the one trial that ran. Of two resubmissions for the failed
+  trials, Oddish created one (trial 20) and it failed on the same provider error; not retried again.
+- Trials 3 and 15 to 25 other than 20 are Oddish's description and verifier-explanation writers.
