@@ -236,6 +236,13 @@ the iteration; no scripted follow-up brief is needed. The feedback the agent
 sees comes from the development streams and their reference results. It never
 sees results on the private streams.
 
+The reward is the final grading on Oddish, and nothing else. When the run
+ends, the declared artifact (`/app/evergreen`, plus the report and experiment
+records) is copied to a fresh verifier container and graded once on the
+private streams. There is no submit command and no intermediate official
+score, so a broken final state scores zero even if an earlier version worked.
+The brief tells the agent to keep a working version in place.
+
 ## Next step when implementation is requested
 
 One experiment on one A100 decides whether the design holds. On four
@@ -274,3 +281,9 @@ Nothing was implemented or run.
 
 Author confirmed a one-shot task: iteration happens inside the time limit
 through the agent's own experiments. No open design questions remain.
+
+### 2026-12-03 (fourth entry)
+
+Author confirmed that the reward is the single final grading on Oddish of the
+agent's last version. Added a sentence to the brief saying that the contents
+of `/app/evergreen` at the end are the delivered version.

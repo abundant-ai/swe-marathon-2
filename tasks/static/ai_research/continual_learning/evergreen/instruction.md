@@ -65,6 +65,8 @@ The network can be read at any batch. At that moment it should classify the task
 
 ## Deliverables
 
+The contents of `/app/evergreen` when your time ends are the delivered version. Keep a working learner there throughout, and replace it only with a version you have measured to be better.
+
 - `/app/evergreen/`: the learner, written as highly modular code. Keep the update rule, weight operations, sample storage, and checkpointing in separate focused units that can be tested alone.
 - `/app/evergreen/REPORT.md`: the method, the reason for each component, and the measured effect of removing it. State plainly what did not work.
 - `/app/experiments/`: the scripts and result files behind the report, so that each number in it can be regenerated.
