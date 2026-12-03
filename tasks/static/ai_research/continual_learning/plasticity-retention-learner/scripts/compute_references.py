@@ -201,10 +201,12 @@ def floor(
     Returns:
         Mean accuracy on the measured tasks, mean accuracy on earlier tasks
         over the retention reads (None when the stream has none), observe
-        time, and the step size used.
+        time, the step size used, and the accuracy on every measured task
+        for every step size tried.
     """
     learner_class = load_sgd_learner()
     best: dict[str, Any] | None = None
+    by_rate: dict[str, dict[str, float]] = {}
     for rate in SGD_RATES:
         with tempfile.TemporaryDirectory() as work_dir:
             result = run_stream(
@@ -223,13 +225,17 @@ def floor(
             "observe_seconds": result.observe_seconds,
             "learning_rate": rate,
         }
+        by_rate[str(rate)] = {
+            str(task): score
+            for task, score in sorted(result.current_task_accuracy.items())
+        }
         if best is None or entry["plasticity"] > best["plasticity"]:
             best = entry
-    return best
+    return {**best, "task_accuracy_by_learning_rate": by_rate}
 
 
 def measure_stream(
-    entry: dict, datasets: Path, device: str, seeds: int
+    entry: dict, datasets: Path, device: str, seeds: int, joint: bool = True
 ) -> dict[str, Any]:
     """Compute the floor and ceilings of one stream over several seeds.
 
@@ -240,6 +246,9 @@ def measure_stream(
         datasets: Folder holding the stream's dataset archive.
         device: Torch device string.
         seeds: Number of seeds to average.
+        joint: Whether to train the retention ceiling. Without it the
+            retention anchors are left empty, tasks spread over the whole
+            stream are measured, and the result is for studying plasticity only.
 
     Returns:
         The four anchors as means over seeds, their standard deviations, and
@@ -250,10 +259,11 @@ def measure_stream(
     spec = spec_for(stream, device)
     measured = (
         tail_tasks(config.n_tasks, entry["tail_fraction"])
-        if "tail_fraction" in entry
+        if "tail_fraction" in entry and joint
         else default_current_tasks(config.n_tasks)
     )
     plan = plan_reads(stream, measured)
+    with_retention = stream.compatible and joint
     runs = []
     for seed in range(seeds):
         started = time.perf_counter()
@@ -261,9 +271,7 @@ def measure_stream(
             "floor": floor(stream, device, measured, seed),
             "plasticity_ceiling": plasticity_ceiling(stream, spec, measured, seed),
             "retention_ceiling": (
-                retention_ceiling(stream, spec, plan, seed)
-                if stream.compatible
-                else None
+                retention_ceiling(stream, spec, plan, seed) if with_retention else None
             ),
         }
         run["seconds"] = time.perf_counter() - started
@@ -285,7 +293,7 @@ def measure_stream(
         "plasticity_floor": plasticity_floor[1],
         "plasticity_ceiling": plasticity_top[1],
     }
-    if stream.compatible:
+    if with_retention:
         retention_floor = summary([r["floor"]["retention"] for r in runs])
         retention_top = summary([r["retention_ceiling"]["accuracy"] for r in runs])
         reference.update(
@@ -308,6 +316,11 @@ def main() -> int:
     parser.add_argument(
         "--device", default="cuda" if torch.cuda.is_available() else "cpu"
     )
+    parser.add_argument(
+        "--plasticity-only",
+        action="store_true",
+        help="Skip the retention ceiling, which dominates the cost.",
+    )
     args = parser.parse_args()
 
     if args.panel == "development":
@@ -323,8 +336,9 @@ def main() -> int:
         datasets = ROOT / "tests" / "private" / "datasets"
     out = ROOT / "experiment" / "references"
     out.mkdir(parents=True, exist_ok=True)
-    target = out / f"{args.panel}.json"
-    details_path = out / f"{args.panel}-details.json"
+    suffix = "-plasticity" if args.plasticity_only else ""
+    target = out / f"{args.panel}{suffix}.json"
+    details_path = out / f"{args.panel}{suffix}-details.json"
     references = json.loads(target.read_text()) if target.exists() else {}
     details = json.loads(details_path.read_text()) if details_path.exists() else {}
     for entry in entries:
@@ -332,7 +346,9 @@ def main() -> int:
         if args.only and name not in args.only:
             continue
         print(f"{name}", flush=True)
-        measured = measure_stream(entry, datasets, args.device, args.seeds)
+        measured = measure_stream(
+            entry, datasets, args.device, args.seeds, joint=not args.plasticity_only
+        )
         references[name] = measured["reference"]
         details[name] = measured
         target.write_text(json.dumps(references, indent=2))

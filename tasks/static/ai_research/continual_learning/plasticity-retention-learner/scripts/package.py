@@ -92,7 +92,9 @@ def debug_config(config: str, minutes: int) -> str:
     return config.replace(line, f"timeout_sec = {minutes * 60}")
 
 
-def add_reference_measurement(target: Path, seeds: int, only: list[str]) -> None:
+def add_reference_measurement(
+    target: Path, seeds: int, only: list[str], plasticity_only: bool = False
+) -> None:
     """Turn a bundle into the reference-measurement task.
 
     Copies the measurement script and what it imports under tests/reference/
@@ -102,6 +104,7 @@ def add_reference_measurement(target: Path, seeds: int, only: list[str]) -> None
         target: An assembled bundle.
         seeds: Seeds averaged per stream.
         only: Stream names to measure; empty for all.
+        plasticity_only: Skip the retention ceiling.
     """
     root = target / "tests" / "reference"
     copies = (
@@ -120,6 +123,8 @@ def add_reference_measurement(target: Path, seeds: int, only: list[str]) -> None
         else:
             shutil.copyfile(path, root / destination)
     selection = "--only " + " ".join(only) if only else ""
+    if plasticity_only:
+        selection = "--plasticity-only " + selection
     (target / "tests" / "test.sh").write_text(
         REFERENCE_SCRIPT.format(seeds=seeds, only=selection)
     )
@@ -178,11 +183,14 @@ def main() -> int:
         help="Build the reference-measurement bundle with this many seeds.",
     )
     parser.add_argument("--only", nargs="*", default=[], help="Streams to measure.")
+    parser.add_argument("--plasticity-only", action="store_true")
     args = parser.parse_args()
     if args.references is not None:
         target = ROOT / "experiment" / "bundle" / "references" / f"{NAME}-references"
         assemble(target, None)
-        add_reference_measurement(target, args.references, args.only)
+        add_reference_measurement(
+            target, args.references, args.only, args.plasticity_only
+        )
         print(target)
         return 0
     kind = "full" if args.debug_minutes is None else f"debug-{args.debug_minutes}m"
