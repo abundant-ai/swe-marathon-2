@@ -959,3 +959,32 @@ unprivileged worker and the root-only hidden files behave as designed on the
 built image, and how long scoring one stream takes with restarts on a GPU.
 What they cannot show: a meaningful score, because the panel has one stream,
 one seed of anchors, and uncalibrated time allowances.
+
+### 2026-12-03 (twenty-sixth entry)
+
+Author request: for each stream, the no-op and oracle results.
+
+State before this entry: no reference solution existed. The no-op result is
+known from the local evaluation test: an untouched workspace fails the
+interface gate and gets reward 0.
+
+Executed:
+
+- Wrote a first reference solution in [solution](solution/solve.sh): Adam at
+  1e-3 on the incoming batch, an equal-sized batch from a reservoir of
+  earlier examples stored as uint8 within the state allowance, and L2 Init
+  (0.001 times the squared distance from the initial weights, which are
+  rebuilt from the saved seed). `solve.sh` copies the package and a short
+  record into `/app`. `scripts/package.py` now includes `solution/`.
+- Local check on the six-task contract stream, CPU: the solution reaches
+  0.476 on incoming examples and 0.97 to 1.00 on earlier tasks; plain Adam
+  reaches 0.527 and 0.92 to 0.99. Results with a restore after every save
+  are identical to the uninterrupted run for both. The stream is too short
+  to lose plasticity, so this only shows that the code runs and resumes.
+- Submitted one `oracle` and one `nop` trial on the full-length bundle with
+  `--measured-only` (hidden panel: `cifar100-five-plus-one`), appended to
+  task `swe-m2_ai-research_plasticity-retention-learner-a1115958`.
+
+Limits: the solution is untuned and has no ablation. On contradictory
+streams its replayed labels are stale and should hurt. It is a starting
+point for the oracle, not a claim that the task is solved.

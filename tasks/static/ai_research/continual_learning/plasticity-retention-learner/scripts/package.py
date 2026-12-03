@@ -195,7 +195,7 @@ def assemble(target: Path, debug_minutes: int | None) -> None:
             raise FileNotFoundError(f"Run scripts/prepare.py first: {staged} missing")
     shutil.rmtree(target, ignore_errors=True)
     target.mkdir(parents=True)
-    for folder in ("environment", "tests"):
+    for folder in ("environment", "tests", "solution"):
         shutil.copytree(ROOT / folder, target / folder, ignore=IGNORED)
     brief = (ROOT / "instruction.md").read_text()
     config = (ROOT / "task.toml").read_text()
