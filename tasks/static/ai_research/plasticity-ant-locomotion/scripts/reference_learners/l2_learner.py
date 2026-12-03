@@ -11,4 +11,5 @@ spec = importlib.util.spec_from_file_location(
 reference = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(reference)
 reference.REPLACEMENT_RATE = 0.0
+reference.WEIGHT_DECAY = 1e-3
 Learner = reference.Learner

@@ -16,6 +16,7 @@ usage: python protocol.py LEARNER.py SEED OUT_DIR [--tasks N] [--examples N] [--
 
 import argparse
 import importlib.util
+import itertools
 import json
 import time
 from pathlib import Path
@@ -37,7 +38,7 @@ class Net(torch.nn.Module):
         super().__init__()
         sizes = [PIXELS, HIDDEN, HIDDEN, HIDDEN, CLASSES]
         self.layers = torch.nn.ModuleList(
-            torch.nn.Linear(a, b) for a, b in zip(sizes[:-1], sizes[1:], strict=True)
+            torch.nn.Linear(a, b) for a, b in itertools.pairwise(sizes)
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:

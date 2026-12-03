@@ -15,7 +15,7 @@ algorithm; the network, data, order and number of updates are fixed.
 | Network | conv 5x5 (32), conv 3x3 (64), conv 3x3 (128), each with ReLU and 2x2 max pooling; dense 128, dense 128; 2 outputs |
 | Deliverable (planned) | `learner.py` with a class `Learner`; `update(x, y)` is called for every mini-batch |
 | Base learner | SGD with momentum 0.9, step size 0.01 |
-| Reference learner | continual backpropagation on the five hidden layers (rate 1e-4, maturity 100, decay 0.99) |
+| Reference learner | continual backpropagation on the five hidden layers (rate 3e-4, maturity 100, decay 0.99) |
 | Budget | one GPU; time per task not yet measured on a GPU |
 
 ## Blocker: the data
@@ -66,3 +66,20 @@ test on the CIFAR-100 stand-in, CPU, three tasks: the base learner and the refer
 train (reference: 0.715, 0.735, 0.905 test accuracy at 20 epochs). The network layout and the
 hyperparameters are written from memory of the paper and need checking against it. Submitted a probe
 to Oddish that lists reachable sources of downsampled ImageNet. No replication has been run.
+
+### 2026-12-03 (checked against the paper's code)
+
+The user pointed to the paper's code release (https://github.com/shibhansh/loss-of-plasticity). Read
+from its configuration files and compared with this draft:
+
+- Matches: the network (`lop/nets/conv_net.py`), 2,000 tasks, 250 epochs, mini-batch 100, 600 training
+  and 100 test images per class, SGD with momentum 0.9 and step size 0.01 for backpropagation.
+- Changed here: continual backpropagation uses replacement rate 3e-4 (was 1e-4); classes now come in
+  a random order without reuse until all have been used, as in the release.
+- Still different: the release's utility is "adaptable contribution" (contribution divided by the
+  summed incoming weight magnitude) with bias correction; the reference learner here uses plain
+  contribution. Inputs here are scaled to [-1, 1]; the release's scaling was not checked.
+- Data: the release links a Google Drive archive of per-class arrays (700 images per class). That
+  answers where the 32x32 data can come from; the licence question above is unchanged.
+- The release states one run of 2,000 tasks takes about 12 hours on an A100. The speed of this
+  protocol on a GPU has not been measured.

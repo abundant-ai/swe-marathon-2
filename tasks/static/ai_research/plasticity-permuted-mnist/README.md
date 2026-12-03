@@ -55,3 +55,14 @@ port of the NumPy learner in `../weight-space-class-addition/common/plasticity/p
 Local smoke test, two tasks of 20,000 images: base 0.881 and 0.897 online accuracy, reference 0.881 and
 0.895; about 1,400 and 1,750 images per second. A two-task probe ran on Oddish. Submitted base and
 continual backpropagation on seeds 0 to 2 at 400 tasks (about 5 hours expected). Nothing measured yet.
+
+### 2026-12-03 (checked against the paper's code)
+
+The user pointed to the paper's code release (https://github.com/shibhansh/loss-of-plasticity). Read
+from its configuration files and compared with this draft:
+
+- Matches: 60,000 images per task, one image per update, step size 0.003, three hidden layers,
+  continual backpropagation with "adaptable contribution" utility, accumulated replacement, maturity
+  100, decay 0.99. The release sweeps replacement rates 1e-4, 1e-5 and 1e-6; this draft uses 1e-5.
+- Different by choice: 100 units per layer and 400 tasks here, 2,000 units and 800 tasks in the
+  release's main configuration (which runs on a GPU).

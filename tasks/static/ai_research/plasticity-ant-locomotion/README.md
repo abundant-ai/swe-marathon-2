@@ -14,10 +14,10 @@ friction schedule are fixed.
 | Environment | MuJoCo Ant (`Ant-v4` in gymnasium 1.0.0: 27 observations, 8 actions, episodes of at most 1,000 steps) |
 | Non-stationarity | sliding friction of all geoms redrawn log-uniformly from [0.02, 2] at the start of every segment |
 | Run | 20 segments of 1,000,000 steps (draft scale; the paper uses 2,000,000-step segments over 50 million steps) |
-| Networks | policy and value: two tanh layers of 256 units each; a free log standard deviation |
+| Networks | policy and value: two ReLU layers of 256 units each, weights uniform in +-sqrt(3 / fan_in); a free log standard deviation |
 | Deliverable (planned) | `learner.py` with a class `Learner`; `update(batch)` receives every 2,048 transitions |
 | Base learner | PPO: GAE 0.99/0.95, clip 0.2, 10 epochs, mini-batch 128, Adam 1e-4 with default betas |
-| Reference learner | PPO with Adam betas (0.99, 0.99), weight decay 1e-3 and continual backpropagation (rate 1e-4, maturity 10,000) |
+| Reference learner | PPO with Adam betas (0.99, 0.99), weight decay 1e-4 and continual backpropagation (rate 1e-4, maturity 10,000) |
 | Budget | CPU only; one run uses one core |
 
 ## Planned verification and reward
@@ -74,3 +74,20 @@ The probe ran on Oddish at about 1,100 steps per second per process with six pro
 so the 20-million-step runs need about 5 hours. The L2-only learner failed to import in the bundle (a
 path lookup in `l2_learner.py`); fixed and resubmitted as its own job (`ant-lop-l2`, seeds 0 to 3). The
 base and continual-backpropagation runs were not affected.
+
+### 2026-12-03 (checked against the paper's code)
+
+The user pointed to the paper's code release (https://github.com/shibhansh/loss-of-plasticity). Read
+from its configuration files and compared with this draft:
+
+- Matches: PPO with 2,048-step rollouts, 10 epochs, 16 mini-batches of 128, learning rate 1e-4, GAE
+  0.99 / 0.95, clip 0.2, no observation or reward normalisation, two hidden layers of 256.
+- Changed here: hidden activation is ReLU (was tanh), initial weights follow the release's "lecun"
+  scheme, continual backpropagation uses weight decay 1e-4 (was 1e-3; the L2-only learner keeps 1e-3).
+  The first replication jobs (tanh) were cancelled after about 15 minutes and resubmitted as
+  `ant-lop2-a` and `ant-lop2-b` with all three learners.
+- Still different: the release uses `Ant-v3` (111 observations, with contact forces) and changes the
+  friction every 2,000,000 steps from a stored list; this draft uses `Ant-v4` (27 observations) and
+  1,000,000-step segments. The release sets the friction of the floor only; this draft sets it on
+  every geom. MuJoCo combines the two bodies' values by taking the larger, and the ant's own geoms
+  default to 1, so the two choices are not equivalent for values below 1. Not examined further.

@@ -4,8 +4,8 @@ A run is a long sequence of binary classification tasks. Every task takes two cl
 to 32x32 and trains the same small convolutional network to tell them apart: 250 epochs over the 1,200
 training images (600 per class) in mini-batches of 100, a new random order every epoch. At the start of a
 task the protocol resets the two output units to zero; everything else in the network carries over. After
-the last epoch the network is tested on 200 held-out images of the two classes (100 per class). The pairs
-are drawn at random, so no task is harder than another on average, and a network that kept its ability to
+the last epoch the network is tested on 200 held-out images of the two classes (100 per class). The classes
+come in a random order, so no task is harder than another on average, and a network that kept its ability to
 learn would do as well on task 2,000 as on task 1.
 
 `run` builds one `Learner` for the whole run and calls it for every mini-batch. It writes one line per task
@@ -52,9 +52,13 @@ class Net(torch.nn.Module):
 
 
 def task_pairs(seed: int, tasks: int, classes: int) -> np.ndarray:
-    """[tasks, 2] class indices: two different classes per task, drawn uniformly."""
+    """[tasks, 2] class indices. Classes are used in a random order, two per task, without reuse until
+    every class has been used; then a new random order starts."""
     rng = np.random.default_rng([seed, 7])
-    return np.stack([rng.choice(classes, 2, replace=False) for _ in range(tasks)])
+    order = np.concatenate(
+        [rng.permutation(classes) for _ in range(2 * tasks // classes + 1)]
+    )
+    return order[: 2 * tasks].reshape(tasks, 2)
 
 
 def prepare(images: np.ndarray, device: str) -> torch.Tensor:

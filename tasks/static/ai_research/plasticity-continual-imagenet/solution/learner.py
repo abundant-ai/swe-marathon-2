@@ -16,7 +16,7 @@ import torch.nn.functional as F
 
 STEP_SIZE = 0.01
 MOMENTUM = 0.9
-REPLACEMENT_RATE = 1e-4
+REPLACEMENT_RATE = 3e-4
 MATURITY = 100
 DECAY = 0.99
 

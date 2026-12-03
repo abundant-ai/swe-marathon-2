@@ -39,25 +39,33 @@ FRICTION_LOW, FRICTION_HIGH = 0.02, 2.0
 
 
 class Agent(torch.nn.Module):
-    """Policy and value networks: two tanh layers of 256 units each, and a free log standard deviation."""
+    """Policy and value networks: two ReLU layers of 256 units each, and a free log standard deviation.
+
+    Weights start uniform in +-sqrt(3 / fan_in) and biases at zero, as in the paper's code.
+    """
 
     def __init__(self) -> None:
         super().__init__()
         self.policy = torch.nn.Sequential(
             torch.nn.Linear(OBSERVATIONS, HIDDEN),
-            torch.nn.Tanh(),
+            torch.nn.ReLU(),
             torch.nn.Linear(HIDDEN, HIDDEN),
-            torch.nn.Tanh(),
+            torch.nn.ReLU(),
             torch.nn.Linear(HIDDEN, ACTIONS),
         )
         self.value = torch.nn.Sequential(
             torch.nn.Linear(OBSERVATIONS, HIDDEN),
-            torch.nn.Tanh(),
+            torch.nn.ReLU(),
             torch.nn.Linear(HIDDEN, HIDDEN),
-            torch.nn.Tanh(),
+            torch.nn.ReLU(),
             torch.nn.Linear(HIDDEN, 1),
         )
         self.log_std = torch.nn.Parameter(torch.zeros(ACTIONS))
+        for module in self.modules():
+            if isinstance(module, torch.nn.Linear):
+                bound = math.sqrt(3.0 / module.in_features)
+                torch.nn.init.uniform_(module.weight, -bound, bound)
+                torch.nn.init.zeros_(module.bias)
 
 
 def frictions(seed: int, segments: int = SEGMENTS) -> np.ndarray:

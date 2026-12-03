@@ -4,7 +4,7 @@ Three changes to the base learner, after Dohare et al., "Loss of plasticity in d
 (Nature 2024):
 
 - Adam with betas (0.99, 0.99), so the two moment estimates track the same horizon.
-- Weight decay 1e-3 on all weights, applied as an L2 penalty in the gradient.
+- Weight decay 1e-4 on all weights, applied as an L2 penalty in the gradient.
 - Continual backpropagation on the four hidden layers (two in the policy, two in the value network). Each
   hidden unit has a utility, a running average (decay 0.99) of its mean absolute activation times the summed
   magnitude of its outgoing weights. After every mini-batch update, a fraction REPLACEMENT_RATE of the units
@@ -22,7 +22,7 @@ import torch
 
 LR = 1e-4
 BETAS = (0.99, 0.99)
-WEIGHT_DECAY = 1e-3
+WEIGHT_DECAY = 1e-4
 GAMMA, LAMBDA = 0.99, 0.95
 CLIP = 0.2
 EPOCHS, MINIBATCH = 10, 128
@@ -91,10 +91,10 @@ class Learner:
     def reinitialise(self, j: int, unit: int) -> None:
         """Give one hidden unit fresh incoming weights and take it out of the function the network computes."""
         incoming, outgoing = self.groups[j]
-        bound = 1.0 / math.sqrt(incoming.in_features)
+        bound = math.sqrt(3.0 / incoming.in_features)
         with torch.no_grad():
             incoming.weight[unit].uniform_(-bound, bound)
-            incoming.bias[unit].uniform_(-bound, bound)
+            incoming.bias[unit] = 0.0
             outgoing.weight[:, unit] = 0.0
         for p, index in (
             (incoming.weight, unit),
@@ -112,7 +112,7 @@ class Learner:
     def replace_units(self) -> None:
         """Update utilities from the last forward pass and replace the units that are due."""
         for j, (_, outgoing) in enumerate(self.groups):
-            h = torch.tanh(self.activations[j])
+            h = torch.relu(self.activations[j])
             contribution = h.abs().mean(0) * outgoing.weight.detach().abs().sum(0)
             self.utility[j].mul_(UTILITY_DECAY).add_((1 - UTILITY_DECAY) * contribution)
             self.age[j] += 1
