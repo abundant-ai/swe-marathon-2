@@ -303,3 +303,12 @@ in their agent phase. All of this is c100-v2; the aligned c100-v3 anchor runs ar
   the grading machine's speed. The reference solution uses about 5 s.
 - At the user's request the coding-agent trials were submitted with the re-uploaded task: nop, oracle,
   codex / GPT-6.2 Sol, antigravity-cli / Gemini 4 Neon, claude-code / DeepSeek v4.1 Flash, one trial each.
+
+### 2026-12-03 13:53 UTC (c100-v4: second nop and oracle; personal collection)
+
+- With the 40 s limit: nop 0 (trial 38), oracle 0.335 (trial 39, final accuracy 0.5267, 4.2 to 6.3 s per
+  increment). Coding-agent trials 40 to 42 are running.
+- At the user's request a personal collection was created on Oddish:
+  `swe-m2_ai-research_lop_qingyuan`, https://www.oddish.app/orgs/abundant/experiments/0cc7fd87. It holds the
+  c100-v4 trials only (35, 36, 38 to 42). New c100-v4 trials are added by trial id; the key in use cannot
+  rename the collection or remove trials from it.
