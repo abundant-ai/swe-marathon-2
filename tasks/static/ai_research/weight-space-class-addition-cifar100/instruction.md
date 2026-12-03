@@ -52,7 +52,7 @@ file there early and replace it when you have a better one.
 
 A separate verifier measures `A`, the accuracy of your weights on the 10,000 CIFAR-100 test
 images, 100 per class, old and new classes alike. Two measured accuracies anchor the reward:
-`L` = {LOW}, the starting weights submitted unchanged, and `H` = {HIGH}, the same network
+`L` = 0.3899, the starting weights submitted unchanged, and `H` = 0.7525, the same network
 trained on the full training set of all 100 classes.
 
     reward = clip((A - L) / (H - L), 0, 1)

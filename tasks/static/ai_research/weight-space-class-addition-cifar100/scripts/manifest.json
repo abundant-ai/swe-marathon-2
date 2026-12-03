@@ -4,6 +4,7 @@
   "sha256": {
     "environment/data/new_classes.npz": "01c7ea51a4e0f704f116fc798f0b738489a2d4fab53f4d18ce76f1b6bc9b0766",
     "tests/private/cifar100_test.npz": "77e2efb0cccc32c97ab756d35e9709ee94fc6363e690a153a79c94bbe21ccd01",
-    "environment/data/start.pt": "02ada0c186e50d33cb0068674eab273a347b92bc78409b114c499ec13cc8cd8d"
+    "environment/data/start.pt": "02ada0c186e50d33cb0068674eab273a347b92bc78409b114c499ec13cc8cd8d",
+    "solution/model.pt": "61ca1593960e16e7914691cbcb083f97c6d3efeacd208c2444651fb4eb93bee1"
   }
 }

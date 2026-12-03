@@ -1,7 +1,6 @@
 {
   "status": "ready",
-  "instance_seed": 1,
-  "low_accuracy": 0.4114,
-  "high_accuracy": 0.7551,
-  "source": "Oddish trial c100tf-lab-s1-17ed9dab-0 (scripts/replication/tf_lab.py, seed 1): nop_acc_100 and joint_acc_100"
+  "low_accuracy": 0.3899,
+  "high_accuracy": 0.7525,
+  "source": "tests/verify.py on environment/data/start.pt (0.3899) and on solution/model.pt (0.7525), the joint.pt artifact of Oddish trial c100v5-joint-a33777fe-0"
 }
