@@ -547,3 +547,24 @@ reference-measurement task whose evaluation runs
 `scripts/compute_references.py` on the GPU and saves the floors and ceilings.
 
 Not done: nothing has been uploaded or run.
+
+### 2026-12-03 (twelfth entry)
+
+Executed:
+
+- Datasets staged. The original CIFAR host served about 80 KB/s, so
+  `scripts/prepare.py` now reads CIFAR-10 and CIFAR-100 from a PNG mirror and
+  checks class and image counts; Tiny ImageNet is fetched over https. All five
+  archives have the published sizes and class counts.
+- `oddish preflight` passed on the reference-measurement bundle after
+  `[verifier].network_mode` was changed from `none` to `no-network`.
+- First Oddish run, collection `plasticity-retention-learner` (`42d94e4b`),
+  task `swe-m2_ai-research_plasticity-retention-learner-references-ff7aeefa`
+  version 1, trial `-0` (`nop`): failed before any image was built with
+  "Unsupported Thunder GPU type 'A100-80GB'. Supported types: none, A6000,
+  A100, A100XL, H100." This is a configuration error, not a result.
+  `gpu_types` is now `["A100"]` and the smoke run was resubmitted.
+- Oddish also started a `describe` trial (`-1`, claude-code) on its own to
+  write the task's page description. `--no-qa` does not turn that off.
+
+Not done: no reference has been measured yet.
