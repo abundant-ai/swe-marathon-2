@@ -1,0 +1,38 @@
+{
+ "start": "2031-06-11T08:00:00Z",
+ "steps": [
+  {
+   "api": "PUT",
+   "path": "/api/stations/AMS-114A",
+   "body": {
+    "password": "xz9fa8g2jzts",
+    "admission": "rejected",
+    "heartbeat_interval": 300,
+    "site": "AMS",
+    "settings": []
+   }
+  },
+  {
+   "connect": "AMS-114A",
+   "protocol": "ocpp1.6",
+   "password": "xz9fa8g2jzts"
+  },
+  {
+   "send": "AMS-114A",
+   "action": "BootNotification",
+   "payload": {
+    "chargePointVendor": "Larkspur",
+    "chargePointModel": "AC22-T2"
+   }
+  },
+  {
+   "send": "AMS-114A",
+   "action": "Heartbeat",
+   "payload": {}
+  },
+  {
+   "api": "GET",
+   "path": "/api/stations/AMS-114A"
+  }
+ ]
+}

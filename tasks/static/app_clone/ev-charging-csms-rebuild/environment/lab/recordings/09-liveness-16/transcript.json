@@ -1,0 +1,243 @@
+{
+ "start": "2031-06-11T08:00:00Z",
+ "steps": [
+  {
+   "i": 0,
+   "op": "api",
+   "step": {
+    "api": "PUT",
+    "path": "/api/stations/AMS-518F",
+    "body": {
+     "password": "vjdr6y5ekww2",
+     "admission": "accepted",
+     "heartbeat_interval": 120,
+     "site": "AMS",
+     "settings": []
+    }
+   },
+   "result": {
+    "status": 200,
+    "body": {
+     "id": "AMS-518F",
+     "online": false,
+     "admission": "accepted",
+     "last_boot": null,
+     "last_seen": null,
+     "protocol": null,
+     "connectors": []
+    }
+   },
+   "frames": []
+  },
+  {
+   "i": 1,
+   "op": "connect",
+   "step": {
+    "connect": "AMS-518F",
+    "protocol": "ocpp1.6",
+    "password": "vjdr6y5ekww2"
+   },
+   "result": {
+    "connected": true,
+    "http_status": 101,
+    "subprotocol": "ocpp1.6"
+   },
+   "frames": []
+  },
+  {
+   "i": 2,
+   "op": "send",
+   "step": {
+    "send": "AMS-518F",
+    "action": "BootNotification",
+    "payload": {
+     "chargePointVendor": "Larkspur",
+     "chargePointModel": "AC11-W"
+    }
+   },
+   "result": {
+    "action": "BootNotification",
+    "answer": [
+     3,
+     "1",
+     {
+      "status": "Accepted",
+      "interval": 120,
+      "currentTime": "2031-06-11T08:00:00Z"
+     }
+    ]
+   },
+   "frames": [
+    {
+     "st": "AMS-518F",
+     "d": "out",
+     "f": [
+      2,
+      "1",
+      "BootNotification",
+      {
+       "chargePointVendor": "Larkspur",
+       "chargePointModel": "AC11-W"
+      }
+     ]
+    },
+    {
+     "st": "AMS-518F",
+     "d": "in",
+     "f": [
+      3,
+      "1",
+      {
+       "status": "Accepted",
+       "interval": 120,
+       "currentTime": "2031-06-11T08:00:00Z"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "i": 3,
+   "op": "send",
+   "step": {
+    "send": "AMS-518F",
+    "action": "StatusNotification",
+    "payload": {
+     "connectorId": 1,
+     "status": "Available",
+     "errorCode": "NoError"
+    }
+   },
+   "result": {
+    "action": "StatusNotification",
+    "answer": [
+     3,
+     "2",
+     {}
+    ]
+   },
+   "frames": [
+    {
+     "st": "AMS-518F",
+     "d": "out",
+     "f": [
+      2,
+      "2",
+      "StatusNotification",
+      {
+       "connectorId": 1,
+       "status": "Available",
+       "errorCode": "NoError"
+      }
+     ]
+    },
+    {
+     "st": "AMS-518F",
+     "d": "in",
+     "f": [
+      3,
+      "2",
+      {}
+     ]
+    }
+   ]
+  },
+  {
+   "i": 4,
+   "op": "tick",
+   "step": {
+    "tick": "2031-06-11T08:03:20Z"
+   },
+   "result": {
+    "tick": "2031-06-11T08:03:20Z",
+    "status": 200
+   },
+   "frames": []
+  },
+  {
+   "i": 5,
+   "op": "api",
+   "step": {
+    "api": "GET",
+    "path": "/api/stations/AMS-518F"
+   },
+   "result": {
+    "status": 200,
+    "body": {
+     "id": "AMS-518F",
+     "online": true,
+     "admission": "accepted",
+     "last_boot": "Accepted",
+     "last_seen": "2031-06-11T08:00:00Z",
+     "protocol": "ocpp1.6",
+     "connectors": [
+      {
+       "evse": 1,
+       "connector": 1,
+       "status": "Available"
+      }
+     ]
+    }
+   },
+   "frames": []
+  },
+  {
+   "i": 6,
+   "op": "tick",
+   "step": {
+    "tick": "2031-06-11T08:05:00Z"
+   },
+   "result": {
+    "tick": "2031-06-11T08:05:00Z",
+    "status": 200
+   },
+   "frames": []
+  },
+  {
+   "i": 7,
+   "op": "api",
+   "step": {
+    "api": "GET",
+    "path": "/api/stations/AMS-518F"
+   },
+   "result": {
+    "status": 200,
+    "body": {
+     "id": "AMS-518F",
+     "online": false,
+     "admission": "accepted",
+     "last_boot": "Accepted",
+     "last_seen": "2031-06-11T08:00:00Z",
+     "protocol": "ocpp1.6",
+     "connectors": [
+      {
+       "evse": 1,
+       "connector": 1,
+       "status": "Available"
+      }
+     ]
+    }
+   },
+   "frames": []
+  },
+  {
+   "i": 8,
+   "op": "api",
+   "step": {
+    "api": "GET",
+    "path": "/api/alerts"
+   },
+   "result": {
+    "status": 200,
+    "body": [
+     {
+      "station": "AMS-518F",
+      "kind": "offline",
+      "at": "2031-06-11T08:05:00Z"
+     }
+    ]
+   },
+   "frames": []
+  }
+ ]
+}

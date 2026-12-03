@@ -1,0 +1,178 @@
+{
+ "start": "2031-06-11T08:00:00Z",
+ "steps": [
+  {
+   "api": "PUT",
+   "path": "/api/sites/AMS-60",
+   "body": {
+    "time_zone": "Europe/Amsterdam",
+    "tariff": null
+   }
+  },
+  {
+   "api": "PUT",
+   "path": "/api/tokens/0E64749D",
+   "body": {
+    "status": "accepted",
+    "valid_until": null,
+    "group": null,
+    "type": "ISO14443"
+   }
+  },
+  {
+   "api": "PUT",
+   "path": "/api/stations/AMS-806H",
+   "body": {
+    "password": "p4zkt94vccrh",
+    "admission": "accepted",
+    "heartbeat_interval": 300,
+    "site": "AMS-60",
+    "settings": []
+   }
+  },
+  {
+   "connect": "AMS-806H",
+   "protocol": "ocpp1.6",
+   "password": "p4zkt94vccrh"
+  },
+  {
+   "send": "AMS-806H",
+   "action": "BootNotification",
+   "payload": {
+    "chargePointVendor": "Larkspur",
+    "chargePointModel": "AC7-P"
+   }
+  },
+  {
+   "send": "AMS-806H",
+   "action": "StatusNotification",
+   "payload": {
+    "connectorId": 1,
+    "status": "Available",
+    "errorCode": "NoError"
+   }
+  },
+  {
+   "tick": "2031-06-11T08:02:00Z"
+  },
+  {
+   "send": "AMS-806H",
+   "action": "Authorize",
+   "payload": {
+    "idTag": "0E64749D"
+   }
+  },
+  {
+   "send": "AMS-806H",
+   "action": "StatusNotification",
+   "payload": {
+    "connectorId": 1,
+    "status": "Preparing",
+    "errorCode": "NoError"
+   }
+  },
+  {
+   "send": "AMS-806H",
+   "action": "StartTransaction",
+   "payload": {
+    "connectorId": 1,
+    "idTag": "0E64749D",
+    "meterStart": 12000,
+    "timestamp": "2031-06-11T08:02:00Z"
+   },
+   "bind": "t"
+  },
+  {
+   "send": "AMS-806H",
+   "action": "StatusNotification",
+   "payload": {
+    "connectorId": 1,
+    "status": "Charging",
+    "errorCode": "NoError"
+   }
+  },
+  {
+   "tick": "2031-06-11T08:17:00Z"
+  },
+  {
+   "send": "AMS-806H",
+   "action": "MeterValues",
+   "payload": {
+    "connectorId": 1,
+    "transactionId": {
+     "$bound": "t"
+    },
+    "meterValue": [
+     {
+      "timestamp": "2031-06-11T08:17:00Z",
+      "sampledValue": [
+       {
+        "value": "14100",
+        "measurand": "Energy.Active.Import.Register",
+        "unit": "Wh"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "tick": "2031-06-11T08:32:00Z"
+  },
+  {
+   "send": "AMS-806H",
+   "action": "MeterValues",
+   "payload": {
+    "connectorId": 1,
+    "transactionId": {
+     "$bound": "t"
+    },
+    "meterValue": [
+     {
+      "timestamp": "2031-06-11T08:32:00Z",
+      "sampledValue": [
+       {
+        "value": "16350",
+        "measurand": "Energy.Active.Import.Register",
+        "unit": "Wh"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "api": "GET",
+   "path": "/api/sessions"
+  },
+  {
+   "tick": "2031-06-11T08:42:00Z"
+  },
+  {
+   "send": "AMS-806H",
+   "action": "StopTransaction",
+   "payload": {
+    "transactionId": {
+     "$bound": "t"
+    },
+    "meterStop": 17020,
+    "timestamp": "2031-06-11T08:42:00Z",
+    "reason": "Local",
+    "idTag": "0E64749D"
+   }
+  },
+  {
+   "send": "AMS-806H",
+   "action": "StatusNotification",
+   "payload": {
+    "connectorId": 1,
+    "status": "Available",
+    "errorCode": "NoError"
+   }
+  },
+  {
+   "api": "GET",
+   "path": "/api/sessions"
+  }
+ ]
+}

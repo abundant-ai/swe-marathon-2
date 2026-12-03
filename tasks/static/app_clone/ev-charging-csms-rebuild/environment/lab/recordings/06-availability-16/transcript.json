@@ -1,0 +1,289 @@
+{
+ "start": "2031-06-11T08:00:00Z",
+ "steps": [
+  {
+   "i": 0,
+   "op": "api",
+   "step": {
+    "api": "PUT",
+    "path": "/api/stations/AMS-114C",
+    "body": {
+     "password": "gsrnxhy8gm4y",
+     "admission": "accepted",
+     "heartbeat_interval": 300,
+     "site": "AMS",
+     "settings": []
+    }
+   },
+   "result": {
+    "status": 200,
+    "body": {
+     "id": "AMS-114C",
+     "online": false,
+     "admission": "accepted",
+     "last_boot": null,
+     "last_seen": null,
+     "protocol": null,
+     "connectors": []
+    }
+   },
+   "frames": []
+  },
+  {
+   "i": 1,
+   "op": "connect",
+   "step": {
+    "connect": "AMS-114C",
+    "protocol": "ocpp1.6",
+    "password": "gsrnxhy8gm4y"
+   },
+   "result": {
+    "connected": true,
+    "http_status": 101,
+    "subprotocol": "ocpp1.6"
+   },
+   "frames": []
+  },
+  {
+   "i": 2,
+   "op": "send",
+   "step": {
+    "send": "AMS-114C",
+    "action": "BootNotification",
+    "payload": {
+     "chargePointVendor": "Larkspur",
+     "chargePointModel": "AC22-T2"
+    }
+   },
+   "result": {
+    "action": "BootNotification",
+    "answer": [
+     3,
+     "1",
+     {
+      "status": "Accepted",
+      "interval": 300,
+      "currentTime": "2031-06-11T08:00:00Z"
+     }
+    ]
+   },
+   "frames": [
+    {
+     "st": "AMS-114C",
+     "d": "out",
+     "f": [
+      2,
+      "1",
+      "BootNotification",
+      {
+       "chargePointVendor": "Larkspur",
+       "chargePointModel": "AC22-T2"
+      }
+     ]
+    },
+    {
+     "st": "AMS-114C",
+     "d": "in",
+     "f": [
+      3,
+      "1",
+      {
+       "status": "Accepted",
+       "interval": 300,
+       "currentTime": "2031-06-11T08:00:00Z"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "i": 3,
+   "op": "send",
+   "step": {
+    "send": "AMS-114C",
+    "action": "StatusNotification",
+    "payload": {
+     "connectorId": 1,
+     "status": "Available",
+     "errorCode": "NoError"
+    }
+   },
+   "result": {
+    "action": "StatusNotification",
+    "answer": [
+     3,
+     "2",
+     {}
+    ]
+   },
+   "frames": [
+    {
+     "st": "AMS-114C",
+     "d": "out",
+     "f": [
+      2,
+      "2",
+      "StatusNotification",
+      {
+       "connectorId": 1,
+       "status": "Available",
+       "errorCode": "NoError"
+      }
+     ]
+    },
+    {
+     "st": "AMS-114C",
+     "d": "in",
+     "f": [
+      3,
+      "2",
+      {}
+     ]
+    }
+   ]
+  },
+  {
+   "i": 4,
+   "op": "api",
+   "step": {
+    "api": "POST",
+    "path": "/api/stations/AMS-114C/commands",
+    "body": {
+     "type": "availability",
+     "evse": 1,
+     "operative": false
+    }
+   },
+   "result": {
+    "status": 202,
+    "body": {
+     "id": "K1",
+     "type": "availability",
+     "status": "queued",
+     "evse": 1,
+     "operative": false
+    }
+   },
+   "frames": [
+    {
+     "st": "AMS-114C",
+     "d": "in",
+     "f": [
+      2,
+      "c1",
+      "ChangeAvailability",
+      {
+       "connectorId": 1,
+       "type": "Inoperative"
+      }
+     ]
+    },
+    {
+     "st": "AMS-114C",
+     "d": "out",
+     "f": [
+      3,
+      "c1",
+      {
+       "status": "Accepted"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "i": 5,
+   "op": "send",
+   "step": {
+    "send": "AMS-114C",
+    "action": "StatusNotification",
+    "payload": {
+     "connectorId": 1,
+     "status": "Unavailable",
+     "errorCode": "NoError"
+    }
+   },
+   "result": {
+    "action": "StatusNotification",
+    "answer": [
+     3,
+     "3",
+     {}
+    ]
+   },
+   "frames": [
+    {
+     "st": "AMS-114C",
+     "d": "out",
+     "f": [
+      2,
+      "3",
+      "StatusNotification",
+      {
+       "connectorId": 1,
+       "status": "Unavailable",
+       "errorCode": "NoError"
+      }
+     ]
+    },
+    {
+     "st": "AMS-114C",
+     "d": "in",
+     "f": [
+      3,
+      "3",
+      {}
+     ]
+    }
+   ]
+  },
+  {
+   "i": 6,
+   "op": "api",
+   "step": {
+    "api": "GET",
+    "path": "/api/stations/AMS-114C/commands"
+   },
+   "result": {
+    "status": 200,
+    "body": [
+     {
+      "id": "K1",
+      "type": "availability",
+      "status": "accepted",
+      "evse": 1,
+      "operative": false
+     }
+    ]
+   },
+   "frames": []
+  },
+  {
+   "i": 7,
+   "op": "api",
+   "step": {
+    "api": "GET",
+    "path": "/api/stations/AMS-114C"
+   },
+   "result": {
+    "status": 200,
+    "body": {
+     "id": "AMS-114C",
+     "online": true,
+     "admission": "accepted",
+     "last_boot": "Accepted",
+     "last_seen": "2031-06-11T08:00:00Z",
+     "protocol": "ocpp1.6",
+     "connectors": [
+      {
+       "evse": 1,
+       "connector": 1,
+       "status": "Unavailable"
+      }
+     ]
+    }
+   },
+   "frames": []
+  }
+ ]
+}

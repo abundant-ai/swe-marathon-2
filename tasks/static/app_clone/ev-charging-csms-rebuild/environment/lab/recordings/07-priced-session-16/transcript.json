@@ -1,0 +1,573 @@
+{
+ "start": "2031-06-11T08:00:00Z",
+ "steps": [
+  {
+   "i": 0,
+   "op": "api",
+   "step": {
+    "api": "PUT",
+    "path": "/api/tariffs/T-642A",
+    "body": {
+     "currency": "EUR",
+     "elements": [
+      {
+       "price_components": [
+        {
+         "type": "ENERGY",
+         "price": 0.31,
+         "vat": 21.0,
+         "step_size": 1
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "result": {
+    "status": 200,
+    "body": {
+     "currency": "EUR",
+     "elements": [
+      {
+       "price_components": [
+        {
+         "type": "ENERGY",
+         "price": 0.31,
+         "vat": 21.0,
+         "step_size": 1
+        }
+       ]
+      }
+     ],
+     "id": "T-642A"
+    }
+   },
+   "frames": []
+  },
+  {
+   "i": 1,
+   "op": "api",
+   "step": {
+    "api": "PUT",
+    "path": "/api/sites/AMS-03",
+    "body": {
+     "time_zone": "Europe/Amsterdam",
+     "tariff": "T-642A"
+    }
+   },
+   "result": {
+    "status": 200,
+    "body": {
+     "time_zone": "Europe/Amsterdam",
+     "tariff": "T-642A",
+     "id": "AMS-03"
+    }
+   },
+   "frames": []
+  },
+  {
+   "i": 2,
+   "op": "api",
+   "step": {
+    "api": "PUT",
+    "path": "/api/tokens/84FDE1BB",
+    "body": {
+     "status": "accepted",
+     "valid_until": null,
+     "group": null,
+     "type": "ISO14443"
+    }
+   },
+   "result": {
+    "status": 200,
+    "body": {
+     "status": "accepted",
+     "valid_until": null,
+     "group": null,
+     "type": "ISO14443",
+     "id": "84FDE1BB"
+    }
+   },
+   "frames": []
+  },
+  {
+   "i": 3,
+   "op": "api",
+   "step": {
+    "api": "PUT",
+    "path": "/api/stations/AMS-672K",
+    "body": {
+     "password": "mwdd5gj2tqbt",
+     "admission": "accepted",
+     "heartbeat_interval": 300,
+     "site": "AMS-03",
+     "settings": []
+    }
+   },
+   "result": {
+    "status": 200,
+    "body": {
+     "id": "AMS-672K",
+     "online": false,
+     "admission": "accepted",
+     "last_boot": null,
+     "last_seen": null,
+     "protocol": null,
+     "connectors": []
+    }
+   },
+   "frames": []
+  },
+  {
+   "i": 4,
+   "op": "connect",
+   "step": {
+    "connect": "AMS-672K",
+    "protocol": "ocpp1.6",
+    "password": "mwdd5gj2tqbt"
+   },
+   "result": {
+    "connected": true,
+    "http_status": 101,
+    "subprotocol": "ocpp1.6"
+   },
+   "frames": []
+  },
+  {
+   "i": 5,
+   "op": "send",
+   "step": {
+    "send": "AMS-672K",
+    "action": "BootNotification",
+    "payload": {
+     "chargePointVendor": "Larkspur",
+     "chargePointModel": "AC22-T2"
+    }
+   },
+   "result": {
+    "action": "BootNotification",
+    "answer": [
+     3,
+     "1",
+     {
+      "status": "Accepted",
+      "interval": 300,
+      "currentTime": "2031-06-11T08:00:00Z"
+     }
+    ]
+   },
+   "frames": [
+    {
+     "st": "AMS-672K",
+     "d": "out",
+     "f": [
+      2,
+      "1",
+      "BootNotification",
+      {
+       "chargePointVendor": "Larkspur",
+       "chargePointModel": "AC22-T2"
+      }
+     ]
+    },
+    {
+     "st": "AMS-672K",
+     "d": "in",
+     "f": [
+      3,
+      "1",
+      {
+       "status": "Accepted",
+       "interval": 300,
+       "currentTime": "2031-06-11T08:00:00Z"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "i": 6,
+   "op": "send",
+   "step": {
+    "send": "AMS-672K",
+    "action": "StatusNotification",
+    "payload": {
+     "connectorId": 1,
+     "status": "Available",
+     "errorCode": "NoError"
+    }
+   },
+   "result": {
+    "action": "StatusNotification",
+    "answer": [
+     3,
+     "2",
+     {}
+    ]
+   },
+   "frames": [
+    {
+     "st": "AMS-672K",
+     "d": "out",
+     "f": [
+      2,
+      "2",
+      "StatusNotification",
+      {
+       "connectorId": 1,
+       "status": "Available",
+       "errorCode": "NoError"
+      }
+     ]
+    },
+    {
+     "st": "AMS-672K",
+     "d": "in",
+     "f": [
+      3,
+      "2",
+      {}
+     ]
+    }
+   ]
+  },
+  {
+   "i": 7,
+   "op": "send",
+   "step": {
+    "send": "AMS-672K",
+    "action": "StartTransaction",
+    "payload": {
+     "connectorId": 1,
+     "idTag": "84FDE1BB",
+     "meterStart": 2000,
+     "timestamp": "2031-06-11T08:00:00Z"
+    },
+    "bind": "t"
+   },
+   "result": {
+    "action": "StartTransaction",
+    "answer": [
+     3,
+     "3",
+     {
+      "transactionId": 1,
+      "idTagInfo": {
+       "status": "Accepted"
+      }
+     }
+    ]
+   },
+   "frames": [
+    {
+     "st": "AMS-672K",
+     "d": "out",
+     "f": [
+      2,
+      "3",
+      "StartTransaction",
+      {
+       "connectorId": 1,
+       "idTag": "84FDE1BB",
+       "meterStart": 2000,
+       "timestamp": "2031-06-11T08:00:00Z"
+      }
+     ]
+    },
+    {
+     "st": "AMS-672K",
+     "d": "in",
+     "f": [
+      3,
+      "3",
+      {
+       "transactionId": 1,
+       "idTagInfo": {
+        "status": "Accepted"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "i": 8,
+   "op": "tick",
+   "step": {
+    "tick": "2031-06-11T08:20:00Z"
+   },
+   "result": {
+    "tick": "2031-06-11T08:20:00Z",
+    "status": 200
+   },
+   "frames": []
+  },
+  {
+   "i": 9,
+   "op": "send",
+   "step": {
+    "send": "AMS-672K",
+    "action": "MeterValues",
+    "payload": {
+     "connectorId": 1,
+     "transactionId": {
+      "$bound": "t"
+     },
+     "meterValue": [
+      {
+       "timestamp": "2031-06-11T08:20:00Z",
+       "sampledValue": [
+        {
+         "value": "5310",
+         "measurand": "Energy.Active.Import.Register",
+         "unit": "Wh"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "result": {
+    "action": "MeterValues",
+    "answer": [
+     3,
+     "4",
+     {}
+    ]
+   },
+   "frames": [
+    {
+     "st": "AMS-672K",
+     "d": "out",
+     "f": [
+      2,
+      "4",
+      "MeterValues",
+      {
+       "connectorId": 1,
+       "transactionId": 1,
+       "meterValue": [
+        {
+         "timestamp": "2031-06-11T08:20:00Z",
+         "sampledValue": [
+          {
+           "value": "5310",
+           "measurand": "Energy.Active.Import.Register",
+           "unit": "Wh"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "st": "AMS-672K",
+     "d": "in",
+     "f": [
+      3,
+      "4",
+      {}
+     ]
+    }
+   ]
+  },
+  {
+   "i": 10,
+   "op": "api",
+   "step": {
+    "api": "GET",
+    "path": "/api/sessions"
+   },
+   "result": {
+    "status": 200,
+    "body": [
+     {
+      "id": "S1",
+      "station": "AMS-672K",
+      "evse": 1,
+      "token": "84FDE1BB",
+      "transaction_id": 1,
+      "started_at": "2031-06-11T08:00:00Z",
+      "ended_at": null,
+      "status": "active",
+      "energy_wh": 3310,
+      "cost": {
+       "excl_vat": "1.03",
+       "incl_vat": "1.24",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "frames": []
+  },
+  {
+   "i": 11,
+   "op": "tick",
+   "step": {
+    "tick": "2031-06-11T08:40:00Z"
+   },
+   "result": {
+    "tick": "2031-06-11T08:40:00Z",
+    "status": 200
+   },
+   "frames": []
+  },
+  {
+   "i": 12,
+   "op": "send",
+   "step": {
+    "send": "AMS-672K",
+    "action": "StopTransaction",
+    "payload": {
+     "transactionId": {
+      "$bound": "t"
+     },
+     "meterStop": 8777,
+     "timestamp": "2031-06-11T08:40:00Z",
+     "reason": "Local"
+    }
+   },
+   "result": {
+    "action": "StopTransaction",
+    "answer": [
+     3,
+     "5",
+     {}
+    ]
+   },
+   "frames": [
+    {
+     "st": "AMS-672K",
+     "d": "out",
+     "f": [
+      2,
+      "5",
+      "StopTransaction",
+      {
+       "transactionId": 1,
+       "meterStop": 8777,
+       "timestamp": "2031-06-11T08:40:00Z",
+       "reason": "Local"
+      }
+     ]
+    },
+    {
+     "st": "AMS-672K",
+     "d": "in",
+     "f": [
+      3,
+      "5",
+      {}
+     ]
+    }
+   ]
+  },
+  {
+   "i": 13,
+   "op": "api",
+   "step": {
+    "api": "GET",
+    "path": "/api/sessions"
+   },
+   "result": {
+    "status": 200,
+    "body": [
+     {
+      "id": "S1",
+      "station": "AMS-672K",
+      "evse": 1,
+      "token": "84FDE1BB",
+      "transaction_id": 1,
+      "started_at": "2031-06-11T08:00:00Z",
+      "ended_at": "2031-06-11T08:40:00Z",
+      "status": "completed",
+      "energy_wh": 6777,
+      "cost": {
+       "excl_vat": "2.10",
+       "incl_vat": "2.54",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "frames": []
+  },
+  {
+   "i": 14,
+   "op": "api",
+   "step": {
+    "api": "GET",
+    "path": "/api/cdrs"
+   },
+   "result": {
+    "status": 200,
+    "body": [
+     {
+      "id": "CDR1",
+      "session": "S1",
+      "station": "AMS-672K",
+      "token": "84FDE1BB",
+      "tariff": "T-642A",
+      "start_date_time": "2031-06-11T08:00:00Z",
+      "end_date_time": "2031-06-11T08:40:00Z",
+      "currency": "EUR",
+      "total_energy_wh": 6777,
+      "total_time_s": 2400,
+      "total_parking_time_s": 0,
+      "total_cost": {
+       "excl_vat": "2.10",
+       "incl_vat": "2.54"
+      },
+      "total_energy_cost": {
+       "excl_vat": "2.10",
+       "incl_vat": "2.54"
+      },
+      "total_time_cost": {
+       "excl_vat": "0.00",
+       "incl_vat": "0.00"
+      },
+      "total_parking_cost": {
+       "excl_vat": "0.00",
+       "incl_vat": "0.00"
+      },
+      "total_fixed_cost": {
+       "excl_vat": "0.00",
+       "incl_vat": "0.00"
+      },
+      "charging_periods": [
+       {
+        "start_date_time": "2031-06-11T08:00:00Z",
+        "dimensions": [
+         {
+          "type": "ENERGY",
+          "volume": 3310
+         },
+         {
+          "type": "TIME",
+          "volume": 1200
+         }
+        ]
+       },
+       {
+        "start_date_time": "2031-06-11T08:20:00Z",
+        "dimensions": [
+         {
+          "type": "ENERGY",
+          "volume": 3467
+         },
+         {
+          "type": "TIME",
+          "volume": 1200
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "frames": []
+  }
+ ]
+}

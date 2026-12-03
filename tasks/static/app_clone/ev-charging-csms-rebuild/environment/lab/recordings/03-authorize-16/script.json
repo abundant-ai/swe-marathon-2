@@ -1,0 +1,79 @@
+{
+ "start": "2031-06-11T08:00:00Z",
+ "steps": [
+  {
+   "api": "PUT",
+   "path": "/api/tokens/B40C78E0",
+   "body": {
+    "status": "accepted",
+    "valid_until": null,
+    "group": null,
+    "type": "ISO14443"
+   }
+  },
+  {
+   "api": "PUT",
+   "path": "/api/tokens/61186EFD",
+   "body": {
+    "status": "blocked",
+    "valid_until": null,
+    "group": null,
+    "type": "ISO14443"
+   }
+  },
+  {
+   "api": "PUT",
+   "path": "/api/stations/AMS-283F",
+   "body": {
+    "password": "4k8keamhxvfm",
+    "admission": "accepted",
+    "heartbeat_interval": 300,
+    "site": "AMS",
+    "settings": []
+   }
+  },
+  {
+   "connect": "AMS-283F",
+   "protocol": "ocpp1.6",
+   "password": "4k8keamhxvfm"
+  },
+  {
+   "send": "AMS-283F",
+   "action": "BootNotification",
+   "payload": {
+    "chargePointVendor": "Larkspur",
+    "chargePointModel": "AC22-T2"
+   }
+  },
+  {
+   "send": "AMS-283F",
+   "action": "StatusNotification",
+   "payload": {
+    "connectorId": 1,
+    "status": "Available",
+    "errorCode": "NoError"
+   }
+  },
+  {
+   "send": "AMS-283F",
+   "action": "Authorize",
+   "payload": {
+    "idTag": "B40C78E0"
+   }
+  },
+  {
+   "send": "AMS-283F",
+   "action": "Authorize",
+   "payload": {
+    "idTag": "61186EFD"
+   }
+  },
+  {
+   "send": "AMS-283F",
+   "action": "Authorize",
+   "payload": {
+    "idTag": "CDC670A8"
+   }
+  }
+ ]
+}

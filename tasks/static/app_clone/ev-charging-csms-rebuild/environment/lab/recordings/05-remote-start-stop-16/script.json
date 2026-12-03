@@ -1,0 +1,139 @@
+{
+ "start": "2031-06-11T08:00:00Z",
+ "steps": [
+  {
+   "api": "PUT",
+   "path": "/api/sites/LAX-16",
+   "body": {
+    "time_zone": "America/Los_Angeles",
+    "tariff": null
+   }
+  },
+  {
+   "api": "PUT",
+   "path": "/api/tokens/D044CD2C",
+   "body": {
+    "status": "accepted",
+    "valid_until": null,
+    "group": null,
+    "type": "ISO14443"
+   }
+  },
+  {
+   "api": "PUT",
+   "path": "/api/stations/LAX-975E",
+   "body": {
+    "password": "eah76b7tkch5",
+    "admission": "accepted",
+    "heartbeat_interval": 600,
+    "site": "LAX-16",
+    "settings": []
+   }
+  },
+  {
+   "connect": "LAX-975E",
+   "protocol": "ocpp1.6",
+   "password": "eah76b7tkch5"
+  },
+  {
+   "send": "LAX-975E",
+   "action": "BootNotification",
+   "payload": {
+    "chargePointVendor": "Larkspur",
+    "chargePointModel": "AC11-W"
+   }
+  },
+  {
+   "send": "LAX-975E",
+   "action": "StatusNotification",
+   "payload": {
+    "connectorId": 1,
+    "status": "Available",
+    "errorCode": "NoError"
+   }
+  },
+  {
+   "tick": "2031-06-11T08:01:00Z"
+  },
+  {
+   "api": "POST",
+   "path": "/api/stations/LAX-975E/commands",
+   "body": {
+    "type": "remote_start",
+    "evse": 1,
+    "token": "D044CD2C"
+   }
+  },
+  {
+   "send": "LAX-975E",
+   "action": "StartTransaction",
+   "payload": {
+    "connectorId": 1,
+    "idTag": "D044CD2C",
+    "meterStart": 500,
+    "timestamp": "2031-06-11T08:01:00Z"
+   },
+   "bind": "t"
+  },
+  {
+   "tick": "2031-06-11T08:31:00Z"
+  },
+  {
+   "send": "LAX-975E",
+   "action": "MeterValues",
+   "payload": {
+    "connectorId": 1,
+    "transactionId": {
+     "$bound": "t"
+    },
+    "meterValue": [
+     {
+      "timestamp": "2031-06-11T08:31:00Z",
+      "sampledValue": [
+       {
+        "value": "6100",
+        "measurand": "Energy.Active.Import.Register",
+        "unit": "Wh"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "api": "POST",
+   "path": "/api/stations/LAX-975E/commands",
+   "body": {
+    "type": "remote_stop",
+    "session": {
+     "$session": {
+      "station": "LAX-975E",
+      "tx": {
+       "$bound": "t"
+      }
+     }
+    }
+   }
+  },
+  {
+   "send": "LAX-975E",
+   "action": "StopTransaction",
+   "payload": {
+    "transactionId": {
+     "$bound": "t"
+    },
+    "meterStop": 6230,
+    "timestamp": "2031-06-11T08:31:00Z",
+    "reason": "Remote"
+   }
+  },
+  {
+   "api": "GET",
+   "path": "/api/sessions"
+  },
+  {
+   "api": "GET",
+   "path": "/api/stations/LAX-975E/commands"
+  }
+ ]
+}

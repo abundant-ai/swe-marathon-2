@@ -1,0 +1,64 @@
+{
+ "start": "2031-06-11T08:00:00Z",
+ "steps": [
+  {
+   "api": "PUT",
+   "path": "/api/stations/AMS-114C",
+   "body": {
+    "password": "gsrnxhy8gm4y",
+    "admission": "accepted",
+    "heartbeat_interval": 300,
+    "site": "AMS",
+    "settings": []
+   }
+  },
+  {
+   "connect": "AMS-114C",
+   "protocol": "ocpp1.6",
+   "password": "gsrnxhy8gm4y"
+  },
+  {
+   "send": "AMS-114C",
+   "action": "BootNotification",
+   "payload": {
+    "chargePointVendor": "Larkspur",
+    "chargePointModel": "AC22-T2"
+   }
+  },
+  {
+   "send": "AMS-114C",
+   "action": "StatusNotification",
+   "payload": {
+    "connectorId": 1,
+    "status": "Available",
+    "errorCode": "NoError"
+   }
+  },
+  {
+   "api": "POST",
+   "path": "/api/stations/AMS-114C/commands",
+   "body": {
+    "type": "availability",
+    "evse": 1,
+    "operative": false
+   }
+  },
+  {
+   "send": "AMS-114C",
+   "action": "StatusNotification",
+   "payload": {
+    "connectorId": 1,
+    "status": "Unavailable",
+    "errorCode": "NoError"
+   }
+  },
+  {
+   "api": "GET",
+   "path": "/api/stations/AMS-114C/commands"
+  },
+  {
+   "api": "GET",
+   "path": "/api/stations/AMS-114C"
+  }
+ ]
+}

@@ -1,0 +1,227 @@
+{
+ "start": "2031-06-11T08:00:00Z",
+ "steps": [
+  {
+   "i": 0,
+   "op": "api",
+   "step": {
+    "api": "PUT",
+    "path": "/api/stations/AMS-453J",
+    "body": {
+     "password": "fb8ctrhfpk2p",
+     "admission": "accepted",
+     "heartbeat_interval": 300,
+     "site": "AMS",
+     "settings": []
+    }
+   },
+   "result": {
+    "status": 200,
+    "body": {
+     "id": "AMS-453J",
+     "online": false,
+     "admission": "accepted",
+     "last_boot": null,
+     "last_seen": null,
+     "protocol": null,
+     "connectors": []
+    }
+   },
+   "frames": []
+  },
+  {
+   "i": 1,
+   "op": "connect",
+   "step": {
+    "connect": "AMS-453J",
+    "protocol": "ocpp1.6",
+    "password": "fb8ctrhfpk2p"
+   },
+   "result": {
+    "connected": true,
+    "http_status": 101,
+    "subprotocol": "ocpp1.6"
+   },
+   "frames": []
+  },
+  {
+   "i": 2,
+   "op": "send",
+   "step": {
+    "send": "AMS-453J",
+    "action": "BootNotification",
+    "payload": {
+     "chargePointVendor": "Larkspur",
+     "chargePointModel": "AC11-W"
+    }
+   },
+   "result": {
+    "action": "BootNotification",
+    "answer": [
+     3,
+     "1",
+     {
+      "status": "Accepted",
+      "interval": 300,
+      "currentTime": "2031-06-11T08:00:00Z"
+     }
+    ]
+   },
+   "frames": [
+    {
+     "st": "AMS-453J",
+     "d": "out",
+     "f": [
+      2,
+      "1",
+      "BootNotification",
+      {
+       "chargePointVendor": "Larkspur",
+       "chargePointModel": "AC11-W"
+      }
+     ]
+    },
+    {
+     "st": "AMS-453J",
+     "d": "in",
+     "f": [
+      3,
+      "1",
+      {
+       "status": "Accepted",
+       "interval": 300,
+       "currentTime": "2031-06-11T08:00:00Z"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "i": 3,
+   "op": "send",
+   "step": {
+    "send": "AMS-453J",
+    "action": "StatusNotification",
+    "payload": {
+     "connectorId": 1,
+     "status": "Available",
+     "errorCode": "NoError"
+    }
+   },
+   "result": {
+    "action": "StatusNotification",
+    "answer": [
+     3,
+     "2",
+     {}
+    ]
+   },
+   "frames": [
+    {
+     "st": "AMS-453J",
+     "d": "out",
+     "f": [
+      2,
+      "2",
+      "StatusNotification",
+      {
+       "connectorId": 1,
+       "status": "Available",
+       "errorCode": "NoError"
+      }
+     ]
+    },
+    {
+     "st": "AMS-453J",
+     "d": "in",
+     "f": [
+      3,
+      "2",
+      {}
+     ]
+    }
+   ]
+  },
+  {
+   "i": 4,
+   "op": "tick",
+   "step": {
+    "tick": "2031-06-11T08:04:00Z"
+   },
+   "result": {
+    "tick": "2031-06-11T08:04:00Z",
+    "status": 200
+   },
+   "frames": []
+  },
+  {
+   "i": 5,
+   "op": "send",
+   "step": {
+    "send": "AMS-453J",
+    "action": "Heartbeat",
+    "payload": {}
+   },
+   "result": {
+    "action": "Heartbeat",
+    "answer": [
+     3,
+     "3",
+     {
+      "currentTime": "2031-06-11T08:04:00Z"
+     }
+    ]
+   },
+   "frames": [
+    {
+     "st": "AMS-453J",
+     "d": "out",
+     "f": [
+      2,
+      "3",
+      "Heartbeat",
+      {}
+     ]
+    },
+    {
+     "st": "AMS-453J",
+     "d": "in",
+     "f": [
+      3,
+      "3",
+      {
+       "currentTime": "2031-06-11T08:04:00Z"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "i": 6,
+   "op": "api",
+   "step": {
+    "api": "GET",
+    "path": "/api/stations/AMS-453J"
+   },
+   "result": {
+    "status": 200,
+    "body": {
+     "id": "AMS-453J",
+     "online": true,
+     "admission": "accepted",
+     "last_boot": "Accepted",
+     "last_seen": "2031-06-11T08:04:00Z",
+     "protocol": "ocpp1.6",
+     "connectors": [
+      {
+       "evse": 1,
+       "connector": 1,
+       "status": "Available"
+      }
+     ]
+    }
+   },
+   "frames": []
+  }
+ ]
+}

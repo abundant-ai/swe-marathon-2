@@ -1,0 +1,235 @@
+{
+ "start": "2031-06-11T08:00:00Z",
+ "steps": [
+  {
+   "i": 0,
+   "op": "api",
+   "step": {
+    "api": "PUT",
+    "path": "/api/stations/LAX-131J",
+    "body": {
+     "password": "8r9hx8r5s6s8",
+     "admission": "accepted",
+     "heartbeat_interval": 300,
+     "site": "LAX",
+     "settings": []
+    }
+   },
+   "result": {
+    "status": 200,
+    "body": {
+     "id": "LAX-131J",
+     "online": false,
+     "admission": "accepted",
+     "last_boot": null,
+     "last_seen": null,
+     "protocol": null,
+     "connectors": []
+    }
+   },
+   "frames": []
+  },
+  {
+   "i": 1,
+   "op": "connect",
+   "step": {
+    "connect": "LAX-131J",
+    "protocol": "ocpp2.0.1",
+    "password": "8r9hx8r5s6s8"
+   },
+   "result": {
+    "connected": true,
+    "http_status": 101,
+    "subprotocol": "ocpp2.0.1"
+   },
+   "frames": []
+  },
+  {
+   "i": 2,
+   "op": "send",
+   "step": {
+    "send": "LAX-131J",
+    "action": "BootNotification",
+    "payload": {
+     "chargingStation": {
+      "vendorName": "Larkspur",
+      "model": "DC60-HPC"
+     },
+     "reason": "PowerUp"
+    }
+   },
+   "result": {
+    "action": "BootNotification",
+    "answer": [
+     3,
+     "1",
+     {
+      "status": "Accepted",
+      "interval": 300,
+      "currentTime": "2031-06-11T08:00:00Z"
+     }
+    ]
+   },
+   "frames": [
+    {
+     "st": "LAX-131J",
+     "d": "out",
+     "f": [
+      2,
+      "1",
+      "BootNotification",
+      {
+       "chargingStation": {
+        "vendorName": "Larkspur",
+        "model": "DC60-HPC"
+       },
+       "reason": "PowerUp"
+      }
+     ]
+    },
+    {
+     "st": "LAX-131J",
+     "d": "in",
+     "f": [
+      3,
+      "1",
+      {
+       "status": "Accepted",
+       "interval": 300,
+       "currentTime": "2031-06-11T08:00:00Z"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "i": 3,
+   "op": "send",
+   "step": {
+    "send": "LAX-131J",
+    "action": "StatusNotification",
+    "payload": {
+     "timestamp": "2031-06-11T08:00:00Z",
+     "connectorStatus": "Available",
+     "evseId": 1,
+     "connectorId": 1
+    }
+   },
+   "result": {
+    "action": "StatusNotification",
+    "answer": [
+     3,
+     "2",
+     {}
+    ]
+   },
+   "frames": [
+    {
+     "st": "LAX-131J",
+     "d": "out",
+     "f": [
+      2,
+      "2",
+      "StatusNotification",
+      {
+       "timestamp": "2031-06-11T08:00:00Z",
+       "connectorStatus": "Available",
+       "evseId": 1,
+       "connectorId": 1
+      }
+     ]
+    },
+    {
+     "st": "LAX-131J",
+     "d": "in",
+     "f": [
+      3,
+      "2",
+      {}
+     ]
+    }
+   ]
+  },
+  {
+   "i": 4,
+   "op": "tick",
+   "step": {
+    "tick": "2031-06-11T08:04:40Z"
+   },
+   "result": {
+    "tick": "2031-06-11T08:04:40Z",
+    "status": 200
+   },
+   "frames": []
+  },
+  {
+   "i": 5,
+   "op": "send",
+   "step": {
+    "send": "LAX-131J",
+    "action": "Heartbeat",
+    "payload": {}
+   },
+   "result": {
+    "action": "Heartbeat",
+    "answer": [
+     3,
+     "3",
+     {
+      "currentTime": "2031-06-11T08:04:40Z"
+     }
+    ]
+   },
+   "frames": [
+    {
+     "st": "LAX-131J",
+     "d": "out",
+     "f": [
+      2,
+      "3",
+      "Heartbeat",
+      {}
+     ]
+    },
+    {
+     "st": "LAX-131J",
+     "d": "in",
+     "f": [
+      3,
+      "3",
+      {
+       "currentTime": "2031-06-11T08:04:40Z"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "i": 6,
+   "op": "api",
+   "step": {
+    "api": "GET",
+    "path": "/api/stations/LAX-131J"
+   },
+   "result": {
+    "status": 200,
+    "body": {
+     "id": "LAX-131J",
+     "online": true,
+     "admission": "accepted",
+     "last_boot": "Accepted",
+     "last_seen": "2031-06-11T08:04:40Z",
+     "protocol": "ocpp2.0.1",
+     "connectors": [
+      {
+       "evse": 1,
+       "connector": 1,
+       "status": "Available"
+      }
+     ]
+    }
+   },
+   "frames": []
+  }
+ ]
+}

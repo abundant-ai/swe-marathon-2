@@ -1,0 +1,57 @@
+{
+ "start": "2031-06-11T08:00:00Z",
+ "steps": [
+  {
+   "api": "PUT",
+   "path": "/api/stations/LAX-580A",
+   "body": {
+    "password": "9pedztpj2pjf",
+    "admission": "pending",
+    "heartbeat_interval": 300,
+    "site": "LAX",
+    "settings": [
+     {
+      "key": "MeterValueSampleInterval",
+      "value": "300"
+     },
+     {
+      "key": "HeartbeatInterval",
+      "value": "300"
+     }
+    ]
+   }
+  },
+  {
+   "connect": "LAX-580A",
+   "protocol": "ocpp1.6",
+   "password": "9pedztpj2pjf"
+  },
+  {
+   "send": "LAX-580A",
+   "action": "BootNotification",
+   "payload": {
+    "chargePointVendor": "Larkspur",
+    "chargePointModel": "AC7-P"
+   }
+  },
+  {
+   "api": "GET",
+   "path": "/api/stations/LAX-580A"
+  },
+  {
+   "tick": "2031-06-11T08:01:00Z"
+  },
+  {
+   "send": "LAX-580A",
+   "action": "BootNotification",
+   "payload": {
+    "chargePointVendor": "Larkspur",
+    "chargePointModel": "AC11-W"
+   }
+  },
+  {
+   "api": "GET",
+   "path": "/api/stations/LAX-580A"
+  }
+ ]
+}

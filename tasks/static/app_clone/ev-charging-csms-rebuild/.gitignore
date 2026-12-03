@@ -1,0 +1,5 @@
+# Private material, staged before packaging and kept outside this repository: the reference service
+# (solution/switchyard/) and the private lab programs with their expected forms (tests/private/).
+solution/switchyard/
+tests/private/
+experiment/

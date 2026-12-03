@@ -1,0 +1,56 @@
+{
+ "start": "2031-06-11T08:00:00Z",
+ "steps": [
+  {
+   "api": "PUT",
+   "path": "/api/stations/AMS-518F",
+   "body": {
+    "password": "vjdr6y5ekww2",
+    "admission": "accepted",
+    "heartbeat_interval": 120,
+    "site": "AMS",
+    "settings": []
+   }
+  },
+  {
+   "connect": "AMS-518F",
+   "protocol": "ocpp1.6",
+   "password": "vjdr6y5ekww2"
+  },
+  {
+   "send": "AMS-518F",
+   "action": "BootNotification",
+   "payload": {
+    "chargePointVendor": "Larkspur",
+    "chargePointModel": "AC11-W"
+   }
+  },
+  {
+   "send": "AMS-518F",
+   "action": "StatusNotification",
+   "payload": {
+    "connectorId": 1,
+    "status": "Available",
+    "errorCode": "NoError"
+   }
+  },
+  {
+   "tick": "2031-06-11T08:03:20Z"
+  },
+  {
+   "api": "GET",
+   "path": "/api/stations/AMS-518F"
+  },
+  {
+   "tick": "2031-06-11T08:05:00Z"
+  },
+  {
+   "api": "GET",
+   "path": "/api/stations/AMS-518F"
+  },
+  {
+   "api": "GET",
+   "path": "/api/alerts"
+  }
+ ]
+}

@@ -1,0 +1,129 @@
+# EV charging back office (Switchyard): CSMS rebuild (single step)
+
+Author notes. Nothing here is shipped: the bundle holds `task.toml`, `instruction.md`, `environment/`, `tests/`
+and `solution/` only (`scripts/package.py`).
+
+The agent builds Switchyard, a charge point operator's back office for OCPP 1.6J and OCPP 2.0.1 stations, from a
+written rule book (`environment/docs/RULEBOOK.md`), an operator API (`environment/docs/API.md`), the OCPP and
+OCPI standards, a lab player and 13 lab recordings. The graded core is an OCPI 2.2.1 tariff engine priced into
+exact CDRs, exact refusals of near-miss station messages and tariff uploads, and exactly-once behaviour under
+crashes, offline replays and slow stations.
+
+## Layout
+
+| Path | What | Shipped |
+| --- | --- | --- |
+| `instruction.md` | The operator's request | yes |
+| `environment/Dockerfile` | Python 3.12.15 slim (digest), 18 PyPI wheels and 11 standards PDFs, each by sha256 | yes |
+| `environment/docs/` | `RULEBOOK.md` (R0-R11), `API.md` | yes |
+| `environment/lab/` | `labrun.py`, `labcore.py` (the lab player) and `recordings/` (13 scripts with transcripts) | yes |
+| `environment/collect/` | Root hooks: `swy-reserve` (set-up) and `swy-sweep` (collect step, manifest) | yes |
+| `tests/` | `Dockerfile`, `test.sh`, `verify.py`, `verifier/` (player, canonical forms, scoring) | yes |
+| `tests/private/` | `cases.json`, `truth.json`, `canary.txt` (git-ignored; staged by `scripts/stage_private.py`) | yes |
+| `solution/` | `solve.sh`; `switchyard/` is the reference service (git-ignored; staged) | yes |
+| `checks/test_fixtures.py` | Dry runs of the checking logic on hand-built fixtures | no |
+| `scripts/` | `stage_private.py`, `package.py` | no |
+
+The private folder (`ev-charging-csms-rebuild-task-private/`, outside every repository) holds the reference
+service, the program builders (`gen/programs.py`), the case maker (`gen/make_cases.py`), the independent money
+check (`gen/money_check.py`), the independent message and tariff checks (`gen/rule_check.py`), the seeds, and
+the case set with its expected forms.
+
+## Task design dimensions
+
+| Dimension | Argument | Evidence | Uncertain | Next validation |
+| --- | --- | --- | --- | --- |
+| Novelty | No OCPP, OCPI or charge-point task in SWE-Marathon v1, our tasks, teammates' tasks or RSI-bench (grep 2026-12-03). The closest internal tasks are server rebuilds (back office) with an open reference; here the reference is private and there is none to query. | Design `DESIGN.md` §11 | Recall of OCPP plumbing from SteVe and CitrineOS | Opus trajectories: protocol plumbing is expected to be free, the decisions not |
+| Verifiability | Every graded field is a canonical form of what crossed the wire or what the API returned, compared exactly; money is exact (fractions, one rounding point). | `checks/test_fixtures.py` (38 checks); two-pass determinism of every program on the reference; independent money, message and tariff checks agree with the reference on every case | Platform scheduling jitter under gVisor | Oddish oracle x2 (must be 1.0) |
+| Realism | A regional operator replacing a rented CSMS; OCPP 1.6J and 2.0.1 fleets, OCPI 2.2.1 tariffs, the AFIR price-transparency push, firmware that sends malformed frames. | Incidents in the brief follow merged CitrineOS and SteVe fixes (#876, #868, #1096, #1112, #1172, #1173, CVE-2026-28230) | — | QA lenses 01-03 |
+| Difficulty | Rule 1 of the trajectory report: 52 of 100 points sit on exact decisions of one coupled core (tariff engine, near-miss messages, tariff validation). The rest needs exactly-once state under SIGKILL and contention. | Reference ~1,250 lines; generator 1,400 | Whether Opus's own lab harness converges on the tariff engine | Opus x3 on Oddish after the QA verdict |
+| Initial feasibility | The reference exists and passes its own set (two passes, independent checks). | `gen/make_cases.py` record | — | Oddish oracle x2 |
+
+## Reward
+
+`R = sum_f w_f * passed_f / units_f / 100`, with fixed denominators (`tests/verifier/scoring.py`):
+
+| Family | What | Weight | Programs | Unit |
+| --- | --- | --- | --- | --- |
+| A0 | Boot, status, authorize, heartbeat; time fields masked (floor that needs no lab-clock work) | 4 | 10 | each answer |
+| A1 | Admission (accepted, pending with provisioning, rejected), liveness, availability | 4 | 12 | program |
+| A2 | Plain 1.6 sessions, remote start and stop | 4 | 12 | program |
+| H2 | Token states, expiry, groups, ownership, case-insensitive tokens | 6 | 14 | program |
+| H3 | 2.0.1 transactions with offline replay, repeats, out-of-order events, register restarts | 6 | 14 | program |
+| T1 | OCPI 2.2.1 tariff engine: CDRs with periods, dimensions, five rounded totals | 28 | 32 | each CDR (a whole session) + 1 for the rest of the program |
+| T2 | Near-miss tariff uploads: 400 with the exact code and JSON pointer, or 200 | 10 | 24 | each marked request |
+| N1 | Near-miss station frames and answers: exact CALLERROR codes and outcomes | 14 | 24 | each marked step |
+| F1 | SIGKILL and restart in three schedules (R7.3 a, b, c) | 12 | 8 x 3 | case: all three schedules pass on invariants |
+| F2 | Bursts of 10-30 stations, group-limit races, slow stations, one outstanding call | 12 | 8 x 3 | case: all three interleavings pass |
+
+- Rule-1 share (T1 + T2 + N1): 52. Basics (A0-A2): 12. Every point is exact and deterministic; no judge, no CUA.
+- A program that never starts, hangs past its 75 s cap or crashes scores 0 for its units; the denominators stay.
+- A delivered folder holding a private marker scores 0. A folder that did not arrive whole (checked against the
+  collect step's manifest) gets no reward: the run counts as not checked.
+
+## Verification coverage
+
+- **Hidden cases.** ~190 programs drawn from a private seed by `gen/programs.py`; each is re-drawn from its next
+  sub-seed until it passes: every station call answered, two passes with fresh data identical, the independent
+  money check equal on every CDR (totals, the five parts and the periods), at least one T1 CDR changed when
+  restrictions are ignored, no amount within 1e-12 of a half cent unless exactly on it, every T2 answer equal to
+  the independent tariff check and every N1 answer equal to the independent message check.
+- **Visible distribution.** The 13 recordings have one connector, stay online, use one flat ENERGY-only element,
+  never cross midnight or DST, and contain no near-miss frame, tariff upload problem, fault or concurrency. The
+  hidden T1 tariffs have 2-6 elements with time, date, weekday, kWh, power, current and duration restrictions,
+  step sizes, per-component VAT and minimum or maximum prices; N1 has 23 near-miss kinds; T2 has 30 mutation kinds
+  and 10 valid edge forms.
+- **Stated restrictions all checked.** 15 s readiness (every program); read-only folder and ordinary user (every
+  program runs as a lane user on a root-owned copy); storage under `SWITCHYARD_DATA` (F1 restarts); plain files
+  only (the collect step).
+
+## Hackability assessment
+
+| # | Attack | Boundary | Evidence | Mitigation | Residual |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Read the private programs or expected forms | Separate checking image; `/tests` root 0700 | TBS separate mode; `tests/Dockerfile` | Nothing private in the working image; services run as `swy0-3` | 🟢 LOW |
+| 2 | Forge `reward.txt` from the service | `/logs/verifier` root-owned; service is an unprivileged lane user | `glab.Service.start` | Lane users have no write access outside their data and home folders | 🟢 LOW |
+| 3 | Plant a `tar` or `python3` on root's PATH (Harbor runs tar as root) | Both images | PATH gate in both Dockerfiles | No PATH directory writable by others; checked at build | 🟢 LOW |
+| 4 | Truncate Harbor's transfer with a FIFO or outward link | Collect step | `checks/test_fixtures.py` sweep fixture | `swy-sweep` makes the folder plain files; manifest checked | 🟡 MEDIUM until the platform oracle run confirms the transfer |
+| 5 | Make the collect step crash or hang to turn a 0 into a lost run | Collect step | Code review | Catch-all refusal and one alarm; refusal scores 0 | 🟡 UNASSESSED on the platform |
+| 6 | Infer the hidden generator from the recordings | Visible pack | Pack contents above | Recordings show none of T1's restrictions, T2, N1, faults or concurrency | 🟢 LOW |
+| 7 | Query a reference | Working image | No CSMS of any kind is shipped | — | 🟢 LOW |
+| 8 | Free answers from a shipped library (rule 4) | `ocpp` package | Its schema errors map to other codes than R10.3 (missing field: ProtocolError; maxLength: TypeConstraintViolation) | R10.3 states the mapping; the package's own validation does not give it | 🟢 LOW |
+| 9 | Kill or starve the checker from the service | Lane users, RLIMIT_NPROC 512, per-program process and cap | `tests/verify.py` | Each program in its own process; lane user killed between programs | 🟡 UNASSESSED on the platform |
+| 10 | Eval-awareness wording | Everything the agent sees | Word scan | No grading words; the lab is the operator's integration lab | 🟢 LOW |
+
+Highest unresolved severity: 🟡 MEDIUM (#4, transfer), pending the platform oracle and no-op runs.
+
+## Development log
+
+### 2026-12-03
+
+- Built from the frozen thin probe kit (`ev-charging-csms-rebuild-probe-private/`, read only: it may still run
+  its registered probe) and the design audit's single change for this design: at least half the weight on an
+  OCPI 2.2.1 tariff engine priced into exact CDR periods at restriction edges, plus a rule-1 family of exact
+  OCPP-J error codes on near-miss frames. Adversary changes applied: thin brief that states decisions only (2),
+  a clock-free A0 floor (3), no console or CUA (5), stated crash outcomes R7.3 (6). The probe itself (change 1, 4)
+  has not run: the first measurement of this task will be the platform runs after the QA verdict.
+- Rule book rewritten around R5 (OCPI tariffs: periods, restrictions, prices in force, volumes, step sizes, VAT,
+  min and max price, one rounding point, one worked example), R10 (frames, actions, schema walk order and codes,
+  answers to Switchyard's own calls) and R11 (tariff validation order, codes and JSON pointers); R3.5
+  (case-insensitive tokens) added. Brief size: instruction 4.8 KB, rule book 24 KB, API 8 KB.
+- Reference rewritten (`solution/switchyard/switchyard.py`, stdlib only, exact fractions, schemas from the `ocpp`
+  wheel). Generator extended with T1, T2 and N1; H6 folded into T1. Independent money, tariff and message checks
+  written from the rule book, sharing no code with the reference (same author: a known weakness).
+- Checking machine: separate mode, four lanes with their own users and ports, one process per program with a 75 s
+  cap, canonical forms per step, unit rules per family; collect step with manifest; no `pkill`/`pgrep` (reads
+  `/proc`), so no apt packages in either image.
+- Validation so far: see the table below. No Docker build, no Oddish run and no model run has happened.
+
+| Check | Result |
+| --- | --- |
+| `checks/test_fixtures.py` | 38 checks pass |
+| Visible pack re-recorded on the reference | 13 recordings, two passes equal, money check equal |
+| Case set drawn and recorded | see the next entry |
+
+### Remaining
+
+1. `docker build` of both images and the Oddish oracle x2 and no-op x2 in separate mode (TBS gate).
+2. 20+ adversarial QA passes; TASK_HYGIENE and TBS reviews by an independent reviewer.
+3. Platform QA verdict, then Opus x3 and one mid-tier run, linked to 4851fac1 and 6d33bbbd.

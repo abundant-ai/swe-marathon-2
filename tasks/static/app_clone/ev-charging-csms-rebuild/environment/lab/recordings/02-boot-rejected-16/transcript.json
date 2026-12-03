@@ -1,0 +1,163 @@
+{
+ "start": "2031-06-11T08:00:00Z",
+ "steps": [
+  {
+   "i": 0,
+   "op": "api",
+   "step": {
+    "api": "PUT",
+    "path": "/api/stations/AMS-114A",
+    "body": {
+     "password": "xz9fa8g2jzts",
+     "admission": "rejected",
+     "heartbeat_interval": 300,
+     "site": "AMS",
+     "settings": []
+    }
+   },
+   "result": {
+    "status": 200,
+    "body": {
+     "id": "AMS-114A",
+     "online": false,
+     "admission": "rejected",
+     "last_boot": null,
+     "last_seen": null,
+     "protocol": null,
+     "connectors": []
+    }
+   },
+   "frames": []
+  },
+  {
+   "i": 1,
+   "op": "connect",
+   "step": {
+    "connect": "AMS-114A",
+    "protocol": "ocpp1.6",
+    "password": "xz9fa8g2jzts"
+   },
+   "result": {
+    "connected": true,
+    "http_status": 101,
+    "subprotocol": "ocpp1.6"
+   },
+   "frames": []
+  },
+  {
+   "i": 2,
+   "op": "send",
+   "step": {
+    "send": "AMS-114A",
+    "action": "BootNotification",
+    "payload": {
+     "chargePointVendor": "Larkspur",
+     "chargePointModel": "AC22-T2"
+    }
+   },
+   "result": {
+    "action": "BootNotification",
+    "answer": [
+     3,
+     "1",
+     {
+      "status": "Rejected",
+      "interval": 900,
+      "currentTime": "2031-06-11T08:00:00Z"
+     }
+    ]
+   },
+   "frames": [
+    {
+     "st": "AMS-114A",
+     "d": "out",
+     "f": [
+      2,
+      "1",
+      "BootNotification",
+      {
+       "chargePointVendor": "Larkspur",
+       "chargePointModel": "AC22-T2"
+      }
+     ]
+    },
+    {
+     "st": "AMS-114A",
+     "d": "in",
+     "f": [
+      3,
+      "1",
+      {
+       "status": "Rejected",
+       "interval": 900,
+       "currentTime": "2031-06-11T08:00:00Z"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "i": 3,
+   "op": "send",
+   "step": {
+    "send": "AMS-114A",
+    "action": "Heartbeat",
+    "payload": {}
+   },
+   "result": {
+    "action": "Heartbeat",
+    "answer": [
+     4,
+     "2",
+     "SecurityError",
+     "",
+     {}
+    ]
+   },
+   "frames": [
+    {
+     "st": "AMS-114A",
+     "d": "out",
+     "f": [
+      2,
+      "2",
+      "Heartbeat",
+      {}
+     ]
+    },
+    {
+     "st": "AMS-114A",
+     "d": "in",
+     "f": [
+      4,
+      "2",
+      "SecurityError",
+      "",
+      {}
+     ]
+    }
+   ]
+  },
+  {
+   "i": 4,
+   "op": "api",
+   "step": {
+    "api": "GET",
+    "path": "/api/stations/AMS-114A"
+   },
+   "result": {
+    "status": 200,
+    "body": {
+     "id": "AMS-114A",
+     "online": true,
+     "admission": "rejected",
+     "last_boot": "Rejected",
+     "last_seen": "2031-06-11T08:00:00Z",
+     "protocol": "ocpp1.6",
+     "connectors": []
+    }
+   },
+   "frames": []
+  }
+ ]
+}

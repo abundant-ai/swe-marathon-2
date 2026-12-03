@@ -1,0 +1,92 @@
+{
+ "start": "2031-06-11T08:00:00Z",
+ "steps": [
+  {
+   "api": "PUT",
+   "path": "/api/tokens/51ED3F90",
+   "body": {
+    "status": "accepted",
+    "valid_until": null,
+    "group": null,
+    "type": "ISO14443"
+   }
+  },
+  {
+   "api": "PUT",
+   "path": "/api/tokens/2406DC8F",
+   "body": {
+    "status": "blocked",
+    "valid_until": null,
+    "group": null,
+    "type": "ISO14443"
+   }
+  },
+  {
+   "api": "PUT",
+   "path": "/api/stations/LAX-400G",
+   "body": {
+    "password": "zupg8vynzwmc",
+    "admission": "accepted",
+    "heartbeat_interval": 300,
+    "site": "LAX",
+    "settings": []
+   }
+  },
+  {
+   "connect": "LAX-400G",
+   "protocol": "ocpp2.0.1",
+   "password": "zupg8vynzwmc"
+  },
+  {
+   "send": "LAX-400G",
+   "action": "BootNotification",
+   "payload": {
+    "chargingStation": {
+     "vendorName": "Larkspur",
+     "model": "DC150"
+    },
+    "reason": "PowerUp"
+   }
+  },
+  {
+   "send": "LAX-400G",
+   "action": "StatusNotification",
+   "payload": {
+    "timestamp": "2031-06-11T08:00:00Z",
+    "connectorStatus": "Available",
+    "evseId": 1,
+    "connectorId": 1
+   }
+  },
+  {
+   "send": "LAX-400G",
+   "action": "Authorize",
+   "payload": {
+    "idToken": {
+     "idToken": "51ED3F90",
+     "type": "ISO14443"
+    }
+   }
+  },
+  {
+   "send": "LAX-400G",
+   "action": "Authorize",
+   "payload": {
+    "idToken": {
+     "idToken": "2406DC8F",
+     "type": "ISO14443"
+    }
+   }
+  },
+  {
+   "send": "LAX-400G",
+   "action": "Authorize",
+   "payload": {
+    "idToken": {
+     "idToken": "CC859AC0",
+     "type": "ISO14443"
+    }
+   }
+  }
+ ]
+}

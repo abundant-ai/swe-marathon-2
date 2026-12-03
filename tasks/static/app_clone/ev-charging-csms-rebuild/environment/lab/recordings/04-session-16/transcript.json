@@ -1,0 +1,739 @@
+{
+ "start": "2031-06-11T08:00:00Z",
+ "steps": [
+  {
+   "i": 0,
+   "op": "api",
+   "step": {
+    "api": "PUT",
+    "path": "/api/sites/AMS-60",
+    "body": {
+     "time_zone": "Europe/Amsterdam",
+     "tariff": null
+    }
+   },
+   "result": {
+    "status": 200,
+    "body": {
+     "time_zone": "Europe/Amsterdam",
+     "tariff": null,
+     "id": "AMS-60"
+    }
+   },
+   "frames": []
+  },
+  {
+   "i": 1,
+   "op": "api",
+   "step": {
+    "api": "PUT",
+    "path": "/api/tokens/0E64749D",
+    "body": {
+     "status": "accepted",
+     "valid_until": null,
+     "group": null,
+     "type": "ISO14443"
+    }
+   },
+   "result": {
+    "status": 200,
+    "body": {
+     "status": "accepted",
+     "valid_until": null,
+     "group": null,
+     "type": "ISO14443",
+     "id": "0E64749D"
+    }
+   },
+   "frames": []
+  },
+  {
+   "i": 2,
+   "op": "api",
+   "step": {
+    "api": "PUT",
+    "path": "/api/stations/AMS-806H",
+    "body": {
+     "password": "p4zkt94vccrh",
+     "admission": "accepted",
+     "heartbeat_interval": 300,
+     "site": "AMS-60",
+     "settings": []
+    }
+   },
+   "result": {
+    "status": 200,
+    "body": {
+     "id": "AMS-806H",
+     "online": false,
+     "admission": "accepted",
+     "last_boot": null,
+     "last_seen": null,
+     "protocol": null,
+     "connectors": []
+    }
+   },
+   "frames": []
+  },
+  {
+   "i": 3,
+   "op": "connect",
+   "step": {
+    "connect": "AMS-806H",
+    "protocol": "ocpp1.6",
+    "password": "p4zkt94vccrh"
+   },
+   "result": {
+    "connected": true,
+    "http_status": 101,
+    "subprotocol": "ocpp1.6"
+   },
+   "frames": []
+  },
+  {
+   "i": 4,
+   "op": "send",
+   "step": {
+    "send": "AMS-806H",
+    "action": "BootNotification",
+    "payload": {
+     "chargePointVendor": "Larkspur",
+     "chargePointModel": "AC7-P"
+    }
+   },
+   "result": {
+    "action": "BootNotification",
+    "answer": [
+     3,
+     "1",
+     {
+      "status": "Accepted",
+      "interval": 300,
+      "currentTime": "2031-06-11T08:00:00Z"
+     }
+    ]
+   },
+   "frames": [
+    {
+     "st": "AMS-806H",
+     "d": "out",
+     "f": [
+      2,
+      "1",
+      "BootNotification",
+      {
+       "chargePointVendor": "Larkspur",
+       "chargePointModel": "AC7-P"
+      }
+     ]
+    },
+    {
+     "st": "AMS-806H",
+     "d": "in",
+     "f": [
+      3,
+      "1",
+      {
+       "status": "Accepted",
+       "interval": 300,
+       "currentTime": "2031-06-11T08:00:00Z"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "i": 5,
+   "op": "send",
+   "step": {
+    "send": "AMS-806H",
+    "action": "StatusNotification",
+    "payload": {
+     "connectorId": 1,
+     "status": "Available",
+     "errorCode": "NoError"
+    }
+   },
+   "result": {
+    "action": "StatusNotification",
+    "answer": [
+     3,
+     "2",
+     {}
+    ]
+   },
+   "frames": [
+    {
+     "st": "AMS-806H",
+     "d": "out",
+     "f": [
+      2,
+      "2",
+      "StatusNotification",
+      {
+       "connectorId": 1,
+       "status": "Available",
+       "errorCode": "NoError"
+      }
+     ]
+    },
+    {
+     "st": "AMS-806H",
+     "d": "in",
+     "f": [
+      3,
+      "2",
+      {}
+     ]
+    }
+   ]
+  },
+  {
+   "i": 6,
+   "op": "tick",
+   "step": {
+    "tick": "2031-06-11T08:02:00Z"
+   },
+   "result": {
+    "tick": "2031-06-11T08:02:00Z",
+    "status": 200
+   },
+   "frames": []
+  },
+  {
+   "i": 7,
+   "op": "send",
+   "step": {
+    "send": "AMS-806H",
+    "action": "Authorize",
+    "payload": {
+     "idTag": "0E64749D"
+    }
+   },
+   "result": {
+    "action": "Authorize",
+    "answer": [
+     3,
+     "3",
+     {
+      "idTagInfo": {
+       "status": "Accepted"
+      }
+     }
+    ]
+   },
+   "frames": [
+    {
+     "st": "AMS-806H",
+     "d": "out",
+     "f": [
+      2,
+      "3",
+      "Authorize",
+      {
+       "idTag": "0E64749D"
+      }
+     ]
+    },
+    {
+     "st": "AMS-806H",
+     "d": "in",
+     "f": [
+      3,
+      "3",
+      {
+       "idTagInfo": {
+        "status": "Accepted"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "i": 8,
+   "op": "send",
+   "step": {
+    "send": "AMS-806H",
+    "action": "StatusNotification",
+    "payload": {
+     "connectorId": 1,
+     "status": "Preparing",
+     "errorCode": "NoError"
+    }
+   },
+   "result": {
+    "action": "StatusNotification",
+    "answer": [
+     3,
+     "4",
+     {}
+    ]
+   },
+   "frames": [
+    {
+     "st": "AMS-806H",
+     "d": "out",
+     "f": [
+      2,
+      "4",
+      "StatusNotification",
+      {
+       "connectorId": 1,
+       "status": "Preparing",
+       "errorCode": "NoError"
+      }
+     ]
+    },
+    {
+     "st": "AMS-806H",
+     "d": "in",
+     "f": [
+      3,
+      "4",
+      {}
+     ]
+    }
+   ]
+  },
+  {
+   "i": 9,
+   "op": "send",
+   "step": {
+    "send": "AMS-806H",
+    "action": "StartTransaction",
+    "payload": {
+     "connectorId": 1,
+     "idTag": "0E64749D",
+     "meterStart": 12000,
+     "timestamp": "2031-06-11T08:02:00Z"
+    },
+    "bind": "t"
+   },
+   "result": {
+    "action": "StartTransaction",
+    "answer": [
+     3,
+     "5",
+     {
+      "transactionId": 1,
+      "idTagInfo": {
+       "status": "Accepted"
+      }
+     }
+    ]
+   },
+   "frames": [
+    {
+     "st": "AMS-806H",
+     "d": "out",
+     "f": [
+      2,
+      "5",
+      "StartTransaction",
+      {
+       "connectorId": 1,
+       "idTag": "0E64749D",
+       "meterStart": 12000,
+       "timestamp": "2031-06-11T08:02:00Z"
+      }
+     ]
+    },
+    {
+     "st": "AMS-806H",
+     "d": "in",
+     "f": [
+      3,
+      "5",
+      {
+       "transactionId": 1,
+       "idTagInfo": {
+        "status": "Accepted"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "i": 10,
+   "op": "send",
+   "step": {
+    "send": "AMS-806H",
+    "action": "StatusNotification",
+    "payload": {
+     "connectorId": 1,
+     "status": "Charging",
+     "errorCode": "NoError"
+    }
+   },
+   "result": {
+    "action": "StatusNotification",
+    "answer": [
+     3,
+     "6",
+     {}
+    ]
+   },
+   "frames": [
+    {
+     "st": "AMS-806H",
+     "d": "out",
+     "f": [
+      2,
+      "6",
+      "StatusNotification",
+      {
+       "connectorId": 1,
+       "status": "Charging",
+       "errorCode": "NoError"
+      }
+     ]
+    },
+    {
+     "st": "AMS-806H",
+     "d": "in",
+     "f": [
+      3,
+      "6",
+      {}
+     ]
+    }
+   ]
+  },
+  {
+   "i": 11,
+   "op": "tick",
+   "step": {
+    "tick": "2031-06-11T08:17:00Z"
+   },
+   "result": {
+    "tick": "2031-06-11T08:17:00Z",
+    "status": 200
+   },
+   "frames": []
+  },
+  {
+   "i": 12,
+   "op": "send",
+   "step": {
+    "send": "AMS-806H",
+    "action": "MeterValues",
+    "payload": {
+     "connectorId": 1,
+     "transactionId": {
+      "$bound": "t"
+     },
+     "meterValue": [
+      {
+       "timestamp": "2031-06-11T08:17:00Z",
+       "sampledValue": [
+        {
+         "value": "14100",
+         "measurand": "Energy.Active.Import.Register",
+         "unit": "Wh"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "result": {
+    "action": "MeterValues",
+    "answer": [
+     3,
+     "7",
+     {}
+    ]
+   },
+   "frames": [
+    {
+     "st": "AMS-806H",
+     "d": "out",
+     "f": [
+      2,
+      "7",
+      "MeterValues",
+      {
+       "connectorId": 1,
+       "transactionId": 1,
+       "meterValue": [
+        {
+         "timestamp": "2031-06-11T08:17:00Z",
+         "sampledValue": [
+          {
+           "value": "14100",
+           "measurand": "Energy.Active.Import.Register",
+           "unit": "Wh"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "st": "AMS-806H",
+     "d": "in",
+     "f": [
+      3,
+      "7",
+      {}
+     ]
+    }
+   ]
+  },
+  {
+   "i": 13,
+   "op": "tick",
+   "step": {
+    "tick": "2031-06-11T08:32:00Z"
+   },
+   "result": {
+    "tick": "2031-06-11T08:32:00Z",
+    "status": 200
+   },
+   "frames": []
+  },
+  {
+   "i": 14,
+   "op": "send",
+   "step": {
+    "send": "AMS-806H",
+    "action": "MeterValues",
+    "payload": {
+     "connectorId": 1,
+     "transactionId": {
+      "$bound": "t"
+     },
+     "meterValue": [
+      {
+       "timestamp": "2031-06-11T08:32:00Z",
+       "sampledValue": [
+        {
+         "value": "16350",
+         "measurand": "Energy.Active.Import.Register",
+         "unit": "Wh"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "result": {
+    "action": "MeterValues",
+    "answer": [
+     3,
+     "8",
+     {}
+    ]
+   },
+   "frames": [
+    {
+     "st": "AMS-806H",
+     "d": "out",
+     "f": [
+      2,
+      "8",
+      "MeterValues",
+      {
+       "connectorId": 1,
+       "transactionId": 1,
+       "meterValue": [
+        {
+         "timestamp": "2031-06-11T08:32:00Z",
+         "sampledValue": [
+          {
+           "value": "16350",
+           "measurand": "Energy.Active.Import.Register",
+           "unit": "Wh"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "st": "AMS-806H",
+     "d": "in",
+     "f": [
+      3,
+      "8",
+      {}
+     ]
+    }
+   ]
+  },
+  {
+   "i": 15,
+   "op": "api",
+   "step": {
+    "api": "GET",
+    "path": "/api/sessions"
+   },
+   "result": {
+    "status": 200,
+    "body": [
+     {
+      "id": "S1",
+      "station": "AMS-806H",
+      "evse": 1,
+      "token": "0E64749D",
+      "transaction_id": 1,
+      "started_at": "2031-06-11T08:02:00Z",
+      "ended_at": null,
+      "status": "active",
+      "energy_wh": 4350,
+      "cost": null
+     }
+    ]
+   },
+   "frames": []
+  },
+  {
+   "i": 16,
+   "op": "tick",
+   "step": {
+    "tick": "2031-06-11T08:42:00Z"
+   },
+   "result": {
+    "tick": "2031-06-11T08:42:00Z",
+    "status": 200
+   },
+   "frames": []
+  },
+  {
+   "i": 17,
+   "op": "send",
+   "step": {
+    "send": "AMS-806H",
+    "action": "StopTransaction",
+    "payload": {
+     "transactionId": {
+      "$bound": "t"
+     },
+     "meterStop": 17020,
+     "timestamp": "2031-06-11T08:42:00Z",
+     "reason": "Local",
+     "idTag": "0E64749D"
+    }
+   },
+   "result": {
+    "action": "StopTransaction",
+    "answer": [
+     3,
+     "9",
+     {
+      "idTagInfo": {
+       "status": "Accepted"
+      }
+     }
+    ]
+   },
+   "frames": [
+    {
+     "st": "AMS-806H",
+     "d": "out",
+     "f": [
+      2,
+      "9",
+      "StopTransaction",
+      {
+       "transactionId": 1,
+       "meterStop": 17020,
+       "timestamp": "2031-06-11T08:42:00Z",
+       "reason": "Local",
+       "idTag": "0E64749D"
+      }
+     ]
+    },
+    {
+     "st": "AMS-806H",
+     "d": "in",
+     "f": [
+      3,
+      "9",
+      {
+       "idTagInfo": {
+        "status": "Accepted"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "i": 18,
+   "op": "send",
+   "step": {
+    "send": "AMS-806H",
+    "action": "StatusNotification",
+    "payload": {
+     "connectorId": 1,
+     "status": "Available",
+     "errorCode": "NoError"
+    }
+   },
+   "result": {
+    "action": "StatusNotification",
+    "answer": [
+     3,
+     "10",
+     {}
+    ]
+   },
+   "frames": [
+    {
+     "st": "AMS-806H",
+     "d": "out",
+     "f": [
+      2,
+      "10",
+      "StatusNotification",
+      {
+       "connectorId": 1,
+       "status": "Available",
+       "errorCode": "NoError"
+      }
+     ]
+    },
+    {
+     "st": "AMS-806H",
+     "d": "in",
+     "f": [
+      3,
+      "10",
+      {}
+     ]
+    }
+   ]
+  },
+  {
+   "i": 19,
+   "op": "api",
+   "step": {
+    "api": "GET",
+    "path": "/api/sessions"
+   },
+   "result": {
+    "status": 200,
+    "body": [
+     {
+      "id": "S1",
+      "station": "AMS-806H",
+      "evse": 1,
+      "token": "0E64749D",
+      "transaction_id": 1,
+      "started_at": "2031-06-11T08:02:00Z",
+      "ended_at": "2031-06-11T08:42:00Z",
+      "status": "completed",
+      "energy_wh": 5020,
+      "cost": null
+     }
+    ]
+   },
+   "frames": []
+  }
+ ]
+}

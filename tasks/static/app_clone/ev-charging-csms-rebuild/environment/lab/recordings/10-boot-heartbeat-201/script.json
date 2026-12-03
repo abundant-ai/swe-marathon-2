@@ -1,0 +1,54 @@
+{
+ "start": "2031-06-11T08:00:00Z",
+ "steps": [
+  {
+   "api": "PUT",
+   "path": "/api/stations/LAX-131J",
+   "body": {
+    "password": "8r9hx8r5s6s8",
+    "admission": "accepted",
+    "heartbeat_interval": 300,
+    "site": "LAX",
+    "settings": []
+   }
+  },
+  {
+   "connect": "LAX-131J",
+   "protocol": "ocpp2.0.1",
+   "password": "8r9hx8r5s6s8"
+  },
+  {
+   "send": "LAX-131J",
+   "action": "BootNotification",
+   "payload": {
+    "chargingStation": {
+     "vendorName": "Larkspur",
+     "model": "DC60-HPC"
+    },
+    "reason": "PowerUp"
+   }
+  },
+  {
+   "send": "LAX-131J",
+   "action": "StatusNotification",
+   "payload": {
+    "timestamp": "2031-06-11T08:00:00Z",
+    "connectorStatus": "Available",
+    "evseId": 1,
+    "connectorId": 1
+   }
+  },
+  {
+   "tick": "2031-06-11T08:04:40Z"
+  },
+  {
+   "send": "LAX-131J",
+   "action": "Heartbeat",
+   "payload": {}
+  },
+  {
+   "api": "GET",
+   "path": "/api/stations/LAX-131J"
+  }
+ ]
+}

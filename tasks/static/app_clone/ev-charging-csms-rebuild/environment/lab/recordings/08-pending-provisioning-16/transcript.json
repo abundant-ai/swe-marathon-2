@@ -1,0 +1,263 @@
+{
+ "start": "2031-06-11T08:00:00Z",
+ "steps": [
+  {
+   "i": 0,
+   "op": "api",
+   "step": {
+    "api": "PUT",
+    "path": "/api/stations/LAX-580A",
+    "body": {
+     "password": "9pedztpj2pjf",
+     "admission": "pending",
+     "heartbeat_interval": 300,
+     "site": "LAX",
+     "settings": [
+      {
+       "key": "MeterValueSampleInterval",
+       "value": "300"
+      },
+      {
+       "key": "HeartbeatInterval",
+       "value": "300"
+      }
+     ]
+    }
+   },
+   "result": {
+    "status": 200,
+    "body": {
+     "id": "LAX-580A",
+     "online": false,
+     "admission": "pending",
+     "last_boot": null,
+     "last_seen": null,
+     "protocol": null,
+     "connectors": []
+    }
+   },
+   "frames": []
+  },
+  {
+   "i": 1,
+   "op": "connect",
+   "step": {
+    "connect": "LAX-580A",
+    "protocol": "ocpp1.6",
+    "password": "9pedztpj2pjf"
+   },
+   "result": {
+    "connected": true,
+    "http_status": 101,
+    "subprotocol": "ocpp1.6"
+   },
+   "frames": []
+  },
+  {
+   "i": 2,
+   "op": "send",
+   "step": {
+    "send": "LAX-580A",
+    "action": "BootNotification",
+    "payload": {
+     "chargePointVendor": "Larkspur",
+     "chargePointModel": "AC7-P"
+    }
+   },
+   "result": {
+    "action": "BootNotification",
+    "answer": [
+     3,
+     "1",
+     {
+      "status": "Pending",
+      "interval": 300,
+      "currentTime": "2031-06-11T08:00:00Z"
+     }
+    ]
+   },
+   "frames": [
+    {
+     "st": "LAX-580A",
+     "d": "out",
+     "f": [
+      2,
+      "1",
+      "BootNotification",
+      {
+       "chargePointVendor": "Larkspur",
+       "chargePointModel": "AC7-P"
+      }
+     ]
+    },
+    {
+     "st": "LAX-580A",
+     "d": "in",
+     "f": [
+      3,
+      "1",
+      {
+       "status": "Pending",
+       "interval": 300,
+       "currentTime": "2031-06-11T08:00:00Z"
+      }
+     ]
+    },
+    {
+     "st": "LAX-580A",
+     "d": "in",
+     "f": [
+      2,
+      "c1",
+      "ChangeConfiguration",
+      {
+       "key": "MeterValueSampleInterval",
+       "value": "300"
+      }
+     ]
+    },
+    {
+     "st": "LAX-580A",
+     "d": "out",
+     "f": [
+      3,
+      "c1",
+      {
+       "status": "Accepted"
+      }
+     ]
+    },
+    {
+     "st": "LAX-580A",
+     "d": "in",
+     "f": [
+      2,
+      "c2",
+      "ChangeConfiguration",
+      {
+       "key": "HeartbeatInterval",
+       "value": "300"
+      }
+     ]
+    },
+    {
+     "st": "LAX-580A",
+     "d": "out",
+     "f": [
+      3,
+      "c2",
+      {
+       "status": "Accepted"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "i": 3,
+   "op": "api",
+   "step": {
+    "api": "GET",
+    "path": "/api/stations/LAX-580A"
+   },
+   "result": {
+    "status": 200,
+    "body": {
+     "id": "LAX-580A",
+     "online": true,
+     "admission": "accepted",
+     "last_boot": "Pending",
+     "last_seen": "2031-06-11T08:00:00Z",
+     "protocol": "ocpp1.6",
+     "connectors": []
+    }
+   },
+   "frames": []
+  },
+  {
+   "i": 4,
+   "op": "tick",
+   "step": {
+    "tick": "2031-06-11T08:01:00Z"
+   },
+   "result": {
+    "tick": "2031-06-11T08:01:00Z",
+    "status": 200
+   },
+   "frames": []
+  },
+  {
+   "i": 5,
+   "op": "send",
+   "step": {
+    "send": "LAX-580A",
+    "action": "BootNotification",
+    "payload": {
+     "chargePointVendor": "Larkspur",
+     "chargePointModel": "AC11-W"
+    }
+   },
+   "result": {
+    "action": "BootNotification",
+    "answer": [
+     3,
+     "2",
+     {
+      "status": "Accepted",
+      "interval": 300,
+      "currentTime": "2031-06-11T08:01:00Z"
+     }
+    ]
+   },
+   "frames": [
+    {
+     "st": "LAX-580A",
+     "d": "out",
+     "f": [
+      2,
+      "2",
+      "BootNotification",
+      {
+       "chargePointVendor": "Larkspur",
+       "chargePointModel": "AC11-W"
+      }
+     ]
+    },
+    {
+     "st": "LAX-580A",
+     "d": "in",
+     "f": [
+      3,
+      "2",
+      {
+       "status": "Accepted",
+       "interval": 300,
+       "currentTime": "2031-06-11T08:01:00Z"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "i": 6,
+   "op": "api",
+   "step": {
+    "api": "GET",
+    "path": "/api/stations/LAX-580A"
+   },
+   "result": {
+    "status": 200,
+    "body": {
+     "id": "LAX-580A",
+     "online": true,
+     "admission": "accepted",
+     "last_boot": "Accepted",
+     "last_seen": "2031-06-11T08:01:00Z",
+     "protocol": "ocpp1.6",
+     "connectors": []
+    }
+   },
+   "frames": []
+  }
+ ]
+}

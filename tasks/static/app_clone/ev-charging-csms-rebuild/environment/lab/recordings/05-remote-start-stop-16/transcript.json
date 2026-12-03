@@ -1,0 +1,550 @@
+{
+ "start": "2031-06-11T08:00:00Z",
+ "steps": [
+  {
+   "i": 0,
+   "op": "api",
+   "step": {
+    "api": "PUT",
+    "path": "/api/sites/LAX-16",
+    "body": {
+     "time_zone": "America/Los_Angeles",
+     "tariff": null
+    }
+   },
+   "result": {
+    "status": 200,
+    "body": {
+     "time_zone": "America/Los_Angeles",
+     "tariff": null,
+     "id": "LAX-16"
+    }
+   },
+   "frames": []
+  },
+  {
+   "i": 1,
+   "op": "api",
+   "step": {
+    "api": "PUT",
+    "path": "/api/tokens/D044CD2C",
+    "body": {
+     "status": "accepted",
+     "valid_until": null,
+     "group": null,
+     "type": "ISO14443"
+    }
+   },
+   "result": {
+    "status": 200,
+    "body": {
+     "status": "accepted",
+     "valid_until": null,
+     "group": null,
+     "type": "ISO14443",
+     "id": "D044CD2C"
+    }
+   },
+   "frames": []
+  },
+  {
+   "i": 2,
+   "op": "api",
+   "step": {
+    "api": "PUT",
+    "path": "/api/stations/LAX-975E",
+    "body": {
+     "password": "eah76b7tkch5",
+     "admission": "accepted",
+     "heartbeat_interval": 600,
+     "site": "LAX-16",
+     "settings": []
+    }
+   },
+   "result": {
+    "status": 200,
+    "body": {
+     "id": "LAX-975E",
+     "online": false,
+     "admission": "accepted",
+     "last_boot": null,
+     "last_seen": null,
+     "protocol": null,
+     "connectors": []
+    }
+   },
+   "frames": []
+  },
+  {
+   "i": 3,
+   "op": "connect",
+   "step": {
+    "connect": "LAX-975E",
+    "protocol": "ocpp1.6",
+    "password": "eah76b7tkch5"
+   },
+   "result": {
+    "connected": true,
+    "http_status": 101,
+    "subprotocol": "ocpp1.6"
+   },
+   "frames": []
+  },
+  {
+   "i": 4,
+   "op": "send",
+   "step": {
+    "send": "LAX-975E",
+    "action": "BootNotification",
+    "payload": {
+     "chargePointVendor": "Larkspur",
+     "chargePointModel": "AC11-W"
+    }
+   },
+   "result": {
+    "action": "BootNotification",
+    "answer": [
+     3,
+     "1",
+     {
+      "status": "Accepted",
+      "interval": 600,
+      "currentTime": "2031-06-11T08:00:00Z"
+     }
+    ]
+   },
+   "frames": [
+    {
+     "st": "LAX-975E",
+     "d": "out",
+     "f": [
+      2,
+      "1",
+      "BootNotification",
+      {
+       "chargePointVendor": "Larkspur",
+       "chargePointModel": "AC11-W"
+      }
+     ]
+    },
+    {
+     "st": "LAX-975E",
+     "d": "in",
+     "f": [
+      3,
+      "1",
+      {
+       "status": "Accepted",
+       "interval": 600,
+       "currentTime": "2031-06-11T08:00:00Z"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "i": 5,
+   "op": "send",
+   "step": {
+    "send": "LAX-975E",
+    "action": "StatusNotification",
+    "payload": {
+     "connectorId": 1,
+     "status": "Available",
+     "errorCode": "NoError"
+    }
+   },
+   "result": {
+    "action": "StatusNotification",
+    "answer": [
+     3,
+     "2",
+     {}
+    ]
+   },
+   "frames": [
+    {
+     "st": "LAX-975E",
+     "d": "out",
+     "f": [
+      2,
+      "2",
+      "StatusNotification",
+      {
+       "connectorId": 1,
+       "status": "Available",
+       "errorCode": "NoError"
+      }
+     ]
+    },
+    {
+     "st": "LAX-975E",
+     "d": "in",
+     "f": [
+      3,
+      "2",
+      {}
+     ]
+    }
+   ]
+  },
+  {
+   "i": 6,
+   "op": "tick",
+   "step": {
+    "tick": "2031-06-11T08:01:00Z"
+   },
+   "result": {
+    "tick": "2031-06-11T08:01:00Z",
+    "status": 200
+   },
+   "frames": []
+  },
+  {
+   "i": 7,
+   "op": "api",
+   "step": {
+    "api": "POST",
+    "path": "/api/stations/LAX-975E/commands",
+    "body": {
+     "type": "remote_start",
+     "evse": 1,
+     "token": "D044CD2C"
+    }
+   },
+   "result": {
+    "status": 202,
+    "body": {
+     "id": "K1",
+     "type": "remote_start",
+     "status": "queued",
+     "evse": 1,
+     "token": "D044CD2C"
+    }
+   },
+   "frames": [
+    {
+     "st": "LAX-975E",
+     "d": "in",
+     "f": [
+      2,
+      "c1",
+      "RemoteStartTransaction",
+      {
+       "connectorId": 1,
+       "idTag": "D044CD2C"
+      }
+     ]
+    },
+    {
+     "st": "LAX-975E",
+     "d": "out",
+     "f": [
+      3,
+      "c1",
+      {
+       "status": "Accepted"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "i": 8,
+   "op": "send",
+   "step": {
+    "send": "LAX-975E",
+    "action": "StartTransaction",
+    "payload": {
+     "connectorId": 1,
+     "idTag": "D044CD2C",
+     "meterStart": 500,
+     "timestamp": "2031-06-11T08:01:00Z"
+    },
+    "bind": "t"
+   },
+   "result": {
+    "action": "StartTransaction",
+    "answer": [
+     3,
+     "3",
+     {
+      "transactionId": 1,
+      "idTagInfo": {
+       "status": "Accepted"
+      }
+     }
+    ]
+   },
+   "frames": [
+    {
+     "st": "LAX-975E",
+     "d": "out",
+     "f": [
+      2,
+      "3",
+      "StartTransaction",
+      {
+       "connectorId": 1,
+       "idTag": "D044CD2C",
+       "meterStart": 500,
+       "timestamp": "2031-06-11T08:01:00Z"
+      }
+     ]
+    },
+    {
+     "st": "LAX-975E",
+     "d": "in",
+     "f": [
+      3,
+      "3",
+      {
+       "transactionId": 1,
+       "idTagInfo": {
+        "status": "Accepted"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "i": 9,
+   "op": "tick",
+   "step": {
+    "tick": "2031-06-11T08:31:00Z"
+   },
+   "result": {
+    "tick": "2031-06-11T08:31:00Z",
+    "status": 200
+   },
+   "frames": []
+  },
+  {
+   "i": 10,
+   "op": "send",
+   "step": {
+    "send": "LAX-975E",
+    "action": "MeterValues",
+    "payload": {
+     "connectorId": 1,
+     "transactionId": {
+      "$bound": "t"
+     },
+     "meterValue": [
+      {
+       "timestamp": "2031-06-11T08:31:00Z",
+       "sampledValue": [
+        {
+         "value": "6100",
+         "measurand": "Energy.Active.Import.Register",
+         "unit": "Wh"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "result": {
+    "action": "MeterValues",
+    "answer": [
+     3,
+     "4",
+     {}
+    ]
+   },
+   "frames": [
+    {
+     "st": "LAX-975E",
+     "d": "out",
+     "f": [
+      2,
+      "4",
+      "MeterValues",
+      {
+       "connectorId": 1,
+       "transactionId": 1,
+       "meterValue": [
+        {
+         "timestamp": "2031-06-11T08:31:00Z",
+         "sampledValue": [
+          {
+           "value": "6100",
+           "measurand": "Energy.Active.Import.Register",
+           "unit": "Wh"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "st": "LAX-975E",
+     "d": "in",
+     "f": [
+      3,
+      "4",
+      {}
+     ]
+    }
+   ]
+  },
+  {
+   "i": 11,
+   "op": "api",
+   "step": {
+    "api": "POST",
+    "path": "/api/stations/LAX-975E/commands",
+    "body": {
+     "type": "remote_stop",
+     "session": {
+      "$session": {
+       "station": "LAX-975E",
+       "tx": {
+        "$bound": "t"
+       }
+      }
+     }
+    }
+   },
+   "result": {
+    "status": 202,
+    "body": {
+     "id": "K2",
+     "type": "remote_stop",
+     "status": "queued",
+     "session": "S1"
+    }
+   },
+   "frames": [
+    {
+     "st": "LAX-975E",
+     "d": "in",
+     "f": [
+      2,
+      "c2",
+      "RemoteStopTransaction",
+      {
+       "transactionId": 1
+      }
+     ]
+    },
+    {
+     "st": "LAX-975E",
+     "d": "out",
+     "f": [
+      3,
+      "c2",
+      {
+       "status": "Accepted"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "i": 12,
+   "op": "send",
+   "step": {
+    "send": "LAX-975E",
+    "action": "StopTransaction",
+    "payload": {
+     "transactionId": {
+      "$bound": "t"
+     },
+     "meterStop": 6230,
+     "timestamp": "2031-06-11T08:31:00Z",
+     "reason": "Remote"
+    }
+   },
+   "result": {
+    "action": "StopTransaction",
+    "answer": [
+     3,
+     "5",
+     {}
+    ]
+   },
+   "frames": [
+    {
+     "st": "LAX-975E",
+     "d": "out",
+     "f": [
+      2,
+      "5",
+      "StopTransaction",
+      {
+       "transactionId": 1,
+       "meterStop": 6230,
+       "timestamp": "2031-06-11T08:31:00Z",
+       "reason": "Remote"
+      }
+     ]
+    },
+    {
+     "st": "LAX-975E",
+     "d": "in",
+     "f": [
+      3,
+      "5",
+      {}
+     ]
+    }
+   ]
+  },
+  {
+   "i": 13,
+   "op": "api",
+   "step": {
+    "api": "GET",
+    "path": "/api/sessions"
+   },
+   "result": {
+    "status": 200,
+    "body": [
+     {
+      "id": "S1",
+      "station": "LAX-975E",
+      "evse": 1,
+      "token": "D044CD2C",
+      "transaction_id": 1,
+      "started_at": "2031-06-11T08:01:00Z",
+      "ended_at": "2031-06-11T08:31:00Z",
+      "status": "completed",
+      "energy_wh": 5730,
+      "cost": null
+     }
+    ]
+   },
+   "frames": []
+  },
+  {
+   "i": 14,
+   "op": "api",
+   "step": {
+    "api": "GET",
+    "path": "/api/stations/LAX-975E/commands"
+   },
+   "result": {
+    "status": 200,
+    "body": [
+     {
+      "id": "K1",
+      "type": "remote_start",
+      "status": "accepted",
+      "evse": 1,
+      "token": "D044CD2C"
+     },
+     {
+      "id": "K2",
+      "type": "remote_stop",
+      "status": "accepted",
+      "session": "S1"
+     }
+    ]
+   },
+   "frames": []
+  }
+ ]
+}

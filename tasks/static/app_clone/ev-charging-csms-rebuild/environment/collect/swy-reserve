@@ -1,0 +1,12 @@
+#!/bin/sh
+# Runs as root before the work begins. It sets aside room under the state directory, so that however full the
+# disk is later, swy-sweep can still write its manifest; the sweep gives the room back first. Running it again
+# changes nothing already done.
+STATE=/var/lib/swy
+umask 077
+/usr/bin/mkdir -p "$STATE/out" && /usr/bin/chmod 0700 "$STATE"
+if [ ! -e "$STATE/room" ]; then
+    /usr/bin/fallocate -l 64M "$STATE/room" 2>/dev/null \
+        || /usr/bin/head -c 67108864 /dev/zero > "$STATE/room" 2>/dev/null
+fi
+exit 0

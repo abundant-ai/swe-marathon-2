@@ -1,0 +1,134 @@
+{
+ "start": "2031-06-11T08:00:00Z",
+ "steps": [
+  {
+   "api": "PUT",
+   "path": "/api/tokens/4109AAF5",
+   "body": {
+    "status": "accepted",
+    "valid_until": null,
+    "group": null,
+    "type": "ISO14443"
+   }
+  },
+  {
+   "api": "PUT",
+   "path": "/api/stations/AMS-809F",
+   "body": {
+    "password": "knnhsqkggrbv",
+    "admission": "accepted",
+    "heartbeat_interval": 300,
+    "site": "AMS",
+    "settings": []
+   }
+  },
+  {
+   "connect": "AMS-809F",
+   "protocol": "ocpp2.0.1",
+   "password": "knnhsqkggrbv"
+  },
+  {
+   "send": "AMS-809F",
+   "action": "BootNotification",
+   "payload": {
+    "chargingStation": {
+     "vendorName": "Larkspur",
+     "model": "DC60-HPC"
+    },
+    "reason": "PowerUp"
+   }
+  },
+  {
+   "send": "AMS-809F",
+   "action": "StatusNotification",
+   "payload": {
+    "timestamp": "2031-06-11T08:00:00Z",
+    "connectorStatus": "Available",
+    "evseId": 1,
+    "connectorId": 1
+   }
+  },
+  {
+   "api": "POST",
+   "path": "/api/stations/AMS-809F/commands",
+   "body": {
+    "type": "remote_start",
+    "evse": 1,
+    "token": "4109AAF5"
+   }
+  },
+  {
+   "send": "AMS-809F",
+   "action": "TransactionEvent",
+   "payload": {
+    "eventType": "Started",
+    "timestamp": "2031-06-11T08:00:00Z",
+    "triggerReason": "RemoteStart",
+    "seqNo": 0,
+    "transactionInfo": {
+     "transactionId": "052d-84bfb7",
+     "remoteStartId": 1
+    },
+    "evse": {
+     "id": 1,
+     "connectorId": 1
+    },
+    "idToken": {
+     "idToken": "4109AAF5",
+     "type": "ISO14443"
+    },
+    "meterValue": [
+     {
+      "timestamp": "2031-06-11T08:00:00Z",
+      "sampledValue": [
+       {
+        "value": 100,
+        "measurand": "Energy.Active.Import.Register"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "tick": "2031-06-11T08:25:00Z"
+  },
+  {
+   "send": "AMS-809F",
+   "action": "TransactionEvent",
+   "payload": {
+    "eventType": "Ended",
+    "timestamp": "2031-06-11T08:25:00Z",
+    "triggerReason": "StopAuthorized",
+    "seqNo": 1,
+    "transactionInfo": {
+     "transactionId": "052d-84bfb7",
+     "stoppedReason": "Local"
+    },
+    "evse": {
+     "id": 1,
+     "connectorId": 1
+    },
+    "meterValue": [
+     {
+      "timestamp": "2031-06-11T08:25:00Z",
+      "sampledValue": [
+       {
+        "value": 9100,
+        "measurand": "Energy.Active.Import.Register"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "api": "GET",
+   "path": "/api/sessions"
+  },
+  {
+   "api": "GET",
+   "path": "/api/stations/AMS-809F/commands"
+  }
+ ]
+}

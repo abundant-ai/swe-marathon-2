@@ -1,0 +1,50 @@
+{
+ "start": "2031-06-11T08:00:00Z",
+ "steps": [
+  {
+   "api": "PUT",
+   "path": "/api/stations/AMS-453J",
+   "body": {
+    "password": "fb8ctrhfpk2p",
+    "admission": "accepted",
+    "heartbeat_interval": 300,
+    "site": "AMS",
+    "settings": []
+   }
+  },
+  {
+   "connect": "AMS-453J",
+   "protocol": "ocpp1.6",
+   "password": "fb8ctrhfpk2p"
+  },
+  {
+   "send": "AMS-453J",
+   "action": "BootNotification",
+   "payload": {
+    "chargePointVendor": "Larkspur",
+    "chargePointModel": "AC11-W"
+   }
+  },
+  {
+   "send": "AMS-453J",
+   "action": "StatusNotification",
+   "payload": {
+    "connectorId": 1,
+    "status": "Available",
+    "errorCode": "NoError"
+   }
+  },
+  {
+   "tick": "2031-06-11T08:04:00Z"
+  },
+  {
+   "send": "AMS-453J",
+   "action": "Heartbeat",
+   "payload": {}
+  },
+  {
+   "api": "GET",
+   "path": "/api/stations/AMS-453J"
+  }
+ ]
+}

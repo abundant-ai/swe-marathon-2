@@ -1,0 +1,138 @@
+{
+ "start": "2031-06-11T08:00:00Z",
+ "steps": [
+  {
+   "api": "PUT",
+   "path": "/api/tariffs/T-642A",
+   "body": {
+    "currency": "EUR",
+    "elements": [
+     {
+      "price_components": [
+       {
+        "type": "ENERGY",
+        "price": 0.31,
+        "vat": 21.0,
+        "step_size": 1
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "api": "PUT",
+   "path": "/api/sites/AMS-03",
+   "body": {
+    "time_zone": "Europe/Amsterdam",
+    "tariff": "T-642A"
+   }
+  },
+  {
+   "api": "PUT",
+   "path": "/api/tokens/84FDE1BB",
+   "body": {
+    "status": "accepted",
+    "valid_until": null,
+    "group": null,
+    "type": "ISO14443"
+   }
+  },
+  {
+   "api": "PUT",
+   "path": "/api/stations/AMS-672K",
+   "body": {
+    "password": "mwdd5gj2tqbt",
+    "admission": "accepted",
+    "heartbeat_interval": 300,
+    "site": "AMS-03",
+    "settings": []
+   }
+  },
+  {
+   "connect": "AMS-672K",
+   "protocol": "ocpp1.6",
+   "password": "mwdd5gj2tqbt"
+  },
+  {
+   "send": "AMS-672K",
+   "action": "BootNotification",
+   "payload": {
+    "chargePointVendor": "Larkspur",
+    "chargePointModel": "AC22-T2"
+   }
+  },
+  {
+   "send": "AMS-672K",
+   "action": "StatusNotification",
+   "payload": {
+    "connectorId": 1,
+    "status": "Available",
+    "errorCode": "NoError"
+   }
+  },
+  {
+   "send": "AMS-672K",
+   "action": "StartTransaction",
+   "payload": {
+    "connectorId": 1,
+    "idTag": "84FDE1BB",
+    "meterStart": 2000,
+    "timestamp": "2031-06-11T08:00:00Z"
+   },
+   "bind": "t"
+  },
+  {
+   "tick": "2031-06-11T08:20:00Z"
+  },
+  {
+   "send": "AMS-672K",
+   "action": "MeterValues",
+   "payload": {
+    "connectorId": 1,
+    "transactionId": {
+     "$bound": "t"
+    },
+    "meterValue": [
+     {
+      "timestamp": "2031-06-11T08:20:00Z",
+      "sampledValue": [
+       {
+        "value": "5310",
+        "measurand": "Energy.Active.Import.Register",
+        "unit": "Wh"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "api": "GET",
+   "path": "/api/sessions"
+  },
+  {
+   "tick": "2031-06-11T08:40:00Z"
+  },
+  {
+   "send": "AMS-672K",
+   "action": "StopTransaction",
+   "payload": {
+    "transactionId": {
+     "$bound": "t"
+    },
+    "meterStop": 8777,
+    "timestamp": "2031-06-11T08:40:00Z",
+    "reason": "Local"
+   }
+  },
+  {
+   "api": "GET",
+   "path": "/api/sessions"
+  },
+  {
+   "api": "GET",
+   "path": "/api/cdrs"
+  }
+ ]
+}

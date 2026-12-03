@@ -1,0 +1,207 @@
+{
+ "start": "2031-06-11T08:00:00Z",
+ "steps": [
+  {
+   "api": "PUT",
+   "path": "/api/tariffs/T-1EE9",
+   "body": {
+    "currency": "EUR",
+    "elements": [
+     {
+      "price_components": [
+       {
+        "type": "ENERGY",
+        "price": 0.2875,
+        "vat": 21.0,
+        "step_size": 1
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "api": "PUT",
+   "path": "/api/sites/AMS-34",
+   "body": {
+    "time_zone": "Europe/Amsterdam",
+    "tariff": "T-1EE9"
+   }
+  },
+  {
+   "api": "PUT",
+   "path": "/api/tokens/3935D9BA",
+   "body": {
+    "status": "accepted",
+    "valid_until": null,
+    "group": null,
+    "type": "ISO14443"
+   }
+  },
+  {
+   "api": "PUT",
+   "path": "/api/stations/AMS-595E",
+   "body": {
+    "password": "en2b3kussddc",
+    "admission": "accepted",
+    "heartbeat_interval": 300,
+    "site": "AMS-34",
+    "settings": []
+   }
+  },
+  {
+   "connect": "AMS-595E",
+   "protocol": "ocpp2.0.1",
+   "password": "en2b3kussddc"
+  },
+  {
+   "send": "AMS-595E",
+   "action": "BootNotification",
+   "payload": {
+    "chargingStation": {
+     "vendorName": "Larkspur",
+     "model": "DC60-HPC"
+    },
+    "reason": "PowerUp"
+   }
+  },
+  {
+   "send": "AMS-595E",
+   "action": "StatusNotification",
+   "payload": {
+    "timestamp": "2031-06-11T08:00:00Z",
+    "connectorStatus": "Available",
+    "evseId": 1,
+    "connectorId": 1
+   }
+  },
+  {
+   "send": "AMS-595E",
+   "action": "TransactionEvent",
+   "payload": {
+    "eventType": "Started",
+    "timestamp": "2031-06-11T08:00:00Z",
+    "triggerReason": "Authorized",
+    "seqNo": 0,
+    "transactionInfo": {
+     "transactionId": "110d-26c7a4"
+    },
+    "evse": {
+     "id": 1,
+     "connectorId": 1
+    },
+    "idToken": {
+     "idToken": "3935D9BA",
+     "type": "ISO14443"
+    },
+    "meterValue": [
+     {
+      "timestamp": "2031-06-11T08:00:00Z",
+      "sampledValue": [
+       {
+        "value": 40000
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "tick": "2031-06-11T08:15:00Z"
+  },
+  {
+   "send": "AMS-595E",
+   "action": "TransactionEvent",
+   "payload": {
+    "eventType": "Updated",
+    "timestamp": "2031-06-11T08:15:00Z",
+    "triggerReason": "MeterValuePeriodic",
+    "seqNo": 1,
+    "transactionInfo": {
+     "transactionId": "110d-26c7a4"
+    },
+    "meterValue": [
+     {
+      "timestamp": "2031-06-11T08:15:00Z",
+      "sampledValue": [
+       {
+        "value": 43125,
+        "measurand": "Energy.Active.Import.Register"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "tick": "2031-06-11T08:30:00Z"
+  },
+  {
+   "send": "AMS-595E",
+   "action": "TransactionEvent",
+   "payload": {
+    "eventType": "Updated",
+    "timestamp": "2031-06-11T08:30:00Z",
+    "triggerReason": "MeterValuePeriodic",
+    "seqNo": 2,
+    "transactionInfo": {
+     "transactionId": "110d-26c7a4"
+    },
+    "meterValue": [
+     {
+      "timestamp": "2031-06-11T08:30:00Z",
+      "sampledValue": [
+       {
+        "value": 47010,
+        "measurand": "Energy.Active.Import.Register"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "api": "GET",
+   "path": "/api/sessions"
+  },
+  {
+   "tick": "2031-06-11T08:40:00Z"
+  },
+  {
+   "send": "AMS-595E",
+   "action": "TransactionEvent",
+   "payload": {
+    "eventType": "Ended",
+    "timestamp": "2031-06-11T08:40:00Z",
+    "triggerReason": "EVDeparted",
+    "seqNo": 3,
+    "transactionInfo": {
+     "transactionId": "110d-26c7a4",
+     "stoppedReason": "EVDisconnected"
+    },
+    "evse": {
+     "id": 1,
+     "connectorId": 1
+    },
+    "meterValue": [
+     {
+      "timestamp": "2031-06-11T08:40:00Z",
+      "sampledValue": [
+       {
+        "value": 48333
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "api": "GET",
+   "path": "/api/sessions"
+  },
+  {
+   "api": "GET",
+   "path": "/api/cdrs"
+  }
+ ]
+}
