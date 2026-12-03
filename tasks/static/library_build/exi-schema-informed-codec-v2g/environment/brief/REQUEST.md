@@ -44,9 +44,9 @@ An executable `/app/exi`, with its source under `/app`, that takes exactly these
   section 4).
 - On success the exit status is 0.
 
-Each run is on its own. The codec reads the schemas and builds its grammars in every run; it may
-not keep anything between runs, and it writes nothing but `OUT`. It runs with no network, as an
-unprivileged user, in a directory holding only its inputs, with `/app` read-only.
+Each run is on its own: the codec reads the schemas and builds its grammars in every run. It runs
+with no network, as an unprivileged user, in a fresh directory holding only its inputs, with
+`/app` read-only; whatever a run leaves anywhere else is removed before the next one starts.
 
 ## Limits
 

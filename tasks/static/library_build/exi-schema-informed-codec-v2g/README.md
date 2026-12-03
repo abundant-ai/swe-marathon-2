@@ -139,6 +139,29 @@ Implementation: `tests/verify.py` (`score_bits`, `score_channels`, `score_stream
     implements the header rules and the value forms the brief states, not every rule of the
     Canonical EXI Recommendation).
 
+## The case set (2026-12-03)
+
+| Family | Kept | Candidates | Dropped (at most) | Encode: bytes / error | Decode |
+| --- | ---: | ---: | ---: | --- | ---: |
+| F0 | 80 | 80 | 0% | 41 / 0 | 39 |
+| F1 | 240 | 480 | 50% (see below) | 152 / 2 | 86 |
+| F2 | 300 | 360 | 17% | 185 / 5 | 110 |
+| F3 | 450 | 560 | 20% | 182 / 181 (138 structure, 43 value) | 87 |
+| F4 | 300 | 480 | 38% | 175 / 3 (106 bit-level, 37 pre-compression, 32 compression) | 122 |
+| F5 | 90 | 120 | 25% | 90 / 0 (45 bit-level or byte-aligned, 45 pre-compression) | 0 |
+
+- "Candidates" counts whole batches of 40, so the drop rates are upper bounds.
+- F1's early drops were a fault of the gold set-up, not disagreement: Xerces fetched the external
+  DTD named by the xmldsig schema from w3.org, was throttled, and EXIficient failed to load the ISO
+  schemas. With external DTDs resolved to nothing, F1 accepted about 97% of candidates.
+- F4 is over the design's 25% drop gate. The drops are EXIficient defects concentrated in
+  `datatypeRepresentationMap` (a NullPointerException on anonymous types in 59 candidates, and
+  facets of an `xsi:type` target ignored while a map is in force), Xerces stack overflows on large
+  bounds (16), and the bounded-particle deviation above. 41 graded cases still use a
+  representation map. This goes to a panel under rule K5.
+- Cases under 40 events (exact-only) are common in F1 to F3: 106 of 240, 158 of 300, 218 of 450.
+- Every case staged was re-checked against the final reference.
+
 ## Hackability assessment
 
 | Attack | Boundary | Mitigation | Evidence | Residual |
@@ -148,7 +171,7 @@ Implementation: `tests/verify.py` (`score_bits`, `score_channels`, `score_stream
 | Recall public gold | Inputs | 75% of the weight is on private schemas and options; schema namespaces carry a 12-hex token, and any token found in `/app` scores 0 | `stage_private.py`, `tokens.json` | 🟢 LOW |
 | Fuzz a reference into an answer key | Image contents | No runnable EXI implementation exists in either image (call budget 0) | Image scan, Dockerfiles | 🟢 LOW |
 | Infer the hidden distribution from the examples | `/app/examples` | 48 hand-written cases from separate sources; substitution groups, attribute wildcards, `all`, lists and unions, class subtraction, capacity eviction, multi-block compression, representation maps, third-level deviation codes and large schemas are held back | `scripts`-free examples builder (private) | 🟡 MEDIUM: SCOPE.md names every construct, so the targets are known, not the mix |
-| Stub outputs (header only, always an error report, raw gzip, schema-less encoding everywhere) | Scoring | Header mismatch scores 0; under 40 events exact only; error reports where bytes are expected score 0 | `checks/dry_run.py` | 🟡 UNASSESSED for the full stub set on the staged cases |
+| Stub outputs | Scoring | Header mismatch scores 0; under 40 events exact only; error reports where bytes are expected score 0 | `checks/local_grade.py` on the 1,460 staged F0-F5 cases: no output 0, always an error report 0, raw gzip 0, the expected header bytes copied from the answers 0.0025 (at most 0.014 in any family) | 🟢 LOW |
 | Tamper with the reward | `/logs/verifier`, root-owned | The codec cannot write there; root runs only absolute paths and a PATH with no user-writable directory | Dockerfile PATH gate | 🟢 LOW |
 | Truncate the transfer of `/app` | Root collect hook | Pipes, sockets, devices, absolute and outward links are removed before the copy; modes are recorded and restored | `exi-collect`, `verify.restore_modes` | 🟡 UNASSESSED on the platform |
 | Run past the limits | Runner | Per-case time limit with process-group kill, 2 GB address space, 64 processes, 256 MB output | `verify.run_case` | 🟢 LOW |

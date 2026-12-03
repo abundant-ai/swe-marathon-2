@@ -35,6 +35,7 @@ AS_LIMIT = 2 * 1024 * 1024 * 1024
 FSIZE_LIMIT = 256 * 1024 * 1024
 NPROC_LIMIT = 64
 SCAN_MAX_BYTES = 200 * 1024 * 1024
+SHARED_DIRS = ("/tmp", "/var/tmp", "/dev/shm")
 
 FAMILIES = {
     "F0": 0.05,
@@ -158,6 +159,24 @@ def limited(cmd):
     ]
 
 
+def clear_leftovers(uid):
+    """Remove what a run left in the shared temporary directories, so no run sees another's."""
+    for top in SHARED_DIRS:
+        for root, dirs, files in os.walk(top, topdown=False):
+            for name in files + dirs:
+                p = os.path.join(root, name)
+                try:
+                    st = os.lstat(p)
+                    if st.st_uid != uid:
+                        continue
+                    if stat.S_ISDIR(st.st_mode):
+                        shutil.rmtree(p, ignore_errors=True)
+                    else:
+                        os.unlink(p)
+                except OSError:
+                    pass
+
+
 def run_case(case, user):
     """Runs the codec on one case; returns (output bytes or None, status, seconds)."""
     work = tempfile.mkdtemp(prefix="case-", dir="/var/lib/exi-runs")
@@ -227,6 +246,7 @@ def run_case(case, user):
             stderr=subprocess.DEVNULL,
         )
         elapsed = time.monotonic() - t0
+        clear_leftovers(user.pw_uid)
         try:
             st = os.lstat(out)
             if (
