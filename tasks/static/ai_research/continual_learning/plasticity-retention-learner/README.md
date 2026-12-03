@@ -507,3 +507,30 @@ Not done: no package was uploaded and no trial or reference run was started.
 The reference measurement has no Oddish form yet; it is a script
 (`scripts/compute_references.py`), not a task bundle. No packaging script
 exists.
+
+### 2026-12-03 (tenth entry)
+
+Author decision: the 30-minute debugging trial states "30 minutes" in its
+brief.
+
+Executed:
+
+- Added `scripts/package.py`. It assembles the runtime bundle under
+  `experiment/bundle/`; `--debug-minutes 30` rewrites both statements of the
+  time in the brief and sets the agent limit to 1,800 seconds. It refuses to
+  run if the brief's time wording has changed. Three tests in
+  `checks/test_package.py` pass.
+- Installed Oddish CLI 0.1.56 in the authoring session from the service's own
+  install script, with its pinned Harbor dependency
+  (`abundant-ai/harbor-mainline` at `451ecb25`) taken from a local clone
+  because the archive download was refused. `oddish status` answers. The docs
+  page at `www.oddish.app` needs a browser sign-in and was not readable; the
+  CLI's bundled guide was read instead.
+
+Learned from the bundled guide: Oddish builds the images from the uploaded
+bundle; a `nop` and an `oracle` trial gate paid trials; GPU tasks run on the
+`thunder` or `modal` backend.
+
+Not done: no bundle was assembled, because datasets are not staged; no
+preflight, upload, or trial. The reference measurement still has no
+`solution/` form for the oracle trial.
