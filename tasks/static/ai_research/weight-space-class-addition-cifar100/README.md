@@ -71,8 +71,30 @@ increments 1, 2, 5 and 10):
 
 The task uses width 32. Doubling the width changes no method by more than 0.02, so the smaller
 network was kept. The anchors are the width-32 rows rounded to two decimals. The reference solution
-lands near the middle of the scale (about 0.5); a frozen-feature method like the CIFAR-10 reference
-solution is being tried (see the log).
+lands near the middle of the scale: 0.49 on Oddish (trial 5, metric 0.520, 12 minutes).
+
+Freezing the features after increment 1, which is the CIFAR-10 reference solution, is worse here.
+Ten classes are too few to learn features for the other ninety, and with one linear layer the
+covariance cannot be carried in the weights the simple way. Oracle-variant tasks, same files and
+verifier (experiment https://www.oddish.app/experiments/e85bb2d0):
+
+| Frozen features after increment 1, head from class statistics | metric | reward |
+| --- | --- | --- |
+| LDA, covariance from each increment's own classes, no rotation task | 0.266 | 0.011 |
+| LDA, same, with the rotation task, 60 epochs | 0.335 | 0.142 |
+| LDA, same, with the rotation task, 120 epochs | 0.349 | 0.168 |
+| Nearest class mean, with the rotation task | 0.428 | 0.317 |
+| Reference solution (distillation plus weight aligning) | 0.520 | 0.490 |
+
+## Solver results
+
+Three trials per agent on one L4, 120 minutes, experiment
+https://www.oddish.app/experiments/891995a4. In progress; rows are added as trials finish.
+
+| Trial | Agent | 10 | 20 | 50 | 100 classes | metric | reward | Method and rule |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 7 | Codex, GPT-6.2 Sol | 0.85 | 0.74 | 0.58 | 0.43 | 0.585 | 0.614 | Supervised plus contrastive training at increment 1; later increments adapt the deeper blocks with distillation; the last residual block holds a whitening transform and the linear layer a discriminant classifier, whose statistics are recovered from the previous file. Reads one increment file per step. Obeys the rule. |
+| 12 | Claude Code, DeepSeek v4.1 Flash | | | | | | | Failed after 14 minutes on a provider error (HTTP 400), not on the task. |
 
 ## Running on Oddish
 
@@ -98,7 +120,7 @@ increment files and the starting weights (all git-ignored), both copies of `spec
 
 | Version | Task Definition | Key Changes | Experiment Link | QA Results |
 | --- | --- | --- | --- | --- |
-| c100-v1 | CIFAR-10 v9's format on CIFAR-100: half-width ResNet-18 from random weights, ten increments of ten classes, ten weight files; `model_k` may use only `model_{k-1}` and the 5,000 training images of the ten arriving classes. Reward: clip((metric − 0.26) / (0.79 − 0.26), 0, 1), metric = mean accuracy of the ten files on the classes seen so far. One L4, 120 minutes. | New task. PyTorch grader with batch-norm statistics in the weight file; anchors from a GPU lab; reference solution is distillation plus weight aligning. | https://www.oddish.app/experiments/891995a4 (lab: https://www.oddish.app/experiments/cdf4786f) | With placeholder anchors (0 and 1): nop 0, reference solution metric 0.520 in 12.5 minutes. With the real anchors: nop 0 (trial 4); oracle (trial 5) and nine solver trials (6 to 14, three per agent) running. Author checks: 8 passed. No QA yet. |
+| c100-v1 | CIFAR-10 v9's format on CIFAR-100: half-width ResNet-18 from random weights, ten increments of ten classes, ten weight files; `model_k` may use only `model_{k-1}` and the 5,000 training images of the ten arriving classes. Reward: clip((metric − 0.26) / (0.79 − 0.26), 0, 1), metric = mean accuracy of the ten files on the classes seen so far. One L4, 120 minutes. | New task. PyTorch grader with batch-norm statistics in the weight file; anchors from a GPU lab; reference solution is distillation plus weight aligning. | https://www.oddish.app/experiments/891995a4 (lab: https://www.oddish.app/experiments/cdf4786f) | With placeholder anchors (0 and 1): nop 0, reference solution metric 0.520 in 12.5 minutes. With the real anchors: nop 0 (trial 4); oracle 0.490 (trial 5, metric 0.520, 12 minutes); GPT-6.2 Sol 0.614 (trial 7); the other solver trials are running. Frozen-feature oracle variants score 0.01 to 0.32, below the reference solution. Author checks: 8 passed. No QA yet. |
 
 ### 2026-12-02 (task built)
 
@@ -118,3 +140,13 @@ increment files and the starting weights (all git-ignored), both copies of `spec
   https://www.oddish.app/experiments/e85bb2d0) try frozen features after increment 1 with a head built
   from class statistics: LDA with a covariance estimated from each increment's own classes, with and
   without the rotation task, at 60 and 120 epochs, and nearest class mean.
+
+### 2026-12-03 (02:20 UTC: oracle, first solver result, frozen-feature variants)
+
+- Oracle with the real anchors: 0.490 (metric 0.520), the same metric as the placeholder run.
+- The four frozen-feature variants all score below the reference solution (table under "Reference
+  solution and anchors"), so `solution/solve.py` stays as it is. The reward scale has room above it:
+  the first finished solver trial (GPT-6.2 Sol, trial 7) scores 0.614 with a method that combines
+  distillation with a discriminant head stored in the last residual block.
+- DeepSeek trial 12 failed on a provider error. Trials 3, 15 and 16 are Oddish's description
+  writers, not solvers.
