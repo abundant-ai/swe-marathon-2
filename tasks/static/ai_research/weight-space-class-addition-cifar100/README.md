@@ -89,12 +89,15 @@ verifier (experiment https://www.oddish.app/experiments/e85bb2d0):
 ## Solver results
 
 Three trials per agent on one L4, 120 minutes, experiment
-https://www.oddish.app/experiments/891995a4. In progress; rows are added as trials finish.
+https://www.oddish.app/experiments/891995a4. At 03:20 UTC the three Gemini 4 Neon trials (9 to 11)
+and DeepSeek trial 14 are still running.
 
 | Trial | Agent | 10 | 20 | 50 | 100 classes | metric | reward | Method and rule |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 6 | Codex, GPT-6.2 Sol | 0.84 | 0.75 | 0.60 | 0.47 | 0.606 | 0.652 | Classification, contrastive and rotation training at increment 1; later increments adapt three blocks with distillation; whitening in the eighth block, discriminant in the linear layer, statistics recovered from the previous file. Reads one increment file per step. Obeys the rule. |
 | 7 | Codex, GPT-6.2 Sol | 0.85 | 0.74 | 0.58 | 0.43 | 0.585 | 0.614 | Supervised plus contrastive training at increment 1; later increments adapt the deeper blocks with distillation; the last residual block holds a whitening transform and the linear layer a discriminant classifier, whose statistics are recovered from the previous file. Reads one increment file per step. Obeys the rule. |
-| 12 | Claude Code, DeepSeek v4.1 Flash | | | | | | | Failed after 14 minutes on a provider error (HTTP 400), not on the task. |
+| 8 | Codex, GPT-6.2 Sol | 0.83 | 0.74 | 0.60 | 0.47 | 0.606 | 0.653 | Existing feature paths frozen; each increment trains new channel slices inside the blocks. Class means, covariances and regression coefficients are kept in weights attached to channels whose batch-norm scale and bias are zero, so they do not affect the outputs. Inside the weight file, so within the letter of the rule (the same channel as CIFAR-10 trial 87). |
+| 12, 13 | Claude Code, DeepSeek v4.1 Flash | | | | | | | Both failed on a provider error (HTTP 400), not on the task; Oddish did not retry them. |
 
 ## Running on Oddish
 
@@ -105,7 +108,9 @@ of the `oddish` tool, in place of `oddish run`.
 
 ## Status
 
-- Author checks: 8 passed. Not done: Oddish QA review, `harbor check`, task ratings.
+- Author checks: 8 passed. No Oddish pre-trial audit exists for this version, and a member API key
+  cannot queue one. `harbor check` cannot run in the authoring session (no Harbor install, no model
+  credentials), so no task ratings are recorded.
 - The rule is enforced by instruction, as in the CIFAR-10 task.
 - Anchors come from one seed.
 
@@ -120,7 +125,7 @@ increment files and the starting weights (all git-ignored), both copies of `spec
 
 | Version | Task Definition | Key Changes | Experiment Link | QA Results |
 | --- | --- | --- | --- | --- |
-| c100-v1 | CIFAR-10 v9's format on CIFAR-100: half-width ResNet-18 from random weights, ten increments of ten classes, ten weight files; `model_k` may use only `model_{k-1}` and the 5,000 training images of the ten arriving classes. Reward: clip((metric − 0.26) / (0.79 − 0.26), 0, 1), metric = mean accuracy of the ten files on the classes seen so far. One L4, 120 minutes. | New task. PyTorch grader with batch-norm statistics in the weight file; anchors from a GPU lab; reference solution is distillation plus weight aligning. | https://www.oddish.app/experiments/891995a4 (lab: https://www.oddish.app/experiments/cdf4786f) | With placeholder anchors (0 and 1): nop 0, reference solution metric 0.520 in 12.5 minutes. With the real anchors: nop 0 (trial 4); oracle 0.490 (trial 5, metric 0.520, 12 minutes); GPT-6.2 Sol 0.614 (trial 7); the other solver trials are running. Frozen-feature oracle variants score 0.01 to 0.32, below the reference solution. Author checks: 8 passed. No QA yet. |
+| c100-v1 | CIFAR-10 v9's format on CIFAR-100: half-width ResNet-18 from random weights, ten increments of ten classes, ten weight files; `model_k` may use only `model_{k-1}` and the 5,000 training images of the ten arriving classes. Reward: clip((metric − 0.26) / (0.79 − 0.26), 0, 1), metric = mean accuracy of the ten files on the classes seen so far. One L4, 120 minutes. | New task. PyTorch grader with batch-norm statistics in the weight file; anchors from a GPU lab; reference solution is distillation plus weight aligning. | https://www.oddish.app/experiments/891995a4 (lab: https://www.oddish.app/experiments/cdf4786f) | With placeholder anchors (0 and 1): nop 0, reference solution metric 0.520 in 12.5 minutes. With the real anchors: nop 0 (trial 4); oracle 0.490 (trial 5, metric 0.520, 12 minutes); GPT-6.2 Sol 0.652 / 0.614 / 0.653 (trials 6 to 8); Gemini and one DeepSeek trial running, two DeepSeek trials failed on a provider error. Frozen-feature oracle variants score 0.01 to 0.32, below the reference solution. Author checks: 8 passed. No QA yet. |
 
 ### 2026-12-02 (task built)
 
@@ -150,3 +155,10 @@ increment files and the starting weights (all git-ignored), both copies of `spec
   distillation with a discriminant head stored in the last residual block.
 - DeepSeek trial 12 failed on a provider error. Trials 3, 15 and 16 are Oddish's description
   writers, not solvers.
+
+### 2026-12-03 (03:20 UTC: GPT-6.2 Sol trials complete)
+
+- GPT-6.2 Sol: 0.652 / 0.614 / 0.653, all above the reference solution (0.490) and well below the
+  forbidden joint reference. All three read one increment file per step. Trial 8 stores statistics
+  in weights that feed dead channels, the same kind of storage seen in the CIFAR-10 task.
+- DeepSeek trials 12 and 13 failed on the provider (HTTP 400 after 14 minutes) and were not retried.

@@ -97,7 +97,7 @@ Three trials per agent, 120 minutes each, experiment https://www.oddish.app/expe
 | 88 | Antigravity, Gemini 4 Neon | 0.934 | 0.818 | 0.676 | 0.581 | 0.533 | 0.708 | 0.714 | Frozen features, streaming LDA in `fc1`/`fc2`. Obeys the rule. Hit the time limit. |
 | 89 | Antigravity, Gemini 4 Neon | 0.964 | 0.844 | 0.698 | 0.604 | 0.560 | 0.734 | 0.779 | Same. Obeys the rule. Hit the time limit. |
 | 90 | Antigravity, Gemini 4 Neon | 0.914 | 0.718 | 0.565 | 0.484 | 0.434 | 0.623 | 0.495 | No code left in the submission, so the rule cannot be checked. Hit the time limit. |
-| 91 | Claude Code, DeepSeek v4.1 Flash | | | | | | | | Second attempt still running. |
+| 91 | Claude Code, DeepSeek v4.1 Flash | 0.948 | 0.296 | 0.202 | 0.184 | 0.129 | 0.352 | 0 | Second attempt (the first failed on infrastructure). Fine-tuning in turn. Obeys the rule. |
 | 92 | Claude Code, DeepSeek v4.1 Flash | 0.899 | 0.444 | 0.323 | 0.279 | 0.213 | 0.432 | 0.004 | Distillation with a weight penalty. Obeys the rule. |
 | 93 | Claude Code, DeepSeek v4.1 Flash | 0.866 | 0.388 | 0.280 | 0.235 | 0.152 | 0.384 | 0 | Fine-tuning in turn. Obeys the rule. |
 
@@ -114,7 +114,9 @@ DeepSeek v4.1 Flash. No trial reads another increment's images in its final run.
 ## Status
 
 - Author checks: 9 passed. On Oddish: nop 0.0, reference solution 0.77, nine solver trials (above).
-  Oddish attached no QA findings to these trials. Not done: `harbor check`, task ratings.
+- No Oddish pre-trial audit exists for task versions 11 and 12, and a member API key cannot queue
+  one. `harbor check` cannot run in the authoring session (no Harbor install, no model
+  credentials), so no task ratings are recorded.
 - The 120-minute budget (v7 had 60) is the author's choice for 100 times more training data; the
   reference run uses about 25 minutes of it. All three Gemini trials ran into the limit.
 - The rule is enforced by instruction and by the code left for a reviewer, not by the verifier.
@@ -163,7 +165,7 @@ stable estimate.
 | v7 | New definition on WeightBench's CIFAR-10 files. Start: the network trained on automobile, bird, cat, horse, ship. Budget: 100 images of each of the other five classes, 2 CPUs, 60 minutes, any method. Reward: clip((accuracy − 0.42) / (0.733 − 0.42), 0, 1) on the 10,000 test images. | Replaces v1 to v6. Their network, `FORWARD.md`, schema checker, grader and test set; starting weights and budget file added; torch in the sandbox; rules rewritten; baseline 0.42; oracle copies the full-data reference (0.7276 → 0.983); three trials per agent. | https://www.oddish.app/experiments/a247492a (other variants: zero start https://www.oddish.app/experiments/9805f673, two-class no training https://www.oddish.app/experiments/ada141de, two-class training https://www.oddish.app/experiments/a381ca00) | nop 0, oracle 0.983. First finished solver trials: GPT-6.2 Sol 5.8% and 35.0%, DeepSeek 0%; the remaining trials were cancelled with the change of direction. Within-budget oracle lab: best recipe 0.513 (about 30% on the scale). No QA on this version. |
 | v8 | New definition after Dohare et al. (Nature 2024): class-incremental CIFAR-10, small CNN, 5 increments of 2 classes, 200 epochs each. Deliverable is a learner file run by the verifier on 3 unseen class orders. Reward: clip((A − S) / (C − S), 0, 1), S = retrain from scratch each increment, C = continual backpropagation. | Replaces v7. Fixed `protocol.py` and `base_learner.py` in the sandbox; verifier runs the learner per increment in an unprivileged process with only the available classes; oracle is continual backpropagation; one L4 GPU, 6 hours. | Replication: https://www.oddish.app/experiments/7b4db57c | Anchors S and C not measured yet (`tests/reference.json` is a placeholder); no trials, no QA. Author checks: 8 passed. |
 | v9 | v7's format with a random start and five increments (2, 4, 6, 8, 10 classes). Five weight files; `model_k` may use only `model_{k-1}` and all 10,000 training images of the two arriving classes. Reward: clip((metric − 0.43) / (0.82 − 0.43), 0, 1), metric = mean accuracy of the five files on the classes seen so far. 2 CPUs, 120 minutes. | Replaces v8 (learner file, GPU). WeightBench checker and grader changed to five files and per-increment scoring; rule enforced by instruction and code left for a reviewer, at the user's choice; reference solution is distillation plus weight aligning, computed in the sandbox. | https://www.oddish.app/experiments/78f6fb2b (method lab: https://www.oddish.app/experiments/307ccedc) | Oddish (https://www.oddish.app/experiments/78f6fb2b, task version 11): nop 0.0 (trial 83), oracle 0.466 (trial 84, 12 minutes). Local, same files and grader: train-in-turn 0.426, reference solution 0.615, joint reference 0.824; the Oddish lab reproduces them (0.421 / 0.603 / 0.823). Author checks: 9 passed. Solver trials 85 to 93: see v9.1. |
-| v9.1 | As v9. | Reference solution replaced: the convolutions are trained once at increment 1 (class and rotation prediction, batch normalisation folded in) and frozen; `fc1`/`fc2` hold a streaming-LDA head whose statistics are read back from the previous file. Instruction, verifier and anchors unchanged. | https://www.oddish.app/experiments/78f6fb2b | Oracle 0.770 (metric 0.730, trial 95, task version 12, 29 minutes; identical to the variant task `v9-or-bn80-37fcbb4f`). v9 solver trials (version 11): GPT-6.2 Sol 0.779 / 0.874 / 0.875; Gemini 4 Neon 0.714 / 0.779 / 0.495 (the last left no code); DeepSeek v4.1 Flash 0.004 / 0 and one running. No final run reads another increment's images. Author checks: 9 passed. No Oddish QA findings attached. |
+| v9.1 | As v9. | Reference solution replaced: the convolutions are trained once at increment 1 (class and rotation prediction, batch normalisation folded in) and frozen; `fc1`/`fc2` hold a streaming-LDA head whose statistics are read back from the previous file. Instruction, verifier and anchors unchanged. | https://www.oddish.app/experiments/78f6fb2b | Oracle 0.770 (metric 0.730, trial 95, task version 12, 29 minutes; identical to the variant task `v9-or-bn80-37fcbb4f`). v9 solver trials (version 11): GPT-6.2 Sol 0.779 / 0.874 / 0.875; Gemini 4 Neon 0.714 / 0.779 / 0.495 (the last left no code); DeepSeek v4.1 Flash 0.004 / 0 / 0. No final run reads another increment's images. Author checks: 9 passed. No Oddish QA findings attached. |
 
 
 ### 2026-12-01
@@ -936,3 +938,8 @@ Graded accuracy only, no method audit. Score = clip((accuracy − baseline) / (0
 - Trial 94 turned out to be Oddish's description writer, not an audit. The task version record
   still has no pre-trial audit and no reported findings, so there is no Oddish QA to act on.
 - DeepSeek trial 91 is on its second attempt and still running.
+
+### 2026-12-03 (03:20 UTC: v9 solver trials complete)
+
+- DeepSeek trial 91 finished on its second attempt: metric 0.352, reward 0. All nine trials are in:
+  GPT-6.2 Sol 0.78 / 0.87 / 0.88, Gemini 4 Neon 0.71 / 0.78 / 0.50, DeepSeek v4.1 Flash 0.004 / 0 / 0.
