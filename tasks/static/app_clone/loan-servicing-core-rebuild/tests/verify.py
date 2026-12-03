@@ -104,7 +104,7 @@ def run_bounded(
     has decided, with a note. The server's processes are ended after the reward is published.
 
     Raises:
-        EvaluationError: The replay raised one, or ran out of time before it had read the scenarios.
+        EvaluationError: The replay raised one, or ran out of time before it had read the sessions.
     """
     outcome: dict[str, Any] = {}
 
@@ -185,6 +185,12 @@ def manifest_record(server: Path) -> dict[str, list[str]]:
     Returns:
         Notes for the metrics and the hook's diagnostic lines under sweep_log.
         Diagnostic lines do not affect the reward.
+
+    The collect hook runs as root after the work and writes the manifest for
+    every tree, an empty or refused one included, and nothing the work leaves
+    behind can stop it. A tree without a manifest therefore means the hook did
+    not run or the copy was cut short: a fault of the collection, not of the
+    submission, so it is an error without a reward, never a score.
 
     Raises:
         EvaluationError: The directory or manifest is missing or unreadable,

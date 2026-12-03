@@ -1,6 +1,4 @@
-# Private material for this task, never committed (this repository is public). The reference service's source is
-# copied into the upload bundle from solution/larkspur/; the session generator and its seeds stay in private/, and
-# the generated sessions in tests/private/ are rebuilt from them.
+# Kept out of this public repository: the reference service, the recorded sessions and the generator with its seeds.
 private/
 solution/larkspur/
 tests/private/

@@ -19,9 +19,12 @@ recorded transactions, the tenant's calendar and the business date.
 ## 2. Arithmetic and rounding
 
 All amounts are computed exactly (as fractions, never in floating point) and rounded only where this manual says.
-**Rounding** is always to the nearest value, and a value exactly halfway goes to the even neighbour: with two
-digits, `10.125` becomes `10.12` and `10.135` becomes `10.14`. "Rounded" below means rounded this way to the
-currency's digits, unless a step is named.
+**Rounding** to a step goes to the nearest multiple of the step, and a value exactly halfway between two multiples
+goes to the even multiple, the one that is an even number of steps. With the step `0.01`, `10.125` becomes `10.12`
+and `10.135` becomes `10.14`; with the step `0.05`, `10.125` (202.5 steps) becomes `10.10` and `10.175` (203.5
+steps) becomes `10.20`; with the step `10` and no digits, `125` becomes `120` and `135` becomes `140`. "Rounded"
+below means rounded this way to the currency's smallest unit (`1` with no digits, `0.01` with two, `0.001` with
+three), unless another step is named.
 
 Rates are annual percentages. A period's interest on a balance `B` at annual rate `r` over a year fraction `f`
 (section 5) is `B × r / 100 × f`, computed exactly, then rounded once.
@@ -110,7 +113,8 @@ installment that has not started while the principal outstanding is zero.
 ### 6.4 After a charge-off
 
 An installment whose nominal start date is on or after the charge-off date carries no interest. The installment
-whose period contains the charge-off date keeps its full interest. Fees still apply.
+whose period contains the charge-off date keeps its full interest. Installment fees and specified-date charges still
+apply.
 
 ## 7. Fees and penalties
 
@@ -181,9 +185,9 @@ A `WAIVE_INTEREST` transaction waives interest owed by PAST_DUE and DUE installm
   (section 7), the loan's status stays `ACTIVE`, and repayments dated on or after the charge-off date are still
   accepted. `chargedOffOn` is its date.
 - A **write-off** closes the loan. At its place in the history every installment whose period has not started gets
-  zero interest and has its fees fixed (unless 6.3 cancels them); then every amount still owed, in every part of
-  every installment, is written off and shown in the installment's `writtenOff`. The loan becomes `WRITTEN_OFF` with
-  `writtenOffOn` and `closedOn` equal to its date.
+  zero interest and has its installment fee and its specified-date fees and penalties fixed (unless 6.3 cancels
+  them); then every amount still owed, in every part of every installment, is written off and shown in the
+  installment's `writtenOff`. The loan becomes `WRITTEN_OFF` with `writtenOffOn` and `closedOn` equal to its date.
 
 ## 10. Status
 

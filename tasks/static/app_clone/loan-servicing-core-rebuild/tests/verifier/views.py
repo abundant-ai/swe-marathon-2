@@ -2,7 +2,8 @@
 
 Identifiers are assigned by each service, so before an answer is compared every identifier in it is replaced by the
 name the session gave the resource when it was created (`L3` for the third loan, `X17` for a transaction, ...). An
-identifier the session never saw becomes `?<id>`, which matches nothing recorded. The same function is applied to
+identifier the session never saw becomes `?<id>`, which matches nothing recorded; every resource a recorded answer
+names was captured by its session when it was created. The same function is applied to
 the recorded answers and to the answers given, so only the identifiers' meaning is compared, never their values.
 """
 
@@ -116,16 +117,29 @@ def project(view: str, status: int, body: Any) -> Any:
         return [status, MISSING]
     if status >= 300 or view == "error":
         return [status, body.get("errors", MISSING)]
-    if view == "schedule":
+    # a loan read: every installment's number, dates and amounts due
+    if view == "terms":
         return [status, rows(body, INSTALLMENT_TERMS)]
-    if view == "installments":
-        return [status, rows(body, INSTALLMENT_STATE)]
-    if view == "transactions":
-        return [status, body.get("transactions", MISSING)]
-    if view == "summary":
-        return [status, header(body)]
+    # a loan read: what was paid, waived and written off, the transactions, the header and the summary
+    if view == "state":
+        return [
+            status,
+            rows(body, INSTALLMENT_STATE),
+            body.get("transactions", MISSING),
+            header(body),
+        ]
     if view == "delinquency":
         return [status, body.get("delinquency", MISSING)]
+    # a loan read as a whole (a gate for what follows on the loan): its terms, its state and its delinquency
+    if view == "read":
+        return [
+            status,
+            rows(body, INSTALLMENT_TERMS),
+            rows(body, INSTALLMENT_STATE),
+            body.get("transactions", MISSING),
+            header(body),
+            body.get("delinquency", MISSING),
+        ]
     if (
         view == "gate"
     ):  # a disbursement's answer: the loan's status, disbursement date and due dates

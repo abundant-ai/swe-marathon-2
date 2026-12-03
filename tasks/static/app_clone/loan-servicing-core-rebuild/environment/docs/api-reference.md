@@ -33,8 +33,11 @@ A refused request is answered with a 4xx status and this body, and changes nothi
 `field` is the request field the error is about, or `null`. Requests are checked in this order:
 
 1. A `POST` or `PUT` whose body is not a JSON object: `400`, code `body.invalid`, field `null`.
-2. A path that is not one of the routes below: `404 route.not.found`. A path under `/api/tenants/{tenant}/` names a
-   tenant first: an unknown tenant is `404 tenant.not.found`, checked before the rest of the path.
+2. A path that is not one of the routes below, or a route called with a method not listed for it: `404
+   route.not.found` (the core never answers `405`). Where a route takes an identifier (`{loan}`, `{transaction}`),
+   that path segment is written in decimal digits `0`-`9`, and a segment of any other form there matches no route. A
+   path under `/api/tenants/{tenant}/` names a tenant first: an unknown tenant is `404 tenant.not.found`, checked
+   before the rest of the path.
 3. An unknown loan in the path: `404 loan.not.found`; an unknown transaction of that loan: `404
    transaction.not.found`.
 4. **Stage one, the fields.** Each field of the route's table is checked in table order: a required field that is

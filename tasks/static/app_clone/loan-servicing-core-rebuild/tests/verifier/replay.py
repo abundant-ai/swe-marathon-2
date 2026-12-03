@@ -1,11 +1,14 @@
 """Start the submitted server as an unprivileged user and replay the private sessions against it.
 
 A session is one tenant's history: the requests a lender's systems sent, in order, with the status and the JSON
-answer the reference service gave for each. Some answers are graded, each under one or more units; a unit matches
-when its part of the answer (`views.project`) equals the recorded one, identifiers compared by meaning
-(`views.symbolize`). The reward is the share of units matched in each theme, weighted by THEME_WEIGHTS. The unit
-counts are fixed, so a server that does not start, dies, hangs or is too slow loses the units it did not answer and
-nothing else.
+answer the reference service gave for each. Some answers are graded, each under one or more units, and a unit may
+span several answers (a refusal one unit above a boundary and the acceptance exactly at it); a unit matches when every
+part of an answer graded under it (`views.project`) equals the recorded one, identifiers compared by meaning
+(`views.symbolize`). Some steps are gates: a loan's disbursement and every read of a loan. A unit whose steps require
+gates counts only when each of those answers was right as a whole (`views.project` under the gate's view), so a
+service that has the loan wrong earns nothing for what it answers about that loan afterwards. The reward is the share
+of units matched in each theme, weighted by THEME_WEIGHTS. The unit counts are fixed, so a server that does not start,
+dies, hangs or is too slow loses the units it did not answer and nothing else.
 
 - Time: a request has REQUEST_SEC of wall clock and the whole replay DEADLINE_SEC; a request still running past
   either has its connection shut down. Sessions not played to the end by the deadline count as not matched.
@@ -141,13 +144,12 @@ BALLAST = 256 << 20  # set aside before the server starts and given back for the
 TENANT_ID = re.compile(r"[A-Za-z0-9_]{1,40}")
 PLACEHOLDER = re.compile(r"\{([A-Z][0-9]+)\}")
 THEME_WEIGHTS = {
-    "nearmiss": 0.50,
+    "boundary": 0.42,  # requests at a money boundary of the loan's exact state, refused and accepted
+    "refusal": 0.06,  # ordered refusals on fields, dates and status
     "command": 0.10,
-    "schedule": 0.08,
-    "installments": 0.08,
-    "transactions": 0.10,
-    "summary": 0.07,
-    "delinquency": 0.07,
+    "terms": 0.12,  # each loan read's installment terms
+    "state": 0.20,  # each loan read's paid amounts, transactions, header and summary
+    "delinquency": 0.10,
 }
 CHUNK_SIZE = re.compile(rb"[0-9A-Fa-f]{1,15}")
 NOT_JSON, TOO_LARGE = {"__not_json__": True}, {"__too_large__": True}
@@ -563,7 +565,7 @@ class Cgroup:
                 return
             with contextlib.suppress(OSError):
                 (self.ROOT / "cgroup.subtree_control").write_text("+memory +pids")
-            path = self.ROOT / f"stockwell-server-{os.getpid()}"
+            path = self.ROOT / f"core-server-{os.getpid()}"
             path.mkdir()
             for name, value in (
                 ("memory.max", str(MEMORY_LIMIT)),
@@ -970,7 +972,7 @@ class Candidate:
         )
         self.data = (
             work / "data"
-        )  # one DATA_DIR for every start, planned or after a crash: what a workspace holds must survive
+        )  # one DATA_DIR for every start, planned or after a crash: what a tenant holds must survive
         self.lock = threading.Lock()
         self.proc: subprocess.Popen[bytes] | None = None
         self.port = 0
@@ -1442,13 +1444,13 @@ def captured_id(how: str, kind: str, status: int, answer: Any) -> Any:
 
 
 def unit_themes(session: dict[str, Any]) -> list[str]:
-    """The theme each unit of a session counts under.
+    """The theme each unit of a session counts under. A unit may be graded by several steps.
 
     Raises:
         EvaluationError: A step names a unit the session does not have, or a unit is graded by no step.
     """
     units = session["units"]
-    used = [index for step in session["steps"] for index, _ in step.get("grade", ())]
+    used = {index for step in session["steps"] for index, _ in step.get("grade", ())}
     if sorted(used) != list(range(len(units))) or any(
         unit["theme"] not in THEME_WEIGHTS for unit in units
     ):
@@ -1673,7 +1675,9 @@ def attempt(
                         wrong[unit] = True
                     return result(index, "the tenant could not be created")
             if step.get("gate"):
-                gates[index - 1] = matches("gate", status, answer, step, names)
+                # True for a disbursement, or the name of the view a read is judged under as a gate
+                view = step["gate"] if isinstance(step["gate"], str) else "gate"
+                gates[index - 1] = matches(view, status, answer, step, names)
             for unit, view in step.get("grade", ()):
                 if not matches(view, status, answer, step, names):
                     wrong[unit] = True
