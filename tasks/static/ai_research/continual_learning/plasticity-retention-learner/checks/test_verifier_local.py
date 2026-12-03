@@ -15,8 +15,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 from plasticity_retention_runtime import Dataset
-from verifier.contracts import EvaluationError, VerificationContext
 from verifier.checks.test_streams import score_panel_stream
+from verifier.contracts import EvaluationError, VerificationContext
 from verifier.panel import load_panel
 from verifier.runner import provision
 from verify import publish
