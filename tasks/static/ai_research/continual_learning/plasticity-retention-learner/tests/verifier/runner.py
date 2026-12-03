@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import itertools
 import json
 import os
 import select
@@ -309,7 +310,7 @@ def probe_windows(restarts: list[int], count: int, seed: int) -> dict[int, int]:
         Start restart point mapped to end restart point. The longest lifetime
         is always included; the others are drawn at random.
     """
-    pairs = list(zip(restarts, restarts[1:], strict=False))
+    pairs = list(itertools.pairwise(restarts))
     if count <= 0 or not pairs:
         return {}
     longest = max(pairs, key=lambda pair: pair[1] - pair[0])

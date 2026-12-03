@@ -17,15 +17,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "checks"), str(ROOT / "common")]
 
-import numpy as np  # noqa: E402
-from plasticity_retention_runtime import (  # noqa: E402
+import numpy as np
+from plasticity_retention_runtime import (
     StreamConfig,
     build_stream,
     load_dataset,
 )
-from plasticity_retention_runtime.measure import plan_reads  # noqa: E402
-from test_verifier_local import HIDDEN_MEMORY, SGD, make_context  # noqa: E402
-from verifier.runner import provision, run_stream_isolated  # noqa: E402
+from plasticity_retention_runtime.measure import plan_reads
+from test_verifier_local import HIDDEN_MEMORY, SGD, make_context
+from verifier.runner import provision, run_stream_isolated
 
 
 def earlier_accuracy(source: str, restarts: int) -> tuple[float, list[float]]:
