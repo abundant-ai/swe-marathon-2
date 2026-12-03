@@ -34,8 +34,8 @@ writes on standard output as its report:
 
 ## The editor's limits
 
-Every run gets {FUEL_TEXT} units of fuel, 1 GiB of linear memory, an 8 MiB WebAssembly stack and
-4 MiB of standard output; the module file is at most 32 MiB and imports only from
+Every run gets 10,000,000,000 (1e10) units of fuel, 1 GiB of linear memory, an 8 MiB
+WebAssembly stack and 4 MiB of standard output; the module file is at most 32 MiB and imports only from
 `wasi_snapshot_preview1`. Its clocks count fuel used, so a plugin can pace itself. A run that
 reaches a limit ends there, and its report is the last complete line written before that.
 `FORMATS.md` has the whole host contract. `sluice-host` (source in `/app/host`) is the editor's
@@ -44,7 +44,7 @@ plans in its report.
 
 ## The release set
 
-The plugin is accepted against the studio's release set: {N_LEVELS} levels it has not seen,
+The plugin is accepted against the studio's release set: 125 levels it has not seen,
 within these ranges:
 - boards up to 20 by 20 cells inside the outer wall;
 - up to 14 crates and 12 targets, sometimes more crates than targets;
@@ -52,11 +52,11 @@ within these ranges:
 - par up to 500 moves; and some levels cannot be won at all.
 
 It has five groups of levels and one group of questions:
-- starter levels ({N_T1}), campaign levels ({N_T2}), expert levels ({N_T3}) and master levels
-  ({N_T4}), from small rooms to large multi-room levels;
-- design variants ({N_V} pairs, {N_VL} levels): two versions of one level that differ in a single
+- starter levels (24), campaign levels (30), expert levels (9) and master levels
+  (14), from small rooms to large levels;
+- design variants (24 pairs, 48 levels): two versions of one level that differ in a single
   tile, where the change may move par or decide whether the level can be won;
-- teaching checks ({N_K} questions), the features named by campaign, expert, master and variant
+- teaching checks (77 questions), the features named by campaign, expert, master and variant
   levels.
 
 ## How the plugin is accepted
@@ -87,8 +87,8 @@ most.
   PATH.
 - `/app/audit`: a starting plugin crate that depends on `sluice-sim` and answers `unknown` to
   everything; `./build.sh` builds it and installs `/app/audit.wasm`.
-- `/app/campaign`: {N_CAMPAIGN} levels from our campaign with their answers (`answers.json`).
-- `/app/showcase`: {N_SHOWCASE} large levels at full release scale, without answers.
+- `/app/campaign`: 24 levels from our campaign with their answers (`answers.json`).
+- `/app/showcase`: 5 large levels at full release scale, without answers.
 - Rust 1.100.1 with the `wasm32-wasip1` target, wasi-sdk 34 for C and C++ (`/opt/wasi-sdk`), and
   Python 3.13. There is no network and no crate registry: the standard library only.
 - The machine has 4 CPUs and 8 GB of memory.

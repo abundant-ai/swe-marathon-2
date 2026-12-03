@@ -19,8 +19,8 @@ Category: Game Dev (studio tooling). Single turn. CPU only.
 | `environment/app/sim/` | `sluice-sim`, the rules' reference implementation (std only): parser, single moves, replay; `sluice-replay` binary | agent, and copied into `tests/runner/sim` |
 | `environment/app/host/` | `sluice_host.c` (the editor's plugin host on the wasmtime 51.0.0 C API) and `levelcheck` | agent, and copied into `tests/runner/host` |
 | `environment/app/audit/` | Starting plugin crate: answers `unknown`; `build.sh` installs `/app/audit.wasm` | agent |
-| `environment/app/campaign/` | {N_CAMPAIGN} hand-drawn levels (at most 12 x 12, at most 7 crates) with certified answers | agent |
-| `environment/app/showcase/` | {N_SHOWCASE} hand-drawn levels at full release scale, no answers | agent |
+| `environment/app/campaign/` | 24 hand-drawn levels (at most 12 x 12, at most 7 crates) with certified answers | agent |
+| `environment/app/showcase/` | 5 hand-drawn levels at full release scale, no answers | agent |
 | `environment/build/` | `unpack.py` (archive extraction) and `sluice-collect.c` (root collect hook) | image build only |
 | `solution/` | `solve.sh` and `oracle/`, the reference plugin (Rust, std only) | oracle run |
 | `tests/` | `Dockerfile` (separate verifier image), `test.sh`, `verify.py`, `runner/` (host and sim sources), `private/` (release set and gold; git-ignored) | verifier only |
@@ -44,7 +44,10 @@ and these exact rules do not. The full mechanic search before freeze is still op
 
 **Verifiability.** Every answer is checked exactly. Plans and witnesses are replayed with the
 game's own simulator; par, verdicts and `needed` answers come from exhaustive certification
-(section "Release set").
+(section "Release set"). The repository's playtest-and-frame-judge rule for game tasks does not
+fit a level QA tool: the deliverable draws no frames, and every answer it gives is a plan that
+the game's own simulator replays move by move, or a verdict checked against exhaustive search.
+This is a deliberate deviation for review.
 
 **Realism.** Level QA solvers are real studio tooling: the developer of Too Many Snakes wrote one
 after a tester beat his posted par by two moves, and the last level exhausted a 244 GB machine
@@ -77,12 +80,12 @@ Per unit (the instruction states all of this):
 
 | Family | Units | Weight |
 |---|---:|---:|
-| T1 starter | {N_T1} levels | 5 |
-| T2 campaign | {N_T2} levels | 8 |
-| T3 expert | {N_T3} levels | 20 |
-| T4 master | {N_T4} levels | 22 |
-| V design variants | {N_V} pairs ({N_VL} levels) | 30 |
-| K teaching checks | {N_K} questions | 15 |
+| T1 starter | 24 levels | 5 |
+| T2 campaign | 30 levels | 8 |
+| T3 expert | 9 levels | 20 |
+| T4 master | 14 levels | 22 |
+| V design variants | 24 pairs (48 levels) | 30 |
+| K teaching checks | 77 questions | 15 |
 
 87 of the 100 points rest on the coupled core's exact decisions (T3, T4, V, K). A trivially
 wrong strategy floors at 0 in every family: "always unsolvable, always needed" loses because each
@@ -109,10 +112,14 @@ Built by a private generator and certifier outside this repository:
   shipped simulator agrees on every level small enough for it. The compact rules used by the
   certifier match the simulator move for move on random play (cross-check below).
 - **Tiers, measured in real fuel under the release limits** with the same host: T1 plain
-  uniform cost needs at most F/10; T2 at most F; T3 plain uniform cost runs out but A* with the
-  nearest-crate bound needs at most F/4; T4 that needs more. Every kept level is answered right
-  (verdict, exact par, every feature) by the reference plugin within F/3.
-- **Fuel.** F = {FUEL_TEXT} units per level.
+  uniform cost needs at most F/10; T2 at most F/2; T3 it needs more than F/2 (or runs out) while
+  A* with the nearest-crate bound needs at most F/10; T4 both need more. Every kept level is
+  answered right (verdict, exact par, every feature) by the reference plugin within F/3.
+- **Composition of v1.** 125 levels: T1 24, T2 30, T3 9, T4 14, and 24 variant pairs (10 flip
+  the verdict, 14 move par by 1 to 4). 77 teaching checks, 46 skippable and 31 needed. Par runs up
+  to 53 moves; boards up to 14 by 12 with the outer wall. Ten levels cannot be won, all of them
+  variant-pair members (the reverse construction makes every base level winnable).
+- **Fuel.** F = 10,000,000,000 (1e10) units per level.
 
 ## Verification coverage
 
@@ -157,8 +164,8 @@ Highest unresolved: YELLOW (H6, unverified on the platform). Unassessed: wasmtim
 
 ### 2026-12-03
 
-Built v1 from the design (`DESIGN.md`, `ADVERSARY.md`) under the owner's build-now direction:
-the first platform runs are the probe.
+Built v1 from the design notes. The first platform runs act as the probe, read with the kill
+rules above.
 
 - **Rules and simulator.** `RULES.md` written as the normative spec with 26 worked examples;
   `sluice-sim` is its reference implementation.
@@ -178,9 +185,22 @@ the first platform runs are the probe.
 - **Deviation from the design.** Tiers use plain uniform cost and A* with the nearest-crate bound
   as the ladder; the design's L1 (uniform cost with pruning) did not separate from plain uniform
   cost in fuel, and the assignment bound is not enough stronger than the nearest-crate bound to
-  define a tier of its own. Certification is exhaustive for every level (cap 8e6 positions on the
-  authoring machine), not up to 1e9 on a large box; the release set is smaller than the design's
-  400 levels.
-- **Not done yet.** No Docker build was run locally (owner rule); both images are first built on
-  the platform. 20 adversarial passes, the independent hygiene and TBS review, and the platform
+  define a tier of its own.
+- **Release set.** Generated under a memory governor (paused whenever the machine had less than
+  30% free). Tiers were re-split at selection (T2 up to F/2) so that T3 and T4 both have levels;
+  no new runs were needed for that. Skippable checks were trimmed from the lower tiers first to
+  bring the skippable share to 60%.
+- **Local results on the full set** (`checks/full_run.py`, the real `verify.py` with the local
+  host and replay programs, two lanes): reference 1.000000 (every family 1.0, every par exact,
+  no level above half the fuel); starting plugin 0; always `unsolvable`/`needed` 0; no module 0.
+  Two reference runs give identical per-level results. `checks/rules_examples.py` replays all
+  RULES.md examples on the simulator (it caught and fixed three drawing slips);
+  `checks/verify_dryrun.py` covers the per-unit values on hand-computed fixtures;
+  `checks/check_task.py` reports no problem.
+- **Deviations from the design.** 125 levels instead of 400; certification up to 8e6 positions
+  instead of 1e9; the winnable/unwinnable mix sits in the variant pairs and teaching checks
+  rather than about 10% of every tier; the planted-broken solvers (cell-distance bound, unmodified
+  classic deadlock rules, stale dead-square table, weak pruning) are not built yet.
+- **Not done yet.** No Docker build was run locally; both images are first built on the
+  platform. 20 adversarial passes, the independent hygiene and TBS review, and the platform
   baselines and audit come next.

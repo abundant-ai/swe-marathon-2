@@ -65,7 +65,7 @@ that imports anything else cannot be started, and its report is empty.
 
 | Limit | Value |
 |---|---|
-| Fuel | {FUEL_TEXT} units (wasmtime fuel: about one unit per WebAssembly operator) |
+| Fuel | 10,000,000,000 (1e10) units (wasmtime fuel: about one unit per WebAssembly operator) |
 | Linear memory | 1 GiB (one memory; `memory.grow` beyond it fails and returns -1) |
 | WebAssembly stack | 8 MiB (deeper recursion traps) |
 | Standard output | 4 MiB (the run ends when a write would pass it) |

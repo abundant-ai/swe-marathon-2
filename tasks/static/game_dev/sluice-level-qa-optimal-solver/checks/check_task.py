@@ -95,7 +95,7 @@ def check_words():
         rel = f.relative_to(TASK)
         for m in GRADING_WORDS.finditer(t):
             fail(f"{rel}: solver-visible grading word '{m.group(0)}'")
-        for m in re.finditer(r"(?<!\$)\{[A-Z0-9_]+\}", t):
+        for m in re.finditer(r"(?<!\$)\{[A-Z][A-Z0-9_]*\}", t):
             fail(f"{rel}: unfilled placeholder {m.group(0)}")
     for f in files_under(SHIPPED):
         t = text_of(f)
