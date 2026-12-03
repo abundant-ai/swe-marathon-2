@@ -1,4 +1,4 @@
-# Continual learner
+# Plasticity-retention learner
 
 This task asks a coding agent to build one continual learner for a fixed small
 network that keeps its ability to learn over long task streams and also keeps
@@ -237,7 +237,7 @@ sees comes from the development streams and their reference results. It never
 sees results on the private streams.
 
 The reward is the final grading on Oddish, and nothing else. When the run
-ends, the declared artifact (`/app/continual_learner`, plus the report and experiment
+ends, the declared artifact (`/app/plasticity_retention_learner`, plus the report and experiment
 records) is copied to a fresh verifier container and graded once on the
 private streams. There is no submit command and no intermediate official
 score, so a broken final state scores zero even if an earlier version worked.
@@ -286,10 +286,10 @@ through the agent's own experiments. No open design questions remain.
 
 Author confirmed that the reward is the single final grading on Oddish of the
 agent's last version. Added a sentence to the brief saying that the contents
-of `/app/continual_learner` at the end are the delivered version.
+of `/app/plasticity_retention_learner` at the end are the delivered version.
 
 ### 2026-12-03 (fifth entry)
 
-Renamed the task from its working name to `continual-learner` at the author's
-request. The package is `/app/continual_learner`, the supplied runtime is
-`continual_learner_runtime`, and resources are in `/opt/continual_learner`.
+Renamed the task from its working name, first to `continual-learner` and then
+to `plasticity-retention-learner`, at the author's request. The package is `/app/plasticity_retention_learner`, the supplied runtime is
+`plasticity_retention_runtime`, and resources are in `/opt/plasticity_retention`.

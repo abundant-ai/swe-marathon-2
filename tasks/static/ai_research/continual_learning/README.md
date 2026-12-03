@@ -532,4 +532,4 @@ for current methods were not retrieved.
 
 ### 2026-12-03 (fifth entry)
 
-The author chose T1. Its brief and design are in [continual-learner](continual-learner/README.md).
+The author chose T1. Its brief and design are in [plasticity-retention-learner](plasticity-retention-learner/README.md).
