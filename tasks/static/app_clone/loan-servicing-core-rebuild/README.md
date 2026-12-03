@@ -85,10 +85,10 @@ examples are six fixed scripts with round figures and the default allocation ord
 | Stub or constant answers | every boundary unit holds an acceptance or two different refusals; units on a loan are gated on its disbursement answer and latest read | `views.project`, `replay.attempt` | gates and paired requests | 🟢 LOW |
 | Learn answers on a first try, then crash for a second | second tries decide only units unsettled on the first, within 2% of units | `replay.merge_retry` | first verdicts kept | 🟢 LOW |
 | Fake the reward | server runs as `nobody` under `prlimit`, `no_new_privs`; reward written by root over a placeholder | `replay.check_sandbox`, `verify.publish` | the sandbox check fails closed | 🟢 LOW |
-| Root `tar`/PATH hijack after the turn; FIFOs and outward links truncating the copy | collect hook as root | PATH check in both Dockerfiles; `fsmaint-sweep` neutralises links and FIFOs and writes a manifest | as in the back-office rebuild task | 🟡 UNASSESSED on this image until it has run on the platform |
+| Root `tar`/PATH hijack after the turn; FIFOs and outward links truncating the copy | collect hook as root | PATH check in both Dockerfiles (a failing check fails the image build); `fsmaint-sweep` neutralises links and FIFOs and writes a manifest; both images built and the hook's manifest arrived complete in every separate-mode run | as in the back-office rebuild task | 🟢 LOW |
 | Acknowledge before writing to disk | planned SIGKILL restarts in about a third of the sessions | the sessions' `restart` steps | durability graded through later answers | 🟢 LOW |
 
-Highest unresolved severity: 🟡 UNASSESSED (the collect hook and the PATH check have not yet run on this image).
+Highest unresolved severity: 🟢 LOW.
 
 ## Development log
 
@@ -131,3 +131,29 @@ Highest unresolved severity: 🟡 UNASSESSED (the collect hook and the PATH chec
 - Kept as they were, with reasons: `task.toml` `authors` follows the repository's other tasks; a tree without the
   collect hook's manifest stays an error rather than a score (above); the six examples stay, since they are the
   solver's only worked cases for the ordered checks and the allocation order.
+
+### 2026-12-03, third pass
+
+- Both images built from these files on the remote runner, so both PATH checks and the checking image's program
+  checks (`kill`, `ipcrm`, `setpriv`, `prlimit`) passed there. In separate mode, the reference scored 1.000000 twice
+  (15,709 of 15,709 units, 9 planned restarts, the replay taking 527 s and 581 s) and an empty `/app/server` scored
+  0.000000 twice. Each run used one attempt, and no run logged a copy warning. The collect hook ran as root every
+  time. Its manifest arrived as `complete 6 78229` for the reference and `complete 0 0` for the empty directory. Its
+  sweep line shows the set-up hook's record of the user's process limit (16,384).
+- The manual was checked against an implementation written from `instruction.md`, the two documents and the six
+  examples alone, without the reference, the sessions or the generator. Replayed over HTTP with the check's own code,
+  it gave every graded answer the reference gives (15,709 of 15,709 units; no difference in any graded answer). Of
+  the five points it named as its own choices, the reference agrees on four:
+  - a penalty check on the charge-off date itself still charges;
+  - replay conflicts concern only later-placed transactions;
+  - a transaction a reversal leaves no longer fitting keeps its place, with any excess as overpayment, and a waiver
+    waives only what is owed;
+  - the principal checks are skipped when the product is unknown.
+  The fifth is whether reversing a disbursement keeps the loan's reschedules: the reference keeps them, the
+  documents do not say, and no session reverses a disbursement. The documents were left unchanged.
+- Coverage found while checking, for the next version: the sessions never accept the reversal of a disbursement, a
+  charge-off or a write-off, never call `GET /business-date` or `GET /holidays`, and grade none of 14 documented
+  codes (`body.invalid`, `field.required`, `charge.not.found`, `charge.currency.mismatch`,
+  `charge.calculation.invalid`, `product.not.found`, `product.charge.currency.mismatch`, `product.charges.invalid`,
+  `product.repayments.range.invalid`, `holiday.dates.invalid`, `loan.charged.off`, `loan.already.charged.off`,
+  `reschedule.installment.not.found`, `write.off.before.last.transaction`).
