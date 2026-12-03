@@ -598,3 +598,25 @@ Findings:
 Not done: one seed only, so no spread. The long streams, where loss of
 plasticity is expected, are not measured. No change was made to the reward
 formula or to the measurement.
+
+### 2026-12-03 (fourteenth entry)
+
+Author decisions: verify plasticity on the long streams before anything else;
+cancel the sequential run; run 200 tasks per stream.
+
+Executed:
+
+- Trial `…-references-ff7aeefa-5` (version 3, six long streams in one job,
+  plasticity only) was cancelled after about 50 minutes in the evaluation
+  step. It produced no results.
+- `scripts/compute_references.py` gained `--plasticity-only` (skips the
+  retention ceiling, measures tasks spread over the whole stream, and records
+  SGD's accuracy on every measured task at every step size) and `--max-tasks`.
+  `scripts/package.py --per-stream` writes one bundle per stream.
+- Submitted six trials in parallel, one per long stream, each shortened to 200
+  tasks, one seed, plasticity only, in collection
+  `plasticity-retention-learner`. Tiny ImageNet is left out of these bundles
+  because none of the six streams uses it.
+
+Not done: no result yet. Streams longer than 200 tasks are not covered by
+this run.

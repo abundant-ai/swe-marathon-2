@@ -317,6 +317,12 @@ def main() -> int:
         "--device", default="cuda" if torch.cuda.is_available() else "cpu"
     )
     parser.add_argument(
+        "--max-tasks",
+        type=int,
+        default=None,
+        help="Shorten every stream to at most this many tasks.",
+    )
+    parser.add_argument(
         "--plasticity-only",
         action="store_true",
         help="Skip the retention ceiling, which dominates the cost.",
@@ -345,6 +351,9 @@ def main() -> int:
         name = entry["config"]["name"]
         if args.only and name not in args.only:
             continue
+        if args.max_tasks is not None:
+            shortened = min(entry["config"]["n_tasks"], args.max_tasks)
+            entry = {**entry, "config": {**entry["config"], "n_tasks": shortened}}
         print(f"{name}", flush=True)
         measured = measure_stream(
             entry, datasets, args.device, args.seeds, joint=not args.plasticity_only

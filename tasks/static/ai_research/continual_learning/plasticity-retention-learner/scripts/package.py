@@ -93,7 +93,12 @@ def debug_config(config: str, minutes: int) -> str:
 
 
 def add_reference_measurement(
-    target: Path, seeds: int, only: list[str], plasticity_only: bool = False
+    target: Path,
+    seeds: int,
+    only: list[str],
+    plasticity_only: bool = False,
+    max_tasks: int | None = None,
+    suffix: str = "",
 ) -> None:
     """Turn a bundle into the reference-measurement task.
 
@@ -105,6 +110,9 @@ def add_reference_measurement(
         seeds: Seeds averaged per stream.
         only: Stream names to measure; empty for all.
         plasticity_only: Skip the retention ceiling.
+        max_tasks: Shorten every stream to at most this many tasks.
+        suffix: Added to the task name, so that one stream can be a task of
+            its own and several can run at the same time.
     """
     root = target / "tests" / "reference"
     copies = (
@@ -125,6 +133,8 @@ def add_reference_measurement(
     selection = "--only " + " ".join(only) if only else ""
     if plasticity_only:
         selection = "--plasticity-only " + selection
+    if max_tasks is not None:
+        selection = f"--max-tasks {max_tasks} " + selection
     (target / "tests" / "test.sh").write_text(
         REFERENCE_SCRIPT.format(seeds=seeds, only=selection)
     )
@@ -135,7 +145,7 @@ def add_reference_measurement(
     )
     config = (target / "task.toml").read_text()
     for old, new in (
-        (f'name = "abundant/{NAME}"', f'name = "abundant/{NAME}-references"'),
+        (f'name = "abundant/{NAME}"', f'name = "abundant/{NAME}-references{suffix}"'),
         ("timeout_sec = 21600", f"timeout_sec = {REFERENCE_SECONDS}"),
         (f"timeout_sec = {FULL_SECONDS}\nuser", "timeout_sec = 600\nuser"),
     ):
@@ -184,14 +194,34 @@ def main() -> int:
     )
     parser.add_argument("--only", nargs="*", default=[], help="Streams to measure.")
     parser.add_argument("--plasticity-only", action="store_true")
+    parser.add_argument("--max-tasks", type=int, default=None)
+    parser.add_argument(
+        "--per-stream",
+        action="store_true",
+        help="Write one bundle per --only stream, to run them in parallel.",
+    )
     args = parser.parse_args()
     if args.references is not None:
-        target = ROOT / "experiment" / "bundle" / "references" / f"{NAME}-references"
-        assemble(target, None)
-        add_reference_measurement(
-            target, args.references, args.only, args.plasticity_only
-        )
-        print(target)
+        groups = [[name] for name in args.only] if args.per_stream else [args.only]
+        for group in groups:
+            suffix = f"-{group[0]}" if args.per_stream else ""
+            target = (
+                ROOT
+                / "experiment"
+                / "bundle"
+                / f"references{suffix}"
+                / f"{NAME}-references{suffix}"
+            )
+            assemble(target, None)
+            add_reference_measurement(
+                target,
+                args.references,
+                group,
+                args.plasticity_only,
+                args.max_tasks,
+                suffix,
+            )
+            print(target)
         return 0
     kind = "full" if args.debug_minutes is None else f"debug-{args.debug_minutes}m"
     target = ROOT / "experiment" / "bundle" / kind / NAME
