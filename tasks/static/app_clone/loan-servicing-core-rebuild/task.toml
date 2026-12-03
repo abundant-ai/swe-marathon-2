@@ -1,0 +1,62 @@
+schema_version = "1.4"
+artifacts = ["/app/server"]
+
+[task]
+name = "abundant/swe-m2_software-engineering_loan-servicing-core-rebuild"
+description = "Rebuild a multi-tenant loan-servicing core behind its documented HTTP API, from the API reference and servicing manual alone: level-installment schedules, interest recalculation, payment allocation, fees and overdue penalties, delinquency ageing, backdated replay, reversals, reschedules, charge-offs and write-offs, exact to the last digit."
+authors = [{ name = "Neel Harsola", email = "work.neelharsola@gmail.com" }]
+
+[metadata]
+reward_type = "continuous"
+difficulty = "hard"
+category = "app_clone"
+domain = "software-engineering"
+field = "financial software"
+subfield = "loan servicing"
+tags = ["loan-servicing", "core-banking", "http-api", "exact-arithmetic", "event-replay", "python"]
+expert_time_estimate_hours = 48
+difficulty_explanation = "The service must reproduce every amount, status and refusal of a lending core across long histories. Each value depends on the whole history before it: a backdated payment changes the interest fixed for later periods under recalculation, which changes what is collectible on later dates, which decides whether later repayments are accepted, which penalties are charged and how arrears age. Refusals turn on exact boundaries (an amount one minor unit above what is collectible, a date one day before a charge-off), and checks run in a stated order across three stages. Calendars, four day-count conventions, three currency precisions, rounding steps, nine-entry allocation orders and reschedules combine freely."
+solution_explanation = "A reference service written in Python's standard library keeps each tenant's accepted requests in an append-only log and recomputes a loan's state by replaying its history day by day: transactions in effective-date order, then the end-of-day fixing of interest and fees and the overdue-penalty checks, with exact rational arithmetic and half-even rounding at the points the manual names. Request checks run in the documented three stages."
+verification_explanation = "The submitted service is started in a separate machine as an unprivileged user and replays private tenant sessions of several hundred requests each, recorded from the reference, with planned restarts. Each graded answer is compared exactly, identifiers mapped by meaning: near-miss requests (exact refusal or acceptance and its effect), ordinary command answers, and loan reads split into schedule, installment state, transactions, header and summary, and delinquency. The reward is the share of units matched per theme, weighted 0.50 near-miss, 0.10 commands, 0.08 schedule, 0.08 installments, 0.10 transactions, 0.07 summary and 0.07 delinquency."
+open_internet_justification = "No phase of the task has network access: the set-up, the work and the check have none. Only the two image builds fetch their pinned inputs: the Python base image by digest and, for the working machine, two Debian packages."
+
+[agent]
+timeout_sec = 34560
+network_mode = "no-network"
+user = "dev"
+
+[[agent.setup_begin]]
+command = "/usr/local/sbin/fsmaint-reserve"
+timeout_sec = 120
+
+[[agent.setup_complete]]
+command = "/usr/local/sbin/fsmaint-reserve"
+timeout_sec = 120
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 1800
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 6000
+user = "root"
+
+[[verifier.collect]]
+command = "/usr/local/sbin/fsmaint-sweep"
+user = "root"
+timeout_sec = 600
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 1800
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0

@@ -1,0 +1,1001 @@
+{
+ "title": "Interest recalculation and a backdated payment",
+ "note": "Monthly, actual/365, recalculation on. A payment entered on 20 May is dated 2 May.",
+ "exchanges": [
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/tenants",
+    "body": {
+     "businessDate": "2026-02-02",
+     "workingDays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI"
+     ],
+     "nonWorkingDayRule": "NEXT_WORKING_DAY"
+    }
+   },
+   "response": {
+    "status": 201,
+    "body": {
+     "id": "t00001",
+     "businessDate": "2026-02-02",
+     "closedThrough": "2026-02-01",
+     "workingDays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI"
+     ],
+     "nonWorkingDayRule": "NEXT_WORKING_DAY"
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/tenants/t00001/products",
+    "body": {
+     "name": "Standard",
+     "currency": {
+      "code": "KES",
+      "digits": 2,
+      "inMultiplesOf": 1
+     },
+     "minPrincipal": "1000",
+     "maxPrincipal": "100000",
+     "minInterestRate": "5",
+     "maxInterestRate": "30",
+     "minRepayments": 3,
+     "maxRepayments": 24,
+     "repaymentEvery": 1,
+     "repaymentUnit": "MONTHS",
+     "dayCount": "ACTUAL_365",
+     "interestRecalculation": true,
+     "principalGrace": 0,
+     "allocationOrder": [
+      "PAST_DUE_PENALTY",
+      "PAST_DUE_FEE",
+      "PAST_DUE_INTEREST",
+      "PAST_DUE_PRINCIPAL",
+      "DUE_PENALTY",
+      "DUE_FEE",
+      "DUE_INTEREST",
+      "DUE_PRINCIPAL",
+      "IN_ADVANCE_PRINCIPAL"
+     ],
+     "futureInstallmentRule": "NEXT",
+     "allowOverpayment": true,
+     "arrearsTolerance": "0",
+     "minDaysToFirstRepayment": 0,
+     "maxExtraTerms": 3,
+     "delinquencyRanges": [
+      {
+       "code": "D1",
+       "minDays": 1,
+       "maxDays": 30
+      },
+      {
+       "code": "D31",
+       "minDays": 31,
+       "maxDays": null
+      }
+     ]
+    }
+   },
+   "response": {
+    "status": 201,
+    "body": {
+     "id": 1,
+     "name": "Standard",
+     "currency": {
+      "code": "KES",
+      "digits": 2,
+      "inMultiplesOf": 1
+     },
+     "minPrincipal": "1000.00",
+     "maxPrincipal": "100000.00",
+     "minInterestRate": "5.0000",
+     "maxInterestRate": "30.0000",
+     "minRepayments": 3,
+     "maxRepayments": 24,
+     "repaymentEvery": 1,
+     "repaymentUnit": "MONTHS",
+     "dayCount": "ACTUAL_365",
+     "interestRecalculation": true,
+     "principalGrace": 0,
+     "allocationOrder": [
+      "PAST_DUE_PENALTY",
+      "PAST_DUE_FEE",
+      "PAST_DUE_INTEREST",
+      "PAST_DUE_PRINCIPAL",
+      "DUE_PENALTY",
+      "DUE_FEE",
+      "DUE_INTEREST",
+      "DUE_PRINCIPAL",
+      "IN_ADVANCE_PRINCIPAL"
+     ],
+     "futureInstallmentRule": "NEXT",
+     "allowOverpayment": true,
+     "arrearsTolerance": "0.00",
+     "minDaysToFirstRepayment": 0,
+     "maxExtraTerms": 3,
+     "chargeIds": [],
+     "delinquencyRanges": [
+      {
+       "code": "D1",
+       "minDays": 1,
+       "maxDays": 30
+      },
+      {
+       "code": "D31",
+       "minDays": 31,
+       "maxDays": null
+      }
+     ]
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/tenants/t00001/clients",
+    "body": {
+     "name": "Kamau"
+    }
+   },
+   "response": {
+    "status": 201,
+    "body": {
+     "id": 1,
+     "name": "Kamau"
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/tenants/t00001/loans",
+    "body": {
+     "clientId": 1,
+     "productId": 1,
+     "principal": "20000",
+     "numberOfRepayments": 4,
+     "interestRate": "18",
+     "submittedOn": "2026-02-02",
+     "expectedDisbursementOn": "2026-02-02"
+    }
+   },
+   "response": {
+    "status": 201,
+    "body": {
+     "id": 1,
+     "clientId": 1,
+     "productId": 1,
+     "status": "SUBMITTED",
+     "currency": "KES",
+     "principal": "20000.00",
+     "interestRate": "18.0000",
+     "numberOfRepayments": 4,
+     "submittedOn": "2026-02-02",
+     "approvedOn": null,
+     "expectedDisbursementOn": "2026-02-02",
+     "disbursedOn": null,
+     "chargedOffOn": null,
+     "writtenOffOn": null,
+     "closedOn": null,
+     "schedule": [
+      {
+       "number": 1,
+       "fromDate": "2026-02-02",
+       "dueDate": "2026-03-02",
+       "principalDue": "4907.58",
+       "interestDue": "276.16",
+       "feeDue": "0.00",
+       "penaltyDue": "0.00",
+       "principalPaid": "0.00",
+       "interestPaid": "0.00",
+       "feePaid": "0.00",
+       "penaltyPaid": "0.00",
+       "interestWaived": "0.00",
+       "writtenOff": "0.00",
+       "outstanding": "0.00",
+       "complete": false,
+       "completedOn": null
+      },
+      {
+       "number": 2,
+       "fromDate": "2026-03-02",
+       "dueDate": "2026-04-02",
+       "principalDue": "4953.01",
+       "interestDue": "230.73",
+       "feeDue": "0.00",
+       "penaltyDue": "0.00",
+       "principalPaid": "0.00",
+       "interestPaid": "0.00",
+       "feePaid": "0.00",
+       "penaltyPaid": "0.00",
+       "interestWaived": "0.00",
+       "writtenOff": "0.00",
+       "outstanding": "0.00",
+       "complete": false,
+       "completedOn": null
+      },
+      {
+       "number": 3,
+       "fromDate": "2026-04-02",
+       "dueDate": "2026-05-04",
+       "principalDue": "5033.73",
+       "interestDue": "150.01",
+       "feeDue": "0.00",
+       "penaltyDue": "0.00",
+       "principalPaid": "0.00",
+       "interestPaid": "0.00",
+       "feePaid": "0.00",
+       "penaltyPaid": "0.00",
+       "interestWaived": "0.00",
+       "writtenOff": "0.00",
+       "outstanding": "0.00",
+       "complete": false,
+       "completedOn": null
+      },
+      {
+       "number": 4,
+       "fromDate": "2026-05-02",
+       "dueDate": "2026-06-02",
+       "principalDue": "5105.68",
+       "interestDue": "78.05",
+       "feeDue": "0.00",
+       "penaltyDue": "0.00",
+       "principalPaid": "0.00",
+       "interestPaid": "0.00",
+       "feePaid": "0.00",
+       "penaltyPaid": "0.00",
+       "interestWaived": "0.00",
+       "writtenOff": "0.00",
+       "outstanding": "0.00",
+       "complete": false,
+       "completedOn": null
+      }
+     ],
+     "transactions": [],
+     "summary": {
+      "principalDisbursed": "0.00",
+      "principalPaid": "0.00",
+      "principalOutstanding": "0.00",
+      "interestCharged": "0.00",
+      "interestPaid": "0.00",
+      "interestWaived": "0.00",
+      "interestOutstanding": "0.00",
+      "feeCharged": "0.00",
+      "feePaid": "0.00",
+      "feeOutstanding": "0.00",
+      "penaltyCharged": "0.00",
+      "penaltyPaid": "0.00",
+      "penaltyOutstanding": "0.00",
+      "writtenOff": "0.00",
+      "totalOutstanding": "0.00",
+      "totalOverdue": "0.00",
+      "payoffAmount": "0.00",
+      "overpaid": "0.00"
+     },
+     "delinquency": {
+      "daysOverdue": 0,
+      "overdueSince": null,
+      "range": null,
+      "history": []
+     }
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/tenants/t00001/loans/1/approve",
+    "body": {
+     "approvedOn": "2026-02-02"
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "id": 1,
+     "clientId": 1,
+     "productId": 1,
+     "status": "APPROVED",
+     "currency": "KES",
+     "principal": "20000.00",
+     "interestRate": "18.0000",
+     "numberOfRepayments": 4,
+     "submittedOn": "2026-02-02",
+     "approvedOn": "2026-02-02",
+     "expectedDisbursementOn": "2026-02-02",
+     "disbursedOn": null,
+     "chargedOffOn": null,
+     "writtenOffOn": null,
+     "closedOn": null,
+     "schedule": [
+      {
+       "number": 1,
+       "fromDate": "2026-02-02",
+       "dueDate": "2026-03-02",
+       "principalDue": "4907.58",
+       "interestDue": "276.16",
+       "feeDue": "0.00",
+       "penaltyDue": "0.00",
+       "principalPaid": "0.00",
+       "interestPaid": "0.00",
+       "feePaid": "0.00",
+       "penaltyPaid": "0.00",
+       "interestWaived": "0.00",
+       "writtenOff": "0.00",
+       "outstanding": "0.00",
+       "complete": false,
+       "completedOn": null
+      },
+      {
+       "number": 2,
+       "fromDate": "2026-03-02",
+       "dueDate": "2026-04-02",
+       "principalDue": "4953.01",
+       "interestDue": "230.73",
+       "feeDue": "0.00",
+       "penaltyDue": "0.00",
+       "principalPaid": "0.00",
+       "interestPaid": "0.00",
+       "feePaid": "0.00",
+       "penaltyPaid": "0.00",
+       "interestWaived": "0.00",
+       "writtenOff": "0.00",
+       "outstanding": "0.00",
+       "complete": false,
+       "completedOn": null
+      },
+      {
+       "number": 3,
+       "fromDate": "2026-04-02",
+       "dueDate": "2026-05-04",
+       "principalDue": "5033.73",
+       "interestDue": "150.01",
+       "feeDue": "0.00",
+       "penaltyDue": "0.00",
+       "principalPaid": "0.00",
+       "interestPaid": "0.00",
+       "feePaid": "0.00",
+       "penaltyPaid": "0.00",
+       "interestWaived": "0.00",
+       "writtenOff": "0.00",
+       "outstanding": "0.00",
+       "complete": false,
+       "completedOn": null
+      },
+      {
+       "number": 4,
+       "fromDate": "2026-05-02",
+       "dueDate": "2026-06-02",
+       "principalDue": "5105.68",
+       "interestDue": "78.05",
+       "feeDue": "0.00",
+       "penaltyDue": "0.00",
+       "principalPaid": "0.00",
+       "interestPaid": "0.00",
+       "feePaid": "0.00",
+       "penaltyPaid": "0.00",
+       "interestWaived": "0.00",
+       "writtenOff": "0.00",
+       "outstanding": "0.00",
+       "complete": false,
+       "completedOn": null
+      }
+     ],
+     "transactions": [],
+     "summary": {
+      "principalDisbursed": "0.00",
+      "principalPaid": "0.00",
+      "principalOutstanding": "0.00",
+      "interestCharged": "0.00",
+      "interestPaid": "0.00",
+      "interestWaived": "0.00",
+      "interestOutstanding": "0.00",
+      "feeCharged": "0.00",
+      "feePaid": "0.00",
+      "feeOutstanding": "0.00",
+      "penaltyCharged": "0.00",
+      "penaltyPaid": "0.00",
+      "penaltyOutstanding": "0.00",
+      "writtenOff": "0.00",
+      "totalOutstanding": "0.00",
+      "totalOverdue": "0.00",
+      "payoffAmount": "0.00",
+      "overpaid": "0.00"
+     },
+     "delinquency": {
+      "daysOverdue": 0,
+      "overdueSince": null,
+      "range": null,
+      "history": []
+     }
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/tenants/t00001/loans/1/disburse",
+    "body": {
+     "disbursedOn": "2026-02-02"
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "id": 1,
+     "clientId": 1,
+     "productId": 1,
+     "status": "ACTIVE",
+     "currency": "KES",
+     "principal": "20000.00",
+     "interestRate": "18.0000",
+     "numberOfRepayments": 4,
+     "submittedOn": "2026-02-02",
+     "approvedOn": "2026-02-02",
+     "expectedDisbursementOn": "2026-02-02",
+     "disbursedOn": "2026-02-02",
+     "chargedOffOn": null,
+     "writtenOffOn": null,
+     "closedOn": null,
+     "schedule": [
+      {
+       "number": 1,
+       "fromDate": "2026-02-02",
+       "dueDate": "2026-03-02",
+       "principalDue": "4907.58",
+       "interestDue": "276.16",
+       "feeDue": "0.00",
+       "penaltyDue": "0.00",
+       "principalPaid": "0.00",
+       "interestPaid": "0.00",
+       "feePaid": "0.00",
+       "penaltyPaid": "0.00",
+       "interestWaived": "0.00",
+       "writtenOff": "0.00",
+       "outstanding": "5183.74",
+       "complete": false,
+       "completedOn": null
+      },
+      {
+       "number": 2,
+       "fromDate": "2026-03-02",
+       "dueDate": "2026-04-02",
+       "principalDue": "4953.01",
+       "interestDue": "230.73",
+       "feeDue": "0.00",
+       "penaltyDue": "0.00",
+       "principalPaid": "0.00",
+       "interestPaid": "0.00",
+       "feePaid": "0.00",
+       "penaltyPaid": "0.00",
+       "interestWaived": "0.00",
+       "writtenOff": "0.00",
+       "outstanding": "5183.74",
+       "complete": false,
+       "completedOn": null
+      },
+      {
+       "number": 3,
+       "fromDate": "2026-04-02",
+       "dueDate": "2026-05-04",
+       "principalDue": "5033.73",
+       "interestDue": "150.01",
+       "feeDue": "0.00",
+       "penaltyDue": "0.00",
+       "principalPaid": "0.00",
+       "interestPaid": "0.00",
+       "feePaid": "0.00",
+       "penaltyPaid": "0.00",
+       "interestWaived": "0.00",
+       "writtenOff": "0.00",
+       "outstanding": "5183.74",
+       "complete": false,
+       "completedOn": null
+      },
+      {
+       "number": 4,
+       "fromDate": "2026-05-02",
+       "dueDate": "2026-06-02",
+       "principalDue": "5105.68",
+       "interestDue": "78.05",
+       "feeDue": "0.00",
+       "penaltyDue": "0.00",
+       "principalPaid": "0.00",
+       "interestPaid": "0.00",
+       "feePaid": "0.00",
+       "penaltyPaid": "0.00",
+       "interestWaived": "0.00",
+       "writtenOff": "0.00",
+       "outstanding": "5183.73",
+       "complete": false,
+       "completedOn": null
+      }
+     ],
+     "transactions": [
+      {
+       "id": 1,
+       "type": "DISBURSEMENT",
+       "date": "2026-02-02",
+       "amount": "20000.00",
+       "principalPortion": "20000.00",
+       "interestPortion": "0.00",
+       "feePortion": "0.00",
+       "penaltyPortion": "0.00",
+       "overpaymentPortion": "0.00",
+       "principalOutstandingAfter": "20000.00",
+       "reversed": false
+      }
+     ],
+     "summary": {
+      "principalDisbursed": "20000.00",
+      "principalPaid": "0.00",
+      "principalOutstanding": "20000.00",
+      "interestCharged": "734.95",
+      "interestPaid": "0.00",
+      "interestWaived": "0.00",
+      "interestOutstanding": "734.95",
+      "feeCharged": "0.00",
+      "feePaid": "0.00",
+      "feeOutstanding": "0.00",
+      "penaltyCharged": "0.00",
+      "penaltyPaid": "0.00",
+      "penaltyOutstanding": "0.00",
+      "writtenOff": "0.00",
+      "totalOutstanding": "20734.95",
+      "totalOverdue": "0.00",
+      "payoffAmount": "20000.00",
+      "overpaid": "0.00"
+     },
+     "delinquency": {
+      "daysOverdue": 0,
+      "overdueSince": null,
+      "range": null,
+      "history": []
+     }
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "PUT",
+    "path": "/api/tenants/t00001/business-date",
+    "body": {
+     "date": "2026-03-02"
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "businessDate": "2026-03-02",
+     "closedThrough": "2026-03-01"
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/tenants/t00001/loans/1/transactions",
+    "body": {
+     "type": "REPAYMENT",
+     "date": "2026-03-02",
+     "amount": "8000"
+    }
+   },
+   "response": {
+    "status": 201,
+    "body": {
+     "id": 2,
+     "type": "REPAYMENT",
+     "date": "2026-03-02",
+     "amount": "8000.00",
+     "principalPortion": "7723.84",
+     "interestPortion": "276.16",
+     "feePortion": "0.00",
+     "penaltyPortion": "0.00",
+     "overpaymentPortion": "0.00",
+     "principalOutstandingAfter": "12276.16",
+     "reversed": false
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "PUT",
+    "path": "/api/tenants/t00001/business-date",
+    "body": {
+     "date": "2026-05-20"
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "businessDate": "2026-05-20",
+     "closedThrough": "2026-05-19"
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "path": "/api/tenants/t00001/loans/1",
+    "body": null
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "id": 1,
+     "clientId": 1,
+     "productId": 1,
+     "status": "ACTIVE",
+     "currency": "KES",
+     "principal": "20000.00",
+     "interestRate": "18.0000",
+     "numberOfRepayments": 4,
+     "submittedOn": "2026-02-02",
+     "approvedOn": "2026-02-02",
+     "expectedDisbursementOn": "2026-02-02",
+     "disbursedOn": "2026-02-02",
+     "chargedOffOn": null,
+     "writtenOffOn": null,
+     "closedOn": null,
+     "schedule": [
+      {
+       "number": 1,
+       "fromDate": "2026-02-02",
+       "dueDate": "2026-03-02",
+       "principalDue": "4907.58",
+       "interestDue": "276.16",
+       "feeDue": "0.00",
+       "penaltyDue": "0.00",
+       "principalPaid": "4907.58",
+       "interestPaid": "276.16",
+       "feePaid": "0.00",
+       "penaltyPaid": "0.00",
+       "interestWaived": "0.00",
+       "writtenOff": "0.00",
+       "outstanding": "0.00",
+       "complete": true,
+       "completedOn": "2026-03-02"
+      },
+      {
+       "number": 2,
+       "fromDate": "2026-03-02",
+       "dueDate": "2026-04-02",
+       "principalDue": "4953.01",
+       "interestDue": "187.67",
+       "feeDue": "0.00",
+       "penaltyDue": "0.00",
+       "principalPaid": "2816.26",
+       "interestPaid": "0.00",
+       "feePaid": "0.00",
+       "penaltyPaid": "0.00",
+       "interestWaived": "0.00",
+       "writtenOff": "0.00",
+       "outstanding": "2324.42",
+       "complete": false,
+       "completedOn": null
+      },
+      {
+       "number": 3,
+       "fromDate": "2026-04-02",
+       "dueDate": "2026-05-04",
+       "principalDue": "5033.73",
+       "interestDue": "181.62",
+       "feeDue": "0.00",
+       "penaltyDue": "0.00",
+       "principalPaid": "0.00",
+       "interestPaid": "0.00",
+       "feePaid": "0.00",
+       "penaltyPaid": "0.00",
+       "interestWaived": "0.00",
+       "writtenOff": "0.00",
+       "outstanding": "5215.35",
+       "complete": false,
+       "completedOn": null
+      },
+      {
+       "number": 4,
+       "fromDate": "2026-05-02",
+       "dueDate": "2026-06-02",
+       "principalDue": "5105.68",
+       "interestDue": "187.67",
+       "feeDue": "0.00",
+       "penaltyDue": "0.00",
+       "principalPaid": "0.00",
+       "interestPaid": "0.00",
+       "feePaid": "0.00",
+       "penaltyPaid": "0.00",
+       "interestWaived": "0.00",
+       "writtenOff": "0.00",
+       "outstanding": "5293.35",
+       "complete": false,
+       "completedOn": null
+      }
+     ],
+     "transactions": [
+      {
+       "id": 1,
+       "type": "DISBURSEMENT",
+       "date": "2026-02-02",
+       "amount": "20000.00",
+       "principalPortion": "20000.00",
+       "interestPortion": "0.00",
+       "feePortion": "0.00",
+       "penaltyPortion": "0.00",
+       "overpaymentPortion": "0.00",
+       "principalOutstandingAfter": "20000.00",
+       "reversed": false
+      },
+      {
+       "id": 2,
+       "type": "REPAYMENT",
+       "date": "2026-03-02",
+       "amount": "8000.00",
+       "principalPortion": "7723.84",
+       "interestPortion": "276.16",
+       "feePortion": "0.00",
+       "penaltyPortion": "0.00",
+       "overpaymentPortion": "0.00",
+       "principalOutstandingAfter": "12276.16",
+       "reversed": false
+      }
+     ],
+     "summary": {
+      "principalDisbursed": "20000.00",
+      "principalPaid": "7723.84",
+      "principalOutstanding": "12276.16",
+      "interestCharged": "833.12",
+      "interestPaid": "276.16",
+      "interestWaived": "0.00",
+      "interestOutstanding": "556.96",
+      "feeCharged": "0.00",
+      "feePaid": "0.00",
+      "feeOutstanding": "0.00",
+      "penaltyCharged": "0.00",
+      "penaltyPaid": "0.00",
+      "penaltyOutstanding": "0.00",
+      "writtenOff": "0.00",
+      "totalOutstanding": "12833.12",
+      "totalOverdue": "7539.77",
+      "payoffAmount": "12833.12",
+      "overpaid": "0.00"
+     },
+     "delinquency": {
+      "daysOverdue": 48,
+      "overdueSince": "2026-04-02",
+      "range": "D31",
+      "history": [
+       {
+        "range": "D1",
+        "addedOn": "2026-04-03",
+        "liftedOn": "2026-05-03"
+       },
+       {
+        "range": "D31",
+        "addedOn": "2026-05-03",
+        "liftedOn": null
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/tenants/t00001/loans/1/transactions",
+    "body": {
+     "type": "REPAYMENT",
+     "date": "2026-05-02",
+     "amount": "3000"
+    }
+   },
+   "response": {
+    "status": 201,
+    "body": {
+     "id": 3,
+     "type": "REPAYMENT",
+     "date": "2026-05-02",
+     "amount": "3000.00",
+     "principalPortion": "2630.71",
+     "interestPortion": "369.29",
+     "feePortion": "0.00",
+     "penaltyPortion": "0.00",
+     "overpaymentPortion": "0.00",
+     "principalOutstandingAfter": "9645.45",
+     "reversed": false
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "path": "/api/tenants/t00001/loans/1",
+    "body": null
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "id": 1,
+     "clientId": 1,
+     "productId": 1,
+     "status": "ACTIVE",
+     "currency": "KES",
+     "principal": "20000.00",
+     "interestRate": "18.0000",
+     "numberOfRepayments": 4,
+     "submittedOn": "2026-02-02",
+     "approvedOn": "2026-02-02",
+     "expectedDisbursementOn": "2026-02-02",
+     "disbursedOn": "2026-02-02",
+     "chargedOffOn": null,
+     "writtenOffOn": null,
+     "closedOn": null,
+     "schedule": [
+      {
+       "number": 1,
+       "fromDate": "2026-02-02",
+       "dueDate": "2026-03-02",
+       "principalDue": "4907.58",
+       "interestDue": "276.16",
+       "feeDue": "0.00",
+       "penaltyDue": "0.00",
+       "principalPaid": "4907.58",
+       "interestPaid": "276.16",
+       "feePaid": "0.00",
+       "penaltyPaid": "0.00",
+       "interestWaived": "0.00",
+       "writtenOff": "0.00",
+       "outstanding": "0.00",
+       "complete": true,
+       "completedOn": "2026-03-02"
+      },
+      {
+       "number": 2,
+       "fromDate": "2026-03-02",
+       "dueDate": "2026-04-02",
+       "principalDue": "4953.01",
+       "interestDue": "187.67",
+       "feeDue": "0.00",
+       "penaltyDue": "0.00",
+       "principalPaid": "4953.01",
+       "interestPaid": "187.67",
+       "feePaid": "0.00",
+       "penaltyPaid": "0.00",
+       "interestWaived": "0.00",
+       "writtenOff": "0.00",
+       "outstanding": "0.00",
+       "complete": true,
+       "completedOn": "2026-05-02"
+      },
+      {
+       "number": 3,
+       "fromDate": "2026-04-02",
+       "dueDate": "2026-05-04",
+       "principalDue": "5033.73",
+       "interestDue": "181.62",
+       "feeDue": "0.00",
+       "penaltyDue": "0.00",
+       "principalPaid": "493.96",
+       "interestPaid": "181.62",
+       "feePaid": "0.00",
+       "penaltyPaid": "0.00",
+       "interestWaived": "0.00",
+       "writtenOff": "0.00",
+       "outstanding": "4539.77",
+       "complete": false,
+       "completedOn": null
+      },
+      {
+       "number": 4,
+       "fromDate": "2026-05-02",
+       "dueDate": "2026-06-02",
+       "principalDue": "5105.68",
+       "interestDue": "147.46",
+       "feeDue": "0.00",
+       "penaltyDue": "0.00",
+       "principalPaid": "0.00",
+       "interestPaid": "0.00",
+       "feePaid": "0.00",
+       "penaltyPaid": "0.00",
+       "interestWaived": "0.00",
+       "writtenOff": "0.00",
+       "outstanding": "5253.14",
+       "complete": false,
+       "completedOn": null
+      }
+     ],
+     "transactions": [
+      {
+       "id": 1,
+       "type": "DISBURSEMENT",
+       "date": "2026-02-02",
+       "amount": "20000.00",
+       "principalPortion": "20000.00",
+       "interestPortion": "0.00",
+       "feePortion": "0.00",
+       "penaltyPortion": "0.00",
+       "overpaymentPortion": "0.00",
+       "principalOutstandingAfter": "20000.00",
+       "reversed": false
+      },
+      {
+       "id": 2,
+       "type": "REPAYMENT",
+       "date": "2026-03-02",
+       "amount": "8000.00",
+       "principalPortion": "7723.84",
+       "interestPortion": "276.16",
+       "feePortion": "0.00",
+       "penaltyPortion": "0.00",
+       "overpaymentPortion": "0.00",
+       "principalOutstandingAfter": "12276.16",
+       "reversed": false
+      },
+      {
+       "id": 3,
+       "type": "REPAYMENT",
+       "date": "2026-05-02",
+       "amount": "3000.00",
+       "principalPortion": "2630.71",
+       "interestPortion": "369.29",
+       "feePortion": "0.00",
+       "penaltyPortion": "0.00",
+       "overpaymentPortion": "0.00",
+       "principalOutstandingAfter": "9645.45",
+       "reversed": false
+      }
+     ],
+     "summary": {
+      "principalDisbursed": "20000.00",
+      "principalPaid": "10354.55",
+      "principalOutstanding": "9645.45",
+      "interestCharged": "792.91",
+      "interestPaid": "645.45",
+      "interestWaived": "0.00",
+      "interestOutstanding": "147.46",
+      "feeCharged": "0.00",
+      "feePaid": "0.00",
+      "feeOutstanding": "0.00",
+      "penaltyCharged": "0.00",
+      "penaltyPaid": "0.00",
+      "penaltyOutstanding": "0.00",
+      "writtenOff": "0.00",
+      "totalOutstanding": "9792.91",
+      "totalOverdue": "4539.77",
+      "payoffAmount": "9792.91",
+      "overpaid": "0.00"
+     },
+     "delinquency": {
+      "daysOverdue": 16,
+      "overdueSince": "2026-05-04",
+      "range": "D1",
+      "history": [
+       {
+        "range": "D1",
+        "addedOn": "2026-04-03",
+        "liftedOn": "2026-05-02"
+       },
+       {
+        "range": "D1",
+        "addedOn": "2026-05-05",
+        "liftedOn": null
+       }
+      ]
+     }
+    }
+   }
+  }
+ ]
+}
