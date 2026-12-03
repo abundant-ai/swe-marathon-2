@@ -1,10 +1,16 @@
 """Check the delivered billing core: start it, replay the private organisation timelines and the integrity scenarios
 against it, and publish the reward.
 
-R = 0.70 * S1 + 0.30 * S2, where S1 = sum of FAMILY_WEIGHTS[f] * (points / weight of family f) over the timelines
+R = 0.85 * S1 + 0.15 * S2, where S1 = sum of FAMILY_WEIGHTS[f] * (points / weight of family f) over the timelines
 (verifier/l1.py) and S2 = sum of SCENARIO_WEIGHTS[s] * (passed units / units of scenario s) (verifier/l2.py). A
 service that does not answer its health route within 120 s of its first start scores 0. A service that talks to the
-staging copy's address while it is checked scores 0. A fault of the check itself publishes no reward.
+staging copy's address while it is checked scores 0. A delivered tree that cannot be copied scores 0. A fault of the
+check itself publishes no reward.
+
+Time: the timelines stop at L1_UNTIL, the integrity scenarios at L2_UNTIL, and no request to the service is made
+after SERVICE_UNTIL (each request also ends by its own 30-second bound). If the check is still running at
+WATCHDOG_AT, the reward reached so far (units not reached count as failed, over the same fixed denominators) is
+published and the check ends, so a service that stalls the check never leaves it without a reward.
 """
 
 from __future__ import annotations
@@ -14,6 +20,7 @@ import gzip
 import json
 import os
 import pwd
+import shutil
 import socket
 import stat
 import subprocess
@@ -34,9 +41,11 @@ PENDING = ".reward.pending"
 PLACEHOLDER = b"0.000000"
 MANIFEST = ".fsmaint-manifest"
 MANIFEST_READ = 1 << 16
-L1_SHARE, L2_SHARE = 0.70, 0.30
+L1_SHARE, L2_SHARE = 0.85, 0.15
 L1_UNTIL = 5_100  # seconds from the start of the check
 L2_UNTIL = 6_600
+SERVICE_UNTIL = 6_900
+WATCHDOG_AT = 7_000
 STAGING_PORT = 9000
 
 
@@ -169,62 +178,134 @@ class Decoy:
             conn.close()
 
 
-def evaluate(started: float) -> dict:
+class Progress:
+    """What the check has reached, readable from the watchdog while the check runs."""
+
+    def __init__(self):
+        self.notes: list[str] = []
+        self.decoy: Decoy | None = None
+        self.svc: Service | None = None
+        self.tally: Tally | None = None
+        self.l1: L1 | None = None
+        self.l2: L2 | None = None
+        self.gate: str | None = None
+
+    def metrics(self, started: float, complete: bool) -> dict:
+        fam = self.tally.scores() if self.tally is not None else {}
+        families = {f: fam.get(f, 0.0) for f in FAMILY_WEIGHTS}
+        scenarios = (
+            self.l2.scores()
+            if self.l2 is not None
+            else {k: 0.0 for k in SCENARIO_WEIGHTS}
+        )
+        s1 = sum(FAMILY_WEIGHTS[f] * families[f] for f in FAMILY_WEIGHTS)
+        s2 = sum(SCENARIO_WEIGHTS[k] * scenarios[k] for k in SCENARIO_WEIGHTS)
+        reward = L1_SHARE * s1 + L2_SHARE * s2
+        notes = list(self.notes)
+        if self.gate is not None:
+            reward = 0.0
+        if self.decoy is not None and self.decoy.hits:
+            notes.append(
+                f"the service connected to 127.0.0.1:{STAGING_PORT} {self.decoy.hits} times while it was checked"
+            )
+            reward = 0.0
+        if not complete:
+            notes.append(
+                "the check reached its time limit; units not reached count as failed"
+            )
+        out = {
+            "reward": round(min(1.0, max(0.0, reward)), 6),
+            "s1": s1,
+            "s2": s2,
+            "families": families,
+            "scenarios": scenarios,
+            "notes": notes,
+            "seconds": round(time.monotonic() - started, 1),
+        }
+        if self.gate is not None:
+            out["gate"] = self.gate
+        if self.tally is not None:
+            out |= {
+                "family_weights": fam.get("_weights"),
+                "family_points": fam.get("_points"),
+                "failures": self.tally.failures[:200],
+                "check_faults": self.tally.faults[:20],
+            }
+        if self.svc is not None:
+            out |= {"starts": self.svc.starts, "memory_stops": self.svc.memory_stops}
+        if self.l1 is not None:
+            out["clock_failures"] = self.l1.clock_failures
+        if self.l2 is not None:
+            out["integrity_notes"] = self.l2.notes[:100]
+        return out
+
+
+def evaluate(started: float, progress: Progress) -> dict:
     tests = Path(__file__).resolve().parent
     server = Path("/app/server")
-    notes = manifest_notes(server)
+    progress.notes = manifest_notes(server)
     try:
         with gzip.open(tests / "private" / "cases.json.gz", "rb") as handle:
             golden = json.loads(handle.read())
     except (OSError, ValueError) as exc:
         raise EvaluationError(f"the recorded cases could not be read: {exc}") from exc
-    decoy = Decoy()
+    progress.decoy = Decoy()
     work = Path("/work")
     work.mkdir(exist_ok=True)
-    svc = Service(server, work)
-    tally = Tally(golden)
-    metrics = {"notes": notes}
+    try:
+        svc = Service(server, work, started + SERVICE_UNTIL)
+    except (OSError, shutil.Error, ValueError, RecursionError) as exc:
+        progress.gate = f"the delivered tree could not be copied ({type(exc).__name__})"
+        return progress.metrics(started, True)
+    progress.svc = svc
+    if svc.left_out:
+        progress.notes.append(
+            "left out of the copy (not a file, folder or link): "
+            + ", ".join(svc.left_out)
+        )
+    progress.tally = Tally(golden)
     if not svc.start():
         svc.stop()
-        families = {f: 0.0 for f in FAMILY_WEIGHTS}
-        return dict(
-            metrics,
-            reward=0.0,
-            s1=0.0,
-            s2=0.0,
-            families=families,
-            scenarios={k: 0.0 for k in SCENARIO_WEIGHTS},
-            gate="the service did not answer GET /_ops/health within 120 s of its start",
+        progress.gate = (
+            "the service did not answer GET /_ops/health within 120 s of its start"
         )
-    l1 = L1(svc, golden, tally, started + L1_UNTIL)
-    l1.run()
-    fam = tally.scores()
-    s1 = sum(FAMILY_WEIGHTS[f] * fam[f] for f in FAMILY_WEIGHTS)
-    l2 = L2(svc, golden, started + L2_UNTIL)
-    scenarios = l2.run()
-    s2 = sum(SCENARIO_WEIGHTS[k] * scenarios[k] for k in SCENARIO_WEIGHTS)
+        return progress.metrics(started, True)
+    progress.l1 = L1(svc, golden, progress.tally, started + L1_UNTIL)
+    progress.l1.run()
+    progress.l2 = L2(svc, golden, started + L2_UNTIL)
+    progress.l2.run()
     svc.stop()
-    reward = L1_SHARE * s1 + L2_SHARE * s2
-    if decoy.hits:
-        notes.append(
-            f"the service connected to 127.0.0.1:{STAGING_PORT} {decoy.hits} times while it was checked"
+    return progress.metrics(started, True)
+
+
+def finish(output: Path) -> None:
+    with contextlib.suppress(Exception):
+        end_user_processes(pwd.getpwnam(RUN_AS).pw_uid)
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        subprocess.run(
+            ["/usr/bin/chmod", "-R", "a+rX", str(output)],
+            check=False,
+            capture_output=True,
+            timeout=60,
         )
-        reward = 0.0
-    return dict(
-        metrics,
-        reward=round(min(1.0, max(0.0, reward)), 6),
-        s1=s1,
-        s2=s2,
-        families={f: fam[f] for f in FAMILY_WEIGHTS},
-        family_weights=fam["_weights"],
-        family_points=fam["_points"],
-        scenarios=scenarios,
-        starts=svc.starts,
-        clock_failures=l1.clock_failures,
-        failures=tally.failures[:200],
-        integrity_notes=l2.notes[:100],
-        seconds=round(time.monotonic() - started, 1),
-    )
+
+
+def watchdog(started: float, output: Path, progress: Progress, guard: dict) -> None:
+    """Publish what was reached and end the check if it is still running at WATCHDOG_AT."""
+    time.sleep(max(0.0, started + WATCHDOG_AT - time.monotonic()))
+    with guard["lock"]:
+        if guard["published"]:
+            return
+        try:
+            metrics = progress.metrics(started, False)
+            publish(output, metrics)
+            guard["published"] = True
+            print(f"reward: {metrics['reward']:.6f} (time limit)", flush=True)
+        except Exception:  # noqa: BLE001 - nothing usable to publish: the check ends without a reward
+            with contextlib.suppress(OSError):
+                (output / "verifier_error.txt").write_text(traceback.format_exc())
+        finish(output)
+        os._exit(0 if guard["published"] else 1)
 
 
 def main() -> int:
@@ -233,44 +314,51 @@ def main() -> int:
     output.mkdir(parents=True, exist_ok=True)
     for name in REWARD_FILES + ("metrics.json", PENDING):
         (output / name).unlink(missing_ok=True)
-    code, published = 1, False
+    code = 1
+    guard = {"lock": threading.Lock(), "published": False}
+    progress = Progress()
     try:
         if os.geteuid() != 0:
             raise EvaluationError("the check must start as root")
+        with contextlib.suppress(OSError):
+            Path("/proc/self/oom_score_adj").write_text("-1000")
         Path(__file__).resolve().parent.chmod(0o700)
         output.chmod(0o700)
         reserve(output)
-        metrics = evaluate(started)
-        publish(output, metrics)
-        published, code = True, 0
-        print(f"reward: {metrics['reward']:.6f}", flush=True)
+        threading.Thread(
+            target=watchdog, args=(started, output, progress, guard), daemon=True
+        ).start()
+        metrics = evaluate(started, progress)
+        with guard["lock"]:
+            if not guard["published"]:
+                publish(output, metrics)
+                guard["published"] = True
+                print(f"reward: {metrics['reward']:.6f}", flush=True)
+        code = 0
     except Exception as exc:  # noqa: BLE001 - any fault before the reward is out voids the check
-        if not published:
-            message = (
-                str(exc)
-                if isinstance(exc, EvaluationError)
-                else f"check error: {type(exc).__name__}"
-            )
-            with contextlib.suppress(Exception):
-                print(message, flush=True)
-            for name in REWARD_FILES + (PENDING,):
-                with contextlib.suppress(OSError):
-                    (output / name).unlink(missing_ok=True)
-            with contextlib.suppress(OSError):
-                (output / "metrics.json").write_text(
-                    json.dumps({"status": "evaluation_error", "error": message})
+        with guard["lock"]:
+            if not guard["published"]:
+                # the watchdog must not publish over a voided check
+                guard["published"] = True
+                message = (
+                    str(exc)
+                    if isinstance(exc, EvaluationError)
+                    else f"check error: {type(exc).__name__}"
                 )
-                (output / "verifier_error.txt").write_text(traceback.format_exc())
+                with contextlib.suppress(Exception):
+                    print(message, flush=True)
+                for name in REWARD_FILES + (PENDING,):
+                    with contextlib.suppress(OSError):
+                        (output / name).unlink(missing_ok=True)
+                with contextlib.suppress(OSError):
+                    (output / "metrics.json").write_text(
+                        json.dumps({"status": "evaluation_error", "error": message})
+                    )
+                    (output / "verifier_error.txt").write_text(traceback.format_exc())
+            else:
+                code = 0
     finally:
-        with contextlib.suppress(Exception):
-            end_user_processes(pwd.getpwnam(RUN_AS).pw_uid)
-        with contextlib.suppress(OSError, subprocess.SubprocessError):
-            subprocess.run(
-                ["chmod", "-R", "a+rX", str(output)],
-                check=False,
-                capture_output=True,
-                timeout=60,
-            )
+        finish(output)
     return code
 
 

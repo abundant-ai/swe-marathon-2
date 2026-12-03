@@ -1,7 +1,10 @@
-"""Integrity at the HTTP boundary: duplicate events, racing creates, a clock move racing events, kills, webhooks.
+"""Integrity at the HTTP boundary: duplicate events, racing creates, clock moves racing events and reads, a clock
+move at scale, kills, webhooks.
 
 Each scenario runs in organisations of its own, in its own stretch of time after the timelines. A scenario's score is
-the share of its units that pass; the weights are in SCENARIO_WEIGHTS.
+its passed units over its fixed unit count; the weights are in SCENARIO_WEIGHTS. Where a unit only shows that writes
+were refused (duplicates, racing creates), it counts only when the scenario's billed outcome is also right, so a
+service that refuses without billing earns nothing.
 """
 
 from __future__ import annotations
@@ -10,17 +13,27 @@ import base64
 import hashlib
 import hmac
 import json
+import random
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import compare
-from .l1 import quote
+from .l1 import SILENT_LIMIT, quote
 from .service import NoAnswer, Service
 
-SCENARIO_WEIGHTS = {"I1": 0.20, "I2": 0.15, "I3": 0.20, "I5": 0.20, "I6": 0.25}
+SCENARIO_WEIGHTS = {
+    "I1": 0.15,
+    "I2": 0.10,
+    "I3": 0.20,
+    "I4": 0.15,
+    "I5": 0.20,
+    "I6": 0.20,
+}
 DELIVERY_SEC = 5.0
 SINK_PORT = 8790
+KILL_JITTER = 0.015  # seconds; a kill lands this long, at most, after the counted acknowledgements
+STREAM_SLACK = 8  # batches a round may send past its count before the kill lands
 
 
 class Sink:
@@ -67,6 +80,10 @@ class Sink:
         return mine
 
 
+def body_is(want, status, got, code=200) -> bool:
+    return status == code and compare.same(want, compare.clean(got))
+
+
 class L2:
     def __init__(self, svc: Service, golden: dict, deadline: float):
         self.svc = svc
@@ -74,19 +91,43 @@ class L2:
         self.deadline = deadline
         self.notes: list[str] = []
         self.units: dict[str, list[bool]] = {name: [] for name in SCENARIO_WEIGHTS}
-        self.i6_total = sum(len(step) for step in self.g["I6"]["expected"]) + 1
-        self.expected = {"I1": 8, "I2": 5, "I3": 3, "I5": 5, "I6": self.i6_total}
+        i6_total = sum(len(step) for step in self.g["I6"]["expected"]) + 1
+        self.expected = {
+            "I1": len(self.g["I1"]["rounds"]) + 2,
+            "I2": len(self.g["I2"]["rounds"]) + 1,
+            "I3": 3 * len(self.g["I3"]["stages"]),
+            "I4": len(self.g["I4"]["invoices"]),
+            "I5": len(self.g["I5"]["writes"]) + len(self.g["I5"]["kills"]) + 1,
+            "I6": i6_total,
+        }
         self.sink = None
+        self.silent = 0
+        self.restart = threading.Lock()
+        self.rng = random.Random(20271)
 
     # helpers ----------------------------------------------------------------------------------------------------
-    def ask(self, method, path, body=None, key=None, raw=None):
-        try:
-            return self.svc.request(method, path, body, key=key, raw=raw)
-        except NoAnswer:
-            if not self.svc.alive():
-                self.notes.append("the service stopped; started again")
-                self.svc.start()
+    def over(self) -> bool:
+        return time.monotonic() > self.deadline or self.silent >= SILENT_LIMIT
+
+    def ask(self, method, path, body=None, key=None, raw=None, timeout=None):
+        if self.over():
             return None, None
+        try:
+            if timeout is None:
+                answer = self.svc.request(method, path, body, key=key, raw=raw)
+            else:
+                answer = self.svc.request(
+                    method, path, body, key=key, raw=raw, timeout=timeout
+                )
+        except NoAnswer:
+            self.silent += 1
+            with self.restart:
+                if not self.svc.alive() and not self.over():
+                    self.notes.append("the service stopped; started again")
+                    self.svc.start()
+            return None, None
+        self.silent = 0
+        return answer
 
     def org(self, name: str):
         status, body = self.ask("POST", "/_ops/organizations", {"name": name})
@@ -101,6 +142,8 @@ class L2:
 
     def prelude(self, key, steps) -> None:
         for method, path, body in steps:
+            if self.over():
+                return
             self.ask(method, path, body, key=key)
 
     def invoices(self, key, customer):
@@ -124,10 +167,19 @@ class L2:
                 return out
         return out
 
-    def same_invoices(self, want: list, got) -> bool:
-        if not isinstance(got, list) or len(got) != len(want):
-            return False
-        return all(compare.invoice_score(w, g) == 1.0 for w, g in zip(want, got))
+    def credit_notes(self, key, customer):
+        status, body = self.ask(
+            "GET",
+            f"/api/v2/credit_notes?external_customer_id={customer}&per_page=100",
+            key=key,
+        )
+        if status != 200 or not isinstance(body, dict):
+            return None
+        return body.get("credit_notes")
+
+    @staticmethod
+    def same_list(want: list, got) -> bool:
+        return isinstance(got, list) and compare.same(want, compare.clean(got))
 
     def unit(self, name: str, ok: bool, note: str) -> None:
         self.units[name].append(bool(ok))
@@ -137,7 +189,7 @@ class L2:
     def together(self, calls: list) -> list:
         """Run the calls at the same moment, behind a barrier; their answers in order."""
         barrier = threading.Barrier(len(calls))
-        answers = [None] * len(calls)
+        answers = [(None, None)] * len(calls)
 
         def run(index, call):
             try:
@@ -147,82 +199,110 @@ class L2:
             answers[index] = call()
 
         threads = [
-            threading.Thread(target=run, args=(i, c)) for i, c in enumerate(calls)
+            threading.Thread(target=run, args=(i, c), daemon=True)
+            for i, c in enumerate(calls)
         ]
         for t in threads:
             t.start()
         for t in threads:
-            t.join(120)
+            t.join(max(1.0, min(120.0, self.deadline - time.monotonic())))
         return answers
 
     # scenarios --------------------------------------------------------------------------------------------------
     def run(self) -> dict:
-        for name in ("I1", "I2", "I3", "I5", "I6"):
-            if time.monotonic() > self.deadline:
-                self.notes.append(f"{name}: not played, time ran out")
+        for name in SCENARIO_WEIGHTS:
+            if self.over():
+                self.notes.append(f"{name}: not played, time ran out or no answers")
                 continue
             try:
                 getattr(self, name.lower())(self.g[name])
             except Exception as exc:  # noqa: BLE001 - a scenario the service breaks scores what it reached
                 self.notes.append(f"{name}: stopped ({type(exc).__name__})")
-        scores = {}
-        for name, results in self.units.items():
+        return self.scores()
+
+    def scores(self) -> dict:
+        out = {}
+        for name, results in list(self.units.items()):
             total = self.expected[name]
-            scores[name] = sum(results) / total if total else 0.0
-        return scores
+            out[name] = min(1.0, sum(results) / total) if total else 0.0
+        return out
 
     def i1(self, s: dict) -> None:
         self.clock(f"{s['base']}T00:00:00.000Z")
         org = self.org("Integrity I1")
         key = org and org["api_key"]
         self.prelude(key, s["prelude"])
-        for k, rnd in enumerate(s["rounds"]):
-            ev = rnd["event"]
-            calls = []
+        rounds_ok = []
+        for rnd in s["rounds"]:
+            calls, roles = [], []
             for n in range(rnd["copies"]):
                 if n % 2 == 0:
                     calls.append(
-                        lambda ev=ev: self.ask(
+                        lambda ev=rnd["dup"]: self.ask(
                             "POST", "/api/v2/events", {"event": ev}, key=key
                         )
                     )
+                    roles.append(("dup", "single"))
                 else:
                     calls.append(
-                        lambda ev=ev: self.ask(
+                        lambda ev=rnd["dup"]: self.ask(
                             "POST", "/api/v2/events/batch", {"events": [ev]}, key=key
                         )
                     )
-            answers = self.together(calls)
-            ok_count = sum(1 for status, _ in answers if status == 200)
-            refused_ok = all(
-                status == 200
-                or (
-                    status == 422
-                    and isinstance(body, dict)
-                    and body.get("error_details")
-                    in (
-                        {"transaction_id": ["value_already_exist"]},
-                        {"events.0.transaction_id": ["value_already_exist"]},
+                    roles.append(("dup", "batch"))
+            for j, pair in enumerate(rnd["pairs"]):
+                for side in ("a", "b"):
+                    calls.append(
+                        lambda b=pair[side]: self.ask(
+                            "POST", "/api/v2/events/batch", {"events": b}, key=key
+                        )
+                    )
+                    roles.append(("pair", j, side))
+            for i, single in enumerate(rnd["singles"]):
+                calls.append(
+                    lambda ev=single: self.ask(
+                        "POST", "/api/v2/events", {"event": ev}, key=key
                     )
                 )
-                for status, body in answers
-            )
-            self.unit(
-                "I1", ok_count == 1 and refused_ok, f"round {k}: {ok_count} accepted"
+                roles.append(("single", i))
+            answers = self.together(calls)
+            dup_winners, ok = 0, True
+            pair_winners = [0] * len(rnd["pairs"])
+            for role, (status, body) in zip(roles, answers):
+                if role[0] == "dup":
+                    if status == 200:
+                        dup_winners += 1
+                        ok &= body_is(rnd[f"dup_ok_{role[1]}"], status, body)
+                    else:
+                        ok &= body_is(rnd[f"dup_no_{role[1]}"], status, body, 422)
+                elif role[0] == "pair":
+                    pair = rnd["pairs"][role[1]]
+                    if status == 200:
+                        pair_winners[role[1]] += 1
+                        ok &= body_is(pair[f"ok_{role[2]}"], status, body)
+                    else:
+                        ok &= body_is(pair["no"], status, body, 422)
+                else:
+                    ok &= body_is(rnd["singles_ok"][role[1]], status, body)
+            rounds_ok.append(
+                ok and dup_winners == 1 and all(w == 1 for w in pair_winners)
             )
         self.clock(s["usage_at"])
         status, body = self.ask(
             "GET", "/api/v2/contracts/con_main/current_usage", key=key
         )
-        self.unit(
-            "I1",
-            status == 200 and compare.same(s["usage"], compare.strip_ids(body)),
-            "usage after duplicates",
-        )
+        usage_ok = body_is(s["usage"], status, body)
+        self.unit("I1", usage_ok, "usage after duplicates")
+        for k, ok in enumerate(rounds_ok):
+            self.unit(
+                "I1",
+                ok and usage_ok,
+                f"round {k}: duplicates, colliding batches or distinct events",
+            )
         self.clock(s["close"])
         self.unit(
             "I1",
-            self.same_invoices(s["invoices"], self.invoices(key, "cus_1")),
+            self.same_list(s["invoices"], self.invoices(key, "cus_1")),
             "invoices after duplicates",
         )
 
@@ -231,46 +311,38 @@ class L2:
         org = self.org("Integrity I2")
         key = org and org["api_key"]
         self.prelude(key, s["prelude"])
-        for k, rnd in enumerate(s["rounds"]):
-            body = rnd["body"]
-            answers = self.together(
-                [
-                    lambda body=body: self.ask(
-                        "POST", "/api/v2/contracts", body, key=key
-                    )
-                    for _ in range(rnd["copies"])
-                ]
-            )
-            winners = [b for st, b in answers if st == 200]
-            refused_ok = all(
-                st == 200
-                or (
-                    st == 422
-                    and isinstance(b, dict)
-                    and b.get("error_details")
-                    == {"external_id": ["value_already_exist"]}
+        rounds_ok = []
+        for rnd in s["rounds"]:
+            calls = [
+                lambda body=rnd["body"]: self.ask(
+                    "POST", "/api/v2/contracts", body, key=key
                 )
-                for st, b in answers
+                for _ in range(rnd["copies"])
+            ]
+            calls += [
+                lambda body=side: self.ask("POST", "/api/v2/contracts", body, key=key)
+                for side in rnd["sides"]
+            ]
+            answers = self.together(calls)
+            race, sides = answers[: rnd["copies"]], answers[rnd["copies"] :]
+            winners = sum(1 for st, _ in race if st == 200)
+            ok = winners == 1 and all(
+                body_is(rnd["expect"], st, b)
+                if st == 200
+                else body_is(rnd["no"], st, b, 422)
+                for st, b in race
             )
-            status, read = self.ask(
-                "GET",
-                f"/api/v2/contracts/{quote(body['contract']['external_id'])}",
-                key=key,
+            ok &= all(
+                body_is(want, st, b) for want, (st, b) in zip(rnd["sides_ok"], sides)
             )
-            ok = (
-                len(winners) == 1
-                and refused_ok
-                and compare.same(rnd["expect"], compare.strip_ids(winners[0]))
-                and status == 200
-                and compare.same(rnd["expect"], compare.strip_ids(read))
-            )
-            self.unit("I2", ok, f"round {k}: {len(winners)} accepted")
+            ext = rnd["body"]["contract"]["external_id"]
+            status, read = self.ask("GET", f"/api/v2/contracts/{quote(ext)}", key=key)
+            rounds_ok.append(ok and body_is(rnd["expect"], status, read))
         self.clock(s["close"])
-        self.unit(
-            "I2",
-            self.same_invoices(s["invoices"], self.invoices(key, "cus_2")),
-            "invoices after races",
-        )
+        billed = self.same_list(s["invoices"], self.invoices(key, "cus_2"))
+        self.unit("I2", billed, "invoices after races")
+        for k, ok in enumerate(rounds_ok):
+            self.unit("I2", ok and billed, f"round {k}: racing creates")
 
     def i3(self, s: dict) -> None:
         self.clock(f"{s['base']}T00:00:00.000Z")
@@ -280,99 +352,198 @@ class L2:
             key = org and org["api_key"]
             self.prelude(key, s["prelude"])
             keys.append(key)
-        self.clock(s["before"])
-        calls = [lambda: self.ask("PUT", "/_ops/clock", {"now": s["close"]})]
-        for key in keys:
-            calls.append(
-                lambda key=key: self.ask(
-                    "POST", "/api/v2/events/batch", {"events": s["batch"]}, key=key
+        paths = [""] * 3
+        alive = [True] * 3
+        listing = "/api/v2/invoices?external_customer_id=cus_3&per_page=100"
+        usage = "/api/v2/contracts/con_main/current_usage"
+        for stage in s["stages"]:
+            self.clock(stage["before"])
+            calls = [
+                lambda close=stage["close"]: self.ask(
+                    "PUT", "/_ops/clock", {"now": close}
                 )
+            ]
+            for key in keys:
+                calls.append(
+                    lambda key=key, b=stage["batch"]: self.ask(
+                        "POST", "/api/v2/events/batch", {"events": b}, key=key
+                    )
+                )
+                calls.append(lambda key=key: self.ask("GET", listing, key=key))
+                calls.append(lambda key=key: self.ask("GET", listing, key=key))
+                calls.append(lambda key=key: self.ask("GET", usage, key=key))
+            answers = self.together(calls)
+            moved = answers[0][0] == 200
+            self.clock(stage["close"])
+            for n, key in enumerate(keys):
+                node = s["tree"].get(paths[n]) if alive[n] else None
+                if node is None:
+                    self.unit(
+                        "I3",
+                        False,
+                        f"organisation {n}: an earlier month already differed",
+                    )
+                    continue
+                status, post = self.ask("GET", listing, key=key)
+                variant = next(
+                    (v for v in ("c", "l") if body_is(node["post"][v], status, post)),
+                    None,
+                )
+                if variant is None:
+                    alive[n] = False
+                    self.unit(
+                        "I3", False, f"organisation {n}: invoices match neither order"
+                    )
+                    continue
+                paths[n] += variant
+                batch, read1, read2, read3 = answers[1 + 4 * n : 5 + 4 * n]
+                reads_ok = all(
+                    any(
+                        body_is(want, *read)
+                        for want in (node["pre"], node["post"][variant])
+                    )
+                    for read in (read1, read2)
+                )
+                usage_ok = any(body_is(want, *read3) for want in node["usage"])
+                self.unit(
+                    "I3",
+                    moved
+                    and body_is(node["batch"][variant], *batch)
+                    and reads_ok
+                    and usage_ok,
+                    f"organisation {n}: a read or the batch's answer fits neither order",
+                )
+
+    def i4(self, s: dict) -> None:
+        self.clock(f"{s['base']}T00:00:00.000Z")
+        org = self.org("Integrity I4")
+        key = org and org["api_key"]
+        self.prelude(key, s["steps"])
+        if self.over():
+            return
+        status, _ = self.ask("PUT", "/_ops/clock", {"now": s["jump"]})
+        fast = status == 200
+        if not fast:
+            self.notes.append(
+                "I4: the clock move over 25 months did not answer within 30 s"
             )
-        self.together(calls)
-        self.clock(s["close"])
-        for n, key in enumerate(keys):
-            got = self.invoices(key, "cus_3")
-            ok = any(self.same_invoices(want, got) for want in s["outcomes"])
-            self.unit("I3", ok, f"organisation {n}: invoices match neither order")
+        for customer, want in s["invoices"].items():
+            got = self.invoices(key, customer)
+            self.unit(
+                "I4",
+                fast and self.same_list(want, got),
+                f"invoices of {customer} after the long move",
+            )
 
     def kill(self) -> bool:
-        self.svc.stop()
-        return self.svc.start()
+        with self.restart:
+            self.svc.stop()
+            return self.svc.start()
 
     def i5(self, s: dict) -> None:
         self.clock(f"{s['base']}T00:00:00.000Z")
         org = self.org("Integrity I5")
         key = org and org["api_key"]
         self.prelude(key, s["prelude"])
-        checks = [
-            ("GET", "/api/v2/contracts/con_main"),
-            None,
-            ("GET", "/api/v2/contracts/con_main"),
-        ]
-        for n, step in enumerate(s["steps"]):
-            if "kill_after" in step:
-                method, path, body = step["kill_after"]
-                status, _ = self.ask(method, path, body, key=key)
-                up = self.kill()
-                if checks[n] is not None:
-                    st, read = self.ask(*checks[n], key=key) if up else (None, None)
-                    want = s["variants"][0]["contract"]
-                    if n == 0:
-                        ok = (
-                            st == 200
-                            and isinstance(read, dict)
-                            and isinstance(read.get("contract"), dict)
-                            and read["contract"].get("external_id") == "con_main"
-                        )
-                    else:
-                        ok = st == 200 and compare.same(want, compare.strip_ids(read))
-                    self.unit(
-                        "I5", status == 200 and up and ok, f"write {n} after a kill"
-                    )
-            else:
-                method, path, body = step["kill_during"]
-                sender = threading.Thread(
-                    target=self.ask, args=(method, path, body), kwargs={"key": key}
+        for n, ((method, path, body), (_, read, want)) in enumerate(
+            zip(s["writes"], s["after"])
+        ):
+            if n == 3:
+                self.clock(s["stream_at"])
+            status, _ = self.ask(method, path, body, key=key)
+            up = self.kill()
+            st, got = self.ask("GET", read, key=key) if up else (None, None)
+            self.unit(
+                "I5",
+                status == 200 and up and body_is(want, st, got),
+                f"write {n} after a kill",
+            )
+        batches, total = s["batches"], len(s["batches"])
+        usage = "/api/v2/contracts/con_main/current_usage"
+        applied = 0
+        for k, acks in enumerate(s["kills"]):
+            if self.over() or applied >= total:
+                self.unit("I5", False, f"kill {k}: not reached")
+                continue
+            acked = self.stream(key, batches, applied, acks)
+            known = applied + acked
+            up = self.kill()
+            st, got = self.ask("GET", usage, key=key) if up else (None, None)
+            held = next(
+                (
+                    n
+                    for n in (known, known + 1)
+                    if n <= total and body_is(s["prefix_usage"][n], st, got)
+                ),
+                None,
+            )
+            ok = up and held is not None
+            if ok and known < total:
+                st, got = self.ask(
+                    "POST", "/api/v2/events/batch", {"events": batches[known]}, key=key
                 )
-                sender.start()
-                time.sleep(0.002)
-                self.svc.stop()
-                sender.join(60)
-                self.svc.start()
-        self.clock(s["usage_at"])
-        status, usage = self.ask(
-            "GET", "/api/v2/contracts/con_main/current_usage", key=key
-        )
-        variant = next(
-            (
-                v
-                for v in s["variants"]
-                if status == 200 and compare.same(v["usage"], compare.strip_ids(usage))
-            ),
-            None,
-        )
-        self.unit(
-            "I5",
-            variant is not None,
-            "usage after the kills matches no complete history",
-        )
+                if held == known:
+                    ok = body_is(s["accepted"][known], st, got)
+                else:
+                    ok = body_is(s["refusals"][known], st, got, 422)
+                applied = known + 1
+            else:
+                applied = known if held is None else held
+            self.unit(
+                "I5",
+                ok,
+                f"kill {k}: acknowledged batches lost, a batch half applied, or no restart",
+            )
+        rest_ok = True
+        for n in range(applied, total):
+            st, got = self.ask(
+                "POST", "/api/v2/events/batch", {"events": batches[n]}, key=key
+            )
+            rest_ok &= body_is(s["accepted"][n], st, got)
+        st, got = self.ask("GET", usage, key=key)
+        rest_ok &= body_is(s["prefix_usage"][total], st, got)
         self.clock(s["close"])
-        got = self.invoices(key, "cus_5")
+        st, contract = self.ask("GET", "/api/v2/contracts/con_main", key=key)
+        final = s["final"]
         self.unit(
             "I5",
-            variant is not None and self.same_invoices(variant["invoices"], got),
-            "invoices after the kills",
+            rest_ok
+            and body_is(final["contract"], st, contract)
+            and self.same_list(final["invoices"], self.invoices(key, "cus_5"))
+            and self.same_list(final["credit_notes"], self.credit_notes(key, "cus_5")),
+            "the history after the kills",
         )
-        st, read = self.ask("GET", "/api/v2/contracts/con_main", key=key)
-        self.unit(
-            "I5",
-            st == 200
-            and any(
-                compare.same(v["contract"], compare.strip_ids(read))
-                for v in s["variants"]
-            ),
-            "contract after the kills",
-        )
+
+    def stream(self, key, batches: list, first: int, acks: int) -> int:
+        """Send batches from `first` one after another and kill the service shortly after `acks` of them are
+        acknowledged (the sender stops STREAM_SLACK batches later if the kill has not landed); the number
+        acknowledged."""
+        done = [0]
+        enough = threading.Event()
+
+        def send():
+            for n in range(first, min(len(batches), first + acks + STREAM_SLACK)):
+                try:
+                    status, _ = self.svc.request(
+                        "POST", "/api/v2/events/batch", {"events": batches[n]}, key=key
+                    )
+                except NoAnswer:
+                    break
+                if status != 200:
+                    break
+                done[0] += 1
+                if done[0] >= acks:
+                    enough.set()
+            enough.set()
+
+        sender = threading.Thread(target=send, daemon=True)
+        sender.start()
+        enough.wait(max(1.0, min(60.0, self.deadline - time.monotonic())))
+        time.sleep(self.rng.uniform(0, KILL_JITTER))
+        with self.restart:
+            self.svc.stop()
+        sender.join(60)
+        return done[0]
 
     def i6(self, s: dict) -> None:
         self.sink = self.sink or Sink()
@@ -392,6 +563,8 @@ class L2:
         seen_keys = set()
         clean, matched_all = True, 0
         for n, step in enumerate(s["script"]):
+            if self.over():
+                break
             if step[0] == "req":
                 self.ask(step[1], step[2], step[3], key=key)
             elif step[0] == "clock":
@@ -415,10 +588,10 @@ class L2:
             on_time = [d for d in arrived if d["at"] - answered <= DELIVERY_SEC]
             want = s["expected"][n]
             parsed = []
-            for d in on_time:
+            for d in on_time[:200]:
                 try:
                     body = json.loads(d["raw"].decode("utf-8"))
-                except (UnicodeDecodeError, ValueError):
+                except (UnicodeDecodeError, ValueError, RecursionError):
                     body = None
                 signature = base64.b64encode(
                     hmac.new(secret.encode(), d["raw"], hashlib.sha256).digest()
@@ -440,21 +613,21 @@ class L2:
                         {
                             "webhook_type": body.get("webhook_type"),
                             "object_type": ot,
-                            "object": compare.strip_ids(body.get(ot))
+                            "object": compare.clean(body.get(ot))
                             if isinstance(ot, str)
                             else None,
                         }
                     )
                 else:
                     parsed.append(None)
-            matched = round(
-                compare.lcs_share(want, parsed) * max(len(want), len(parsed))
-            )
+            matched = in_order(want, parsed)
+            # a step's deliveries count only when the step sent exactly as many as it caused (each change once)
+            exactly = len(arrived) == len(want)
             for k in range(len(want)):
                 self.unit(
                     "I6",
-                    k < matched,
-                    f"step {n}: delivery {k} missing, late, unsigned or different",
+                    k < matched and exactly,
+                    f"step {n}: delivery {k} missing, repeated, late, unsigned or different",
                 )
             matched_all += matched
             if not len(arrived) == len(on_time) == len(want) == matched:
@@ -468,3 +641,19 @@ class L2:
             clean and matched_all == expected_total,
             "deliveries beyond the changes, or late",
         )
+
+
+def in_order(want: list, got: list) -> int:
+    """How many of the expected deliveries arrived, in order: the longest common subsequence of the two lists."""
+    n, m = len(want), len(got)
+    prev = [0] * (m + 1)
+    for i in range(1, n + 1):
+        cur = [0] * (m + 1)
+        for j in range(1, m + 1):
+            cur[j] = (
+                prev[j - 1] + 1
+                if compare.same(want[i - 1], got[j - 1])
+                else max(prev[j], cur[j - 1])
+            )
+        prev = cur
+    return prev[m]

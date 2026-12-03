@@ -1,25 +1,39 @@
 """Replay the organisation timelines on one clock and score every checkpoint read and near-miss write.
 
 Units and weights (fixed before the replay from the recorded answers):
-- a near-miss write: weight 1, exact status and body;
+- a near-miss write: weight 1, exact status and body. A customer's near-miss writes count only once the service
+  has accepted that customer's valid base contract (so a service that refuses everything earns nothing here);
 - at each checkpoint: the customer's invoice pages (number, issuing date, payment status, overdue flag, total and the
-  page metadata), weight 1, exact, once the customer has invoices; each contract read, weight 1, exact; each current-usage read, weight 1 + its lines;
-- at the customer's last checkpoint: each recorded invoice, weight 1 + its fees, scored by compare.invoice_score;
-  each credit note, weight 1 + its items, compare.note_score. Each invoice or credit note the service lists that
-  matches none recorded takes its own weight off the customer's points (never below zero).
+  page metadata), weight 1, exact, once the customer has invoices; each contract read, weight 1, exact; each
+  current-usage read of an active contract, weight 1 + its lines, exact;
+- at the customer's last checkpoint: each recorded invoice, weight 1 + its fees, scored by compare.invoice_score
+  (its number 1, the rest all or nothing); each credit note, weight 1 + its items, compare.note_score. Each invoice
+  or credit note the service lists that matches none recorded takes its own weight off the customer's points
+  (never below zero).
 A family's score is its customers' points over their weights.
 """
 
 from __future__ import annotations
 
 import time
+import traceback
 from collections import defaultdict
 
 from . import compare
 from .service import NoAnswer, Service
 
-FAMILY_WEIGHTS = {"C1": 0.18, "C2": 0.24, "C3": 0.20, "C5": 0.16, "C6": 0.22}
+FAMILY_WEIGHTS = {"C1": 0.12, "C2": 0.14, "C3": 0.14, "C5": 0.17, "C6": 0.43}
 PAGE_CAP = 200
+SILENT_LIMIT = 50  # consecutive requests without an answer after which the service is taken as gone
+FAULTS = (
+    TypeError,
+    KeyError,
+    AttributeError,
+    ValueError,
+    IndexError,
+    RecursionError,
+    compare.TooDeep,
+)
 
 
 class Tally:
@@ -29,6 +43,7 @@ class Tally:
         self.points = defaultdict(float)
         self.penalty = defaultdict(float)
         self.failures: list[str] = []
+        self.faults: list[str] = []
         for c in golden["customers"]:
             self.family[(c["org"], c["cust"])] = c["family"]
         for oi, org in enumerate(golden["orgs"]):
@@ -37,7 +52,7 @@ class Tally:
                     continue
                 self.weight[(oi, a["cust"])] += unit_weight(a)
 
-    def add(self, who: tuple, points: float, what: str) -> None:
+    def add(self, who: tuple, points: float) -> None:
         self.points[who] += points
 
     def fail(self, note: str) -> None:
@@ -46,13 +61,18 @@ class Tally:
 
     def scores(self) -> dict:
         fam_w, fam_p = defaultdict(float), defaultdict(float)
-        for who, weight in self.weight.items():
+        for who, weight in list(self.weight.items()):
             fam = self.family[who]
             fam_w[fam] += weight
             fam_p[fam] += max(0.0, self.points[who] - self.penalty[who])
         return {
             f: (fam_p[f] / fam_w[f] if fam_w[f] else 0.0) for f in FAMILY_WEIGHTS
         } | {"_weights": dict(fam_w), "_points": dict(fam_p)}
+
+
+def usage_units(want: dict) -> int:
+    """A current-usage read is a unit only for an active contract (recorded answer 200)."""
+    return 1 + len(want["body"]["usage"]["fees"]) if want["status"] == 200 else 0
 
 
 def unit_weight(a: dict) -> float:
@@ -62,8 +82,7 @@ def unit_weight(a: dict) -> float:
         return 0.0
     e = a["expect"]
     weight = (1.0 if has_rows(e["summary"]) else 0.0) + len(e["contracts"])
-    for u in e["usage"].values():
-        weight += 1 + (len(u["body"]["usage"]["fees"]) if u["status"] == 200 else 0)
+    weight += sum(usage_units(u) for u in e["usage"].values())
     if a["final"]:
         weight += sum(1 + len(i["fees"]) for i in e["invoices"])
         weight += sum(1 + len(n["items"]) for n in e["credit_notes"])
@@ -75,19 +94,14 @@ def has_rows(summary_pages: list) -> bool:
     return any(p["rows"] for p in summary_pages)
 
 
-def pages(svc: Service, key: str, route: str, name: str, customer: str, per_page: int):
+def pages(ask, route: str, name: str, customer: str, per_page: int):
     """The candidate's pages for one customer, or None when a page could not be read."""
     out = []
     for page in range(1, PAGE_CAP + 1):
-        try:
-            status, body = svc.request(
-                "GET",
-                f"{route}?external_customer_id={customer}&page={page}"
-                f"&per_page={per_page}",
-                key=key,
-            )
-        except NoAnswer:
-            return None
+        status, body = ask(
+            "GET",
+            f"{route}?external_customer_id={customer}&page={page}&per_page={per_page}",
+        )
         if (
             status != 200
             or not isinstance(body, dict)
@@ -131,15 +145,25 @@ class L1:
         self.deadline = deadline
         self.keys: list[str | None] = []
         self.clock_failures = 0
+        self.silent = 0
+        self.gate: dict[tuple, bool] = {}
+
+    def over(self) -> bool:
+        return time.monotonic() > self.deadline or self.silent >= SILENT_LIMIT
 
     def ask(self, method, path, body=None, key=None):
+        if self.over():
+            return None, None
         try:
-            return self.svc.request(method, path, body, key=key)
+            answer = self.svc.request(method, path, body, key=key)
         except NoAnswer:
+            self.silent += 1
             if not self.svc.alive():
                 self.t.fail("the service stopped; started again")
                 self.svc.start()
             return None, None
+        self.silent = 0
+        return answer
 
     def run(self) -> None:
         for org in self.g["orgs"]:
@@ -159,8 +183,8 @@ class L1:
         queue.sort(key=lambda item: item[:3])
         clock = None
         for at, oi, _, a in queue:
-            if time.monotonic() > self.deadline:
-                self.t.fail("time ran out before every timeline was played")
+            if self.over():
+                self.t.fail("time ran out, or the service stopped answering")
                 return
             if clock is None or at > clock:
                 status, _ = self.ask("PUT", "/_ops/clock", {"now": instant(at)})
@@ -168,7 +192,12 @@ class L1:
                     self.clock_failures += 1
                     self.t.fail(f"clock move to {instant(at)} answered {status}")
                 clock = at
-            self.act(oi, a)
+            try:
+                self.act(oi, a)
+            except FAULTS:
+                if len(self.t.faults) < 20:
+                    self.t.faults.append(traceback.format_exc(limit=4))
+                self.t.fail(f"an answer could not be read at {instant(a['at'])}")
 
     def act(self, oi: int, a: dict) -> None:
         key = self.keys[oi]
@@ -176,9 +205,11 @@ class L1:
         kind = a["kind"]
         if kind == "req":
             status, body = self.ask(a["method"], a["path"], a["body"], key=key)
+            if a.get("gate"):
+                self.gate[who] = status == 200
             if a.get("grade"):
-                if compare.exact(a["expect"], status, body):
-                    self.t.add(who, 1.0, "c6")
+                if self.gate.get(who) and compare.exact(a["expect"], status, body):
+                    self.t.add(who, 1.0)
                 else:
                     self.t.fail(
                         f"near-miss {a['method']} {a['path']} at {instant(a['at'])}"
@@ -187,7 +218,7 @@ class L1:
             if not a["applies"]:
                 return
             got = pages(
-                self.svc, key, "/api/v2/invoices", "invoices", a["customer"], 100
+                self.reader(key), "/api/v2/invoices", "invoices", a["customer"], 100
             )
             items = [i for p in got or [] for i in p["invoices"]]
             if (
@@ -204,50 +235,45 @@ class L1:
         elif kind == "check":
             self.check(key, who, a)
 
+    def reader(self, key):
+        return lambda method, path: self.ask(method, path, key=key)
+
     def check(self, key, who, a) -> None:
         e = a["expect"]
+        read = self.reader(key)
         if has_rows(e["summary"]):
             got = summary(
                 pages(
-                    self.svc,
-                    key,
-                    "/api/v2/invoices",
-                    "invoices",
-                    a["customer"],
-                    a["per_page"],
+                    read, "/api/v2/invoices", "invoices", a["customer"], a["per_page"]
                 )
             )
             if got is not None and compare.same(e["summary"], got):
-                self.t.add(who, 1.0, "summary")
+                self.t.add(who, 1.0)
             else:
                 self.t.fail(f"invoice pages of {a['customer']} at {instant(a['at'])}")
         for ext, want in e["contracts"].items():
-            status, body = self.ask("GET", f"/api/v2/contracts/{quote(ext)}", key=key)
+            status, body = read("GET", f"/api/v2/contracts/{quote(ext)}")
             if compare.exact(want, status, body):
-                self.t.add(who, 1.0, "contract")
+                self.t.add(who, 1.0)
             else:
                 self.t.fail(f"contract {ext} at {instant(a['at'])}")
         for ext, want in e["usage"].items():
-            status, body = self.ask(
-                "GET", f"/api/v2/contracts/{quote(ext)}/current_usage", key=key
-            )
-            weight = 1 + (
-                len(want["body"]["usage"]["fees"]) if want["status"] == 200 else 0
-            )
-            score = compare.usage_score(want, status, body)
-            self.t.add(who, weight * score, "usage")
-            if score < 1:
+            weight = usage_units(want)
+            if not weight:
+                continue
+            status, body = read("GET", f"/api/v2/contracts/{quote(ext)}/current_usage")
+            if compare.exact(want, status, body):
+                self.t.add(who, float(weight))
+            else:
                 self.t.fail(f"current usage of {ext} at {instant(a['at'])}")
         if not a["final"]:
             return
-        listed = pages(
-            self.svc, key, "/api/v2/invoices", "invoices", a["customer"], 100
-        )
+        listed = pages(read, "/api/v2/invoices", "invoices", a["customer"], 100)
         invoices = [i for p in listed or [] for i in p["invoices"]]
         pairs, extra = compare.match_by_date(e["invoices"], invoices)
         for want, have in pairs:
             score = compare.invoice_score(want, have)
-            self.t.add(who, (1 + len(want["fees"])) * score, "invoice")
+            self.t.add(who, (1 + len(want["fees"])) * score)
             if score < 1:
                 self.t.fail(f"invoice {want['number']} of {a['customer']}")
         for item in extra:
@@ -255,14 +281,12 @@ class L1:
             self.t.penalty[who] += 1 + min(
                 len(fees) if isinstance(fees, list) else 0, 200
             )
-        listed = pages(
-            self.svc, key, "/api/v2/credit_notes", "credit_notes", a["customer"], 100
-        )
+        listed = pages(read, "/api/v2/credit_notes", "credit_notes", a["customer"], 100)
         notes = [n for p in listed or [] for n in p["credit_notes"]]
         pairs, extra = compare.match_by_date(e["credit_notes"], notes)
         for want, have in pairs:
             score = compare.note_score(want, have)
-            self.t.add(who, (1 + len(want["items"])) * score, "credit_note")
+            self.t.add(who, (1 + len(want["items"])) * score)
             if score < 1:
                 self.t.fail(f"credit note {want['number']} of {a['customer']}")
         for item in extra:

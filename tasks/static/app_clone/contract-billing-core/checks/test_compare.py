@@ -91,36 +91,87 @@ def test_ids_are_ignored_everywhere():
     assert compare.strip_ids(got) == {"fees": [{"n": 1}]}
 
 
+def test_deep_answers_never_match_and_never_raise():
+    deep = []
+    for _ in range(100_000):
+        deep = [deep]
+    assert compare.clean(deep) is None
+    assert not compare.same(deep, deep)
+    assert not compare.exact({"status": 200, "body": {"a": 1}}, 200, deep)
+    assert (
+        compare.invoice_score(invoice("INV-000001", "2027-02-01", [A]), {"fees": deep})
+        == 0.0
+    )
+
+
 def test_exact_invoice_scores_one():
     want = invoice("INV-000001", "2027-02-01", [A, B, C], VAT)
     got = dict(want, id="anything")
     assert compare.invoice_score(want, got) == 1.0
 
 
-def test_one_wrong_fee_costs_its_share_of_the_fee_list_and_the_totals():
+def test_one_wrong_fee_leaves_only_the_number():
     want = invoice("INV-000001", "2027-02-01", [A, B, C], VAT)
     wrong = dict(C, amount_cents=301)
     got = invoice("INV-000001", "2027-02-01", [A, B, wrong], VAT)
-    # header 0.10 holds; totals 0.30 fail (fees total differs); fee list 2 of 3 in order; taxes 0.15 hold
-    assert abs(compare.invoice_score(want, got) - (0.10 + 0.45 * 2 / 3 + 0.15)) < 1e-12
+    # weight 1 + 3 fees: the number holds (1), the rest of the invoice is wrong (3)
+    assert abs(compare.invoice_score(want, got) - 1 / 4) < 1e-12
 
 
-def test_fee_order_matters_through_the_common_subsequence():
+def test_wrong_number_costs_one_unit_of_the_weight():
     want = invoice("INV-000002", "2027-03-01", [A, B, C])
-    got = invoice("INV-000002", "2027-03-01", [A, C, B])
-    assert abs(compare.lcs_share(want["fees"], got["fees"]) - 2 / 3) < 1e-12
+    got = dict(want, number="INV-000003")
+    assert abs(compare.invoice_score(want, got) - 3 / 4) < 1e-12
 
 
-def test_an_extra_fee_lowers_the_fee_share():
-    assert abs(compare.lcs_share([A, B], [A, B, C]) - 2 / 3) < 1e-12
-    assert compare.lcs_share([], []) == 1.0
-    assert compare.lcs_share([A], "not a list") == 0.0
+def test_fee_order_and_extra_fees_make_the_invoice_wrong():
+    want = invoice("INV-000002", "2027-03-01", [A, B, C])
+    assert (
+        compare.invoice_score(want, invoice("INV-000002", "2027-03-01", [A, C, B]))
+        == 1 / 4
+    )
+    assert (
+        compare.invoice_score(want, invoice("INV-000002", "2027-03-01", [A, B, C, A]))
+        == 1 / 4
+    )
 
 
-def test_header_group_is_all_or_nothing():
+def test_header_field_makes_the_invoice_wrong():
     want = invoice("INV-000003", "2027-04-01", [A])
     got = dict(want, payment_overdue=True)
-    assert abs(compare.invoice_score(want, got) - 0.90) < 1e-12
+    assert abs(compare.invoice_score(want, got) - 0.5) < 1e-12
+
+
+def test_credit_note_numbers_and_rest():
+    item = {
+        "external_contract_id": "c1",
+        "rate_card_code": "platform",
+        "from_datetime": "2027-01-20T00:00:00.000Z",
+        "to_datetime": "2027-02-01T00:00:00.000Z",
+        "precise_amount": "18.960000",
+        "amount_cents": 1896,
+        "tax_codes": [],
+    }
+    want = {
+        "number": "CN-000001",
+        "invoice_number": "INV-000001",
+        "external_customer_id": "cus",
+        "currency": "USD",
+        "issuing_date": "2027-01-20",
+        "reason": "contract_terminated",
+        "items": [item],
+        "applied_taxes": [],
+        "sub_total_amount_cents": 1896,
+        "taxes_amount_cents": 0,
+        "total_amount_cents": 1896,
+        "created_at": "2027-01-20T00:00:00.000Z",
+    }
+    assert compare.note_score(want, dict(want, id="n")) == 1.0
+    assert compare.note_score(want, dict(want, invoice_number="INV-000002")) == 0.5
+    assert (
+        compare.note_score(want, dict(want, items=[dict(item, amount_cents=1895)]))
+        == 0.5
+    )
 
 
 def test_matching_by_issuing_date_and_position():
@@ -133,37 +184,6 @@ def test_matching_by_issuing_date_and_position():
     pairs, extra = compare.match_by_date([w1, w2, w3], [w1, w2, g_extra])
     assert [p[1] is not None for p in pairs] == [True, True, False]
     assert extra == [g_extra]
-
-
-def test_usage_score_parts():
-    line = {
-        "rate_card_code": "usage",
-        "from_datetime": "a",
-        "to_datetime": "b",
-        "units": "3",
-        "precise_amount": "0.030000",
-        "amount_cents": 3,
-    }
-    want = {
-        "status": 200,
-        "body": {
-            "usage": {
-                "external_contract_id": "c1",
-                "currency": "USD",
-                "amount_cents": 3,
-                "fees": [line],
-            }
-        },
-    }
-    assert compare.usage_score(want, 200, {"usage": dict(want["body"]["usage"])}) == 1.0
-    off = dict(want["body"]["usage"], amount_cents=4, fees=[dict(line, amount_cents=4)])
-    assert compare.usage_score(want, 200, {"usage": off}) == 0.0
-    assert compare.usage_score(want, 422, {"usage": off}) == 0.0
-    refused = {"status": 422, "body": {"status": 422, "code": "validation_errors"}}
-    assert (
-        compare.usage_score(refused, 422, {"status": 422, "code": "validation_errors"})
-        == 1.0
-    )
 
 
 def test_exact_needs_status_and_body():

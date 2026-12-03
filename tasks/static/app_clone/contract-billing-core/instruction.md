@@ -24,8 +24,12 @@ A one-cent difference on one invoice is a refund, an escalation, or a write-off.
 - It keeps all of its state under the directory named by `MH_DATA_DIR` (it exists and is empty on a first start; use
   `/app/server/data` when unset). It must start correctly on that directory again after it was stopped in any way,
   including a hard kill.
-- The machine has Python 3.12 with its standard library, and `sqlite3`. Nothing else can be installed: there is no
-  network. Write it in Python with the standard library only, so it runs wherever we deploy it.
+- The machine has Python 3.12 with its standard library (its `sqlite3` module included). Nothing else can be
+  installed: there is no network. Write it in Python with the standard library only, so it runs wherever we deploy it.
+- In production the service runs as an unprivileged user on a machine of its own, with no network and without the
+  staging copy described below (it exists only on this machine): the service must not connect to
+  `127.0.0.1:9000` or depend on anything outside `/app/server` and its data directory. All of its processes and
+  threads together get at most 6 GiB of memory and at most 1,024 processes and threads; one file may grow to 8 GiB.
 - Requests and answers are JSON (`Content-Type: application/json`), UTF-8, HTTP/1.1 with keep-alive.
 
 Reference material on this machine:
@@ -39,10 +43,11 @@ Reference material on this machine:
 ### The staging copy of the current core
 
 Our vendor gives us a staging copy of the current core at `http://127.0.0.1:9000`. It is billed per step, and we
-have bought 40 runs of at most 300 steps each, and at most 6,000 steps in all, for this project. A run starts from an
-empty core with the clock at an instant you choose, plays the requests and clock moves you list, and returns every
-answer and every webhook delivery. Use it where this brief leaves you unsure; `STAGING.md` has the details. Its
-answers are the behaviour we need.
+have bought 16 runs, each costing at most 150 steps, and 2,400 steps in all, for this project; a request or clock move
+that asks for more work costs more steps (`STAGING.md` gives the price of each). A run starts from an empty core with
+the clock at an instant you choose, plays the requests and clock moves you list, and returns every answer and every
+webhook delivery. Use it where this brief leaves you unsure, and for the few rules below that it names as the
+current core's behaviour; `STAGING.md` has the details. Its answers are the behaviour we need.
 
 ## Conventions
 
@@ -165,9 +170,10 @@ its `cycles`; the last phase has `cycles: null` and covers every remaining cycle
   whatever rate is in force (the model stays the rate's);
 - its **minimum**: the phase's override minimum, else the card's.
 
-When a phase's interval differs from the interval of the phase before it, the ruler restarts: its new origin is the
-start date of that phase's first cycle (and its day of the month is that date's day). A phase whose interval equals
-the one before keeps the ruler. A card without phases uses the card's interval throughout.
+When a phase's interval differs from the interval of the phase before it, the ruler does not carry on unchanged: where
+the new interval's boundaries fall from then on is the current core's behaviour, which the staging copy shows. A
+phase whose interval equals the one before keeps the ruler. A card without phases uses the card's interval
+throughout.
 
 ### Rates in force and segments
 
@@ -257,14 +263,16 @@ count when their cycle is billed.
 - An invoice's `issuing_date` is the date of its billing instant. It lists its fees ordered by contract external id,
   then the card's position in its contract, then `from_datetime`, a `minimum_true_up` fee after the other fees of
   its cycle. Invoices with no fees are never made; invoices whose fees are all zero are.
-- Invoices are numbered `INV-000001`, `INV-000002`, ... per organisation, in the order they are made. Invoices made
-  at one instant are made in order of customer external id, then of their first fee in the fee order above.
+- Invoices are numbered `INV-000001`, `INV-000002`, ... per organisation, in the order they are made. The order in
+  which the invoices made at one instant are made, across customers and among one customer's several invoices, is
+  the current core's behaviour, which the staging copy shows.
 - **Taxes.** A fee's tax codes are the first non-empty list among its card's, its contract's and its customer's
-  `tax_codes`. For each tax code on an invoice, the base is the sum of `amount_cents` of the fees that carry it, and
-  the tax amount is base × rate / 100 rounded to the minor unit. The invoice lists these in `applied_taxes`, ordered
-  by tax code; `taxes_amount_cents` is their sum, `fees_amount_cents` the sum of its fees, and `total_amount_cents`
-  the two together. Each fee shows its own `taxes_amount_cents`: the sum over its tax codes of its `amount_cents` ×
-  rate / 100, rounded once to the minor unit. Fee tax amounts need not add up to the invoice's.
+  `tax_codes`. Each fee shows its own `taxes_amount_cents`: the sum over its tax codes of its `amount_cents` ×
+  rate / 100, rounded once to the minor unit. The invoice lists one entry per tax code carried by any of its fees in
+  `applied_taxes`, ordered by tax code, with a base (`base_amount_cents`) and a tax (`amount_cents`); how the base and
+  the tax of an entry come from the invoice's fees, and where the rounding falls, is the current core's behaviour,
+  which the staging copy shows. Fee tax amounts need not add up to the invoice's. `taxes_amount_cents` is the sum of
+  the entries' amounts, `fees_amount_cents` the sum of its fees, and `total_amount_cents` the two together.
 - **Payment terms** give the `due_date` from the issuing date:
 
   | type | due date |
@@ -295,8 +303,8 @@ are not prorated are never credited.
 
 The credited items of each invoice form one **credit note** against it, numbered `CN-000001`, ... per organisation,
 made in invoice number order, with reason `contract_terminated`, issued on the termination date. Its items follow the
-fee order and carry the fees' tax codes; its taxes are computed from its items like an invoice's (one rounding per tax
-code); `total_amount_cents` = `sub_total_amount_cents` + `taxes_amount_cents`. A credit note whose items sum to zero
+fee order and carry the fees' tax codes; its taxes are computed from its items as an invoice's are from its fees;
+`total_amount_cents` = `sub_total_amount_cents` + `taxes_amount_cents`. A credit note whose items sum to zero
 is not made. Each credit note adds its total to its invoice's `credit_notes_amount_cents`. Credit notes are made
 before the invoices billed at the same instant.
 
@@ -314,7 +322,11 @@ then time; `amount_cents` is their sum.
 Webhook endpoints are registered per organisation (`POST /api/v2/webhook_endpoints`, at most 5). For each state
 change below, every endpoint registered at the time of the change gets exactly one `POST` of a JSON body
 `{"webhook_type": ..., "object_type": ..., <object_type>: <object>}`, where the object is what the matching read
-route returns right after the change:
+route would return right after that change and before any later one. When one request or clock move causes several
+changes, each gets its own delivery, in the order the changes happen. For example, an invoice set from `succeeded`
+back to `pending` or `failed` after its overdue instant changes twice: first its status
+(`invoice.payment_status_updated`, whose invoice still shows `payment_overdue` false), then its flag
+(`invoice.payment_overdue`, showing it true).
 
 | webhook_type | object_type | when |
 |---|---|---|
