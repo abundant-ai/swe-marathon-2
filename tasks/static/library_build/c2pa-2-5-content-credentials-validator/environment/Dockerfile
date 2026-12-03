@@ -20,7 +20,7 @@ COPY examples/ /app/examples/
 COPY validator/ /app/validator/
 COPY collect/validator-collect /usr/local/sbin/validator-collect
 
-# Root runs programs by name from its PATH after the session (the collect step and the copying of the outputs), so no
+# Root runs programs by name from its PATH once the session is over (to prepare and copy the validator folder), so no
 # directory on that PATH, nothing in one and none of their parents may be writable by another user; this is checked.
 ENV LANG=C.UTF-8 LC_ALL=C.UTF-8 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 RUN useradd --create-home --shell /bin/bash dev \

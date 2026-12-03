@@ -145,11 +145,21 @@ seconds (a margin for machine load) and enforces the memory limit as an address-
   (`signingCredential.expired`, `assertion.required.missing`), box placement (E1), and its ingredient manifest hash,
   which disagrees with the 9.4.2.3 rule the text states twice (description box and contents, superbox header
   excluded), as `FORMATS.md` states it.
-- **Second reading.** The F3 and F4 classes were derived a second time from the 2.5 text, `OUTPUT.md` and `ERRATA.md`
-  alone by a reader that never saw the reference validator or the gold, on a minimal instance of each class, before
-  the changes recorded below on 2026-12-04: codes 76 of 78 classes strictly and 78 of 78 option by option, boxes 40 of
-  47 (F3) and 30 of 31 (F4), deltas 28 of 31 (F4), states 78 of 78. F1 and F2 classes, and a stratified 8% sample of
-  the real private assets (26 assets: F1 4, F2 6, F3 7, F4 9), have not had a second reading yet.
+- **Second reading.** Every construction class, and a stratified 8% sample of the real private assets, were derived a
+  second time by independent readers that never saw the reference validator, the generator or any expected report,
+  working from the 2.5 text, `OUTPUT.md` and `ERRATA.md` (each reader in a fresh, sandboxed working folder):
+  - F1 and F2, 97 classes on a minimal instance each: codes 97 of 97, boxes 96 of 97, states 97 of 97, verdicts 97 of
+    97. The one box difference (`f1_alg/nowhere`) came from the class text, which did not say that the claim's hashed
+    URIs carry no `alg`; the reader named the expected report's reading as the alternative.
+  - F3 and F4: the first reading (78 classes, before the version 2 changes) agreed on codes for 76 classes strictly and
+    78 option by option. Its differences were gaps in the class text (unstated labels, claim order, which assertion was
+    altered, which dense defect was drawn), and its F4 deltas no longer applied once stored results came from the
+    ingest model. The 7 F3 classes that differed and all 31 F4 classes were read again on pinned instances (exact
+    labels, claim order and stored ingredient results given): 38 of 38 on every entry with its url, every delta, every
+    state and every verdict.
+  - The sample (26 assets: F1 4, F2 6, F3 7, F4 9), judged by a rule fixed before any answer was read (graded units per
+    family; any unit where the expected report is wrong blocks the family): no unit disagrees in any family; all 26
+    assets agree exactly, deltas included.
 
 ## Hackability assessment
 
@@ -282,11 +292,29 @@ Checks run on this tree (no container image was built locally):
 **Difficulty, said plainly.** The fixes remove a shortcut and unstated conventions; they add no new work. The best
 partial validator before a full solve still reaches 0.970 (everything but the update rules), and one systematic slip
 costs about 0.10 on average. A full solve is the reference's size (about 2,400 lines) plus self-check fixtures, far
-below five times what a strong model writes in a session. Whether to measure this version first or to build the
-registered difficulty levers (more containers and bindings, live-media sessions, compressed manifests in the
-recursion, update chains across containers, real-scale assets at 30-40 MB) before any run is open and decided
-outside this folder.
+below five times what a strong model writes in a session.
 
-Remaining before upload: that decision; a second reading of the F1 and F2 classes and of the 8% sample; the platform
-image builds; reference and empty runs twice each on the platform (with the isolation probe, the collect record and
-`/logs/artifacts` in `metrics.json`); the platform's pre-trial audit; and an independent review of these exact bytes.
+### 2026-12-03 (second readings, and a measured full solve)
+
+- **Second readings** of every class and of the sample (Verification coverage, above): no disagreement that the
+  documents leave open, and no error in the expected reports.
+- **Measured difficulty.** A fresh session of a frontier model, given only what the working machine holds (the brief,
+  the five documents, the specification pages and the 23 examples), in an isolated folder with no network, stopped on
+  its own after 21 minutes of active work with a 3,406-line validator. Built and run per asset like the checking machine
+  does (locally, in a sandbox that blocks the network, writes outside the run folder and reads of the private cases), it
+  reproduces **every expected report: 320 of 320 private assets exact, reward 1.000**. A second session that had the
+  construction notes reached 0.912 on the 294 private assets it had not seen, with one recurring error. So the task as
+  built is solved in about 4% of a session, and its gold is reproduced from the documents alone.
+- **Consequence.** These bytes are not uploaded. Each listed lever (dense real-size assets with a stated per-asset time
+  target, live-media sessions, more containers and bindings, compressed manifests in the recursion, update chains, fewer
+  examples) is measured by the same kind of isolated session before anything is built, and only levers that such a
+  session cannot finish quickly go into the next version; if none pass, the task is retired and replaced. The scorer
+  weights stay as they are: the single-cluster omission rungs (redaction 0.987, claim 0.987, update 0.970, metadata
+  0.921, decode 0.841, all others 0.725 or less) show that reweighting can only move cliffs, not add work.
+- **Hygiene, no behaviour change:** the working machine's Dockerfile comment and the collect step's docstring no longer
+  call the folder a submission. Bundle `2de54b882b1c` (1,071 files, 76.0 MB) differs from `7a5b05b17925` in those two
+  files only.
+
+Remaining before any upload: the lever measurements and the build they justify; then second readings of the new
+classes, a fresh exact-byte review, the platform image builds, reference and empty runs twice each (with the
+isolation probe, the collect record and `/logs/artifacts` in `metrics.json`), and the platform's pre-trial audit.

@@ -4,8 +4,8 @@
 1. Writes a first record ("started") to /var/lib/c2pa-collect/listing.json, a directory only root can write.
 2. Freezes, then kills, every process that runs under a uid other than root (real, effective, saved or filesystem
    uid), and checks that none is left running.
-3. Empties /logs/artifacts, which is transferred too but is not part of the submission: what the session left there
-   is moved into a root-only directory that is not transferred (or removed when it cannot be moved), an empty
+3. Empties /logs/artifacts, which is transferred too but is not part of the validator folder: what the session left
+   there is moved into a root-only directory that is not transferred (or removed when it cannot be moved), an empty
    directory open to all takes its place, and the number of entries and bytes it held are recorded.
 4. Walks the folder without following links, through directory descriptors only and without recursion: removes every
    entry that is not a regular file or a directory (symbolic links, FIFOs, sockets, device nodes), clears set-user-ID,
