@@ -688,6 +688,18 @@ findings concern grading code unchanged since v21. All were addressed in v25:
 | F27: stdout and stderr merged | captured and graded separately; stated in the instruction |
 | F28: only whole-file copies caught | winnowed 40-token fingerprints of all upstream sources (LAPACK k-grams removed): 99 % of 30 % excerpts caught, 0 of 18,164 unrelated files rejected |
 
+**v25 CUA stage.** The observer agent's bash tool runs as `cuaobs` (uid 10002) with no credentials;
+the reference runs as `cuaobs` from execute-only copies of the gold; a root broker
+(`tests/cua/cua_broker.py`, socket reachable by root and `cuaobs` only) starts the submission as
+uid 10001 and saves the shots. The stage checks the confinement as `cuaobs` before any session
+(`isolation.txt`: `observer_confinement=ok` on the end-to-end reference run, CUA 1.000, three
+criteria passed after one rerun). Residual: Computer1's own GUI actions and the XFCE session run as
+root, so the observer could still open a root terminal through the desktop; closing that needs
+Computer1's whole desktop under another user. Oddish's kernel has `protected_symlinks=0`; root no
+longer works in the submission's folder. The model API's rate limit (hit by v24's oracle while
+several CUA runs shared the organisation's 10M input tokens per minute) is waited out (60-300 s
+steps) instead of failing the stage.
+
 **v25 dataset** (re-recorded 2026-12-03 with the new comparator, record task `52237cf5`): 8,885
 cases recorded, **8,742 graded**, now including `cgx_gap` (115 cases written to reach cgx code the
 grader missed: merged cgx line coverage 61.1 % -> 70.3 %). Outputs dropped: 490 differ with 4
