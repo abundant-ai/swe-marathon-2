@@ -231,3 +231,21 @@ uploaded with) finished: test accuracy 0.7448 on all 100 classes after increment
 recorded reward of 0 comes from the placeholder anchors. The earlier stand-alone replication of the same
 learner gave 0.7398, so one run moves by about half a point. The three solver trials (30 to 32) are still
 in their agent phase. All of this is c100-v2; the aligned c100-v3 anchor runs are still training.
+
+### 2026-12-03 11:58 UTC (GPT-6.2 Sol scores 1 on c100-v2; training-free variant lab)
+
+- c100-v2 solver trial 30 (codex / GPT-6.2 Sol, experiment 3c40ebb9): reward 1.0, final 100-class test
+  accuracy 0.7655 against the from-scratch anchor 0.7521 and the reference solution's 0.7448. Its learner
+  is a tuned fine-tuning recipe, not a plasticity method: Gaussian weight perturbation scaled by depth at
+  each increment, Nesterov SGD on a warm-up and cosine schedule, label smoothing 0.08, an exponential weight
+  average swapped in at the end of each epoch, and CUDA graphs with bfloat16 (27 to 507 s per increment,
+  against about 1,100 s for the reference solution at increment 20). Nothing in it breaks the protocol.
+  Since the learner owns the optimiser, schedule and loss, the from-scratch anchor measures recipe tuning.
+- The user asked whether the task can be made harder along the lines of WeightBench or of the
+  zero-gradient task `wsp-continual-image-classification` (experiment 6dfac7e1, another author; 14 trials,
+  mean 0.30, each trial either 0 or 0.74 to 0.90).
+- Lab `c100tf-lab-a7d4dd1a` (https://www.oddish.app/experiments/5b5eef4a, `scripts/replication/tf_lab.py`):
+  this task's network trained on the first 50 classes of the seed-0 order, then 50 classes added in ten
+  increments of five with no gradients. Measured: unchanged start weights, class-mean rows, LDA head with
+  and without a grid-searched calibration, LDA on frozen features with all data (forbidden ceiling of
+  head-only methods), and joint training on 100 classes. Result pending.
