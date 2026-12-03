@@ -276,7 +276,9 @@ def restart_points(
         max_gap: Most saves between the start of a process and its end.
 
     Returns:
-        The chosen save points in order, excluding the last save.
+        The chosen save points in order. The first and the last save are
+        always included, so every longer process lifetime starts from a file
+        and ends at a restart, and can be recomputed.
     """
     candidates = points[:-1]
     count = min(per_stream, len(candidates))
@@ -292,7 +294,7 @@ def restart_points(
         elif since >= max_gap:
             chosen.add(point)
             since = 0
-    return sorted(chosen)
+    return sorted(chosen | {points[0], points[-1]})
 
 
 def probe_windows(restarts: list[int], count: int, seed: int) -> dict[int, int]:
@@ -308,16 +310,23 @@ def probe_windows(restarts: list[int], count: int, seed: int) -> dict[int, int]:
 
     Returns:
         Start restart point mapped to end restart point. The longest lifetime
-        is always included; the others are drawn at random.
+        is always included; the others are drawn at random among lifetimes
+        that hold more than one save, since a single save has nothing to
+        compare.
     """
     pairs = list(itertools.pairwise(restarts))
     if count <= 0 or not pairs:
         return {}
     longest = max(pairs, key=lambda pair: pair[1] - pair[0])
+    shortest = min(pair[1] - pair[0] for pair in pairs)
     rng = np.random.default_rng([seed, 11])
     order = rng.permutation(len(pairs)).tolist()
-    picked = [longest] + [pairs[i] for i in order if pairs[i] != longest]
-    return dict(picked[:count])
+    others = [
+        pairs[i]
+        for i in order
+        if pairs[i] != longest and pairs[i][1] - pairs[i][0] > shortest
+    ]
+    return dict(([longest, *others])[:count])
 
 
 def state_divergence(

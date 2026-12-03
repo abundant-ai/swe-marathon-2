@@ -16,6 +16,9 @@ import numpy as np
 import pytest
 from plasticity_retention_runtime import Dataset
 from verifier.contracts import EvaluationError, VerificationContext
+from verifier.checks.test_streams import score_panel_stream
+from verifier.panel import load_panel
+from verifier.runner import provision
 from verify import publish
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -184,15 +187,19 @@ def test_learner_that_loses_state_on_load_fails_resume(tmp_path: Path) -> None:
 
 
 def test_memory_outside_the_saved_file_zeroes_the_stream(tmp_path: Path) -> None:
-    """A learner that replays from memory it never saves earns 0 on the stream."""
+    """A learner that replays from memory it never saves earns 0 on the stream.
+
+    The stream is scored directly because the resume check already stops
+    this learner before the streams run.
+    """
     assert "MEMORY = []" in HIDDEN_MEMORY and "MEMORY.append" in HIDDEN_MEMORY
-    result = report(make_context(tmp_path, HIDDEN_MEMORY, with_references=True))
-    stream = result["by_requirement"]["streams"]["details"]["streams"][
-        "private-permuted"
-    ]
+    context = make_context(tmp_path, HIDDEN_MEMORY, with_references=True)
+    provision(context)
+    item = load_panel(context.private)[0]
+    stream = score_panel_stream(context, item)
     assert max(stream["divergence"]) > 0.05
     assert "not in its saved file" in stream["failure"] and stream["score"] == 0.0
-    assert result["reward_file"] == {"reward": 0.0}
+    assert report(context)["reward_file"] == {"reward": 0.0}
 
 
 def test_package_over_its_size_limit_fails_the_gate(tmp_path: Path) -> None:
