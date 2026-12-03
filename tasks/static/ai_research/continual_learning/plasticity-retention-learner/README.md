@@ -534,3 +534,16 @@ bundle; a `nop` and an `oracle` trial gate paid trials; GPU tasks run on the
 Not done: no bundle was assembled, because datasets are not staged; no
 preflight, upload, or trial. The reference measurement still has no
 `solution/` form for the oracle trial.
+
+### 2026-12-03 (eleventh entry)
+
+Author decision: this task's trials go in their own Oddish collection, not the
+shared `6d33bbbd` that [ODDISH.md](../../../../../resources/ODDISH.md) names
+for the repository. The collection is named `plasticity-retention-learner`
+and is created by the first run.
+
+Executed: `scripts/package.py --references SEEDS` builds a separate
+reference-measurement task whose evaluation runs
+`scripts/compute_references.py` on the GPU and saves the floors and ceilings.
+
+Not done: nothing has been uploaded or run.
