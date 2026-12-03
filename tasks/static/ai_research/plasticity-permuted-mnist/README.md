@@ -91,3 +91,18 @@ submitted. Experiment: https://www.oddish.app/experiments/82e88266
 Runs are limited to two per task from here on, at the user's request: the base learner (the no-op baseline) and the continual-backpropagation reference learner (the oracle). The reward is redesigned on those two: `reward = clip((M - M_base) / (M_oracle - M_base), 0, 1)`, 0 at the unchanged base learner and 1 at the reference learner. Here `M` will be the mean online accuracy over the last tasks of the run; the window is set when
 the runs are in. The 100-unit runs (`pmnist-lop-a`) were cancelled. The three-task probe at the official
 size is still running.
+
+### 2026-12-03 (09:58 UTC: speed at the official size)
+
+`pmnist-al-probe` finished (A100, base and continual backpropagation sharing the GPU, three tasks, seed 0):
+
+| Learner | Online accuracy, tasks 1 / 2 / 3 | Seconds per task |
+| --- | --- | --- |
+| Base | 0.9420 / 0.9476 / 0.9489 | about 83 |
+| Continual backpropagation | 0.9416 / 0.9471 / 0.9490 | about 95 (183 on the first task) |
+
+At 800 tasks that is about 18.5 hours for the base learner and 21 hours for continual backpropagation,
+about 21 A100-hours with both on one GPU. The time is per-image overhead (one image per step), not
+arithmetic. A verifier that re-runs a submission at this size would also take about 18 hours. The
+800-task run has not been submitted; this needs the task owner's decision.
+
