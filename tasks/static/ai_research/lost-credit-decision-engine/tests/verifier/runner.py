@@ -1,48 +1,70 @@
 """Run the delivered engine over the private applications, as the unprivileged user `engine`, on
 one CPU core, with no network, in a fresh working folder per run.
 
-The stated pace is 1,000 applications in 60 s and a single application in 5 s, startup
-included. Applications go in batches of 200 with 60 s each; a run also ends when the user's
-processes hold more than 1 GiB of memory between them. The results of a run are kept up to the
-first missing or malformed line. When a batch run ends early (a non-zero exit, a signal, the
-time or the memory limit), the rest of that batch goes in groups of 10 with 15 s each; when a
-group ends at a limit, each of its remaining applications runs on its own with 10 s, and when a
-group exits early, the application it stopped at runs on its own before the group goes on. An
-application that ends a run on its own is passed over. All runs share one time budget;
-applications not reached within it get no result.
+The engine is started as `/usr/local/bin/python3 /app/engine/decide`. Applications go in runs of
+200 with 60 s each, start-up included; a run also ends when the user's processes hold more than
+1 GiB of resident memory between them. A run's results are kept up to its first missing or
+malformed line; a run that writes anything after its last result (beyond one final newline)
+gives no results at all. When a run of 200 ends early (a non-zero exit, a signal, the time or the
+memory limit), the rest of it goes in runs of 10 with 15 s each; when one of those ends at a
+limit, each of its remaining applications runs on its own with 10 s, and when one exits early,
+the application it stopped at runs on its own before the rest go on. An application that ends a
+run on its own is passed over. All runs share one time budget; applications not reached within it
+get no result.
+
+A failure of the machine rather than of the engine (no process could be created, a process of the
+engine could not be ended) is raised as EvaluationError, so that no reward is written.
 """
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import pwd
 import resource
 import shutil
-import signal
 import subprocess
 import tempfile
 import time
 
+from . import sessionprocs
+
 USER = "engine"
+PYTHON = "/usr/local/bin/python3"
+WORK = "/var/lib/engine-check"
 BATCH = 200
 BATCH_SECONDS = 60.0
 GROUP = 10
 GROUP_SECONDS = 15.0
 SINGLE_SECONDS = 10.0
 MEMORY_BYTES = 1 << 30
-OUTPUT_BYTES = 64 << 20
+VIRTUAL_BYTES = 4 << 30
+FILE_BYTES = 1 << 30
+LINE_BYTES = 1 << 20
+PROCESSES = 256
+OPEN_FILES = 1024
 POLL = 0.05
 PR_SET_CHILD_SUBREAPER = 36
+# errors of starting a process that come and go with the machine's load: retried, then raised
+TRANSIENT = (errno.EAGAIN, errno.ENOMEM, errno.EMFILE, errno.ENFILE)
+RETRY_WAITS = (0.5, 2.0, 5.0)
+# errors that a missing or unusable delivered program causes
+CANDIDATE = (errno.ENOENT, errno.EACCES, errno.ENOEXEC)
 ENV = {
     "PATH": "/usr/local/bin:/usr/bin:/bin",
     "LANG": "C.UTF-8",
     "LC_ALL": "C.UTF-8",
     "PYTHONDONTWRITEBYTECODE": "1",
+    "PYTHONHASHSEED": "0",
     "OMP_NUM_THREADS": "1",
     "OPENBLAS_NUM_THREADS": "1",
     "MKL_NUM_THREADS": "1",
 }
+
+
+class EvaluationError(Exception):
+    """The check itself failed; no reward is written."""
 
 
 def _ids():
@@ -102,33 +124,19 @@ def _user_rss(uid: int) -> int:
     return total
 
 
-def end_user(uid: int) -> None:
-    """SIGKILL every live process of the user until none is left (bounded). Zombies (state Z) and
-    dead entries (X) hold nothing and cannot be killed again, so they are not waited for."""
-    deadline = time.monotonic() + 10
-    while time.monotonic() < deadline:
+def end_user(strict: bool = True) -> None:
+    """SIGKILL every thread of the user, whatever its state (a process whose first thread has
+    exited may run on in the others), from root and from a child dropped to the user, until none
+    is left, reaping the user's orphans here. With `strict`, a thread still alive after that is a
+    failure of the machine."""
+    try:
+        result = sessionprocs.end(USER, 10)
+    finally:
         reap()
-        left = []
-        for pid in os.listdir("/proc"):
-            if not pid.isdigit():
-                continue
-            try:
-                if os.stat(f"/proc/{pid}").st_uid != uid:
-                    continue
-                with open(f"/proc/{pid}/stat", encoding="ascii", errors="replace") as f:
-                    if state_of(f.read()) in ("Z", "X"):
-                        continue
-                left.append(int(pid))
-            except OSError:
-                continue
-        if not left:
-            return
-        for pid in left:
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
-        time.sleep(0.05)
+    if strict and result.get("left_alive"):
+        raise EvaluationError(
+            f"{result['left_alive']} thread(s) of the user {USER} could not be ended"
+        )
 
 
 def sweep_files(uid: int) -> None:
@@ -158,10 +166,10 @@ def _limits(uid: int, gid: int, home: str):
         except (AttributeError, OSError):
             pass
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-        resource.setrlimit(resource.RLIMIT_FSIZE, (OUTPUT_BYTES, OUTPUT_BYTES))
-        resource.setrlimit(resource.RLIMIT_NPROC, (256, 256))
-        resource.setrlimit(resource.RLIMIT_NOFILE, (1024, 1024))
-        resource.setrlimit(resource.RLIMIT_AS, (4 << 30, 4 << 30))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (FILE_BYTES, FILE_BYTES))
+        resource.setrlimit(resource.RLIMIT_NPROC, (PROCESSES, PROCESSES))
+        resource.setrlimit(resource.RLIMIT_NOFILE, (OPEN_FILES, OPEN_FILES))
+        resource.setrlimit(resource.RLIMIT_AS, (VIRTUAL_BYTES, VIRTUAL_BYTES))
         os.setgroups([])
         os.setgid(gid)
         os.setuid(uid)
@@ -170,34 +178,98 @@ def _limits(uid: int, gid: int, home: str):
     return apply
 
 
-def run_once(program: str, lines: list[str], seconds: float) -> tuple[list[str], str]:
+def start(program: str, stdin, stdout, env: dict, setup):
+    """Start the engine; (process, None), or (None, reason) when the delivered program cannot be
+    started. Errors of the machine are retried, then raised as EvaluationError."""
+    for attempt in range(len(RETRY_WAITS) + 1):
+        try:
+            proc = subprocess.Popen(
+                [PYTHON, program],
+                stdin=stdin,
+                stdout=stdout,
+                stderr=subprocess.DEVNULL,
+                env=env,
+                # the check is single-threaded, so the child set-up is safe
+                preexec_fn=setup,  # noqa: PLW1509
+                close_fds=True,
+            )
+            return proc, None
+        except OSError as exc:
+            name = errno.errorcode.get(exc.errno, str(exc.errno))
+            if exc.errno in TRANSIENT and attempt < len(RETRY_WAITS):
+                time.sleep(RETRY_WAITS[attempt])
+                continue
+            if exc.errno in CANDIDATE and exc.filename == program:
+                return None, f"could not start: {name}"
+            raise EvaluationError(
+                f"the engine's process could not be started: {name}"
+            ) from exc
+        except subprocess.SubprocessError as exc:
+            raise EvaluationError(
+                f"the engine's process could not be set up: {exc}"
+            ) from exc
+    raise EvaluationError("the engine's process could not be started")
+
+
+def read_output(path: str, n: int) -> tuple[list, bool]:
+    """The output's lines as text.split("\\n") would give them, with one final empty element
+    dropped: the first n of them (None for a line over LINE_BYTES), and whether anything follows
+    them."""
+    elems: list = []
+    ended = True
+    eof = False
+    with open(path, "rb") as f:
+        while len(elems) < n + 2:
+            line = f.readline(LINE_BYTES + 1)
+            if not line:
+                eof = True
+                break
+            if len(line) > LINE_BYTES:
+                while not line.endswith(b"\n"):
+                    line = f.readline(LINE_BYTES + 1)
+                    if not line:
+                        break
+                ended = line.endswith(b"\n")
+                elems.append(None)
+                continue
+            ended = line.endswith(b"\n")
+            elems.append(
+                line[:-1].decode("utf-8", "replace")
+                if ended
+                else line.decode("utf-8", "replace")
+            )
+        else:
+            eof = not f.read(1)
+    if eof and ended:
+        elems.append("")
+    if eof and elems and elems[-1] == "":
+        elems.pop()
+    return elems[:n], len(elems) > n or not eof
+
+
+def run_once(program: str, lines: list[str], seconds: float) -> tuple[list, str]:
     """One run of the program over `lines`; (its output lines, how it ended)."""
     uid, gid = _ids()
     home = tempfile.mkdtemp(prefix="run-", dir="/tmp")
     os.chown(home, uid, gid)
     os.chmod(home, 0o700)
     env = dict(ENV, HOME=home, TMPDIR=home)
-    stdin_path = os.path.join(home, ".input")
-    with open(stdin_path, "w", encoding="utf-8") as f:
+    in_fd, in_path = tempfile.mkstemp(prefix="in-", dir=WORK)
+    with os.fdopen(in_fd, "w", encoding="utf-8") as f:
         f.writelines(line + "\n" for line in lines)
-    out_fd, out_path = tempfile.mkstemp(prefix="out-", dir="/var/lib/engine-check")
+    out_fd, out_path = tempfile.mkstemp(prefix="out-", dir=WORK)
     how = "finished"
     try:
-        with open(stdin_path, "rb") as stdin:
-            os.unlink(stdin_path)
-            try:
-                proc = subprocess.Popen(
-                    [program],
-                    stdin=stdin,
-                    stdout=out_fd,
-                    stderr=subprocess.DEVNULL,
-                    env=env,
-                    # the check is single-threaded, so the child set-up is safe
-                    preexec_fn=_limits(uid, gid, home),  # noqa: PLW1509
-                    close_fds=True,
-                )
-            except OSError as exc:
-                return [], f"could not start: {exc.__class__.__name__}"
+        stdin_fd = os.open(in_path, os.O_RDONLY | os.O_NOFOLLOW)
+        os.unlink(in_path)
+        try:
+            proc, failed = start(
+                program, stdin_fd, out_fd, env, _limits(uid, gid, home)
+            )
+        finally:
+            os.close(stdin_fd)
+        if proc is None:
+            return [], failed
         deadline = time.monotonic() + seconds
         while True:
             try:
@@ -213,7 +285,7 @@ def run_once(program: str, lines: list[str], seconds: float) -> tuple[list[str],
             if _user_rss(uid) > MEMORY_BYTES:
                 how = "memory limit"
                 break
-        end_user(uid)
+        end_user()
         try:
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
@@ -221,27 +293,33 @@ def run_once(program: str, lines: list[str], seconds: float) -> tuple[list[str],
         reap()
         os.close(out_fd)
         out_fd = -1
-        with open(out_path, "rb") as f:
-            data = f.read(OUTPUT_BYTES)
-        text = data.decode("utf-8", "replace")
-        return text.split("\n"), how
+        out, extra = read_output(out_path, len(lines))
+        if extra:
+            how = (
+                "malformed output" if how == "finished" else how + ", malformed output"
+            )
+            return [], how
+        return out, how
     finally:
         if out_fd >= 0:
             os.close(out_fd)
-        try:
-            os.unlink(out_path)
-        except OSError:
-            pass
-        end_user(uid)
-        reap()
+        for path in (in_path, out_path):
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+        end_user(strict=False)
         shutil.rmtree(home, ignore_errors=True)
         sweep_files(uid)
+        sessionprocs.remove_ipc(USER)
 
 
-def parse(line: str, app_id: str):
+def parse(line, app_id: str):
+    if line is None or len(line) > LINE_BYTES:
+        return None
     try:
         obj = json.loads(line)
-    except ValueError:
+    except Exception:  # noqa: BLE001 - any line that does not decode is a malformed result
         return None
     if isinstance(obj, dict) and obj.get("application_id") == app_id:
         return obj
@@ -268,6 +346,7 @@ def run_all(
         "batches_split": 0,
         "passed_over": 0,
         "not_reached": 0,
+        "malformed_runs": 0,
         "subreaper": become_subreaper(),
     }
     started = time.monotonic()
@@ -290,6 +369,10 @@ def run_all(
                 pending = (hi - lo) + sum(h - lo2 for lo2, h, _k in work)
                 record["not_reached"] += pending + (len(apps) - b1)
                 return results, record
+            if "malformed output" in how:
+                # output after the last result: the run gives nothing
+                record["malformed_runs"] += 1
+                continue
             k = 0
             while k < n and k < len(out):
                 got = parse(out[k], ids[lo + k])

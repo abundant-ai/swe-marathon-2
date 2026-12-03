@@ -19,6 +19,10 @@ null" may be `null`; every other field is always present.
 | `product` | string | The card applied for: `classic`, `rewards` or `student` |
 | `bureau` | object | The bureau file, below |
 
+`application_date` and `product` are recorded for information. The 2019 configuration dates
+every window and age from the pull date (C1 of the model document) and decides every product
+alike.
+
 ## Bureau file
 
 | Field | Type | Meaning |

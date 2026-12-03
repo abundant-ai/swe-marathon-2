@@ -5,7 +5,8 @@ looked at whatever its state (a process whose first thread has exited still runs
 and a task counts as the user's when any of its uids is the user's. Root sends the signals, so
 the user's processes can neither block nor stop them; a child that has dropped to the user's uid
 also sends each signal to all of them at once (kill(-1)), which a process that forks cannot
-outrun. A task with SIGKILL pending counts as ended: it runs no more code of its own.
+outrun. A task with SIGKILL pending counts as ended: it runs no more code of its own. Process 1
+and the caller's own ancestors are never signalled and never counted, whatever their uid.
 """
 
 from __future__ import annotations
@@ -66,6 +67,22 @@ def _state(fields: dict[bytes, bytes] | None, uid: int) -> bytes | None:
     return b"X" if state not in GONE and _killed(fields) else state
 
 
+def protected() -> set[int]:
+    """Process 1, this process and its ancestors."""
+    out = {1}
+    pid = os.getpid()
+    for _ in range(512):
+        out.add(pid)
+        fields = _fields(b"/proc/%d/status" % pid)
+        try:
+            pid = int((fields or {}).get(b"PPid", b"0").split()[0])
+        except (ValueError, IndexError):
+            break
+        if pid <= 0 or pid in out:
+            break
+    return out
+
+
 def tasks(uid: int) -> list[tuple[int, int, bytes]]:
     """(process id, thread id, state) of every thread of `uid`, in any state."""
     found: list[tuple[int, int, bytes]] = []
@@ -73,8 +90,9 @@ def tasks(uid: int) -> list[tuple[int, int, bytes]]:
         pids = os.listdir(b"/proc")
     except OSError:
         return found
+    keep = protected()
     for pid in pids:
-        if not pid.isdigit():
+        if not pid.isdigit() or int(pid) in keep:
             continue
         base = b"/proc/" + pid
         try:
@@ -107,7 +125,10 @@ def _send(found: list[tuple[int, int, bytes]], sig: int) -> None:
 
 
 def _as_user(uid: int, gid: int, sig: int) -> None:
-    """kill(-1, sig) from a child dropped to `uid`; root ends the child if it hangs."""
+    """kill(-1, sig) from a child dropped to `uid`; root ends the child if it hangs. Not used when
+    a protected process runs as `uid`, since kill(-1) would reach it too."""
+    if any(_state(_fields(b"/proc/%d/status" % p), uid) for p in protected()):
+        return
     try:
         child = os.fork()
     except OSError:

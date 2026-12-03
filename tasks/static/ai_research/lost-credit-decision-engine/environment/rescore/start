@@ -2,11 +2,14 @@
 # Starts the retro-score service before the working session begins, as root; the service takes
 # the vendor's account at once. Running it again while the service answers changes nothing.
 RUN=/run/rescore
+umask 077
 if [ -S "$RUN/rescore.sock" ] && /usr/local/bin/rescore --balance > /dev/null 2>&1; then
     exit 0
 fi
 /usr/bin/setsid /usr/bin/nohup /usr/local/bin/python3 -I /usr/local/lib/rescore/rescored \
     > /var/log/rescored.log 2>&1 < /dev/null &
+# the service is the last process the kernel may end for want of memory
+echo -1000 > "/proc/$!/oom_score_adj" 2> /dev/null || true
 tries=0
 while [ "$tries" -lt 100 ]; do
     if [ -S "$RUN/rescore.sock" ] && /usr/local/bin/rescore --balance > /dev/null 2>&1; then

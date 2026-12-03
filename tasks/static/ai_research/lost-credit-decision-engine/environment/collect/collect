@@ -1,15 +1,20 @@
 #!/usr/local/bin/python3 -I
 """Prepare /app/engine to be copied, as root, once the working session has ended.
 
-1. Stop, then end, every process of the user `dev`, from root.
+1. Stop, then end, every process of the user `dev`, from root (process 1 and this step's own
+   ancestors are left alone).
 2. Make /app/engine a directory (anything else at that path is moved aside).
 3. Apply the copy rules: remove pipes, sockets and devices, names that are not UTF-8, entries
-   nested too deep and paths too long, and links to directories, outside the tree or to
-   nothing; a link to a file of the tree becomes the relative path to that file. A tree over the
-   copy limits is refused (left empty).
+   with more than 32 directories above them and relative paths over 1,000 bytes, and links to
+   directories, outside the tree or to nothing; a link to a file of the tree becomes the relative
+   path to that file. A tree of more than 20,000 entries (counted before the rules remove any) or
+   with more than 500 MiB in its files is refused (left empty).
 4. Empty /logs/artifacts, which nothing reads.
 5. Write the manifest of the tree as it is to be copied (every entry with its kind, size, digest
    and mode) to /var/lib/engine-collect/out/manifest.json.
+
+A process of the user that cannot be ended, or any failure of this step itself, is written to the
+manifest as the state "error" with its reason; no reward is then written.
 """
 
 import hashlib
@@ -64,16 +69,29 @@ def remove(path):
         os.unlink(path)
 
 
-def walk(root):
+class TooMany(Exception):
+    pass
+
+
+def walk(root, limit=None):
     """(relative bytes path, absolute path, lstat) of every entry below root, without following
-    links, directories before their contents."""
+    links, directories before their contents. With `limit`, TooMany is raised once more than
+    `limit` entries have been seen, without reading further."""
     stack = [(root, b"", 0)]
+    seen = 0
     while stack:
         here, rel_here, depth = stack.pop()
+        names = []
         try:
-            names = sorted(os.listdir(here))
+            with os.scandir(here) as it:
+                for e in it:
+                    seen += 1
+                    if limit is not None and seen > limit:
+                        raise TooMany()
+                    names.append(e.name)
         except OSError:
             continue
+        names.sort()
         below = []
         for name in names:
             path = here + b"/" + name
@@ -111,17 +129,18 @@ def tidy(changes):
         changed = False
         files = {}
         links = []
-        count = size = 0
-        for rel, path, st, depth in walk(root):
+        size = 0
+        try:
+            entries = list(walk(root, LIMIT_ENTRIES))
+        except TooMany:
+            return f"more than {LIMIT_ENTRIES} entries"
+        for rel, path, st, depth in entries:
             why = left_out(rel, st, depth)
             if why:
                 remove(path)
                 changes.append([rel.decode("utf-8", "backslashreplace")[:300], "removed: " + why])
                 changed = True
                 continue
-            count += 1
-            if count > LIMIT_ENTRIES:
-                return f"more than {LIMIT_ENTRIES} entries"
             if stat.S_ISREG(st.st_mode):
                 files.setdefault((st.st_dev, st.st_ino), path)
                 size += st.st_size
@@ -196,11 +215,13 @@ def empty_artifacts():
     return len(names)
 
 
-def main():
-    started = time.time()
-    record = {"started_at": started}
+def prepare(record):
+    """Steps 1-4; (state, reason)."""
     record["stop"] = sessionprocs.stop(USER, 15)
     record["end"] = sessionprocs.end(USER, 30)
+    if record["end"].get("left_alive"):
+        record["processes"] = sessionprocs.describe(USER, 50)
+        return "error", "a process of the user could not be ended"
     state, reason = "listed", None
     try:
         st = os.lstat(TREE)
@@ -213,19 +234,28 @@ def main():
         os.mkdir(TREE, 0o755)
         state, reason = "missing", f"{TREE} was not there"
     changes = []
-    if record["end"].get("left_alive"):
-        refused = "a process of the user could not be ended"
-    else:
-        refused = tidy(changes)
+    refused = tidy(changes)
     if refused:
-        for name in os.listdir(os.fsencode(TREE)):
+        with os.scandir(os.fsencode(TREE)) as it:
+            names = [e.name for e in it]
+        for name in names:
             remove(os.fsencode(TREE) + b"/" + name)
         state, reason = "refused", refused
     record["changes"] = changes[:1000]
     record["artifacts_removed"] = empty_artifacts()
-    entries = listing()
-    if state == "listed" and not entries:
-        state, reason = "missing", f"{TREE} was empty"
+    return state, reason
+
+
+def main():
+    started = time.time()
+    record = {"started_at": started}
+    try:
+        state, reason = prepare(record)
+        entries = listing() if state != "error" else []
+        if state == "listed" and not entries:
+            state, reason = "missing", f"{TREE} was empty"
+    except Exception as exc:  # noqa: BLE001 - recorded, so that no reward is written
+        state, reason, entries = "error", f"{exc.__class__.__name__}: {exc}"[:500], []
     manifest = {
         "tree": TREE,
         "state": state,
@@ -235,11 +265,20 @@ def main():
     }
     write("manifest.json", manifest)
     record["finished_at"] = time.time()
-    write("record.json", record)
-    if os.path.isdir(ASIDE):
-        shutil.rmtree(ASIDE, ignore_errors=True)
+    try:
+        write("record.json", record)
+    except Exception:  # noqa: BLE001, S110 - the record is for reading only
+        pass
+    try:
+        if os.path.isdir(ASIDE):
+            shutil.rmtree(ASIDE, ignore_errors=True)
+    except Exception:  # noqa: BLE001, S110 - what was moved aside is never copied
+        pass
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception:  # noqa: BLE001 - no manifest could be written; the check then writes no reward
+        sys.exit(0)

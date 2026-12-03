@@ -44,18 +44,33 @@ The `.xz` files are xz-compressed JSON lines; Python's `lzma` module reads them.
 
 ## What to deliver
 
-A folder `/app/engine` holding an executable program `/app/engine/decide`.
+A folder `/app/engine` holding a Python program `/app/engine/decide`, which is run as
+`/usr/local/bin/python3 /app/engine/decide`, with the libraries installed here.
 - It reads applications on standard input, one JSON object per line, in the format of
   `file-format.md`, and writes one JSON line per application on standard output, in input
-  order:
+  order, and nothing else on standard output:
   `{"application_id": "...", "decision": "approve" | "refer" | "decline", "score": <integer> or null, "line": <integer>, "reasons": [<up to four codes, in order>]}`
-- It runs with `/usr/local/bin/python3` and the libraries installed here. It reads only files
-  inside `/app/engine` and uses no network. When it runs, `/app/engine` is read-only and owned
-  by another user; it may write only under its working directory, which is also `$TMPDIR` and
-  `$HOME`. It may be started from any working directory.
-- On one CPU core and in at most 1 GB of memory, it decides 1,000 applications of up to 80
-  trades each in at most 60 seconds, and a single application on its own in at most 5 seconds,
-  startup included.
+- `score` and `line` are JSON integers (562, not 562.0). Each reason is a string written exactly
+  as in the reason table of `model-2019.md` (for example "01" or "K3").
+- The machine it runs on has no network. There, `/app/engine` is read-only and owned by another
+  user; the working directory, which is also `$TMPDIR` and `$HOME`, is a fresh folder it may
+  write in; the documents, the log, the archive and the retro-score service are not present. It
+  may be started from any working directory.
+- It runs on one CPU core. The resident memory of all its processes together is at most 1 GiB,
+  and each process has at most 4 GiB of virtual memory and 1,024 open files; it may have at most
+  256 processes, and any file it writes, standard output included, is at most 1 GiB.
+- Applications are given to it in runs of up to 200, with 60 seconds for each run, start-up
+  included. When a run fails (it exits with an error or reaches a limit), the rest of its
+  applications go 10 at a time with 15 seconds each, and then, where needed, one at a time
+  with 10 seconds. The results a run writes before it ends count, up to the first missing or
+  malformed line; a run that writes more lines than it was given applications (one final
+  newline aside) counts for nothing. All the runs together have 6,000 seconds.
+- `/app/engine` is copied as it stands when your work ends. Regular files, directories and links
+  to regular files inside `/app/engine` are kept. Links to directories, links that lead outside
+  the folder or to nothing, pipes, sockets and devices, names that are not UTF-8, anything with
+  more than 32 directories above it inside the folder, and paths (relative to the folder) longer
+  than 1,000 bytes are left out. A folder holding more than 20,000 entries of any kind, or more
+  than 500 MiB in its files, is not accepted at all.
 
 ## Scope
 

@@ -3,11 +3,13 @@
 The engine arrives at /app/engine with the manifest the working machine wrote when the session
 ended (/var/lib/engine-collect/out/manifest.json). It is checked against that manifest, moved
 aside, and copied back to /app/engine root-owned and read-only, with the file modes the manifest
-records; it then runs from /app/engine as the user `engine` (see verifier/runner.py). Its results are scored against the expected results (verifier/scoring.py).
+records; it then runs as `/usr/local/bin/python3 /app/engine/decide`, as the user `engine` (see
+verifier/runner.py). Its results are scored against the expected results (verifier/scoring.py).
 
 Candidate failures (no engine, a missing `decide`, crashes, hangs, wrong or malformed results)
-are results. A failure of the check itself (no manifest, an engine that did not arrive as it was
-listed, missing private data) leaves no reward and exits non-zero.
+are results. A failure of the check itself (no manifest, a manifest the working machine could
+not finish, an engine that did not arrive as it was listed, missing private data, a process that
+could not be started or ended) leaves no reward and exits non-zero.
 """
 
 from __future__ import annotations
@@ -35,10 +37,7 @@ PRIVATE = Path("/tests/private")
 WORK = Path("/var/lib/engine-check")
 ARRIVED = WORK / "arrived"
 RUN_BUDGET = 6000.0
-
-
-class EvaluationError(Exception):
-    pass
+EvaluationError = runner.EvaluationError
 
 
 def prepare_outputs() -> None:
@@ -158,6 +157,12 @@ def main() -> int:
         "reason": manifest.get("reason"),
         "entries": len(entries),
     }
+    if state == "error":
+        raise EvaluationError(
+            f"the working machine could not prepare the engine: {manifest.get('reason')}"
+        )
+    if not os.access(runner.PYTHON, os.X_OK):
+        raise EvaluationError(f"no interpreter at {runner.PYTHON}")
     results: list = [None] * len(apps)
     run_record: dict = {}
     if state == "listed":

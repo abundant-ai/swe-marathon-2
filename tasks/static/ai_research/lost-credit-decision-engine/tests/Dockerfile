@@ -15,7 +15,11 @@ RUN for try in 1 2 3 4 5; do \
     && pip check \
     && rm /tmp/requirements.txt
 
-RUN useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin engine \
+# The engine's user has a fixed, uncommon uid and gid of its own, so that its process limit is
+# not shared with the users of other machines on the same host.
+RUN groupadd --gid 61873 engine \
+    && useradd --system --uid 61873 --gid 61873 --no-create-home --home-dir /nonexistent \
+         --shell /usr/sbin/nologin engine \
     && mkdir -p /app /logs/verifier /var/lib/engine-collect/out /var/lib/engine-check
 
 COPY test.sh verify.py /tests/

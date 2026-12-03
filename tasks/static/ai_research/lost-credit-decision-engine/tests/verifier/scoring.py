@@ -3,17 +3,20 @@ stub baseline removed.
 
 Per family F (N_F files, fixed):
 - D_F, decision, chance-corrected: max(0, (acc_F - m_F) / (1 - m_F)), acc_F the share of exact
-  decisions, m_F the share of the family's most common expected decision;
+  decisions (a refer or decline counts only with its line of 0, as C6 states), m_F the share of
+  the family's most common expected decision;
 - L_F, line: over the family's expected approvals, the share approved with exactly that line
   (1 for a family without approvals);
 - S_F, score: the share with exactly the expected score (no score equals no score);
 - Q_F, reasons: the mean over files of the longest common prefix of the two code lists, each
-  padded to four places, divided by 4.
+  padded to four places with a marker that is not a code, divided by 4.
 V_F = 0.10 D_F + 0.10 L_F + 0.30 S_F + 0.50 Q_F; raw = sum_F w_F V_F;
 reward = max(0, (raw - b) / (1 - b)).
 
 A result that is missing or not of the stated form earns nothing for its file, and its decision
-counts as matching nothing.
+counts as matching nothing. Of the stated form: an application ID that is the file's, one of
+the three decisions, an integer score or null, a non-negative integer line, and at most four
+reasons, each a code of the reason table (M4 of model-2019.md: "01" to "32", K1 to K7 and U1).
 """
 
 from __future__ import annotations
@@ -23,7 +26,12 @@ from collections import Counter
 FAMILY_WEIGHTS = {"F1": 0.10, "F2": 0.10, "F3": 0.15, "F4": 0.45, "F5": 0.20}
 PART_WEIGHTS = {"decision": 0.10, "line": 0.10, "score": 0.30, "reasons": 0.50}
 DECISIONS = ("approve", "refer", "decline")
-PAD = "\0none"
+# The codes of the reason table (M4): the 32 scorecard codes, the policy codes and U1.
+CODES = frozenset(
+    [f"{i:02d}" for i in range(1, 33)] + [f"K{i}" for i in range(1, 8)] + ["U1"]
+)
+# Pads a short list; None is not a JSON string, so no submitted code can equal it.
+PAD = None
 
 
 def valid(result, app_id: str) -> bool:
@@ -41,9 +49,9 @@ def valid(result, app_id: str) -> bool:
     if type(line) is not int or line < 0:
         return False
     reasons = result.get("reasons")
-    if not isinstance(reasons, list) or len(reasons) > 4:
+    if type(reasons) is not list or len(reasons) > 4:
         return False
-    return all(isinstance(c, str) for c in reasons)
+    return all(type(c) is str and c in CODES for c in reasons)
 
 
 def prefix(a: list, b: list) -> int:
@@ -69,8 +77,10 @@ def file_parts(gold: dict, got) -> dict:
             "score": 0,
             "reasons": 0.0,
         }
+    # C6: a refer or a decline carries a line of 0; any other line makes the decision wrong
+    decided = got["decision"] == gold["decision"] and (approve or got["line"] == 0)
     return {
-        "decision": int(got["decision"] == gold["decision"]),
+        "decision": int(decided),
         "line": (
             int(got["decision"] == "approve" and got["line"] == gold["line"])
             if approve

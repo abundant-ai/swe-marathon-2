@@ -219,7 +219,7 @@ covers. The policy codes and U1 follow.
 | K4 | Unpaid collection balance is too high | policy rule 4 |
 | K5 | Payments are too high relative to income | policy rule 5 |
 | K6 | Identity alert on the credit file | policy rule 6 |
-| K7 | Income is insufficient for the amount of credit requested | policy rule 7 |
+| K7 | Stated income is below the programme minimum | policy rule 7 |
 | U1 | Insufficient credit history | unscorable rule |
 
 ---
@@ -236,7 +236,7 @@ Checked in this order, before the unscorable rule. Each declines the application
 | 4 | CO03 (total unpaid collection balance) is $1,000 or more | K4 |
 | 5 | TR04 (scheduled monthly payments as a percent of monthly income) is 65% or more; TR04 has no value when the monthly income is 0 | K5 |
 | 6 | FL02 (identity alert on file) is 1 | K6 |
-| 7 | The stated annual income is below $10,000 | K7 |
+| 7 | The stated annual income is below the programme minimum of $10,000 | K7 |
 
 ---
 

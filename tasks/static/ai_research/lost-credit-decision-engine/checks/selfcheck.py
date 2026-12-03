@@ -16,6 +16,8 @@ from __future__ import annotations
 import bisect
 import calendar
 import datetime
+import errno
+import hashlib
 import importlib.machinery
 import importlib.util
 import json
@@ -162,6 +164,41 @@ def check_scoring() -> None:
     check(
         "scoring: family weights sum to 1",
         abs(sum(scoring.FAMILY_WEIGHTS.values()) - 1.0) < 1e-12,
+    )
+    # reasons: only codes of the reason table; the padding is outside the JSON string domain
+    check(
+        "scoring: an extra '\\0none' code never compares equal to an absent code",
+        not scoring.valid(dict(gold[2], reasons=["U1", "\0none"]), "a3")
+        and scoring.prefix(["U1", "\0none"], ["U1"]) == 1
+        and scoring.PAD is None,
+    )
+    check(
+        "scoring: codes outside the reason table are malformed; every table code is accepted",
+        not scoring.valid(dict(gold[0], reasons=["13", "7"]), "a1")
+        and not scoring.valid(dict(gold[0], reasons=["13", "33"]), "a1")
+        and not scoring.valid(dict(gold[0], reasons=["13", "K8"]), "a1")
+        and not scoring.valid(dict(gold[0], reasons=[13]), "a1")
+        and all(scoring.valid(dict(gold[0], reasons=[c]), "a1") for c in scoring.CODES)
+        and len(scoring.CODES) == 40,
+    )
+    check(
+        "scoring: a score or line written as 562.0 is malformed",
+        not scoring.valid(dict(gold[0], score=720.0), "a1")
+        and not scoring.valid(dict(gold[0], line=3500.0), "a1"),
+    )
+    # C6: a refer or a decline with a line other than 0 earns no decision credit
+    p_ok = scoring.file_parts(gold[1], gold[1])
+    p_bad = scoring.file_parts(gold[1], dict(gold[1], line=1500))
+    check(
+        "scoring: a decline with a line other than 0 is a wrong decision",
+        p_ok["decision"] == 1 and p_bad["decision"] == 0 and p_bad["score"] == 1,
+        f"{p_ok} {p_bad}",
+    )
+    refer_gold = r("a5", "refer", 640, 0, ["13"])
+    check(
+        "scoring: a refer with a line other than 0 is a wrong decision",
+        scoring.file_parts(refer_gold, dict(refer_gold, line=500))["decision"] == 0
+        and scoring.file_parts(refer_gold, refer_gold)["decision"] == 1,
     )
 
 
@@ -312,6 +349,196 @@ def check_runner() -> None:
     )
 
 
+# --- runner: reading the output, starting the engine ------------------------------------------
+
+
+def check_runner_io() -> None:
+    deep = "[" * 200_000
+    try:
+        got = runner.parse(deep, "x0")
+        ok = got is None
+    except Exception:  # noqa: BLE001
+        ok = False
+    check("runner: a line nested 200,000 deep is a malformed result, not an error", ok)
+    check(
+        "runner: a line over 1 MB is not parsed",
+        runner.parse('{"application_id": "x0", "pad": "' + "a" * (1 << 20) + '"}', "x0")
+        is None,
+    )
+    base = Path(tempfile.mkdtemp(prefix="lcde-out-"))
+    good = [json.dumps(r(f"x{i}", "refer", 600, 0, ["13"])) for i in range(3)]
+
+    def read(text: bytes, n: int = 3):
+        path = base / "out"
+        path.write_bytes(text)
+        return runner.read_output(str(path), n)
+
+    body = "\n".join(good).encode()
+    cases = {
+        "three lines and a final newline": (body + b"\n", False, 3),
+        "three lines, no final newline": (body, False, 3),
+        "three lines and an extra line": (body + b"\nextra\n", True, None),
+        "three lines and an empty extra line": (body + b"\n\n", True, None),
+        "nothing": (b"", False, 0),
+        "two lines": ("\n".join(good[:2]).encode() + b"\n", False, 2),
+    }
+    for name, (text, extra, count) in cases.items():
+        lines, more = read(text)
+        check(
+            f"runner: output with {name}: anything after the results is {extra}",
+            more == extra and (count is None or len(lines) == count),
+            f"{len(lines)} {more}",
+        )
+    lines, more = read(b"x" * ((1 << 20) + 10) + b"\n" + good[1].encode() + b"\n", 2)
+    check(
+        "runner: an overlong output line is read as malformed and the next line kept",
+        lines[0] is None and runner.parse(lines[1], "x1") is not None and not more,
+        str(more),
+    )
+    # a run whose output nests 200,000 deep: no error, no result
+    saved = runner.run_once
+    try:
+        runner.run_once = lambda program, lines_, seconds: (
+            [deep] * len(lines_),
+            "finished",
+        )
+        res, rec = runner.run_all("p", ["{}"] * 3, ["x0", "x1", "x2"], 100)
+        check(
+            "runner: an engine printing a line nested 200,000 deep gets no results and no error",
+            res == [None, None, None],
+        )
+        runner.run_once = lambda program, lines_, seconds: ([], "malformed output")
+        res, rec = runner.run_all("p", ["{}"] * 3, ["x0", "x1", "x2"], 100)
+        check(
+            "runner: a run with output after its results gives no results and is not re-run",
+            res == [None, None, None]
+            and rec["runs"] == 1
+            and rec["malformed_runs"] == 1,
+            str(rec),
+        )
+    finally:
+        runner.run_once = saved
+    # starting the engine: machine errors retried then raised, candidate errors scored
+    popen, waits = subprocess.Popen, runner.RETRY_WAITS
+    calls = []
+
+    def raising(code, filename):
+        def fake(*a, **k):
+            calls.append(code)
+            raise OSError(code, os.strerror(code), filename)
+
+        return fake
+
+    try:
+        runner.RETRY_WAITS = (0.0, 0.0, 0.0)
+        subprocess.Popen = raising(errno.EAGAIN, None)
+        try:
+            runner.start("/app/engine/decide", 0, 1, {}, None)
+            ok = False
+        except runner.EvaluationError:
+            ok = True
+        check(
+            "runner: EAGAIN on start is retried 3 times, then raised so that no reward is written",
+            ok and calls == [errno.EAGAIN] * 4,
+            str(calls),
+        )
+        subprocess.Popen = raising(errno.ENOENT, "/app/engine/decide")
+        proc, why = runner.start("/app/engine/decide", 0, 1, {}, None)
+        check(
+            "runner: a missing delivered program is the engine's failure",
+            proc is None and why == "could not start: ENOENT",
+            str(why),
+        )
+        subprocess.Popen = raising(errno.ENOENT, runner.PYTHON)
+        try:
+            runner.start("/app/engine/decide", 0, 1, {}, None)
+            ok = False
+        except runner.EvaluationError:
+            ok = True
+        check("runner: a missing interpreter is a failure of the machine", ok)
+    finally:
+        subprocess.Popen, runner.RETRY_WAITS = popen, waits
+    check(
+        "runner: the engine is started by the stated interpreter",
+        runner.PYTHON == "/usr/local/bin/python3"
+        and runner.ENV["PYTHONHASHSEED"] == "0",
+    )
+    check(
+        "runner: limits are the stated ones (1 GiB resident, 4 GiB virtual, 1 GiB files, 256 "
+        "processes, 1,024 files)",
+        runner.MEMORY_BYTES == 1 << 30
+        and runner.VIRTUAL_BYTES == 4 << 30
+        and runner.FILE_BYTES == 1 << 30
+        and runner.PROCESSES == 256
+        and runner.OPEN_FILES == 1024
+        and (runner.BATCH, runner.BATCH_SECONDS, runner.GROUP, runner.GROUP_SECONDS)
+        == (200, 60.0, 10, 15.0)
+        and runner.SINGLE_SECONDS == 10.0,
+    )
+    a = (TASK / "environment" / "collect" / "sessionprocs.py").read_bytes()
+    b = (TASK / "tests" / "verifier" / "sessionprocs.py").read_bytes()
+    check("runner: the verifier's process helper is the collect step's", a == b)
+    shutil.rmtree(base)
+
+
+# --- the check end to end, without root: malformed output still writes a reward ---------------
+
+
+def check_verify_end_to_end() -> None:
+    verify = load_file("verify_e2e", TASK / "tests" / "verify.py")
+    base = Path(tempfile.mkdtemp(prefix="lcde-e2e-"))
+    private = base / "private"
+    private.mkdir()
+    gold = [r(f"e{i}", "refer", 600 + i, 0, ["13"]) for i in range(3)]
+    with lzma.open(private / "applications.jsonl.xz", "wt") as f:
+        for g in gold:
+            f.write(json.dumps({"application_id": g["application_id"]}) + "\n")
+    (private / "gold.jsonl").write_text("".join(json.dumps(g) + "\n" for g in gold))
+    (private / "tags.jsonl").write_text(
+        "".join(json.dumps({"family": "F1", "readings": []}) + "\n" for _ in gold)
+    )
+    (private / "baseline.json").write_text(json.dumps({"b": 0.02}))
+    tree = base / "engine"
+    tree.mkdir()
+    (tree / "decide").write_text("print()\n")
+    collect = load_file("collect_e2e", TASK / "environment" / "collect" / "collect")
+    collect.TREE = str(tree)
+    manifest = {"state": "listed", "reason": None, "entries": collect.listing()}
+    (base / "manifest.json").write_text(json.dumps(manifest))
+    verify.LOGS = base / "logs"
+    verify.MANIFEST = base / "manifest.json"
+    verify.PRIVATE = private
+    verify.WORK = base / "work"
+    verify.ARRIVED = base / "work" / "arrived"
+    verify.TREE = tree
+    saved = (os.chown, runner.run_once, runner.PYTHON)
+    try:
+        os.chown = lambda *a, **k: None
+        runner.PYTHON = sys.executable
+        runner.run_once = lambda program, lines_, seconds: (
+            ["[" * 200_000] * len(lines_),
+            "finished",
+        )
+        verify.main()
+        reward = (verify.LOGS / "reward.txt").read_text().strip()
+        check(
+            "check: an engine printing a line nested 200,000 deep gets reward.txt with 0",
+            reward == "0.0" and not (verify.LOGS / "evaluation-error.txt").exists(),
+            reward,
+        )
+        (base / "manifest.json").write_text(json.dumps(dict(manifest, state="error")))
+        verify.prepare_outputs()
+        try:
+            verify.main()
+            ok = False
+        except verify.EvaluationError:
+            ok = not (verify.LOGS / "reward.txt").exists()
+        check("check: a manifest in the state 'error' writes no reward", ok)
+    finally:
+        os.chown, runner.run_once, runner.PYTHON = saved
+        shutil.rmtree(base, ignore_errors=True)
+
+
 # --- the collect step: copy rules and manifest -------------------------------------------------
 
 
@@ -354,6 +581,93 @@ def check_collect() -> None:
         str(kinds),
     )
     shutil.rmtree(base)
+
+
+def check_collect_limits() -> None:
+    collect = load_file("collect_limits", TASK / "environment" / "collect" / "collect")
+    base = Path(tempfile.mkdtemp(prefix="lcde-limits-"))
+    collect.STATE = str(base / "state")
+    collect.ASIDE = str(base / "state" / "aside")
+
+    def fresh(name):
+        tree = base / name
+        tree.mkdir()
+        (tree / "decide").write_text("print()\n")
+        collect.TREE = str(tree)
+        return tree
+
+    check(
+        "collect: the published limits (20,000 entries, 500 MiB, 32 levels, 1,000 bytes)",
+        (
+            collect.LIMIT_ENTRIES,
+            collect.LIMIT_BYTES,
+            collect.MAX_DEPTH,
+            collect.MAX_PATH,
+        )
+        == (20000, 500 << 20, 32, 1000),
+    )
+    tree = fresh("entries")
+    many = tree / "many"
+    many.mkdir()
+    for i in range(collect.LIMIT_ENTRIES - 2):
+        (many / f"f{i}").write_bytes(b"")
+    at_limit = collect.tidy([])
+    (many / "one-more").write_bytes(b"")
+    over = collect.tidy([])
+    check(
+        "collect: 20,000 entries are accepted, 20,001 are not",
+        at_limit is None and over == "more than 20000 entries",
+        f"{at_limit} / {over}",
+    )
+    tree = fresh("bytes")
+    with open(tree / "big", "wb") as f:
+        f.truncate(collect.LIMIT_BYTES - len("print()\n"))
+    at_limit = collect.tidy([])
+    with open(tree / "one-byte", "wb") as f:
+        f.write(b"x")
+    over = collect.tidy([])
+    check(
+        "collect: 500 MiB of files are accepted, one byte more is not",
+        at_limit is None and over == f"more than {collect.LIMIT_BYTES} bytes",
+        f"{at_limit} / {over}",
+    )
+    tree = fresh("depth")
+    here = tree
+    for i in range(collect.MAX_DEPTH):
+        here = here / f"d{i}"
+    here.mkdir(parents=True)
+    (here / "at-limit").write_text("x")
+    (here / "deeper").mkdir()
+    (here / "deeper" / "one-over").write_text("x")
+    changes: list = []
+    collect.tidy(changes)
+    check(
+        "collect: 32 directories above an entry are kept, 33 are not",
+        (here / "at-limit").exists() and not (here / "deeper" / "one-over").exists(),
+        str(changes[:2]),
+    )
+    # the path rule itself (this machine's own path limit is shorter than the checking machine's)
+    st = os.lstat(TASK / "task.toml")
+    check(
+        "collect: a 1,000-byte relative path is kept, 1,001 bytes is not",
+        collect.left_out(b"a/" + b"b" * 998, st, 1) is None
+        and collect.left_out(b"a/" + b"b" * 999, st, 1) == "a path too long",
+    )
+    # any failure of the step itself is written as the state "error"
+    tree = fresh("error")
+    collect.OUT = str(base / "out")
+    collect.ARTIFACTS = str(base / "artifacts")
+    collect.USER = "no-such-user-of-this-machine"
+    collect.main()
+    manifest = json.loads((base / "out" / "manifest.json").read_text())
+    check(
+        "collect: a failure of the step writes the state 'error' with its reason",
+        manifest["state"] == "error"
+        and manifest["reason"]
+        and manifest["entries"] == [],
+        str(manifest["reason"]),
+    )
+    shutil.rmtree(base, ignore_errors=True)
 
 
 # --- the check's arrival test and install -----------------------------------------------------
@@ -1073,6 +1387,444 @@ def check_rule_fixtures(engine, tables) -> None:
     )
 
 
+# One application whose 64 attribute values are worked out by hand from M1, C1, C2 and the
+# reference readings (pull 31 August 2026; an application date a few days later, which C1 says
+# never counts).
+def _t(
+    ecoa,
+    creditor,
+    portfolio,
+    account,
+    opened,
+    reported,
+    closed,
+    limit,
+    high,
+    balance,
+    past_due,
+    payment,
+    status,
+    rating,
+    profile,
+    compliance=None,
+):
+    return {
+        "creditor_type": creditor,
+        "portfolio_type": portfolio,
+        "account_type": account,
+        "ecoa": ecoa,
+        "date_opened": opened,
+        "date_reported": reported,
+        "date_closed": closed,
+        "date_first_delinquency": None,
+        "date_last_payment": None,
+        "credit_limit": limit,
+        "highest_credit": high,
+        "balance": balance,
+        "amount_past_due": past_due,
+        "scheduled_payment": payment,
+        "terms": "REV" if portfolio in "RCO" else "60",
+        "account_status": status,
+        "payment_rating": rating,
+        "payment_profile": profile,
+        "compliance_condition": compliance,
+        "special_comment": None,
+    }
+
+
+HAND_APP = {
+    "application_id": "hand-1",
+    "application_date": "2026-09-05",
+    "pull_date": "2026-08-31",
+    "annual_income": 72000,
+    "product": "classic",
+    "bureau": {
+        "trades": [
+            _t(
+                "1",
+                "BC",
+                "R",
+                "18",
+                "2015-03-10",
+                "2026-08-20",
+                None,
+                10000,
+                6000,
+                3000,
+                0,
+                75,
+                "11",
+                None,
+                "0" * 24,
+            ),
+            _t(
+                "1",
+                "CU",
+                "R",
+                "18",
+                "2025-03-01",
+                "2026-08-25",
+                None,
+                2000,
+                1000,
+                1600,
+                0,
+                40,
+                "11",
+                None,
+                "0" * 18 + "B" * 6,
+            ),
+            _t(
+                "2",
+                "AU",
+                "I",
+                "00",
+                "2023-01-05",
+                "2026-08-15",
+                None,
+                None,
+                24000,
+                12000,
+                450,
+                450,
+                "71",
+                None,
+                "1" + "0" * 23,
+            ),
+            _t(
+                "3",
+                "BC",
+                "R",
+                "18",
+                "2008-06-01",
+                "2026-08-10",
+                None,
+                5000,
+                2000,
+                0,
+                0,
+                0,
+                "11",
+                None,
+                "E" * 24,
+            ),
+            _t(
+                "1",
+                "MT",
+                "M",
+                "26",
+                "2019-04-01",
+                "2026-08-01",
+                None,
+                None,
+                200000,
+                170000,
+                0,
+                1200,
+                "11",
+                None,
+                "0" * 24,
+            ),
+            _t(
+                "1",
+                "RT",
+                "R",
+                "07",
+                "2020-02-02",
+                "2026-07-30",
+                None,
+                0,
+                800,
+                400,
+                0,
+                25,
+                "11",
+                None,
+                "0021" + "0" * 20,
+            ),
+            _t(
+                "1",
+                "FN",
+                "I",
+                "01",
+                "2021-05-05",
+                "2024-05-05",
+                "2024-05-05",
+                None,
+                6000,
+                0,
+                0,
+                0,
+                "13",
+                "0",
+                "0" * 24,
+            ),
+            _t(
+                "T",
+                "BC",
+                "R",
+                "18",
+                "2005-01-01",
+                "2026-08-01",
+                None,
+                3000,
+                1500,
+                500,
+                0,
+                25,
+                "11",
+                None,
+                "0" * 24,
+            ),
+            _t(
+                "1",
+                "BC",
+                "R",
+                "18",
+                "2016-01-01",
+                "2025-03-31",
+                None,
+                1000,
+                1200,
+                900,
+                900,
+                0,
+                "97",
+                "L",
+                "L654321" + "0" * 17,
+            ),
+            _t(
+                "1",
+                "FN",
+                "I",
+                "01",
+                "2022-10-10",
+                "2026-08-05",
+                None,
+                None,
+                5000,
+                3000,
+                320,
+                160,
+                "78",
+                None,
+                "21" + "0" * 22,
+                "XB",
+            ),
+            _t(
+                "1",
+                "AU",
+                "I",
+                "3A",
+                "2024-08-31",
+                "2026-08-20",
+                None,
+                None,
+                22000,
+                15000,
+                0,
+                380,
+                "11",
+                None,
+                "0" * 24,
+            ),
+            _t(
+                "1",
+                "BC",
+                "C",
+                "15",
+                "2018-07-07",
+                "2026-08-12",
+                None,
+                None,
+                7000,
+                2100,
+                0,
+                70,
+                "11",
+                None,
+                "0" * 24,
+            ),
+        ],
+        "inquiries": [
+            {"date": "2025-08-31", "subscriber_type": "UT"},
+            {"date": "2025-09-15", "subscriber_type": "MT"},
+            {"date": "2026-01-10", "subscriber_type": "FN"},
+            {"date": "2026-02-28", "subscriber_type": "BC"},
+            {"date": "2026-03-01", "subscriber_type": "BC"},
+            {"date": "2026-08-20", "subscriber_type": "AU"},
+            {"date": "2026-08-30", "subscriber_type": "AU"},
+        ],
+        "collections": [
+            {
+                "original_creditor_class": "medical",
+                "original_amount": 100,
+                "balance": 100,
+                "status": "unpaid",
+                "date_first_delinquency": "2023-01-01",
+                "date_assigned": "2024-08-31",
+                "date_reported": "2026-06-01",
+            },
+            {
+                "original_creditor_class": "telecom",
+                "original_amount": 99,
+                "balance": 99,
+                "status": "unpaid",
+                "date_first_delinquency": "2022-01-01",
+                "date_assigned": "2022-06-01",
+                "date_reported": "2023-01-01",
+            },
+            {
+                "original_creditor_class": "utility",
+                "original_amount": 400,
+                "balance": 0,
+                "status": "paid",
+                "date_first_delinquency": "2021-01-01",
+                "date_assigned": "2021-06-01",
+                "date_reported": "2022-01-01",
+            },
+        ],
+        "bankruptcies": [
+            {
+                "chapter": 7,
+                "filed": "2019-03-01",
+                "discharged": "2019-07-01",
+                "dismissed": None,
+            },
+        ],
+        "alerts": ["consumer_statement"],
+    },
+}
+
+# Worked out by hand: own = every trade but the terminated one (an authorised-user trade is the
+# applicant's); open = own, no closing date, not a write-off; disputed trades (XB, XC) left out
+# of the delinquency attributes; mortgages left out of TR03; and so on (see the build notes).
+HAND_VALUES = {
+    "AT01": 11,
+    "AT02": 9,
+    "AT03": 0,
+    "AT04": 0,
+    "AT05": 218,
+    "AT06": 17,
+    "AT07": 83,
+    "AT08": 8,
+    "AT09": 64,
+    "AT10": 3,
+    "AT11": 1,
+    "AT12": 1,
+    "BC01": 2,
+    "BC02": 0,
+    "BC03": 3000,
+    "BC04": 15000,
+    "BC05": 20,
+    "BC06": 30,
+    "BC07": 0,
+    "BC08": 127,
+    "BC09": 1,
+    "BC10": 3000,
+    "RV01": 4,
+    "RV02": 5000,
+    "RV03": 28,
+    "RV04": 3,
+    "RV05": 1,
+    "RV06": 2,
+    "IN01": 30000,
+    "IN02": 59,
+    "IN03": 2400,
+    "IN04": 2,
+    "IN05": 0,
+    "IN06": 24,
+    "DL01": 1,
+    "DL02": 2,
+    "DL03": 2,
+    "DL04": 1,
+    "DL05": 0,
+    "DL06": 17,
+    "DL07": 7,
+    "DL08": 1670,
+    "DL09": 1,
+    "DL10": 3,
+    "DL11": 78,
+    "CO01": 1,
+    "CO02": 1,
+    "CO03": 199,
+    "CO04": 24,
+    "PR01": 1,
+    "PR02": 89,
+    "PR03": 0,
+    "IQ01": 3,
+    "IQ02": 5,
+    "IQ03": 0,
+    "IQ04": 2,
+    "FL01": 1,
+    "FL02": 0,
+    "FL03": 0,
+    "TR01": 9,
+    "TR02": 207100,
+    "TR03": 75800,
+    "TR04": 40,
+    "TR05": 8,
+}
+
+
+def check_attribute_reader(engine, tables) -> None:
+    reader_mod = load_file(
+        "attributes_reader", TASK / "checks" / "attributes_reader.py"
+    )
+    reader = reader_mod.Reader(dict(engine.RULES))
+    engine_vals = engine.attributes(HAND_APP)
+    reader_vals = reader.attributes(HAND_APP)
+    check(
+        "attributes: the hand-worked values cover all 64 codes of M1",
+        tuple(sorted(HAND_VALUES)) == tuple(sorted(doc_attribute_codes())),
+    )
+    for code in doc_attribute_codes():
+        want = HAND_VALUES.get(code)
+        check(
+            f"attributes: {code} of the hand-worked application",
+            engine_vals.get(code) == want and reader_vals.get(code) == want,
+            f"hand {want} engine {engine_vals.get(code)} reader {reader_vals.get(code)}",
+        )
+    skipped = sorted(set(doc_attribute_codes()) - set(reader_vals))
+    print("attributes the second reader skips:", skipped or "none")
+    # M2: the segments in the document's order, the first whose criteria hold applies
+    m2 = re.findall(
+        r"^\d\. (.+)$",
+        (DOCS / "model-2019.md")
+        .read_text()
+        .split("## M2.")[1]
+        .split("**Unscorable")[0],
+        re.MULTILINE,
+    )
+    names = [n for n, _t in tables.SEGMENT_RULES]
+    check(
+        "M2: the engine checks the segments in the document's order",
+        [x.lower().replace(" ", "_") for x in m2] == names,
+        f"{m2} {names}",
+    )
+    check(
+        "M2: the hand-worked application falls in the first segment whose criteria hold",
+        engine.segment(engine_vals)
+        == next(n for n, test in tables.SEGMENT_RULES if test(engine_vals))
+        == "recent_serious_delinquency",
+    )
+    # the second reader against the engine on every staged file
+    differ: dict = {}
+    n = 0
+    for _src, app, _expected in staged_files():
+        n += 1
+        a, b = engine.attributes(app), reader.attributes(app)
+        for code in a:
+            if a[code] != b.get(code):
+                differ.setdefault(code, app["application_id"])
+    check(
+        f"attributes: a second reader matches the engine on all 64 attributes of {n:,} staged "
+        "files",
+        n > 0 and not differ,
+        str(dict(list(differ.items())[:5])),
+    )
+
+
 def staged_files():
     """(source, application, expected result) of every staged private application and logged
     decision."""
@@ -1141,13 +1893,30 @@ def check_independent(engine, tables) -> None:
 def check_rules() -> None:
     engine, tables = load_engine()
     check_rule_fixtures(engine, tables)
+    check_attribute_reader(engine, tables)
     check_independent(engine, tables)
 
 
 # --- the staged reference, empty delivery and stubs ---------------------------------------------
 
 
+def check_staged() -> None:
+    rows = [x for x in (TASK / "STAGED_SHA256.txt").read_text().split("\n") if x]
+    bad = []
+    for row in rows:
+        digest, size, rel = row.split("  ")
+        data = (TASK / rel).read_bytes()
+        if len(data) != int(size) or hashlib.sha256(data).hexdigest() != digest:
+            bad.append(rel)
+    check(
+        f"staged: all {len(rows)} staged files match STAGED_SHA256.txt",
+        len(rows) == 11 and not bad,
+        str(bad),
+    )
+
+
 def check_full() -> None:
+    check_staged()
     private = TASK / "tests" / "private"
     with lzma.open(private / "applications.jsonl.xz", "rt") as f:
         apps = [x for x in f.read().splitlines() if x]
@@ -1159,42 +1928,95 @@ def check_full() -> None:
     ]
     b = json.loads((private / "baseline.json").read_text())["b"]
     fams = [t["family"] for t in tags]
+    ids = [g["application_id"] for g in gold]
     work = Path(tempfile.mkdtemp(prefix="lcde-ref-"))
     shutil.copytree(TASK / "solution" / "engine", work / "engine")
+    (work / "engine" / "decide").chmod(0o644)
+    env = {
+        "PATH": "/usr/bin:/bin",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
+
+    def run(lines, seed="0"):
+        return subprocess.run(
+            [sys.executable, str(work / "engine" / "decide")],
+            input="\n".join(lines) + "\n",
+            capture_output=True,
+            text=True,
+            cwd=work,
+            env=dict(env, PYTHONHASHSEED=seed),
+            timeout=1200,
+            check=True,
+        ).stdout
+
     t0 = time.time()
-    subprocess.run(
-        [str(work / "engine" / "decide")],
-        input="\n".join(apps[:1000]) + "\n",
-        capture_output=True,
-        text=True,
-        cwd=work,
-        timeout=600,
-        check=True,
-    )
+    run(apps[:1000])
     pace = time.time() - t0
-    check("reference: 1,000 applications well inside 60 s", pace < 30, f"{pace:.1f}s")
-    proc = subprocess.run(
-        [str(work / "engine" / "decide")],
-        input="\n".join(apps) + "\n",
-        capture_output=True,
-        text=True,
-        cwd=work,
-        timeout=1200,
-        check=True,
+    check(
+        "reference: 1,000 applications well inside 60 s, started by the interpreter, "
+        "without an execute bit",
+        pace < 30,
+        f"{pace:.1f}s",
     )
-    outs = [json.loads(x) for x in proc.stdout.splitlines()]
-    raw = scoring.raw_reward(gold, outs, fams)["raw"]
+    t0 = time.time()
+    run(apps[:1])
+    one = time.time() - t0
+    check("reference: one application, start-up included, well inside 10 s", one < 5)
+    outs = {seed: run(apps, seed) for seed in ("0", "1")}
+    check(
+        "reference: the same bytes under PYTHONHASHSEED 0 and 1, equal to gold.jsonl",
+        outs["0"] == outs["1"] == (private / "gold.jsonl").read_text(),
+    )
+    # through the runner's own reading of the output, batch by batch
+    out_path = work / "out"
+    results: list = [None] * len(apps)
+    extra_seen = False
+    lines_all = outs["0"].split("\n")
+    for b0 in range(0, len(apps), runner.BATCH):
+        b1 = min(b0 + runner.BATCH, len(apps))
+        out_path.write_text("\n".join(lines_all[b0:b1]) + "\n")
+        got, extra = runner.read_output(str(out_path), b1 - b0)
+        extra_seen = extra_seen or extra
+        for k, line in enumerate(got):
+            results[b0 + k] = runner.parse(line, ids[b0 + k])
+    raw = scoring.raw_reward(gold, results, fams)["raw"]
     value = round(min(1.0, scoring.reward(raw, b)), 6)
-    check("reference: reward 1", value == 1.0, f"{value} raw {raw}")
+    check(
+        "reference: reward 1 through the runner's reading (each run ends with a newline)",
+        value == 1.0 and not extra_seen,
+        f"{value} raw {raw}",
+    )
+    out_path.write_text("\n".join(lines_all[:200]) + "\n" + "done\n")
+    got, extra = runner.read_output(str(out_path), 200)
+    worse = list(results)
+    if extra:
+        worse[:200] = [None] * 200
+    raw2 = scoring.raw_reward(gold, worse, fams)["raw"]
+    check(
+        "reference plus one extra line: that run counts for nothing",
+        extra and raw2 < raw and all(x is None for x in worse[:200]),
+        f"{extra} {raw2}",
+    )
     none = scoring.reward(scoring.raw_reward(gold, [None] * len(gold), fams)["raw"], b)
     check("empty delivery: reward 0", none == 0.0, str(none))
+    stubs = json.loads((private / "baseline.json").read_text()).get("stubs_raw", {})
+    check(
+        "baseline: b is the best recorded stub plus 0.005, so every stub scores 0",
+        stubs and abs(b - round(max(stubs.values()) + 0.005, 6)) < 1e-9,
+        f"b {b} stubs {stubs}",
+    )
     shutil.rmtree(work)
 
 
 def main() -> int:
     check_scoring()
     check_runner()
+    check_runner_io()
+    check_verify_end_to_end()
     check_collect()
+    check_collect_limits()
     check_arrival_install()
     check_rescore()
     check_visible_text()

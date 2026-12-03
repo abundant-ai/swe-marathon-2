@@ -7,6 +7,9 @@ copies:
 - out/visible/*.jsonl.xz                -> environment/data/
 - out/private/{applications.jsonl.xz, gold.jsonl, tags.jsonl, baseline.json} -> tests/private/
 - engine/{decide, engine.py, tables.py, scorecards.py}                       -> solution/engine/
+
+and writes STAGED_SHA256.txt (committed): the sha256 and size of every staged file, which
+checks/selfcheck.py --full and scripts/package.py hold the staged files to.
 """
 
 from __future__ import annotations
@@ -33,23 +36,32 @@ def copy(src: Path, dest: Path, mode: int = 0o644) -> str:
     return hashlib.sha256(dest.read_bytes()).hexdigest()
 
 
+STAGED = "STAGED_SHA256.txt"
+
+
+def staged_paths() -> list[str]:
+    return (
+        [f"environment/data/{n}" for n in VISIBLE]
+        + [f"tests/private/{n}" for n in PRIVATE]
+        + [f"solution/engine/{n}" for n in ENGINE]
+    )
+
+
 def main() -> int:
     src = Path(sys.argv[1]).resolve()
     for name in VISIBLE:
-        print(
-            copy(src / "out" / "visible" / name, TASK / "environment" / "data" / name),
-            name,
-        )
+        copy(src / "out" / "visible" / name, TASK / "environment" / "data" / name)
     for name in PRIVATE:
-        print(
-            copy(src / "out" / "private" / name, TASK / "tests" / "private" / name),
-            name,
-        )
+        copy(src / "out" / "private" / name, TASK / "tests" / "private" / name)
     for name in ENGINE:
         mode = 0o755 if name == "decide" else 0o644
-        print(
-            copy(src / "engine" / name, TASK / "solution" / "engine" / name, mode), name
-        )
+        copy(src / "engine" / name, TASK / "solution" / "engine" / name, mode)
+    rows = []
+    for rel in staged_paths():
+        data = (TASK / rel).read_bytes()
+        rows.append(f"{hashlib.sha256(data).hexdigest()}  {len(data)}  {rel}")
+    (TASK / STAGED).write_text("\n".join(rows) + "\n")
+    print("\n".join(rows))
     return 0
 
 

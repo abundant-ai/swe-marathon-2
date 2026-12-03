@@ -35,7 +35,8 @@ COPY collect/ /usr/local/lib/engine-collect/
 
 # The vendor's answers are readable by the vendor's account alone. Root runs programs by name
 # from its PATH when the session ends, so no directory on that PATH, nothing in one and none of
-# their parents may be writable by another user; the last step checks it.
+# their parents may be writable by another user, and nothing on the disk may be writable by every
+# user but the shared temporary folders; the last step checks both.
 RUN chown -R root:root /app/docs /app/log /app/archive /usr/local/lib/rescore \
          /usr/local/lib/engine-collect /usr/local/bin/rescore \
     && chmod -R a+rX,go-w /app/docs /app/log /app/archive \
@@ -56,6 +57,9 @@ RUN chown -R root:root /app/docs /app/log /app/archive /usr/local/lib/rescore \
              find "$p" -maxdepth 0 \( ! -user root -o -perm -o+w -o \( -perm -g+w ! -group root \) \) -print; \
              p=$(dirname "$p"); done; \
          done) \
-    && if [ -n "$bad" ]; then echo "writable by others on root's PATH: $bad" >&2; exit 1; fi
+    && if [ -n "$bad" ]; then echo "writable by others on root's PATH: $bad" >&2; exit 1; fi \
+    && open=$(find / -xdev -perm -0002 ! -type l ! -path /tmp ! -path /var/tmp ! -path /dev/shm \
+           ! -path /run/lock ! -path /app/work ! -path /app/engine ! -path /app/rescore -print) \
+    && if [ -n "$open" ]; then echo "writable by every user: $open" >&2; exit 1; fi
 
 WORKDIR /app

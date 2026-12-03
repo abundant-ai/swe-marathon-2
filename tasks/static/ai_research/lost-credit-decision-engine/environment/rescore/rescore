@@ -68,7 +68,9 @@ def main(argv) -> int:
             bought.append(reply)
         if bought:
             try:
-                with open(PURCHASED, "a", encoding="utf-8") as out:
+                fd = os.open(PURCHASED, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW,
+                             0o644)
+                with os.fdopen(fd, "a", encoding="utf-8") as out:
                     for reply in bought:
                         out.write(json.dumps(reply, separators=(",", ":")) + "\n")
             except OSError as exc:
