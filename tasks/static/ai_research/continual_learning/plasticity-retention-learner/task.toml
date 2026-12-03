@@ -4,8 +4,7 @@ artifacts = ["/app/plasticity_retention_learner", "/app/experiments"]
 [task]
 name = "abundant/swe-m2_ai-research_plasticity-retention-learner"
 description = "Build one continual learner for a fixed small network that keeps learning new tasks and keeps earlier ones."
-# Author name and email to be filled in by the author before packaging.
-authors = []
+authors = [{ name = "Qingyuan Wu", email = "qingyuanwu4work@gmail.com" }]
 
 [metadata]
 reward_type = "continuous"

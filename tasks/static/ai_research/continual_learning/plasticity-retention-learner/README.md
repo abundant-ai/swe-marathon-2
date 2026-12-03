@@ -331,7 +331,6 @@ Not validated:
   torchvision downloads are untested.
 - `harbor check`, Oddish preflight, and a packager are not done. There is no
   packaging script yet.
-- The author entry in `task.toml` is empty.
 
 ## First experiment, for review before launch
 
