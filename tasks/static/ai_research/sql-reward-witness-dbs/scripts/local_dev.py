@@ -1,7 +1,7 @@
 """Small local runs of the case builder and the grader, for development on a machine without the checking image.
 
 usage: PY local_dev.py build KEYFILE OUTDIR [--families F01,F16] [--refs 3] [--workers 1] [--set NAME=VALUE ...]
-       PY local_dev.py score OUTDIR PROGRAM_DIR
+       PY local_dev.py score OUTDIR PROGRAM_DIR [--cpu SECONDS]
        PY local_dev.py same OUTDIR_A OUTDIR_B
 
 PY is a Python 3.12 with duckdb 1.5.6; the script restarts itself with PYTHONHASHSEED=0 when needed. `build` runs
@@ -11,6 +11,8 @@ builder's work counts (casegen.TUNABLE) for a quick run of every step, and the b
 The checking image runs each program as its own unprivileged user, pinned to one core, with limits read from /proc;
 none of that exists here, so `score` replaces runner.run with a version that runs the program as the current user
 under `ulimit -t` and measures it with getrusage. Everything else (judging, aggregation) is the shipped code.
+--cpu raises the CPU limit for a program that is meant to run longer than the brief allows (checks/baselines/
+generic_12s); the default is the brief's 5 s.
 """
 
 import concurrent.futures
@@ -64,7 +66,7 @@ def local_run(prog_dir, user, ddl, query, current_text, core=None):
         cmd = [
             "/bin/sh",
             "-c",
-            'ulimit -t 6; exec "$@"',
+            'ulimit -t %d; exec "$@"' % (int(runner.CPU_SECONDS) + 1),
             "sh",
             sys.executable,
             os.path.join(prog_dir, "witness.py"),
@@ -89,7 +91,13 @@ def local_run(prog_dir, user, ddl, query, current_text, core=None):
             "left": 0,
         }
         if cpu > runner.CPU_SECONDS:
-            return dict(info, ok=False, why="CPU time over 5 s", objs=None, digest=None)
+            return dict(
+                info,
+                ok=False,
+                why="CPU time over %g s" % runner.CPU_SECONDS,
+                objs=None,
+                digest=None,
+            )
         if p.returncode != 0:
             return dict(
                 info,
@@ -194,7 +202,11 @@ if __name__ == "__main__":
             int(_opt(a, "--refs", 2)),
             int(_opt(a, "--workers", 1)),
         )
-    elif len(a) == 4 and a[1] == "score":
+    elif len(a) in (4, 6) and a[1] == "score":
+        if len(a) == 6:
+            if a[4] != "--cpu":
+                sys.exit(__doc__)
+            runner.CPU_SECONDS = float(a[5])
         score_local(a[2], os.path.abspath(a[3]))
     elif len(a) == 4 and a[1] == "same":
         sys.exit(same(a[2], a[3]))

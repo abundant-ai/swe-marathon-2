@@ -264,8 +264,8 @@ This section describes functions and operators for examining and manipulating [`
 <div class="nostroke_table"></div>
 
 | **Description** | Formats a string using the [fmt syntax](#fmt-syntax). |
-| **Example** | `format('Benchmark "{}" took {} seconds', 'CSV', 42)` |
-| **Result** | `Benchmark "CSV" took 42 seconds` |
+| **Example** | `format('Import "{}" took {} seconds', 'CSV', 42)` |
+| **Result** | `Import "CSV" took 42 seconds` |
 
 #### `formatReadableDecimalSize(integer)`
 
@@ -524,8 +524,8 @@ This section describes functions and operators for examining and manipulating [`
 <div class="nostroke_table"></div>
 
 | **Description** | Formats a `string` using [printf syntax](#printf-syntax). |
-| **Example** | `printf('Benchmark "%s" took %d seconds', 'CSV', 42)` |
-| **Result** | `Benchmark "CSV" took 42 seconds` |
+| **Example** | `printf('Import "%s" took %d seconds', 'CSV', 42)` |
+| **Result** | `Import "CSV" took 42 seconds` |
 
 #### `read_text(source)`
 

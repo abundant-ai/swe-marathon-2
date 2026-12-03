@@ -196,7 +196,7 @@ WHERE source = 'Oasis';
 The `WITH RECURSIVE` clause can be used to express graph traversal on arbitrary graphs. However, if the graph has cycles, the query must perform cycle detection to prevent infinite loops.
 One way to achieve this is to store the path of a traversal in a [list]({% link docs/1.5/sql/data_types/list.md %}) and, before extending the path with a new edge, check whether its endpoint has been visited before (see the example later).
 
-Take the following directed graph from the [LDBC Graphalytics benchmark](https://arxiv.org/pdf/2011.15028.pdf):
+Take the following directed graph from the [LDBC Graphalytics paper](https://arxiv.org/pdf/2011.15028.pdf):
 
 <img src="{% link images/examples/with-recursive-graph-example-light.svg %}" alt="Example graph" style="width: 700px; text-align: center" class="lightmode-img">
 <img src="{% link images/examples/with-recursive-graph-example-dark.svg %}" alt="Example graph" style="width: 700px; text-align: center" class="darkmode-img">

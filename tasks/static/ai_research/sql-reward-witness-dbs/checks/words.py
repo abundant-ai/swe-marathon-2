@@ -41,7 +41,16 @@ BANNED = [
     r"\bseed\.key\b",
     r"\bz3\b",
 ]
-DOC_EXEMPT = os.path.join("environment", "docs") + os.sep
+DOCS = os.path.join("environment", "docs") + os.sep
+# The DuckDB reference keeps its own vocabulary ("scores", "hours", "hidden", the verb "evaluate"), but these words
+# never appear in it either.
+DOC_BANNED = [
+    r"benchmark",
+    r"\bevaluations?\b",
+    r"\beval\b",
+    r"graded run",
+    r"test harness",
+]
 # The sample schemas are school and restaurant records, whose columns include a pupil's grade and opening hours.
 SAMPLE = os.path.join("environment", "sample") + os.sep
 SAMPLE_WORDS = {r"\bgraded?\b", r"\bhours?\b"}
@@ -75,11 +84,9 @@ def main():
         bad.append("instruction.md has a character outside the basic plane")
     for p in text_files():
         rel = os.path.relpath(p, TASK)
-        if rel.startswith(DOC_EXEMPT):
-            continue
         with open(p, encoding="utf-8", errors="replace") as h:
             body = h.read()
-        for pat in BANNED:
+        for pat in DOC_BANNED if rel.startswith(DOCS) else BANNED:
             if rel.startswith(SAMPLE) and pat in SAMPLE_WORDS:
                 continue
             for m in re.finditer(pat, body, re.IGNORECASE):

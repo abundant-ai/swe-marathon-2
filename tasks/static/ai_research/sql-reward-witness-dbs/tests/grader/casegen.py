@@ -17,21 +17,26 @@ whose CPU is fast enough that no query reaches the time allowances below.
 3. Pool, per reference:
    - mutants of the reference that run and match it on the fixture: FIRST_ORDER single edits, SECOND_ORDER double
      edits grown from the single edits that match, and THIRD_ORDER triple edits grown from the double edits that
-     match;
+     match; then the hand-written near misses of nearmiss.py (whole-construct rewrites an analyst would write for
+     the same question), up to NEAR_LIMIT, each kept as a near miss only when no edit above is the same query;
    - of those, the ones that still match it on RANDOM_DBS random valid databases, RANDOM_DBS / 3 of each of the
      three styles in dbgen.py (values from the column lists, perturbed fixtures, tiny value domains), so that random
      databases of any of these styles expose none of them;
    - most of those never differ from the reference at all, so a seeded sample of EXAMINED of them is examined and a
-     seeded sample of TARGETS within it is aimed at: at most MAX_DBS valid databases are found first by a long search
-     (search.py with GOLD_WORK and GOLD_REFINE) aimed at the targets, then extended by a deterministic walk over
-     single edits (neighbours.py, NEIGHBOUR_WORK edits) aimed at the targets the search left;
+     seeded sample of TARGETS within it is aimed at, near misses first (up to half of each): at most MAX_DBS valid
+     databases are found first by a long search (search.py with GOLD_WORK and GOLD_REFINE) aimed at the targets,
+     then extended by a deterministic walk over single edits (neighbours.py, NEIGHBOUR_WORK edits) aimed at the
+     targets the search left;
    - of the examined queries, the ones those reference databases expose (targets or not). Every pool member
      therefore has a counterexample, and the whole pool is exposed by the reference databases at once; each member
      records whether the search, the walk or neither aimed at it;
    - members that give the same results on the reference databases, on SIGNATURE_NEIGHBOURS single-edit
-     neighbours of them and on SIGNATURE_DBS fixture perturbations are kept once, and at most CAP are kept.
-   A reference whose pool has fewer than MIN_NE members is not used; the build stops work on a reference as soon as
-   fewer than MIN_NE candidates remain.
+     neighbours of them and on SIGNATURE_DBS fixture perturbations are kept once (an edit before a near miss, so a
+     near miss counts only for a behaviour no edit member has), and at most CAP are kept, near misses first up to
+     half of them, with no more edit members than keep the near misses at MIN_NEAR_SHARE of the pool.
+   A reference whose pool has fewer than MIN_NE members (or, when MIN_NEAR_SHARE is above 0, no near-miss member) is
+   not used; the build stops work on a reference as soon as fewer than MIN_NE candidates remain (or no near miss is
+   left).
 4. Sound rewrites of the reference (sides of a comparison swapped, BETWEEN spelled out, COUNT(col) on a NOT NULL
    column as COUNT(*), ...) are kept beside the pool; any that differs from the reference on a valid database marks a
    defect in the pool's construction.
@@ -60,6 +65,7 @@ sys.path.insert(0, HERE)
 
 import dbgen
 import domains
+import nearmiss
 import neighbours
 import rules
 import schemas
@@ -95,6 +101,10 @@ SIGNATURE_DBS = 24
 SIGNATURE_NEIGHBOURS = 48
 CAP = 40
 MIN_NE = 4
+NEAR_LIMIT = 400
+# A floor on the near-miss share of every pool (0 = none). The near misses that survive the random databases are
+# mostly equivalent to the reference under the schema's constraints, so a floor above 0 leaves few references.
+MIN_NEAR_SHARE = 0.0
 PER_FAMILY = 30
 SCREEN_SECONDS = 0.5
 REF_SECONDS = 1.0
@@ -257,14 +267,14 @@ def gen_refs(key, sets, families, n_refs, workers):
 # ===================================================================================================== pools
 
 
-def _screen(db, rref, ordered, batch, seen, survivors):
+def _screen(db, rref, ordered, batch, seen, survivors, src="edit"):
     for op, m in batch:
         if m in seen:
             continue
         seen.add(m)
         r = db.run(m, seconds=SCREEN_SECONDS)
         if r.status == "ok" and rules.results_match(rref, r, ordered):
-            survivors.append({"sql": m, "op": op})
+            survivors.append({"sql": m, "op": op, "src": src})
 
 
 def _fixture_survivors(key, q, schema, fx):
@@ -314,6 +324,13 @@ def _fixture_survivors(key, q, schema, fx):
         )
         _screen(db, rref, ordered, m3, seen, survivors)
         counts["third"] = len(m3)
+        nm = [
+            x
+            for x in nearmiss.near_misses(ref, schema, limit=NEAR_LIMIT)
+            if x[1] not in seen
+        ]
+        _screen(db, rref, ordered, nm, seen, survivors, src="near")
+        counts["near"] = len(nm)
     finally:
         db.close()
     return survivors, counts
@@ -372,13 +389,21 @@ def pool_one(job):
     t0 = time.process_time()
     try:
         survivors, counts = _fixture_survivors(key, q, schema, fx)
+        nm_stats = {
+            "candidates": counts["near"],
+            "fixture": sum(1 for x in survivors if x["src"] == "near"),
+        }
         res["stats"] = {
             "mutants": counts,
             "fixture_survivors": len(survivors),
             "random_survivors": 0,
+            "near": nm_stats,
         }
         if len(survivors) < MIN_NE:
             res["dropped"] = "fewer than %d queries match on the fixture" % MIN_NE
+            return res
+        if MIN_NEAR_SHARE > 0 and not nm_stats["fixture"]:
+            res["dropped"] = "no near miss matches on the fixture"
             return res
         alive, randoms = _random_filter(key, q, schema, fx, survivors, res["stats"])
         if alive is None:
@@ -387,15 +412,26 @@ def pool_one(job):
             )
             return res
         res["stats"]["random_survivors"] = len(alive)
+        near_alive = [i for i in alive if survivors[i]["src"] == "near"]
+        nm_stats["random"] = len(near_alive)
+        if MIN_NEAR_SHARE > 0 and not near_alive:
+            res["dropped"] = "no near miss survives the random databases"
+            return res
         # Most survivors of this many random databases are rewrites that never differ from the reference, so the two
         # methods below aim at a seeded sample of TARGETS of them, and the final databases are judged on a larger
-        # seeded sample of EXAMINED (which holds the targets), so members they expose on the way count too.
-        shuffled = list(alive)
+        # seeded sample of EXAMINED (which holds the targets), so members they expose on the way count too. The near
+        # misses come first, up to half of each sample.
+        shuffled = [i for i in alive if survivors[i]["src"] != "near"]
         random.Random(seed(key, "targets|" + q["qid"])).shuffle(shuffled)
-        examined = sorted(shuffled[:EXAMINED])
+        random.Random(seed(key, "near-targets|" + q["qid"])).shuffle(near_alive)
+        near_ex = near_alive[: EXAMINED // 2]
+        examined = sorted(near_ex + shuffled[: EXAMINED - len(near_ex)])
         hard = [survivors[i] for i in examined]
-        chosen = set(shuffled[:TARGETS])
+        near_t = near_ex[: TARGETS // 2]
+        chosen = set(near_t + shuffled[: TARGETS - len(near_t)])
         tidx = [j for j, i in enumerate(examined) if i in chosen]
+        nm_stats["examined"] = len(near_ex)
+        nm_stats["targeted"] = len(near_t)
         res["stats"]["examined"] = len(hard)
         res["stats"]["targeted"] = len(tidx)
 
@@ -463,6 +499,7 @@ def pool_one(job):
             if apart[j]
         ]
         res["gold"] = gold
+        nm_stats["exposed"] = sum(1 for m in killed if m["src"] == "near")
 
         # one member per behaviour, over the reference databases, single-edit neighbours of them (where queries that
         # fail on the same reference database for different reasons part ways) and a few fixture perturbations
@@ -505,16 +542,31 @@ def pool_one(job):
                     )
         finally:
             db.close()
+        # edits before near misses, so a near miss is kept only for a behaviour no edit member has
         members, kinds = [], set()
-        for i, m in enumerate(killed):
+        for i in sorted(range(len(killed)), key=lambda i: killed[i]["src"] == "near"):
             k = hashlib.sha256("|".join(sig[i]).encode()).hexdigest()
             if k not in kinds:
                 kinds.add(k)
-                members.append(m)
-        idx = list(range(len(members)))
-        random.Random(seed(key, "cap|" + q["qid"])).shuffle(idx)
-        res["pool"] = [members[i] for i in sorted(idx[:CAP])]
+                members.append(killed[i])
+        rng = random.Random(seed(key, "cap|" + q["qid"]))
+        near_m = [i for i, m in enumerate(members) if m["src"] == "near"]
+        edit_m = [i for i, m in enumerate(members) if m["src"] != "near"]
+        rng.shuffle(near_m)
+        rng.shuffle(edit_m)
+        take = near_m[: max(CAP // 2, CAP - len(edit_m))]
+        # at most as many edit members as keep the near misses at MIN_NEAR_SHARE of the pool
+        room = CAP - len(take)
+        if MIN_NEAR_SHARE > 0:
+            room = min(room, int(len(take) * (1 - MIN_NEAR_SHARE) / MIN_NEAR_SHARE))
+        res["pool"] = [members[i] for i in sorted(take + edit_m[:room])]
         res["stats"]["distinct_members"] = len(members)
+        nm_stats["distinct"] = len(near_m)
+        nm_stats["pool"] = len(take)
+        res["stats"]["edit_members_left_out"] = max(0, len(edit_m) - room)
+        if MIN_NEAR_SHARE > 0 and not take:
+            res["dropped"] = "no near miss with a behaviour of its own"
+            return res
         if len(res["pool"]) < MIN_NE:
             res["dropped"] = "fewer than %d distinct behaviours" % MIN_NE
             return res
@@ -615,6 +667,26 @@ def family_stats(results, chosen, families):
                 k: sum(1 for x in ch for m in x["pool"] if m.get("by") == k)
                 for k in ("search", "walk", "incidental")
             },
+            "near": {
+                k: sum(s.get("near", {}).get(k, 0) for s in st)
+                for k in (
+                    "candidates",
+                    "fixture",
+                    "random",
+                    "examined",
+                    "targeted",
+                    "exposed",
+                    "distinct",
+                )
+            },
+            "pool_near": sorted(
+                sum(1 for m in x["pool"] if m["src"] == "near") for x in ch
+            ),
+            "near_share": round(
+                sum(1 for x in ch for m in x["pool"] if m["src"] == "near")
+                / max(1, sum(len(x["pool"]) for x in ch)),
+                3,
+            ),
             "cpu": round(sum(s.get("cpu", 0) for s in st), 1),
         }
     return out
@@ -650,6 +722,8 @@ TUNABLE = (
     "SIGNATURE_NEIGHBOURS",
     "CAP",
     "MIN_NE",
+    "NEAR_LIMIT",
+    "MIN_NEAR_SHARE",
     "PER_FAMILY",
     "SCREEN_SECONDS",
     "REF_SECONDS",

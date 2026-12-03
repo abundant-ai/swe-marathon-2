@@ -1,8 +1,9 @@
 # SQL reward witness databases
 
 **Category:** AI Research (reward soundness for RL post-training). **Task name:**
-`swe-m2_ai-research_sql-reward-witness-dbs`. **Status:** v2 sources ready; the graded cases are not built yet (one
-build on a large machine, then packaging), so nothing is uploaded.
+`swe-m2_ai-research_sql-reward-witness-dbs`. **Status:** v3 sources ready (hand-written near misses as a second pool
+source, the generic baseline at two databases of six rows, docs cleaned); the graded cases are not built yet (one
+build on a large machine, then the 0.40 line on it, then packaging), so nothing is uploaded.
 
 ## The task
 
@@ -27,11 +28,11 @@ satisfy every constraint and assertion, and one survivor left alive fails the wh
 | Path | Content |
 | --- | --- |
 | `instruction.md` | The request: inputs, output format, the SQL subset, semantics, matching rule, validity, load orders, limits |
-| `environment/` | Python 3.12.15 (digest-pinned) with DuckDB 1.5.6 (PyPI wheel, SHA-256 pinned); `docs/duckdb-sql/` (DuckDB 1.5 SQL reference, duckdb-web commit `65c0d359`, MIT); `sample/` (12 schemas over 4 domains with fixtures and 120 references); `tools/check.py`; the collection step `collect/collect.py` |
+| `environment/` | Python 3.12.15 (digest-pinned) with DuckDB 1.5.6 (PyPI wheel, SHA-256 pinned); `docs/duckdb-sql/` (DuckDB 1.5 SQL reference, duckdb-web commit `65c0d359`, MIT; `peg_parser.md` left out and seven passages on five pages reworded, listed in the dev log of 2026-12-03 v3); `sample/` (12 schemas over 4 domains with fixtures and 120 references); `tools/check.py`; the collection step `collect/collect.py` |
 | `solution/` | `witness/` (the reference program: a 5 s search, plus a lookup of `answers.json`) and `solve.sh`, which installs the program with the reference databases from `build/answers.json` (bundle only) |
-| `tests/` | The separate checking image: `Dockerfile` (copies the case files and checks them), `grader/` (generators, rules, search, single-edit walk, case builder, runner, scorer), `test.sh` |
+| `tests/` | The separate checking image: `Dockerfile` (copies the case files and checks them), `grader/` (generators, rules, search, single-edit walk, hand-written near misses `nearmiss.py`, case builder, runner, scorer), `test.sh` |
 | `tests/private/` | Not committed. `seed.key` (the private key, backed up outside the repository) and the case build: `cases.json`, `schemas.json` and `gold.json` ship in the bundle's `tests/private/`, `answers.json` in its `solution/build/`; `stats.json` and `build.json` stay here |
-| `checks/` | Development checks: hand-built grader cases (`test_grader.py`), `check.py` against the grader (`shared_rules.py`, `test_rules_agree.py`), stub programs (`stubs/`), the word and size scan (`words.py`) |
+| `checks/` | Development checks: hand-built grader cases (`test_grader.py`), `check.py` against the grader (`shared_rules.py`, `test_rules_agree.py`), stub programs (`stubs/`), the generic program at 2, 5 and 12 s that the build is held to (`baselines/`), the word and size scan (`words.py`, which also scans the docs for benchmark, evaluation, eval, graded run and test harness) |
 | `scripts/` | `package.py` (the upload bundle), `local_dev.py` (small local builds and scoring without the image) |
 
 ## How the graded cases are made
@@ -63,10 +64,19 @@ two small builds, one with one worker and one with two workers started under ano
 3. **Pools:** for each reference,
    - 1,200 single edits, 800 double edits grown from the single edits that match on the fixture, and 400 triple edits
      grown from the double edits that match, each kept when it runs and matches the reference on the fixture;
+   - the hand-written near misses of `nearmiss.py`, a second source written apart from the edit catalogue: whole
+     constructs written the way an analyst answering the same question often writes them (EXISTS or IN as a join,
+     NOT EXISTS or NOT IN as LEFT JOIN ... IS NULL and back, ALL as NOT EXISTS, a LEFT JOIN filter moved between ON
+     and WHERE ... OR key IS NULL, counts over a nullable column, COUNT as a SUM of ones, AVG and SUM over
+     COALESCE, a negated or collapsed CASE, empty-input aggregates, COUNT(DISTINCT) with NULLs, EXCEPT and INTERSECT
+     as NOT IN and IN, window aggregates, LAG, LEAD and FIRST_VALUE as correlated subqueries, a two-row frame as the
+     value plus its LAG, LIMIT with its ties, ILIKE or LIKE for equality, timestamps at day resolution, half-open
+     ranges as BETWEEN, OR without its parentheses); one that the edits also produce counts as an edit;
    - of those, the ones that also match it on 120 random valid databases, 40 from each of three generator styles
      (values from the column lists, perturbed fixtures, tiny value domains with NULLs);
    - most of those never differ from the reference at all (often hundreds per reference survive), so a
-     seeded sample of 320 is examined and a seeded sample of 64 within it is aimed at: at most two valid databases
+     seeded sample of 320 is examined and a seeded sample of 64 within it is aimed at, near misses first (up to half
+     of each): at most two valid databases
      are found first by a long search (`search.py` with about 7x the work of the 5 s program and 200 refinement
      rounds) aimed at the 64, then extended by a deterministic walk over single edits of those databases
      (`neighbours.py`, up to 1,000 edits: every cell set to NULL, a listed value or a value of the same type already
@@ -75,7 +85,11 @@ two small builds, one with one worker and one with two workers started under ano
    - of the 320, the ones those two databases expose, aimed at or not. Every member has a verified counterexample
      and the whole pool is exposed by two databases at once; each member records whether the search, the walk or
      neither aimed at it;
-   - one member per behaviour (results on the reference databases and 24 fixture perturbations), capped at 40.
+   - one member per behaviour (results on the reference databases, 48 single-edit neighbours of them and 24 fixture
+     perturbations), an edit kept before a near miss of the same behaviour, so a near miss counts only for a
+     behaviour no edit member has; capped at 40, near misses first (up to 20). `MIN_NEAR_SHARE` can require near
+     misses to be a share of every pool (at most (1 - s) / s edit members per near-miss member, and none without
+     one); it is 0 in this version, see the dev log.
    A reference needs at least 4 members (work on it stops as soon as fewer than 4 candidates remain); at most 30 per
    family are kept, in seeded order.
 4. **Sound rewrites** of each reference (sides swapped, BETWEEN spelled out, COUNT(col) on a NOT NULL column as
@@ -86,7 +100,9 @@ two small builds, one with one worker and one with two workers started under ano
 `stats.json` reports, per family: candidates, fixture survivors, random survivors, examined and targeted counts,
 members exposed by the search, by the walk and incidentally, undecided examined queries (exposed by neither; dropped,
 never labelled equivalent) and their share, the drop reasons, the selected count, pool sizes and pool members by
-method, and CPU.
+method, the near misses at each stage (made, matching on the fixture, surviving the random databases, examined,
+aimed at, exposed, distinct) with the near-miss count of every selected pool and the family's near-miss share, and
+CPU.
 
 The sample comes from a separate key, covers 10 families with skewed shares (largest 25, smallest 4), and leaves out
 five of the graded families (F04, F07, F11, F16, F22). No file shows a wrong query or a family name.
@@ -253,9 +269,50 @@ hash with no key, statistics or build record inside.
     not in the upload bundle (`package.py` leaves it out). (3) The reference solution remains a lookup of databases
     found offline by the same two methods, stated in `witness.py` and `solve.sh`; the shipped 5 s search is the
     general algorithm behind it.
-- **Open before upload:** the graded build on a large machine (and its per-family yields; a family with too few
-  references is dropped by the renormalisation rule); the generic program, changed to two databases of six rows,
-  at 10 and 60 minutes, the 5 s search and the stubs on that build (the registered line: upload only if the
-  generic program reads 0.40 or lower); a weak generic program must read above 0 with at least 80% of references
-  valid; an independent hygiene review of the final bytes; then reference and no-op runs on the platform (2 each),
-  with artifact-transfer warnings read.
+- **2026-12-03, v3 sources (an independent check of v2 left seven items open).**
+  - *Words in the docs the program's author reads.* The DuckDB pages held "benchmark" and "evaluation". Left out:
+    `peg_parser.md` (an experimental parser, outside the SQL subset, linked from no other page). Reworded:
+    `functions/text.md`, the format() and printf() examples ("Benchmark ... took" to "Import ... took", results
+    changed to match); `functions/lambda.md` ("the lambda's evaluation" to "the value the lambda returns");
+    `query_syntax/filter.md` ("the first evaluation of the CASE WHEN clause" to "the CASE WHEN clause ... for the
+    first row"); `functions/window_functions.md` (the heading "Evaluation" to "How Windows Are Computed", and one
+    sentence); `query_syntax/with.md` ("LDBC Graphalytics benchmark" to "LDBC Graphalytics paper"). The DuckDB
+    vocabulary otherwise stays as written (the verb "evaluate" among it). `checks/words.py` now scans the docs for
+    benchmark, evaluation(s), eval, graded run and test harness: 0 findings.
+  - *Author line.* The same as the other tasks of this author on main; unchanged.
+  - *A second pool source: hand-written near misses* (`tests/grader/nearmiss.py`, listed under "How the graded cases
+    are made"), screened like the edits, deduplicated against them (a rewrite the edits also produce counts as an
+    edit, and a near miss is kept only for a behaviour no edit member has), first in the examined and aimed-at
+    samples and in the cap, and reported per family in `stats.json`. Development-key measurements:
+    - every family has references with a near miss that matches on the fixture (12 template draws a family: 5 to 12
+      of 12 once the outer-join, quantifier, CASE, aggregate and window rewrites were added);
+    - on 60 candidates (6 a family) at full filter settings, 37 near misses survived the 120 random databases and 1
+      (a window aggregate written as a correlated subquery) was exposed by a search aimed at it alone (work 3,000,
+      then the walk). The other 36 are equivalent to the reference under the schema (ILIKE for an equality on an
+      enumerated column, DISTINCT over a primary-key projection, NOT IN over a NOT NULL foreign key, COUNT as a SUM
+      of ones in groups that are never empty, a frame rewritten over NOT NULL columns) or differ only on data the
+      constraints forbid. The near misses that differ on plain data (duplicate matches, NULLs in a subquery column,
+      empty input, case variants, ties at a LIMIT) are caught by the random databases, which make all of these;
+    - with a 25% floor on the near-miss share of every pool, a 30-candidate build kept 1 reference (F20), against
+      the 12% yield the build needs (30 of 250 a family).
+    So the floor (`MIN_NEAR_SHARE`) is 0 in this version and the near misses are an addition, not a requirement.
+    They do not move the generic program's score: like the larger filter in v2, a candidate source helps only with
+    members the random databases from these generators cannot expose but the certifying search can, and hand-written
+    rewrites of the reference are no exception. The 0.40 line below is the deciding measurement.
+  - *The generic program at two databases of six rows* (`checks/baselines/`): the generic baseline ported to the
+    brief's limits (generic edits only; constraint-repaired random databases seeded with the query's constants,
+    bounds, NULLs, duplicates and empty tables; greedy choice of at most two; fixed work counts with emergency stops),
+    at 2, 5 and 12 s. `scripts/local_dev.py score --cpu` scores the 12 s one. `scripts/measure.py CASES WORK` scores
+    the reference, the three stubs, the 5 s search alone and the generic program at the three budgets and reads the
+    lines: reference 1.0, stubs 0, the generic program at 2 s and at 5 s at most 0.40, and the weakest generic
+    program above 0 with at least 80% of references valid.
+- **Open before upload:**
+  1. The graded build with the real key on a large machine, never a laptop (about 17 CPU-hours: `PY
+     tests/grader/casegen.py tests/private/seed.key tests/private`), and its per-family yields (a family with too
+     few references is dropped by the renormalisation rule).
+  2. `PY scripts/measure.py tests/private WORK` on that build. Upload only if the generic program at 2 s and at 5 s
+     reads 0.40 or lower and every other line holds; above 0.40, the build is not uploaded and the difficulty lever
+     changes (more members per pool to pack into the two databases, not more candidate sources).
+  3. An independent hygiene review of the final bytes; `package.py`; then reference and no-op runs on the platform
+     (2 each), with artifact-transfer warnings read, and the platform's verdict on that version before any model
+     run.

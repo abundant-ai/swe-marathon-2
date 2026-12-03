@@ -138,7 +138,7 @@ FROM stacked_data;
 |:---|:---|:---|:---|:---|
 | 1474561 | 25804801 | 50749441 | 76431361 | 87500001 |
 
-This will produce `NULL` values whenever the first evaluation of the `CASE WHEN` clause returns a `NULL`:
+This will produce `NULL` values whenever the `CASE WHEN` clause returns a `NULL` for the first row:
 
 <!-- test:run-only `first` picks an arbitrary row from a parallel scan -->
 

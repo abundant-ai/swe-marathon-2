@@ -6,7 +6,7 @@ tested: true
 
 DuckDB lambda functions (a.k.a. 'lambdas' or 'lambda expressions') are expressions that define an inline anonymous function.
 Lambdas are passed as argument to certain [list functions]({% link docs/1.5/sql/functions/list.md %}), which evaluate the passed lambda expression against its elements.
-The value resulting from the lambda's evaluation is then processed further by the list function to create its return value.
+The value the lambda returns is then processed further by the list function to create its return value.
 
 Lambdas may also be used in the [`COLUMNS` clause]({% link docs/1.5/sql/expressions/star.md %}#columns-lambda-function).
 In that context, the lambda function acts as a filter: if it evaluates to `true`, the column is retained, and discarded otherwise.

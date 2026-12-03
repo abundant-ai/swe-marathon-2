@@ -240,7 +240,7 @@ All [general-purpose window functions](#general-purpose-window-functions) that a
 
 In contrast, all [aggregate window functions](#aggregate-window-functions) (except for `list` and its aliases, which retain `NULL` values unless a `FILTER` condition excludes those rows, e.g., `list(x) FILTER (WHERE x IS NOT NULL)`) ignore nulls and do not accept `RESPECT NULLS`. For example, `sum(column) OVER (ORDER BY time) AS cumulativeColumn` computes a cumulative sum where rows with a `NULL` value of `column` have the same value of `cumulativeColumn` as the row that precedes them.
 
-## Evaluation
+## How Windows Are Computed
 
 Windowing works by breaking a relation up into independent *partitions*,
 *ordering* those partitions,
@@ -304,7 +304,7 @@ After partitioning by plant and ordering by date, it will have this layout:
 | Worcester | 2019-01-13 | 107170 |
 
 In what follows,
-we shall use this table (or small sections of it) to illustrate various pieces of window function evaluation.
+we shall use this table (or small sections of it) to illustrate how the various pieces of a window function are computed.
 
 The simplest window function is `row_number()`.
 This function just computes the 1-based row number within the partition using the query:
