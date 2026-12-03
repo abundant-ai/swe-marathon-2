@@ -20,8 +20,14 @@ Recorded 2026-12-03:
 - The task should be an important or open research problem and should have a
   golden oracle.
 
-Deliberate exception pending confirmation: `resources/requirement.md` asks for
-at least five days of agent execution. This task is set at 12 hours.
+Confirmed exception: `resources/requirement.md` asks for at least five days of
+agent execution. This task runs for 6 to 12 hours; the brief says 12. Debugging
+runs use a 1-hour limit, set in the run configuration and not in the brief, so
+a debugging score says nothing about task difficulty.
+
+Also confirmed: task boundaries stay hidden, and the state allowance starts at
+the recommendation (about four times the network's size plus roughly 200
+stored examples) until the first experiment sets it.
 
 ## Why this problem
 
@@ -202,15 +208,29 @@ so nothing has been attacked. Planned boundaries:
 | Reading private streams or references, writing the reward file | Integrity lost | Separate verifier container | None | Fresh container with declared artifacts only | 🟡 UNASSESSED |
 | Detecting held-out evaluation batches | Behaviour differs under test | Harness runs the forward pass | None | Learner code is not called at evaluation | 🟡 UNASSESSED |
 
+### Keeping task boundaries hidden
+
+A learner may infer a task change from the data it observes, for example from
+a jump in its loss. That is the intended work. What must not happen is the
+boundary reaching the learner through anything other than the examples.
+
+| Leak | Mitigation planned |
+| --- | --- |
+| Fixed task length lets the learner count batches | Task lengths vary inside a stream and differ between development and private streams. |
+| `StreamSpec` reveals task count, task length, or stream kind | The spec carries only the fields listed in the brief. An author-side check fails if a field is added. |
+| Pauses, saves, or evaluations line up with task changes | Pause and read points are drawn independently of task changes; some fall mid-task. |
+| Learner code runs during evaluation and sees held-out batches | The harness runs the forward pass on its own copy of the network; learner code is not called. |
+| Batch composition marks a change, such as a short final batch per task | Batches are cut from the concatenated stream, so every batch is full and one batch can span two tasks. |
+| Process restarts, timing gaps, or file names differ at a change | The driver's schedule is fixed before the run and does not depend on task position. |
+| Development streams share seeds or orderings with private ones | Private streams use other datasets and seeds; a learner cannot replay a memorised schedule. |
+
+All rows are 🟡 UNASSESSED until the harness exists and each leak is attempted
+against it.
+
 ## Open questions for the author
 
-1. Is 12 hours a confirmed exception to the five-day workload target?
-2. Should task boundaries stay hidden? It is harder and more realistic; several
-   published methods need them.
-3. How large should the state allowance be? Proposal: about four times the
-   network's size plus roughly 200 stored examples, set by the first experiment.
-4. Single step, or a second step that adds a new stream kind after the first
-   submission?
+1. Single step or a second step. See the explanation sent on 2026-12-03; no
+   decision yet.
 
 ## Next step when implementation is requested
 
@@ -238,3 +258,10 @@ constants are proposals.
 
 Plan: wait for the author's answers to the open questions, then run the
 experiment above if asked.
+
+### 2026-12-03 (second entry)
+
+Recorded the author's answers: 12 hours is the accepted exception, with a
+1-hour limit for debugging runs; boundaries stay hidden; the recommended state
+allowance stands for now. Added the planned mitigations for boundary leaks.
+Nothing was implemented or run.
