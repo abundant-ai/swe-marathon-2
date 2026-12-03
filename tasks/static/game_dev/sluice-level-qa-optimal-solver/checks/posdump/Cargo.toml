@@ -1,0 +1,10 @@
+[package]
+name = "posdump"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+sluice-sim = { path = "../../environment/app/sim" }
+
+[workspace]

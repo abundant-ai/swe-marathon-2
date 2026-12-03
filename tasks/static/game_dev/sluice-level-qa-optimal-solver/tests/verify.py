@@ -1,8 +1,8 @@
 """Rates /app/audit.wasm on the release set.
 
-Each level runs once, in its own host process, under the release limits (fuel, 1 GiB of linear
-memory), as an unprivileged user. The report is the last complete output line. Every plan in it
-is replayed with the Sluice simulator. Per-unit values (the instruction states them):
+Each level runs once, in its own host process, under the release limits (fuel, linear memory,
+wall time), as an unprivileged user. The report is the last complete output line. Every plan in
+it is replayed with the Sluice simulator. Per-unit values (the instruction states them):
 
 - solvable level, par p: a valid plan of length p is worth 1; a valid plan of length L > p is
   worth 0.25 * p / L; the verdict `unsolvable` is worth -1; anything else 0;
@@ -14,6 +14,14 @@ is replayed with the Sluice simulator. Per-unit values (the instruction states t
 
 Family value = max(0, mean over the family's fixed list of units); reward = sum of
 weight * family value over the weights' total.
+
+A run that ends in any way the plugin can cause (out of fuel or memory, a trap, the wall-time
+limit) is rated on its last complete line like any other; a host process killed by a signal, or
+one that does not end after the wall-time limit, and a module that does not load leave that
+level's units at 0. A fault of the checking machine itself (the host reporting its own error, the replay
+program failing) publishes no reward, and so does a valid plan shorter than the certified par or
+a valid witness for a feature certified as needed: those contradict the answers, so every such
+case is listed in metrics.json with its plan for the answers to be re-examined.
 """
 
 import concurrent.futures as cf
@@ -25,6 +33,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 PRIVATE = "/tests/private"
 MODULE = "/app/audit.wasm"
@@ -34,12 +43,30 @@ LOGS = "/logs/verifier"
 RUN_USER = "sluicerun"
 RUN_GROUP = "sluicerun"
 MODULE_LIMIT = 32 << 20
-WALL_LIMIT_S = 600
-PLAN_RE = re.compile(r"^[udlr]*$")
+MEMORY_MIB = 256
+# Wall time of one level's run, enforced by the host itself (the output so far is kept). Fuel
+# bounds every run long before this (bulk memory instructions and random_get are charged per
+# byte); it is a safety net. The process is killed only if the host itself has not ended
+# BACKSTOP_S later.
+WALL_LIMIT_S = 120
+BACKSTOP_S = 60
+# No level starts after this many seconds, so the rating always finishes inside its own limit;
+# a level not started counts as a run that produced nothing.
+DEADLINE_S = 2700
+REPLAY_LIMIT_S = 300
+MAX_PLAN_MOVES = 100_000
+PLAN_RE = re.compile(r"[udlr]*")
 
 
 class EvaluationError(Exception):
     pass
+
+
+def plan_or_none(p):
+    """A plan string, or None when it is not a plan (other characters, or too long)."""
+    if isinstance(p, str) and len(p) <= MAX_PLAN_MOVES and PLAN_RE.fullmatch(p):
+        return p
+    return None
 
 
 def last_complete_line(data):
@@ -67,9 +94,7 @@ def parse_report(line, labels):
     v = obj.get("verdict")
     if v in ("solvable", "unsolvable", "unknown"):
         out["verdict"] = v
-    p = obj.get("plan")
-    if isinstance(p, str) and PLAN_RE.match(p):
-        out["plan"] = p
+    out["plan"] = plan_or_none(obj.get("plan"))
     feats = obj.get("features")
     if isinstance(feats, dict):
         for label in labels:
@@ -79,88 +104,106 @@ def parse_report(line, labels):
             a = f.get("answer")
             if a not in ("needed", "skippable", "unknown"):
                 continue
-            w = f.get("plan")
-            out["features"][label] = {
-                "answer": a,
-                "plan": w if isinstance(w, str) and PLAN_RE.match(w) else None,
-            }
+            out["features"][label] = {"answer": a, "plan": plan_or_none(f.get("plan"))}
     return out, None
 
 
-def run_level(level, module, work):
+def run_level(level, module, work, fuel=None):
     """One host process for one level; returns the run facts and the raw output bytes."""
     lane = tempfile.mkdtemp(prefix=level["id"] + "-", dir=work)
-    os.chmod(lane, 0o777)
-    out, st = os.path.join(lane, "out"), os.path.join(lane, "stats")
-    with open(os.path.join(PRIVATE, level["file"]), "rb") as f:
-        text = f.read()
     try:
-        proc = subprocess.run(
-            [
-                HOST,
-                "--fuel",
-                str(level["fuel"]),
-                "--memory-mib",
-                "1024",
-                "--out",
-                out,
-                "--stats",
-                st,
-                module,
-            ],
-            input=text,
-            capture_output=True,
-            timeout=WALL_LIMIT_S,
-            check=False,
-            user=RUN_USER,
-            group=RUN_GROUP,
-            cwd=lane,
-            env={"PATH": "/usr/bin:/bin"},
-        )
-    except subprocess.TimeoutExpired:
-        return {"status": "wall-limit"}, b""
-    if proc.returncode != 0:
-        raise EvaluationError(
-            f"the plugin host failed on {level['id']}: {proc.stderr[-400:]!r}"
-        )
-    try:
-        with open(st) as f:
-            stats = json.load(f)
-        with open(out, "rb") as f:
-            data = f.read()
-    except (OSError, ValueError) as e:
-        raise EvaluationError(
-            f"the plugin host left no record for {level['id']}: {e}"
-        ) from e
-    if stats.get("status") == "host-error":
-        raise EvaluationError(
-            f"the plugin host failed on {level['id']}: {stats.get('message')}"
-        )
-    shutil.rmtree(lane, ignore_errors=True)
-    return stats, data
+        os.chmod(lane, 0o777)
+        out, st = os.path.join(lane, "out"), os.path.join(lane, "stats")
+        with open(os.path.join(PRIVATE, level["file"]), "rb") as f:
+            text = f.read()
+        try:
+            proc = subprocess.run(
+                [
+                    HOST,
+                    "--fuel",
+                    str(fuel or level["fuel"]),
+                    "--memory-mib",
+                    str(MEMORY_MIB),
+                    "--wall-seconds",
+                    str(WALL_LIMIT_S),
+                    "--out",
+                    out,
+                    "--stats",
+                    st,
+                    module,
+                ],
+                input=text,
+                capture_output=True,
+                timeout=WALL_LIMIT_S + BACKSTOP_S,
+                check=False,
+                user=RUN_USER,
+                group=RUN_GROUP,
+                extra_groups=[],
+                cwd=lane,
+                env={"PATH": "/usr/bin:/bin"},
+            )
+        except subprocess.TimeoutExpired:
+            return {"status": "host-unresponsive"}, b""
+        if proc.returncode < 0:
+            # killed by a signal: a module can bring this about (a compile that exhausts memory)
+            return {"status": "host-killed", "signal": -proc.returncode}, b""
+        try:
+            with open(st) as f:
+                stats = json.load(f)
+        except (OSError, ValueError) as e:
+            raise EvaluationError(
+                f"the plugin host left no record for {level['id']} "
+                f"(exit {proc.returncode}): {e}; {proc.stderr[-400:]!r}"
+            ) from e
+        if proc.returncode != 0 or stats.get("status") == "host-error":
+            raise EvaluationError(
+                f"the plugin host failed on {level['id']} (exit {proc.returncode}): "
+                f"{stats.get('message')}"
+            )
+        try:
+            with open(out, "rb") as f:
+                data = f.read()
+        except FileNotFoundError:
+            data = b""
+        return stats, data
+    finally:
+        shutil.rmtree(lane, ignore_errors=True)
 
 
 def replay(level, plans, work):
     """Replays plans with the simulator; one result per plan."""
     if not plans:
         return []
+    for p in plans:
+        if plan_or_none(p) is None:
+            raise EvaluationError(
+                f"an unchecked plan reached the replay on {level['id']}"
+            )
     d = tempfile.mkdtemp(prefix="replay-", dir=work)
-    os.chmod(d, 0o755)
-    pf = os.path.join(d, "plans")
-    with open(pf, "w") as f:
-        f.write("\n".join(plans) + "\n")
-    os.chmod(pf, 0o644)
-    proc = subprocess.run(
-        [REPLAY, os.path.join(PRIVATE, level["file"]), "--plans", pf],
-        capture_output=True,
-        text=True,
-        timeout=600,
-        check=False,
-    )
-    shutil.rmtree(d, ignore_errors=True)
+    try:
+        os.chmod(d, 0o755)
+        pf = os.path.join(d, "plans")
+        with open(pf, "w") as f:
+            f.write("".join(p + "\n" for p in plans))
+        os.chmod(pf, 0o644)
+        try:
+            proc = subprocess.run(
+                [REPLAY, os.path.join(PRIVATE, level["file"]), "--plans", pf],
+                capture_output=True,
+                text=True,
+                timeout=REPLAY_LIMIT_S,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as e:
+            raise EvaluationError(f"the replay timed out on {level['id']}") from e
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
     if proc.returncode != 0:
         raise EvaluationError(f"replay failed on {level['id']}: {proc.stderr[-400:]}")
-    rows = [json.loads(x) for x in proc.stdout.splitlines()]
+    try:
+        rows = [json.loads(x) for x in proc.stdout.splitlines()]
+    except ValueError as e:
+        raise EvaluationError(f"the replay output is not JSON on {level['id']}") from e
     if len(rows) != len(plans):
         raise EvaluationError(
             f"replay returned {len(rows)} rows for {len(plans)} plans on {level['id']}"
@@ -169,8 +212,10 @@ def replay(level, plans, work):
 
 
 def rate_level(level, report, results):
-    """The level's own value and the value of each of its teaching checks."""
+    """The level's own value, the value of each of its teaching checks, and any contradiction
+    of the certified answers."""
     detail = {"id": level["id"], "verdict": report["verdict"]}
+    contradictions = []
     if level["verdict"] == "solvable":
         plan_res = results.get("main")
         if report["verdict"] == "unsolvable":
@@ -186,13 +231,31 @@ def rate_level(level, report, results):
                 value = 0.25 * level["par"] / length
                 detail["kind"] = "longer"
             else:
-                raise EvaluationError(f"a valid plan shorter than par on {level['id']}")
+                value = 0.0
+                detail["kind"] = "shorter-than-par"
+                contradictions.append(
+                    {
+                        "level": level["id"],
+                        "kind": "plan shorter than par",
+                        "par": level["par"],
+                        "plan": report["plan"],
+                    }
+                )
         else:
             value = 0.0
             detail["kind"] = "no-valid-plan"
     else:
         value = 1.0 if report["verdict"] == "unsolvable" else 0.0
         detail["kind"] = "right-unsolvable" if value else "missed-unsolvable"
+        plan_res = results.get("main")
+        if plan_res is not None and plan_res["won"]:
+            contradictions.append(
+                {
+                    "level": level["id"],
+                    "kind": "valid plan on a level certified unsolvable",
+                    "plan": report["plan"],
+                }
+            )
     checks = {}
     for label, truth in level["features"].items():
         ans = report["features"].get(label)
@@ -204,20 +267,40 @@ def rate_level(level, report, results):
             r = results.get("w:" + label)
             good = r is not None and r["won"] and label not in r["touched"]
             if good and truth == "needed":
-                raise EvaluationError(
-                    f"a valid witness for a needed feature on {level['id']}: {label}"
+                contradictions.append(
+                    {
+                        "level": level["id"],
+                        "kind": "valid witness for a feature certified as needed",
+                        "feature": label,
+                        "plan": ans["plan"],
+                    }
                 )
+                good = False
             checks[label] = 1.0 if good else 0.0
     detail["value"] = value
     detail["checks"] = checks
-    return value, checks, detail
+    return value, checks, detail, contradictions
 
 
-def evaluate(spec, module, work, lanes):
+def evaluate(spec, module, work, lanes, started):
     levels = spec["levels"]
+    # One run with a single unit of fuel compiles and starts the module alone first: a module
+    # whose compilation cannot finish inside the limits gets nothing on every level, without
+    # being compiled in several lanes at once.
+    first, _ = run_level(levels[0], module, work, fuel=1)
+    unrunnable = first.get("status") in (
+        "host-killed",
+        "wall-limit",
+        "host-unresponsive",
+    )
 
     def one(level):
-        stats, data = run_level(level, module, work)
+        if unrunnable:
+            stats, data = {"status": "module-unrunnable"}, b""
+        elif time.monotonic() - started > DEADLINE_S:
+            stats, data = {"status": "not-run"}, b""
+        else:
+            stats, data = run_level(level, module, work)
         report, problem = parse_report(
             last_complete_line(data), list(level["features"])
         )
@@ -230,12 +313,14 @@ def evaluate(spec, module, work, lanes):
                 plans.append(f["plan"])
                 keys.append("w:" + label)
         results = dict(zip(keys, replay(level, plans, work)))
-        value, checks, detail = rate_level(level, report, results)
+        value, checks, detail, contra = rate_level(level, report, results)
         detail["status"] = stats.get("status")
         detail["fuel_used"] = stats.get("fuel_used")
+        if "signal" in stats:
+            detail["signal"] = stats["signal"]
         if problem:
             detail["report_problem"] = problem
-        return level, value, checks, detail
+        return level, value, checks, detail, contra
 
     with cf.ThreadPoolExecutor(max_workers=lanes) as pool:
         rows = list(pool.map(one, levels))
@@ -243,7 +328,7 @@ def evaluate(spec, module, work, lanes):
 
 
 def aggregate(spec, rows):
-    by_level = {lv["id"]: (value, checks, detail) for lv, value, checks, detail in rows}
+    by_level = {lv["id"]: (value, checks) for lv, value, checks, _, _ in rows}
     units = {f: [] for f in spec["weights"]}
     for lv in spec["levels"]:
         if lv["family"] in ("T1", "T2", "T3", "T4"):
@@ -261,10 +346,10 @@ def aggregate(spec, rows):
     family = {f: max(0.0, sum(v) / len(v)) for f, v in units.items()}
     total_w = sum(spec["weights"].values())
     reward = sum(spec["weights"][f] * family[f] for f in family) / total_w
-    return reward, family, by_level
+    return reward, family
 
 
-def metrics_for(spec, rows, family, reward, note=None):
+def metrics_for(spec, rows, family, reward, elapsed):
     kinds = {}
     exact = {f: [0, 0] for f in ("T1", "T2", "T3", "T4", "V")}
     fuel_bins = {
@@ -275,8 +360,9 @@ def metrics_for(spec, rows, family, reward, note=None):
         "out-of-fuel": 0,
         "other": 0,
     }
+    statuses = {}
     details = []
-    for lv, value, checks, detail in rows:
+    for lv, _value, _checks, detail, _contra in rows:
         fam = lv["family"]
         kinds.setdefault(fam, {}).setdefault(detail["kind"], 0)
         kinds[fam][detail["kind"]] += 1
@@ -284,6 +370,7 @@ def metrics_for(spec, rows, family, reward, note=None):
             exact[fam][1] += 1
             exact[fam][0] += detail["kind"] == "exact"
         st, used = detail.get("status"), detail.get("fuel_used") or 0
+        statuses[st] = statuses.get(st, 0) + 1
         if st == "out-of-fuel":
             fuel_bins["out-of-fuel"] += 1
         elif st == "exited":
@@ -301,7 +388,7 @@ def metrics_for(spec, rows, family, reward, note=None):
         else:
             fuel_bins["other"] += 1
         details.append(detail)
-    m = {
+    return {
         "reward": round(reward, 6),
         "family_values": {f: round(v, 6) for f, v in family.items()},
         "weights": spec["weights"],
@@ -310,12 +397,11 @@ def metrics_for(spec, rows, family, reward, note=None):
         "exact_par_share": {
             f: (round(a / b, 4) if b else None) for f, (a, b) in exact.items()
         },
+        "run_status": statuses,
         "fuel": fuel_bins,
-        "levels": details[:400],
+        "seconds": round(elapsed, 1),
+        "levels": details,
     }
-    if note:
-        m["note"] = note
-    return m
 
 
 def write(reward, metrics):
@@ -328,6 +414,7 @@ def write(reward, metrics):
 
 
 def main():
+    started = time.monotonic()
     with open(os.path.join(PRIVATE, "gold.json")) as f:
         spec = json.load(f)
     try:
@@ -340,7 +427,7 @@ def main():
             0.0,
             {
                 "reward": 0.0,
-                "note": "/app/audit.wasm is not a regular file of at most 32 MiB",
+                "note": "/app/audit.wasm is not a non-empty regular file of at most 32 MiB",
             },
         )
         return 0
@@ -349,15 +436,31 @@ def main():
     module = os.path.join(work, "audit.wasm")
     shutil.copyfile(MODULE, module)
     os.chmod(module, 0o444)
-    lanes = max(1, min(8, (os.cpu_count() or 2) - 1))
+    lanes = max(1, min(7, (os.cpu_count() or 2) - 1))
     try:
-        rows = evaluate(spec, module, work, lanes)
-        reward, family, _ = aggregate(spec, rows)
+        rows = evaluate(spec, module, work, lanes, started)
+        contradictions = [c for row in rows for c in row[4]]
+        if contradictions:
+            write(
+                None,
+                {
+                    "evaluation_error": "the plugin's plans contradict certified answers",
+                    "contradictions": contradictions,
+                },
+            )
+            print(
+                f"evaluation error: {len(contradictions)} contradictions of the answers",
+                file=sys.stderr,
+            )
+            return 1
+        reward, family = aggregate(spec, rows)
     except EvaluationError as e:
         write(None, {"evaluation_error": str(e)})
         print(f"evaluation error: {e}", file=sys.stderr)
         return 1
-    write(reward, metrics_for(spec, rows, family, reward))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    write(reward, metrics_for(spec, rows, family, reward, time.monotonic() - started))
     print(f"reward {reward:.6f}")
     return 0
 

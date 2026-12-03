@@ -4,17 +4,20 @@
  * Runs one WebAssembly command module (WASI preview 1) on one level under the editor's
  * release limits, as /app/docs/FORMATS.md describes:
  *
- *   sluice-host [--fuel N] [--memory-mib M] [--out FILE] [--stats FILE] MODULE.wasm < LEVEL
+ *   sluice-host [--fuel N] [--memory-mib M] [--wall-seconds S] [--out FILE] [--stats FILE]
+ *               MODULE.wasm < LEVEL
  *
  * The level is the module's standard input. Its standard output goes to FILE (or to this
  * program's standard output). One JSON line of run facts goes to the --stats file (or to
  * standard error): how the run ended, the fuel used, the size of linear memory at the end,
- * and the number of output bytes.
+ * and the number of output bytes. A run still going after the wall-time limit is ended there,
+ * and its output up to that moment is kept like any other run's.
  *
  * The module sees no files, no environment, the single argument "audit", clocks that count
- * fuel used (1 ns per unit), and a fixed stream from random_get. Every wasi_snapshot_preview1
- * function is provided; the ones that would need files, sockets or signals return an error
- * code. Imports from any other module make instantiation fail.
+ * fuel used (1 ns per unit), and a fixed stream from random_get, which costs one unit of fuel
+ * per byte it writes. Every wasi_snapshot_preview1 function is provided; the ones that would
+ * need files, sockets or signals return an error code. Imports from any other module make
+ * instantiation fail.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -25,11 +28,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include <unistd.h>
 #include <wasm.h>
 #include <wasmtime.h>
 
-#define RELEASE_FUEL 10000000000ULL
-#define RELEASE_MEMORY_MIB 1024ULL
+#define RELEASE_FUEL 4000000000ULL
+#define RELEASE_MEMORY_MIB 256ULL
+#define RELEASE_WALL_SECONDS 120ULL
 #define MODULE_LIMIT (32u << 20)
 #define LEVEL_LIMIT (1u << 20)
 #define STDOUT_LIMIT (4u << 20)
@@ -56,6 +62,7 @@ typedef struct {
   buf_t out, err;
   uint64_t stream;
   bool exited;
+  bool fuel_trap;
   int exit_code;
   /* results */
   const char *status;
@@ -65,6 +72,11 @@ typedef struct {
 } run_t;
 
 static run_t RUN;
+
+/* The output buffers are shared with the thread that watches the wall-time limit. */
+static pthread_mutex_t OUT_LOCK = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t DONE_LOCK = PTHREAD_MUTEX_INITIALIZER;
+static bool DONE;
 
 static bool buf_append(buf_t *b, const uint8_t *p, size_t n) {
   size_t room = b->limit - b->len;
@@ -223,14 +235,17 @@ HOSTFN(h_fd_write) {
   for (uint32_t k = 0; k < n; k++) {
     uint32_t p = get_u32(m.base + iovs + 8 * k), len = get_u32(m.base + iovs + 8 * k + 4);
     if (!in_bounds(&m, p, len)) RET(E_FAULT);
+    pthread_mutex_lock(&OUT_LOCK);
     if (fd == 1) {
       if (!buf_append(&RUN.out, m.base + p, len)) {
         RUN.status = "output-limit";
+        pthread_mutex_unlock(&OUT_LOCK);
         return wasmtime_trap_new("standard output limit reached", 29);
       }
     } else {
       buf_append(&RUN.err, m.base + p, len);
     }
+    pthread_mutex_unlock(&OUT_LOCK);
     total += len;
   }
   put_u32(m.base + out, total);
@@ -303,10 +318,34 @@ static uint8_t stream_byte(void) {
   return (uint8_t)((x * 0x2545F4914F6CDD1DULL) >> 56);
 }
 
+/* Work done in the host on the module's behalf is paid for in fuel, like the module's own
+ * instructions; a charge larger than the fuel left ends the run as out of fuel. */
+static wasm_trap_t *charge(wasmtime_caller_t *caller, uint64_t units) {
+  wasmtime_context_t *cx = wasmtime_caller_context(caller);
+  uint64_t left = 0;
+  wasmtime_error_t *e = wasmtime_context_get_fuel(cx, &left);
+  if (e) {
+    wasmtime_error_delete(e);
+    RUN.fuel_trap = true;
+    return wasmtime_trap_new("fuel cannot be read", 19);
+  }
+  if (units > left) {
+    e = wasmtime_context_set_fuel(cx, 0);
+    if (e) wasmtime_error_delete(e);
+    RUN.fuel_trap = true;
+    return wasmtime_trap_new("all fuel used", 13);
+  }
+  e = wasmtime_context_set_fuel(cx, left - units);
+  if (e) wasmtime_error_delete(e);
+  return NULL;
+}
+
 HOSTFN(h_random_get) {
   (void)env; (void)nargs; (void)nresults;
   mem_t m;
   if (!guest_memory(caller, &m) || !in_bounds(&m, ARG_I32(0), ARG_I32(1))) RET(E_FAULT);
+  wasm_trap_t *t = charge(caller, ARG_I32(1));
+  if (t) return t;
   for (uint32_t k = 0; k < ARG_I32(1); k++) m.base[ARG_I32(0) + k] = stream_byte();
   RET(E_SUCCESS);
 }
@@ -473,6 +512,10 @@ static void *run_module(void *unused) {
     snprintf(RUN.message, sizeof RUN.message, "standard output reached %u bytes", STDOUT_LIMIT);
   } else if (RUN.exited) {
     RUN.status = "exited";
+  } else if (RUN.fuel_trap) {
+    RUN.status = "out-of-fuel";
+    if (trap) wasm_trap_delete(trap);
+    if (e) wasmtime_error_delete(e);
   } else if (!e && !trap) {
     RUN.status = "exited";
     RUN.exit_code = 0;
@@ -501,6 +544,29 @@ static void *run_module(void *unused) {
   return NULL;
 }
 
+static void *run_thread(void *unused) {
+  run_module(unused);
+  pthread_mutex_lock(&DONE_LOCK);
+  DONE = true;
+  pthread_mutex_unlock(&DONE_LOCK);
+  return NULL;
+}
+
+/* Waits for the run thread until the wall-time limit; true if it finished in time. */
+static bool wait_for_run(uint64_t wall_seconds) {
+  struct timespec start, now, tick = {0, 10 * 1000 * 1000};
+  clock_gettime(CLOCK_MONOTONIC, &start);
+  for (;;) {
+    pthread_mutex_lock(&DONE_LOCK);
+    bool done = DONE;
+    pthread_mutex_unlock(&DONE_LOCK);
+    if (done) return true;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    if ((uint64_t)(now.tv_sec - start.tv_sec) >= wall_seconds) return false;
+    nanosleep(&tick, NULL);
+  }
+}
+
 static void json_string(FILE *f, const char *s) {
   fputc('"', f);
   for (; *s; s++) {
@@ -513,12 +579,42 @@ static void json_string(FILE *f, const char *s) {
 }
 
 static int usage(void) {
-  fprintf(stderr, "usage: sluice-host [--fuel N] [--memory-mib M] [--out FILE] [--stats FILE] MODULE.wasm < LEVEL\n");
+  fprintf(stderr, "usage: sluice-host [--fuel N] [--memory-mib M] [--wall-seconds S] [--out FILE] [--stats FILE] "
+                  "MODULE.wasm < LEVEL\n");
   return 2;
+}
+
+/* Writes the output and the run facts; returns the program's exit code. */
+static int finish(const char *out_path, const char *stats_path, const char *status, const char *message,
+                  uint64_t used, uint64_t memory_end) {
+  FILE *out = out_path ? fopen(out_path, "wb") : stdout;
+  if (!out) {
+    fprintf(stderr, "sluice-host: cannot write %s\n", out_path);
+    return 2;
+  }
+  if (RUN.out.len) fwrite(RUN.out.data, 1, RUN.out.len, out);
+  if (out != stdout) fclose(out);
+  else fflush(stdout);
+
+  FILE *st = stats_path ? fopen(stats_path, "w") : stderr;
+  if (!st) {
+    fprintf(stderr, "sluice-host: cannot write %s\n", stats_path);
+    return 2;
+  }
+  fprintf(st, "{\"status\":");
+  json_string(st, status);
+  fprintf(st, ",\"exit_code\":%d,\"fuel_limit\":%" PRIu64 ",\"fuel_used\":%" PRIu64 ",\"memory_bytes\":%" PRIu64
+              ",\"output_bytes\":%zu,\"stderr_bytes\":%zu,\"message\":",
+          RUN.exit_code, RUN.fuel, used, memory_end, RUN.out.len, RUN.err.len);
+  json_string(st, message);
+  fprintf(st, "}\n");
+  if (st != stderr) fclose(st);
+  return strcmp(status, "host-error") == 0 ? 2 : 0;
 }
 
 int main(int argc, char **argv) {
   const char *module_path = NULL, *out_path = NULL, *stats_path = NULL;
+  uint64_t wall_seconds = RELEASE_WALL_SECONDS;
   RUN.fuel = RELEASE_FUEL;
   RUN.memory_bytes = RELEASE_MEMORY_MIB << 20;
   for (int k = 1; k < argc; k++) {
@@ -531,6 +627,10 @@ int main(int argc, char **argv) {
       unsigned long long mib = strtoull(argv[++k], &end, 10);
       if (*end || mib == 0 || mib > 4096) return usage();
       RUN.memory_bytes = (uint64_t)mib << 20;
+    } else if (!strcmp(argv[k], "--wall-seconds") && k + 1 < argc) {
+      char *end;
+      wall_seconds = strtoull(argv[++k], &end, 10);
+      if (*end || wall_seconds == 0 || wall_seconds > 86400) return usage();
     } else if (!strcmp(argv[k], "--out") && k + 1 < argc) {
       out_path = argv[++k];
     } else if (!strcmp(argv[k], "--stats") && k + 1 < argc) {
@@ -572,37 +672,21 @@ int main(int argc, char **argv) {
       pthread_t th;
       pthread_attr_init(&attr);
       pthread_attr_setstacksize(&attr, THREAD_STACK);
-      if (pthread_create(&th, &attr, run_module, NULL) != 0) {
+      if (pthread_create(&th, &attr, run_thread, NULL) != 0) {
         RUN.status = "host-error";
         snprintf(RUN.message, sizeof RUN.message, "cannot start the run thread");
-      } else {
+      } else if (wait_for_run(wall_seconds)) {
         pthread_join(th, NULL);
+      } else {
+        /* The run is still going: keep its output so far and end the process here. */
+        pthread_mutex_lock(&OUT_LOCK);
+        char message[96];
+        snprintf(message, sizeof message, "the run was still going after %" PRIu64 " s of wall time", wall_seconds);
+        int code = finish(out_path, stats_path, "wall-limit", message, 0, 0);
+        _exit(code);
       }
     }
   }
   if (!RUN.status) RUN.status = "host-error";
-
-  FILE *out = out_path ? fopen(out_path, "wb") : stdout;
-  if (!out) {
-    fprintf(stderr, "sluice-host: cannot write %s\n", out_path);
-    return 2;
-  }
-  if (RUN.out.len) fwrite(RUN.out.data, 1, RUN.out.len, out);
-  if (out != stdout) fclose(out);
-  else fflush(stdout);
-
-  FILE *st = stats_path ? fopen(stats_path, "w") : stderr;
-  if (!st) {
-    fprintf(stderr, "sluice-host: cannot write %s\n", stats_path);
-    return 2;
-  }
-  fprintf(st, "{\"status\":");
-  json_string(st, RUN.status);
-  fprintf(st, ",\"exit_code\":%d,\"fuel_limit\":%" PRIu64 ",\"fuel_used\":%" PRIu64 ",\"memory_bytes\":%" PRIu64
-              ",\"output_bytes\":%zu,\"stderr_bytes\":%zu,\"message\":",
-          RUN.exit_code, RUN.fuel, RUN.fuel_used, RUN.memory_end, RUN.out.len, RUN.err.len);
-  json_string(st, RUN.message);
-  fprintf(st, "}\n");
-  if (st != stderr) fclose(st);
-  return strcmp(RUN.status, "host-error") == 0 ? 2 : 0;
+  return finish(out_path, stats_path, RUN.status, RUN.message, RUN.fuel_used, RUN.memory_end);
 }

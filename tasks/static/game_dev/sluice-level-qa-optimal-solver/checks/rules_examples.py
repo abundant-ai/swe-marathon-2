@@ -14,9 +14,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-RULES = (
-    Path(__file__).resolve().parent.parent / "environment" / "app" / "docs" / "RULES.md"
-)
+TASK = Path(__file__).resolve().parent.parent
+RULES = TASK / "environment" / "app" / "docs" / "RULES.md"
 
 
 def blocks(text):

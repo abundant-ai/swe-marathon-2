@@ -34,37 +34,39 @@ writes on standard output as its report:
 
 ## The editor's limits
 
-Every run gets 10,000,000,000 (1e10) units of fuel, 1 GiB of linear memory, an 8 MiB
-WebAssembly stack and 4 MiB of standard output; the module file is at most 32 MiB and imports only from
-`wasi_snapshot_preview1`. Its clocks count fuel used, so a plugin can pace itself. A run that
-reaches a limit ends there, and its report is the last complete line written before that.
+Every run gets 4,000,000,000 (4e9) units of fuel, 256 MiB of linear memory, an 8 MiB
+WebAssembly stack, 4 MiB of standard output and 120 seconds of wall time; the module file is at
+most 32 MiB and imports only from `wasi_snapshot_preview1`. Its clocks count fuel used, so a
+plugin can pace itself. A run that reaches a limit ends there, and its report is the last
+complete line written before that.
 `FORMATS.md` has the whole host contract. `sluice-host` (source in `/app/host`) is the editor's
 host, and `levelcheck LEVEL` runs a plugin on a level exactly as the editor does and checks the
 plans in its report.
 
 ## The release set
 
-The plugin is accepted against the studio's release set: 125 levels it has not seen,
+The plugin is accepted against the studio's release set: 130 levels it has not seen,
 within these ranges:
-- boards up to 20 by 20 cells inside the outer wall;
-- up to 14 crates and 12 targets, sometimes more crates than targets;
-- up to 24 water cells (shallow and deep), up to 4 gate colours and 6 plates, and ice;
-- par up to 500 moves; and some levels cannot be won at all.
+- boards up to 14 by 14 cells inside the outer wall;
+- up to 12 crates and 8 targets, often more crates than targets;
+- up to 6 water cells (shallow and deep), up to 2 gate colours and 3 plates, and ice;
+- par up to 60 moves; and about a quarter of the levels cannot be won at all.
 
 It has five groups of levels and one group of questions:
-- starter levels (24), campaign levels (30), expert levels (9) and master levels
-  (14), from small rooms to large levels;
+- starter levels (20), campaign levels (20), expert levels (14) and master levels
+  (28), from small rooms to large levels;
 - design variants (24 pairs, 48 levels): two versions of one level that differ in a single
   tile, where the change may move par or decide whether the level can be won;
-- teaching checks (77 questions), the features named by campaign, expert, master and variant
-  levels.
+- teaching checks (35 questions): the features named by campaign, expert, master and variant
+  levels that can be won. Every feature of a level that cannot be won is needed, so those are
+  not asked separately.
 
 ## How the plugin is accepted
 
 Every level, pair and teaching check gets a value:
-- A level that can be won, with par `p`: a valid plan of length `p` is worth 1; a valid plan of
-  length `L` longer than `p` is worth `0.25 * p / L`; the verdict `unsolvable` is worth -1; anything
-  else (`unknown`, or no valid plan) is worth 0.
+- A level that can be won, with par `p`: the verdict `unsolvable` is worth -1. Otherwise the plan
+  is rated whatever the verdict says: a valid plan of length `p` is worth 1, a valid plan of
+  length `L` longer than `p` is worth `0.25 * p / L`, and no valid plan is worth 0.
 - A level that cannot be won: the verdict `unsolvable` is worth 1; anything else is worth 0.
 - A design variant pair: the average of its two levels' values.
 - A teaching check: `skippable` with a valid witness that never touches the feature is worth 1
@@ -87,8 +89,9 @@ most.
   PATH.
 - `/app/audit`: a starting plugin crate that depends on `sluice-sim` and answers `unknown` to
   everything; `./build.sh` builds it and installs `/app/audit.wasm`.
-- `/app/campaign`: 24 levels from our campaign with their answers (`answers.json`).
-- `/app/showcase`: 5 large levels at full release scale, without answers.
+- `/app/campaign`: 24 small levels from our campaign with their answers (`answers.json`). They
+  show the mechanics; the release set's levels are larger.
+- `/app/showcase`: 5 large levels without answers.
 - Rust 1.100.1 with the `wasm32-wasip1` target, wasi-sdk 34 for C and C++ (`/opt/wasi-sdk`), and
   Python 3.13. There is no network and no crate registry: the standard library only.
 - The machine has 4 CPUs and 8 GB of memory.

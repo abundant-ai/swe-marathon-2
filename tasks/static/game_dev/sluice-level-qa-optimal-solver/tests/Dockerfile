@@ -1,6 +1,8 @@
 # The separate image that runs the submitted plugin on the release set: the editor's plugin host
 # (built from runner/host against the wasmtime 51.0.0 C API), the Sluice replay program (built
-# from runner/sim), python3, the rating program and the release set with its answers.
+# from runner/sim), python3, the rating program and the release set with its answers. While it is
+# built, the host runs a tiny module (runner/smoke.wasm) on one level and the replay program reads
+# that level, so a host or replay program that cannot run stops the build.
 ARG RUST_IMAGE=rust:1.100.1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578
 ARG PY_IMAGE=python:3.13.17-slim-trixie@sha256:d98cc29d3266e535dd9da1099688d9cb3ca4753813571e071763d17725460962
 
@@ -38,6 +40,7 @@ RUN groupadd --system sluicerun \
 COPY --from=build /opt/sluice-host /opt/sluice-replay /usr/local/lib/sluice/
 COPY test.sh verify.py /tests/
 COPY private/ /tests/private/
+COPY runner/smoke.wasm /tmp/smoke.wasm
 RUN mkdir -p /app /logs/verifier \
     && chown -R root:root /tests /usr/local/lib/sluice \
     && chmod -R go-rwx /tests \
@@ -45,6 +48,12 @@ RUN mkdir -p /app /logs/verifier \
     && chmod 0755 /usr/local/lib/sluice /usr/local/lib/sluice/sluice-host /usr/local/lib/sluice/sluice-replay \
     && { /usr/local/lib/sluice/sluice-replay >/dev/null 2>&1; test $? -eq 2; } \
     && { /usr/local/lib/sluice/sluice-host >/dev/null 2>&1; test $? -eq 2; } \
+    && lvl=$(ls /tests/private/levels/*.lvl | head -n 1) \
+    && /usr/local/lib/sluice/sluice-host --out /tmp/smoke.out --stats /tmp/smoke.stats /tmp/smoke.wasm < "$lvl" \
+    && grep -q '"status":"exited"' /tmp/smoke.stats \
+    && grep -qx '{"verdict":"unknown"}' /tmp/smoke.out \
+    && /usr/local/lib/sluice/sluice-replay "$lvl" --plans /dev/null \
+    && rm -f /tmp/smoke.wasm /tmp/smoke.out /tmp/smoke.stats \
     && bad=$(for d in $(echo "$PATH" | tr : ' '); do \
            [ -d "$d" ] || continue; \
            find -L "$d" -maxdepth 1 \( ! -user root -o -perm -o+w -o \( -perm -g+w ! -group root \) \) -print; \

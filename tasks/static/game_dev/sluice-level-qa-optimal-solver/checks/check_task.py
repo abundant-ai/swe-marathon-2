@@ -1,7 +1,8 @@
 """Structural checks on the task tree (no Docker): the runner copies match their sources, the
 instruction is plain, small and free of grading words, nothing the solver sees names the
-platform, a model or the authoring process, no placeholder is left, and the release set's gold
-is complete and consistent with its level files."""
+platform, a model or the authoring process, no placeholder is left, the release limits agree
+everywhere they are stated, no Dockerfile reaches checks/ or scripts/, and the release set's
+gold is complete and consistent with its level files."""
 
 import json
 import re
@@ -113,6 +114,39 @@ def check_words():
             fail(f"{rel}: local path")
 
 
+def check_limits():
+    host = (TASK / "environment/app/host/sluice_host.c").read_text()
+    fuel = int(re.search(r"#define RELEASE_FUEL (\d+)ULL", host).group(1))
+    mib = int(re.search(r"#define RELEASE_MEMORY_MIB (\d+)ULL", host).group(1))
+    wall = int(re.search(r"#define RELEASE_WALL_SECONDS (\d+)ULL", host).group(1))
+    verify = (TASK / "tests/verify.py").read_text()
+    if f"MEMORY_MIB = {mib}\n" not in verify:
+        fail("verify.py's MEMORY_MIB differs from the host's release memory")
+    if f"WALL_LIMIT_S = {wall}\n" not in verify:
+        fail("verify.py's WALL_LIMIT_S differs from the host's release wall time")
+    fuel_text = f"{fuel:,}"
+    for name in ("instruction.md", "environment/app/docs/FORMATS.md"):
+        t = (TASK / name).read_text()
+        if fuel_text not in t:
+            fail(f"{name} does not state the release fuel {fuel_text}")
+        if f"{mib} MiB" not in t:
+            fail(f"{name} does not state the release memory {mib} MiB")
+        if f"{wall} seconds" not in t:
+            fail(f"{name} does not state the wall-time limit of {wall} seconds")
+    gold = TASK / "tests/private/gold.json"
+    if gold.exists():
+        spec = json.loads(gold.read_text())
+        bad = {lv["fuel"] for lv in spec["levels"]} - {fuel}
+        if bad:
+            fail(
+                f"gold.json levels carry fuel {sorted(bad)}, not the release fuel {fuel}"
+            )
+    for df in (TASK / "environment/Dockerfile", TASK / "tests/Dockerfile"):
+        for m in re.finditer(r"^(COPY|ADD)\b.*$", df.read_text(), re.MULTILINE):
+            if re.search(r"\b(checks|scripts|experiment)/", m.group(0)):
+                fail(f"{df.relative_to(TASK)} copies development tooling: {m.group(0)}")
+
+
 def check_gold():
     gold = TASK / "tests/private/gold.json"
     if not gold.exists():
@@ -131,7 +165,12 @@ def check_gold():
             continue
         text = path.read_text()
         labels = re.findall(r"^feature (\S+)", text, re.MULTILINE)
-        if sorted(labels) != sorted(lv["features"]):
+        if lv["family"] == "T1" and labels:
+            fail(f"{lv['id']}: a starter level names features")
+        if lv["verdict"] == "unsolvable":
+            if lv["features"]:
+                fail(f"{lv['id']}: an unwinnable level carries teaching checks")
+        elif sorted(labels) != sorted(lv["features"]):
             fail(f"{lv['id']}: feature lines and gold disagree")
         if lv["family"] in ("T1", "T2", "T3", "T4"):
             counts[lv["family"]] += 1
@@ -139,6 +178,26 @@ def check_gold():
         if (lv["verdict"] == "solvable") != isinstance(lv["par"], int):
             fail(f"{lv['id']}: par and verdict disagree")
     counts["V"] = len(spec["pairs"])
+    brief = (TASK / "instruction.md").read_text()
+    stated = {
+        "T1": r"starter levels \((\d+)\)",
+        "T2": r"campaign levels \((\d+)\)",
+        "T3": r"expert levels \((\d+)\)",
+        "T4": r"master levels\s+\((\d+)\)",
+        "V": r"design variants \((\d+) pairs",
+        "K": r"teaching checks \((\d+) questions",
+    }
+    for fam, pat in stated.items():
+        m = re.search(pat, brief)
+        if not m or int(m.group(1)) != spec["units"][fam]:
+            fail(
+                f"instruction.md states {fam} as {m and m.group(1)}, gold has {spec['units'][fam]}"
+            )
+    m = re.search(r"release set: (\d+) levels", brief)
+    if not m or int(m.group(1)) != len(spec["levels"]):
+        fail(
+            f"instruction.md states {m and m.group(1)} levels, gold has {len(spec['levels'])}"
+        )
     for p in spec["pairs"]:
         for m in p["members"]:
             if m not in ids:
@@ -153,6 +212,7 @@ def main():
     check_runner_copies()
     check_instruction()
     check_words()
+    check_limits()
     check_gold()
     for f in FAILS:
         print("FAIL", f)

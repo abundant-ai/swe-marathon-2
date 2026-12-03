@@ -1,11 +1,12 @@
 /*
  * sluice-collect: makes /app/audit.wasm a plain file before it is copied off the machine.
  *
- * - A regular file is left as it is.
- * - A symbolic link whose target resolves, inside /app, to a regular file of at most 32 MiB is
- *   replaced by a copy of that file.
- * - Anything else at that path (a link leading elsewhere, a pipe, a socket, a device, a
- *   directory) is moved aside to /app/.audit.wasm.not-a-module, so that no module is delivered.
+ * - A regular file of 1 byte to 32 MiB is left as it is.
+ * - A symbolic link whose target resolves, inside /app, to such a regular file is replaced by a
+ *   copy of that file.
+ * - Anything else at that path (an empty or larger file, a link leading elsewhere, a pipe, a
+ *   socket, a device, a directory) is moved aside to /app/.audit.wasm.not-a-module, so that no
+ *   module is delivered.
  *
  * Runs as root; never follows a link outside /app and never writes anywhere but /app.
  */
@@ -19,32 +20,46 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define MODULE "/app/audit.wasm"
-#define ASIDE "/app/.audit.wasm.not-a-module"
+#ifndef APP_DIR
+#define APP_DIR "/app"
+#endif
+#define MODULE APP_DIR "/audit.wasm"
+#define ASIDE APP_DIR "/.audit.wasm.not-a-module"
 #define LIMIT (32L << 20)
 
+/* Moves whatever is at MODULE out of the way. The first free name among ASIDE, ASIDE.1, ...
+ * is used, so a directory already sitting at ASIDE cannot keep the move from happening. */
 static void move_aside(void) {
-  if (rename(MODULE, ASIDE) != 0 && errno != ENOENT) {
-    unlink(MODULE);
+  char name[PATH_MAX];
+  for (int k = 0; k < 1000; k++) {
+    if (k == 0) snprintf(name, sizeof name, "%s", ASIDE);
+    else snprintf(name, sizeof name, "%s.%d", ASIDE, k);
+    struct stat taken;
+    if (lstat(name, &taken) == 0) continue;
+    if (rename(MODULE, name) == 0 || errno == ENOENT) return;
   }
+  unlink(MODULE);
 }
 
 int main(void) {
   struct stat st;
   if (lstat(MODULE, &st) != 0) return 0; /* nothing delivered */
-  if (S_ISREG(st.st_mode)) return 0;
+  if (S_ISREG(st.st_mode)) {
+    if (st.st_size < 1 || st.st_size > LIMIT) move_aside();
+    return 0;
+  }
   if (!S_ISLNK(st.st_mode)) {
     move_aside();
     return 0;
   }
   char real[PATH_MAX];
-  if (!realpath(MODULE, real) || strncmp(real, "/app/", 5) != 0) {
+  if (!realpath(MODULE, real) || strncmp(real, APP_DIR "/", sizeof APP_DIR) != 0) {
     move_aside();
     return 0;
   }
   int fd = open(real, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
   struct stat ft;
-  if (fd < 0 || fstat(fd, &ft) != 0 || !S_ISREG(ft.st_mode) || ft.st_size > LIMIT) {
+  if (fd < 0 || fstat(fd, &ft) != 0 || !S_ISREG(ft.st_mode) || ft.st_size < 1 || ft.st_size > LIMIT) {
     if (fd >= 0) close(fd);
     move_aside();
     return 0;

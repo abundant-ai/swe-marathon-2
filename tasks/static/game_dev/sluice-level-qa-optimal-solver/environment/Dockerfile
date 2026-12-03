@@ -75,7 +75,11 @@ RUN set -eu; \
     chmod go-w /usr/local/cargo /usr/local/cargo/bin /usr/local/cargo/bin/rustup; \
     su dev -s /bin/sh -c 'export PATH=/usr/local/cargo/bin:/usr/bin:/bin CARGO_HOME=/home/dev/.cargo \
       RUSTUP_HOME=/usr/local/rustup; cd /app/audit && ./build.sh' >/dev/null; \
-    [ -f /app/audit.wasm ]; rm -f /app/audit.wasm; rm -rf /app/audit/target; \
+    [ -f /app/audit.wasm ]; \
+    /usr/local/bin/sluice-host --out /tmp/smoke.out --stats /tmp/smoke.stats /app/audit.wasm < /app/campaign/ford-01.lvl; \
+    grep -q '"status":"exited"' /tmp/smoke.stats; grep -q '"verdict"' /tmp/smoke.out; \
+    /usr/local/bin/sluice-replay /app/campaign/ford-01.lvl --report /tmp/smoke.out >/dev/null; \
+    rm -f /app/audit.wasm /tmp/smoke.out /tmp/smoke.stats; rm -rf /app/audit/target; \
     bad=$(for d in $(echo "$PATH" | tr : ' '); do \
            [ -d "$d" ] || continue; \
            find -L "$d" -maxdepth 1 \( ! -user root -o -perm -o+w -o \( -perm -g+w ! -group root \) \) -print; \

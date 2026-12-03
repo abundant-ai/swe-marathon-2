@@ -46,11 +46,11 @@ The plugin answers with report lines on standard output. Each line is one JSON o
 **The last complete line rule.** A line is complete when its newline has been written. The
 report for a level is the last complete line the plugin wrote before its run ended, however it
 ended: `_start` returned, `proc_exit` was called, a trap (out of fuel, out of memory, an
-`unreachable`), or the output limit. A plugin may therefore write a first answer early and
-better ones later. A last complete line that is not a JSON object counts as a report of
+`unreachable`), the output limit or the wall-time limit. A plugin may therefore write a first
+answer early and better ones later. A last complete line that is not a JSON object counts as a report of
 `unknown` for everything; a part of a report that is malformed (a verdict that is not one of the
 three words, a plan with other characters, an answer that is not one of the three words) counts
-as `unknown` for that part.
+as `unknown` for that part. A plan longer than 100,000 moves counts as no plan.
 
 ## 3. The plugin host
 
@@ -65,14 +65,17 @@ that imports anything else cannot be started, and its report is empty.
 
 | Limit | Value |
 |---|---|
-| Fuel | 10,000,000,000 (1e10) units (wasmtime fuel: about one unit per WebAssembly operator) |
-| Linear memory | 1 GiB (one memory; `memory.grow` beyond it fails and returns -1) |
+| Fuel | 4,000,000,000 (4e9) units (wasmtime fuel: about one unit per WebAssembly operator) |
+| Linear memory | 256 MiB (one memory; `memory.grow` beyond it fails and returns -1) |
 | WebAssembly stack | 8 MiB (deeper recursion traps) |
 | Standard output | 4 MiB (the run ends when a write would pass it) |
 | Standard error | kept up to 64 KiB, then dropped; never read by the editor |
+| Wall time | 120 seconds (the run ends there; its output so far is kept) |
 
 The engine runs with fuel counting on, NaN canonicalisation on, deterministic relaxed SIMD and
-no threads, so the fuel a run uses is the same on every machine.
+no threads, so the fuel a run uses is the same on every machine. Bulk memory instructions
+(`memory.fill`, `memory.copy`) cost one unit per byte they write. Fuel is what bounds a run in
+practice: the wall-time limit is far above what the release fuel takes on the editor's machines.
 
 **What the module sees.**
 
@@ -84,7 +87,7 @@ no threads, so the fuel a run uses is the same on every machine.
 | standard output and error (fd 1, 2) | as above |
 | `clock_time_get` (every clock) | fuel used so far by this run, as nanoseconds (1 ns per unit) |
 | `clock_res_get` | 1 |
-| `random_get` | a fixed stream, the same in every run |
+| `random_get` | a fixed stream, the same in every run; one unit of fuel per byte written |
 | `proc_exit` | ends the run |
 | `sched_yield` | returns at once |
 | `poll_oneoff`, `proc_raise` | not supported (error 58) |
@@ -101,7 +104,7 @@ levelcheck LEVEL [--plugin FILE] [--fuel N]
 ```
 
 Runs a plugin (by default `/app/audit.wasm`) on one level exactly as the editor does, with the
-release fuel unless `--fuel` is given, and prints:
+release limits (fuel unless `--fuel` is given), and prints:
 - `run:` how the run ended, the fuel used, the size of linear memory at the end and the output
   size;
 - `report:` the last complete output line;
@@ -109,8 +112,9 @@ release fuel unless `--fuel` is given, and prints:
   its length, which features it touches, and the first problem if any.
 
 levelcheck knows the rules and nothing else about a level: it never says whether a level can be
-won, what its par is, or whether a feature is needed. `sluice-host` (section 3's usage line is
-`sluice-host [--fuel N] [--memory-mib M] [--out FILE] [--stats FILE] MODULE.wasm < LEVEL`) and
+won, what its par is, or whether a feature is needed. `sluice-host` (its usage line is
+`sluice-host [--fuel N] [--memory-mib M] [--wall-seconds S] [--out FILE] [--stats FILE] MODULE.wasm < LEVEL`,
+with the release limits as defaults) and
 `sluice-replay LEVEL (--report FILE | --plans FILE)` are the two programs it uses; both are on the
 PATH.
 
