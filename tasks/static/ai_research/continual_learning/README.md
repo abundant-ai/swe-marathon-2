@@ -345,6 +345,46 @@ Decisions needed from the author:
    gradient-free weight programming in the WeightBench sense.
 4. Why the Titans task was removed, in case the reason applies here.
 
+## Author decisions and lightweight scope (2026-12-03)
+
+Decisions from the author:
+
+- Lightweight version: a small base model, one A100 per run.
+- Time limit of 6 to 12 hours on that GPU.
+- Candidates may use any valid route.
+- The task is in development; budget is not a constraint at this stage.
+
+I read "the lightweight one" as the recommended knowledge writer at small
+scale, not a switch to another candidate. Correct this if wrong.
+
+Proposed scope under those decisions. Every number is a starting point to be
+replaced by measurement.
+
+| Item | Proposal | Reason |
+| --- | --- | --- |
+| Base model | A 1–3B instruct model, for example Qwen2.5-1.5B-Instruct or Llama-3.2-3B-Instruct | Fits an A100 with room for gradient-based routes. Published editing results are mostly on 7B+ models and GPT-J, so behaviour at this size is unverified. |
+| Stream | 10K to 20K dated facts in batches, drawn from WikiBigEdit | One full replay should take well under an hour, so a 12-hour run allows ten or more full experiments. |
+| Steps | Insert, revise, delete, as above | Unchanged. |
+| Limits | Fixed architecture and parameter count; side state capped at a few megabytes; a wall-clock cap on applying the full stream | Keeps the knowledge in the weights and keeps evaluation inside one GPU. |
+| Probes | Free generation on a sample of facts at several stream checkpoints: direct, paraphrase, multi-hop, unrelated facts, general capability | Unchanged; sampling keeps verifier time small. |
+
+Open conflict with the repository requirements: `resources/requirement.md`
+asks for at least five days of agent execution per task. A 6 to 12 hour limit
+is far below that, even at 12 hours for each of three steps. The author owns
+this call; record it in the task README as a deliberate exception or raise the
+limit later.
+
+Smaller scale changes two risks. A 10K stream is inside the range where
+AlphaEdit-class methods are reported stable on the standard metrics, so the
+difficulty has to come from free-generation scoring, multi-hop use, revision,
+and deletion, not from stream length. And an agent may find that plain
+constrained finetuning with replay is competitive at this size, which the
+first measurement must check.
+
+First measurement, now sized for one A100: MEMIT, AlphaEdit, UltraEdit, and a
+LoRA-with-replay baseline on a 10K slice with the chosen model, scored by the
+probes above, next to in-context and retrieval ceilings.
+
 ## Development log
 
 ### 2026-12-03
@@ -373,3 +413,9 @@ candidates D and F, and merged A and E into one three-step recommendation.
 Not done: the first measurement is not run; several benchmark sites were
 blocked from this session; the weight-space-programming follow-up papers were
 read at abstract level only.
+
+### 2026-12-03 (third entry)
+
+Recorded the author's decisions: lightweight model, one A100, 6 to 12 hour
+limit, any route. Added the lightweight scope and the conflict with the
+five-day workload requirement. Nothing was run.
