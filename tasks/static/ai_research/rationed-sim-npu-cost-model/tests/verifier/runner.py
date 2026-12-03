@@ -2,10 +2,11 @@
 
 The batch file is written into an empty working folder owned by `predict`; `predict IN OUT` runs
 there on one CPU, with no network (the checking machine has none), 4 GiB of address space per
-process, at most 64 processes, one thread per numeric library, and an 8-second CPU budget for its
-whole process tree (measured, with a hard per-process backstop) and 30 seconds of wall time. Orphaned children are re-parented to this process (it is a
-child subreaper) so their CPU time is counted; when the predictor exits or runs out of time, every
-process of `predict` is killed and reaped before the output is read.
+process, at most 64 processes, one thread per numeric library, and a 10-second CPU budget for its
+whole process tree (measured, with a hard per-process backstop) and 30 seconds of wall time.
+Orphaned children are re-parented to this process (it is a child subreaper) so their CPU time is
+counted; when the predictor exits or runs out of time, every process of `predict` is killed and
+reaped before the output is read.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ import stat
 import time
 
 PR_SET_CHILD_SUBREAPER = 36
-CPU_BUDGET = 8.0
+CPU_BUDGET = 10.0
 ADDRESS_SPACE = 4 << 30
 WALL_BUDGET = 30.0
 OUTPUT_LIMIT = 16 << 20

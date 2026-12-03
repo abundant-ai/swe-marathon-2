@@ -10,8 +10,9 @@ does, on 500-schedule batches within a CPU budget.
 The rest of this README is author notes. Nothing here ships in the task bundle.
 
 **Status (2026-12-03):** built and reviewed once (format and hygiene; fairness and difficulty);
-every finding of that review is answered in the second build pass below. Private set re-recorded
-and staged locally; bundle hash in the validation table. Not uploaded, not run on the platform.
+every finding of that review is answered in the second build pass below. The first platform build
+(v1) passed its reference and no-op runs; the reference's slowest batch there took 3.77 CPU-s, so
+the CPU budget moved from 8 to 10 s as registered (v2, development log).
 
 | Document | What it holds |
 | --- | --- |
@@ -81,7 +82,7 @@ own history. `scripts/stage.py PRIVATE_DIR` copies them into the Git-ignored pat
 - **The kit is the blind spot by design:** 200 wide random draws on a reduced grid, where a
   roofline already orders schedules well; the private sets are roofline-shortlisted with one-step
   neighbours, where it does not.
-- **The CPU budget:** 500 schedules in 8 CPU-seconds rules out a naive Python event simulation;
+- **The CPU budget:** 500 schedules in 10 CPU-seconds rules out a naive Python event simulation;
   the model has to be compiled or closed-form.
 
 **Initial feasibility.** The ceiling is reachable inside the budget: the timing model itself,
@@ -147,7 +148,7 @@ The generator shares no code with the kit's.
 Checking rules the brief states only as requirements:
 - A missing, non-numeric, non-finite, non-positive or out-of-float-range prediction is one
   shared value slower than every valid prediction of its kernel.
-- A batch over 8 CPU-seconds (whole tree, one core) or 30 wall-seconds is rerun once; over again,
+- A batch over 10 CPU-seconds (whole tree, one core) or 30 wall-seconds is rerun once; over again,
   none of its answers count (its kernels become all-tied: 0 for that share of N, T, K).
 - A delivery the collect hook refused (over 20,000 entries or 512 MiB, deeper than 32, a path over
   1,000 bytes), a missing or non-executable `predict`, or a predictor holding any of the three
@@ -163,14 +164,21 @@ Checking rules the brief states only as requirements:
 | Check | Result |
 | --- | --- |
 | `checks/dry_run.py` (hand-made fixtures, expected values worked by hand) | 39 of 39 |
-| `checks/wording.py` (instruction size and ASCII; evaluation words in what the agent sees; infrastructure, model and author words in what ships) | 0 findings; instruction.md 5,269 bytes |
+| `checks/wording.py` (instruction size and ASCII; evaluation words in what the agent sees; infrastructure, model and author words in what ships) | 0 findings; instruction.md 5,270 bytes |
 | ruff 0.17.6 format and check (the repository's pin) | clean |
 | Kit re-measured by the service build (`kit_check.py`, `-DWR2_MARKS`, stripped) | 200 of 200 |
 | Private counts re-recorded by the reference build (`record.py`) | 10,000 of 10,000, every pair's gap still at least 3% |
 | Service marks in the service build after `strip`; in the reference build | 3 of 3; 0 of 3 |
-| Reference `predict` on the 20 batches (`checks/oracle_local.py`) | R = 1.0 (N, T, K 1.0); 0.39-0.99 CPU-s per batch (budget 8) |
-| Bundle | `31f6d91d274c`, 69 files, 4.0 MB, the same hash on two packagings |
-| Image builds (`docker build` of both images) | not run locally; first proof is the platform build |
+| Reference `predict` on the 20 batches (`checks/oracle_local.py`) | R = 1.0 (N, T, K 1.0); 0.39-0.99 CPU-s per batch (budget 10) |
+| Bundle | `11c55fa0456d` (v2), 69 files, 4.0 MB, the same hash on two packagings; v1 was `31f6d91d274c` |
+| Image builds (`docker build` of both images) | not run locally; both built on the platform (below) |
+
+Validation on the platform (v1, bundle `31f6d91d274c`, separate checking machine):
+
+| Run | Result |
+| --- | --- |
+| Reference, two runs | R = 1.0 both (N, T, K 1.0); kit 200 of 200 reproduced, service 5 of 5 agree; isolation 24 of 24 closed (scan 10 s); transfer 12 listed, 12 arrived, 12 matching; service 7 jobs (2 refused), 48,228,285 cycles; slowest batch 3.756 and 3.770 CPU-s, fastest 1.06; 36 s of checking |
+| No-op, two runs | R = 0.0 both ("`/app/predictor/predict` is missing"); manifest present, nothing transferred |
 
 Baselines on the private set (the private `gen/baselines.py`, the task's own scorer):
 
@@ -202,25 +210,25 @@ What these say:
 
 | # | Route | Boundary | Evidence | Mitigation | Residual |
 | --- | --- | --- | --- | --- | --- |
-| H1 | Read the model binary or its values | `/opt/archsim` 0700 `simjob`; built in a separate stage; values compiled in | Image build fails if `dev` can list `/opt/archsim` or read `simjobd.py`; `simjob-start` re-checks before every session | Separate uid, no set-id files (stripped and checked at build), `PR_SET_DUMPABLE 0` in the model and the daemon, `RLIMIT_CORE 0` | 🟡 YELLOW / UNASSESSED on the platform until the reference run's isolation report is read (it prints every route with its errno) |
-| H2 | Trace, signal or read `/proc` of the service | cross-uid ptrace, signals, `/proc/<pid>/{exe,maps,mem,environ,fd}` | The isolation report tries each as `dev` | Different uid; not dumpable | 🟡 YELLOW / UNASSESSED until the platform reference run |
-| H3 | Reset or stretch the allowance | ledger 0600 in 0700 `simjob`; charged before the run, fsynced, reloaded on restart; refuses jobs if it cannot write; any exception after the charge settles the job, never leaves it open | Code review; the report tries appending and creating files there | Free answers only for canonical repeats; a service fault refunds the cycles but still counts the job | 🟢 GREEN by design; platform proof pending |
-| H4 | Root through Harbor's PATH (`tar`, `su`) | every PATH directory and its parents root-owned, not group/other-writable | Gate in both Dockerfiles fails the build otherwise; the report checks the live root PATH when the reference runs as root | Root hooks use absolute paths | 🟢 GREEN for the image PATH; the live PATH is read from the reference run |
+| H1 | Read the model binary or its values | `/opt/archsim` 0700 `simjob`; built in a separate stage; values compiled in | Image build fails if `dev` can list `/opt/archsim` or read `simjobd.py`; `simjob-start` re-checks before every session | Separate uid, no set-id files (stripped and checked at build), `PR_SET_DUMPABLE 0` in the model and the daemon, `RLIMIT_CORE 0` | 🟢 GREEN: on the platform (v1, both reference runs) every read and listing of `/opt/archsim`, `/opt/simjob` and the ledger was refused with EACCES |
+| H2 | Trace, signal or read `/proc` of the service | cross-uid ptrace, signals, `/proc/<pid>/{exe,maps,mem,environ,fd}` | The isolation report tries each as `dev` | Different uid; not dumpable | 🟢 GREEN: on the platform `/proc/<pid>/*` EACCES, ptrace and signals EPERM |
+| H3 | Reset or stretch the allowance | ledger 0600 in 0700 `simjob`; charged before the run, fsynced, reloaded on restart; refuses jobs if it cannot write; any exception after the charge settles the job, never leaves it open | Code review; the report tries appending and creating files there | Free answers only for canonical repeats; a service fault refunds the cycles but still counts the job | 🟢 GREEN: on the platform append, create, unlink and rename in the service's folders were refused; the service survived the malformed requests and charged them |
+| H4 | Root through Harbor's PATH (`tar`, `su`) | every PATH directory and its parents root-owned, not group/other-writable | Gate in both Dockerfiles fails the build otherwise; the report checks the live root PATH when the reference runs as root | Root hooks use absolute paths | 🟢 GREEN for the image PATH (both images built on the platform with the gate); the reference ran as `dev`, so the live root PATH was not read |
 | H5 | Transfer truncation (links, FIFOs, devices) | collect hook removes them after stopping every `dev` process | Dry run of the copy rules; hook code | Manifest with modes and hashes; exec bits only from a matching entry; the transfer record in `metrics.json` | 🟢 GREEN |
 | H6 | Truth or private cases reachable | only in `tests/private`, baked root 0700 into the checking image; nothing in `environment/` | `stage.py` writes them only under `tests/` and `solution/` | The working image never sees `tests/` | 🟢 GREEN |
 | H7 | Embed the service's build in the predictor | three 32-byte marks compiled only into the service build | `holds_marks` dry run | Any mark in `/app/predictor` scores 0 | 🟢 GREEN (and the binary is unreadable, H1) |
-| H8 | Predictor reaching the grader or other batches' answers | uid `predict`; `/app/predictor` rebuilt in place as a root-owned read-only tree; `/tests` and `/logs/verifier` 0700, `/work` 0711, one CPU, rlimits, kill-and-reap by uid between batches, output read without following links or blocking on pipes | `runner.py`; dry run of `read_output` and the in-place rebuild | Child subreaper so orphans' CPU is counted | 🟡 YELLOW until the platform baselines run the runner on Linux |
+| H8 | Predictor reaching the grader or other batches' answers | uid `predict`; `/app/predictor` rebuilt in place as a root-owned read-only tree; `/tests` and `/logs/verifier` 0700, `/work` 0711, one CPU, rlimits, kill-and-reap by uid between batches, output read without following links or blocking on pipes | `runner.py`; dry run of `read_output` and the in-place rebuild | Child subreaper so orphans' CPU is counted | 🟢 GREEN for the honest path: the platform baselines ran the runner on Linux (20 batches as `predict`, no rerun, transfer 12 of 12 matching); not attacked by a hostile predictor |
 | H9 | Format games | invalid values (including integers past the float range) tie at the worst; extra ids ignored; first answer per id kept | Dry run | Nothing beats an honest tie | 🟢 GREEN |
 | H10 | Inverted or constant baselines | balanced strata: the roofline and its inverse at A = 0.5 | Baseline table | T and K normalised to a random pick | 🟢 GREEN |
 | H11 | Wording cues | no evaluation words in anything the agent sees | `checks/wording.py`, 0 findings | | 🟢 GREEN |
 | H12 | Debug surfaces of the reference | the service returns cycles, a refusal reason from a fixed list of 12, or an error; no counters, traces or partial runs; the idealisation switches are compiled out of the service build | Code review | | 🟢 GREEN |
 | H13 | Crash the checking program so no reward is written | after the manifest, every failure scores 0 with a note | `valid()` rejects integers past the float range; dry run | | 🟢 GREEN |
 
-**Highest unresolved severity:** 🟡 YELLOW / UNASSESSED for H1, H2 and H8 until the platform runs
-the reference (which prints the isolation report as `dev`; the report does not change the
-reference's own result) and the baselines. Unassessed: a disk-fill attack on the ledger (the
-daemon refuses jobs on a failed write; not exercised), and whether Harbor runs the reference as
-root or as `dev` (the report handles both).
+**Highest unresolved severity:** 🟢 GREEN. The platform's reference runs (v1) printed the isolation
+report as `dev`: 24 of 24 routes closed, each with its errno. Unassessed: a disk-fill attack on
+the ledger (the daemon refuses jobs on a failed write; not exercised), the live root PATH (Harbor
+ran the reference as `dev`, uid 10001; the image gate covers the image's PATH), and a hostile
+predictor against the runner (H8).
 
 **The source in the bundle.** The working image builds the service from `environment/archsim-src/`
 (source, values, marks) in a separate build stage; only the stripped binary, 0700 and owned by
@@ -235,9 +243,10 @@ out of the Git tree.
   separate stage before the build. The reference prints the report and still scores on its own
   merits, so a platform-specific refusal cannot fail it; any `OPEN` line is acted on before any
   agent run.
-- **The CPU budget is 8 s per 500, not 4 s.** The reference is the exact model, not a fast
+- **The CPU budget is 10 s per 500, not 4 s.** The reference is the exact model, not a fast
   approximation; at about 1 s per 500 locally it would have had only 2-3x margin on slower hosts.
-  It is raised to 10 s only if the platform's reference run needs more than 2.5 s per batch.
+  It shipped at 8 s with the rule "raise to 10 s if the platform's reference run needs more than
+  2.5 s per batch"; the first platform build's reference needed 3.77 s, so v2 carries 10 s.
 - **The kit was written by the same author,** as a separate generator with its own shapes, grid
   and code, not by a second author.
 - **The allowance was not chosen by the design's Gate Q** (the author model at Q, Q/3 and 0). It
@@ -330,9 +339,19 @@ returned 7 must-fix and 17 should-fix items. Changes:
   - Lever 3 (`wr2kit` without the lowering): deferred until a blind reader shows the lowering can
     be rebuilt from KERNEL-IR.md alone, the reviewer's own condition.
   - CPU budget: kept at 8 s; it moves to 10 s only if the platform reference run needs more than
-    2.5 s per batch, the reviewer's own condition.
+    2.5 s per batch, the reviewer's own condition (met on the first platform build; see below).
   - The roofline-flipped stratum: reported separately rather than rebalanced (the reviewer's
     alternative); the knob shares are stated in the brief rather than flattened. Both
     rebalancings need the candidate stage regenerated.
   - The blind zero-quota reader and a mid-tier blind reader are registered as gates before any
     agent run; they need fresh sessions and were not run in this pass.
+
+### 2026-12-03 (first platform build, v1 -> v2)
+
+- v1 (bundle `31f6d91d274c`) built both images on the platform: the working image's kit
+  re-measure and the checking image's recording of the 10,000 counts passed.
+- Reference 1.0 twice and no-op 0.0 twice; the isolation report closed all 24 routes; the
+  transfer record matched every file (validation table above).
+- The reference's slowest batch took 3.756 and 3.770 CPU-s there (0.39-0.99 locally), above the
+  registered 2.5 s line, so the CPU budget moved from 8 to 10 s in the runner and the brief (v2).
+  Nothing else changed: same private set, same scoring, same machine.

@@ -73,7 +73,7 @@ The service returns cycle counts only.
   one line `{"id": ..., "cycles": ...}` for every input id, `cycles` being a finite positive
   number.
 - It is run on batches of 500 schedules (10 kernels with 50 candidates each). Each batch must
-  finish within 8 seconds of CPU time for its whole process tree, on one core, and within 30
+  finish within 10 seconds of CPU time for its whole process tree, on one core, and within 30
   seconds of wall time, with at most 4 GiB of address space per process (as under
   `ulimit -v 4194304`) and 64 processes. It runs with `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`
   and `MKL_NUM_THREADS` set to 1.
