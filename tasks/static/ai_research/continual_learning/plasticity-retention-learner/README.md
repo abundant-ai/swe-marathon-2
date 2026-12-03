@@ -441,3 +441,24 @@ remove it.
 
 Not done: image builds, privilege separation, GPU runs, dataset downloads,
 references, oracle, packager, `harbor check`, task rating.
+
+### 2026-12-03 (seventh entry)
+
+Author decision: the coding agent must not be able to tell that this is a
+benchmark task.
+
+Executed: reworded `instruction.md` as a researcher's request. Each rule now
+carries a working reason (preempted cluster jobs for checkpoint and resume,
+analysis code that loads saved parameters for the fixed network, unseen
+streams for the single configuration, an offline comparison for the data
+rule). Replaced "benchmark" and "development stream" wording in the brief and
+in `/opt/plasticity_retention`. Renamed the agent account from `candidate` to
+`researcher` in `task.toml` and the Dockerfile. Changed the description in the
+installed `pyproject.toml`. Extended the vocabulary scan in
+`scripts/prepare.py` with benchmark, leaderboard, marathon, abundant,
+contestant, and competition, and added `pyproject.toml` to the scanned files.
+
+Not done: the image has not been built, so hostname, environment variables,
+mount paths, and anything the Harbor or Oddish harness injects into the
+container have not been inspected. The task name passed by the harness is
+outside this folder's control.

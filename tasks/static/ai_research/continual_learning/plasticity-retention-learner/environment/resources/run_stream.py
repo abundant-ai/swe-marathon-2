@@ -1,4 +1,4 @@
-"""Run a learner on a development stream and print what was measured."""
+"""Run a learner on an example stream and print what was measured."""
 
 from __future__ import annotations
 

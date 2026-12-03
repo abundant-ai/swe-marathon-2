@@ -1,7 +1,7 @@
 [project]
 name = "plasticity-retention-environment"
 version = "0.1.0"
-description = "Python packages supplied in the development and evaluation images."
+description = "Python packages for the plasticity-retention learner project."
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "torch==2.9.1",

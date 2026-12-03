@@ -1,4 +1,4 @@
-# Development resources
+# Stream resources
 
 Everything here is read-only. Your learner goes in `/app/plasticity_retention_learner`
 and your experiments in `/app/experiments`.
@@ -7,9 +7,9 @@ and your experiments in `/app/experiments`.
 | --- | --- |
 | `plasticity_retention_runtime` (installed package) | `StreamSpec`, `build_network`, stream construction, and `run_stream`. |
 | `sgd_learner.py` | A plain SGD learner that follows the contract. It forgets earlier tasks and loses plasticity on long streams. |
-| `streams.json` | Definitions of the development streams. |
+| `streams.json` | Definitions of the example streams. |
 | `datasets/` | `mnist.npz` and `cifar10.npz`: `train_x`, `train_y`, `test_x`, `test_y`, images as uint8 `(N, C, H, W)`. |
-| `references.json` | For each development stream, what plain SGD reaches and what separately trained networks reach. |
+| `references.json` | For each example stream, what plain SGD reaches and what separately trained networks reach. |
 | `run_stream.py` | Runs a learner on a named stream and prints the measurements. |
 
 ## Run a stream

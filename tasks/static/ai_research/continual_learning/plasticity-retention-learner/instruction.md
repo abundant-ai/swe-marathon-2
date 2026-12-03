@@ -2,11 +2,11 @@
 
 ## Goal
 
-You have **12 hours** and one A100 GPU to build a continual learner in `/app/plasticity_retention_learner`. It trains one small neural network on a long stream of tasks. After thousands of updates it should still learn a new task as well as a freshly initialised network would, and it should still classify the earlier tasks it was taught. Optimize both as hard as you can with a single configuration that works on every kind of stream described below.
+I need a continual learner in `/app/plasticity_retention_learner` within **12 hours**. You have one A100 GPU for that time. It trains one small neural network on a long stream of tasks. After thousands of updates it should still learn a new task as well as a freshly initialised network would, and it should still classify the earlier tasks it was taught. Optimize both as hard as you can with a single configuration that works on every kind of stream described below, because I will run it on streams I have not built yet.
 
 ## Context
 
-A network trained on one task after another has two known failures. It forgets earlier tasks, and after enough tasks it also stops being able to learn new ones. Published methods usually address one of the two and are tuned for one benchmark. I want one learner that handles both across different kinds of change.
+A network trained on one task after another has two known failures. It forgets earlier tasks, and after enough tasks it also stops being able to learn new ones. Published methods usually address one of the two and are tuned for one dataset. I want one learner that handles both across different kinds of change.
 
 The streams are image classification problems without any pretrained model. Each stream is a sequence of tasks delivered as mini-batches. The stream does not say where one task ends and the next begins, and it carries no task identifier. Streams differ in four ways:
 
@@ -17,7 +17,7 @@ The streams are image classification problems without any pretrained model. Each
 
 When tasks are compatible, the network should classify all of them at once. When a later task contradicts an earlier one, the later task wins. The learner is not told which kind of stream it is on.
 
-Development streams, their datasets, a plain SGD learner, and reference results for each development stream are in `/opt/plasticity_retention`. Start with `/opt/plasticity_retention/README.md`. Use them to run experiments end to end, and build further streams of your own within the ranges above.
+Example streams, their datasets, a plain SGD learner, and reference results for each example stream are in `/opt/plasticity_retention`. Start with `/opt/plasticity_retention/README.md`. Use them to run experiments end to end, and build further streams of your own within the ranges above, since my streams cover the whole range.
 
 ## Functional contract
 
@@ -51,21 +51,21 @@ class Learner:
 
 `StreamSpec` gives the input shape, the number of output units, the network family and its layer sizes, the device, `state_limit_bytes`, and `time_limit_seconds`.
 
-**The network is fixed.** `network` must be the module that `build_network(spec)` returns, with the same layers and parameter shapes for the whole stream. A prediction is the output of `network(inputs)` in evaluation mode and nothing else. You can set the parameter values in any way: gradient steps, resets, rescaling, or direct assignment. Do not add parameters, layers, or a second model at prediction time.
+**The network is fixed.** `network` must be the module that `build_network(spec)` returns, with the same layers and parameter shapes for the whole stream. A prediction is the output of `network(inputs)` in evaluation mode and nothing else. You can set the parameter values in any way: gradient steps, resets, rescaling, or direct assignment. Do not add parameters, layers, or a second model at prediction time. My analysis code loads the saved parameters into its own copy of the network, so anything else would be lost.
 
-**Everything the learner knows is in the checkpoint.** `save` writes one file with `torch.save`: a dict whose `"network"` entry is `network.state_dict()`, with any other learner state under other keys. The file must load with `torch.load(path, weights_only=True)`. It must not exceed `spec.state_limit_bytes`. That allowance covers the network, optimizer statistics, and any stored examples, so a learner can keep only a small sample of what it has seen. The learner is saved often, at regular intervals. A stream can be paused at any save and resumed with `load` in a new process. The resumed learner must continue as an uninterrupted one would, with the same results up to floating-point noise. Keep no other state: no files, no global variables, no data gathered outside `observe`.
+**Everything the learner knows is in the checkpoint.** `save` writes one file with `torch.save`: a dict whose `"network"` entry is `network.state_dict()`, with any other learner state under other keys. The file must load with `torch.load(path, weights_only=True)`. It must not exceed `spec.state_limit_bytes`. That allowance covers the network, optimizer statistics, and any stored examples, so a learner can keep only a small sample of what it has seen. Our cluster preempts jobs, so the learner is saved often, at regular intervals, and a stream can be stopped at any save and resumed with `load` in a new process. The resumed learner must continue as an uninterrupted one would, with the same results up to floating-point noise. Keep no other state: no files, no global variables, no data gathered outside `observe`. Anything outside the checkpoint does not survive a preemption.
 
 **Each stream has a time allowance.** The `observe` calls of a whole stream must take no more than `spec.time_limit_seconds` in total on the supplied GPU. `observe` receives inputs as float32 in `[0, 1]` with shape `(batch, C, H, W)` and labels as int64 output-unit indices, both on `spec.device`.
 
-**One configuration.** The same code and the same hyperparameters run on every stream. The learner can adapt to what it observes in the stream and to the fields of `StreamSpec`. It must not select settings from a dataset name or from a table of known streams.
+**One configuration.** The same code and the same hyperparameters run on every stream. The learner can adapt to what it observes in the stream and to the fields of `StreamSpec`. It must not select settings from a dataset name or from a table of known streams, because that would not carry over to new ones.
 
-Use only the data that arrives through `observe`. Do not use pretrained weights, downloaded data, or the development datasets inside the learner.
+Use only the data that arrives through `observe`. Do not use pretrained weights, downloaded data, or the example datasets inside the learner. The learner runs offline, and the comparison with published methods has to start from the same random initialisation.
 
-The network is read from the saved files. At any save it should classify the task currently being taught and, on compatible streams, the tasks taught before it.
+I work from the saved files only. At any save the network should classify the task currently being taught and, on compatible streams, the tasks taught before it.
 
 ## Deliverables
 
-The contents of `/app/plasticity_retention_learner` when your time ends are the delivered version. Keep a working learner there throughout, and replace it only with a version you have measured to be better.
+I will take whatever is in `/app/plasticity_retention_learner` at the 12-hour mark and run it on my own streams. Keep a working learner there throughout, and replace it only with a version you have measured to be better.
 
 - `/app/plasticity_retention_learner/`: the learner, written as highly modular code. Keep the update rule, weight operations, sample storage, and checkpointing in separate focused units that can be tested alone.
 - `/app/plasticity_retention_learner/REPORT.md`: the method, the reason for each component, and the measured effect of removing it. State plainly what did not work.

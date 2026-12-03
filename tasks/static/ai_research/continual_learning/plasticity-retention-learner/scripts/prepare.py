@@ -29,12 +29,13 @@ RUNTIME = ROOT / "common" / "plasticity_retention_runtime"
 TINY_IMAGENET_URL = "http://cs231n.stanford.edu/tiny-imagenet-200.zip"
 # Words that describe assessment and must not appear in files a learner can read.
 ASSESSMENT_WORDS = re.compile(
-    r"\b(verifier|judge|reward|grading|graded|grader|candidate|submission|oddish|harbor)\b",
+    r"\b(verifier|judge|reward|grading|graded|grader|candidate|submission|oddish|harbor|benchmark|leaderboard|marathon|abundant|contestant|competition)\b",
     re.IGNORECASE,
 )
 READABLE_TREES = (
     ROOT / "common",
     ROOT / "environment" / "resources",
+    ROOT / "environment" / "pyproject.toml",
     ROOT / "tests" / "verifier" / "worker_main.py",
     ROOT / "instruction.md",
 )
