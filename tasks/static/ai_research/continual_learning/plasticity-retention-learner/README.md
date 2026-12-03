@@ -647,3 +647,34 @@ plasticity only, as a new version of task
 `plasticity-retention-learner`.
 
 Not done: no result yet from this trial or from `fashion-permuted-200`.
+
+### 2026-12-03 (seventeenth entry)
+
+Executed: trial `…-references-cifar100-pairs-1000-085c65a1-3` (version 2,
+`nop`, Thunder, A100 80 GB), success, 29 minutes wall clock, 1,578 seconds of
+measurement. Stream `cifar100-pairs-1000` at full length, one seed,
+plasticity only. Files in `experiment/oddish/p1000-trial-3/`.
+
+Plain SGD's accuracy on 50 tasks spread over the 1,000, averaged in fifths of
+the stream:
+
+| Step size | Tasks 1–200 | 201–400 | 401–600 | 601–800 | 801–1,000 |
+| --- | --- | --- | --- | --- | --- |
+| 0.003 | 0.552 | 0.512 | 0.576 | 0.605 | 0.686 |
+| 0.01 | 0.656 | 0.703 | 0.815 | 0.798 | 0.790 |
+| 0.03 | 0.818 | 0.812 | 0.869 | 0.886 | 0.900 |
+
+Fresh-network ceiling (8 tasks, best of four Adam step sizes): 0.897. One
+pass of SGD at step size 0.03 took 126 seconds.
+
+Finding: plain SGD does not lose plasticity on this stream. Its accuracy
+rises along the stream and ends at the fresh-network ceiling. The stream as
+designed does not show the problem the task is about. Likely causes, not
+tested: each task is seen once (3,000 examples, about 94 steps), the step
+sizes are small, and SGD without momentum is the mildest optimizer; the
+published results use many passes per task and report the loss with Adam and
+larger step sizes. Every task is also a new class pair, so features learned
+earlier help later tasks.
+
+Not done: one seed, one stream. `fashion-permuted-200` is still running. No
+stream or reward change has been made.
