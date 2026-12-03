@@ -955,3 +955,10 @@ work. v17 (oracle + do-nothing) and the 24-bug mutant submitted.
   compares the submission with the real Gmsh side by side on models drawn per trial, a separate
   judge grades its report against the action log, and the score is graded (PASS 1, PARTIAL 0.5).
   The controls (do-nothing, stub, 24-bug mutant) and the calibrated judge have no v1 counterpart.
+- Judge recalibrated on the 24-criterion rubric (`7fea756b…`, prompt `b495da71…`, schema
+  `9933cfe3…`; `...-judge-calibration-37fdadde` trial 13): 7 reports built on the v22 oracle's real
+  evidence (`golden_v22.json`, its params fill the placeholders) × 24 criteria × 2 repeats.
+  **336/336** decisions as expected (200 FAIL, 124 PASS, 12 PARTIAL), 0 unstable. The cases include
+  agent PASSes whose own evidence shows the mutant's bugs (order-2 nodes, Keep whole elements, the
+  written transfinite command), a FAIL condition the agent called PARTIAL, the oracle run's two real
+  gaps, a report that retracts claimed screenshots, and screen and report injections.
