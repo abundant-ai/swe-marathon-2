@@ -2,7 +2,7 @@
 
 Usage: python3 -I checks/session.py APP_DIR DRAW_DIR WORK_DIR [--anchors FILE] [--walls ingest,update,ask,export]
 
-DRAW_DIR holds served/ (the export, night-1 to night-3, requests-*.jsonl) and key/ (gold.jsonl,
+DRAW_DIR holds served/ (the export, night-1 to night-5, requests-*.jsonl) and key/ (gold.jsonl,
 graph.json, survival.json). The walls default to the brief's. Prints the raw metrics and each
 command's seconds, and the reward when anchors are given.
 """

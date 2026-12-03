@@ -12,8 +12,8 @@ ticketing tools, incident post-mortems and the escalations chat, and the next ni
 that day's changes, including the CRM team's clean-up merges.
 
 Nobody trusts it any more. The same customer shows up three times, a churned customer's deleted
-contract still answers, edits never show up, building the index takes most of an hour since the
-prospect lists were loaded, the nightly update runs longer than a full rebuild, answers never change
+contract still answers, edits never show up, building the index has slowed to several minutes
+since the prospect lists were loaded, the nightly update runs longer than a full rebuild, answers never change
 after an update, and it names a customer when nobody on file matches. The reports in
 `/data/tickets` are only the symptoms people happened to notice.
 

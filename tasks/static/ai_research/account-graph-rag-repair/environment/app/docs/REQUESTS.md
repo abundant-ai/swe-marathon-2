@@ -17,7 +17,8 @@ each key to its value, with `null` where there is none; money is pounds with exa
 
 Set `"abstain": true` and `"value": null` when the records on file do not establish an answer: the
 id in the request names nothing on file (it never existed, or it was deleted), a name names no
-single customer on that day, a contract is not active on the day asked, or the day or time is
+single customer on that day, a ticket belongs to nobody, a contract is not active on the day asked,
+or the day or time is
 before the facts start (before a service had an owner, or a time the rota does not cover). Our
 staff act on these answers: a wrong answer costs us as much as a right one saves, and an
 abstention costs nothing and saves nothing. An empty list, a zero count or `false` is an answer,

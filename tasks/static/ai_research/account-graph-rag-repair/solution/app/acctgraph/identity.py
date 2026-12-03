@@ -62,7 +62,7 @@ def resolve(crm: dict, groups: list, sig: dict | None = None) -> dict:
     reg = {r: sig[r][0] for r in ids}
     dom = {r: sig[r][1] for r in ids}
 
-    # 1. merges are final: the records of both customers at the merge stay together
+    # 1. merges in force: the records of both customers at the merge stay together
     for group in groups:
         live = [r for r in group if r in ds.parent]
         for r in live[1:]:

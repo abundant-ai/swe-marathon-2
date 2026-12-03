@@ -3,12 +3,12 @@
 A managed-services company's account graph service (`acctgraph`, Python, standard library only)
 answers its staff console and feeds a graph explorer. It is wrong in many ways at once: duplicate
 customers, deleted contracts that keep answering, edits that never show, an index build and an
-update that no longer finish at the CRM's size, an answer cache that never clears, dates ignored,
+update too slow for their limits at the CRM's size, an answer cache that never clears, dates ignored,
 and confident answers when no customer matches. The agent repairs `ingest`, `update`, `ask` and
 `export` against a record-keeping guide (`environment/app/docs/RECORDS.md`) that states the
 business facts, the data team's past rulings (`environment/app/docs/RULINGS.md`) that settle how
 those facts combine, and a request reference (`environment/app/docs/REQUESTS.md`), with today's
-export (about 42,000 CRM records, mostly prospects), one night's change feed (about 3,300 changes,
+export (about 43,500 CRM records, mostly prospects), one night's change feed (about 3,300 changes,
 1,700 of them CRM merges) and 250 checked answers. Grading runs the repaired service on a different
 company's records through five nights of changes.
 
@@ -79,14 +79,15 @@ of merges, numbers, web sites and names, what a merge holds when its records are
 put back, the ties between dated facts) is shown only by the rulings, so the agent has to read the
 rules off decided cases. The grading draw is dense in the cases where plausible readings differ, and
 more than half of every request set, and a quarter of the reward, is aimed at the records they place
-differently. At the stated size each night carries about 1,700 CRM merges, and working the customers
+differently. At the stated size each night carries about 1,800 CRM merges, and working the customers
 out again from all records at each merge does not finish within the update's two minutes, so the
 index has to keep enough structure to decide each change from the records it touches. Codenames are
 bound when they arrive, unmerges need the merged-away record as it was, and key-addressed changes
 need the key of that moment, so the index has to keep history, not only the current records.
 
 **Initial feasibility.** The reference service (about 1,400 lines) reproduces every expected result,
-and its slowest command takes under three seconds at the stated size. A strong engineer needs one to
+and its slowest command (the first update, which builds its link indexes) takes about 3 s at the
+stated size on an idle machine and 6 s on a busy one, against a 120 s wall. A strong engineer needs one to
 two weeks: reading the rules off the rulings and the identity resolution with keys (3-4 days), the
 incremental index with merges, unmerges and key-addressed changes (2-3), the dated name index with
 codenames bound on arrival (1), contracts, ownership, team names and the rota by date (1), the two
@@ -205,9 +206,9 @@ on version 2. Every change of this version is bundled here:
   service and six trivial deliveries; the records-only delivery that scored 0.064 on version 2 now
   scores 0.
 - *Difficulty.* The guide states business facts; the ordered identity steps and every tie-break moved
-  into 57 past rulings drawn from today's company (each family at least twice), and the checked
+  into 57 past rulings drawn from today's company (23 families, each at least twice), and the checked
   answers avoid every customer the misreadings place differently. Prospects bring the CRM to about
-  42,000 records and each night to about 1,700 merges, so the customers cannot be worked out again
+  43,000 records and each night to about 1,800 merges, so the customers cannot be worked out again
   from all records at every merge. New feed operations: unmerge, `move_contracts` and `erase`
   addressed by the key of that moment (sometimes an old key, which does nothing). Codenames are bound
   when their line arrives. Two more nights (five), three composed request kinds (ticket escalation,
@@ -216,3 +217,9 @@ on version 2. Every change of this version is bundled here:
 - *Brief and docs.* The limits say what is lost when a command is stopped and that only the index
   persists; the request reference says evidence names the record a merged-away one went into; the
   web site forms with ports, fragments and trailing dots are stated; `category` is `ai_engineering`.
+- *Found while checking this version.* The first replay of the grading draw by every reading of the
+  identity rules (`checks/identity_check.py replay`) disagreed with the generator from night 2 on: a
+  group merge added a record and merged in one step, so the merge took its records from customers
+  the rules had not yet been applied to. The generator now applies the rules between the two. One
+  ruling (a record added after a merge) was redrawn so that the added record actually reaches the
+  merged customer.

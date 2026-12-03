@@ -92,16 +92,16 @@ holds together, and what happens when a record reaches a customer only through o
 ### 2.3 The customer's key
 
 A customer is reported by its key: the `crm_id` of its oldest record still on file (by `created`;
-the rulings settle ties). Keys change when records are merged away, deleted or added; the key is
-always the one in force when the question is asked.
+the rulings settle ties). Keys change when records are merged away, deleted, added or restored; the
+key is always the one in force when the question is asked.
 
 ### 2.4 Merges, unmerges and deletions in the CRM
 
 The change feed (section 8) can merge one CRM record (the merged-away record) into another. A merge
-is final: the two customers the records belonged to at that moment, with every change before it in
-the feed applied, are one customer from then on, whatever later changes do to their fields or to
-other records. The rulings show what that means when records of a merge are later deleted or put
-back.
+holds until the CRM team undoes it: the two customers the records belonged to at that moment, with
+every change before it in the feed applied, are one customer from then on, whatever later changes do
+to their fields or to other records. The rulings show what that means when records of a merge are
+later deleted or put back.
 
 The merged-away record is gone, but its id still stands for the record it was merged into (and,
 if that record is merged in turn, for the one it went into) wherever it appears: in requests, and
@@ -220,7 +220,8 @@ codenames) among the records on file when the line reached us (in the export, or
 a change feed), and it stays with that customer, the one holding the record that was that
 customer's key then, from that line on until the bot retires it or assigns it again, whatever later
 happens to the name. If `<name>` named no single customer then, the codename names nobody until it
-is assigned again; if the record it stays with is deleted, it names nobody. A codename's state on a
+is assigned again; if the record it stays with is merged away, it stays with the record that one
+went into (2.4), and if it is deleted, the codename names nobody. A codename's state on a
 day is its state at the end of that day, taking the bot's lines from every thread in time order
 (lines with the same time in order of thread id, then of their place in the thread).
 
