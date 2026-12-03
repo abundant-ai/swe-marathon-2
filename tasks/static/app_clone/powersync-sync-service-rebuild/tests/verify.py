@@ -49,6 +49,7 @@ LANE_USERS = ["fl0", "fl1", "fl2", "fl3"]
 SEAL = re.compile(rb"//# fl-seal [0-9a-f]{32}")
 WATCHDOG_S = 8400.0
 SDK_SCRIPT = "/opt/client/sdk_state.mjs"
+SDK_SMOKE = "/opt/client/smoke-result.txt"
 CAPS = {
     "connect": 120.0,
     "barrier": 60.0,
@@ -410,6 +411,16 @@ def check(board, cases, expected, limits, lane_objs):
 # ----- recording -------------------------------------------------------------------------------
 
 
+def sdk_smoke():
+    """(True, text) when the image's build found that the client SDK opens a database."""
+    try:
+        with open(SDK_SMOKE, encoding="utf-8", errors="replace") as f:
+            text = f.read().strip()[:400]
+    except OSError:
+        return False, "no record of the client SDK check"
+    return text.endswith("the client SDK opened a database"), text
+
+
 def sdk_state(endpoint, ident, request):
     """The rows the shipped client SDK holds after its first complete sync, as (type, id, data)."""
     cfg = {
@@ -542,11 +553,21 @@ def record(board, cases, lane_objs):
     # P2: the state of every client after every change, and the client SDK's view of the end.
     t = time.monotonic()
     sdk = {}
+    sdk_ok, smoke = sdk_smoke()
+    metrics["notes"].append("client SDK check at image build: " + smoke)
 
     def after(ctx, drv, rec):
         if rec.get("error") is not None:
             return
         checks = {}
+        if not sdk_ok:
+            for name in drv.conns:
+                checks[name] = {
+                    "error": "the client SDK did not open a database in this image",
+                    "agrees": False,
+                }
+            sdk[rec.get("case_id")] = checks
+            return
         for name, conn in drv.conns.items():
             ident = drv.identities.get(conn.identity) or {
                 "sub": conn.identity,

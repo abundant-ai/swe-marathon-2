@@ -12,6 +12,7 @@
 # user.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
+cat /opt/client/smoke-result.txt 2>/dev/null || true
 src=$(/opt/kit/py/bin/python -I -B "$here/release.py")
 test -x "$src/usr/local/bin/node"
 dst=/app/fieldline

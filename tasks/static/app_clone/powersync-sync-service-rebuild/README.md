@@ -233,3 +233,18 @@ Highest residual risk: medium, the uid separation between `dev` and the lab insi
   - Debian packages come from the live bookworm mirror (Python 3.11 is asserted and every
     installed version is listed in `/opt/system-packages.txt`): a dated snapshot mirror would pin
     them further but adds an outside service whose outage fails an image build.
+
+### 2026-12-03, first platform builds
+
+- The first recording version's work-machine build ran past its 3,600 s limit on all five runs,
+  with no build output kept. The sandbox's memory stayed flat from about nine minutes in, which
+  fits one small process waiting rather than Postgres and the reference at work. The likely
+  cause: both images' client SDK smoke checks ended with `db.close()` and no `process.exit`, so
+  the SDK's worker could keep `node` alive with no time limit.
+- Every build step that fetches or runs something now has its own time limit and names itself
+  when it fails (system packages, the two kits, the client SDK install, the sample recording);
+  the smoke checks end their own process within 300 s and record the outcome in
+  `/opt/client/smoke-result.txt` instead of stopping the build. The reference solution prints the
+  work machine's record; a recording pass notes the checking image's and skips the SDK
+  cross-check when the SDK could not open a database there. `[environment] build_timeout_sec`
+  is 5,400 s (Harbor also bounds the separate checking image's start by it).
