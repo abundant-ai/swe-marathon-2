@@ -11,12 +11,14 @@ hard links, limits, refusal) and examples/check.py (with a stand-in decoder).
 """
 
 import hashlib
+import importlib
 import importlib.machinery
 import importlib.util
 import json
 import os
 import stat
 import struct
+import subprocess
 import sys
 import tempfile
 
@@ -24,9 +26,11 @@ TASK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(TASK, "tests"))
 sys.path.insert(0, os.path.join(TASK, "tests", "record"))
 
-import record
-import scoring
-import verify
+# Loaded once the paths above are set; tests/record/ comes first, so `record` is
+# tests/record/record.py.
+record = importlib.import_module("record")
+scoring = importlib.import_module("scoring")
+verify = importlib.import_module("verify")
 
 FAILS = []
 
@@ -824,6 +828,34 @@ def check_sweep():
             "sweep: a tree that is not a folder",
             (m["state"], os.path.isdir(root)),
             ("missing", True),
+        )
+    with tempfile.TemporaryDirectory() as tmp:
+        sweep, root, manifest = sweep_in(tmp)
+        with open(root, "w") as f:
+            f.write("not a folder")
+        real_run = subprocess.run
+
+        def rm_aside_hangs(args, **kw):
+            if args[-1] == sweep.ASIDE:
+                raise subprocess.TimeoutExpired(args, kw.get("timeout"))
+            return real_run(args, **kw)
+
+        sweep.subprocess = type(
+            "Sub",
+            (),
+            {
+                "run": staticmethod(rm_aside_hangs),
+                "DEVNULL": subprocess.DEVNULL,
+                "SubprocessError": subprocess.SubprocessError,
+            },
+        )
+        code = sweep.main()
+        with open(manifest) as f:
+            m = json.load(f)
+        expect(
+            "sweep: a timed-out clean-up after the manifest still exits 0",
+            (code, m["state"], os.path.isdir(sweep.ASIDE)),
+            (0, "missing", True),
         )
     with tempfile.TemporaryDirectory() as tmp:
         sweep, root, manifest = sweep_in(tmp)

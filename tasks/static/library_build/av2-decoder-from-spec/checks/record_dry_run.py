@@ -11,6 +11,7 @@ stream whose gc build differs (dropped and replaced in plan order) and one whose
 at weight 0, in the ledger), which must fail the weight-0 gate.
 """
 
+import importlib
 import json
 import os
 import sys
@@ -19,7 +20,8 @@ import tempfile
 TASK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(TASK, "tests", "record"))
 
-import record
+# Loaded once the path above is set: tests/record/record.py.
+record = importlib.import_module("record")
 
 FAILS = []
 

@@ -197,8 +197,8 @@ it reachable for a decoder without inter. Headers are a gradient, not a difficul
 
 | Check | Result |
 | --- | --- |
-| `ruff check`, `ruff format --check` (ruff 0.17.6, the pinned version) on every Python file, the sweep included | pass |
-| `checks/dry_run.py` (scoring with F5, regions, the OBU layer and F5 rewrites, header cross-checks, keep rule, example MD5s, manifest and copy with execute bits, output folder, sweep rules, hard links, limits, refusal, deep nesting, the example checker) | 99 of 99 pass under Python 3.11 |
+| `ruff check`, `ruff format --check` on every Python file, the sweep included, with both ruff 0.17.6 (the pinned version) and ruff 0.15.13 (whose default rules include E402) | pass |
+| `checks/dry_run.py` (scoring with F5, regions, the OBU layer and F5 rewrites, header cross-checks, keep rule, example MD5s, manifest and copy with execute bits, output folder, sweep rules, hard links, limits, refusal, deep nesting, a timed-out clean-up after the manifest, the example checker) | 100 of 100 pass under Python 3.11 |
 | `checks/record_dry_run.py`: the recording job end to end with stand-in encoder, decoders, header reader and reference (plan-order dispatch, F5 rewrites and examples, reference runs under the limits wrapper, outputs; a compiler difference dropped and replaced; a later-AVM difference kept at weight 0, ledgered, and failing the weight-0 gate) | 19 of 19 pass under Python 3.11 |
 | Every runtime script parses under Python 3.11 (the images' Python) | pass |
 | avmenc flags in the plan and in `record.py` against AVM v1.0.0's `av2/arg_defs.c` | all 84 present |
@@ -349,3 +349,16 @@ Where a finding was answered differently from its suggested fix:
 Validation of this round: ruff clean; dry run 99 of 99; recording dry run 19 of 19; static checks of
 flags, options and paths.
 Not done: the recording job, image builds, platform runs, and the independent re-check of this round.
+
+Re-check of round 1, three items fixed:
+
+- The old recorder `tests/record.py` (before round 1, no hard gates) is removed; it was unused but would
+  have gone into the bundle. The recording job is `tests/record/record.py` only.
+- `fsmaint-sweep` no longer fails the hook when clearing the set-aside entries times out or errors after
+  the manifest is written; the dry run covers it.
+- `ruff clean` held only under the pinned ruff 0.17.6, whose default rules leave out E402; ruff 0.15.13
+  reported four E402s in the two check scripts. They now load their modules with
+  `importlib.import_module`, and both ruff versions pass.
+
+Validation: ruff 0.17.6 and 0.15.13 clean; dry run 100 of 100 and recording dry run 19 of 19 under
+Python 3.11 (and 3.9). No Docker, no platform run.
