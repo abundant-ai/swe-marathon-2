@@ -247,3 +247,14 @@ collect trap on the platform, the platform's pre-trial audit, and an independent
   "F.1. 2.5 - October 2026".
 - The pre-upload integrity check passed with one warning: neither `.dockerignore` excluded `.git`. Both now carry
   `**/.git`. Nothing else changed. New content hash `c1470d6ff209` (packaged twice, same hash), 1,053 files, 76.7 MB.
+- Uploaded as version 1. Both images built on the platform. Reference and empty runs, two each, on version 1:
+
+| Run | Reward | Detail |
+| --- | --- | --- |
+| Reference `-1` | 1.0 | 320 of 320 assets exact, every run `ok`, slowest 0.17 s; collect record `complete`, 14 files, nothing removed, `build.sh` and `bin/c2pav` arrived as 0755 |
+| Reference `-2` | 1.0 | the same |
+| Empty `-3` | 0.0 | the starter `build.sh` builds; every run exits 1 (no `bin/c2pav`); collect record `complete`, 2 files |
+| Empty `-4` | 0.0 | the same |
+
+  The checking machine resolved gcc 4:12.2.0-3, libc6-dev 2.36-9+deb12u14, libssl-dev and libssl3
+  3.0.22-1~deb12u2.
