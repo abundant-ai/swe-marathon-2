@@ -127,7 +127,7 @@ with curl. The development container's own network policy blocks Google Drive as
 obtained, so the layout and value range of the official arrays are still unknown. The task stays blocked
 until the archive is available from a host a build can reach.
 
-### 2026-12-03 (11:20 UTC: parked)
+### 2026-12-03 (11:35 UTC: parked)
 
 The user decided to park this task. No further runs or probes; the protocol, base learner and reference
 learner stay as drafts aligned to the paper's code. To resume, the authors' archive (or an agreed
