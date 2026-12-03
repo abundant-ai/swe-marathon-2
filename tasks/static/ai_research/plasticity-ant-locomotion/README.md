@@ -56,7 +56,7 @@ No task ratings yet: `harbor check` has not been run.
 | --- | --- | --- | --- | --- |
 | ant-v0 (draft) | PPO on MuJoCo Ant with friction redrawn every segment; candidate writes `learner.py`; reward planned as late-run return between measured anchors | Protocol, base learner, reference learner (L2 + continual backpropagation), replication bundle | [ant-lop-replication](https://www.oddish.app/experiments/5f18ae12) (running) | none |
 
-### 2026-12-03 (08:45 UTC: draft and replication)
+### 2026-12-03 (08:20 UTC: draft and replication)
 
 Wrote `environment/app/protocol.py`, `environment/app/base_learner.py`, `solution/learner.py` and
 `scripts/reference_learners/l2_learner.py`. Smoke-tested locally on CPU: two short segments of the base
@@ -67,3 +67,10 @@ core including updates, so 20 million steps take roughly 3.7 hours here.
 Submitted to Oddish: a two-segment probe, and base / L2 / continual backpropagation on seeds 0 to 3
 at 20 segments of 1,000,000 steps (two 8-CPU jobs, six processes each). These runs decide whether loss
 of plasticity shows at this scale and where the anchors can sit. Nothing has been measured yet.
+
+### 2026-12-03 (08:40 UTC: probe result, L2 runs resubmitted)
+
+The probe ran on Oddish at about 1,100 steps per second per process with six processes on eight CPUs,
+so the 20-million-step runs need about 5 hours. The L2-only learner failed to import in the bundle (a
+path lookup in `l2_learner.py`); fixed and resubmitted as its own job (`ant-lop-l2`, seeds 0 to 3). The
+base and continual-backpropagation runs were not affected.

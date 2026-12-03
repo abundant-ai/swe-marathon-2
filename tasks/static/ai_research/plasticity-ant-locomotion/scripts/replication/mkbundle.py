@@ -1,6 +1,6 @@
 """Assemble an author-only Oddish bundle that runs learners through the protocol on CPUs.
 
-usage: python scripts/replication/mkbundle.py NAME SEEDS(comma) SEGMENTS STEPS TIMEOUT_SEC
+usage: python scripts/replication/mkbundle.py NAME SEEDS(comma) SEGMENTS STEPS TIMEOUT_SEC [LEARNERS(comma)]
 
 Every (learner, seed) pair runs as its own process. Results land in /app/out/<learner>_s<seed>/segment_K.json.
 """
@@ -11,6 +11,7 @@ from pathlib import Path
 
 TASK = Path(__file__).resolve().parents[2]
 name, seeds, segments, steps, timeout = sys.argv[1:6]
+labels = sys.argv[6].split(",") if len(sys.argv) > 6 else ["base", "l2", "cbp"]
 out = TASK / "experiment" / "dist" / name
 if out.exists():
     shutil.rmtree(out)
@@ -51,7 +52,8 @@ shutil.copy2(TASK / "scripts" / "reference_learners" / "l2_learner.py", sol / "l
     'print("cpus", os.cpu_count(), flush=True)\n'
     "procs = []\n"
     f"for seed in [{seeds}]:\n"
-    '    for label, file in (("base", "base.py"), ("l2", "l2.py"), ("cbp", "learner.py")):\n'
+    f"    for label in {labels!r}:\n"
+    '        file = {"base": "base.py", "l2": "l2.py", "cbp": "learner.py"}[label]\n'
     '        out = f"/app/out/{label}_s{seed}"\n'
     "        os.makedirs(out, exist_ok=True)\n"
     '        cmd = [sys.executable, "-W", "ignore", os.path.join(here, "protocol.py"), os.path.join(here, file),'
