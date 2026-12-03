@@ -184,8 +184,36 @@ def retention_ceiling(
     }
 
 
+def adam_variant(base: Any) -> Any:
+    """Return the plain learner with Adam in place of SGD.
+
+    Used only to study which baseline loses plasticity. The optimizer's
+    statistics are not saved, which is acceptable for an uninterrupted run.
+
+    Args:
+        base: The plain SGD learner class.
+
+    Returns:
+        A learner class with the same interface.
+    """
+
+    class AdamLearner(base):
+        def __init__(self, spec: StreamSpec, seed: int, learning_rate: float) -> None:
+            super().__init__(spec, seed, learning_rate=learning_rate)
+            self.optimizer = torch.optim.Adam(
+                self.network.parameters(), lr=learning_rate
+            )
+
+    return AdamLearner
+
+
 def floor(
-    stream: Stream, device: str, measured: tuple[int, ...], seed: int
+    stream: Stream,
+    device: str,
+    measured: tuple[int, ...],
+    seed: int,
+    rates: tuple[float, ...] = SGD_RATES,
+    optimizer: str = "sgd",
 ) -> dict[str, Any]:
     """Measure the plain SGD learner run continually over the stream.
 
@@ -197,6 +225,8 @@ def floor(
         device: Torch device string.
         measured: Tasks measured as the task being taught.
         seed: Seed for the learner.
+        rates: Step sizes to try.
+        optimizer: "sgd" for the plain learner, "adam" for its Adam variant.
 
     Returns:
         Mean accuracy on the measured tasks, mean accuracy on earlier tasks
@@ -205,9 +235,11 @@ def floor(
         for every step size tried.
     """
     learner_class = load_sgd_learner()
+    if optimizer == "adam":
+        learner_class = adam_variant(learner_class)
     best: dict[str, Any] | None = None
     by_rate: dict[str, dict[str, float]] = {}
-    for rate in SGD_RATES:
+    for rate in rates:
         with tempfile.TemporaryDirectory() as work_dir:
             result = run_stream(
                 lambda spec, s, rate=rate: learner_class(spec, s, learning_rate=rate),
@@ -235,7 +267,13 @@ def floor(
 
 
 def measure_stream(
-    entry: dict, datasets: Path, device: str, seeds: int, joint: bool = True
+    entry: dict,
+    datasets: Path,
+    device: str,
+    seeds: int,
+    joint: bool = True,
+    rates: tuple[float, ...] = SGD_RATES,
+    optimizer: str = "sgd",
 ) -> dict[str, Any]:
     """Compute the floor and ceilings of one stream over several seeds.
 
@@ -249,6 +287,8 @@ def measure_stream(
         joint: Whether to train the retention ceiling. Without it the
             retention anchors are left empty, tasks spread over the whole
             stream are measured, and the result is for studying plasticity only.
+        rates: Step sizes tried for the continually trained learner.
+        optimizer: Its optimizer, "sgd" or "adam".
 
     Returns:
         The four anchors as means over seeds, their standard deviations, and
@@ -268,7 +308,7 @@ def measure_stream(
     for seed in range(seeds):
         started = time.perf_counter()
         run = {
-            "floor": floor(stream, device, measured, seed),
+            "floor": floor(stream, device, measured, seed, rates, optimizer),
             "plasticity_ceiling": plasticity_ceiling(stream, spec, measured, seed),
             "retention_ceiling": (
                 retention_ceiling(stream, spec, plan, seed) if with_retention else None
@@ -323,6 +363,20 @@ def main() -> int:
         help="Shorten every stream to at most this many tasks.",
     )
     parser.add_argument(
+        "--examples-per-task",
+        type=int,
+        default=None,
+        help="Replace every stream's task length; longer means more passes.",
+    )
+    parser.add_argument("--optimizer", choices=("sgd", "adam"), default="sgd")
+    parser.add_argument(
+        "--rates",
+        type=float,
+        nargs="*",
+        default=list(SGD_RATES),
+        help="Step sizes of the continually trained learner.",
+    )
+    parser.add_argument(
         "--plasticity-only",
         action="store_true",
         help="Skip the retention ceiling, which dominates the cost.",
@@ -354,9 +408,18 @@ def main() -> int:
         if args.max_tasks is not None:
             shortened = min(entry["config"]["n_tasks"], args.max_tasks)
             entry = {**entry, "config": {**entry["config"], "n_tasks": shortened}}
+        if args.examples_per_task is not None:
+            longer = {**entry["config"], "examples_per_task": args.examples_per_task}
+            entry = {**entry, "config": longer}
         print(f"{name}", flush=True)
         measured = measure_stream(
-            entry, datasets, args.device, args.seeds, joint=not args.plasticity_only
+            entry,
+            datasets,
+            args.device,
+            args.seeds,
+            joint=not args.plasticity_only,
+            rates=tuple(args.rates),
+            optimizer=args.optimizer,
         )
         references[name] = measured["reference"]
         details[name] = measured

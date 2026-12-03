@@ -700,3 +700,24 @@ stream measured so far shows loss of plasticity.
 
 Not done: one seed per stream; four long streams unmeasured; no stream
 redesign tried.
+
+### 2026-12-03 (nineteenth entry)
+
+Author decision: launch the sweep that looks for a setting where plain
+training loses plasticity.
+
+Executed: `scripts/compute_references.py` gained `--optimizer`, `--rates`,
+and `--examples-per-task`; `scripts/package.py` gained `--tag` and
+`--measure-options`. Submitted three trials in parallel on
+`cifar100-pairs-1000` (1,000 tasks, one seed, plasticity only) in collection
+`plasticity-retention-learner`, each changing one thing from the run in the
+seventeenth entry:
+
+| Trial tag | Change | Step sizes |
+| --- | --- | --- |
+| `passes` | 20,000 examples per task, about 20 passes over its 1,000 images, instead of 3,000 | SGD 0.01, 0.03 |
+| `adam` | Adam instead of SGD without momentum | 0.0003, 0.001, 0.003 |
+| `highlr` | Larger SGD step sizes | 0.1, 0.3 |
+
+Not done: no result yet. The combination of Adam and many passes is not in
+the sweep.
