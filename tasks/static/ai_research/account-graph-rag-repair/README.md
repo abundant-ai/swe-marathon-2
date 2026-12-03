@@ -277,3 +277,11 @@ never reached that line.
   (the only parts that need root or Linux): the reference scores 1.0 and the unchanged service
   0.0, its twelve raw metrics equal to `anchors.json` to the last digit, with its three updates
   stopped at their 120 s wall as before.
+- **Version 2 on the platform (separate grading machine):** reference 1.0 and 1.0, every metric
+  1.0; no-op 0.0 and 0.0, its twelve raw metrics equal to `anchors.json`, its three updates
+  stopped at the wall. The platform machine ran the unchanged service about 2.5 times slower than
+  this one (each ask about 21.5 s against its 120 s wall, the export 21.1 s against 60 s); the
+  reference's slowest command took 0.6 s.
+
+**Remaining:** the platform's pre-trial audit and its verdict; a difficulty probe by a fresh
+session that sees only the shipped files; a resolver written by someone who sees only the guide.
