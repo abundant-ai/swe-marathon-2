@@ -92,23 +92,63 @@ exact output is known in closed form. I found no public work that compiles a
 continual learning algorithm this way; that absence is from one search and is
 unverified.
 
-### 6. Benchmarks of agents doing related work
+### 6. Agent benchmarks: task lists inspected
 
-[Continual Learning Bench](https://arxiv.org/pdf/2606.05661),
-[AgentCL](https://arxiv.org/pdf/2606.02461), and
-[SWE-Bench-CL](https://arxiv.org/pdf/2507.00014) measure whether an agent
-learns across episodes, usually through external memory. They do not ask an
-agent to build a weight-update method. FrontierSWE lists ML research tasks and
-[DeepSWE](https://arxiv.org/abs/2607.07946) has 113 engineering tasks; I did
-not inspect their task lists. MLE-bench, PaperBench, RE-Bench, MLGym, and
-Multi-Step SWE comparisons are unverified.
+Inspected on 2026-12-03 from repositories and paper tables. No benchmark below
+has a task that writes a stream of knowledge into model weights and measures
+retention along the stream.
+
+| Benchmark | Source read | Tasks | Closest task | Difference from this proposal |
+| --- | --- | --- | --- | --- |
+| [FrontierSWE](https://github.com/Proximal-Labs/frontier-swe-v2) v1 and v2 | Repo clones; all `task.toml` and instructions | 17, then 34 | `multi-gpu-efficient-finetuning`, `frogsgame-post-training`; a removed `model-merger` task | Single-task LoRA training with one metric. `model-merger` (five experts, no gradients) was deleted before release: "too easy (0.97 reward on first try)". |
+| [DeepSWE](https://github.com/datacurve-ai/deep-swe) v1.1 | Repo clone; all 113 `task.toml` | 113 | None | All are feature or bug patches to open-source repositories. No ML research. |
+| [Multi-step SWE](https://arxiv.org/abs/2611.07166) (Klavis AI) | Paper, Table 8, all rows | 69 | None | Migration, optimization, feature, and version-upgrade chains. No ML. |
+| [SWE-Marathon v1](https://arxiv.org/pdf/2606.07682) | Paper, Table 2 | 20 | `post-train-ifeval`, `parameter-golf` | One fine-tune to a score target; one small-model training run under a size cap. No sequence, no retention. |
+| [MLE-bench](https://github.com/openai/mle-bench) | Repo split files | 75 + 7 dev | None | Static supervised Kaggle prediction. Judged from competition IDs. |
+| [PaperBench](https://arxiv.org/abs/2504.01848) | Repo and paper | 20 + 3 dev | "What Will My Model Forget?"; dev: "Self-Expansion ... Mixture of Adapters for Continual Learning" | Paper replications graded by rubric; small class-incremental or RL settings; gradient training. |
+| [RE-Bench](https://github.com/METR/RE-Bench) and HCAST | Repo README (archived, deprecated); HCAST paper appendix | 7; 189 mostly private | "Fix Embedding"; HCAST `gpt2_algo_circuits` | One-shot weight repair; a hand-designed or trained tiny transformer for a static algorithm. |
+| [WeightBench](https://arxiv.org/abs/2611.18553) | Full paper and repo task registry | 42 | LOOP and SYC patching; PAIR-002/003 traps; GAME and GO weight writing | See below. |
+| [MLRC-Bench](https://arxiv.org/abs/2504.09702), [ML Research Benchmark](https://arxiv.org/abs/2410.22553) | Paper tables | 7 each | "LLM Merging", "Machine Unlearning" | One-shot merge of a fixed expert set; unlearning one forget set on an image classifier. |
+| [PostTrainBench](https://arxiv.org/abs/2603.08640) | Repo and paper | 28 configurations | None | Post-train a base model for one evaluation. |
+| MLGym-Bench, InnovatorBench, ResearchCodeBench, LLM speedrunning | Paper task tables | 13, 20, 20, 19 | ResearchCodeBench "Data Unlearning in Diffusion Models" | Fill in method code for one paper. |
+| Terminal-Bench 2.0 | Repo task names | 89 | `pytorch-model-recovery` | Rebuild an architecture from a state dict. |
+
+Partial views: MLAgentBench, Terminal-Bench 1.0, MLR-Bench (101 of 201 prompts),
+LMR-Bench, RExBench (names only), EXP-Bench and CORE-Bench (paper level only).
+Nothing relevant was seen in the parts read. Blocked from this session:
+metr.org, swe-marathon.org, multistepswe.com, frontierswe.com,
+deepswe.datacurve.ai, tbench.ai. Tasks added after the papers and repository
+snapshots were not seen.
+
+**WeightBench is the closest public work.** It is a preprint (13 Nov 2026) with
+42 one-shot tasks in five tracks: read, fix, write, recognise impossible edits,
+and hardware-aware optimisation. Agents work in a CPU sandbox with no gradient
+descent, 1 to 3 hours per task, mostly on models of 0.8B parameters or fewer.
+Three facts matter here:
+
+- It has no sequential, lifelong, merging, adapter, or unlearning task.
+- It treats writing new knowledge into a language model as an *infeasible* trap
+  under its edit budgets (PAIR-002, PAIR-003).
+- On language-model fixes the authors report that "no agent came close to a
+  gradient-fitted fix"; the best macro score is 0.57.
+
+A cluster of November 2026 preprints studies "weight-space programming", where
+an LLM agent writes weights directly:
+[2611.26841](https://arxiv.org/abs/2611.26841) (writes in-context task vectors
+into weights), [2611.09382](https://arxiv.org/abs/2611.09382) (16 editing
+trajectories; uneven transfer), [2611.22055](https://arxiv.org/abs/2611.22055)
+(agents prefer a sparse associative table for facts),
+[2611.21449](https://arxiv.org/abs/2611.21449) and
+[2611.08070](https://arxiv.org/abs/2611.08070) (replication and a sceptical
+study). I read only their abstracts. None covers continual learning. Whether
+weight programming can accumulate knowledge over a long stream is an open
+question that this literature has not asked.
 
 Inside this repository, the closest task is
 [strawberry](../harness_optimization/strawberry/README.md), which builds an
 external memory store behind a fixed assistant. No current task changes model
 weights. A Titans training task existed and was removed in commit `c3e0f3d1`;
-I do not know the reason, and it is worth checking before choosing a
-training-heavy candidate.
+I do not know the reason.
 
 ## Candidates
 
@@ -243,22 +283,66 @@ stream of facts while keeping held-out QA within a stated loss.
 **Why it is weaker.** It is close to reproducing one paper, and the retrofit
 quality on a small model sets the ceiling.
 
-## Recommendation
+## Revised ranking (after benchmark inspection and the open-problem requirement)
 
-Start with **A**. It matches all three criteria if one measurement comes out
-in the right range: UltraEdit on a 10K slice of WikiBigEdit, scored by free
-generation with multi-hop probes. A result between the naive baselines and the
-retrieval reference gives a golden oracle with headroom. Keep **E** as a later
-step of the same task.
+The author added a fourth criterion on 2026-12-03: the task should be an
+important or open AI research problem. An open problem has no solved oracle, so
+"golden oracle" below means the strongest published method, run and measured by
+us on the task's own evaluation, with reward available above it. Two reference
+ceilings bound the scale: the base model with the facts in context, and a
+retrieval system. Oracle validation is pending for every candidate.
 
-Choose **B** instead if a provable oracle matters more than realism. It is the
-only candidate where the correct answer is known exactly before any experiment.
+| Rank | Candidate | Open problem it tests | Decision |
+| --- | --- | --- | --- |
+| 1 | **A + E as one multi-step task** | Can a model's weights serve as a long-lived, revisable store of knowledge that the model can reason over? | Recommended. |
+| 2 | **C** | Can context be consolidated into weights continually within a fixed budget? | Alternative; highest compute. |
+| 3 | **B** | Narrow: can a continual learner be written by hand? | Keep only if an exact oracle outweighs importance. |
+| – | D | – | Dropped. FrontierSWE removed a one-shot version as too easy, and the continual version uses the same closed-form tools. |
+| – | F | – | Dropped. Close to reproducing one paper. |
+
+### Recommended task: a lifelong knowledge writer for LLM weights
+
+Three steps, each carrying the earlier requirements forward:
+
+1. **Insert.** Write a stream of 100K+ dated facts into a frozen 7–8B model.
+   Weights only; fixed architecture; side state capped at a few megabytes.
+2. **Revise.** The stream now changes facts already written, some several
+   times. The model must give the current value.
+3. **Delete.** Some facts are withdrawn. The model must stop producing them
+   while keeping the rest.
+
+Any route is allowed: closed-form editing, a meta-trained editor, constrained
+finetuning, or direct weight programming.
+
+Why this is an open problem and not a reproduction:
+
+- WikiBigEdit reports that editing loses to retrieval and to finetuning with
+  merging at this scale.
+- "The Mirage of Model Editing" reports about 10% success after 1,000
+  sequential edits under free generation.
+- The cause of sequential stability is disputed in 2026 papers.
+- I found no method or benchmark for the insert, revise, delete sequence in
+  weights. LOKA keeps its codebook outside the weights.
+- WeightBench classes knowledge injection by weight programming as infeasible.
+
+Why agents and experts should struggle: the standard metrics hide the failure,
+so an agent that clones UltraEdit and checks teacher-forced accuracy will think
+it is done. Multi-hop use of written facts, repeated revision of one key, and
+capability retention pull against each other. Each full-stream run costs GPU
+hours, which forces experiment planning over days.
+
+First measurement, before any scaffolding: UltraEdit and RLEdit on a 10K slice
+of WikiBigEdit, scored by free generation with paraphrase, multi-hop, locality,
+and capability probes at several points along the stream, next to the
+in-context and retrieval ceilings. This sets the oracle's level and tells us
+whether step 1 alone already has enough headroom.
 
 Decisions needed from the author:
 
-1. Which candidate, or which pair.
-2. For A: base model and GPU budget per trial.
-3. For B: whether a narrower audience is acceptable.
+1. Confirm A + E as the task, or choose C or B.
+2. Base model and GPU budget per trial.
+3. Whether candidates may use any route, or whether the task should require
+   gradient-free weight programming in the WeightBench sense.
 4. Why the Titans task was removed, in case the reason applies here.
 
 ## Development log
@@ -276,3 +360,16 @@ benchmark comparisons marked unverified above remain open.
 
 Next: author picks a candidate. For A, the first action is the UltraEdit
 free-generation measurement described under Recommendation.
+
+### 2026-12-03 (second entry)
+
+Executed: five subagents inspected benchmark task lists from repositories and
+paper tables (FrontierSWE v1 and v2, DeepSWE, Multi-step SWE, SWE-Marathon v1,
+MLE-bench, PaperBench, RE-Bench and HCAST, WeightBench, and twelve other
+ML-research agent benchmarks). Section 6 now records what was read and what
+was only partly visible. Added the author's open-problem criterion, dropped
+candidates D and F, and merged A and E into one three-step recommendation.
+
+Not done: the first measurement is not run; several benchmark sites were
+blocked from this session; the weight-space-programming follow-up papers were
+read at abstract level only.
