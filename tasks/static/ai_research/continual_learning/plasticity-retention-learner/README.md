@@ -84,11 +84,13 @@ were only partly visible; those gaps are listed there.
 Both targets have references that do not depend on any submitted method or on
 an oracle solution:
 
-- **Plasticity reference.** A freshly initialised network trained on each task
-  alone, with the same examples and a tuned standard optimizer.
+- **Plasticity reference.** Plain Adam with its network and optimizer
+  initialised afresh at the start of every task, measured on the same
+  incoming examples.
 - **Retention reference.** The same network trained jointly on all compatible
   tasks.
-- **Floor.** Plain SGD run continually, as supplied to the candidate.
+- **Floor.** Plain Adam run continually, as supplied to the candidate, at the
+  better of the two published step sizes.
 
 Accuracy is deterministic given seeds. No LLM judge is needed for the score.
 Uncertainty: run-to-run variance across seeds, and whether the references are
@@ -113,8 +115,8 @@ constraints in this literature.
   the agent never saw.
 - **No task boundaries.** Many methods assume them.
 - **A small state allowance.** Replay alone cannot carry retention.
-- **Contradictory streams.** On label-reassignment streams, protecting old
-  weights is wrong. The learner has to tell from the data which regime it is in.
+- **Contradictory streams.** On class-pair and random-label streams,
+  protecting old weights is wrong. The learner has to tell from the data which regime it is in.
 - **Experiment planning.** Hundreds of cheap runs are possible in 12 hours.
   The risk is tuning to the development streams.
 
@@ -155,9 +157,9 @@ Requirement mapping. Evidence and pass conditions are author-only.
 | No other state | Run in a clean process with a read-only filesystem except the checkpoint path, no network | Sandbox | By construction |
 | Time allowance | Wall clock for the whole stream | Timer | Stream scores zero if exceeded |
 | One configuration | Same package run on every stream; source inspected for dataset-keyed tables | Run plus source scan | Run by construction; scan reported |
-| Still learns new tasks | Accuracy on each task's held-out set at the end of that task, late in the stream | Compared with fresh-network reference and SGD floor | Plasticity score |
-| Keeps earlier compatible tasks | Accuracy on held-out sets of all earlier tasks at several points | Compared with joint reference and SGD floor | Retention score |
-| Later task wins on contradictory streams | Label-reassignment streams | Plasticity score only | No retention term |
+| Still learns new tasks | Accuracy of each saved network on a sample of the batches that arrive before the next save, per task, over the whole stream | Compared with the reset-at-every-task reference and the Adam floor | Plasticity score |
+| Keeps earlier compatible tasks | Accuracy on held-out sets of all earlier tasks at several points | Compared with joint reference and Adam floor | Retention score |
+| Later task wins on contradictory streams | Class-pair and random-label streams | Plasticity score only | No retention term |
 | Works on every kind of stream | Private streams with other datasets, lengths, and seeds inside the stated ranges | Per-kind scores | Aggregation below |
 | Modular code, report, experiment files, progress log | Files present; report numbers regenerate from `/app/experiments` | File checks; a calibrated rubric judge for the report is optional and not designed | Development record |
 
@@ -171,8 +173,12 @@ Provisional constants. Implemented in [tests/verifier/scoring.py](tests/verifier
 For stream *s*, with learner value *x*, floor *f*, and reference *r*, define
 `n(x) = clip((x − f) / (r − f), 0, 1)`.
 
-- `P_s` = `n` of mean end-of-task accuracy on the current task over the last
-  20% of tasks, against the fresh-network reference.
+- `P_s` = `n` of the mean, over every task that has more than one class, of
+  the accuracy on that task's examples as they arrive, against the
+  reset-at-every-task reference. This is the average online task accuracy of
+  [Kumar, Marklund and Van Roy](https://arxiv.org/abs/2308.11958), read from
+  saved networks: the learner is saved about twenty times per task and each
+  save predicts up to eight of the batches delivered before the next save.
 - `R_s` = `n` of mean accuracy over all earlier tasks, averaged over five
   evenly spaced points in the stream, against the joint reference. Defined
   only for compatible streams. Averaging over points follows
@@ -180,8 +186,8 @@ For stream *s*, with learner value *x*, floor *f*, and reference *r*, define
 - `S_s` = `sqrt(P_s · R_s)` for compatible streams and `P_s` for contradictory
   streams. A stream that breaks its state or time allowance, or fails resume,
   has `S_s = 0`.
-- A stream also has `S_s = 0` when a recomputed process lifetime diverges by
-  more than 0.05 (see the hackability table).
+- A stream also has `S_s = 0` when a recomputed stretch of up to 12 saves
+  diverges by more than 0.05 (see the hackability table).
 - `A` = geometric mean over stream kinds of the arithmetic mean of `S_s`
   within the kind. The denominator is the fixed number of private streams.
 
@@ -192,11 +198,10 @@ content, experiment files, and a progress log with content.
 
 Why this shape: the geometric means make one configuration necessary, since a
 learner that fails one stream kind or one of the two objectives scores near
-zero. Plain SGD scores about 0 by construction. An evaluation error yields no
+zero. Plain Adam scores about 0 by construction. An evaluation error yields no
 reward.
 
-Open points: whether `clip` at 1 hides learners that beat a reference; the
-share of the tail used for `P_s`; whether to add a term for online accuracy.
+Open points: whether `clip` at 1 hides learners that beat a reference.
 
 ## Hackability assessment
 
@@ -264,7 +269,7 @@ The brief tells the agent to keep a working version in place.
 | Part | Location | Role |
 | --- | --- | --- |
 | Runtime package | [common/plasticity_retention_runtime](common/plasticity_retention_runtime/__init__.py) | `StreamSpec`, the fixed networks, stream construction, checkpoint reading, and the stream runner. Copied into both images. |
-| Development resources | [environment/resources](environment/resources/README.md) | Guide, plain SGD learner, six development stream definitions, and the command that runs a learner on a stream. |
+| Development resources | [environment/resources](environment/resources/README.md) | Guide, plain Adam learner, five development stream definitions, and the command that runs a learner on a stream. |
 | Development image | [environment/Dockerfile](environment/Dockerfile) | CUDA base, PyTorch 2.9.1, the runtime, MNIST and CIFAR-10, an empty `/app`. |
 | Verifier | [tests/verify.py](tests/verify.py), [tests/verifier](tests/verifier/registry.py) | Four registered checks, the isolated runner, and the reward. |
 | Evaluation image | [tests/Dockerfile](tests/Dockerfile) | Same base and packages, private panel and datasets readable by root only, and an unprivileged `learner` user. |
@@ -296,13 +301,15 @@ receives falls on a regular grid.
   `"network"` entry, loadable with `weights_only=True`), the layout of a batch,
   and that the learner is saved at regular intervals. The verifier needs the
   format to read the network without running learner code.
-- The lower bound on tasks in the brief is 5, not 20, because MNIST and
-  CIFAR-10 give five two-class tasks in class-incremental streams.
+- Streams follow published protocols instead of hand-set ones, and
+  plasticity is the accuracy on incoming examples (entries twenty-two and
+  twenty-three of the log).
 - `K` now also requires the resume check. A learner that does not continue
   from its file is breaking the "everything is in the checkpoint" rule.
 - `D` is thirds: report, experiment files, progress log.
-- Plain SGD's floor uses the best of three step sizes, so the floor is not
-  weakened by a poor setting.
+- The floor is plain Adam at the better of two step sizes, so it is not
+  weakened by a poor setting. Plain SGD was replaced because it does not lose
+  plasticity on these streams (entry twenty of the log).
 
 ### Validation performed
 
@@ -314,7 +321,7 @@ current user:
 | Reward formula boundaries (9 tests) | Pass |
 | Stream properties, including that batches span tasks, no short batch marks a task end, the specification has only the documented fields, and saves fall on a regular grid (8 tests) | Pass |
 | Untouched workspace | Gate fails, no stream runs, reward 0 |
-| Plain SGD learner | Gate passes, stream scored, valid reward |
+| Plain Adam learner | Gate passes, stream scored, valid reward |
 | Checkpoint over its allowance | Gate fails, reward 0 |
 | Network built wider than the specification | Gate fails, reward 0 |
 | Learner that ignores its file on load | Resume check fails, reward 0 |
@@ -354,21 +361,19 @@ python scripts/compute_references.py private --seeds 3
 python scripts/prepare.py --skip-datasets
 ```
 
-For each stream and seed the script runs plain SGD over the whole stream at
-three step sizes, trains fresh networks on eight single tasks at four Adam
-learning rates, and trains joint networks at up to five points at four
-learning rates. I have not measured how long this takes. The private panel
-delivers about 4.7 million examples per pass, one stream at batch size 1.
-My estimate is under an hour for the pilot and several GPU-hours for the full
-run; the pilot will replace that estimate.
+For each stream and seed the script runs plain Adam over the whole stream at
+two step sizes, runs it again with a fresh network at every task at the same
+two step sizes, and trains joint networks at up to five points at two step
+sizes. This section describes the plan as first written; the log records what
+was run and on which streams.
 
 What the results decide:
 
 | Question | Read from | If the answer is bad |
 | --- | --- | --- |
-| Is each ceiling above its floor by a clear margin? | `plasticity_ceiling − plasticity_floor`, `retention_ceiling − retention_floor` | A stream with no gap cannot be scored; lengthen it or change its network. Plain SGD may not lose plasticity on a stream that is too short. |
+| Is each ceiling above its floor by a clear margin? | `plasticity_ceiling − plasticity_floor`, `retention_ceiling − retention_floor` | A stream with no gap cannot be scored; lengthen it or change its network. Plain Adam may not lose plasticity on a stream that is too short. |
 | How noisy are the anchors? | `std` in the details file | Add seeds or held-out examples. |
-| How long does a stream take? | `observe_seconds` of plain SGD | Set each `time_limit_seconds` to a multiple of it. |
+| How long does a stream take? | `observe_seconds` of plain Adam | Set each `time_limit_seconds` to a multiple of it. |
 | Does the batch-size-1 stream run in reasonable time through the worker pipe? | Wall clock | Raise its batch size. |
 
 After that, a second experiment runs published methods (L2-Init, continual
@@ -825,3 +830,74 @@ scaling are unstated in the paper and were chosen here.
 Not done: no result yet. The runtime, example streams, hidden panel, and
 evaluation still use the old streams and the old plasticity measure. The
 `passes` sweep trial was still running at the last check.
+
+### 2026-12-03 (twenty-third entry)
+
+Executed: rebuilt the runtime, both stream sets, the measure, the baseline,
+and the reference script on the decisions of the previous entry.
+
+Streams. `StreamConfig` gained a `random_label` kind, `class_pattern`
+(alternating numbers of new classes), `images_per_task` (several passes over
+a small image set), and `conv_kernel`. Networks are the published ones: an
+MLP with two hidden layers of 100, and a CNN with two 5×5 convolutions of 16
+channels, each followed by 2×2 max pooling, then two layers of 100.
+
+| Stream | Set | Kind | Tasks | Batches |
+| --- | --- | --- | --- | --- |
+| `mnist-permuted` | example | input permutation | 500 | 315,019 |
+| `mnist-random-label` | example | random label | 50 | 1,454,786 |
+| `cifar10-random-label` | example | random label | 50 | 1,488,957 |
+| `cifar10-incremental` | example | class incremental, 2+1 | 6 | 4,291 |
+| `cifar10-class-pairs` | example | label reassignment | 500 | 60,702 |
+| `fashion-permuted` | hidden | input permutation | 400 | 247,523 |
+| `cifar100-five-plus-one` | hidden | class incremental, 5+1 | 30 | 23,232 |
+| `tiny-five-plus-one` | hidden | class incremental, 5+1 | 60 | 45,845 |
+| `fashion-random-label` | hidden | random label | 30 | 632,940 |
+| `cifar100-random-label` | hidden | random label | 30 | 692,325 |
+| `tiny32-class-pairs` | hidden | label reassignment | 400 | 40,472 |
+
+Deviations from the published recipes: task lengths vary by up to 30% and
+batches span task changes, as before, so that no call marks a task change;
+CIFAR-10 has too few classes for 5+1, so the example stream alternates two
+new classes and one over six tasks; hidden random-label streams run 30 tasks
+of 300 passes instead of 50 of 400 to bound scoring time; class pairs on Tiny
+ImageNet use 1,000 images per task at 32×32, averaged from 64×64.
+
+Measure. The learner is now saved before the first batch and about twenty
+times per task. Each saved network predicts up to eight batches spread over
+the stretch before the next save; correct predictions are counted per task.
+A task with a single class is not counted. This lags true online accuracy by
+half a save interval on average, the same for every learner. Retention is
+unchanged.
+
+Baseline and anchors. The supplied learner is plain Adam and saves its
+optimizer state. The floor is that learner at the better of step sizes 1e-4
+and 1e-3. The plasticity ceiling is the same learner with network and
+optimizer initialised afresh at each task start. The retention ceiling is
+joint training as before, at two step sizes and at most 30,000 steps.
+
+Restarts. With twenty saves per task, a cap of 24 saves per process would
+mean hundreds of restarts on a 400-task stream. The cap is now 24 saves or
+one fortieth of the stream's saves, whichever is larger. Because that makes
+process lifetimes longer, a recomputed stretch is no longer a whole lifetime:
+it starts at a restart and covers the next 12 saves at most, with a new
+process after every save. Limitation: a learner that keeps unsaved memory
+but uses it only after its process has lived through more than 12 saves
+would not be caught by this comparison; it would still lose that memory at
+each of about 40 restarts.
+
+Checks: 34 local tests pass on a CPU, including new ones for random labels,
+the class pattern, and the incoming-accuracy measure, and the unsaved-memory
+learner still scores 0. Ruff passes. The reference script ran end to end on
+four small streams on a CPU; on those short streams the floor is above the
+ceiling for three of four, which is expected without loss of plasticity and
+says nothing about the real streams.
+
+Submitted: 11 reference trials, one per stream, one seed, tag `v2`, in
+collection `plasticity-retention-learner`. The seven baseline-reproduction
+trials of the previous entry were still running.
+
+Not done: no anchor is measured yet, so no time allowance is calibrated and
+the panel cannot be scored. The divergence tolerance is uncalibrated on a
+GPU. The validation table above predates this rebuild except where noted.
+
