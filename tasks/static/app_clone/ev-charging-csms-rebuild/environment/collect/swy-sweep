@@ -2,11 +2,15 @@
 """Prepares /app/switchyard to be copied, as root, once the work has ended.
 
 1. Gives back the room swy-reserve set aside.
-2. Ends every process of the user `dev`, from root, until none is left.
-3. Makes the folder plain files and folders: a link to a regular file inside the folder becomes a copy of that
-   file; any other link, and every pipe, socket or device, is removed; a file with other hard links becomes a file
-   of its own; a name that is not UTF-8, an entry nested deeper than 32 folders or a path longer than 1,024
-   bytes is removed. A folder over 100,000 entries or 1 GiB is refused and moved aside.
+2. Ends every process of the user `dev`, from root, until none is left (the folder is refused when that takes
+   more than a minute).
+3. Makes the folder plain files and folders: a link whose full resolution is a regular file inside the folder
+   becomes a copy of that file; any other link, and every pipe, socket or device, is removed; a file with other
+   hard links becomes a file of its own; a name that is not UTF-8, an entry nested deeper than 32 folders or a
+   path longer than 1,024 bytes is removed. A folder over 100,000 entries or 1 GiB is refused and moved aside.
+   Copies are written under fresh names opened with O_EXCL and O_NOFOLLOW and then renamed over the entry, and
+   their sources are opened with O_NOFOLLOW and checked to be regular files, so no name planted in the folder
+   can redirect a write or a read.
 4. Writes manifest.json into /var/lib/swy/out, which is copied beside the folder: every folder and file, with its
    size, mode and sha256, and what step 3 changed.
 Every step runs under one alarm; when it fires, the folder is refused and moved aside.
@@ -14,6 +18,7 @@ Every step runs under one alarm; when it fires, the folder is refused and moved 
 import hashlib
 import json
 import os
+import secrets
 import shutil
 import signal
 import stat
@@ -65,24 +70,54 @@ def uid_of(name):
     return pwd.getpwnam(name).pw_uid
 
 
+def live_pids(uid):
+    out = []
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            with open("/proc/%s/status" % pid, encoding="utf-8") as h:
+                state, owner = None, None
+                for line in h:
+                    if line.startswith("State:"):
+                        state = line.split()[1]
+                    elif line.startswith("Uid:"):
+                        owner = int(line.split()[1])
+                        break
+            if owner == uid and state != "Z":
+                out.append(int(pid))
+        except (OSError, ValueError, IndexError):
+            continue
+    return out
+
+
 def end_user(uid):
-    for _ in range(50):
-        found = 0
-        for pid in os.listdir("/proc"):
-            if not pid.isdigit():
-                continue
+    """Kills every process of `uid` (kill(-1) from a child that has become that user, then one by one) until
+    none is left; refuses the folder when some are still alive after a minute."""
+    import pwd
+    gid = pwd.getpwuid(uid).pw_gid
+    t0 = time.time()
+    while True:
+        pid = os.fork()
+        if pid == 0:
             try:
-                with open("/proc/%s/status" % pid, encoding="utf-8") as h:
-                    for line in h:
-                        if line.startswith("Uid:"):
-                            if int(line.split()[1]) == uid:
-                                found += 1
-                                os.kill(int(pid), signal.SIGKILL)
-                            break
-            except (OSError, ValueError):
+                os.setgroups([])
+                os.setgid(gid)
+                os.setuid(uid)
+                os.kill(-1, signal.SIGKILL)
+            except OSError:
+                pass
+            os._exit(0)
+        os.waitpid(pid, 0)
+        for p in live_pids(uid):
+            try:
+                os.kill(p, signal.SIGKILL)
+            except OSError:
                 continue
-        if not found:
+        if not live_pids(uid):
             return
+        if time.time() - t0 > 60:
+            raise Refused("the processes of the work could not be ended")
         time.sleep(0.1)
 
 
@@ -94,16 +129,44 @@ def sha256(path):
     return h.hexdigest()
 
 
-def inside(path):
-    real = os.path.normpath(path)
-    return real == TREE or real.startswith(TREE + os.sep)
+def inside(real, root):
+    return real == root or real.startswith(root + os.sep)
 
 
 def own_copy(path, src):
-    tmp = path + ".swy-copy"
-    shutil.copyfile(src, tmp)
-    os.chmod(tmp, stat.S_IMODE(os.lstat(src).st_mode) & 0o755)
-    os.replace(tmp, path)
+    """Replaces the entry `path` by a regular file of its own with the bytes of `src`; False when `src` is not a
+    regular file. Nothing is followed: neither a link at `src` nor any name already in the folder."""
+    try:
+        sfd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return False
+    try:
+        sst = os.fstat(sfd)
+        if not stat.S_ISREG(sst.st_mode):
+            return False
+        d = os.path.dirname(path)
+        while True:
+            tmp = os.path.join(d, ".swy-copy-" + secrets.token_hex(12))
+            try:
+                dfd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+                break
+            except FileExistsError:
+                continue
+        try:
+            while True:
+                chunk = os.read(sfd, 1 << 20)
+                if not chunk:
+                    break
+                view = memoryview(chunk)
+                while view:
+                    view = view[os.write(dfd, view):]
+            os.fchmod(dfd, stat.S_IMODE(sst.st_mode) & 0o755)
+        finally:
+            os.close(dfd)
+        os.replace(tmp, path)
+        return True
+    finally:
+        os.close(sfd)
 
 
 def remove(path, st, removed, why):
@@ -118,6 +181,7 @@ def remove(path, st, removed, why):
 def sweep():
     entries, removed = [], []
     total = 0
+    root = os.path.realpath(TREE)
     stack = [(TREE, 0)]
     while stack:
         d, depth = stack.pop()
@@ -136,19 +200,12 @@ def sweep():
                 remove(p, st, removed, "nested too deep or a path too long")
                 continue
             if stat.S_ISLNK(st.st_mode):
-                target = os.readlink(p)
-                dest = os.path.normpath(target if os.path.isabs(target) else os.path.join(d, target))
-                ok = False
-                if inside(dest):
-                    try:
-                        tst = os.lstat(dest)
-                        ok = stat.S_ISREG(tst.st_mode)
-                    except OSError:
-                        ok = False
+                try:
+                    real = os.path.realpath(p)
+                    ok = inside(real, root) and own_copy(p, real)
+                except OSError:
+                    ok = False
                 if ok:
-                    own_copy(p + ".swy-link", dest)
-                    os.unlink(p)
-                    os.rename(p + ".swy-link", p)
                     st = os.lstat(p)
                     if len(removed) < 200:
                         removed.append({"path": rel, "why": "a link to a file of the folder, replaced by a copy"})
@@ -160,7 +217,9 @@ def sweep():
                 stack.append((p, depth + 1))
             elif stat.S_ISREG(st.st_mode):
                 if st.st_nlink > 1:
-                    own_copy(p, p)
+                    if not own_copy(p, p):
+                        remove(p, st, removed, "a file that could not be read")
+                        continue
                     st = os.lstat(p)
                 total += st.st_size
                 entries.append({"path": rel, "type": "file", "size": st.st_size,

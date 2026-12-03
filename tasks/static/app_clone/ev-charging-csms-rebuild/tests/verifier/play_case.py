@@ -24,6 +24,7 @@ def stop(signum, frame):
 
 def main():
     os.umask(0o077)
+    glab.become_subreaper()
     with open(sys.argv[1], encoding="utf-8") as h:
         job = json.load(h)
     signal.signal(signal.SIGTERM, stop)
@@ -36,6 +37,7 @@ def main():
         user=job.get("user"),
         cap=job["cap"],
         path=job.get("path"),
+        data_name=job.get("data_name", "data"),
     )
     tmp = sys.argv[2] + ".tmp"
     with open(tmp, "w", encoding="utf-8") as h:

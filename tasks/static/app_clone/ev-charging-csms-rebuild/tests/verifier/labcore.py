@@ -257,6 +257,8 @@ class Station:
         a = self.answer_for(action, payload)
         if isinstance(a, dict) and "$callerror" in a:
             out = [4, mid, a["$callerror"], "", {}]
+        elif isinstance(a, dict) and "$frame" in a:
+            out = [3, mid] + list(a["$frame"])
         else:
             out = [3, mid, a]
         try:
@@ -493,7 +495,8 @@ class Lab:
             quiet = 0 if new else quiet + 1
 
     def op_raw(self, step):
-        """Sends one text message as it is, then waits (up to ANSWER_WAIT) for a CALLRESULT or CALLERROR."""
+        """Sends one text message as it is, then waits (up to ANSWER_WAIT) for a CALLRESULT or CALLERROR, unless
+        the step says "wait": false (for a message that needs no answer)."""
         s = self.station(step["raw"])
         if s.ws is None or not s.ws.open:
             return {"sent": False}
@@ -503,6 +506,8 @@ class Lab:
         except WSClosed:
             return {"sent": False}
         self.record(s.id, "out", {"raw": step["text"]})
+        if step.get("wait") is False:
+            return {"sent": True}
         t0 = time.time()
         while time.time() - t0 < ANSWER_WAIT:
             for fr in self.since(m):

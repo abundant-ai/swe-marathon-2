@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1.7
 # The working machine: Python 3.12 with the OCPP and HTTP packages the team uses, the OCPP 1.6, OCPP 2.0.1 and
 # OCPI 2.2.1 standards, the operator's rule book and API, the integration lab's player and its recordings, and an
 # empty /app/switchyard for the new back office. Every fetched file is pinned by its sha256.
@@ -46,7 +45,7 @@ RUN python3 -m pip install --no-cache-dir --no-index --no-deps /tmp/wheels/*.whl
     && python3 -c "import ocpp, websockets, aiohttp, jsonschema, tzdata, pypdf"
 
 # The standards, unmodified (CC BY-ND 4.0): OCPP from the mobilityhouse/ocpp repository at a fixed commit, OCPI
-# from its 2.2.1 release.
+# from its 2.2.1 release. Sources, licences and checksums: docs/ATTRIBUTION.txt.
 ADD --checksum=sha256:2dff43381502ca107b788d6aaeacc8ba329ff97a0e6dbc85401cec7d8ad7bd45 \
     https://raw.githubusercontent.com/mobilityhouse/ocpp/91f4f89140a2198dc5a300cfea88d947ac91ae28/docs/v16/ocpp-1.6%20edition%202.pdf /app/docs/standards/ocpp-1.6-edition-2.pdf
 ADD --checksum=sha256:fa1e99a8ee25f2eeb3855dd7bbfc26c5622800729d3bbd2e5d998571b3d632a8 \
@@ -75,9 +74,9 @@ COPY lab/ /app/lab/
 COPY collect/ /usr/local/lib/swy/
 COPY switchyard/start.sh /app/switchyard/start.sh
 
-# The user `dev` works in /app/switchyard; everything else under /app is read-only. Root runs programs by name
-# from its PATH when the work ends (the collect step and the copy of /app/switchyard), so no directory on that
-# PATH, nothing in one and none of their parents may be writable by another user; the last step checks it.
+# The user `dev` works in /app/switchyard; everything else under /app is read-only. The deployment steps run as
+# root and call programs by name from root's PATH, so no directory on that PATH, nothing in one and none of
+# their parents may be writable by another user: the last step removes such write bits and then checks.
 ENV LANG=C.UTF-8 LC_ALL=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 \
     PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 RUN useradd --create-home --shell /bin/bash dev \
@@ -86,6 +85,10 @@ RUN useradd --create-home --shell /bin/bash dev \
     && chmod 0700 /usr/local/lib/swy && chmod 0700 /usr/local/lib/swy/* \
     && chown -R dev:dev /app/switchyard && chmod 0755 /app/switchyard/start.sh \
     && mkdir -p -m 0700 /var/lib/swy \
+    && for d in $(echo "$PATH" | tr : ' '); do [ -d "$d" ] || continue; \
+         find -L "$d" -maxdepth 1 \( -type f -o -type d \) -perm /022 -exec chmod go-w {} + || true; \
+         p=$(readlink -f "$d"); while [ "$p" != / ]; do chmod go-w "$p" || true; p=$(dirname "$p"); done; \
+       done \
     && bad=$(for d in $(echo "$PATH" | tr : ' '); do \
            find -L "$d" -maxdepth 1 \( ! -user root -o -perm -o+w -o \( -perm -g+w ! -group root \) \) -print; \
            p=$(readlink -f "$d"); while [ "$p" != / ]; do \

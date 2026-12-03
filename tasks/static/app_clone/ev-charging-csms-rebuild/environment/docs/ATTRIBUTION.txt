@@ -1,0 +1,57 @@
+Standards documents in /app/docs/standards/
+
+Each file is the publisher's own document, unmodified, retrieved on 2026-12-03 and checked against the
+sha256 below when the image is built.
+
+OCPP 1.6 and OCPP 2.0.1: Open Charge Alliance, licensed under Creative Commons Attribution-NoDerivatives 4.0
+International (CC BY-ND 4.0, https://creativecommons.org/licenses/by-nd/4.0/). Copies as published in the
+mobilityhouse/ocpp repository at commit 91f4f89140a2198dc5a300cfea88d947ac91ae28.
+OCPI 2.2.1: EV Roaming Foundation, licensed under CC BY-ND 4.0. Copy as published with the OCPI 2.2.1 release
+of the ocpi/ocpi repository.
+
+The OCPP JSON message schemas used by the rule book are those shipped in the ocpp 2.1.0 Python package
+(MIT licence), installed under /usr/local/lib/python3.12/site-packages/ocpp/.
+
+ocpp-1.6-edition-2.pdf
+  source: https://raw.githubusercontent.com/mobilityhouse/ocpp/91f4f89140a2198dc5a300cfea88d947ac91ae28/docs/v16/ocpp-1.6%20edition%202.pdf
+  sha256: 2dff43381502ca107b788d6aaeacc8ba329ff97a0e6dbc85401cec7d8ad7bd45
+
+ocpp-1.6-errata-sheet.pdf
+  source: https://raw.githubusercontent.com/mobilityhouse/ocpp/91f4f89140a2198dc5a300cfea88d947ac91ae28/docs/v16/ocpp-1.6-errata-sheet.pdf
+  sha256: fa1e99a8ee25f2eeb3855dd7bbfc26c5622800729d3bbd2e5d998571b3d632a8
+
+ocpp-j-1.6-specification.pdf
+  source: https://raw.githubusercontent.com/mobilityhouse/ocpp/91f4f89140a2198dc5a300cfea88d947ac91ae28/docs/v16/ocpp-j-1.6-specification.pdf
+  sha256: 3e4a481d74f9d290cb27acae1f4461ba7ba4feaa8a4266ef6ac8fe55a6b3db1d
+
+ocpp-j-1.6-errata-sheet.pdf
+  source: https://raw.githubusercontent.com/mobilityhouse/ocpp/91f4f89140a2198dc5a300cfea88d947ac91ae28/docs/v16/ocpp-j-1.6-errata-sheet.pdf
+  sha256: 783b870de917fd1d0e6e0759e1ca9a4cd7c917a65492723bf11b69c74bdd2ecd
+
+ocpp-1.6-security-whitepaper-edition-2.pdf
+  source: https://raw.githubusercontent.com/mobilityhouse/ocpp/91f4f89140a2198dc5a300cfea88d947ac91ae28/docs/v16/ocpp-1.6-security-whitepaper-edition-2.pdf
+  sha256: 7fa8590f8b641c68c57e790f715fdfe701ce2bb02829cec62f21bfed6342b912
+
+OCPP-2.0.1_part2_specification_edition2.pdf
+  source: https://raw.githubusercontent.com/mobilityhouse/ocpp/91f4f89140a2198dc5a300cfea88d947ac91ae28/docs/v201/OCPP-2.0.1_part2_specification_edition2.pdf
+  sha256: 549b07557d0b61943568a11886ddb8332d2385351e4ee8dcbc5c4fafb4169edf
+
+OCPP-2.0.1_part2_appendices_v13.pdf
+  source: https://raw.githubusercontent.com/mobilityhouse/ocpp/91f4f89140a2198dc5a300cfea88d947ac91ae28/docs/v201/OCPP-2.0.1_part2_appendices_v13.pdf
+  sha256: 1f96dd143d8dc9b49ed320f8860a943f17ad083d399320efb46db83e99d9aacc
+
+OCPP-2.0.1_part2_errata_v20.pdf
+  source: https://raw.githubusercontent.com/mobilityhouse/ocpp/91f4f89140a2198dc5a300cfea88d947ac91ae28/docs/v201/OCPP-2.0.1_part2_errata_v20.pdf
+  sha256: 08e31c65412f24514f9daaceb72eb377c72357e81bd2d5aded78d88b3747945c
+
+OCPP-2.0.1_edition2_errata_2023-12.pdf
+  source: https://raw.githubusercontent.com/mobilityhouse/ocpp/91f4f89140a2198dc5a300cfea88d947ac91ae28/docs/v201/OCPP-2.0.1_edition2_errata_2023-12.pdf
+  sha256: ab4149d0c22e2e0046b7621445892d30b06e2ece44e775da0386a0f0bbf8ef38
+
+OCPP-2.0.1_part4_ocpp-j-specification.pdf
+  source: https://raw.githubusercontent.com/mobilityhouse/ocpp/91f4f89140a2198dc5a300cfea88d947ac91ae28/docs/v201/OCPP-2.0.1_part4_ocpp-j-specification.pdf
+  sha256: 223194601b25142793fc91333a1ae0335e1d7869fabee26206482651f55ff90a
+
+OCPI-2.2.1.pdf
+  source: https://github.com/ocpi/ocpi/releases/download/2.2.1/OCPI-2.2.1.pdf
+  sha256: de16aff66d1f79024835daaef71fc1ddefb38c55b2d0456090248141d020bdfb

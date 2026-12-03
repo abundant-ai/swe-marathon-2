@@ -22,11 +22,10 @@ import subprocess
 import sys
 import threading
 import time
+from datetime import UTC
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from datetime import UTC
-
 import labcore
 
 SETTLE = 0.04
@@ -46,31 +45,88 @@ def ts_of(s):
     return int(d.timestamp())
 
 
-def kill_user(user):
-    """Kills every process of `user` (read from /proc), until none is left."""
+def user_pids(uid):
+    """Live processes of `uid`, read from /proc; zombies are left out (they hold nothing and cannot act)."""
+    out = []
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            with open(f"/proc/{pid}/status", encoding="utf-8") as h:
+                state, owner = None, None
+                for line in h:
+                    if line.startswith("State:"):
+                        state = line.split()[1]
+                    elif line.startswith("Uid:"):
+                        owner = int(line.split()[1])
+                        break
+            if owner == uid and state != "Z":
+                out.append(int(pid))
+        except (OSError, ValueError, IndexError):
+            continue
+    return out
+
+
+def kill_as(uid, gid):
+    """kill(-1, SIGKILL) from a child that has become `uid`: every process of that user at once, without exec."""
+    pid = os.fork()
+    if pid == 0:
+        try:
+            os.setgroups([])
+            os.setgid(gid)
+            os.setuid(uid)
+            os.kill(-1, signal.SIGKILL)
+        except OSError:
+            pass
+        os._exit(0)
+    try:
+        os.waitpid(pid, 0)
+    except ChildProcessError:
+        pass
+
+
+def reap():
+    """Collects every exited child. Only the program's own process calls it: it is the subreaper of the services
+    it starts, and it has no other children whose status matters."""
+    while True:
+        try:
+            pid, _ = os.waitpid(-1, os.WNOHANG)
+        except ChildProcessError:
+            return
+        if pid == 0:
+            return
+
+
+def kill_user(user, within=30.0):
+    """Kills every process of `user` until none is left, for up to `within` seconds; True when none is left."""
     if user is None:
-        return
+        return True
     import pwd
 
-    uid = pwd.getpwnam(user).pw_uid
-    for _ in range(50):
-        found = 0
-        for pid in os.listdir("/proc"):
-            if not pid.isdigit():
-                continue
+    pw = pwd.getpwnam(user)
+    t0 = time.time()
+    while True:
+        kill_as(pw.pw_uid, pw.pw_gid)
+        for pid in user_pids(pw.pw_uid):
             try:
-                with open(f"/proc/{pid}/status", encoding="utf-8") as h:
-                    for line in h:
-                        if line.startswith("Uid:"):
-                            if int(line.split()[1]) == uid:
-                                found += 1
-                                os.kill(int(pid), signal.SIGKILL)
-                            break
-            except (OSError, ValueError):
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
                 continue
-        if not found:
-            return
+        if not user_pids(pw.pw_uid):
+            return True
+        if time.time() - t0 > within:
+            return False
         time.sleep(0.05)
+
+
+def become_subreaper():
+    """Orphans of the services this process starts become its children, so it can collect them (Linux)."""
+    try:
+        import ctypes
+
+        ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0)
+    except (OSError, AttributeError):
+        pass
 
 
 class Service(labcore.Service):
@@ -114,7 +170,7 @@ class Service(labcore.Service):
             def limits():
                 import resource
 
-                resource.setrlimit(resource.RLIMIT_NPROC, (512, 512))
+                resource.setrlimit(resource.RLIMIT_NPROC, (256, 256))
                 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
                 resource.setrlimit(resource.RLIMIT_FSIZE, (1 << 30, 1 << 30))
 
@@ -158,6 +214,7 @@ class Service(labcore.Service):
                 pass
             self.proc = None
         self.kill_user()
+        reap()
         t0 = time.time()
         while (
             any(labcore._port_open(p) for p in self.ports[:2]) and time.time() - t0 < 3
@@ -372,11 +429,19 @@ class GLab(labcore.Lab):
 
 
 def run_program(
-    app_dir, program, case_dir, ports, seed=0, user=None, cap=90.0, path=None
+    app_dir,
+    program,
+    case_dir,
+    ports,
+    seed=0,
+    user=None,
+    cap=90.0,
+    path=None,
+    data_name="data",
 ):
     """Plays one program against a fresh service with a new, empty case folder. Returns the transcript."""
     os.makedirs(case_dir)
-    data = os.path.join(case_dir, "data")
+    data = os.path.join(case_dir, data_name)
     home = os.path.join(case_dir, "home")
     os.makedirs(data)
     os.makedirs(home)

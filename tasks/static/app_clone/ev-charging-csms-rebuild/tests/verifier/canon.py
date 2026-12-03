@@ -436,7 +436,8 @@ def protocols(steps):
 
 
 def canon_steps(steps, mask=False):
-    """Returns (per-step canonical list, A0 answer list)."""
+    """Returns (per-step canonical list, A0 answer list). An A0 row is [station, message id, action, answer]:
+    the station's message ids are its own, so a missing or extra answer does not move the others."""
     R = Renamer()
     protos = {}
     out, a0 = [], []
@@ -452,9 +453,9 @@ def canon_steps(steps, mask=False):
         for st, mid, action in sorted(calls, key=_idkey):
             a = canon_answer(protos.get(st), action, answers.get((st, mid)), R, mask)
             ans.append([st, action, a])
+            a0.append([st, mid, action, a])
         if ans:
             c["answers"] = ans
-            a0.extend(ans)
         if svc:
             c["calls"] = {
                 st: [
@@ -484,6 +485,81 @@ def canon_steps(steps, mask=False):
             c["aborted"] = True
         out.append(c)
     return out, a0
+
+
+def money_of(c):
+    """The money-bearing part of one canonical step (R5.11-R5.13): session costs, CDRs, CostUpdated calls and the
+    totalCost of TransactionEvent answers. Anything else in the step is left out. None when there is nothing."""
+    out = {}
+    tx = [
+        [st, a[1] if isinstance(a, list) and len(a) > 1 and a[0] != "E" else a]
+        for st, action, a in c.get("answers", [])
+        if action == "TransactionEvent"
+    ]
+    if tx:
+        out["totalCost"] = tx
+    cu = {
+        st: [x for x in xs if isinstance(x, list) and x and x[0] == "CostUpdated"]
+        for st, xs in (c.get("calls") or {}).items()
+    }
+    cu = {st: xs for st, xs in cu.items() if xs}
+    if cu:
+        out["CostUpdated"] = cu
+    api = c.get("api")
+    if c.get("op") == "api" and isinstance(api, list) and api:
+        kind = c.get("path_kind")
+        if kind in ("session", "sessions"):
+            if api[0] != 200:
+                out["sessions"] = [api[0]]
+            else:
+                rows = [api[1]] if kind == "session" else api[1]
+                if not isinstance(rows, list):
+                    out["sessions"] = [200, rows]
+                else:
+                    out["sessions"] = [
+                        200,
+                        sorted(
+                            [
+                                [x[1], x[2], x[5], x[9]] if isinstance(x, list) else x
+                                for x in rows
+                            ],
+                            key=json.dumps,
+                        ),
+                    ]
+        elif kind == "cdrs":
+            if api[0] != 200 or not isinstance(api[1], list):
+                out["cdrs"] = list(api)
+            else:
+                out["cdrs"] = [
+                    200,
+                    sorted(
+                        [x[2:] if isinstance(x, list) else x for x in api[1]],
+                        key=json.dumps,
+                    ),
+                ]
+    return out or None
+
+
+def money_trace(steps, skip=None):
+    """T1: [step index, money] for every step but `skip` (the last CDR list, graded CDR by CDR)."""
+    cs = canon_steps(steps)[0]
+    out = []
+    for i, (rec, c) in enumerate(zip(steps, cs)):
+        if i == skip:
+            continue
+        st = rec.get("step", {})
+        if rec.get("op") == "api" and st.get("api") == "GET":
+            parts = [p for p in st.get("path", "").split("?")[0].split("/") if p]
+            if parts == ["api", "sessions"]:
+                c = dict(c, path_kind="sessions")
+            elif parts[:2] == ["api", "sessions"] and len(parts) == 3:
+                c = dict(c, path_kind="session")
+            elif parts == ["api", "cdrs"]:
+                c = dict(c, path_kind="cdrs")
+        m = money_of(c)
+        if m is not None:
+            out.append([i, m])
+    return out
 
 
 def last_cdrs(steps):

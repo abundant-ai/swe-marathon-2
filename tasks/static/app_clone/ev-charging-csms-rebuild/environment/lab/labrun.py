@@ -23,12 +23,14 @@ A lab script is JSON: {"start": TIME, "steps": [STEP, ...]}. Each STEP is one of
                                                        the station sends a call and waits for the answer;
                                                        without a connection the call is queued. "bind" keeps
                                                        a StartTransaction's transactionId as NAME
-  {"raw": ID, "text": TEXT}                            the station sends TEXT as one text message, as it is,
-                                                       and waits for a CALLRESULT or CALLERROR
+  {"raw": ID, "text": TEXT, "wait": false}             the station sends TEXT as one text message, as it is,
+                                                       and waits for a CALLRESULT or CALLERROR (not with
+                                                       "wait": false)
   {"answers": ID, "set": {ACTION: ANSWER, ...}}        how the station answers Switchyard's calls from now on.
                                                        ANSWER is a payload, {"$callerror": CODE} for a CALLERROR,
-                                                       or {"$per_call": [ANSWER, ...]} for one answer per call
-                                                       in turn (the last one repeats)
+                                                       {"$frame": [X, ...]} for the CALLRESULT [3, id, X, ...]
+                                                       as it is, or {"$per_call": [ANSWER, ...]} for one answer
+                                                       per call in turn (the last one repeats)
   {"tick": TIME}                                       the lab clock moves to TIME and POST /lab/tick is sent
 Inside payloads, {"$bound": NAME} is replaced by the bound value, and
 {"$session": {"station": ID, "tx": TX}} by the id of that station's session with that transaction_id.

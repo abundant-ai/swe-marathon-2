@@ -1,7 +1,8 @@
 # Switchyard: a charging back office of our own
 
-Larkspur Charging runs about 1,800 connectors at 240 sites around Amsterdam and Los Angeles. Our older AC
-posts speak OCPP 1.6J and our DC units speak OCPP 2.0.1. The contract for the central system we rent ends
+Larkspur Charging runs about 1,800 connectors at 240 sites around Amsterdam and Los Angeles, and runs the back
+office for partner sites in other time zones, some of them half an hour or three quarters of an hour off the
+whole hour. Our older AC posts speak OCPP 1.6J and our DC units speak OCPP 2.0.1. The contract for the central system we rent ends
 this winter, and we are replacing it with a back office we own: Switchyard. Write Switchyard.
 
 These went wrong with the system we are leaving, and must not go wrong with Switchyard:
@@ -18,6 +19,11 @@ These went wrong with the system we are leaving, and must not go wrong with Swit
   right error;
 - tariff uploads with mistakes in them that were stored anyway, or refused without saying where the mistake
   was.
+
+What matters most to us, in this order: CDRs and costs that match our tariffs to the cent, period by period;
+malformed station messages and tariff uploads refused with exactly the right error; nothing lost, doubled or
+sent out of order when Switchyard restarts or chargers are slow or crowded; then everything else in the rule
+book.
 
 ## What Switchyard must do
 
@@ -55,6 +61,8 @@ Switchyard runs in our integration lab before it meets a real charger. In the la
 - Everything Switchyard needs at run time is inside `/app/switchyard`, apart from Python and its installed
   packages. We deploy the folder by copying it as plain files and folders: a symbolic link to a file inside
   the folder arrives as a copy of that file, and any other link, pipe, socket or device does not arrive.
+  Names that are not UTF-8, entries nested more than 32 folders deep and paths longer than 1,024 bytes do not
+  arrive either, and a folder of more than 100,000 entries or 1 GiB is not deployed at all.
 - Switchyard runs as an ordinary user, and its folder is read-only while it runs: all its storage goes under
   `$SWITCHYARD_DATA`.
 - It serves on the ports given in its environment within 15 seconds. The lab has no network beyond the

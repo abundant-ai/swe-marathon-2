@@ -48,7 +48,10 @@
 ```
 
 - `last_boot` is the status of the station's most recent BootNotification answer, or null.
-- `last_seen` is the lab time it was last heard from (R2.1), or null.
+- `last_seen` is the lab time it was last heard from (R2.1), or null. Example: a station sends a Heartbeat at
+  10:00:00 and, at 10:05:00, a text message that is not JSON (answered with a CALLERROR, R10.1); at 10:06:00
+  it sends a CALLRESULT whose id matches none of Switchyard's calls (ignored, not answered). Its `last_seen`
+  is then 10:06:00.
 - `protocol` is the subprotocol of its most recent connection, or null.
 - `connectors` holds the latest status of each connector (R1.6), sorted by evse and then connector.
 
@@ -114,7 +117,11 @@ gives one.
 - `status` is `active` or `completed`.
 - `energy_wh` follows R4.5.
 - `cost` is null for a session that is not priced. Otherwise it holds the total cost: the running cost (R5.11)
-  while the session is active, and the final cost once it has ended.
+  while the session is active, and the final cost once it has ended. Example: a session at a site whose tariff
+  `T-AMS` is replaced at 10:30 by a new `PUT /api/tariffs/T-AMS` is listed at 10:40 with its running cost worked
+  out over the whole session so far with the new `T-AMS` (R5.1). If its end arrives at 11:00 and the site is
+  moved to another tariff at 11:10, the session's `cost` and its CDR keep the amounts worked out at 11:00 with
+  the `T-AMS` of that moment.
 
 `GET /api/cdrs` lists CDRs (R5.13), and `GET /api/cdrs?station=CS-1` lists one station's:
 

@@ -4,9 +4,10 @@ R = sum over families f of WEIGHTS[f] * passed_units(f) / UNITS(f) / 100, where 
 expected forms and does not change when a program fails, aborts or never starts.
 
 Units:
-- A0: every answer to a station call, with time fields masked;
+- A0: every answer to a station call, with time fields masked, matched to its call by the station's message id;
 - A1, A2, H2, H3: a whole program (every checkpoint exact);
-- T1: each CDR of the program's final CDR list (a whole session), plus one for the rest of the program;
+- T1: each CDR of the program's final CDR list (a whole session), plus one for the money reported along the way
+  (running costs, CDR lists, CostUpdated calls and totalCost answers, canon.money_trace);
 - T2, N1: each marked step (a tariff request and its answer, a near-miss message and its answer, a check);
 - F1, F2: a whole case, which passes only when all three of its schedules pass on their invariants.
 """
@@ -19,13 +20,13 @@ WEIGHTS = {
     "A0": 4,
     "A1": 4,
     "A2": 4,
-    "H2": 6,
-    "H3": 6,
-    "T1": 28,
-    "T2": 10,
+    "H2": 4,
+    "H3": 4,
+    "T1": 36,
+    "T2": 14,
     "N1": 14,
-    "F1": 12,
-    "F2": 12,
+    "F1": 8,
+    "F2": 8,
 }
 WHOLE = ("A1", "A2", "H2", "H3")
 MARKED = ("T2", "N1")
@@ -33,7 +34,7 @@ MARKED = ("T2", "N1")
 
 def mask_answers(rows):
     out = []
-    for st, action, a in rows:
+    for st, mid, action, a in rows:
         a = list(a)
         if action == "BootNotification" and len(a) == 3:
             a[2] = "*"
@@ -44,7 +45,7 @@ def mask_answers(rows):
             and not (a and a[0] == "E")
         ):
             a[0] = "*"
-        out.append([st, action, a])
+        out.append([st, mid, action, a])
     return out
 
 
@@ -69,7 +70,7 @@ def expected_forms(family, run):
             if rec.get("op") == "api" and rec["step"].get("path") == "/api/cdrs"
         )
         return {
-            "trace": [c for i, c in enumerate(cs) if i != last],
+            "trace": canon.money_trace(steps, skip=last),
             "cdrs": canon.last_cdrs(steps),
         }
     return {"steps": cs}
@@ -108,9 +109,11 @@ def judge(family, run, truth):
         return 0, "service not ready within 15 s"
     steps = run["steps"]
     if family == "A0":
-        got = mask_answers(canon.canon_steps(steps, mask=True)[1])
+        got = {}
+        for row in mask_answers(canon.canon_steps(steps, mask=True)[1]):
+            got.setdefault((row[0], row[1]), row)
         want = truth["a0"]
-        hit = sum(1 for i, x in enumerate(want) if i < len(got) and got[i] == x)
+        hit = sum(1 for x in want if got.get((x[0], x[1])) == x)
         return hit, "" if hit == len(want) else f"A0 {hit}/{len(want)}"
     if family in WHOLE:
         got = canon.canon_steps(steps)[0]
@@ -127,13 +130,12 @@ def judge(family, run, truth):
                 notes.append(f"step {i}: {canon.first_diff(got, want)}")
         return hit, "; ".join(notes)
     if family == "T1":
-        cs = canon.canon_steps(steps)[0]
         last = [
             i
             for i, rec in enumerate(steps)
             if rec.get("op") == "api" and rec["step"].get("path") == "/api/cdrs"
         ]
-        trace = [c for i, c in enumerate(cs) if not last or i != last[-1]]
+        trace = canon.money_trace(steps, skip=last[-1] if last else None)
         d = canon.first_diff(trace, truth["trace"])
         n = cdr_units(canon.last_cdrs(steps), truth["cdrs"])
         trace_ok = d is None and not run["aborted"]

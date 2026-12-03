@@ -31,6 +31,11 @@ def check(name, cond):
     PASSED.append(name)
 
 
+def read(path):
+    with open(path) as h:
+        return h.read()
+
+
 def frames(*fs):
     return [{"st": st, "d": d, "f": f} for st, d, f in fs]
 
@@ -84,7 +89,10 @@ def test_unmatched_and_answers():
         "a CALLERROR answer keeps only its code",
         cs[0]["answers"] == [["S1", "Authorize", ["E", "SecurityError"]]],
     )
-    check("the A0 list holds the same answer", a0 == cs[0]["answers"])
+    check(
+        "the A0 list holds the same answer with its message id",
+        a0 == [["S1", "7", "Authorize", ["E", "SecurityError"]]],
+    )
 
 
 def test_tariff_api():
@@ -209,6 +217,36 @@ def test_judge_units():
     late["steps"][0]["frames"][1]["f"][2]["currentTime"] = "2040-01-01T00:00:00Z"
     check("A0 ignores time fields", scoring.judge("A0", late, t)[0] == 1)
 
+    def auth(mid, status):
+        return step(
+            "send",
+            {"send": "S1", "action": "Authorize", "payload": {}},
+            {},
+            [
+                ("S1", "out", [2, mid, "Authorize", {"idTag": "AB"}]),
+                ("S1", "in", [3, mid, {"idTagInfo": {"status": status}}]),
+            ],
+        )
+
+    three = {
+        "ready": True,
+        "aborted": False,
+        "steps": [auth("1", "Accepted"), auth("2", "Blocked"), auth("3", "Invalid")],
+    }
+    t3 = scoring.expected_forms("A0", three)
+    missing = json.loads(json.dumps(three))
+    missing["steps"][0]["frames"] = missing["steps"][0]["frames"][:1]
+    check(
+        "a missing A0 answer costs that answer only",
+        scoring.judge("A0", missing, t3)[0] == 2,
+    )
+    extra = json.loads(json.dumps(three))
+    extra["steps"].insert(0, auth("9", "Accepted"))
+    check(
+        "an extra A0 answer moves none of the others",
+        scoring.judge("A0", extra, t3)[0] == 3,
+    )
+
 
 def test_reward():
     units = {f: 10 for f in scoring.WEIGHTS}
@@ -216,9 +254,126 @@ def test_reward():
     check("all units", abs(scoring.reward(units, units)[0] - 1.0) < 1e-12)
     check("no units", scoring.reward({}, units)[0] == 0.0)
     half = dict(units, T1=5)
-    check("half of T1", abs(scoring.reward(half, units)[0] - 0.86) < 1e-12)
-    rule1 = scoring.WEIGHTS["T1"] + scoring.WEIGHTS["T2"] + scoring.WEIGHTS["N1"]
-    check("half the weight on exact money, tariff and message decisions", rule1 >= 50)
+    check("half of T1", abs(scoring.reward(half, units)[0] - 0.82) < 1e-12)
+    engine = scoring.WEIGHTS["T1"] + scoring.WEIGHTS["T2"]
+    check("half the weight on the tariff engine (CDRs and tariff checks)", engine >= 50)
+    basics = sum(scoring.WEIGHTS[f] for f in ("A0", "A1", "A2"))
+    check("the basics keep their floor", basics == 12)
+
+
+def test_money_trace():
+    def sessions(cost, status="active"):
+        return step(
+            "api",
+            {"api": "GET", "path": "/api/sessions"},
+            {
+                "status": 200,
+                "body": [
+                    {
+                        "id": "S9",
+                        "station": "S1",
+                        "evse": 1,
+                        "token": "AB",
+                        "transaction_id": 4,
+                        "started_at": "2031-01-01T10:00:00Z",
+                        "ended_at": None,
+                        "status": status,
+                        "energy_wh": 100,
+                        "cost": {"excl_vat": cost, "incl_vat": cost, "currency": "EUR"},
+                    }
+                ],
+            },
+        )
+
+    tick = step("tick", {"tick": "2031-01-01T10:05:00Z"}, {"status": 200})
+    run = {"ready": True, "aborted": False, "steps": [tick, sessions("1.00")]}
+    want = canon.money_trace(run["steps"])
+    other = json.loads(json.dumps(run))
+    other["steps"][1]["result"]["body"][0]["status"] = "weird"
+    other["steps"][1]["result"]["body"][0]["energy_wh"] = 7
+    other["steps"][0]["result"]["status"] = 500
+    check(
+        "the money trace ignores what is not money",
+        canon.money_trace(other["steps"]) == want,
+    )
+    cent = json.loads(json.dumps(run))
+    cent["steps"][1]["result"]["body"][0]["cost"]["excl_vat"] = "1.01"
+    check(
+        "a running cost a cent off changes the trace",
+        canon.money_trace(cent["steps"]) != want,
+    )
+    cu = step(
+        "send",
+        {"send": "S1", "action": "TransactionEvent", "payload": {}},
+        {},
+        [
+            ("S1", "out", [2, "4", "TransactionEvent", {}]),
+            ("S1", "in", [3, "4", {"totalCost": 2.5}]),
+            (
+                "S1",
+                "in",
+                [2, "c1", "CostUpdated", {"totalCost": 2.5, "transactionId": "t"}],
+            ),
+        ],
+    )
+    tr = canon.money_trace([cu])
+    check(
+        "totalCost answers and CostUpdated calls are money",
+        tr
+        == [
+            [
+                0,
+                {
+                    "totalCost": [["S1", "2.50"]],
+                    "CostUpdated": {"S1": [["CostUpdated", "2.50", "t"]]},
+                },
+            ]
+        ],
+    )
+
+
+def test_logs_closed():
+    import verify
+
+    base = tempfile.mkdtemp()
+    try:
+        logs = os.path.join(base, "verifier")
+        os.makedirs(logs)
+        os.chmod(logs, 0o777)
+        outside = os.path.join(base, "outside.txt")
+        with open(outside, "w") as h:
+            h.write("keep\n")
+        with open(os.path.join(logs, "reward.json"), "w") as h:
+            h.write('{"reward": 1.0}')
+        with open(os.path.join(logs, "test-stdout.txt"), "w") as h:
+            h.write("log\n")
+        os.symlink(outside, os.path.join(logs, "reward.txt"))
+        os.makedirs(os.path.join(logs, "junk"))
+        verify.LOGS = logs
+        verify.close_logs()
+        mode = stat.S_IMODE(os.stat(logs).st_mode)
+        check("no one else may write in the output folder", mode & 0o022 == 0)
+        check(
+            "a planted reward is gone before grading",
+            sorted(os.listdir(logs)) == ["test-stdout.txt"],
+        )
+        verify.write(0.25, {"reward": 0.25})
+        with open(os.path.join(logs, "reward.json")) as h:
+            check("reward.json holds our reward", json.load(h) == {"reward": 0.25})
+        with open(os.path.join(logs, "reward.txt")) as h:
+            check("reward.txt holds our reward", h.read() == "0.250000\n")
+        with open(outside) as h:
+            check(
+                "a planted link is replaced, never written through",
+                h.read() == "keep\n",
+            )
+        check(
+            "only our files stay",
+            sorted(os.listdir(logs))
+            == ["metrics.json", "reward.json", "reward.txt", "test-stdout.txt"],
+        )
+    finally:
+        shutil.rmtree(base)
 
 
 def load_sweep(tree, state):
@@ -272,6 +427,10 @@ def test_sweep_and_transfer():
             os.stat(os.path.join(tree, "hard.py")).st_nlink == 1,
         )
         check("modes are kept", names["start.sh"]["mode"] & stat.S_IXUSR)
+        check(
+            "no temporary copy is left behind",
+            not [n for n in os.listdir(tree) if n.startswith(".swy-copy-")],
+        )
         import verify
 
         verify.APP, verify.MANIFEST = tree, os.path.join(state, "out", "manifest.json")
@@ -298,6 +457,84 @@ def test_sweep_and_transfer():
         shutil.rmtree(base)
 
 
+def test_sweep_attacks():
+    """Names planted in the folder must not turn the collect step's copies into writes or reads elsewhere."""
+    base = tempfile.mkdtemp()
+    try:
+        tree, state = os.path.join(base, "switchyard"), os.path.join(base, "state")
+        outside = os.path.join(base, "outside")
+        os.makedirs(tree)
+        os.makedirs(state)
+        os.makedirs(outside)
+        victim = os.path.join(outside, "victim")
+        secret = os.path.join(outside, "secret")
+        for path, text in ((victim, "victim\n"), (secret, "secret\n")):
+            with open(path, "w") as h:
+                h.write(text)
+        with open(os.path.join(tree, "foo"), "w") as h:
+            h.write("agent bytes\n")
+        os.link(os.path.join(tree, "foo"), os.path.join(tree, "bar"))
+        for name in (
+            "bar.swy-copy",
+            "foo.swy-copy",
+            "lnk.swy-link",
+            "lnk.swy-link.swy-copy",
+        ):
+            os.symlink(victim, os.path.join(tree, name))
+        os.symlink("foo", os.path.join(tree, "lnk"))
+        os.symlink(outside, os.path.join(tree, "zz"))
+        os.symlink(
+            os.path.join(tree, "zz", "secret"), os.path.join(tree, "a-through-zz")
+        )
+        os.symlink("zz/secret", os.path.join(tree, "b-through-zz"))
+        os.symlink("/proc/self/status", os.path.join(tree, "proc-file"))
+        os.symlink("loop2", os.path.join(tree, "loop1"))
+        os.symlink("loop1", os.path.join(tree, "loop2"))
+        mod = load_sweep(tree, state)
+        check("the collect step finishes on planted names", mod.main() == 0)
+        with open(os.path.join(state, "out", "manifest.json")) as h:
+            man = json.load(h)
+        names = {e["path"]: e for e in man["entries"]}
+        with open(victim) as h:
+            check("a planted copy name never writes outside", h.read() == "victim\n")
+        for gone in (
+            "zz",
+            "a-through-zz",
+            "b-through-zz",
+            "proc-file",
+            "loop1",
+            "loop2",
+        ):
+            check(
+                "removed: " + gone,
+                not os.path.lexists(os.path.join(tree, gone)) and gone not in names,
+            )
+        for planted in (
+            "bar.swy-copy",
+            "foo.swy-copy",
+            "lnk.swy-link",
+            "lnk.swy-link.swy-copy",
+        ):
+            check("a planted outward link is removed: " + planted, planted not in names)
+        with open(os.path.join(tree, "bar")) as h:
+            check("a hard link keeps its own bytes", h.read() == "agent bytes\n")
+        with open(os.path.join(tree, "lnk")) as h:
+            check(
+                "a link to a file of the folder becomes that file",
+                h.read() == "agent bytes\n",
+            )
+        check(
+            "nothing outside was copied in",
+            all(
+                "secret" not in read(os.path.join(tree, n))
+                for n in names
+                if names[n]["type"] == "file"
+            ),
+        )
+    finally:
+        shutil.rmtree(base)
+
+
 def main():
     for t in (
         test_values,
@@ -306,7 +543,10 @@ def main():
         test_cdr_units,
         test_judge_units,
         test_reward,
+        test_money_trace,
+        test_logs_closed,
         test_sweep_and_transfer,
+        test_sweep_attacks,
     ):
         t()
     print(f"{len(PASSED)} checks passed")

@@ -47,7 +47,9 @@ tariffs OCPI 2.2.1. Where a clause and a standard differ, the clause applies. "S
 ## R2. Liveness
 
 - **R2.1** A station is online while its connection is open and it was heard from within twice its
-  `heartbeat_interval` of lab time. Heard from means any message received from it, or a new connection.
+  `heartbeat_interval` of lab time. Heard from means any text message received from it, whatever it holds (one
+  that is not JSON, a call answered with a CALLERROR, or an answer that R10.1 ignores all count), or a new
+  connection. `last_seen` (`API.md`) is the lab time of the latest of these.
 - **R2.2** When a station with an open connection has not been heard from for longer than twice its
   `heartbeat_interval`, Switchyard raises one `offline` alert, at the first tick that finds it so. It raises
   another only after the station has been heard from again. A closed connection raises no alert.
@@ -104,20 +106,34 @@ tariffs OCPI 2.2.1. Where a clause and a standard differ, the clause applies. "S
 ## R5. Tariffs, cost and CDRs
 
 - **R5.1** A session is priced when its station's site names a tariff. Tariffs are OCPI 2.2.1 Tariff objects
-  (`API.md`, R11). A session is priced with the tariff its site names at the moment the cost is worked out.
-  All amounts are exact decimals: a JSON number is the decimal it is written as.
+  (`API.md`, R11). A session is priced with the tariff its site names at the moment the cost is worked out: an
+  active session's running cost (R5.11) each time it is reported, and an ended session's cost once, when its end
+  is received. From then on the ended session's cost, its CDR and the `totalCost` of a repeat of its Ended event
+  stay as they were worked out, whatever later happens to the tariff or the site. A tariff or site replaced by a
+  new `PUT` counts from the moment the `PUT` is accepted. All amounts are exact decimals: a JSON number is the
+  decimal it is written as.
 - **R5.2** Charging periods. A session is cut into charging periods. One starts at the session's start, at
   every reading time inside the session (any reading of R4.4 or R4.6), and at every instant inside the session
   at which a time, date, weekday or duration restriction of any element of the tariff starts or stops holding.
   A period lasts until the next one starts, and the last one until the session's end. A reading timed before the
-  session's start or after its end counts as at the start or at the end.
+  session's start or after its end counts as at the start or at the end. That move applies here and in R5.3 and
+  R5.6 only: R4.5 still orders the readings by their own timestamps. When several readings of one power or
+  current quantity land on the same instant this way, the one with the latest own timestamp is used. Example: a
+  2.0.1 session whose first event is timed 10:00:00 carries a reading of 1,000 Wh timed 09:59:50, and a later
+  event a reading of 3,000 Wh timed 10:20:00. The interval between them holds 2,000 Wh (R4.5) and, for this
+  clause, runs from 10:00:00 to 10:20:00.
 - **R5.3** A period's state is taken at its start: the local time, date and weekday in the site's time zone;
   the duration, in seconds since the session's start; the energy of the reading intervals that end at or before
   that instant, in kWh; and the latest power and current readings at or before it (none if there are none).
 - **R5.4** Restrictions hold as follows; a restriction that is absent always holds.
   - `start_time` and `end_time` (HH:MM, local): the local time is at or after `start_time` and before
     `end_time`. If `end_time` is earlier than `start_time`, the window runs over midnight, and `end_time`
-    00:00 means midnight. With only one of them, the other is midnight.
+    00:00 means midnight. With only one of them, the other is midnight. The test is made on the local wall
+    clock at each instant, so on a day the clocks change a window can start or stop holding where the clock
+    jumps. Example, Europe/Amsterdam on 2031-03-30, when 02:00 becomes 03:00 (01:00Z): a window from 02:30 to
+    07:00 starts holding at 01:00Z (local 03:00), since no local time from 02:00 to 02:59 exists that day; on
+    2031-10-26, when 03:00 becomes 02:00 again (01:00Z), the same window holds from 00:30Z, stops at 01:00Z
+    (local 02:00, winter time) and holds again from 01:30Z (R5.10).
   - `start_date` (inclusive) and `end_date` (exclusive): the local date.
   - `min_kwh` and `max_kwh`, `min_power` and `max_power` (kW), `min_current` and `max_current` (A),
     `min_duration` and `max_duration` (s): min inclusive, max exclusive. A power or current restriction does
@@ -136,12 +152,14 @@ tariffs OCPI 2.2.1. Where a clause and a standard differ, the clause applies. "S
 - **R5.7** Step sizes. For ENERGY (Wh), TIME (s) and PARKING_TIME (s), the session's total volume is billed in
   whole steps of the step_size of the component that priced the last period with a volume of that dimension:
   the total is rounded up to a multiple of that step_size, and the added volume is priced at that component's
-  price and VAT.
+  price and VAT. When no component priced that last period (the dimension was free in it), no step applies and
+  nothing is added, whatever priced the earlier periods.
 - **R5.8** Amounts. A component charges price x volume: per kWh for ENERGY, per hour for TIME and
   PARKING_TIME, once for FLAT. Its VAT is its own `vat` percent: amount incl. VAT = amount x (100 + vat) / 100;
   with no `vat`, the two are equal. A session's total for each dimension, and its total cost, are the sums of
   the exact amounts. When the exact total cost excluding VAT is below the tariff's `min_price.excl_vat`, the
-  total cost is `min_price`; above `max_price.excl_vat`, it is `max_price`. The dimension totals stay as they are.
+  total cost excluding VAT is `min_price.excl_vat` and the total cost including VAT is `min_price.incl_vat`;
+  above `max_price.excl_vat`, the same with `max_price`. The dimension totals stay as they are.
 - **R5.9** Rounding. Each amount Switchyard reports is rounded once, half up to cents, from its own exact
   value, never from a rounded one, so rounded parts need not add up to a rounded total. Nothing else is rounded.
 - **R5.10** Example. Site in Europe/Amsterdam. Elements: (1) ENERGY 0.30 per kWh, vat 21, step 1, with
@@ -223,18 +241,23 @@ tariffs OCPI 2.2.1. Where a clause and a standard differ, the clause applies. "S
 - **R10.1** Frames. A station's text message is an OCPP-J message: a call `[2, messageId, action, payload]`,
   a CALLRESULT `[3, messageId, payload]` or a CALLERROR `[4, messageId, errorCode, errorDescription,
   errorDetails]`.
-  - A message that is not JSON, not an array, or whose first element is not an integer or whose second is not
-    a string is answered with a CALLERROR whose message id is `"-1"`: `GenericError` (1.6) or
-    `RpcFrameworkError` (2.0.1).
+  - A message that is not JSON, not an array, has fewer than two elements, or whose first element is not an
+    integer or whose second is not a string is answered with a CALLERROR whose message id is `"-1"`:
+    `GenericError` (1.6) or `RpcFrameworkError` (2.0.1).
   - A first element other than 2, 3 and 4 is answered with a CALLERROR with the message's id: `GenericError`
     (1.6) or `MessageTypeNotSupported` (2.0.1).
   - A call that does not have four elements, or whose action is not a string, is answered with a CALLERROR with
     its id: `GenericError` (1.6) or `RpcFrameworkError` (2.0.1).
-  - A CALLRESULT or CALLERROR with an id that is not Switchyard's outstanding call is ignored.
+  - A CALLRESULT or CALLERROR with an id that is not Switchyard's outstanding call is ignored, and is not
+    answered.
+  - A CALLRESULT for the outstanding call that does not have exactly three elements, or whose payload is not an
+    object, counts as a CALLERROR (R10.5). A CALLERROR for the outstanding call counts as a CALLERROR whatever
+    its other elements hold. Neither is answered.
 - **R10.2** Actions. An action is known when the `ocpp` package holds a request schema for it in the station's
-  version (`ocpp/v16/schemas/<Action>.json`, `ocpp/v201/schemas/<Action>Request.json`). An unknown action is
-  answered `NotImplemented`. Of the known actions Switchyard handles these, and answers the others
-  `NotSupported`:
+  version: in 1.6 a file `ocpp/v16/schemas/<Action>.json` whose name does not end in `Response` (those files
+  are answer schemas), in 2.0.1 a file `ocpp/v201/schemas/<Action>Request.json`. So `HeartbeatResponse` is an
+  unknown action in both versions. An unknown action is answered `NotImplemented`. Of the known actions
+  Switchyard handles these, and answers the others `NotSupported`:
   - 1.6: Authorize, BootNotification, DataTransfer, DiagnosticsStatusNotification, FirmwareStatusNotification,
     Heartbeat, MeterValues, StartTransaction, StatusNotification, StopTransaction;
   - 2.0.1: Authorize, BootNotification, DataTransfer, FirmwareStatusNotification, Heartbeat,
@@ -283,9 +306,12 @@ tariffs OCPI 2.2.1. Where a clause and a standard differ, the clause applies. "S
 - **R11.3** Codes, checked for each value in this order:
   - `missing`: a required property is absent. Required: `currency`, `elements`, `price_components`, `type`,
     `price`, `step_size`, and both `excl_vat` and `incl_vat` of a price that is present;
-  - `type`: the wrong JSON type. `currency`, `type`, times, dates, weekdays and `reservation` are strings;
-    `elements`, `price_components` and `day_of_week` arrays; elements, `restrictions`, `min_price` and
-    `max_price` objects; `step_size`, `min_duration` and `max_duration` integers (R10.3); the rest numbers;
+  - `type`: the wrong JSON type. The tariff itself is an object (pointer `""`); `currency`, `type`, times,
+    dates, each weekday of `day_of_week` and `reservation` are strings; `elements`, `price_components` and
+    `day_of_week` arrays; each element, each price component, `restrictions`, `min_price` and `max_price`
+    objects; `step_size`, `min_duration` and `max_duration` integers (R10.3); the rest numbers. An item of a
+    list that has the wrong type is reported at its own pointer, for example
+    `/elements/1/price_components/0` for a price component that is not an object;
   - `empty`: `elements`, `price_components` or `day_of_week` is an empty list;
   - `format`: `currency` is not three capital letters A-Z; a time is not `HH:MM` from 00:00 to 23:59; a date is
     not a real `YYYY-MM-DD` date;
