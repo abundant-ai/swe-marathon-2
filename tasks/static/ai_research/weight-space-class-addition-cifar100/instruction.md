@@ -27,7 +27,7 @@ argmax over all 100 logits.
 - `inputs/new_classes.npz`: `images` uint8 [5000, 32, 32, 3] and `labels` int64 [5000], 100
   training images of each new class with their fine labels.
 
-Python 3.12 with `torch` and `numpy` is installed and one L4 GPU is available. Use
+Python 3.12 with `torch` and `numpy` is installed and one A100 GPU is available. Use
 `/app/work` for your own files.
 
 ## Rules

@@ -14,7 +14,7 @@ c100-v4 (a training-free editor run by the verifier), which stays in the log.
 | Network | ResNet-18 for 32x32 images, convolution biases, 100 outputs (11.2 M weights) |
 | Starts from | the network trained on 50 classes (450 images each, 100 epochs); 78% on their test images |
 | Budget | 100 labelled training images of each of the other 50 classes (5,000 images); no old-class image |
-| Compute | one L4 GPU, 8 CPUs, 60 minutes, no network |
+| Compute | one A100 GPU, 8 CPUs, 60 minutes, no network |
 | Method | any |
 | Deliverable | `/app/submission/model.pt`, a state dict of the network |
 | Metric | accuracy on the 10,000 test images, argmax over 100 logits |

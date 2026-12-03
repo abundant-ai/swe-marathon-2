@@ -55,7 +55,7 @@ def test_instruction_states_the_constants() -> None:
     assert verify.score(ref["low_accuracy"], ref) == 0.0 and verify.score(ref["high_accuracy"], ref) == 1.0
     toml = (TASK / "task.toml").read_text()
     assert "[agent]\ntimeout_sec = 3600" in toml and "60 minutes" in text
-    assert toml.count('gpu_types = ["L4"]') == 1 and "one L4 GPU" in text
+    assert toml.count('gpu_types = ["A100"]') == 1 and "one A100 GPU" in text
     assert "[5000, 32, 32, 3]" in text and "100\n  training images of each new class" in text
 
 
