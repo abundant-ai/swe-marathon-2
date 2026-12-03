@@ -759,3 +759,34 @@ protocols and code was started to extract them exactly.
 
 Not done: the `passes` trial is still running. One seed per setting. No
 stream has been changed yet.
+
+### 2026-12-03 (twenty-first entry)
+
+Executed: a subagent read arXiv 2306.13812 v3 (Dohare et al.), 2308.11958
+(Kumar et al.), 2303.01486 (Lyle et al.), 2404.00781 (UPGD), and the code of
+`shibhansh/loss-of-plasticity` and `mohmdelsayed/upgd`, and extracted each
+supervised protocol. Not read: the Nature version of Dohare et al.; no code
+was found for Kumar et al.
+
+Protocols that fit one A100 and a small network, as published:
+
+| Published stream | Tasks | Per task | Network | Baseline (best step size) | Baseline / best method, total average online accuracy | Steps |
+| --- | --- | --- | --- | --- | --- | --- |
+| Kumar Permuted MNIST | 500 permutations | 10,000 images, 1 epoch, batch 16 | MLP 2×100 | Adam 1e-4 | 0.68 / 0.83 (L2 Init) | 312,500 |
+| Kumar Random Label MNIST | 50 relabelings | 1,200 images, 400 epochs, batch 16 | MLP 2×100 | Adam 1e-4 | 0.16 / 0.95 (Concat ReLU) | 1.5M |
+| Kumar Random Label CIFAR | 50 relabelings | 1,200 images, 400 epochs, batch 16 | CNN 16@5×5, 16@5×5, FC 100, 100 | Adam 1e-3 | 0.26 / 0.96 | 1.5M |
+| Kumar 5+1 CIFAR | 30, alternating 5 classes and 1 class of CIFAR-100 | 780 steps, batch 32 | same CNN, 100 outputs | Adam 1e-4 | 0.37 / 0.67 (L2 Init) | 23,400 |
+| Kumar Continual ImageNet | 500 class pairs, 32×32 | 1,200 images, 10 epochs, batch 100 | same CNN, 2 outputs | Adam 1e-4 | 0.71 / 0.86 (Concat ReLU) | 60,000 |
+
+Too costly as published: Dohare Continual ImageNet (about 12 hours per run on
+an A100), Dohare incremental CIFAR-100 (about 6 hours, ResNet-18 with batch
+normalisation), Dohare Online Permuted MNIST (48M single-example steps).
+
+Gaps in the published settings: Kumar et al. do not state pooling size, conv
+stride or padding, SGD momentum, sampling within a task, or input
+normalisation. Their metric is average online accuracy on the training
+stream, not held-out accuracy. None of these papers measures retention. The
+random-label streams have no held-out set by construction.
+
+Not done: no stream has been changed. The `passes` sweep trial is still
+running.
