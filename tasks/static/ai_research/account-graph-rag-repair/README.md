@@ -332,3 +332,48 @@ and `REQUESTS.md` and checked against both draws; a three-judge decision that th
 AI Engineering; a side-by-side read against RSI-bench rg, lc and drg. Not reached in this version:
 the reference service is about 1,400 lines (the target was 5,000), `expert_time_estimate_hours` is a
 component estimate, and merges-last places fewer than 100 records differently after nights 1 and 2.
+
+**Version 3, exact counting (same day).** A further review of the version-3 counting found that it
+accepted what `REQUESTS.md` rules out, and that single export errors cost almost nothing. Fixed:
+
+- *Values* are compared exactly in the stated formats: money only as the two-decimal string (a
+  number, `"1250.0"`, `"+1250.00"` or a padded string is wrong), lists element by element (so sorted
+  and without repeats), keys and ids with nothing added, and the same rules inside objects.
+- *Evidence*: each citation stands for at most one piece, so citing every acceptable record of a
+  piece costs precision; one point of E is taken off for every answer line, to any request and
+  abstentions included, that cites something that is not a list of at most five strings, a record
+  not on file when the request is answered (never existed, deleted, merged away), anything for a
+  kind that takes no evidence, or anything for a right answer whose expected evidence is empty. The
+  expected graph now carries which records are on file at each request set.
+- *Export*: repeated record listings, empty lines, reused keys and lines off the stated form count
+  against keyed B-cubed precision; edges count as a multiset, and lines that are not edges of a known
+  type with exactly the five fields count against `G_tr`; every export line that differs from the
+  expected export costs 0.0005 of the reward, up to 200 lines. `REQUESTS.md` now says each line holds
+  exactly the fields shown and nothing is listed twice.
+- *Grader*: a grading deadline that would cut a command short of its wall, and `test.sh` stopping
+  the grader, now write no reward (they scored 0), so such a grading runs again.
+- From the round before (not yet logged): a fourth survival family, `history`, and gates for
+  unmerges, key-addressed changes and codenames in `checks/mutants.py`.
+
+Checks run: `checks/test_score.py` 91 of 91 (each spelling above, the evidence rules, per-piece
+matching, the export's form, the census); `scripts/stage.py` on the same draws (byte-identical to
+the round before): every reading of the identity rules equals the generator after every stage, the
+reference scores 1.0 on every metric with no differing export line and no broken evidence rule, the
+six trivial deliveries score 0; `checks/corruptions.py` (new): 23 corruptions of the reference's own
+results each cost reward, a single wrong export line at least 0.0005; `checks/mutants.py`: every gate
+met under the new counting (no identity resolution 0.18, median single misreading 0.69, identity
+steps 1 and 2 only 0.34, unmerges ignored 0.71, key-addressed changes on any record's customer 0.81,
+codenames ignored 0.93, a full recompute at every merge stopped at the update wall every night), and
+every misreading now places at least 100 records differently wherever it applies.
+
+**Difficulty measured before upload: version 3 is far too easy and will not be uploaded.** Two fresh
+sessions of a frontier model, started outside this repository and its notes, were run on the
+version-3 files. One, given exactly what the agent gets, rewrote the service, matched all 250
+checked answers and all 57 rulings, stopped on its own within a quarter of an hour and scores 0.94
+on the grading draw. The other, given only the three documents and today's export (no code, no
+checked answers), wrote a service from scratch in about the same time that scores 0.98. The
+documents are complete, which fairness requires, and a complete specification of this size is
+implemented in minutes; none of the remaining levers (denser chains, more near-miss families, fewer
+checked answers) changes that. The next step is a decision between closing this task and a new
+version that changes what kind of work it asks for; the author notes hold the measurements and the
+candidate directions.
