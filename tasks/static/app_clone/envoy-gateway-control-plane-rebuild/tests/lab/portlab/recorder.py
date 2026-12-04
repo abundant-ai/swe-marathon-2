@@ -171,18 +171,20 @@ EXPLAIN_LIMIT = 2
 _explained = {}
 
 
-def _explain_turn(why):
-    """True for the first EXPLAIN_LIMIT runs left out for each reason."""
-    n = _explained.get(why, 0)
-    _explained[why] = n + 1
+def _explain_turn(why, w):
+    """True for the first EXPLAIN_LIMIT runs left out for each reason in each family (the part of
+    the world's name before its first dash)."""
+    key = (why, w.name.split("-", 1)[0])
+    n = _explained.get(key, 0)
+    _explained[key] = n + 1
     return n < EXPLAIN_LIMIT
 
 
 def explain(w, res, workdir, why):
-    """Prints, for the first few left-out runs of each reason only, what the run saw: the missing
+    """Prints, for the first few left-out runs of each reason and family only, what the run saw: the missing
     entries, the entries published, why the reference had not reported the revision, and the end of
     Envoy Gateway's log. Bounded, so a build log stays short."""
-    if not _explain_turn(why):
+    if not _explain_turn(why, w):
         return
     lines = [
         f"  [{w.name}] {why}; error={res.get('error')!r} sync_s={res.get('sync_s')}"
@@ -242,7 +244,7 @@ def record_world(w, adapter, eg_bin, workdir, replays):
         if why:
             return None, why
         if runs and fingerprint(res) != fingerprint(runs[0]):
-            if _explain_turn("runs disagree"):
+            if _explain_turn("runs disagree", w):
                 a, b = runs[0], res
                 keys = sorted(
                     k

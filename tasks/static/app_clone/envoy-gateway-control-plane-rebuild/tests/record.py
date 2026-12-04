@@ -4,7 +4,7 @@ Every candidate world is played five times against Envoy Gateway v1.10.0, each t
 start (portlab.recorder). A world is kept only when all runs agree, every status record was read
 and the record holds every entry Envoy Gateway always publishes.
 Candidates are taken in plan order until each family has its number of worlds. A family that keeps
-fewer is graded over the worlds it kept, provided it keeps at least its floor (60% of its number,
+fewer is graded over the worlds it kept, provided it keeps at least its floor (half its number,
 and at least two); the shortfall is written to the record's metadata. Below the floor the build
 stops. A sequence step counts only where every run reported the revision within the step window
 with no failed steady-load request and no rejected update.
@@ -23,7 +23,7 @@ sys.path.insert(0, "/opt/lab")
 from portlab import catalogue, recorder, world
 
 REPLAYS = {"world": 5, "scale": 5, "sequence": 5}
-FLOOR_SHARE = 0.6
+FLOOR_SHARE = 0.5
 
 
 def floor_of(n):

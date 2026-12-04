@@ -180,14 +180,19 @@ class State:
         self.last_response = 0.0
         self.next_stream = 0
         self.wait_reason = ""
+        self.ended = {}
+        self.last_end = ""
 
 
 STATE = State()
 
 
 class Stream:
-    def __init__(self, generation):
-        self.generation = generation
+    """One relayed stream. Its generation is the Envoy Gateway start that sent it its first
+    response, so a proxy that connects before Envoy Gateway is up belongs to that start."""
+
+    def __init__(self):
+        self.generation = None
         self.node = None
         self.outstanding = {}
 
@@ -197,7 +202,7 @@ def relay_handler(creds, server_name):
         with STATE.lock:
             STATE.next_stream += 1
             sid = STATE.next_stream
-            st = Stream(STATE.generation)
+            st = Stream()
             STATE.streams[sid] = st
         channel = grpc.secure_channel(
             EG_XDS,
@@ -224,19 +229,27 @@ def relay_handler(creds, server_name):
                         st.outstanding.pop(req["nonce"], None)
                 yield raw
 
+        ending = "closed by the proxy"
         try:
             for raw in call(upstream_requests(), wait_for_ready=True):
                 resp = parse_response(raw)
                 with STATE.lock:
+                    if st.generation is None:
+                        st.generation = STATE.generation
                     if resp["nonce"]:
                         st.outstanding[resp["nonce"]] = resp["type"]
                     STATE.last_response = time.monotonic()
                 yield raw
-        except grpc.RpcError:
-            pass
+            ending = "upstream ended"
+        except grpc.RpcError as e:
+            code = e.code() if hasattr(e, "code") else None
+            ending = f"upstream {code}"
         finally:
             with STATE.lock:
                 STATE.streams.pop(sid, None)
+                if st.node:
+                    STATE.ended[st.node] = (st.generation, bool(st.outstanding))
+                    STATE.last_end = f"{st.node}: {ending}"
             channel.close()
         context.abort(grpc.StatusCode.UNAVAILABLE, "upstream stream ended")
 
@@ -255,7 +268,7 @@ class EnvoyGateway:
         self.home = home
         self.proc = None
         self.log = open(  # noqa: SIM115 - kept open for the life of the program
-            os.path.join(home, "envoy-gateway.log"), "a", encoding="utf-8"
+            os.path.join(home, "envoy-gateway.log"), "a", buffering=1, encoding="utf-8"
         )
 
     def prepare(self):
@@ -446,7 +459,9 @@ def wait_reason(rev, now):
     if now - STATE.last_record < QUIET_S:
         return "status updates not quiet"
     live = list(STATE.streams.values())
-    old = sum(1 for s in live if s.generation != STATE.generation)
+    old = sum(
+        1 for s in live if s.generation is not None and s.generation != STATE.generation
+    )
     if old:
         return f"{old} stream(s) from an earlier start"
     waiting = sorted({t for s in live for t in s.outstanding.values()})
@@ -454,9 +469,18 @@ def wait_reason(rev, now):
         return "unacknowledged: " + ", ".join(w.rsplit(".", 1)[-1] for w in waiting)
     if STATE.last_response and now - STATE.last_response < 0.5:
         return "responses not quiet"
-    missing = STATE.nodes_seen - {s.node for s in live if s.node}
+    # A proxy whose stream ended after it acknowledged everything this start sent keeps that
+    # configuration, so it does not hold the revision back.
+    done = {
+        n
+        for n, (gen, open_nonces) in STATE.ended.items()
+        if gen == STATE.generation and not open_nonces
+    }
+    missing = STATE.nodes_seen - {s.node for s in live if s.node} - done
     if missing:
-        return "not connected: " + ", ".join(sorted(missing))
+        return (
+            f"not connected: {', '.join(sorted(missing))} (last end {STATE.last_end})"
+        )
     return None
 
 

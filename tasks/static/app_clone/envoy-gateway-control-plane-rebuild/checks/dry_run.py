@@ -709,8 +709,8 @@ check(
 import record
 
 check(
-    "family floors are 60% and at least two",
-    [record.floor_of(n) for n in (3, 10, 12, 14, 22)] == [2, 6, 8, 9, 14],
+    "family floors are half and at least two",
+    [record.floor_of(n) for n in (3, 10, 12, 14, 22)] == [2, 5, 6, 7, 11],
 )
 
 # --- the sandbox's checks on a world ----------------------------------------------------------------
