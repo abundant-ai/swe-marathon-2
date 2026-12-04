@@ -1802,3 +1802,13 @@ candidate bundle carries two thirds of the development record. The limit of
 900 s holds with a factor of 3.7 to spare. The three streams differ by 0.03
 in score. Against continual backpropagation alone (entry thirty-one):
 plasticity 0.74 against 0.54, retention 0.11 against 0.
+
+### 2026-12-04 (thirty-fourth entry)
+
+Author request: "for current reference method, you can also submit a
+resnet-18 trial". Built `…-c11-ref-resnet18` from the ResNet-18 bundle of
+entry thirty-two with the `ref` candidate's learner unchanged: Adam at
+1e-3, pull to the start 1e-3 on every parameter (batch-norm weights
+included), reservoir replay of 2000 stored images. Local check: 60 steps
+on a CPU with a save and reload; the file is 139 MB against an allowance of
+182 MB. Submitted with the agent that installs the bundled solution.
