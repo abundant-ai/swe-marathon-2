@@ -17,6 +17,7 @@ SIG_A = f"self#jumbf=/c2pa/{A}/c2pa.signature"
 ACT_A = f"self#jumbf=/c2pa/{A}/c2pa.assertions/c2pa.actions.v2"
 ING_A = f"self#jumbf=/c2pa/{A}/c2pa.assertions/c2pa.ingredient.v3"
 SIG_B = f"self#jumbf=/c2pa/{B}/c2pa.signature"
+C = "urn:c2pa:33333333-3333-4333-8333-333333333333"
 
 
 def manifest(label, success, info, failure, deltas=None, extra=None):
@@ -81,6 +82,11 @@ GOLD = {
 }
 
 
+# GOLD with a third manifest at the start of the store that was not validated: listed last, empty results, no state.
+GOLD_U = copy.deepcopy(GOLD)
+GOLD_U["crjson"]["manifests"].append(manifest(C, [], [], []))
+
+
 def near(a, b):
     return abs(a - b) < 1e-9
 
@@ -113,6 +119,8 @@ def main():
     s, c, _ = score.score_case(None, GOLD)
     results.append(check("no report", s, 0.0))
     results.append(check("no report crjson", c, 0.0))
+    s, c, _ = score.score_case({"crjson": []}, GOLD)
+    results.append(check("crjson not an object", s + c, 0.0))
     a = copy.deepcopy(GOLD)
     a["crjson"]["manifests"][0]["validationResults"]["failure"] = []
     s, _, _ = score.score_case(a, GOLD)
@@ -182,17 +190,79 @@ def main():
     a = copy.deepcopy(GOLD)
     a["crjson"]["manifests"][1]["assertions"] = {"y": {}}
     _, c, _ = score.score_case(a, GOLD)
-    results.append(check("crjson mismatch on the eligible manifest", c, 0.0))
+    results.append(check("crjson mismatch on a valid manifest", c, 0.5))
     a = copy.deepcopy(GOLD)
     a["crjson"]["manifests"][1]["extra"] = 1
     _, c, _ = score.score_case(a, GOLD)
-    results.append(check("crjson extra member", c, 0.0))
+    results.append(check("crjson extra member", c, 0.5))
     a = copy.deepcopy(GOLD)
     a["crjson"]["manifests"][0]["assertions"] = {"y": {}}
-    _, c, _ = score.score_case(a, GOLD)
+    s, c, d = score.score_case(a, GOLD)
+    results.append(check("crjson mismatch on a rejected manifest counts", c, 0.5))
+    results.append(check("crjson content alone leaves the asset exact", s, 1.0))
+    # states: the share is over the labels of both maps
+    a = copy.deepcopy(GOLD)
+    a["states"][C] = "Trusted"
+    s, _, d = score.score_case(a, GOLD)
+    results.append(check("extra state key", s, formula(0, 1, 1, 2 / 3, 1)))
+    results.append(check("extra state key is not exact", d["exact"], 0.0))
+    a = copy.deepcopy(GOLD)
+    del a["states"][B]
+    s, _, _ = score.score_case(a, GOLD)
+    results.append(check("missing state key", s, formula(0, 1, 1, 1 / 2, 1)))
+    a = copy.deepcopy(GOLD_U)
+    a["states"][C] = "Valid"
+    s, _, _ = score.score_case(a, GOLD_U)
     results.append(
-        check("crjson mismatch on a rejected manifest is not counted", c, 1.0)
+        check(
+            "state for a manifest that was not validated", s, formula(0, 1, 1, 2 / 3, 1)
+        )
     )
+    # the manifest list: every manifest of the store, active first, compared position by position
+    s, c, _ = score.score_case(copy.deepcopy(GOLD_U), GOLD_U)
+    results.append(check("with an unvalidated manifest, identical", s + c, 2.0))
+    a = copy.deepcopy(GOLD_U)
+    a["crjson"]["manifests"].pop()
+    s, c, d = score.score_case(a, GOLD_U)
+    results.append(check("unvalidated manifest dropped: crjson", c, 2 / 3))
+    results.append(
+        check("unvalidated manifest dropped: not exact", s, formula(0, 1, 1, 1, 1))
+    )
+    a = copy.deepcopy(GOLD)
+    a["crjson"]["manifests"].append({"label": C})
+    s, c, d = score.score_case(a, GOLD)
+    results.append(check("fabricated manifest: crjson", c, 2 / 3))
+    results.append(check("fabricated manifest: not exact", d["exact"], 0.0))
+    a = copy.deepcopy(GOLD)
+    a["crjson"]["manifests"].append(copy.deepcopy(GOLD["crjson"]["manifests"][0]))
+    s, c, d = score.score_case(a, GOLD)
+    results.append(check("repeated manifest: crjson", c, 2 / 3))
+    results.append(check("repeated manifest: not exact", d["exact"], 0.0))
+    a = copy.deepcopy(GOLD_U)
+    a["crjson"]["manifests"].reverse()
+    s, c, d = score.score_case(a, GOLD_U)
+    results.append(check("store order instead of active first: crjson", c, 1 / 3))
+    results.append(
+        check("store order instead of active first: not exact", d["exact"], 0.0)
+    )
+    a = copy.deepcopy(GOLD_U)
+    a["crjson"]["manifests"][2]["isUpdateManifest"] = True
+    a["crjson"]["manifests"][0]["claim.v2"] = {}
+    a["crjson"]["manifests"][0]["signature"] = {"algorithm": "ES256"}
+    _, c, _ = score.score_case(a, GOLD_U)
+    results.append(check("rejected and unvalidated manifests blanked", c, 1 / 3))
+    g0 = {
+        "crjson": {"manifests": []},
+        "states": {},
+        "asset": {"activeManifest": None, "verdict": "NoCredentials"},
+    }
+    s, c, _ = score.score_case(copy.deepcopy(g0), g0)
+    results.append(check("no store, identical", s + c, 2.0))
+    a = copy.deepcopy(g0)
+    a["crjson"]["manifests"].append({"label": C})
+    s, c, d = score.score_case(a, g0)
+    results.append(check("no store, a fabricated manifest: crjson", c, 0.0))
+    results.append(check("no store, a fabricated manifest: not exact", d["exact"], 0.0))
     g3 = copy.deepcopy(GOLD)
     g3["crjson"]["manifests"][1]["assertions"] = {"x": {"n": 2, "flag": True}}
     a = copy.deepcopy(g3)
@@ -201,9 +271,9 @@ def main():
     results.append(check("integral float equals integer", c, 1.0))
     a["crjson"]["manifests"][1]["assertions"] = {"x": {"n": 2, "flag": 1}}
     _, c, _ = score.score_case(a, g3)
-    results.append(check("true is not 1", c, 0.0))
+    results.append(check("true is not 1", c, 0.5))
     fams = {"a": "F1", "b": "F1", "c": "F2", "d": "F3", "e": "F4"}
-    per = {"a": (1.0, 1.0), "c": (0.5, None), "d": (1.0, 0.0), "e": (0.0, None)}
+    per = {"a": (1.0, 1.0), "c": (0.5, 0.5), "d": (1.0, 0.0), "e": (0.0, 1.0)}
     total, _, _ = score.reward(per, fams)
     w = score.FAMILY_WEIGHTS
     want = (

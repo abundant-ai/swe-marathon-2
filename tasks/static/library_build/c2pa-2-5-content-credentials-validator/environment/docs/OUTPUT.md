@@ -17,8 +17,9 @@ The files in `/app/examples/*/expected.json` are complete, correct reports.
 A crJSON 2.5 document (`/app/spec/crjson-format.html`):
 
 - `@context` and `jsonGenerator` are free (any valid values).
-- `manifests` lists every manifest in the store, active manifest first (the reverse of store order). It is empty when
-  the asset has no usable manifest store (ERRATA E15 says when a store is usable).
+- `manifests` lists every manifest superbox in the store once, active manifest first (the reverse of store order),
+  whether it was validated or not, and nothing else. It is empty when the asset has no usable manifest store (ERRATA
+  E15 says when a store is usable).
 - Each manifest object has exactly the members `label`, `isUpdateManifest`, `isCompressedManifest` (always `false`
   here), `assertions`, `claim.v2`, `signature` and `validationResults`, plus `ingredientDeltas` when it has any
   (section 3). A manifest object with any other member is not the expected object.
@@ -43,11 +44,15 @@ The other members of a manifest object:
   as themselves (for example `"1"`, `"-7"`, `"[1,2]"`, `"\"b64'AQI='\""`); when two keys of one map convert to the same
   text, the later one is kept; other simple values, NaN and the infinities become `null`.
 - `claim.v2`: the claim map mapped the same way, with `gathered_assertions` and `redacted_assertions` set to `[]` when
-  absent. `{}` when the claim cannot be decoded.
-- `signature`: `{}` when the claim signature has no usable credential. Otherwise `algorithm` (the name from the
-  table in ERRATA E3, or `"Unknown"`), `certificateInfo` for the signer's certificate (the first certificate of the
-  chain), and `timeStampInfo` when a time stamp passed validation (`timeStamp.trusted` and `timeStamp.validated`):
-  `timestamp` (the TSA's `genTime`) and `certificateInfo` of the TSA's certificate.
+  absent. `{}` when the manifest has no claim, more than one, or one that does not decode to a map (`claim.missing`,
+  `claim.multiple`, `claim.cbor.invalid`), and for a manifest whose label is shared with another manifest (ERRATA
+  E15). This holds for every manifest listed, validated or not.
+- `signature`: `{}` when the manifest was not validated (section 4), when its `claim.v2` is `{}`, when its claim
+  signature box is missing or holds no decodable `COSE_Sign1_Tagged` structure (ERRATA E16), and when there is no
+  usable credential (ERRATA E4). Otherwise `algorithm` (the name from the table in ERRATA E3, or `"Unknown"`),
+  `certificateInfo` for the signer's certificate (the first certificate of the chain), and `timeStampInfo` when a
+  time stamp passed validation (`timeStamp.trusted` and `timeStamp.validated`): `timestamp` (the TSA's `genTime`) and
+  `certificateInfo` of the TSA's certificate.
 - `certificateInfo`: `serialNumber` (decimal string), `issuer` and `subject` (maps from attribute short names `C`,
   `ST`, `L`, `O`, `OU`, `CN` to values; any other attribute, `emailAddress` included, keyed by its dotted OID such as
   `1.2.840.113549.1.9.1`; when an attribute occurs more than once, the last occurrence in the name's order is kept),

@@ -102,11 +102,15 @@ def jaccard(agent, gold):
 
 
 def states_share(agent, gold):
+    """Share of the labels in either `states` map whose state the report gives as the gold does; 1 when both maps are
+    empty. A state for a label the gold has no state for (a manifest that was not validated, or a label that is not in
+    the store) enlarges the denominator and matches nothing."""
     gs = gold.get("states") or {}
     ast = agent.get("states") if isinstance(agent.get("states"), dict) else {}
-    if not gs:
-        return 1.0 if not ast else 0.0
-    return sum(1 for k, v in gs.items() if ast.get(k) == v) / len(gs)
+    keys = set(gs) | set(ast)
+    if not keys:
+        return 1.0
+    return sum(1 for k, v in gs.items() if k in ast and ast[k] == v) / len(keys)
 
 
 def verdict_ok(agent, gold):
@@ -144,31 +148,37 @@ def _canon_manifest(m):
     return json.dumps(c, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
-def crjson_share(agent, gold):
-    """Share of the gold manifests that are validated and not Rejected whose crJSON object matches; None if none."""
-    eligible = [
-        m
-        for m in gold["crjson"]["manifests"]
-        if gold["states"].get(m["label"]) not in (None, "Rejected")
+def _manifest_list(report):
+    crj = report.get("crjson") if isinstance(report.get("crjson"), dict) else {}
+    ms = crj.get("manifests")
+    return ms if isinstance(ms, list) else []
+
+
+def manifest_labels(report):
+    """The labels of `crjson.manifests` in order (None for an object without a text label)."""
+    return [
+        m["label"] if isinstance(m, dict) and isinstance(m.get("label"), str) else None
+        for m in _manifest_list(report)
     ]
-    if not eligible:
-        return None
-    crj = agent.get("crjson") if isinstance(agent.get("crjson"), dict) else {}
-    by = {}
-    for m in _list(crj.get("manifests")):
-        if isinstance(m, dict) and isinstance(m.get("label"), str):
-            by.setdefault(m["label"], m)
-    ok = sum(
-        1 for m in eligible if _canon_manifest(by.get(m["label"])) == _canon_manifest(m)
-    )
-    return ok / len(eligible)
+
+
+def crjson_share(agent, gold):
+    """Positional comparison of every manifest object in `crjson.manifests` (without `validationResults` and
+    `ingredientDeltas`): the share of positions, over the longer of the two lists, where the report's object equals the
+    gold's. Every manifest of the store counts, validated or not, Rejected or not; order counts (active manifest first),
+    and a missing, extra or repeated manifest object lowers the share. 1 when both lists are empty."""
+    g = gold["crjson"]["manifests"]
+    a = _manifest_list(agent)
+    n = max(len(g), len(a))
+    if n == 0:
+        return 1.0
+    return sum(1 for x, y in zip(a, g) if _canon_manifest(x) == _canon_manifest(y)) / n
 
 
 def score_case(agent, gold):
-    """Returns (s_a, C_a or None, detail). `agent` is the parsed report or None."""
+    """Returns (s_a, C_a, detail). `agent` is the parsed report or None."""
     if not isinstance(agent, dict):
-        c = 0.0 if crjson_share(gold, gold) is not None else None
-        return 0.0, c, {"parsed": False, "exact": 0.0}
+        return 0.0, 0.0, {"parsed": False, "exact": 0.0}
     a_d, a_r = entries(agent)
     g_d, g_r = entries(gold)
     j_r = jaccard(a_r, g_r)
@@ -178,7 +188,12 @@ def score_case(agent, gold):
         j_d = 1.0 if not a_d and j_r >= 0.5 else 0.0
     st = states_share(agent, gold)
     av = verdict_ok(agent, gold)
-    exact = 1.0 if a_d == g_d and a_r == g_r and st == 1.0 and av == 1.0 else 0.0
+    same_list = manifest_labels(agent) == manifest_labels(gold)
+    exact = (
+        1.0
+        if a_d == g_d and a_r == g_r and st == 1.0 and av == 1.0 and same_list
+        else 0.0
+    )
     partial = j_d * (
         (1 - W_ROUTINE - W_STATES - W_VERDICT)
         + W_ROUTINE * j_r
@@ -194,6 +209,7 @@ def score_case(agent, gold):
         "j_routine": round(j_r, 6),
         "states": round(st, 6),
         "verdict": av,
+        "manifest_list": same_list,
         "missing_n": len(g_d - a_d),
         "extra_n": len(a_d - g_d),
         "missing": heapq.nsmallest(20, (_short(e) for e in g_d - a_d)),
@@ -208,17 +224,17 @@ def _short(e):
 
 
 def reward(per_case, families):
-    """per_case: id -> (s_a, C_a); families: id -> family. Fixed denominators from `families`."""
+    """per_case: id -> (s_a, C_a); families: id -> family. Fixed denominators from `families`: a case without a result
+    counts 0 in its family and in the crJSON mean."""
     fam_sum = {f: 0.0 for f in FAMILY_WEIGHTS}
     fam_n = {f: 0 for f in FAMILY_WEIGHTS}
     c_sum, c_n = 0.0, 0
     for cid, fam in families.items():
-        s, c = per_case.get(cid, (0.0, None))
+        s, c = per_case.get(cid, (0.0, 0.0))
         fam_sum[fam] += s
         fam_n[fam] += 1
-        if c is not None:
-            c_sum += c
-            c_n += 1
+        c_sum += c or 0.0
+        c_n += 1
     fam_mean = {f: (fam_sum[f] / fam_n[f] if fam_n[f] else 0.0) for f in FAMILY_WEIGHTS}
     c_mean = c_sum / c_n if c_n else 0.0
     total = CRJSON_WEIGHT * c_mean + sum(

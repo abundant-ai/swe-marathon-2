@@ -226,9 +226,9 @@ another segment sits between them, no exclusion range can match the store's carr
   makes the whole store unusable: the report then lists no manifests, `states` is empty, `activeManifest` is `null`
   and the verdict is `NoCredentials`.
 - The active manifest is the last manifest superbox in the store. When its label is also the label of another
-  manifest superbox, no manifest is validated: every manifest is listed with empty results, `states` is empty,
-  `activeManifest` is `null` and the verdict is `Invalid`. Any other manifest whose label is shared cannot be reached
-  by URI.
+  manifest superbox, no manifest is validated: every manifest is listed with empty results and `signature` `{}`,
+  `states` is empty, `activeManifest` is `null` and the verdict is `Invalid`. Any other manifest whose label is shared
+  cannot be reached by URI, and its claim is not read (`claim.v2` and `signature` are `{}`).
 - A JUMBF URI is resolved one label at a time from the store superbox. A step resolves only when exactly one child
   superbox has that label, so a label shared by sibling superboxes resolves to nothing. A URI that contains `..` does
   not resolve.

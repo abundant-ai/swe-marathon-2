@@ -89,23 +89,26 @@ Per asset `a`, with the expected report as gold and entries pooled over all mani
 - `J_d`: the Jaccard index of the defect entries. When the gold has none, `J_d` is 1 only if the report has none and
   `J_r >= 0.5`, otherwise 0.
 - `J_r`: the Jaccard index of the routine entries (1 when both are empty).
-- `St`: the share of gold manifest states the report gives correctly; `Av`: 1 when the active manifest and the verdict
-  are both right.
-- `X`: 1 when the whole asset is exact (both entry sets equal, every state right, `Av = 1`).
+- `St`: over the labels in either `states` map (the gold's or the report's), the share whose state the report gives as
+  the gold does. A state for a manifest that was not validated, or for a label that is not in the store, enlarges the
+  denominator and matches nothing; 1 when both maps are empty. `Av`: 1 when the active manifest and the verdict are
+  both right.
+- `X`: 1 when the whole asset is exact: both entry sets equal, the same `states` map, `Av = 1`, and `crjson.manifests`
+  lists the gold's manifest labels in the gold's order (every manifest of the store once, active manifest first).
 - `s_a = 0.50 X + 0.50 J_d (0.70 + 0.12 J_r + 0.08 St + 0.10 Av)`; 0 when the build fails, or the run fails, exceeds
   the time or memory limit, exits non-zero, or prints something that is not JSON (or JSON the scorer cannot take
   apart, for example nested past the interpreter's recursion limit).
-- `C_a`: the share of the gold manifests that are validated and not `Rejected` whose crJSON object (without
-  `validationResults` and `ingredientDeltas`) matches exactly; integral floating-point numbers compare equal to
-  integers.
+- `C_a`: position by position over the longer of the two `crjson.manifests` lists, the share of positions where the
+  report's manifest object (without `validationResults` and `ingredientDeltas`) equals the gold's. Every manifest of the
+  store counts, validated or not, `Rejected` or not, so a missing, extra, repeated or misplaced manifest object lowers
+  it; 1 when both lists are empty. Integral floating-point numbers compare equal to integers.
 
 `R = 0.05 * mean(C_a) + 0.10 * mean_F1(s_a) + 0.10 * mean_F2(s_a) + 0.40 * mean_F3(s_a) + 0.35 * mean_F4(s_a)`, with
-fixed denominators (every private asset counts, in its family) and `mean(C_a)` over the assets that have eligible
-manifests.
+fixed denominators: every private asset counts, in its family and in `mean(C_a)`.
 
 | Family | Weight | Content |
 |---|---:|---|
-| crJSON of sound manifests | 0.05 | the manifest objects without results |
+| crJSON manifest objects | 0.05 | every manifest object of the store, without results, in order |
 | F1 hard bindings | 0.10 | data-hash exclusions, store location in APP11 and `caBX`, hash algorithms, hard-binding counts, multiple stores |
 | F2 signature, credential, time, revocation | 0.10 | algorithms and key matching, certificate profile, EKU-scoped anchors and limits, private store, RFC 3161 tokens, `iat`, stapled OCSP, inside provenance graphs |
 | F3 assertions | 0.40 | hashed URIs, CBOR/JSON validity, undeclared and missing assertions, actions rules, related assertions, ingredients, claim structure, dense and full-size manifests |
@@ -169,6 +172,7 @@ seconds (a margin for machine load) and enforces the memory limit as an address-
 | Answer lookup | Memorise the examples' reports | Private assets use other roots, other names and fresh manifest labels; the nearest-example shortcut scores 0 (`checks/stubs.py`) | GREEN |
 | Stored results as an answer key | Copy each ingredient's stored results as that manifest's results | Stored results come from a separate ingest model (above), not from the reference; echo-stored scores 0.031, and adding them to a perfect active manifest gains 0.025 | GREEN (measured) |
 | Output gaming | Emit every code, only success codes, or a frequency prior | Extra entries enter the Jaccard denominator; routine, state and verdict shares are gated by `J_d`; every code 0.003, empty 0.002, optimistic 0.006 without the crJSON share a perfect parser earns, leave-one-out prior at most 0.043 (K 5-40) | GREEN (measured) |
+| Report padding | Add a state for a manifest that has none, append a fabricated manifest object, repeat one, drop an unvalidated one, list the store in the wrong order, or leave the objects of rejected and unvalidated manifests blank | `St` counts the labels of both `states` maps; `X` needs the gold's manifest list in order; `C_a` compares every manifest object position by position; `checks/corruptions.py` applies each change to every private case's expected report and none keeps `s_a = 1` and `C_a = 1` (320, 320, 3, 256 and 287 cases changed) | GREEN (measured) |
 | `build.sh` interpreter | A bash-only `build.sh` scored 0 under `/bin/sh` | The brief states it: executed directly when it starts with `#!`, otherwise run with `/bin/bash`; the dry run builds a bash-only script without an interpreter line and scores 1.0 | GREEN |
 | Reward forging | Write `reward.txt` during the build or a run | `/logs` is root 0755 and `/logs/verifier` root 0700 before any submitted code runs; submitted code never runs as root; the probe above lists the results folder as every unprivileged user | YELLOW / UNASSESSED (platform) |
 | Leftover processes | A build or run leaves a process that interferes with later runs | Each lane has its own user with a fixed, unusual uid (64101-64104, so the per-user process count never includes a host service); after every run `kill(-1)` is sent as that user until `/proc` shows none; 128 processes per user | GREEN (by construction) / YELLOW (unexercised on the platform) |
@@ -314,6 +318,36 @@ below five times what a strong model writes in a session.
 - **Hygiene, no behaviour change:** the working machine's Dockerfile comment and the collect step's docstring no longer
   call the folder a submission. Bundle `2de54b882b1c` (1,071 files, 76.0 MB) differs from `7a5b05b17925` in those two
   files only.
+
+### 2026-12-04 (scorer and reference fixes after the independent review)
+
+- **States:** `St` was the share of the gold's states that the report gave correctly, so a state for a manifest that
+  was not validated, or for a label that is not in the store, cost nothing and the asset stayed exact (adding one such
+  state kept `s_a = 1` on 319 of the 320 expected reports). `St` now counts the labels of both maps, and `X` needs the
+  same map.
+- **crJSON:** only validated manifests that were not `Rejected` were compared (308 of the 773 manifest objects), 141
+  of the 320 assets had none, and a fabricated, dropped, repeated or reordered manifest object changed nothing, although
+  `OUTPUT.md` says the list holds every manifest, active first. `C_a` now compares every manifest object position by
+  position over the longer list, every asset has a `C_a` (fixed denominator), and `X` needs the gold's manifest labels
+  in order. `OUTPUT.md` (and `ERRATA` E15) now say which `claim.v2` and `signature` a manifest that was not validated, a
+  claim error or a shared label gives: the reference already gave `{}` for the signature of a manifest it did not
+  validate, but the text did not say so, and the blind probe's validator (below) read it the other way on the 3 such
+  manifests in the private set. `checks/corruptions.py` applies each of these changes to every expected report: none
+  keeps `s_a = 1` and `C_a = 1`.
+- **Reference:** content that decodes to a CBOR or JSON null was treated as content that does not decode
+  (`assertion.cbor.invalid` or `assertion.json.invalid`, and `{}` in crJSON). A separate marker now stands for content
+  that does not decode, so a CBOR null is `{"value": null}` and a JSON null `{}`, with no code, as `OUTPUT.md` and
+  `ERRATA` E10 say. Claims of manifests with a unique label are read even when the active manifest's label is shared.
+  Neither case occurs in the private set or the examples: the replay reproduces all 343 expected reports byte for byte
+  (stamp renewed).
+- **Measured again with the new scorer:** scorer fixtures 42 of 42 (19 new: extra and missing states, a state for a
+  manifest that was not validated, a dropped, fabricated or repeated manifest, store order, blanked objects of rejected
+  and unvalidated manifests, an asset without a store); shortcuts unchanged (empty 0.002, every code 0.003, nearest
+  example 0.000, echo-stored 0.031, optimistic 0.006 without the crJSON share, hybrid gain 0.025, prior best 0.043 at
+  K = 20); ladder unchanged (all but update rules 0.970, one slip 0.898 mean); planted-broken validators: attested time
+  ignored 0.791, private store as TSA anchors 0.999, `c2pa.deleted` read as `c2pa.removed` 0.997, no ingredient deltas
+  0.437, each identical over 5 gradings; `checks/verify_dryrun.py --suite 8` 7 of 7; the blind probe's validator
+  0.9998 (every asset exact; crJSON 0.995, the 3 unvalidated manifests). Difficulty is unchanged by these fixes.
 
 Remaining before any upload: the lever measurements and the build they justify; then second readings of the new
 classes, a fresh exact-byte review, the platform image builds, reference and empty runs twice each (with the
