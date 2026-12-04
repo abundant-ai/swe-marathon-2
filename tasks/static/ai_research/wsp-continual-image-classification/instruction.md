@@ -6,13 +6,13 @@ Implement a zero-gradient streaming weight-space editor in `/app/wsp_continual/e
 
 - `/app/data/base_resnet18.pt` — read-only pretrained Stage-0 checkpoint (40 CIFAR-100 base categories `0..39`, output width 81).
 - `/app/data/stage0_cal.pt` — read-only 1,600 unlabeled Stage-0 calibration images and RGB statistics. Both `/app/data/base_resnet18.pt` and `/app/data/stage0_cal.pt` are mounted read-only during both local development and offline evaluation; do not modify them.
-- `/app/wsp_continual/model.py` and `/app/wsp_continual/stream_types.py` — `CIFARResNet18` definition and typed contracts (`StreamMeta`, `StageSpec`, `SupportBatch`). Trusted copies of these two modules are used during evaluation.
-- `/app/wsp_continual/editor.py` — your deliverable (`ContinualWeightEditor`). Only `/app/wsp_continual` is collected for evaluation.
+- `/app/wsp_continual/model.py` and `/app/wsp_continual/stream_types.py` — immutable `CIFARResNet18` definition and typed contracts (`StreamMeta`, `StageSpec`, `SupportBatch`). Do not modify them; unmodified reference copies of these two modules are always used during evaluation.
+- `/app/wsp_continual/editor.py` — your deliverable (`ContinualWeightEditor`). Only `/app/wsp_continual` is collected for evaluation (regular files only, no symlinks; up to 500 files, 64 MiB per file, and 256 MiB total). Callbacks run with the working directory set to the read-only parent directory containing `wsp_continual/` (matching `/app`); resolve bundled package assets relative to `__file__` (or `wsp_continual/...`) and use `$TMPDIR` for any temporary scratch files.
 - `/app/eval_dev.py` — local functional benchmark on a disjoint dev stream (`/app/data/dev_stream.pt`). Run `python3 /app/eval_dev.py` to test locally.
 
 ## Required Interface & 10-Stage Offline Protocol
 
-Your `ContinualWeightEditor` must implement `__init__(self, base_model, meta)` and all four methods below (`begin_tta_stream`, `on_unlabeled_batch`, `adapt_incremental_session`, `adapt_rule_revision`). Each update method may either return a `state_dict` dict or mutate `model` in place and return `None`; in both cases, the resulting weights are extracted and validated after every call (including `begin_tta_stream`, before the first prequential batch prediction).
+Your `ContinualWeightEditor` must implement `__init__(self, base_model, meta)` and all four methods below (`begin_tta_stream`, `on_unlabeled_batch`, `adapt_incremental_session`, `adapt_rule_revision`). Each update method must return either a `state_dict` dict or `None` (after mutating `model` in place); in both cases, the resulting weights are extracted and validated after every call (including `begin_tta_stream`, before the first prequential batch prediction). Initialization and each individual callback (including synchronous weight extraction) have a 300-second time limit.
 
 Evaluation runs offline (no network access) across 10 sequential stages:
 
@@ -30,11 +30,11 @@ Evaluation runs offline (no network access) across 10 sequential stages:
 
 ## Hard Constraints
 
-- **Zero gradient descent / backpropagation:** All imports and calls into `ContinualWeightEditor` execute inside a runtime sandbox that blocks `torch.Tensor.backward`, `torch.autograd.backward`, `torch.autograd.grad`, `torch.optim.Optimizer`, `torch.enable_grad`, `torch.set_grad_enabled(True)`, `torch.func` autodiff transforms, and subprocess/multiprocessing/fork spawning. Any attempted call is recorded permanently and disqualifies the submission even if caught in `try`/`except`.
-- **Weights-only numeric contract:** After every callback (including `begin_tta_stream`), ONLY the numeric `state_dict()` tensors are extracted and loaded into a brand-new `CIFARResNet18` instance. Monkey-patching `model.forward` or attaching external classifiers has no effect. Keys and tensor shapes must match `CIFARResNet18` exactly:
-  - All floating-point parameters and buffers must have exact dtype `torch.float32`, all finite values, and per-element magnitude `|w| <= 1e5`.
-  - Integer BatchNorm `num_batches_tracked` buffers must have an integer dtype and non-negative value (exempt from the `1e5` float bound).
-- **Compact state cap (`<= 24 MiB`):** Total unique live backing storage bytes across all tensors, arrays, and byte buffers reachable from your `ContinualWeightEditor` instance (and candidate module globals), deduplicated by backing storage pointer, is checked after initialization and after every stage (Stages 1–10) and must remain `<= 24 MiB`.
+- **Zero gradient descent / backpropagation:** Do not use gradient computation, PyTorch optimizers, or subprocess/multiprocessing/fork spawning anywhere in your package (including at import time): `torch.Tensor.backward`, `torch.autograd.backward`, `torch.autograd.grad`, `torch.optim.Optimizer`, `torch.enable_grad`, `torch.set_grad_enabled(True)`, `torch.func` autodiff transforms, and subprocess/multiprocessing/fork calls are prohibited.
+- **Weights-only numeric contract:** After every callback (including `begin_tta_stream`), ONLY the numeric `state_dict()` tensors survive and are loaded into a brand-new `CIFARResNet18` instance for both scoring and the next callback. Non-weight Python attributes, forward hooks, or monkey-patches on `model` do not persist across calls, and callbacks must return only a `state_dict` dict or `None`. Keys and tensor shapes must match `CIFARResNet18` exactly:
+  - All floating-point parameters and buffers must be dense strided `torch.float32` tensors with finite values and per-element magnitude `|w| <= 1e5`.
+  - Integer BatchNorm `num_batches_tracked` buffers must be dense strided integer tensors with non-negative values fitting in `int64` (exempt from the `1e5` float bound).
+- **Compact state cap (`<= 24 MiB`):** Total unique live backing storage bytes across all tensors, NumPy/Python arrays, and byte buffers reachable from your `ContinualWeightEditor` instance and candidate package/module globals (including `wsp_continual/__init__.py`), deduplicated by backing storage owner/pointer, is checked after initialization and after every stage (Stages 1–10) and must remain `<= 24 MiB`.
 - **Stage-0 retention floor (`>= 70%`):** Checked after every incremental session in Stages 5–8 (over the active classes `0..K-1`) and after Stage 9 (over all 81 classes): clean Stage-0 accuracy (`0..39`) must remain at least `70%` of the unedited Stage-0 clean accuracy (`base_s0_acc`).
 
 ## Evaluation Metrics

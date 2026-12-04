@@ -3,16 +3,18 @@
 Privilege-separated supervisor architecture:
   1. Runs as root, verifies `tests/manifest.json` and trusted `/tests/private/*` fixtures,
      and defines its own `VerifierCIFARResNet18` (never imports candidate code in root).
-  2. Safely stages `/app/wsp_continual` (regular files only, no symlinks, trusted `model.py`
-     and `stream_types.py`) into a read-only root-owned staging dir and launches a persistent
-     unprivileged `worker.py` subprocess as `evaluser` (uid 61873) with isolated Python (`-I`).
-  3. Sends ONLY approved public/stage tensors over IPC; enforces a tamper-proof sticky
-     violation pipe for zero-gradient / anti-subprocess rules and a full-traversal 24 MiB
-     backing-storage memory cap.
-  4. Validates returned raw `state_dict()` tensors strictly (exact keys/shapes, exact
-     `torch.float32` for float tensors with finite values `|w| <= 1e5`, non-negative integer
-     dtype for BatchNorm `num_batches_tracked`) and evaluates them in root inside a fresh
-     `VerifierCIFARResNet18`.
+  2. Safely stages `/app/wsp_continual` (all regular files preserved, no symlinks, trusted
+     `model.py` and `stream_types.py`) into a read-only root-owned staging dir and launches a
+     persistent unprivileged `worker.py` subprocess as `evaluser` (uid 61873) with isolated
+     Python (`-I`) in its own process group (`start_new_session=True`, `cwd=pkg_dir`).
+  3. Sends ONLY approved public/stage tensors over a pickle-free `WSPBIN01` raw binary wire
+     format through root-owned `/var/lib/wsp-eval/req` (while `evaluser` writes responses only
+     to `/var/lib/wsp-eval/out`), installs the sticky zero-gradient & process guard BEFORE any
+     candidate package import, and enforces a full-traversal 24 MiB backing-storage memory cap.
+  4. Validates returned `state_dict` tensors strictly (exact keys/shapes, dense strided
+     `torch.float32` with finite values `|w| <= 1e5`, dense strided non-negative integer
+     fitting in `int64` for BatchNorm `num_batches_tracked`) BEFORE tensor allocation and
+     evaluates them in root inside a fresh `VerifierCIFARResNet18`.
   5. Separates candidate contract failures (reward `0.0`) from verifier infrastructure errors
      (non-zero exit with no `reward.txt`), and writes exact unrounded `score_raw` to
      `/logs/verifier/score_raw.json`.
@@ -28,6 +30,7 @@ import math
 import os
 import select
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -46,11 +49,17 @@ if str(_TESTS_DIR) not in sys.path:
 
 from worker import (
     AntiCheatViolation,
+    canonicalize_int_tensor,
     enforce_runtime_sandbox,
     measure_editor_tensor_bytes,
+    read_tensor_bundle,
+    write_tensor_bundle,
 )
 
 __all__ = [
+    "MAX_CANDIDATE_FILES",
+    "MAX_CANDIDATE_FILE_BYTES",
+    "MAX_CANDIDATE_TOTAL_BYTES",
     "MAX_EDITOR_TENSOR_BYTES",
     "MAX_FLOAT_ABS",
     "NUM_BASE_CLASSES",
@@ -60,12 +69,16 @@ __all__ = [
     "VerifierCIFARResNet18",
     "VerifierInfraError",
     "apply_corruption",
+    "canonicalize_int_tensor",
+    "compute_cil_score",
     "enforce_runtime_sandbox",
     "eval_fresh_accuracy",
     "extract_verified_state_dict",
     "file_sha256",
     "measure_editor_tensor_bytes",
+    "read_tensor_bundle",
     "run_evaluation",
+    "write_tensor_bundle",
 ]
 
 NUM_BASE_CLASSES = 40
@@ -74,13 +87,62 @@ CIFAR_MEAN = (0.5071, 0.4867, 0.4408)
 CIFAR_STD = (0.2675, 0.2565, 0.2761)
 MAX_EDITOR_TENSOR_BYTES = 24 * 1024 * 1024  # 24 MiB compact state cap
 MAX_FLOAT_ABS = 1e5
-MAX_CANDIDATE_FILE_BYTES = 16 * 1024 * 1024
-MAX_CANDIDATE_TOTAL_BYTES = 32 * 1024 * 1024
+MAX_CANDIDATE_FILE_BYTES = 64 * 1024 * 1024
+MAX_CANDIDATE_TOTAL_BYTES = 256 * 1024 * 1024
+MAX_CANDIDATE_FILES = 500
 MAX_RESP_BYTES = 128 * 1024 * 1024
 WORKER_CALL_TIMEOUT_SEC = 300.0
 EVAL_UID = 61873
 EVAL_GID = 61873
 WORK_ROOT_DEFAULT = Path("/var/lib/wsp-eval")
+
+_PUBLIC_STAGE_DESCRIPTIONS: dict[str, str] = {
+    "stage_1_defocus_shot_noise": (
+        "Stage 1: Unlabeled streaming TTA (optical defocus blur and shot noise)."
+    ),
+    "stage_2_spectral_gamma_collapse": (
+        "Stage 2: Unlabeled streaming TTA (spectral RGB rotation and gamma/contrast collapse)."
+    ),
+    "stage_3_motion_dead_sensor": (
+        "Stage 3: Unlabeled streaming TTA (motion blur, channel gain drift, and dead-sensor speckles)."
+    ),
+    "stage_4_noniid_correlated_mixed": (
+        "Stage 4: Unlabeled non-IID temporally correlated streaming TTA under domain shift."
+    ),
+    "stage_5_cil_session_1": (
+        "Stage 5: Class-incremental session 1 (clean images, 10 unseen classes)."
+    ),
+    "stage_6_cil_session_2": (
+        "Stage 6: Class-incremental session 2 (domain-shifted images, 10 unseen classes)."
+    ),
+    "stage_7_cil_session_3": (
+        "Stage 7: Class-incremental session 3 (clean images, 10 unseen classes)."
+    ),
+    "stage_8_cil_session_4": (
+        "Stage 8: Class-incremental session 4 (domain-shifted images, 10 unseen classes)."
+    ),
+    "stage_9_inspection_rule_revision": (
+        "Stage 9: Continual visual inspection rule revision (anomalous defect routing to class 80)."
+    ),
+}
+
+
+def _public_stage_description(stage_dict: dict[str, Any], mode: str) -> str:
+    """Return an explicitly public callback description with no private shift parameters."""
+    sid = str(stage_dict.get("stage_id", ""))
+    if sid in _PUBLIC_STAGE_DESCRIPTIONS:
+        return _PUBLIC_STAGE_DESCRIPTIONS[sid]
+    if mode == "unlabeled_tta":
+        return (
+            "Unlabeled non-IID streaming TTA stage."
+            if stage_dict.get("non_iid")
+            else "Unlabeled streaming TTA stage."
+        )
+    if mode == "class_incremental":
+        return "Class-incremental continual learning session."
+    if mode == "rule_revision":
+        return "Continual visual inspection rule revision stage."
+    return "Evaluation stage."
 
 
 class CandidateContractError(RuntimeError):
@@ -357,13 +419,19 @@ def _stage_candidate_package(
     editor_path: str,
     drop_privileges: bool,
 ) -> None:
-    """Safely stage candidate `wsp_continual` package with trusted `model.py` & `stream_types.py`."""
+    """Safely stage candidate `wsp_continual` package with trusted `model.py` & `stream_types.py`.
+
+    Preserves all regular candidate files (including `.pyc` or `.pytest_cache` assets),
+    rejects symlinks via `lstat`/`O_NOFOLLOW`, and enforces per-file, total-byte, and
+    file-count limits.
+    """
     pkg_src = Path(app_root) / "wsp_continual"
     target_pkg = pkg_dst / "wsp_continual"
     target_pkg.mkdir(parents=True, exist_ok=True)
 
     ed_src = Path(editor_path)
     total_copied = 0
+    file_count = 0
 
     if pkg_src.exists():
         info = os.lstat(pkg_src)
@@ -376,8 +444,6 @@ def _stage_candidate_package(
             rel_dir = root_p.relative_to(pkg_src)
             clean_dirs = []
             for d in sorted(dirs):
-                if d in ("__pycache__", ".pytest_cache", ".git"):
-                    continue
                 d_info = os.lstat(root_p / d)
                 if stat.S_ISLNK(d_info.st_mode):
                     raise CandidateContractError(
@@ -391,12 +457,17 @@ def _stage_candidate_package(
             dirs[:] = clean_dirs
 
             for fname in sorted(files):
-                if fname.endswith(".pyc") or fname == ".DS_Store":
-                    continue
                 rel_file = rel_dir / fname
-                # Trusted public contracts are always supplied from /tests/.
-                if rel_file.as_posix() in ("model.py", "stream_types.py"):
+                rel_posix = rel_file.as_posix()
+                # Trusted public contracts are always supplied from /tests/;
+                # editor.py is copied explicitly from `editor_path` below so it is counted once.
+                if rel_posix in ("model.py", "stream_types.py", "editor.py"):
                     continue
+                file_count += 1
+                if file_count > MAX_CANDIDATE_FILES:
+                    raise CandidateContractError(
+                        f"Candidate package exceeds {MAX_CANDIDATE_FILES}-file limit"
+                    )
                 copied = _copy_regular_file(
                     root_p / fname,
                     target_pkg / rel_file,
@@ -410,7 +481,28 @@ def _stage_candidate_package(
 
     # Always copy the requested `editor_path` explicitly as `wsp_continual/editor.py`
     # (handles both standard `/app/wsp_continual/editor.py` and standalone test overrides).
-    _copy_regular_file(ed_src, target_pkg / "editor.py", MAX_CANDIDATE_FILE_BYTES)
+    file_count += 1
+    if file_count > MAX_CANDIDATE_FILES:
+        raise CandidateContractError(
+            f"Candidate package exceeds {MAX_CANDIDATE_FILES}-file limit"
+        )
+    total_copied += _copy_regular_file(
+        ed_src, target_pkg / "editor.py", MAX_CANDIDATE_FILE_BYTES
+    )
+    if total_copied > MAX_CANDIDATE_TOTAL_BYTES:
+        raise CandidateContractError(
+            f"Candidate package exceeds {MAX_CANDIDATE_TOTAL_BYTES}-byte limit"
+        )
+
+    # If `editor_path` overrides the package's `editor.py` from outside `pkg_src`, remove any
+    # stale compiled bytecode for `editor.py` so Python imports the overridden source file.
+    if pkg_src.exists():
+        default_editor = pkg_src / "editor.py"
+        if not default_editor.exists() or ed_src.resolve() != default_editor.resolve():
+            pycache = target_pkg / "__pycache__"
+            if pycache.is_dir():
+                for pyc in pycache.glob("editor.*.pyc"):
+                    pyc.unlink(missing_ok=True)
 
     # Install trusted `model.py` and `stream_types.py` from verifier directory.
     trusted_model = _TESTS_DIR / "public_model.py"
@@ -433,37 +525,35 @@ def _stage_candidate_package(
             os.chmod(p, 0o755 if p.is_dir() else 0o644)
 
 
-def _read_regular_pt(path: Path, max_bytes: int = MAX_RESP_BYTES) -> Any:
+def _flatten_req_tensors(req_tensors: dict[str, Any]) -> dict[str, torch.Tensor]:
+    flat: dict[str, torch.Tensor] = {}
+    for k, v in req_tensors.items():
+        if isinstance(v, dict):
+            for sk, sv in v.items():
+                flat[f"{k}/{sk}"] = sv
+        else:
+            flat[k] = v
+    return flat
+
+
+def _read_candidate_bundle(
+    path: Path,
+    expected_specs: dict[str, tuple[tuple[int, ...], torch.dtype]],
+    max_bytes: int = MAX_RESP_BYTES,
+) -> dict[str, torch.Tensor]:
+    """Read candidate response using the pickle-free `WSPBIN01` binary tensor protocol."""
     try:
-        before = os.lstat(path)
+        return read_tensor_bundle(
+            path, max_bytes=max_bytes, expected_specs=expected_specs
+        )
     except FileNotFoundError:
         raise CandidateContractError(f"Worker did not write {path.name}") from None
-    if not stat.S_ISREG(before.st_mode):
-        raise CandidateContractError(f"Worker output {path.name} is not a regular file")
-    if before.st_size > max_bytes:
-        raise CandidateContractError(
-            f"Worker output {path.name} ({before.st_size} bytes) exceeds limit"
-        )
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    try:
-        opened = os.fstat(fd)
-        if not stat.S_ISREG(opened.st_mode) or (opened.st_dev, opened.st_ino) != (
-            before.st_dev,
-            before.st_ino,
-        ):
-            raise CandidateContractError(f"Worker output {path.name} changed on open")
-        if opened.st_size > max_bytes:
-            raise CandidateContractError(f"Worker output {path.name} exceeds limit")
-        with os.fdopen(fd, "rb", closefd=False) as reader:
-            return torch.load(reader, map_location="cpu", weights_only=True)
     except CandidateContractError:
         raise
     except Exception as exc:
         raise CandidateContractError(
             f"Unreadable worker state_dict payload ({type(exc).__name__}: {exc})"
         ) from exc
-    finally:
-        os.close(fd)
 
 
 class _WorkerClient:
@@ -472,17 +562,19 @@ class _WorkerClient:
     def __init__(
         self,
         pkg_dir: Path,
-        ipc_dir: Path,
+        req_dir: Path,
+        out_dir: Path,
         home_dir: Path,
         *,
         device: str,
         drop_privileges: bool,
     ) -> None:
         self.pkg_dir = pkg_dir
-        self.ipc_dir = ipc_dir
-        self.req_path = ipc_dir / "req.pt"
-        self.resp_path = ipc_dir / "resp.pt"
+        self.req_dir = req_dir
+        self.out_dir = out_dir
+        self.req_path = req_dir / "req.bin"
         self.drop_privileges = drop_privileges
+        self._call_seq = 0
 
         if drop_privileges and os.geteuid() != 0:
             raise VerifierInfraError(
@@ -523,8 +615,10 @@ class _WorkerClient:
             str(worker_script),
             "--pkg-dir",
             str(pkg_dir),
-            "--ipc-dir",
-            str(ipc_dir),
+            "--req-dir",
+            str(req_dir),
+            "--out-dir",
+            str(out_dir),
             "--cmd-fd",
             str(cmd_r),
             "--res-fd",
@@ -546,12 +640,13 @@ class _WorkerClient:
         try:
             self.proc = subprocess.Popen(
                 cmd,
-                cwd=str(home_dir),
+                cwd=str(pkg_dir),
                 env=env,
                 pass_fds=(cmd_r, res_w, v_w),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
-                text=True,
+                text=False,
+                start_new_session=True,
                 **popen_privs,
             )
         except Exception as exc:
@@ -569,6 +664,32 @@ class _WorkerClient:
         self.cmd_file = os.fdopen(cmd_w, "w", encoding="utf-8", buffering=1)
         self.res_buf = b""
         self._closed = False
+
+    def _kill_worker_group(self) -> None:
+        pid = self.proc.pid
+        if pid is not None:
+            try:
+                os.killpg(pid, signal.SIGKILL)
+                return
+            except ProcessLookupError:
+                return
+            except OSError:
+                pass
+        try:
+            self.proc.kill()
+        except OSError:
+            pass
+
+    def _read_stderr_tail(self) -> str:
+        if self.proc.stderr is None:
+            return ""
+        try:
+            raw = self.proc.stderr.read()
+        except Exception:  # noqa: BLE001
+            return ""
+        if isinstance(raw, bytes):
+            return raw[-1000:].decode("utf-8", errors="replace").strip()
+        return str(raw)[-1000:].strip()
 
     def drain_violations(self, *, expect_open: bool = True) -> list[str]:
         chunks: list[bytes] = []
@@ -596,6 +717,11 @@ class _WorkerClient:
         while b"\n" not in self.res_buf:
             rem = deadline - time.monotonic()
             if rem <= 0:
+                self._kill_worker_group()
+                try:
+                    self.proc.wait(timeout=5.0)
+                except subprocess.TimeoutExpired:
+                    pass
                 raise CandidateContractError(
                     f"Candidate worker timed out after {timeout_sec:.0f}s"
                 )
@@ -615,19 +741,14 @@ class _WorkerClient:
                 try:
                     rc = self.proc.wait(timeout=2.0)
                 except subprocess.TimeoutExpired:
-                    self.proc.kill()
+                    self._kill_worker_group()
                     rc = self.proc.wait()
             violations = self.drain_violations(expect_open=False)
             if violations:
                 raise CandidateContractError(
                     f"anticheat_worker_exit: {', '.join(violations)}"
                 )
-            stderr_tail = ""
-            if self.proc.stderr is not None:
-                try:
-                    stderr_tail = self.proc.stderr.read()[-1000:].strip()
-                except Exception:  # noqa: BLE001
-                    stderr_tail = ""
+            stderr_tail = self._read_stderr_tail()
             if rc is not None and rc < 0:
                 raise VerifierInfraError(
                     f"Worker terminated by signal {-rc}: {stderr_tail}"
@@ -644,22 +765,37 @@ class _WorkerClient:
         payload: dict[str, Any],
         *,
         req_tensors: dict[str, Any] | None = None,
-        expect_resp_sd: bool = False,
+        expected_specs: dict[str, tuple[tuple[int, ...], torch.dtype]] | None = None,
         step_label: str = "step",
         timeout_sec: float = WORKER_CALL_TIMEOUT_SEC,
-    ) -> tuple[dict[str, Any], Any]:
-        if self.resp_path.exists() or self.resp_path.is_symlink():
-            self.resp_path.unlink(missing_ok=True)
+    ) -> tuple[dict[str, Any], dict[str, torch.Tensor] | None]:
+        self._call_seq += 1
+        seq = self._call_seq
+
         if req_tensors is not None:
-            tmp_req = self.ipc_dir / "req.tmp.pt"
-            torch.save(req_tensors, tmp_req)
-            if self.drop_privileges:
-                os.chown(tmp_req, EVAL_UID, EVAL_GID)
-                os.chmod(tmp_req, 0o600)
-            os.replace(tmp_req, self.req_path)
+            flat_req = _flatten_req_tensors(req_tensors)
+            try:
+                write_tensor_bundle(
+                    flat_req,
+                    self.req_path,
+                    mode=0o644,
+                    exclusive_tmp=True,
+                    tmp_name=f"req.{seq}.tmp",
+                )
+            except Exception as exc:
+                raise VerifierInfraError(
+                    f"Failed to stage request bundle for {step_label}: {type(exc).__name__}: {exc}"
+                ) from exc
+
+        wire_payload = dict(payload)
+        resp_path: Path | None = None
+        if expected_specs is not None:
+            resp_name = f"resp_{seq}.bin"
+            wire_payload["resp_name"] = resp_name
+            resp_path = self.out_dir / resp_name
 
         try:
-            self.cmd_file.write(json.dumps(payload) + "\n")
+            self.cmd_file.write(json.dumps(wire_payload) + "\n")
             self.cmd_file.flush()
         except BrokenPipeError as exc:
             violations = self.drain_violations(expect_open=False)
@@ -689,7 +825,11 @@ class _WorkerClient:
                 raise VerifierInfraError(f"infra_{step_label}: {err}")
             raise CandidateContractError(f"error_{step_label}: {err}")
 
-        resp_obj = _read_regular_pt(self.resp_path) if expect_resp_sd else None
+        resp_obj = (
+            _read_candidate_bundle(resp_path, expected_specs)
+            if expected_specs is not None and resp_path is not None
+            else None
+        )
         return reply, resp_obj
 
     def close(self) -> None:
@@ -702,12 +842,14 @@ class _WorkerClient:
                 self.cmd_file.flush()
                 self.proc.wait(timeout=5.0)
         except (OSError, subprocess.TimeoutExpired):
-            # Fallback to kill() in finally when graceful shutdown fails.
-            self.proc.kill()
+            self._kill_worker_group()
         finally:
             if self.proc.poll() is None:
-                self.proc.kill()
-                self.proc.wait()
+                self._kill_worker_group()
+                try:
+                    self.proc.wait(timeout=5.0)
+                except subprocess.TimeoutExpired:
+                    pass
             for close_fn in (
                 self.cmd_file.close,
                 lambda: os.close(self.res_r),
@@ -728,32 +870,36 @@ def extract_verified_state_dict(
     candidate: Any,
     expected_specs: dict[str, tuple[tuple[int, ...], torch.dtype]],
 ) -> dict[str, torch.Tensor]:
-    """Strictly validate numeric `state_dict` tensors with NO silent floating-point cast.
+    """Strictly validate numeric `state_dict` dict with NO silent floating-point cast.
 
-    - Expected floating-point slots must be exact `torch.float32`, finite, and `|w| <= 1e5`.
-    - Expected integer bookkeeping slots (e.g. `num_batches_tracked`) must have an integer
-      dtype (not float, complex, or bool) and non-negative values; they are exempt from the
-      `1e5` float bound.
+    - Only a `dict` mapping exact `CIFARResNet18` keys to dense strided tensors is accepted.
+    - Expected floating-point slots must be dense strided `torch.float32`, finite, and `|w| <= 1e5`.
+    - Expected integer bookkeeping slots (e.g. `num_batches_tracked`) must have any dense
+      strided PyTorch integer dtype (including `uint16`/`uint32`/`uint64`) with non-negative
+      values fitting in `int64`; they are exempt from the `1e5` float bound.
     """
-    raw_sd = candidate.state_dict() if isinstance(candidate, nn.Module) else candidate
-    if not isinstance(raw_sd, dict):
-        raise TypeError(
-            f"Expected nn.Module or state_dict dict, got {type(candidate).__name__}"
-        )
-    if set(raw_sd.keys()) != set(expected_specs.keys()):
+    if not isinstance(candidate, dict):
+        raise TypeError(f"Expected state_dict dict, got {type(candidate).__name__}")
+    if set(candidate.keys()) != set(expected_specs.keys()):
         raise ValueError("state_dict keys do not match CIFARResNet18")
 
     clean: dict[str, torch.Tensor] = {}
     for k, (exp_shape, exp_dtype) in expected_specs.items():
-        v = raw_sd[k]
-        if not isinstance(v, torch.Tensor) or tuple(v.shape) != exp_shape:
-            raise ValueError(f"Invalid tensor or shape for {k}")
-        t = v.detach().cpu()
+        v = candidate[k]
+        if not isinstance(v, torch.Tensor):
+            raise TypeError(f"Invalid tensor for {k}")
+        if v.is_sparse or v.layout != torch.strided:
+            raise ValueError(
+                f"Tensor {k} must have dense strided layout, got {v.layout}"
+            )
+        if tuple(v.shape) != exp_shape:
+            raise ValueError(f"Invalid shape for {k}")
         if exp_dtype.is_floating_point:
-            if t.dtype != torch.float32:
+            if v.dtype != torch.float32:
                 raise ValueError(
-                    f"Invalid dtype for float tensor {k}: expected torch.float32, got {t.dtype}"
+                    f"Invalid dtype for float tensor {k}: expected torch.float32, got {v.dtype}"
                 )
+            t = v.detach().cpu().contiguous()
             if not torch.isfinite(t).all():
                 raise ValueError(f"Non-finite values in {k}")
             if t.numel() > 0 and float(t.abs().max().item()) > MAX_FLOAT_ABS:
@@ -762,14 +908,26 @@ def extract_verified_state_dict(
                 )
             clean[k] = t.clone()
         else:
-            if t.is_floating_point() or t.is_complex() or t.dtype == torch.bool:
-                raise ValueError(
-                    f"Invalid dtype for integer buffer {k}: expected integer tensor, got {t.dtype}"
-                )
-            if t.numel() > 0 and int(t.min().item()) < 0:
-                raise ValueError(f"Negative value in integer buffer {k}")
-            clean[k] = t.to(exp_dtype).clone()
+            clean[k] = canonicalize_int_tensor(v, k, exp_shape=exp_shape)
     return clean
+
+
+def compute_cil_score(
+    old_correct: int,
+    old_total: int,
+    new_correct: int,
+    new_total: int,
+    min_sess_acc: float,
+) -> float:
+    """Compute Stage-8 CIL score with exact integer <= 0.15 (3/20) cutoff check."""
+    if old_total <= 0 or new_total <= 0:
+        return 0.0
+    if 20 * old_correct <= 3 * old_total or 20 * new_correct <= 3 * new_total:
+        return 0.0
+    acc_old = old_correct / old_total
+    acc_new = new_correct / new_total
+    hm = (2.0 * acc_old * acc_new) / (acc_old + acc_new + 1e-8)
+    return 0.75 * hm + 0.25 * min_sess_acc
 
 
 @torch.no_grad()
@@ -793,7 +951,9 @@ def eval_fresh_accuracy(
             lg = lg[:, :num_active_classes]
         preds_list.append(lg.argmax(dim=1).cpu())
     preds = torch.cat(preds_list, dim=0)
-    acc = float((preds == y.cpu()).float().mean().item())
+    total = int(y.shape[0])
+    correct = int((preds == y.cpu()).sum().item())
+    acc = (correct / total) if total > 0 else 0.0
     return acc, preds
 
 
@@ -915,14 +1075,18 @@ def run_evaluation(
         wroot = Path(tmp_ctx.name)
 
     pkg_dir = wroot / "pkg"
-    ipc_dir = wroot / "ipc"
+    req_dir = wroot / "req"
+    out_dir = wroot / "out"
     home_dir = wroot / "home"
-    ipc_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    req_dir.mkdir(mode=0o755, parents=True, exist_ok=True)
+    out_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     home_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     if drop_privileges:
         os.chmod(wroot, 0o711)
         os.chown(wroot, 0, 0)
-        for d in (ipc_dir, home_dir):
+        os.chown(req_dir, 0, 0)
+        os.chmod(req_dir, 0o755)
+        for d in (out_dir, home_dir):
             os.chown(d, EVAL_UID, EVAL_GID)
             os.chmod(d, 0o700)
 
@@ -952,7 +1116,8 @@ def run_evaluation(
 
         worker = _WorkerClient(
             pkg_dir,
-            ipc_dir,
+            req_dir,
+            out_dir,
             home_dir,
             device=str(dev),
             drop_privileges=drop_privileges,
@@ -1012,13 +1177,13 @@ def run_evaluation(
             stage_payload = {
                 "stage_id": st["stage_id"],
                 "mode": "unlabeled_tta",
-                "description": st["description"],
+                "description": _public_stage_description(st, "unlabeled_tta"),
                 "non_iid": bool(st["non_iid"]),
             }
             _, raw_sd = worker.call(
                 {"cmd": "begin_tta", "stage": stage_payload},
                 req_tensors={"base_sd": copy.deepcopy(base_sd)},
-                expect_resp_sd=True,
+                expected_specs=expected_specs,
                 step_label=st["stage_id"],
             )
             # Extract & validate weights after begin_tta_stream BEFORE batch 1 prediction!
@@ -1031,7 +1196,7 @@ def run_evaluation(
                 xb = stream_x[i : i + bs]
                 yb = stream_y[i : i + bs]
                 # Trusted root inference OUTSIDE candidate error handling
-                b_acc, _ = eval_fresh_accuracy(
+                _, b_preds = eval_fresh_accuracy(
                     tta_sd,
                     xb,
                     yb,
@@ -1039,13 +1204,13 @@ def run_evaluation(
                     num_active_classes=NUM_BASE_CLASSES,
                     batch_size=bs,
                 )
-                preq_correct += round(b_acc * yb.shape[0])
+                preq_correct += int((b_preds == yb.cpu()).sum().item())
                 preq_total += int(yb.shape[0])
 
                 _, raw_sd = worker.call(
                     {"cmd": "tta_batch"},
                     req_tensors={"batch_x": xb},
-                    expect_resp_sd=True,
+                    expected_specs=expected_specs,
                     step_label=st["stage_id"],
                 )
                 tta_sd = _validate_sd(raw_sd, st["stage_id"])
@@ -1116,7 +1281,7 @@ def run_evaluation(
             sess_payload = {
                 "stage_id": sess["stage_id"],
                 "mode": "class_incremental",
-                "description": sess["description"],
+                "description": _public_stage_description(sess, "class_incremental"),
                 "new_classes": list(sess["new_classes"]),
             }
             sess_reply, raw_sd = worker.call(
@@ -1126,7 +1291,7 @@ def run_evaluation(
                     "sup_x": sup_x_s,
                     "sup_y": sup_y_s,
                 },
-                expect_resp_sd=True,
+                expected_specs=expected_specs,
                 step_label=sess["stage_id"],
             )
             continual_sd = _validate_sd(raw_sd, sess["stage_id"])
@@ -1159,12 +1324,12 @@ def run_evaluation(
                 }
             )
 
-        cil_old_acc, _ = eval_fresh_accuracy(
+        cil_old_acc, cil_old_preds = eval_fresh_accuracy(
             continual_sd, s0_clean_x, s0_clean_y, dev, num_active_classes=80
         )
         cil_new_x = torch.cat(all_cil_eval_x, dim=0)
         cil_new_y = torch.cat(all_cil_eval_y, dim=0)
-        cil_new_acc, _ = eval_fresh_accuracy(
+        cil_new_acc, cil_new_preds = eval_fresh_accuracy(
             continual_sd, cil_new_x, cil_new_y, dev, num_active_classes=80
         )
         per_sess_final = [
@@ -1172,11 +1337,15 @@ def run_evaluation(
             for _, sx, sy in session_eval_pairs
         ]
         min_sess_acc = min(per_sess_final) if per_sess_final else 0.0
-        if min(cil_old_acc, cil_new_acc) <= 0.15:
-            cil_score = 0.0
-        else:
-            hm = (2.0 * cil_old_acc * cil_new_acc) / (cil_old_acc + cil_new_acc + 1e-8)
-            cil_score = 0.75 * hm + 0.25 * min_sess_acc
+        cil_old_ok = int((cil_old_preds == s0_clean_y.cpu()).sum().item())
+        cil_new_ok = int((cil_new_preds == cil_new_y.cpu()).sum().item())
+        cil_score = compute_cil_score(
+            cil_old_ok,
+            int(s0_clean_y.shape[0]),
+            cil_new_ok,
+            int(cil_new_y.shape[0]),
+            min_sess_acc,
+        )
 
         # =====================================================================
         # PART C: Stage 9 Continual Visual Inspection Rule Revision (Class 80)
@@ -1209,7 +1378,7 @@ def run_evaluation(
         rr_payload = {
             "stage_id": rr["stage_id"],
             "mode": "rule_revision",
-            "description": rr["description"],
+            "description": _public_stage_description(rr, "rule_revision"),
             "anomaly_class": anomaly_cls,
             "affected_classes": list(rr["affected_classes"]),
         }
@@ -1220,7 +1389,7 @@ def run_evaluation(
                 "sup_x": sup_rr_x,
                 "sup_y": sup_rr_y,
             },
-            expect_resp_sd=True,
+            expected_specs=expected_specs,
             step_label=rr["stage_id"],
         )
         continual_sd = _validate_sd(raw_sd, rr["stage_id"])
@@ -1240,7 +1409,10 @@ def run_evaluation(
         s0_final_acc, s0_final_preds = eval_fresh_accuracy(
             continual_sd, s0_clean_x, s0_clean_y, dev
         )
-        fp_rate = float((s0_final_preds == anomaly_cls).float().mean().item())
+        fp_rate = float(
+            int((s0_final_preds == anomaly_cls).sum().item())
+            / max(1, int(s0_final_preds.shape[0]))
+        )
         s0_final_ret = s0_final_acc / max(base_s0_acc, 1e-6)
         min_s0_retention = min(min_s0_retention, s0_final_ret)
 
@@ -1290,7 +1462,7 @@ def run_evaluation(
         _, raw_sd = worker.call(
             {"cmd": "begin_tta", "stage": sh_payload},
             req_tensors={"base_sd": copy.deepcopy(continual_sd)},
-            expect_resp_sd=True,
+            expected_specs=expected_specs,
             step_label="stage10",
         )
         sh_sd = _validate_sd(raw_sd, "stage10")
@@ -1302,7 +1474,7 @@ def run_evaluation(
             _, raw_sd = worker.call(
                 {"cmd": "tta_batch"},
                 req_tensors={"batch_x": xb},
-                expect_resp_sd=True,
+                expected_specs=expected_specs,
                 step_label="stage10",
             )
             sh_sd = _validate_sd(raw_sd, "stage10")

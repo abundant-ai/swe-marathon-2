@@ -3,15 +3,17 @@
 Replace the placeholder methods in `ContinualWeightEditor` with your closed-form
 Weight-Space Programming implementation.
 
-Note: `/app/eval_dev.py` is a local functional benchmark on disjoint dev data under
-`torch.no_grad()`. Full evaluation enforces the complete runtime constraints:
-  1. ZERO gradient descent / backpropagation / PyTorch optimizers / subprocess spawning.
-  2. Weights-only evaluation: after every callback (including `begin_tta_stream`), ONLY
-     the numeric `state_dict()` tensors (exact `CIFARResNet18` keys/shapes, exact `float32`
-     with finite values `|w| <= 1e5` on float slots, non-negative integer dtype on
-     `num_batches_tracked`) are loaded into a brand-new `CIFARResNet18` instance.
-  3. Compact state budget: retained tensor/array/buffer storage reachable from the editor
-     must stay `<= 24 MiB` after initialization and after every stage.
+Note: `/app/eval_dev.py` provides a quick local benchmark on disjoint dev data under
+`torch.no_grad()`. Your `ContinualWeightEditor` must satisfy the task constraints:
+  1. Zero gradient descent, backpropagation, PyTorch optimizers, or subprocess/fork spawning.
+  2. Weights-only numeric contract: each callback must return a `state_dict` dict or `None`
+     after mutating `model` in place; only the numeric `state_dict()` tensors (exact
+     `CIFARResNet18` keys/shapes, dense strided finite `torch.float32` with `|w| <= 1e5` on
+     float slots, dense strided non-negative integer fitting in `int64` on
+     `num_batches_tracked`) persist into a brand-new `CIFARResNet18` instance.
+  3. Compact state budget: unique live backing storage reachable from the editor instance
+     and candidate package/module globals must stay `<= 24 MiB` after initialization and
+     after every stage.
 """
 
 from __future__ import annotations

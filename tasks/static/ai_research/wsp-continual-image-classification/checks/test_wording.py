@@ -21,6 +21,8 @@ FORBIDDEN_CANDIDATE_TOKENS = (
     "yields reward",
     "final reward is",
     "Oddish",
+    "recorded permanently",
+    "Full evaluation enforces",
 )
 
 
@@ -42,12 +44,17 @@ def test_instruction_documents_numeric_and_interface_contracts() -> None:
     inst = (TASK / "instruction.md").read_text(encoding="utf-8")
     for required in (
         "begin_tta_stream",
-        "torch.float32",
+        "dense strided `torch.float32`",
         "1e5",
         "num_batches_tracked",
         "24 MiB",
         "70%",
         "base_stream_acc",
+        "500 files",
+        "64 MiB",
+        "256 MiB",
+        "300-second",
+        "immutable",
     ):
         assert required in inst, (
             f"Missing required contract token in instruction.md: {required!r}"

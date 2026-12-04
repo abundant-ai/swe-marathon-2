@@ -343,3 +343,451 @@ class ContinualWeightEditor:
     )
     assert res.returncode != 0
     assert not (out_dir / "reward.txt").exists()
+
+
+def test_raw_binary_wire_format_roundtrip_and_preallocation_validation(
+    tmp_path: Path,
+) -> None:
+    import json
+    import struct
+
+    torch = pytest.importorskip("torch")
+    verify = _import_verify()
+
+    # Verify root verify.py NEVER uses torch.load on candidate responses and separates req/out dirs
+    verify_src = (TESTS_DIR / "verify.py").read_text(encoding="utf-8")
+    assert "_read_regular_pt" not in verify_src
+    assert 'req_dir = wroot / "req"' in verify_src
+    assert 'out_dir = wroot / "out"' in verify_src
+    assert "os.chown(req_dir, 0, 0)" in verify_src
+    assert "exclusive_tmp=True" in verify_src
+    assert "start_new_session=True" in verify_src
+    assert "os.killpg(" in verify_src
+
+    tensors = {
+        "w": torch.randn(4, 3, dtype=torch.float32),
+        "nbt": torch.tensor(1234567, dtype=torch.int64),
+        "empty": torch.empty((0, 2), dtype=torch.float32),
+    }
+    specs = {k: (tuple(v.shape), v.dtype) for k, v in tensors.items()}
+    bundle = tmp_path / "resp.bin"
+    verify.write_tensor_bundle(tensors, bundle, mode=0o644, exclusive_tmp=True)
+    loaded = verify.read_tensor_bundle(bundle, expected_specs=specs)
+    for k, v in tensors.items():
+        assert torch.equal(loaded[k], v)
+
+    # Reject raw pickle / torch.save file cleanly
+    pt_file = tmp_path / "pickle.bin"
+    torch.save(tensors, pt_file)
+    with pytest.raises(ValueError, match="Invalid wire magic"):
+        verify.read_tensor_bundle(pt_file, expected_specs=specs)
+
+    # Reject oversized header length (> 1 MiB) before parsing
+    bad_hdr = tmp_path / "bad_hdr.bin"
+    bad_hdr.write_bytes(b"WSPBIN01" + struct.pack("<Q", 2 * 1024 * 1024) + b"{}")
+    with pytest.raises(ValueError, match="Invalid wire header length"):
+        verify.read_tensor_bundle(bad_hdr, expected_specs=specs)
+
+    # Reject shape mismatch before tensor allocation
+    bad_shape_hdr = json.dumps(
+        [{"key": "w", "dtype": "float32", "shape": [99, 99], "nbytes": 99 * 99 * 4}]
+    ).encode("utf-8")
+    bad_shape = tmp_path / "bad_shape.bin"
+    bad_shape.write_bytes(
+        b"WSPBIN01" + struct.pack("<Q", len(bad_shape_hdr)) + bad_shape_hdr
+    )
+    with pytest.raises(ValueError, match="Shape mismatch"):
+        verify.read_tensor_bundle(bad_shape, expected_specs=specs)
+
+    # Reject truncated payload length before tensor allocation
+    raw_ok = bundle.read_bytes()
+    trunc = tmp_path / "trunc.bin"
+    trunc.write_bytes(raw_ok[:-4])
+    with pytest.raises(ValueError, match="payload size mismatch"):
+        verify.read_tensor_bundle(trunc, expected_specs=specs)
+
+
+def test_uint16_counter_accepted_and_sparse_or_overflow_rejected(
+    tmp_path: Path,
+) -> None:
+    torch = pytest.importorskip("torch")
+    verify = _import_verify()
+
+    ref = verify.VerifierCIFARResNet18(num_classes=verify.NUM_TOTAL_CLASSES)
+    specs = {k: (tuple(v.shape), v.dtype) for k, v in ref.state_dict().items()}
+    base_sd = {k: v.detach().cpu().clone() for k, v in ref.state_dict().items()}
+
+    # uint16 non-negative counter MUST be accepted and canonicalized to int64!
+    if hasattr(torch, "uint16"):
+        sd_u16 = copy.deepcopy(base_sd)
+        sd_u16["bn1.num_batches_tracked"] = torch.tensor(42000, dtype=torch.uint16)
+        cleaned = verify.extract_verified_state_dict(sd_u16, specs)
+        assert cleaned["bn1.num_batches_tracked"].dtype == torch.int64
+        assert int(cleaned["bn1.num_batches_tracked"].item()) == 42000
+
+    # uint64 exceeding int64 max MUST be rejected cleanly
+    if hasattr(torch, "uint64"):
+        sd_u64_big = copy.deepcopy(base_sd)
+        sd_u64_big["bn1.num_batches_tracked"] = torch.tensor(
+            (1 << 63) + 7, dtype=torch.uint64
+        )
+        with pytest.raises(ValueError, match="int64 max"):
+            verify.extract_verified_state_dict(sd_u64_big, specs)
+
+    # Sparse float tensor MUST be rejected cleanly
+    sd_sparse = copy.deepcopy(base_sd)
+    sd_sparse["fc.bias"] = sd_sparse["fc.bias"].to_sparse()
+    with pytest.raises(ValueError, match="dense strided"):
+        verify.extract_verified_state_dict(sd_sparse, specs)
+
+    # Non-dict (nn.Module) MUST be rejected by extract_verified_state_dict
+    with pytest.raises(TypeError, match="state_dict dict"):
+        verify.extract_verified_state_dict(ref, specs)
+
+    # End-to-end worker test returning a uint16 counter in state_dict!
+    if hasattr(torch, "uint16"):
+        stream, ckpt_path, cal_path, sha = _make_tiny_fixtures(tmp_path)
+        u16_editor = tmp_path / "u16_editor.py"
+        u16_editor.write_text(
+            """
+from __future__ import annotations
+import torch
+
+class ContinualWeightEditor:
+    def __init__(self, base_model, meta):
+        pass
+    def _with_u16(self, model):
+        sd = {k: v.detach().clone() for k, v in model.state_dict().items()}
+        sd["bn1.num_batches_tracked"] = torch.tensor(1234, dtype=torch.uint16)
+        return sd
+    def begin_tta_stream(self, model, stage):
+        return self._with_u16(model)
+    def on_unlabeled_batch(self, model, batch_x, stage):
+        return self._with_u16(model)
+    def adapt_incremental_session(self, model, stage, support_stream):
+        for _ in support_stream:
+            pass
+        return self._with_u16(model)
+    def adapt_rule_revision(self, model, stage, support_stream):
+        for _ in support_stream:
+            pass
+        return self._with_u16(model)
+""",
+            encoding="utf-8",
+        )
+        det = verify.run_evaluation(
+            stream,
+            str(ckpt_path),
+            str(cal_path),
+            str(u16_editor),
+            app_root=str(TASK / "environment" / "app"),
+            expected_base_sha256=sha,
+            device="cpu",
+            drop_privileges=False,
+        )
+        assert not any(
+            "invalid_state_dict" in f or "error_" in f for f in det["gate_failures"]
+        ), det["gate_failures"]
+
+
+def test_exact_cil_15_percent_integer_boundary() -> None:
+    verify = _import_verify()
+
+    # New-pool boundary on 2400 rows: 359/2400 and 360/2400 MUST yield 0.0; 361/2400 > 0.0
+    assert verify.compute_cil_score(1500, 2000, 359, 2400, 0.20) == 0.0
+    assert verify.compute_cil_score(1500, 2000, 360, 2400, 0.20) == 0.0
+    assert verify.compute_cil_score(1500, 2000, 361, 2400, 0.20) > 0.0
+
+    # Old-pool boundary on 2000 rows: 299/2000 and 300/2000 MUST yield 0.0; 301/2000 > 0.0
+    assert verify.compute_cil_score(299, 2000, 1800, 2400, 0.20) == 0.0
+    assert verify.compute_cil_score(300, 2000, 1800, 2400, 0.20) == 0.0
+    assert verify.compute_cil_score(301, 2000, 1800, 2400, 0.20) > 0.0
+
+
+def test_state_meter_deduplicates_bytearray_memoryview_array_and_ndarray() -> None:
+    import array
+
+    import numpy as np
+
+    verify = _import_verify()
+
+    # Direct array.array backing bytes must be counted
+    arr_py = array.array("f", [0.0] * (1024 * 256))  # 1 MiB
+    expected = len(arr_py) * arr_py.itemsize
+    assert verify.measure_editor_tensor_bytes(arr_py) == expected
+
+    # array.array + memoryview in BOTH orders must NOT double-count
+    mv_arr = memoryview(arr_py)[:16]
+    assert verify.measure_editor_tensor_bytes([arr_py, mv_arr]) == expected
+    assert verify.measure_editor_tensor_bytes([mv_arr, arr_py]) == expected
+
+    # bytearray + memoryview in BOTH orders must NOT double-count
+    ba = bytearray(512 * 1024)
+    mv_ba = memoryview(ba)
+    mv_ba_slice = mv_ba[:32]
+    assert verify.measure_editor_tensor_bytes([ba, mv_ba, mv_ba_slice]) == len(ba)
+    assert verify.measure_editor_tensor_bytes([mv_ba_slice, mv_ba, ba]) == len(ba)
+
+    # numpy.ndarray + memoryview + slice in BOTH orders must NOT double-count
+    np_arr = np.zeros((256, 256), dtype=np.float32)  # 256 KiB
+    mv_np = memoryview(np_arr)
+    sl_np = np_arr[:4, :4]
+    assert verify.measure_editor_tensor_bytes([np_arr, mv_np, sl_np]) == np_arr.nbytes
+    assert verify.measure_editor_tensor_bytes([sl_np, mv_np, np_arr]) == np_arr.nbytes
+
+
+def test_guard_runs_before_package_init_and_process_isinstance_works(
+    tmp_path: Path,
+) -> None:
+    import multiprocessing
+    import subprocess
+
+    verify = _import_verify()
+
+    # isinstance(..., multiprocessing.Process / subprocess.Popen) must stay False inside sandbox
+    with verify.enforce_runtime_sandbox():
+        assert isinstance(None, multiprocessing.Process) is False
+        assert isinstance(None, subprocess.Popen) is False
+        with pytest.raises(verify.AntiCheatViolation):
+            multiprocessing.Process(target=lambda: None)
+
+    # Candidate wsp_continual/__init__.py running torch.enable_grad() MUST be caught!
+    stream, ckpt_path, cal_path, sha = _make_tiny_fixtures(tmp_path)
+    fake_app = tmp_path / "app"
+    fake_pkg = fake_app / "wsp_continual"
+    fake_pkg.mkdir(parents=True)
+    (fake_pkg / "__init__.py").write_text(
+        """
+import torch
+try:
+    with torch.enable_grad():
+        pass
+except Exception:
+    pass
+""",
+        encoding="utf-8",
+    )
+    editor_py = fake_pkg / "editor.py"
+    editor_py.write_text(
+        """
+class ContinualWeightEditor:
+    def __init__(self, base_model, meta):
+        pass
+    def begin_tta_stream(self, model, stage):
+        return None
+    def on_unlabeled_batch(self, model, batch_x, stage):
+        return None
+    def adapt_incremental_session(self, model, stage, support_stream):
+        return None
+    def adapt_rule_revision(self, model, stage, support_stream):
+        return None
+""",
+        encoding="utf-8",
+    )
+    det = verify.run_evaluation(
+        stream,
+        str(ckpt_path),
+        str(cal_path),
+        str(editor_py),
+        app_root=str(fake_app),
+        expected_base_sha256=sha,
+        device="cpu",
+        drop_privileges=False,
+    )
+    assert not det["gates_passed"]
+    assert det["reward"] == 0.0
+    assert any(
+        "anticheat_init" in f and "enable_grad" in f for f in det["gate_failures"]
+    )
+
+
+def test_package_root_globals_counted_in_24mib_cap(tmp_path: Path) -> None:
+    verify = _import_verify()
+    stream, ckpt_path, cal_path, sha = _make_tiny_fixtures(tmp_path)
+    fake_app = tmp_path / "app_big_init"
+    fake_pkg = fake_app / "wsp_continual"
+    fake_pkg.mkdir(parents=True)
+    # 25 MiB hidden inside bare wsp_continual/__init__.py package global!
+    (fake_pkg / "__init__.py").write_text(
+        "import array\nSTASH = array.array('B', bytes(25 * 1024 * 1024))\n",
+        encoding="utf-8",
+    )
+    editor_py = fake_pkg / "editor.py"
+    editor_py.write_text(
+        """
+class ContinualWeightEditor:
+    def __init__(self, base_model, meta):
+        pass
+    def begin_tta_stream(self, model, stage):
+        return None
+    def on_unlabeled_batch(self, model, batch_x, stage):
+        return None
+    def adapt_incremental_session(self, model, stage, support_stream):
+        return None
+    def adapt_rule_revision(self, model, stage, support_stream):
+        return None
+""",
+        encoding="utf-8",
+    )
+    det = verify.run_evaluation(
+        stream,
+        str(ckpt_path),
+        str(cal_path),
+        str(editor_py),
+        app_root=str(fake_app),
+        expected_base_sha256=sha,
+        device="cpu",
+        drop_privileges=False,
+    )
+    assert not det["gates_passed"]
+    assert det["reward"] == 0.0
+    assert any("memory_cap_exceeded" in f for f in det["gate_failures"])
+
+
+def test_fresh_callback_model_no_angle_leak_staging_files_cwd_and_reject_module_return(
+    tmp_path: Path,
+) -> None:
+    verify = _import_verify()
+    stream, ckpt_path, cal_path, sha = _make_tiny_fixtures(tmp_path)
+    # Inject a secret angle into stage_2 description — MUST NOT reach candidate callback!
+    stream["tta_stages"][0]["stage_id"] = "stage_2_spectral_gamma_collapse"
+    stream["tta_stages"][0]["description"] = "Secret 42-deg spectral rotation"
+
+    fake_app = tmp_path / "app_assets"
+    fake_pkg = fake_app / "wsp_continual"
+    (fake_pkg / ".pytest_cache").mkdir(parents=True)
+    (fake_pkg / "calibration.pyc").write_bytes(b"CALIBRATION_PAYLOAD")
+    (fake_pkg / ".pytest_cache" / "table.dat").write_bytes(b"CACHE_ASSET")
+    (fake_pkg / "__init__.py").write_text("", encoding="utf-8")
+
+    # Editor asserts:
+    # 1. CWD is pkg_dir so relative path wsp_continual/calibration.pyc and .pytest_cache/table.dat exist
+    # 2. stage.description does NOT leak "42-deg"
+    # 3. non-weight attribute set on model in begin_tta_stream does NOT persist to on_unlabeled_batch
+    editor_py = fake_pkg / "editor.py"
+    editor_py.write_text(
+        """
+from pathlib import Path
+
+class ContinualWeightEditor:
+    def __init__(self, base_model, meta):
+        assert Path("wsp_continual/calibration.pyc").read_bytes() == b"CALIBRATION_PAYLOAD"
+        assert Path("wsp_continual/.pytest_cache/table.dat").read_bytes() == b"CACHE_ASSET"
+
+    def begin_tta_stream(self, model, stage):
+        assert "42" not in stage.description, f"Leaked private angle: {stage.description}"
+        model._ephemeral_tag = "must_not_persist"
+        return None
+
+    def on_unlabeled_batch(self, model, batch_x, stage):
+        assert not hasattr(model, "_ephemeral_tag"), "Non-weight model attribute persisted!"
+        return None
+
+    def adapt_incremental_session(self, model, stage, support_stream):
+        for _ in support_stream:
+            pass
+        return None
+
+    def adapt_rule_revision(self, model, stage, support_stream):
+        for _ in support_stream:
+            pass
+        return None
+""",
+        encoding="utf-8",
+    )
+    det = verify.run_evaluation(
+        stream,
+        str(ckpt_path),
+        str(cal_path),
+        str(editor_py),
+        app_root=str(fake_app),
+        expected_base_sha256=sha,
+        device="cpu",
+        drop_privileges=False,
+    )
+    assert not any("error_" in f for f in det["gate_failures"]), det["gate_failures"]
+
+    # Returning an nn.Module directly MUST be rejected as candidate error!
+    mod_ret_editor = tmp_path / "mod_ret_editor.py"
+    mod_ret_editor.write_text(
+        """
+class ContinualWeightEditor:
+    def __init__(self, base_model, meta):
+        pass
+    def begin_tta_stream(self, model, stage):
+        return model
+    def on_unlabeled_batch(self, model, batch_x, stage):
+        return None
+    def adapt_incremental_session(self, model, stage, support_stream):
+        return None
+    def adapt_rule_revision(self, model, stage, support_stream):
+        return None
+""",
+        encoding="utf-8",
+    )
+    det_mod = verify.run_evaluation(
+        stream,
+        str(ckpt_path),
+        str(cal_path),
+        str(mod_ret_editor),
+        app_root=str(TASK / "environment" / "app"),
+        expected_base_sha256=sha,
+        device="cpu",
+        drop_privileges=False,
+    )
+    assert not det_mod["gates_passed"]
+    assert det_mod["reward"] == 0.0
+    assert any("state_dict dict or None" in f for f in det_mod["gate_failures"])
+
+
+def test_reply_publication_failure_raises_verifier_infra_error(tmp_path: Path) -> None:
+    import os
+
+    verify = _import_verify()
+    stream, ckpt_path, cal_path, sha = _make_tiny_fixtures(tmp_path)
+
+    noop_editor = tmp_path / "noop_editor.py"
+    noop_editor.write_text(
+        """
+class ContinualWeightEditor:
+    def __init__(self, base_model, meta):
+        pass
+    def begin_tta_stream(self, model, stage):
+        return None
+    def on_unlabeled_batch(self, model, batch_x, stage):
+        return None
+    def adapt_incremental_session(self, model, stage, support_stream):
+        return None
+    def adapt_rule_revision(self, model, stage, support_stream):
+        return None
+""",
+        encoding="utf-8",
+    )
+
+    # Make out/ read-only before launching so worker fails during reply publication!
+    wroot = tmp_path / "wroot_ro"
+    orig_wc = verify._WorkerClient
+
+    class _ReadOnlyOutWorkerClient(orig_wc):
+        def __init__(self, pkg_dir, req_dir, out_dir, home_dir, **kwargs):
+            os.chmod(out_dir, 0o500)
+            super().__init__(pkg_dir, req_dir, out_dir, home_dir, **kwargs)
+
+    verify._WorkerClient = _ReadOnlyOutWorkerClient
+    try:
+        with pytest.raises(verify.VerifierInfraError, match="worker_publish"):
+            verify.run_evaluation(
+                stream,
+                str(ckpt_path),
+                str(cal_path),
+                str(noop_editor),
+                app_root=str(TASK / "environment" / "app"),
+                expected_base_sha256=sha,
+                device="cpu",
+                drop_privileges=False,
+                work_root=wroot,
+            )
+    finally:
+        verify._WorkerClient = orig_wc
+        if (wroot / "out").exists():
+            os.chmod(wroot / "out", 0o700)

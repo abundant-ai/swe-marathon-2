@@ -34,7 +34,26 @@ def _eval_acc(sd, x, y, dev, n_cls=None):
             lg = lg[:, :n_cls]
         preds.append(lg.argmax(dim=1).cpu())
     p = torch.cat(preds, dim=0)
-    return float((p == y.cpu()).float().mean().item()), p
+    total = int(y.shape[0])
+    correct = int((p == y.cpu()).sum().item())
+    return (correct / total) if total > 0 else 0.0, p
+
+
+def _fresh_model(sd, dev):
+    m = CIFARResNet18(num_classes=NUM_TOTAL_CLASSES).to(dev)
+    m.load_state_dict(copy.deepcopy(sd), strict=True)
+    m.eval()
+    return m
+
+
+def _extract_sd(ret, model):
+    if ret is None:
+        raw = model.state_dict()
+    elif isinstance(ret, dict):
+        raw = ret
+    else:
+        raise TypeError(f"Callback must return dict or None, got {type(ret).__name__}")
+    return {k: v.detach().cpu().clone() for k, v in raw.items()}
 
 
 def main() -> None:
@@ -89,10 +108,7 @@ def main() -> None:
                 xc, yc = xc[perm], s0_y[perm]
 
             base_sh, _ = _eval_acc(base_sd, xc, yc, dev, n_cls=NUM_BASE_CLASSES)
-            tm = CIFARResNet18(num_classes=NUM_TOTAL_CLASSES).to(dev)
-            tm.load_state_dict(copy.deepcopy(base_sd), strict=True)
-            tm.eval()
-            tsd = copy.deepcopy(base_sd)
+            tm = _fresh_model(base_sd, dev)
             spec = StageSpec(
                 stage_id=st["stage_id"],
                 mode="unlabeled_tta",
@@ -100,18 +116,11 @@ def main() -> None:
                 non_iid=st["non_iid"],
             )
             r = editor.begin_tta_stream(tm, spec)
-            tsd = {
-                k: v.detach().cpu().clone()
-                for k, v in (r if r is not None else tm.state_dict()).items()
-            }
-            tm.load_state_dict(tsd, strict=True)
+            tsd = _extract_sd(r, tm)
             for i in range(0, xc.shape[0], 32):
+                tm = _fresh_model(tsd, dev)
                 r = editor.on_unlabeled_batch(tm, xc[i : i + 32].to(dev), spec)
-                tsd = {
-                    k: v.detach().cpu().clone()
-                    for k, v in (r if r is not None else tm.state_dict()).items()
-                }
-                tm.load_state_dict(tsd, strict=True)
+                tsd = _extract_sd(r, tm)
             adapt_sh, _ = _eval_acc(tsd, xc, yc, dev, n_cls=NUM_BASE_CLASSES)
             report["stages"].append(
                 {
@@ -129,7 +138,7 @@ def main() -> None:
             sy = sess["support_labels"].long()
             ex = sess["eval_uint8"].float() / 255.0
             ey = sess["eval_labels"].long()
-            working.load_state_dict(copy.deepcopy(csd), strict=True)
+            working = _fresh_model(csd, dev)
             spec = StageSpec(
                 stage_id=sess["stage_id"],
                 mode="class_incremental",
@@ -143,10 +152,7 @@ def main() -> None:
                 for i in range(0, sx.shape[0], 16)
             )
             r = editor.adapt_incremental_session(working, spec, stream)
-            csd = {
-                k: v.detach().cpu().clone()
-                for k, v in (r if r is not None else working.state_dict()).items()
-            }
+            csd = _extract_sd(r, working)
             old_acc, _ = _eval_acc(csd, s0_x, s0_y, dev, n_cls=50)
             new_acc, _ = _eval_acc(csd, ex, ey, dev, n_cls=50)
             report["stages"].append(
@@ -176,7 +182,7 @@ def main() -> None:
         )
         rr_x = torch.cat([sc_x, sa_x], dim=0)
         rr_y = torch.cat([sc_y, torch.full((64,), anom_cls, dtype=torch.long)], dim=0)
-        working.load_state_dict(copy.deepcopy(csd), strict=True)
+        working = _fresh_model(csd, dev)
         spec = StageSpec(
             stage_id=rr["stage_id"],
             mode="rule_revision",
@@ -191,10 +197,7 @@ def main() -> None:
             for i in range(0, rr_x.shape[0], 16)
         )
         r = editor.adapt_rule_revision(working, spec, stream)
-        csd = {
-            k: v.detach().cpu().clone()
-            for k, v in (r if r is not None else working.state_dict()).items()
-        }
+        csd = _extract_sd(r, working)
         aff_mask = torch.tensor(
             [int(v) in set(rr["affected_classes"]) for v in s0_y.tolist()]
         )
