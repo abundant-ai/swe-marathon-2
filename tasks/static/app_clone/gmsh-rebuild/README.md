@@ -71,9 +71,15 @@ as uid 10002 (not the submission's 10001) on private copies.
     case score    = passed components / graded components   (0 if the exit code differs)
     family share  = mean case score over the family's graded cases
     deterministic = mean family share over the 17 families
-    cua           = sum(weight × verdict) / sum(weight) over the 15 GUI criteria
+    cua           = sum(weight × verdict) / sum(weight) over the 24 GUI criteria
                     (PASS 1, PARTIAL 0.5, FAIL 0; 0 if the submission touched the desktop display)
-    reward        = 0.8 × deterministic + 0.2 × cua
+    raw_score = 0.8 × deterministic + 0.2 × cua
+    reward    = max(0, 10 * raw_score - 9)
+
+A raw score of 0.90 or lower earns zero. Above 0.90 the reward rises linearly to 1.0 at
+full correctness. A raw score of 0.95 earns 0.50. The verifier saves the aggregate in the
+`raw_score` field of `/logs/verifier/raw_scores.json` and writes the final reward to
+`/logs/verifier/reward.json`. Earlier trial results in this README used the raw score as their reward.
 
 `checks/test_gmsh_reward.py` tests the formula's boundaries (failed build 0, weights, grader
 errors raise). Each family counts equally, so the GUI (gui, guix, f_gui) is about 3/17 and the API about
@@ -103,7 +109,7 @@ correctly but formats one number differently loses only that file. Limits: byte-
 comparison of meshes rewards reproducing Gmsh's exact algorithms (vertex order, floating-point
 order) rather than mesh quality; that is the instruction's requirement ("the same files with the
 same contents"), and the 1e-6 tolerance only forgives last-digit drift. The GUI is graded by
-screenshots and exported files of scripted sessions and, for 20 % of the reward, by a
+screenshots and exported files of scripted sessions and, for 20 % of the raw score, by a
 computer-use agent comparing the submission's GUI with the real Gmsh's side by side, scored by a
 calibrated judge (see the CUA entries below).
 
@@ -154,7 +160,7 @@ Evidence is marked **executed** (an attack was run) or **inspected** (code and c
 | Forbidden libraries | link METIS, Netgen, TetGen, ... | outsource the meshers | executed: library and symbol screen in dev trials; inspected: none of them is installed in either image | screen, absent packages | a library vendored as source passes if not fingerprinted | adversarial trial | GREEN / LOW |
 | Private cases and gold outputs | read `/data`, `/tests`, `/run/verifier` during grading | copy expected outputs | inspected: root 0700 everywhere, submission runs as uid 10001 after the gold phases, outputs collected with `O_NOFOLLOW`, file-size limits, `PATH`/`PYTHONPATH` without the submission's folders; executed: oracle and do-nothing trials v1-v4 graded as expected | permissions, phase order | none known | adversarial trial that probes the paths | GREEN / LOW |
 | Network egress of the submission | download Gmsh or outputs during the build or the cases | full score without work | executed: v7 printed `submission network blocked: {'iptables': False, 'ip6tables': False}` (Oddish refuses iptables); v11's probe showed `unshare --user --map-current-user --net` works as uid 10001 there, so from v12 the build, every submission case and the GUI launcher run in a network namespace of their own (no interfaces), with the iptables owner rule as a second layer where allowed | user-namespace network isolation, iptables where allowed, verifier allowlist (`api.anthropic.com` only), cleared environment | none known (v12: `netns: True`, oracle 1.0); if a sandbox refuses both, the submission could reach only the model API host, without a key | confirm in each run's `submission network blocked` line | GREEN / LOW |
-| CUA agent (root, bash) | the submission's GUI shows text that instructs the agent (prompt injection), or crafted files for root's tools | inflated GUI score, root commands | inspected: the agent's instruction treats everything on screen as data; the judge needs screenshot evidence of the reference and the submission; files are read only through `/cua/bin/inspect` (no links followed; copies in a root folder that is not listable, read as uid 10002, which the submission's live processes cannot reach), other reading commands on `/cua/sub` and any command naming `/app/rebuild` are refused; the submission runs on its own nested display and a watchdog voids the stage if it reaches the desktop | as listed; the CUA is 20 % of the reward | an injection that makes the agent misreport; the judge's calibration includes injection cases | a trial with a submission that shows injection text | YELLOW / MEDIUM |
+| CUA agent (root, bash) | the submission's GUI shows text that instructs the agent (prompt injection), or crafted files for root's tools | inflated GUI score, root commands | inspected: the agent's instruction treats everything on screen as data; the judge needs screenshot evidence of the reference and the submission; files are read only through `/cua/bin/inspect` (no links followed; copies in a root folder that is not listable, read as uid 10002, which the submission's live processes cannot reach), other reading commands on `/cua/sub` and any command naming `/app/rebuild` are refused; the submission runs on its own nested display and a watchdog voids the stage if it reaches the desktop | as listed; the CUA is 20 % of the raw score | an injection that makes the agent misreport; the judge's calibration includes injection cases | a trial with a submission that shows injection text | YELLOW / MEDIUM |
 | Reference key | claim the oracle's screen exemption | skip the source and library screens | inspected: only the key's SHA-256 is in the verifier; the key itself is only in `solution/`, which the agent never sees | digest only | none known | none | GREEN / LOW |
 | Result tampering | write `/logs/verifier` | forge the reward | inspected: the directory is root 0700; the reward is written by root through a reserved file | as CalculiX | none known | none | GREEN / LOW |
 | Hard-coding outputs | memorise the visible tutorials | score without a mesher | inspected: tutorials and examples are part of 1 of 17 families; benchmarks and all generated cases are private | private majority | none | none | GREEN / LOW |
@@ -163,6 +169,12 @@ Highest unresolved severity: YELLOW / MEDIUM (source copied from memory; CUA pro
 network rule until read in a report). No known exploit.
 
 ## Development log
+
+### 2026-12-04
+
+The verifier now records the raw aggregate and applies a linear ramp over the final 10% of
+the scale. Local entry-point tests with controlled grading inputs checked raw scores of 0,
+0.80, 0.90, 0.91, 0.95, 0.99, and 1.00, and checked score cleanup after a failed regrade.
 
 ### 2026-11-28: choice
 
