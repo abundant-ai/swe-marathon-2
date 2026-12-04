@@ -2072,3 +2072,28 @@ matter, so the score is decided by forgetting. Options put forward: keep
 and describe as memory-limited class-incremental learning; lengthen the
 stream until plain training stops learning; adopt the standard protocol;
 or make the no-storage variant the main task. No decision yet.
+
+### 2026-12-04 (forty-seventh entry)
+
+Author decision: take options B and D together. The stream is to be long
+enough that plain training measurably stops learning, and the learner is to
+keep no examples.
+
+First step, started: measure which candidate streams show loss of
+plasticity before rebuilding anything. `experiment/calibration/plasticity_gap.py`
+runs three learners on the small CNN on a CPU, one seed: the supplied Adam
+learner, Adam with the loss restricted to the classes in the batch (which
+removes interference at the output layer), and a network started fresh
+whenever a new class appears. Candidate streams, all class-incremental:
+
+| Name | Dataset | Tasks | New classes | Batches per task |
+| --- | --- | --- | --- | --- |
+| `c100-5x20` | CIFAR-100 | 20 | 5 | 780 (the current stream) |
+| `c100-2x50` | CIFAR-100 | 50 | 2 | 780 |
+| `c100-5x20-long` | CIFAR-100 | 20 | 5 | 3,900 |
+| `c100-5x20-few` | CIFAR-100 | 20 | 5 | 1,560 over 500 images |
+| `tiny-5x40` | Tiny ImageNet at 32×32 | 40 | 5 | 780 |
+| `tiny-2x100` | Tiny ImageNet at 32×32 | 100 | 2 | 780 |
+
+A stream qualifies if the masked learner's accuracy on new tasks falls
+along the stream and ends clearly below the fresh network's.
