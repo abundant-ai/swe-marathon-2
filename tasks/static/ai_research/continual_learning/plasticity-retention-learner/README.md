@@ -1167,7 +1167,7 @@ Changes:
 - `cifar100-five-plus-one` time allowance 900 s to 1,800 s, because of the
   variation in step time.
 
-The 11 local evaluation tests pass. Resubmitted on version 6 at 03:11 UTC:
+The 11 local evaluation tests pass. Resubmitted on version 6 at 02:55 UTC:
 oracle `-18`, `claude-code` with `relace/deepseek-v4.1-flash` `-19`,
 `codex` with `openai/gpt-6.2-sol` `-20`. Oddish holds the agent trials
 until the oracle passes.
