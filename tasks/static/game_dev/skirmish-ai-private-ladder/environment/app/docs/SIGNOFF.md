@@ -2,7 +2,7 @@
 
 An AI module is signed off on two things: matches against the studio's house AIs on maps it
 has never seen (90 parts), and the design team's blunder book (10 parts). The sign-off reads
-only the module, `/app/bot.wasm`; its source is kept for review.
+only the module, `/app/bot.wasm`.
 
 ## 1. Sign-off matches (90 parts)
 

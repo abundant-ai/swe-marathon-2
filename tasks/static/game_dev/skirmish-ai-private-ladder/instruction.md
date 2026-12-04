@@ -9,20 +9,22 @@ and we are hiring you to write it.
 
 ## What to deliver
 
-- `/app/bot.wasm`: the AI module, built for `wasm32-wasip1` to the interface in
-  `BOT_INTERFACE.md`. It must be a regular file (not a link) of at most 32 MiB.
-- Its source, in `/app/bot/`. The crate there now builds a module that holds every turn;
-  `/app/bot/build.sh` builds the crate and installs `/app/bot.wasm`.
+`/app/bot.wasm`: the AI module, built for `wasm32-wasip1` to the interface in
+`BOT_INTERFACE.md`. It must be a regular file (not a link) of at most 32 MiB. Only the module is
+signed off. The starting crate in `/app/bot/` builds a module that holds every turn, and
+`/app/bot/build.sh` builds that crate and installs `/app/bot.wasm`.
 
 ## What the AI must do
 
-- Play Veinfront by its rules as strongly as it can, within the fuel of each call.
-- Always have orders standing. Orders can be offered early and improved later in the same call,
-  and the last offer stands; a trap or running out of fuel must cost no more than that.
-- Play the same game for the same map and seeds. The sandbox already provides no clock and only
-  a seeded random stream, so this holds as long as the module uses nothing else.
+- Play Veinfront by its rules as strongly as it can, within the fuel of each call, on any map
+  within the envelope in `SIGNOFF.md`, from either seat.
+- Keep orders standing: offer early and improve within the call, so that a trap or the end of the
+  fuel costs no more than the improvements not yet offered.
 - On a review turn, answer with sound orders: orders that keep the most material that can be
   guaranteed against any reply (`/app/docs/SIGNOFF.md`, section 2).
+
+The sandbox gives no clock and only a seeded random stream, so the same module, map and seeds
+always play the same game.
 
 ## How the studio signs it off
 

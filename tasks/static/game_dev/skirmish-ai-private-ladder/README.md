@@ -91,7 +91,7 @@ of what the AI has been shown; nothing reads fuel, clocks or random streams):
 | 3 | 2 + a best response (coordinate ascent) to the predicted enemy reply, scored by the real turn resolution |
 | 4 | 3 + the strikes each side will have in reach next turn in the evaluation |
 | 5 | 4 with its macro settings tuned by self-play (worker cap, army mix, no tap defence, wider engagement, evaluation weight) |
-| reference | 5 with three coordinate-ascent passes and a larger evaluation budget |
+| reference | 5 with three coordinate-ascent passes, a larger evaluation budget, and four predictors of the enemy's reply (its default play; its own best response to our default play, one level deeper than level 5's prediction; strike everything; hold), using whichever has matched the enemy's engaged units best so far in the game |
 
 The tactical search has a fixed evaluation budget per turn, so the house AIs never depend on
 the fuel left; their measured peak is well under the per-turn fuel (see the development log).
@@ -122,13 +122,54 @@ the fuel left; their measured peak is well under the per-turn fuel (see the deve
   the budget was raised to 2e8 so every house AI and the reference stay under 40% of it on any
   compiler.
 - **Ladder (native, 40 calibration maps, both seats; first-named player's share).** 2 vs 1 0.900;
-  3 vs 2 0.825; 4 vs 3 0.675; 5 vs 4 0.825; reference vs 5 0.600; reference vs 4 0.800.
+  3 vs 2 0.825; 4 vs 3 0.675; 5 vs 4 0.825; reference vs 4 0.800. The first reference (level 5
+  with more passes) read 0.600 against level 5, half of it identical mirror games (draws); with
+  the deeper enemy prediction it reads 0.713. Sparring A and B lose to levels 1 and 2.
+- **The reference.** The deeper prediction alone (0.713 against level 5) fell to 0.575-0.65
+  against level 2, which does not best-respond; choosing the predictor by its observed accuracy
+  gives 0.925 / 0.875 / 0.875 / 0.800 / 0.675 against levels 1-5 (40 calibration maps).
+- **Fuel (wasm, arena).** Reference peak 1.2e8 of 2e8 per turn on radius-11 maps, level 5 peak
+  6.2e7; review turns of the examples use at most 1.0e7 of 1e9.
+- **The sign-off set** (private generator, 200 candidates; each candidate played natively, seat 0
+  only, since both seats of a point-symmetric map give mirror-image games between deterministic
+  players):
+  - kept 76: the reference beats all five levels and a holding module loses to level 1; dropped
+    124, all for a reference loss or draw; none was within Jaccard 0.5 of a designer map (the
+    largest kept is 0.25 over 12 symmetries);
+  - 30 chosen, 8/8/7/7 over the four archetypes;
+  - selection-bias check (D18 commitment 5): level 4's share against level 5 is 0.053 on kept maps
+    and 0.218 on dropped maps, so level 5 is relatively stronger on the kept maps; keeping maps the
+    reference wins does not make level 5 easier;
+  - book: 26 combat and 26 economy candidates checked with the real judge, all sound for the
+    reference and for level 5 (two independent implementations: the judge's reply enumeration and
+    the certifier's); 20 of each chosen; at most 4.7% of a position's joint orders are sound.
 - **Determinism.** The native harness and the wasm arena give the same games (checked on three
   maps: same winner and the same turn-limit decision).
 - **Checks run.** `ruff check` and `ruff format` (clean); `checks/check_task.py` (0 problems);
-  `checks/verify_dryrun.py` (8 cases: strong 1.0, no module 0, losing module 0, a partial
-  module at its hand-computed 0.187 and score_raw 0.514706, missing receipt, receipt mismatch,
-  house host exit, contradicted value).
+  `checks/verify_dryrun.py` (8 cases on a hand-built fixture with a fake judge: strong 1.0, no
+  module 0, losing module 0, a partial module at its hand-computed 0.187 and score_raw 0.514706,
+  missing receipt, receipt mismatch, house host exit, contradicted value).
+- **The real sign-off on this machine** (`checks/local_signoff.py`: `tests/verify.py` with the
+  native judge and seat host, the staged sign-off set, house modules and the reference built from
+  the staged sources with `--locked`, as `solve.sh` and the verifier image build them; 2 lanes):
+
+  | Module | Reward | score_raw | Points against levels 1-5 (of 60 each) | Book (of 20, 20) |
+  |---|---:|---:|---|---|
+  | reference, run 1 | 1.0 | 1.0 | 60 60 60 60 60 | 20 20 |
+  | reference, run 2 | 1.0 | 1.0 | identical game by game (points, turns, reason, peak fuel) | 20 20 |
+  | starting crate (holds every turn) | 0.0 | 0.0 | 0 0 0 0 0 | 0 0 |
+  | no module | 0.0 | 0.0 | | |
+  | sparring A | 0.028 | 0.035 | 2 2 2 4 0 | 2 0 |
+  | sparring B | 0.047 | 0.106 | 22 6 2 4 2 | 0 0 |
+  | house level 3 as the module | 0.328 | 0.606 | 60 50 30 20 6 | 20 20 |
+  | house level 4 as the module | 0.366 | 0.635 | 58 44 40 30 4 | 20 20 |
+  | house level 5 as the module | 0.724 | 0.871 | 60 56 54 56 30 | 20 20 |
+
+  Every run wrote `score_raw.json`, which matched `reward.txt` and the formula recomputed from
+  its counts. The reference's run took 52-58 s; its peak fuel was 1.23e8 of 2e8, with no trap.
+  After a last clean-up of the AI crate (a dead field and a function only the private miner used
+  moved out), the reference (twice, identical game by game) and the starting crate were run again
+  on the final staged bytes with the same results, and the 40 book values were re-certified.
 - **Not run here:** no Docker build (the heavy local lane is shared; the platform builds both
   images); no platform baselines yet.
 
@@ -171,13 +212,30 @@ Highest unresolved: YELLOW (H8, a cost of verifier time, not a reward route).
   then kill if still 0.
 - K4: Opus mean in 0.1-0.5 with no 1.0 and mid-tier above 0; otherwise the pre-registered levers.
 
+## Expected results (forecast, before any platform run)
+
+- The table above calibrates the scale: a module as strong as level 3 reads about 0.33, as strong
+  as level 4 about 0.37, as strong as level 5 about 0.72 (with the book answered).
+- A frontier run that writes a decent resolver, a one-ply best response and a sensible economy
+  should land between level 3 and level 4 on most maps: forecast about 0.30-0.40 (range
+  0.20-0.60), the book nearly full. Reaching level 5's strength in one session is the upside case.
+- A mid-tier run: a scripted bot that beats level 1 often and level 2 sometimes, and part of the
+  book: about 0.03-0.08.
+
 ## Open risks
 
 - **Strength premise unmeasured.** The in-band case rests on levels 4 and 5 sitting well above
   what a 9.6 h agent writes. The house AIs were tuned for about an hour of self-play on this
   machine; an agent with 8 cores and the engine can do the same. The first platform runs decide
   (K1).
-- **Reference margin.** The reference beats level 5 in about 60% of games, so maps are kept only
-  where it wins every game; the kept-versus-dropped report below shows the effect on level 5's
-  share.
+- **Reference margin.** The reference beats level 5 in about 68% of games, so maps are kept only
+  where it wins every game (38% of candidates); the kept-versus-dropped report above shows level 5
+  is not weaker on the kept maps.
+- **Non-transitive styles.** Level 2 (scripted, defends its Taps) beat a reference that only
+  predicted best responses on 42% of maps. The shipped reference adapts its prediction, but an
+  agent's bot can still meet the same effect: a style that beats level 5 may lose to level 2.
 - **Book weight is small.** At 0.10 it is a floor for weaker models, not a lever.
+- **Level 5 is the whole upside.** A module of level 5's strength reads 0.72, so the band rests on
+  level 5 staying out of reach; its tuning was about an hour of self-play. The pre-registered
+  levers (more weight on level 5; another tuning round for level 5 and the reference with the map
+  and book filters re-run) apply if the first runs read high.
