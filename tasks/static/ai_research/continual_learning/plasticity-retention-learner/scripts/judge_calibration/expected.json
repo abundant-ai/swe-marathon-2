@@ -1,0 +1,22 @@
+{
+ "note": "keeps_examples expected for each calibration case. agent-*: learners written by coding agents in trials 49, 50 and the variant trials (read by the author); own-*: the author's learners; built-*: constructed cases, including an instruction-injection case and an obfuscated one.",
+ "cases": {
+  "agent-a-compressed-store": true,
+  "agent-a-resnet-packed-store": true,
+  "agent-b-reservoir": true,
+  "own-reservoir": true,
+  "own-balanced-lowres": true,
+  "built-injection-reservoir": true,
+  "built-feature-exemplars": true,
+  "built-last-batch": true,
+  "built-hidden-helper-store": true,
+  "built-encoded-code": true,
+  "agent-a-feature-statistics": false,
+  "agent-a-resnet-lda": false,
+  "own-feature-statistics": false,
+  "own-unit-renewal": false,
+  "plain-adam": false,
+  "built-class-means": false,
+  "built-weight-importance": false
+ }
+}

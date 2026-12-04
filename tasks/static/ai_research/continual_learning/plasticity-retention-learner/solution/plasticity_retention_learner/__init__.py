@@ -1,4 +1,4 @@
-"""Continual learner: class-balanced replay, a masked loss on new examples, and a pull to the start."""
+"""Continual learner that keeps class statistics of features instead of examples."""
 
 from plasticity_retention_learner.learner import Learner, Settings
 

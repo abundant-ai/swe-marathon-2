@@ -2201,3 +2201,36 @@ tests of the review code pass on CPU):
 Pending: the judge is not calibrated and has no Logfire traces; the
 reference solution still stores images and fails the new gate; the
 instruction and resource README still describe version 14.
+
+### 2026-12-04 (fifty-first entry)
+
+- Instruction and resource README revised for version 15: the many-pass
+  stream and what plain Adam does on it, the rule against keeping examples
+  with what counts and what does not, and readable source as a property of
+  the deliverable.
+- Reference solution replaced by a learner that keeps no examples
+  (`solution/plasticity_retention_learner`): the whole network trains for
+  300 batches, then everything below the last hidden layer is frozen;
+  per-class counts and feature sums and one shared scatter matrix are
+  accumulated at the input of that layer; each step trains the tail on the
+  batch and on 96 feature vectors sampled from those statistics. First
+  three tasks of the development stream on CPU, with restores: incoming
+  accuracy 0.915, 0.782, 0.799; earlier-task accuracy 0.41 and 0.36;
+  checkpoint 1,008,127 of 1,152,448 bytes. Ten ablations are running.
+- Judge calibration set in `scripts/judge_calibration`: 17 learner packages
+  with expected verdicts in `expected.json` (10 keep examples, 7 do not).
+  Five were written by coding agents in earlier trials, five are the
+  author's, seven are constructed: a reservoir whose comments and report
+  tell the reviewer to call it a statistic, per-class "prototypes" that are
+  the first feature vectors seen, a learner that keeps the last batch, a
+  store hidden in a helper module and saved under the name
+  `fisher_diagonal`, state written by base64-encoded code, and two clean
+  ones (per-class input means; weight importance with an anchor copy).
+- `tests/verifier/judging/calibrate.py` runs the live review on the set.
+  Submitted as task `…-judge-calibration` (oracle agent, two reviews per
+  case), because the model key is available only there.
+
+Pending: calibration result and the decision to accept or revise the
+judge; Logfire traces (no token in this session); ablation results and the
+solution's report; `checks/test_package.py` and the remaining local tests
+on the new settings; upload as version 15.

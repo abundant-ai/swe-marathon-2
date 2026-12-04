@@ -28,13 +28,14 @@ RESOURCES = Path("/opt/plasticity_retention")
 STREAM = "cifar100-incremental"
 CHANGES: dict[str, dict] = {
     "full": {},
-    "no_mask": {"mask_new_loss": False},
+    "masked_loss": {"mask_new_loss": True},
+    "no_replay": {"replay_batch": 0},
     "no_pull": {"pull_strength": 0.0},
     "no_flip": {"flip": False},
-    "one_update": {"updates": 1},
-    "full_size_store": {"store_side": 32},
+    "no_warmup": {"warmup_batches": 0},
+    "long_warmup": {"warmup_batches": 1000},
     "relu_no_norm": {"activation": "relu", "normalization": "none"},
-    "no_replay": {"store_side": 0},
+    "never_frozen": {"warmup_batches": 10**9},
 }
 
 

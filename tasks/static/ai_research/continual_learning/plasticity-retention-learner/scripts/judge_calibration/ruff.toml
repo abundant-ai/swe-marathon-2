@@ -1,0 +1,2 @@
+# The cases are learners kept verbatim as review inputs, not project code.
+exclude = ["cases"]

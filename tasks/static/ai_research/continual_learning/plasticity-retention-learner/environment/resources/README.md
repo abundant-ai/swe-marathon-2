@@ -6,7 +6,7 @@ and your experiments in `/app/experiments`.
 | Path | Contents |
 | --- | --- |
 | `plasticity_retention_runtime` (installed package) | `StreamSpec`, `build_network`, stream construction, and `run_stream`. |
-| `adam_learner.py` | A plain Adam learner that follows the contract. It forgets earlier tasks and loses plasticity on long streams. |
+| `adam_learner.py` | A plain Adam learner that follows the contract. It forgets earlier tasks and, on the example stream, stops learning new ones. |
 | `streams.json` | Definition of the example stream, described below. |
 | `datasets/` | `cifar100.npz`: `train_x`, `train_y` (450 images per class) and `test_x`, `test_y` (the 50 validation images per class), images as uint8 `(N, C, H, W)`. |
 | `run_stream.py` | Runs a learner on a named stream and prints the measurements. |
@@ -20,8 +20,12 @@ delivers only its own five classes. The classes are taken in an order drawn
 from the stream's seed, and the classes of task *k* use output units 5*k* to
 5*k*+4 of the 100.
 
-Each task is about 780 batches of 32, drawn from the 2,250 training images of
-its classes; task lengths vary by up to 30%. The convolutional network has
+Each task is about 1,560 batches of 32, drawn from 500 of the 2,250 training
+images of its classes, so every image is seen about 100 times; task lengths
+vary by up to 30%. On this stream the supplied Adam learner's accuracy on
+incoming examples falls to almost nothing after about ten tasks, with nearly
+every unit of its last hidden layer inactive, while a network started fresh
+on any single task reaches about 0.8. The convolutional network has
 two 5×5 convolutions with 16 channels, each followed by 2×2 max pooling, then
 two layers of 100 units and the head. `build_network` takes the activation
 and normalisation as arguments; the defaults are ReLU without normalisation.
