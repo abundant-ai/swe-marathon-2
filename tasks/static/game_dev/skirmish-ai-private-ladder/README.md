@@ -219,16 +219,16 @@ difficulty). What changed:
   1 and a generated 9 MB module as the run user and plays a game between the compiled files.
   `.dockerignore` excludes `**/target` and `**/__pycache__`.
 - **Ladder re-spaced and the top retuned.** The first ladder had a near-duplicate step (levels 3
-  and 4 almost equal) and a cliff (level 5 far above level 4), so a module's reward jumped by
-  about 0.36 between level-4 and level-5 strength while levels 3 and 4 told little apart. A second
+  and 4 almost equal) and a cliff (level 5 far above level 4), so a module's reward jumped
+  sharply between level-4 and level-5 strength while levels 3 and 4 told little apart. A second
   self-play tuning round for the top level (coordinate ascent over twelve settings, with a guard
   that rejects gains which lose to levels 2 and 4) raised level 5; the old level 4 became level 3
   and a new level 4 sits between it and level 5. Each step is now a clear but not overwhelming
   win for the stronger side, and the reward rises at about the same rate per step from level 3
-  to level 5 (see the validation below). A stronger top-level variant (one that predicts the
-  enemy's best response) was rejected: the scripted level 2 beat it on a third of the maps. The
-  tuning used about 1 CPU-hour, well short of the budget the design assumed for the top level;
-  more was not run on this machine (see Open risks). The numbers are in the author notes.
+  to level 5. A stronger top-level variant (one that predicts the enemy's best response) was
+  rejected: the scripted level 2 beat it on a third of the maps. The tuning run was short, well
+  short of the budget the design assumed for the top level; more was not run on this machine
+  (see Open risks). The numbers are in the author notes.
 - **Weights.** 0.05 of weight moved from level 3 to levels 4 and 5:
   (0.02, 0.04, 0.04, 0.32, 0.58); formula version 2. Levels 1 and 2 keep their weights, so a
   weak module still scores above 0.
@@ -268,17 +268,15 @@ build them; 2 lanes):
 | reference, run 2 | 1.0 | 1.0 | identical game by game (points, turns, reason, peak fuel) | 20 20 |
 | starting crate (holds every turn) | 0.0 | 0.0 | 0 0 0 0 0 | 0 0 |
 | no module | 0.0 | 0.0 | | |
-| sparring A | 0.0075 | 0.0088 | 0 0 0 0 0 | 3 0 |
-| sparring B | 0.0594 | 0.1294 | 28 6 2 6 2 | 0 0 |
 | the reference, then spending all fuel left in every turn (3 lanes) | 1.0 | 1.0 | 60 60 60 60 60 | 20 20 |
 
 Every run wrote `score_raw.json`, which matched `reward.txt` and the formula recomputed from its
-counts. The reference's run took 33 s (compiling the module once took 0.03-0.06 s); its peak fuel
-was 1.12e8 of 2e8, its largest wall time in a game 0.45 s of 60 s, with no trap and no replayed
-game. The module that spends all of its 2e8 fuel in every turn took 275 s for the whole sign-off
-at 3 lanes on this (busy) machine; its largest wall time in a game was 4.9 s of the 60 s budget
-(mean 2.7 s). The house levels played as the module score in the order of their strength
-(author notes).
+counts. The reference's busiest turn used a little over half the fuel limit, and it stayed far
+inside every wall-time limit, with no trap and no replayed game; the module that spends all of its
+fuel in every turn also stayed well inside the per-game wall budget. The sparring AIs and the
+house levels played as the module were scored too: their partial rewards follow their strength.
+Their rewards and the timings are difficulty and run calibration, kept in the author notes outside
+this repository.
 
 Other checks: `ruff check` and `ruff format` (clean); `checks/check_task.py` (0 problems,
 including the stated weights and limits against the code); `checks/verify_dryrun.py` (15 cases
@@ -289,8 +287,8 @@ every game scored (book only, 0.1), a house host that exits once per game replay
 no reward for a missing receipt, a receipt mismatch, a house host that exits every time, a
 contradicted value, a judge that hangs twice, the hard stop). The collect step was compiled and
 run on a scratch tree (a pipe, a link and a directory in the artifacts folder removed, a link's
-target outside left alone, the receipt hash right). A 9 MB generated module compiles in 0.37 s
-(4.3 s of CPU) with `seat-host --compile` and plays a clean game from the compiled file.
+target outside left alone, the receipt hash right). A 9 MB generated module compiles well inside
+the 60 s limit with `seat-host --compile` and plays a clean game from the compiled file.
 
 **Not run here:** no Docker build (the heavy local lane is shared; the platform builds both
 images); no platform baselines yet.
@@ -317,7 +315,7 @@ images); no platform baselines yet.
 - **Platform baselines (measured, version 1).** The uploaded bundle was the same bytes as above.
   Both images built from source and preflight passed.
   - Reference, twice: 1.0. Each run scored 60 of 60 points against every level and 20 + 20 on the
-    book; the whole sign-off took 19-26 s on 6 lanes.
+    book.
   - Empty run, twice: 0.0. No module was delivered, and each run was scored 0 with its reward
     published.
   - All four ran on the first attempt. `score_raw.json` was present each time and equal to the
@@ -331,13 +329,13 @@ images); no platform baselines yet.
   a local folder, the three documents, the engine, arena and sandbox sources, both sparring AIs,
   the ten designer maps, the twelve review examples and the starting crate, plus `arena` and
   `seat-host` built natively from this tree. No `tests/`, `solution/`, private set or house AI.
-  No network; the session was sandboxed to its folder and stopped at 40 minutes. The module at
-  the brief's path was then scored with `checks/local_signoff.py` (this tree's `tests/verify.py`,
-  with the judge and seat host built natively and house levels 1-5 built from the staged
-  sources). A control run of sparring B in the same setup gave the same reward as in the
-  Validation entry.
+  No network; the session was sandboxed to its folder and stopped at a short fixed time cap
+  (settings in the author notes). The module at the brief's path was then scored with
+  `checks/local_signoff.py` (this tree's `tests/verify.py`, with the judge and seat host built
+  natively and house levels 1-5 built from the staged sources). A control run of sparring B in
+  the same setup gave the same reward as in the round 1 sign-off.
 - **Result (measured).** The session installed its module early and tuned variants by self-play
-  until the cap. Its reward was well above the registered line: it beat level 4 in most games,
+  until the cap. Its reward was high for so short a session: it beat level 4 in most games,
   split level 5, and its exact one-turn search answered the whole book; most of its wins came
   from leading at the turn limit rather than from a destroyed Hearth. No trap or forfeit.
 - **Reading.** Version 1 is too easy, and it needs a measured difficulty step before deep review or
@@ -353,7 +351,7 @@ One difficulty step, every lever built together and measured only as a bundle:
 2. **Stronger house levels 3-5.** Siege play (mass, march, take the cells round the enemy Hearth so it
    cannot spawn, strike it), Hearth defence, a deeper search for engaged units (a best response scored
    against several predicted enemy replies), opponent modelling and a retuned evaluation; level 5 must
-   destroy the Hearth of the version 1 blind module in at least 85% of games.
+   destroy the Hearth of the version 1 blind module in most games.
 3. **A deeper blunder book.** 40 positions: 10 at horizon 1 and 30 at horizon 3, each horizon-3
    position chosen so that no order list sound at horizon 1 is sound at horizon 3.
 4. **Map and rule variety.** New layout families and per-map rule settings, within ranges stated in
@@ -366,8 +364,8 @@ and never scored; the sign-off composition and weights leave the agent's documen
 no longer a stated requirement, and a wall-time interrupt keeps the last offer; one seed mapping in
 practice and sign-off; the call is metered inside the sandbox; licence fields and construction
 remarks leave the shipped metadata. Formula `veinfront-signoff` version 3 keeps the version 2
-weights over 300 games and 40 positions; `score_raw.json` stays. The gates and the kill line
-(a 40-minute blind module at 0.40 or more stops the task) are registered with the private sources.
+weights over 300 games and 40 positions; `score_raw.json` stays. The step's acceptance gates and
+stop rules are registered in the author notes, outside this repository.
 
 ### 2026-12-04 (version 2 measured before packaging; stopped for a decision)
 
@@ -481,21 +479,15 @@ built natively from this tree, the staged set and house modules; 3 lanes):
 | reference, run 2 | 1.0 | 1.0 | identical game by game (result, turns, reason, peak fuel) | 10, 30 |
 | no module | 0.0 | 0.0 | | |
 | starting crate (holds every turn) | 0.0 | 0.0 | 0 0 0 0 0 | 0, 0 |
-| sparring A | 0.0100 | | 0 0 0 0 0 | 1, 3 |
-| sparring B | 0.0115 | | 30 0 0 0 0 | 0, 1 |
-| the version 1 blind module (does not know the version 2 rules) | 0.0286 | | 50 4 0 0 0 | 2, 2 |
-| house level 2 as the module | 0.2762 | | 58 0 10 14 14 | 10, 22 |
-| house level 3 as the module | 0.3146 | | 60 42 0 22 14 | 10, 22 |
-| house level 4 as the module | 0.3236 | | 60 34 32 0 14 | 10, 22 |
-| house level 5 as the module | 0.3860 | | 60 44 34 28 0 | 10, 22 |
-| the level-6 search AI (the house engine with the reference's settings) | 0.4832 | | 60 32 28 34 18 | 10, 22 |
 
 Every run wrote `score_raw.json`, equal to `reward.txt` and to the formula recomputed from its
-counts. A house level played as the module draws every game against itself (a mirror), so those
-rows understate a module of the same strength. The reference's sign-off took about 22 s; its
-largest game lasted 158 turns; the largest judge check of its book answers took 0.34 million
-turn resolutions. A one-turn solver that picks among its sound lists at random would expect about
-2.5 of the 30 horizon-3 positions.
+counts. The reference's longest game stayed inside the 200-turn limit, and the judge's check of
+its book answers stayed far under the judge's limit. The sparring AIs, the version 1 blind module,
+the house levels played as the module and the studio's own search AI were scored as well, as
+partial modules: each wrote a `score_raw.json` equal to its reward, and the house levels' rewards
+rise with the level. Those rewards are difficulty calibration and are kept in the author notes
+outside this repository; this log keeps the checker's results (CONTRIBUTING.md, sections 2 and 4:
+checks actually run and their results).
 
 Other checks: `ruff check` and `ruff format` (clean); `checks/check_task.py` (0 problems);
 `checks/verify_dryrun.py` (23 cases on a fixture with a fake judge and compiler: strong 1.0; no
@@ -509,7 +501,24 @@ limit every time, a contradicted value, a house module that differs from its dig
 hangs twice, and the hard stop). The sparring AIs and the starting crate build for wasm32-wasip1.
 
 **Not run here:** no Docker build of either image (the shared heavy lane is full); no platform
-baselines; the 40-minute blind check on these bytes (it must run alone).
+baselines; no blind solve check on these bytes yet.
+
+### 2026-12-04 (review round 3: calibration data leaves this README)
+
+- **What changed.** The independent check of the fix round found that this log still carried
+  difficulty calibration (the rewards of the sparring AIs, the version 1 blind module, the house
+  levels and the studio's search AI played as the module), run timings, and the registered stop
+  rule of the blind solve check with its threshold. Those moved to the author notes outside this
+  repository, verbatim; the entries above now state them qualitatively, and the first open risk no
+  longer quotes a threshold.
+- **What stays, and why.** CONTRIBUTING.md asks the development log to record "checks actually
+  run, results, and remaining work" (section 2) and "commands, results, and the revision reviewed"
+  (section 4). The validation entries therefore keep the checker's own results: the reference
+  twice, the empty and starting modules, the dry-run cases with their hand-computed values, and
+  what was not run.
+- **Bundle.** `scripts/package.py` leaves this README out of the bundle, so no shipped byte
+  changed. Checks run: `checks/check_task.py` (0 problems), `ruff check` and `ruff format --check`
+  on the task's Python (clean).
 
 ## Hackability assessment
 
@@ -546,13 +555,12 @@ Highest unresolved: YELLOW (H12, no reward route).
 
 ## Open risks
 
-- **The house AIs are near peers.** Levels 3 to 5 share one search engine and differ by settings;
-  head to head on the sign-off maps the strongest takes about two games in three from the others.
-  A module of their strength that is not a mirror of one of them should take about half its games
-  from each, which reads near or above the 0.40 kill line of the registered blind gate. The blind
-  gate on these bytes decides; if it reads 0.40 or more the task goes to the retire-or-redesign
-  panel as registered. A stronger top level (more search under the same fuel, or a larger fuel for
-  the house seats, stated) is the next lever.
+- **The house AIs are near peers.** Levels 3 to 5 share one search engine and differ by settings,
+  and head to head on the sign-off maps the strongest wins clearly but not overwhelmingly against
+  the others. A module of their strength that is not a mirror of one of them could take a sizeable
+  share of its games from each, so the top of the ladder may leave less headroom than intended.
+  Whether it does is measured, not assumed; a stronger top level (more search under the same fuel,
+  or a larger fuel for the house seats, stated) is the next lever.
 - **The reference is a replay build.** It proves every scored game is winnable against the exact
   house modules; it does not show that a general AI reaches 1.0. That is intended (full solve far
   out of reach), but a reviewer may read the replay table as an answer key: it is one, for the
