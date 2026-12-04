@@ -18,8 +18,9 @@ eof-clean, eof-extra-output, eof-no-exit or eof-left-process.
 After every session each thread group that holds a task of the lane user is stopped and killed,
 round after round, until none is left (a group whose leader has exited while its other threads
 run counts as alive), the lane user's System V IPC objects are removed, and the zombies left to
-the checker (it adopts orphaned descendants) are reaped. A lane that cannot do this, or cannot
-start the program at all, raises LaneFault: that is the checker's failure, never the program's.
+the checker (it adopts orphaned descendants) are reaped. A lane that cannot do this, cannot make
+the session an empty scratch folder, or cannot start the program at all, raises LaneFault: that
+is the checker's failure, never the program's.
 """
 
 from __future__ import annotations
@@ -356,7 +357,7 @@ class Lane:
         answered: list[list[str] | None] = [None] * len(inputs)
         self.last_stderr = b""
         if not self._fresh_scratch():
-            return answered, "scratch-at-0"
+            raise LaneFault(f"{self.user}: cannot make an empty scratch folder")
         disk_at_start = disk_free(self.scratch)
         env = {
             "PATH": "/usr/local/bin:/usr/bin:/bin",

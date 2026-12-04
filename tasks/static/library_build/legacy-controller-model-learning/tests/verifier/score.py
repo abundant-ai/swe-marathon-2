@@ -79,10 +79,7 @@ def session_score(
     """0.6 x checkpoint share x step-match share, plus 0.4 for an exact session that ended
     cleanly."""
     match = step_matches(reference, answered)
-    earned = 0
-    for t in checkpoints:
-        if all(match[max(0, t - WINDOW) : t + 1]):
-            earned += 1
+    earned = session_credit(reference, answered, checkpoints)
     n = len(reference)
     k = len(checkpoints)
     m = sum(match)

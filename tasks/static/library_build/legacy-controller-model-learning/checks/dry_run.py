@@ -335,6 +335,14 @@ def test_runner(work: str):
     except runner.LaneFault:
         raised = True
     check("a lane wrapper that cannot start raises a lane fault, not a 0", raised)
+    no_scratch = LocalLane(good, work)
+    no_scratch._fresh_scratch = lambda: False
+    try:
+        no_scratch.run(["A"])
+        raised = False
+    except runner.LaneFault:
+        raised = True
+    check("a scratch folder that cannot be made raises a lane fault, not a 0", raised)
     ans, end = LocalLane(good, work).run(["ID?", "STAT?"], program=LANE_CHECK)
     check(
         f"the lane check program answers OK per line and exits ({end})",

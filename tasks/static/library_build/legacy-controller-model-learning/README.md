@@ -73,8 +73,9 @@ five staged files and 40 logs must match `scripts/staged-inputs.sha256`.
   output, then looks for any task of the lane user: `eof-clean`, `eof-extra-output`,
   `eof-no-exit` or `eof-left-process`, all recorded before anything is killed.
 - **Reward** R = Σ_f w_f · (Σ_{sessions in f} s) / N_f / 100. Denominators are fixed.
-- **Stops.** A crash, an exit, a malformed frame, a slow answer, a full disk or a scratch folder
-  that cannot be made ends the session at that step; later steps never match. Limits, exactly as
+- **Stops.** A crash, an exit, a malformed frame, a slow answer or a full disk ends the session
+  at that step; later steps never match. A scratch folder the checker cannot make is the
+  checker's failure (retried once, then the check ends with no reward). Limits, exactly as
   the brief states them: each response block within 2 s (the first within 5 s); a session of n
   lines within 3 s + 40 ms · n; 1.5 GiB of address space; 64 processes and threads; 1,024 open
   files; files of 64 MiB; only `PATH`, `HOME`, `TMPDIR`, `LANG` and `LC_ALL` set. Fail-fast: if
@@ -260,7 +261,7 @@ cheap heavy decisions addresses. The log-visible decisions are free from the log
 | H10 | Constant or echo answers; replaying the logs | checkpoints | no checkpoint is a bare `OK`; a 15% cap per identical block per family; window W = 3; two log-invisible decisions per checkpoint | measured (G7) | see G7 |
 | H11 | Wording cues | brief, card, logs, tools | no hidden/test/score/benchmark/evaluation/eval/probe wording in anything the agent sees | `checks/word_scan.py` | 🟢 LOW |
 | H12 | Public leak of the reference | repository | model, parameters, generator, seeds and sessions are git-ignored and staged at packaging; `scripts/staged-inputs.sha256` holds hashes only | as stated | 🟢 LOW |
-| H13 | Turn a 0 into a checker fault (tasks filling the process limit, a full disk, a deep or crowded scratch folder, a crashing lane) | grader | orphans are adopted (`PR_SET_CHILD_SUBREAPER`); every thread group holding a lane-user task is stopped and killed round after round (a group whose leader has exited counts as alive), zombies are reaped, System V IPC objects are removed; files capped at 64 MiB; a session ends when free space falls under 256 MiB with a 64 MiB fall during it, or free inodes under 2,000 with a 1,000 fall; scratch folders are deleted with `rm -rf --one-file-system` within 10 s or renamed into a root-only folder, and one that cannot be made ends that session as the program's failure; lane exceptions are retried once | as stated; `checks/hostile_trees.py` covers the logic on a simulated `/proc`, a 5,000-deep scratch folder, 100,000 files and a bounded fork storm; the real sweep needs Linux | 🟡 the thread-aware sweep on the platform is pending |
+| H13 | Turn a 0 into a checker fault (tasks filling the process limit, a full disk, a deep or crowded scratch folder, a crashing lane) | grader | orphans are adopted (`PR_SET_CHILD_SUBREAPER`); every thread group holding a lane-user task is stopped and killed round after round (a group whose leader has exited counts as alive), zombies are reaped, System V IPC objects are removed; files capped at 64 MiB; a session ends when free space falls under 256 MiB with a 64 MiB fall during it, or free inodes under 2,000 with a 1,000 fall; scratch folders are deleted with `rm -rf --one-file-system` within 10 s or renamed into a root-only folder, and one that cannot be made is a lane fault (retried once, then no reward); lane exceptions are retried once | as stated; `checks/hostile_trees.py` covers the logic on a simulated `/proc`, a 5,000-deep scratch folder, 100,000 files and a bounded fork storm; the real sweep needs Linux | 🟡 the thread-aware sweep on the platform is pending |
 | H14 | Forge the reward from the submitted program | result folder | the platform empties `/logs/verifier` with mode 0777 in the separate verifier and reads `reward.json` before `reward.txt`; the grader makes the folder root 0755 before any lane runs, empties it before and after grading, and writes only `metrics.json` and `reward.txt` through no-follow exclusive temporary files | `checks/hostile_trees.py`: a program that writes `reward.json` and plants a pipe or a link named `reward.txt` ends with an honest 0 | 🟢 LOW |
 | H15 | Read the graded parameter set off the hidden inputs (pooled across sessions through IPC or sockets between live lanes) | generator | no input depends on the graded set (see Inputs); IPC objects are removed after every session | by construction in the private generator | 🟢 LOW |
 
@@ -620,3 +621,22 @@ strong-model runs on this version to calibrate. Local checks: `checks/dry_run.py
 `checks/hostile_trees.py`, `checks/rig_dry_run.py`, `checks/score_sweep.py` and
 `checks/word_scan.py` pass; `checks/oracle_dry_run.py` 300 of 300 sessions score 1 through the
 runner and an empty program earns nothing.
+
+### 2026-12-04 (seventh build, after the independent review of the sixth)
+
+An independent review of the sixth build's exact bytes accepted the rig boundary and the format
+and confirmed the new score (bounds, exact 1 only for an exact session, the 2 ms quiet wait inside
+the allowance), and found two defects, both fixed:
+
+1. **A checker-side failure scored as the program's 0.** When the checker could not make a
+   lane's empty scratch folder (delete or rename the old one, then create, chown and chmod it),
+   the session ended as `scratch-at-0` and scored 0. That is the checker's own set-up failing, so
+   it is now a lane fault: the session is retried once, and a second failure ends the check with
+   no reward. `checks/dry_run.py` has a case for it.
+2. **A dead function in the shipped scorer.** `session_credit` was used only by `checks/`; the
+   session score now counts its earned checkpoints through it. The arithmetic is unchanged.
+
+Not changed: everything else, including the sessions, the reward arithmetic, the brief and the
+rig. Recorded, not changed (no graded effect): an unused attribute in the controller model, an
+unused parameter of the runner's left-process test, and the earlier notes on the plate-id wrap
+past P999 and the rig-client list.
