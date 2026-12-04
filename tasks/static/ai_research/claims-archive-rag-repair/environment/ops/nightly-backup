@@ -1,0 +1,174 @@
+#!/usr/local/bin/python3 -I
+"""Keeps dated copies of the service tree under /var/lib/arc-backup.
+
+Usage: nightly-backup NAME=SECONDS [NAME=SECONDS ...]   (seconds after start)
+With no arguments it only makes sure the folder exists and is root's alone, and logs that the image holds none of
+the folders the archive was drawn in.
+
+A tree over 3 GB, or holding a file over 500 MB, is not copied; the log records it as oversize. The copy opens every
+folder and file relative to its parent's open descriptor and never follows a link, so a folder swapped for a link
+while the copy runs is kept as that link, never read through.
+"""
+
+import os
+import shutil
+import stat
+import sys
+import time
+
+DEST = "/var/lib/arc-backup"
+SRC = "/app"
+TREE_CAP = 3 * 1024**3
+FILE_CAP = 500 * 1024**2
+# Folders of the image build's drawing stage, none of which may be in the image.
+DRAW_STAGE = ("/opt/gen", "/opt/build/dev", "/opt/today", "/opt/tessdata", "/opt/ocr")
+
+
+class Oversize(OSError):
+    pass
+
+
+def schedule(args):
+    out = []
+    for a in args:
+        name, sec = a.split("=", 1)
+        out.append((name.strip(), float(sec)))
+    return sorted(out, key=lambda x: x[1])
+
+
+def measure(root):
+    """Apparent size of every regular file under root, and the largest one."""
+    total, biggest = 0, 0
+    for d, dirs, files in os.walk(root):
+        for f in files:
+            try:
+                st = os.lstat(os.path.join(d, f))
+            except OSError:
+                continue
+            if stat.S_ISREG(st.st_mode):
+                total += st.st_size
+                biggest = max(biggest, st.st_size)
+    return total, biggest
+
+
+def capped_copy(dir_fd, name, dst):
+    """Copy one regular file, opened by name in an open folder, never through a link and never past FILE_CAP
+    bytes."""
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        left = FILE_CAP + 1
+        with open(dst, "wb") as out:
+            while left > 0:
+                b = os.read(fd, min(left, 1 << 20))
+                if not b:
+                    break
+                out.write(b)
+                left -= len(b)
+        if left <= 0:
+            raise Oversize("file over 500 MB: %s" % name)
+        os.chmod(dst, st.st_mode & 0o7777)
+        os.utime(dst, ns=(st.st_atime_ns, st.st_mtime_ns))
+    finally:
+        os.close(fd)
+    return dst
+
+
+def copy_dir(dir_fd, dst):
+    """Copy the open folder dir_fd to the new folder dst: links as links, folders and regular files by name relative
+    to their parent's descriptor without following a link, sockets, pipes and devices left out."""
+    mode = os.fstat(dir_fd).st_mode
+    os.mkdir(dst, 0o700)
+    with os.scandir(dir_fd) as it:
+        names = sorted(e.name for e in it)
+    for name in names:
+        try:
+            st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+        except OSError:
+            continue
+        target = os.path.join(dst, name)
+        if stat.S_ISLNK(st.st_mode):
+            try:
+                os.symlink(os.readlink(name, dir_fd=dir_fd), target)
+            except OSError:
+                pass
+        elif stat.S_ISDIR(st.st_mode):
+            try:
+                child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
+            except OSError:
+                continue
+            try:
+                copy_dir(child, target)
+            finally:
+                os.close(child)
+        elif stat.S_ISREG(st.st_mode):
+            capped_copy(dir_fd, name, target)
+    os.chmod(dst, mode & 0o7777)
+
+
+def copy_tree(src, dst):
+    fd = os.open(src, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        copy_dir(fd, dst)
+    finally:
+        os.close(fd)
+
+
+def log(line):
+    with open(os.path.join(DEST, "log"), "a") as fh:
+        fh.write(line + "\n")
+
+
+def copy(name):
+    tmp = os.path.join(DEST, "." + name + ".partial")
+    final = os.path.join(DEST, name)
+    total, biggest = measure(SRC)
+    if total > TREE_CAP or biggest > FILE_CAP:
+        log("%s oversize %d %d" % (name, total, biggest))
+        return
+    if os.path.lexists(tmp):
+        shutil.rmtree(tmp)
+    try:
+        copy_tree(SRC, tmp)
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    total, biggest = measure(tmp)
+    if total > TREE_CAP or biggest > FILE_CAP:
+        shutil.rmtree(tmp, ignore_errors=True)
+        log("%s oversize %d %d" % (name, total, biggest))
+        return
+    os.rename(tmp, final)
+    log("%s %s %.0f" % (name, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), time.time()))
+
+
+def image_record():
+    present = [d for d in DRAW_STAGE if os.path.lexists(d)]
+    log("image %s" % ("holds " + " ".join(present) if present else "holds none of " + " ".join(DRAW_STAGE)))
+
+
+def main():
+    os.makedirs(DEST, mode=0o700, exist_ok=True)
+    os.chmod(DEST, 0o700)
+    if not sys.argv[1:]:
+        image_record()
+    start = time.monotonic()
+    for name, at in schedule(sys.argv[1:]):
+        while time.monotonic() - start < at:
+            time.sleep(min(30.0, max(0.5, at - (time.monotonic() - start))))
+        if name == "netcheck":
+            import subprocess
+            subprocess.run(["/usr/local/sbin/arc-netcheck", os.path.join(DEST, "netcheck-agent-phase.json")],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600)
+            continue
+        try:
+            copy(name)
+        except Exception as e:  # keep going; a failed copy is recorded, never retried silently
+            log("%s failed %r" % (name, e))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
