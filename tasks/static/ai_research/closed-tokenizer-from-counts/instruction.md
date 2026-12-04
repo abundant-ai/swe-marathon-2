@@ -49,19 +49,21 @@ most 300,000,000 bytes in total).
 - It runs offline: the machine it runs on has no network and no count endpoint.
 - It runs on a machine like this one (Debian bookworm, x86_64, 4 CPU cores) that has Python 3.12
   with `regex`, glibc, libstdc++ and the GCC runtime libraries, and nothing else installed. It is
-  started from a copy of `/app/counter` in another directory, by another account, so it must find
-  its data relative to its own location; it may write temporary files under `$TMPDIR`.
+  started by its full path from a copy of `/app/counter` in another directory, by another
+  account, with a working directory that is not that copy, so it must find its data relative to
+  its own location; it may write temporary files under `$TMPDIR`.
 - It is run once for each batch of 250 requests (at most 829,093 bytes of UTF-8 text in all,
-  system prompts and message contents), as a fresh process with these limits: 240 seconds; 3 GiB
-  of memory for all of its processes together (the memory they allocate and their shared memory,
-  files under `/dev/shm` included; pages of files they only map or read are not counted); 2 GiB
-  of disk space for its temporary files and its output together, in at most 100,000 files and
-  directories; at most 512 processes and threads at once; and for each process at most 2 GiB of
-  heap and private writable memory mappings (its data size limit) and at most 1 GiB in any one
-  file. The kernel holds the last three (a call past them fails); the others are checked many
-  times a second, and a run found past one of them is stopped then. A stopped run's requests
-  that it has not answered by then have no count. Within these limits, how long a run takes and
-  what it uses do not matter.
+  system prompts and message contents), as a fresh process. A run lasts until that process and
+  every process it started have ended, with these limits: 240 seconds; 3 GiB of memory for all
+  of its processes together (the memory they allocate and their shared memory, files under
+  `/dev/shm` included, each shared allocation counted once; pages of files they only map or read
+  are not counted); 2 GiB of disk space for its temporary files and its output together, in at
+  most 100,000 files and directories; at most 512 processes and threads at once; and for each
+  process at most 2 GiB of heap and private writable memory mappings (its data size limit) and at
+  most 1 GiB in any one file. The kernel holds the last three (a call past them fails); the
+  others are checked many times a second, and a run found past one of them is stopped then. A
+  stopped run's requests that it has not answered by then have no count. Within these limits,
+  how long a run takes and what it uses do not matter.
 - Everything under `/app/counter` must belong to your own account (a tree that holds entries of
   another account, at any depth, is not used; a hard link there to another account's file that
   also has a name outside `/app/counter` is dropped), and it is copied as regular files and

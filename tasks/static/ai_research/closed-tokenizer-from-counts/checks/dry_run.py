@@ -633,11 +633,10 @@ def outputs(v):
         )
 
 
-def readings(v, memory=None, account=0, disk=10 << 30, files=3_000_000):
+def readings(v, memory=100 << 20, disk=10 << 30, files=3_000_000):
     """Stand-ins for the checking program's readings of the machine (no pauses between tries)."""
     v.READ_PAUSE = 0.0
     v._cgroup_memory = lambda: memory
-    v._account_memory = lambda uid: account
     v._free_disk = lambda: disk
     v._free_files = lambda: files
 
@@ -652,10 +651,19 @@ def failing(v):
 def watch(v):
     """The batch watch stops a batch for its own memory or disk use, not for the disk's state;
     a failed reading never passes a check."""
+    readings(v, memory=None)
+    try:
+        v.Watch(99999)
+        refused = False
+    except v.Unreadable:
+        refused = True
+    check(
+        refused,
+        "a machine without a cgroup memory record cannot measure the batch's memory once per "
+        "allocation: the watch is not made (the batch does not run)",
+    )
     readings(v)
     w = v.Watch(99999)
-    w.base_memory = None
-    v._account_memory = lambda uid: 1 << 30
     w.base_disk = 10 << 30
     v._free_disk = lambda: 300 << 20
     check(w.over() == "disk", "a batch that wrote nearly 10 GiB is stopped for disk")
@@ -667,8 +675,6 @@ def watch(v):
     v._free_disk = lambda: 900 << 20
     check(w.over() == "disk", "more than 2 GiB written in one batch is stopped")
     v._free_disk = lambda: 3 << 30
-    v._account_memory = lambda uid: 4 << 30
-    check(w.over() == "memory", "more than 3 GiB of the account's memory is stopped")
     w.base_memory = 100 << 20
     v._cgroup_memory = lambda: (100 << 20) + (2 << 30)
     check(
@@ -710,17 +716,18 @@ def watch(v):
         w.over() is None,
         "a disk already short of files before the batch does not stop it",
     )
-    w.base_memory = 100 << 20
-    v._cgroup_memory = failing(v)
-    v._account_memory = lambda uid: 4 << 30
+    v._cgroup_memory = lambda: None
+    try:
+        w.over()
+        gone = False
+    except v.Unreadable:
+        gone = True
     check(
-        w.over() == "memory",
-        "a cgroup memory reading that fails is replaced by the account's own reading, which "
-        "stops 4 GiB",
+        gone,
+        "a cgroup memory record that goes away during the batch is a failed reading",
     )
-    v._account_memory = lambda uid: 1 << 30
-    check(w.over() is None, "the account's own reading within the limit passes")
-    for name in ("_account_memory", "_free_disk", "_free_files"):
+    v._cgroup_memory = lambda: 100 << 20
+    for name in ("_cgroup_memory", "_free_disk", "_free_files"):
         keep = getattr(v, name)
         setattr(v, name, failing(v))
         try:
@@ -2196,9 +2203,9 @@ def watch_failed_readings():
         and lost is None
         and not stopped
         and seen["failed_readings"] == 3
-        and seen["memory_readings"]["account"] > 0,
+        and seen["longest_gap_seconds"] > 0,
         "a reading that fails for fewer turns than WATCH_TRIES and then works does not stop the "
-        "batch (the failures and the memory readings' source are counted in its record)",
+        "batch (the failures and the longest gap between turns are in its record)",
     )
     alive, reason, lost, stopped, _ = got["exhaustion"]
     check(
@@ -2230,64 +2237,67 @@ def watch_failed_readings():
 
 
 def readings_complete():
-    """The account's memory reading lists every process or fails: a process that ended while
-    read counts no more, one that cannot be read fails the reading; /proc that cannot be listed
-    fails it; a reading that hangs fails at once and is not tried again."""
+    """A strict list of the account's processes is complete or fails: a process or thread seen
+    to end while it is read is passed over, one that cannot be read fails the list, and so does a
+    /proc that cannot be listed (a plain list passes over what it cannot read); a reading that
+    hangs fails at once and is not tried again."""
     import errno as _errno
     import io
 
     v = load(f"verify_complete_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
     v.READ_PAUSE = 0.0
-    statuses = {
-        "/proc/11/status": (
-            b"State:\tR (running)\nUid:\t1 1 1 1\nRssAnon:\t 100 kB\nRssShmem:\t 20 kB\n"
-        ),
+    files = {
+        "/proc/11/status": b"State:\tR (running)\nUid:\t5 5 5 5\n",
+        "/proc/11/task/11/stat": b"11 (tokcount) R 1 2 3",
         "/proc/12/status": FileNotFoundError(_errno.ENOENT, "gone"),
         "/proc/13/status": PermissionError(_errno.EACCES, "injected"),
+        "/proc/14/status": b"State:\tS (sleeping)\nUid:\t5 5 5 5\n",
+        "/proc/14/task/14/stat": b"14 (tokcount) Z 1 2 3",
     }
+    listing = {"/proc": ["11", "12", "13", "14", "self"], "/proc/11/task": ["11"]}
+    listing["/proc/14/task"] = ["14"]
 
     def fake_open(path, mode="r", *a, **k):
-        got = statuses.get(path)
+        got = files.get(path)
         if isinstance(got, BaseException):
             raise got
         if got is None:
             raise FileNotFoundError(_errno.ENOENT, path)
         return io.BytesIO(got)
 
-    class Shm:
-        f_blocks, f_bfree, f_frsize = 10, 10, 4096
-
     class FakeOs:
+        fail_list = False
+
         def __getattr__(self, attr):
             return getattr(os, attr)
 
-        def statvfs(self, path):
-            return Shm()
+        def listdir(self, path):
+            if self.fail_list and path == "/proc":
+                raise OSError(_errno.EMFILE, "injected")
+            return listing[path]
 
+    fake = FakeOs()
     v.open = fake_open
-    v.os = FakeOs()
-    v.tasks_of = lambda uid, strict=False: [11, 12]
-    ok_sum = v._account_memory(1) == 120 * 1024
-    v.tasks_of = lambda uid, strict=False: [11, 13]
+    v.os = fake
+    plain = v.tasks_of(5)
     try:
-        v._account_memory(1)
-        partial = False
+        v.tasks_of(5, strict=True)
+        strict_partial = False
     except v.Unreadable as exc:
-        partial = exc.code == _errno.EACCES
-
-    def no_proc(uid, strict=False):
-        raise v.Unreadable("/proc: injected", _errno.EMFILE)
-
-    v.tasks_of = no_proc
+        strict_partial = exc.code == _errno.EACCES
+    files["/proc/13/status"] = FileNotFoundError(_errno.ENOENT, "gone")
+    strict_ok = v.tasks_of(5, strict=True)
+    fake.fail_list = True
     try:
-        v._account_memory(1)
+        v.tasks_of(5)
         unlisted = False
     except v.Unreadable:
         unlisted = True
     check(
-        ok_sum and partial and unlisted,
-        "the account's memory reading: a process that ended is passed over, one that cannot be "
-        "read fails the reading, and so does a /proc that cannot be listed",
+        plain == [11] and strict_partial and strict_ok == [11] and unlisted,
+        "the account's processes: one seen to end and a zombie are passed over, one that cannot "
+        "be read fails a strict list (a plain one passes over it), and /proc that cannot be "
+        "listed fails either",
     )
     v = load(f"verify_hang_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
     v.READ_BOUND, v.READ_PAUSE = 0.2, 0.0
@@ -2321,8 +2331,9 @@ def watch_before_counter():
         v.Watch = watch_cls
 
         class Proc:
-            def __init__(self, *a, **k):
+            def __init__(self, cmd, *a, **k):
                 events.append("counter started")
+                events.append(("cwd", k.get("cwd"), cmd[-1]))
                 self.pid = 424242
 
             def wait(self, timeout=None):
@@ -2336,6 +2347,7 @@ def watch_before_counter():
             run=subprocess.run,
         )
         v.kill_user = lambda *a, **k: events.append("account ended") or 0
+        v.tasks_of = lambda uid, strict=False: []
         v.remove_within = lambda paths, deadline: 0
         v.remove_left_files = lambda *a, **k: 0
         return v
@@ -2382,11 +2394,19 @@ def watch_before_counter():
             except v.Lost as exc:
                 lost = str(exc)
         if case == "order":
+            started = [e for e in events if isinstance(e, tuple)]
             check(
                 lost is None
-                and events[:3]
+                and [e for e in events if not isinstance(e, tuple)][:3]
                 == ["starting figures read", "counter started", "watching"],
                 "the watch's starting figures are read before the counter starts",
+            )
+            check(
+                len(started) == 1
+                and started[0][2] == os.path.join(d, "counter", "tokcount")
+                and started[0][1] == os.path.join(d, "run", "00", "tmp"),
+                "the counter is started by its absolute path from the batch's own temporary "
+                "directory, not from the directory that holds its data",
             )
         elif case == "unreadable":
             check(
@@ -2410,9 +2430,68 @@ def watch_before_counter():
                 and "did not finish" in lost
                 and "account ended" in events
                 and "joined within None" not in events
-                and any(e.startswith("joined within") for e in events),
+                and any(
+                    isinstance(e, str) and e.startswith("joined within") for e in events
+                ),
                 "a watch that does not finish within its bound after the batch: the run is "
                 "unjudged (the wait for it is bounded)",
+            )
+
+
+def batch_end():
+    """A batch lasts until its first process and every process of the account have ended (a
+    launcher may exit while its workers still print), or until WALL_SECONDS, when every process
+    of the batch is killed."""
+    import types as _types
+
+    class Proc:
+        pid = 424242
+
+        def __init__(self):
+            self.waits = 0
+
+        def wait(self, timeout=None):
+            self.waits += 1
+            return 0
+
+    for case in ("workers end", "workers run on"):
+        v = load(f"verify_end_{time.monotonic_ns()}", TASK / "tests" / "verify.py")
+        v.WALL_SECONDS = 0.6
+        lists = {"n": 0}
+
+        def listed(uid, strict=False, lists=lists, case=case):
+            lists["n"] += 1
+            return [7] if case == "workers run on" or lists["n"] <= 3 else []
+
+        killed = []
+        v.tasks_of = listed
+        v.os = _types.SimpleNamespace(
+            killpg=lambda pid, sig, killed=killed: killed.append(("group", pid)),
+            kill=lambda pid, sig, killed=killed: killed.append(("pid", pid)),
+            waitpid=os.waitpid,
+            WNOHANG=os.WNOHANG,
+        )
+        proc = Proc()
+        watch = _types.SimpleNamespace(reason=None)
+        t0 = time.time()
+        status = v.finish_batch(proc, 5, t0, watch)
+        took = time.time() - t0
+        v.os = os
+        if case == "workers end":
+            check(
+                status == 0 and lists["n"] == 4 and not killed and took < 0.6,
+                "a launcher that exits while its workers still run: the batch waits for the "
+                "workers to end (their output is kept)",
+            )
+        else:
+            check(
+                status == "timeout"
+                and ("group", 424242) in killed
+                and ("pid", 7) in killed
+                and proc.waits == 2
+                and took >= 0.6,
+                "workers that run past the batch's time are killed with the batch (status "
+                "timeout)",
             )
 
 
@@ -2623,7 +2702,7 @@ def reference_through_staging(v):
                 [str(dest / "tokcount")],
                 input=data,
                 stdout=subprocess.PIPE,
-                cwd=str(dest),
+                cwd=d,  # not the directory that holds its data, as in the checker
                 check=False,
                 env={
                     "PATH": "/usr/local/bin:/usr/bin:/bin",
@@ -2774,6 +2853,7 @@ def main():
     watch_failed_readings()
     readings_complete()
     watch_before_counter()
+    batch_end()
     room_unreadable()
     p5_analysis()
     reference_through_staging(load("verify_ref", TASK / "tests" / "verify.py"))

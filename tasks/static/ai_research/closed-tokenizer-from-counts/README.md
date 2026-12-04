@@ -235,11 +235,15 @@ reward out again from the file.
    listed file does not arrive intact. It copies the listed files to `/work/counter`, checking size
    and SHA-256 and restoring the permission bits; once the copy is `cand`'s, every directory and
    the copy's top get back the bits the manifest recorded (masked to 0755).
-3. `tokcount` runs as `cand` in 10 batches of 250 requests, each a fresh process group with a
-   240 s wall-clock limit, a 2 GiB data limit, a 1 GiB limit per file, at most 512 processes and
-   threads, its own `$TMPDIR`, and a watch (20 times a second) that stops it when its processes
-   use more than 3 GiB of memory (the machine's cgroup, or the processes' anonymous and shared
-   memory), more than 2 GiB of disk or more than 100,000 files. These are the limits the brief
+3. `tokcount` runs as `cand` in 10 batches of 250 requests, each a fresh process group started
+   by its absolute path with its own `$TMPDIR` as the working directory (not the copy that holds
+   its data), with a 240 s wall-clock limit, a 2 GiB data limit, a 1 GiB limit per file, at most
+   512 processes and threads, and a watch (20 times a second) that stops it when its processes
+   use more than 3 GiB of memory (the machine cgroup's anonymous and shared memory, so a shared
+   allocation counts once however many processes map it; a machine without that record leaves
+   the run unjudged), more than 2 GiB of disk or more than 100,000 files. A batch lasts until its
+   first process and every process of `cand` have ended (a launcher may exit while its workers
+   print on), or until its 240 s are up, when all of them are killed. These are the limits the brief
    states, and the only ones: within them a batch's time and resources do not change its credit.
    Before each batch the disks it writes to must have 2 GiB + 512 MiB free and, where they count
    files, 100,000 + 100,000 free files; otherwise the run is left unjudged before the batch
@@ -250,20 +254,17 @@ reward out again from the file.
    figures (memory, free disk room and files) before the batch's counter is started. No check is
    skipped for a failed reading, and no reading may hang: every reading is bounded in time (2 s)
    and tried again (five tries; a hung reading is not tried again); one that still fails before
-   a batch leaves the run unjudged and the batch never starts. A cgroup memory reading that fails
-   is replaced by the account's own reading, which lists every process of the account or fails
-   (a process that ends while it is read counts no more; one that cannot be read fails the
-   reading). A reading that fails five turns in a row while the batch runs stops the batch; the
-   watch then waits for a complete list of the account's processes to show none left, and reads
-   again. The stop is the batch's own (status `unreadable`, scored like any other stop) only when
+   a batch leaves the run unjudged and the batch never starts. A reading that fails five turns in
+   a row while the batch runs stops the batch; the watch then waits for a complete list of the
+   account's processes to show none left (a process seen to end while it is read counts no more;
+   one that cannot be read makes the list fail), and reads again. The stop is the batch's own (status `unreadable`, scored like any other stop) only when
    every failure was an exhaustion the batch can cause (the file table, descriptors or memory),
    the processes were seen gone and the reading then works; otherwise nothing ties the failure to
    the submission, and the run is left unjudged. A failure of the watch itself, or a watch that
    does not finish within 25 s of the batch's end, also leaves the run unjudged. Each batch's
    record keeps the machine's free room and files at its start, the least seen during it, its own
-   largest memory, disk and file use seen, how many memory readings came from the cgroup and how
-   many from the account's processes, the readings that failed, and the longest time between two
-   completed turns of the watch. Its output is read to the end: a line holds a count when,
+   largest memory, disk and file use seen, the readings that failed, and the longest time between
+   two completed turns of the watch. Its output is read to the end: a line holds a count when,
    trimmed of spaces, tabs and a CR (no other control character), it is 1 to 12 decimal digits;
    lines of only spaces, tabs and CRs after the line for the last request are ignored, anything
    else there voids the batch. An output file the checker cannot open or read to its end leaves
@@ -297,7 +298,7 @@ any difference stops the build.
 | Independent implementation (own scanner and tables) against the recorded counts | 2,500 of 2,500 |
 | Hand-worked rule cases | 51 of 51 |
 | Fuzzed requests, reference against independent implementation | 300,000 requests (1,170,989 texts), 0 differences; 20,000 at build (run locally on this version's sample: 0 differences) |
-| `checks/dry_run.py` | 206 checks pass, sample gates, the `score_raw.json` checks, injected write and rename failures of the outputs, the whole-tree listing, the link budget, directory modes end to end, the room before a batch, the watch's order and failed readings, and the isolation probe's statistics included |
+| `checks/dry_run.py` | 208 checks pass, sample gates, the `score_raw.json` checks, injected write and rename failures of the outputs, the whole-tree listing, the link budget, directory modes end to end, the room before a batch, the watch's order and failed readings, and the isolation probe's statistics included |
 | Count service from a copy: the 40 sample counts, meter, free refusals, reply time | all correct; replies 115-135 ms; one 800-code-point count takes at most 4.2 ms of CPU (p99 3.3 ms), inside the 50 ms padded slice (measured before the counting moved to one long-lived thread). Ninth version (parsing, charging and the reply's bytes moved into the slice): 12 sample counts, the meter and ledger, free refusals and every error code checked again from a copy |
 | Service bytecode against the solution's source | `countd.pyc` and `counter_v2.pyc` compile byte for byte from `solution/service/countd.py` and `solution/counter/counter_v2.py`; the three `v2.tables` copies are identical; the checker's copy of the counter is the solution's (packaging stops otherwise) |
 | Bundle | see the development log |
@@ -884,12 +885,13 @@ and the reading of the isolation check. All are fixed here:
     the batch's processes are then seen gone in a complete list, and the reading works again.
     Any other failure leaves the run unjudged. Before, any reading that recovered after the stop
     counted as the batch's.
-  - The account's own memory reading lists every process or fails. Only a process seen to end
-    while it is read is passed over; one that cannot be read fails the reading.
+  - The list of the account's processes that the watch relies on (to see a stopped batch gone,
+    and to know when a batch has ended) is complete or fails. Only a process seen to end while it
+    is read is passed over; one that cannot be read fails the list.
   - Every reading is bounded in time. A failure of the watch itself, or a watch that has not
     finished 25 s after the batch, leaves the run unjudged.
-  - Each batch's record counts the memory readings by source, the failed readings and the
-    longest gap between two turns of the watch.
+  - Each batch's record counts the failed readings and the longest gap between two turns of
+    the watch.
   - The time bound per batch is now 525 s. Ten batches and staging fit in 5,550 s of the
     5,700 s, and the final clean-up in the 300 s left of the step's 6,000 s.
 - Reward: the brief's maxima and wording are unchanged. `task.toml` and this README now say
@@ -899,8 +901,23 @@ and the reading of the isolation check. All are fixed here:
   threads at the start (the accepting thread and the counting worker). The report gives that
   number.
 - Checks run:
-  - `checks/dry_run.py` 206 of 206 (new: six watch outcomes, the account reading's completeness,
-    a hung reading, a watch that does not finish);
+  - `checks/dry_run.py` 208 of 208 (new: six watch outcomes, a strict process list's
+    completeness, a hung reading, a watch that does not finish, the working directory and
+    absolute path of the counter, a batch that outlives its launcher, a machine without the
+    cgroup's memory record);
   - the count service's functional test from a copy, now also covering the rate committed in
     the worker, a failed count, a failed ledger write and a short last ledger line;
   - ruff check and format clean.
+- The platform's review of the ninth version raised six points, all fixed here:
+  - The isolation check's description and the checker's comments no longer carry the service's
+    revision history, the stub measurement behind the floor, or the earlier formula.
+  - The counter now runs by its absolute path from its own temporary directory, not from the
+    copy that holds its data, so a counter that opens its data by a bare name fails here as it
+    would in the field. The brief says so, and the reference run in the dry run does the same.
+  - Memory is measured only by the machine's cgroup, which counts a shared allocation once.
+    The account's own reading added each process's shared pages and `/dev/shm` blocks, so a
+    shared allocation could count several times; it is gone. A machine without the cgroup's
+    record leaves the run unjudged.
+  - A batch lasts until its first process and every process of `cand` have ended. Before, the
+    end of the first process ended the batch, and workers still printing were killed. The brief
+    says so.

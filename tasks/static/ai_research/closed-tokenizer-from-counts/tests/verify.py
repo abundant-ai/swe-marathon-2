@@ -4,17 +4,20 @@ The counter's files are copied from /app/counter to /work/counter as listed in t
 collect step wrote (each file's size and SHA-256 checked, its permission bits and those of every
 directory restored), then `/work/counter/tokcount` runs as the account `cand`, without network, on
 the requests in batches of 250. Each batch is a fresh process group with its own temporary
-directory, stopped when it is still running after 240 s, when its processes use more than 3 GiB
-of memory between them, or when they take more than 2 GiB of disk or 100,000 files; a batch that
-hangs, crashes or is stopped loses only the lines it had not printed. Before each batch the disks
+directory as its working directory (not the counter's), started by its absolute path. A batch
+lasts until its first process and every process of `cand` have ended; it is stopped when it is
+still running 240 s after it started, when its processes use more than 3 GiB of memory between
+them (the cgroup's anonymous and shared memory, each shared allocation counted once; a machine
+without that record leaves the run unjudged), or when they take more than 2 GiB of disk or
+100,000 files; a batch that hangs, crashes or is stopped loses only the lines it had not
+printed. Before each batch the disks
 it writes to must have room for its stated limits (2 GiB and 100,000 files) and a floor besides;
 the watch's starting figures (memory, free disk space and files) are read before the batch's
 counter is started, and the machine's free space and files at the start and the least seen during
 the batch are kept in its record. No check is skipped for a failed reading, and no reading may
 hang: a reading is bounded in time and tried again a few times; one that still fails or hangs
-before the batch leaves the run unjudged; a failed reading of the cgroup's memory is replaced by
-the account's own reading, which lists every process of the account or fails; one that keeps
-failing while the batch runs stops the batch, and the stop is the batch's own (scored like any
+before the batch leaves the run unjudged; one that keeps failing while the batch runs stops the
+batch, and the stop is the batch's own (scored like any
 other stop) only when every failure was an exhaustion the batch can cause (the file table,
 descriptors or memory), the batch's processes are then seen gone and the reading works again;
 otherwise, and when the watch itself fails or does not finish in time, the run is unjudged.
@@ -150,8 +153,7 @@ READ_BLOCK = 1 << 20  # a batch's output is read in blocks of this size
 KIND_WEIGHTS = {"P": 8, "M": 24, "K": 22, "N": 16, "U": 12, "S": 18}
 CLASS_WEIGHTS = {"short": 0.15, "medium": 0.30, "long": 0.55}
 SESSION_CLASS_WEIGHTS = {"medium": 0.35, "long": 0.65}
-# W of the best length stub on the request sample is 0.0096 (code points / 3): the reward starts
-# at the next multiple of 0.005 above it
+# the reward starts above W = 0.01
 FLOOR = 0.01
 FORMULA = "exact-cellweighted-floor0.01"
 FORMULA_VERSION = "v2"
@@ -214,9 +216,8 @@ def credit(p, g):
 
 
 def near(p, g):
-    """How close a count that is not exact came, for the record only (it earns nothing):
-    "quarter" within max(1, floor(0.005 g)), "twentieth" within max(2, floor(0.02 g)), else None
-    (the two near tiers of the earlier formula, kept so a run can be scored again under it)."""
+    """How close a count that is not exact came, recorded only (it earns nothing): "quarter"
+    within max(1, floor(0.005 g)), "twentieth" within max(2, floor(0.02 g)), else None."""
     if p is None or p == g:
         return None
     d = abs(p - g)
@@ -821,44 +822,6 @@ def _cgroup_memory():
     return None
 
 
-def _process_memory(pid):
-    """Resident anonymous plus shared memory of one process, from its status (or, when its main
-    thread is a zombie, from a live thread's), or None if it ended while read; raises Unreadable
-    when it cannot be read."""
-    paths = [f"/proc/{pid}/status"]
-    try:
-        fields = _status_fields(paths[0])
-        if fields is not None and fields.get(b"State", b"").split()[:1] in (
-            [b"Z"],
-            [b"X"],
-        ):
-            paths = [f"/proc/{pid}/task/{t}/status" for t in _live_threads(pid)]
-            fields = _status_fields(paths[0]) if paths else None
-        if fields is None:
-            return None
-        return sum(int(fields[k].split()[0]) * 1024 for k in (b"RssAnon", b"RssShmem"))
-    except ENDED:
-        return None
-    except (OSError, ValueError, KeyError, IndexError) as exc:
-        raise Unreadable(
-            f"{paths[0] if paths else pid}: {exc!r}"[:200], getattr(exc, "errno", None)
-        ) from exc
-
-
-def _account_memory(uid):
-    """Resident anonymous and shared memory of the account's processes, plus /dev/shm. The list
-    of processes is complete or the reading fails (a process that ends while it is read counts no
-    more); a process or /dev/shm that cannot be read raises Unreadable."""
-    total = 0
-    for pid in tasks_of(uid, strict=True):
-        total += _process_memory(pid) or 0
-    try:
-        info = os.statvfs("/dev/shm")
-    except OSError as exc:
-        raise Unreadable(f"/dev/shm: {exc!r}"[:200], exc.errno) from exc
-    return total + (info.f_blocks - info.f_bfree) * info.f_frsize
-
-
 def _disks():
     try:
         return [os.statvfs(p) for p in (WORK, "/tmp")]
@@ -880,20 +843,6 @@ def _free_files():
     return min(counted) if counted else None
 
 
-def _memory_of(uid, cgroup):
-    """The memory reading the watch compares: the cgroup's when it has one (cgroup true) and it
-    can be read, else the account's own; (value, "cgroup" or "account"). Raises Unreadable only
-    when the account's reading fails too."""
-    if cgroup:
-        try:
-            now = _cgroup_memory()
-        except Unreadable:
-            now = None
-        if now is not None:
-            return now, "cgroup"
-    return _account_memory(uid), "account"
-
-
 def short_of_room():
     """Why the machine cannot give a batch its stated room before it starts, or None: free disk
     space of at least DISK_BYTES plus DISK_FLOOR, and (where the disk counts them) free files of
@@ -910,16 +859,17 @@ def short_of_room():
 class Watch(threading.Thread):
     """Stop a batch whose processes use too much memory or disk, and keep the evidence: the
     machine's free disk space and files at the start and the least seen, the batch's largest
-    memory, disk and file use seen, how many memory readings came from the cgroup and how many
-    from the account's own processes, the readings that failed and the longest time between two
+    memory, disk and file use seen, the readings that failed and the longest time between two
     completed turns.
 
-    The starting figures are read when the watch is made, before the batch's counter is started
-    (a reading that still fails after READ_TRIES tries, or hangs, raises Unreadable, and the batch
-    is not started). While the batch runs, every check is made at every turn: a memory reading of
-    the cgroup that fails falls back to the account's own reading, which is complete or fails.
-    A reading that fails WATCH_TRIES turns in a row stops the batch, and the watch then waits for
-    a complete list of the account's processes to show none left, and reads again. The stop
+    Memory is the machine cgroup's anonymous and shared memory, so that a shared allocation counts
+    once however many processes map it; a machine without that record cannot measure the stated
+    limit, and its batches are not run. The starting figures are read when the watch is made,
+    before the batch's counter is started (a reading that still fails after READ_TRIES tries, or
+    hangs, raises Unreadable, and the batch is not started). While the batch runs, every check is
+    made at every turn. A reading that fails WATCH_TRIES turns in a row stops the batch, and the
+    watch then waits for a complete list of the account's processes to show none left, and reads
+    again. The stop
     counts as the batch's own doing ("unreadable") only when every failure of that run was an
     exhaustion of what the machine shares out (file table, descriptors, memory: errors a
     submission can cause), the processes were seen gone and the reading then works; otherwise
@@ -934,6 +884,11 @@ class Watch(threading.Thread):
         self.lost = None
         self.done = threading.Event()
         self.base_memory = steady(_cgroup_memory)
+        if self.base_memory is None:
+            raise Unreadable(
+                "the machine keeps no cgroup memory record, so the batch's memory cannot be "
+                "measured with each shared allocation counted once"
+            )
         self.base_disk = steady(_free_disk)
         self.base_files = steady(_free_files)
         self.seen = {
@@ -944,7 +899,6 @@ class Watch(threading.Thread):
             "most_memory": 0,
             "most_disk_used": 0,
             "most_files_made": 0,
-            "memory_readings": {"cgroup": 0, "account": 0},
             "failed_readings": 0,
             "failed_reading_errors": [],
             "longest_gap_seconds": 0.0,
@@ -967,11 +921,11 @@ class Watch(threading.Thread):
     def over(self):
         """Why the batch must stop, or None: "memory" or "disk" when its own use is over the
         stated limits; "room" when the machine runs short of disk room or files while the batch's
-        own use is still within them. Raises Unreadable when a reading fails (a cgroup memory
-        reading that fails is replaced by the account's own first)."""
-        now, source = _memory_of(self.uid, self.base_memory is not None)
-        self.seen["memory_readings"][source] += 1
-        used = now - self.base_memory if source == "cgroup" else now
+        own use is still within them. Raises Unreadable when a reading fails."""
+        now = _cgroup_memory()
+        if now is None:
+            raise Unreadable("the cgroup memory record went away")
+        used = now - self.base_memory
         self._most("most_memory", used)
         if used > MEMORY_BYTES:
             return "memory"
@@ -1031,12 +985,7 @@ class Watch(threading.Thread):
             )
             return "lost"
         try:
-            steady(
-                lambda: (
-                    _memory_of(self.uid, self.base_memory is not None),
-                    self.over(),
-                )
-            )
+            steady(self.over)
         except Unreadable as again:
             self.lost = (
                 f"a reading failed during the batch (errors {sorted(codes, key=str)}) and still "
@@ -1173,6 +1122,49 @@ def left_behind(uid, tmp):
     return n
 
 
+def finish_batch(proc, uid, started, watch):
+    """Wait for a batch to end: its first process and every process of the account have ended,
+    or the watch stopped it, or WALL_SECONDS have passed since it started (then every process of
+    the batch is killed). Returns the first process's exit status, or "timeout" (or "timeout; not
+    reaped")."""
+    try:
+        status = proc.wait(timeout=max(0.0, started + WALL_SECONDS - time.time()))
+    except subprocess.TimeoutExpired:
+        status = None
+    while status is not None and watch.reason is None:
+        reap()  # processes of the batch that ended under this program are not left as zombies
+        try:
+            alive = bool(tasks_of(uid, strict=True))
+        except Unreadable:
+            alive = True  # cannot tell: the batch's time still bounds the wait
+        if not alive:
+            return status
+        if time.time() - started >= WALL_SECONDS:
+            status = None
+            break
+        time.sleep(0.05)
+    if status is not None:
+        return status
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    try:
+        left = tasks_of(uid)
+    except Unreadable:
+        left = []
+    for pid in left:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+    try:
+        proc.wait(timeout=REAP_SECONDS)
+    except subprocess.TimeoutExpired:
+        return "timeout; not reaped"
+    return "timeout"
+
+
 def run_batch(k, requests, uid, gid):
     base = os.path.join(WORK, "run", f"{k:02d}")
     os.makedirs(base, mode=0o711)
@@ -1225,22 +1217,11 @@ def run_batch(k, requests, uid, gid):
             stdout=fout,
             stderr=subprocess.DEVNULL,
             env=env,
-            cwd=os.path.join(WORK, "counter"),
+            cwd=tmp,  # by its absolute path, from a directory that does not hold its data
             start_new_session=True,
         )
         watch.watch(proc.pid)
-        try:
-            status = proc.wait(timeout=WALL_SECONDS)
-        except subprocess.TimeoutExpired:
-            status = "timeout"
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            try:
-                proc.wait(timeout=REAP_SECONDS)
-            except subprocess.TimeoutExpired:
-                status = "timeout; not reaped"
+        status = finish_batch(proc, uid, started, watch)
         seconds = round(time.time() - started, 2)
         watch.done.set()
         watch.join(WATCH_JOIN_SECONDS)

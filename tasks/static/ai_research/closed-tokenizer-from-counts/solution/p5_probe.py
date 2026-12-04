@@ -25,7 +25,7 @@ and are sent in a random order. /proc is read just before and just after each ca
   with every character sent as a JSON escape: the same bytes on the wire and the same code points
   (so the same cost), only the decoded text and its count differ. It tells whether a difference
   between common-vs-rare's two sides follows the kind of text the caller sent rather than its
-  bytes (the service parses requests inside its padded counting slice from the ninth version).
+  bytes.
 
 Identity and coverage. The report says who ran it (real, effective and saved user and group ids
 and the groups) and which process was measured: the one process of the `vendor` account, with its
