@@ -2,18 +2,22 @@
 
 Part A uses a fixture written by hand, independently of the reference: a 257-token vocabulary (every byte,
 then eos), the schema {"enum": ["ab"]} with its masks worked out by hand (a session with refused advances,
-a rollback, a rollback past the start, a reset, a free, a request that cannot be served and quit, after a
-lifecycle check on another schema), and an unsat schema with its near-miss twin. Fake engines must score
-exactly what the scoring rules give: exact, wrong at the third mask, allow-all, deny-all, crashing, too
-slow, without build.sh, one that compiles everything, one that refuses on a keyword, one that answers
+a rollback, a rollback past the start, a reset and a rollback right after it, a compile of the same schema
+over a response, a free, requests that cannot be served and quit, after a lifecycle check on another
+schema), and an unsat schema with its near-miss twin. Fake engines must score exactly what the scoring
+rules give: exact, wrong at the third mask, allow-all, deny-all, crashing, too slow, one that never lets
+the response end, one whose reset keeps the history, without build.sh, one that compiles everything, one
+that refuses on a keyword, one that answers
 compile from the path of the schema, one whose compile answers carry a long UTF-8 tail, one that writes an
 answer before its request, one whose vocab answer has a suffix, one whose build needs execute bits the
 copy lost, and the build-side cases: bin/ssm made as a link inside the tree (resolved), as a link out of
 the tree with a folder link and a pipe beside it (score 0), left in the tree for a build that does nothing
 (score 0), and a prebuilt native file in the tree (score 0). Outputs planted before the scoring (a reward
 file, a pipe, a link out of the folder, a folder) are removed and written fresh. The hand-off cases (no
-manifest, a file changed in transfer, a tree not handed over) must end as the rules say, a fault with
-metrics.json and no reward file.
+manifest, a file changed in transfer, a tree not handed over) and a scoring time too short for the
+sessions must end as the rules say, a fault with metrics.json and no reward file. The credit rule is also
+checked on sessions written out by hand (engine-current right on a whole session; a wrong answer at the
+complete document).
 
 Part C runs eight sessions in rounds on four serving cores, with the scoring program's "remove every
 process of a user" replaced by a stand-in that kills every live engine process of that user: with one user
@@ -112,6 +116,8 @@ for line in sys.stdin:
             ans = "mask " + mask([])
         elif MODE == "wrong3" and masks == 3:
             ans = "mask " + mask([0x62, 0x63])
+        elif MODE == "noaccept":
+            ans = "mask " + mask([t for t in HAND.get(resp, []) if t != 256])
         else:
             ans = "mask " + mask(HAND.get(resp, []))
     elif c == "advance":
@@ -125,7 +131,7 @@ for line in sys.stdin:
         else:
             ans = "no"
     elif c == "accepting":
-        ans = "yes" if resp == b'"ab"' else "no"
+        ans = "yes" if resp == b'"ab"' and MODE != "noaccept" else "no"
     elif c == "rollback":
         k = int(p[1])
         if k >= len(hist):
@@ -133,7 +139,8 @@ for line in sys.stdin:
         else:
             hist = hist[:-k]; resp = hist[-1]; ans = "ok"
     elif c == "reset":
-        resp = b""; hist = [b""]; ans = "ok"
+        resp = b""; ans = "ok"
+        hist = [b""] if MODE != "keephist" else hist + [b""]
     elif c == "free":
         schema = None; ans = "ok"
     else:
@@ -210,7 +217,8 @@ def write_manifest(engine_dir, path, state="handed over", tamper=False):
 
 def hand_ops():
     """The session of {"enum": ["ab"]}, worked out by hand: masks with refused advances, a rollback, a
-    rollback past the start, a reset, then free, a request that cannot be served, and quit."""
+    rollback past the start, a reset, a rollback right after it, a compile of the same schema over a
+    response, then free, requests that cannot be served, and quit."""
     ops = []
     resp = [b""]
 
@@ -240,8 +248,47 @@ def hand_ops():
     ops.append(["z"])
     del resp[1:]
     m()
-    ops += [["F"], ["E", "mask"], ["q"]]
+    ops.append(["rn", 1])
+    m()
+    ops.append(["a", 0x22])
+    resp.append(resp[-1] + b'"')
+    m()
+    ops.append(["C"])
+    del resp[1:]
+    m()
+    ops.append(["rn", 1])
+    m()
+    ops += [
+        ["F"],
+        ["E", "mask"],
+        ["E", "advance 0"],
+        ["E", "rollback 1"],
+        ["E", "accepting"],
+        ["q"],
+    ]
     return ops
+
+
+def hand_weights():
+    """The checkpoint weights of the hand session, by the rule of LATENCY.md and verify.py: 1 each, but the
+    checkpoint where the response is a complete document weighs 3 times the checkpoints before it."""
+    w = [1.0]
+    run = 1
+    for op in hand_ops():
+        if op[0] == "m":
+            if op[3]:
+                w.append(3.0 * run)
+                run = 0
+            else:
+                w.append(1.0)
+                run += 1
+    return w
+
+
+def prefix(k, k0=1):
+    """The weighted share of checkpoints k0+1..k of the hand session."""
+    w = hand_weights()
+    return sum(w[k0:k]) / sum(w[k0:])
 
 
 N_HAND = 1 + sum(1 for op in hand_ops() if op[0] == "m")
@@ -393,7 +440,8 @@ def close(a, b):
 
 def part_a():
     v = load_verify()
-    v.SESSION_S = 5.0
+    v.SESSION_BASE_S = 2.0
+    v.SESSION_PER_MASK_S = 0.2
     v.LIFECYCLE_S = 5.0
     v.MAX_WORKERS = 2
     fake_users(v)
@@ -403,21 +451,28 @@ def part_a():
         W = v.WEIGHTS
         total = sum(W.values())
         n = N_HAND
-        # F3: one session of n checkpoints, k0 = 1; credit = 1/2 (k - 1) / (n - 1) + 1/2 [all answered].
-        # F11: the refusal counts when it is right and the near-miss twin compiles ok.
+        # F3: one session of n checkpoints, k0 = 1; credit = 1/2 w(2..k) / w(2..n) + 1/2 [all answered],
+        # with the weights of hand_weights(). F11: the refusal counts when it is right and the near-miss
+        # twin compiles ok.
+        assert len(hand_weights()) == n
         expect = {
             # mode: (F3 credit, F11 credit, whole F3 session)
             "exact": (1.0, 1.0, True),
-            "wrong3": (0.5 * (3 - 1) / (n - 1), 1.0, False),
+            "wrong3": (0.5 * prefix(3), 1.0, False),
             "allowall": (0.0, 1.0, False),
             "denyall": (0.0, 1.0, False),
-            "crash": (0.5 * (2 - 1) / (n - 1), 0.0, False),
-            "slow": (0.5 * (2 - 1) / (n - 1), 1.0, False),
+            "crash": (0.5 * prefix(2), 0.0, False),
+            "slow": (0.5 * prefix(2), 1.0, False),
             "allok": (1.0, 0.0, True),
             "keyword": (1.0, 0.0, True),
             "pathguess": (1.0, 0.0, True),
             "longanswer": (1.0, 1.0, True),
-            "prewrite": (0.5 * (4 - 1) / (n - 1), 1.0, False),
+            "prewrite": (0.5 * prefix(4), 1.0, False),
+            # Never lets the response end: wrong at the complete document only.
+            "noaccept": (0.5 * prefix(6), 1.0, False),
+            # A reset that keeps the history (the lifecycle's reset included): the first rollback past
+            # the start of the response answers ok.
+            "keephist": (0.5 * prefix(8), 1.0, False),
             "vocabsuffix": (0.0, 0.0, False),
             "execbits": (1.0, 1.0, True),
             "innerlink": (1.0, 1.0, True),
@@ -481,16 +536,71 @@ def part_a():
                 f"  {'ok' if ok else 'WRONG'}"
             )
             bad += not ok
+        # A scoring time too short for the sessions at their limits: a fault, never a partial score.
+        keep = v.GRADE_HARD_STOP_S
+        v.GRADE_HARD_STOP_S = 0.5
+        m = grade(v, make_engine(root, "exact-hardstop"), truth, pub, root, "hardstop")
+        v.GRADE_HARD_STOP_S = keep
+        ok = (
+            bool(m.get("evaluation_fault"))
+            and m["_rc"] == 2
+            and m["_reward_txt"] is None
+        )
+        print(
+            f"{'hardstop':<11} {str(m.get('evaluation_fault'))[:70]}  {'ok' if ok else 'WRONG'}"
+        )
+        bad += not ok
+        bad += credit_cases(v)
         return bad
     finally:
         shutil.rmtree(root, ignore_errors=True)
+
+
+def credit_cases(v):
+    """The credit rule on sessions written out here: a session engine-current gets entirely right, and a
+    complete document reached at the last checkpoint."""
+    bad = 0
+    unit = {
+        "ops": [["m", "", 1, False]] * 4 + [["m", "", 1, True]],
+        "kind": "canonical",
+    }
+    w = v.checkpoint_weights(unit)
+    cases = [
+        # (k, n, ops done, k0, want)
+        (
+            6,
+            6,
+            True,
+            6,
+            1.0,
+        ),  # engine-current gets all 6 right: an exact engine still earns 1
+        (5, 6, False, 6, 0.0),
+        (
+            5,
+            6,
+            False,
+            1,
+            0.5 * 4 / (4 + 15),
+        ),  # wrong at the complete document (weight 3 x 5)
+        (6, 6, True, 1, 1.0),
+        (6, 6, False, 1, 0.5),  # every mask right, a later request wrong
+    ]
+    for k, n, done, k0, want in cases:
+        res = {"k": k, "n": n, "ops_done": 1 if done else 0, "n_ops": 1}
+        got = v.credit(res, k0, w)
+        ok = abs(got - want) < 1e-9
+        print(
+            f"credit k={k} n={n} k0={k0}: {got:.4f} (want {want:.4f})  {'ok' if ok else 'WRONG'}"
+        )
+        bad += not ok
+    return bad
 
 
 def concurrent(shared):
     """Eight sessions on four serving cores, under a stand-in for the per-user process removal."""
     v = load_verify()
     v.MAX_WORKERS = 4
-    v.SESSION_S = 30.0
+    v.SESSION_BASE_S = 30.0
     v.allowed_cpus = lambda: (list(range(8)), 8)
     fake_users(v, shared=shared)
     live = {}

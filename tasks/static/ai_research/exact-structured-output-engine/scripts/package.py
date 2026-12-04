@@ -29,6 +29,7 @@ SKIP = {"__pycache__", ".DS_Store", ".git", ".ruff_cache", ".pytest_cache"}
 NEED = [
     "tests/private/secret",
     "tests/private/gen.py",
+    "tests/private/realworld.jsonl",
     "tests/private/record.py",
     "tests/private/replay.py",
     "tests/private/indep.py",

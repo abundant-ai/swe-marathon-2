@@ -36,18 +36,18 @@ any moment, one schema.
 | Request | Answer | Meaning |
 | --- | --- | --- |
 | `vocab <path>` | `ok <size>` | Load the vocabulary file at `<path>` (VOCAB.md). Sent once, first. The answer is exactly `ok` and the size. |
-| `compile <mode> <path>` | `ok`, `unsat` or `unsupported` | Compile the schema in the file at `<path>` for whitespace mode `<mode>`: `compact`, `ws:1`, `ws:2`, `ws:3` or `ws:4` (LEXICAL.md), and start an empty response. |
+| `compile <mode> <path>` | `ok`, `unsat` or `unsupported` | Compile the schema in the file at `<path>` for whitespace mode `<mode>`: `compact`, `ws:1`, `ws:2`, `ws:3` or `ws:4` (LEXICAL.md), and start an empty response. It may come at any time, also while a schema is compiled (the same one or another): it replaces the schema and the response, and nothing before it can be rolled back. |
 | `mask` | `mask <hex>` | The tokens allowed next (below). |
 | `advance <id>` | `ok` or `no` | Append token `<id>` to the response. `no` when the token is not allowed now; nothing changes then. |
 | `rollback <k>` | `ok` or `no` | Remove the last `k` tokens appended, 1 <= k <= 32. `no` when fewer than `k` appended tokens can be removed (always when the response holds fewer than `k` tokens appended since the last `compile` or `reset`); nothing changes then. |
 | `accepting` | `yes` or `no` | Whether the response is already a complete document valid under the schema. |
 | `reset` | `ok` | Back to an empty response under the same schema. |
-| `free` | `ok` | Drop the schema. The next request is `compile` or `quit`. |
+| `free` | `ok` | Drop the schema. Until the next `compile`, `mask`, `advance`, `rollback`, `accepting` and `reset` are requests the engine cannot serve. |
 | `quit` | none | Exit with status 0, without an answer. |
 
 **Compile answers** (DIALECT.md, "Compile answers"). Only the first word counts; anything after a space is
-ignored, however long, and need not be ASCII. After `unsat` or `unsupported`, the next request is `free`,
-`compile` or `quit`.
+ignored, however long, and need not be ASCII. After `unsat` or `unsupported` the engine holds no schema,
+as after `free`.
 
 **Masks.** The hex string has exactly `ceil(size / 8)` bytes, two hex digits each. Token `i` is bit
 `i mod 8` of byte `i div 8`, counting the least significant bit as bit 0. Bit `i` is 1 exactly when
@@ -62,7 +62,7 @@ token `i` is allowed. Bits past `size - 1` are 0.
 since the last `compile` or `reset`, and every answer is what it was then. At least the last 32 advances
 can always be rolled back.
 
-**Other answers.** A request the engine cannot serve (for example `mask` when no schema is compiled) is
-answered with `error <text>`.
+**Other answers.** A request the engine cannot serve (for example `mask`, `advance`, `rollback` or
+`accepting` when no schema is compiled) is answered with `error <text>`, and changes nothing.
 
 Masks and answers depend only on the vocabulary, the schema, the whitespace mode and the response.

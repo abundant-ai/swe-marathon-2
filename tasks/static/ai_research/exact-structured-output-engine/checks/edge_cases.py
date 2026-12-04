@@ -75,11 +75,15 @@ EX = [
         [(b"9", False, "at most 8 fraction digits"), (None, True, "a complete number")],
     ),
     (
-        "No exponent, no leading zero",
+        "An exponent of one digit",
         '{"type": "number"}',
         "compact",
         b"1",
-        [(b"e", False, "numbers have no exponent"), (b"E2", False, "in either case")],
+        [
+            (b"e", True, "an exponent may follow"),
+            (b"E+2", True, "in either case, with or without a sign"),
+            (b"e12", False, "the exponent has exactly one digit"),
+        ],
     ),
     (
         "Leading zeros",
@@ -115,8 +119,8 @@ EX = [
         b"1.",
         [
             (b"0", True, "1.0 is an integer"),
-            (b"5", False, "1.5 is not, and nothing written after it can change that"),
             (b"00", True, "1.00 is an integer too"),
+            (b"5", True, "1.5 is not one, but it can go on to 1.5e1, which is 15"),
         ],
     ),
     (
@@ -128,8 +132,8 @@ EX = [
             (None, True, "0.3 / 0.1 is exactly 3"),
             (
                 b"5",
-                False,
-                "0.35 is not a multiple of 0.1, and neither is any longer completion",
+                True,
+                "0.35 is not a multiple of 0.1, but 0.35e1 (3.5) is",
             ),
         ],
     ),

@@ -16,12 +16,17 @@ outside the output language.
 
 - `null`, `true`, `false` as in RFC 8259.
 - **Numbers**: an optional `-`, then an integer part of 1 to 12 digits with no leading zero (a single
-  `0` is allowed), then optionally a dot and 1 to 8 fraction digits. There is no exponent and no `+`.
-  - Pattern: `-?(0|[1-9][0-9]{0,11})(\.[0-9]{1,8})?`
-  - So `-0`, `0.0`, `1.50` and `999999999999.99999999` are numbers; `01`, `1.`, `.5`, `1e2`,
-    `1234567890123` and `0.123456789` are not.
-  - A number's value is its exact decimal value. `-0` and `0.00` are the value 0; `1.0` and `1` are the
-    same value.
+  `0` is allowed), then optionally a dot and 1 to 8 fraction digits, then optionally an exponent: `e` or
+  `E`, an optional `+` or `-`, and exactly one digit.
+  - Pattern: `-?(0|[1-9][0-9]{0,11})(\.[0-9]{1,8})?([eE][+-]?[0-9])?`
+  - So `-0`, `0.0`, `1.50`, `999999999999.99999999`, `1e2`, `2.5E-3`, `-0e+5` and `0.12345678e-9` are
+    numbers; `01`, `1.`, `.5`, `+1`, `1e`, `1e+`, `1e10`, `1.e2`, `1234567890123` and `0.123456789` are
+    not.
+  - A number's value is its exact decimal value: the part before the exponent times 10 to the power of
+    the exponent. `-0`, `0.00` and `0e5` are the value 0; `1.0`, `1`, `10e-1` and `0.1E1` are the same
+    value, and so are `1.5e1` and `15`. The limits above are on how a number is written, not on its value:
+    `1234567890123` and `0.123456789` are not numbers, but `123456789012.3e1` and `1.23456789e-1` are,
+    with those values.
 - **Strings**: `"` ... `"`. Between the quotes:
   - any Unicode scalar value written raw in UTF-8, except `"`, `\` and the control characters U+0000 to
     U+001F (U+007F and everything above are allowed raw);

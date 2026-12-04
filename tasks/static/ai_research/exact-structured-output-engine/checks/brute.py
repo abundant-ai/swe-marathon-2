@@ -25,7 +25,7 @@ from decimal import Decimal
 from fractions import Fraction
 
 # ----------------------------------------------------------------------------------- the language
-NUM_RE = re.compile(r"-?(0|[1-9][0-9]{0,11})(\.[0-9]{1,8})?\Z")
+NUM_RE = re.compile(r"-?(0|[1-9][0-9]{0,11})(\.[0-9]{1,8})?([eE][+-]?[0-9])?\Z")
 
 
 class Dup(Exception):
@@ -374,10 +374,31 @@ def _resolve(base, ref):
 
 
 # ----------------------------------------------------------------------------------- documents
+EXP_ORDER = (0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 7, -7, 8, -8, 9, -9)
+
+
+def write_number(v):
+    """The plainest spelling of the number v (a Fraction) in the output language: no exponent when the
+    digit caps allow, else the exponent nearest to 0; None when v has no spelling."""
+    for e in EXP_ORDER:
+        mu = abs(v) * 10**8 / Fraction(10) ** e
+        if mu.denominator != 1:
+            continue
+        ip, fp = divmod(mu.numerator, 10**8)
+        if ip >= 10**12:
+            continue
+        out = ("-" if v < 0 else "") + str(ip)
+        if fp:
+            out += "." + str(fp).zfill(8).rstrip("0")
+        return out + (f"e{e}" if e else "")
+    return None
+
+
 def dump(v, sep):
     if isinstance(v, Fraction):
-        if v.denominator == 1:
-            return str(v.numerator)
+        w = write_number(v)
+        if w is not None:
+            return w
         d = Decimal(v.numerator) / Decimal(v.denominator)
         return format(d.normalize(), "f")
     if isinstance(v, dict):
@@ -413,6 +434,26 @@ def universe(scalars, names, depth=2, width=2):
 
 # ----------------------------------------------------------------------------------- the harness
 RAW = [
+    b"1e2",
+    b"1E+1",
+    b"2.5e-1",
+    b"-0e5",
+    b"0.5e1",
+    b"15e-1",
+    b"1.25e2",
+    b"1e0",
+    b"10E-1",
+    b"1e10",
+    b"1e",
+    b"1e+",
+    b"1.e1",
+    b"1e-9",
+    b"999999999999.99999999e9",
+    b"0.00000001e-9",
+    b"[1e2,1.0e2]",
+    b'{"a":1e0}',
+    b"[1.5e1,15]",
+    b"-1.5E-0",
     b"-0",
     b"0.0",
     b"-0.0",

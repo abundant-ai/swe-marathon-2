@@ -47,12 +47,13 @@ Schema `{"type": "number"}`, mode `compact`, response so far: `0.12345678`
 - `9`: refused. At most 8 fraction digits.
 - eos: allowed. A complete number.
 
-## E07. No exponent, no leading zero
+## E07. An exponent of one digit
 
 Schema `{"type": "number"}`, mode `compact`, response so far: `1`
 
-- `e`: refused. Numbers have no exponent.
-- `E2`: refused. In either case.
+- `e`: allowed. An exponent may follow.
+- `E+2`: allowed. In either case, with or without a sign.
+- `e12`: refused. The exponent has exactly one digit.
 
 ## E08. Leading zeros
 
@@ -80,15 +81,15 @@ Schema `{"type": "number", "exclusiveMinimum": 0}`, mode `compact`, response so 
 Schema `{"type": "integer"}`, mode `compact`, response so far: `1.`
 
 - `0`: allowed. 1.0 is an integer.
-- `5`: refused. 1.5 is not, and nothing written after it can change that.
 - `00`: allowed. 1.00 is an integer too.
+- `5`: allowed. 1.5 is not one, but it can go on to 1.5e1, which is 15.
 
 ## E12. Exact decimal multiples
 
 Schema `{"type": "number", "multipleOf": 0.1}`, mode `compact`, response so far: `0.3`
 
 - eos: allowed. 0.3 / 0.1 is exactly 3.
-- `5`: refused. 0.35 is not a multiple of 0.1, and neither is any longer completion.
+- `5`: allowed. 0.35 is not a multiple of 0.1, but 0.35e1 (3.5) is.
 
 ## E13. Enums compare values
 

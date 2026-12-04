@@ -27,27 +27,33 @@
    checked gone, and no two sessions of one schema share a round. Every session runs in a fresh engine
    process pinned to its core, with 3 GB of address space, at most 256 processes and 256 MiB per file, in an
    empty folder with a random name that holds `schema.json`. Start, `vocab`, `compile` and every request of
-   the response share SESSION_S * c seconds; the checks between the first compile and the response (`free`,
-   on some sessions a `compile` of another schema with its first mask and `accepting` answer and a `free`,
-   then `compile` again and `reset`) have their own LIFECYCLE_S * c. The checkpoints are the compile answer,
-   then every mask with its `accepting` answer. Between them every `advance` answers `ok` (`no` for a token
-   the mask refuses), `rollback` answers `ok` (`no` past the start of the response), `reset` answers `ok`, a
-   request the engine cannot serve answers `error`, and `quit` ends the process with status 0 and no
-   answer. The first wrong answer ends the session. An engine process that cannot be started is retried; an
-   engine ended by a kill signal this program did not send, before any wrong answer, has its session run
-   once more.
+   the response share (SESSION_BASE_S + SESSION_PER_MASK_S per mask request) * c seconds; the checks
+   between the first compile and the response (`free`, on some sessions a `compile` of another schema with
+   its first mask and `accepting` answer and a `free`, then `compile` again and `reset`) have their own
+   LIFECYCLE_S * c. The checkpoints are the compile answer, then every mask with its `accepting` answer.
+   Between them every `advance` answers `ok` (`no` for a token the mask refuses), `rollback` answers `ok`
+   (`no` past the start of the response, a reset or a compile), `reset` and a `compile` of the same schema
+   answer `ok`, a request the engine cannot serve (after `free`) answers `error`, and `quit` ends the
+   process with status 0 and no answer. The first wrong answer ends the session. An engine process that
+   cannot be started is retried; an engine ended by a kill signal this program did not send, before any
+   wrong answer, has its session run once more. Every session is run: when the time left before
+   GRADE_HARD_STOP_S cannot hold the next round at its limits, the scoring ends as a fault, never with a
+   score for part of the sessions.
 4. Credit. For a schema with documents, the compile answer alone earns nothing: with k the checkpoints right
-   in a row, n the session's checkpoints and k0 = max(1, the checkpoints engine-current gets right),
-   credit = 1/2 (k - k0) / (n - k0) + 1/2 [every request of the session answered right]. A schema that must
-   be refused (unsat, unsupported) has a near-miss twin from the same construct that compiles `ok`; each is
-   compiled in a session of its own, and the refusal earns 1 when both answers are right.
-5. E = sum of family weight * mean session credit, over 100. For every session on an in-house vocabulary
-   answered entirely right, s = 1/2 min(1, COMPILE_MS * c / its compile time) + 1/2 min(1, MASK_MS * c /
-   the median of its mask times); T = the family-weighted mean of s over the families that have such
-   sessions (0 when none has). Reward = E * (0.4 + 0.6 T).
+   in a row, n the session's checkpoints, k0 = max(1, the checkpoints engine-current gets right) and w the
+   checkpoint weights (1, but ACCEPT_WEIGHT times the run before it for a checkpoint where the response is
+   already a complete document), credit = 1/2 w(k0+1..k) / w(k0+1..n) + 1/2 [every request of the session
+   answered right]. A schema that must be refused (unsat, unsupported) has a near-miss twin from the same
+   construct that compiles `ok`; each is compiled in a session of its own, and the refusal earns 1 when both
+   answers are right.
+5. E = the family-weighted mean of the mean session credit of each family. For every session on an
+   in-house vocabulary answered entirely right, s = 1/2 min(1, COMPILE_MS * c / its compile time) +
+   1/2 min(1, MASK_MS * c / the median of its mask times); T = the family-weighted mean of s over the
+   families that have such sessions (0 when none has). Reward = E * (0.4 + 0.6 T).
 
 An evaluation fault (no hand-off manifest, an artifact lost or changed in transfer, a missing recorded
-file, a process of the submission that cannot be ended, a fault of this program) ends this program with
+file, a process of the submission that cannot be ended, sessions the scoring time cannot hold, an engine
+process that cannot be started, a fault of this program) ends this program with
 an error, writes metrics.json with the reason and no reward; anything the submission does wrong scores.
 """
 
@@ -94,17 +100,29 @@ WEIGHTS = {
     "F9": 12,
     "F10": 8,
     "F11": 11,
+    "F12": 10,
 }
 BUILD_S = 900
-SESSION_S = 40.0
+# A session's ceiling: SESSION_BASE_S (start and `vocab` 5 s, `compile` 2 s, 1 s for the light requests)
+# plus SESSION_PER_MASK_S for every mask request of its response (a mask and its `accepting` answer), times c.
+SESSION_BASE_S = 8.0
+SESSION_PER_MASK_S = 0.33
 LIFECYCLE_S = 10.0
 QUIT_S = 2.0
 COMPILE_MS = 2000.0
 MASK_MS = 300.0
-# The sessions share one total: every round (one session per serving core) is allowed ROUND_S * c, and the
-# whole scoring at most GRADE_BUDGET_MAX_S from this program's start.
-ROUND_S = 25.0
-GRADE_BUDGET_MAX_S = 14400.0
+# Every session is run: a delivery is never scored on part of its sessions. The rounds are planned from the
+# limits above (the most a round may take is its longest session's limits, plus the time to end and check
+# its processes), and the whole scoring must end within GRADE_HARD_STOP_S of this program's start, which
+# task.toml's verifier timeout exceeds by a margin. When the next round could not end in time (only an
+# engine near every limit on a slow machine gets there), the scoring stops as a fault, with no reward.
+JOB_OVERHEAD_S = 2.0
+ROUND_OVERHEAD_S = 1.0
+GRADE_HARD_STOP_S = 16800.0
+# A checkpoint at which the response is already a complete document (accepting `yes`, eos allowed) weighs
+# ACCEPT_WEIGHT times the checkpoints since the previous such one, so ending a document counts for more than
+# any single step on the way.
+ACCEPT_WEIGHT = 3.0
 ADDRESS_SPACE = 3 << 30
 NPROC = 256
 FSIZE = 256 << 20
@@ -113,7 +131,7 @@ LOG_HEAD = 256 << 10
 LOG_TAIL = 768 << 10
 KILL_WAIT_S = 10.0
 LAUNCH_TRIES = 3
-MAX_RERUNS = 64
+MAX_RERUNS = 16
 RERUN_SIGNALS = (signal.SIGKILL, signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 PRLIMIT = "/usr/bin/prlimit"
 TASKSET = "/usr/bin/taskset"
@@ -908,6 +926,23 @@ class Job:
             self.unit["kind"] if self.unit is not None else self.role,
         )
 
+    @property
+    def n_masks(self):
+        return sum(1 for op in self.unit["ops"] if op[0] == "m") if self.unit else 0
+
+    @property
+    def session_s(self):
+        """The session's ceiling at c = 1: start, `vocab`, `compile` and every request of the response."""
+        return SESSION_BASE_S + SESSION_PER_MASK_S * self.n_masks
+
+    @property
+    def worst_s(self):
+        """The most this session may take at c = 1 under the stated limits, ending included."""
+        t = self.session_s + JOB_OVERHEAD_S
+        if self.unit is not None:
+            t += LIFECYCLE_S + QUIT_S
+        return t
+
 
 def new_result(n, n_ops):
     return {
@@ -954,7 +989,7 @@ def run_session(job, exe, pw, cpu, vocab_path, nbytes, size, factor):
 
     try:
         t_phase = time.monotonic()
-        session_left = SESSION_S * factor
+        session_left = job.session_s * factor
         try:
             proc = Proc(exe, d, pw, cpu)
         except OSError as e:
@@ -1037,6 +1072,13 @@ def run_session(job, exe, pw, cpu, vocab_path, nbytes, size, factor):
                 why = proc.quit(QUIT_S * factor)
                 if why is not None:
                     return fail(why)
+            elif kind == "C":
+                # The same schema compiled again over a response in progress: a fresh, empty response.
+                word, _ = proc.word(f"compile {mode} {schema_path}")
+                if word is None:
+                    return fail("no answer to compile", wrong=False)
+                if word != "ok":
+                    return fail(f"compile again answered {word[:16]!r}, want ok")
             else:
                 req, want = request_of(op)
                 word, _ = proc.word(req)
@@ -1091,6 +1133,36 @@ def rerun_wanted(res):
     )
 
 
+def make_jobs(pairs):
+    """Every session to run, longest first (by its limits), the families interleaved within a length."""
+    jobs = []
+    for pair in pairs:
+        if pair["compile"] == "ok":
+            jobs.extend(Job(pair, u, "unit") for u in pair["units"])
+        else:
+            jobs.append(Job(pair, None, "refusal"))
+            jobs.append(Job(pair, None, "control"))
+    by_fam = {}
+    for j in jobs:
+        by_fam.setdefault(j.pair["family"], []).append(j)
+    order = []
+    while any(by_fam.values()):
+        for fam in sorted(by_fam):
+            if by_fam[fam]:
+                order.append(by_fam[fam].pop(0))
+    order.sort(key=lambda j: -j.worst_s)
+    return order
+
+
+def plan(pairs, workers):
+    """(jobs, rounds, each round's most time at c = 1, the whole plan's most time at c = 1)."""
+    order = make_jobs(pairs)
+    rounds = make_rounds(order, workers)
+    round_s = [max(j.worst_s for j in rnd) + ROUND_OVERHEAD_S for rnd in rounds]
+    longest = max(round_s) if round_s else 0.0
+    return order, rounds, round_s, sum(round_s) + MAX_RERUNS * longest
+
+
 def make_rounds(jobs, width):
     """Rounds of at most `width` jobs, in order, with no two jobs of one schema in a round."""
     pending = list(jobs)
@@ -1108,14 +1180,38 @@ def make_rounds(jobs, width):
     return rounds
 
 
-def credit(res, k0):
-    """A unit session's credit (step 4 of the module docstring)."""
+def checkpoint_weights(unit):
+    """The weight of each checkpoint of a unit session, in order: the compile answer, then every mask with
+    its accepting answer. A checkpoint at which the response is already a complete document weighs
+    ACCEPT_WEIGHT times the checkpoints since the previous such one (or since the start); the others 1."""
+    w = [1.0]
+    run = 1
+    for op in unit["ops"]:
+        if op[0] != "m":
+            continue
+        if op[3]:
+            w.append(ACCEPT_WEIGHT * max(1, run))
+            run = 0
+        else:
+            w.append(1.0)
+            run += 1
+    return w
+
+
+def credit(res, k0, weights):
+    """A unit session's credit (step 4 of the module docstring): the weighted share of the checkpoints
+    right in a row beyond engine-current's, then the half for a session answered right to the end. When
+    engine-current already gets every checkpoint right (the recording leaves such sessions out), the
+    prefix half is earned by getting them all right too."""
     k, n = res["k"], res["n"]
     k0 = max(1, k0)
-    if n <= k0:
-        return 0.0
-    prefix = max(0.0, min(1.0, (k - k0) / (n - k0)))
     whole = k >= n and res["ops_done"] == res["n_ops"]
+    if n <= k0:
+        prefix = 1.0 if k >= n else 0.0
+    else:
+        total = sum(weights[k0:n])
+        got = sum(weights[k0 : min(k, n)]) if k > k0 else 0.0
+        prefix = max(0.0, min(1.0, got / total)) if total > 0 else 0.0
     return 0.5 * prefix + 0.5 * (1.0 if whole else 0.0)
 
 
@@ -1263,27 +1359,13 @@ def grade(t_start, metrics, outputs):
     os.makedirs(os.path.join(WORK, "run"))
     os.chmod(os.path.join(WORK, "run"), 0o711)
 
-    jobs = []
-    for pair in pairs:
-        if pair["compile"] == "ok":
-            jobs.extend(Job(pair, u, "unit") for u in pair["units"])
-        else:
-            jobs.append(Job(pair, None, "refusal"))
-            jobs.append(Job(pair, None, "control"))
-    by_fam = {}
-    for j in jobs:
-        by_fam.setdefault(j.pair["family"], []).append(j)
-    order = []
-    while any(by_fam.values()):
-        for fam in sorted(by_fam):
-            if by_fam[fam]:
-                order.append(by_fam[fam].pop(0))
-    rounds = make_rounds(order, workers)
+    order, rounds, round_s, plan_s = plan(pairs, workers)
     elapsed = time.monotonic() - t_start
-    budget = min(GRADE_BUDGET_MAX_S, elapsed + len(rounds) * ROUND_S * factor + 300.0)
-    metrics["grading_budget_s"] = round(budget, 1)
+    hard_stop = t_start + GRADE_HARD_STOP_S
     metrics["rounds"] = len(rounds)
-    budget_end = t_start + budget
+    metrics["contract_time_s"] = round(plan_s * factor, 1)
+    metrics["hard_stop_s"] = GRADE_HARD_STOP_S
+    metrics["contract_fits"] = elapsed + plan_s * factor <= GRADE_HARD_STOP_S
     results = {}
     faults = []
     reruns = [0]
@@ -1318,20 +1400,14 @@ def grade(t_start, metrics, outputs):
             with lock:
                 faults.append(f"{job.label}: {e!r}")
 
-    not_reached = 0
-    for rnd in rounds:
-        if time.monotonic() > budget_end:
-            for job in rnd:
-                res = new_result(
-                    1
-                    + sum(1 for op in (job.unit or {}).get("ops", []) if op[0] == "m"),
-                    len((job.unit or {}).get("ops", [])),
-                )
-                res["note"] = "not reached"
-                res["wall_s"] = 0.0
-                results[id(job)] = res
-                not_reached += 1
-            continue
+    for i, rnd in enumerate(rounds):
+        if time.monotonic() + round_s[i] * factor > hard_stop:
+            left = sum(len(r) for r in rounds[i:])
+            raise EvaluationFault(
+                f"{left} session(s) could not be run in the scoring time"
+                f" ({GRADE_HARD_STOP_S:.0f} s at speed factor {factor:.2f}); a delivery is"
+                " never scored on part of its sessions"
+            )
         ts = [
             threading.Thread(target=run_one, args=(job, w)) for w, job in enumerate(rnd)
         ]
@@ -1352,7 +1428,7 @@ def grade(t_start, metrics, outputs):
         j.pair["id"]: results[id(j)]["k"] == 1 for j in order if j.role == "control"
     }
     notes, failed = {}, []
-    over = under = full = 0
+    over = under = full = at_end = 0
     all_masks, walls, rss = [], [], []
     speed = {f: [] for f in WEIGHTS}
     worst_mask = worst_compile = 0.0
@@ -1376,8 +1452,10 @@ def grade(t_start, metrics, outputs):
             c = 1.0 if res["k"] == 1 and control_ok.get(pair["id"]) else 0.0
             fam_credit[pair["family"]].append(c)
             continue
-        c = credit(res, job.unit.get("ship", 1))
+        c = credit(res, job.unit.get("ship", 1), checkpoint_weights(job.unit))
         fam_credit[pair["family"]].append(c)
+        complete = [False] + [op[3] for op in job.unit["ops"] if op[0] == "m"]
+        at_end += res["k"] < res["n"] and complete[res["k"]]
         all_masks.extend(res["masks"])
         whole = res["k"] == res["n"] and res["ops_done"] == res["n_ops"]
         full += whole
@@ -1403,7 +1481,6 @@ def grade(t_start, metrics, outputs):
             "family_credit": {f: round(v, 4) for f, v in p.items()},
             "family_speed": {f: round(v, 4) for f, v in t.items()},
             "sessions": len(order),
-            "sessions_not_reached": not_reached,
             "sessions_fully_exact": full,
             "refusals_with_right_twin": sum(control_ok.values()),
             "reruns": reruns[0],
@@ -1412,6 +1489,7 @@ def grade(t_start, metrics, outputs):
             "slow_sessions": slow,
             "first_wrong_over": over,
             "first_wrong_under": under,
+            "first_wrong_at_complete_document": at_end,
             "worst_mask_ratio": round(worst_mask, 4),
             "worst_compile_ratio": round(worst_compile, 4),
             "mask_seconds": {

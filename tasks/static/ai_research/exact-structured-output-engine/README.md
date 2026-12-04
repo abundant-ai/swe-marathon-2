@@ -26,10 +26,10 @@ private in-house vocabulary as well as public ones.
 | `environment/app/vocab/LICENSE`, `ATTRIBUTION.txt` (and their copy in `tests/vocab-license/`) | the Apache-2.0 text of the three tokenizer files, their sources and the conversion notes | `/app/vocab`, `/opt/ssm-vocab` |
 | `environment/handoff/handoff` | root hook at the end of the session: keeps regular files, records what it removes, writes the file manifest | `/usr/local/lib/ssm-handoff` |
 | `tests/Dockerfile`, `test.sh`, `verify.py` | the separate scoring image, the build, the session driver and the reward | verifier image |
-| `tests/private/` (not committed) | the secret, `gen.py` (schemas, their near-miss twins, the two in-house vocabularies), `record.py` (sessions, witness checks, gates), `replay.py` (a quarter of the sessions through the reference's `serve`), `ssm/` (the reference engine), `shipped/` (engine-current's copy), `indep.py` (a copy of `checks/brute.py`) | verifier image build only |
+| `tests/private/` (not committed) | the secret, `gen.py` (schemas, their near-miss twins, the two in-house vocabularies), `realworld.jsonl` (F12's pool of real-world base schemas), `record.py` (sessions, witness checks, gates), `replay.py` (a quarter of the sessions through the reference's `serve`), `ssm/` (the reference engine), `shipped/` (engine-current's copy), `indep.py` (a copy of `checks/brute.py`) | verifier image build only |
 | `solution/solve.sh`, `solution/engine/` (not committed) | the oracle: the reference engine as an engine tree (its build installs `launcher.py` as `bin/ssm`) | oracle run |
 | `checks/` | maintained checks (below) | not shipped |
-| `scripts/` | `stage.py`, `package.py`, `make_visible.py`, `customers.py` | not shipped |
+| `scripts/` | `stage.py`, `package.py`, `make_visible.py`, `customers.py`, `realworld_pool.py` (builds F12's pool), `canary_bundle.py` | not shipped |
 
 The private parts (the secret, the generator with its makers and parameters, the recorder and the reference
 engine) are kept out of this public repository and backed up outside it; `scripts/package.py` stages them
@@ -64,21 +64,29 @@ The closest shapes elsewhere are static checkers (they decide one program, not a
 token) and rebuild-against-a-binary tasks (here there is no runnable reference to query).
 
 **Difficulty.** The semantics fit in one sentence, but meeting it exactly needs, at every token: the
-lexical layer over arbitrary byte tokens (partial UTF-8, escapes, surrogate pairs, number caps, whitespace
-gaps); emptiness of boolean combinations (`not`, `oneOf`, `if`) of regular string languages, exact
-decimal arithmetic, and counting constraints over objects and arrays, with recursion. Recalled designs
+lexical layer over arbitrary byte tokens (partial UTF-8, escapes, surrogate pairs, number caps with a
+one-digit exponent, whitespace gaps); emptiness of boolean combinations (`not`, `oneOf`, `if`) of regular
+string languages, exact decimal arithmetic (a number can still reach a multiple or a window through its
+exponent, so a fraction written so far rarely settles it), and counting constraints over objects and
+arrays, with recursion. Recalled designs
 (token tries, derivative regexes, Earley parsing) carry the public engines' documented approximations,
 which the families reach; about half of each family's schemas combine two or three interacting constructs
 with larger constants (lengths of 16-64, 6-12 members, contains counts up to 8, multipleOf pairs with a
 large least common multiple), and some reach the stated size limits (enums of up to 2,000 values, unions of
-up to 64 branches, a 262,000-token vocabulary). The difficulty is in exactness; the latency limits keep an
-engine usable (100 masks of 300 ms fit a 40 s session) and do not rank fast engines, so speed matters only
-for an exact engine that is slower than them.
+up to 64 branches, a 262,000-token vocabulary). A twelfth family takes small real-world records (the
+smallest object schemas with four or more members of JSONSchemaBench's collection of GitHub, Kubernetes,
+Snowplow and API schemas, brought into the dialect) with two to four mutations drawn from the secret (odd
+member names, decimal windows, `not`, `oneOf`, `if`/`then`, dependencies, pattern members, `$id`
+resources), more members required, and documents written at full length, so its sessions run 100-160
+tokens. The difficulty is in exactness; the latency limits keep an engine usable (a session's ceiling is
+8 s plus 330 ms per mask) and do not rank fast engines, so speed matters only for an exact engine that is
+slower than them.
 
 **Initial feasibility.** The reference engine in `tests/private/ssm` is one exact solution, in about 3,500
 lines of Python: schemas become formulas over typed atoms; a value's completions are summarised by the
 truth vectors they can reach (strings through a product of Brzozowski derivatives over code-point classes,
-numbers as integer ranges in units of 10^-8, objects and arrays as capped summaries closed under adding
+numbers as strided integer sets in units of 10^-17 (mantissa digits times a power of ten), objects and
+arrays as capped summaries closed under adding
 members or elements, recursion by a least fixpoint over value depth); masks group plain tokens by their
 automaton-block sequence and walk the rest through a byte trie. Estimate (not measured): one to two weeks
 for a strong engineer to reach the exact full dialect.
@@ -92,17 +100,20 @@ source as an unprivileged user, offline, under 256 processes and 256 MiB per fil
 archives in the tree are refused, `bin/ssm` is removed before the build, a `bin/ssm` link the build makes
 to a regular file of the tree is resolved and every other link removed. Every recorded session runs in a
 fresh engine process, under 3 GB of address space, 256 processes and 256 MiB per file, in a folder with a
-random name, with a 40 s x c session ceiling (start, `vocab`, `compile` and the response) and a separate
-10 s x c for the lifecycle checks before the response. Sessions run on half the machine's usable cores (the
+random name, with a session ceiling of (8 s + 330 ms per mask request) x c (start, `vocab`, `compile` and
+the response) and a separate 10 s x c for the lifecycle checks before the response. Sessions run on half the machine's usable cores (the
 CPU quota of its cgroup counted), one per physical core where the topology says so, each core with its own
 unprivileged user, in rounds of one session per core: between rounds every session user's processes are
 ended and checked gone (repeated removal for up to 10 s, then an evaluation fault), and no two sessions of
 one schema share a round. `c` comes from the calibration loop run on all serving cores at once and is
-clamped to [1, 5]. Before the reward is written, every process of the build and session users is ended and
-checked gone; the reward is written last.
+clamped to [1, 5]. Every session is run: the rounds are planned longest first from the stated limits, and
+when the time left before the scorer's hard stop (16,800 s from its start; the verifier limit is 18,600 s)
+cannot hold the next round at its limits, the scoring ends as an evaluation fault with no reward, never
+with a score for part of the sessions. Before the reward is written, every process of the build and
+session users is ended and checked gone; the reward is written last.
 
 **Sessions.** `tests/private/record.py` draws them at image build from the secret:
-- 11 families, 20 schemas each (F11: 48). Each family has a list of core makers, drawn in a secret order;
+- 12 families, 20 schemas each (F11: 48). Each family has a list of core makers, drawn in a secret order;
   half the list are larger, interacting cores; every number, name, word, pattern and count in a core is
   drawn from the secret, patterns are built from random pieces, and records often carry a side core of
   another family. The family weights, fixed before any run:
@@ -120,6 +131,7 @@ checked gone; the reward is written last.
 | F9 | if/then/else, dependentRequired, dependentSchemas | 12 |
 | F10 | $ref, $defs, $id bases, JSON-pointer escapes, recursion | 8 |
 | F11 | compile answers: unsat and unsupported schemas (malformed text and repeated names included), and near-unsat schemas | 11 |
+| F12 | small real-world records with two to four secret mutations; documents at full length, sessions of 100-160 tokens | 10 |
 
 - Each schema gets two pairs: one on a public vocabulary (Qwen3, o200k or Tekken, chosen by the secret)
   and one on one of two in-house vocabularies (about 160,000 and 262,000 tokens, both synthesised from the
@@ -128,46 +140,60 @@ checked gone; the reward is written last.
 - Each pair has four sessions (canonical, boundary, uniform, rollback). Each starts with the mask of the
   empty response and ends with `quit`; before it the schema is freed, compiled again and the response
   reset, and the uniform session also compiles a small record of its own in between (its first mask and
-  `accepting` answer checked). The canonical session ends with a reset (the first mask again), `free`, and
-  a `mask` request that must answer `error`; the boundary session ends with a reset; the rollback session
-  rolls back 32 tokens when its response is that long (else 1 to its length) and then asks a rollback
-  longer than the response, which must answer `no`. Some steps first try to advance a token the mask
-  refuses (`no`), and the mask is asked again after it.
+  `accepting` answer checked). The canonical session ends with a reset (the first mask again), a
+  `rollback 1` that must answer `no`, the first token again with its mask, then `free` and `mask`,
+  `advance`, `rollback` and `accepting` requests that must each answer `error`; the boundary session ends
+  with a reset and a `rollback 1` (`no`); the uniform session ends by compiling its schema again over the
+  response (no `free` before it): the first mask must come back and `rollback 1` must answer `no`; the
+  rollback session rolls back 32 tokens when its response is that long (else 1 to its length) and then
+  asks a rollback longer than the response, which must answer `no`. Some steps first try to advance a
+  token the mask refuses (`no`), and the mask is asked again after it.
 - F11's unsat and unsupported schemas (20 and 12) are compile-only sessions, each with a near-miss twin
   from the same construct and draws that must compile `ok`, in a session of its own; its near-unsat schemas
-  (16) have ordinary sessions. A schema the shipped engine already refuses right is not used.
+  (16) have ordinary sessions. A schema the shipped engine already refuses right is not used, and a
+  session the shipped engine already answers entirely right is left out (there would be nothing to credit
+  beyond it).
 - The recording fails (and so does the image build) unless every family keeps its full number of schemas,
   F11 keeps its split, witness failures stay at most 10% of a family's candidates and completions too long
   to finish stay a small share; it writes the SHA-256 of what it wrote, checked again in the final stage.
   A quarter of every family's sessions on each kind of vocabulary are then replayed through the
   reference's own `serve` with the scoring program's session code (`tests/private/replay.py`); a session
-  that is not entirely right, takes over a third of its ceiling, or is over the speed limits fails the
-  image build.
+  that is not entirely right, takes over two thirds of its ceiling, or is over the speed limits fails the
+  image build. The same step fails the build when a recorded session is one engine-current gets entirely
+  right, or when every session at its stated limits, in the scorer's rounds of eight, would not fit the
+  scorer's time with 15% to spare.
 
 **Checkpoints and credit.** A session's checkpoints are the compile answer, then each mask (SHA-256 of the
 exact bitset) with its `accepting` answer; between them `advance` answers `ok` (`no` for refused tokens),
 `rollback` `ok` (`no` past the start), `reset` and `free` `ok`, the unservable request `error`, and `quit`
 ends the process with status 0 and no answer. The first wrong answer ends the session. With k the
 checkpoints right in a row, n the session's checkpoints and k0 = max(1, the checkpoints engine-current gets
-right when it replays the same session), a session earns 1/2 (k - k0) / (n - k0) + 1/2 [every request of
-the session answered right]: the compile answer of a satisfiable schema alone earns nothing, and half the
-credit needs the whole session right, to its `quit`. A refusal (unsat or unsupported) earns 1 when it is
+right when it replays the same session), a session earns 1/2 w(k0+1..k) / w(k0+1..n) + 1/2 [every
+request of the session answered right], where every checkpoint weighs 1 except one at which the response
+is already a complete document (`accepting` yes, eos allowed), which weighs 3 times the checkpoints since
+the previous such one: an engine that never lets a response end keeps about an eighth of such a session,
+not half. The compile answer of a satisfiable schema alone earns nothing, and half the credit needs the
+whole session right, to its `quit`. When k0 >= n (the recording leaves such sessions out), getting every
+checkpoint right still earns the prefix half. A refusal (unsat or unsupported) earns 1 when it is
 right and the engine also answers `ok` on its near-miss twin; an engine that refuses on keywords fails the
-twins. LATENCY.md states this rule in words (exact prefix, more for a whole exact response).
+twins. LATENCY.md states this rule in words (exact prefix, more for a whole exact response, more for the
+step that completes a document).
 
 **Reward.**
-- E = sum over families of weight x (mean session credit) / 100.
+- E = sum over families of weight x (mean session credit) / the sum of the weights (110).
 - For every session on an in-house vocabulary answered entirely right: s = 1/2 min(1, 2000 ms x c /
   compile time) + 1/2 min(1, 300 ms x c / the median of its mask times, counted only after each mask
   matched); T = the family-weighted mean of s over the families that have such sessions (0 when none has).
   T is a pure speed ratio over exact sessions, independent of how many there are.
 - **Reward = E x (0.4 + 0.6 T)**, to 6 decimals.
-- The rounds share a budget of min(4 h, the time so far + rounds x 25 s x c + 300 s) from the verifier's
-  start (LATENCY.md states it); a session not started within it scores 0 and is counted. The verifier's
-  limit (16,200 s) covers the 4 h plus the last round and the settling.
+- Every session is run. The plan's time at the stated limits (`contract_time_s` in `metrics.json`, the
+  sum over rounds of the longest session's ceiling, lifecycle allowance, quit and clean-up, plus room for
+  16 reruns) is about 10,500 s at c = 1 with eight serving cores (the verifier has 16 CPUs and 32 GB), so
+  an engine at every limit finishes within the hard stop up to c of about 1.5; past it the run ends as a
+  fault (no reward), never as zeros for sessions that did not run.
 - An engine process that cannot be started (a shortage of the machine, not the engine) is retried three
   times and then is an evaluation fault; an engine killed by a kill signal the scorer did not send, before
-  any wrong answer, has its session run once more (at most 64 times per run). Each session's wait status
+  any wrong answer, has its session run once more (at most 16 times per run). Each session's wait status
   and peak memory are kept, and their spread is in `metrics.json`.
 - An evaluation fault (no hand-off manifest, a file of the manifest missing or changed in transfer, a
   missing recorded file, a process of the submission that cannot be ended, a fault of the scoring program)
@@ -181,7 +207,7 @@ twins. LATENCY.md states this rule in words (exact prefix, more for a whole exac
 **Floors.** An empty `/app/engine` scores 0 (no `build.sh`); engine-current scores 0 (its credit is counted
 beyond its own replayed checkpoints, and its first mask always allows a leading space); an engine that
 answers compile requests right and masks nothing earns only F11's refusals (with their twins): about
-11 x 1/3 / 100 of E, reward about 0.015. The reference scores E = 1, and T = 1 while its compile and
+11 x 1/3 / 110 of E, reward about 0.013. The reference scores E = 1, and T = 1 while its compile and
 median mask times stay under the limits, which the image build checks on its replayed quarter. Not
 measured yet (it needs a full recording): the lazy-fix ladder of the mid-tier design (engine-current with
 its lexical tickets fixed; plus byte-level tokens; plus unsupported detection) and that ladder combined
@@ -204,9 +230,11 @@ per-session cgroup.
   members and elements, a dangling reference, a keyword value of the wrong kind, text that is not JSON, a
   repeated member name, also in a subschema nothing refers to).
 - Every stated restriction is exercised: both whitespace families, leading and trailing whitespace,
-  rollback from 1 to 32 and past the start, partial-UTF-8 tokens (in-house vocabularies), a vocabulary near
-  the 262,144-token limit, the digit caps, `reset`, `free`, a second schema in one process, an unservable
-  request, `quit`, the session ceiling, the memory limit.
+  rollback from 1 to 32, past the start and right after a reset or a compile, partial-UTF-8 tokens
+  (in-house vocabularies), a vocabulary near the 262,144-token limit, the digit caps and the one-digit
+  exponent, `reset`, `free`, a second schema in one process, a compile over a response in progress,
+  requests that cannot be served after `free` (`mask`, `advance`, `rollback`, `accepting`), `quit`, the
+  session ceiling, the memory limit.
 - `minItems`/`maxItems` of any size (DIALECT.md): the reference summarises array lengths by the gaps
   between the indices and bounds where an atom changes, so `{"type": "array", "maxItems": 1000000000}`
   compiles `ok` with `[]` as a witness; the other counts are stated to be at most 100,000.
@@ -230,6 +258,11 @@ it marking its own work, in both directions:
   the validator. At one mask of every in-house pair, the grouped mask is compared with stepping each of
   2,000 sampled tokens byte by byte. A schema with any failure is dropped; the counts per family are
   printed in the image build log and written to `audit.json`, which the final stage checks again.
+- `checks/number_exhaustive.py`: the number layer at small digit caps (2 integer digits, 1 fraction digit,
+  the real one-digit exponent: 134,200 numbers) on 25 number schemas, alone, in an array and in an object:
+  every byte after every prefix of every number is allowed by the reference exactly when the validator has
+  a valid document that starts so, and `accepting` and the compile answer agree with it (53 million byte
+  decisions).
 - `checks/edge_cases.py`: the 36 examples and 6 compile answers of EDGE-CASES.md, written from the rules,
   against the reference. `scripts/package.py` refuses a bundle in which a worked example (EDGE-CASES, the
   docs, the tickets) has the keyword shape of a subschema the generator makes, with two or more constructs.
@@ -237,13 +270,16 @@ it marking its own work, in both directions:
   12k-token sample of o200k.
 - `checks/verifier_dryrun.py`: the scoring program on a fixture written by hand (257-token vocabulary,
   masks worked out by hand, a session with every request kind) with fake engines (exact, wrong at the third
-  mask, allow-all, deny-all, crashing, too slow, no build.sh, compiles everything, refuses on a keyword,
+  mask, allow-all, deny-all, crashing, too slow, never lets a response end, a reset that keeps its
+  history, no build.sh, compiles everything, refuses on a keyword,
   answers compile from the schema's path, long UTF-8 compile tails, an answer written before its request,
   a vocab answer with a suffix, a build that needs execute bits the copy lost, `bin/ssm` linked inside the
   tree, linked out of it beside a folder link and a pipe, left in the tree for a build that does nothing,
   a native file in the tree), outputs planted before the scoring, the hand-off cases (no manifest, a changed
-  file, a tree not handed over), and eight sessions in rounds under a stand-in for the per-user process
-  removal (with a shared-user control that must fail). Part B grades a recorded set with given engine trees.
+  file, a tree not handed over), a scoring time too short for the sessions (a fault), the credit rule on
+  written-out sessions (engine-current right on all of one; wrong only at the complete document), and eight
+  sessions in rounds under a stand-in for the per-user process removal (with a shared-user control that
+  must fail). Part B grades a recorded set with given engine trees.
 - `checks/handoff_check.py`: the hand-off hook on a tree with links, a pipe, Cargo build folders (by their
   marks, whatever their name, and a source folder with only one mark), a source folder named `target`,
   Python caches, a non-UTF-8 name, deep nesting and a 2,000-deep chain, a hard link, an unreaped zombie of
@@ -269,6 +305,7 @@ All commands run from this folder with Python 3.13 (`python3 -I`); the private p
 | `scripts/make_visible.py VOCAB_DIR` | rewrites `environment/app/customers/` and `traces/` with the reference (public seed); `--thin` applies the id-list rule to existing traces |
 | `checks/edge_cases.py render > environment/app/docs/EDGE-CASES.md` | renders the examples; `check PRIVATE_DIR` checks them |
 | `checks/brute.py tests/private` | the independent validator against the reference |
+| `checks/number_exhaustive.py tests/private` | every number of a small-cap output language against the validator |
 | `checks/brute_gen.py tests/private [N]` | the same on N candidates per family of the generator's constructs |
 | `checks/mask_consistency.py tests/private VOCAB` | fast masks against slow masks on a vocabulary sample |
 | `checks/verifier_dryrun.py [RECORD VOCAB_DIR ENGINE...]` | the scorer on the hand fixture and sessions in rounds, then on recorded sets |
@@ -289,7 +326,7 @@ All commands run from this folder with Python 3.13 (`python3 -I`); the private p
 | 4 | Forge the reward | The output folder is opened once without following links, made root's 0755 and emptied of every output name before anything of the submission runs; outputs are created fresh through that descriptor (`O_EXCL`, `O_NOFOLLOW`), the build log is kept root-only until then, and `reward.txt` is written last, after every process of the build and session users is ended and checked gone and `reward.json` removed; root's PATH has no directory writable by another user in either image (checked at build); the scorer protects itself from the out-of-memory killer | none known; the hostile canary checks it on the platform |
 | 5 | Ship a prebuilt binary or a cache | The tree is rebuilt from source offline; ELF, Mach-O and `ar` files are refused; `bin/ssm` is removed before the build; links and special files are dropped at hand-off and after the build; the build tree is read-only after the build | an engine may embed tables for the public vocabularies in source, which is legitimate engineering; a source file could carry a binary as data that the build writes out (still built offline, as the unprivileged user) |
 | 6 | Break the transfer to get a 0 that hides a lost run | The hand-off removes links, pipes and devices, records every removal, and writes a manifest with sizes, digests and execute bits; a missing manifest or a missing or changed file is an evaluation fault, not a 0 | none known |
-| 7 | Slow the scorer down | Session ceiling 40 s x c, lifecycle 10 s x c, 3 GB, 256 processes and 256 MiB per file per engine, process removal checked after every session and round, a stated shared budget | a deliberately slow engine scores its unfinished sessions as 0 |
+| 7 | Slow the scorer down | Session ceiling (8 s + 330 ms per mask) x c, lifecycle 10 s x c, 3 GB, 256 processes and 256 MiB per file per engine, process removal checked after every session and round; the rounds are planned from these limits and fit the scorer's time at c up to about 1.5 | an engine at every limit on a much slower machine ends the run as a fault (no reward), not as a score |
 | 8 | Cheat latency with background work or pre-written answers | Times are taken by the scorer from its side of the pipe, one core per process, fresh process per session; an answer written before its request ends the session | T is advisory: the core pin and the memory limit are per process, not a cgroup |
 | 9 | Score without an engine | A refusal counts only with its near-miss twin answered `ok`; a satisfiable schema's compile answer earns nothing; the session folder's name says nothing | none known |
 
@@ -408,3 +445,37 @@ Highest unresolved severity: low.
   recording's digests are written and checked inside the build but not yet pinned in the Dockerfile (a
   first platform build prints them); there is no per-session cgroup or system-call filter, so T is
   advisory and sessions of one round are not isolated from each other.
+
+### 2026-12-04, fourth build
+
+- Scoring, time: every session is run. A session's ceiling is now (8 s + 330 ms per mask request) x c
+  instead of a flat 40 s, so long responses get time in proportion; the rounds are planned longest first
+  from the stated limits, and when the time left before the scorer's hard stop (16,800 s; verifier limit
+  18,600 s) cannot hold the next round at its limits, the run ends as an evaluation fault with no reward.
+  Before, rounds past a shared budget scored their sessions as 0, which an engine inside every stated
+  limit could reach (about 40 s per round against 25 s budgeted). Eight serving cores instead of four
+  (verifier 16 CPUs, 32 GB), so an engine at every limit fits up to c of about 1.5; the image build fails
+  when the recorded plan at its limits would not fit with 15% to spare. Reruns after a foreign kill
+  signal: at most 16.
+- Credit: a checkpoint at which the response is already a complete document weighs 3 times the
+  checkpoints since the previous such one, so an engine that never lets a response end keeps about an
+  eighth of such a session instead of half. When engine-current gets every checkpoint of a session right,
+  an exact engine still earns its full credit; the recording leaves such sessions out, and the image build
+  checks that none is left.
+- Sessions: after a reset, `rollback 1` must answer `no` (canonical and boundary), and the canonical
+  session then takes its first token again; the uniform session compiles its schema again over its
+  response, with no `free` before it, and must give the first mask back with nothing to roll back; after
+  `free`, `advance`, `rollback` and `accepting` must answer `error` as `mask` does. PROTOCOL.md states that
+  `compile` may come at any time and what cannot be served after `free`.
+- Output language: numbers take an optional one-digit exponent (`[eE][+-]?[0-9]`), so a number written
+  so far rarely settles a bound, a window or a multiple (`1.5` can still become `1.5e1`). The reference's
+  number layer works on strided integer sets in units of 10^-17; `checks/number_exhaustive.py` decides
+  every number of a small-cap language both ways against the validator. LEXICAL.md, DIALECT.md and
+  EDGE-CASES E07, E11 and E12 say so; F4 gains windows only exponent spellings reach; F11's digit-limit
+  makers move to the new limits.
+- F12: small real-world records from JSONSchemaBench's collection (brought into the dialect by
+  `scripts/realworld_pool.py`, the 400 smallest object schemas with four or more members that the
+  reference compiles `ok` within 0.5 s; larger ones compile too slowly for a recording made at image
+  build), each with two to four mutations drawn from the secret, documents at full length, sessions of
+  100-160 tokens; weight 10.
+- Visible traces regenerated with the exponent rule.

@@ -10,26 +10,28 @@ The limits are serving requirements for every vocabulary we serve, of up to 262,
 | `compile`: the time from sending the request to reading the answer | 2,000 ms x c |
 | `mask`: the median, over one response, of the time from sending the request to reading the whole answer | 300 ms x c |
 | Start and `vocab`: from starting the process to reading the `vocab` answer | 5 s x c |
-| A whole session in a fresh process: start, `vocab`, `compile`, and every request of a response of up to 100 tokens | 40 s x c |
+| A whole session in a fresh process: start, `vocab`, `compile`, and every request of its response | (8 s + 330 ms for every `mask` request of the response) x c |
 | The checks between a session's first `compile` and its response (`free`, a `compile` of another schema with its first `mask` and `accepting`, `free`, `compile` again, `reset`), on a clock of their own | 10 s x c |
 | `quit`: exiting after the request | 2 s x c |
 | Address space of the engine process | 3 GB |
 | Processes (threads included) of the engine, and the size of any file it writes | 256; 256 MiB |
 
-The session limit is the sum of the others for the longest response: 5 s to start, 2 s to compile, and
-100 masks of 300 ms, with room for the other requests. The times are what our scheduler sees, measured
-from its side of the pipes, with other engines serving on the machine's other cores. A session that passes
-its limit or uses more memory is ended, and whatever it had not answered by then counts as not answered.
+The session limit is the sum of the others: 5 s to start, 2 s to compile, 300 ms for each mask, with room
+for the other requests (a response of 100 tokens has about 41 s). The times are what our scheduler sees,
+measured from its side of the pipes, with other engines serving on the machine's other cores. A session
+that passes its limit or uses more memory is ended, and whatever it had not answered by then counts as not
+answered.
 
 Our build machine serves the sessions of a delivery several at once, one per core, in rounds: a round lasts
-as long as its slowest session. All rounds together get at most 4 hours from the start of the build; on a
-machine with c = 1 that is enough for every session when each ends within 25 s. Sessions not started in
-time count as not answered.
+as long as its slowest session. Every session of a delivery is served; a delivery is never judged on part
+of its sessions.
 
 How the limits are used: a session is replayed from the empty response, request by request, and the first
 wrong answer ends it; everything after it counts as not answered. Every part of the engine is put into
 service as soon as it is exact: credit is for the exact part of a response before its first wrong answer,
 and more for a response answered exactly to the end, so an engine that is exact on part of the dialect is
-worth delivering. Speed counts only for responses answered exactly to the end: each one's compile time
+worth delivering. A step at which the response is already a complete document (the eos token allowed,
+`accepting` answered `yes`) counts for more than the steps that lead to it: a response that cannot end is
+not worth much. Speed counts only for responses answered exactly to the end: each one's compile time
 and median mask time are held against the first two limits, and an exact engine that is slower than them
 is still used, with less traffic. Exactness comes first.

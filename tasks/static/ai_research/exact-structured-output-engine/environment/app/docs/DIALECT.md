@@ -12,8 +12,8 @@ Every keyword below applies only to values of its type and holds trivially for v
 
 **Any type**
 - `type`: one name or a non-empty array of distinct names among `null`, `boolean`, `number`,
-  `integer`, `string`, `array`, `object`. `integer` means a number whose value is whole: `3`, `3.0` and
-  `-0` are integers, `3.5` is not.
+  `integer`, `string`, `array`, `object`. `integer` means a number whose value is whole: `3`, `3.0`,
+  `-0` and `3.5e1` are integers, `3.5` is not.
 - `enum` (an array) and `const`: the value equals one of the listed values, by JSON equality: same type,
   and for numbers the same value (`1` equals `1.0`), for strings the same characters. Only scalars
   (null, booleans, numbers, strings) may be listed. An empty `enum` is allowed; no value satisfies it.
@@ -165,9 +165,9 @@ not name are ignored.
 
 - `unsupported` when the schema is out of scope as above, whatever else is true of it.
 - Otherwise `unsat` when no document of the output language (LEXICAL.md) is valid under it. That takes
-  the output language's limits into account: a number the schema needs but that has more integer or
-  fraction digits than LEXICAL.md allows is not a document, so a schema whose numbers all need such digits
-  is unsat.
+  the output language's limits into account: a number the schema needs but that LEXICAL.md cannot write
+  (too many digits before or after the point for every exponent from -9 to 9) is not a document, so a
+  schema whose numbers all need such spellings is unsat.
 - Otherwise `ok`.
 
 ## Sizes
