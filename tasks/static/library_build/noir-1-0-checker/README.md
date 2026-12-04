@@ -270,8 +270,8 @@ program.
   (root, 0700), the scorer, six lane users `nc0`-`nc5`, and the nargo 1.0.0 Linux musl release
   build at `/opt/nargo-ref` (root:nargoref, 0750), fetched while the image is built with retries
   and checked with `sha256sum -c`; the build also requires `nargo --version` to name the
-  release commit `275d3ab1`. The readable source of that build where its diagnostics are
-  decided (the whole front end, the report printer and the `check` command, byte for byte at
+  release commit `275d3ab1`. Part of that build's readable source (the whole front end, which
+  produces the graded diagnostics, the report printer and the `check` command, byte for byte at
   the commit, with the licences) is in `solution/source/noir-1.0.0/`, and
   `solution/source-manifest.txt` names every file of the Rust workspace the release is compiled
   from by git blob id (`scripts/stage_reference_source.py` stages both from a checkout of the
@@ -694,8 +694,14 @@ without version history in a staging script, a pairing in which a repeated exact
 still earn a lower tier of another expected diagnostic, the current rule text in
 `score_raw.json`, line breaks after session replies, when a check's time starts, the ordering of
 the catalogue, the attribution note and plainer claims about the reference's source; all done.
-Remaining: the rest of the release's source (driver, workspace loader, file manager, back end) is
-named, not shipped; the platform reference, empty and audit runs of this version are next.
+After that review the changes above were finished (the false-report rule in its final form, which
+is what formula version 4 means; the real-size package at 1,497 lines; the wording), and the
+checks, the stand-ins and the bundle were run again with the results given here; a second review
+of the final files found the hygiene clean and asked for the rule's wording in `task.toml` and
+`score_raw.json`, the order of two catalogue entries and the timing of the first check after a
+restart, all done. Remaining: the rest of the workspace's source (driver, workspace loader, file
+manager, back end, third-party crates) is named, not shipped; the platform reference, empty and
+audit runs of this version are next.
 
 ## Hackability assessment
 

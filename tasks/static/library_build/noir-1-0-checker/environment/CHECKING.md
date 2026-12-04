@@ -385,14 +385,6 @@ Position: the tuple pattern's opening parenthesis.
 When: a tuple pattern has a different number of elements than the tuple it destructures.
 `{expected}` is the tuple's length and `{found}` the pattern's.
 
-**TY_UNCONSTRAINED_COERCE** (error)
-`Converting an unconstrained fn to a non-unconstrained fn is unsafe`
-Position: the expression of the unconstrained function value.
-When: an unconstrained function is used as a value where the type written for it (a parameter,
-a struct field, a `let` annotation) is a plain `fn(...) -> ...` type. Where nothing is written
-and the type is inferred, the value keeps its `unconstrained fn` type instead (and TY_MISMATCH
-or TY_UNCONSTRAINED_CALL may follow, as C3 and TY_UNCONSTRAINED_CALL describe).
-
 **TY_UNARY** (error)
 `Cannot apply unary operator `{op}` to type `{type}``
 Position: the unary expression (its operator).
@@ -413,6 +405,14 @@ binding, a struct field read into a binding, an array element) is unconstrained 
 value's inferred type is `unconstrained fn(...) -> ...` (C3); and a plain name resolves in the
 module where the call is written, so two modules can each define a function of the same name
 with different runtimes.
+
+**TY_UNCONSTRAINED_COERCE** (error)
+`Converting an unconstrained fn to a non-unconstrained fn is unsafe`
+Position: the expression of the unconstrained function value.
+When: an unconstrained function is used as a value where the type written for it (a parameter,
+a struct field, a `let` annotation) is a plain `fn(...) -> ...` type. Where nothing is written
+and the type is inferred, the value keeps its `unconstrained fn` type instead (and TY_MISMATCH
+or TY_UNCONSTRAINED_CALL may follow, as C3 and TY_UNCONSTRAINED_CALL describe).
 
 **TY_UNKNOWN_OBJECT** (error)
 `Object type is unknown in field access`
@@ -628,7 +628,10 @@ again at most twice in a session; after that it sends no more requests.
 - Time: a package, at most 10 seconds; a session, at most 10 seconds for the first check and 2
   seconds for each later check, except that the first check a restarted program answers (C7)
   also has 10 seconds. A check's time starts when the editor sends it, right after the `set`
-  and `delete` requests that come before it, so it includes reading and applying them.
+  and `delete` requests that come before it, so it includes reading and applying them. After a
+  restart, the editor first writes the earlier requests again and the ones before the check,
+  waiting up to 10 seconds for the program to read them (if it does not, that check fails), and
+  the check's time starts after that.
 - Output under 8 MB and 1,000 diagnostics per package and per reply of a session, blank lines
   not counted; messages of at most 4,096 bytes; line and column at least 1; no file written
   past 256 MB (a program ended by SIGXFSZ has gone over that limit). How the program exits is

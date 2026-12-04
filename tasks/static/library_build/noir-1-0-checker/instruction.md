@@ -44,8 +44,8 @@ then reads requests from standard input, one JSON object per line:
 - `{"check": true}` asks for the package as it stands after every earlier request.
 
 For each `check` it writes one line, `{"diagnostics": [...]}`, holding the same objects the
-single-package form prints and ending with a line break, and flushes it. Paths in requests are relative to the package root.
-The session ends when standard input closes; anything written after the reply to the last
+single-package form prints and ending with a line break, and flushes it. Paths in requests are
+relative to the package root. The session ends when standard input closes; anything written after the reply to the last
 `check` is not read.
 
 ## Packages in scope
@@ -97,9 +97,9 @@ left out.
   session (`/app/CHECKING.md` says when), the first check the new process answers also has 10
   seconds. `nargo check` itself takes well under a second on these packages.
 - Output stays under 8 MB and 1,000 diagnostics per package, and under 8 MB and 1,000
-  diagnostics for each reply of a session (blank lines do not count toward these); no message is longer than 4,096 bytes, and no file
-  the program writes grows past 256 MB (a program ended by SIGXFSZ, the signal for a write past
-  that size, has gone over this limit).
+  diagnostics for each reply of a session (blank lines do not count toward these); no message
+  is longer than 4,096 bytes, and no file the program writes grows past 256 MB (a program
+  ended by SIGXFSZ, the signal for a write past that size, has gone over this limit).
 - Keep `/app/rebuild/noir-check` runnable as it is: the folder `/app/rebuild` is used as you
   leave it. The program runs as another user and sees each file and folder there with the read
   and execute permission that you, its owner, have on it, and with no write permission: what

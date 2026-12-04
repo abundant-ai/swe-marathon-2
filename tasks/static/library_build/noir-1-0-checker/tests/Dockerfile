@@ -2,9 +2,10 @@
 # (the delivered checker runs here), the same Noir 1.0.0 standard library at /app/stdlib, the
 # checking program, the private packages with their recorded diagnostics, six unprivileged lane
 # users that run the delivered checker, and the nargo 1.0.0 release build at /opt/nargo-ref,
-# which only the reference solution may run (the commit it is built from is checked below; part of
-# its source, and a list of the rest, ship with the solution). The two delivered folders, /app/rebuild and the
-# collect step's record in /var/lib/noircheck-collect, are copied in at the same paths.
+# which only the reference solution may run (the commit it is built from is checked below; part
+# of its source, and a list of the rest, ship with the solution). The two delivered folders,
+# /app/rebuild and the collect step's record in /var/lib/noircheck-collect, are copied in at the
+# same paths.
 ARG BASE_IMAGE=rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126
 FROM --platform=linux/amd64 ${BASE_IMAGE}
 RUN apt-get -o Acquire::Retries=5 update \

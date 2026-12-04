@@ -666,8 +666,9 @@ def raw_record(families, fixed, reference, program, rew, fscores):
         "false_report_charge": score.FALSE_REPORT_CHARGE,
         "false_report_rule": (
             "an unmatched report whose best tier against the expected diagnostics it does not "
-            "equal exactly (all five fields) is t costs 1 - credit(t), any other (an exact copy "
-            "beyond the expected count included) costs the charge; reports are sorted before "
+            "equal exactly (all five fields) is t costs 1 - credit(t), any other costs the charge "
+            "(so an exact copy beyond the expected count costs the charge unless it is near "
+            "another expected diagnostic); reports are sorted before "
             "the optimal pairing; a failed run of a clean check costs one charge; per check the "
             f"largest charges are counted, at most {score.BASE_CAP} + expected diagnostics of "
             "the check"

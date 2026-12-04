@@ -775,8 +775,8 @@ def run_session(lane, files, steps, extra_groups=(), limits=CANDIDATE, info=None
     were queued earlier), and the next request is queued only after the reply to a check has
     been read. The first check a process of the program is sent (the session's first check, and
     the first after each restart) has FIRST_CHECK_SECONDS, every other LATER_CHECK_SECONDS. A
-    check whose reply is late, missing, over the output limit or malformed fails on its own. After a failure other than an oversize reply,
-    a fresh process of the program starts from the package on disk, every earlier set and delete
+    check whose reply is late, missing, over the output limit or malformed fails on its own.
+    After a failure other than an oversize reply, a fresh process of the program starts from the package on disk, every earlier set and delete
     request is written to it again (outside any check's time), and the session goes on with the
     next check; after SESSION_RESTARTS such restarts the remaining checks fail. If the monitor
     ended any process of the session for memory or disk, every check of the session fails,

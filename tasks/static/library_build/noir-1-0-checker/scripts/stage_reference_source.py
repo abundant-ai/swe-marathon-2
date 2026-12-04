@@ -3,11 +3,10 @@
 usage: stage_reference_source.py NOIR_CHECKOUT
 
 NOIR_CHECKOUT is a git checkout of noir-lang/noir at tag v1.0.0 (commit COMMIT). Copies, byte for
-byte, the parts that decide what `nargo check` reports: the whole front end
-(compiler/noirc_frontend/src) without its unit tests (the files marked #![cfg(test)] and the
-folders of their submodules, which the release does not compile), the report printer
-(compiler/noirc_errors/src/reporter.rs) and the `check` command
-(tooling/nargo_cli/src/cli/check_cmd.rs), with the licences. Writes
+byte: the front end, which produces the diagnostics graded here (compiler/noirc_frontend/src
+without its unit tests: the files marked #![cfg(test)] and the folders of their submodules,
+which the release does not compile); the report printer (compiler/noirc_errors/src/reporter.rs);
+the `check` command (tooling/nargo_cli/src/cli/check_cmd.rs); and the licences. Writes
 solution/source-manifest.txt: every file of the Rust workspace the release build is compiled from
 (each crate's src/, Cargo.toml and build.rs; the root Cargo.toml, Cargo.lock and
 rust-toolchain.toml; noir_stdlib, which nargo embeds), with its git blob id at COMMIT and where it
