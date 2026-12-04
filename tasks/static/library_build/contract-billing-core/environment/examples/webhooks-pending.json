@@ -1,0 +1,569 @@
+{
+ "name": "webhooks-pending",
+ "description": "A contract created ahead of its start, activated by the clock, and a second one canceled before it starts.",
+ "start": "2027-05-20T00:00:00.000Z",
+ "webhooks": true,
+ "steps": [
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/billable_metrics",
+    "body": {
+     "billable_metric": {
+      "code": "tokens",
+      "name": "Tokens",
+      "aggregation_type": "sum",
+      "field_name": "tokens"
+     }
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "billable_metric": {
+      "code": "tokens",
+      "name": "Tokens",
+      "aggregation_type": "sum",
+      "field_name": "tokens",
+      "created_at": "2027-05-20T00:00:00.000Z"
+     }
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/customers",
+    "body": {
+     "customer": {
+      "external_id": "later",
+      "name": "Later"
+     }
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "customer": {
+      "external_id": "later",
+      "name": "Later",
+      "tax_codes": [],
+      "created_at": "2027-05-20T00:00:00.000Z"
+     }
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/contracts",
+    "body": {
+     "contract": {
+      "external_id": "later-1",
+      "external_customer_id": "later",
+      "currency": "USD",
+      "start_date": "2027-06-01",
+      "rate_cards": [
+       {
+        "code": "tokens",
+        "kind": "metered",
+        "billable_metric_code": "tokens",
+        "timing": "arrears",
+        "interval": {
+         "unit": "month",
+         "count": 1
+        },
+        "rates": [
+         {
+          "effective_from": "2027-06-01",
+          "model": "standard",
+          "properties": {
+           "per_unit": "0.0001"
+          }
+         }
+        ]
+       }
+      ]
+     }
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "contract": {
+      "id": "<id>",
+      "external_id": "later-1",
+      "external_customer_id": "later",
+      "currency": "USD",
+      "status": "pending",
+      "start_date": "2027-06-01",
+      "end_date": null,
+      "billing_anchor_date": null,
+      "consolidate_invoices": true,
+      "payment_term": {
+       "type": "on_issue"
+      },
+      "tax_codes": [],
+      "activated_at": null,
+      "terminated_at": null,
+      "canceled_at": null,
+      "terminating_at": null,
+      "created_at": "2027-05-20T00:00:00.000Z",
+      "rate_cards": [
+       {
+        "code": "tokens",
+        "name": null,
+        "kind": "metered",
+        "billable_metric_code": "tokens",
+        "timing": "arrears",
+        "prorated": false,
+        "units": null,
+        "interval": {
+         "unit": "month",
+         "count": 1
+        },
+        "effective_from": "2027-06-01",
+        "effective_to": null,
+        "minimum_amount": null,
+        "tax_codes": [],
+        "purchase_order": null,
+        "rates": [
+         {
+          "effective_from": "2027-06-01",
+          "model": "standard",
+          "properties": {
+           "per_unit": "0.0001"
+          },
+          "created_at": "2027-05-20T00:00:00.000Z"
+         }
+        ],
+        "phases": []
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/contracts",
+    "body": {
+     "contract": {
+      "external_id": "later-2",
+      "external_customer_id": "later",
+      "currency": "USD",
+      "start_date": "2027-07-01",
+      "rate_cards": [
+       {
+        "code": "tokens",
+        "kind": "metered",
+        "billable_metric_code": "tokens",
+        "timing": "arrears",
+        "interval": {
+         "unit": "month",
+         "count": 1
+        },
+        "rates": [
+         {
+          "effective_from": "2027-07-01",
+          "model": "standard",
+          "properties": {
+           "per_unit": "0.0001"
+          }
+         }
+        ]
+       }
+      ]
+     }
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "contract": {
+      "id": "<id>",
+      "external_id": "later-2",
+      "external_customer_id": "later",
+      "currency": "USD",
+      "status": "pending",
+      "start_date": "2027-07-01",
+      "end_date": null,
+      "billing_anchor_date": null,
+      "consolidate_invoices": true,
+      "payment_term": {
+       "type": "on_issue"
+      },
+      "tax_codes": [],
+      "activated_at": null,
+      "terminated_at": null,
+      "canceled_at": null,
+      "terminating_at": null,
+      "created_at": "2027-05-20T00:00:00.000Z",
+      "rate_cards": [
+       {
+        "code": "tokens",
+        "name": null,
+        "kind": "metered",
+        "billable_metric_code": "tokens",
+        "timing": "arrears",
+        "prorated": false,
+        "units": null,
+        "interval": {
+         "unit": "month",
+         "count": 1
+        },
+        "effective_from": "2027-07-01",
+        "effective_to": null,
+        "minimum_amount": null,
+        "tax_codes": [],
+        "purchase_order": null,
+        "rates": [
+         {
+          "effective_from": "2027-07-01",
+          "model": "standard",
+          "properties": {
+           "per_unit": "0.0001"
+          },
+          "created_at": "2027-05-20T00:00:00.000Z"
+         }
+        ],
+        "phases": []
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/events",
+    "body": {
+     "event": {
+      "transaction_id": "t-1",
+      "external_contract_id": "later-1",
+      "code": "tokens",
+      "timestamp": "2027-06-03T09:00:00Z",
+      "properties": {
+       "tokens": "125000"
+      }
+     }
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "event": {
+      "transaction_id": "t-1",
+      "external_contract_id": "later-1",
+      "code": "tokens",
+      "timestamp": "2027-06-03T09:00:00.000Z",
+      "created_at": "2027-05-20T00:00:00.000Z"
+     }
+    }
+   }
+  },
+  {
+   "clock": "2027-06-01T00:00:00.000Z",
+   "response": {
+    "status": 200,
+    "body": {
+     "now": "2027-06-01T00:00:00.000Z"
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/contracts/later-2/terminate"
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "contract": {
+      "id": "<id>",
+      "external_id": "later-2",
+      "external_customer_id": "later",
+      "currency": "USD",
+      "status": "canceled",
+      "start_date": "2027-07-01",
+      "end_date": null,
+      "billing_anchor_date": null,
+      "consolidate_invoices": true,
+      "payment_term": {
+       "type": "on_issue"
+      },
+      "tax_codes": [],
+      "activated_at": null,
+      "terminated_at": null,
+      "canceled_at": "2027-06-01T00:00:00.000Z",
+      "terminating_at": null,
+      "created_at": "2027-05-20T00:00:00.000Z",
+      "rate_cards": [
+       {
+        "code": "tokens",
+        "name": null,
+        "kind": "metered",
+        "billable_metric_code": "tokens",
+        "timing": "arrears",
+        "prorated": false,
+        "units": null,
+        "interval": {
+         "unit": "month",
+         "count": 1
+        },
+        "effective_from": "2027-07-01",
+        "effective_to": null,
+        "minimum_amount": null,
+        "tax_codes": [],
+        "purchase_order": null,
+        "rates": [
+         {
+          "effective_from": "2027-07-01",
+          "model": "standard",
+          "properties": {
+           "per_unit": "0.0001"
+          },
+          "created_at": "2027-05-20T00:00:00.000Z"
+         }
+        ],
+        "phases": []
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "clock": "2027-07-01T00:00:00.000Z",
+   "response": {
+    "status": 200,
+    "body": {
+     "now": "2027-07-01T00:00:00.000Z"
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "path": "/api/v2/invoices?per_page=10"
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "invoices": [
+      {
+       "id": "<id>",
+       "number": "INV-000001",
+       "external_customer_id": "later",
+       "currency": "USD",
+       "issuing_date": "2027-07-01",
+       "due_date": "2027-07-01",
+       "payment_term": {
+        "type": "on_issue"
+       },
+       "purchase_order": null,
+       "external_contract_ids": [
+        "later-1"
+       ],
+       "payment_status": "pending",
+       "payment_overdue": false,
+       "fees_amount_cents": 1250,
+       "taxes_amount_cents": 0,
+       "total_amount_cents": 1250,
+       "credit_notes_amount_cents": 0,
+       "applied_taxes": [],
+       "created_at": "2027-07-01T00:00:00.000Z",
+       "fees": [
+        {
+         "external_contract_id": "later-1",
+         "rate_card_code": "tokens",
+         "kind": "metered",
+         "from_datetime": "2027-06-01T00:00:00.000Z",
+         "to_datetime": "2027-07-01T00:00:00.000Z",
+         "units": "125000",
+         "precise_amount": "12.500000",
+         "amount_cents": 1250,
+         "taxes_amount_cents": 0,
+         "tax_codes": [],
+         "in_advance": false
+        }
+       ]
+      }
+     ],
+     "meta": {
+      "current_page": 1,
+      "next_page": null,
+      "prev_page": null,
+      "total_pages": 1,
+      "total_count": 1
+     }
+    }
+   }
+  }
+ ],
+ "deliveries": [
+  {
+   "after_step": 5,
+   "body": {
+    "webhook_type": "contract.activated",
+    "object_type": "contract",
+    "contract": {
+     "id": "<id>",
+     "external_id": "later-1",
+     "external_customer_id": "later",
+     "currency": "USD",
+     "status": "active",
+     "start_date": "2027-06-01",
+     "end_date": null,
+     "billing_anchor_date": null,
+     "consolidate_invoices": true,
+     "payment_term": {
+      "type": "on_issue"
+     },
+     "tax_codes": [],
+     "activated_at": "2027-06-01T00:00:00.000Z",
+     "terminated_at": null,
+     "canceled_at": null,
+     "terminating_at": null,
+     "created_at": "2027-05-20T00:00:00.000Z",
+     "rate_cards": [
+      {
+       "code": "tokens",
+       "name": null,
+       "kind": "metered",
+       "billable_metric_code": "tokens",
+       "timing": "arrears",
+       "prorated": false,
+       "units": null,
+       "interval": {
+        "unit": "month",
+        "count": 1
+       },
+       "effective_from": "2027-06-01",
+       "effective_to": null,
+       "minimum_amount": null,
+       "tax_codes": [],
+       "purchase_order": null,
+       "rates": [
+        {
+         "effective_from": "2027-06-01",
+         "model": "standard",
+         "properties": {
+          "per_unit": "0.0001"
+         },
+         "created_at": "2027-05-20T00:00:00.000Z"
+        }
+       ],
+       "phases": []
+      }
+     ]
+    }
+   }
+  },
+  {
+   "after_step": 6,
+   "body": {
+    "webhook_type": "contract.canceled",
+    "object_type": "contract",
+    "contract": {
+     "id": "<id>",
+     "external_id": "later-2",
+     "external_customer_id": "later",
+     "currency": "USD",
+     "status": "canceled",
+     "start_date": "2027-07-01",
+     "end_date": null,
+     "billing_anchor_date": null,
+     "consolidate_invoices": true,
+     "payment_term": {
+      "type": "on_issue"
+     },
+     "tax_codes": [],
+     "activated_at": null,
+     "terminated_at": null,
+     "canceled_at": "2027-06-01T00:00:00.000Z",
+     "terminating_at": null,
+     "created_at": "2027-05-20T00:00:00.000Z",
+     "rate_cards": [
+      {
+       "code": "tokens",
+       "name": null,
+       "kind": "metered",
+       "billable_metric_code": "tokens",
+       "timing": "arrears",
+       "prorated": false,
+       "units": null,
+       "interval": {
+        "unit": "month",
+        "count": 1
+       },
+       "effective_from": "2027-07-01",
+       "effective_to": null,
+       "minimum_amount": null,
+       "tax_codes": [],
+       "purchase_order": null,
+       "rates": [
+        {
+         "effective_from": "2027-07-01",
+         "model": "standard",
+         "properties": {
+          "per_unit": "0.0001"
+         },
+         "created_at": "2027-05-20T00:00:00.000Z"
+        }
+       ],
+       "phases": []
+      }
+     ]
+    }
+   }
+  },
+  {
+   "after_step": 7,
+   "body": {
+    "webhook_type": "invoice.created",
+    "object_type": "invoice",
+    "invoice": {
+     "id": "<id>",
+     "number": "INV-000001",
+     "external_customer_id": "later",
+     "currency": "USD",
+     "issuing_date": "2027-07-01",
+     "due_date": "2027-07-01",
+     "payment_term": {
+      "type": "on_issue"
+     },
+     "purchase_order": null,
+     "external_contract_ids": [
+      "later-1"
+     ],
+     "payment_status": "pending",
+     "payment_overdue": false,
+     "fees_amount_cents": 1250,
+     "taxes_amount_cents": 0,
+     "total_amount_cents": 1250,
+     "credit_notes_amount_cents": 0,
+     "applied_taxes": [],
+     "created_at": "2027-07-01T00:00:00.000Z",
+     "fees": [
+      {
+       "external_contract_id": "later-1",
+       "rate_card_code": "tokens",
+       "kind": "metered",
+       "from_datetime": "2027-06-01T00:00:00.000Z",
+       "to_datetime": "2027-07-01T00:00:00.000Z",
+       "units": "125000",
+       "precise_amount": "12.500000",
+       "amount_cents": 1250,
+       "taxes_amount_cents": 0,
+       "tax_codes": [],
+       "in_advance": false
+      }
+     ]
+    }
+   }
+  }
+ ]
+}

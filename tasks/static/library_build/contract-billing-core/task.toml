@@ -1,0 +1,62 @@
+schema_version = "1.4"
+artifacts = ["/app/server", "/var/lib/fsmaint/out"]
+
+[task]
+name = "abundant/swe-m2_software-engineering_contract-billing-core"
+description = "Rebuild a usage-billing core behind its documented HTTP API and a metered staging copy: enterprise contracts with rate cards, append-only rate timelines, ramped phases, rulers with month-end anchors, proration, metered aggregation and tiered pricing, minimum true-ups, invoice grouping, taxes, payment terms, overdue flags, termination credit notes, idempotent ingestion, crash durability and signed webhooks, exact to the minor unit."
+authors = [{ name = "Neel Harsola", email = "work.neelharsola@gmail.com" }]
+
+[metadata]
+reward_type = "continuous"
+difficulty = "hard"
+category = "library_build"
+domain = "software-engineering"
+field = "financial software"
+subfield = "usage-based billing"
+tags = ["usage-billing", "contracts", "rate-cards", "invoicing", "http-api", "exact-arithmetic", "webhooks", "python"]
+expert_time_estimate_hours = 46
+difficulty_explanation = "Every invoice depends on everything before it: the ruler and its anchor decide the cycles, phases count cycles and can move the ruler with a new interval, rates split cycles into segments, tiers restart in each segment, proration uses a binary64 day ratio, minimums add true-ups, late events drop out, fees of up to six contracts per customer group into invoices by instant, customer, currency, term and purchase order, invoices made at one instant are numbered in a fixed order, taxes are rounded per code, and terminations credit unused prepaid days. One slip early in a contract's life changes every later invoice of that customer, over 36 months, and every invoice is graded whole. Five families of rules are not written down at all: which cycles count toward a phase, where the ruler falls after an interval change, how a minimum's floor is set for a short cycle, the order of one instant's invoices across customers, currencies, purchase orders and per-card invoices, and how tax entries come from the fees of an invoice and from the items of a credit note. Each must be worked out from designed experiments on a staging copy of the current core whose steps are priced by the work they ask for and the rows they return, with a budget that one family's natural guess does not survive. Refusals come from three ordered validation stages with exact codes, many of them at the edge of rules that depend on a contract's state over time. The service must also keep acknowledged writes through hard kills at any moment, refuse duplicate events and racing creates under hundreds of simultaneous requests, stay consistent when the clock races writes and reads, bill 25 months for 300 contracts in one clock move within 30 seconds, restart on that data, keep organisations apart, and send signed webhooks in order to every endpoint."
+solution_explanation = "A standard-library Python service keeps the state of each organisation in memory, journals every accepted write to disk with fsync before answering, and takes snapshots for fast restarts. Billing is computed when the clock reaches each due instant: per card, cycles are generated from the ruler and phases, split at rate changes, priced with exact decimal arithmetic and rounded half to even; invoices, credit notes and overdue flags follow in the stated order. Requests are checked in the three stated stages under one lock, so concurrent writes and clock moves are serial. A delivery thread per organisation signs and posts webhooks in order to each endpoint."
+verification_explanation = "The delivered tree is copied, read-only, to a separate machine and started there as an unprivileged user with `sh start.sh`, its processes capped together at 6 GiB (summed Pss) and 1,024 processes and threads; it must answer its health route within 120 seconds. Private organisation timelines are replayed on one clock: about 170 customers in 13 organisations over 36 months with long event streams, rate changes, phases, terminations and payments, the plainest customers in an organisation of their own. Checkpoint reads (invoice pages, contracts, current usage, refusals included) and every final invoice and credit note are compared exactly: an invoice's number is one unit of its weight (1 + its fee count) and everything else is all or nothing; a row earns its points only in its recorded order, and rows that match nothing recorded scale down and subtract from their list's points; each final list is also checked whole, and objects are read back by the identifiers the lists gave and must carry them. Near-miss writes must return the exact status, code and fields; a customer's near-miss writes count only once its base contract was accepted and its first invoice is exact. Family weights within this part: plain customers 0.07, cycles 0.13, rates and phases 0.19, metered 0.15, terminations and credit notes 0.09, invoice assembly 0.19, near-miss writes 0.18. Integrity scenarios then race duplicate events and colliding batches, simultaneous creates, clock moves against event batches and reads (every admissible serial history known), bill 300 contracts over 25 months in one clock move (correctness and speed scored apart) and restart on that data, kill the service after acknowledged writes and at random points in a stream of batches (every admissible prefix known), check webhook deliveries to five endpoints (one answering 500), their signatures, order and timing, and check keys, authentication, tenancy and keep-alive. Every request ends within 30 seconds; a deadline reached while the service was idle is a fault of the check and gives no reward. Reward = 0.70 x timelines + 0.30 x integrity."
+open_internet_justification = "No phase of the task has network access: the set-up, the work and the check have none. The image builds fetch only the Python base image, pinned by digest; nothing else is installed."
+
+[agent]
+timeout_sec = 34560
+network_mode = "no-network"
+user = "dev"
+
+[[agent.setup_begin]]
+command = "/usr/local/sbin/session-setup"
+timeout_sec = 180
+
+[[agent.setup_complete]]
+command = "/usr/local/sbin/session-setup --begin"
+timeout_sec = 180
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 1800
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 7200
+user = "root"
+
+[[verifier.collect]]
+command = "/usr/local/sbin/fsmaint-sweep"
+user = "root"
+timeout_sec = 900
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 1800
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0

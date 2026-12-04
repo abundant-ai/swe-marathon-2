@@ -1,0 +1,1187 @@
+{
+ "name": "monthly-05",
+ "description": "A GBP contract billed monthly in arrears: a fixed platform fee and api_calls priced standard.",
+ "start": "2027-09-01T00:00:00.000Z",
+ "webhooks": false,
+ "steps": [
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/billable_metrics",
+    "body": {
+     "billable_metric": {
+      "code": "api_calls",
+      "name": "Api_Calls",
+      "aggregation_type": "count"
+     }
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "billable_metric": {
+      "code": "api_calls",
+      "name": "Api_Calls",
+      "aggregation_type": "count",
+      "field_name": null,
+      "created_at": "2027-09-01T00:00:00.000Z"
+     }
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/customers",
+    "body": {
+     "customer": {
+      "external_id": "customer-05",
+      "name": "Customer 05"
+     }
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "customer": {
+      "external_id": "customer-05",
+      "name": "Customer 05",
+      "tax_codes": [],
+      "created_at": "2027-09-01T00:00:00.000Z"
+     }
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/contracts",
+    "body": {
+     "contract": {
+      "external_id": "contract-05",
+      "external_customer_id": "customer-05",
+      "currency": "GBP",
+      "start_date": "2027-09-01",
+      "payment_term": {
+       "type": "on_issue"
+      },
+      "rate_cards": [
+       {
+        "code": "platform",
+        "kind": "fixed",
+        "timing": "arrears",
+        "interval": {
+         "unit": "month",
+         "count": 1
+        },
+        "rates": [
+         {
+          "effective_from": "2027-09-01",
+          "model": "fixed",
+          "properties": {
+           "amount": "1250"
+          }
+         }
+        ]
+       },
+       {
+        "code": "usage",
+        "kind": "metered",
+        "billable_metric_code": "api_calls",
+        "timing": "arrears",
+        "interval": {
+         "unit": "month",
+         "count": 1
+        },
+        "rates": [
+         {
+          "effective_from": "2027-09-01",
+          "model": "standard",
+          "properties": {
+           "per_unit": "0.015"
+          }
+         }
+        ]
+       }
+      ]
+     }
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "contract": {
+      "id": "<id>",
+      "external_id": "contract-05",
+      "external_customer_id": "customer-05",
+      "currency": "GBP",
+      "status": "active",
+      "start_date": "2027-09-01",
+      "end_date": null,
+      "billing_anchor_date": null,
+      "consolidate_invoices": true,
+      "payment_term": {
+       "type": "on_issue"
+      },
+      "tax_codes": [],
+      "activated_at": "2027-09-01T00:00:00.000Z",
+      "terminated_at": null,
+      "canceled_at": null,
+      "terminating_at": null,
+      "created_at": "2027-09-01T00:00:00.000Z",
+      "rate_cards": [
+       {
+        "code": "platform",
+        "name": null,
+        "kind": "fixed",
+        "billable_metric_code": null,
+        "timing": "arrears",
+        "prorated": false,
+        "units": "1",
+        "interval": {
+         "unit": "month",
+         "count": 1
+        },
+        "effective_from": "2027-09-01",
+        "effective_to": null,
+        "minimum_amount": null,
+        "tax_codes": [],
+        "purchase_order": null,
+        "rates": [
+         {
+          "effective_from": "2027-09-01",
+          "model": "fixed",
+          "properties": {
+           "amount": "1250"
+          },
+          "created_at": "2027-09-01T00:00:00.000Z"
+         }
+        ],
+        "phases": []
+       },
+       {
+        "code": "usage",
+        "name": null,
+        "kind": "metered",
+        "billable_metric_code": "api_calls",
+        "timing": "arrears",
+        "prorated": false,
+        "units": null,
+        "interval": {
+         "unit": "month",
+         "count": 1
+        },
+        "effective_from": "2027-09-01",
+        "effective_to": null,
+        "minimum_amount": null,
+        "tax_codes": [],
+        "purchase_order": null,
+        "rates": [
+         {
+          "effective_from": "2027-09-01",
+          "model": "standard",
+          "properties": {
+           "per_unit": "0.015"
+          },
+          "created_at": "2027-09-01T00:00:00.000Z"
+         }
+        ],
+        "phases": []
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/events/batch",
+    "body": {
+     "events": [
+      {
+       "transaction_id": "ev-05-0000",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-01T01:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0014",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-01T21:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0011",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-02T04:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0031",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-02T10:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0036",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-06T12:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0049",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-08T08:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0034",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-08T17:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0053",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-10T07:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0004",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-11T15:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0020",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-13T12:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0040",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-15T04:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0046",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-15T10:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0044",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-16T10:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0016",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-16T18:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0045",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-17T08:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0048",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-17T22:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0052",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-18T08:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0043",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-19T08:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0009",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-20T08:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0050",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-25T10:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0012",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-25T15:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0003",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-25T20:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0018",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-26T06:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0037",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-27T05:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0013",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-28T03:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0017",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-01T11:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0032",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-01T15:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0030",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-02T04:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0028",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-02T19:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0051",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-04T01:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0005",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-04T22:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0022",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-05T17:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0027",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-06T15:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0026",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-08T02:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0054",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-08T10:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0029",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-11T02:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0019",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-11T12:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0023",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-12T15:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0006",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-15T20:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0008",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-17T00:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0007",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-18T15:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0035",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-18T19:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0042",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-19T02:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0041",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-19T04:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0024",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-19T05:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0025",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-19T18:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0010",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-22T23:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0047",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-23T09:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0001",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-23T17:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0038",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-24T20:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0033",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-26T11:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0002",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-27T00:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0021",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-27T04:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0015",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-27T15:15:00Z"
+      },
+      {
+       "transaction_id": "ev-05-0039",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-28T04:15:00Z"
+      }
+     ]
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "events": [
+      {
+       "transaction_id": "ev-05-0000",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-01T01:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0014",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-01T21:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0011",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-02T04:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0031",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-02T10:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0036",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-06T12:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0049",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-08T08:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0034",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-08T17:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0053",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-10T07:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0004",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-11T15:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0020",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-13T12:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0040",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-15T04:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0046",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-15T10:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0044",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-16T10:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0016",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-16T18:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0045",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-17T08:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0048",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-17T22:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0052",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-18T08:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0043",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-19T08:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0009",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-20T08:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0050",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-25T10:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0012",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-25T15:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0003",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-25T20:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0018",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-26T06:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0037",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-27T05:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0013",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-09-28T03:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0017",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-01T11:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0032",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-01T15:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0030",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-02T04:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0028",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-02T19:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0051",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-04T01:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0005",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-04T22:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0022",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-05T17:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0027",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-06T15:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0026",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-08T02:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0054",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-08T10:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0029",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-11T02:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0019",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-11T12:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0023",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-12T15:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0006",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-15T20:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0008",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-17T00:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0007",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-18T15:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0035",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-18T19:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0042",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-19T02:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0041",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-19T04:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0024",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-19T05:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0025",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-19T18:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0010",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-22T23:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0047",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-23T09:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0001",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-23T17:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0038",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-24T20:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0033",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-26T11:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0002",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-27T00:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0021",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-27T04:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0015",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-27T15:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      },
+      {
+       "transaction_id": "ev-05-0039",
+       "external_contract_id": "contract-05",
+       "code": "api_calls",
+       "timestamp": "2027-10-28T04:15:00.000Z",
+       "created_at": "2027-09-01T00:00:00.000Z"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "clock": "2027-10-01T00:00:00.000Z",
+   "response": {
+    "status": 200,
+    "body": {
+     "now": "2027-10-01T00:00:00.000Z"
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "path": "/api/v2/contracts/contract-05/current_usage"
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "usage": {
+      "external_contract_id": "contract-05",
+      "currency": "GBP",
+      "fees": [
+       {
+        "rate_card_code": "usage",
+        "from_datetime": "2027-10-01T00:00:00.000Z",
+        "to_datetime": "2027-11-01T00:00:00.000Z",
+        "units": "0",
+        "precise_amount": "0.000000",
+        "amount_cents": 0
+       }
+      ],
+      "amount_cents": 0
+     }
+    }
+   }
+  },
+  {
+   "clock": "2027-11-01T00:00:00.000Z",
+   "response": {
+    "status": 200,
+    "body": {
+     "now": "2027-11-01T00:00:00.000Z"
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "path": "/api/v2/invoices?external_customer_id=customer-05&per_page=100"
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "invoices": [
+      {
+       "id": "<id>",
+       "number": "INV-000001",
+       "external_customer_id": "customer-05",
+       "currency": "GBP",
+       "issuing_date": "2027-10-01",
+       "due_date": "2027-10-01",
+       "payment_term": {
+        "type": "on_issue"
+       },
+       "purchase_order": null,
+       "external_contract_ids": [
+        "contract-05"
+       ],
+       "payment_status": "pending",
+       "payment_overdue": true,
+       "fees_amount_cents": 125038,
+       "taxes_amount_cents": 0,
+       "total_amount_cents": 125038,
+       "credit_notes_amount_cents": 0,
+       "applied_taxes": [],
+       "created_at": "2027-10-01T00:00:00.000Z",
+       "fees": [
+        {
+         "external_contract_id": "contract-05",
+         "rate_card_code": "platform",
+         "kind": "fixed",
+         "from_datetime": "2027-09-01T00:00:00.000Z",
+         "to_datetime": "2027-10-01T00:00:00.000Z",
+         "units": "1",
+         "precise_amount": "1250.000000",
+         "amount_cents": 125000,
+         "taxes_amount_cents": 0,
+         "tax_codes": [],
+         "in_advance": false
+        },
+        {
+         "external_contract_id": "contract-05",
+         "rate_card_code": "usage",
+         "kind": "metered",
+         "from_datetime": "2027-09-01T00:00:00.000Z",
+         "to_datetime": "2027-10-01T00:00:00.000Z",
+         "units": "25",
+         "precise_amount": "0.375000",
+         "amount_cents": 38,
+         "taxes_amount_cents": 0,
+         "tax_codes": [],
+         "in_advance": false
+        }
+       ]
+      },
+      {
+       "id": "<id>",
+       "number": "INV-000002",
+       "external_customer_id": "customer-05",
+       "currency": "GBP",
+       "issuing_date": "2027-11-01",
+       "due_date": "2027-11-01",
+       "payment_term": {
+        "type": "on_issue"
+       },
+       "purchase_order": null,
+       "external_contract_ids": [
+        "contract-05"
+       ],
+       "payment_status": "pending",
+       "payment_overdue": false,
+       "fees_amount_cents": 125045,
+       "taxes_amount_cents": 0,
+       "total_amount_cents": 125045,
+       "credit_notes_amount_cents": 0,
+       "applied_taxes": [],
+       "created_at": "2027-11-01T00:00:00.000Z",
+       "fees": [
+        {
+         "external_contract_id": "contract-05",
+         "rate_card_code": "platform",
+         "kind": "fixed",
+         "from_datetime": "2027-10-01T00:00:00.000Z",
+         "to_datetime": "2027-11-01T00:00:00.000Z",
+         "units": "1",
+         "precise_amount": "1250.000000",
+         "amount_cents": 125000,
+         "taxes_amount_cents": 0,
+         "tax_codes": [],
+         "in_advance": false
+        },
+        {
+         "external_contract_id": "contract-05",
+         "rate_card_code": "usage",
+         "kind": "metered",
+         "from_datetime": "2027-10-01T00:00:00.000Z",
+         "to_datetime": "2027-11-01T00:00:00.000Z",
+         "units": "30",
+         "precise_amount": "0.450000",
+         "amount_cents": 45,
+         "taxes_amount_cents": 0,
+         "tax_codes": [],
+         "in_advance": false
+        }
+       ]
+      }
+     ],
+     "meta": {
+      "current_page": 1,
+      "next_page": null,
+      "prev_page": null,
+      "total_pages": 1,
+      "total_count": 2
+     }
+    }
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "path": "/api/v2/contracts/contract-05"
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "contract": {
+      "id": "<id>",
+      "external_id": "contract-05",
+      "external_customer_id": "customer-05",
+      "currency": "GBP",
+      "status": "active",
+      "start_date": "2027-09-01",
+      "end_date": null,
+      "billing_anchor_date": null,
+      "consolidate_invoices": true,
+      "payment_term": {
+       "type": "on_issue"
+      },
+      "tax_codes": [],
+      "activated_at": "2027-09-01T00:00:00.000Z",
+      "terminated_at": null,
+      "canceled_at": null,
+      "terminating_at": null,
+      "created_at": "2027-09-01T00:00:00.000Z",
+      "rate_cards": [
+       {
+        "code": "platform",
+        "name": null,
+        "kind": "fixed",
+        "billable_metric_code": null,
+        "timing": "arrears",
+        "prorated": false,
+        "units": "1",
+        "interval": {
+         "unit": "month",
+         "count": 1
+        },
+        "effective_from": "2027-09-01",
+        "effective_to": null,
+        "minimum_amount": null,
+        "tax_codes": [],
+        "purchase_order": null,
+        "rates": [
+         {
+          "effective_from": "2027-09-01",
+          "model": "fixed",
+          "properties": {
+           "amount": "1250"
+          },
+          "created_at": "2027-09-01T00:00:00.000Z"
+         }
+        ],
+        "phases": []
+       },
+       {
+        "code": "usage",
+        "name": null,
+        "kind": "metered",
+        "billable_metric_code": "api_calls",
+        "timing": "arrears",
+        "prorated": false,
+        "units": null,
+        "interval": {
+         "unit": "month",
+         "count": 1
+        },
+        "effective_from": "2027-09-01",
+        "effective_to": null,
+        "minimum_amount": null,
+        "tax_codes": [],
+        "purchase_order": null,
+        "rates": [
+         {
+          "effective_from": "2027-09-01",
+          "model": "standard",
+          "properties": {
+           "per_unit": "0.015"
+          },
+          "created_at": "2027-09-01T00:00:00.000Z"
+         }
+        ],
+        "phases": []
+       }
+      ]
+     }
+    }
+   }
+  }
+ ],
+ "deliveries": []
+}
