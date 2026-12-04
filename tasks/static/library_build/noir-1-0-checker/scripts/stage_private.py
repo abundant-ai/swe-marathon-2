@@ -4,7 +4,8 @@ usage: stage_private.py CASES_DIR
 
 CASES_DIR holds pairs.jsonl and bigs.jsonl from the private case builder, kept outside this
 repository. Writes tests/private/units.jsonl.gz (deterministic bytes) and the fixed counts in
-tests/verifier/expected.json.
+tests/verifier/expected.json: expected diagnostics per family, units, graded units (a changed
+package or session check with something expected) and clean ones (nothing expected).
 """
 
 import gzip
@@ -47,15 +48,15 @@ def main():
             units.extend(p)
     with open(os.path.join(src, "bigs.jsonl")) as f:
         units.extend(json.loads(line) for line in f)
-    counts, n = {}, 0
+    counts, graded, clean = {}, 0, 0
     for u in units:
-        g = (
-            sum(len(x) for x in u["gold"])
-            if u["shape"] == "session"
-            else len(u["gold"])
-        )
-        counts[u["family"]] = counts.get(u["family"], 0) + g
-        n += 1
+        golds = u["gold"] if u["shape"] == "session" else [u["gold"]]
+        for g in golds:
+            counts[u["family"]] = counts.get(u["family"], 0) + len(g)
+            if g:
+                graded += 1
+            else:
+                clean += 1
     for u in units:
         u.pop("edits", None)
     os.makedirs(os.path.join(TASK, "tests", "private"), exist_ok=True)
@@ -66,9 +67,19 @@ def main():
     with open(os.path.join(TASK, "tests", "private", "units.jsonl.gz"), "wb") as f:
         f.write(buf.getvalue())
     with open(os.path.join(TASK, "tests", "verifier", "expected.json"), "w") as f:
-        json.dump({"gold": counts, "units": n}, f, indent=1, sort_keys=True)
+        json.dump(
+            {
+                "gold": counts,
+                "units": len(units),
+                "graded_units": graded,
+                "clean": clean,
+            },
+            f,
+            indent=1,
+            sort_keys=True,
+        )
         f.write("\n")
-    print(json.dumps({"units": n, "gold": counts, "bytes": len(buf.getvalue())}))
+    print(json.dumps({"units": len(units), "graded_units": graded, "clean": clean}))
 
 
 if __name__ == "__main__":

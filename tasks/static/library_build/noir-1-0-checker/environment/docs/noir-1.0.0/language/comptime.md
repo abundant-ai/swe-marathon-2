@@ -25,24 +25,24 @@ for greater analysis and modification of programs.
 `comptime` is a new keyword in Noir which marks an item as executing or existing at compile-time. It can be used in several ways:
 
 - `comptime fn` to define functions which execute exclusively during compile-time.
-- `comptime global` to define a global variable which is evaluated at compile-time.
+- `comptime global` to define a global variable which is computed at compile-time.
   - Unlike runtime globals, `comptime global`s can be mutable.
 - `comptime struct` to define structs that refer to some comptime-only types
 - `comptime type` to define type aliases that refer to some comptime-only types
 - `comptime { ... }` to execute a block of statements during compile-time.
-- `comptime let` to define a variable whose value is evaluated at compile-time.
+- `comptime let` to define a variable whose value is computed at compile-time.
 - `comptime for` to run a for loop at compile-time. Syntax sugar for `comptime { for .. }`.
 
 ### Scoping
 
 Note that while in a `comptime` context, any runtime variables _local to the current function_ are never visible.
 
-### Evaluating
+### Execution
 
-Evaluation rules of `comptime` follows the normal unconstrained evaluation rules for other Noir code. There are a few things to note though:
+Execution rules of `comptime` follows the normal unconstrained execution rules for other Noir code. There are a few things to note though:
 
 - Certain built-in functions may not be available, although more may be added over time.
-- Evaluation order of `comptime {}` blocks within global items is currently unspecified. For example, given the following two functions we can't guarantee
+- Execution order of `comptime {}` blocks within global items is currently unspecified. For example, given the following two functions we can't guarantee
 which `println` will execute first. The ordering of the two printouts will be arbitrary, but should be stable across multiple compilations with the same `nargo` version as long as the program is also unchanged.
 
 ```rust
@@ -55,20 +55,20 @@ fn two() {
 }
 ```
 
-- Since evaluation order is unspecified, care should be taken when using mutable globals so that they do not rely on a particular ordering.
+- Since execution order is unspecified, care should be taken when using mutable globals so that they do not rely on a particular ordering.
 For example, using globals to generate unique ids should be fine but relying on certain ids always being produced (especially after edits to the program) should be avoided.
 - Although the ordering of comptime code is usually unspecified, there are cases where it is:
-  - Dependencies of a crate will always be evaluated before the dependent crate.
+  - Dependencies of a crate will always be executed before the dependent crate.
   - Any attributes on a function will be run before the function body is resolved. This is to allow the attribute to modify the function if necessary. Note that if the
     function itself was called at compile-time previously, it will already be resolved and cannot be modified. To prevent accidentally calling functions you wish to modify
     at compile-time, it may be helpful to sort your `comptime` annotation functions into a different submodule crate along with any dependencies they require.
-  - Unlike raw `comptime {}` blocks, attributes on top-level items in the program do have a set evaluation order. Attributes within a module are evaluated top-down, and attributes
-    in different modules are evaluated submodule-first. Sibling modules to the same parent module are evaluated in order of the module declarations (`mod foo; mod bar;`) in their
+  - Unlike raw `comptime {}` blocks, attributes on top-level items in the program do have a set execution order. Attributes within a module are executed top-down, and attributes
+    in different modules are executed submodule-first. Sibling modules to the same parent module are executed in order of the module declarations (`mod foo; mod bar;`) in their
     parent module.
 
 ### Lowering
 
-When a `comptime` value is used in runtime code it must be lowered into a runtime value. This means replacing the expression with the literal that it evaluated to. For example, the code:
+When a `comptime` value is used in runtime code it must be lowered into a runtime value. This means replacing the expression with the literal value it produced. For example, the code:
 
 ```rust
 struct Foo { array: [Field; 2], len: u32 }
@@ -83,7 +83,7 @@ fn main() {
 }
 ```
 
-will be converted to the following after `comptime` expressions are evaluated:
+will be converted to the following after `comptime` expressions are executed:
 
 ```rust
 struct Foo { array: [Field; 2], len: u32 }
@@ -165,7 +165,7 @@ comptime {
 ## Unquote
 
 The unquote operator `$` is usable within a `quote` expression.
-It takes a variable as an argument, evaluates the variable, and splices the resulting value into the quoted token stream at that point. For example,
+It takes a variable as an argument, computes its value, and splices the resulting value into the quoted token stream at that point. For example,
 
 ```rust
 comptime {
@@ -355,7 +355,7 @@ comptime fn assert_field_is_type(s: TypeDefinition, typ: Type) {
 
 
 If an argument is a path and the corresponding parameter is typed `TraitDefinition` or
-`FunctionDefinition`, the path is resolved to that trait or function rather than evaluated as a
+`FunctionDefinition`, the path is resolved to that trait or function rather than executed as a
 value. This lets an attribute receive a function (or trait) by name and inspect it:
 
 ```rust
@@ -392,10 +392,10 @@ comptime fn assert_three_args(_s: TypeDefinition, args: [Field]) {
 > <sup><sub><a href="https://github.com/noir-lang/noir/blob/master/noir_stdlib/src/meta/mod.nr#L374-L384" target="_blank" rel="noopener noreferrer">Source code: noir_stdlib/src/meta/mod.nr#L374-L384</a></sub></sup>
 
 
-### Attribute Evaluation Order
+### Attribute Execution Order
 
-Unlike the evaluation order of stray `comptime {}` blocks within functions, attributes have a well-defined evaluation
-order. Within a module, attributes are evaluated top to bottom. Between modules, attributes in child modules are evaluated
+Unlike the execution order of stray `comptime {}` blocks within functions, attributes have a well-defined execution
+order. Within a module, attributes are executed top to bottom. Between modules, attributes in child modules are executed
 first. Attributes in sibling modules are resolved following the `mod foo; mod bar;` declaration order within their parent
 modules.
 
@@ -408,7 +408,7 @@ mod bar; // followed by attributes in bar
 struct Baz {}
 ```
 
-Here's a more involved example showing evaluation order:
+Here's a more involved example showing execution order:
 
 ```rust
 // Assume `nth` asserts this is the `nth` attribute which runs.
@@ -436,7 +436,7 @@ pub fn bar() {}
 #![nth(7)]
 ```
 
-Note that because of this evaluation order, you may get an error trying to derive a trait for a struct whose fields
+Note that because of this execution order, you may get an error trying to derive a trait for a struct whose fields
 have not yet had the trait derived already:
 
 ```rust

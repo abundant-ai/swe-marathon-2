@@ -46,11 +46,11 @@ The session ends when standard input closes.
 
 ## Packages in scope
 
-Packages of type `bin` or `lib` with no `[dependencies]` and no workspace, of up to 8 modules
-and 3,000 lines, in ASCII with no tab characters. The language is Noir 1.0.0 as the language and
-project-structure pages of the documentation describe it, with the standard library exactly as
-released. Comptime code, attributes and derives are in scope. `/app/CHECKING.md` states the full
-scope, including what is left out.
+Packages of type `bin` or `lib` with no `[dependencies]` and no workspace, of up to 9 source
+files and 1,500 lines, in ASCII with no tab characters. The language is Noir 1.0.0 as the
+language and project-structure pages of the documentation describe it, with the standard library
+exactly as released. Comptime code, attributes and derives are in scope. `/app/CHECKING.md`
+states the full scope, including what is left out.
 
 ## What you have
 
@@ -58,7 +58,8 @@ scope, including what is left out.
   the messages its front end prints for packages in scope (each with its template, where it is
   reported and when), how types, items and paths are written inside messages, and when one
   diagnostic brings others with it.
-- `/app/docs/noir-1.0.0/`: the Noir 1.0.0 documentation as released, with its licences.
+- `/app/docs/noir-1.0.0/`: the Noir 1.0.0 documentation, with its licences and an attribution
+  note.
 - `/app/stdlib/`: the Noir 1.0.0 standard library source as released. Every package is checked
   against it, so your checker reads it from there. A path `std/cmp.nr` in nargo's report is the
   file `/app/stdlib/cmp.nr`.
@@ -72,11 +73,16 @@ scope, including what is left out.
 ## Limits
 
 - No network access, and nothing read outside `/app/rebuild`, `/app/stdlib` and the package
-  being checked. Writing temporary files under `$TMPDIR` is fine.
-- One process per package or per session (it may start helpers of its own).
-- At most 10 seconds and 1 GB of memory for a package; in a session, at most 10 seconds for the
-  first check and 2 seconds for each check after it. `nargo check` itself takes well under a
-  second on these packages. Output stays under 8 MB.
+  being checked. Writing temporary files under `$TMPDIR` is fine, up to 1 GB at a time.
+- One process per package or per session. It may start helpers of its own, up to 256 processes
+  and threads in all.
+- Memory: 2 GiB of address space for each process, and 2 GiB resident for all of its processes
+  together. Plan on one CPU.
+- Time: at most 10 seconds for a package; in a session, at most 10 seconds for the first check
+  and 2 seconds for each check after it. `nargo check` itself takes well under a second on
+  these packages.
+- Output stays under 8 MB and 1,000 diagnostics per package or check, and no file it writes
+  grows past 256 MB.
 - Keep `/app/rebuild/noir-check` runnable as it is: the folder `/app/rebuild` is used exactly as
   you leave it, file modes included, as long as it stays under 1 GB. Links that point outside
   the folder, and pipes or sockets inside it, are not carried over. A compiled program or a

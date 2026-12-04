@@ -183,7 +183,7 @@ See the [Thinking in Circuits](../guides/thinking_in_circuits.md) guide for more
 
 ### `export`
 
-Marks a function for export in compiled artifacts. This is primarily used inside `contract` blocks to indicate that a function should be accessible externally. This can also be used by libraries for testing or benchmarking by exporting artifacts to test libraries against without having to create many individual binaries.
+Marks a function for export in compiled artifacts. This is primarily used inside `contract` blocks to indicate that a function should be accessible externally. This can also be used by libraries for testing or profiling by exporting artifacts to test libraries against without having to create many individual binaries.
 
 ### `must_use`
 

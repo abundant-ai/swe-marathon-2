@@ -489,8 +489,8 @@ When: a `let` binding, pattern binding or function parameter is never read. Name
 ## C6. Scope
 
 In scope:
-- packages of type `bin` or `lib` with no `[dependencies]` and no workspace, of up to 8 modules
-  and 3,000 lines, in ASCII with no tabs;
+- packages of type `bin` or `lib` with no `[dependencies]` and no workspace, of up to 9 source
+  files and 1,500 lines, in ASCII with no tabs;
 - the language as `docs/noir-1.0.0/language` and `docs/noir-1.0.0/project_structure` describe
   it, with `std` as shipped in `/app/stdlib`;
 - comptime code, attributes, `derive` and `derive_via`.
@@ -519,7 +519,12 @@ declares it) and later `delete` it again.
 
 ## C8. Limits
 
-- No network, and nothing read outside `/app/rebuild`, `/app/stdlib` and the package.
-- One process per package or session (helpers of its own are fine).
-- A package: at most 10 seconds and 1 GB of memory. A session: at most 10 seconds for the first
-  check and 2 seconds for each later check. Output under 8 MB.
+- No network, and nothing read outside `/app/rebuild`, `/app/stdlib` and the package. Temporary
+  files go under `$TMPDIR`, up to 1 GB at a time.
+- One process per package or session; helpers of its own are fine, up to 256 processes and
+  threads in all.
+- Memory: 2 GiB of address space per process and 2 GiB resident for all its processes together.
+  Plan on one CPU.
+- Time: a package, at most 10 seconds; a session, at most 10 seconds for the first check and 2
+  seconds for each later check.
+- Output under 8 MB and 1,000 diagnostics per package or check; no file written past 256 MB.

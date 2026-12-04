@@ -27,7 +27,7 @@ workdir = "/app"
 [verifier]
 environment_mode = "separate"
 network_mode = "no-network"
-timeout_sec = 5400
+timeout_sec = 6000
 user = "root"
 
 [[verifier.collect]]

@@ -26,9 +26,10 @@ RUN useradd --create-home --shell /bin/bash dev \
     && chown -R root:root /app/docs /app/stdlib /app/examples /app/CHECKING.md /usr/local/lib/noircheck \
     && chmod -R a+rX,go-w /app/docs /app/stdlib /app/examples && chmod 0644 /app/CHECKING.md \
     && chmod 0700 /usr/local/lib/noircheck && chmod 0700 /usr/local/lib/noircheck/* \
-    && if find / -xdev -type f \( -name 'nargo*' -o -name 'noirc*' -o -name '*.wasm' \) ! -name '*.md' -print -quit \
-         | grep -q .; then \
-         echo "a Noir build is present" >&2; exit 1; fi \
+    && found=$(find / -xdev -type f \( -name nargo -o -name 'nargo-*' -o -name 'noirc*' \
+           -o -name '*noir*.wasm' -o -name 'acvm*' -o -name 'libnoir*' \) ! -name '*.md' -print -quit \
+           2>/dev/null || true) \
+    && if [ -n "$found" ]; then echo "a Noir build is present: $found" >&2; exit 1; fi \
     && bad=$(for d in $(echo "$PATH" | tr : ' '); do \
            find -L "$d" -maxdepth 1 \( ! -user root -o -perm -o+w -o \( -perm -g+w ! -group root \) \) -print; \
            p=$(readlink -f "$d"); while [ "$p" != / ]; do \

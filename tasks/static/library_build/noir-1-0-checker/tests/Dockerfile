@@ -34,7 +34,9 @@ COPY stdlib/ /app/stdlib/
 COPY test.sh verify.py /tests/
 COPY verifier/ /tests/verifier/
 COPY private/units.jsonl.gz /tests/private/units.jsonl.gz
-RUN mkdir -p /app/rebuild /logs/verifier /var/lib/noircheck/runs \
+RUN for t in /usr/bin/prlimit /usr/bin/ipcrm /usr/bin/python3 /bin/sh; do \
+         test -x "$t" || { echo "missing $t" >&2; exit 1; }; done \
+    && mkdir -p /app/rebuild /logs/verifier /var/lib/noircheck/runs \
     && chown -R root:root /tests /app/stdlib \
     && chmod -R go-rwx /tests && chmod 0700 /tests/test.sh \
     && chmod -R a+rX,go-w /app/stdlib \

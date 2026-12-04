@@ -108,7 +108,7 @@ Check a local package and all of its dependencies for errors
 
   Possible values: `true`, `false`
 
-* `--debug-comptime-in-file <DEBUG_COMPTIME_IN_FILE>` — Enable printing results of comptime evaluation: provide a path suffix for the module to debug, e.g. "`package_name/src/main.nr`"
+* `--debug-comptime-in-file <DEBUG_COMPTIME_IN_FILE>` — Enable printing results of comptime execution: provide a path suffix for the module to debug, e.g. "`package_name/src/main.nr`"
 * `--skip-underconstrained-check` — Flag to turn off the compiler check for under constrained values. Warning: This can improve compilation speed but can also lead to correctness errors. This check should always be run on production code
 
   Possible values: `true`, `false`
@@ -179,7 +179,7 @@ Compile the program and its secret execution trace into ACIR format
 
   Possible values: `true`, `false`
 
-* `--debug-comptime-in-file <DEBUG_COMPTIME_IN_FILE>` — Enable printing results of comptime evaluation: provide a path suffix for the module to debug, e.g. "`package_name/src/main.nr`"
+* `--debug-comptime-in-file <DEBUG_COMPTIME_IN_FILE>` — Enable printing results of comptime execution: provide a path suffix for the module to debug, e.g. "`package_name/src/main.nr`"
 * `--skip-underconstrained-check` — Flag to turn off the compiler check for under constrained values. Warning: This can improve compilation speed but can also lead to correctness errors. This check should always be run on production code
 
   Possible values: `true`, `false`
@@ -343,7 +343,7 @@ Defaults to the name of the package being executed.
 
   Possible values: `true`, `false`
 
-* `--debug-comptime-in-file <DEBUG_COMPTIME_IN_FILE>` — Enable printing results of comptime evaluation: provide a path suffix for the module to debug, e.g. "`package_name/src/main.nr`"
+* `--debug-comptime-in-file <DEBUG_COMPTIME_IN_FILE>` — Enable printing results of comptime execution: provide a path suffix for the module to debug, e.g. "`package_name/src/main.nr`"
 * `--skip-underconstrained-check` — Flag to turn off the compiler check for under constrained values. Warning: This can improve compilation speed but can also lead to correctness errors. This check should always be run on production code
 
   Possible values: `true`, `false`
@@ -400,7 +400,7 @@ Exports functions marked with #[export] attribute
 
   Possible values: `true`, `false`
 
-* `--debug-comptime-in-file <DEBUG_COMPTIME_IN_FILE>` — Enable printing results of comptime evaluation: provide a path suffix for the module to debug, e.g. "`package_name/src/main.nr`"
+* `--debug-comptime-in-file <DEBUG_COMPTIME_IN_FILE>` — Enable printing results of comptime execution: provide a path suffix for the module to debug, e.g. "`package_name/src/main.nr`"
 * `--skip-underconstrained-check` — Flag to turn off the compiler check for under constrained values. Warning: This can improve compilation speed but can also lead to correctness errors. This check should always be run on production code
 
   Possible values: `true`, `false`
@@ -454,7 +454,7 @@ Executes a circuit in debug mode
 
   Possible values: `true`, `false`
 
-* `--debug-comptime-in-file <DEBUG_COMPTIME_IN_FILE>` — Enable printing results of comptime evaluation: provide a path suffix for the module to debug, e.g. "`package_name/src/main.nr`"
+* `--debug-comptime-in-file <DEBUG_COMPTIME_IN_FILE>` — Enable printing results of comptime execution: provide a path suffix for the module to debug, e.g. "`package_name/src/main.nr`"
 * `--skip-underconstrained-check` — Flag to turn off the compiler check for under constrained values. Warning: This can improve compilation speed but can also lead to correctness errors. This check should always be run on production code
 
   Possible values: `true`, `false`
@@ -535,7 +535,7 @@ Run the tests for this program
 
   Possible values: `true`, `false`
 
-* `--debug-comptime-in-file <DEBUG_COMPTIME_IN_FILE>` — Enable printing results of comptime evaluation: provide a path suffix for the module to debug, e.g. "`package_name/src/main.nr`"
+* `--debug-comptime-in-file <DEBUG_COMPTIME_IN_FILE>` — Enable printing results of comptime execution: provide a path suffix for the module to debug, e.g. "`package_name/src/main.nr`"
 * `--skip-underconstrained-check` — Flag to turn off the compiler check for under constrained values. Warning: This can improve compilation speed but can also lead to correctness errors. This check should always be run on production code
 
   Possible values: `true`, `false`
@@ -662,7 +662,7 @@ Run the fuzzing harnesses for this program
 
   Possible values: `true`, `false`
 
-* `--debug-comptime-in-file <DEBUG_COMPTIME_IN_FILE>` — Enable printing results of comptime evaluation: provide a path suffix for the module to debug, e.g. "`package_name/src/main.nr`"
+* `--debug-comptime-in-file <DEBUG_COMPTIME_IN_FILE>` — Enable printing results of comptime execution: provide a path suffix for the module to debug, e.g. "`package_name/src/main.nr`"
 * `--skip-underconstrained-check` — Flag to turn off the compiler check for under constrained values. Warning: This can improve compilation speed but can also lead to correctness errors. This check should always be run on production code
 
   Possible values: `true`, `false`
@@ -729,7 +729,7 @@ Current information provided per circuit: 1. The number of ACIR opcodes 2. Count
 
   Possible values: `true`, `false`
 
-* `--debug-comptime-in-file <DEBUG_COMPTIME_IN_FILE>` — Enable printing results of comptime evaluation: provide a path suffix for the module to debug, e.g. "`package_name/src/main.nr`"
+* `--debug-comptime-in-file <DEBUG_COMPTIME_IN_FILE>` — Enable printing results of comptime execution: provide a path suffix for the module to debug, e.g. "`package_name/src/main.nr`"
 * `--skip-underconstrained-check` — Flag to turn off the compiler check for under constrained values. Warning: This can improve compilation speed but can also lead to correctness errors. This check should always be run on production code
 
   Possible values: `true`, `false`
@@ -792,7 +792,7 @@ Show the result of macro expansion
 
   Possible values: `true`, `false`
 
-* `--debug-comptime-in-file <DEBUG_COMPTIME_IN_FILE>` — Enable printing results of comptime evaluation: provide a path suffix for the module to debug, e.g. "`package_name/src/main.nr`"
+* `--debug-comptime-in-file <DEBUG_COMPTIME_IN_FILE>` — Enable printing results of comptime execution: provide a path suffix for the module to debug, e.g. "`package_name/src/main.nr`"
 * `--skip-underconstrained-check` — Flag to turn off the compiler check for under constrained values. Warning: This can improve compilation speed but can also lead to correctness errors. This check should always be run on production code
 
   Possible values: `true`, `false`
@@ -845,7 +845,7 @@ Note: this command is in development and functionality may change greatly with n
 
   Possible values: `true`, `false`
 
-* `--debug-comptime-in-file <DEBUG_COMPTIME_IN_FILE>` — Enable printing results of comptime evaluation: provide a path suffix for the module to debug, e.g. "`package_name/src/main.nr`"
+* `--debug-comptime-in-file <DEBUG_COMPTIME_IN_FILE>` — Enable printing results of comptime execution: provide a path suffix for the module to debug, e.g. "`package_name/src/main.nr`"
 * `--skip-underconstrained-check` — Flag to turn off the compiler check for under constrained values. Warning: This can improve compilation speed but can also lead to correctness errors. This check should always be run on production code
 
   Possible values: `true`, `false`

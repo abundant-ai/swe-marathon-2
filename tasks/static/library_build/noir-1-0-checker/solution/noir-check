@@ -66,7 +66,13 @@ def check(files):
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w", encoding="utf-8") as f:
                 f.write(text)
-        env = {"PATH": "/usr/bin:/bin", "HOME": home, "TZ": "UTC", "LANG": "C.UTF-8"}
+        env = {
+            "PATH": "/usr/bin:/bin",
+            "HOME": home,
+            "TMPDIR": home,
+            "TZ": "UTC",
+            "LANG": "C.UTF-8",
+        }
         p = subprocess.run(
             [NARGO, "check"],
             cwd=root,

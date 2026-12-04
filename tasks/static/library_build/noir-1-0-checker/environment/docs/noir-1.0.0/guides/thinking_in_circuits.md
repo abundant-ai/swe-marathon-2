@@ -119,7 +119,7 @@ More efficiently with `Field` types, the equivalent is:
   high.assert_max_bit_size::<8>();
   (high * 2.pow_32(8) + low)
 ```
-(Note, the power of two can instead be a constant (256) or global evaluated at compile time)
+(Note, the power of two can instead be a constant (256) or global computed at compile time)
 
 The first snippet is good for compatibility when using existing code, converting to the latter can help optimize frequently used functions.
 

@@ -6,34 +6,41 @@ is matched to at most one reported diagnostic, at the best tier available:
     message - severity, file, line and message equal                (credit 0.85)
     line    - severity, file and line equal, same message kind      (credit 0.60)
     kind    - severity and file equal, same message kind            (credit 0.30)
-Reported diagnostics left unmatched are false reports. A family's score is
-    max(0, sum of credit - 0.5 * sum over units of min(cap, false reports)) / expected count
+Reported diagnostics left unmatched are false reports. Each costs FALSE_REPORT_CHARGE, at
+most BASE_CAP + (expected diagnostics in the unit) of them per unit. A family's score is
+    max(0, sum of credit - charge * sum over units of charged false reports) / expected count
 and the reward is the weighted mean of the family scores.
 """
+
+import functools
 
 from . import kinds
 
 TIERS = (("column", 1.00), ("message", 0.85), ("line", 0.60), ("kind", 0.30))
-FALSE_REPORT_CHARGE = 0.5
+FALSE_REPORT_CHARGE = 1.0
+BASE_CAP = 5
 FORMULA = "noir-check-tiered"
-FORMULA_VERSION = 1
+FORMULA_VERSION = 2
 WEIGHTS = {
-    "F0": 10,
-    "F1": 7,
-    "F2": 5,
-    "F3": 4,
-    "F4": 4,
-    "F5": 12,
+    "F0": 6,
+    "F1": 4,
+    "F2": 3,
+    "F3": 3,
+    "F4": 3,
+    "F5": 16,
     "F6": 6,
-    "F7": 6,
-    "F8": 16,
-    "F9": 3,
+    "F7": 10,
+    "F8": 18,
+    "F9": 2,
     "F10": 2,
-    "P": 15,
-    "S": 10,
+    "P": 16,
+    "S": 11,
 }
-CAPS = {"P": 3}
-DEFAULT_CAP = 2
+
+
+@functools.lru_cache(maxsize=1 << 16)
+def _kind(severity, message):
+    return kinds.classify(severity, message)
 
 
 def _same(tier, g, c):
@@ -56,8 +63,17 @@ def _same(tier, g, c):
 
 def match_unit(gold, cand):
     """Return (credit, tier_counts, false_reports) for one unit."""
-    g = [dict(d, kind=kinds.classify(d["severity"], d["message"])) for d in gold]
-    c = [dict(d, kind=kinds.classify(d["severity"], d["message"])) for d in cand]
+    g = [dict(d, kind=_kind(d["severity"], d["message"])) for d in gold]
+    files = {(d["severity"], d["file"]) for d in gold}
+    c = [
+        dict(
+            d,
+            kind=_kind(d["severity"], d["message"])
+            if (d["severity"], d["file"]) in files
+            else None,
+        )
+        for d in cand
+    ]
     used = [False] * len(c)
     done = [False] * len(g)
     counts = {name: 0 for name, _ in TIERS}
@@ -76,6 +92,11 @@ def match_unit(gold, cand):
     return credit, counts, used.count(False)
 
 
+def cap_for(n_gold):
+    """How many false reports of one unit are charged."""
+    return BASE_CAP + n_gold
+
+
 def new_family():
     return {
         "gold": 0,
@@ -86,18 +107,27 @@ def new_family():
         "charged_false_reports": 0,
         "clean_units": 0,
         "clean_units_with_reports": 0,
+        "clean_units_passed": 0,
+        "graded_units": 0,
+        "graded_units_exact": 0,
         "units_exact": 0,
         "tiers": {name: 0 for name, _ in TIERS},
     }
 
 
-def add_unit(fam, family_name, gold, cand, failed, clean):
-    """Fold one unit into a family tally. cand is None when the run failed."""
+def add_unit(fam, gold, cand, clean):
+    """Fold one unit into a family tally. cand is None when the run failed.
+
+    clean marks a unit with nothing expected (a clean package, an accepted change, or a session
+    check with nothing to report); every other unit is a graded unit.
+    """
     fam["units"] += 1
     fam["gold"] += len(gold)
     if clean:
         fam["clean_units"] += 1
-    if failed or cand is None:
+    else:
+        fam["graded_units"] += 1
+    if cand is None:
         fam["failed_runs"] += 1
         return
     credit, counts, fps = match_unit(gold, cand)
@@ -105,11 +135,17 @@ def add_unit(fam, family_name, gold, cand, failed, clean):
     for k, v in counts.items():
         fam["tiers"][k] += v
     fam["false_reports"] += fps
-    fam["charged_false_reports"] += min(CAPS.get(family_name, DEFAULT_CAP), fps)
-    if clean and fps:
-        fam["clean_units_with_reports"] += 1
-    if fps == 0 and counts["column"] == len(gold):
+    fam["charged_false_reports"] += min(cap_for(len(gold)), fps)
+    exact = fps == 0 and counts["column"] == len(gold)
+    if exact:
         fam["units_exact"] += 1
+    if clean:
+        if fps:
+            fam["clean_units_with_reports"] += 1
+        else:
+            fam["clean_units_passed"] += 1
+    elif exact:
+        fam["graded_units_exact"] += 1
 
 
 def family_score(fam, expected_gold):

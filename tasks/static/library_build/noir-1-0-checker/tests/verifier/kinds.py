@@ -7,6 +7,8 @@ characters.
 
 import re
 
+MAX_MESSAGE = 400
+
 KINDS = {
     # type checking
     "TY_RETURN": ("error", "expected type {expected}, found type {found}"),
@@ -180,7 +182,13 @@ REGEX = {k: _regex(t) for k, (_, t) in KINDS.items()}
 
 
 def classify(severity, message):
-    """Return the kind id of a message, or None. The template with the most literal text wins."""
+    """Return the kind id of a message, or None. The template with the most literal text wins.
+
+    A message longer than MAX_MESSAGE characters has no kind: every message in the catalogue is
+    far shorter, and the bound keeps matching linear in the output's size.
+    """
+    if len(message) > MAX_MESSAGE:
+        return None
     hits = [
         k for k, rx in REGEX.items() if KINDS[k][0] == severity and rx.match(message)
     ]
