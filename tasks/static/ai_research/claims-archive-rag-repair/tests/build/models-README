@@ -10,4 +10,10 @@ tessdata/fast/eng.traineddata   Tesseract English model, fast variant.          
 tessdata/best/eng.traineddata   Tesseract English model, best variant.           Apache-2.0
 tessdata/best/osd.traineddata   Tesseract orientation and script detection.      Apache-2.0
 
+Licences: each model folder holds the publisher's model card (README.md) at the pinned revision, which states
+its licence. The licence texts are in /models/LICENSES: Apache-2.0.txt (the Apache License 2.0, from apache.org)
+for Qwen3-VL-4B-Instruct, ColQwen2 v1.0 and the Tesseract language data (tesseract-ocr/tessdata_fast and
+tessdata_best), and MIT-bge-small-en-v1.5.txt (the MIT licence with its copyright notice, from the publisher's
+FlagOpen/FlagEmbedding repository, commit c086741f5e117b7b8ce1745ea00b6c262f281a01) for BGE small.
+
 The Tesseract engine itself comes with the tesserocr package. No other model may be added.

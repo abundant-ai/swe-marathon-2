@@ -50,6 +50,6 @@
   "tests/test_service.py": "f749149736afba202143465131aa2b42833e9f2a0d4af4c9209eee950b28fd6c",
   "tests/test_tables.py": "980e45c810c6fbf6f7dc0c0251cdc5cf21441688f9bbbdddd0f170e503f14381",
   "tools/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-  "tools/spotcheck.py": "e6eed60431cc4a1d64e3fde99e7b9d0434d300a2ce55afef9f32ee0bfb203921"
+  "tools/spotcheck.py": "785631803dd52bd9f2ec2e4b82db50ca582227c0622f1e568f895fce127d8188"
  }
 }

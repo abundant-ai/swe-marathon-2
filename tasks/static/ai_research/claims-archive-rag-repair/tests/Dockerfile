@@ -42,6 +42,7 @@ RUN pip install --no-deps --require-hashes -r /opt/build/requirements.lock
 COPY build/fetch_models.py /opt/build/fetch_models.py
 RUN python3 /opt/build/fetch_models.py /models && rm -rf /root/.cache
 COPY build/models-README /models/README
+COPY build/licenses/ /models/LICENSES/
 
 RUN python3 -c "import torch, transformers, tesserocr, pypdfium2, scipy.ndimage, sentence_transformers; \
 print('torch', torch.__version__, 'cuda', torch.version.cuda, 'transformers', transformers.__version__, \
@@ -52,10 +53,10 @@ ENV HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 \
     CUBLAS_WORKSPACE_CONFIG=:4096:8 TOKENIZERS_PARALLELISM=false
 
 # The delivered service runs as svc, a user with no home and no login shell. The checking code calls runuser,
-# ipcrm and timeout by absolute path or from /usr/bin; the build proves each is there.
+# unshare and timeout by absolute path or from /usr/bin; the build proves each is there.
 RUN useradd -M -d /nonexistent -u 1001 -s /usr/sbin/nologin svc \
  && test -x /usr/sbin/runuser && /usr/sbin/runuser --version \
- && test -x /usr/bin/ipcrm && test -x /usr/bin/timeout
+ && test -x /usr/bin/unshare && /usr/bin/unshare --version && test -x /usr/bin/timeout
 
 COPY test.sh grade.py run_service.py netcheck.py score.py grade.json shipped_app.json /tests/
 # The scale's end points (anchors_<GPU>.json), or the marker of a measurement build (MEASURE), never both.

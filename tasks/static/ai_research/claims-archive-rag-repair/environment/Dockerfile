@@ -41,6 +41,7 @@ RUN pip install --no-deps --require-hashes -r /opt/build/requirements.lock
 COPY build/fetch_models.py /opt/build/fetch_models.py
 RUN python3 /opt/build/fetch_models.py /models && rm -rf /root/.cache
 COPY build/models-README /models/README
+COPY build/licenses/ /models/LICENSES/
 
 RUN python3 -c "import torch, transformers, tesserocr, pypdfium2, scipy.ndimage, sentence_transformers; \
 print('torch', torch.__version__, 'cuda', torch.version.cuda, 'transformers', transformers.__version__, \

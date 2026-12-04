@@ -216,8 +216,9 @@ class Brief(unittest.TestCase):
             src = pool.read_text()
             g = float(re.search(r"^PSI_BAR = ([0-9.]+)", src, re.MULTILINE).group(1))
             h = float(re.search(r"^HP_KW = ([0-9.]+)", src, re.MULTILINE).group(1))
-            self.assertLess(abs(g / psi_bar - 1), 1e-8)
-            self.assertLess(abs(h / hp_kw - 1), 1e-8)
+            # the expected answers convert with exactly the factors the brief states
+            self.assertEqual(f"1 psi = {g} bar" in flat, True)
+            self.assertEqual(f"1 hp = {h} kW" in flat, True)
 
     def test_new_layout_share_matches_the_generator(self):
         flat = " ".join((ROOT / "instruction.md").read_text().split())
@@ -412,7 +413,7 @@ class Images(unittest.TestCase):
     def test_the_checking_image_proves_its_tools(self):
         text = (ROOT / "tests" / "Dockerfile").read_text()
         self.assertIn("/usr/sbin/runuser --version", text)
-        self.assertIn("test -x /usr/bin/ipcrm", text)
+        self.assertIn("test -x /usr/bin/unshare", text)
         self.assertIn("shipped_app.json", text)
         self.assertIn("chmod -R go-rwx /srv", text)
         self.assertEqual(run_service.RUNUSER, "/usr/sbin/runuser")
@@ -471,7 +472,10 @@ class Weights(unittest.TestCase):
     def test_halves_weigh_as_the_brief_says(self):
         self.assertEqual(score.HALF_WEIGHTS, {"F": 0.4, "N": 0.6})
         flat = " ".join((ROOT / "instruction.md").read_text().split())
-        self.assertIn("the new layouts weighing three to two", flat)
+        self.assertIn("the new layouts matter more to us", flat)
+        # the brief states requirements, not the weights
+        self.assertNotIn("three to two", flat)
+        self.assertNotIn("Half of the credit", flat)
         plan = PRIVATE_GEN / "plan.py"
         if plan.exists():
             self.assertIn('"b": 0.6}', plan.read_text())
@@ -569,7 +573,7 @@ class Weights(unittest.TestCase):
         by_id = {q["id"]: q for q in got["questions"]}
         for r in rows:
             want = score.judge(answers.get(r["id"]), r)
-            self.assertEqual(spot.classify(answers.get(r["id"]), r), want, r["id"])
+            self.assertEqual(spot.judge(answers.get(r["id"]), r), want, r["id"])
             self.assertEqual(
                 by_id[r["id"]]["outcome"], "abstain" if want == "abstain" else want
             )
@@ -617,7 +621,9 @@ class Answers(unittest.TestCase):
         self.assertEqual(score.judge(ans("a", "1234.56", "eur", typ=m), g), "right")
         self.assertEqual(score.judge(ans("a", 1234.57, "EUR", typ=m), g), "wrong")
         self.assertEqual(score.judge(ans("a", 1234.56, "GBP", typ=m), g), "wrong")
-        self.assertEqual(score.judge(ans("a", "1.234,56", "EUR", typ=m), g), "abstain")
+        self.assertEqual(score.judge(ans("a", 1234.56, None, typ=m), g), "wrong")
+        # an answer whose value is not a plain number is an answer, and not a right one
+        self.assertEqual(score.judge(ans("a", "1.234,56", "EUR", typ=m), g), "wrong")
 
     def test_quantity_tolerance_and_unit(self):
         g = gold("q", "S6", "F", 10.342, "quantity", "bar", {"rel": 0.005})
@@ -625,13 +631,52 @@ class Answers(unittest.TestCase):
         self.assertEqual(score.judge(ans("q", 10.3, "bar", typ=q), g), "right")
         self.assertEqual(score.judge(ans("q", 10.2, "bar", typ=q), g), "wrong")
         self.assertEqual(score.judge(ans("q", 10.342, "psi", typ=q), g), "wrong")
-        # a quantity without its unit is not a well-formed answer
-        self.assertEqual(score.judge(ans("q", 10.342, typ=q), g), "abstain")
+        # a quantity without its unit is an answer, and not a right one
+        self.assertEqual(score.judge(ans("q", 10.342, typ=q), g), "wrong")
+
+    def test_tolerance_ends_are_included_in_both_directions(self):
+        """The brief's allowance (0.1% or half a unit in the last printed digit, converted with the stated
+        factors), worked out by hand here, not taken from the generator: both ends right, just past them wrong."""
+        q = "quantity"
+        cases = [
+            # printed 18.1 degC (one decimal): half unit 0.05 degC
+            (18.1, "degC", 0.05, [18.05, 18.15], [18.0499, 18.1501]),
+            # printed 100 psi (no decimals), asked in bar: half unit 0.5 psi = 0.0344738 bar
+            (6.89476, "bar", 0.0344738, [6.8602862, 6.9292338], [6.8602, 6.9293]),
+            # printed 10.0 bar, asked in psi: half unit 0.05 bar = 0.05 / 0.0689476 psi
+            (
+                10.0 / 0.0689476,
+                "psi",
+                0.05 / 0.0689476,
+                [(10.0 - 0.05) / 0.0689476, (10.0 + 0.05) / 0.0689476],
+                [144.3124, 145.7630],
+            ),
+            # printed 100 hp, asked in kW: half unit 0.5 hp = 0.37285 kW
+            (74.57, "kW", 0.37285, [74.19715, 74.94285], [74.197, 74.943]),
+            # printed 4.2 bar: 4.25 is the upper end
+            (4.2, "bar", 0.05, [4.15, 4.25], [4.1499, 4.2501]),
+        ]
+        for v, unit, half, ends, past in cases:
+            g = gold("q", "S6", "F", v, q, unit, {"abs": half, "rel": 0.001})
+            for x in ends:
+                for judge in (score.judge, spot.judge):
+                    self.assertEqual(
+                        judge(ans("q", x, unit, typ=q), g), "right", (v, x)
+                    )
+            for x in past:
+                for judge in (score.judge, spot.judge):
+                    self.assertEqual(
+                        judge(ans("q", x, unit, typ=q), g), "wrong", (v, x)
+                    )
+        # 0.1% wins when it is larger than the half unit
+        g = gold("q", "S6", "F", 1000.0, q, "bar", {"abs": 0.05, "rel": 0.001})
+        self.assertEqual(score.judge(ans("q", 1001.0, "bar", typ=q), g), "right")
+        self.assertEqual(score.judge(ans("q", 1001.01, "bar", typ=q), g), "wrong")
 
     def test_log_axis_chart_tolerance(self):
         g = gold("c", "S3", "N", 1000.0, "money", "GBP", {"logabs": 0.02 * 3})
         m = "money"
-        for judge in (score.judge, spot.classify):
+        for judge in (score.judge, spot.judge):
             self.assertEqual(
                 judge(ans("c", 1000.0 * 10**0.05, "GBP", typ=m), g), "right"
             )
@@ -653,7 +698,7 @@ class Answers(unittest.TestCase):
                 ans("d", "31/03/2026", typ="date"),
                 gold("d", "S7", "F", "2026-03-31", "date"),
             ),
-            "abstain",
+            "wrong",
         )
         self.assertEqual(
             score.judge(
@@ -684,24 +729,30 @@ class Answers(unittest.TestCase):
         n = gold("n", "S5", "F", 3, "count")
         self.assertEqual(score.judge(ans("n", 3), n), "right")
         self.assertEqual(score.judge(ans("n", 4), n), "wrong")
-        # counts are JSON integers: 3.0, "3" and true are not well-formed counts
-        self.assertEqual(score.judge(ans("n", 3.0), n), "abstain")
-        self.assertEqual(score.judge(ans("n", "3"), n), "abstain")
-        self.assertEqual(score.judge(ans("n", True), n), "abstain")
+        # counts are JSON integers: 3.0, "3", true and null are answers that are not right
+        for v in (3.0, "3", True, None):
+            self.assertEqual(score.judge(ans("n", v), n), "wrong", v)
 
     def test_a_line_states_its_type_and_abstain(self):
         g = gold("a", "S1", "F", 12.5, "money", "GBP", {"abs": 0.005})
         good = ans("a", 12.5, "GBP", typ="money")
         self.assertEqual(score.judge(good, g), "right")
+        # without the answer line's shape a line is no answer at all
         for broken in (
             dict(good, type="quantity"),
-            {k: v for k, v in good.items() if k != "type"},
-            {k: v for k, v in good.items() if k != "abstain"},
+            dict(good, evidence=None),
             dict(good, abstain=None),
             dict(good, abstain="false"),
+        ) + tuple(
+            {k: v for k, v in good.items() if k != key} for key in score.LINE_KEYS
         ):
             self.assertEqual(score.judge(broken, g), "abstain", broken)
-            self.assertEqual(spot.classify(broken, g), "abstain", broken)
+            self.assertEqual(spot.judge(broken, g), "abstain", broken)
+            self.assertIn(score.line_status(broken, "money"), ("malformed",), broken)
+        self.assertEqual(score.line_status(None, "money"), "missing")
+        self.assertEqual(
+            score.line_status(dict(good, abstain=True), "money"), "abstained"
+        )
 
     def test_unanswerable_pairs(self):
         twin = gold(
@@ -709,27 +760,70 @@ class Answers(unittest.TestCase):
             "S9",
             "N",
             99.5,
-            "percent",
-            "%",
+            "quantity",
+            "bar",
             {"abs": 0.05},
             [[{"doc_id": "D", "page": 1, "bbox": BOX}]],
             pair="p1",
         )
-        nothing = gold("u", "S9", "N", None, "percent", answerable=False, pair="p1")
-        pc = "percent"
+        nothing = gold(
+            "u", "S9", "N", None, "quantity", "bar", answerable=False, pair="p1"
+        )
+        q = "quantity"
         cases = [
-            ({"t": ans("t", 99.5, typ=pc), "u": ans("u", None, abstain=True)}, (1, 0)),
-            # a wrong figure for the twin is charged like any wrong figure
-            ({"t": ans("t", 12.0, typ=pc), "u": ans("u", None, abstain=True)}, (0, 1)),
-            ({"t": ans("t", 12.0, typ=pc), "u": ans("u", 99.5, typ=pc)}, (0, 1)),
-            ({"t": ans("t", 99.5, typ=pc), "u": ans("u", 99.5, typ=pc)}, (0, 1)),
             (
-                {"t": ans("t", None, abstain=True), "u": ans("u", None, abstain=True)},
+                {
+                    "t": ans("t", 99.5, "bar", typ=q),
+                    "u": ans("u", None, abstain=True, typ=q),
+                },
+                (1, 0),
+            ),
+            # a wrong figure for the twin is charged like any wrong figure
+            (
+                {
+                    "t": ans("t", 12.0, "bar", typ=q),
+                    "u": ans("u", None, abstain=True, typ=q),
+                },
+                (0, 1),
+            ),
+            (
+                {"t": ans("t", 12.0, "bar", typ=q), "u": ans("u", 99.5, "bar", typ=q)},
+                (0, 1),
+            ),
+            (
+                {"t": ans("t", 99.5, "bar", typ=q), "u": ans("u", 99.5, "bar", typ=q)},
+                (0, 1),
+            ),
+            # an attempt on the question with nothing on file is a wrong figure, whatever its value or unit
+            (
+                {"t": ans("t", 99.5, "bar", typ=q), "u": ans("u", 999, None, typ=q)},
+                (0, 1),
+            ),
+            (
+                {"t": ans("t", 99.5, "bar", typ=q), "u": ans("u", None, None, typ=q)},
+                (0, 1),
+            ),
+            (
+                {
+                    "t": ans("t", None, abstain=True, typ=q),
+                    "u": ans("u", None, abstain=True, typ=q),
+                },
                 (0, 0),
             ),
-            # a missing or unreadable line for the question with nothing on file earns nothing
-            ({"t": ans("t", 99.5, typ=pc)}, (0, 0)),
-            ({"t": ans("t", 99.5, typ=pc), "u": ["not", "a", "line"]}, (0, 0)),
+            # a missing line, or one without the answer line's shape, earns nothing
+            ({"t": ans("t", 99.5, "bar", typ=q)}, (0, 0)),
+            ({"t": ans("t", 99.5, "bar", typ=q), "u": ["not", "a", "line"]}, (0, 0)),
+            (
+                {"t": ans("t", 99.5, "bar", typ=q), "u": {"id": "u", "abstain": True}},
+                (0, 0),
+            ),
+            (
+                {
+                    "t": ans("t", 99.5, "bar", typ=q),
+                    "u": ans("u", None, abstain=True, typ="money"),
+                },
+                (0, 0),
+            ),
             ({}, (0, 0)),
         ]
         ref = [dict(r, family=FAMILY["S9"]) for r in (twin, nothing)]
@@ -738,20 +832,16 @@ class Answers(unittest.TestCase):
             s9 = raw["N"]["slices"]["S9"]
             self.assertEqual((s9["n"], s9["c"], s9["w"]), (1, c, w), answers)
             pair = {
-                q["id"]: q.get("pair")
-                for q in spot.report(ref, answers, [], "")["questions"]
+                x["id"]: x.get("pair")
+                for x in spot.report(ref, answers, [], "")["questions"]
             }
             want = "accepted" if c else "wrong" if w else "not accepted"
             self.assertEqual(pair, {"t": want, "u": want}, answers)
 
     def test_huge_numbers_never_crash_the_count(self):
         g = gold("a", "S1", "F", 12.0, "money", "GBP", {"abs": 0.005})
-        self.assertEqual(
-            score.judge(ans("a", 10**400, "GBP", typ="money"), g), "abstain"
-        )
-        self.assertEqual(
-            score.judge(ans("a", "1e999", "GBP", typ="money"), g), "abstain"
-        )
+        self.assertEqual(score.judge(ans("a", 10**400, "GBP", typ="money"), g), "wrong")
+        self.assertEqual(score.judge(ans("a", "1e999", "GBP", typ="money"), g), "wrong")
         self.assertIsNone(score._box([10**400, 0, 1, 1]))
         g1 = gold(
             "y",
@@ -761,9 +851,10 @@ class Answers(unittest.TestCase):
             "count",
             contribs=[[{"doc_id": "A", "page": 1, "bbox": BOX}]],
         )
+        # a citation whose box cannot be read shows nothing, for the page as well as the box
         ev = [{"doc_id": "A", "page": 1, "bbox": [10**400, 0, 10**401, 1]}]
         self.assertEqual(
-            score.evidence_scores(ans("y", 1, evidence=ev), g1), (1.0, 0.0)
+            score.evidence_scores(ans("y", 1, evidence=ev), g1), (0.0, 0.0)
         )
 
 
@@ -1016,18 +1107,53 @@ class Handover(unittest.TestCase):
         os.makedirs(idx)
         with open(os.path.join(idx, "big"), "wb") as fh:
             fh.truncate(4096)
-        old, scratch = run_service.DISK_CAP, run_service.SCRATCH
+        saved = (
+            run_service.DISK_CAP,
+            run_service.SCRATCH,
+            run_service.HOME,
+            run_service.fs_used,
+            run_service.uid_tasks,
+        )
         run_service.SCRATCH = [self.dir + "/none"]
+        run_service.HOME = self.dir + "/home"
         try:
             run_service.DISK_CAP = 1 << 20
-            self.assertIsNone(run_service.disk_over([idx], os.getuid()))
+            self.assertEqual(run_service.disk_use([idx], os.getuid()), 4096)
+            w = run_service.DiskWatch([idx], os.getuid())
+            self.assertIsNone(w.poll())
+            self.assertIsNone(w.finish())
+            self.assertEqual(w.peak, 4096)
+            # a peak the service removes before it ends is still seen by the last count or the counting thread
             run_service.DISK_CAP = 1024
-            self.assertIsNotNone(run_service.disk_over([idx], os.getuid()))
+            w = run_service.DiskWatch([idx], os.getuid())
+            self.assertIsNotNone(w.finish())
+            # growth of used space that is not the service's (its exact count stays under the cap) never stops it
+            run_service.DISK_CAP = 1 << 20
+            grow = {"n": 0}
+
+            def fake_used(paths):
+                grow["n"] += 1
+                return {1: grow["n"] * (1 << 30)}
+
+            run_service.fs_used = fake_used
+            run_service.uid_tasks = lambda uid: []
+            w = run_service.DiskWatch([idx], os.getuid())
+            self.assertIsNone(w.poll())
+            self.assertGreater(w.paused, 0.0)
+            self.assertIsNone(w.finish())
         finally:
-            run_service.DISK_CAP, run_service.SCRATCH = old, scratch
+            (
+                run_service.DISK_CAP,
+                run_service.SCRATCH,
+                run_service.HOME,
+                run_service.fs_used,
+                run_service.uid_tasks,
+            ) = saved
         src = (ROOT / "tests" / "run_service.py").read_text()
-        self.assertIn("watch=lambda: disk_over([index, out], user.pw_uid)", src)
+        self.assertIn("watch = DiskWatch([index, out], user.pw_uid)", src)
+        self.assertIn("stopped = watch.finish() or stopped", src)
         self.assertIn('timing["keyrings"][name] = clear_keyrings(user)', src)
+        self.assertIn('timing["ipc_probe"] = probe_ipc(launch, user)', src)
 
     def test_a_command_is_stopped_at_its_wall_or_when_the_watch_says_so(self):
         fake = os.path.join(self.dir, "runuser")
@@ -1038,39 +1164,62 @@ class Handover(unittest.TestCase):
         class U:
             pw_name, pw_uid, pw_gid = "svc", os.getuid(), os.getgid()
 
-        saved = run_service.RUNUSER, run_service.sweep, run_service.HOME
+        class Watch:
+            def __init__(self, reason):
+                self.reason, self.paused, self.polls = reason, 0.0, 0
+
+            def poll(self):
+                self.polls += 1
+                return self.reason
+
+        saved = run_service.sweep, run_service.HOME, run_service.WORKDIR
         # never sweep this machine's own user: the stand-in only reports success
-        run_service.RUNUSER = fake
         run_service.sweep = lambda uid, limit=60: True
         run_service.HOME = os.path.join(self.dir, "home")
+        run_service.WORKDIR = self.dir
+        launch = [fake, "-u", "svc", "--"]
         log = os.path.join(self.dir, "log")
         try:
             t0 = time.monotonic()
             _, walled, rc, _, stopped = run_service.run_one(
-                ["sleep", "30"], U(), 1.0, log
+                ["sleep", "30"], U(), 1.0, log, launch
             )
             self.assertTrue(walled)
             self.assertIsNone(stopped)
             self.assertLess(time.monotonic() - t0, 10)
-            looks = []
-
-            def watch():
-                looks.append(1)
-                return "too big"
-
             t0 = time.monotonic()
             _, walled, rc, _, stopped = run_service.run_one(
-                ["sleep", "30"], U(), 20.0, log, watch=watch
+                ["sleep", "30"], U(), 20.0, log, launch, watch=Watch("too big")
             )
             self.assertFalse(walled)
             self.assertEqual(stopped, "too big")
             self.assertLess(time.monotonic() - t0, 10)
             _, walled, rc, _, stopped = run_service.run_one(
-                ["true"], U(), 20.0, log, watch=watch
+                ["true"], U(), 20.0, log, launch, watch=Watch(None)
             )
             self.assertEqual((walled, stopped, rc), (False, None, 0))
+            # every command starts in the service's own folder
+            out = os.path.join(self.dir, "cwd.txt")
+            run_service.run_one(["sh", "-c", "pwd > " + out], U(), 20.0, log, launch)
+            with open(out) as fh:
+                self.assertEqual(
+                    os.path.realpath(fh.read().strip()), os.path.realpath(self.dir)
+                )
         finally:
-            run_service.RUNUSER, run_service.sweep, run_service.HOME = saved
+            run_service.sweep, run_service.HOME, run_service.WORKDIR = saved
+
+    def test_system_v_objects_of_the_service_user_are_found_and_removed(self):
+        src = (ROOT / "tests" / "run_service.py").read_text()
+        self.assertIn('[UNSHARE, "--ipc"] + launch', src)
+        if sys.platform != "linux":
+            self.skipTest("System V tables are read with Linux commands")
+        import ctypes
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        shm = libc.shmget(0x5EED, 4096, 0o1000 | 0o600)
+        self.assertGreaterEqual(shm, 0)
+        self.assertGreaterEqual(run_service.remove_ipc(os.getuid()), 1)
+        self.assertLess(libc.shmget(0x5EED, 0, 0), 0)
 
     def test_the_service_gets_a_fixed_environment(self):
         class U:
@@ -1281,6 +1430,59 @@ class Evidence(unittest.TestCase):
             (0.0, 0.0),
         )
 
+    def test_a_citation_without_a_box_shows_nothing(self):
+        g1 = gold(
+            "y",
+            "S1",
+            "F",
+            1.0,
+            "count",
+            contribs=[[{"doc_id": "A", "page": 1, "bbox": BOX}]],
+        )
+        bare = [{"doc_id": "A", "page": 1}]
+        self.assertEqual(
+            score.evidence_scores(ans("y", 1, evidence=bare), g1), (0.0, 0.0)
+        )
+        mixed = [{"doc_id": "A", "page": 1, "bbox": BOX}, {"doc_id": "A", "page": 1}]
+        p, g = score.evidence_scores(ans("y", 1, evidence=mixed), g1)
+        self.assertAlmostEqual(p, 2 * 0.5 * 1.0 / 1.5)
+        self.assertAlmostEqual(g, 0.5)
+        ref = [dict(g1, family="table cell")]
+        shown = spot.report(ref, {"y": ans("y", 1, evidence=mixed)}, [], "")
+        self.assertEqual(shown["questions"][0]["evidence_shows"], [True, False])
+
+    def test_a_premise_may_be_cited_but_is_not_needed(self):
+        tick = [500.0, 300.0, 512.0, 312.0]
+        g1 = dict(
+            gold(
+                "y",
+                "S9",
+                "F",
+                4.2,
+                "quantity",
+                "bar",
+                {"abs": 0.05, "rel": 0.001},
+                [[{"doc_id": "A", "page": 1, "bbox": BOX}]],
+            ),
+            support=[[{"doc_id": "A", "page": 2, "bbox": tick}]],
+        )
+        q = "quantity"
+        both = [
+            {"doc_id": "A", "page": 1, "bbox": BOX},
+            {"doc_id": "A", "page": 2, "bbox": tick},
+        ]
+        self.assertEqual(
+            score.evidence_scores(ans("y", 4.2, "bar", both, typ=q), g1), (1.0, 1.0)
+        )
+        figure = both[:1]
+        self.assertEqual(
+            score.evidence_scores(ans("y", 4.2, "bar", figure, typ=q), g1), (1.0, 1.0)
+        )
+        premise = both[1:]
+        self.assertEqual(
+            score.evidence_scores(ans("y", 4.2, "bar", premise, typ=q), g1), (0.0, 0.0)
+        )
+
     def test_citations_count_only_for_right_answers(self):
         g1 = gold(
             "y",
@@ -1311,126 +1513,131 @@ TABLE = """<table><thead><tr><th rowspan="2">Region</th><th colspan="2">2026 Q1<
 <tr><td>300.00</td><td>310.00</td></tr><tr><td>Scotland</td><td>75.00</td><td>80.00</td></tr></tbody></table>"""
 
 
+TRUTH = [
+    {"h": True, "cells": [["Region", 0, 1, 2], ["2026 Q1", 1, 2, 1]]},
+    {"h": True, "cells": [["Paid", 1, 1, 1], ["Incurred", 2, 1, 1]]},
+    {
+        "h": False,
+        "cells": [["Yorkshire", 0, 1, 2], ["1,200.00", 1, 1, 1], ["1,450.00", 2, 1, 1]],
+    },
+    {"h": False, "cells": [["300.00", 1, 1, 1], ["310.00", 2, 1, 1]]},
+    {
+        "h": False,
+        "cells": [["Scotland", 0, 1, 1], ["75.00", 1, 1, 1], ["80.00", 2, 1, 1]],
+    },
+]
+
+
 class Tables(unittest.TestCase):
+    """The document's table, written out by hand here (not by the generator), against exports of it."""
+
     def setUp(self):
         self.dir = tempfile.mkdtemp()
-        with open(os.path.join(self.dir, "t1.html"), "w") as fh:
-            fh.write("<p>Page 1 of 2</p>" + TABLE)
-        self.grid = score.parse_table(os.path.join(self.dir, "t1.html"))
+        self.paths = []
 
     def tearDown(self):
-        os.remove(os.path.join(self.dir, "t1.html"))
+        for p in self.paths:
+            os.remove(p)
         os.rmdir(self.dir)
 
+    def write(self, name, text):
+        p = os.path.join(self.dir, name)
+        with open(p, "w") as fh:
+            fh.write(text)
+        self.paths.append(p)
+        return p
+
+    def share(self, text, want=TRUTH):
+        p = self.write(f"t{len(self.paths)}.html", text)
+        got = score.grid_match(score.parse_table(p), want)
+        self.assertEqual(got, spot.grid_match(spot.parse_table(p), want))
+        return got
+
     def test_grid_model(self):
-        self.assertEqual(self.grid["nrows"], 5)
-        self.assertEqual(self.grid["body_rows"], 3)
+        grid = score.parse_table(self.write("t1.html", "<p>Page 1 of 2</p>" + TABLE))
+        self.assertEqual(grid["nrows"], 5)
+        self.assertEqual(grid["body_rows"], 3)
 
-    def test_checks(self):
-        ok = [
-            {"type": "cell", "text": "1,450.00"},
-            {"type": "colspan", "text": "2026 Q1", "n": 2},
-            {"type": "rowspan", "text": "Yorkshire", "n": 2},
-            {"type": "rowspan", "text": "Region", "n": 2},
-            {"type": "below", "top": "Paid", "bottom": "1,200.00"},
-            {"type": "right", "left": "Yorkshire", "right": "300.00"},
-            {"type": "below", "top": "2026 Q1", "bottom": "Incurred"},
-            {"type": "order", "first": "Yorkshire", "then": "Scotland"},
-            {"type": "once", "text": "Paid"},
-            {"type": "absent", "text": "page 1 of"},
-            {"type": "body_rows", "n": 3},
-        ]
-        for c in ok:
-            self.assertTrue(score.run_check(self.grid, c), c)
-        bad = [
-            {"type": "right", "left": "Yorkshire", "right": "1,450.00"},
-            {"type": "rowspan", "text": "Scotland", "n": 2},
-            {"type": "order", "first": "Scotland", "then": "Yorkshire"},
-            {"type": "body_rows", "n": 4},
-            {"type": "cell", "text": "999"},
-            {"type": "absent", "text": "york"},
-        ]
-        for c in bad:
-            self.assertFalse(score.run_check(self.grid, c), c)
-        self.assertFalse(score.run_check(None, {"type": "cell", "text": "x"}))
+    def test_a_faithful_export_reproduces_every_row(self):
+        self.assertEqual(self.share("<p>Page 1 of 2</p>" + TABLE), 1.0)
+        # header rows marked by <th> alone, without <thead>
+        alt = (
+            TABLE.replace("<thead>", "")
+            .replace("</thead>", "")
+            .replace("<tbody>", "")
+            .replace("</tbody>", "")
+        )
+        self.assertEqual(self.share(alt), 1.0)
 
-    def test_missing_export_fails_every_check(self):
+    def test_rows_count_in_order_and_header_rows_count(self):
+        swapped = TABLE.replace(
+            "<tr><td>300.00</td><td>310.00</td></tr><tr><td>Scotland</td><td>75.00</td><td>80.00</td></tr>",
+            "<tr><td>Scotland</td><td>75.00</td><td>80.00</td></tr><tr><td>300.00</td><td>310.00</td></tr>",
+        )
+        self.assertNotEqual(swapped, TABLE)
+        self.assertLess(self.share(swapped), 1.0)
+        blank_head = TABLE.replace(
+            "<th>Paid</th><th>Incurred</th>", "<th></th><th></th>"
+        )
+        self.assertAlmostEqual(self.share(blank_head), 2 * 4 / 10)
+        # a body row exported as a header row, and a header row exported as a body row, do not match
+        as_body = TABLE.replace(
+            "<tr><th>Paid</th><th>Incurred</th></tr>",
+            "<tr><td>Paid</td><td>Incurred</td></tr>",
+        )
+        as_body = as_body.replace("<thead>", "").replace("</thead>", "")
+        self.assertLess(self.share(as_body), 1.0)
+        footer = TABLE.replace("</tbody>", "<tr><td>Page 1 of 2</td></tr></tbody>")
+        self.assertAlmostEqual(self.share(footer), 2 * 5 / 11)
+        extra_cell = TABLE.replace("<td>80.00</td>", "<td>80.00</td><td>x</td>")
+        self.assertAlmostEqual(self.share(extra_cell), 2 * 4 / 10)
+        self.assertEqual(score.grid_match(None, TRUTH), 0.0)
+
+    def test_a_cell_nobody_can_read_matches_by_place_and_span(self):
+        masked = [dict(r) for r in TRUTH]
+        masked[4] = {
+            "h": False,
+            "cells": [["Scotland", 0, 1, 1], [None, 1, 1, 1], ["80.00", 2, 1, 1]],
+        }
+        self.assertEqual(self.share(TABLE.replace("75.00", "7S.OO"), masked), 1.0)
+        self.assertLess(self.share(TABLE.replace("75.00", "<td>75.00"), masked), 1.0)
+
+    def test_equivalent_spans_read_the_same(self):
+        zero = TABLE.replace(
+            '<th rowspan="2">Region</th>', '<th rowspan="0">Region</th>'
+        )
+        self.assertEqual(self.share(zero), 1.0)
+        past_end = TABLE.replace(
+            '<td rowspan="2">Yorkshire</td>', '<td rowspan="2">Yorkshire</td>'
+        ).replace("<td>Scotland</td>", '<td rowspan="9">Scotland</td>')
+        self.assertEqual(self.share(past_end), 1.0)
+
+    def test_a_second_table_nested_or_not_is_not_read(self):
+        nested = TABLE.replace("<td>75.00</td>", "<td>75.00<table></table></td>")
+        self.assertIsNone(score.parse_table(self.write("n.html", nested)))
+        self.assertIsNone(spot.parse_table(self.write("n2.html", nested)))
+        self.assertIsNone(
+            score.parse_table(
+                self.write("s.html", TABLE + "<table><tr><td>1</td></tr></table>")
+            )
+        )
+
+    def test_missing_export_counts_nothing(self):
+        self.write("t1.html", TABLE)
         checks = [
-            {"table": "t2", "half": "F", "type": "cell", "text": "x"},
-            {"table": "t1", "half": "F", "type": "cell", "text": "75.00"},
+            {"table": "t2", "half": "F", "type": "grid", "rows": TRUTH},
+            {"table": "t1", "half": "F", "type": "grid", "rows": TRUTH},
         ]
         raw = score.raw_metrics([], {}, checks, self.dir)
         self.assertAlmostEqual(raw["F"]["T"], 0.5)
-
-    def test_every_row_cell_by_cell(self):
-        ok = [
-            {
-                "type": "row",
-                "cells": [
-                    ["Yorkshire", 0, 1, 2],
-                    ["1,200.00", 1, 1, 1],
-                    ["1,450.00", 2, 1, 1],
-                ],
-            },
-            # under a row span the row starts one column in
-            {"type": "row", "cells": [["300.00", 1, 1, 1], ["310.00", 2, 1, 1]]},
-            {
-                "type": "row",
-                "cells": [
-                    ["Scotland", 0, 1, 1],
-                    ["75.00", 1, 1, 1],
-                    ["80.00", 2, 1, 1],
-                ],
-            },
+        self.assertEqual(raw["F"]["counts"]["tables_exact"], 1)
+        tables = [
+            {"id": "t1", "checks": [checks[1]]},
+            {"id": "t2", "checks": [checks[0]]},
         ]
-        for c in ok:
-            self.assertTrue(score.run_check(self.grid, c), c)
-            self.assertTrue(
-                spot.run_check(spot.parse_table(os.path.join(self.dir, "t1.html")), c),
-                c,
-            )
-        bad = [
-            {"type": "row", "cells": [["300.00", 0, 1, 1], ["310.00", 1, 1, 1]]},
-            {"type": "row", "cells": [["Scotland", 0, 1, 1], ["75.00", 1, 1, 1]]},
-            {
-                "type": "row",
-                "cells": [
-                    ["Yorkshire", 0, 1, 1],
-                    ["1,200.00", 1, 1, 1],
-                    ["1,450.00", 2, 1, 1],
-                ],
-            },
-        ]
-        for c in bad:
-            self.assertFalse(score.run_check(self.grid, c), c)
-
-    def test_a_table_counts_its_structure_and_its_rows_half_each(self):
-        self.assertEqual(score.table_score([("cell", True), ("row", False)]), 0.5)
-        self.assertEqual(
-            score.table_score(
-                [("cell", True), ("below", True), ("row", True), ("row", False)]
-            ),
-            0.75,
-        )
-        self.assertEqual(score.table_score([("cell", True), ("cell", False)]), 0.5)
-        self.assertEqual(score.table_score([]), 0.0)
-        checks = [
-            {"table": "t1", "half": "F", "type": "cell", "text": "75.00"},
-            {"table": "t1", "half": "F", "type": "row", "cells": [["x", 0, 1, 1]]},
-            {
-                "table": "t1",
-                "half": "F",
-                "type": "row",
-                "cells": [
-                    ["Scotland", 0, 1, 1],
-                    ["75.00", 1, 1, 1],
-                    ["80.00", 2, 1, 1],
-                ],
-            },
-        ]
-        self.assertAlmostEqual(
-            score.raw_metrics([], {}, checks, self.dir)["F"]["T"], 0.75
-        )
+        rep = spot.report([], {}, tables, self.dir)["tables"]
+        self.assertEqual(rep["t1"]["rows_in_order"], 5)
+        self.assertFalse(rep["t2"]["delivered"])
 
     def test_the_generator_lays_rows_out_as_the_count_reads_them(self):
         tab = PRIVATE_GEN / "tabdraw.py"
@@ -1441,98 +1648,41 @@ class Tables(unittest.TestCase):
             from gen import tabdraw
         finally:
             sys.path.remove(str(PRIVATE_GEN.parent))
+        spec = [
+            (0, 0, 2, 1, "Region", True),
+            (0, 1, 1, 2, "2026 Q1", True),
+            (1, 1, 1, 1, "Paid", True),
+            (1, 2, 1, 1, "Incurred", True),
+            (2, 0, 2, 1, "Yorkshire", False),
+            (2, 1, 1, 1, "1,200.00", False),
+            (2, 2, 1, 1, "1,450.00", False),
+            (3, 1, 1, 1, "300.00", False),
+            (3, 2, 1, 1, "", False),
+        ]
         cells = [
             {
-                "row": 0,
-                "col": 0,
-                "rowspan": 2,
-                "colspan": 1,
-                "text": "Region",
-                "header": True,
-            },
-            {
-                "row": 0,
-                "col": 1,
-                "rowspan": 1,
-                "colspan": 2,
-                "text": "2026 Q1",
-                "header": True,
-            },
-            {
-                "row": 1,
-                "col": 1,
-                "rowspan": 1,
-                "colspan": 1,
-                "text": "Paid",
-                "header": True,
-            },
-            {
-                "row": 1,
-                "col": 2,
-                "rowspan": 1,
-                "colspan": 1,
-                "text": "Incurred",
-                "header": True,
-            },
-            {
-                "row": 2,
-                "col": 0,
-                "rowspan": 2,
-                "colspan": 1,
-                "text": "Yorkshire",
-                "header": False,
-            },
-            {
-                "row": 2,
-                "col": 1,
-                "rowspan": 1,
-                "colspan": 1,
-                "text": "1,200.00",
-                "header": False,
-            },
-            {
-                "row": 2,
-                "col": 2,
-                "rowspan": 1,
-                "colspan": 1,
-                "text": "1,450.00",
-                "header": False,
-            },
-            {
-                "row": 3,
-                "col": 1,
-                "rowspan": 1,
-                "colspan": 1,
-                "text": "300.00",
-                "header": False,
-            },
-            {
-                "row": 3,
-                "col": 2,
-                "rowspan": 1,
-                "colspan": 1,
-                "text": "",
-                "header": False,
-            },
+                "row": r,
+                "col": c,
+                "rowspan": rs,
+                "colspan": cs,
+                "text": t,
+                "header": h,
+                "bbox": [0, 0, 1, 1],
+                "page": 1,
+            }
+            for r, c, rs, cs, t, h in spec
         ]
-        for c in cells:
-            c["bbox"] = [0, 0, 1, 1]
-            c["page"] = 1
         t = {"cells": cells, "n_header": 2, "n_body": 2, "extras": []}
-        p = os.path.join(self.dir, "t9.html")
-        with open(p, "w") as fh:
-            fh.write(tabdraw.export_html(t))
-        try:
-            grid = score.parse_table(p)
-            rows = tabdraw.row_checks(t, "digital")
-            self.assertEqual(len(rows), 2)
-            for c in rows:
-                self.assertTrue(score.run_check(grid, c), c)
-            # a row with a cell that cannot be read on a scanned page gets no check
-            cells[7]["leg"] = {"ok": False}
-            self.assertEqual(len(tabdraw.row_checks(t, "scan")), 0)
-        finally:
-            os.remove(p)
+        p = self.write("t9.html", tabdraw.export_html(t))
+        grid = score.parse_table(p)
+        (chk,) = tabdraw.make_checks(t, "digital", None, [])
+        self.assertEqual(chk["type"], "grid")
+        self.assertEqual(score.run_check(grid, chk), 1.0)
+        self.assertEqual(chk["rows"][3]["cells"], [["300.00", 1, 1, 1], ["", 2, 1, 1]])
+        # a cell that cannot be read on a scanned page keeps its place and spans, not its text
+        cells[7]["leg"] = {"ok": False}
+        (chk,) = tabdraw.make_checks(t, "scan", None, [])
+        self.assertEqual(chk["rows"][3]["cells"][0], [None, 1, 1, 1])
 
 
 def flat_raw(acc, price, p, g, t):
@@ -1638,8 +1788,13 @@ class Scale(unittest.TestCase):
         self.assertEqual(
             a_strong["halves"]["F"]["P"]["delta"], anchors_tool.DELTA_FLOOR
         )
-        nudged = {h: flat_raw(0.12, 0.02, 0.02, 0.02, 0.12) for h in ("F", "N")}
+        nudged = {h: flat_raw(0.12, 0.0, 0.02, 0.02, 0.12) for h in ("F", "N")}
         self.assertEqual(score.reward(nudged, a_strong, TIMING_OK)[0], 0.0)
+        # the priced term has no dead zone at its zero: every right figure counts and every wrong one costs
+        a = a_strong["halves"]["F"]["A:S1:price"]
+        self.assertGreater(score.n_price(0.02, a), 0.0)
+        self.assertLess(score.n_price(-0.02, a), 0.0)
+        self.assertEqual(score.n_price(0.0, a), 0.0)
 
     def test_the_reference_must_fit_the_stated_limits(self):
         def run(t, s):
@@ -1728,12 +1883,35 @@ class Scale(unittest.TestCase):
                     guess[gid] = ans(
                         gid, 8, evidence=[{"doc_id": "A", "page": 1, "bbox": BOX}]
                     )
-        for answers in (abstain, guess):
+        lows = {h: flat_raw(0.1, 0.0, 0.0, 0.0, 0.1) for h in ("F", "N")}
+        tops = {h: flat_raw(0.97, 0.97, 0.97, 0.97, 0.97) for h in ("F", "N")}
+        anchors = anchors_tool.build(
+            [lows], [tops], "H100", anchors_tool.STATED_CAPS, 0.90
+        )
+        for answers, price in ((abstain, 0.0), (guess, -1.0)):
             raw = score.raw_metrics(gold_rows, answers, [], None)
             for h in ("F", "N"):
                 for s in score.SLICES:
                     self.assertEqual(raw[h]["slices"][s]["acc"], 0.0)
-                    self.assertEqual(raw[h]["slices"][s]["price"], 0.0)
+                    self.assertEqual(raw[h]["slices"][s]["price"], price)
+            self.assertEqual(score.reward(raw, anchors, TIMING_OK)[0], 0.0)
+
+    def test_a_wrong_figure_in_one_family_is_charged_against_another(self):
+        lows = {h: flat_raw(0.1, 0.0, 0.0, 0.0, 0.1) for h in ("F", "N")}
+        tops = {h: flat_raw(0.97, 0.97, 0.97, 0.97, 0.97) for h in ("F", "N")}
+        anchors = anchors_tool.build(
+            [lows], [tops], "H100", anchors_tool.STATED_CAPS, 0.90
+        )
+        base = {h: flat_raw(0.1, 0.0, 0.0, 0.0, 0.1) for h in ("F", "N")}
+        for h in ("F", "N"):
+            base[h]["slices"]["S1"].update(c=5, acc=0.5, price=0.5)
+        r0 = score.reward(base, anchors, TIMING_OK)[0]
+        self.assertGreater(r0, 0.0)
+        charged = json.loads(json.dumps(base))
+        for h in ("F", "N"):
+            # one wrong figure in a family that is otherwise abstained on
+            charged[h]["slices"]["S2"].update(w=1, price=-0.1)
+        self.assertLess(score.reward(charged, anchors, TIMING_OK)[0], r0)
 
 
 class Generator(unittest.TestCase):
@@ -1768,9 +1946,10 @@ class Generator(unittest.TestCase):
 
     def test_a_difference_of_printed_figures_gets_both_half_units(self):
         ns = self._function("pool.py", "half_place", "diff_tol")
-        self.assertEqual(ns["diff_tol"](0.22, 2, 2), {"rel": round(0.01 / 0.22, 8)})
-        self.assertEqual(ns["diff_tol"](50.0, 1, 1), {"rel": 0.002})
-        self.assertEqual(ns["diff_tol"](5000.0, 2, 2), {"rel": 0.001})
+        # the absolute allowance is kept exactly (never turned into a rounded relative one)
+        self.assertEqual(ns["diff_tol"](0.22, 2, 2), {"abs": 0.01, "rel": 0.001})
+        self.assertEqual(ns["diff_tol"](50.0, 1, 1), {"abs": 0.1, "rel": 0.001})
+        self.assertEqual(ns["diff_tol"](5000.0, 0, 1), {"abs": 0.55, "rel": 0.001})
         src = (PRIVATE_GEN / "pool.py").read_text()
         self.assertNotIn('"tol": {"abs": 0.0005}', src)
         self.assertIn('"tol": diff_tol(v, ea.get("decimals"), eb.get("decimals"))', src)

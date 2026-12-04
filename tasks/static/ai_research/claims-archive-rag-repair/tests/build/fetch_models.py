@@ -2,8 +2,8 @@
 
 Usage: fetch_models.py [ROOT] [--tessdata-only]
 
-Model weights come from the Hugging Face hub at pinned revisions (git commits), and each large file is checked
-against its sha256. The Tesseract language data comes from the tesseract-ocr repositories at pinned commits, and
+Model weights and each model's card (README.md, which states its licence) come from the Hugging Face hub at pinned
+revisions (git commits), and each large file is checked against its sha256. The Tesseract language data comes from the tesseract-ocr repositories at pinned commits, and
 each file is checked against its sha256, its git object id and its size. A mismatch stops the build. With
 --tessdata-only, only the language data is fetched (into ROOT/tessdata).
 """
@@ -20,7 +20,7 @@ MODELS = [
         "Qwen/Qwen3-VL-4B-Instruct",
         "ebb281ec70b05090aa6165b016eac8ec08e71b17",
         "qwen3-vl-4b-instruct",
-        ["*.json", "*.safetensors", "merges.txt", "vocab.json"],
+        ["*.json", "*.safetensors", "merges.txt", "vocab.json", "README.md"],
         {
             "model-00001-of-00002.safetensors": "30a01a0556622645a3cce87b655bbbbbc1f170c196099f1b666c93202c3339a9",
             "model-00002-of-00002.safetensors": "046296a2a387efb43b0c997d5833c789604d168834f6e0d3064bf7bb13d002a6",
@@ -30,7 +30,7 @@ MODELS = [
         "vidore/colqwen2-v1.0-hf",
         "ddc07d2317c80f75fc742b7362ee9ad1912908f9",
         "colqwen2-v1.0-hf",
-        ["*.json", "*.safetensors", "vocab.json"],
+        ["*.json", "*.safetensors", "vocab.json", "README.md"],
         {
             "model.safetensors": "2f6dbf32fc2db5b045d74ae73b148425d6e03cc1106a047cdcc7e72b6dc53aba",
             "tokenizer.json": "091aa7594dc2fcfbfa06b9e3c22a5f0562ac14f30375c13af7309407a0e67b8a",
@@ -40,7 +40,13 @@ MODELS = [
         "BAAI/bge-small-en-v1.5",
         "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
         "bge-small-en-v1.5",
-        ["*.json", "model.safetensors", "vocab.txt", "1_Pooling/config.json"],
+        [
+            "*.json",
+            "model.safetensors",
+            "vocab.txt",
+            "1_Pooling/config.json",
+            "README.md",
+        ],
         {
             "model.safetensors": "3c9f31665447c8911517620762200d2245a2518d6e7208acc78cd9db317e21ad"
         },

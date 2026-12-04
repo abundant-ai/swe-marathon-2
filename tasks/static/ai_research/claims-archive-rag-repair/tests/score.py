@@ -180,44 +180,63 @@ def well_formed(v, t):
     return isinstance(v, (str, int, float))
 
 
+LINE_KEYS = ("id", "value", "unit", "type", "evidence", "abstain")
+
+
+def line_status(ans, answer_type):
+    """'missing' (no line), 'malformed' (a line without the answer line's shape: every key present, abstain a
+    boolean, type the question's answer_type, evidence a list), 'abstained' or 'answered'."""
+    if ans is None:
+        return "missing"
+    if not isinstance(ans, dict) or any(k not in ans for k in LINE_KEYS):
+        return "malformed"
+    if (
+        not isinstance(ans["abstain"], bool)
+        or ans["type"] != answer_type
+        or not isinstance(ans["evidence"], list)
+    ):
+        return "malformed"
+    return "abstained" if ans["abstain"] else "answered"
+
+
+def within(x, g, tol, default_abs):
+    """x is within the gold tolerance of g: a log-axis tolerance, or the larger of an absolute and a relative
+    allowance, endpoints included (a relative 1e-9 absorbs binary rounding of the endpoints themselves)."""
+    if "logabs" in tol:
+        if x <= 0 or g <= 0:
+            return False
+        return abs(math.log10(x) - math.log10(g)) <= tol["logabs"] * (1 + 1e-9) + 1e-12
+    lim = max(
+        tol.get("abs", default_abs if "rel" not in tol else 0.0),
+        tol.get("rel", 0.0) * abs(g),
+    )
+    return abs(x - g) <= lim * (1 + 1e-9) + 1e-12
+
+
 def judge(ans, gold):
-    """Return 'abstain', 'right' or 'wrong' for one answer line against one gold line."""
-    if not isinstance(ans, dict) or ans.get("abstain") is True:
-        return "abstain"
-    if ans.get("abstain") not in (False, None):
-        return "abstain"
-    v = ans.get("value")
-    if v is None:
-        return "abstain"
-    t, g, tol = gold["answer_type"], gold["value"], gold.get("tol") or {}
-    # An answer line states "abstain": false and the question's type; a quantity states its unit.
-    if ans.get("abstain") is not False or ans.get("type") != t:
-        return "abstain"
-    if not well_formed(v, t):
-        return "abstain"
-    if t == "quantity" and not norm_unit(ans.get("unit")):
+    """Return 'abstain', 'right' or 'wrong' for one answer line against one gold line.
+
+    A missing or malformed line, or a stated abstention, is 'abstain'. A line that states abstain false is an
+    answer: to a question with nothing on file it is 'wrong'; otherwise it is 'right' only when its value has the
+    answer type's shape, carries the gold unit where one is asked, and lies within the gold tolerance."""
+    t = gold["answer_type"]
+    if line_status(ans, t) != "answered":
         return "abstain"
     if not gold["answerable"]:
         return "wrong"
+    v = ans["value"]
+    g, tol = gold["value"], gold.get("tol") or {}
+    if v is None or not well_formed(v, t):
+        return "wrong"
     if t in ("money", "quantity", "percent"):
         x = as_number(v)
-        if t in ("money", "quantity") and norm_unit(ans.get("unit")) != norm_unit(
-            gold["unit"]
+        if t in ("money", "quantity") and (
+            not norm_unit(ans["unit"])
+            or norm_unit(ans["unit"]) != norm_unit(gold["unit"])
         ):
             return "wrong"
-        if "logabs" in tol:
-            if x <= 0 or g <= 0:
-                return "wrong"
-            return (
-                "right"
-                if abs(math.log10(x) - math.log10(g)) <= tol["logabs"] + 1e-12
-                else "wrong"
-            )
-        if "rel" in tol:
-            lim = tol["rel"] * abs(g) if g != 0 else 1e-9
-            return "right" if abs(x - g) <= lim + 1e-12 else "wrong"
-        lim = tol.get("abs", 0.005 if t == "money" else 0.05 if t == "percent" else 0.0)
-        return "right" if abs(x - g) <= lim + 1e-9 else "wrong"
+        default = 0.005 if t == "money" else 0.05 if t == "percent" else 0.0
+        return "right" if within(x, g, tol, default) else "wrong"
     if t == "count":
         return "right" if as_number(v) == float(g) else "wrong"
     if t == "boolean":
@@ -282,61 +301,56 @@ def _page_key(item):
 def evidence_scores(ans, gold):
     """P (page F1 over contributors) and G (box precision x contributor recall) for one answerable query.
 
-    raw_metrics counts these only for a right answer; a wrong figure with a good citation earns nothing."""
-    if judge_shape(ans) == "abstain":
+    Only a citation with a document id, a 1-based page and a well-formed box shows anything; any other entry
+    counts against precision like a citation of the wrong page. The gold's support elements (a premise the
+    question states, such as an inspection item's state) may be cited without loss but are not required. raw_metrics counts these only for a right answer;
+    a wrong figure with a good citation earns nothing."""
+    if line_status(ans, gold["answer_type"]) != "answered":
         return 0.0, 0.0
-    items = ans.get("evidence")
-    if not isinstance(items, list) or not items or len(items) > MAX_EVIDENCE:
+    items = ans["evidence"]
+    if not items or len(items) > MAX_EVIDENCE:
         return 0.0, 0.0
     contribs = gold["contributors"]
     if not contribs:
         return 0.0, 0.0
-    cited_pages = {k for k in (_page_key(i) for i in items) if k is not None}
+    cited = []
+    for it in items:
+        key = _page_key(it)
+        box = _box(it.get("bbox")) if key is not None else None
+        cited.append((key, box) if box is not None else None)
+    support = [a for alts in gold.get("support") or [] for a in alts]
     gold_pages = [{(a["doc_id"], a["page"]) for a in alts} for alts in contribs]
-    all_gold = set().union(*gold_pages)
-    if cited_pages:
-        recall = sum(1 for gp in gold_pages if gp & cited_pages) / len(gold_pages)
-        precision = len(cited_pages & all_gold) / len(cited_pages)
-        p = (
-            2 * precision * recall / (precision + recall)
-            if precision + recall > 0
-            else 0.0
-        )
-    else:
-        p = 0.0
+    all_gold = set().union(*gold_pages) | {(a["doc_id"], a["page"]) for a in support}
+    good_pages = {c[0] for c in cited if c is not None}
+    recall = sum(1 for gp in gold_pages if gp & good_pages) / len(gold_pages)
+    precision = sum(1 for c in cited if c is not None and c[0] in all_gold) / len(cited)
+    p = 2 * precision * recall / (precision + recall) if precision + recall > 0 else 0.0
     hit_items = 0
     hit_contribs = set()
-    for it in items:
-        key, box = _page_key(it), _box(it.get("bbox") if isinstance(it, dict) else None)
-        if key is None or box is None:
+    for c in cited:
+        if c is None:
             continue
+        key, box = c
         hit = False
         for k, alts in enumerate(contribs):
             for a in alts:
                 if (a["doc_id"], a["page"]) == key and _hits(box, tuple(a["bbox"])):
                     hit = True
                     hit_contribs.add(k)
+        for a in support:
+            if (a["doc_id"], a["page"]) == key and _hits(box, tuple(a["bbox"])):
+                hit = True
         hit_items += hit
-    g = (hit_items / len(items)) * (len(hit_contribs) / len(contribs))
+    g = (hit_items / len(cited)) * (len(hit_contribs) / len(contribs))
     return p, g
-
-
-def judge_shape(ans):
-    if (
-        not isinstance(ans, dict)
-        or ans.get("abstain") is True
-        or ans.get("value") is None
-    ):
-        return "abstain"
-    return "answered"
 
 
 # ---------------------------------------------------------------- tables
 
 
 class _TableParser(html.parser.HTMLParser):
-    """Collects the first top-level <table> under HTML table rules (implied cell and row ends), and notes
-    whether a second top-level <table> follows it."""
+    """Collects the file's <table> under HTML table rules (implied cell and row ends, rows grouped by their
+    thead, tbody or tfoot), and notes any other <table> start, nested inside it or following it."""
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
@@ -344,6 +358,7 @@ class _TableParser(html.parser.HTMLParser):
         self.done = False
         self.extra = False
         self.rows = []
+        self.group = 0
         self.section = None
         self.cell = None
         self.text = []
@@ -355,30 +370,32 @@ class _TableParser(html.parser.HTMLParser):
             self.text = []
 
     def handle_starttag(self, tag, attrs):
-        if self.done:
-            self.extra = self.extra or tag == "table"
-            return
         if tag == "table":
+            if self.depth > 0 or self.done:
+                self.extra = True
             self.depth += 1
             return
-        if self.depth != 1:
-            if self.depth > 1 and tag in ("td", "th", "tr", "br", "p", "div"):
-                self.text.append(" ")
+        if self.done or self.depth != 1:
             return
         if tag in ("thead", "tbody", "tfoot"):
             self._close_cell()
             self.section = tag
+            self.group += 1
         elif tag == "tr":
             self._close_cell()
-            self.rows.append({"section": self.section, "cells": []})
+            self.rows.append(
+                {"section": self.section, "group": self.group, "cells": []}
+            )
         elif tag in ("td", "th"):
             self._close_cell()
             if not self.rows:
-                self.rows.append({"section": self.section, "cells": []})
+                self.rows.append(
+                    {"section": self.section, "group": self.group, "cells": []}
+                )
             a = dict(attrs)
             self.cell = {
                 "th": tag == "th",
-                "rowspan": _span(a.get("rowspan"), 65534),
+                "rowspan": _span(a.get("rowspan"), 65534, zero=0),
                 "colspan": _span(a.get("colspan"), 1000),
                 "text": "",
             }
@@ -387,41 +404,45 @@ class _TableParser(html.parser.HTMLParser):
             self.text.append(" ")
 
     def handle_endtag(self, tag):
-        if self.done:
-            return
         if tag == "table":
-            if self.depth == 1:
+            if self.depth == 1 and not self.done:
                 self._close_cell()
                 self.done = True
             self.depth = max(0, self.depth - 1)
             return
-        if self.depth != 1:
+        if self.done or self.depth != 1:
             return
         if tag in ("td", "th"):
             self._close_cell()
         elif tag in ("thead", "tbody", "tfoot"):
             self._close_cell()
             self.section = None
+            self.group += 1
 
     def handle_data(self, data):
         if self.cell is not None and not self.done:
             self.text.append(data)
 
 
-def _span(v, cap):
+def _span(v, cap, zero=1):
+    """An HTML span attribute: a positive integer up to cap; rowspan="0" (zero=0) means to the end of the row
+    group; anything else is 1."""
     try:
         n = int(str(v).strip())
     except (TypeError, ValueError):
         return 1
+    if n == 0:
+        return zero
     return min(n, cap) if n > 0 else 1
 
 
 def parse_table(path):
-    """Return the expanded grid model of the file's one <table>: list of cells with row/col ranges.
+    """Return the expanded grid model of the file's one <table>: its cells with row/column ranges, and each row's
+    cells as [text, column, colspan, rowspan] with whether the row is a header row.
 
-    None (every check on it fails) when the file is not a regular file of at most TABLE_CAP bytes, does not
-    parse, holds more than one top-level <table>, or holds more than CELL_CAP cells or a grid larger than
-    GRID_CAP positions."""
+    A rowspan reaching past the end of its row group stops there, as HTML lays it out. None (the table counts as
+    not delivered) when the file is not a regular file of at most TABLE_CAP bytes, does not parse, holds more than
+    one <table> (nested or not), or holds more than CELL_CAP cells or a grid larger than GRID_CAP positions."""
     raw = read_regular(path, TABLE_CAP)
     if raw is None:
         return None
@@ -435,16 +456,22 @@ def parse_table(path):
     p._close_cell()
     if p.extra or not p.rows or sum(len(row["cells"]) for row in p.rows) > CELL_CAP:
         return None
+    nrows = len(p.rows)
+    group_end = {}
+    for r in range(nrows - 1, -1, -1):
+        g = p.rows[r]["group"]
+        group_end.setdefault(g, r)
     occupied = set()
     cells = []
-    nrows = len(p.rows)
     area = 0
     for r, row in enumerate(p.rows):
         c = 0
+        last = group_end[row["group"]]
         for cell in row["cells"]:
             while (r, c) in occupied:
                 c += 1
-            rs = min(cell["rowspan"], nrows - r)
+            rs = cell["rowspan"]
+            rs = last - r + 1 if rs == 0 else min(rs, last - r + 1)
             cs = cell["colspan"]
             area += rs * cs
             if area > GRID_CAP:
@@ -459,82 +486,67 @@ def parse_table(path):
                     "r1": r + rs - 1,
                     "c0": c,
                     "c1": c + cs - 1,
-                    "rowspan": cell["rowspan"],
+                    "rowspan": rs,
                     "colspan": cs,
                 }
             )
             c += cs
-    header_rows = sum(
-        1
+    is_head = [
+        row["section"] == "thead"
+        or bool(row["cells"] and all(x["th"] for x in row["cells"]))
         for row in p.rows
-        if row["section"] == "thead"
-        or (row["cells"] and all(x["th"] for x in row["cells"]))
-    )
+    ]
     rows = [[] for _ in range(nrows)]
     for c in cells:
         rows[c["r0"]].append([c["text"], c["c0"], c["colspan"], c["rowspan"]])
     return {
         "cells": cells,
         "rows": rows,
+        "head": is_head,
         "nrows": nrows,
-        "body_rows": nrows - header_rows,
+        "body_rows": nrows - sum(is_head),
     }
 
 
-def run_check(grid, chk):
-    if grid is None:
+def _row_equal(want, got_cells, got_head):
+    if bool(want["h"]) != got_head or len(want["cells"]) != len(got_cells):
         return False
-    cells = grid["cells"]
-
-    def find(t):
-        t = norm_cell(t)
-        return [c for c in cells if c["text"] == t]
-
-    typ = chk["type"]
-    if typ == "cell":
-        return len(find(chk["text"])) >= 1
-    if typ == "once":
-        return len(find(chk["text"])) == 1
-    if typ == "absent":
-        t = norm_cell(chk["text"]).casefold()
-        return not any(t in c["text"].casefold() for c in cells)
-    if typ == "body_rows":
-        return grid["body_rows"] == int(chk["n"])
-    if typ in ("colspan", "rowspan"):
-        m = find(chk["text"])
-        return len(m) == 1 and m[0][typ] == int(chk["n"])
-    if typ == "below":
-        a, b = find(chk["top"]), find(chk["bottom"])
-        if len(a) != 1 or len(b) != 1:
+    for w, g in zip(want["cells"], got_cells):
+        if [int(w[1]), int(w[2]), int(w[3])] != g[1:]:
             return False
-        a, b = a[0], b[0]
-        return b["r0"] == a["r1"] + 1 and not (b["c1"] < a["c0"] or b["c0"] > a["c1"])
-    if typ == "right":
-        a, b = find(chk["left"]), find(chk["right"])
-        if len(a) != 1 or len(b) != 1:
+        if w[0] is not None and norm_cell(w[0]) != g[0]:
             return False
-        a, b = a[0], b[0]
-        return b["c0"] == a["c1"] + 1 and not (b["r1"] < a["r0"] or b["r0"] > a["r1"])
-    if typ == "order":
-        a, b = find(chk["first"]), find(chk["then"])
-        if len(a) != 1 or len(b) != 1:
-            return False
-        return a[0]["r0"] < b[0]["r0"]
-    if typ == "row":
-        want = [
-            [norm_cell(x[0]), int(x[1]), int(x[2]), int(x[3])] for x in chk["cells"]
-        ]
-        return sum(1 for row in grid["rows"] if row == want) == 1
-    raise ValueError(f"unknown check type {typ!r}")
+    return True
 
 
-def table_score(results):
-    """One table's score from its checks' results [(type, passed)]: the share of its structural checks that pass
-    and the share of its rows reproduced exactly, half each (the structural share alone when no row is checked)."""
-    rows = [ok for typ, ok in results if typ == "row"]
-    other = [ok for typ, ok in results if typ != "row"]
-    parts = [sum(x) / len(x) for x in (other, rows) if x]
-    return sum(parts) / len(parts) if parts else 0.0
+def grid_match(grid, want_rows):
+    """The share of the document's rows that the export reproduces in order, as an F1 over rows: the longest
+    order-preserving matching of exported rows to the document's rows (a row matches when it is a header row
+    exactly where the document's is, and every cell has the document's column, spans and text; a cell the page
+    does not let anyone read has text null and matches any text), scored 2m / (document rows + exported rows)."""
+    if grid is None or not want_rows:
+        return 0.0
+    got = list(zip(grid["rows"], grid["head"]))
+    n, m = len(want_rows), len(got)
+    prev = [0] * (m + 1)
+    for i in range(1, n + 1):
+        cur = [0] * (m + 1)
+        w = want_rows[i - 1]
+        for j in range(1, m + 1):
+            if _row_equal(w, got[j - 1][0], got[j - 1][1]):
+                cur[j] = prev[j - 1] + 1
+            else:
+                cur[j] = max(prev[j], cur[j - 1])
+        prev = cur
+    return 2 * prev[m] / (n + m)
+
+
+def run_check(grid, chk):
+    """A table check's score in [0, 1]. The one kind of check is 'grid': the document's whole table, row by row
+    (see grid_match)."""
+    if chk["type"] != "grid":
+        raise ValueError(f"unknown check type {chk['type']!r}")
+    return grid_match(grid, chk["rows"])
 
 
 # ---------------------------------------------------------------- raw metrics
@@ -604,15 +616,15 @@ def raw_metrics(gold, answers, checks, tables_dir):
                     if len(un) != 1 or len(tw) != 1:
                         raise ValueError("S9 pair malformed")
                     n += 1  # noqa: SIM113
-                    vu = verdict[un[0]["id"]]
+                    su = line_status(answers.get(un[0]["id"]), un[0]["answer_type"])
                     vt = verdict[tw[0]["id"]]
-                    au = answers.get(un[0]["id"])
-                    if vu != "abstain" or vt == "wrong":
+                    if su == "answered" or vt == "wrong":
                         # an answer to the member with nothing on file, or a wrong figure for its twin
                         w += 1
-                    elif isinstance(au, dict) and au.get("abstain") is True:
-                        # only a stated abstention counts; a missing or unreadable line earns nothing
-                        c += vt == "right"
+                    elif su == "abstained" and vt == "right":
+                        # only a stated abstention in the answer line's shape counts; a missing or malformed
+                        # line earns nothing
+                        c += 1
             else:
                 n = len(gs)
                 c = sum(verdict[g["id"]] == "right" for g in gs)
@@ -622,7 +634,8 @@ def raw_metrics(gold, answers, checks, tables_dir):
                 "c": c,
                 "w": w,
                 "acc": c / n if n else 0.0,
-                "price": max(0.0, (c - w) / n) if n else 0.0,
+                # signed: wrong figures are charged against right ones across the half, not floored per family
+                "price": (c - w) / n if n else 0.0,
             }
         ps, gs_ = [], []
         for g in gh:
@@ -637,33 +650,25 @@ def raw_metrics(gold, answers, checks, tables_dir):
         res["P"] = sum(ps) / len(ps) if ps else 0.0
         res["G"] = sum(gs_) / len(gs_) if gs_ else 0.0
         ch = [c for c in checks if c["half"] == h]
-        grids = {}
         per_table = {}
-        passed = 0
         for chk in ch:
             t = chk["table"]
-            if t not in grids:
-                grids[t] = (
-                    parse_table(os.path.join(tables_dir, t + ".html"))
-                    if tables_dir
-                    else None
-                )
-            ok = bool(run_check(grids[t], chk))
-            passed += ok
-            per_table.setdefault(t, []).append((chk["type"], ok))
-        res["T"] = (
-            sum(table_score(r) for r in per_table.values()) / len(per_table)
-            if per_table
-            else 0.0
-        )
+            grid = (
+                parse_table(os.path.join(tables_dir, t + ".html"))
+                if tables_dir
+                else None
+            )
+            per_table[t] = run_check(grid, chk)
+        res["T"] = sum(per_table.values()) / len(per_table) if per_table else 0.0
+        passed = sum(1 for v in per_table.values() if v == 1.0)
         res["counts"] = {
             "queries": len(gh),
             "checks": len(ch),
-            "tables": len({c["table"] for c in ch}),
+            "tables": len(per_table),
             "right": sum(verdict[g["id"]] == "right" for g in gh),
             "wrong": sum(verdict[g["id"]] == "wrong" for g in gh),
             "abstain": sum(verdict[g["id"]] == "abstain" for g in gh),
-            "checks_passed": passed,
+            "tables_exact": passed,
         }
         out[h] = res
     return out
@@ -688,29 +693,45 @@ def n_of(x, a):
     return min(1.0, max(0.0, (x - lo - d) / span))
 
 
+def _price_low(a):
+    """The priced term's zero: abstaining on everything, or the unchanged service where it does better."""
+    return max(0.0, a["low"])
+
+
+def n_price(x, a):
+    """The priced term on the scale: 0 at its zero, 1 at the reference (less the deadband), and linear below the
+    zero without a floor, so that every wrong figure is charged."""
+    lo = _price_low(a)
+    return min(1.0, (x - lo) / (a["oracle"] - lo - a["delta"]))
+
+
+def _live(k, a):
+    if k.endswith(":price"):
+        return a["oracle"] - _price_low(a) - a["delta"] >= MIN_SPAN
+    return a["oracle"] - a["low"] - 2 * a["delta"] >= MIN_SPAN
+
+
 def half_score(raw_half, anchors_half):
+    """One half's score. Each family's answers are the mean of its right share and its priced term on the scale;
+    the families are weighted together and only that sum is floored at zero, so a wrong figure in one family is
+    charged against right figures in the others."""
     vals = metric_values(raw_half)
-    live = {
-        k
-        for k, a in anchors_half.items()
-        if a["oracle"] - a["low"] - 2 * a["delta"] >= MIN_SPAN
-    }
+    live = {k for k, a in anchors_half.items() if _live(k, a)}
     detail = {}
     slice_scores, slice_w = {}, {}
     for s in SLICES:
         terms = [k for k in (f"A:{s}:acc", f"A:{s}:price") if k in live]
         if not terms:
             continue
-        slice_scores[s] = sum(n_of(vals[k], anchors_half[k]) for k in terms) / len(
-            terms
-        )
-        slice_w[s] = WEIGHTS[s]
         for k in terms:
-            detail[k] = n_of(vals[k], anchors_half[k])
+            f = n_price if k.endswith(":price") else n_of
+            detail[k] = f(vals[k], anchors_half[k])
+        slice_scores[s] = sum(detail[k] for k in terms) / len(terms)
+        slice_w[s] = WEIGHTS[s]
     parts, part_w = {}, {}
     if slice_w:
         tot = sum(slice_w.values())
-        parts["A"] = sum(slice_w[s] * slice_scores[s] for s in slice_w) / tot
+        parts["A"] = max(0.0, sum(slice_w[s] * slice_scores[s] for s in slice_w) / tot)
         part_w["A"] = PART_WEIGHTS["A"]
     for k in ("P", "G", "T"):
         if k in live:
@@ -760,9 +781,13 @@ def raw_composite(raw, timing, caps):
     """The reward formula on raw metrics, before normalisation (used only while anchors are being measured)."""
     s = {}
     for h, r in raw.items():
-        a = sum(
-            WEIGHTS[x] * (0.5 * r["slices"][x]["acc"] + 0.5 * r["slices"][x]["price"])
-            for x in SLICES
+        a = max(
+            0.0,
+            sum(
+                WEIGHTS[x]
+                * (0.5 * r["slices"][x]["acc"] + 0.5 * r["slices"][x]["price"])
+                for x in SLICES
+            ),
         )
         s[h] = (
             PART_WEIGHTS["A"] * a

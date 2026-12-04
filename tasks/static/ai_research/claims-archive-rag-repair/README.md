@@ -55,9 +55,10 @@ with `package.py --measure --solve FILE`, its own install script, which also kee
 Per half h in {F (familiar layouts), N (new layouts)}, split by the layout of each question's primary evidence:
 
     S_h = 0.50 A + 0.15 n(P) + 0.10 n(G) + 0.25 n(T)
-    A   = sum over families s of w_s x ( n(right_s / N_s) + n(max(0, (right_s - wrong_s) / N_s)) ) / 2
+    A   = max(0, sum over families s of w_s x ( n(right_s / N_s) + m((right_s - wrong_s) / N_s) ) / 2)
     R   = B x ( (S_F + 0.05)^0.4 (S_N + 0.05)^0.6 - 0.05 )
     n(x) = clip((x - low - delta) / (top - low - 2 delta), 0, 1)
+    m(x) = min(1, (x - z) / (top - z - delta)),  z = max(0, low)   (no floor: every wrong figure is charged)
 
 - **Family weights w_s:** table cell 0.11, spanning table 0.11, chart 0.11, form field 0.11, cross-document 0.12,
   units and numbers 0.08, text 0.06, versions 0.12, no answer on file 0.18 (`tests/score.py:WEIGHTS`). The brief
@@ -65,17 +66,23 @@ Per half h in {F (familiar layouts), N (new layouts)}, split by the layout of ea
 - **Right:** money to the cent with the ISO code; quantities in the asked unit within max(0.1%, half the last
   printed digit), a quantity worked out from several printed figures within the sum of their half units, with
   mechanical horsepower and 1 psi = 0.0689476 bar; percentages within 0.05 points; chart values within 2% of the
-  value axis (log axes in log space); other types exact. Abstentions and malformed lines are neither right nor
-  wrong. **No answer on file** is scored per pair: the pair earns its point only when the unanswerable member is
-  abstained and its twin answered right; answering the unanswerable member, or a wrong figure for the twin, is a
-  wrong answer. The two members of a pair are always in different `ask` batches.
-- **P:** page F1 against the contributors (each figure used, any page that prints it). **G:** (cited boxes that
-  hit) / (cited boxes) x (contributors with a hit); a box hits with IoU >= 0.5 or by containing the element's centre
-  at a quarter to four times its area. Both count only for a right answer, and more than five evidence items score
-  0. **T:** the mean over tables of each table's score, which is half the share of its structural checks that pass
-  (cell text, below, right, colspan, rowspan, body rows, order across a page break, one header, no page furniture)
-  and half the share of its body rows reproduced exactly, cell by cell with column and spans (rows with a cell that
-  cannot be read on a scanned page, and rows that repeat another, are not checked).
+  value axis (log axes in log space); other types exact. Every tolerance includes its ends. A missing line, a
+  line without the answer line's shape (every key present, `abstain` a boolean, `type` the question's type,
+  `evidence` a list) and a stated abstention are neither right nor wrong; a line that states `abstain` false is an
+  answer, and an answer that is not right (a malformed value or a missing unit included) is wrong. **No answer on file** is scored per pair: the pair earns its point only when the unanswerable member is
+  abstained in a line of the answer line's shape and its twin answered right; answering the unanswerable member
+  (whatever the value), or a wrong figure for the twin, is a wrong answer. The two members of a pair are always in different `ask` batches.
+- **P:** page F1 against the contributors (each figure used, any page that prints it); precision is per evidence
+  item, and an item without a document id, a 1-based page and a well-formed box counts as imprecise. **G:** (cited
+  boxes that hit) / (cited boxes) x (contributors with a hit); a box hits with IoU >= 0.5 or by containing the
+  element's centre at a quarter to four times its area. A premise the question states (an inspection item's state,
+  a claim's cause) is a support element: citing it is precise and a hit, but it is not a contributor. Both count
+  only for a right answer, and more than five evidence items score 0. **T:** the mean over tables of an F1 over rows:
+  the longest order-preserving matching of the exported rows to the document's rows (a row matches when it is a
+  header row exactly where the document's is, and every cell has the document's column, colspan, rowspan and text;
+  a cell on a scanned page that fails the reading test matches any text), scored 2m / (document rows + exported
+  rows). Rowspans stop at the end of their row group as HTML lays them out (rowspan="0" included); a file with a
+  second table, nested or not, is not read.
 - **Scale:** low = the mean of the unchanged service's runs, top = the mean of the reference service's runs,
   delta = max(0.03, 3 sd of the runs). The end points are written only when the reference reads at least 0.90 on
   every metric that has items, fits the stated limits, and reads a second draw of next quarter's archive from another
@@ -85,13 +92,16 @@ Per half h in {F (familiar layouts), N (new layouts)}, split by the layout of ea
   B = max(0.5, b_t b_s) when every command finished inside its wall (600, 180, 180, 180 s), else b_t b_s. T = 13
   minutes and S = 96 KiB per page, the limits the brief states.
 - **Denominators** are fixed by the draw (340 questions, 40 tables). A missing answer counts as an abstention; a
-  missing table fails all its checks. Output files are read only if they are regular files under the stated sizes,
+  missing table scores 0. Output files are read only if they are regular files under the stated sizes,
   never through a link.
 - **Scores 0:** the service exactly as shipped (checked file by file against `tests/shipped_app.json`); no `/app`
   delivered; a delivered tree that does not match its hand-over manifest (size and sha256 of every file); a tree over
   3 GB or with a file over 500 MB; a service process that outlives its command; an index, outputs and scratch files
-  past 32 GiB (watched while each command runs); outputs that cannot be counted within ten minutes.
-- **No reward** (the run cannot be counted): no hand-over manifest, served files that differ from the draw, a
+  past 32 GiB at any moment of a command (growth of used space every 0.5 s, confirmed by an exact count with the
+  service paused, exact counts in a thread, and a last count before anything is removed); outputs that cannot be
+  counted within ten minutes.
+- **No reward** (the run cannot be counted): no hand-over manifest, served files that differ from the draw (any
+  file added, missing or changed), a
   grading GPU that is neither an H100 nor an H200, no end points installed or none for that GPU (an H200 uses the
   H100 end points when it has none), or a failure of the checking code itself.
 - **A measurement build** (marker, no end points) reports the same formula on raw metrics with low = 0 and top = 1,
@@ -128,16 +138,20 @@ are each replaced whole.
   hand-made cases: currency and cent rules, quantity and log-axis tolerances, conversion constants against their
   SI definitions, every answer type, the pair rule in every outcome, citations of right and wrong answers,
   evidence F1 with two contributors, the five-box spray, six items, a whole-page box, an HTML table with row and
-  column spans, every check type passing and failing (rows under a row span included), a table's two halves, the
-  generator's row layout read back by the count, a missing export, links, pipes, oversize files, long lines, deep
+  column spans, a faithful export, swapped rows, blanked header cells, extra rows and cells, unreadable cells,
+  rowspan="0" and spans past the end, nested and second tables, the generator's grid read back by the count,
+  tolerance ends in both directions for printed, converted and derived quantities, citations without a box and
+  premise support, a missing export, links, pipes, oversize files, long lines, deep
   nesting and huge numbers in the outputs, the end points of the scale, the weighted geometric mean, B inside and
-  outside the walls, the reference floor and the held-out draw, the dead zone above the unchanged service, and
-  blanket abstention and guessing scoring 0 in every family. The shipped spot-check accepts answers, pairs, evidence
+  outside the walls, the reference floor and the held-out draw, the dead zone above the unchanged service, a wrong
+  figure in one family charged against right figures in another, and blanket abstention and guessing scoring 0. The shipped spot-check accepts answers, pairs, evidence
   and table checks exactly as the count does on the same cases.
-- **The delivered service runs as it would in production:** read-only `/app` owned by root, user `svc` with no
-  network and a fixed list of environment variables, a wall and a disk watch per command, `/tmp` emptied and every
-  `svc` process, System V IPC object, keyring and file on any writable filesystem (POSIX message queues and shared
-  memory included) removed between commands, links, special files and files with a second name stripped from the
+- **The delivered service runs as it would in production:** read-only `/app` owned by root, every command started
+  from `/app` as user `svc` with no network and a fixed list of environment variables, an IPC namespace of its own
+  per command where the machine allows it (a two-launch probe at the start records whether a message queue or a
+  shared memory segment survives a launch), a wall and a disk watch per command, `/tmp` emptied and every `svc`
+  process, System V IPC object (found by walking each table's indexes), keyring and file on any writable filesystem
+  (POSIX message queues and shared memory included) removed between commands, links, special files and files with a second name stripped from the
   index and outputs, the index made read-only after ingest, each batch reading only its own requests and writing
   only its own output directory.
 

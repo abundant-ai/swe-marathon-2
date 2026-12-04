@@ -21,7 +21,8 @@ and table scores):
 The tool refuses to write end points, and lists why, when the floor or the held-out gap fails, when a reference run
 takes longer or keeps a larger index than the limits the brief states, or when the runs are not all on one draw.
 
-A metric whose span top - low - 2 delta is below the scorer's minimum is dropped from its half, and its weight is
+A metric whose span on the scale (top - low - 2 delta; for a priced term top - max(0, low) - delta) is below the
+scorer's minimum is dropped from its half, and its weight is
 spread over the rest; the dropped metrics are printed. The time and index-size limits are the brief's (13 minutes,
 96 KiB per page). With --reach, the generic service's reward on the new scale is printed (not written).
 
@@ -105,8 +106,8 @@ def build(lows, tops, gpu, caps, floor):
                 "delta": max(DELTA_FLOOR, 3 * sd),
             }
             anchors["halves"][h][k] = rec
-            span = rec["oracle"] - rec["low"] - 2 * rec["delta"]
-            if span < score.MIN_SPAN:
+            if not score._live(k, rec):
+                span = rec["oracle"] - rec["low"] - 2 * rec["delta"]
                 dropped.setdefault(h, []).append([k, round(span, 4)])
             if measured < floor and n_items(tops[0][h], k) > 0:
                 below_floor.setdefault(h, []).append([k, round(measured, 4)])

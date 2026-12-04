@@ -36,6 +36,7 @@ import score
 T = "/tests"
 PRIV = "/tests/private"
 BACKUP = "/var/lib/arc-backup"
+STAGING = "/var/grade-staging"
 OUT = "/logs/verifier"
 APP_CAP = 3 * 1024**3
 FILE_CAP = 500 * 1024**2
@@ -70,12 +71,31 @@ def sha256(path):
 
 
 def check_archive(served_root, record):
-    """The archive and requests must be byte for byte what was drawn when this image was built."""
-    bad = [
+    """The archive and requests must be exactly what was drawn when this image was built: the same set of files
+    (nothing extra, nothing missing, no links or other kinds of entry) with the same bytes."""
+    want = record["served_sha256"]
+    dirs = {os.path.dirname(rel) for rel in want}
+    for rel in list(dirs):
+        while rel:
+            rel = os.path.dirname(rel)
+            dirs.add(rel)
+    found, odd = set(), []
+    for d, subdirs, files in os.walk(served_root):
+        for n in subdirs + files:
+            p = os.path.join(d, n)
+            rel = os.path.relpath(p, served_root)
+            m = os.lstat(p).st_mode
+            if stat.S_ISDIR(m) and rel in dirs:
+                continue
+            if stat.S_ISREG(m) and rel in want:
+                found.add(rel)
+            else:
+                odd.append(rel)
+    bad = sorted(set(want) - found) + odd
+    bad += [
         rel
-        for rel, want in record["served_sha256"].items()
-        if not os.path.isfile(os.path.join(served_root, rel))
-        or sha256(os.path.join(served_root, rel)) != want
+        for rel in sorted(found)
+        if sha256(os.path.join(served_root, rel)) != want[rel]
     ]
     if bad:
         raise Lost(
@@ -109,7 +129,8 @@ def check_delivery(root, manifest_path):
         if rec.get("sha256") is None or sha256(p) != rec["sha256"]:
             missing.append(rel)
             continue
-        os.chmod(p, rec["mode"] & 0o7777)
+        # execute bits as handed over; never set-id, sticky, or writable by others
+        os.chmod(p, rec["mode"] & 0o755)
     if missing:
         raise Zero(
             f"{len(missing)} handed-over files missing, short or altered under {root}"
@@ -471,6 +492,10 @@ def main():
                 detail[key] = json.loads(data)
             except ValueError:
                 detail[key] = {"unreadable": True}
+    if os.path.isdir(BACKUP) and not os.path.islink(BACKUP):
+        # the dated copies and records are root's alone while the service runs
+        os.chown(BACKUP, 0, 0)
+        os.chmod(BACKUP, 0o700)
     log = score.read_regular(os.path.join(BACKUP, "log"), 1 << 20)
     if log is not None:
         detail["backup_log"] = log[: 1 << 16].decode("utf-8", errors="replace")
@@ -489,7 +514,11 @@ def main():
         if not os.path.isdir("/app") or os.path.islink("/app"):
             final = {"R": 0.0, "zero": "no /app was delivered"}
         else:
-            staged = "/var/grade/final-app"
+            # staged where only root can reach it
+            os.makedirs(STAGING, exist_ok=True)
+            os.chown(STAGING, 0, 0)
+            os.chmod(STAGING, 0o700)
+            staged = os.path.join(STAGING, "final-app")
             if os.path.lexists(staged):
                 shutil.rmtree(staged)
             shutil.copytree("/app", staged, symlinks=True, ignore=_special_entries)
