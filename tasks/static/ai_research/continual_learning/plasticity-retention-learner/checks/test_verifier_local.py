@@ -200,7 +200,7 @@ def test_memory_outside_the_saved_file_zeroes_the_stream(tmp_path: Path) -> None
     provision(context)
     item = load_panel(context.private)[0]
     stream = score_panel_stream(context, item)
-    assert max(stream["divergence"]) > 0.05
+    assert max(stream["divergence"]) > 0.3
     assert "not in its saved file" in stream["failure"] and stream["score"] == 0.0
     assert report(context)["reward_file"] == {"reward": 0.0}
 

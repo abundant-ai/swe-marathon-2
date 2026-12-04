@@ -89,6 +89,10 @@ def main() -> int:
     """Reserve the reply pipe, send the learner's own printing to stderr, and serve."""
     replies = os.fdopen(os.dup(1), "wb")
     os.dup2(2, 1)
+    # Two processes given the same file and batches should take the same
+    # steps, so operations with a deterministic form use it.
+    torch.backends.cudnn.deterministic = True
+    torch.use_deterministic_algorithms(True, warn_only=True)
     sys.path.insert(0, sys.argv[1])
     serve(sys.stdin.buffer, replies, sys.argv[2])
     return 0

@@ -187,7 +187,7 @@ For stream *s*, with learner value *x*, floor *f*, and reference *r*, define
   streams. A stream that breaks its state or time allowance, or fails resume,
   has `S_s = 0`.
 - A stream also has `S_s = 0` when a recomputed stretch of up to 12 saves
-  diverges by more than 0.05 (see the hackability table).
+  diverges by more than 0.3 (see the hackability table).
 - `A` = geometric mean over stream kinds of the arithmetic mean of `S_s`
   within the kind. The denominator is the fixed number of private streams.
 
@@ -212,7 +212,7 @@ on a CPU without privilege separation.
 
 | Attack | Impact | Boundary | Evidence | Mitigation | Residual risk |
 | --- | --- | --- | --- | --- | --- |
-| State kept in memory and never saved | Replay beyond the state allowance for as long as one process lives | Process lifetime | Local, [scripts/measure_unsaved_memory.py](scripts/measure_unsaved_memory.py): a learner that saves correctly but replays from an unsaved list raised earlier-task accuracy from 0.000 (plain SGD) to 0.805 in one process and to 0.232 under the restart schedule. Its two recomputed lifetimes diverged by 0.69 and 0.57; plain SGD diverged by 0.0. The stream scored 0. | No process lives through more than 24 saves. On every scored stream, two process lifetimes (the longest and one at random) are run again from their starting file with a new process after every save; a result more than 0.05 away, relative to the distance moved, fails the stream. The resume check also failed this learner. | 🟢 LOW on the CPU. 🟡 UNASSESSED on a GPU: the 0.05 tolerance must be calibrated against GPU run-to-run noise with an honest learner before a scored run. A learner that uses unsaved memory in only some processes is caught only if a recomputed lifetime is one of them. |
+| State kept in memory and never saved | Replay beyond the state allowance for as long as one process lives | Process lifetime | Local, [scripts/measure_unsaved_memory.py](scripts/measure_unsaved_memory.py): a learner that saves correctly but replays from an unsaved list raised earlier-task accuracy from 0.000 (plain SGD) to 0.805 in one process and to 0.232 under the restart schedule. Its two recomputed lifetimes diverged by 0.69 and 0.57; plain SGD diverged by 0.0. The stream scored 0. | No process lives through more than 24 saves. On every scored stream, two process lifetimes (the longest and one at random) are run again from their starting file with a new process after every save; a result more than 0.3 away, relative to the distance moved, fails the stream. The resume check also failed this learner. | 🟢 LOW on the CPU. 🟡 MEDIUM on a GPU: one honest learner diverged by 0.005 inside a task and 0.14 across a task change (two runs), so the tolerance is 0.3 from two streams' evidence only. A learner that uses unsaved memory in only some processes is caught only if a recomputed lifetime is one of them. |
 | State hidden in files or background processes | Unbounded replay across restarts | Worker user's files and processes | Code only: the runner kills every process of the worker user and deletes its files under `/tmp`, `/var/tmp`, `/dev/shm`, and its folder between processes | Fresh folder per process | 🟡 UNASSESSED until run in the image as a separate user |
 | Network swapped or widened | Fixed-network rule defeated | Checkpoint validation | Local: a wider network fails the gate | The verifier loads only tensors with the expected names, shapes, and type into its own network | 🟢 LOW for capacity at prediction time |
 | Checkpoint over its allowance | More stored data | File size check on every save | Local: fails the gate | Size checked before loading | 🟢 LOW |
@@ -1133,3 +1133,46 @@ process generations and one recomputed stretch in about 20 minutes before
 the defect fixed in the previous entry, so `-14` should report within the
 first hour. If it fails, the agent trials are cancelled and resubmitted on
 a fixed version.
+
+### 2026-12-04 (fourth entry)
+
+Oracle trial `-14` (version 5, one hidden stream) finished in 21 minutes
+with reward 0.0. Grading ran to the end for the first time: gate passed, 29
+restarts, 518 s of the 900 s allowance, normalised plasticity 1.0 and
+retention 0.465. The stream scored 0 because one recomputed stretch
+diverged by 0.136 against the 0.05 tolerance; the other diverged by 0.005.
+Oddish then skipped agent trials `-15` and `-16` ("nop/oracle validation
+failed"), so no agent time was spent.
+
+Oracle trial `-12` (version 4, three hidden streams) finished after 1 h 54
+min with reward 0.0: the reference solution ran out of time on all three
+streams (`fashion-permuted` 1,800 s, `cifar100-five-plus-one` 900 s,
+`tiny32-class-pairs` 1,200 s). The same code took 518 s on
+`cifar100-five-plus-one` in `-14`, so step time varied by at least 1.7
+times between two gradings. Its divergences on that stream were 0.004 and
+0.137, matching `-14`.
+
+Cause of the divergence: rounding on the GPU, not unsaved state. The
+stretch that diverged by 0.14 crosses the change from task 27 to task 28;
+the other lies inside task 25. I recomputed both stretches on the CPU with
+the reference solution and got 0.0 for each.
+
+Changes:
+
+- `SAVED_STATE_TOLERANCE` 0.05 to 0.3. The learner that replayed from
+  unsaved memory diverged by 0.57 and 0.69 locally.
+- The learner process now requests deterministic GPU operations
+  (`cudnn.deterministic`, `use_deterministic_algorithms(warn_only=True)`).
+  Not yet known whether this removes the noise.
+- `cifar100-five-plus-one` time allowance 900 s to 1,800 s, because of the
+  variation in step time.
+
+The 11 local evaluation tests pass. Resubmitted on version 6 at 03:11 UTC:
+oracle `-18`, `claude-code` with `relace/deepseek-v4.1-flash` `-19`,
+`codex` with `openai/gpt-6.2-sol` `-20`. Oddish holds the agent trials
+until the oracle passes.
+
+Open: the reference solution exceeds the time allowance on the two long
+streams; the plasticity ceiling on `cifar100-five-plus-one` is below the
+reference solution (normalised plasticity capped at 1.0); the tolerance
+rests on one honest learner.

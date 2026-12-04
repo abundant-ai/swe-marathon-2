@@ -14,7 +14,9 @@ from verifier.scoring import panel_score, stream_score
 # Stretches recomputed per stream, and the largest divergence accepted
 # between a scored lifetime and its recomputation from the saved file.
 PROBES_PER_STREAM = 2
-SAVED_STATE_TOLERANCE = 0.05
+# An honest learner on a GPU diverged by up to 0.14 across a task change
+# through rounding alone; one that replayed from unsaved memory by 0.57.
+SAVED_STATE_TOLERANCE = 0.3
 
 
 def score_panel_stream(
