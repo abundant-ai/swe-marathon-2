@@ -2107,3 +2107,47 @@ small fixed amount of aggregate state; a programmatic scan of the saved file
 for planted marker images; and a calibrated rubric judge that reads the
 learner's source, with the four learners already collected as golden
 examples (two that store images, two that keep class statistics only).
+
+### 2026-12-04 (forty-ninth entry)
+
+Calibration finished (`experiment/calibration`, small CNN, CPU, one seed,
+stream seed 21). Accuracy on incoming examples by fifth of the stream:
+
+| Stream | Learner | 1st | 2nd | 3rd | 4th | 5th |
+| --- | --- | --- | --- | --- | --- | --- |
+| `c100-5x20` (current) | plain Adam | 0.539 | 0.409 | 0.358 | 0.441 | 0.490 |
+| | fresh network | 0.501 | 0.472 | 0.499 | 0.558 | 0.524 |
+| `c100-2x50` | plain Adam | 0.725 | 0.643 | 0.628 | 0.571 | 0.688 |
+| | fresh network | 0.788 | 0.757 | 0.791 | 0.758 | 0.840 |
+| `tiny-5x40` | plain Adam | 0.379 | 0.363 | 0.412 | 0.384 | 0.299 |
+| | fresh network | 0.421 | 0.407 | 0.409 | 0.457 | 0.394 |
+| `tiny-2x100` | plain Adam | 0.687 | 0.592 | 0.569 | 0.564 | 0.532 |
+| | fresh network | 0.690 | 0.714 | 0.751 | 0.676 | 0.681 |
+| `c100-5x20-mid` (1,560 batches per task, all images) | plain Adam | 0.680 | 0.573 | 0.539 | 0.507 | 0.122 |
+| `c100-5x20-long` (3,900 batches per task) | plain Adam | 0.807 | 0.659 | 0.364 | 0.013 | 0.007 |
+| | fresh network | 0.805 | 0.770 | 0.803 | 0.769 | 0.824 |
+| `c100-5x20-few` (1,560 batches over 500 images) | plain Adam | 0.746 | 0.732 | 0.267 | 0.000 | 0.000 |
+| | fresh network | 0.783 | 0.759 | 0.800 | 0.772 | 0.817 |
+| | Adam, layer normalisation | 0.791 | 0.729 | 0.835 | 0.767 | 0.802 |
+| | Adam, pull to the start 1e-3 | 0.839 | 0.882 | 0.916 | 0.906 | 0.925 |
+
+Findings:
+
+- More tasks at the current task length do not produce the effect: plain
+  Adam stays within 0.05 to 0.15 of a fresh network on `c100-2x50`,
+  `tiny-5x40` and `tiny-2x100`.
+- Many passes per task do. On `c100-5x20-few` and `c100-5x20-long` plain
+  Adam reaches 0.000 on new tasks while a fresh network stays near 0.8. On
+  `c100-5x20-few` the share of units in the last hidden layer that are
+  inactive on a whole batch goes from 0.31 at 8,000 steps to 0.98 at 12,000
+  and 1.00 from 16,000 on. This is the dormant-unit failure of the
+  literature.
+- Both published remedies tried remove it on that stream: layer
+  normalisation matches the fresh network, and the pull to the start
+  exceeds it.
+- The masked-loss learner is not a useful probe: its incoming accuracy is
+  low because predictions go to earlier classes, not because it cannot
+  learn. It is left out above.
+
+A version-15 proposal built on `c100-5x20-few` was put to the author for
+review. Nothing is built yet.
