@@ -61,7 +61,7 @@ CONSTRUCTS = {
     "if": re.compile(r"\bif\s*\("),
     "for": re.compile(r"\bfor\s*\("),
     "while": re.compile(r"\bwhile\s*\("),
-    "return": re.compile(r"\breturn\b"),
+    "return": re.compile(r"\breturn\b"),  # anti-cheat-ok: a JS keyword, not a library
     "import": re.compile(r"^\s*import\s", re.MULTILINE),
     "export": re.compile(r"^\s*export\s", re.MULTILINE),
     "tuple-annotation": re.compile(r":\s*\["),
