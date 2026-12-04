@@ -1,27 +1,31 @@
-"""Generate the fleet.
-
-    python3 fleet.py staging              # the staging services, shipped in the working image
-    python3 fleet.py private PLUGIN.py    # the rest of the fleet, baked into the grader only
-
-Staging is drawn from a fixed public seed with phrasing bank 1. The private fleet comes from a
-plugin module (kept out of the repository) that supplies its seed, service names, styles, phrasing
-banks and scenario strategy. Both write every service's 2.x tree, the files the gold migration
-changes (into solution/gold/<fingerprint>/, keyed by the 2.x tree's fingerprint), the scenarios with what the gold migration does,
-and the checks kept after mutation. A report of every service goes to experiment/.
-"""
+"""Generate staging service sources or a private release into a fresh external directory."""
 
 from __future__ import annotations
 
-import importlib.util
+import argparse
 import json
 import random
-import shutil
+import re
 import sys
 import tempfile
 from pathlib import Path
+from types import ModuleType
+
+sys.dont_write_bytecode = True
 
 import bank1
-from engine import TASK, Strategy, build, draw_spec, fingerprint, write_tree
+from engine import Strategy, build, draw_spec, fingerprint
+
+sys.path.insert(0, str(Path(__file__).absolute().parents[1]))
+
+from external_paths import (
+    external,
+    external_file,
+    fresh_directory,
+    load_file,
+    require_missing,
+    save_file,
+)
 
 STAGING_SEED = 20261119
 STAGING = [
@@ -44,11 +48,23 @@ STAGING_PEERS = [
 ]
 
 
-def load_plugin(path: str):
-    spec = importlib.util.spec_from_file_location("fleet_plugin", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+def load_plugin(path: Path):
+    module = ModuleType("fleet_plugin")
+    module.__file__ = str(path)
+    exec(compile(load_file(path), str(path), "exec"), module.__dict__)  # noqa: S102
     return module
+
+
+def write_tree(root: Path, files: dict[str, str]) -> None:
+    for rel, text in files.items():
+        path = Path(rel)
+        if path.is_absolute() or ".." in path.parts or not path.parts:
+            raise ValueError(f"invalid generated file name: {rel}")
+        save_file(root / path, text.encode())
+
+
+def save_json(path: Path, data) -> None:
+    save_file(path, (json.dumps(data, indent=1, sort_keys=True) + "\n").encode())
 
 
 def emit(built, service_root: Path, cases_path: Path, gold_dir: Path) -> dict:
@@ -56,8 +72,6 @@ def emit(built, service_root: Path, cases_path: Path, gold_dir: Path) -> dict:
     write_tree(service_root / built.spec.name, built.v2)
     fp = fingerprint(built.v2)
     target = gold_dir / fp
-    if target.exists():
-        shutil.rmtree(target)
     write_tree(
         target,
         {rel: text for rel, text in built.gold.items() if built.v2.get(rel) != text},
@@ -74,73 +88,74 @@ def emit(built, service_root: Path, cases_path: Path, gold_dir: Path) -> dict:
         "style": built.spec.style,
         "fingerprint": fp,
     }
-    cases_path.parent.mkdir(parents=True, exist_ok=True)
-    cases_path.write_text(
-        json.dumps(cases, indent=1, sort_keys=True) + "\n", encoding="utf-8"
-    )
+    save_json(cases_path, cases)
     return built.report
 
 
-def main(argv: list[str]) -> int:
-    which = argv[1]
+def generate(which: str, output: Path, report: Path, plugin_path: Path | None) -> int:
+    if which not in {"staging", "private"} or (which == "private") != (
+        plugin_path is not None
+    ):
+        raise ValueError("private generation requires an external plugin")
+    output, report = external(output), external(report)
+    if output == report:
+        raise ValueError("output and report must be disjoint")
+    require_missing(output)
+    require_missing(report)
+    if which == "private":
+        plugin = load_plugin(external_file(plugin_path))
+        seed, services, peers = plugin.SEED, plugin.SERVICES, plugin.PEERS
+    else:
+        seed, services, peers = STAGING_SEED, STAGING, STAGING_PEERS
+    names = [name for name, _ in services]
+    if len(set(names)) != len(names) or any(
+        re.fullmatch(r"[a-z0-9][a-z0-9_-]*", name) is None for name in names
+    ):
+        raise ValueError("service names must be distinct path components")
+    fresh_directory(output)
     reports = []
-    with tempfile.TemporaryDirectory() as scratch:
-        if which == "staging":
-            rng = random.Random(STAGING_SEED)
-            root = TASK / "environment" / "staging"
-            for index, (name, style) in enumerate(STAGING):
-                wave = 1 + index % 3
-                spec = draw_spec(rng, bank1, name, style, wave, False, STAGING_PEERS)
-                built = build(spec, Strategy(rng, name), rng, Path(scratch) / name)
-                write_tree(root / name, built.v2)
-                reports.append(built.report)
-                print(json.dumps(built.report)[:400], flush=True)
-            (root / "limits.json").write_text(
-                json.dumps(
-                    {
-                        r["service"]: {"limit": r["limit"], "calls": r["calls"]}
-                        for r in reports
-                    },
-                    indent=1,
-                    sort_keys=True,
-                )
-                + "\n"
-            )
-        elif which == "private":
-            plugin = load_plugin(argv[2])
-            rng = random.Random(plugin.SEED)
-            out = TASK / "tests" / "private"
-            for generated in (out / "fleet", out / "cases"):
-                if generated.exists():
-                    shutil.rmtree(generated)
-            for index, (name, style) in enumerate(plugin.SERVICES):
-                bank = plugin.BANKS[index % len(plugin.BANKS)]
-                wave = 1 + index % 3
-                spec = draw_spec(rng, bank, name, style, wave, True, plugin.PEERS)
-                built = build(
-                    spec, plugin.Strategy(rng, name), rng, Path(scratch) / name
-                )
+    rng = random.Random(seed)
+    with tempfile.TemporaryDirectory(dir=output) as scratch:
+        for index, (name, style) in enumerate(services):
+            private = which == "private"
+            bank = plugin.BANKS[index % len(plugin.BANKS)] if private else bank1
+            strategy = plugin.Strategy if private else Strategy
+            spec = draw_spec(rng, bank, name, style, 1 + index % 3, private, peers)
+            built = build(spec, strategy(rng, name), rng, Path(scratch) / name)
+            if private:
                 reports.append(
                     emit(
                         built,
-                        out / "fleet",
-                        out / "cases" / f"{name}.json",
-                        TASK / "solution" / "gold",
+                        output / "tests/private/fleet",
+                        output / "tests/private/cases" / f"{name}.json",
+                        output / "solution/gold",
                     )
                 )
-                print(json.dumps(built.report)[:400], flush=True)
-        else:
-            raise SystemExit(__doc__)
-    report_dir = TASK / "experiment"
-    report_dir.mkdir(exist_ok=True)
-    (report_dir / f"fleet-report-{which}.json").write_text(
-        json.dumps(reports, indent=1) + "\n"
-    )
-    bad = [r for r in reports if r["problems"]]
-    for r in bad:
-        print(r["service"], *r["problems"], sep="\n  ")
-    return 1 if bad else 0
+            else:
+                write_tree(output / name, built.v2)
+                reports.append(built.report)
+    if which == "staging":
+        save_json(
+            output / "limits.json",
+            {r["service"]: {"limit": r["limit"], "calls": r["calls"]} for r in reports},
+        )
+    save_json(report, reports)
+    return int(any(r["problems"] for r in reports))
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("which", choices=("private", "staging"))
+    parser.add_argument("--plugin", type=Path)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--report", type=Path, required=True)
+    args = parser.parse_args()
+    if (args.plugin is None) == (args.which == "private"):
+        parser.error(
+            "--plugin is required for private generation and forbidden for staging"
+        )
+    return generate(args.which, args.output, args.report, args.plugin)
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    raise SystemExit(main())

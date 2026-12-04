@@ -9,24 +9,26 @@ import sys
 
 import pytest
 from support import (
+    GOLD,
     PRIVATE,
     REFERENCE,
     SDK3,
     gate,
+    private_cases,
     python3_with_sdk3,
     replay,
     review,
     verify,
 )
 
-CASES = sorted((PRIVATE / "cases").glob("*.json"))
+CASES = private_cases()
 
 
 def reference_agent(tmp_path):
     agent = tmp_path / "agent"
     agent.mkdir()
     shutil.copy(REFERENCE, agent / "agent")
-    shutil.copytree(REFERENCE.parent.parent / "gold", agent / "gold")
+    shutil.copytree(GOLD, agent / "gold")
     return agent
 
 

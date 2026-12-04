@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import venv
+from functools import cache
 from pathlib import Path
 
 TASK = Path(__file__).resolve().parent.parent
@@ -18,18 +19,54 @@ SDK3 = TASK / "environment" / "sdk" / "wharfline-3.0"
 BIN = TASK / "environment" / "staging" / "bin"
 CELLRUN = TASK / "tests" / "verifier" / "cellrun.py"
 STAGING = TASK / "environment" / "staging"
-PRIVATE = TASK / "tests" / "private"
-GOLD = TASK / "solution" / "gold"
 REFERENCE = TASK / "solution" / "reference" / "agent"
-EXPERIMENT = TASK / "experiment"
 
-sys.path[:0] = [str(TASK / "tests" / "verifier"), str(TASK / "tests"), str(BIN)]
+sys.path[:0] = [
+    str(TASK / "tests" / "verifier"),
+    str(TASK / "tests"),
+    str(BIN),
+    str(TASK / "scripts"),
+]
 
 import gate
 import review
 import verify
+from external_paths import directory, external
 
 __all__ = ["gate", "review", "verify"]
+
+
+def configured_directory(variable: str) -> Path | None:
+    value = os.environ.get(variable)
+    if value is None:
+        return None
+    path = external(Path(value))
+    with directory(path):
+        return path
+
+
+RELEASE = configured_directory("SDK_RELEASE_DIR")
+PRIVATE = RELEASE / "tests/private" if RELEASE is not None else None
+GOLD = RELEASE / "solution/gold" if RELEASE is not None else None
+REPORTS = configured_directory("SDK_REPORT_DIR")
+
+
+def private_cases() -> list[Path]:
+    if PRIVATE is None:
+        return []
+    with directory(PRIVATE / "cases"), directory(PRIVATE / "fleet"), directory(GOLD):
+        cases = sorted((PRIVATE / "cases").glob("*.json"))
+    if len(cases) != 12:
+        raise ValueError("SDK_RELEASE_DIR must contain twelve private cases")
+    return cases
+
+
+@cache
+def sdk_venv() -> tempfile.TemporaryDirectory:
+    # Use the OS's physical temporary directory rather than a symlink spelling.
+    return tempfile.TemporaryDirectory(
+        dir=external(Path(tempfile.gettempdir()).resolve())
+    )
 
 
 def env_with(sdk: Path) -> dict:
@@ -61,7 +98,7 @@ def replay(tree: Path, scenarios: list[dict], sdk: Path = SDK3) -> dict:
 def python3_with_sdk3() -> str:
     """An interpreter that sees wharfline 3.0 even under -I: a venv over this interpreter's
     packages (for pytest) with a .pth file pointing at the 3.0 source."""
-    root = EXPERIMENT / "venv-sdk3"
+    root = Path(sdk_venv().name) / "venv-sdk3"
     python = root / "bin" / "python"
     if not python.exists():
         venv.EnvBuilder(

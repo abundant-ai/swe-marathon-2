@@ -24,7 +24,7 @@ HERE = Path(__file__).resolve().parent
 TASK = HERE.parent.parent
 SDK2 = TASK / "environment" / "sdk" / "wharfline-2.9"
 SDK3 = TASK / "environment" / "sdk" / "wharfline-3.0"
-CELLRUN = TASK / "environment" / "staging" / "bin" / "cellrun.py"
+CELLRUN = TASK / "tests" / "verifier" / "cellrun.py"
 PYTHON = os.environ.get("FLEETGEN_PYTHON", sys.executable)
 
 DEPOTS = [
@@ -1482,7 +1482,7 @@ def replay(
         traffic = handle.name
     try:
         proc = subprocess.run(
-            [PYTHON, str(CELLRUN), str(tree), traffic, *(ids or [])],
+            [PYTHON, "-B", str(CELLRUN), str(tree), traffic, *(ids or [])],
             capture_output=True,
             text=True,
             env=env_for(sdk),
@@ -1518,7 +1518,7 @@ sys.exit(1 if bad else 0)
 
 def own_tests(tree: Path, sdk: Path) -> tuple[bool, str]:
     proc = subprocess.run(
-        [PYTHON, "-c", RUN_TESTS, str(tree)],
+        [PYTHON, "-B", "-c", RUN_TESTS, str(tree)],
         capture_output=True,
         text=True,
         env=env_for(sdk),

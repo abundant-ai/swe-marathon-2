@@ -1,30 +1,31 @@
-"""Package the task as the flat bundle that is uploaded, and print its content hash and size.
-
-    python3 scripts/package.py [--output DIR]
-
-The bundle holds only what Harbor and the two images read: task.toml, instruction.md,
-environment/, tests/ (with the private fleet and its cases, without the generator in
-tests/private/gen) and solution/ (with the gold migrations). Development folders (checks/,
-scripts/, experiment/) and the README stay out. The private fleet (tests/private/) and the gold
-migrations (solution/gold/) are not in the repository; make them first with
-scripts/fleetgen/fleet.py, and run scripts/sync.py.
-
-The content hash is the SHA-256 of the sorted JSON map of every file's SHA-256; the bundle goes to
-OUTPUT/<first 12 hex digits>/<slug>/, so packaging twice from the same tree gives the same place.
-"""
+"""Build a flat bundle from the task checkout and a maintained external release."""
 
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
+import os
 import re
-import shutil
-import subprocess
+import stat
 import sys
+import tomllib
 from pathlib import Path
 
-TASK = Path(__file__).resolve().parent.parent
+sys.dont_write_bytecode = True
+
+import sync
+from external_paths import (
+    TASK,
+    directory,
+    external,
+    fresh_directory,
+    load_file,
+    require_disjoint,
+    require_missing,
+    save_file,
+)
+
 SKIP = {"__pycache__", ".DS_Store", ".pytest_cache", ".ruff_cache"}
 EXECUTABLE = {
     "environment/agent/agent",
@@ -46,73 +47,113 @@ def wanted(rel: Path) -> bool:
     for root in (Path("environment/staging"), Path("tests/app/staging")):
         if rel.is_relative_to(root):
             parts = rel.relative_to(root).parts
-            if parts[0] == "cell" or (
-                parts[0] == "bin" and parts != ("bin", "stagectl")
+            if parts and (
+                parts[0] == "cell"
+                or (
+                    parts[0] == "bin"
+                    and len(parts) > 1
+                    and parts != ("bin", "stagectl")
+                )
             ):
                 return False
     return rel.parts[:3] != ("tests", "private", "gen")
 
 
-def collect() -> dict[str, bytes]:
-    for need in (
-        TASK / "tests" / "private" / "cases",
-        TASK / "tests" / "private" / "fleet",
-        TASK / "solution" / "gold",
-    ):
-        if not need.is_dir() or not any(need.iterdir()):
-            raise SystemExit(
-                f"missing {need.relative_to(TASK)}: run the fleet generator first"
-            )
-    content = {
-        name: (TASK / name).read_bytes() for name in ("task.toml", "instruction.md")
-    }
+def files(path: Path, prefix: Path, include) -> dict[str, bytes]:
+    """Read included ordinary files without following excluded trees or links."""
+    content = {}
+    with directory(path) as parent:
+        for name in sorted(os.listdir(parent)):
+            rel = prefix / name
+            if not include(rel):
+                continue
+            mode = os.stat(name, dir_fd=parent, follow_symlinks=False).st_mode
+            if stat.S_ISDIR(mode):
+                content.update(files(path / name, rel, include))
+            elif stat.S_ISREG(mode):
+                content[rel.as_posix()] = load_file(path / name)
+            else:
+                raise ValueError(f"not an ordinary bundle entry: {rel}")
+    return content
+
+
+def public_file(rel: Path) -> bool:
+    return rel.parts[:2] not in {("tests", "private"), ("solution", "gold")} and wanted(
+        rel
+    )
+
+
+def collect(release: Path) -> dict[str, bytes]:
+    content = {name: load_file(TASK / name) for name in ("task.toml", "instruction.md")}
     for top in ("environment", "tests", "solution"):
-        for path in sorted((TASK / top).rglob("*")):
-            rel = path.relative_to(TASK)
-            if path.is_symlink():
-                raise SystemExit(f"{rel} is a link; the bundle holds files only")
-            if path.is_file() and wanted(rel):
-                content[rel.as_posix()] = path.read_bytes()
+        content.update(files(TASK / top, Path(top), public_file))
+    for name in ("tests/private/cases", "tests/private/fleet", "solution/gold"):
+        subtree = files(release / name, Path(name), wanted)
+        if not subtree:
+            raise ValueError(f"missing release content: {name}")
+        content.update(subtree)
     return dict(sorted(content.items()))
+
+
+def check_sync(content: dict[str, bytes]) -> None:
+    """Check the synchronized copies from the captured bundle projection."""
+
+    def local_path(path: Path) -> str:
+        return path.relative_to(sync.TASK).as_posix()
+
+    def tree(path: Path) -> dict[str, bytes]:
+        prefix = local_path(path) + "/"
+        return {
+            name.removeprefix(prefix): data
+            for name, data in content.items()
+            if name.startswith(prefix)
+        }
+
+    for src, dst in sync.pairs():
+        name = local_path(src)
+        if name not in content or content[name] != content.get(local_path(dst)):
+            raise ValueError(f"stale grader copy: {local_path(dst)}")
+    for src, dst in sync.TREES.items():
+        origin = tree(src)
+        if not origin or origin != tree(dst):
+            raise ValueError(f"stale grader tree: {local_path(dst)}")
+
+
+def package(release: Path, output: Path) -> dict:
+    release, output = external(release), external(output)
+    require_disjoint(release, output)
+    require_missing(output)
+    content = collect(release)
+    check_sync(content)
+    task_name = tomllib.loads(content["task.toml"].decode())["task"]["name"]
+    match = re.fullmatch(r"abundant/([a-z0-9][a-z0-9_-]*)", task_name)
+    if match is None:
+        raise ValueError("invalid task slug")
+    digests = {name: hashlib.sha256(data).hexdigest() for name, data in content.items()}
+    bundle_hash = hashlib.sha256(
+        json.dumps(digests, sort_keys=True).encode()
+    ).hexdigest()
+    size = sum(map(len, content.values()))
+    if size > LIMIT:
+        raise ValueError(f"the bundle is {size} bytes, over {LIMIT}")
+    fresh_directory(output)
+    bundle = output / bundle_hash[:12] / match[1]
+    for name, data in content.items():
+        save_file(bundle / name, data, 0o755 if name in EXECUTABLE else 0o644)
+    return {
+        "bundle": str(bundle),
+        "hash": bundle_hash,
+        "files": len(content),
+        "bytes": size,
+    }
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=TASK / "experiment" / "dist")
+    parser.add_argument("--release", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    if subprocess.run(
-        [sys.executable, str(TASK / "scripts" / "sync.py"), "--check"], check=False
-    ).returncode:
-        raise SystemExit("tests/ copies are stale: run scripts/sync.py")
-    content = collect()
-    slug = re.search(
-        r'^name = "abundant/([^"]+)"', content["task.toml"].decode(), flags=re.MULTILINE
-    ).group(1)
-    digests = {rel: hashlib.sha256(data).hexdigest() for rel, data in content.items()}
-    bundle_hash = hashlib.sha256(
-        json.dumps(digests, sort_keys=True).encode()
-    ).hexdigest()
-    size = sum(len(data) for data in content.values())
-    if size > LIMIT:
-        raise SystemExit(f"the bundle is {size} bytes, over {LIMIT}")
-    out = args.output / bundle_hash[:12] / slug
-    if out.exists():
-        shutil.rmtree(out)
-    for rel, data in content.items():
-        path = out / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
-        path.chmod(0o755 if rel in EXECUTABLE else 0o644)
-    print(
-        json.dumps(
-            {
-                "bundle": str(out),
-                "hash": bundle_hash,
-                "files": len(content),
-                "bytes": size,
-            }
-        )
-    )
+    print(json.dumps(package(args.release, args.output)))
     return 0
 
 

@@ -25,16 +25,36 @@ meter, and checks every PR by exact replayed contract checks.
 | `environment/hooks/agent-handover` | Root collect hook: stops `dev`, neutralises links and special files in `/app/agent`, records every file's SHA-256 and executable bit, sets aside a tree over the limits | agent image |
 | `tests/verify.py`, `tests/verifier/` | The grader: hand-over check, model start-up, rollout, review, gate, replay, scoring | grader image |
 | `tests/app/`, `tests/starter/`, `tests/verifier/{cellrun,review,gate,broker}.py` | Copies made by `scripts/sync.py` (the grader is built from `tests/` alone) | grader image |
-| `tests/private/` (not in the repository) | `fleet/` (12 private services, 2.x), `cases/` (scenarios, recorded observations, checks), `gen/plugin.py` (the private generator plugin: seed, names, styles, phrasing banks 4-5, scenario strategy; not bundled) | grader image (not `gen/`) |
+| External release under `tests/private/` | `fleet/` (12 private services, 2.x), `cases/` (scenarios, recorded observations, checks), `gen/plugin.py` (the private generator plugin: seed, names, styles, phrasing banks 4-5, scenario strategy; not bundled) | grader image (not `gen/`) |
 | `solution/solve.sh`, `solution/reference/agent` | The reference agent | reference runs |
-| `solution/gold/` (not in the repository) | The reviewed migration of each service: the files it changes, as they read on 3.0, in a folder named by the 2.x tree's fingerprint | reference runs |
+| External release under `solution/gold/` | The reviewed migration of each service: the files it changes, as they read on 3.0, in a folder named by the 2.x tree's fingerprint | reference runs |
 | `scripts/fleetgen/` | The fleet generator (engine, operation templates, phrasing bank 1) | nowhere |
 | `scripts/sync.py`, `scripts/package.py` | Grader copies; the flat bundle | nowhere |
 | `checks/` | Local checks (no containers, no model) | nowhere |
 
-The private fleet, its cases and the gold migrations are regenerated with
-`python3 scripts/fleetgen/fleet.py staging` and
-`python3 scripts/fleetgen/fleet.py private tests/private/gen/plugin.py`.
+Package from an external release containing `tests/private/cases/`,
+`tests/private/fleet/` and `solution/gold/`. Both the checkout and the release
+must be disjoint from the fresh output directory. Each output parent must
+already exist.
+
+```sh
+python3 scripts/package.py --release "$SDK_RELEASE_DIR" --output "$SDK_BUNDLE_DIR"
+python3 scripts/fleetgen/fleet.py staging --output "$STAGING_EXPORT" --report "$SDK_REPORT_DIR/fleet-report-staging.json"
+python3 scripts/fleetgen/fleet.py private --plugin "$PRIVATE_PLUGIN" --output "$NEW_RELEASE" --report "$SDK_REPORT_DIR/fleet-report-private.json"
+```
+
+The staging generator exports only the staging service sources and limits for
+reviewed promotion into `environment/staging/`. Preserve `bin/stagectl` and
+refresh the grader copies with `scripts/sync.py` after a staging promotion.
+Private generation exports the twelve private services and their migrations.
+Keep the eight historical staging migrations in the release when maintaining a
+full twenty-fingerprint reference bundle. Keep the plugin and reports outside
+the checkout. Both generation commands require fresh output and report paths.
+
+For the local private fleet and dry-oracle checks, set `SDK_RELEASE_DIR` to the
+external release and set `SDK_REPORT_DIR` to the external directory containing
+the two generation reports. Tests that need absent optional inputs are skipped
+explicitly. An incomplete configured release fails case discovery.
 
 ## Task design dimensions
 
@@ -482,3 +502,10 @@ Unexpected storage and traversal errors during collection now invalidate the han
 requires a valid mode for every file hash. An incomplete receipt must identify an absent or non-directory tree
 or a stated tree limit. Forty-three local checks passed, including stale-receipt withdrawal on setup failure,
 missing or invalid file modes and denied reads after collection started.
+
+### 2026-12-04 (external release packaging)
+
+Packaging and generation now take explicit external paths and preserve existing outputs. The runtime
+bundle matches all 532 previous files byte for byte and mode for mode, including all 20 gold
+fingerprints. Seventy-one focused local checks passed. Native image builds and exact-image baseline
+runs remain pending.

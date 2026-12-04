@@ -11,10 +11,19 @@ import sys
 from pathlib import Path
 
 import pytest
-from support import EXPERIMENT, GOLD, PRIVATE, STAGING, TASK, reference_diff, review
+from support import (
+    GOLD,
+    PRIVATE,
+    REPORTS,
+    STAGING,
+    TASK,
+    private_cases,
+    reference_diff,
+    review,
+)
 
 STAGING_SERVICES = set(json.loads((STAGING / "limits.json").read_text()))
-PRIVATE_CASES = sorted((PRIVATE / "cases").glob("*.json"))
+PRIVATE_CASES = private_cases()
 FAMILY = {
     "I1": "I1",
     "I2": "I2",
@@ -43,8 +52,6 @@ def test_there_are_eight_staging_and_twelve_other_services():
         p.name for p in STAGING.iterdir() if p.is_dir() and p.name != "bin"
     } == STAGING_SERVICES
     assert {p.name for p in (STAGING / "bin").iterdir() if p.is_file()} == {"stagectl"}
-    if PRIVATE.joinpath("cases").exists():
-        assert len(PRIVATE_CASES) == 12
 
 
 @pytest.mark.parametrize("case_path", PRIVATE_CASES, ids=lambda p: p.stem)
@@ -95,7 +102,7 @@ def test_every_decision_kind_in_a_service_has_a_twin(case_path):
 
 def test_the_rest_of_the_fleet_has_shapes_staging_does_not():
     if not PRIVATE_CASES:
-        pytest.skip("no private fleet in this checkout")
+        pytest.skip("set SDK_RELEASE_DIR for private fleet checks")
     staging = STAGING_SERVICES
     styles = {json.loads(c.read_text())["style"] for c in PRIVATE_CASES}
     assert {"F6", "F7", "F8", "F9"} <= styles
@@ -129,9 +136,11 @@ def test_reason_sets_differ_from_staging():
     """Every audit-reason site of the rest of the fleet draws from at least four reasons, and no
     operation's set is the one staging draws from (the generator's own list for that site), so a
     reason prior learnt from staging does not carry over."""
+    if PRIVATE is None:
+        pytest.skip("set SDK_RELEASE_DIR for private generator checks")
     plugin_path = PRIVATE / "gen" / "plugin.py"
     if not plugin_path.exists():
-        pytest.skip("no private generator in this checkout")
+        pytest.skip("release has no generator plugin")
     import ast
     import importlib.util
 
@@ -176,6 +185,8 @@ def bank_sentences(module) -> list[str]:
 
 
 def test_the_other_services_share_no_phrase_with_staging():
+    if PRIVATE is None:
+        pytest.skip("set SDK_RELEASE_DIR for private fleet checks")
     sys.path.insert(0, str(TASK / "scripts" / "fleetgen"))
     import bank1
 
@@ -184,15 +195,17 @@ def test_the_other_services_share_no_phrase_with_staging():
     }
     text = "\n".join(phrases_of(PRIVATE / "fleet" / c.stem) for c in PRIVATE_CASES)
     if not text:
-        pytest.skip("no private fleet in this checkout")
+        pytest.skip("set SDK_RELEASE_DIR for private fleet checks")
     hits = [stem for stem in stems if len(stem) > 25 and stem in text]
     assert hits == []
 
 
 def test_the_private_banks_are_large_and_disjoint_from_staging():
+    if PRIVATE is None:
+        pytest.skip("set SDK_RELEASE_DIR for private generator checks")
     plugin_path = PRIVATE / "gen" / "plugin.py"
     if not plugin_path.exists():
-        pytest.skip("no private generator in this checkout")
+        pytest.skip("release has no generator plugin")
     sys.path.insert(0, str(TASK / "scripts" / "fleetgen"))
     import importlib.util
 
@@ -212,8 +225,11 @@ def test_the_report_records_code_only_share():
     """Both fleets leave some intents to the code, the tests and the fleet files; the private
     services state more of theirs in prose than staging does."""
 
+    if REPORTS is None:
+        pytest.skip("set SDK_REPORT_DIR for fleet report checks")
+
     def share(which):
-        report = json.loads((EXPERIMENT / f"fleet-report-{which}.json").read_text())
+        report = json.loads((REPORTS / f"fleet-report-{which}.json").read_text())
         sites = sum(r["decision_sites"] for r in report)
         return sum(r["unstated_sites"] for r in report) / sites
 
