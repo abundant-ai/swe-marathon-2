@@ -1758,3 +1758,30 @@ earlier ones, which is expected: it addresses loss of plasticity only, and
 a task here never shows earlier classes again. The three streams agree to
 within 0.03 on plasticity. A learner without replay takes about 11 ms per
 batch on this GPU, a fifth of the limit. `ref`, -49 and -50 are running.
+
+### 2026-12-04 (thirty-second entry)
+
+Author request: "for continual backpropagation, you can submit a resnet-18
+trial".
+
+Built a one-off bundle `…-c11-cbp-resnet18` under `experiment/bundle/`
+(git-ignored). Only that bundle's copies of the runtime gain a `resnet18`
+family: ResNet-18 for 32×32 inputs with batch normalisation and one head of
+100 units. Its three hidden streams are the version-12 ones with that
+network and a limit of 3600 s. The task's own runtime is unchanged.
+
+The learner is Adam at 1e-3 with continual backpropagation on the first
+convolution of each of the eight residual blocks, with the settings of
+Dohare et al.'s class-incremental CIFAR-100 configuration: replacement rate
+1e-5, maturity 1000, contribution utility, decay 0.99. Batch-norm
+statistics and Adam statistics of a replaced channel are reset.
+
+Differences from their experiment: Adam instead of SGD with a per-task
+schedule (the stream gives no task boundaries), no augmentation, one pass
+of about 780 batches per task instead of 200 epochs, and a task delivers
+only its own five classes. Their own reset code was not read; the choice of
+which channels count as units is mine.
+
+Local check: 60 steps on a CPU with a save and reload; the file is 135 MB
+against an allowance of 182 MB. Submitted with the agent that installs the
+bundled solution.
