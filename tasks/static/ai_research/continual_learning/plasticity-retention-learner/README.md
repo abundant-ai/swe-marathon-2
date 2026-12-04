@@ -1741,3 +1741,20 @@ deepseek-v4.1-flash. Submitted on version 12: -49 (codex,
 openai/gpt-6.2-sol) and -50 (claude-code, relace/deepseek-v4.1-flash), one
 attempt each. Not yet known when they were submitted: whether the 900 s
 stream limit holds on the GPU, since `ref` and `cbp` had not finished.
+
+### 2026-12-04 (thirty-first entry)
+
+First result on the single-stream design. Task `…-c11-cbp`, continual
+backpropagation alone (no replay, no pull to the start), one GPU run:
+
+| Hidden stream | Plasticity | Retention | Score | `observe` seconds (limit 900) |
+| --- | --- | --- | --- | --- |
+| `cifar100-incremental-test-1` | 0.532 | 0.000 | 0.000 | 164 |
+| `cifar100-incremental-test-2` | 0.530 | 0.000 | 0.000 | 177 |
+| `cifar100-incremental-test-3` | 0.561 | 0.000 | 0.000 | 175 |
+
+Reward 0. The method keeps learning new classes and keeps nothing of the
+earlier ones, which is expected: it addresses loss of plasticity only, and
+a task here never shows earlier classes again. The three streams agree to
+within 0.03 on plasticity. A learner without replay takes about 11 ms per
+batch on this GPU, a fifth of the limit. `ref`, -49 and -50 are running.
