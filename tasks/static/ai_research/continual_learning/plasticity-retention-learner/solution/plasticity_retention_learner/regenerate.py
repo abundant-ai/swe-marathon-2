@@ -24,21 +24,22 @@ def initial_parameters(spec: StreamSpec, seed: int) -> list[torch.Tensor]:
     return [p.detach().clone() for p in build_network(spec).parameters()]
 
 
-def pull_to_initial(
+@torch.no_grad()
+def add_pull_to_initial(
     network: torch.nn.Module, initial: list[torch.Tensor], strength: float
-) -> torch.Tensor:
-    """Return strength times the squared distance of the weights from their start.
+) -> None:
+    """Add the gradient of the pull toward the initial weights to .grad.
+
+    The penalty is strength times the squared distance of the weights from
+    their start. Its gradient, 2 * strength * (weight - start), is added to
+    each parameter's existing gradient in place, which costs less than
+    building the penalty into the loss and gives the same step.
 
     Args:
-        network: The network being trained.
+        network: The network being trained. Every parameter must hold a
+            gradient.
         initial: Its initial parameters, in parameter order.
         strength: Weight of the penalty.
-
-    Returns:
-        A scalar tensor to add to the loss.
     """
-    total = sum(
-        ((p - start) ** 2).sum()
-        for p, start in zip(network.parameters(), initial, strict=True)
-    )
-    return strength * total
+    for parameter, start in zip(network.parameters(), initial, strict=True):
+        parameter.grad.add_(parameter - start, alpha=2.0 * strength)

@@ -8,7 +8,10 @@ import torch
 from plasticity_retention_runtime import StreamSpec, build_network
 
 from plasticity_retention_learner.budget import store_capacity
-from plasticity_retention_learner.regenerate import initial_parameters, pull_to_initial
+from plasticity_retention_learner.regenerate import (
+    add_pull_to_initial,
+    initial_parameters,
+)
 from plasticity_retention_learner.store import Reservoir
 
 LEARNING_RATE = 1e-3
@@ -31,22 +34,37 @@ class Learner:
         torch.manual_seed(seed)
         self.network = build_network(spec)
         self.initial = [p.to(spec.device) for p in initial_parameters(spec, seed)]
-        self.optimizer = torch.optim.Adam(self.network.parameters(), lr=LEARNING_RATE)
-        self.store = Reservoir(store_capacity(spec), spec.input_shape)
+        self.optimizer = torch.optim.Adam(
+            self.network.parameters(),
+            lr=LEARNING_RATE,
+            fused=torch.device(spec.device).type == "cuda",
+        )
+        self.store = Reservoir(store_capacity(spec), spec.input_shape, spec.device)
         self.store.generator.manual_seed(seed)
 
     def observe(self, inputs: torch.Tensor, labels: torch.Tensor) -> None:
-        """Take one step on the batch, a replayed batch, and the pull to the start."""
+        """Take one step on the batch, a replayed batch, and the pull to the start.
+
+        The new and replayed examples go through the network together. The
+        loss is the mean cross-entropy of the new examples plus REPLAY_WEIGHT
+        times that of the replayed ones.
+        """
         self.network.train()
-        loss = torch.nn.functional.cross_entropy(self.network(inputs), labels)
-        if len(self.store) >= len(labels):
-            old_inputs, old_labels = self.store.sample(len(labels), self.spec.device)
-            loss = loss + REPLAY_WEIGHT * torch.nn.functional.cross_entropy(
-                self.network(old_inputs), old_labels
+        count = len(labels)
+        replay = len(self.store) >= count
+        if replay:
+            old_inputs, old_labels = self.store.sample(count)
+            losses = torch.nn.functional.cross_entropy(
+                self.network(torch.cat((inputs, old_inputs))),
+                torch.cat((labels, old_labels)),
+                reduction="none",
             )
-        loss = loss + pull_to_initial(self.network, self.initial, PULL_STRENGTH)
+            loss = losses[:count].mean() + REPLAY_WEIGHT * losses[count:].mean()
+        else:
+            loss = torch.nn.functional.cross_entropy(self.network(inputs), labels)
         self.optimizer.zero_grad(set_to_none=True)
         loss.backward()
+        add_pull_to_initial(self.network, self.initial, PULL_STRENGTH)
         self.optimizer.step()
         self.store.add(inputs, labels)
 

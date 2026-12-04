@@ -8,16 +8,21 @@ import torch
 class Reservoir:
     """Keeps a uniform random sample of every example seen so far."""
 
-    def __init__(self, capacity: int, input_shape: tuple[int, int, int]) -> None:
+    def __init__(
+        self, capacity: int, input_shape: tuple[int, int, int], device: str = "cpu"
+    ) -> None:
         """Create an empty store.
 
         Args:
             capacity: Largest number of examples kept.
             input_shape: Channels, height, and width of one image.
+            device: Device that holds the stored examples.
         """
         self.capacity = capacity
-        self.images = torch.zeros((capacity, *input_shape), dtype=torch.uint8)
-        self.labels = torch.zeros(capacity, dtype=torch.int64)
+        self.images = torch.zeros(
+            (capacity, *input_shape), dtype=torch.uint8, device=device
+        )
+        self.labels = torch.zeros(capacity, dtype=torch.int64, device=device)
         self.seen = 0
         self.generator = torch.Generator().manual_seed(0)
 
@@ -28,43 +33,57 @@ class Reservoir:
     def add(self, inputs: torch.Tensor, labels: torch.Tensor) -> None:
         """Offer a mini-batch to the reservoir.
 
+        Each example replaces a uniformly drawn slot with probability
+        capacity / (examples seen so far); a later example of the batch wins a
+        slot that an earlier one also drew. The draws come from the store's
+        own generator, so they do not depend on the device.
+
         Args:
-            inputs: Float images in [0, 1], shape (batch, C, H, W), any device.
+            inputs: Float images in [0, 1], shape (batch, C, H, W).
             labels: Their int64 labels.
         """
-        if self.capacity == 0:
+        count = len(labels)
+        if self.capacity == 0 or count == 0:
             return
-        images = (inputs.detach().cpu() * 255).round().to(torch.uint8)
-        kept = labels.detach().cpu()
-        for index in range(len(kept)):
-            if self.seen < self.capacity:
-                slot = self.seen
-            else:
-                slot = int(torch.randint(self.seen + 1, (1,), generator=self.generator))
+        positions = self.seen + torch.arange(count)
+        draws = (
+            torch.rand(count, dtype=torch.float64, generator=self.generator)
+            * (positions + 1)
+        ).long()
+        slots = torch.where(positions < self.capacity, positions, draws)
+        self.seen += count
+        winners: dict[int, int] = {}
+        for index, slot in enumerate(slots.tolist()):
             if slot < self.capacity:
-                self.images[slot] = images[index]
-                self.labels[slot] = kept[index]
-            self.seen += 1
+                winners[slot] = index
+        if not winners:
+            return
+        device = self.images.device
+        target = torch.tensor(list(winners), device=device)
+        source = torch.tensor(list(winners.values()), device=device)
+        images = (inputs.detach()[source] * 255).round().to(torch.uint8)
+        self.images[target] = images.to(device)
+        self.labels[target] = labels.detach()[source].to(device)
 
-    def sample(self, count: int, device: str) -> tuple[torch.Tensor, torch.Tensor]:
+    def sample(self, count: int) -> tuple[torch.Tensor, torch.Tensor]:
         """Draw stored examples uniformly with replacement.
 
         Args:
             count: Number of examples to draw. The store must not be empty.
-            device: Device for the returned tensors.
 
         Returns:
-            Float images in [0, 1] and int64 labels.
+            Float images in [0, 1] and int64 labels, on the store's device.
         """
-        chosen = torch.randint(len(self), (count,), generator=self.generator)
-        images = self.images[chosen].to(device).float().div_(255.0)
-        return images, self.labels[chosen].to(device)
+        chosen = torch.randint(len(self), (count,), generator=self.generator).to(
+            self.images.device
+        )
+        return self.images[chosen].float().div_(255.0), self.labels[chosen]
 
     def state(self) -> dict[str, torch.Tensor | int]:
         """Return everything needed to restore the store, as tensors and ints."""
         return {
-            "images": self.images[: len(self)].clone(),
-            "labels": self.labels[: len(self)].clone(),
+            "images": self.images[: len(self)].cpu().clone(),
+            "labels": self.labels[: len(self)].cpu().clone(),
             "seen": self.seen,
             "generator": self.generator.get_state(),
         }
@@ -72,7 +91,7 @@ class Reservoir:
     def restore(self, state: dict[str, torch.Tensor | int]) -> None:
         """Restore the store from the value state() returned."""
         count = len(state["labels"])
-        self.images[:count] = state["images"]
-        self.labels[:count] = state["labels"]
+        self.images[:count] = state["images"].to(self.images.device)
+        self.labels[:count] = state["labels"].to(self.labels.device)
         self.seen = int(state["seen"])
         self.generator.set_state(state["generator"])

@@ -68,8 +68,9 @@ def stream_score(
         "raw_retention" (mean accuracy on earlier tasks, or None when the
         stream has no retention term) and "raw_score": their geometric mean,
         or raw_plasticity alone without a retention term, and 0 for a failed
-        stream. "score" places raw_score between the same combination of the
-        floors and of the ceilings, clipped to [0, 1]. "plasticity" and
+        stream. "score" equals raw_score: no anchor enters the reward.
+        "raw_floor" and "raw_ceiling" are the same combination of the floors
+        and of the ceilings, reported for comparison. "plasticity" and
         "retention" place each measurement between its own anchors and are
         reported for diagnosis only; retention is 1 without a retention term.
     """
@@ -95,7 +96,7 @@ def stream_score(
     return {
         "plasticity": plasticity,
         "retention": retention,
-        "score": 0.0 if failed else normalised(raw_score, floor, ceiling),
+        "score": 0.0 if failed else raw_score,
         "raw_plasticity": raw_plasticity,
         "raw_retention": raw_retention,
         "raw_score": 0.0 if failed else raw_score,

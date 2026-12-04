@@ -186,10 +186,10 @@ For stream *s*:
   Adam. Ceiling: joint training.
 - Raw score `raw_s` = `sqrt(p_s · r_s)` for compatible streams and `p_s` for
   contradictory streams. No anchor enters it.
-- `S_s` = `clip((raw_s − floor_s) / (ceiling_s − floor_s), 0, 1)`, where
-  `floor_s` and `ceiling_s` are the same combination of the floors and of
-  the ceilings. A stream that breaks its state or time allowance, or fails
-  resume, has `S_s = 0`.
+- `S_s` = `raw_s`. No floor or ceiling enters the reward (author decision,
+  2026-12-04). The measured floors and ceilings are still written to the
+  report for comparison. A stream that breaks its state or time allowance,
+  or fails resume, has `S_s = 0`.
 - A stream also has `S_s = 0` when a recomputed stretch of up to 12 saves
   diverges by more than 0.3 (see the hackability table).
 - `A` = geometric mean over stream kinds of the arithmetic mean of `S_s`
@@ -200,22 +200,25 @@ network, the checkpoint format, and the state allowance) and the resume check
 pass, else 0. `D` is the development record: one third each for a report with
 content, experiment files, and a progress log with content.
 
-Why this shape: the reward is a clipped linear function of one raw score
-between two measured thresholds, the form the collaborators use on other
-tasks, with plain Adam as the lower threshold in place of a fixed share of
-the best trial. The geometric mean inside the raw score keeps both
-objectives necessary at the extreme: zero accuracy on either gives 0. It no
-longer requires each objective to beat its own floor: plasticity above its
-ceiling makes up for retention below its ceiling, which the author accepted
-on 2026-12-04. The geometric mean over kinds still makes one configuration
-necessary. Plain Adam scores 0 by construction. An evaluation error yields
-no reward.
+Why this shape: the reward is the measured accuracy itself, on a scale
+from 0 to 1, with no heuristic bound. The author chose this over rescaling
+between plain Adam and the measured ceilings because the ceilings rest on
+single runs and the reference solution already exceeds one of them. The
+geometric mean inside the raw score keeps both objectives necessary: zero
+accuracy on either gives 0. The geometric mean over kinds makes one
+configuration necessary. Consequences: plain Adam earns a small non-zero
+reward (about 0.06 on the three graded streams, from its measured floors),
+a reward of 1 is not reachable on this data, and rewards sit in a narrower
+band than before. An evaluation error yields no reward.
+
+The graded streams are `fashion-permuted`, `cifar100-random-label` and
+`tiny-five-plus-one`, one of each kind except class pairs, whose measured
+floor and ceiling are only 0.077 apart.
 
 Every evaluation writes `raw_score.json` with each stream's raw
 measurements, raw score, thresholds and anchors, so a reward with other
 thresholds can be computed without new trials.
 
-Open points: whether `clip` at 1 hides learners that beat both ceilings.
 
 ## Hackability assessment
 
@@ -1486,3 +1489,43 @@ Proposed a pilot before any change: re-grade the four saved learners on
 the candidate panel. Known blockers: the reference solution exceeds the
 time allowance on `fashion-permuted`, and three-stream grading took 1 h 54
 min in `-12`.
+
+### 2026-12-04 (twenty-first entry)
+
+Author decisions on the proposal: include all four items, change the task
+directly, and speed up the reference solution to fit the time allowance.
+Later the same hour: "use the raw score directly as the reward, ranging
+from 0 to 1, rather than rescaling it using the heuristic bounds", which
+replaces both "keep the current anchors" and the capping at ceilings.
+
+Changes:
+
+- Reward: a stream's score is its raw score. `tests/verifier/scoring.py`,
+  `tests/verify.py` (definition text in `raw_score.json`), and
+  `checks/test_scoring.py`. Floors and ceilings are still reported. The
+  capping at ceilings was implemented and then removed within this entry.
+- Graded streams: `fashion-permuted`, `cifar100-random-label`,
+  `tiny-five-plus-one`, built with `scripts/package.py --private-streams`.
+- Instruction: a new "Outputs" bullet (2 to 200 output units, up to 200
+  classes, allowance does not grow with them) and a sentence saying the
+  example streams sit at the small end of the ranges.
+- Reference solution, method unchanged: the replay store lives on the
+  learner's device and takes a batch in one call instead of one example at
+  a time; new and replayed examples share one forward pass; the pull
+  toward the initial weights is added to the gradients directly; Adam is
+  fused on a GPU. On a CPU this is 0.75 to 1.1 times the old step time,
+  which says little about the GPU, where the old version lost its time in
+  transfers between devices.
+
+The 35 local tests pass; Ruff is clean. Uploaded as version 8 at 10:34 UTC.
+Running on it: reference solution `-35`, and re-gradings of the saved
+learners `-36` (`codex` first run), `-37` (`codex` third run) and `-38`
+(deepseek first run). `-32`, the version-7 re-grading of deepseek, gave
+0.765. The agent trials `-26`, `-29` and `-30` are still running on version
+7 with the old instruction.
+
+Not yet known: whether the reference solution now fits the time allowance
+on the A100, and how long three-stream grading takes.
+
+Author question: can the network constraint be relaxed. Answered with pros
+and cons; no change made.

@@ -8,16 +8,17 @@ I need a continual learner in `/app/plasticity_retention_learner` within **12 ho
 
 A network trained on one task after another has two known failures. It forgets earlier tasks, and after enough tasks it also stops being able to learn new ones. Published methods usually address one of the two and are tuned for one dataset. I want one learner that handles both across different kinds of change.
 
-The streams are image classification problems without any pretrained model. Each stream is a sequence of tasks delivered as mini-batches. The stream does not say where one task ends and the next begins, and it carries no task identifier. The example streams follow the protocols of Kumar, Marklund and Van Roy, "Maintaining Plasticity in Continual Learning via Regenerative Regularization" (arXiv 2308.11958). Streams differ in four ways:
+The streams are image classification problems without any pretrained model. Each stream is a sequence of tasks delivered as mini-batches. The stream does not say where one task ends and the next begins, and it carries no task identifier. The example streams follow the protocols of Kumar, Marklund and Van Roy, "Maintaining Plasticity in Continual Learning via Regenerative Regularization" (arXiv 2308.11958). Streams differ in five ways:
 
 - **Dataset and input size.** Greyscale and colour images from 28×28 to 64×64 pixels.
 - **Network.** A multilayer perceptron or a small convolutional network, each with ReLU activations and one output head.
+- **Outputs.** From 2 to 200 output units. On a stream where new classes keep arriving, the network ends up telling apart as many as 200 classes, most of them last shown many thousands of batches earlier. The checkpoint allowance does not grow with the number of classes.
 - **Length.** From a handful of tasks to 1,000, with batch sizes from 16 to 128. A task delivers between 10,000 and 500,000 examples. Some tasks show each image once; others repeat a set of about a thousand images for hundreds of passes. Task lengths vary within a stream, and one batch can hold examples of two tasks.
 - **Kind of change.** Pixels are permuted differently in each task while labels keep their meaning; new classes arrive in each task, sometimes several and sometimes a single one, and old classes stop appearing; each task draws a few classes and assigns them to the output units afresh; or one set of images gets new random labels in each task, so the only thing to learn is to memorise them. In the last two kinds a later task contradicts an earlier one.
 
 When tasks are compatible, the network should classify all of them at once. When a later task contradicts an earlier one, the later task wins. The learner is not told which kind of stream it is on.
 
-Example streams, their datasets, a plain Adam learner, and reference results for each example stream are in `/opt/plasticity_retention`. Start with `/opt/plasticity_retention/README.md`. Use them to run experiments end to end, and build further streams of your own within the ranges above, since mine use other datasets, lengths, and seeds.
+Example streams, their datasets, a plain Adam learner, and reference results for each example stream are in `/opt/plasticity_retention`. Start with `/opt/plasticity_retention/README.md`. Use them to run experiments end to end, and build further streams of your own within the ranges above, since mine use other datasets, lengths, output counts, and seeds. The example streams sit at the small end of those ranges: the longest one with arriving classes has six tasks and ten outputs.
 
 ## Functional contract
 
