@@ -333,6 +333,29 @@ remarks leave the shipped metadata. Formula `veinfront-signoff` version 3 keeps 
 weights over 300 games and 40 positions; `score_raw.json` stays. The gates and the kill line
 (a 40-minute blind module at 0.40 or more stops the task) are registered with the private sources.
 
+### 2026-12-04 (version 2 measured before packaging; stopped for a decision)
+
+Measured with the version 2 game runner, house modules in the sandbox, 20 fresh generator maps;
+nothing was packaged.
+
+- **The draw rule alone makes the game a stalemate.** With only lever 1, two competent AIs drew
+  every game. Games became decisive only with four more rule changes: supply grows with Taps (a
+  map's `supply` setting plus 2 per Tap, at most 40), Taps spawn units like the Hearth, a Hearth
+  takes 1 damage per enemy Guard or Lancer within three cells (siege), and a surrounded Hearth
+  earns nothing; the map envelope adds at least four cell-disjoint routes between the Hearths.
+- **Against the version 1 blind module, level 5 now wins 36 of 40 games** (both seats), but that
+  module does not know the new rules, and even the scripted level 2 beats it most of the time.
+- **Among AIs that know the rules, the top of the ladder is flat.** Level 5 takes 0.575 of the
+  points from level 3, and level 3 is the version 1 blind module's own design adapted to the new
+  rules. Played as the module, level 3 would take about 0.40 of the match reward, at the kill line
+  before any book points.
+- **No fair reference reaches 1.0.** The strongest reference candidate wins 4 of 20 maps against
+  level 4 and 8 of 20 against level 5, so almost no map would pass the filter that keeps maps the
+  reference wins against every level from both seats.
+- Version 2 therefore stops here, before the book, the sign-off set and packaging; the rule,
+  sandbox and document changes are kept with the private sources for the decision on whether to
+  redesign or retire the task.
+
 ## Hackability assessment
 
 | # | Route | Defence | Severity left |
