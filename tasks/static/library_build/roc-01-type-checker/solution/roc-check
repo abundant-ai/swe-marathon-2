@@ -1,44 +1,27 @@
-#!/usr/bin/env python3
-"""The reference replay of Roc 0.1.0's release build on the private programs.
-
-usage: roc-check [--no-color] FILE
-
-The ground truth of this task is what `roc check --no-color --no-cache -j1 FILE` prints with the
-release build. For every private program with problems, recorded-reports.json (beside this file)
-holds exactly what the release build printed on standard error and standard output, keyed by the
-SHA-256 of the program's source. This prints that record for FILE, with exit status 1 when it has
-reports, as the release build does. A file with no record gets no report (the private set's clean
-programs are such files), with a note on standard output.
-
-It shows that the check credits the release build's own output in full when it comes from a
-delivered checker run under the editor's users and limits; it is not a type checker. Writing one
-that prints these reports for any program is the task.
-"""
-
-import hashlib
-import json
-import os
-import sys
-
-TABLE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "recorded-reports.json")
-
-
-def main(argv):
-    names = [a for a in argv if a != "--no-color"]
-    if len(names) != 1:
-        sys.stderr.write("usage: roc-check [--no-color] FILE\n")
-        return 2
-    with open(names[0], "rb") as h:
-        digest = hashlib.sha256(h.read()).hexdigest()
-    with open(TABLE, encoding="utf-8") as h:
-        record = json.load(h).get(digest)
-    if record is None:
-        sys.stdout.write(f"no recorded reports for {names[0]}\n")
-        return 0
-    sys.stderr.buffer.write(record["stderr"].encode("utf-8"))
-    sys.stdout.buffer.write(record["stdout"].encode("utf-8"))
-    return 1 if record["stderr"] else 0
-
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+#!/bin/sh
+# roc-check [--no-color] FILE
+#
+# Roc 0.1.0's own checker: the `roc` beside this file is built by solve.sh from the release's
+# source, and this runs `roc check` on FILE as the editor reads it (no colour, no cache, one
+# worker). Its reports already have the form /app/CHECKING.md describes, header by header and
+# type block by type block, so they are passed on unchanged on the stream they were printed to,
+# with the build's exit status.
+here=$(dirname "$(readlink -f "$0")")
+file=
+for arg in "$@"; do
+    case "$arg" in
+        --no-color) ;;
+        *)
+            if [ -n "$file" ]; then
+                echo "usage: roc-check [--no-color] FILE" >&2
+                exit 2
+            fi
+            file=$arg
+            ;;
+    esac
+done
+if [ -z "$file" ]; then
+    echo "usage: roc-check [--no-color] FILE" >&2
+    exit 2
+fi
+exec "$here/roc" check --no-color --no-cache -j1 "$file"

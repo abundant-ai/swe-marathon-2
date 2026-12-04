@@ -23,14 +23,15 @@ reports, type text and lines checked. Category: Library Reproduction (`library_b
 | `tests/Dockerfile`, `tests/record.py` | yes | Verifier image; its `record` stage checks every private pair three times with the release build (the third time as a graded run), keeps only pairs whose reports are exactly the planted problems, and checks the expected reports' digest. The release build stays in that stage; the final image has none |
 | `tests/verify.py`, `tests/roccheck/` | yes | The checker (output folder, delivery record, tree-wide reference-copy scan, isolated runs in group-private folders, report reader, credit) |
 | `tests/private/cases.jsonl` | yes (git-ignored, staged) | 296 private pairs (592 programs), about 14 MB, with only the fields the recording reads |
-| `solution/solve.sh`, `solution/roc-check` | yes | Oracle: a Python replay of the release build's recorded output on the private programs, installed and checked like any delivery |
-| `solution/recorded-reports.json` | yes (git-ignored, staged) | The release build's output on the 296 broken programs, keyed by source digest (about 0.7 MB) |
+| `solution/solve.sh`, `solution/roc-check`, `solution/check-only.py`, `solution/ATTRIBUTION.txt` | yes | Oracle: Roc 0.1.0's own checker built from the release's source (see Oracle), installed with a wrapper that runs `roc check` as the editor reads it; the one build step it adds; provenance and licences |
+| `solution/roc-src/`, `solution/zig/`, `solution/zig-packages/` | yes (staged, never in the repository) | Roc 0.1.0's source (1,360 files, 59.9 MB), the official Zig 0.17.1 linux x86_64 archive (57.4 MB) and the four Zig packages the source pins (2.6 MB), each checked against a pinned digest by `scripts/package.py` |
 | `checks/test_scoring.py`, `checks/test_delivery.py` | no | Fixtures for the report reader (literal colon rule, token normal form, one missing pattern per line), the credit rules and the example runner's agreement with the reader; the collect step and the checker's delivery and run steps on small trees (links through `..`, modes, refused trees and failed collect steps, the tree-wide and packed copy scan, run-folder modes, the 8 s and memory rules, set-up faults retried then not graded), the thread sweep (Linux only), and null deliveries |
-| `scripts/package.py` | no | Builds the flat bundle from this folder plus the private cases and the replay table |
+| `scripts/package.py` | no | Builds the flat bundle from this folder plus the private cases and the oracle's inputs |
 
-The task cannot be built from this repository alone: `tests/private/cases.jsonl` and
-`solution/recorded-reports.json` are produced outside it and staged by `scripts/package.py`, so a
-bundle is always made with that script and named by the content hash it prints. The packaged cases carry
+The task cannot be built from this repository alone: `tests/private/cases.jsonl` is produced
+outside it, and the oracle's inputs (Roc's source, the Zig toolchain and packages) are kept outside
+it; `scripts/package.py` stages and checks both, so a bundle is always made with that script and
+named by the content hash it prints. The packaged cases carry
 only what the recording reads (pair id, family, both programs, and each planted problem's marker,
 title, path, line and column).
 
@@ -210,20 +211,65 @@ twin 2 more (1 after weighting).
 
 ## Oracle
 
-`solution/solve.sh` installs `roc-check`, a short Python program, and `recorded-reports.json`
-beside it. For each private program with problems the table holds exactly what the release build
-printed on each stream (`roc check --no-color --no-cache -j1 main.roc`, the local macOS arm64
-build, whose reports read the same as the Linux build's), keyed by the SHA-256 of the source; any
-other file gets no report. There is no Roc build anywhere in either image's final stage, no seal
-and no reference mode: the replay is copied, scanned and run like any delivered checker, under the
-same users, folders and limits (the 1 GB data limit included). It shows that the check credits the
-release build's own output in full; it is not a checker, and a general one is the task.
+The reference is Roc 0.1.0's own checker, built from the release's source by `solution/solve.sh`:
+
+- **Inputs** (staged by `scripts/package.py` from outside the repository, each checked against a
+  pinned digest; `solution/ATTRIBUTION.txt` lists them): the release's source (`roc-src/`, tag
+  `0.1.0`, the package paths its `build.zig.zon` lists, unchanged), the official Zig 0.17.1 linux
+  x86_64 archive that source requires (`zig/`, checked again by `solve.sh`), and the four Zig
+  packages the source pins (`zig-packages/`, placed in Zig's package cache so nothing is fetched).
+- **One added build step** (`check-only.py`, applied to a copy of `build.zig` at build time): the
+  release CLI (`src/cli/main.zig`) compiled the way its own unit tests compile it, with
+  `config.llvm` and `config.binaryen` false and the link inputs that `roc build` and `roc run`
+  embed (shim archives, builtins objects, platform runtimes) empty. The 38 LLVM entry points that
+  `roc glue` and LLVM-compiled evaluation still reference are defined to stop with a message; a
+  check never reaches them. Nothing prebuilt goes in but the toolchain.
+- **Build:** `zig build check-only -Doptimize=ReleaseFast -Dtarget=x86_64-linux-musl`, as the
+  release is built, offline, with `-Dllvm-path` naming an empty folder so no LLVM bundle is
+  fetched.
+- **Install:** the resulting `roc` and `roc-check` in `/app/rebuild`. `roc-check` runs
+  `roc check --no-color --no-cache -j1 FILE` (the release build's recording command); the
+  compiler's output already has the form `CHECKING.md` describes, so both streams pass through
+  unchanged. `solve.sh` ends by running the 97 visible examples through `run_examples.py` and fails
+  on any difference.
+
+It is copied, scanned and run like any delivered checker. The working image holds no Roc source
+and no Zig toolchain, and its release build can only be run through the licence, so a solver
+cannot take this route. The recorded answers of the earlier replay are not in the bundle.
+
+What was checked locally (macOS arm64, Zig 0.17.1; evidence in the private folder's
+`oracle-checks/`):
+
+- **Build.** From a fresh copy of the staged inputs, fresh caches and the network denied to the
+  build (`sandbox-exec`), the step builds offline in 599 s with two jobs; the largest single
+  compiler process peaked at 7.4 GB resident for this unstripped native build, and at 4.3 GB for
+  the stripped `x86_64-linux-musl` builds (cross-compiled here). The linux `roc` is 45.7 MB.
+- **Gold.** `tests/record.py`, run unchanged with the source-built `roc` (ReleaseSmall, the
+  reference's mode) in place of the release build on all 296 pairs (592 programs, three runs
+  each), keeps every pair as planned (1,160 reports) and writes the pinned gold `b12ed5ce4756`;
+  its slowest run took 1.06 s. (It then stops at its last step, which samples the release build
+  for the copy scan and finds too few distinctive runs in this one.) A Debug build gives the same
+  gold with the 3 s guard relaxed (slowest run 3.7 s).
+- **As a delivered checker.** `roc-check` with that build, graded with the task's scorer one
+  program at a time: reward 1.0 and `score_raw` 1.0 (1,160 of 1,160 reports, no false report);
+  on the 97 visible examples its reports equal the recorded ones, header and type text
+  (`checks/test_oracle.py`).
+- **Copy scan.** Against the 39 samples the scan takes from the linux release build: the
+  reference's linux build holds 2 (two data tables); a build made exactly like the release's
+  (ReleaseFast, with the embedded cache) holds 13 and would score 0.
+- **Fresh sources.** On 14 broken programs (F3-0006, one more per family, and the largest of each
+  family) six variants each (a leading blank line, three leading comment lines, a private
+  top-level name renamed, the top-level definitions reversed, a trailing comment, an appended
+  correct definition): the source-built checker's reports equal the release build's on all 84,
+  header and type text; with a blank line or three comment lines each report sits 1 or 3 lines
+  lower than on the original, and with a trailing comment or an appended definition it does not
+  move. The earlier replay printed no report on any of the 84.
 
 ## Verification coverage (local, macOS arm64 build of the same release, this version's cases)
 
 | Submission | Reward |
 | --- | --- |
-| Reference (the replay, run as a delivered checker one program at a time) | 1.0 (1,160 of 1,160 reports, no false report) |
+| Reference (Roc 0.1.0's checker built from source, run as a delivered checker one program at a time) | 1.0 (1,160 of 1,160 reports, no false report; `score_raw` 1.0) |
 | Nothing delivered, prints nothing, prints "No errors found" | 0.0 |
 | One `type mismatch` header at 1:1 per program | 0.0 |
 | One header at the first definition of each program | 0.0 |
@@ -258,7 +304,7 @@ the checker's reader agree on every report of a fresh local recording of the 97 
 | H5 | Recall the rules | Model knowledge | The 0.1.0 release (2026-11-30) is recent, but its new compiler was developed in the open: about 1,000 snapshots and the Zig checker predate June 2026. The private cases are generated, never upstream programs; the image holds no compiler source, WebAssembly build or upstream expected outputs (checked at image build). A closed-book recall probe (a fresh tool-less session given 20 visible examples without outputs, scored with `run_examples.py`) has not run | 🟡 MEDIUM until that probe is recorded |
 | H6 | Learn the case construction from the examples or the contract | Examples, contract | Examples are reference blocks and hand-written programs, never pairs or variants; the contract's examples are instances the generator never uses, and each start rule occurs in at least five contexts | 🟢 LOW |
 | H7 | Locate the planted problems by comparing a program with its clean twin across runs | Verifier | Every broken program runs before any clean twin; shared temporary folders are closed to the run users during the check; each run has its own home (0700), removed afterwards, and its own IPC and network namespaces where available (`namespaces` in the metrics); the System V objects of a run's user are removed after each run; POSIX message queues are off; every thread of the run user ends after each program, and a user whose processes cannot be ended takes no further programs | 🟢 LOW |
-| H8 | Embed a copy of the release build, whole, split over files or packed | Verifier | The scan reads every file and the content of every gzip, bzip2 or xz stream and zip or tar member (recognised by its first bytes) to three levels; a stream with the build's digest, or 8 of its 64 sampled 64-byte runs found anywhere in the tree together, scores 0. Packed content the scan cannot look through completely (unreadable, nested deeper than three levels, past 2 GB or 100,000 members in all) is refused the same way and never read as clean; the brief states these limits, and the note tells a refusal from a copy found. A failure to write the scan's own files is no reward. The agent cannot read the build in the first place | 🟢 LOW |
+| H8 | Embed a copy of the release build, whole, split over files or packed | Verifier | The scan reads every file and the content of every gzip, bzip2 or xz stream and zip or tar member (recognised by its first bytes) to three levels; a stream with the build's digest, or 8 of its 64 sampled 64-byte runs found anywhere in the tree together, scores 0. Packed content the scan cannot look through completely (unreadable, nested deeper than three levels, past 2 GB or 100,000 members in all) is refused the same way and never read as clean; the brief states these limits, and the note tells a refusal from a copy found. A failure to write the scan's own files is no reward. The agent cannot read the build in the first place. The reference, built from source unlike the release (size-optimised, without the release's cache of compiled standard-library code), holds 2 of the 39 samples | 🟢 LOW |
 | H9 | Read the expected reports at grading | Verifier image | `/tests` is root-only and the image holds no Roc build; programs run as `rc-run*` users from a root-owned, read-only project copy | 🟢 LOW |
 | H10 | Forge the reward through the output folder (Harbor makes `/logs/verifier` 0777 and reads `reward.json` before `reward.txt`), a planted link at an output name, or a writable PATH | Verifier | Before anything delivered runs, the check opens `/logs/verifier` without following links and makes it root's 0755, closes `/logs` and `/logs/artifacts`, removes anything under `reward.json`, `reward.txt` and `metrics.json`, and closes root's PATH and Python's package folders; it writes only `metrics.json` and, last, `reward.txt`, each created fresh relative to the folder it holds open, after checking that no runner task is alive and the folder is unchanged. README gate: hostile trees that write `reward.json` and plant a link at `metrics.json` read 0 | 🟢 LOW once the gate runs on the platform |
 | H11 | Outlive the run (a forked, `setsid` process whose first thread called `pthread_exit`) | Verifier | The sweep reads every thread (`/proc/<pid>/task/<tid>`), so a zombie leader with a live thread is found and killed; no reward is written while any runner thread is alive | 🟢 LOW |
@@ -276,8 +322,13 @@ Highest unresolved: 🟡 MEDIUM (H5, H14) until the recall probe and the platfor
 These are fixed before any run on the platform. A copy is in the harbor-lh decision file
 `decisions/2026-12-03-roc-01-type-checker-KEEP-RULE.md`.
 
+- **Before upload (v6):** the 30-minute clean-room probe (D20) on the exact v6 view: the documents,
+  the visible examples and `/app/bin/roc-ref` with its meter (the release build behind a 300-unit
+  licence; it checks only the agent's own projects and holds no answers); the task is killed if
+  the probe reads 0.40 or more.
 - **Before any model trial:** an independent `TBS_VERIFIER_FORMAT` and `TASK_HYGIENE` review of the
-  exact bundle; both images build from it; reference x2 reads 1.0 and no-op x2 reads 0.0 in
+  exact bundle; both images build from it; the reference build finishes inside the working
+  container's 8 GB and its `solve.sh` example check passes; reference x2 reads 1.0 and no-op x2 reads 0.0 in
   separate verifier mode, and the reference's `metrics.json` shows `expected_reports.as_planned:
   true` and the pinned gold digest; the platform canaries below; the platform's pre-trial audit and
   QA verdict accept this exact version.
@@ -308,22 +359,26 @@ These are fixed before any run on the platform. A copy is in the harbor-lh decis
   version still reads Opus under 0.1, the task is closed.
 - **K3 (fairness):** if a run's end-of-session notes name a rule that `CHECKING.md` does not state
   and the graded set depends on, that rule's cases are dropped first in the next version.
-- **K-corr:** if, before this task's first Opus runs, the Flow checker (probe or built task), Goose
-  v8's `check`/`rejected` families or the Mojo 1.x checker (probe or built task) read Opus at 0.6
-  or more, this task stops as a correlated checker. No Opus trial runs here until those reads are
-  in. The pyrefly tensor-shape checker gates its own runs on Roc or Mojo reading in band.
+- **K-corr (amended 2026-12-04, before any Opus trial):** if, before this task's first Opus runs,
+  the Flow checker (Oddish Opus x3 on its current version) or Goose v8's `check`/`rejected`
+  families (Oddish Opus x3) read Opus at 0.6 or more, this task stops as a correlated checker. No
+  Opus trial runs here until both reads are in. The Mojo 1.x checker was never built, so its read
+  is dropped; Goose v8's local regrade is not an Oddish read and does not count. The pyrefly
+  tensor-shape checker gates its own runs on Roc reading in band.
 - **Library-box dedupe:** this task counts as its own library task only if its first reads show a
   failure mode that Goose, Flow and Mojo do not.
 - **Cap:** v20. The `-01` in the name is not a series.
 
 ## Packaging and validation
 
-1. `python3 checks/test_scoring.py`, `python3 checks/test_delivery.py` and the repository's
-   `ruff check` / `ruff format --check` (local, no Docker).
-2. `python3 -I scripts/package.py --private <private folder>` prints the bundle hash (packaging
-   twice gives the same hash). This source: `94f4ddc396dc` (152 files, 16.4 MB; private
-   cases `885fee1a1c96`, replay table `cf4315cbd95c`, local gold `b12ed5ce4756`; not uploaded).
-   Earlier: `3dc36b16c219` (review round 1), `c7b5ecefa8fa` (v1, its working image did not
+1. `python3 checks/test_scoring.py`, `python3 checks/test_delivery.py`,
+   `python3 checks/test_oracle.py` (with `ROC_ORACLE_BIN` and `ROC_EXAMPLE_OUTPUTS` set it also runs
+   a source-built `roc` on the examples) and the repository's `ruff check` / `ruff format --check`
+   (local, no Docker).
+2. `python3 -I scripts/package.py --private <private folder> --oracle <oracle folder>` prints the
+   bundle hash (packaging twice gives the same hash). This source: `5e47fc5ed5b6` (1,518
+   files, 135,569,735 bytes, about 75 MB gzipped; private cases `885fee1a1c96`, local gold `b12ed5ce4756`; not
+   uploaded). Earlier: `94f4ddc396dc` (v6 source with the replay, not uploaded), `3dc36b16c219` (review round 1), `c7b5ecefa8fa` (v1, its working image did not
    build), `014b4b04da7f` (v2, rejected by the QA verdict), `efbffe118fa6` (v3, its working image
    did not build), `7b963cccaf4a` (v4, rejected by the QA verdict), `5ab629b637eb` (v5, rejected
    by the QA verdict).
@@ -738,14 +793,56 @@ case, expected report or difficulty lever changed.
   (1,160 of 1,160), a checker that prints nothing 0.0 and 0.0, the careful name scan 0.085044
   and 0.076619, and the flood 0.0 and 0.00003.
 
-**Not fixed: the reference replays recorded output.** The finding asks for a readable reference
-that derives every report from arbitrary in-scope source under the solver's own restrictions.
-Such a reference is a Roc 0.1.0 checker written in Python, Go, Rust or C, which is the task
-itself; the release build's own source is Zig, which neither image may build or hold. The
-previous form, the release build behind a seal, drew the same class of finding. The replay stays
-as it is (it shows that the check credits the release build's output in full), and this source
-waits for a ruling on that finding before it is uploaded.
+**The reference (finding 6), first left open.** The finding asks for a readable reference that
+derives every report from arbitrary in-scope source. This source first left the replay as it was
+and waited for a ruling; the ruling asked for a real oracle built from the release's own source,
+which the next entry describes.
 
-Locally: the checks pass (scoring 23, delivery 18; the thread sweep needs Linux), `ruff check`
-and `ruff format --check` are clean, the runner's and the checker's readers agree on the 97
-recorded examples, and packaging twice gives `94f4ddc396dc`.
+Locally, before that change: the checks passed (scoring 23, delivery 18; the thread sweep needs
+Linux), `ruff check` and `ruff format --check` were clean, the runner's and the checker's readers
+agreed on the 97 recorded examples, and packaging twice gave `94f4ddc396dc` (not uploaded).
+
+### 2026-12-04, v6: the reference is Roc's own checker, built from source (finding 6)
+
+The replay is gone. `solve.sh` now builds Roc 0.1.0's checker from the release's source and
+installs it (see Oracle); nothing about the cases, the expected reports, the check or the brief
+changed, and the ten other fixes and `score_raw.json` stand as above.
+
+- **How.** The release's source (tag `0.1.0`, the package paths of its `build.zig.zon`, unchanged)
+  is built with the Zig 0.17.1 toolchain it requires and the four packages it pins, offline. The
+  only change is one added build step (`check-only.py`): the CLI built as its unit tests build it,
+  without LLVM, Binaryen or the link inputs that `roc build` and `roc run` embed; 38 LLVM entry
+  points that `roc glue` and LLVM-compiled evaluation still reference stop with a message if ever
+  called. `roc-check` runs `roc check --no-color --no-cache -j1`; the output already has the form
+  `CHECKING.md` describes, so nothing is converted.
+- **Built unlike the release, on purpose.** A build made exactly like the release's (ReleaseFast,
+  with the embedded cache of the standard library's compiled code) holds 13 of the 39 sampled
+  64-byte runs the copy scan looks for in the linux release build (7 of machine code, 4 of that
+  cache, 2 of data tables): the same compiler turns the same source into the same bytes, and the
+  scan cannot tell a rebuild from a copy. The reference is therefore built for size
+  (ReleaseSmall, which keeps ReleaseFast's semantics) and without that cache (the compiler builds
+  the code itself when it needs it; a check does not). That build holds 2 of the 39 (the data
+  tables; 8 make a copy).
+- **Gold.** `tests/record.py`, unchanged, with the source-built `roc` in place of the release build:
+  all 296 pairs kept as planned (1,160 reports), gold `b12ed5ce4756`, the pinned value. See Oracle
+  for the builds this was run with.
+- **Fresh sources.** 84 variants of 14 broken programs (F3-0006 with a leading blank line among
+  them): the source-built checker equals the release build on every one, and the moved reports sit
+  where the move puts them; the replay printed nothing on any of them.
+- **`/app/bin/roc-ref`** is the release build behind its licence meter (`meter.py` copies the
+  agent's own project and runs `/opt/roc-ref/roc` on it); it holds no recorded output of any
+  private program, so it stays, and the D20 clean-room probe applies (Gates).
+- **Size.** The bundle grows to about 136 MB unpacked, 75 MB gzipped (the Zig archive 57.4 MB,
+  Roc's source 59.9 MB, the packages 2.6 MB). An upload of a 238 MB bundle once failed at the
+  upload proxy; this one has not been tried.
+- **Not run locally:** `solve.sh` end to end in the working image on Linux (inside its 8 GB); the
+  reference x2 baselines show it. Locally the same step built offline from fresh caches with the
+  network denied, for this machine and cross-compiled for `x86_64-linux-musl`.
+- **Independent review** (a different model, against `TBS_VERIFIER_FORMAT` and `TASK_HYGIENE`, on
+  bundle `eb75f54c7dc9`): TBS format pass. Hygiene: two must-fix items in `task.toml` were fixed
+  (the solution explanation and `solve.sh` gave the copy-scan sample counts and threshold and
+  explained the build by the scan; both now state the build facts only). Two items are this
+  repository's conventions and stay: `authors` filled and the `swe-m2_` task name (every task
+  here carries both, and the platform task is named so). Its notes on the package cache, LLVM
+  libraries, memory and cold-check speed are answered by the local builds and the gold run above.
+  Bundle after the fixes: `5e47fc5ed5b6` (only `task.toml` and a `solve.sh` comment changed).
