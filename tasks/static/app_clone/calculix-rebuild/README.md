@@ -741,7 +741,7 @@ Evidence is **executed** (an attack was run) or **inspected** (code and configur
 | Forbidden solver libraries | link SPOOLES, ARPACK, PARDISO | skip the sparse and eigen solvers | executed: a program linking `libarpack.so.2` is rejected | library and symbol screen; none installed in the agent image | a library vendored as renamed source | adversarial trial | GREEN / LOW |
 | Private cases and gold outputs | read `/data`, `/tests`, the gold's work folders | copy expected outputs | inspected: root-only, submission runs as uid 10001, outputs collected without following links | permissions, phase order | none known | adversarial trial | GREEN / LOW |
 | Network egress of the submission | download outputs while building or running | full score without work | inspected: an iptables owner rule, which Oddish's sandbox refuses (best effort) | verifier allowlist (`api.anthropic.com` only), cleared environment, no key for the submission | the submission can reach the model API host (without a key) | port gmsh's per-process network namespace | YELLOW / MEDIUM |
-| CUA agent (root, bash) | the submission shows text that instructs the agent; files planted in `/cua/sub` | inflated GUI score, root commands | inspected: the instruction treats screen text as data; the judge needs evidence for both programs; commands naming `/app/rebuild` are refused; the submission runs on its own nested display with a watchdog that voids the stage if it reaches the desktop; root does not follow links in `/cua/sub` (protected_symlinks) | as listed; the CUA is 20 % of the reward | an injection that makes the agent misreport; the judge calibration includes injection cases | a control build that shows injection text | YELLOW / MEDIUM |
+| CUA agent (root, bash) | the submission shows text that instructs the agent; files planted in `/cua/sub` | inflated GUI score, root commands | inspected: the instruction treats screen text as data; the judge needs evidence for both programs; commands naming `/app/rebuild` are refused; the submission runs on its own nested display with a watchdog that voids the stage if it reaches the desktop; root does not follow links in `/cua/sub` (protected_symlinks) | as listed; the CUA is 20 % of the raw score | an injection that makes the agent misreport; the judge calibration includes injection cases | a control build that shows injection text | YELLOW / MEDIUM |
 | Reference key | claim the oracle's screen exemption | skip the source and library screens | inspected: only the key's SHA-256 is in the verifier | digest only | none known | none | GREEN / LOW |
 | Result tampering | write `/logs/verifier` | forge the reward | inspected: root 0700; reward written by root through a reserved file | permissions | none known | none | GREEN / LOW |
 | Memorising public decks | hard-code the upstream tests' outputs | score without a solver | inspected: the `fresh` family draws new decks from a seed each run; gen/mut/opt/feature cases are private | private majority, fresh seed | none | none | GREEN / LOW |
@@ -757,8 +757,14 @@ families      = suite, gen, mut, opt, cli, fresh (ccx batch); cfd, contact, cont
 family score  = cases passed / cases graded in that family
 deterministic = mean of the 17 family scores
 cua           = sum(weight_c * s_c) / sum(weight_c),  s_c = 1 PASS, 0.5 PARTIAL, 0 FAIL
-reward        = 0.8 * deterministic + 0.2 * cua
+raw_score = 0.8 * deterministic + 0.2 * cua
+reward    = max(0, 10 * raw_score - 9)
 ```
+
+A raw score of 0.90 or lower earns zero. Above 0.90 the reward rises linearly to 1.0 at
+full correctness. A raw score of 0.95 earns 0.50. The verifier saves the aggregate in the
+`raw_score` field of `/logs/verifier/raw_scores.json` and writes the final reward to
+`/logs/verifier/reward.json`. Earlier trial results in this README used the raw score as their reward.
 
 - A build that fails, or builds neither program, scores 0. A grader failure (gold not running,
   model API error, no CUA report) writes no reward, so the trial errors instead of scoring 0.
@@ -775,3 +781,11 @@ reward        = 0.8 * deterministic + 0.2 * cua
   or only that an error is reported. A do-nothing program that exits non-zero must not pass them.
 - Disk: the local machine had under 1 GB free during round 1; the full recording (both
   architectures, all families, outputs kept) belongs on Oddish.
+
+## Development log
+
+### 2026-12-04
+
+The verifier now records the raw aggregate and applies a linear ramp over the final 10% of
+the scale. Local entry-point tests with controlled grading inputs checked raw scores of 0,
+0.80, 0.90, 0.91, 0.95, 0.99, and 1.00, and checked score cleanup after a failed regrade.

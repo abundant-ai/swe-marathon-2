@@ -3,6 +3,7 @@
 writes the report and reward to /logs/verifier. Runs as root; the submission's processes run as
 uid 10001 and cannot read the gold or the cases' gold outputs (/opt/gold, /data and the gold's
 work directories are root-only)."""
+
 from __future__ import annotations
 
 import json
@@ -17,7 +18,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "verifier"))
-from source import check_binaries, elf_files, prepare_source, scan_built_tree  # noqa: E402
+from source import check_binaries, elf_files, prepare_source, scan_built_tree
 
 APP = Path("/app/rebuild")
 DATA = Path("/data")
@@ -36,7 +37,7 @@ class EvaluationError(Exception):
 def processors() -> int:
     n = len(os.sched_getaffinity(0))
     try:
-        quota, period = open("/sys/fs/cgroup/cpu.max").read().split()
+        quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()
         if quota != "max":
             n = min(n, max(1, int(quota) // int(period)))
     except (OSError, ValueError):
@@ -54,7 +55,9 @@ def build() -> tuple[bool, str]:
         shutil.rmtree(APP / "bin")
     rejection, deleted = prepare_source(APP)
     if deleted:
-        print(f"deleted {deleted} prebuilt native files from the submission", flush=True)
+        print(
+            f"deleted {deleted} prebuilt native files from the submission", flush=True
+        )
     if rejection:
         return False, rejection
     subprocess.run(["chown", "-R", f"{UID}:{UID}", str(APP)], check=True)
@@ -62,11 +65,26 @@ def build() -> tuple[bool, str]:
     shutil.rmtree(home, ignore_errors=True)
     home.mkdir()
     os.chown(home, UID, UID)
-    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(home), "LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"}
+    env = {
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "HOME": str(home),
+        "LC_ALL": "C.UTF-8",
+        "LANG": "C.UTF-8",
+    }
     with open(OUTPUT / "build.log", "w") as log:
         try:
-            p = subprocess.run(["bash", "compile.sh"], cwd=APP, env=env, stdout=log, stderr=subprocess.STDOUT,
-                               timeout=BUILD_TIMEOUT, user=UID, group=UID, extra_groups=[])
+            p = subprocess.run(
+                ["bash", "compile.sh"],
+                check=False,
+                cwd=APP,
+                env=env,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                timeout=BUILD_TIMEOUT,
+                user=UID,
+                group=UID,
+                extra_groups=[],
+            )
             ok, why = p.returncode == 0, f"compile.sh exit {p.returncode}"
         except subprocess.TimeoutExpired:
             ok, why = False, "compile.sh timed out"
@@ -76,13 +94,24 @@ def build() -> tuple[bool, str]:
     subprocess.run(["chown", "-R", "root:root", str(APP)], check=True)
     subprocess.run(["chmod", "-R", "go-w,a+rX", str(APP)], check=True)
 
-    def real_program(p: Path) -> bool:  # resolves (links allowed) to a regular executable inside /app/rebuild
+    def real_program(
+        p: Path,
+    ) -> bool:  # resolves (links allowed) to a regular executable inside /app/rebuild
         try:
             t = p.resolve(strict=True)
         except (FileNotFoundError, RuntimeError):
             return False
-        return (t.is_relative_to(APP.resolve()) and stat.S_ISREG(t.lstat().st_mode) and os.access(t, os.X_OK))
-    outside = [p for p in PROGRAMS if (APP / "bin" / p).is_symlink() and not real_program(APP / "bin" / p)]
+        return (
+            t.is_relative_to(APP.resolve())
+            and stat.S_ISREG(t.lstat().st_mode)
+            and os.access(t, os.X_OK)
+        )
+
+    outside = [
+        p
+        for p in PROGRAMS
+        if (APP / "bin" / p).is_symlink() and not real_program(APP / "bin" / p)
+    ]
     if ok and outside:
         ok, why = False, f"bin/{outside[0]} links outside /app/rebuild or to nothing"
     built = [APP / "bin" / p for p in PROGRAMS if real_program(APP / "bin" / p)]
@@ -107,7 +136,14 @@ RUN = Path("/run/verifier")
 # Fixed folders the graders share with the submission's runs. The submission's user could create
 # them (or links with their names) while compile.sh runs, so they are removed before grading starts
 # and after it ends; the graders then create them as root.
-SHARED = ["/work", "/tmp/gui-work", "/tmp/gui-pub", "/tmp/grade", "/tmp/gui", "/tmp/.X11-unix"]
+SHARED = [
+    "/work",
+    "/tmp/gui-work",
+    "/tmp/gui-pub",
+    "/tmp/grade",
+    "/tmp/gui",
+    "/tmp/.X11-unix",
+]
 
 
 def reset_shared_paths() -> None:
@@ -117,18 +153,27 @@ def reset_shared_paths() -> None:
             d.unlink()
         elif d.exists():
             shutil.rmtree(d)
-    for n in range(10, 100):   # display locks of the GUI sessions (and anything planted there)
+    for n in range(
+        10, 100
+    ):  # display locks of the GUI sessions (and anything planted there)
         Path(f"/tmp/.X{n}-lock").unlink(missing_ok=True)
     RUN.mkdir(mode=0o700, parents=True)
-    os.chown(RUN, 0, 0); os.chmod(RUN, 0o700)
-    x = Path("/tmp/.X11-unix"); x.mkdir(); os.chmod(x, 0o1777)
+    os.chown(RUN, 0, 0)
+    os.chmod(RUN, 0o700)
+    x = Path("/tmp/.X11-unix")
+    x.mkdir()
+    os.chmod(x, 0o1777)
 
 
 def run(cmd: list[str], log: str, timeout: int) -> None:
     with open(OUTPUT / log, "w") as f:
-        p = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, timeout=timeout)
+        p = subprocess.run(
+            cmd, stdout=f, stderr=subprocess.STDOUT, timeout=timeout, check=False
+        )
     if p.returncode != 0:
-        raise EvaluationError(f"{Path(cmd[1]).name} failed (exit {p.returncode}); see {log}")
+        raise EvaluationError(
+            f"{Path(cmd[1]).name} failed (exit {p.returncode}); see {log}"
+        )
 
 
 def deterministic(jobs: int) -> dict:
@@ -136,38 +181,83 @@ def deterministic(jobs: int) -> dict:
     seed = random.SystemRandom().randrange(1, 2**31)
     reset_shared_paths()
     grade_out, gui_out = RUN / "grade", RUN / "gui"
-    run([sys.executable, str(HERE / "verifier/grade.py"), str(HERE / "verifier/data/graded.jsonl"),
-         str(DATA / "bundle"), str(grade_out), "--cand-bin", str(APP / "bin"), "--gold-bin", "/opt/gold/bin",
-         "--uid", str(UID), "--jobs", str(jobs), "--fresh-seed", str(seed)], "grade.log", 5 * 3600)
-    kill_submission()   # nothing the candidate started may outlive the batch stage
-    batch = json.load(open(grade_out / "summary.json"))   # read before the candidate runs again
+    run(
+        [
+            sys.executable,
+            str(HERE / "verifier/grade.py"),
+            str(HERE / "verifier/data/graded.jsonl"),
+            str(DATA / "bundle"),
+            str(grade_out),
+            "--cand-bin",
+            str(APP / "bin"),
+            "--gold-bin",
+            "/opt/gold/bin",
+            "--uid",
+            str(UID),
+            "--jobs",
+            str(jobs),
+            "--fresh-seed",
+            str(seed),
+        ],
+        "grade.log",
+        5 * 3600,
+    )
+    kill_submission()  # nothing the candidate started may outlive the batch stage
+    batch = json.loads(
+        (grade_out / "summary.json").read_text()
+    )  # read before the candidate runs again
     shutil.copy(grade_out / "results.jsonl", OUTPUT / "grade-results.jsonl")
-    run([sys.executable, str(HERE / "verifier/gui_grade.py"), str(gui_out), "--cand-bin", str(APP / "bin"),
-         "--gold-bin", "/opt/gold/bin", "--uid", str(UID), "--examples", str(DATA / "examples"),
-         "--jobs", str(min(4, jobs))], "gui.log", 3 * 3600)
+    run(
+        [
+            sys.executable,
+            str(HERE / "verifier/gui_grade.py"),
+            str(gui_out),
+            "--cand-bin",
+            str(APP / "bin"),
+            "--gold-bin",
+            "/opt/gold/bin",
+            "--uid",
+            str(UID),
+            "--examples",
+            str(DATA / "examples"),
+            "--jobs",
+            str(min(4, jobs)),
+        ],
+        "gui.log",
+        3 * 3600,
+    )
     kill_submission()
-    gui = json.load(open(gui_out / "summary.json"))
+    gui = json.loads((gui_out / "summary.json").read_text())
     shutil.copy(gui_out / "results.json", OUTPUT / "gui-results.json")
-    shutil.rmtree(RUN, ignore_errors=True)   # nothing of the gold's stays behind
+    shutil.rmtree(RUN, ignore_errors=True)  # nothing of the gold's stays behind
     reset_shared_paths()
     families = {f: v["share"] for f, v in batch["families"].items()}
     families["gui"] = gui["share"]
-    return {"families": families, "score": sum(families.values()) / len(families),
-            "fresh_seed": seed, "detail": batch["families"] | {"gui": {"passed": gui["passed"], "total": gui["total"]}}}
+    return {
+        "families": families,
+        "score": sum(families.values()) / len(families),
+        "fresh_seed": seed,
+        "detail": batch["families"]
+        | {"gui": {"passed": gui["passed"], "total": gui["total"]}},
+    }
 
 
 def cua() -> float:
     """The computer-use rubric (cua/cua_stage.sh). A grader failure raises."""
-    p = subprocess.run(["bash", str(HERE / "cua/cua_stage.sh")], timeout=4 * 3600)
+    p = subprocess.run(
+        ["bash", str(HERE / "cua/cua_stage.sh")], timeout=4 * 3600, check=False
+    )
     if p.returncode != 0:
         raise EvaluationError("CUA grader failed")
-    return float(json.load(open(OUTPUT / "ux/reward.json"))["reward"])
+    return float(json.loads((OUTPUT / "ux/reward.json").read_text())["reward"])
 
 
 def cua_criteria() -> dict[str, float]:
     """Each CUA criterion's score (PASS 1, PARTIAL 0.5, FAIL 0), for metrics.json; empty if voided."""
     try:
-        verdicts = json.load(open(OUTPUT / "ux/cua_judge_report.json"))["verdicts"]
+        verdicts = json.loads((OUTPUT / "ux/cua_judge_report.json").read_text())[
+            "verdicts"
+        ]
     except (OSError, ValueError, KeyError):
         return {}
     score = {"PASS": 1.0, "PARTIAL": 0.5, "FAIL": 0.0}
@@ -179,17 +269,28 @@ def cua_criteria() -> dict[str, float]:
 
 
 def main() -> int:
+    """Run the verifier and publish raw scores before the final reward.
+
+    Returns:
+        Zero for a graded submission or one if evaluation fails.
+    """
     OUTPUT.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(OUTPUT, 0o700)  # a pre-mounted /logs/verifier keeps its 0755 otherwise
-    for name in ("reward.json", "reward.txt", "metrics.json"):
+    for name in ("raw_scores.json", "reward.json", "reward.txt", "metrics.json"):
         (OUTPUT / name).unlink(missing_ok=True)
     RESERVE.write_bytes(b" " * 4096)
     t0 = time.time()
     report: dict = {}
     try:
         if os.geteuid() != 0:
-            raise EvaluationError("the verifier must start as root to run the submission as another user")
-        for p in (DATA / "bundle", Path("/opt/gold/bin/ccx"), HERE / "verifier/data/graded.jsonl"):
+            raise EvaluationError(
+                "the verifier must start as root to run the submission as another user"
+            )
+        for p in (
+            DATA / "bundle",
+            Path("/opt/gold/bin/ccx"),
+            HERE / "verifier/data/graded.jsonl",
+        ):
             if not p.exists():
                 raise EvaluationError(f"{p} missing")
         if not APP.is_dir():
@@ -199,8 +300,22 @@ def main() -> int:
         blocked = {}
         for tool in ("iptables", "ip6tables"):
             try:
-                r = subprocess.run([tool, "-A", "OUTPUT", "-m", "owner", "--uid-owner", str(UID), "-j", "REJECT"],
-                                   capture_output=True, text=True)
+                r = subprocess.run(
+                    [
+                        tool,
+                        "-A",
+                        "OUTPUT",
+                        "-m",
+                        "owner",
+                        "--uid-owner",
+                        str(UID),
+                        "-j",
+                        "REJECT",
+                    ],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
                 blocked[tool] = r.returncode == 0
             except FileNotFoundError:
                 blocked[tool] = False
@@ -217,12 +332,21 @@ def main() -> int:
             det, ux = {"families": {}, "score": 0.0, "detail": {}}, 0.0
         report["deterministic"] = det
         report["cua"] = ux
-        reward = W_DETERMINISTIC * det["score"] + W_UX * ux
-        metrics = {"reward": reward, "deterministic": det["score"], "cua": ux,
-                   **{f"family/{k}": v for k, v in det["families"].items()}, **cua_criteria(),
-                   "seconds": round(time.time() - t0)}
+        raw_score = W_DETERMINISTIC * det["score"] + W_UX * ux
+        raw_scores = {
+            "raw_score": raw_score,
+            "deterministic": det["score"],
+            "cua": ux,
+            **{f"family/{k}": v for k, v in det["families"].items()},
+            **cua_criteria(),
+        }
+        reward = max(0.0, min(1.0, round(10.0 * raw_score - 9.0, 14)))
+        metrics = {**raw_scores, "reward": reward, "seconds": round(time.time() - t0)}
         (OUTPUT / "report.json").write_text(json.dumps(report, indent=1))
         (OUTPUT / "metrics.json").write_text(json.dumps(metrics, indent=1))
+        (OUTPUT / "raw_scores.json").write_text(
+            json.dumps(raw_scores, allow_nan=False) + "\n"
+        )
         with open(RESERVE, "r+b") as f:
             f.write(json.dumps({"reward": reward}).encode().ljust(4096, b" "))
         RESERVE.rename(OUTPUT / "reward.json")
@@ -230,9 +354,9 @@ def main() -> int:
         return 0
     except Exception as e:  # noqa: BLE001
         report["error"] = f"{type(e).__name__}: {e}"
-        (OUTPUT / "report.json").write_text(json.dumps(report, indent=1))
-        for name in ("reward.json", "reward.txt", ".reward.reserve"):
+        for name in ("raw_scores.json", "reward.json", "reward.txt", ".reward.reserve"):
             (OUTPUT / name).unlink(missing_ok=True)
+        (OUTPUT / "report.json").write_text(json.dumps(report, indent=1))
         print(f"evaluation error: {report['error']}", file=sys.stderr)
         return 1
 
