@@ -1,0 +1,11 @@
+{
+  "model_sha256": {
+    "model_0.pt": "442ba78f7ada9e6ec9494b3ccd19979cba5f74ed63784a1d120332d06837cad0",
+    "model_1.pt": "a0536481f3f350dc2ceb919fcf4e7cce5e220dcfc7be0a92ca29baf8871d7d77",
+    "model_2.pt": "a17bca46bf3f6ad125962af282aa11b7cf6f3c5b456e894ecef8aad59c37415c",
+    "model_3.pt": "964b89cef736e6be64a1e55eb5585884fafc8ffc93dc45a0017808a7233af72c"
+  },
+  "cal_unlabeled_sha256": "f2f91451f5fdbe4fb5dec7a5313a1cd5d8ac6ba8efa2bb6c8a44976cf33f99bf",
+  "reward_floor": 0.525,
+  "reward_target": 0.605
+}
