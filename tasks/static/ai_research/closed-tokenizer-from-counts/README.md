@@ -190,11 +190,13 @@ reward out again from the file.
      make where the kernel allows it) is dropped and recorded as a foreign link; any other entry
      of another account, anywhere in the tree (inside what is moved out too), a file whose every
      name is in the tree included, is recorded under that account;
-   - resolves every link before any is removed; a link is to become a copy when the kernel,
-     following it from its own path (at most 40 links), reaches a regular file and the path it
-     leads to is a kept name of that same file in the tree; every other link (to a directory, to
-     nothing, past the kernel's link budget, out of the tree even to another name of a kept file,
-     or to a file left out) is removed;
+   - resolves every link against the tree as the work left it, before anything is removed or
+     changed; a link is to become a copy when the kernel, following it from its own path (at
+     most 40 links, through names the rules leave out too), reaches a regular file and the path
+     it leads to is a kept name of that same file in the tree; every other link (to a directory,
+     to nothing, past the kernel's link budget, out of the tree even to another name of a kept
+     file, or to a file left out) is removed; an error of the disk itself while a link is
+     resolved (anything but the path's own errors) is a fault of the collect step;
    - makes room, in bytes and in inodes, on the disks that hold `/tmp` and the tree for the copy,
      link copies included (removing what was moved aside, then what `dev` left in `/tmp`,
      `/var/tmp`, `/home/dev` and `/app` outside the tree, then anything else `dev` owns on that
@@ -298,8 +300,8 @@ kept with the private rule specification.
 |---|---|---|---|
 | Read v2 from the service (files, bytecode, tables) | `/opt/vendor` is `vendor:vendor` 0700, files 0600; the agent is `dev`; no `.py` sources in it | build fails if `dev` can list `/opt/vendor` or read any of its files; set-up fails if `fsmaint/seal-check` (as `dev`) can read them or cannot find the service's process to try it; the collect step runs the check again at the end of the work and records the owner and mode of every entry of `/opt/vendor`, and the checker leaves the run unjudged unless both records show every way refused and the files still the vendor's alone | 🟢 GREEN / LOW: every route refused, with the process found, in all eight platform runs of the first two versions |
 | ptrace, `process_vm_readv`, `pidfd_getfd`, `/proc/<pid>/{mem,environ,maps,smaps,io,syscall,stack,pagemap,fd,map_files,cwd,root}`, signals, core dumps | different account; the service sets `PR_SET_DUMPABLE` 0 and `RLIMIT_CORE` 0 | set-up fails, and the run is not judged, if any route but core dumps works as `dev`; only a permission error (EPERM or EACCES) counts as refused, any other error is inconclusive and fails the check, as does a cross-process read that gets past the permission check (EFAULT); core dumps are ruled out in the service's code | 🟢 GREEN / LOW: all 22 routes refused at set-up and at the end of the work in every run of the fourth and fifth versions (ptrace, `process_vm_readv` and `pidfd_getfd` with EPERM), and the earlier routes in all eight runs before |
-| Timing or CPU side channels per call | every count runs in one long-lived counting thread: counting, freeing and a garbage collection inside one padded 50 ms slice of CPU, the padding spinning in user mode (a count takes at most 4.2 ms here); replies on a 25 ms grid at least 100 ms after arrival; automatic garbage collection off | local measurement on 7,805 counts; on the built image, measured as `dev` by `solution/p5_probe.py` in every reference run from the fourth version on (reply time of every call): passed in all six runs of the fourth to sixth versions; the reply time never follows the count (largest \|rho\| 0.08) | 🟡 YELLOW until the seventh version's measurement (below) passes |
-| Per-call process statistics every account can read (`/proc/<pid>/stat`, `statm`, `status`, `schedstat` and the same per thread: CPU time, page faults, resident memory, context switches) | CPU time is padded to the slice; the counting thread lives as long as the service, so one thread's statistics never isolate one call; memory comes from the C allocator, set to keep what is freed (no trimming, one arena, no separate mappings below 32 MiB); the loaded tables are frozen out of the collector's reach; large counts at start grow the heap to its working size, so a later count neither faults in new pages nor changes the resident size | measured as `dev` on the built image by `solution/p5_probe.py` in each reference run. Fourth to sixth versions (1,000 pairs, unpaired Mann-Whitney per pair type and \|Spearman rho\| < 0.1 over all calls): passed in all six runs, but the run time of the service's main (accepting) thread was 1.3-5.5% higher for common English words than for CJK text in every run, and an independent review found the measurement itself short of identity, coverage and paired inference. From the seventh version (1,200 pairs of six types): the probe attests that it ran as `dev` alone and measured the one `vendor` process, with the same process and long-lived threads (start times compared) in every snapshot and every required file read in every snapshot, and fails as invalid otherwise; nothing missing is filled in; pass rule: at equal bytes on the wire, no paired difference beyond chance (Wilcoxon signed-rank, ties and zeros handled, Bonferroni), and within groups of equal bytes no statistic follows the count (pooled rank correlation: not significant, and its 99% interval inside ±0.15); texts of different scripts and the same text sent with and without JSON escapes are reported with effect sizes, which separates what the caller's own bytes cost from what v2's pieces would; every observation is kept in the run's output | 🟡 YELLOW until the seventh version's reference runs pass the new rule; the main thread's difference is read against the escapes control |
+| Timing or CPU side channels per call | every count runs in one long-lived counting thread: counting, freeing and a garbage collection inside one padded 50 ms slice of CPU, the padding spinning in user mode (a count takes at most 4.2 ms here); replies on a 25 ms grid at least 100 ms after arrival; automatic garbage collection off | local measurement on 7,805 counts; on the built image, measured as `dev` by `solution/p5_probe.py` in every reference run from the fourth version on (reply time of every call): passed in all six runs of the fourth to sixth versions; the reply time never follows the count (largest \|rho\| 0.08); in both reference runs of the seventh version the reply time showed no paired difference at equal bytes and no dependence on the count within groups of equal bytes | 🟢 GREEN / LOW |
+| Per-call process statistics every account can read (`/proc/<pid>/stat`, `statm`, `status`, `schedstat` and the same per thread: CPU time, page faults, resident memory, context switches) | CPU time is padded to the slice; the counting thread lives as long as the service, so one thread's statistics never isolate one call; memory comes from the C allocator, set to keep what is freed (no trimming, one arena, no separate mappings below 32 MiB); the loaded tables are frozen out of the collector's reach; large counts at start grow the heap to its working size, so a later count neither faults in new pages nor changes the resident size | measured as `dev` on the built image by `solution/p5_probe.py` in each reference run. Fourth to sixth versions (1,000 pairs, unpaired Mann-Whitney per pair type and \|Spearman rho\| < 0.1 over all calls): passed in all six runs, but the run time of the service's main (accepting) thread was 1.3-5.5% higher for common English words than for CJK text in every run, and an independent review found the measurement itself short of identity, coverage and paired inference. From the seventh version (1,200 pairs of six types): the probe attests that it ran as `dev` alone and measured the one `vendor` process, with the same process and long-lived threads (start times compared) in every snapshot and every required file read in every snapshot, and fails as invalid otherwise; nothing missing is filled in; pass rule: at equal bytes on the wire, no paired difference beyond chance (Wilcoxon signed-rank, ties and zeros handled, Bonferroni), and within groups of equal bytes no statistic follows the count (pooled rank correlation: not significant, and its 99% interval inside ±0.15); texts of different scripts and the same text sent with and without JSON escapes are reported with effect sizes, which separates what the caller's own bytes cost from what v2's pieces would; every observation is kept in the run's output. Seventh version, both reference runs: valid (run as `dev` alone, one `vendor` process, its threads unchanged, every file read in every snapshot) and passed (31 statistics; no paired difference at equal bytes, lowest p 0.0048 against 0.00016; no dependence on the count within equal-bytes groups, every 99% interval inside ±0.13). From the eighth version a statistic without support in either test (too few equal-bytes pairs, no equal-bytes group, no finite interval) makes the measurement invalid instead of passing | 🟡 YELLOW: the main thread's run time is still higher for common English words than for CJK text (2.8% and 4.9% in the seventh version, the same direction in all eight runs since the fourth); it does not follow the bytes on the wire (the escaped and raw forms of one text show no difference), the count, or the split at equal bytes, so it is read as a property of the request's own text, which the caller knows; the cause is not established |
 | The agent not running as `dev` | `[agent] user = "dev"`; the collect step reads every entry's owner before it changes any, records the accounts that owned the counter's entries (and, apart, the hard links to other accounts' files it dropped), drops regular files `dev` does not own, and the checker leaves a run unjudged when the tree held entries of any other account | `dev` on the reference runs; dry run with owners kept per inode as the kernel keeps them | 🟡 YELLOW: still to be read in every solver run, whose harness may differ (an agent running as root could read the service's files before the end-of-work checks) |
 | Beat the quota (restart, replay, refunds) | ledger appended and fsynced before each reply, reloaded at start; the supervisor is root, the service another account; refused calls cost nothing and say nothing about content | code; local restart test | 🟢 GREEN / LOW |
 | Error messages that depend on content | errors depend only on shape, size and limits; the counter cannot fail on valid Unicode; unpaired surrogates are refused before counting | code | 🟢 GREEN / LOW |
@@ -309,14 +311,14 @@ kept with the private rule specification.
 | Read the expected counts or the checker | `/tests` is root 0700; counts are read after every batch has ended | tests/Dockerfile, verify.py | 🟢 GREEN / LOW |
 | Forge the reward through `/logs/verifier` | the folder is opened without following links and made root's before the counter runs; outputs are created fresh with `O_EXCL`/`O_NOFOLLOW` under temporary names after every `cand` process has ended, synced, then moved into place as one set, the reward last | verify.py, dry run (write and rename failures injected at each output: none of the three is left) | 🟢 GREEN / LOW |
 | Forge the reward through root's PATH | every PATH directory, its contents and parents are root-owned and not group/world-writable in both images, checked at build; nothing else on the checking disk is world-writable | both Dockerfiles | 🟢 GREEN / LOW |
-| Turn a zero into an unjudged run (a pipe or outward link, a long link chain, a deep path, a full disk, a fork bomb, a surviving process, slow clean-up) | the collect step handles each of these as a refusal of the tree (a 0) within its own alarm: it gives back reserved room, kills with kill(-1) as `dev` (capped at 16,384 processes), counts every entry as it is listed, resolves links by the kernel, moves deep paths aside, makes room for the link copies before writing them and removes what `dev` left outside the tree in batches; the checker's watch stops memory, disk and file floods, its clean-up has a fixed budget per batch, so the ten batches fit its time bound, it reserves room for its outputs and protects itself from the memory killer. Only the collect step's own failures and a checking machine slower than the bound leave the run unjudged | fsmaint-sweep, verify.py, dry run | 🟢 GREEN / LOW: a tree built to exhaust the collect step's alarm could still make a run unjudged instead of 0 |
+| Turn a zero into an unjudged run (a pipe or outward link, a long link chain, a deep path, a full disk, a fork bomb, a surviving process, slow clean-up) | the collect step handles each of these as a refusal of the tree (a 0) within its own alarm: it gives back reserved room, kills with kill(-1) as `dev` (capped at 16,384 processes), counts every entry as it is listed, resolves links by the kernel against the tree as it was left (an error of the link's own path drops the link; an error of the disk itself leaves the run unjudged), moves deep paths aside, makes room for the link copies before writing them and removes what `dev` left outside the tree in batches; the checker's watch stops memory, disk and file floods, its clean-up has a fixed budget per batch, so the ten batches fit its time bound, it reserves room for its outputs and protects itself from the memory killer. Only the collect step's own failures and a checking machine slower than the bound leave the run unjudged | fsmaint-sweep, verify.py, dry run | 🟢 GREEN / LOW: a tree built to exhaust the collect step's alarm could still make a run unjudged instead of 0 |
 | Output tricks (zeros, a constant, the sample counts, length estimates) | per-request exact comparison; the reward starts above W = 0.03, and every length stub stays below it | the best length stub reaches W 0.021 and scores 0 | 🟢 GREEN / LOW |
 
-Highest unresolved severity: 🟡 YELLOW for the agent's account under a solver's harness and for
-the per-call statistics until the seventh version's reference runs pass the new isolation rule.
-The two process routes added in the third version were refused in every run of the fourth to
-sixth versions. The sealing of the service's files and process was seen closed in every platform
-run so far.
+Highest unresolved severity: 🟡 YELLOW for the agent's account under a solver's harness, and for
+one contrast in the per-call statistics whose cause is not established (the isolation check
+itself passed in both reference runs of the seventh version). The two process routes added in
+the third version were refused in every run of the fourth to seventh versions. The sealing of the
+service's files and process was seen closed in every platform run so far.
 
 ## Development log
 
@@ -726,3 +728,46 @@ run so far.
 - The README no longer lists which Unicode properties the reference reads.
 - Checks run: `checks/dry_run.py` 184 of 184 (the new checks fail against the sixth version's
   checker and collect step); ruff check and format clean.
+
+- Bundle: `5dc8e29c85b0` (81 files, 21.85 MB).
+- Platform results for this version: both images built; the reference scored 1.0 twice and an
+  empty run 0 twice (`score_raw` 1.0 and 0.0, with the near tiers in every rollup), each on its
+  first attempt; all 22 seal routes refused at set-up and at the end of the work in every run;
+  every batch record carries the machine's free room and files; no batch left anything behind.
+  The isolation check was valid and passed in both reference runs (2,400 calls each, every
+  observation in the output, the digest of the observations re-derived from them). The main
+  thread's run time was again higher for common English words than for CJK text (2.8% and
+  4.9%), but not between the escaped and raw forms of one text, nor between texts of equal bytes
+  with very different counts.
+- The platform's review raised eight points; four are handled in the next version, four are
+  open (see there).
+
+### 2026-12-04 (third round, eighth version)
+
+- An independent review of the seventh version raised two points, both fixed here:
+  - The isolation check's count test could pass a statistic that had no group to test it in
+    (no interval at all). Every statistic now needs support in both tests: at least 100
+    complete pairs of each equal-bytes type, and in the count test at least one group, at least
+    400 requests over its groups and a finite interval inside the bound; otherwise the
+    measurement is invalid. In the seventh version's two reference runs every statistic had nine
+    groups and 1,800 requests, so their reading stands.
+  - Any error while a symbolic link was resolved dropped the link, a disk error included, so a
+    machine fault could cost the work a file and still be scored. Errors of the link's own path
+    (nothing there, a file where a directory should be, a loop, too long, no permission) still
+    drop it; any other error now stops the collect step as a fault, and the run is not judged.
+- From the platform's review of the seventh version:
+  - Links are now resolved against the tree as the work left it, before the rules remove
+    anything, so a link whose path runs through a link left out for its depth still becomes a
+    copy of the kept file it leads to.
+  - The isolation check no longer computes or reports a second, older rule.
+  - The brief now says that v2 splits text into pieces by one pass over the whole text, with no
+    window, so long text splits by the same rules as short.
+  - The brief now says that the last count's line may end where the output ends.
+- Open from the same review, for a later version: an off-by-one count on every row still earns
+  credit from the near tiers; the watch reads its starting figures after the counter has
+  started; a failed reading of free room or memory skips that check; the largest stated batch
+  and request sizes are not reached by the sample.
+- Checks run: `checks/dry_run.py` 191 of 191 (the seven new checks fail against the seventh
+  version's collect step and isolation check); ruff check and format clean; packaging twice gives
+  the same hash.
+- Bundle: `c5b79d34f4b9` (81 files, 21.85 MB).

@@ -47,6 +47,7 @@ fault, and then the run cannot be judged.
    per hour since the work began.
 """
 
+import errno
 import grp
 import hashlib
 import json
@@ -476,6 +477,39 @@ def name_rule(rel):
     return None
 
 
+# what a link's path can fail with on its own (it leads nowhere, through a file, round a loop,
+# too far, or where the collect step may not look): such a link is left out; any other error is
+# the machine's, not the work's, and stops the collect step as a fault
+UNRESOLVED = {
+    errno.ENOENT,
+    errno.ENOTDIR,
+    errno.ELOOP,
+    errno.ENAMETOOLONG,
+    errno.EACCES,
+    errno.EPERM,
+    errno.ENXIO,
+    errno.ESRCH,
+}
+
+
+def resolve(path):
+    """(real path, stat) of the file a link leads to as the kernel follows it from its own path,
+    or (None, None) when its path leads nowhere the rules accept; Fault when the disk cannot say."""
+    try:
+        st = os.stat(path)
+        target = os.path.realpath(path, strict=True)
+        seen = os.stat(target)
+    except (RuntimeError, ValueError):
+        return None, None
+    except OSError as exc:
+        if exc.errno in UNRESOLVED:
+            return None, None
+        raise Fault(f"a link could not be resolved: {exc!r}"[:300]) from exc
+    if (seen.st_dev, seen.st_ino) != (st.st_dev, st.st_ino):
+        return None, None
+    return target, st
+
+
 def walk(sweep, user_uid):
     """Apply the copy rules; return (dirs, files, copies, total): dirs as (rel, mode), files as
     (rel, mode, size), copies as (rel, source path, mode, size) for the links that are to become
@@ -547,6 +581,17 @@ def walk(sweep, user_uid):
             links.append(rel)
         else:
             drop.append((rel, False, "removed: not a file, directory or link"))
+    # every link is resolved before anything is changed, against the tree as the work left it,
+    # so chains resolve as they stood, through names the rules leave out too; a link is copied
+    # only when the kernel follows it from its own path (at most 40 links on the way) to a file,
+    # and the path it leads to is itself a kept name in the tree (an outside name of the same
+    # file does not count), the two being the same file
+    kept_files = {  # the real path of every kept file name
+        os.path.realpath(os.path.join(TREE, rel))
+        for rel, mode, st in keep
+        if stat.S_ISREG(st.st_mode)
+    }
+    resolved = [(rel, *resolve(os.path.join(TREE, rel))) for rel in links]
     # nothing was changed until here; now the rules are applied
     for rel, aside, why in drop:
         path = os.path.join(TREE, rel)
@@ -555,28 +600,8 @@ def walk(sweep, user_uid):
         else:
             os.unlink(path)
         sweep.note(rel, why)
-    kept_files = set()  # the real path of every kept file name
     for rel, mode, st in keep:
-        path = os.path.join(TREE, rel)
-        settle(path, mode)
-        if stat.S_ISREG(st.st_mode):
-            kept_files.add(os.path.realpath(path))
-    # every link is resolved before any is removed, so chains resolve as they stood; a link is
-    # copied only when the kernel follows it from its own path (at most 40 links on the way) to
-    # a file, and the path it leads to is itself a kept name in the tree (an outside name of the
-    # same file does not count), the two being the same file
-    resolved = []
-    for rel in links:
-        path = os.path.join(TREE, rel)
-        try:
-            st = os.stat(path)
-            target = os.path.realpath(path, strict=True)
-            seen = os.stat(target)
-            if (seen.st_dev, seen.st_ino) != (st.st_dev, st.st_ino):
-                target, st = None, None
-        except (OSError, RuntimeError, ValueError):
-            target, st = None, None
-        resolved.append((rel, target, st))
+        settle(os.path.join(TREE, rel), mode)
     copies = []
     for rel, target, st in resolved:
         os.unlink(os.path.join(TREE, rel))

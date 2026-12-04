@@ -43,8 +43,9 @@ most 300,000,000 bytes in total).
 - It writes to standard output exactly one line per input line, in input order, holding only the
   `input_tokens` value the count endpoint returns for that request, in plain decimal digits (no
   sign, at most 12 digits; spaces or tabs around the number and CR LF line ends are fine), and at
-  most 1,000,000,000 bytes of output in all. Lines after the last count that hold only spaces,
-  tabs or a CR are ignored; it prints nothing else after the line for the last request.
+  most 1,000,000,000 bytes of output in all. The last count's line may also end where the output
+  ends, without a line end. Lines after the last count that hold only spaces, tabs or a CR are
+  ignored; it prints nothing else after the line for the last request.
 - It runs offline: the machine it runs on has no network and no count endpoint.
 - It runs on a machine like this one (Debian bookworm, x86_64, 4 CPU cores) that has Python 3.12
   with `regex`, glibc, libstdc++ and the GCC runtime libraries, and nothing else installed. It is
@@ -85,9 +86,11 @@ Exact counts are what we need, and long requests and sessions matter most to us.
 requests are bigger than the endpoint accepts in one call: up to 24,600 code points, 7,900 tokens
 and 24 messages. Each starts with a user message after the optional system prompt; `system`, when
 present, is a string (never null); no text in a request is empty; and a CR appears only as part of
-a CR LF line end. v2 frames a request the same way at any size. Requests run from a few tokens to
-several thousand, and long ones are common; one wrong piece anywhere in a long request changes its
-count. Of our requests, those with three or more messages have at least 65 tokens.
+a CR LF line end. v2 frames a request the same way at any size, and it splits text into pieces
+by one pass over the whole text, however long (no window and no fixed-size chunks), so long text
+splits by the same rules as short. Requests run from a few tokens to several thousand, and long
+ones are common; one wrong piece anywhere in a long request changes its count. Of our requests,
+those with three or more messages have at least 65 tokens.
 
 Requests reach us from many client apps, and every kind below arrives with their habits: some
 send CR LF line ends, some send text in decomposed (NFD) form, some leave spaces or tabs at the end

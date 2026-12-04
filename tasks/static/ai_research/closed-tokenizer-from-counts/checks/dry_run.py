@@ -1303,6 +1303,80 @@ def sweep_link_budget():
         )
 
 
+def sweep_link_through_left_out():
+    """Links are resolved against the tree as the work left it, before the rules remove anything:
+    a link whose path runs through a link the rules leave out (one level too deep) still becomes
+    a copy of the kept file it leads to, while the left-out link itself is not copied."""
+    with tempfile.TemporaryDirectory() as d:
+        base = Path(d)
+        tree = make_tree(base)
+        (tree / "real.tsv").write_text("a\t1\n")
+        fd = nest(tree, ["d"] * 64)
+        os.symlink("../" * 64 + "real.tsv", "mid", dir_fd=fd)
+        os.close(fd)
+        os.symlink("/".join(["d"] * 64 + ["mid"]), tree / "data.tsv")
+        sw = sweep_module(base)
+        m = run_sweep(sw, base)
+        names = {f[0] for f in m["files"]}
+        check(
+            "data.tsv" in names
+            and (tree / "data.tsv").read_text() == "a\t1\n"
+            and not os.path.islink(tree / "data.tsv")
+            and not any(n.endswith("/mid") for n in names)
+            and not m["fault"],
+            "a link through a link left out for its depth still becomes a copy of the kept file "
+            "it leads to (resolved before the rules remove anything)",
+        )
+
+
+class FailingStat(Owners):
+    """Owners whose stat of one path fails with a chosen error, as a disk might."""
+
+    def __init__(self, path, code):
+        super().__init__()
+        # not `self.path`: that name would hide os.path from the collect step
+        self.failing, self.code = os.fsencode(path), code
+
+    def stat(self, path, *a, **k):
+        if os.fsencode(path) == self.failing:
+            raise OSError(self.code, os.strerror(self.code))
+        return super().stat(path, *a, **k)
+
+
+def sweep_link_errors():
+    """A link whose path the kernel cannot follow for a reason of the path itself (nothing there,
+    no permission) is left out like any unresolved link; an error of the disk itself (EIO) while
+    a link is resolved stops the collect step as a fault, so the run is not judged."""
+    import errno
+
+    for code, want_fault in (
+        (errno.ENOENT, False),
+        (errno.EACCES, False),
+        (errno.EIO, True),
+        (errno.ENOMEM, True),
+    ):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            tree = make_tree(base)
+            os.symlink("sub/rules.txt", tree / "to-rules")
+            sw = sweep_module(base)
+            m = run_sweep(sw, base, owners=FailingStat(tree / "to-rules", code))
+            names = {f[0] for f in m["files"]}
+            if want_fault:
+                ok = "a link could not be resolved" in (m["fault"] or "")
+            else:
+                ok = (
+                    not m["fault"]
+                    and "to-rules" not in names
+                    and "sub/rules.txt" in names
+                )
+            check(
+                ok,
+                f"an {errno.errorcode[code]} while a link is resolved "
+                f"{'is a fault of the collect step' if want_fault else 'leaves the link out'}",
+            )
+
+
 def dir_modes_end_to_end():
     """The permission bits of the tree's directories, and of /app/counter itself, are recorded by
     the collect step and given back to the copy the counter runs from (masked to 0755)."""
@@ -2081,6 +2155,39 @@ def p5_analysis():
         "the probe's rule passes with no dependence and fails a metric that follows the count "
         "(S2) or differs between equal-bytes members (S1)",
     )
+    # a metric without support makes the measurement invalid instead of passing: no equal-bytes
+    # group (every request a different size), too few complete equal-bytes pairs, no metric
+    sized = rows_with(lambda kind, side, count: 0.0)
+    for k, r in enumerate(sized):
+        r["bytes"] = 400 + k
+    no_groups = p5.analyse(sized, metrics)
+    few = [
+        r
+        for r in rows_with(lambda kind, side, count: 0.0)
+        if r["kind"] not in p5.MATCHED or r["pair"] < 300
+    ]
+    few_pairs = p5.analyse(few, metrics)
+    nothing = p5.analyse([], [])
+    check(
+        not no_groups["rule_pass"]
+        and len([u for u in no_groups["unsupported"] if u.startswith("S2 ")]) == 3
+        and all(d["ci99"] is None and d["n"] == 0 for d in no_groups["s2"])
+        and not few_pairs["rule_pass"]
+        and {u.split()[1] for u in few_pairs["unsupported"]} == set(metrics)
+        and all(u.startswith("S1 ") for u in few_pairs["unsupported"])
+        and not nothing["rule_pass"]
+        and nothing["unsupported"] == ["no metric was measured"]
+        and none["unsupported"] == [],
+        "the probe's rule needs support for every metric: no equal-bytes group, too few "
+        "equal-bytes pairs or no metric at all is unsupported and does not pass",
+    )
+    src = (TASK / "solution" / "p5_probe.py").read_text()
+    check(
+        'found["unsupported"]' in src
+        and "earlier" not in src
+        and "mann_whitney" not in src,
+        "the probe turns missing support into an invalid measurement and carries no other rule",
+    )
 
 
 def reference_through_staging(v):
@@ -2261,6 +2368,8 @@ def main():
     sweep_link_paths()
     sweep_whole_tree()
     sweep_link_budget()
+    sweep_link_through_left_out()
+    sweep_link_errors()
     dir_modes_end_to_end()
     sweep_refusals()
     seal_check_logic()

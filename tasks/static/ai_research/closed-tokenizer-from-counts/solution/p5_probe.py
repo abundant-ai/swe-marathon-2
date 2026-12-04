@@ -41,9 +41,10 @@ Pass rule (all of it at family error 0.01, Bonferroni over M metrics):
   of one pair type and side whose bodies all have the same number of bytes and whose counts vary
   (tie-aware Spearman; 0 where the metric does not vary), pooled over the groups by Fisher's z
   with variance 1.06 / (n - 3), gives p >= 0.01 / M and a 99% interval inside (-0.15, 0.15).
-The paired differences of the other four pair types, with their effect sizes, and the rule of the
-earlier probe (unpaired Mann-Whitney over its four pair types, and a rank correlation with the
-count over all their calls) are reported, not part of the rule.
+Every metric must have support in both tests, or the measurement is invalid: in S1 at least
+MIN_PAIRS complete pairs of each equal-bytes type, and in S2 at least one group, at least
+MIN_GROUPED requests over its groups and a finite interval. The paired differences of the other
+four pair types, with their effect sizes, are reported, not part of the rule.
 
 Output: one line starting `P5-REPORT ` with the summary, then the observations themselves, one
 JSON object per call (gzip, base64) on lines `P5-ROWS <k>/<n> <text>`, with their SHA-256 in the
@@ -74,6 +75,10 @@ GAP = 0.55  # seconds between calls, under 120 accepted calls a minute
 ALPHA = 0.01
 # the 99% interval of a pooled rank correlation with the count must lie inside +-BOUND
 BOUND = 0.15
+# the support every metric needs: complete pairs of each equal-bytes type (S1), and requests over
+# its equal-bytes groups (S2)
+MIN_PAIRS = 100
+MIN_GROUPED = 400
 Z99 = 2.5758293035489004
 KINDS = (
     "words-vs-letters",
@@ -84,7 +89,6 @@ KINDS = (
     "escaped-vs-raw",
 )
 MATCHED = ("words-vs-letters", "one-piece-vs-many")
-LEGACY = ("common-vs-rare", "one-piece-vs-many", "letters-vs-marks", "digits-vs-emoji")
 WORDS = ("the", "and", "of", "to", "in", "is", "that", "for", "it", "with")
 PROC_STAT = (
     ("minflt", 10),
@@ -359,17 +363,6 @@ def wilcoxon(diffs):
     return two_sided(max(abs(w - centre) - 0.5, 0.0) / math.sqrt(var)), n
 
 
-def mann_whitney_p(a, b):
-    """Unpaired Mann-Whitney, as the earlier probe computed it (no tie correction)."""
-    if not a or not b:
-        return 1.0
-    r, _ = ranks(a + b)
-    n1, n2 = len(a), len(b)
-    u = sum(r[:n1]) - n1 * (n1 + 1) / 2
-    sd = math.sqrt(n1 * n2 * (n1 + n2 + 1) / 12)
-    return 1.0 if sd == 0 else two_sided((u - n1 * n2 / 2) / sd)
-
-
 def spearman(x, y):
     """Tie-aware Spearman correlation (Pearson's on mean ranks); 0 when x does not vary, None
     when y does not."""
@@ -459,40 +452,37 @@ def count_dependence(rows, metric):
 
 
 def analyse(rows, metrics):
-    """S1, S2, the reported pair types and the earlier probe's rule, from the observations."""
+    """S1, S2 and the reported pair types, from the observations. A metric without support in
+    either test (too few complete equal-bytes pairs; no equal-bytes group, too few requests in
+    them or no finite interval) is listed in `unsupported`, which makes the measurement invalid."""
     m_count = max(1, len(metrics))
     s1_threshold = ALPHA / (m_count * len(MATCHED))
     s2_threshold = ALPHA / m_count
     tests = [paired(rows, m, kind) for m in metrics for kind in KINDS]
     s1 = [t for t in tests if t["kind"] in MATCHED]
-    s1_failed = [t for t in s1 if t["p"] < s1_threshold]
     deps = [count_dependence(rows, m) for m in metrics]
+    unsupported = [] if metrics else ["no metric was measured"]
+    unsupported += [
+        f"S1 {t['metric']} {t['kind']}: {t['pairs']} complete pairs"
+        for t in s1
+        if t["pairs"] < MIN_PAIRS
+    ]
+    unsupported += [
+        f"S2 {d['metric']}: {len(d['groups'])} groups, {d['n']} requests, interval {d['ci99']}"
+        for d in deps
+        if not d["groups"]
+        or d["n"] < MIN_GROUPED
+        or d["ci99"] is None
+        or not all(math.isfinite(x) for x in d["ci99"])
+    ]
+    s1_failed = [t for t in s1 if t["p"] < s1_threshold]
     s2_failed = [
         d["metric"]
         for d in deps
         if d["p"] < s2_threshold
-        or (d["ci99"] is not None and not -BOUND < d["ci99"][0] <= d["ci99"][1] < BOUND)
+        or d["ci99"] is None
+        or not -BOUND < d["ci99"][0] <= d["ci99"][1] < BOUND
     ]
-    old = [r for r in rows if r["kind"] in LEGACY]
-    old_p = min(
-        (
-            mann_whitney_p(
-                [r["m"][m] for r in old if r["kind"] == kind and r["side"] == "A"],
-                [r["m"][m] for r in old if r["kind"] == kind and r["side"] == "B"],
-            )
-            for m in metrics
-            for kind in LEGACY
-        ),
-        default=1.0,
-    )
-    old_rho = max(
-        (
-            abs(spearman([r["m"][m] for r in old], [r["count"] for r in old]) or 0.0)
-            for m in metrics
-        ),
-        default=0.0,
-    )
-    old_threshold = ALPHA / (m_count * len(LEGACY))
     return {
         "s1_threshold_p": s1_threshold,
         "s1_lowest": sorted(s1, key=lambda t: t["p"])[:6],
@@ -501,17 +491,12 @@ def analyse(rows, metrics):
         "s2_bound": BOUND,
         "s2": sorted(deps, key=lambda d: d["p"]),
         "s2_failed": s2_failed,
+        "unsupported": unsupported[:20],
         "reported_pairs": sorted(
             (t for t in tests if t["kind"] not in MATCHED), key=lambda t: t["p"]
         )[:12],
         "main_thread_run_ns": [t for t in tests if t["metric"] == "main:run_ns"],
-        "earlier_rule": {
-            "lowest_p": old_p,
-            "threshold_p": old_threshold,
-            "largest_abs_rho": old_rho,
-            "pass": old_p >= old_threshold and old_rho < 0.1,
-        },
-        "rule_pass": not s1_failed and not s2_failed,
+        "rule_pass": not s1_failed and not s2_failed and not unsupported,
     }
 
 
@@ -530,7 +515,7 @@ def main(pairs=1200):
     if len(pids) != 1:
         report(
             {
-                "rule": "p5-v2",
+                "rule": "p5-paired",
                 "error": f"{len(pids)} processes of the vendor account found, not one",
                 "subject": who,
                 "pass": False,
@@ -545,7 +530,7 @@ def main(pairs=1200):
     except OSError as exc:
         report(
             {
-                "rule": "p5-v2",
+                "rule": "p5-paired",
                 "error": f"threads not listed: {exc!r}",
                 "subject": who,
                 "pass": False,
@@ -612,17 +597,18 @@ def main(pairs=1200):
     metrics = sorted(set.intersection(*(set(r["m"]) for r in rows))) if rows else []
     if rows and any(set(r["m"]) != set(metrics) for r in rows):
         broken.append("a metric is missing from some calls")
+    found = analyse(rows, metrics)
+    broken += [f"no support: {u}" for u in found["unsupported"]]
     valid = (
         who["is_dev_alone"]
         and not broken
         and identity["listener_uid"] in (None, identity["vendor_uid"])
     )
-    found = analyse(rows, metrics)
     lines = "".join(json.dumps(r, separators=(",", ":")) + "\n" for r in rows).encode()
     packed = base64.b64encode(gzip.compress(lines, mtime=0)).decode()
     chunks = [packed[k : k + ROWS_LINE] for k in range(0, len(packed), ROWS_LINE)]
     out = {
-        "rule": "p5-v2",
+        "rule": "p5-paired",
         "pairs": pairs,
         "calls": len(rows),
         "seconds": round(time.time() - started, 1),
