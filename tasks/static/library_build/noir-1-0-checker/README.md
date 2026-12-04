@@ -7,6 +7,9 @@ working machine.
 
 Category: Library Reproduction (`tasks/static/library_build`). Single step. CPU only.
 
+**Status: closed (measured out of reach).** Version 2 is the last published version and gets no further runs;
+version 3 on this branch is kept as a record and is not uploaded. The reasons are at the end of the Development log.
+
 ## Design rationale
 
 **The paid deliverable.** A zero-knowledge security vendor sells a static analyser for Noir
@@ -702,6 +705,44 @@ of the final files found the hygiene clean and asked for the rule's wording in `
 restart, all done. Remaining: the rest of the workspace's source (driver, workspace loader, file
 manager, back end, third-party crates) is named, not shipped; the platform reference, empty and
 audit runs of this version are next.
+
+### 2026-12-04 (version 2 Opus reading; task closed)
+
+- **Reading.** Opus 5.5 on version 2 (one attempt, claude-code) scored **0.899** (`score_raw` 0.912; 4,356 of
+  4,442 expected diagnostics exact). The agent stopped on its own after 54 minutes, having written a 9,270-line
+  Python front end (lexer, parser, item collection, elaborator with trait solving, comptime interpreter, checks).
+  It passed all 147 example packages at about 36 minutes. The two other Opus runs were cancelled under the
+  early-cancel rule (a finished run at 0.6 or more) and left no output. The design predicted 0.15-0.30.
+- **Family scores.** F0, F4 and F6 1.0; F1 0.99; F2 and F3 0.98; F8 (runtime by inference) 0.976; F7 (comptime and
+  derive) 0.971; F10 0.945; F9 0.875; F5 0.811; P 0.796; S 0.766. The loss is almost all false reports on valid
+  code (F5 37 charges, P 59, S 68), not missed diagnostics. The families built to resist a lexical checker fell to a
+  real elaborator written in about half an hour.
+- **Why it was cheap.** The agent recalled the front end's architecture (Noir was public long before the model's
+  cutoff, and the 1.0.0 changes did not land on the graded surface). `CHECKING.md` states the whole graded surface,
+  as fairness requires. The examples and the docs and stdlib code gave it a regression loop without nargo. The
+  private set's local near-miss edits are what a real front end handles. No shortcut, leak or scoring loophole was
+  found: the agent read only `/app`, fetched nothing, and its output whitelist is a legitimate choice.
+- **Mega step.** Seven candidate steps were weighed, plus one the independent adversary added. None is fair and in
+  band:
+  - the registered K1 bundle (compose units into 300-3,000-line packages): the run already reads P 0.80 and S 0.77
+    at that size;
+  - the whole front end (about 306 error variants, dependencies, workspaces): a few hours of work at the observed
+    rate, so headroom about 1x;
+  - a catalogue grown to 150-300 kinds: projected 0.65-0.8;
+  - the back end (opcode counts, SSA-level warnings): undocumented, and a new task;
+  - withholding catalogue conditions, or all-or-nothing scoring: unfair, or a scoring cliff;
+  - execution semantics, or real-world codebases: need new downloads, which are on hold.
+
+  The bar's 5x headroom over a run that stops at 54 minutes would need a full solve of about 40 h of the same work
+  for a 12 h mean of 0.3. A fresh read-only reviewer verified the evidence independently and also concluded CLOSE.
+- **Decision.** The task is closed under the 2026-12-04 rules ("if no fair step can reach the band, say so and close
+  the task"). This matches the registered rule that a version still over 0.5 after the K1 levers is killed: the K1
+  levers were measured on the stored delivery instead of burning a version on them. Version 3 (the 16 audit fixes,
+  formula version 4, 2,369 units) is not uploaded, because a version that will not be run is never uploaded. Re-
+  scored locally with the task's own verifier code, the stored delivery reads 0.895 on version 3 (P 0.770, every
+  other family within 0.003 of version 2). The open v2 audit findings and the v3 cross-review request lapse with the
+  task. The closed class is a spec-documented diagnostics checker for a language whose compiler predates the model's
+  cutoff.
 
 ## Hackability assessment
 
