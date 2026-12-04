@@ -1785,3 +1785,20 @@ which channels count as units is mine.
 Local check: 60 steps on a CPU with a save and reload; the file is 135 MB
 against an allowance of 182 MB. Submitted with the agent that installs the
 bundled solution.
+
+### 2026-12-04 (thirty-third entry)
+
+Task `…-c11-ref`, the current reference method (Adam, pull to the start
+1e-3, reservoir replay) on the version-12 streams, one GPU run:
+
+| Hidden stream | Plasticity | Retention | Score | `observe` seconds (limit 900) |
+| --- | --- | --- | --- | --- |
+| `cifar100-incremental-test-1` | 0.727 | 0.120 | 0.295 | 227 |
+| `cifar100-incremental-test-2` | 0.736 | 0.095 | 0.265 | 243 |
+| `cifar100-incremental-test-3` | 0.749 | 0.113 | 0.290 | 226 |
+
+`A` = 0.283. The reported reward of 0.274 is lower only because the
+candidate bundle carries two thirds of the development record. The limit of
+900 s holds with a factor of 3.7 to spare. The three streams differ by 0.03
+in score. Against continual backpropagation alone (entry thirty-one):
+plasticity 0.74 against 0.54, retention 0.11 against 0.
