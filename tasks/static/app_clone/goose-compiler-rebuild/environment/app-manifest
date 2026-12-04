@@ -621,8 +621,10 @@ status = state_json("status.json", {"error": "the status record is missing"})
 if not hashing_complete:
     notes.append(f"files were hashed for {HASH_SECONDS} s; the rest are listed without a hash")
 reaper = state_lines("reaper.txt")[-20:]
+compiler = state_lines("compiler-check.txt")[:4]
 record = dict(status, kill_rounds=ROUNDS, processes_left=LEFT, manifest_started=STARTED, started=started,
               reaper_log=reaper, ended_by_reaper=any(" fired after " in line for line in reaper),
+              compiler_check=compiler,
               fixer_status=FIXER_STATUS, fixer_timed_out=FIXER_STATUS == 124,
               manifest=lines[0], listing_complete=complete, hashing_complete=hashing_complete,
               prescan_complete=bool(prescan.get("complete")), changed_entries=changed_entries,

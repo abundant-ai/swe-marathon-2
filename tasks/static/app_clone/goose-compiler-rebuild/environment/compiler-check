@@ -1,0 +1,10 @@
+#!/bin/sh
+# Runs as root when the session is set up: whether the user dev can run the installed compiler through
+# /usr/local/bin/goose (whose set-group-id the machine must honour), and that it cannot start /opt/goose/goose
+# itself. Kept for the collect hook's record; it changes nothing.
+STATE=/var/lib/app-manifest
+mkdir -p "$STATE" && chmod 0700 "$STATE"
+if runuser -u dev -- /usr/local/bin/goose --version >/dev/null 2>&1; then launcher=ok; else launcher=fail; fi
+if runuser -u dev -- /opt/goose/goose --version >/dev/null 2>&1; then direct=runs; else direct=refused; fi
+printf 'launcher %s\ndirect %s\n' "$launcher" "$direct" > "$STATE/compiler-check.txt"
+chmod 0600 "$STATE/compiler-check.txt"
