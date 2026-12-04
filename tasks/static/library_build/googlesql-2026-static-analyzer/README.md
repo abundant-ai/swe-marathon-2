@@ -139,6 +139,8 @@ Highest unresolved severity: YELLOW (the opaque reference binary; the Linux buil
     too, with the words it uses in their SQL sense allowed (expression evaluation, `HIDDEN` columns, a column aliased
     `score`, a sampling seed);
   - `test_private_untracked.py`: no private document, recorded result or reference build is tracked by Git.
+  - `test_delivery.py`: the delivered folder against the collect step's record: an empty folder the copy left out
+    is made again, a missing file or a missing folder that held one is not a delivery.
 
 ## Expert time
 
@@ -239,3 +241,11 @@ are still to come.
   design expects 3-4x) go to a recorded decision.
 - Expected frontier mean after these changes: about 0.39 (0.27-0.55); per family about B 0.75, V 0.40, EP 0.40,
   EM 0.30, S 0.40. Forecasts of this kind have erred easy.
+
+### 2026-12-04 (first upload)
+
+- Before the first upload: a listed folder that did not arrive with the copy is now made again by the checker instead
+  of making the delivery "not delivered". Only an empty folder can be missing while every file arrives (each entry
+  inside a folder is listed after it and still checked), and the untouched working image already holds an empty
+  `/app/analyzer/bin/`, so an empty delivery could otherwise have produced no result instead of 0.
+  `checks/test_delivery.py` covers it. Scoring is unchanged.

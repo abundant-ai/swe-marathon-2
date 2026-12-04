@@ -8,7 +8,8 @@
    out-of-memory killer to spare it and to take the runs first.
 1. The delivered folder is compared with the record made where it was produced
    (/var/lib/analyzer-pack/out/manifest.json): every listed file must have arrived with its size and
-   digest. A folder that does not match its record, or whose record says the collect step itself
+   digest; a listed folder that did not arrive (a copy may leave out an empty one) is made again.
+   A folder that does not match its record, or whose record says the collect step itself
    failed, was not delivered whole, so no result is written. A folder the record refuses (over
    500 MB or 100,000 entries, or not a folder) scores 0. Every entry is made root's; a file's mode
    becomes its recorded mode without set-ID bits and without write access for others, readable by
@@ -310,6 +311,18 @@ def check_tree():
         listed.add(rel)
         path = os.path.join(ANALYZER, rel)
         try:
+            st = os.lstat(path)
+        except FileNotFoundError:
+            if e["type"] != "dir":
+                raise NotDelivered(f"{rel} did not arrive")
+            # A copy may leave out an empty folder (the image's empty bin/, say), so a missing
+            # folder is made again as recorded. Its parent was checked already (the record lists
+            # a folder before what it holds), and every entry inside it is listed after it and
+            # still checked, so a folder that held anything still fails on that entry.
+            parent = os.path.dirname(path)
+            if not os.path.isdir(parent) or os.path.islink(parent):
+                raise NotDelivered(f"{rel} did not arrive")
+            os.mkdir(path, 0o755)
             st = os.lstat(path)
         except OSError:
             raise NotDelivered(f"{rel} did not arrive")
