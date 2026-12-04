@@ -87,7 +87,6 @@ from roccheck import report, score
 REBUILD = "/app/rebuild"
 PROGRAM = os.path.join(REBUILD, "roc-check")
 MANIFEST = "/var/lib/rebuild-pack/out/manifest.json"
-USAGE = "/var/lib/rebuild-pack/out/usage.jsonl"
 HERE = os.path.dirname(os.path.abspath(__file__))
 GOLD = os.path.join(HERE, "private", "gold.json")
 REFERENCE_DIGESTS = os.path.join(HERE, "private", "reference.json")
@@ -1202,7 +1201,7 @@ def finish_project(run):
             "stopped": run["stopped"],
         }
     return {
-        "credit": (c, fp, m, produced is not None),
+        "credit": (c, fp, m, produced is not None, exact, extra),
         "raw": (exact, m, extra, produced is not None),
         "exit": run["exit"],
         "stopped": run["stopped"],
@@ -1329,25 +1328,6 @@ def recorded_timing():
         return None
 
 
-def usage_summary():
-    try:
-        with open(USAGE, encoding="utf-8") as h:
-            rows = []
-            for line in h:
-                if len(rows) >= 100000:
-                    break
-                if line.strip():
-                    rows.append(json.loads(line))
-    except (OSError, ValueError):
-        return None
-    return {
-        "runs": len(rows),
-        "units": sum(r.get("units", 0) for r in rows),
-        "runs_on_examples": sum(1 for r in rows if r.get("examples")),
-        "refused": sum(1 for r in rows if r.get("refused")),
-    }
-
-
 def settle():
     """End every runner user's processes; True when none is left alive."""
     ok = True
@@ -1420,6 +1400,9 @@ def build_metrics(metrics, gold, raw, results, stats):
             "false_reports": a["false"],
             "projects": a["projects"],
             "runs_not_finished": a["failed"],
+            "report_score": round(a["report_score"], 6),
+            "pairs_exact": a["pairs_exact"],
+            "pair_share": round(a["pair_share"], 6),
             "score": round(a["score"], 6),
         }
         for f, a in fam.items()
@@ -1449,7 +1432,6 @@ def build_metrics(metrics, gold, raw, results, stats):
             (metrics["note"] + "; " if metrics["note"] else "")
             + "the recorded expected reports differ from the planned ones; families are scored over the planned counts"
         )
-    metrics["licence_use"] = usage_summary()
     metrics["differences_shown"] = shown
     raw_counts = score.raw_score(
         projects, {pid: r["raw"] for pid, r in results.items()}, planned

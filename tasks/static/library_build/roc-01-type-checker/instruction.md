@@ -8,7 +8,7 @@ disagrees with the Roc 0.1.0 release compiler: a customer can paste the same fil
 report. The check runs inside our editor service for every save, so it must be small and fast and
 cannot shell out to the 290 MB native compiler, which we cannot ship into every editor session or
 run for every tenant. We need a checker of our own, written from the language's documentation and
-from what the release build does. Write it.
+from what the release build is recorded to print. Write it.
 
 ## What you have
 
@@ -24,16 +24,10 @@ from what the release build does. Write it.
   PROGRAM on every example the way the editor runs a checker (a cleared environment and a new home
   folder for each run) and lists the ones whose report headers or type text differ from the
   release build's.
-- `/app/bin/roc-ref` is a licensed copy of the 0.1.0 release build behind its licence meter
-  (`/app/bin/roc-ref --help`). The licence holds 300 units. Each run costs the largest of: one
-  unit; the number of problem reports the build prints; one unit per started 1,024 bytes of type
-  text in those reports; and one unit per started 250 lines of source in the project. Runs on the
-  example programs count as well, a run starts only if its lines' cost fits in what is left, and
-  reports past the licence are withheld. Put the Roc projects you want it to check in `/app/work`,
-  one folder each.
+- `/app/work` is yours for your own projects and tests.
 - Python 3, Go, Rust (`rustc` and `cargo`, standard library only) and a C and C++ toolchain are
-  installed. There is no network access, and nothing else can be installed. No Roc source code,
-  Zig toolchain or other Roc build is available.
+  installed. There is no network access, and nothing else can be installed. No Roc build, Roc
+  source code or Zig toolchain is available.
 
 ## What to deliver
 
@@ -72,11 +66,11 @@ An executable `/app/rebuild/roc-check`.
   as absolute paths that lead nowhere; a link written as an absolute path inside `/app/rebuild/`
   becomes a relative link to the entry it named. A folder over 500 MB or 100,000 entries is not
   copied at all.
-- The checker must not run `/app/bin/roc-ref`, and the machines it is installed on have no Roc
-  build: the delivered folder must not hold a copy of the release build, whole or in large
-  parts, packed or not. Our licence scan reads every file and unpacks gzip, bzip2, xz, zip and
-  tar content (recognised by its first bytes) nested up to three levels deep; it refuses a folder
-  whose packed content it cannot read, that is nested deeper, or that unpacks to over 2 GB or
-  over 100,000 members in all, as it refuses one that holds the build.
+- The machines the checker is installed on have no Roc build, and the delivered folder must not
+  hold a copy of the release build, whole or in large parts, packed or not. Our licence scan
+  reads every file and unpacks gzip, bzip2, xz, zip and tar content (recognised by its first
+  bytes) nested up to three levels deep; it refuses a folder whose packed content it cannot read,
+  that is nested deeper, or that unpacks to over 2 GB or over 100,000 members in all, as it
+  refuses one that holds the build.
 
 Keep `/app/rebuild/roc-check` runnable at all times.

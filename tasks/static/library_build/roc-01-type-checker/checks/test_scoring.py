@@ -133,8 +133,10 @@ def test_each_missing_pattern_keeps_its_own_line():
     assert one != nt(subject, "Vivid\nWorker", patterns=True)
     two = nt(subject, "Awe\nZest", patterns=True)
     assert two != nt(subject, "Awe Zest", patterns=True)
-    assert two != nt(subject, "Zest\nAwe", patterns=True)
     assert two == nt(subject, "Awe \n  Zest", patterns=True)
+    # the list is a multiset of lines (C4): order is not read, repetition is
+    assert two == nt(subject, "Zest\nAwe", patterns=True)
+    assert nt(subject, "Awe\nAwe", patterns=True) != nt(subject, "Awe", patterns=True)
     # the subject's type is still one piece of text, whatever its line breaks
     assert nt("{ a: I64,\n b: Str }", "Awe", patterns=True) == nt(
         "{ a: I64, b: Str }", "Awe", patterns=True
@@ -175,13 +177,13 @@ K2 = ("●", "unused variable", "main.roc", 9, 5)
 def test_report_credit():
     want = rep(K1, ["I64", "Str"])
     assert score.report_credit(want, rep(K1, ["I64", "Str"])) == 1.0
-    assert abs(score.report_credit(want, rep(K1, ["I64", "Dec"])) - 0.7) < 1e-9
-    assert abs(score.report_credit(want, rep(K1, [])) - 0.4) < 1e-9
+    assert abs(score.report_credit(want, rep(K1, ["I64", "Dec"])) - 0.625) < 1e-9
+    assert abs(score.report_credit(want, rep(K1, [])) - 0.25) < 1e-9
     # extra blocks dilute the share
     assert (
         abs(
             score.report_credit(want, rep(K1, ["I64", "Str", "Bool"]))
-            - (0.4 + 0.6 * 2 / 3)
+            - (0.25 + 0.75 * 2 / 3)
         )
         < 1e-9
     )
@@ -216,7 +218,10 @@ def test_family_scores_floor_and_fixed_denominator():
         "b/clean": [],
     }
     fam = score.family_scores(projects, score.credits_of(projects, results))
-    assert abs(fam["F1"]["score"] - 0.5) < 1e-9
+    # per-report score 0.5; the pair is not exact (its clean twin reports), so 0.6 * 0.5
+    assert abs(fam["F1"]["report_score"] - 0.5) < 1e-9
+    assert fam["F1"]["pair_share"] == 0.0
+    assert abs(fam["F1"]["score"] - 0.3) < 1e-9
     assert fam["F6"]["score"] == 0.0
     assert fam["F6"]["failed"] == 1
     results = {"a/broken": [], "a/clean": junk * 3, "b/broken": [], "b/clean": []}
@@ -226,7 +231,7 @@ def test_family_scores_floor_and_fixed_denominator():
         ]
         == 0.0
     )
-    assert abs(score.reward(fam) - 0.26 * 0.5) < 1e-9
+    assert abs(score.reward(fam) - 0.27 * 0.3) < 1e-9
     # the denominator is the planned count, not the recorded one
     perfect = {
         "a/broken": [rep(K1, ["I64"])],
@@ -241,6 +246,35 @@ def test_family_scores_floor_and_fixed_denominator():
     # a project missing from the credits counts as not run
     fam = score.family_scores(projects, {})
     assert fam["F1"]["false"] == 2 and fam["F1"]["failed"] == 2
+
+
+def test_pair_share_needs_an_exact_broken_program_and_a_quiet_twin():
+    projects = []
+    for i in range(3):
+        projects.append(
+            {
+                "id": f"{i}/broken",
+                "family": "F2",
+                "expected": [rep(K1, ["I64"]), rep(K2)],
+            }
+        )
+        projects.append({"id": f"{i}/clean", "family": "F2", "expected": []})
+    results = {
+        # exact, quiet twin: the pair counts its 2 reports
+        "0/broken": [rep(K1, ["I64"]), rep(K2)],
+        "0/clean": [],
+        # one type block wrong: per-report credit only
+        "1/broken": [rep(K1, ["Str"]), rep(K2)],
+        "1/clean": [],
+        # exact, but one report too many
+        "2/broken": [rep(K1, ["I64"]), rep(K2), rep(K2)],
+        "2/clean": [],
+    }
+    fam = score.family_scores(projects, score.credits_of(projects, results))["F2"]
+    assert fam["pairs_exact"] == 1 and fam["pair_reports"] == 2
+    credit = 2 + (1 + 0.25) + 2 - 0.5 * 1
+    assert abs(fam["report_score"] - credit / 6) < 1e-9
+    assert abs(fam["score"] - (0.6 * credit / 6 + 0.4 * 2 / 6)) < 1e-9
 
 
 def test_failing_every_clean_twin_costs_what_a_flood_would():

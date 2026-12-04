@@ -30,7 +30,8 @@ one space, so two names apart are never read as one. A type variable is a lower-
 followed by a name; a bare `_` (a catch-all in a missing pattern) is not a variable and is kept as
 it is, and neither is a word of the type syntax itself (`where`). For the titles in PATTERNS, the
 second block is the list of missing patterns, one per line: each line is put in normal form on
-its own, so the list keeps where one pattern ends and the next begins.
+its own, so the list keeps where one pattern ends and the next begins, and the lines are sorted,
+so the list is compared as a multiset (their order is not read).
 """
 
 import re
@@ -155,7 +156,8 @@ def normal_types(block_list, patterns=False):
     out = []
     for i, lines in enumerate(block_list):
         if patterns and i == PATTERN_BLOCK:
-            out.append("\n".join(_normal(line, names) for line in lines))
+            # one missing pattern per line, compared as a multiset (C4): sorted
+            out.append("\n".join(sorted(_normal(line, names) for line in lines)))
         else:
             out.append(_normal(" ".join(lines), names))
     return out

@@ -30,7 +30,7 @@ RUN useradd --system --create-home --shell /usr/sbin/nologin recorder \
     && mkdir /record/out && chown recorder /record/out
 USER recorder
 RUN python3 -I -B /record/record.py /record/roc /record/private/cases.jsonl /record/out "${RECORD_JOBS}"
-RUN echo "b12ed5ce4756786ffa718c2e1065008f7929c8aec316648e3cdaac4a1fae7cca  /record/out/gold.json" | sha256sum -c -
+RUN echo "8857daa558185bc137ed733144d5d3b95ed74ffe4cb24cda4957b554ad1f7f1f  /record/out/gold.json" | sha256sum -c -
 USER root
 
 # The checking machine. Root runs programs by name from its PATH while the check works and after

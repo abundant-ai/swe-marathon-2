@@ -114,11 +114,11 @@ def normal_text(text, names):
 
 def normal(block_list, patterns=False):
     """The blocks in normal form; with patterns, the second block is the missing patterns, one per
-    line, each line on its own."""
+    line, each line on its own, compared as a multiset (the lines are sorted)."""
     names, out = {}, []
     for i, lines in enumerate(block_list):
         if patterns and i == 1:
-            out.append("\n".join(normal_text(line, names) for line in lines))
+            out.append("\n".join(sorted(normal_text(line, names) for line in lines)))
         else:
             out.append(normal_text(" ".join(lines), names))
     return out

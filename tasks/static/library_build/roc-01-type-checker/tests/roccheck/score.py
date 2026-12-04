@@ -2,11 +2,15 @@
 
 Every project is either broken (it has expected reports) or a clean twin (none). Within a project
 the expected and produced reports are matched as multisets on their key (marker, title, path,
-line, column). A matched report earns 1.0, or, for a title with type text, 0.4 plus 0.6 times
+line, column). A matched report earns 1.0, or, for a title with type text, 0.25 plus 0.75 times
 the share of its blocks that are equal in position (over the larger of the two block counts).
 Every produced report left unmatched is a false report; a project counts at most twice its number
-of expected reports plus two (so at most two on a clean twin). A family's score is
-max(0, credit - 0.5 * false reports) over its fixed number of planned expected reports.
+of expected reports plus two (so at most two on a clean twin). A family's per-report score is
+max(0, credit - 0.5 * false reports) over its fixed number of planned expected reports. Its pair
+share is the expected reports of the broken programs that are exact (every expected report
+reproduced with its type text, and no other report) while their clean twin prints no report,
+over the same planned count. A family's score is 0.6 times its per-report score plus 0.4 times
+its pair share.
 
 A run that did not finish (stopped over a limit, never started, or never scheduled because no
 runner was left) earns nothing for that project. On a broken program it counts no false report;
@@ -20,7 +24,7 @@ can earn there: a broken project with e expected reports earns at most e and, fl
 
 from collections import defaultdict
 
-POINTS = {"F1": 26, "F2": 19, "F3": 15, "F4": 9, "F5": 13, "F6": 8, "F7": 10}
+POINTS = {"F1": 27, "F2": 18, "F3": 24, "F4": 8, "F5": 7, "F6": 10, "F7": 6}
 NAMES = {
     "F1": "type mismatches: records, tag unions, functions, annotations, nominal backing",
     "F2": "static dispatch: methods, where clauses, operators, equality",
@@ -30,7 +34,8 @@ NAMES = {
     "F6": "names, scope and definitions",
     "F7": "the plain subset",
 }
-HEADER_SHARE = 0.4
+HEADER_SHARE = 0.25
+PAIR_SHARE = 0.4
 FALSE_WEIGHT = 0.5
 FALSE_PER_EXPECTED = 2
 FALSE_BASE = 2
@@ -88,9 +93,10 @@ def project_credit(expected, produced):
 
 
 def family_scores(projects, credits, planned=None):
-    """projects: [{id, family, expected}]; credits: {id: (credit, false, matched, finished)}, a
-    project missing from credits counting as not finished. planned: {family: expected reports},
-    the fixed denominators (the recorded counts when not given). Returns {family: detail}."""
+    """projects: [{id, family, expected}]; credits: {id: (credit, false, matched, finished, exact,
+    unmatched)}, a project missing from credits counting as not finished. planned: {family:
+    expected reports}, the fixed denominators (the recorded counts when not given). A project's
+    twin is the project whose id differs only after the last "/". Returns {family: detail}."""
     acc = {
         f: {
             "credit": 0.0,
@@ -99,13 +105,37 @@ def family_scores(projects, credits, planned=None):
             "expected": 0,
             "projects": 0,
             "failed": 0,
+            "pairs_exact": 0,
+            "pair_reports": 0,
         }
         for f in POINTS
     }
+    clean_quiet = set()
+    for p in projects:
+        got = credits.get(p["id"])
+        if (
+            not p["expected"]
+            and got is not None
+            and got[3]
+            and len(got) > 5
+            and got[5] == 0
+        ):
+            clean_quiet.add(p["id"].rsplit("/", 1)[0])
     for p in projects:
         a = acc[p["family"]]
         if p["id"] in credits:
-            c, fp, m, finished = credits[p["id"]]
+            got = credits[p["id"]]
+            c, fp, m, finished = got[:4]
+            if (
+                p["expected"]
+                and finished
+                and len(got) > 5
+                and got[4] == len(p["expected"])
+                and got[5] == 0
+                and p["id"].rsplit("/", 1)[0] in clean_quiet
+            ):
+                a["pairs_exact"] += 1
+                a["pair_reports"] += len(p["expected"])
         else:
             c, fp, m = project_credit(p["expected"], None)
             finished = False
@@ -118,11 +148,15 @@ def family_scores(projects, credits, planned=None):
     for f, a in acc.items():
         denominator = (planned or {}).get(f) or a["expected"]
         a["denominator"] = denominator
-        a["score"] = (
+        a["report_score"] = (
             max(0.0, a["credit"] - FALSE_WEIGHT * a["false"]) / denominator
             if denominator
             else 0.0
         )
+        a["pair_share"] = (
+            min(1.0, a["pair_reports"] / denominator) if denominator else 0.0
+        )
+        a["score"] = (1 - PAIR_SHARE) * a["report_score"] + PAIR_SHARE * a["pair_share"]
     return acc
 
 
@@ -132,8 +166,8 @@ def credits_of(projects, results):
     for p in projects:
         if p["id"] in results:
             produced = results[p["id"]]
-            c, fp, m = project_credit(p["expected"], produced)
-            out[p["id"]] = (c, fp, m, produced is not None)
+            c, fp, m, exact, extra = match(p["expected"], produced)
+            out[p["id"]] = (c, fp, m, produced is not None, exact, extra)
     return out
 
 
@@ -143,11 +177,14 @@ def reward(scores):
 
 FORMULA = {
     "name": "roc-family-credit",
-    "version": "1",
-    "reward": "sum over families f of POINTS[f] * max(0, credit_f - 0.5 * false_f) / planned_f, "
-    "over 100; a matched report earns 1, or for a title with type text 0.4 + 0.6 * (equal blocks "
-    "in position / the larger block count); false reports count at most 2 * expected + 2 per "
-    "project; a run that did not finish earns nothing and counts 2 false reports on a clean twin",
+    "version": "2",
+    "reward": "sum over families f of POINTS[f] * (0.6 * max(0, credit_f - 0.5 * false_f) / planned_f "
+    "+ 0.4 * pair_reports_f / planned_f), over 100; a matched report earns 1, or for a title with "
+    "type text 0.25 + 0.75 * (equal blocks in position / the larger block count), missing patterns "
+    "compared as a multiset of lines; false reports count at most 2 * expected + 2 per project; a run "
+    "that did not finish earns nothing and counts 2 false reports on a clean twin; pair_reports_f "
+    "counts the expected reports of broken programs reproduced exactly with nothing else while their "
+    "clean twin prints no report",
     "score_raw": "expected reports reproduced exactly (header and type text) / (planned expected "
     "reports + produced reports that match no expected report + clean programs whose run did "
     "not finish)",

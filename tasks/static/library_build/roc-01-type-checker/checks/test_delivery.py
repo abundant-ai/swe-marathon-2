@@ -635,7 +635,7 @@ def run_main(s, gold, produced):
                     reps,
                 )
                 results[p["id"]] = {
-                    "credit": (c, fp, m, True),
+                    "credit": (c, fp, m, True, exact, extra),
                     "raw": (exact, m, extra, True),
                     "exit": 0,
                     "stopped": None,
@@ -699,9 +699,14 @@ def test_score_raw_is_written_beside_every_published_reward_and_matches_it():
             for f, a in fams.items():
                 assert a["exact_reports"] == 1 and a["header_matched_reports"] == 2, f
                 assert a["clean_programs_quiet"] == (0 if f == "F1" else 1), f
-            assert (
-                raw["score_raw"] == round(7 / 22, 6) and 0.0 < raw["score_raw"] < reward
-            )
+            assert raw["score_raw"] == round(7 / 22, 6) and 0.0 < reward < 1.0
+            # no pair is exact, so the reward is 0.6 times the per-report scores:
+            # F1 (0.625 + 1 - 0.5 * 2) / 2, the others (0.625 + 1 - 0.5) / 2
+            want = (
+                score.POINTS["F1"] * 0.6 * 0.3125
+                + sum(score.POINTS[f] for f in score.POINTS if f != "F1") * 0.6 * 0.5625
+            ) / 100
+            assert abs(reward - round(want, 6)) < 1e-6
 
 
 if __name__ == "__main__":

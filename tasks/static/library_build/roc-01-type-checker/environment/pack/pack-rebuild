@@ -18,8 +18,7 @@
    folder, or a process of `dev` that cannot be ended) also moves it aside and is recorded as
    `error`: the folder was not delivered, which is no result, not a refusal.
 5. Write the record of the folder as it is to be copied (OUT/manifest.json): each entry's path
-   and type, a file's size, digest, mode and modification time, and a link's target. The licence
-   meter's usage log is copied beside it, at most its first 2 MB.
+   and type, a file's size, digest, mode and modification time, and a link's target.
 """
 
 import glob
@@ -38,8 +37,6 @@ OUT = os.path.join(STATE, "out")
 USER = "dev"
 LIMIT_ENTRIES = 100_000
 LIMIT_BYTES = 500 * 1000 * 1000
-USAGE = "/var/lib/rocref/usage.jsonl"
-USAGE_BYTES = 2 << 20
 ROOT_PATH = (
     "/usr/local/cargo/bin",
     "/usr/local/sbin",
@@ -275,18 +272,6 @@ def write_json(path, value):
     os.rename(tmp, path)
 
 
-def copy_usage():
-    try:
-        fd = os.open(USAGE, os.O_RDONLY | os.O_NOFOLLOW)
-        with os.fdopen(fd, "rb") as src, open(os.path.join(OUT, "usage.jsonl"), "wb") as dst:
-            data = src.read(USAGE_BYTES)
-            if len(data) == USAGE_BYTES:
-                data = data[: data.rfind(b"\n") + 1]
-            dst.write(data)
-    except OSError:
-        pass
-
-
 def main():
     os.makedirs(OUT, mode=0o700, exist_ok=True)
     close_root_path()
@@ -309,7 +294,6 @@ def main():
         os.path.join(OUT, "manifest.json"),
         {"entries": entries, "refused": refused, "error": error},
     )
-    copy_usage()
 
 
 if __name__ == "__main__":

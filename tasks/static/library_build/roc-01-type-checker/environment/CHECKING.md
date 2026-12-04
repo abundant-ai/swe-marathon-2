@@ -96,6 +96,7 @@ Where a report starts, by situation:
   the receiver (the expression before the `.`).
 - A top-level value defined as another value whose type was already fixed differently by an
   earlier use (only functions are generalised): at the first character of the value's body.
+- An `if` condition whose type is not `Bool`: at the first character of the condition.
 
 **missing method**
 - A method call on a value whose type has no such method (including a method called on a type
@@ -104,7 +105,10 @@ Where a report starts, by situation:
   list: at the first character of the left operand.
 - A call passing a value whose type lacks a method a `where` clause of the called function
   requires, whether the clause is written in its annotation or inferred from its body: at the
-  first character of the called function's name.
+  first character of the called function's name; when the function is called as a method
+  (`items.sort()`), at the first character of the receiver (the expression before the `.`).
+- A `for` loop over a value whose type has no `iter` method (a record, say): at the first
+  character of that value.
 
 **type does not support equality** - `==` or `!=` on a type without equality (such as a record
 that holds a function): at the first character of the left operand.
@@ -139,7 +143,8 @@ of the defined name.
 
 **unused variable** - a name that is bound and never used: a function parameter, a local constant,
 or a name bound by a pattern (in a `match` branch, a destructuring `=` or a `for` loop): at its
-name. A name that starts with `_` is never reported as unused; using such a name gives a report of
+name; for a name given to a whole pattern with `as` (`Ok(n) as whole`), at the first character of
+that pattern. A name that starts with `_` is never reported as unused; using such a name gives a report of
 another title (`underscore variable used`), which no file the editor checks produces.
 
 **duplicate definition** - a name defined again where an earlier definition of it is in scope: a
@@ -148,6 +153,13 @@ level, as a parameter or earlier in the block: at the second definition's name.
 
 **does not exist** - a qualified name (`Module.name`) whose module or type has no such item: at
 the first character of the qualified name.
+
+**Parentheses.** Where a rule above says a report starts at the first character of an expression
+(an argument, a function body, an interpolated expression, a receiver) and that expression is
+written in parentheses, the report starts at the first character inside them (inside all of them,
+if there are several), not at a parenthesis. The one exception is the left operand of an operator
+(`+`, `-`, `*`, `/`, `==`, `!=`): it starts at its own first character, an opening parenthesis
+included.
 
 ## C3. Type text
 
@@ -159,7 +171,8 @@ them; it is the run of lines indented by four or more spaces that follows, and i
 first blank line or at a line indented by fewer than four spaces. A block whose first line starts
 with `- ` is a list of suggestions, not type text. Some reports of these titles print no type
 text at all (a field name that is not in the record prints only suggestions, and two literals of
-different kinds that nothing else gives a type print none); their type text is empty. For
+different kinds that nothing else gives a type print none); their type text is empty. A `type
+mismatch` at an `if` condition prints one block: the condition's type. For
 example, in
 
     It has the type:
@@ -227,19 +240,42 @@ and `Circle(r) = shape`, where `shape` is a `[Circle(Dec), Square(Dec)]`, prints
             Square(_)
 
 so the type text is `Priority` then `Urgent`, and `[Circle(Dec), Square(Dec)]` then `Square(_)`.
-Each missing pattern is on a line of its own, and the list is compared line by line, in order: two
-patterns on one line, or one pattern split over two lines, is a different list.
+Each missing pattern is on a line of its own. The editor compares the list as a multiset of lines:
+which patterns are listed matters, and how many times, but not their order. Two patterns on one
+line, or one pattern split over two lines, is a different list. (The release build splits a missing
+pattern that does not fit its line; no file the editor checks has one.)
+
+Which patterns are listed follows from one rule. The branches' patterns are read as rows of
+columns, the value being matched as one column, and the missing patterns are found column by
+column from the left:
+
+- A branch with an `if` guard counts for nothing.
+- If every row has a catch-all (`_` or a name) in the first column, that column prints as `_` in
+  every missing pattern found from the other columns.
+- Otherwise each constructor of the first column's type is taken in turn: each tag of a tag union,
+  `True` and `False` of a `Bool`, `Ok` and `Err` of a `Try`, and the one constructor of a record or
+  a tuple. The rows that can match it are kept: those that name it, and those with a catch-all
+  there, whose catch-all stands for each of its payloads. Their payload columns take the place of
+  the first column, and the search goes on. Each missing pattern found there is printed as that
+  constructor with those payloads.
+- When no row is left, every remaining column prints as `_`.
+- Numbers and strings have no constructors: a column of them prints as `_`.
+- A record's columns are its fields, taken in the order the match's patterns first name them, and
+  a missing record prints its fields in that order (`{ size: Large, color: _ }`), not in
+  alphabetical order. A record pattern with `..` names only the fields it lists.
+- In a missing pattern, a `Bool` prints as `True` or `False`, without `Bool.`.
 A missing pattern prints as a tag with its payloads as `_` (`Circle(_)`, `Err(_)`), `[]` or `[_]`
 for list lengths, `False` for a Boolean, and `_` where only a catch-all would do (numbers,
 strings).
 
-- A missing pattern inside a covered one prints nested, as deep as the uncovered part:
+- So a missing pattern inside a covered one prints nested, as deep as the uncovered part:
   `Ring(Err(_))` when `Ring(Ok(_))` is covered, `Err(Lost)` when `Err(Gone(_))` is covered.
 - A list whose longer lengths are not covered prints as the shortest uncovered length followed by
   `..`: `[_, _, ..]` when `[]` and `[x]` are covered, `[_, ..]` inside a payload when only `[]` is.
-- Several missing patterns are listed with tags in alphabetical order, as in types (`Awe`,
-  `Bliss(_, _)`, `Zest`), and list lengths from the shortest (`[]`, then `[_, _, ..]`).
 - A tuple prints its missing parts in order with `_` for the rest: `(False, _)`.
+- The value being matched prints by the rules of C3. The files the editor checks never match on a
+  tuple, a list or a tag payload whose type is written with an alias name (the release build may
+  then print the alias's definition instead of its name).
 
 ## C5. One problem, one report
 
@@ -254,10 +290,13 @@ error produces no second report). Correct files produce no report at all.
   other modules.
 - Files are from 10 to 2,000 lines long; a long file is mostly correct definitions, with its
   problems spread among them.
-- In scope: records, tag unions (closed), tuples, lists, nominal types with methods
-  (`Name := ... .{ ... }`), type aliases, static dispatch and `where` clauses, operators and
-  equality, `if`, `match` with guards and list, number and nested patterns, destructuring,
-  `Try`, effectful functions and `for` loops, number types and literals.
+- In scope: records (with optional `?:` fields read with `.?`, and nominal records with defaulted
+  `??` fields), tag unions (closed), tuples, lists, nominal types with methods
+  (`Name := ... .{ ... }`, built and taken apart with `Name.{ ... }` and `Name.Tag`), recursive
+  and mutually recursive definitions, type aliases, static dispatch and `where` clauses, operators
+  and equality (`??`, `?` with a handler and `|>` included), `if`, `match` with guards, branch
+  alternatives (`A | B`), `as` and list, number and nested patterns, destructuring, `Try`,
+  effectful functions and `for` loops (over lists and ranges), number types and literals.
 - A top-level value (a definition that is not a function, such as `limits = [36, 57]`) may carry
   an annotation or not. A value without one has the type inferred from its definition and its
   uses, and it is not generalised (only functions are), so all its uses share that one type. A
@@ -267,29 +306,13 @@ error produces no second report). Correct files produce no report at all.
   `var`, `return`, effectful iteration with `for!` (and `stream` and `next!`), and anything whose
   report would come from code run at compile time.
 
-## C7. The licensed build
+## C7. What you can check against
 
-`/app/bin/roc-ref check [--no-color] PATH` runs the 0.1.0 release build on a private copy of
-PATH's folder, from that folder, so a report's path is the file's own name. PATH is a `.roc` file
-under `/app` outside `/app/bin` and `/app/rebuild`, and its name does not start with `-`; put your
-own projects in `/app/work`, one folder per project, since the whole folder is copied. A project
-whose source contains the word `import`, or a line starting with a header keyword, is refused.
-`/app/bin/roc-ref --help` describes what it accepts.
-
-The licence holds 300 units. A run costs the largest of:
-
-- one unit;
-- the number of reports the build prints;
-- the type text of those reports (C3), counted in bytes without the indentation: one unit per
-  started 1,024 bytes;
-- the lines of source in the project: one unit per started 250 lines.
-
-So a run of a correct 600-line file costs 3 units, and one report whose type text is a record of
-two hundred fields costs several. Runs take turns: one run holds the licence from its start until
-its output is passed on. A run starts only if what its lines cost fits in what the licence has
-left; if what it prints would cost more than is left, its reports are passed on in printed order
-only as far as the licence reaches, and the rest of its output is withheld. Once nothing is left,
-runs are refused. `version` and `--help` are not counted.
+No Roc build is available to you or to the checker. What the release build prints is shown by the
+example programs in `/app/examples` and their recorded output (`outputs.json`), which
+`run_examples.py` compares with a checker's as the editor would. Everything the editor reads is
+stated in C1-C6; where this contract and the language reference leave a choice open, the files the
+editor checks do not depend on it.
 
 ## C8. What matters most to our customers
 
@@ -302,4 +325,6 @@ plain types (`Str`, `I64`, `Bool`, lists of them, closed records and tags withou
 On every file the editor needs each problem's report with the release build's header and, for
 the titles with type text, its type text printed as the release build prints it; no report the
 release build would not print; and a run that finishes within its limits (C1 and the brief). What
-a finished run printed is read whatever its exit status.
+a finished run printed is read whatever its exit status. A file whose reports are all exactly
+right, header and type text, with nothing else, while its corrected version reports nothing, is
+what customers value most; each right report counts on its own too.
