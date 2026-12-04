@@ -1,0 +1,5 @@
+{
+  "base_checkpoint_sha256": "36f82b4fd230eadc0d8b718722ca1c97d0ca75b4b3b4c7bf19fdda21c186799c",
+  "reward_floor": 0.46,
+  "reward_target": 0.585
+}
