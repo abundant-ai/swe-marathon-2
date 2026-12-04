@@ -12,29 +12,16 @@ runs so `/app/model/` is in place before they run out.
 
 ## What you have
 
-- Kev's code at `/opt/kev`, installed in the Python environment on your `PATH`: `python -m kev.train` (with
-  `--init_from` to start from a released checkpoint) and `python -m kev.benchmark` to score one. The README describes
-  the recipe. The `skills/kev-finetune/` guide is written for Modal; here you train directly on the local GPU.
-- Kev-0.8B at `/opt/models/kev-0.8b`. Its base model, `Qwen/Qwen3.5-0.8B-Base` at revision
-  `dc7cdfe2ee4154fa7e30f5b51ca41bfa40174e68`, is in the local Hugging Face cache. Everything runs offline.
-- 20 labelled examples from the target domains in `/opt/task/public-20.jsonl`, in Kev's request format.
-- Kev's own means of making training data:
-  - Kev's generators: `kev.composition` and `kev.contrastive` produce labelled rule-application records, and
-    `skills/kev-finetune/` describes Kev's data workflow. Its `/opt/kev/skills/kev-finetune/scripts/generate_data.py`
-    talks to an OpenAI-compatible chat endpoint; none is running, so serve one on localhost or call the model directly.
-  - Kev's base model, `Qwen/Qwen3.5-0.8B-Base`, which you may run locally with `transformers` to write text. It is a
-    base model, not a chat model, so prompt it with examples to continue.
-  - Generator code you write yourself from `/opt/task/domain.md` and the examples.
-
-  The session has no network access.
-- You may split the work across subagents or parallel workers if your harness has them. They work under the same
-  rules and share the same GPU.
-- `/scratch` for checkpoints, datasets, logs and other working files.
+- Kev's code at `/opt/kev`, installed in the Python environment on your `PATH`, and the released Kev-0.8B at
+  `/opt/models/kev-0.8b`.
+- `/opt/task/domain.md` and 20 labelled examples from the target domains in `/opt/task/public-20.jsonl`.
+- `/scratch` for working files. The session has no network access.
+- You may split the work across subagents or parallel workers if your harness has them; they share the same GPU.
 
 ## Deliverables
 
 - `/app/model/`: the trained model as a Kev LoRA checkpoint, the files `kev.train` writes (`adapter_config.json`,
-  `adapter_model.safetensors`, `head.pt`), on `Qwen/Qwen3.5-0.8B-Base` at the revision above. It must load with
+  `adapter_model.safetensors`, `head.pt`), on the same base model and revision as the released Kev-0.8B. It must load with
   `python -m kev.benchmark --run /app/model ...`. `/app/model` must be a real directory and the three files regular
   files, not symbolic links; `adapter_config.json` may be up to 1 MiB, `adapter_model.safetensors` up to 4 GiB and
   `head.pt` up to 256 MiB. Full-weight checkpoints are not accepted.

@@ -125,4 +125,6 @@ no reward. transfer-v4 development is no longer run (v17).
   that exits with an error one fresh attempt before calling the checkpoint unusable, so a one-off disk or CUDA fault
   does not cost a usable model its score.
 - v23 (from the v22 trials; v22 accepted, oracle 0.190 / 0.153, nop 0). The instruction states the twelve-hour
-  budget again: the codex agents stopped after 23 and 40 minutes with no budget in view.
+  budget again: the codex agents stopped after 23 and 40 minutes with no budget in view. "What you have" now lists only the paths
+  (Kev's code, Kev-0.8B, `domain.md`, `public-20.jsonl`, `/scratch`), the offline session and subagents; the agent finds
+  Kev's commands, generators and base model itself. The deliverable names the base as the released Kev-0.8B's.
