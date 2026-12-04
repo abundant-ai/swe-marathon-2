@@ -20,6 +20,7 @@ import argparse
 import json
 import re
 import shutil
+from collections.abc import Sequence
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -206,23 +207,29 @@ def assemble(target: Path, debug_minutes: int | None) -> None:
     (target / "task.toml").write_text(config)
 
 
-def keep_measured_streams(target: Path) -> list[str]:
+def keep_measured_streams(target: Path, names: Sequence[str] = ()) -> list[str]:
     """Reduce a bundle's private panel to the streams that have references.
 
-    For debugging runs made before every stream is measured. Datasets that
-    no remaining stream uses are removed from the bundle.
+    For runs made before every stream is measured, or on a chosen part of
+    the panel. Datasets that no remaining stream uses are removed from the
+    bundle.
 
     Args:
         target: An assembled bundle.
+        names: Streams to keep; empty keeps every stream with references.
 
     Returns:
         Names of the streams kept.
 
     Raises:
-        ValueError: No stream has references.
+        ValueError: No stream is left, or a named stream has no references.
     """
     path = target / "tests" / "private" / "panel.json"
     kept = [e for e in json.loads(path.read_text())["streams"] if e.get("reference")]
+    if names:
+        kept = [e for e in kept if e["config"]["name"] in names]
+        if len(kept) != len(set(names)):
+            raise ValueError("A named private stream has no references")
     if not kept:
         raise ValueError("No private stream has references yet")
     path.write_text(json.dumps({"streams": kept}, indent=2))
@@ -241,6 +248,12 @@ def main() -> int:
         "--measured-only",
         action="store_true",
         help="Keep only the private streams that already have references.",
+    )
+    parser.add_argument(
+        "--private-streams",
+        nargs="*",
+        default=[],
+        help="Keep only these private streams; they must have references.",
     )
     parser.add_argument(
         "--references",
@@ -295,8 +308,9 @@ def main() -> int:
     kind = "full" if args.debug_minutes is None else f"debug-{args.debug_minutes}m"
     target = ROOT / "experiment" / "bundle" / kind / NAME
     assemble(target, args.debug_minutes)
-    if args.measured_only:
-        print("Private streams kept:", ", ".join(keep_measured_streams(target)))
+    if args.measured_only or args.private_streams:
+        kept = keep_measured_streams(target, args.private_streams)
+        print("Private streams kept:", ", ".join(kept))
     print(target)
     return 0
 

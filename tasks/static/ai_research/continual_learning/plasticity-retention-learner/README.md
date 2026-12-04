@@ -1103,3 +1103,33 @@ Trials `-9` and `-10` (`claude-code`, `relace/deepseek-v4.1-flash`, version
 Author decisions: `cifar100-five-plus-one` proposed as the single hidden
 stream for the first full run; model named by the author for it:
 "deepseek-v4-flash". The full run is not launched.
+
+### 2026-12-04 (third entry)
+
+Oracle trial `-12` (version 4) was still being graded after 1 h 55 min. The
+bundle had been rebuilt after two more streams got anchors, so version 4
+held three hidden streams, not one: `fashion-permuted` (247,523 batches,
+7,986 saves), `cifar100-five-plus-one` (23,232 batches, 597 saves) and
+`tiny32-class-pairs` (40,472 batches, 8,096 saves). The long grading is
+expected from the two streams with about 8,000 saves each and is not known
+to be a hang. `-12` is left running to measure the three-stream grading
+time against the 6-hour limit.
+
+Added `--private-streams` to `scripts/package.py` to keep named hidden
+streams. Rebuilt the full bundle with `cifar100-five-plus-one` only
+(version 5) and submitted the full run at 02:19 UTC, per the author
+("please submit coding agent experiments as soon as all things are ready",
+"two coding agents 1. deepseek 2. gpt-6.2-sol"):
+
+| Trial | Agent | Model | Limit |
+| --- | --- | --- | --- |
+| `-14` | `oracle` | none | none |
+| `-15` | `claude-code` | `relace/deepseek-v4.1-flash` | 12 h |
+| `-16` | `codex` | `openai/gpt-6.2-sol` | 12 h |
+
+Risk taken: the agent trials were launched before any oracle trial returned
+a score on the built image. On version 3 the same stream ran through 23
+process generations and one recomputed stretch in about 20 minutes before
+the defect fixed in the previous entry, so `-14` should report within the
+first hour. If it fails, the agent trials are cancelled and resubmitted on
+a fixed version.
