@@ -170,22 +170,26 @@ seeds, not other rules.
 
 Provisional constants. Implemented in [tests/verifier/scoring.py](tests/verifier/scoring.py) with boundary tests in [checks/test_scoring.py](checks/test_scoring.py).
 
-For stream *s*, with learner value *x*, floor *f*, and reference *r*, define
-`n(x) = clip((x − f) / (r − f), 0, 1)`.
+For stream *s*:
 
-- `P_s` = `n` of the mean, over every task that has more than one class, of
-  the accuracy on that task's examples as they arrive, against the
-  reset-at-every-task reference. This is the average online task accuracy of
+- `p_s` = the mean, over every task that has more than one class, of the
+  accuracy on that task's examples as they arrive. This is the average
+  online task accuracy of
   [Kumar, Marklund and Van Roy](https://arxiv.org/abs/2308.11958), read from
   saved networks: the learner is saved about twenty times per task and each
   save predicts up to eight of the batches delivered before the next save.
-- `R_s` = `n` of mean accuracy over all earlier tasks, averaged over five
-  evenly spaced points in the stream, against the joint reference. Defined
-  only for compatible streams. Averaging over points follows
-  [Beyond Endpoint Scores](https://arxiv.org/pdf/2609.03900).
-- `S_s` = `sqrt(P_s · R_s)` for compatible streams and `P_s` for contradictory
-  streams. A stream that breaks its state or time allowance, or fails resume,
-  has `S_s = 0`.
+  Floor: plain Adam. Ceiling: Adam reset at every task.
+- `r_s` = mean accuracy over all earlier tasks, averaged over five evenly
+  spaced points in the stream. Defined only for compatible streams.
+  Averaging over points follows
+  [Beyond Endpoint Scores](https://arxiv.org/pdf/2609.03900). Floor: plain
+  Adam. Ceiling: joint training.
+- Raw score `raw_s` = `sqrt(p_s · r_s)` for compatible streams and `p_s` for
+  contradictory streams. No anchor enters it.
+- `S_s` = `clip((raw_s − floor_s) / (ceiling_s − floor_s), 0, 1)`, where
+  `floor_s` and `ceiling_s` are the same combination of the floors and of
+  the ceilings. A stream that breaks its state or time allowance, or fails
+  resume, has `S_s = 0`.
 - A stream also has `S_s = 0` when a recomputed stretch of up to 12 saves
   diverges by more than 0.3 (see the hackability table).
 - `A` = geometric mean over stream kinds of the arithmetic mean of `S_s`
@@ -196,12 +200,22 @@ network, the checkpoint format, and the state allowance) and the resume check
 pass, else 0. `D` is the development record: one third each for a report with
 content, experiment files, and a progress log with content.
 
-Why this shape: the geometric means make one configuration necessary, since a
-learner that fails one stream kind or one of the two objectives scores near
-zero. Plain Adam scores about 0 by construction. An evaluation error yields no
-reward.
+Why this shape: the reward is a clipped linear function of one raw score
+between two measured thresholds, the form the collaborators use on other
+tasks, with plain Adam as the lower threshold in place of a fixed share of
+the best trial. The geometric mean inside the raw score keeps both
+objectives necessary at the extreme: zero accuracy on either gives 0. It no
+longer requires each objective to beat its own floor: plasticity above its
+ceiling makes up for retention below its ceiling, which the author accepted
+on 2026-12-04. The geometric mean over kinds still makes one configuration
+necessary. Plain Adam scores 0 by construction. An evaluation error yields
+no reward.
 
-Open points: whether `clip` at 1 hides learners that beat a reference.
+Every evaluation writes `raw_score.json` with each stream's raw
+measurements, raw score, thresholds and anchors, so a reward with other
+thresholds can be computed without new trials.
+
+Open points: whether `clip` at 1 hides learners that beat both ceilings.
 
 ## Hackability assessment
 
@@ -1231,3 +1245,29 @@ Raw scores of the finished trials, recomputed from their `report.json`
 
 Not decided: whether the published reward changes to a threshold on the
 raw score, and which `best` it would use.
+
+### 2026-12-04 (seventh entry)
+
+Author decision, after the comparison in the previous entry: "ok, switch
+to floor → ceilings on the raw score".
+
+Changed `stream_score` in `tests/verifier/scoring.py`: a stream's score is
+now `clip((raw − floor) / (ceiling − floor), 0, 1)` on the raw score
+`sqrt(raw_plasticity × raw_retention)`, with the floor and the ceiling
+built the same way from the anchors. Streams without a retention term are
+scored as before. The per-objective normalised values stay in the report
+for diagnosis. `raw_score.json` also holds each stream's `raw_floor`,
+`raw_ceiling` and `score`. Updated the reward design section above and
+`checks/test_scoring.py`.
+
+Effect on the finished trials of `cifar100-five-plus-one` (recomputed from
+their reports; neither was graded with the new rule): reference solution
+0.691 to 0.814, `codex` `-20` 0.000 to 0.283.
+
+Trade-off accepted: a learner can now score well with retention far below
+its ceiling if its plasticity is far above. The reference solution's raw
+retention is 0.164 against a ceiling of 0.337.
+
+Staged the four anchor sets that arrived earlier today with
+`collect_references.py` and `prepare.py --skip-datasets`. All 35 local
+tests pass.

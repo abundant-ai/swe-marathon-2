@@ -30,11 +30,19 @@ def test_normalised_rejects_a_ceiling_at_or_below_the_floor() -> None:
         normalised(0.5, 0.8, 0.8)
 
 
-def test_compatible_stream_needs_both_objectives() -> None:
-    """Perfect plasticity with floor-level retention scores 0, and the reverse."""
-    assert stream_score([0.8], [0.1], BOTH, failed=False)["score"] == 0.0
-    assert stream_score([0.2], [0.9], BOTH, failed=False)["score"] == 0.0
-    assert stream_score([0.5], [0.5], BOTH, failed=False)["score"] == pytest.approx(0.5)
+def test_compatible_stream_is_scored_on_the_raw_geometric_mean() -> None:
+    """The score places sqrt(plasticity x retention) between floors and ceilings."""
+    floor, ceiling = math.sqrt(0.2 * 0.1), math.sqrt(0.8 * 0.9)
+    assert stream_score([0.2], [0.1], BOTH, failed=False)["score"] == 0.0
+    assert stream_score([0.8], [0.9], BOTH, failed=False)["score"] == pytest.approx(1.0)
+    assert stream_score([0.9], [0.99], BOTH, failed=False)["score"] == 1.0
+    assert stream_score([0.5], [0.5], BOTH, failed=False)["score"] == pytest.approx(
+        (0.5 - floor) / (ceiling - floor)
+    )
+    # Plasticity above its ceiling makes up for retention below its own.
+    assert stream_score([0.9], [0.8], BOTH, failed=False)["score"] == pytest.approx(1.0)
+    # Accuracy of zero on either measurement scores zero.
+    assert stream_score([0.9], [0.0], BOTH, failed=False)["score"] == 0.0
 
 
 def test_contradictory_stream_scores_plasticity_alone() -> None:

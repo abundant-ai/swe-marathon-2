@@ -64,13 +64,14 @@ def stream_score(
         failed: The learner broke the stream's contract.
 
     Returns:
-        "plasticity" (P), "retention" (R, or 1 when the stream has no
-        retention term), and "score": sqrt(P * R) for a stream with
-        compatible tasks, P otherwise, and 0 for a failed stream. The same
-        three before any anchor is applied are "raw_plasticity" (mean
-        accuracy on incoming examples), "raw_retention" (mean accuracy on
-        earlier tasks, or None) and "raw_score", so that a reward with
-        other anchors or thresholds can be computed from the report alone.
+        "raw_plasticity" (mean accuracy on incoming examples),
+        "raw_retention" (mean accuracy on earlier tasks, or None when the
+        stream has no retention term) and "raw_score": their geometric mean,
+        or raw_plasticity alone without a retention term, and 0 for a failed
+        stream. "score" places raw_score between the same combination of the
+        floors and of the ceilings, clipped to [0, 1]. "plasticity" and
+        "retention" place each measurement between its own anchors and are
+        reported for diagnosis only; retention is 1 without a retention term.
     """
     raw_plasticity = sum(current) / len(current)
     plasticity = normalised(
@@ -80,22 +81,26 @@ def stream_score(
     if reference.retention_ceiling is None or reference.retention_floor is None:
         raw_retention = None
         retention = 1.0
-        score = plasticity
         raw_score = raw_plasticity
+        floor = reference.plasticity_floor
+        ceiling = reference.plasticity_ceiling
     else:
         raw_retention = sum(earlier) / len(earlier)
         retention = normalised(
             raw_retention, reference.retention_floor, reference.retention_ceiling
         )
-        score = math.sqrt(plasticity * retention)
         raw_score = math.sqrt(raw_plasticity * raw_retention)
+        floor = math.sqrt(reference.plasticity_floor * reference.retention_floor)
+        ceiling = math.sqrt(reference.plasticity_ceiling * reference.retention_ceiling)
     return {
         "plasticity": plasticity,
         "retention": retention,
-        "score": 0.0 if failed else score,
+        "score": 0.0 if failed else normalised(raw_score, floor, ceiling),
         "raw_plasticity": raw_plasticity,
         "raw_retention": raw_retention,
         "raw_score": 0.0 if failed else raw_score,
+        "raw_floor": floor,
+        "raw_ceiling": ceiling,
     }
 
 
