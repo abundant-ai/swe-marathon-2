@@ -65,14 +65,15 @@ class Ctx:
     """How one service writes its code: style, client expression, call style.
 
     `mode` is how the entry being rendered reaches the platform: "direct" (module.fn), "table"
-    (PLATFORM["module.fn"], a table in app.py) or "gateway" (gateway.module_fn, thin wrappers in
-    gateway.py)."""
+    (PLATFORM["module.fn"], a table in app.py), "gateway" (gateway.module_fn, thin wrappers in
+    gateway.py) or "imported" (module_fn, the function imported by name from its module)."""
 
     svc: str
     pkg: str
     style: str
     registry: set = field(default_factory=set)
     gateway: set = field(default_factory=set)
+    imported: set = field(default_factory=set)
     in_method: bool = False
     mode: str = "direct"
 
@@ -87,6 +88,9 @@ class Ctx:
         if self.mode == "gateway":
             self.gateway.add((module, fn))
             return f"gateway.{module}_{fn}"
+        if self.mode == "imported":
+            self.imported.add((module, fn))
+            return f"{module}_{fn}"
         return f"{module}.{fn}"
 
     def key(self, entity: str, var: str) -> str:

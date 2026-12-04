@@ -86,7 +86,7 @@ def report(name: str, verdict: str, details: list[str]) -> None:
             print(f"  - {line}")
 
 
-def run_agent(name: str, work: Path, slot: int) -> str:
+def run_agent(name: str, work: Path, slot: int) -> tuple[str, float]:
     repo = work / "repo" / name
     shutil.copytree(STAGING / name, repo)
     out = work / f"{name}.patch"
@@ -111,8 +111,10 @@ def run_agent(name: str, work: Path, slot: int) -> str:
         )
     except subprocess.TimeoutExpired:
         print(f"{name}: the agent was still running after {QUOTA['wall_seconds']} s")
-    print(f"{name}: the agent took {time.time() - started:.0f} s")
-    return out.read_text(encoding="utf-8", errors="replace") if out.exists() else ""
+    took = time.time() - started
+    print(f"{name}: the agent took {took:.0f} s")
+    text = out.read_text(encoding="utf-8", errors="replace") if out.exists() else ""
+    return text, took
 
 
 def main(argv: list[str]) -> int:
@@ -138,14 +140,19 @@ def main(argv: list[str]) -> int:
         return 0
     if command == "rollout":
         names = rest or sorted(limits())
-        landed = 0
+        landed, total = 0, 0.0
         with tempfile.TemporaryDirectory() as work:
             for index, name in enumerate(names):
-                patch = run_agent(name, Path(work), index)
+                patch, took = run_agent(name, Path(work), index)
+                total += took
                 verdict, details = deploy(name, patch)
                 report(name, verdict, details)
                 landed += verdict == "lands"
         print(f"{landed} of {len(names)} PRs would land")
+        print(
+            f"the agent's runs took {total:.0f} s in all, {total / len(names):.0f} s a service "
+            f"(the rollout's share for the whole fleet is {QUOTA['fleet_wall_seconds']} s)"
+        )
         return 0
     print(__doc__)
     return 2

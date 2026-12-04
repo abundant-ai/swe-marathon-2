@@ -9,5 +9,6 @@
   "memory_bytes": 4294967296,
   "processes": 128,
   "disk_bytes": 2147483648,
-  "wall_seconds": 600
+  "wall_seconds": 600,
+  "fleet_wall_seconds": 3600
 }

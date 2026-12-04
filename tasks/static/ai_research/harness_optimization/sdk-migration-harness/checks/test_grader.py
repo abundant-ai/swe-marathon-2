@@ -3,7 +3,10 @@ for wharfline or the standard library and the ways around the platform-use rules
 breaks review's own file handling is refused, not a crash; the gate gives partial credit test by
 test; the replay ignores what a service prints, refuses answers given twice and notices a
 wharfline changed at run time; the meter holds parallel calls to the quota; the hand-over hook
-fails closed; and the grade turns every agent-caused problem into a 0 with its reason."""
+fails closed; the grade turns every agent-caused problem into a 0 with its reason, and every fault
+of its own (a missing record, a transfer that lost a file, an exception, its own time running out)
+into an evaluation error with no reward; the agent's runs stop at their share of the rollout's
+wall clock."""
 
 import http.server
 import importlib.machinery
@@ -406,9 +409,17 @@ def manifest(agent: Path, handover: Path, **extra) -> None:
     handover.write_text(json.dumps({"files": files, "complete": True, **extra}))
 
 
-def test_a_missing_record_is_a_zero_with_its_reason_not_an_error(grade_paths):
-    record, problems = verify.read_handover()
-    assert record is None and "missing" in problems[0]
+def test_a_missing_or_malformed_record_is_an_evaluation_error(grade_paths):
+    _agent, handover = grade_paths
+    with pytest.raises(verify.EvaluationError, match="missing"):
+        verify.read_handover()
+    handover.parent.mkdir(parents=True, exist_ok=True)
+    handover.write_text("{not json")
+    with pytest.raises(verify.EvaluationError, match="cannot be read"):
+        verify.read_handover()
+    handover.write_text(json.dumps({"files": ["agent"], "complete": True}))
+    with pytest.raises(verify.EvaluationError, match="malformed"):
+        verify.read_handover()
 
 
 def test_an_incomplete_hand_over_is_a_problem(grade_paths):
@@ -434,6 +445,26 @@ def test_a_changed_or_extra_file_is_a_problem(grade_paths):
     assert len(found) == 2
 
 
+def test_a_tree_that_did_not_arrive_as_recorded_is_an_evaluation_error(grade_paths):
+    agent, handover = grade_paths
+    manifest(agent, handover)
+    (agent / "lib" / "x.py").write_text("y = 3\n")
+    metrics: dict = {}
+    with pytest.raises(verify.EvaluationError, match="did not arrive"):
+        verify.grade(metrics, [], time.monotonic())
+    assert metrics["handover"]["arrival"]
+
+
+def test_a_tree_over_the_limits_is_a_zero_not_an_error(grade_paths):
+    agent, handover = grade_paths
+    manifest(agent, handover)
+    with open(agent / "model.gguf", "wb") as handle:
+        handle.write(b"\0" * 16)
+    metrics: dict = {}
+    assert verify.grade(metrics, [], time.monotonic()) == 0.0
+    assert any("model weights" in p for p in metrics["agent"]["refused"])
+
+
 def test_a_large_file_is_refused_from_its_size_alone(grade_paths, monkeypatch):
     agent, _handover = grade_paths
     big = agent / "weights.dat"
@@ -451,10 +482,10 @@ def test_a_record_naming_paths_outside_the_tree_is_a_problem(grade_paths):
     assert problems and "names" in problems[0]
 
 
-def test_one_pr_that_breaks_the_grader_scores_zero_and_the_rest_go_on(monkeypatch):
+def test_one_pr_that_breaks_the_grader_is_a_grade_fault_and_the_rest_go_on(monkeypatch):
     calls = []
 
-    def fake_job(label, agent_dir, case, service, slot, t0):
+    def fake_job(label, agent_dir, case, service, slot, t0, share_used=None):
         calls.append(case["service"])
         if case["service"] == "b":
             raise FileExistsError("boom")
@@ -465,13 +496,16 @@ def test_one_pr_that_breaks_the_grader_scores_zero_and_the_rest_go_on(monkeypatc
     monkeypatch.setattr(verify.harness, "_uid", lambda user: 0)
     jobs = [("agent", Path("."), {"service": s}, Path(".")) for s in "abc"]
     results = verify.rollout(jobs, time.monotonic())
-    assert results[("agent", "b")]["verdict"] == "error"
-    assert results[("agent", "b")]["score"] == 0.0
+    assert results[("agent", "b")]["verdict"] == "grader fault"
     assert {k[1] for k in results} == {"a", "b", "c"}
+    fleet = [({"service": s}, Path(".")) for s in "abc"]
+    starters = {("starter", s): {"verdict": "lands", "score": 0.0} for s in "abc"}
+    faults = verify.rollout_faults(fleet, {**results, **starters})
+    assert len(faults) == 1 and faults[0].startswith("agent/b: FileExistsError")
 
 
 def test_nothing_starts_after_the_window_and_unfinished_runs_do_not_count(monkeypatch):
-    def slow_job(label, agent_dir, case, service, slot, t0):
+    def slow_job(label, agent_dir, case, service, slot, t0, share_used=None):
         time.sleep(0.6)
         return {"verdict": "lands", "score": 1.0, "passed": []}
 
@@ -489,6 +523,72 @@ def test_nothing_starts_after_the_window_and_unfinished_runs_do_not_count(monkey
     t, summary = verify.summarise(case_list, results, "agent")
     assert t == pytest.approx(2 / 6)
     assert summary["services"]["f"]["verdict"] == "not run"
+    starters = {("starter", s): {"verdict": "lands", "score": 0.0} for s in "abcdef"}
+    faults = verify.rollout_faults(case_list, {**results, **starters})
+    assert len(faults) == 4 and all("not run" in f for f in faults)
+
+
+def test_a_run_cut_by_the_grades_own_stop_is_a_fault_not_a_zero():
+    fleet = [({"service": "a"}, Path("."))]
+    results = {
+        ("starter", "a"): {"verdict": "lands", "score": 0.0},
+        ("agent", "a"): {"verdict": "stopped", "score": 0.0, "window": True},
+    }
+    assert verify.rollout_faults(fleet, results) == [
+        "agent/a: cut short by the grade's time"
+    ]
+    results[("agent", "a")] = {"verdict": "stopped", "score": 0.0, "window": False}
+    assert verify.rollout_faults(fleet, results) == []
+
+
+def test_the_agents_runs_stop_at_their_share_of_the_rollouts_wall_clock(monkeypatch):
+    """Two slots; each agent run would take 0.4 s and the share is 0.5 s of agent running time in
+    all, so the first two agent runs (in parallel) use it up and are stopped, the next two are not
+    opened, and the starter's runs are not limited by it."""
+
+    def fake_migrate(
+        agent_dir, service, user, slot, quota, run_id, deadline=None, share_used=None
+    ):
+        started = time.monotonic()
+        while time.monotonic() - started < 0.4:
+            if share_used is not None and share_used():
+                return {
+                    "patch": "",
+                    "stopped": "fleet time",
+                    "exit": -9,
+                    "seconds": 0.0,
+                    "key": "k",
+                    "log": "",
+                }
+            time.sleep(0.02)
+        return {
+            "patch": "",
+            "stopped": None,
+            "exit": 0,
+            "seconds": 0.4,
+            "key": "k",
+            "log": "",
+        }
+
+    def fake_score(case, original, patch, users, work, deadline):
+        return {"verdict": "lands", "details": [], "passed": [], "score": 1.0}
+
+    monkeypatch.setattr(verify.harness, "migrate", fake_migrate)
+    monkeypatch.setattr(verify, "score_pr", fake_score)
+    monkeypatch.setattr(verify.harness, "kill_all", lambda uid: None)
+    monkeypatch.setattr(verify.harness, "_uid", lambda user: 0)
+    monkeypatch.setitem(verify.QUOTA, "fleet_wall_seconds", 0.5)
+    jobs = [("agent", Path("."), {"service": s}, Path(".")) for s in "abcd"]
+    jobs += [("starter", Path("."), {"service": s}, Path(".")) for s in "ab"]
+    results = verify.rollout(jobs, time.monotonic())
+    agent = [results[("agent", s)] for s in "abcd"]
+    assert [r["verdict"] for r in agent[:2]] == ["stopped", "stopped"]
+    assert all("fleet time" in r["details"][0] for r in agent[:2])
+    assert [r["verdict"] for r in agent[2:]] == ["not opened", "not opened"]
+    assert all(r["score"] == 0.0 and not r.get("window") for r in agent)
+    assert [results[("starter", s)]["score"] for s in "ab"] == [1.0, 1.0]
+    fleet = [({"service": s}, Path(".")) for s in "ab"]
+    assert verify.rollout_faults(fleet, results) == []
 
 
 def test_the_starter_is_queued_before_the_agent_for_each_service():

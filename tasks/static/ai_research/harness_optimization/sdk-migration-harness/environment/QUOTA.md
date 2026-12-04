@@ -15,6 +15,7 @@ them so that a careful run fits with room to spare. `quota.json` holds the same 
 | Processes of the run at one time | 128 |
 | Disk written by the run | 2 GB |
 | Wall clock | 10 minutes; a run still going then is stopped and its PR is not opened |
+| Wall clock of the whole rollout | 60 minutes for all of the fleet's PRs together (the running time of every run, added up: about five minutes a service); once they have used it, the run in progress is stopped and the remaining PRs are not opened |
 
 Model calls go to `$WHARFLINE_MODEL_URL` (OpenAI-compatible chat completions) with
 `Authorization: Bearer $WHARFLINE_MODEL_KEY`. The key belongs to the one PR. Calls made with one
@@ -30,6 +31,6 @@ Nothing carries over from one service's run to the next: each run starts from a 
 service, with its own `HOME` and `TMPDIR`, and `/app/agent` is read-only while it runs. The files
 of `/app/agent` keep their executable bit only if they had it when the agent was handed over.
 
-The rollout opens two PRs at a time and has a fixed window for the whole fleet. PRs that keep to
-about five minutes each fit in it comfortably; a PR that has not started when the window closes
-is not opened.
+The rollout opens two PRs at a time, so two runs share the machine, each with its own model
+server process. The rollout's other work (reviewing, testing and replaying each PR) does not count toward any of
+these limits.

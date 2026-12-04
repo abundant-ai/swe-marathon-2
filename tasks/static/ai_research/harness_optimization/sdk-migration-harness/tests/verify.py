@@ -17,14 +17,18 @@
    tests that pass (0 when refused or when it does not start); T is the mean over services; the
    reward is (T(agent) - T(starter) - 0.02) / (1 - T(starter) - 0.04), clipped to 0-1.
 
-Time: the rollout starts no run later than LAST_START seconds into the grade and stops every run
-at HARD_STOP; a service whose PR did not finish by then scores 0 for that agent. Each PR's review,
-gate and replay share SCORING_SECONDS.
+Time: each PR has its own wall clock, and the agent's runs of the whole fleet share
+quota["fleet_wall_seconds"] (stated in QUOTA.md): once they have used it, the run in progress is
+stopped and the agent's remaining PRs are not opened, which scores those services 0. Each PR's
+review, gate and replay share SCORING_SECONDS. The grade itself starts no run later than
+LAST_START seconds in and stops everything at HARD_STOP.
 
-Only a fault of the grade itself (a model server that does not come up or answers without its key,
-grader inputs missing) is an evaluation error: no reward is written and the exit status is 1.
-Anything the handed-over agent or its PRs cause scores 0 instead, with the reason in
-metrics.json.
+What the handed-over agent or its PRs cause scores 0, with the reason in metrics.json. A fault of
+the grade itself is an evaluation error: no reward is written and the exit status is 1. That
+covers a model server that does not come up or answers without its key, missing grader inputs, a
+hand-over record that is missing or unreadable, an agent tree that did not arrive as the record
+says, an exception in the grader while it handles a PR, and any PR of the agent or the starter
+that the grade's own time limits left unrun or cut short.
 """
 
 from __future__ import annotations
@@ -116,21 +120,26 @@ def digest_tree(root: Path) -> str:
     return digest.hexdigest()
 
 
-def read_handover() -> tuple[dict | None, list[str]]:
-    """The hand-over record, or the reasons it cannot be used."""
+def read_handover() -> tuple[dict, list[str]]:
+    """The hand-over record and the problems it reports about the agent's tree. The record is
+    written by the root collect hook after every process of the working user has stopped, so a
+    record that is missing, unreadable or malformed is a fault of the hand-over, not of the
+    agent: EvaluationError."""
     try:
         if HANDOVER.stat().st_size > 16 << 20:
-            return None, ["the hand-over record of /app/agent is too large"]
+            raise EvaluationError("the hand-over record of /app/agent is too large")
         record = json.loads(HANDOVER.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return None, ["the hand-over record of /app/agent is missing"]
+        raise EvaluationError("the hand-over record of /app/agent is missing") from None
     except (OSError, ValueError) as exc:
-        return None, [f"the hand-over record cannot be read ({type(exc).__name__})"]
+        raise EvaluationError(
+            f"the hand-over record cannot be read ({type(exc).__name__})"
+        ) from None
     files = record.get("files") if isinstance(record, dict) else None
     if not isinstance(files, dict) or not all(
         isinstance(k, str) and isinstance(v, str) for k, v in files.items()
     ):
-        return None, ["the hand-over record is malformed"]
+        raise EvaluationError("the hand-over record is malformed")
     problems = []
     if record.get("complete") is not True:
         problems.append("/app/agent was not handed over whole")
@@ -182,7 +191,9 @@ def agent_problems(root: Path) -> list[str]:
 
 
 def arrival_problems(record: dict, root: Path) -> list[str]:
-    """Every file in the record arrived with its content, and nothing else arrived."""
+    """Every file in the record arrived with its content, and nothing else arrived. The collect
+    hook has already replaced links and special files and set aside a tree over the limits, so a
+    difference here is a fault of the transfer (an evaluation error), not of the agent."""
     problems = []
     listed = set(record["files"])
     for rel, sha in sorted(record["files"].items()):
@@ -575,13 +586,29 @@ def load_fleet() -> list[tuple[dict, Path]]:
 
 
 def one_job(
-    label: str, agent_dir: Path, case: dict, service: Path, slot: int, t0: float
+    label: str,
+    agent_dir: Path,
+    case: dict,
+    service: Path,
+    slot: int,
+    t0: float,
+    share_used=None,
 ) -> dict:
+    """Run one agent on one service and score its PR. `share_used` (the agent's runs only) tells
+    whether the agent's share of the rollout's wall clock is used up. A result marked "window"
+    was cut short by the grade's own time limit, which makes the grade an evaluation error."""
     users = SLOTS[slot]
     run_id = f"{label}-{case['service']}"
     hard = t0 + HARD_STOP
     ran = harness.migrate(
-        agent_dir, service, users[0], slot, QUOTA, run_id, deadline=hard
+        agent_dir,
+        service,
+        users[0],
+        slot,
+        QUOTA,
+        run_id,
+        deadline=hard,
+        share_used=share_used,
     )
     if ran["stopped"]:
         scored = {
@@ -589,6 +616,7 @@ def one_job(
             "score": 0.0,
             "passed": [],
             "details": [f"stopped by the {ran['stopped']} limit"],
+            "window": ran["stopped"] == "rollout time",
         }
     else:
         scoring_ends = min(time.monotonic() + SCORING_SECONDS, hard)
@@ -600,6 +628,9 @@ def one_job(
             GRADE / "check" / run_id,
             scoring_ends,
         )
+        # Scoring that ran into the grade's own stop (rather than the PR's own scoring time) was
+        # cut short by the grade, not by the PR.
+        scored["window"] = scoring_ends == hard and time.monotonic() >= hard
     scored.update(
         seconds=ran["seconds"],
         stopped=ran["stopped"],
@@ -612,11 +643,23 @@ def one_job(
 
 def rollout(jobs: list[tuple[str, Path, dict, Path]], t0: float) -> dict:
     """jobs: (label, agent_dir, case, service), started in this order, two at a time. Nothing
-    starts after LAST_START; whatever has not finished at HARD_STOP is stopped and not counted."""
+    starts after LAST_START; whatever has not finished at HARD_STOP is stopped and not counted
+    (rollout_faults then reports it). The "agent" runs share quota["fleet_wall_seconds"] of wall
+    clock, counted over every agent run, finished or running: once it is used, the running one
+    is stopped and the rest are not opened."""
     results: dict = {}
     pending = list(jobs)
     lock = threading.Lock()
     expired = threading.Event()
+    share = float(QUOTA.get("fleet_wall_seconds") or 0)
+    used = {"done": 0.0}
+    running: dict = {}
+
+    def share_used() -> bool:
+        with lock:
+            now = time.monotonic()
+            spent = used["done"] + sum(now - start for start in running.values())
+        return bool(share) and spent >= share
 
     def worker(slot: int) -> None:
         while True:
@@ -626,18 +669,46 @@ def rollout(jobs: list[tuple[str, Path, dict, Path]], t0: float) -> dict:
                 if time.monotonic() > t0 + LAST_START:
                     return
                 label, agent_dir, case, service = pending.pop(0)
-            try:
-                scored = one_job(label, agent_dir, case, service, slot, t0)
-            except Exception as exc:  # noqa: BLE001 - one PR's fault scores that PR 0
+            if label == "agent" and share_used():
                 scored = {
-                    "verdict": "error",
+                    "verdict": "not opened",
                     "score": 0.0,
                     "passed": [],
                     "details": [
-                        f"{type(exc).__name__}: {exc}"[:500],
-                        traceback.format_exc()[-1500:],
+                        "the agent's runs had used their share of the rollout's wall clock"
                     ],
                 }
+            else:
+                if label == "agent":
+                    with lock:
+                        running[slot] = time.monotonic()
+                try:
+                    scored = one_job(
+                        label,
+                        agent_dir,
+                        case,
+                        service,
+                        slot,
+                        t0,
+                        share_used if label == "agent" else None,
+                    )
+                except Exception as exc:  # noqa: BLE001 - reported as a grade fault
+                    scored = {
+                        "verdict": "grader fault",
+                        "fault": True,
+                        "score": 0.0,
+                        "passed": [],
+                        "details": [
+                            f"{type(exc).__name__}: {exc}"[:500],
+                            traceback.format_exc()[-1500:],
+                        ],
+                    }
+                finally:
+                    if label == "agent":
+                        with lock:
+                            start = running.pop(slot, None)
+                            if start is not None:
+                                used["done"] += time.monotonic() - start
             with lock:
                 if not expired.is_set():
                     results[(label, case["service"])] = scored
@@ -656,6 +727,24 @@ def rollout(jobs: list[tuple[str, Path, dict, Path]], t0: float) -> dict:
         for user in (mig, svc):
             harness.kill_all(harness._uid(user))
     return results
+
+
+def rollout_faults(fleet, results) -> list[str]:
+    """PRs of the agent or the starter that the grade did not score through a fault of its own:
+    left unrun or cut short by the grade's time limits, or an exception in the grader."""
+    faults = []
+    for case, _service in fleet:
+        for label in ("starter", "agent"):
+            r = results.get((label, case["service"]))
+            if r is None:
+                faults.append(f"{label}/{case['service']}: not run in the grade's time")
+            elif r.get("fault"):
+                faults.append(f"{label}/{case['service']}: {r['details'][0]}")
+            elif r.get("window"):
+                faults.append(
+                    f"{label}/{case['service']}: cut short by the grade's time"
+                )
+    return faults
 
 
 def summarise(fleet, results, label) -> tuple[float, dict]:
@@ -721,15 +810,19 @@ def write_result(metrics: dict, reward: float) -> None:
 
 def grade(metrics: dict, procs: list, t0: float) -> float:
     record, problems = read_handover()
-    if record is not None:
-        metrics["handover"] = {
-            "files": len(record["files"]),
-            "neutralised": record.get("changes"),
-        }
+    metrics["handover"] = {
+        "files": len(record["files"]),
+        "neutralised": record.get("changes"),
+    }
     try:
         problems += agent_problems(AGENT)
-        if record is not None and not problems:
-            problems += arrival_problems(record, AGENT)
+        if not problems:
+            arrived = arrival_problems(record, AGENT)
+            if arrived:
+                metrics["handover"]["arrival"] = arrived
+                raise EvaluationError(
+                    "/app/agent did not arrive as the hand-over record says"
+                )
     except (OSError, ValueError) as exc:
         problems.append(f"/app/agent cannot be read ({type(exc).__name__})")
     if not problems and digest_tree(AGENT) == digest_tree(STARTER):
@@ -743,7 +836,6 @@ def grade(metrics: dict, procs: list, t0: float) -> float:
     lock_down(AGENT, record.get("modes") or {})
     start_model(procs)
     metrics["model_ready_seconds"] = round(time.monotonic() - t0, 1)
-    write_result({**metrics, "provisional": True}, 0.0)
     jobs = []
     for case, service in fleet:
         jobs.append(("starter", STARTER, case, service))
@@ -751,6 +843,10 @@ def grade(metrics: dict, procs: list, t0: float) -> float:
     results = rollout(jobs, t0)
     t_s, metrics["starter"] = summarise(fleet, results, "starter")
     t_c, metrics["agent"] = summarise(fleet, results, "agent")
+    faults = rollout_faults(fleet, results)
+    if faults:
+        metrics["rollout_faults"] = faults
+        raise EvaluationError(f"{len(faults)} PRs were not scored: {faults[0]}")
     usage = usage_by_key()
     metrics["model_usage"] = {
         f"{label}/{svc}": usage.get(r.get("key"))

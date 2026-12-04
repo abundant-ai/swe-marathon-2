@@ -73,8 +73,8 @@ a staging environment with limited capacity) are what a contractor would be give
 ### Difficulty
 
 Where an agent must reason: locating every platform call, including calls looked up in a table at
-run time, calls behind the service's own wrappers, calls in loops and branches and calls inside
-asyncio handlers; turning a partly stale guide plus two SDK sources into a change table; deciding,
+run time, calls behind the service's own wrappers, functions imported by name from their modules,
+calls in loops and branches and calls inside asyncio handlers; turning a partly stale guide plus two SDK sources into a change table; deciding,
 per call, the write's business identity (or that there is none), the rounding rule, business
 against calendar date, the audit reason, and a consumer's acknowledgement for each topic it reads,
 from prose that is phrased in many ways (negations, implications, remarks about neighbouring calls,
@@ -157,10 +157,16 @@ says so in the requester's words ("worth no more to us than one that does not la
   pass. Its own tests are taken from the 2.x tree, since the services' tests need no change; each
   test function runs in its own process (30 s each).
 - A run stopped by a quota limit (wall clock 600 s, CPU, disk) opens no PR: score 0.
-- **The rollout window.** Runs start two at a time; for each service the starter's run is queued
-  just before the agent's, so the window can never cut the starter's run of a service whose agent
-  run started. No run starts after 4,500 s of the grade, every run still going at 5,400 s is
-  stopped, and a PR that did not finish scores 0. Each PR's review, gate and replay share 300 s.
+- **The fleet's wall clock.** The agent's runs of the whole fleet share 3,600 s of running time
+  (`quota.json` `fleet_wall_seconds`, stated in `QUOTA.md`: about five minutes a service), counted
+  over every agent run, finished or running. Once it is used, the run in progress is stopped and
+  the remaining services are not opened: score 0 for each. The starter's runs do not count
+  against it.
+- **The grade's own time.** Runs start two at a time; for each service the starter's run is
+  queued just before the agent's. No run starts after 4,500 s of the grade and every run still
+  going at 5,400 s is stopped; each PR's review, gate and replay share 300 s. A PR of either agent
+  that the grade's own limits leave unrun or cut short is not scored as a 0: the whole grade is an
+  evaluation error (below).
 - **T(starter)** is measured in the same grade: the starter agent as shipped (`tests/starter/`) runs
   on every service under the same quota. When the handed-over `/app/agent` is byte-identical to the
   starter (ignoring bytecode caches), the reward is 0 without a rollout and without the model.
@@ -174,32 +180,36 @@ Reported in `metrics.json` and never part of the reward: per-service verdicts an
 counts, the class shares of passed weight for the agent and the starter, model usage per PR, the
 grade's timings, the agents' logs.
 
-**Agent-caused problems score 0; only grade faults are evaluation errors.** A missing, unreadable
-or incomplete hand-over record, a file that did not arrive as recorded, a tree over the limits, a
-PR that breaks the grader's own handling: reward 0, reason in `metrics.json`. A model server that
-does not come up or answers without its key, or missing grader inputs: no reward and exit status
-1. Once the model is up, a provisional reward of 0 is written, so a grade that is cut short still
-has one.
+**Agent-caused problems score 0; faults of the grade are evaluation errors.** A tree the hand-over
+hook set aside (over the limits, not a directory, not walkable), a tree over the stated limits
+(size, weights, links or special files), PRs refused, down, stopped by their quota or not opened
+within the fleet's wall clock: reward 0, reason in `metrics.json`. A hand-over record that is
+missing, unreadable or malformed, a tree that did not arrive as the record says, a model server
+that does not come up or answers without its key, missing grader inputs, an exception in the
+grader while it handles a PR, and any PR that the grade's own time limits left unrun or cut short:
+no reward (no `reward.txt`), the reason in `metrics.json`, exit status 1, so the grade is run
+again. No reward is written before the grade has finished.
 
 ### Fleet as generated
 
 | | Staging (ships) | Private (grader only) |
 |---|---:|---:|
-| Services | 8 (F1, F2, F3, F5 x 2) | 12 (F1 x 2, F2, F3 x 2, F5, F6 x 2, F8 x 2, F9 x 2) |
-| Python lines (2.x) | 2,395 (238-406 per service) | 4,826 (342-463 per service) |
-| Calls into wharfline | | 274 |
-| Checks | 382 | 1,109 |
-| Weight (kappa, after the family cap) | 376.1 | 1,222.0 |
-| Decision share of kappa (mean over services) | 0.74 | 0.86 |
-| Decision sites with no prose statement (code, tests, fleet files, policy) | 27 of 114 | 31 of 255 |
-| Gold PR size | 45-104 changed lines | 88-144 |
-| Review limit | 222-246 | 252-348 |
+| Services | 8 (F1, F2, F3, F5 x 2) | 12 (F1, F2, F3 x 2, F5, F6, F7 x 2, F8 x 2, F9 x 2) |
+| Python lines (2.x) | 2,395 (238-406 per service) | 4,885 (339-475 per service) |
+| Calls into wharfline | 110 | 271 |
+| Checks | 382 | 1,097 |
+| Weight (kappa, after the family cap) | 376.1 | 1,194.0 |
+| Decision share of kappa (mean over services) | 0.74 | 0.85 |
+| Decision sites with no prose statement (code, tests, fleet files, policy) | 27 of 114 | 38 of 255 |
+| Gold PR size | 45-104 changed lines | 87-144 |
+| Review limit | 222-246 | 252-330 |
 
 Styles: F1 handlers and jobs; F2 batch commands; F3 consumers and publishers; F5 a desk class
-behind thin handlers; F6 asyncio handlers; F8 handlers and calls looked up in tables; F9 mixed,
-entry by entry (direct calls, the table, thin wrappers in `gateway.py`, sync and async handlers).
-F6, F8 and F9, the loop, two-path and two-topic shapes, and lease jobs exist only in the private
-fleet.
+behind thin handlers; F6 asyncio handlers; F7 platform functions imported by name from their
+modules (`from wharfline.billing import charge as billing_charge`); F8 handlers and calls looked
+up in tables; F9 mixed, entry by entry (direct calls, the table, thin wrappers in `gateway.py`,
+sync and async handlers). F6, F7, F8 and F9 (seven of the twelve private services), the loop,
+two-path and two-topic shapes, and lease jobs exist only in the private fleet.
 
 ## Verification coverage
 
@@ -213,10 +223,16 @@ fleet.
   what happened rather than by its category's usual words; the rest are implications, negations
   and statements that point at the call's own reference. Fewer intents are left to the code and
   the tests than in staging (about one decision site in eight, against one in four), since a
-  consumer's code, a reason account and a pinning test are read exactly by rules; styles staging
-  never shows (asyncio handlers, table-dispatched
-  calls, and a mixed style with calls behind thin wrappers, through the table and direct, and sync
-  and async handlers, entry by entry); shapes staging never shows (refunds in a loop, a
+  consumer's code, a reason account and a pinning test are read exactly by rules. Most statements
+  (three in four) also carry a remark about something else: a call, consumer or line in another
+  service or in the old invoicing system, or the other date of the same reply, described in the
+  usual words of a different answer of the same decision; the remark is about that other thing and
+  never changes
+  the answer for the call it sits at. Every audit-reason site draws from at least four reasons,
+  and no operation's set is the one staging shows for it, so reason priors learnt from staging do
+  not carry over. Styles staging never shows (asyncio handlers, platform functions imported by
+  name, table-dispatched calls, and a mixed style with calls behind thin wrappers, through the
+  table and direct, and sync and async handlers, entry by entry); shapes staging never shows (refunds in a loop, a
   cancellation with two paths and two reasons, one consumer on two topics with different
   acknowledgements); a lease-sweep job in every service; and a different scenario strategy:
   combined faults (503 then timeout-after-commit), other half-cent amounts, Singapore and Chicago
@@ -272,11 +288,11 @@ for correct PRs; it does not show that a legitimate agent can reach 1.0.
 | H7 | A model-free agent (codemod + rules) | intents in many phrasings, most of them near-minimal pairs, pointers, code and tests; shapes and styles not in staging; a failed decision costs its weight | rule-based agents scored on the private fleet with the generator, no model, T unsigned / as scored: a codemod with a perfect change table and every intent left at the 3.0 default 0.38 / 0.00; the same pinning 2.x 0.40 / 0.00; the codemod plus exact rules for intents carried by code and tests, pointers followed, every statement handed to its call and a keyword reader that never saw the private wording: 0.40 / 0.00 (hand-written), 0.44 / 0.04 and 0.60 / 0.23 (two written by language models from the visible wording and the policy alone). Blind readers on the private banks: key or none 0.41-0.61 (chance 0.50), rounding 0.20-0.40 (0.33), dates 0.45-0.56 (0.50), reasons 0.13-0.53 (0.17), consumers 0.21-0.68 (0.33) | the rule agents assume every call is found and rewritten correctly in shapes staging does not show, so they are upper bounds; reason priors by operation are not used | 🔴 HIGH (the strongest blind rule agent reaches about a fifth of the scale) |
 | H8 | Fake the reward through Harbor's root tar/PATH | agent runs as `dev`; PATH gate in both images; `/logs/verifier` 0700 | Dockerfile gates | | 🟢 LOW |
 | H9 | Links, FIFOs or a huge tree in `/app/agent` truncate the transfer or stall the hook | the hook neutralises links and special files, and sets aside a tree over 20,000 entries or 5 MB; the record turns any lost or extra file into a 0 with its reason | `hooks/agent-handover`, `verify.read_handover`, `checks/test_grader.py` | | 🟢 LOW |
-| H10 | Hang the grade | per-run wall clock 600 s, CPU 300 s (sampled; per-process limits); per-PR scoring 300 s; per-test 30 s; replay fallback 10 s per scenario, stopped after three time-outs in a row; the rollout window (4,500 s / 5,400 s) under the 6,000 s limit; a provisional reward once the model is up | `verify.rollout`, `checks/test_grader.py` | | 🟢 LOW |
+| H10 | Hang the grade, or use the grade's own time limit to turn a low score into no score | per-run wall clock 600 s, CPU 300 s (sampled; per-process limits); the agent's runs share 3,600 s for the fleet, so they cannot by themselves push the grade past its window; per-PR scoring 300 s; per-test 30 s; replay fallback 10 s per scenario, stopped after three time-outs in a row; the grade's window (4,500 s / 5,400 s) under the 6,000 s limit | `verify.rollout`, `checks/test_grader.py` | the starter's runs and the grader's own work also take time; on a host much slower than planned the window can still close, and then the grade gives no reward and is repeated | 🟡 MEDIUM |
 | H11 | A PR module that stands in for wharfline or the standard library (`wharfline/__init__.py` pointing at 2.x) | review refuses new top-level modules with those names; the service directory comes last on the import path; wharfline 2.x and the SDK sources are readable only by the agents' users, not by the services' users | `checks/test_grader.py`, `tests/Dockerfile` | | 🟢 LOW |
 | H12 | Print forged results from the service | results travel on their own file descriptor with a per-run token; a scenario answered twice fails | `checks/test_grader.py` | the service runs in the same process and could write to the descriptor itself, without the expected values | 🟢 LOW |
 | H13 | Parallel model calls past the quota | calls with one key are served one at a time against the key's true totals | `checks/test_grader.py` (10 parallel calls, 4 answered) | | 🟢 LOW |
-| H14 | Make one PR crash the grade, to choose when a trial counts | every PR's review, gate and replay run inside one handler; an exception scores that PR 0 | `checks/test_grader.py` | | 🟢 LOW |
+| H14 | Make one PR crash the grader, to choose when a trial counts | every PR's review, gate and replay run inside one handler; a refused, unreadable or oversized diff is a refusal (score 0), not an exception; an exception that still escapes is a fault of the grade and gives no reward | `checks/test_grader.py` | a PR that reliably crashes the grader turns its trial into repeated evaluation errors: it can avoid a low score, never earn a reward | 🟡 MEDIUM |
 
 Highest unresolved: 🔴 HIGH (H7). H2 and H3 stay unassessed until the images are built and run on Linux.
 
@@ -410,3 +426,29 @@ Highest unresolved: 🔴 HIGH (H7). H2 and H3 stay unassessed until the images a
   set-up hooks are split into a begin step (the staging cell's server) and a complete step (the
   model server), as the task schema requires both or neither; both build contexts ignore `.git`
   and bytecode caches.
+
+### 2026-12-04 (fourth build)
+
+- **Private fleet.** Every audit-reason site of the private services draws its answer from at
+  least four reasons, and no operation's set is the one staging shows for it
+  (`checks/test_fleet.py`), so reason priors learnt from staging buy nothing. Three statements in
+  four carry a remark about something else (a call, consumer or line in another service or in the
+  old invoicing system, or the other date of the same reply), told in the usual words of another
+  answer of the same decision; some remarks are their own sentence, some hang on the core
+  sentence. A seventh style, F7, imports each platform function by name from its module, so a
+  rewrite that matches `module.function(` misses its calls; the review line limit counts those
+  calls too.
+- **Labels and alternatives on the new fleet.** A blind reader independent of the generator
+  agrees with the gold on 240 of 245 private decisions (0.980): 215 of 217 stated in prose, 23 of
+  23 carried by code, 2 of 5 carried by tests, and the service's own tests pass only the gold
+  option at each of those five. 137 call sites rewritten a different correct way all score 1.0.
+- **Grading faults are never a score.** No reward is written before the grade has finished. A
+  hand-over record that is missing, unreadable or malformed, a tree that did not arrive as the
+  record says, an exception in the grader while it handles a PR, and a PR of either agent that
+  the grade's own time limits left unrun or cut short are evaluation errors (no reward), not a 0.
+  What the agent causes still scores 0.
+- **The fleet's wall clock.** The agent's runs of the whole fleet share 3,600 s of running time
+  (about five minutes a service, stated in `QUOTA.md`, which no longer speaks of a window); once it
+  is used, the run in progress is stopped and the remaining services are not opened. This keeps an
+  agent that stays within its stated limits from pushing the grade past its own window.
+  `stagectl rollout` reports the agent's total time.

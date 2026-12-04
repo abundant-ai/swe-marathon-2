@@ -23,6 +23,7 @@ import shutil
 import signal
 import subprocess
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 GRADE = Path("/var/lib/grade")
@@ -143,9 +144,12 @@ def migrate(
     quota: dict,
     run_id: str,
     deadline: float | None = None,
+    share_used: Callable[[], bool] | None = None,
 ) -> dict:
     """Run the agent on a copy of `service`. Returns the patch text and what happened.
-    `deadline` (a time.monotonic() value) ends the run early when the rollout's time is up."""
+    `deadline` (a time.monotonic() value) ends the run early when the grade's own time is up;
+    `share_used`, when given, ends it once the agent's runs have used their stated share of the
+    rollout's wall clock."""
     uid = _uid(user)
     entry = pwd.getpwnam(user)
     run = GRADE / "runs" / run_id
@@ -206,6 +210,8 @@ def migrate(
             stopped = "wall clock"
         elif deadline is not None and time.monotonic() > deadline:
             stopped = "rollout time"
+        elif share_used is not None and share_used():
+            stopped = "fleet time"
         elif meter.sample() > quota["cpu_seconds"]:
             stopped = "cpu time"
         elif elapsed - last_disk > 5:

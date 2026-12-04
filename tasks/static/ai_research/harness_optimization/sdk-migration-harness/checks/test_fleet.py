@@ -118,20 +118,22 @@ def test_the_rest_of_the_fleet_has_shapes_staging_does_not():
         pytest.skip("no private fleet in this checkout")
     staging = {json.loads(c.read_text())["service"] for c in STAGING_CASES}
     styles = {json.loads(c.read_text())["style"] for c in PRIVATE_CASES}
-    assert {"F6", "F8", "F9"} <= styles
+    assert {"F6", "F7", "F8", "F9"} <= styles
+    shapes = (
+        "gateway.",
+        "async def",
+        'PLATFORM["',
+        "from wharfline.billing import charge as billing_charge",
+        "for claim_id in",
+        "if flagged:",
+    )
     fleet = PRIVATE / "fleet"
     text = "\n".join(
         p.read_text()
         for p in fleet.rglob("*.py")
         if "tests" not in p.relative_to(fleet).parts
     )
-    for shape in (
-        "gateway.",
-        "async def",
-        'PLATFORM["',
-        "for claim_id in",
-        "if flagged:",
-    ):
+    for shape in shapes:
         assert shape in text, shape
     staged = "\n".join(
         p.read_text()
@@ -139,14 +141,39 @@ def test_the_rest_of_the_fleet_has_shapes_staging_does_not():
         for p in (STAGING / name).rglob("*.py")
         if "tests" not in p.parts
     )
-    for shape in (
-        "gateway.",
-        "async def",
-        'PLATFORM["',
-        "for claim_id in",
-        "if flagged:",
-    ):
+    for shape in shapes:
         assert shape not in staged, shape
+
+
+def test_reason_sets_differ_from_staging():
+    """Every audit-reason site of the rest of the fleet draws from at least four reasons, and no
+    operation's set is the one staging draws from (the generator's own list for that site), so a
+    reason prior learnt from staging does not carry over."""
+    plugin_path = PRIVATE / "gen" / "plugin.py"
+    if not plugin_path.exists():
+        pytest.skip("no private generator in this checkout")
+    import ast
+    import importlib.util
+
+    sys.path.insert(0, str(TASK / "scripts" / "fleetgen"))
+    spec = importlib.util.spec_from_file_location("fleet_plugin_sets", plugin_path)
+    plugin = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(plugin)
+    usual = {}
+    source = (TASK / "scripts" / "fleetgen" / "engine.py").read_text()
+    for node in ast.walk(ast.parse(source)):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "reason_gold"
+            and len(node.args) == 4
+            and isinstance(node.args[2], ast.Constant)
+        ):
+            usual.setdefault(node.args[2].value, set(ast.literal_eval(node.args[3])))
+    assert set(plugin.REASON_SETS) == set(usual)
+    for key, options in plugin.REASON_SETS.items():
+        assert len(set(options)) >= 4, key
+        assert set(options) != usual[key], key
 
 
 def phrases_of(tree: Path) -> str:

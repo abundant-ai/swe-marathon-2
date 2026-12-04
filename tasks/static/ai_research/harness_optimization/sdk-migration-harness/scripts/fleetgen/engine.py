@@ -209,6 +209,13 @@ def reason_site(rng, bank, sid, gold, subject, named=False):
     )
 
 
+def reason_gold(rng, bank, key: str, usual: list[str]) -> str:
+    """The audit reason of one site: one of `usual`, unless the bank names its own set for this
+    operation and site (`bank.REASON_SETS["kind.site"]`)."""
+    options = getattr(bank, "REASON_SETS", {}).get(key, usual)
+    return options[0] if len(options) == 1 else rng.choice(options)
+
+
 def account_for(site: Site, neutral: str) -> str:
     return REASON_ACCOUNTS[site.gold] if site.carrier == "code" else neutral
 
@@ -252,7 +259,12 @@ def make_op(kind: str, name: str, rng, bank, ctx_info: dict):
                 rng,
                 bank,
                 f"{p}.charge_reason",
-                rng.choice(["CUSTOMER_REQUEST", "CONTRACT_TERMS"]),
+                reason_gold(
+                    rng,
+                    bank,
+                    "charge_split.charge_reason",
+                    ["CUSTOMER_REQUEST", "CONTRACT_TERMS"],
+                ),
                 "The charge",
             ),
             i1_site(
@@ -268,8 +280,11 @@ def make_op(kind: str, name: str, rng, bank, ctx_info: dict):
                 rng,
                 bank,
                 f"{p}.book_reason",
-                rng.choice(
-                    ["CUSTOMER_REQUEST", "CONTRACT_TERMS", "BILLING_CORRECTION"]
+                reason_gold(
+                    rng,
+                    bank,
+                    "charge_split.book_reason",
+                    ["CUSTOMER_REQUEST", "CONTRACT_TERMS", "BILLING_CORRECTION"],
                 ),
                 "The ledger line",
                 named=True,
@@ -292,7 +307,11 @@ def make_op(kind: str, name: str, rng, bank, ctx_info: dict):
                 ref="order",
             ),
             reason_site(
-                rng, bank, f"{p}.charge_reason", "CUSTOMER_REQUEST", "The top-up charge"
+                rng,
+                bank,
+                f"{p}.charge_reason",
+                reason_gold(rng, bank, "topup.charge_reason", ["CUSTOMER_REQUEST"]),
+                "The top-up charge",
             ),
             i1_site(
                 rng,
@@ -329,7 +348,12 @@ def make_op(kind: str, name: str, rng, bank, ctx_info: dict):
                 rng,
                 bank,
                 f"{p}.reason",
-                rng.choice(["DAMAGE_CLAIM", "BILLING_CORRECTION", "FRAUD_HOLD"]),
+                reason_gold(
+                    rng,
+                    bank,
+                    "refund_claim.reason",
+                    ["DAMAGE_CLAIM", "BILLING_CORRECTION", "FRAUD_HOLD"],
+                ),
                 "The refund",
             ),
         ]
@@ -395,7 +419,12 @@ def make_op(kind: str, name: str, rng, bank, ctx_info: dict):
                 rng,
                 bank,
                 f"{p}.reason",
-                rng.choice(["CUSTOMER_REQUEST", "FRAUD_HOLD", "SYSTEM_RECONCILE"]),
+                reason_gold(
+                    rng,
+                    bank,
+                    "cancel_shipment.reason",
+                    ["CUSTOMER_REQUEST", "FRAUD_HOLD", "SYSTEM_RECONCILE"],
+                ),
                 "The cancellation",
             ),
         ]
@@ -450,7 +479,12 @@ def make_op(kind: str, name: str, rng, bank, ctx_info: dict):
                     rng,
                     bank,
                     f"{p}.reason",
-                    rng.choice(["CONTRACT_TERMS", "SYSTEM_RECONCILE"]),
+                    reason_gold(
+                        rng,
+                        bank,
+                        "consumer.reason",
+                        ["CONTRACT_TERMS", "SYSTEM_RECONCILE"],
+                    ),
                     "The ledger line",
                     named=True,
                 )
@@ -495,14 +529,33 @@ def make_op(kind: str, name: str, rng, bank, ctx_info: dict):
                 rng,
                 bank,
                 f"{p}.reason",
-                rng.choice(["DAMAGE_CLAIM", "BILLING_CORRECTION", "CUSTOMER_REQUEST"]),
+                reason_gold(
+                    rng,
+                    bank,
+                    "refund_batch.reason",
+                    ["DAMAGE_CLAIM", "BILLING_CORRECTION", "CUSTOMER_REQUEST"],
+                ),
                 "Each refund in the loop",
             ),
         ]
         return cls(name, sites, {})
     if kind == "cancel_branch":
-        flagged = rng.choice(["FRAUD_HOLD", "CONTRACT_TERMS", "SYSTEM_RECONCILE"])
-        plain = rng.choice(["CUSTOMER_REQUEST", "BILLING_CORRECTION"])
+        flagged = reason_gold(
+            rng,
+            bank,
+            "cancel_branch.flagged_reason",
+            ["FRAUD_HOLD", "CONTRACT_TERMS", "SYSTEM_RECONCILE"],
+        )
+        plain = reason_gold(
+            rng,
+            bank,
+            "cancel_branch.plain_reason",
+            ["CUSTOMER_REQUEST", "BILLING_CORRECTION"],
+        )
+        while plain == flagged:
+            plain = reason_gold(
+                rng, bank, "cancel_branch.plain_reason", ["CUSTOMER_REQUEST"]
+            )
         sites = [
             reason_site(
                 rng,
@@ -553,7 +606,12 @@ def make_op(kind: str, name: str, rng, bank, ctx_info: dict):
                 rng,
                 bank,
                 f"{p}.reason",
-                rng.choice(["CONTRACT_TERMS", "SYSTEM_RECONCILE", "CUSTOMER_REQUEST"]),
+                reason_gold(
+                    rng,
+                    bank,
+                    "multi_consumer.reason",
+                    ["CONTRACT_TERMS", "SYSTEM_RECONCILE", "CUSTOMER_REQUEST"],
+                ),
                 "The clearance fee",
                 named=True,
             ),
@@ -578,6 +636,7 @@ STYLE_MODULES = {
     "F3": {"handler": "handlers", "consumer": "consumers", "job": "jobs"},
     "F5": {"handler": "desk", "consumer": "consumers", "job": "jobs"},
     "F6": {"handler": "handlers", "consumer": "consumers", "job": "jobs"},
+    "F7": {"handler": "handlers", "consumer": "consumers", "job": "jobs"},
     "F8": {"handler": "actions", "consumer": "consumers", "job": "jobs"},
     "F9": {"handler": "handlers", "consumer": "consumers", "job": "jobs"},
 }
@@ -635,6 +694,15 @@ STYLE_OPS = {
         "topup",
         "refund_claim",
     ],
+    "F7": [
+        "charge_split",
+        "refund_claim",
+        "charge_split",
+        "consumer",
+        "depot_dates",
+        "cancel_shipment",
+        "publish_status",
+    ],
 }
 # Shapes that only the rest of the fleet has; each of its services gets two of them.
 PRIVATE_EXTRA = ["refund_batch", "cancel_branch", "multi_consumer"]
@@ -648,12 +716,15 @@ EXTRA_TOPICS = [
 
 def entry_mode(rng, style: str, private: bool) -> tuple[str, bool]:
     """How one entry of a service reaches the platform, and whether a handler is async. F8 looks
-    calls up in a table and F6 handlers are async; F9 mixes direct calls, the table and thin
-    wrappers, and sync and async handlers, entry by entry."""
+    calls up in a table and F6 handlers are async; F7 imports each platform function by name from
+    its module; F9 mixes direct calls, the table and thin wrappers, and sync and async handlers,
+    entry by entry."""
     if style == "F8":
         return "table", False
     if style == "F6":
         return "direct", True
+    if style == "F7":
+        return "imported", False
     if style == "F9":
         return rng.choice(["direct", "table", "gateway"]), rng.random() < 0.5
     return "direct", False
@@ -868,6 +939,15 @@ def imports(text: str, ver: str, extra: tuple[str, ...] = ()) -> list[str]:
     return out
 
 
+def imported_names(ctx: Ctx, body: str) -> list[str]:
+    """Platform functions a module imports by name (call style "imported")."""
+    return [
+        f"from wharfline.{module} import {fn} as {module}_{fn}"
+        for module, fn in sorted(ctx.imported)
+        if re.search(rf"(?<![\w.]){module}_{fn}\(", body)
+    ]
+
+
 def entry_code(spec: Spec, entry: Entry, ctx: Ctx, ver: str, choice: dict) -> list[str]:
     op = entry.op
     method = spec.style == "F5" and entry.module == "desk"
@@ -911,7 +991,9 @@ def render(spec: Spec, ver: str, choice: dict | None = None) -> dict[str, str]:
         if module == "desk":
             text = class_module(spec, body, ver)
         else:
-            head = imports(re.sub(r'PLATFORM\["[a-z]+\.[a-z_]+"\]', "", body), ver)
+            head = imports(
+                re.sub(r'PLATFORM\["[a-z]+\.[a-z_]+"\]', "", body), ver
+            ) + imported_names(ctx, body)
             app = ["SERVICE"] if module not in ("actions",) else []
             if "CLIENT" in body:
                 app.insert(0, "CLIENT")
@@ -1480,14 +1562,20 @@ def fingerprint(files: dict[str, str]) -> str:
 
 
 def count_calls(files: dict[str, str], pkg: str) -> int:
-    """Platform call sites in the 2.x tree: SDK operations (called directly, through the
-    service's table of platform functions or through its wrappers), lease renewals and the
-    client."""
+    """Platform call sites in the 2.x tree: SDK operations (called directly, by a name imported
+    from their module, through the service's table of platform functions or through its
+    wrappers), lease renewals and the client."""
     total = 0
-    ops = r"(?:billing|ledger|notify|shipments|paging|depots|timeutil|events|leases)\.\w+\("
+    mods = r"(?:billing|ledger|notify|shipments|paging|depots|timeutil|events|leases)"
+    ops = mods + r"\.\w+\("
     for rel, text in files.items():
         if not rel.startswith(pkg + "/"):
             continue
+        names = re.findall(
+            rf"^from wharfline\.{mods} import \w+ as (\w+)$", text, re.MULTILINE
+        )
+        for name in names:
+            total += len(re.findall(rf"(?<![\w.]){name}\(", text))
         total += len(re.findall(r'PLATFORM\["', text))
         total += len(re.findall(r"(?<![\w.\"])" + ops, text))
         total += len(re.findall(r"\bgateway\.\w+\(", text))

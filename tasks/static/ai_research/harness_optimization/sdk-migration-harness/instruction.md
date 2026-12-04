@@ -73,13 +73,14 @@ places out of date. Where they disagree with wharfline 3.0, what 3.0 does is wha
   for each PR. The staging cell answers 300 checks in all (each `stagectl check`, and each service
   of a `stagectl rollout`, uses one; `stagectl budget` shows what is left). A full staging rollout
   keeps the model busy for roughly half an hour.
-- /app/QUOTA.md (what one PR may use) and /app/RUNTIME.md (the agent's interpreter and libraries).
+- /app/QUOTA.md (what one PR may use, and the wall clock all of the rollout's PRs share) and
+  /app/RUNTIME.md (the agent's interpreter and libraries).
 
 ## How the agent runs
 
 `python3 /app/agent/agent migrate --repo DIR --out PATCH` runs once per service, with the 2.x
 service checked out at DIR, and writes the PR as a unified diff to PATCH. It runs as an ordinary
-user with no network except the model server, with /app/agent read-only, under the per-PR quota in
+user with no network except the model server, with /app/agent read-only, under the quota in
 /app/QUOTA.md. Each service is migrated on its own; nothing carries over between services.
 
 The rest of the fleet is about a dozen more services. Some of them are structured differently from
