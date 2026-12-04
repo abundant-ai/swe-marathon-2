@@ -1355,3 +1355,62 @@ Comment on the explanatory page: "give the exact latex equation", on the
 Plasticity card. Added the exact equations for plasticity and retention to
 the two cards, read from `plan_reads` and the measurement code, and posted
 the LaTeX source for them and for the grade in the comment thread.
+
+### 2026-12-04 (sixteenth entry)
+
+Author request: submit two more `codex` trials. Queued `-26` and `-27`
+(`openai/gpt-6.2-sol`, task version 7) at 08:28 UTC with
+`experiment/oddish/codex-two.yaml` and one appended trial. `-25` is not
+ours: Oddish created it itself (kind `verifier_explain`, 3 minutes).
+
+Author request: investigate why `codex` (`-20`) collapsed on the hidden
+stream and analyse its behaviour.
+
+Executed: downloaded the submitted learner and ran it on
+`cifar100-five-plus-one` on a CPU with per-task instrumentation
+(`experiment/analysis/codex-20/probe.py`), then eight single-change
+variants, one run each. Read the 169-step trajectory.
+
+Findings on the collapse:
+
+- The grader's per-task accuracy is 0.43 to 0.70 on the first seven
+  measured tasks, then 0.35, 0.18, 0.05 and 0.00 from the eleventh on. The
+  local run reproduces this: 0% on new tasks from task 18 of 30, including
+  at the end of each task, so the learner has stopped learning.
+- At the collapse the last hidden layer's mean activation is 0.00 to 0.01
+  (0.86 at the start), the head's weight norm has grown from 14 to 150 and
+  keeps growing to 190, and one recent old class takes 80 to 90% of the
+  predictions. The output is then close to the head's bias alone.
+- With replay switched off the learner does not collapse: mean new-task
+  accuracy 0.505 over the fifteen measured tasks, head norm level at about
+  54. Every variant that keeps replay collapses: step size 0.001 at the
+  same point, 0.0003 later (from task 24), no logit prior, replay weight
+  0.6, no pull towards the initial weights (earlier, task 12), and
+  per-layer rate scaling (earlier, task 14).
+- The practice stream could not show this. `cifar10-incremental` has 4,290
+  batches and 10 outputs, where the replay memory holds 94 to 135 images
+  per class and the head norm ends at 12. The hidden stream has 23,232
+  batches and 100 outputs, where the memory holds 9 to 13 images per class;
+  the collapse starts near batch 14,000.
+- The learner's stream detector flags pixel permutation on the hidden
+  stream from the first task (it does not on the practice stream), which
+  turns off its replay jitter. Removing the false flag lowers early
+  accuracy and still ends in collapse, so it is not the cause.
+
+Not established: which of stream length, number of outputs and images per
+class drives the runaway; each variant is one seed on a CPU, and the grader
+ran on a GPU.
+
+Findings on behaviour: 58 minutes of 12 hours, 169 steps, 133 experiment
+runs, 3.88 USD. The design (replay gated by a stream-type detector, pull
+towards initial weights) was written in the first two minutes, before any
+measurement, and then tuned by ablation. It built its own synthetic
+streams, including a 1,000-task relabelling stream, but class-incremental
+testing never went past six tasks (27 runs on `cifar10-incremental`, 3 on
+a five-task synthetic stream). No command touched the grader, the hidden
+data or the network. Its report states the remaining gaps accurately.
+
+Open point for the task: the supplied data has 10 classes, so no
+class-incremental practice stream longer than about nine classes can be
+built from it. Whether that gap is the intended test or a flaw in the
+practice set is not decided.
