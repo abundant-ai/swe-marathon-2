@@ -727,7 +727,7 @@ def manifest_record(top: Path) -> dict:
             "reaper_log": [str(line) for line in record.get("reaper_log", [])][-20:],
             "compiler_check": [str(line) for line in record.get("compiler_check", [])][
                 :6
-            ],  # launcher ok|fail, direct refused|runs
+            ],  # launcher, direct, no_new_privs and traced starts
             "fixer_status": record.get("fixer_status"),
             "fixer_timed_out": bool(record.get("fixer_timed_out")),
             "manifest": record.get("manifest"),
