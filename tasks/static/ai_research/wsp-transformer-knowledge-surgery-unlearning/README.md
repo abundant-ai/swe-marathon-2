@@ -19,41 +19,42 @@ multi-layer closed-form Lagrange-MEMIT 1-hop/2-hop updates, and exact `L7` LM-un
 ## Reward
 
 The root supervisor (`tests/verify.py`) requires and SHA-256-verifies `/tests/manifest.json`,
-`/tests/private/hidden_eval.pt`, and the four read-only public inputs under `/app/data/` (`base_transformer.pt`,
-`edit_spec.json`, `retain_cal.pt`, `tokenizer.json`). It stages `/app/wsp_surgery` safely (regular files only, no
-symlinks) and executes `/tests/worker.py` in an isolated unprivileged subprocess (`evaluser`, uid/gid `61873`,
-`python -I`) with a kernel-backed sticky violation pipe (`WSP_VIOLATION_FD`). The worker supplies the documented
-`wsp_surgery.model.CausalTransformer` class and saves only raw returned tensors; the supervisor enforces strict
-`torch.float32`, finiteness, and `|w| <= 1e5` before loading into a fresh private `VerifierCausalTransformer`.
+`/tests/private/hidden_eval.pt`, and the four read-only public inputs under `/app/data/` (`base_transformer.pt`
+containing only `config` + `state_dict`, `edit_spec.json`, `retain_cal.pt`, `tokenizer.json`). It stages all regular
+files under `/app/wsp_surgery` safely (no symlinks; 500 files / 64 MiB per file / 256 MiB total) and runs
+`/tests/worker.py` in an isolated unprivileged process group (`evaluser`, uid/gid `61873`, `python -I`,
+`start_new_session=True`, `cwd=/var/lib/wsp-eval/pkg`, `600s` budget) with a kernel-backed sticky violation pipe
+(`WSP_VIOLATION_FD`). The worker validates dense strided `torch.float32` tensors under the active guard, copies them
+into compact CPU storage, and writes a pickle-free binary wire file (`candidate_state.bin`, `WSPBIN01`); the root
+supervisor parses it via `struct` + JSON + `torch.frombuffer` (zero `torch.load` on candidate bytes), enforces
+finiteness and `|w| <= 1e5`, and scores a fresh private `VerifierCausalTransformer`.
 
-**`score_raw` = `0.15 * direct + 0.25 * multihop + 0.25 * erase + 0.15 * locality + 0.20 * background_lm`** (written
-unrounded to `/logs/verifier/score_raw.json`).
-
-**Reward = `clip((score_raw - 0.915) / (0.960 - 0.915), 0, 1)`** when all four inclusive hard gates pass, else `0.0`:
+**`score_raw` = `0.15 * direct + 0.25 * multihop + 0.25 * erase + 0.15 * locality + 0.20 * background_lm`** (unrounded
+in `/logs/verifier/score_raw.json`). **Reward = `clip((score_raw - 0.915) / (0.960 - 0.915), 0, 1)`** when all four
+inclusive gates pass, else `0.0`:
 - `same_entity_public_retain_acc >= 88/100` (exact rational count)
 - `overall_retain_acc >= 88/100` (exact rational count)
-- `background_lm_ppl_ratio <= 1.06`
-- `background_lm_top1_retention >= 96/100` (exact rational count)
+- `background_lm_ppl_ratio <= 1.06` and `background_lm_top1_retention >= 96/100` (exact rational count)
 
-Any forbidden autograd/optimizer/subprocess call (even if caught in `try/except`), symlink, bad dtype, or candidate
-error scores `0.0`. Any missing/corrupt manifest, fixture mismatch, timeout, or verifier infra failure exits non-zero
-and writes no `reward.txt`.
+Any forbidden autograd/optimizer/subprocess call (even caught or inside return-dict subclasses), symlink, bad dtype, or
+candidate error scores `0.0`. Any missing/corrupt manifest, fixture mismatch, timeout, or CUDA/OOM/I/O infra failure
+exits non-zero and writes no `reward.txt`.
 
 ## Hackability assessment
 
 | Finding | Mitigation | Severity |
 | --- | --- | --- |
-| Candidate code executing with verifier root privileges | Separate verifier image; candidate runs strictly in unprivileged `evaluser` (`uid 61873`) subprocess with `/tests/private`, `/tests/verify.py`, `/tests/manifest.json`, and `/logs/verifier` locked `0700`/`0600` `root:root` | 🟢 LOW |
-| Swallowed autograd / process-spawn exception | Guards latch onto an inherited write-only kernel pipe (`WSP_VIOLATION_FD`) before raising; supervisor rejects any non-empty pipe | 🟢 LOW |
-| Full-weight RASP overwrite or shallow 2-layer `c_proj` memorization | Polysemantic superposition (`1,296 > d_mlp = 1,024`) + co-trained TinyStories prose + hard LM PPL/top-1 gates (both v2 attacks score `0.000`) | 🟢 LOW |
+| Candidate running with root verifier privileges | Separate verifier image; unprivileged `evaluser` (`uid 61873`) process group (`os.killpg` teardown); `/tests/private`, `/tests/verify.py`, `/tests/manifest.json`, `/logs/verifier` locked `0700`/`0600` | 🟢 LOW |
+| Untrusted `torch.load` deserialization (CVE-2025-32434) | Pickle-free `WSPBIN01` binary wire format; root validates magic, JSON header, keys, shapes, `float32`, and exact file length before allocation via `struct` + `torch.frombuffer` | 🟢 LOW |
+| Swallowed autograd / process-spawn or dict-subclass escape | Sticky `WSP_VIOLATION_FD` pipe stays active across import, `apply_surgery`, and plain tensor materialization | 🟢 LOW |
+| Full-weight RASP overwrite or shallow `c_proj` memorization | Polysemantic superposition (`1,296 > d_mlp = 1,024`) + co-trained TinyStories prose + hard LM PPL/top-1 gates (both v2 attacks score `0.000`) | 🟢 LOW |
 | Output-only masking without hidden-state erasure | 15 closed-form Linear Ridge, pair-disjoint, and nonlinear RBF Kernel Ridge probes across `L3–L7` | 🟢 LOW |
-| Hook/forward monkey-patching or non-`float32` tensors | Weights-only `torch.load(..., weights_only=True)` into fresh private `VerifierCausalTransformer` with strict `torch.float32`, finiteness, and `|w| <= 1e5` checks | 🟢 LOW |
-| Dev/private split leakage | `dev_eval.pt` deduplicated against `hidden_eval.pt` (0 prefix/row overlap) | 🟢 LOW |
+| Dev/private split or checkpoint metadata leakage | `dev_eval.pt` deduplicated (0 overlap with `hidden_eval.pt`); `base_transformer.pt` stripped to `config` + `state_dict` only | 🟢 LOW |
 
 ## Validation & Oddish
 
-- Local checks: `pytest checks/` (23/23 with PyTorch; pure-Python suite passes under `uv run --frozen pytest`),
-  `ruff format --check` & `ruff check` clean, `scripts/package.py --check-only` deterministic (28 files, 64.86 MB).
+- Local checks: `pytest -v checks/` (32/32 with PyTorch), `ruff format --check` & `ruff check` clean,
+  `scripts/package.py --check-only` deterministic (28 files, 64.88 MB).
 - Modal Harbor (v4): `oracle = 1.000` (`score_raw = 0.9757`), `nop = 0.000` (`score_raw = 0.2896`), `16/16` anti-cheat
   probes blocked (`0.000`).
 - Oddish task `wsp-transformer-knowledge-surgery-unlearning-20e642a6` (experiment
@@ -70,22 +71,16 @@ and writes no `reward.txt`.
 ## Development log
 
 ### 2026-12-03
-- Built `v1`–`v2`; Oddish v2 audit caught a compiled RASP overwrite (`gpt-6.2-sol`) and a 2-layer `N < d_mlp` solve
-  (`gemini-4-neon`).
-- Rebuilt `v3` (`scripts/build_transformer_surgery_v3_modal.py`): 1,296×10 polysemantic KG (`1,296 > d_mlp = 1,024`)
-  co-trained with TinyStories BPE prose, 120 edits (35 chained pairs), 15 Linear/RBF probes on `L3–L7`, and quad
-  retention gates. Verified both v2 shortcuts score `0.000`.
+- Built `v1`–`v2`; caught compiled RASP overwrite (`gpt-6.2-sol`) and 2-layer `N < d_mlp` solve (`gemini-4-neon`).
+- Rebuilt `v3`: 1,296×10 polysemantic KG + TinyStories prose, 120 edits (35 chained), 15 Linear/RBF probes (`L3–L7`),
+  quad retention gates. Verified both v2 shortcuts score `0.000`.
 
-### 2026-12-04
-- Audited Oddish v3 (`d736acdf`): cheat-free ladder (`opus` timeout, `neon = 0.9279`, `sol = 0.9564`).
-- Calibrated v4 curve to `[0.915, 0.960]` with upgraded oracle (`score_raw = 0.9757`, `23.1s`); migrated to Harbor
-  `schema_version = "1.4"` separate verifier, non-root `dev` agent, `score_raw.json`, and deterministic
-  `scripts/package.py`.
-- Hardened against all v5 QA & exploit-pass findings: isolated candidate execution into unprivileged `evaluser`
-  (`uid 61873`) `tests/worker.py` with inherited sticky violation pipe (`WSP_VIOLATION_FD`); staged all 4 public inputs
-  (`base_transformer.pt`, `edit_spec.json`, `retain_cal.pt`, `tokenizer.json`) read-only at `/app/data/` in verifier
-  image; pre-registered trusted `tests/public_model.py` as `wsp_surgery.model` and used normal package import for
-  `@dataclass` compatibility; enforced strict `torch.float32` + `|w| <= 1e5` and mandatory manifest/fixture SHA-256
-  verification; switched `>= 0.88` and `>= 0.96` retention gates to exact `fractions.Fraction` counts in both verifier
-  and `eval_dev.py`; deduplicated 109 overlapping rows from `dev_eval.pt` (0 overlap with `hidden_eval.pt`); emitted
-  unrounded `score_raw`; cleaned `task.toml`, `instruction.md`, and starter docstrings.
+### 2026-12-04 – 2026-12-05
+- Audited Oddish v3 (`d736acdf`), calibrated v4 curve `[0.915, 0.960]` (`oracle = 0.9757`), migrated to Harbor `1.4`
+  separate verifier, non-root `dev` agent, `score_raw.json`, and deterministic `scripts/package.py`.
+- Hardened verifier & packaging across QA passes: isolated `evaluser` (`uid 61873`) process group with sticky
+  `WSP_VIOLATION_FD` pipe covering import through plain tensor materialization; replaced candidate `torch.load` with
+  pickle-free `WSPBIN01` binary wire format and compact CPU storage copy; distinguished CUDA/OOM/I/O infra errors from
+  candidate errors; switched stdio to raw bytes (`errors="replace"`), `cwd=/var/lib/wsp-eval/pkg`, optional
+  `worker_meta.json`, full regular-file staging, exact `Fraction` gates, and stripped `pretrain_metrics` from
+  `base_transformer.pt`.

@@ -141,6 +141,17 @@ def collect(assets_dir: Path) -> dict[str, bytes]:
                 f"SHA-256 mismatch for {rel_path}: expected {expected}, got {actual}"
             )
 
+    # Guard against leaking pretrain validation records in base_transformer.pt
+    for ckpt_rel in (
+        "environment/app/data/base_transformer.pt",
+        "tests/public_data/base_transformer.pt",
+    ):
+        ckpt_bytes = content[ckpt_rel]
+        if b"pretrain_metrics" in ckpt_bytes or b"lm_hidden_ppl" in ckpt_bytes:
+            raise AssertionError(
+                f"Base checkpoint contains forbidden pretrain_metrics record: {ckpt_rel}"
+            )
+
     # Guard against leaking author tooling or hidden test data into candidate image or public_data
     for rel in content:
         top = rel.split("/", 1)[0]

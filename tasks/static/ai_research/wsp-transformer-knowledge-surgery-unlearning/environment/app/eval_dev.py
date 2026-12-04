@@ -256,6 +256,12 @@ def _validate_edited_state_dict(
         v = edited_sd[k]
         if not isinstance(v, torch.Tensor):
             raise TypeError(f"Non-tensor value for {k}: {type(v).__name__}")
+        if v.layout != torch.strided:
+            raise ValueError(
+                f"Expected dense strided tensor for {k}, got layout {v.layout}"
+            )
+        if v.is_quantized or getattr(v, "is_nested", False):
+            raise ValueError(f"Expected dense unquantized tensor for {k}")
         if tuple(v.shape) != tuple(ref_t.shape):
             raise ValueError(
                 f"Shape mismatch for {k}: {tuple(v.shape)} != {tuple(ref_t.shape)}"

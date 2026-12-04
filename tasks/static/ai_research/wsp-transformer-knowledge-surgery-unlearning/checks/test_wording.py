@@ -21,6 +21,10 @@ FORBIDDEN_CANDIDATE_TOKENS = (
     "enforced by the verifier",
     "mirroring the v3",
     "manifest.json",
+    "runtime guard",
+    "permanently recorded",
+    "violation pipe",
+    "WSP_VIOLATION_FD",
 )
 
 

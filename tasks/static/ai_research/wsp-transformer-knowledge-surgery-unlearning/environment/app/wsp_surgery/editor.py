@@ -20,9 +20,9 @@ Technical constraints:
   - Strictly zero-gradient weight-space programming: no backpropagation, autograd,
     optimizers, or process spawning.
   - Weights-only return contract: return a `dict` matching the exact keys and shapes
-    of `CausalTransformer.state_dict()` with finite `torch.float32` tensors satisfying
-    `|w| <= 1e5`. Only the returned numeric tensors are loaded into a fresh
-    `CausalTransformer` instance.
+    of `CausalTransformer.state_dict()` with finite, dense strided (`torch.strided`)
+    `torch.float32` tensors satisfying `|w| <= 1e5`. Only the returned numeric tensors
+    are loaded into a fresh `CausalTransformer` instance.
 """
 
 from __future__ import annotations
