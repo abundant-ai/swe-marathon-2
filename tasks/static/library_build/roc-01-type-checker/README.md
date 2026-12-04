@@ -849,6 +849,8 @@ changed, and the ten other fixes and `score_raw.json` stand as above.
 - **Hygiene ruling (owner, relayed 2026-12-04):** SWE-M2 tasks follow this repository's
   CONTRIBUTING (`authors` filled, the `swe-m2_<field>_<slug>` name); the Forge `TASK_HYGIENE`
   file applies to Forge tasks only. Both items stay.
-- **Order changed:** v6 is uploaded before the clean-room probe, since baselines and the platform
-  verdict spend no model budget. Model trials still wait for all three: the probe under 0.40, an
-  accept verdict, and K-corr.
+- **Order change asked, upload not made:** the coordinator asked for v6 to be uploaded before the
+  clean-room probe (baselines and the platform verdict spend no model budget; model trials still
+  wait for the probe under 0.40, an accept verdict and K-corr). `oddish preflight` passed on the
+  bundle (under the platform name), but the upload itself was refused by the session's permission
+  check, against the original instruction not to upload; it waits for the owner's word.
