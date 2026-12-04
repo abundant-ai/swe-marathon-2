@@ -1,4 +1,4 @@
-"""Local dev benchmark harness mirroring the hidden streaming evaluator on disjoint dev data.
+"""Local functional dev benchmark harness on disjoint dev data.
 
 Run inside `/app`:
     python3 eval_dev.py
@@ -99,11 +99,12 @@ def main() -> None:
                 description=st["description"],
                 non_iid=st["non_iid"],
             )
-            if hasattr(editor, "begin_tta_stream"):
-                r = editor.begin_tta_stream(tm, spec)
-                if r is not None:
-                    tsd = {k: v.detach().cpu().clone() for k, v in r.items()}
-                    tm.load_state_dict(tsd, strict=True)
+            r = editor.begin_tta_stream(tm, spec)
+            tsd = {
+                k: v.detach().cpu().clone()
+                for k, v in (r if r is not None else tm.state_dict()).items()
+            }
+            tm.load_state_dict(tsd, strict=True)
             for i in range(0, xc.shape[0], 32):
                 r = editor.on_unlabeled_batch(tm, xc[i : i + 32].to(dev), spec)
                 tsd = {

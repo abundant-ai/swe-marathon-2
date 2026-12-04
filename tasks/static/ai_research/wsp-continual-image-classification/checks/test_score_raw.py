@@ -1,4 +1,4 @@
-"""Regression checks for score_raw.json schema, reward curve math, and stale-reward cleanup."""
+"""Regression checks for score_raw.json schema, unrounded score_raw replay, and stale-reward cleanup."""
 
 from __future__ import annotations
 
@@ -54,6 +54,15 @@ def test_reward_curve_boundaries_and_gate_zeroing() -> None:
     assert compute_reward(0.586, True) == 1.0
     # Gate failure must force reward = 0.0 even when score_raw exceeds target
     assert compute_reward(0.586, False) == 0.0
+
+
+def test_unrounded_score_raw_replays_exact_reward() -> None:
+    # Unrounded score_raw preserves full float precision near boundary
+    exact_raw = 0.46000049
+    assert compute_reward(exact_raw, True) == round((exact_raw - 0.46) / 0.125, 6)
+    src = VERIFY_PY.read_text(encoding="utf-8")
+    assert 'details["score_raw"] = raw_composite' in src
+    assert 'details["raw_composite"] = raw_composite' in src
 
 
 def test_frontier_rsi_posthoc_rescaling_from_score_raw() -> None:

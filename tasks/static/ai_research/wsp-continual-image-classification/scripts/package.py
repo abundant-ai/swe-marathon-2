@@ -4,8 +4,8 @@ Usage:
     python3 scripts/package.py --assets <dir_with_generated_pt_files> [--output DIR] [--check-only]
 
 The bundle includes only runtime files (`task.toml`, `instruction.md`, `environment/`,
-`solution/`, `tests/` with staged `tests/private/`). Task-root `README.md`, `checks/`,
-`scripts/`, `experiment/`, and `.gitignore` are strictly excluded from the bundle.
+`solution/`, `tests/` with staged `tests/private/` and `tests/public_data/`). Task-root
+`README.md`, `checks/`, `scripts/`, `experiment/`, and `.gitignore` are strictly excluded.
 """
 
 from __future__ import annotations
@@ -25,10 +25,18 @@ PUBLIC_ASSETS = [
     ("environment/app/data/stage0_cal.pt", "stage0_cal.pt"),
     ("environment/app/data/dev_stream.pt", None),
 ]
+VERIFIER_PUBLIC_ASSETS = [
+    ("environment/app/data/base_resnet18.pt", "base_resnet18.pt"),
+    ("environment/app/data/stage0_cal.pt", "stage0_cal.pt"),
+]
 PRIVATE_ASSETS = [
     ("tests/hidden_stream.pt", "hidden_stream.pt"),
     ("environment/app/data/base_resnet18.pt", "base_resnet18.pt"),
     ("environment/app/data/stage0_cal.pt", "stage0_cal.pt"),
+]
+TRUSTED_CONTRACT_PAIRS = [
+    ("environment/app/wsp_continual/model.py", "tests/public_model.py"),
+    ("environment/app/wsp_continual/stream_types.py", "tests/public_stream_types.py"),
 ]
 SHA_CHECKS = [("base_checkpoint_sha256", "environment/app/data/base_resnet18.pt")]
 
@@ -61,6 +69,19 @@ def collect(assets_dir: Path) -> dict[str, bytes]:
     for sub in ("environment", "solution", "tests"):
         collect_tree(TASK / sub, sub, content)
 
+    # Verify trusted verifier copies of public contracts match environment/app/wsp_continual/
+    for app_rel, test_rel in TRUSTED_CONTRACT_PAIRS:
+        if app_rel not in content or test_rel not in content:
+            raise FileNotFoundError(
+                f"Missing required contract pair: {app_rel} / {test_rel}"
+            )
+        if content[app_rel] != content[test_rel]:
+            raise ValueError(
+                f"Trusted verifier contract drifted from public app: {test_rel} != {app_rel}"
+            )
+    if "tests/worker.py" not in content:
+        raise FileNotFoundError("Missing required verifier worker: tests/worker.py")
+
     # Stage generated public inputs into environment/app/data/ (never hidden eval!)
     for src_rel, _priv_name in PUBLIC_ASSETS:
         src = assets_dir / src_rel
@@ -70,6 +91,13 @@ def collect(assets_dir: Path) -> dict[str, bytes]:
             collect_tree(src, src_rel, content)
         else:
             content[src_rel] = src.read_bytes()
+
+    # Stage ONLY the two approved public inputs into tests/public_data/ (mounted read-only at /app/data/ in verifier)
+    for src_rel, pub_rel in VERIFIER_PUBLIC_ASSETS:
+        src = assets_dir / src_rel
+        if not src.exists():
+            raise FileNotFoundError(f"Missing approved public verifier asset: {src}")
+        content[f"tests/public_data/{pub_rel}"] = src.read_bytes()
 
     # Stage trusted frozen reference assets + private hidden eval into tests/private/
     for src_rel, priv_rel in PRIVATE_ASSETS:
@@ -95,27 +123,13 @@ def collect(assets_dir: Path) -> dict[str, bytes]:
                     f"SHA-256 mismatch for {rel_path}: expected {expected}, got {actual}"
                 )
 
-    # Verify nested dict SHA-256 tables if present (adapter_sha256s / model_sha256)
-    for table_key, base_dir in (
-        ("adapter_sha256s", "environment/app/data/adapters"),
-        ("model_sha256", "environment/app/data/models"),
-    ):
-        if isinstance(manifest.get(table_key), dict):
-            for fname, expected in manifest[table_key].items():
-                rel_path = f"{base_dir}/{fname}"
-                actual = sha256_bytes(content[rel_path])
-                if actual != expected:
-                    raise ValueError(
-                        f"SHA-256 mismatch for {rel_path}: expected {expected}, got {actual}"
-                    )
-
-    # Guard against leaking author tooling or hidden test data into candidate image
+    # Guard against leaking author tooling or hidden test data into candidate or public verifier dirs
     for rel in content:
         top = rel.split("/", 1)[0]
         if top in EXCLUDED_TOP:
             raise AssertionError(f"Forbidden author file in bundle: {rel}")
-        if rel.startswith("environment/") and "hidden_" in rel:
-            raise AssertionError(f"Private hidden eval leaked into environment/: {rel}")
+        if rel.startswith(("environment/", "tests/public_data/")) and "hidden_" in rel:
+            raise AssertionError(f"Private hidden eval leaked into public path: {rel}")
 
     return content
 

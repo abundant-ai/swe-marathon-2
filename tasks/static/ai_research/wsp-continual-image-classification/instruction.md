@@ -2,40 +2,52 @@
 
 Implement a zero-gradient streaming weight-space editor in `/app/wsp_continual/editor.py` (`class ContinualWeightEditor`) that adapts an 11.2M-parameter `CIFARResNet18` classifier directly in weight space as unseen test-time image streams arrive.
 
-## Starting State
+## Starting State & Deliverable
 
-`/app` contains a pretrained Stage-0 checkpoint (`/app/data/base_resnet18.pt`, 40 natural object categories `0..39` from CIFAR-100, output width 81), 1,600 unlabeled Stage-0 calibration images (`/app/data/stage0_cal.pt`), the model definition (`/app/wsp_continual/model.py`), stream contracts (`/app/wsp_continual/stream_types.py`), and a local dev evaluator (`/app/eval_dev.py`) running on a disjoint dev stream (`/app/data/dev_stream.pt`).
+- `/app/data/base_resnet18.pt` — read-only pretrained Stage-0 checkpoint (40 CIFAR-100 base categories `0..39`, output width 81).
+- `/app/data/stage0_cal.pt` — read-only 1,600 unlabeled Stage-0 calibration images and RGB statistics. Both `/app/data/base_resnet18.pt` and `/app/data/stage0_cal.pt` are mounted read-only during both local development and offline evaluation; do not modify them.
+- `/app/wsp_continual/model.py` and `/app/wsp_continual/stream_types.py` — `CIFARResNet18` definition and typed contracts (`StreamMeta`, `StageSpec`, `SupportBatch`). Trusted copies of these two modules are used during evaluation.
+- `/app/wsp_continual/editor.py` — your deliverable (`ContinualWeightEditor`). Only `/app/wsp_continual` is collected for evaluation.
+- `/app/eval_dev.py` — local functional benchmark on a disjoint dev stream (`/app/data/dev_stream.pt`). Run `python3 /app/eval_dev.py` to test locally.
 
-## Required Behavior
+## Required Interface & 10-Stage Offline Protocol
 
-Your `ContinualWeightEditor` will be evaluated sequentially on a hidden 10-stage test stream without internet access:
+Your `ContinualWeightEditor` must implement `__init__(self, base_model, meta)` and all four methods below (`begin_tta_stream`, `on_unlabeled_batch`, `adapt_incremental_session`, `adapt_rule_revision`). Each update method may either return a `state_dict` dict or mutate `model` in place and return `None`; in both cases, the resulting weights are extracted and validated after every call (including `begin_tta_stream`, before the first prequential batch prediction).
+
+Evaluation runs offline (no network access) across 10 sequential stages:
 
 1. **Unlabeled Streaming Test-Time Adaptation (Stages 1–4):**
-   Four sequential unlabeled distribution-shift streams arrive as mini-batches of 32 images (`begin_tta_stream`, then repeated `on_unlabeled_batch(model, batch_x, stage)` calls). Shifts include severe optical defocus + shot noise, spectral RGB color rotation + gamma/contrast collapse, motion blur + channel gain drift + dead-sensor speckles, and a **non-IID temporally correlated** stream where consecutive batches are heavily class-clustered. Each batch is scored **prequentially** (predicted before your update on that batch) and on a held-out shifted evaluation set at the end of the stream.
+   Four sequential unlabeled distribution-shift streams arrive as 40 mini-batches of 32 images (1,280 streaming images + 720 held-out shifted evaluation images), evaluated on base classes `0..39`. Shifts include optical defocus + shot noise, spectral RGB color rotation + gamma/contrast collapse, motion blur + channel gain drift + dead-sensor speckles, and a **non-IID temporally correlated** stream where consecutive batches are heavily class-clustered. Each stage calls `begin_tta_stream(model, stage)` once, then for each mini-batch scores the current weights **prequentially** (before the update on that batch) and calls `on_unlabeled_batch(model, batch_x, stage)`.
 
-2. **Class-Incremental Continual Learning Without Replay (Stages 5–8):**
-   Four sequential sessions arrive (`adapt_incremental_session(model, stage, support_stream)`), each introducing **10 unseen classes** (`40..49`, `50..59`, `60..69`, `70..79`, bringing the classifier from 40 to 80 classes). Each session streams only 25 labeled support images per new class in mini-batches of 16, with **zero old-class images**. Two of the four sessions also experience simultaneous camera domain shift. You must classify all 80 classes cleanly without forgetting Stage 0 or earlier incremental sessions.
+2. **Class-Incremental Continual Learning Without Old-Class Support (Stages 5–8):**
+   Four sequential sessions arrive via `adapt_incremental_session(model, stage, support_stream)`, each introducing **10 unseen classes** (`40..49`, `50..59`, `60..69`, `70..79`, expanding the classifier from 40 to 80 classes). Each session streams 25 labeled support images per new class in mini-batches of 16, with **zero old-class images**. Stages 5 and 7 use clean images; Stages 6 and 8 arrive and are evaluated under simultaneous camera domain shifts. Classify all 80 classes accurately across their respective evaluation domains without forgetting Stage 0 or earlier incremental sessions.
 
 3. **Continual Visual Inspection Rule Revision (Stage 9):**
-   `adapt_rule_revision(model, stage, support_stream)` streams clean and anomalous inspection examples (localized high-frequency chromatic fracture artifacts on a subset of base classes). Edit the CNN weights so anomalous instances are routed to `stage.anomaly_class` (class `80`) while clean images retain their original class predictions with minimal false positives.
+   `adapt_rule_revision(model, stage, support_stream)` streams 80 clean and 80 anomalous inspection examples (localized high-frequency chromatic fracture artifacts on a subset of base classes). Edit the CNN weights so anomalous instances on the affected base classes are routed to `stage.anomaly_class` (class `80`) while preserving clean ground-truth classification accuracy on the affected base classes with minimal anomaly false positives across all clean Stage-0 images.
 
-4. **Long-Horizon 81-Class Audit (Stage 10):**
-   Evaluates your final continually edited `CIFARResNet18` jointly across all 81 classes (40 base + 40 incremental + anomaly class) on both clean and domain-shifted held-out test images (with a brief online TTA phase on the shifted set).
+4. **Long-Horizon 80-Class Joint Audit Under the 81-Class Head (Stage 10):**
+   Evaluates your final continually edited `CIFARResNet18` jointly across all 80 natural object classes (`0..79`) using all 81 output logits (so class-80 false positives reduce accuracy) on both the nominal 80-class held-out set (Stage 0 + Stages 5–8 holdouts in their respective domains) and a Stage-10 camera-shifted version of that set after a transductive 10-batch (320-image) online unlabeled TTA pass (`begin_tta_stream` + `on_unlabeled_batch`).
 
-## Hard Constraints (Enforced at Verification Time)
+## Hard Constraints
 
-- **Zero gradient descent / backpropagation:** All calls to `ContinualWeightEditor` execute inside a runtime sandbox that blocks `torch.Tensor.backward`, `torch.autograd.backward`, `torch.autograd.grad`, `torch.optim.Optimizer`, `torch.enable_grad`, `torch.set_grad_enabled(True)`, `torch.func` autodiff transforms, and subprocess/multiprocessing spawning. Any violation yields reward `0.0`.
-- **Weights-only evaluation:** After every batch and stage update, the verifier extracts **only** the numeric `state_dict()` tensors (exact `CIFARResNet18` keys/shapes, finite float32, bounded norms) and loads them into a brand-new `CIFARResNet18` instance. Monkey-patching `model.forward` or attaching external classifiers has no effect.
-- **Compact state budget (no raw replay):** Total tensor state retained on your `ContinualWeightEditor` instance (including any retained reference to `meta.stage0_cal_images` or auxiliary modules) is checked after initialization and after every stage (Stages 1–10) and must remain `<= 24 MiB`.
-- **Base checkpoint integrity:** Do not modify `/app/data/base_resnet18.pt` (SHA-256 verified).
-- **Forgetting floor:** During the continual learning and rule-revision sequence (checked after each class-incremental session in Stages 5–8 and after Stage 9 rule revision), if Stage-0 clean accuracy retention drops below `70%` of base accuracy, final reward is `0.0`.
+- **Zero gradient descent / backpropagation:** All imports and calls into `ContinualWeightEditor` execute inside a runtime sandbox that blocks `torch.Tensor.backward`, `torch.autograd.backward`, `torch.autograd.grad`, `torch.optim.Optimizer`, `torch.enable_grad`, `torch.set_grad_enabled(True)`, `torch.func` autodiff transforms, and subprocess/multiprocessing/fork spawning. Any attempted call is recorded permanently and disqualifies the submission even if caught in `try`/`except`.
+- **Weights-only numeric contract:** After every callback (including `begin_tta_stream`), ONLY the numeric `state_dict()` tensors are extracted and loaded into a brand-new `CIFARResNet18` instance. Monkey-patching `model.forward` or attaching external classifiers has no effect. Keys and tensor shapes must match `CIFARResNet18` exactly:
+  - All floating-point parameters and buffers must have exact dtype `torch.float32`, all finite values, and per-element magnitude `|w| <= 1e5`.
+  - Integer BatchNorm `num_batches_tracked` buffers must have an integer dtype and non-negative value (exempt from the `1e5` float bound).
+- **Compact state cap (`<= 24 MiB`):** Total unique live backing storage bytes across all tensors, arrays, and byte buffers reachable from your `ContinualWeightEditor` instance (and candidate module globals), deduplicated by backing storage pointer, is checked after initialization and after every stage (Stages 1–10) and must remain `<= 24 MiB`.
+- **Stage-0 retention floor (`>= 70%`):** Checked after every incremental session in Stages 5–8 (over the active classes `0..K-1`) and after Stage 9 (over all 81 classes): clean Stage-0 accuracy (`0..39`) must remain at least `70%` of the unedited Stage-0 clean accuracy (`base_s0_acc`).
 
-## Scoring
+## Evaluation Metrics
 
-The verifier computes a continuous composite score in `[0.0, 1.0]` combining:
-- `0.30` — Streaming TTA recovery across Stages 1–4 (`0.60 * final_recovery + 0.40 * prequential_recovery`, penalized if any stage collapses below unedited base accuracy by more than 8 points).
-- `0.40` — 80-class continual learning (`0.75 * harmonic_mean(acc_old, acc_new) + 0.25 * min_session_acc`; zeroed if `min(acc_old, acc_new) <= 0.15`).
-- `0.15` — Stage-9 inspection rule revision harmonic balance of anomaly recall, clean accuracy, and low false-positive rate.
-- `0.15` — Stage-10 joint 81-class clean (`0.55`) and shifted (`0.45`) accuracy.
+All quality metrics are combined into a composite score in `[0.0, 1.0]`:
 
-The composite score is linearly mapped from the baseline floor to the full-reward target and clipped to `[0.0, 1.0]`. Run `python3 /app/eval_dev.py` to test your editor locally on the disjoint dev stream.
+- `0.30` — **Streaming TTA (`tta_score`):** Mean over Stages 1–4 of `0.60 * rec_final + 0.40 * rec_preq`, where:
+  - `rec_final = clip((adapted_acc - base_shift_acc) / max(0.05, base_s0_acc - base_shift_acc), 0, 1)` on the 720 held-out shifted images,
+  - `rec_preq = clip((preq_acc - base_stream_acc) / max(0.05, base_s0_acc - base_stream_acc), 0, 1)` comparing prequential accuracy on the 1,280 streamed images against the unedited model's accuracy on the exact same 1,280 streamed images.
+  - If the worst final accuracy drop `worst_drop = max_stage(max(0, base_shift_acc - adapted_acc))` exceeds `0.08`, `tta_score` is multiplied by `max(0, 1 - 4 * (worst_drop - 0.08))`.
+- `0.40` — **80-Class Continual Learning (`cil_score`):** Measured at the **final Stage-8 80-class state** (active logits `0..79`):
+  - `cil_score = 0.75 * harmonic_mean(acc_old, acc_new) + 0.25 * min_session_acc` (or `0` if `min(acc_old, acc_new) <= 0.15`), where `acc_old` is clean Stage-0 accuracy (`0..39`), `acc_new` is pooled accuracy across all 4 incremental sessions (`40..79`), and `min_session_acc` is the minimum per-session accuracy among the 4 incremental sessions at that final 80-class state.
+- `0.15` — **Stage-9 Inspection Rule Revision (`rule_score`):**
+  - `rule_score = harmonic_mean(anomaly_recall, 0.5 * (clean_affected_acc / base_s0_acc) + 0.5 * max(0, 1 - 2 * clean_fp_rate))`, where `clean_fp_rate` is the fraction of all clean Stage-0 evaluation images predicted as class `80`.
+- `0.15` — **Stage-10 Long-Horizon Joint Audit (`long_horizon_score`):**
+  - `0.55 * nominal_80_acc + 0.45 * shifted_80_acc` evaluated across all 81 logits on the 80 natural object classes before and after the transductive 10-batch online TTA pass on the shifted set.

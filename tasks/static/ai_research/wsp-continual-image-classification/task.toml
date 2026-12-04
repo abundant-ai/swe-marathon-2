@@ -3,23 +3,14 @@ artifacts = ["/app/wsp_continual"]
 
 [task]
 name = "abundant/swe-m2_ai-research_wsp-continual-image-classification"
-description = "Zero-gradient Weight-Space Programming for 10-stage continual streaming image classification and visual inspection rule editing on an 11.2M-parameter CIFARResNet18"
+description = "Zero-gradient Weight-Space Programming for 10-stage continual streaming image classification and visual inspection rule editing on an 11.2M-parameter CIFARResNet18."
 authors = [{ name = "Arnav Raj", email = "arnavraj.iitd@gmail.com" }]
-keywords = ["weight-space-programming", "continual-learning", "test-time-adaptation", "cnn", "resnet18", "vision", "ai-research"]
 
 [metadata]
 reward_type = "continuous"
 difficulty = "hard"
 category = "ai_research"
 tags = ["weight-space-programming", "continual-learning", "test-time-adaptation", "vision", "gpu"]
-domain = "AI research"
-field = "weight-space programming and continual learning"
-subfield = "zero-gradient continual vision adaptation and rule editing"
-expert_time_estimate_hours = 36
-open_internet_justification = "No phase of the task has network access: agent development and separate-container GPU verification both run with network_mode = no-network. Only container image builds install pinned PyTorch/NumPy/SciPy packages."
-difficulty_explanation = "The candidate must design a strictly zero-gradient ContinualWSPEditor operating under a 24 MB persistent state cap across a 10-stage hidden CIFAR-100 stream combining test-time distribution shifts, 4-session class-incremental learning (+20 classes), explicit visual anomaly rule grafting, and 81-class joint generalization while maintaining >= 0.70 Stage-0 retention. On Oddish v3, claude-opus-5-5 scored 0.668, gemini-4-neon scored 0.491, and gpt-6.2-sol scored 0.000 (3-model mean 0.386)."
-solution_explanation = "Reference oracle performs zero-gradient BatchNorm recalibration, regularized LDA/Mahalanobis prototype expansion anchored to Stage-0 covariance, and high-contrast visual defect detector grafting within the 24 MB memory cap, reaching score_raw 0.5860 (reward 1.000) in ~14s on Modal L4."
-verification_explanation = "The separate GPU verifier loads the delivered /app/wsp_continual package against trusted frozen checkpoints and tests/private/hidden_stream.pt, enforces zero-gradient execution, asset SHA-256 integrity, recursive <= 24 MB tensor state budget (no attribute-name exemptions), and Stage-0 forgetting floor >= 0.70, logging score_raw in /logs/verifier/score_raw.json beside reward.txt."
 
 [agent]
 network_mode = "no-network"

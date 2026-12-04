@@ -126,11 +126,6 @@ class ContinualWeightEditor:
         )
         self.src_p27_sqrt = vs27 @ torch.diag(es27.clamp_min(1e-7).sqrt()) @ vs27.T
 
-        # Compact uint8 calibration sample (256 images = 0.75 MiB) for Stage-9 clean threshold calibration
-        self.cal_sample_u8 = (
-            (cal_x[:256] * 255.0).round().clamp(0, 255).to(torch.uint8).clone()
-        )
-
         # Precompute compact Stage-0 ACIL sufficient statistics from unlabeled calibration images
         base_model.eval()
         feats_list, logits_list = [], []
@@ -520,7 +515,6 @@ class ContinualWeightEditor:
             return None
         sup_anom_x = x_sup[is_anom]
         sup_clean_x = x_sup[~is_anom]
-        cal_x = self.cal_sample_u8.float() / 255.0
 
         # Step 1: Closed-form spectral 3x3x3 defect filter discovery via covariance difference
         def _patches(imgs: torch.Tensor) -> torch.Tensor:
@@ -543,7 +537,7 @@ class ContinualWeightEditor:
             xn = (imgs.to(self.device) - model.input_mean) / model.input_std
             return F.conv2d(xn, filt.unsqueeze(0), padding=1).squeeze(1)
 
-        r_clean = _conv_resp(torch.cat([cal_x, sup_clean_x], dim=0))
+        r_clean = _conv_resp(sup_clean_x)
         r_anom = _conv_resp(sup_anom_x)
         q_pos = float(r_clean.reshape(-1).quantile(0.9995).item())
         q_neg = float((-r_clean).reshape(-1).quantile(0.9995).item())
@@ -556,7 +550,7 @@ class ContinualWeightEditor:
             tau = q_pos * 1.15
 
         # Step 2: Select 1 least-active channel per stage (`conv1/layer1`, `layer2`, `layer3`, `layer4`)
-        fcal = model.forward_features(cal_x[:128].to(self.device))
+        fcal = model.forward_features(sup_clean_x.to(self.device))
         k0 = int(fcal["c1"].abs().mean(dim=(0, 2, 3)).argmin().item())
         k2 = int(fcal["l2"].abs().mean(dim=(0, 2, 3)).argmin().item())
         k3 = int(fcal["l3"].abs().mean(dim=(0, 2, 3)).argmin().item())
@@ -639,7 +633,7 @@ class ContinualWeightEditor:
                 ls.append(f["logits"][:, other_cls].max(dim=1).values.cpu())
             return torch.cat(ks, dim=0), torch.cat(ls, dim=0)
 
-        s_cl, l_cl = _eval_k4(torch.cat([cal_x, sup_clean_x], dim=0))
+        s_cl, l_cl = _eval_k4(sup_clean_x)
         s_an, l_an = _eval_k4(sup_anom_x)
 
         k4_thr = max(

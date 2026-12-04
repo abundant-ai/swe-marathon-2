@@ -1,7 +1,4 @@
-"""Deterministic real-world image corruption and visual-anomaly generators.
-
-Used both for dev benchmarking and hidden test-stream synthesis.
-"""
+"""Deterministic image corruption and visual-anomaly generators for local development."""
 
 from __future__ import annotations
 

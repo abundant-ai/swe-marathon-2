@@ -1,4 +1,4 @@
-"""Scan candidate-visible files to guarantee no private grading thresholds or paths leak."""
+"""Scan candidate-visible files to guarantee no private grading thresholds, paths, or internal framing leak."""
 
 from __future__ import annotations
 
@@ -12,6 +12,15 @@ FORBIDDEN_CANDIDATE_TOKENS = (
     "/tests/private/",
     "score_raw.json",
     "oracle_",
+    "hidden test verifier",
+    "hidden streaming evaluator",
+    "hidden test-stream",
+    "linearly mapped",
+    "full-reward target",
+    "baseline floor",
+    "yields reward",
+    "final reward is",
+    "Oddish",
 )
 
 
@@ -27,3 +36,19 @@ def test_instruction_and_app_do_not_leak_grading_internals() -> None:
             assert tok not in text, (
                 f"Forbidden grading token {tok!r} found in candidate file {path.relative_to(TASK)}"
             )
+
+
+def test_instruction_documents_numeric_and_interface_contracts() -> None:
+    inst = (TASK / "instruction.md").read_text(encoding="utf-8")
+    for required in (
+        "begin_tta_stream",
+        "torch.float32",
+        "1e5",
+        "num_batches_tracked",
+        "24 MiB",
+        "70%",
+        "base_stream_acc",
+    ):
+        assert required in inst, (
+            f"Missing required contract token in instruction.md: {required!r}"
+        )
