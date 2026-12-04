@@ -1281,3 +1281,17 @@ version 7 and re-graded the saved files of both finished trials with
 supersedes the reference solution's `-18`, and `-24` supersedes `codex`
 `-20`. Each re-grading runs the learner on the hidden stream again, so the
 measurements can differ slightly from the first grading.
+
+### 2026-12-04 (ninth entry)
+
+`-24`, the re-grading of `codex` under the new stream score, finished with
+reward 0.283 (0.000 under the old rule). `-23`, the re-grading of the
+reference solution, was still running at 08:05 UTC.
+
+Author requests for an explanation of the streams and of how a learner is
+trained and tested. Published a private explanatory page (kept outside the
+repository under the git-ignored `experiment/artifact/`): a four-step
+walk-through of the sandbox, the files that may change, the five
+development streams and the hidden stream; a toy example of training,
+saving and the two tests with made-up numbers; and a worked example on
+`cifar100-five-plus-one` with the two finished trials.
