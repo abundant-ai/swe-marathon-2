@@ -1,0 +1,199 @@
+{
+ "asset": {
+  "activeManifest": "urn:c2pa:9eaebddf-5597-4768-91a1-553ac877143d",
+  "verdict": "Invalid"
+ },
+ "crjson": {
+  "@context": {
+   "@vocab": "https://c2pa.org/crjson/"
+  },
+  "jsonGenerator": {
+   "name": "c2pav",
+   "version": "1.0.0"
+  },
+  "manifests": [
+   {
+    "assertions": {
+     "c2pa.actions.v2": {
+      "actions": [
+       {
+        "action": "c2pa.created",
+        "digitalSourceType": "http://cv.iptc.org/newscodes/digitalsourcetype/algorithmicMedia",
+        "softwareAgent": {
+         "name": "Clip Studio",
+         "version": "8.9"
+        },
+        "when": "2026-02-10T13:54:00Z"
+       },
+       {
+        "action": "c2pa.filtered"
+       },
+       {
+        "action": "c2pa.edited"
+       }
+      ],
+      "allActionsIncluded": true
+     },
+     "c2pa.hash.data": {
+      "alg": "sha384",
+      "exclusions": [
+       {
+        "length": 5050,
+        "start": 20
+       }
+      ],
+      "hash": "b64'6Zx/n31XZc0n0zUa+Kmzp+CwMZTO2vN8Wck0hRK5rZfYcXsKFL7m6WIIBGULvftx'",
+      "name": "jumbf manifest",
+      "pad": "b64'AAAAAA=='"
+     },
+     "c2pa.metadata": {
+      "@context": {
+       "dc": "http://purl.org/dc/elements/1.1/",
+       "photoshop": "http://ns.adobe.com/photoshop/1.0/"
+      },
+      "dc:title": "Council vote",
+      "photoshop:City": "Denver"
+     },
+     "com.example.capture-info": {
+      "device": "X-T5",
+      "seq": 772
+     }
+    },
+    "claim.v2": {
+     "alg": "sha256",
+     "claim_generator_info": {
+      "name": "Desk Editor",
+      "version": "1.0.0"
+     },
+     "created_assertions": [
+      {
+       "hash": "b64'Xm7GkqULgqopbl+2vdVUXPFAj8wUEN5yA9hGUKWt+pA='",
+       "url": "self#jumbf=/c2pa/urn:c2pa:9eaebddf-5597-4768-91a1-553ac877143d/c2pa.assertions/c2pa.actions.v2"
+      },
+      {
+       "hash": "b64'dGB6tC1+Ejhp8njcwoT+D5i/zhLk9A9DUqDLwKwto88='",
+       "url": "self#jumbf=/c2pa/urn:c2pa:9eaebddf-5597-4768-91a1-553ac877143d/c2pa.assertions/c2pa.metadata"
+      },
+      {
+       "hash": "b64'4J6+JuPEzCRXK/shkgFRGx/8nIqimWVW74JGcbw1I+I='",
+       "url": "self#jumbf=/c2pa/urn:c2pa:9eaebddf-5597-4768-91a1-553ac877143d/c2pa.assertions/c2pa.hash.data"
+      },
+      {
+       "hash": "b64'FYKzn/suRkJ22NucCysOmxdDtxQJPEQ/6YOm4cFxO6c='",
+       "url": "self#jumbf=/c2pa/urn:c2pa:9eaebddf-5597-4768-91a1-553ac877143d/c2pa.assertions/com.example.capture-info"
+      }
+     ],
+     "gathered_assertions": [],
+     "instanceID": "xmp:iid:d390a2ea-24f6-4779-9001-670c49e9bf04",
+     "redacted_assertions": [],
+     "signature": "self#jumbf=/c2pa/urn:c2pa:9eaebddf-5597-4768-91a1-553ac877143d/c2pa.signature"
+    },
+    "isCompressedManifest": false,
+    "isUpdateManifest": false,
+    "label": "urn:c2pa:9eaebddf-5597-4768-91a1-553ac877143d",
+    "signature": {
+     "algorithm": "ES256",
+     "certificateInfo": {
+      "issuer": {
+       "C": "US",
+       "CN": "Bluepine Signing CA 1",
+       "O": "Bluepine Certification"
+      },
+      "serialNumber": "2919553176",
+      "subject": {
+       "C": "US",
+       "CN": "Studio Signer 17",
+       "O": "Riverside Gazette",
+       "OU": "Imaging"
+      },
+      "validity": {
+       "notAfter": "2031-01-01T00:00:00Z",
+       "notBefore": "2025-01-01T00:00:00Z"
+      }
+     },
+     "timeStampInfo": {
+      "certificateInfo": {
+       "issuer": {
+        "C": "US",
+        "CN": "Tidewater Time CA",
+        "O": "Tidewater Time"
+       },
+       "serialNumber": "2919371039",
+       "subject": {
+        "C": "US",
+        "CN": "Tidewater TSA 1",
+        "O": "Tidewater Time"
+       },
+       "validity": {
+        "notAfter": "2033-01-01T00:00:00Z",
+        "notBefore": "2023-01-01T00:00:00Z"
+       }
+      },
+      "timestamp": "2026-02-10T14:00:32Z"
+     }
+    },
+    "validationResults": {
+     "failure": [
+      {
+       "code": "signingCredential.ocsp.revoked",
+       "url": "self#jumbf=/c2pa/urn:c2pa:9eaebddf-5597-4768-91a1-553ac877143d/c2pa.signature"
+      }
+     ],
+     "informational": [
+      {
+       "code": "timeOfSigning.insideValidity",
+       "url": "self#jumbf=/c2pa/urn:c2pa:9eaebddf-5597-4768-91a1-553ac877143d/c2pa.signature"
+      }
+     ],
+     "specVersion": "2.5.0",
+     "success": [
+      {
+       "code": "assertion.dataHash.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:9eaebddf-5597-4768-91a1-553ac877143d/c2pa.assertions/c2pa.hash.data"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:9eaebddf-5597-4768-91a1-553ac877143d/c2pa.assertions/c2pa.actions.v2"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:9eaebddf-5597-4768-91a1-553ac877143d/c2pa.assertions/c2pa.hash.data"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:9eaebddf-5597-4768-91a1-553ac877143d/c2pa.assertions/c2pa.metadata"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:9eaebddf-5597-4768-91a1-553ac877143d/c2pa.assertions/com.example.capture-info"
+      },
+      {
+       "code": "claimSignature.insideValidity",
+       "url": "self#jumbf=/c2pa/urn:c2pa:9eaebddf-5597-4768-91a1-553ac877143d/c2pa.signature"
+      },
+      {
+       "code": "claimSignature.validated",
+       "url": "self#jumbf=/c2pa/urn:c2pa:9eaebddf-5597-4768-91a1-553ac877143d/c2pa.signature"
+      },
+      {
+       "code": "signingCredential.trusted",
+       "url": "self#jumbf=/c2pa/urn:c2pa:9eaebddf-5597-4768-91a1-553ac877143d/c2pa.signature"
+      },
+      {
+       "code": "timeStamp.trusted",
+       "url": "self#jumbf=/c2pa/urn:c2pa:9eaebddf-5597-4768-91a1-553ac877143d/c2pa.signature"
+      },
+      {
+       "code": "timeStamp.validated",
+       "url": "self#jumbf=/c2pa/urn:c2pa:9eaebddf-5597-4768-91a1-553ac877143d/c2pa.signature"
+      }
+     ],
+     "validationTime": "2027-01-15T00:00:00Z"
+    }
+   }
+  ]
+ },
+ "states": {
+  "urn:c2pa:9eaebddf-5597-4768-91a1-553ac877143d": "WellFormed"
+ }
+}

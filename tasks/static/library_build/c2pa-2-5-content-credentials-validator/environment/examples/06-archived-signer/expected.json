@@ -1,0 +1,183 @@
+{
+ "asset": {
+  "activeManifest": "urn:c2pa:ab26c725-c90d-4d29-b2fc-b4d06f884861",
+  "verdict": "Trusted"
+ },
+ "crjson": {
+  "@context": {
+   "@vocab": "https://c2pa.org/crjson/"
+  },
+  "jsonGenerator": {
+   "name": "c2pav",
+   "version": "1.0.0"
+  },
+  "manifests": [
+   {
+    "assertions": {
+     "c2pa.actions.v2": {
+      "actions": [
+       {
+        "action": "c2pa.created",
+        "digitalSourceType": "http://cv.iptc.org/newscodes/digitalsourcetype/algorithmicMedia",
+        "softwareAgent": {
+         "name": "Desk Editor",
+         "version": "7.6"
+        },
+        "when": "2025-07-14T08:32:00Z"
+       },
+       {
+        "action": "c2pa.color_adjustments"
+       },
+       {
+        "action": "c2pa.modified"
+       }
+      ],
+      "allActionsIncluded": true
+     },
+     "c2pa.hash.data": {
+      "alg": "sha256",
+      "exclusions": [
+       {
+        "length": 5062,
+        "start": 20
+       }
+      ],
+      "hash": "b64'mLscxs02sUFni1fFVBWDwdLszIsZTOLxJbeufbW6OiU='",
+      "name": "jumbf manifest",
+      "pad": "b64'AAAAAA=='"
+     },
+     "c2pa.thumbnail.claim.jpeg": {},
+     "org.newsdesk.workflow": {
+      "device": "Z9",
+      "seq": 161
+     }
+    },
+    "claim.v2": {
+     "alg": "sha256",
+     "claim_generator_info": {
+      "name": "Desk Editor",
+      "specVersion": "2.5.0",
+      "version": "3.9.0"
+     },
+     "created_assertions": [
+      {
+       "hash": "b64'51xINGtaSFrKxnQlmIsbb7NeTQQLbm4d9Bk3HgzbjJ0='",
+       "url": "self#jumbf=c2pa.assertions/c2pa.thumbnail.claim.jpeg"
+      },
+      {
+       "hash": "b64'c798YPEuhWmOVjlf2Sx04Gz5QtfTSvWL6qrNhZ0OM7U='",
+       "url": "self#jumbf=c2pa.assertions/org.newsdesk.workflow"
+      },
+      {
+       "hash": "b64'WP6exB6Gb4m2VbV2oTKSA26tCWimfU8L5gDcH+OOW1c='",
+       "url": "self#jumbf=c2pa.assertions/c2pa.actions.v2"
+      },
+      {
+       "hash": "b64'yCud0JU2Iu1yud++XPPWwH2TDGN7q4ChWA/an1yOdTI='",
+       "url": "self#jumbf=c2pa.assertions/c2pa.hash.data"
+      }
+     ],
+     "gathered_assertions": [],
+     "instanceID": "xmp:iid:3f05d966-65e3-4cee-95a5-a307366896d8",
+     "redacted_assertions": [],
+     "signature": "self#jumbf=/c2pa/urn:c2pa:ab26c725-c90d-4d29-b2fc-b4d06f884861/c2pa.signature"
+    },
+    "isCompressedManifest": false,
+    "isUpdateManifest": false,
+    "label": "urn:c2pa:ab26c725-c90d-4d29-b2fc-b4d06f884861",
+    "signature": {
+     "algorithm": "ES384",
+     "certificateInfo": {
+      "issuer": {
+       "C": "US",
+       "CN": "Bluepine Signing CA 1",
+       "O": "Bluepine Certification"
+      },
+      "serialNumber": "2919513581",
+      "subject": {
+       "C": "US",
+       "CN": "Studio Signer 12",
+       "O": "Riverside Gazette",
+       "OU": "Imaging"
+      },
+      "validity": {
+       "notAfter": "2026-01-31T00:00:00Z",
+       "notBefore": "2024-01-01T00:00:00Z"
+      }
+     },
+     "timeStampInfo": {
+      "certificateInfo": {
+       "issuer": {
+        "C": "US",
+        "CN": "Tidewater Time CA",
+        "O": "Tidewater Time"
+       },
+       "serialNumber": "2919371039",
+       "subject": {
+        "C": "US",
+        "CN": "Tidewater TSA 1",
+        "O": "Tidewater Time"
+       },
+       "validity": {
+        "notAfter": "2033-01-01T00:00:00Z",
+        "notBefore": "2023-01-01T00:00:00Z"
+       }
+      },
+      "timestamp": "2025-07-14T09:30:02Z"
+     }
+    },
+    "validationResults": {
+     "failure": [],
+     "informational": [],
+     "specVersion": "2.5.0",
+     "success": [
+      {
+       "code": "assertion.dataHash.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:ab26c725-c90d-4d29-b2fc-b4d06f884861/c2pa.assertions/c2pa.hash.data"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:ab26c725-c90d-4d29-b2fc-b4d06f884861/c2pa.assertions/c2pa.actions.v2"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:ab26c725-c90d-4d29-b2fc-b4d06f884861/c2pa.assertions/c2pa.hash.data"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:ab26c725-c90d-4d29-b2fc-b4d06f884861/c2pa.assertions/c2pa.thumbnail.claim.jpeg"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:ab26c725-c90d-4d29-b2fc-b4d06f884861/c2pa.assertions/org.newsdesk.workflow"
+      },
+      {
+       "code": "claimSignature.insideValidity",
+       "url": "self#jumbf=/c2pa/urn:c2pa:ab26c725-c90d-4d29-b2fc-b4d06f884861/c2pa.signature"
+      },
+      {
+       "code": "claimSignature.validated",
+       "url": "self#jumbf=/c2pa/urn:c2pa:ab26c725-c90d-4d29-b2fc-b4d06f884861/c2pa.signature"
+      },
+      {
+       "code": "signingCredential.trusted",
+       "url": "self#jumbf=/c2pa/urn:c2pa:ab26c725-c90d-4d29-b2fc-b4d06f884861/c2pa.signature"
+      },
+      {
+       "code": "timeStamp.trusted",
+       "url": "self#jumbf=/c2pa/urn:c2pa:ab26c725-c90d-4d29-b2fc-b4d06f884861/c2pa.signature"
+      },
+      {
+       "code": "timeStamp.validated",
+       "url": "self#jumbf=/c2pa/urn:c2pa:ab26c725-c90d-4d29-b2fc-b4d06f884861/c2pa.signature"
+      }
+     ],
+     "validationTime": "2027-01-15T00:00:00Z"
+    }
+   }
+  ]
+ },
+ "states": {
+  "urn:c2pa:ab26c725-c90d-4d29-b2fc-b4d06f884861": "Trusted"
+ }
+}

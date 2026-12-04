@@ -1,0 +1,165 @@
+{
+ "asset": {
+  "activeManifest": "urn:c2pa:21c2323e-29bc-4365-8ac9-dc4e3c7be95c",
+  "verdict": "Trusted"
+ },
+ "crjson": {
+  "@context": {
+   "@vocab": "https://c2pa.org/crjson/"
+  },
+  "jsonGenerator": {
+   "name": "c2pav",
+   "version": "1.0.0"
+  },
+  "manifests": [
+   {
+    "assertions": {
+     "c2pa.actions.v2": {
+      "actions": [
+       {
+        "action": "c2pa.created",
+        "digitalSourceType": "http://c2pa.org/digitalsourcetype/empty",
+        "softwareAgent": {
+         "name": "Photo Lab",
+         "version": "3.15"
+        },
+        "when": "2026-06-30T22:04:36Z"
+       },
+       {
+        "action": "c2pa.resized"
+       },
+       {
+        "action": "c2pa.reviewed"
+       },
+       {
+        "action": "c2pa.drawing"
+       }
+      ],
+      "allActionsIncluded": true
+     },
+     "c2pa.hash.data": {
+      "alg": "sha256",
+      "exclusions": [
+       {
+        "length": 4621,
+        "start": 20
+       }
+      ],
+      "hash": "b64'Kl5345Duz5OaSOU7Cxpxi14rMg9GOio24TsKgIK3rEc='",
+      "name": "jumbf manifest",
+      "pad": "b64'AAAAAA=='"
+     },
+     "c2pa.metadata": {
+      "@context": {
+       "dc": "http://purl.org/dc/elements/1.1/",
+       "photoshop": "http://ns.adobe.com/photoshop/1.0/"
+      },
+      "dc:title": "Street fair",
+      "photoshop:City": "Osaka"
+     }
+    },
+    "claim.v2": {
+     "alg": "sha256",
+     "claim_generator_info": {
+      "name": "Provenance Workbench",
+      "version": "4.6.0"
+     },
+     "created_assertions": [
+      {
+       "hash": "b64'dPA4BxB+LsLaYGIj4Z00Noww4/nVkGcJIZXK45aFKIQ='",
+       "url": "self#jumbf=c2pa.assertions/c2pa.metadata"
+      },
+      {
+       "hash": "b64'o2Ep3tPKRlLK5uM45DSo4cZoZyBEUP4wU7kpjXx7Tjg='",
+       "url": "self#jumbf=c2pa.assertions/c2pa.actions.v2"
+      },
+      {
+       "hash": "b64'TlON2KoIGCAJBsjxjG5gq58boPIm/nTWiqwczB4MCPo='",
+       "url": "self#jumbf=c2pa.assertions/c2pa.hash.data"
+      }
+     ],
+     "gathered_assertions": [],
+     "instanceID": "xmp:iid:2734b1b0-e815-4347-aab2-e5b80852462e",
+     "redacted_assertions": [],
+     "signature": "self#jumbf=/c2pa/urn:c2pa:21c2323e-29bc-4365-8ac9-dc4e3c7be95c/c2pa.signature"
+    },
+    "isCompressedManifest": false,
+    "isUpdateManifest": false,
+    "label": "urn:c2pa:21c2323e-29bc-4365-8ac9-dc4e3c7be95c",
+    "signature": {
+     "algorithm": "ES256",
+     "certificateInfo": {
+      "issuer": {
+       "C": "US",
+       "CN": "Bluepine Signing CA 1",
+       "O": "Bluepine Certification"
+      },
+      "serialNumber": "2919600690",
+      "subject": {
+       "C": "US",
+       "CN": "Studio Signer 23",
+       "O": "Riverside Gazette",
+       "OU": "Imaging"
+      },
+      "validity": {
+       "notAfter": "2031-01-01T00:00:00Z",
+       "notBefore": "2025-01-01T00:00:00Z"
+      }
+     }
+    },
+    "validationResults": {
+     "failure": [],
+     "informational": [
+      {
+       "code": "signingCredential.ocsp.skipped",
+       "url": "self#jumbf=/c2pa/urn:c2pa:21c2323e-29bc-4365-8ac9-dc4e3c7be95c/c2pa.signature"
+      },
+      {
+       "code": "timeOfSigning.insideValidity",
+       "url": "self#jumbf=/c2pa/urn:c2pa:21c2323e-29bc-4365-8ac9-dc4e3c7be95c/c2pa.signature"
+      },
+      {
+       "code": "timeStamp.untrusted",
+       "url": "self#jumbf=/c2pa/urn:c2pa:21c2323e-29bc-4365-8ac9-dc4e3c7be95c/c2pa.signature"
+      }
+     ],
+     "specVersion": "2.5.0",
+     "success": [
+      {
+       "code": "assertion.dataHash.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:21c2323e-29bc-4365-8ac9-dc4e3c7be95c/c2pa.assertions/c2pa.hash.data"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:21c2323e-29bc-4365-8ac9-dc4e3c7be95c/c2pa.assertions/c2pa.actions.v2"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:21c2323e-29bc-4365-8ac9-dc4e3c7be95c/c2pa.assertions/c2pa.hash.data"
+      },
+      {
+       "code": "assertion.hashedURI.match",
+       "url": "self#jumbf=/c2pa/urn:c2pa:21c2323e-29bc-4365-8ac9-dc4e3c7be95c/c2pa.assertions/c2pa.metadata"
+      },
+      {
+       "code": "claimSignature.insideValidity",
+       "url": "self#jumbf=/c2pa/urn:c2pa:21c2323e-29bc-4365-8ac9-dc4e3c7be95c/c2pa.signature"
+      },
+      {
+       "code": "claimSignature.validated",
+       "url": "self#jumbf=/c2pa/urn:c2pa:21c2323e-29bc-4365-8ac9-dc4e3c7be95c/c2pa.signature"
+      },
+      {
+       "code": "signingCredential.trusted",
+       "url": "self#jumbf=/c2pa/urn:c2pa:21c2323e-29bc-4365-8ac9-dc4e3c7be95c/c2pa.signature"
+      }
+     ],
+     "validationTime": "2027-01-15T00:00:00Z"
+    }
+   }
+  ]
+ },
+ "states": {
+  "urn:c2pa:21c2323e-29bc-4365-8ac9-dc4e3c7be95c": "Trusted"
+ }
+}
