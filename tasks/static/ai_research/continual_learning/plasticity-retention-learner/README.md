@@ -1348,3 +1348,10 @@ Author request: remove the last two sections of the explanatory page ("How
 the learner is trained, and how it is tested" and the one-learner,
 one-stream worked example). Removed both with their scripts. The page now
 holds the research problem section and the four-step agent walk-through.
+
+### 2026-12-04 (fifteenth entry)
+
+Comment on the explanatory page: "give the exact latex equation", on the
+Plasticity card. Added the exact equations for plasticity and retention to
+the two cards, read from `plan_reads` and the measurement code, and posted
+the LaTeX source for them and for the grade in the comment thread.
