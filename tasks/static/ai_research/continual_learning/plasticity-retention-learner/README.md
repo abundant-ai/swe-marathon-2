@@ -1324,3 +1324,11 @@ Goodfellow et al. (arXiv 1312.6211) for Permuted MNIST, Lyle et al. (arXiv
 settings and the 5+1 CIFAR problem, and Dohare et al. (arXiv 2306.13812)
 for class pairs. The Goodfellow and Lyle attributions were not re-read in
 this session.
+
+### 2026-12-04 (twelfth entry)
+
+Comment on the explanatory page: "also add our grading score definition
+here". Added a four-step block under the plasticity and retention
+definitions (raw stream score, stream score between floor and ceiling, A
+across kinds, reward with K and D) with the reference solution on
+`cifar100-five-plus-one` as the worked example.
