@@ -1,0 +1,19 @@
+radius 3
+   # # # #
+  # . # . #
+ # . . . . #
+# . . . . . #
+ # . . . . #
+  # . . . #
+   # # # #
+turn 77
+ore 0 2
+piece -1 0 hearth me 2
+piece 0 0 guard me 5
+piece 1 0 lancer them 3
+piece -2 2 worker me 2
+piece -1 2 lancer them 3
+review 1
+end
+value 46
+sound -2 2 move ne

@@ -1,0 +1,17 @@
+radius 3
+   # # # #
+  # . . . #
+ # . . . . #
+# . . . * . #
+ # . . . . #
+  # . . . #
+   # # # #
+turn 17
+ore 4 4
+piece 2 -1 worker them 2
+piece -1 0 lancer them 1
+piece 0 0 worker me 2
+review 1
+end
+value -7
+sound 0 0 move ne

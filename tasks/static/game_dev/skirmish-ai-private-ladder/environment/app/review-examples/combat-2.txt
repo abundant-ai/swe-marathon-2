@@ -1,0 +1,17 @@
+radius 3
+   # # # #
+  # . . . #
+ # . . . . #
+# . . . . . #
+ # . . . . #
+  # . . . #
+   # # # #
+turn 57
+ore 1 0
+piece 0 -2 lancer me 3
+piece 1 -1 guard me 3
+piece 1 0 guard them 2
+piece -1 2 lancer them 3
+review 1
+end
+value 0

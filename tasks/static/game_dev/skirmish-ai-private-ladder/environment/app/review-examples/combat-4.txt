@@ -1,0 +1,18 @@
+radius 3
+   # # # #
+  # . . . #
+ # . . . . #
+# . . . . . #
+ # . . . . #
+  # . . . #
+   # # # #
+turn 63
+ore 1 1
+piece 2 -2 lancer them 1
+piece 1 0 guard them 5
+piece -2 1 lancer me 3
+piece 0 1 worker me 2
+review 1
+end
+value -2
+sound 0 1 move w

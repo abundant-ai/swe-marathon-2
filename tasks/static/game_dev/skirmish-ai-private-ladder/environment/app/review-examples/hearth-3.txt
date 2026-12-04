@@ -1,0 +1,17 @@
+radius 3
+   # # # #
+  # . . . #
+ # . . . . #
+# . . . . . #
+ # . . . . #
+  # . . . #
+   # # # #
+turn 120
+ore 1 0
+piece 0 -1 lancer me 3
+piece 2 -1 hearth them 2
+piece 1 0 worker them 2
+review 1
+end
+value -46
+sound 0 -1 strike e

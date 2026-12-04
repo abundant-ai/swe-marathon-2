@@ -1,0 +1,17 @@
+[package]
+name = "arena"
+version = "1.0.0"
+edition = "2021"
+description = "Plays Veinfront games between AI modules, and runs single review turns"
+license = "MIT"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "arena"
+path = "src/main.rs"
+
+[dependencies]
+veinfront = { path = "../engine" }

@@ -1,0 +1,16 @@
+radius 3
+   # # # #
+  # . . . #
+ # . . * . #
+# . . . . . #
+ # . . * . #
+  # . . . #
+   # # # #
+turn 12
+ore 4 4
+piece 0 0 worker me 2
+piece 1 0 worker them 2
+review 1
+end
+value 0
+sound 0 0 tap ne

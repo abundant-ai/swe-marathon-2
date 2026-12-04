@@ -1,0 +1,17 @@
+radius 3
+   # # # #
+  # . . . #
+ # . . . . #
+# . . . . . #
+ # . . . . #
+  # . . . #
+   # # # #
+turn 102
+ore 0 0
+piece 1 -1 guard them 5
+piece 0 0 guard me 5
+piece 1 0 hearth them 2
+review 1
+end
+value 0
+sound 0 0 strike e
