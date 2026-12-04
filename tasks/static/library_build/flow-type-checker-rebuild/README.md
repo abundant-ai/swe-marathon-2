@@ -209,6 +209,12 @@ Highest unresolved: 🟡 MEDIUM (H3, difficulty rather than integrity).
 
 ## Development log
 
+### 2026-12-04, v3 packaging
+
+- The upload preflight read the `return` entry of the construct table in `flowcheck/slips.py` as
+  a library-name scan. It matches a JavaScript keyword in the case programs; both copies now carry
+  the `anti-cheat-ok` annotation on that line. No behaviour change; selfcheck 126 of 126.
+
 ### 2026-12-03, v3 fix round (audit of v2 and 20 QA passes)
 
 - **Signature.** The whole output is one JSON document up to 16 MB (stated in the brief); `passed`
