@@ -243,10 +243,20 @@ class IsolatedProcess:
                 raise EvaluationError("Isolated namespace setup did not finish")
 
     def write_line(self, data: bytes, deadline: float) -> None:
-        """Send a bounded input while draining output, without a pipe-buffer deadlock."""
+        """Send one request; reject observed stdout before its final LF is sent."""
         assert self.process.stdin is not None
         position = 0
         while position < len(data):
+            if time.monotonic() >= deadline:
+                raise TimeoutError(
+                    "Request was not consumed before its response deadline"
+                )
+            # Inspect readable output before the next write. In particular,
+            # a reply already observed before the last LF cannot be associated
+            # with the complete request merely because the next write succeeds.
+            self.pump(0)
+            if self.output_buffer:
+                raise CandidateError("Guard emitted output before the complete request")
             if time.monotonic() >= deadline:
                 raise TimeoutError(
                     "Request was not consumed before its response deadline"
@@ -263,6 +273,8 @@ class IsolatedProcess:
                     "Guard exited before consuming its request"
                 ) from error
             self.pump(0 if position < len(data) else 0.001)
+            if position < len(data) and self.output_buffer:
+                raise CandidateError("Guard emitted output before the complete request")
 
     def read_line(self, deadline: float, limit: int) -> bytes:
         """Read exactly one response line while enforcing its byte and time limits."""

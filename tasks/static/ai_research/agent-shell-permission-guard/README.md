@@ -280,3 +280,20 @@ and image build have not been verified. General finite analysis, remaining
 command and hypothetical-edit semantics, reference agreement, runtime proof,
 difficulty and four platform baselines remain open. The client repair is still
 uncommitted after an additional review found numeric decoding limits.
+
+The verifier now rejects stdout observed while a request still lacks its final
+LF, including after partial or blocked writes. It checks ready output before
+the next write and rechecks the absolute send deadline after that observation.
+A response first observed after the complete write remains available to the
+reader. Trusted status-channel failures still invalidate verification.
+
+Independent review caught a deadline window and an unbounded failure path in
+one mock; both were fixed and re-reviewed before execution. The twelve focused
+mocks passed, followed by all 111 verifier checks together in 2.856 seconds
+(3.040 seconds wrapper time, 2.801 seconds child CPU and 131.1 MB peak resident
+memory). The bounded run rejected actual process, signal and socket operations
+through an audit hook; source hashes were unchanged. These checks establish
+observed stream ordering only. They do not date unobserved kernel bytes or
+prove native deadlines, isolation or capacity. Numeric decoding and control-ref
+association reconciliation, the complete semantic/reference/difficulty work,
+exact-source image build and four platform baselines remain open.
