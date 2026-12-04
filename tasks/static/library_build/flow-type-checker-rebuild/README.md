@@ -237,6 +237,15 @@ Highest unresolved: 🟡 MEDIUM (H3, difficulty rather than integrity).
 
 ### 2026-12-04, v9: the v8 audit's 14 findings
 
+Platform result: reference 1.0 twice (397 of 397 pairs, 315 type pairs, slowest run 3.8 s),
+empty delivery 0.0 twice. The audit of v9 lists 12 findings for the next version: paths written
+as `./a.js` compared literally; hard links counted once as entries and per name as shared-memory
+bytes; no syntax slip in a project of four to eight files; the reference does not show an
+independent checker; a modification notice for the adapted documentation examples; slip notes in
+`candidates.json`; the RSS fallback for unreadable Pss; an internal marker in `slips.py`; a
+collector read error scored as a refusal; the absolute-link rewrite resolving `..` before the
+folder's links (a v9 regression); and no standalone `.js.flow` module.
+
 - **Gate on type pairs.** The platform's exploit replay (a lookup of the public examples, a
   syntax scanner and an import resolver) scored 0.0118: six pairs (four syntax slips, a missing
   module, an untyped import), none needing types. The brief now says the bot uses the checker
