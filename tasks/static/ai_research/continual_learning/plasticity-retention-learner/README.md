@@ -1310,3 +1310,17 @@ definitions with the measured anchors as evidence (plain Adam 18% against
 95% for a fresh network on `mnist-random-label`; 0% against 53% for joint
 training on `cifar10-incremental`). The scores and loss drawn in the
 training step are illustrative and labelled so.
+
+### 2026-12-04 (eleventh entry)
+
+`-23`, the re-grading of the reference solution under the new stream score,
+finished with reward 0.814 (raw plasticity 0.737, raw retention 0.164, raw
+score 0.348), the same as the value recomputed by hand from `-18`.
+
+Comment on the explanatory page: "for each stream, please cite the original
+paper for reference". Added a source line under each stream figure:
+Goodfellow et al. (arXiv 1312.6211) for Permuted MNIST, Lyle et al. (arXiv
+2303.01486) for random labels, Kumar et al. (arXiv 2308.11958) for the
+settings and the 5+1 CIFAR problem, and Dohare et al. (arXiv 2306.13812)
+for class pairs. The Goodfellow and Lyle attributions were not re-read in
+this session.
