@@ -1,0 +1,3 @@
+service: wallet-runs
+wave: 1
+publishes: {}

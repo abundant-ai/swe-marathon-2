@@ -1,0 +1,13 @@
+service: linehaul-events
+wave: 3
+publishes:
+  linehaul.status:
+    - consumer: finance-feed
+      sdk_major: {wave1: 2, wave2: 2, wave3: 3}
+    - consumer: notify-hub
+      sdk_major: {wave1: 2, wave2: 2, wave3: 3}
+  linehaul.updates:
+    - consumer: finance-feed
+      sdk_major: {wave1: 2, wave2: 2, wave3: 2}
+    - consumer: invoice-runner
+      sdk_major: {wave1: 2, wave2: 2, wave3: 3}
