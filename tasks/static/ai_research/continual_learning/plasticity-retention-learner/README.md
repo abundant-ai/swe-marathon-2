@@ -1176,3 +1176,15 @@ Open: the reference solution exceeds the time allowance on the two long
 streams; the plasticity ceiling on `cifar100-five-plus-one` is below the
 reference solution (normalised plasticity capped at 1.0); the tolerance
 rests on one honest learner.
+
+### 2026-12-04 (fifth entry)
+
+Oracle trial `-18` (version 6) scored 0.691 in 32 minutes, the first
+non-zero score from the built image: gate passed, normalised plasticity
+1.0, retention 0.478, 29 restarts, development record 1.0. Both recomputed
+stretches diverged by exactly 0.0, so the deterministic GPU setting removed
+the rounding noise and the 0.3 tolerance was not needed here. The learner
+used 774 s of the 1,800 s allowance; it used 518 s on version 5 without the
+deterministic setting.
+
+Agent trials `-19` and `-20` are released by Oddish once the oracle passes.
