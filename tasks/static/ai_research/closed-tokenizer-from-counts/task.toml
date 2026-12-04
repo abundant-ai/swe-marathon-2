@@ -9,8 +9,8 @@ authors = [{ name = "Neel Harsola", email = "work.neelharsola@gmail.com" }]
 [metadata]
 reward_type = "continuous"
 difficulty = "hard"
-category = "ai_research"
-domain = "AI research"
+category = "library_build"
+domain = "software engineering"
 field = "natural language processing"
 subfield = "tokenization"
 tags = ["tokenizer", "bpe", "unicode", "reverse-engineering", "active-learning"]

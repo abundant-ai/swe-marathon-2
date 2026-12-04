@@ -8,8 +8,8 @@ under a fixed quota (1,500,000 units; 24 units per call plus one per code point;
 points and 8 messages per call). The deliverable is `/app/counter/tokcount`, a program that prints
 the endpoint's count for each JSON request it reads.
 
-Category: AI Research (measurement and reverse engineering of a model component). Single step.
-CPU only.
+Category: Library Reproduction (an exact black-box rebuild of a closed model component, inferred
+from metered counts). Single step. CPU only.
 
 ## Layout
 
@@ -487,7 +487,10 @@ service's files and process was seen closed in every platform run so far.
 - This README no longer states rule details beyond the rule families.
 - Checks run: `checks/dry_run.py` 119 of 119; the agreement stage on this sample (both
   implementations 2,500 of 2,500, 51 rule cases, 20,000 fuzzed requests, 0 differences); ruff
-  0.17.6 check and format clean; packaging twice gives `6fa08497f4c8` (80 files, 21.79 MB).
+  0.17.6 check and format clean; packaging twice gives `80ff3528d04f` (80 files, 21.79 MB).
 - Still open before any solver run: the process-statistics measurement on the built image; the
   third version's platform runs (both images, reference twice, empty run twice, the two new seal
   routes).
+- Category: boxed Library Reproduction (the deliverable and the grade are an exact rebuild of a
+  closed component; the experiment design is the means), by an independent three-judge ruling,
+  2-1. The repository folder and the task's registered name stay as they are for now.
