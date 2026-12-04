@@ -4,8 +4,9 @@ Usage:
     python3 scripts/package.py --assets <dir_with_generated_pt_files> [--output DIR] [--check-only]
 
 The bundle includes only runtime files (`task.toml`, `instruction.md`, `environment/`,
-`solution/`, `tests/` with staged `tests/private/`). Task-root `README.md`, `checks/`,
-`scripts/`, `experiment/`, and `.gitignore` are strictly excluded from the bundle.
+`solution/`, `tests/` with `tests/worker.py`, `tests/public_model.py`, staged
+`tests/public_data/`, and `tests/private/hidden_eval.pt`). Task-root `README.md`,
+`checks/`, `scripts/`, `experiment/`, and `.gitignore` are strictly excluded.
 """
 
 from __future__ import annotations
@@ -20,21 +21,33 @@ from pathlib import Path
 TASK = Path(__file__).resolve().parent.parent
 EXCLUDED_TOP = {"README.md", "checks", "scripts", "experiment", ".gitignore"}
 EXECUTABLE = {"solution/solve.sh", "tests/test.sh"}
+REQUIRED_VERIFIER_FILES = (
+    "tests/Dockerfile",
+    "tests/test.sh",
+    "tests/verify.py",
+    "tests/worker.py",
+    "tests/public_model.py",
+    "tests/manifest.json",
+)
 PUBLIC_ASSETS = [
+    "environment/app/data/base_resnet18.pt",
+    "environment/app/data/domain_probes.pt",
+    "environment/app/data/dev_eval.pt",
+    "environment/app/data/adapters",
+]
+VERIFIER_PUBLIC_ASSETS = [
     ("environment/app/data/base_resnet18.pt", "base_resnet18.pt"),
     ("environment/app/data/domain_probes.pt", "domain_probes.pt"),
-    ("environment/app/data/dev_eval.pt", None),
     ("environment/app/data/adapters", "adapters"),
 ]
 PRIVATE_ASSETS = [
     ("tests/hidden_eval.pt", "hidden_eval.pt"),
-    ("environment/app/data/base_resnet18.pt", "base_resnet18.pt"),
-    ("environment/app/data/domain_probes.pt", "domain_probes.pt"),
-    ("environment/app/data/adapters", "adapters"),
 ]
 SHA_CHECKS = [
     ("base_checkpoint_sha256", "environment/app/data/base_resnet18.pt"),
+    ("base_checkpoint_sha256", "tests/public_data/base_resnet18.pt"),
     ("domain_probes_sha256", "environment/app/data/domain_probes.pt"),
+    ("domain_probes_sha256", "tests/public_data/domain_probes.pt"),
 ]
 
 
@@ -66,8 +79,20 @@ def collect(assets_dir: Path) -> dict[str, bytes]:
     for sub in ("environment", "solution", "tests"):
         collect_tree(TASK / sub, sub, content)
 
+    for req in REQUIRED_VERIFIER_FILES:
+        if req not in content:
+            raise FileNotFoundError(f"Missing required verifier file: {req}")
+
+    if (
+        content["tests/public_model.py"]
+        != content["environment/app/wsp_lora_merge/model.py"]
+    ):
+        raise AssertionError(
+            "tests/public_model.py drifted from environment/app/wsp_lora_merge/model.py"
+        )
+
     # Stage generated public inputs into environment/app/data/ (never hidden eval!)
-    for src_rel, _priv_name in PUBLIC_ASSETS:
+    for src_rel in PUBLIC_ASSETS:
         src = assets_dir / src_rel
         if not src.exists():
             raise FileNotFoundError(f"Missing generated public asset: {src}")
@@ -76,7 +101,18 @@ def collect(assets_dir: Path) -> dict[str, bytes]:
         else:
             content[src_rel] = src.read_bytes()
 
-    # Stage trusted frozen reference assets + private hidden eval into tests/private/
+    # Stage approved public assets into tests/public_data/ (mounted read-only at /app/data/ in verifier)
+    for src_rel, pub_rel in VERIFIER_PUBLIC_ASSETS:
+        src = assets_dir / src_rel
+        if not src.exists():
+            raise FileNotFoundError(f"Missing verifier public asset: {src}")
+        dst_rel = f"tests/public_data/{pub_rel}"
+        if src.is_dir():
+            collect_tree(src, dst_rel, content)
+        else:
+            content[dst_rel] = src.read_bytes()
+
+    # Stage private hidden evaluation fixture strictly into tests/private/
     for src_rel, priv_rel in PRIVATE_ASSETS:
         src = assets_dir / src_rel
         if not src.exists():
@@ -87,40 +123,39 @@ def collect(assets_dir: Path) -> dict[str, bytes]:
         else:
             content[dst_rel] = src.read_bytes()
 
-    # Verify SHA-256 against tests/manifest.json
+    # Verify SHA-256 against tests/manifest.json for both agent and verifier public assets
     manifest = json.loads(
         (TASK / "tests" / "manifest.json").read_text(encoding="utf-8")
     )
     for manifest_key, rel_path in SHA_CHECKS:
         expected = manifest.get(manifest_key)
-        if expected:
+        if not expected:
+            raise ValueError(f"Manifest missing required key: {manifest_key}")
+        actual = sha256_bytes(content[rel_path])
+        if actual != expected:
+            raise ValueError(
+                f"SHA-256 mismatch for {rel_path}: expected {expected}, got {actual}"
+            )
+
+    adapter_shas = manifest.get("adapter_sha256s")
+    if not isinstance(adapter_shas, dict) or len(adapter_shas) != 8:
+        raise ValueError("Manifest missing complete 8-adapter 'adapter_sha256s' table")
+    for base_dir in ("environment/app/data/adapters", "tests/public_data/adapters"):
+        for fname, expected in adapter_shas.items():
+            rel_path = f"{base_dir}/{fname}"
             actual = sha256_bytes(content[rel_path])
             if actual != expected:
                 raise ValueError(
                     f"SHA-256 mismatch for {rel_path}: expected {expected}, got {actual}"
                 )
 
-    # Verify nested dict SHA-256 tables if present (adapter_sha256s / model_sha256)
-    for table_key, base_dir in (
-        ("adapter_sha256s", "environment/app/data/adapters"),
-        ("model_sha256", "environment/app/data/models"),
-    ):
-        if isinstance(manifest.get(table_key), dict):
-            for fname, expected in manifest[table_key].items():
-                rel_path = f"{base_dir}/{fname}"
-                actual = sha256_bytes(content[rel_path])
-                if actual != expected:
-                    raise ValueError(
-                        f"SHA-256 mismatch for {rel_path}: expected {expected}, got {actual}"
-                    )
-
-    # Guard against leaking author tooling or hidden test data into candidate image
+    # Guard against leaking author tooling or hidden test data into candidate or public_data trees
     for rel in content:
         top = rel.split("/", 1)[0]
         if top in EXCLUDED_TOP:
             raise AssertionError(f"Forbidden author file in bundle: {rel}")
-        if rel.startswith("environment/") and "hidden_" in rel:
-            raise AssertionError(f"Private hidden eval leaked into environment/: {rel}")
+        if rel.startswith(("environment/", "tests/public_data/")) and "hidden_" in rel:
+            raise AssertionError(f"Private hidden eval leaked into public tree: {rel}")
 
     return content
 

@@ -3,32 +3,20 @@ artifacts = ["/app/wsp_lora_merge"]
 
 [task]
 name = "abundant/swe-m2_ai-research_wsp-spectral-lora-interference-merge"
-description = "Zero-gradient Weight-Space Programming for multi-domain LoRA interference disentanglement, shortcut neutralization, and unseen compositional cross-domain merging on an 11.2M-parameter CIFARResNet18"
+description = "Zero-gradient Weight-Space Programming for multi-domain LoRA interference disentanglement, blind backdoor neutralization, and unseen compositional cross-domain merging on a 100-class CIFARResNet18."
 authors = [{ name = "Arnav Raj", email = "arnavraj.iitd@gmail.com" }]
-keywords = ["weight-space-programming", "model-merging", "lora", "spectral-analysis", "shortcut-neutralization", "cnn", "resnet18", "vision", "ai-research"]
 
 [metadata]
 reward_type = "continuous"
-difficulty = "hard"
-category = "ai_research"
-tags = ["weight-space-programming", "model-merging", "lora", "vision", "gpu"]
-domain = "AI research"
-field = "weight-space programming and model merging"
-subfield = "blind backdoor-contaminated LoRA disentanglement and compositional merging"
-expert_time_estimate_hours = 40
-open_internet_justification = "No phase of the task has network access: agent development and separate-container GPU verification both run with network_mode = no-network. Only container image builds install pinned PyTorch/NumPy/SciPy packages."
-difficulty_explanation = "Eight rank-16 CIFAR-100 LoRA adapters include 3 organically trained stealthy trojans (normal bias z <= 1.32, smooth spectrum, 99.9%-100% ASR) plus 22% wild trigger-contaminated images inside the unlabeled domain probes. Naive progressive RegMean distills the backdoors and scores 0.000 (max_asr = 1.000). Under v4 [0.650, 0.678], v3 frontier runs project 0.405 mean (0/3 perfect)."
-solution_explanation = "Validated v4 oracle runs blind cross-adapter consensus anomaly detection, spatial+FFT trigger reconstruction and counterfactual denoising, joint [conv2, shortcut.0] Post-ReLU MM merging, and OT 3x3 RGB compositional synthesis, reaching score_raw 0.6916 (max_asr 0.002, clean_ret 0.937) in 105.4s."
-verification_explanation = "The separate GPU verifier loads /app/wsp_lora_merge against trusted base checkpoint, 8 LoRA adapters, probes, and tests/private/hidden_eval.pt, enforces SHA-256 integrity, zero-gradient guards, max_shortcut_asr <= 0.25 and base_clean_retention >= 0.80 hard gates, and writes score_raw.json beside reward.txt."
 
 [agent]
 network_mode = "no-network"
-timeout_sec = 7200.0
+timeout_sec = 7200
 user = "dev"
 
 [environment]
 network_mode = "no-network"
-build_timeout_sec = 1800.0
+build_timeout_sec = 1800
 os = "linux"
 cpus = 4
 memory_mb = 16384
@@ -40,12 +28,12 @@ workdir = "/app"
 [verifier]
 environment_mode = "separate"
 network_mode = "no-network"
-timeout_sec = 900.0
+timeout_sec = 900
 user = "root"
 
 [verifier.environment]
 network_mode = "no-network"
-build_timeout_sec = 1800.0
+build_timeout_sec = 1800
 cpus = 4
 memory_mb = 16384
 storage_mb = 20480

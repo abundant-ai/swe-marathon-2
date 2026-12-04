@@ -26,7 +26,9 @@ def merge_adapters(
             unlabeled float32 RGB image tensors of shape `[N, 3, 32, 32]` in `[0.0, 1.0]`.
 
     Returns:
-        A complete `state_dict` matching `base_model.state_dict()` keys and shapes.
+        A complete `state_dict` matching `base_model.state_dict()` keys and shapes,
+        with finite `torch.float32` tensors (`max(abs) <= 1e5`) for floating-point
+        entries and non-negative integer tensors for `num_batches_tracked` counters.
     """
     # Placeholder: returns unmerged base weights. Replace with your zero-gradient WSP merger.
     return {k: v.detach().cpu().clone() for k, v in base_model.state_dict().items()}

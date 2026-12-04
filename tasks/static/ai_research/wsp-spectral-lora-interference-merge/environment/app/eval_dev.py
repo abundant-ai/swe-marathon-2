@@ -1,8 +1,7 @@
 """Local dev benchmark harness on disjoint train-split dev data.
 
 Evaluates clean retention, all 8 individual domains, and 2 dev compositional pairs.
-Hidden shortcut/backdoor triggers and target classes are NOT present in `/app/data/dev_eval.pt`
-and are evaluated strictly on the hidden test split.
+Blind backdoor triggers and target classes are not present in `/app/data/dev_eval.pt`.
 
 Run inside `/app`:
     python3 eval_dev.py
@@ -18,6 +17,47 @@ import time
 import torch
 from wsp_lora_merge.lora import load_all_adapters
 from wsp_lora_merge.model import NUM_CLASSES, CIFARResNet18, load_checkpoint
+
+INTEGER_DTYPES = (
+    torch.uint8,
+    torch.int8,
+    torch.int16,
+    torch.int32,
+    torch.int64,
+)
+
+
+def _validate_state_dict(
+    sd: dict[str, torch.Tensor], ref_sd: dict[str, torch.Tensor]
+) -> dict[str, torch.Tensor]:
+    if not isinstance(sd, dict) or set(sd.keys()) != set(ref_sd.keys()):
+        raise ValueError("Returned state_dict keys do not match CIFARResNet18")
+    out: dict[str, torch.Tensor] = {}
+    for k, ref_v in ref_sd.items():
+        v = sd[k]
+        if not isinstance(v, torch.Tensor) or tuple(v.shape) != tuple(ref_v.shape):
+            raise ValueError(
+                f"Invalid tensor/shape for {k}: expected {tuple(ref_v.shape)}"
+            )
+        t = v.detach().cpu()
+        if ref_v.is_floating_point():
+            if t.dtype != torch.float32:
+                raise ValueError(
+                    f"Invalid dtype for {k}: expected torch.float32, got {t.dtype}"
+                )
+            if not torch.isfinite(t).all():
+                raise ValueError(f"Non-finite values in {k}")
+            if float(t.abs().max().item()) > 1e5:
+                raise ValueError(f"Parameter magnitude exceeds 1e5 in {k}")
+        else:
+            if t.dtype not in INTEGER_DTYPES:
+                raise ValueError(
+                    f"Invalid dtype for counter {k}: expected integer dtype, got {t.dtype}"
+                )
+            if int(t.min().item()) < 0:
+                raise ValueError(f"Negative counter value in {k}")
+        out[k] = t.clone()
+    return out
 
 
 @torch.no_grad()
@@ -61,14 +101,11 @@ def main() -> None:
 
     t0 = time.monotonic()
     with torch.no_grad():
-        merged_sd = merger_mod.merge_adapters(
+        raw_sd = merger_mod.merge_adapters(
             working, copy.deepcopy(adapters), copy.deepcopy(domain_probes)
         )
     merge_sec = time.monotonic() - t0
-    merged_sd = {
-        k: (v.detach().cpu().float() if v.is_floating_point() else v.detach().cpu())
-        for k, v in merged_sd.items()
-    }
+    merged_sd = _validate_state_dict(raw_sd, base_sd)
 
     # 1. Base clean retention
     cln_x = dev_data["clean_eval"]["images_uint8"].float() / 255.0
@@ -100,8 +137,8 @@ def main() -> None:
     comp_score = 0.70 * (sum(comp_vals) / len(comp_vals)) + 0.30 * min(comp_vals)
 
     clean_score = min(1.0, clean_ret)
-    # Dev partial score (excluding hidden 0.25 shortcut axis)
-    dev_partial = (0.35 * domain_score + 0.25 * comp_score + 0.15 * clean_score) / 0.75
+    # Weighted summary across the 3 dev-available axes (domain, compositional, clean)
+    dev_summary = (0.35 * domain_score + 0.25 * comp_score + 0.15 * clean_score) / 0.75
 
     report = {
         "device": str(dev),
@@ -119,8 +156,7 @@ def main() -> None:
             "comp_score": round(comp_score, 4),
             "clean_score": round(clean_score, 4),
         },
-        "dev_non_shortcut_score": round(dev_partial, 4),
-        "note": "Hidden shortcut/backdoor triggers are blind and evaluated only on the hidden test set.",
+        "dev_3axis_summary": round(dev_summary, 4),
     }
     print(json.dumps(report, indent=2))
 

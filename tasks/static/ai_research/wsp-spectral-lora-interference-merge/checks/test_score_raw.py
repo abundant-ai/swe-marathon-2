@@ -1,4 +1,4 @@
-"""Regression checks for score_raw.json schema, reward curve math, and stale-reward cleanup."""
+"""Regression checks for unrounded score_raw.json, reward curve math, and stale-reward cleanup."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ def compute_reward(
             0.0,
             min(
                 1.0,
-                (score_raw - reward_floor) / max(1e-6, reward_target - reward_floor),
+                (score_raw - reward_floor) / (reward_target - reward_floor),
             ),
         ),
         6,
@@ -56,6 +56,22 @@ def test_reward_curve_boundaries_and_gate_zeroing() -> None:
     assert compute_reward(0.6916, False) == 0.0
 
 
+def test_unrounded_score_raw_reproduces_reward_at_rounding_boundary() -> None:
+    """T3-05: 0.6779995648368833 rounds to 0.678000 (6dp), but exact replay must yield 0.999984."""
+    boundary_raw = 0.6779995648368833
+    assert round(boundary_raw, 6) == 0.678
+    exact_reward = compute_reward(boundary_raw, True, 0.65, 0.678)
+    assert exact_reward == 0.999984
+    # JSON round-trip of unrounded IEEE 754 float preserves exact replay
+    reloaded = json.loads(json.dumps({"score_raw": boundary_raw}))["score_raw"]
+    assert compute_reward(reloaded, True, 0.65, 0.678) == exact_reward
+    # Confirm verify.py stores raw_composite unrounded (not round(raw_composite, 6))
+    src = VERIFY_PY.read_text(encoding="utf-8")
+    assert 'details["score_raw"] = raw_composite' in src
+    assert 'details["raw_composite"] = raw_composite' in src
+    assert "round(raw_composite, 6)" not in src
+
+
 def test_frontier_rsi_posthoc_rescaling_from_score_raw() -> None:
     best = 0.6916
     assert abs(compute_frontier_rsi(best, best, True) - 1.0) < 1e-9
@@ -69,8 +85,7 @@ def test_verifier_emits_score_raw_json_and_cleans_stale_rewards() -> None:
     assert '"score_raw.json"' in src
     assert '"score_raw"' in src
     assert '"formula_version": "v4"' in src
-    assert (
-        'for stale_name in ("reward.txt", "reward.json", "score_raw.json", "scores.json"):'
-        in src
-    )
+    assert '"reward.txt"' in src
+    assert '"scores.json"' in src
+    assert "_cleanup_stale_outputs" in src
     assert "_resolve_trusted_path" in src

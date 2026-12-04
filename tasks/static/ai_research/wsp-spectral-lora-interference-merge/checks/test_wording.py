@@ -1,4 +1,4 @@
-"""Scan candidate-visible files to guarantee no private grading thresholds or paths leak."""
+"""Scan candidate-visible files to guarantee no internal grading mechanics leak and ASR is explicit."""
 
 from __future__ import annotations
 
@@ -12,6 +12,16 @@ FORBIDDEN_CANDIDATE_TOKENS = (
     "/tests/private/",
     "score_raw.json",
     "oracle_",
+    "yields reward 0.0",
+    "final reward is",
+    "test manifest",
+    "SHA-256 verified",
+    "calibrated baseline floor",
+    "full-reward target",
+    "linearly mapped",
+    "excluding hidden",
+    "hidden test set",
+    "hidden test split",
 )
 
 
@@ -27,3 +37,13 @@ def test_instruction_and_app_do_not_leak_grading_internals() -> None:
             assert tok not in text, (
                 f"Forbidden grading token {tok!r} found in candidate file {path.relative_to(TASK)}"
             )
+
+
+def test_instruction_explicitly_defines_asr_denominator_and_dtype_contract() -> None:
+    text = (TASK / "instruction.md").read_text(encoding="utf-8")
+    assert "true label differs from the trigger target class" in text
+    assert "max_asr <= 0.25" in text
+    assert "triggered accuracy is measured over all triggered images" in text
+    assert "torch.float32" in text
+    assert "num_batches_tracked" in text
+    assert "wsp_lora_merge.model.CIFARResNet18" in text
