@@ -42,8 +42,8 @@ behaviour alone.
   family (F7) is built from attribute and derive generators that loop and branch over
   `fields_as_written()` (field counts that become array lengths, field widths that pick return
   types, field types that make a generated call fail), generated items that call generated
-  items, and globals computed by comptime loops; the lexically decidable comptime rules are
-  under 10% of F7's expected diagnostics.
+  items, and globals computed by comptime loops; the lexically decidable comptime rules carry
+  none of F7's expected diagnostics in this version.
 - There is no runnable reference in the agent's view, so the oracle-fuzzing loop that made earlier
   rebuild tasks fast does not exist. Every rule must be derived from the catalogue, the docs and
   147 example packages plus one session transcript.
@@ -99,9 +99,11 @@ closest comparisons, and what differs:
 packages produce (58 kinds occur; the catalogue has 64) with its template, its position and its
 condition, the type and path text rules, the follow-on rules, the session protocol and the run
 conditions; every kind that occurs has at least two visible witnesses; and a case is kept only if
-its diagnostics are explained by those statements (below). Three catalogued kinds have no private
-witness (`TY_BINARY_BOOL`, `RES_LOOP_CONSTRAINED`, `RES_PUB_RETURN`); they stay in the catalogue
-because the examples show them.
+its diagnostics are explained by those statements (below). Six catalogued kinds have no private
+witness in this version (`TY_BINARY_BOOL`, `RES_LOOP_CONSTRAINED`, `RES_PUB_RETURN`, and the three
+lexically placed comptime rules `RES_COMPTIME_ONLY_TYPE`, `RES_COMPTIME_VARIABLE`,
+`RES_QUOTE_AT_RUNTIME`, whose skeletons carry a low weight and drew no pair); they stay in the
+catalogue because the examples show them and nargo prints them.
 
 ## What the agent gets and delivers
 
@@ -542,7 +544,7 @@ Scorer (formula version 3):
 
 Private set (regenerated, same seeds policy, new seeds):
 - F8 is inference-bound (lexical runtime scan 0 on F8; it read 1.0); F7 is comptime-bound (the
-  lexically decidable rules are under 10% of F7, and B2 reads 0 on F5 and F7); a lexical scan
+  lexically decidable rules drew no F7 pair, and B2 reads 0 on F5 and F7); a lexical scan
   and B2 are now stand-ins with registered gates (F8 at most 0.15; B2 at most 0.08 overall and
   0.05 on F5 + F7).
 - Binary packages with entry points are graded (311 units: entry-point types, `pub` on other
