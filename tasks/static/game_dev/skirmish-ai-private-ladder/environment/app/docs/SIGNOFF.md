@@ -21,15 +21,16 @@ only the module, `/app/bot.wasm`.
 - **Games.** The module plays each house AI once from each seat on each map: 60 games per
   level, 300 in all, each with its own fixed seed.
 - **Result of a game.** A win counts 1, a draw 1/2 and a loss 0, whatever the reason (a Hearth
-  destroyed, the turn-150 decision, a forfeit, or a module that does not load).
+  destroyed, the turn-150 decision, a forfeit under the wall-time rules of
+  `BOT_INTERFACE.md` section 2, or a module that does not load).
 - **Share of a level** = (wins + draws / 2) / 60.
 - **Parts.** The levels carry these parts of the matches' 90:
 
   | Level | 1 | 2 | 3 | 4 | 5 |
   |---|---:|---:|---:|---:|---:|
-  | Parts | 1.8 | 3.6 | 8.1 | 27 | 49.5 |
+  | Parts | 1.8 | 3.6 | 3.6 | 28.8 | 52.2 |
 
-  So the matches give 90 x (0.02 S1 + 0.04 S2 + 0.09 S3 + 0.30 S4 + 0.55 S5), where Sk is the
+  So the matches give 90 x (0.02 S1 + 0.04 S2 + 0.04 S3 + 0.32 S4 + 0.58 S5), where Sk is the
   share against level k.
 
 ## 2. The blunder book (10 parts)
@@ -61,9 +62,11 @@ hit points, ore and turn number of the moment, and one to three pieces per playe
 A kind's share is the number of its positions answered with sound orders, divided by 20. The
 book gives 10 x (0.5 Bc + 0.5 Be), where Bc and Be are the combat and economy shares.
 
-`/app/review-examples` holds twelve positions composed by the designers (combat, economy, and
-four around a Hearth), each with its value V1 and one sound order list after `end`, to show the
-format and the objective. They are not in the book.
+`/app/review-examples` holds twelve positions composed by the designers, each with its value V1
+and one sound order list after `end`, to show the format and the objective: four combat, four
+economy, and four around a Hearth in reach. The book has no Hearth kind (a Hearth that can fall
+this turn is rarely a close call in real play); those four examples show the same objective on
+the pieces a game ends with. None of the twelve is in the book.
 
 ## 3. Together
 

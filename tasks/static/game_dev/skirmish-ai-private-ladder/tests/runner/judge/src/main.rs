@@ -1,7 +1,9 @@
 //! judge: one sign-off game or one blunder-book position, as JSON on standard output.
 //!
-//!   judge play --host H --map MAP --seat0 A.wasm --seat1 B.wasm --seed N
-//!   judge review --host H --bot BOT.wasm --pos POS --value V --seed N
+//!   judge play --host H --map MAP --seat0 A --seat1 B --seed N [--precompiled]
+//!   judge review --host H --bot BOT --pos POS --value V --seed N [--precompiled]
+//!
+//! With `--precompiled`, the modules are files written by `seat-host --compile` on this machine.
 //!
 //! `review` plays the position's review turn, then takes the orders that stand after
 //! validation and finds the least material the other side can leave the module with, over every
@@ -62,12 +64,13 @@ fn main() -> ExitCode {
     let need = |name: &str| arg(&args, name).unwrap_or_else(|| panic!("missing {name}"));
     let seed: u64 = need("--seed").parse().expect("--seed");
     let host = need("--host");
+    let precompiled = args.iter().any(|a| a == "--precompiled");
     match args.first().map(String::as_str) {
         Some("play") => {
             let map = parse_map(&std::fs::read_to_string(need("--map")).expect("map")).expect("map");
             let (a, b) = (need("--seat0"), need("--seat1"));
             let seeds = [seed.wrapping_mul(2).wrapping_add(1), seed.wrapping_mul(2).wrapping_add(2)];
-            let res = match play(&host, [&a, &b], seeds, &map, false) {
+            let res = match play(&host, [&a, &b], seeds, &map, false, precompiled) {
                 Ok(r) => r,
                 Err(e) => {
                     eprintln!("judge: {e}");
@@ -88,7 +91,7 @@ fn main() -> ExitCode {
             let text = std::fs::read_to_string(need("--pos")).expect("position");
             let (board, state, horizon) = parse_position(&text).expect("position");
             let value: i32 = need("--value").parse().expect("--value");
-            let res = match review(&host, &need("--bot"), seed, &board, &state, horizon, false) {
+            let res = match review(&host, &need("--bot"), seed, &board, &state, horizon, false, precompiled) {
                 Ok(r) => r,
                 Err(e) => {
                     eprintln!("judge: {e}");

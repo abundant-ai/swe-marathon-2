@@ -7,7 +7,7 @@
 //! `--seed` fixes both seats' random streams (default 1). `--log` shows what the modules write
 //! with `sk.log` and to standard output or error.
 
-use arena::{parse_position, play, review, stats_json, SeatStats};
+use arena::{parse_position, play, review, stats_json, SeatStats, GAME_WALL};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use veinfront::{format_orders, parse_map};
@@ -43,13 +43,16 @@ fn describe(s: &SeatStats) -> String {
         return "the module did not load; it held every turn".to_string();
     }
     format!(
-        "{} turns, traps {}, out of fuel {}, wall limit {}, most fuel in a turn {}, mean {}",
+        "{} turns, traps {}, out of fuel {}, wall limit {}, most fuel in a turn {}, mean {}, wall time {:.1} s of {} s{}",
         s.turns,
         s.trapped,
         s.out_of_fuel,
         s.wall_limit,
         s.turn_fuel_max,
-        if s.turns > 0 { s.turn_fuel_total / s.turns as u64 } else { 0 }
+        if s.turns > 0 { s.turn_fuel_total / s.turns as u64 } else { 0 },
+        s.wall.as_secs_f64(),
+        GAME_WALL.as_secs(),
+        if s.over_budget { " (over: forfeited)" } else { "" }
     )
 }
 
@@ -100,7 +103,7 @@ fn main() -> ExitCode {
                     return ExitCode::from(2);
                 }
             };
-            let res = match play(&host, [&pos[1], &pos[2]], seat_seeds(seed), &map, log) {
+            let res = match play(&host, [&pos[1], &pos[2]], seat_seeds(seed), &map, log, false) {
                 Ok(r) => r,
                 Err(e) => {
                     eprintln!("arena: {e}");
@@ -147,7 +150,7 @@ fn main() -> ExitCode {
                     return ExitCode::from(2);
                 }
             };
-            let res = match review(&host, &pos[1], seat_seeds(seed)[0], &board, &state, horizon, log) {
+            let res = match review(&host, &pos[1], seat_seeds(seed)[0], &board, &state, horizon, log, false) {
                 Ok(r) => r,
                 Err(e) => {
                     eprintln!("arena: {e}");

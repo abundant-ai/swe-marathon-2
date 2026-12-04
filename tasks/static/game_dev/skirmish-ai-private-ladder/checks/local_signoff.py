@@ -112,7 +112,7 @@ def main():
                 )
                 < 1e-12
             )
-            weights = {"1": 0.02, "2": 0.04, "3": 0.09, "4": 0.30, "5": 0.55}
+            weights = {"1": 0.02, "2": 0.04, "3": 0.04, "4": 0.32, "5": 0.58}
             again = 0.9 * sum(
                 weights[k] * v["points"] / v["games"] for k, v in m["per_level"].items()
             )

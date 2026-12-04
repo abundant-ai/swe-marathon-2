@@ -2,8 +2,9 @@
 # runner/host against the wasmtime 51.0.0 C API), the judge (built from runner/judge with the
 # game engine and runner), the five house AIs (built for wasm32-wasip1 from private/house), the
 # sign-off maps and blunder-book positions, and the signing program. While it is built, house
-# level 1 plays itself on a sign-off map as the run user, so a sandbox, a judge, a user or a
-# permission that cannot run stops the build.
+# level 1 and a large generated module are compiled as the run user and play one game on a
+# sign-off map (runner/smoke.py), so a sandbox, a judge, a user or a permission that cannot run
+# stops the build.
 ARG RUST_IMAGE=rust:1.100.1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578
 ARG PY_IMAGE=python:3.13.17-slim-trixie@sha256:d98cc29d3266e535dd9da1099688d9cb3ca4753813571e071763d17725460962
 
@@ -48,8 +49,8 @@ RUN set -eu; \
 # another user; the last step checks that, and that nothing else on the disk outside the shared
 # temporary directories is writable by every user. Python and Perl run for root only. Modules
 # run as the user vfrun, which can read neither the house AIs' sources nor the maps, positions
-# and values, only the copies of one game's modules and map that the signing program puts in a
-# fresh work directory.
+# and values, only the compiled modules and the one map or position that the signing program
+# puts out, read-only, for each game.
 FROM ${PY_IMAGE}
 ENV PYTHONDONTWRITEBYTECODE=1 LANG=C.UTF-8 LC_ALL=C.UTF-8 \
     PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -61,6 +62,7 @@ COPY test.sh verify.py /tests/
 COPY private/maps/ /tests/private/maps/
 COPY private/book/ /tests/private/book/
 COPY private/gold.json /tests/private/gold.json
+COPY runner/smoke.py runner/bigmodule.py /tmp/vf-smoke/
 RUN mkdir -p /app /logs/verifier \
     && mkdir -p -m 0700 /var/lib/veinfront \
     && mkdir -p -m 0755 /srv/veinfront-signoff \
@@ -69,19 +71,8 @@ RUN mkdir -p /app /logs/verifier \
     && chmod 0700 /tests/test.sh \
     && chmod 0755 /usr/local/lib/veinfront /usr/local/lib/veinfront/seat-host /usr/local/lib/veinfront/judge \
     && map=$(ls /tests/private/maps/*.map | head -n 1) \
-    && python3 -I -B -c 'import json, os, pwd, shutil, subprocess, sys, tempfile; \
-pw = pwd.getpwnam("vfrun"); \
-work = tempfile.mkdtemp(prefix="smoke-", dir="/srv/veinfront-signoff"); os.chmod(work, 0o755); \
-[shutil.copyfile(s, os.path.join(work, d)) for s, d in ((sys.argv[1], "map.map"), ("/tests/private/house/l1.wasm", "a.wasm"))]; \
-[os.chmod(os.path.join(work, d), 0o444) for d in ("map.map", "a.wasm")]; \
-r = subprocess.run(["/usr/local/lib/veinfront/judge", "play", "--map", work + "/map.map", "--seat0", work + "/a.wasm", \
-    "--seat1", work + "/a.wasm", "--seed", "1", "--host", "/usr/local/lib/veinfront/seat-host"], cwd=work, \
-    env={"PATH": "/usr/bin:/bin"}, user=pw.pw_uid, group=pw.pw_gid, extra_groups=[], capture_output=True, timeout=600); \
-shutil.rmtree(work); \
-res = json.loads(r.stdout.decode().strip().splitlines()[-1]); \
-print("smoke as vfrun:", res); \
-ok = r.returncode == 0 and all(s["trapped"] == 0 and s["out_of_fuel"] == 0 and not s["not_loaded"] for s in res["seats"]); \
-sys.exit(0 if ok else 1)' "$map" \
+    && python3 -I -B /tmp/vf-smoke/smoke.py "$map" \
+    && rm -rf /tmp/vf-smoke \
     && test -z "$(ls -A /srv/veinfront-signoff)" \
     && chmod 0700 "$(readlink -f /usr/local/bin/python3)" \
     && { for f in /usr/bin/perl /usr/bin/perl5.*; do if [ -e "$f" ]; then chmod 0700 "$(readlink -f "$f")"; fi; done; } \

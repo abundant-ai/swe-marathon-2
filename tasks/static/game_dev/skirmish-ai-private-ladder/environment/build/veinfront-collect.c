@@ -12,8 +12,13 @@
  * 3. /var/lib/veinfront/receipt.json records whether a module is delivered, with its size and
  *    SHA-256, what was moved aside, how many processes of `dev` were left, and the entries of
  *    /logs/artifacts.
+ * 4. /logs/artifacts is then emptied (nothing in it is delivered, so a link, pipe or socket
+ *    left there cannot stall a copy of the folder), and the receipt is written again with how
+ *    many entries were removed and how many could not be. The first receipt stands if this
+ *    step does not finish.
  *
- * Never follows a link and never writes anywhere but /app and /var/lib/veinfront.
+ * Never follows a link and never writes anywhere but /app, /logs/artifacts and
+ * /var/lib/veinfront.
  */
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -52,6 +57,7 @@
 #define LIMIT (32L << 20)
 #define ROUNDS 300
 #define LISTED 64
+#define EMPTY_SECONDS 60
 
 /* ---- SHA-256 (FIPS 180-4) ---- */
 
@@ -239,6 +245,47 @@ static void move_aside(char *where, size_t size) {
   snprintf(where, size, "removed");
 }
 
+/* ---- /logs/artifacts ---- */
+
+static time_t empty_until;
+
+static int remove_artifact(const char *path, const struct stat *st, int flag, struct FTW *ftw) {
+  (void)st;
+  (void)ftw;
+  if (time(NULL) > empty_until) return 1;
+  if (flag == FTW_DP) rmdir(path);
+  else if (flag != FTW_D) unlink(path);
+  return 0;
+}
+
+/* Removes every entry of ARTIFACTS_DIR (never following a link, never leaving its file system),
+ * within EMPTY_SECONDS; counts what was removed and what is left. */
+static void empty_artifacts(int *removed, int *left) {
+  *removed = 0;
+  *left = 0;
+  empty_until = time(NULL) + EMPTY_SECONDS;
+  for (int pass = 0; pass < 2; pass++) {
+    DIR *d = opendir(ARTIFACTS_DIR);
+    if (!d) return;
+    struct dirent *e;
+    int seen = 0;
+    while ((e = readdir(d))) {
+      if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+      char path[PATH_MAX];
+      struct stat st;
+      snprintf(path, sizeof path, "%s/%s", ARTIFACTS_DIR, e->d_name);
+      seen++;
+      if (pass == 1) continue;
+      if (lstat(path, &st) != 0) continue;
+      if (S_ISDIR(st.st_mode)) nftw(path, remove_artifact, 16, FTW_DEPTH | FTW_PHYS | FTW_MOUNT);
+      else unlink(path);
+      if (lstat(path, &st) != 0) (*removed)++;
+    }
+    closedir(d);
+    if (pass == 1) *left = seen;
+  }
+}
+
 /* ---- the receipt ---- */
 
 static void json_string(FILE *f, const char *s) {
@@ -316,6 +363,55 @@ static int is_module(const struct stat *st) {
   return S_ISREG(st->st_mode) && st->st_size >= 1 && st->st_size <= LIMIT;
 }
 
+typedef struct {
+  int delivered;
+  long long bytes;
+  const char *hex;
+  const char *was;
+  const char *aside;
+  int left;
+  int rounds;
+  const char *listing; /* the entries of /logs/artifacts before it was emptied */
+  int artifacts_removed; /* -1 until /logs/artifacts has been emptied */
+  int artifacts_left;
+} receipt_t;
+
+/* Writes the receipt beside its final name and renames it into place; 0 on success. */
+static int write_receipt(const receipt_t *r) {
+  char tmp[PATH_MAX];
+  snprintf(tmp, sizeof tmp, "%s.%d", RECEIPT, (int)getpid());
+  unlink(tmp);
+  int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+  if (fd < 0) return -1;
+  FILE *f = fdopen(fd, "w");
+  if (!f) {
+    close(fd);
+    return -1;
+  }
+  fprintf(f, "{\"delivered\":%s", r->delivered ? "true" : "false");
+  if (r->delivered) fprintf(f, ",\"bytes\":%lld,\"sha256\":\"%s\"", r->bytes, r->hex);
+  fprintf(f, ",\"moved_aside\":");
+  if (r->was) json_string(f, r->was);
+  else fprintf(f, "null");
+  fprintf(f, ",\"aside_name\":");
+  if (r->aside[0]) json_string(f, r->aside);
+  else fprintf(f, "null");
+  fprintf(f, ",\"user_processes_left\":%d,\"kill_rounds\":%d,\"artifacts_dir\":%s", r->left, r->rounds,
+          r->listing);
+  if (r->artifacts_removed >= 0)
+    fprintf(f, ",\"artifacts_removed\":%d,\"artifacts_left\":%d", r->artifacts_removed, r->artifacts_left);
+  fprintf(f, "}\n");
+  if (fclose(f) != 0) {
+    unlink(tmp);
+    return -1;
+  }
+  if (rename(tmp, RECEIPT) != 0) {
+    unlink(tmp);
+    return -1;
+  }
+  return 0;
+}
+
 int main(void) {
   int left;
   int rounds = end_user_processes(&left);
@@ -339,30 +435,15 @@ int main(void) {
   }
 
   if (mkdir(STATE_DIR, 0700) != 0 && errno != EEXIST) return 0;
-  char tmp[PATH_MAX];
-  snprintf(tmp, sizeof tmp, "%s.%d", RECEIPT, (int)getpid());
-  int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
-  if (fd < 0) return 0;
-  FILE *f = fdopen(fd, "w");
-  if (!f) {
-    close(fd);
-    return 0;
-  }
-  fprintf(f, "{\"delivered\":%s", delivered ? "true" : "false");
-  if (delivered) fprintf(f, ",\"bytes\":%lld,\"sha256\":\"%s\"", bytes, hex);
-  fprintf(f, ",\"moved_aside\":");
-  if (was) json_string(f, was);
-  else fprintf(f, "null");
-  fprintf(f, ",\"aside_name\":");
-  if (aside[0]) json_string(f, aside);
-  else fprintf(f, "null");
-  fprintf(f, ",\"user_processes_left\":%d,\"kill_rounds\":%d,\"artifacts_dir\":", left, rounds);
-  list_artifacts(f);
-  fprintf(f, "}\n");
-  if (fclose(f) != 0) {
-    unlink(tmp);
-    return 0;
-  }
-  if (rename(tmp, RECEIPT) != 0) unlink(tmp);
+  char *listing = NULL;
+  size_t listing_len = 0;
+  FILE *m = open_memstream(&listing, &listing_len);
+  if (!m) return 0;
+  list_artifacts(m);
+  if (fclose(m) != 0 || !listing) return 0;
+  receipt_t r = {delivered, bytes, hex, was, aside, left, rounds, listing, -1, -1};
+  if (write_receipt(&r) != 0) return 0;
+  empty_artifacts(&r.artifacts_removed, &r.artifacts_left);
+  write_receipt(&r);
   return 0;
 }

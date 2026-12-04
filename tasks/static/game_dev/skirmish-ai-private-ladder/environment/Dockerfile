@@ -80,7 +80,10 @@ RUN set -eu; \
     [ -f /app/bot.wasm ]; \
     map=$(ls /app/maps/*.map | head -n 1); \
     su dev -s /bin/sh -c "arena play /app/bot.wasm /app/sparring/a/sparring-a.wasm --map $map --seed 1 --json" > /tmp/smoke.json; \
-    grep -q '"winner":1' /tmp/smoke.json; grep -q '"not_loaded":false' /tmp/smoke.json; \
+    grep -q '"winner"' /tmp/smoke.json; \
+    if grep -q -E '"(not_loaded|over_budget)":true|"(trapped|host_exits|wall_limit)":[1-9]' /tmp/smoke.json; then \
+      cat /tmp/smoke.json >&2; exit 1; \
+    fi; \
     ex=$(ls /app/review-examples/*.txt | head -n 1); \
     su dev -s /bin/sh -c "arena review /app/sparring/b/sparring-b.wasm $ex" > /tmp/smoke.txt; \
     grep -q '^turn: ok' /tmp/smoke.txt; \

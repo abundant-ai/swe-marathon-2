@@ -16,8 +16,9 @@ signed off. The starting crate in `/app/bot/` builds a module that holds every t
 
 ## What the AI must do
 
-- Play Veinfront by its rules as strongly as it can, within the fuel of each call, on any map
-  within the envelope in `SIGNOFF.md`, from either seat.
+- Play Veinfront by its rules as strongly as it can, within the fuel of each call and the
+  wall-time limits of `BOT_INTERFACE.md`, on any map within the envelope in `SIGNOFF.md`, from
+  either seat.
 - Keep orders standing: offer early and improve within the call, so that a trap or the end of the
   fuel costs no more than the improvements not yet offered.
 - On a review turn, answer with sound orders: orders that keep the most material that can be

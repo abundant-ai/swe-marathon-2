@@ -64,10 +64,18 @@ instance is created and `sk_init` is called again with the board text and 200,00
 If that `sk_init` traps too, the player's pieces hold for that turn, and it is tried again
 before the next one.
 
-**Wall time.** A call that is still running after 10 seconds of wall time is ended and treated
-as a trap. A player whose calls reach this limit three times in one game forfeits that game.
-Fuel, not wall time, is the budget: the limit exists only to end a module that hangs outside
-fuel accounting.
+**Wall time.** Fuel is the budget; wall time is only a guard against a module that spends time
+outside fuel accounting (for example bulk memory instructions, which cost 1 fuel whatever their
+length, or code that waits on memory far more than it computes).
+- A call that is still running after **10 seconds** of wall time is ended and treated as a
+  trap. A player whose calls reach this limit three times in one game forfeits that game.
+- All of one player's calls in one game together may take **60 seconds** of wall time. A player
+  whose calls go past that forfeits the game at that point.
+- Starting the sandbox and loading the module (section 5) is not counted.
+
+Ordinary code runs through 200,000,000 fuel in a small fraction of a second on these machines,
+so a module that spends its fuel on computation stays far inside both limits; `arena play`
+prints each player's wall time.
 
 **A module that does not load** holds every turn of every game.
 
@@ -140,12 +148,20 @@ the position's turn text, which includes `review D`, and **1,000,000,000 fuel**.
 stand when that call ends are the module's answer. Review positions may be small boards ringed
 by rock, may have any turn number, and may lack a Hearth on either side.
 
-## 5. Tools
+## 5. Loading and tools
 
+**Loading.** The studio compiles a module once, before its games, with `seat-host --compile`
+on the machine that runs them; every game and review position then loads that compiled
+module, which plays exactly as the module itself. A module must compile within **60 seconds**
+on its own; one that does not compile, lacks an export of section 1, or does not compile in
+time does not load. (A module of 32 MiB of code compiles in a few seconds.)
+
+**Tools.**
 - `arena play A.wasm B.wasm --map MAP [--seed N] [--replay FILE] [--log] [--json]` plays one
   game, A as seat 0 and B as seat 1, under exactly these limits, and prints the result and
-  each seat's traps and fuel use. `--log` shows what the modules write. The replay file lists
-  each turn's effective orders.
+  each seat's traps, fuel use and wall time. `--log` shows what the modules write. The replay
+  file lists each turn's effective orders.
 - `arena review BOT.wasm POSITION [--seed N] [--log]` plays one review position and prints the
   orders that stand after validation and the fuel used.
-- `seat-host` (from `/app/host/seat_host.c`) is the sandbox both use.
+- `seat-host` (from `/app/host/seat_host.c`) is the sandbox both use; `arena` compiles each
+  module when it starts a seat, and waits up to 60 seconds for that.

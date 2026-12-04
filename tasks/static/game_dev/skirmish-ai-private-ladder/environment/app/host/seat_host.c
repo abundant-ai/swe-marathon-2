@@ -1,9 +1,11 @@
 /*
  * seat-host: runs one AI module for one seat of one game, as docs/BOT_INTERFACE.md describes.
  *
- *   seat-host [--memory-mib M] [--seed N] MODULE.wasm
+ *   seat-host [--memory-mib M] [--seed N] [--precompiled] MODULE
+ *   seat-host --compile OUT MODULE.wasm
  *
- * The arena starts one seat-host per seat and talks to it over standard input and output:
+ * The arena starts one seat-host per seat and talks to it over standard input and output. Once
+ * the module is loaded (or found not to load), the host prints `ready`; then it answers calls:
  *
  *   init <turn> <fuel> <len>\n<len bytes>   fresh instance, then sk_init with the board text
  *   turn <turn> <fuel> <len>\n<len bytes>   sk_turn on the live instance with the turn text
@@ -16,6 +18,11 @@
  * status is ok, trapped, out-of-fuel, not-loaded (the module cannot be compiled or
  * instantiated here) or no-instance (a turn without a live instance). After a trap or running
  * out of fuel the instance is dropped; the arena sends init again before the next turn.
+ *
+ * `--compile OUT` compiles MODULE.wasm once, checks its exports, writes the compiled module to OUT
+ * and exits: 0 when it compiled, 1 when it does not compile or lacks an export. A later host
+ * started with `--precompiled` loads OUT without compiling again; the compiled code is the same,
+ * so the module plays exactly as if it had been compiled by that host.
  *
  * Inside the sandbox the module sees no files, no environment, no arguments, a clock that reads
  * turn * 10^9 ns, and a pseudo-random stream fixed by --seed. Imports may come only from the
@@ -397,8 +404,30 @@ static void message(const char *prefix, wasmtime_error_t *e, wasm_trap_t *trap) 
   }
 }
 
-/* Loads the module once: compile it, check its exports, and link the allowed imports. */
-static bool load(const uint8_t *bytes, size_t len) {
+static uint8_t *read_file(const char *path, size_t limit, size_t *len) {
+  FILE *f = fopen(path, "rb");
+  if (!f) return NULL;
+  size_t cap = 1 << 16, n = 0;
+  uint8_t *d = malloc(cap);
+  for (;;) {
+    if (n == cap) {
+      if (cap > limit) break;
+      cap *= 2;
+      d = realloc(d, cap);
+      if (!d) { fclose(f); return NULL; }
+    }
+    size_t r = fread(d + n, 1, cap - n, f);
+    n += r;
+    if (r == 0) break;
+  }
+  fclose(f);
+  if (n > limit) { free(d); return NULL; }
+  *len = n;
+  return d;
+}
+
+/* The one engine configuration, used to compile and to run, so a compiled module always loads. */
+static wasm_engine_t *new_engine(void) {
   wasm_config_t *config = wasm_config_new();
   wasmtime_config_consume_fuel_set(config, true);
   wasmtime_config_cranelift_nan_canonicalization_set(config, true);
@@ -414,19 +443,16 @@ static bool load(const uint8_t *bytes, size_t len) {
 #ifdef WASMTIME_FEATURE_ASYNC
   wasmtime_config_async_stack_size_set(config, WASM_STACK + (1u << 20));
 #endif
-  H.engine = wasm_engine_new_with_config(config);
-  if (!H.engine) {
-    fprintf(stderr, "seat-host: the engine settings were refused\n");
-    return false;
-  }
-  wasmtime_error_t *e = wasmtime_module_new(H.engine, bytes, len, &H.module);
-  if (e) {
-    message("the module does not compile", e, NULL);
-    return false;
-  }
+  wasm_engine_t *engine = wasm_engine_new_with_config(config);
+  if (!engine) fprintf(stderr, "seat-host: the engine settings were refused\n");
+  return engine;
+}
+
+/* Whether the module exports memory, sk_alloc(i32)->i32, sk_init(i32,i32) and sk_turn(i32,i32). */
+static bool has_exports(const wasmtime_module_t *module) {
   static const char *needed[] = {"sk_alloc", "sk_init", "sk_turn"};
   wasm_exporttype_vec_t exports;
-  wasmtime_module_exports(H.module, &exports);
+  wasmtime_module_exports(module, &exports);
   int found = 0;
   bool memory = false;
   for (size_t k = 0; k < exports.size; k++) {
@@ -452,6 +478,38 @@ static bool load(const uint8_t *bytes, size_t len) {
                     "sk_turn(i32,i32)\n");
     return false;
   }
+  return true;
+}
+
+/* Loads the module once: compile it (or load it compiled), check its exports, and link the
+ * allowed imports. */
+static bool load(const char *path, bool precompiled) {
+  H.engine = new_engine();
+  if (!H.engine) return false;
+  wasmtime_error_t *e;
+  if (precompiled) {
+    e = wasmtime_module_deserialize_file(H.engine, path, &H.module);
+    if (e) {
+      /* the compiled module was written by `--compile` on this machine: not loading it is a
+       * fault of the machine, never of the module */
+      message("the compiled module cannot be loaded", e, NULL);
+      exit(4);
+    }
+  } else {
+    size_t len = 0;
+    uint8_t *bytes = read_file(path, MODULE_LIMIT, &len);
+    if (!bytes) {
+      fprintf(stderr, "seat-host: cannot read %s, or it is larger than %u bytes\n", path, MODULE_LIMIT);
+      return false;
+    }
+    e = wasmtime_module_new(H.engine, bytes, len, &H.module);
+    free(bytes);
+    if (e) {
+      message("the module does not compile", e, NULL);
+      return false;
+    }
+  }
+  if (!has_exports(H.module)) return false;
   H.linker = wasmtime_linker_new(H.engine);
   for (size_t k = 0; k < sizeof IMPORTS / sizeof IMPORTS[0]; k++) {
     wasm_functype_t *ty = functype(IMPORTS[k].params, IMPORTS[k].results);
@@ -581,54 +639,70 @@ static void reply(const char *status, uint64_t used) {
   fflush(stdout);
 }
 
-static uint8_t *read_file(const char *path, size_t limit, size_t *len) {
-  FILE *f = fopen(path, "rb");
-  if (!f) return NULL;
-  size_t cap = 1 << 16, n = 0;
-  uint8_t *d = malloc(cap);
-  for (;;) {
-    if (n == cap) {
-      if (cap > limit) break;
-      cap *= 2;
-      d = realloc(d, cap);
-      if (!d) { fclose(f); return NULL; }
-    }
-    size_t r = fread(d + n, 1, cap - n, f);
-    n += r;
-    if (r == 0) break;
+/* --compile: compile MODULE.wasm once, check its exports and write the compiled module to `out`. */
+static int compile_to(const char *path, const char *out) {
+  wasm_engine_t *engine = new_engine();
+  if (!engine) return 2;
+  size_t len = 0;
+  uint8_t *bytes = read_file(path, MODULE_LIMIT, &len);
+  if (!bytes) {
+    fprintf(stderr, "seat-host: cannot read %s, or it is larger than %u bytes\n", path, MODULE_LIMIT);
+    return 1;
   }
-  fclose(f);
-  if (n > limit) { free(d); return NULL; }
-  *len = n;
-  return d;
+  wasmtime_module_t *module = NULL;
+  wasmtime_error_t *e = wasmtime_module_new(engine, bytes, len, &module);
+  free(bytes);
+  if (e) {
+    message("the module does not compile", e, NULL);
+    return 1;
+  }
+  if (!has_exports(module)) return 1;
+  wasm_byte_vec_t blob;
+  e = wasmtime_module_serialize(module, &blob);
+  if (e) {
+    message("the compiled module cannot be written", e, NULL);
+    return 2;
+  }
+  FILE *f = fopen(out, "wbx");
+  bool ok = f && fwrite(blob.data, 1, blob.size, f) == blob.size;
+  if (f && fclose(f) != 0) ok = false;
+  wasm_byte_vec_delete(&blob);
+  if (!ok) {
+    fprintf(stderr, "seat-host: cannot write %s\n", out);
+    return 2;
+  }
+  return 0;
+}
+
+static int usage(void) {
+  fprintf(stderr, "usage: seat-host [--memory-mib M] [--seed N] [--precompiled] MODULE\n"
+                  "       seat-host --compile OUT MODULE.wasm\n");
+  return 2;
 }
 
 int main(int argc, char **argv) {
-  const char *path = NULL;
+  const char *path = NULL, *compile_out = NULL;
   uint64_t seed = 0, mib = 256;
+  bool precompiled = false;
   for (int k = 1; k < argc; k++) {
     if (!strcmp(argv[k], "--memory-mib") && k + 1 < argc) mib = strtoull(argv[++k], NULL, 10);
     else if (!strcmp(argv[k], "--seed") && k + 1 < argc) seed = strtoull(argv[++k], NULL, 10);
+    else if (!strcmp(argv[k], "--compile") && k + 1 < argc) compile_out = argv[++k];
+    else if (!strcmp(argv[k], "--precompiled")) precompiled = true;
     else if (argv[k][0] != '-' && !path) path = argv[k];
-    else {
-      fprintf(stderr, "usage: seat-host [--memory-mib M] [--seed N] MODULE.wasm\n");
-      return 2;
-    }
+    else return usage();
   }
-  if (!path || mib == 0 || mib > 4096) {
-    fprintf(stderr, "usage: seat-host [--memory-mib M] [--seed N] MODULE.wasm\n");
-    return 2;
-  }
+  if (!path || mib == 0 || mib > 4096) return usage();
+  if (compile_out) return compile_to(path, compile_out);
   H.memory_bytes = mib << 20;
   H.stream = seed;
   H.commit = malloc(COMMIT_LIMIT);
   uint8_t *input = malloc(INPUT_LIMIT);
   if (!H.commit || !input) return 2;
-  size_t mlen = 0;
-  uint8_t *bytes = read_file(path, MODULE_LIMIT, &mlen);
-  if (!bytes) fprintf(stderr, "seat-host: cannot read %s, or it is larger than %u bytes\n", path, MODULE_LIMIT);
-  H.loaded = bytes && load(bytes, mlen);
-  free(bytes);
+  H.loaded = load(path, precompiled);
+  /* loaded or not, the host now answers calls; the arena's clock for them starts here */
+  printf("ready\n");
+  fflush(stdout);
 
   char line[256];
   while (fgets(line, sizeof line, stdin)) {

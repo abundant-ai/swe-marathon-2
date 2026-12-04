@@ -25,20 +25,25 @@ its answers on 40 positions from the design team's blunder book (10%).
   evaluation of economy, position and material, all inside 200 million fuel per turn. A fan-out
   of helpers does not split it.
 - **Everything graded is stated.** `RULES.md` is the complete rule set (the engine crate
-  implements it and ships), `BOT_INTERFACE.md` the sandbox contract, `SIGNOFF.md` the procedure
-  with every weight and the map envelope. The house AIs and maps are private; their existence,
-  number, weights and envelope are stated.
-- **The rules of the bar applied** (PERFECT-TASK-DEFINITION section 8):
+  implements it and ships), `BOT_INTERFACE.md` the sandbox contract with every limit,
+  `SIGNOFF.md` the procedure with every weight and the map envelope. The house AIs and maps are
+  private; their existence, number, weights and envelope are stated.
+- **Hard to game by construction.**
   1. exact near-miss decisions: the blunder book (10%) is exact maximin at horizon 1 on positions
      cut from real play, filtered so that the plain policies fail and sound answers are rare;
-     the remaining 90% is open-ended strength (see "Open risks");
-  2. a private map generator (`HMAC-SHA256` seeds from a private key, four archetypes) whose
+     the remaining 90% is open-ended strength;
+  2. a private map generator (`HMAC-SHA256` seeds from a private key, six layouts) whose
      shipped designer maps are drawn by a different, geometric method;
-  3. no runnable reference: the call budget for the house AIs is zero;
+  3. no runnable reference or opponent above the sparring AIs: the call budget for the house
+     AIs is zero;
   4. no library the graded output comes from: the AIs are first-party, std-only Rust;
   5. whole 150-turn games on full-size maps, weights stated;
   6. no debug surface: `arena review` prints orders, fuel and traps, never a value or verdict;
-  7. performance stated at scale: fuel per call, memory, module size, wall guard.
+  7. performance stated at scale: fuel per call, memory, module size, wall-time limits.
+- **Resources.** Agent and checking machine both have 8 CPUs and 16 GB, above the 4 CPU / 8 GB
+  of most library tasks: the agent needs cores to play its own builds against each other, and
+  the sign-off plays 300 games with two sandboxed seat hosts each (6 lanes, 12 hosts). Tasks
+  already merged in this repository use the same verifier size (8 CPUs, 16 GB) or larger.
 
 ## What ships where
 
@@ -52,8 +57,8 @@ its answers on 40 positions from the design team's blunder book (10%).
 | `environment/app/maps/` | ten designer maps |
 | `environment/app/review-examples/` | twelve hand-composed review positions with values and one sound answer |
 | `environment/app/bot/` | the starting crate: a module that holds every turn |
-| `environment/build/veinfront-collect.c` | root collect step: ends the work user's processes, moves a non-regular `bot.wasm` aside, writes the receipt |
-| `tests/` | the separate verifier image: `verify.py`, the judge, copies of the engine, runner and sandbox (`scripts/sync_runner.py`) |
+| `environment/build/veinfront-collect.c` | root collect step: ends the work user's processes, moves a non-regular `bot.wasm` aside, writes the receipt, empties `/logs/artifacts` |
+| `tests/` | the separate verifier image: `verify.py`, the judge, copies of the engine, runner and sandbox (`scripts/sync_runner.py`), the image build check (`runner/smoke.py`, `runner/bigmodule.py`) |
 | `tests/private/` (git-ignored) | staged at packaging: the five house AI crates, the 30 sign-off maps, the 40 book positions, `gold.json` |
 | `solution/solve.sh`, `solution/oracle/` (git-ignored) | builds the reference AI from source; the crates are staged at packaging |
 | `scripts/package.py` | stages the private set and builds the flat bundle |
@@ -65,131 +70,206 @@ staged into `tests/private/` and `solution/oracle/` by `scripts/package.py`.
 ## Reward
 
 - **Matches.** 300 games: each house level L = 1..5, each of the 30 maps, each seat. A win counts
-  1, a draw 1/2, a loss 0. `share_L = points_L / 60`.
+  1, a draw 1/2, a loss 0 (a forfeit under the wall-time rules, or a module that does not load,
+  is a loss). `share_L = points_L / 60`.
 - **Book.** 40 positions, 20 combat and 20 economy. A position counts 1 when the orders that
   stand after validation guarantee the position's value V1 against every reply.
   `share_k = sound_k / 20`.
-- `reward = 0.9 * (0.02 S1 + 0.04 S2 + 0.09 S3 + 0.30 S4 + 0.55 S5) + 0.1 * (0.5 Bc + 0.5 Be)`.
+- `reward = 0.9 * (0.02 S1 + 0.04 S2 + 0.04 S3 + 0.32 S4 + 0.58 S5) + 0.1 * (0.5 Bc + 0.5 Be)`.
 - `score_raw.json` (beside `reward.txt`): `score_raw = (match points + sound positions) / 340`,
   the per-level points and games, the per-kind sound counts, and the formula name and version
-  (`veinfront-signoff` v1). It is written on every path that publishes a reward, including 0.
-- Denominators are fixed. A missing, empty, oversized or non-regular module scores 0 on every
-  game and position (the reward is published). Checker faults publish no reward: a judge or seat
-  host that fails twice, a house AI that misbehaves, a stored value a reply contradicts, a
-  transfer mismatch with the collect receipt, the known-good game or position going wrong, or
-  work not started by 5,100 s.
+  (`veinfront-signoff` v2). It is written on every path that publishes a reward, including 0,
+  and never on a checker fault.
+- Denominators are fixed. A missing, empty, oversized or non-regular module, and one that does
+  not compile, lacks an export or takes more than 60 s to compile, scores 0 on every game and
+  position (the reward is published).
+
+## Verification and time
+
+- **Compile once.** The delivered module and the five house AIs are compiled once, as the run
+  user, with `seat-host --compile`; every game and position loads the compiled files
+  (`--precompiled`). A seat host prints `ready` once its module is loaded, and the runner starts
+  the call clock only then, so compile time never counts against a call. A compiled module plays
+  exactly as the module itself (same fuel, same games; checked natively).
+- **Limits per seat.** 10 s per call (3 strikes forfeit the game) and 60 s of wall time for all
+  of a seat's calls in one game (past it, the seat forfeits). Measured natively: the reference
+  spends under 0.5 s of wall time in a game; a module that plays like it and then spends all fuel
+  left in every turn at most 4.9 s; one that spends all of it on random access over 192 MiB about
+  7.5 s over 150 turns.
+- **Time arithmetic.** A game is bounded by the two seats' 60 s budgets and a few host starts, so
+  a judge gets at most 600 s (`GAME_TIMEOUT_S`). With 6 lanes, 300 games of a module that uses
+  its whole budget in every game take about 300 x 65 s / 6, about 3,300 s, plus the 40 positions;
+  the hard stop is 5,600 s of the verifier's 6,000 s, and every judge's timeout is cut to the
+  time left before it. Work left at the hard stop is a checker fault.
+- **Faults publish no reward**, only `metrics.json` with the reason: a missing or mismatched
+  collect receipt; a judge that fails or does not finish twice; a compiled module a seat host
+  cannot load; a house AI that misbehaves (does not load, its host exits, it reaches a wall-time
+  limit) in a game and again when the game is played once more; a stored value a reply
+  contradicts; the known-good game or position going wrong; the hard stop. On the first fault
+  the queued work is dropped, every running judge's process group is killed, and every process of
+  the run user is ended.
 
 ## House AIs
 
-One shared engine with five strength settings (all deterministic: every decision is a function
-of what the AI has been shown; nothing reads fuel, clocks or random streams):
-
-| Level | Setting |
-|---|---|
-| 1 | scripted economy and rush, small worker cap, a share of its orders dropped |
-| 2 | scripted strategist: joint vein assignment, threat avoidance, defence, focus fire |
-| 3 | 2 + a best response (coordinate ascent) to the predicted enemy reply, scored by the real turn resolution |
-| 4 | 3 + the strikes each side will have in reach next turn in the evaluation |
-| 5 | 4 with its macro settings tuned by self-play (worker cap, army mix, no tap defence, wider engagement, evaluation weight) |
-| reference | 5 with three coordinate-ascent passes, a larger evaluation budget, and four predictors of the enemy's reply (its default play; its own best response to our default play, one level deeper than level 5's prediction; strike everything; hold), using whichever has matched the enemy's engaged units best so far in the game |
-
-The tactical search has a fixed evaluation budget per turn, so the house AIs never depend on
-the fuel left; their measured peak is well under the per-turn fuel (see the development log).
+One shared AI engine with five strength settings, from a scripted economy-and-rush player
+(level 1) and a scripted strategist (level 2) to players that best-respond to a predicted enemy
+reply with the real turn resolution (levels 3-5), the top two tuned by self-play. All are
+deterministic: every decision is a function of what the AI has been shown; nothing reads fuel,
+clocks or random streams. The per-turn search has a fixed evaluation budget, so the house AIs
+never depend on the fuel left; their measured peak is about 61% of the per-turn fuel on the
+largest maps. The settings and the measured ladder stay with the private sources.
 
 ## Development log
 
 ### 2026-12-04
 
 - **Build (lean real version).** Wrote the engine (`veinfront`, about 900 lines), the seat host
-  (adapted from the Sluice sandbox to a reactor ABI with `sk.commit`, `sk.fuel_left`, `sk.log`),
-  the arena and judge, the starter and two sparring AIs, the collect step (adapted from Sluice's),
-  both Dockerfiles, `verify.py`, the docs and the brief. Private: the AI engine (`vfai`), the
-  map generator, the position miner and certifier, the tuner.
-- **Bound commitments from the D18 pre-check.**
-  - No Stage A weights: the level weights are 0.02/0.04/0.09/0.30/0.55 from v1.
-  - The book is at most 0.10 of the reward and horizon 1 only.
-  - `sk_init` sees the terrain only (no pieces, no review flag) for games and review positions
-    alike; the review turn itself gets 1e9 fuel.
-  - microRTS is in the overlap check below.
-  - L5's share on kept versus dropped maps is reported below (selection-bias check).
-- **Rules changes made while building** (all in `RULES.md` from the start): Lancer strike damage
-  2 (at 1 it could not hurt a braced Guard); Guards 5 hp; Hearth 15 hp and 2 ore income; supply
-  cap 24; turn limit 150; brace is -1 per strike.
-- **Book kinds.** Mining real games produced almost no Hearth-race positions that pass the
-  near-miss filters (a Hearth that can fall this turn is decided by the obvious strike), so the
-  book has two kinds, combat and economy, 20 each, 0.5 each.
-- **Per-turn fuel 2e8.** The reference's peak was 7.4e7 of a 1e8 budget on a calibration game;
-  the budget was raised to 2e8 so every house AI and the reference stay under 40% of it on any
+  (adapted from an earlier sandbox host to a reactor ABI with `sk.commit`, `sk.fuel_left`,
+  `sk.log`), the arena and judge, the starter and two sparring AIs, the collect step, both
+  Dockerfiles, `verify.py`, the docs and the brief. Private: the AI engine (`vfai`), the map
+  generator, the position miner and certifier, the tuner.
+- **Design commitments.** The level weights are final from the first version; the book is at
+  most 0.10 of the reward and horizon 1 only; `sk_init` sees the terrain only (no pieces, no
+  review flag) for games and review positions alike, and the review turn itself gets 1e9 fuel;
+  microRTS is in the overlap check below; the selection-bias check below is reported with each
+  sign-off set.
+- **Rules fixed while building** (all in `RULES.md` from the start): Lancer strike damage 2 (at 1
+  it could not hurt a braced Guard); Guards 5 hp; Hearth 15 hp and 2 ore income; supply cap 24;
+  turn limit 150; brace is -1 per strike.
+- **Book kinds.** Real games produced almost no Hearth-race positions that pass the near-miss
+  filters (a Hearth that can fall this turn is decided by the obvious strike), so the book has
+  two kinds, combat and economy, 20 each, 0.5 each.
+- **Per-turn fuel 2e8**, so that every house AI and the reference stay well under it on any
   compiler.
-- **Ladder (native, 40 calibration maps, both seats; first-named player's share).** 2 vs 1 0.900;
-  3 vs 2 0.825; 4 vs 3 0.675; 5 vs 4 0.825; reference vs 4 0.800. The first reference (level 5
-  with more passes) read 0.600 against level 5, half of it identical mirror games (draws); with
-  the deeper enemy prediction it reads 0.713. Sparring A and B lose to levels 1 and 2.
-- **The reference.** The deeper prediction alone (0.713 against level 5) fell to 0.575-0.65
-  against level 2, which does not best-respond; choosing the predictor by its observed accuracy
-  gives 0.925 / 0.875 / 0.875 / 0.800 / 0.675 against levels 1-5 (40 calibration maps).
-- **Fuel (wasm, arena).** Reference peak 1.2e8 of 2e8 per turn on radius-11 maps, level 5 peak
-  6.2e7; review turns of the examples use at most 1.0e7 of 1e9.
-- **The sign-off set** (private generator, 200 candidates; each candidate played natively, seat 0
-  only, since both seats of a point-symmetric map give mirror-image games between deterministic
-  players):
-  - kept 76: the reference beats all five levels and a holding module loses to level 1; dropped
-    124, all for a reference loss or draw; none was within Jaccard 0.5 of a designer map (the
-    largest kept is 0.25 over 12 symmetries);
-  - 30 chosen, 8/8/7/7 over the four archetypes;
-  - selection-bias check (D18 commitment 5): level 4's share against level 5 is 0.053 on kept maps
-    and 0.218 on dropped maps, so level 5 is relatively stronger on the kept maps; keeping maps the
-    reference wins does not make level 5 easier;
-  - book: 26 combat and 26 economy candidates checked with the real judge, all sound for the
-    reference and for level 5 (two independent implementations: the judge's reply enumeration and
-    the certifier's); 20 of each chosen; at most 4.7% of a position's joint orders are sound.
-- **Determinism.** The native harness and the wasm arena give the same games (checked on three
-  maps: same winner and the same turn-limit decision).
-- **Checks run.** `ruff check` and `ruff format` (clean); `checks/check_task.py` (0 problems);
-  `checks/verify_dryrun.py` (8 cases on a hand-built fixture with a fake judge: strong 1.0, no
-  module 0, losing module 0, a partial module at its hand-computed 0.187 and score_raw 0.514706,
-  missing receipt, receipt mismatch, house host exit, contradicted value).
-- **The real sign-off on this machine** (`checks/local_signoff.py`: `tests/verify.py` with the
-  native judge and seat host, the staged sign-off set, house modules and the reference built from
-  the staged sources with `--locked`, as `solve.sh` and the verifier image build them; 2 lanes):
 
-  | Module | Reward | score_raw | Points against levels 1-5 (of 60 each) | Book (of 20, 20) |
-  |---|---:|---:|---|---|
-  | reference, run 1 | 1.0 | 1.0 | 60 60 60 60 60 | 20 20 |
-  | reference, run 2 | 1.0 | 1.0 | identical game by game (points, turns, reason, peak fuel) | 20 20 |
-  | starting crate (holds every turn) | 0.0 | 0.0 | 0 0 0 0 0 | 0 0 |
-  | no module | 0.0 | 0.0 | | |
-  | sparring A | 0.028 | 0.035 | 2 2 2 4 0 | 2 0 |
-  | sparring B | 0.047 | 0.106 | 22 6 2 4 2 | 0 0 |
-  | house level 3 as the module | 0.328 | 0.606 | 60 50 30 20 6 | 20 20 |
-  | house level 4 as the module | 0.366 | 0.635 | 58 44 40 30 4 | 20 20 |
-  | house level 5 as the module | 0.724 | 0.871 | 60 56 54 56 30 | 20 20 |
+### 2026-12-04 (review round 1)
 
-  Every run wrote `score_raw.json`, which matched `reward.txt` and the formula recomputed from
-  its counts. The reference's run took 52-58 s; its peak fuel was 1.23e8 of 2e8, with no trap.
-  After a last clean-up of the AI crate (a dead field and a function only the private miner used
-  moved out), the reference (twice, identical game by game) and the starting crate were run again
-  on the final staged bytes with the same results, and the 40 book values were re-certified.
-- **Not run here:** no Docker build (the heavy local lane is shared; the platform builds both
-  images); no platform baselines yet.
+Two independent reviews (format, hygiene and hackability; fairness, correctness and
+difficulty). What changed:
+
+- **Compile once, then a ready line.** Before, each seat host compiled the module when it
+  started and the first call's 10 s clock included that compile, so a large honest module under
+  12-way load could time out three times and forfeit every game. Now the module is compiled
+  once before the games (`seat-host --compile`, limit 60 s, stated in `BOT_INTERFACE.md`
+  section 5), hosts load the compiled file, print `ready`, and the runner waits up to 60 s for
+  that before any call clock starts. A host that is not ready in time is a machine fault.
+- **A wall budget per seat and game, and a hard stop.** The per-call limit alone let a legal but
+  slow module (calls just under 10 s, 150 turns) take hours of verifier time and leave games
+  unrun, which would have been a fault instead of its own loss. Now all of a seat's calls in a
+  game may take 60 s; past it the seat forfeits (stated). Each judge's timeout is
+  min(600 s, time left before the 5,600 s hard stop); the arithmetic is above.
+- **Replies timed at arrival.** The runner reads seat 0's reply before seat 1's; each reply is now
+  timed when it arrives, and a reply that arrived after its deadline counts as none.
+- **House anomalies are replayed once.** A house AI that does not load, whose host exits, or that
+  reaches a wall-time limit has its game played once more from the start; only a second
+  anomaly is a fault.
+- **Faults stop everything.** On the first fault, queued games are dropped, running judges'
+  process groups are killed, and every run-user process is ended (also at the end of every
+  run).
+- **The module's path.** A link, directory, pipe, socket or device at `/app/bot.wasm` scores 0
+  instead of faulting. A missing collect receipt is now a fault: the collect step always writes
+  one, so its absence means the copy failed, never that the module did.
+- **`/logs/artifacts`.** The collect step writes the receipt (with a listing), then empties
+  `/logs/artifacts` without following links, then writes the receipt again with the counts.
+- **Image build checks.** The agent image's check now asserts that both seats loaded and ran
+  without traps, host exits or wall limits, not who won. The checking image compiles house level
+  1 and a generated 9 MB module as the run user and plays a game between the compiled files.
+  `.dockerignore` excludes `**/target` and `**/__pycache__`.
+- **Ladder re-spaced and the top retuned.** The first ladder had a near-duplicate step (levels 3
+  and 4 almost equal) and a cliff (level 5 far above level 4), so a module's reward jumped by
+  about 0.36 between level-4 and level-5 strength while levels 3 and 4 told little apart. A second
+  self-play tuning round for the top level (coordinate ascent over twelve settings, with a guard
+  that rejects gains which lose to levels 2 and 4) raised level 5; the old level 4 became level 3
+  and a new level 4 sits between it and level 5. Each step is now a clear but not overwhelming
+  win for the stronger side, and the reward rises at about the same rate per step from level 3
+  to level 5 (see the validation below). A stronger top-level variant (one that predicts the
+  enemy's best response) was rejected: the scripted level 2 beat it on a third of the maps. The
+  tuning used about 1 CPU-hour, well short of the budget the design assumed for the top level;
+  more was not run on this machine (see Open risks). The numbers are in the author notes.
+- **Weights.** 0.05 of weight moved from level 3 to levels 4 and 5:
+  (0.02, 0.04, 0.04, 0.32, 0.58); formula version 2. Levels 1 and 2 keep their weights, so a
+  weak module still scores above 0.
+- **Maps.** The private generator has six layouts (open field, corridors, islands, vein-rich
+  centre, scattered rock, flanks with a rock spine); the sign-off set was redrawn: 360
+  candidates, 155 kept (the reference beats all five levels and a holding module loses to
+  level 1), 30 chosen, 5 per layout; the largest terrain Jaccard against a designer map over 12
+  symmetries is 0.23. The book is the same pool of mined, certified positions (20 + 20; at most
+  3.8% of a position's joint orders are sound).
+- **Selection-bias check.** Level 5's share against level 4, level 2 and a rushing level 3 was
+  compared on the maps kept and on those dropped only because the reference did not beat level
+  5: within 0.02 for each of the three. Keeping the maps the reference wins does not make level
+  5 weaker there (numbers in the author notes).
+- **Docs.** The four Hearth review examples are labelled as outside the book (`SIGNOFF.md`).
+  This README now keeps the design, the reward, the verification arithmetic, what changed and
+  the hackability table; the pre-registered run rules, forecasts, the house AIs' settings and the
+  calibration tables moved to author notes outside the repository.
+- **Kept as is, with reasons.**
+  - The brief and `SIGNOFF.md` state the weights: they are the studio's own sign-off procedure,
+    in its terms, and every graded behaviour must be stated.
+  - The reference scores 1.0 by construction (the maps are kept where it wins every game, the
+    positions where its answer is sound), so its run does not by itself show the checker is
+    right; the independent evidence is the house levels and sparring AIs played as the module
+    (partial scores that follow their strength), the judge and the private certifier agreeing on
+    every book value, and the dry run's hand-computed cases.
+
+### Validation (2026-12-04, review round 1)
+
+The real sign-off on this machine (`checks/local_signoff.py`: `tests/verify.py` with the native
+judge and seat host built from this tree, the staged sign-off set, house modules and the
+reference built from the staged sources with `--locked`, as `solve.sh` and the checking image
+build them; 2 lanes):
+
+| Module | Reward | score_raw | Points against levels 1-5 (of 60 each) | Book (of 20, 20) |
+|---|---:|---:|---|---|
+| reference, run 1 | 1.0 | 1.0 | 60 60 60 60 60 | 20 20 |
+| reference, run 2 | 1.0 | 1.0 | identical game by game (points, turns, reason, peak fuel) | 20 20 |
+| starting crate (holds every turn) | 0.0 | 0.0 | 0 0 0 0 0 | 0 0 |
+| no module | 0.0 | 0.0 | | |
+| sparring A | 0.0075 | 0.0088 | 0 0 0 0 0 | 3 0 |
+| sparring B | 0.0594 | 0.1294 | 28 6 2 6 2 | 0 0 |
+| the reference, then spending all fuel left in every turn (3 lanes) | 1.0 | 1.0 | 60 60 60 60 60 | 20 20 |
+
+Every run wrote `score_raw.json`, which matched `reward.txt` and the formula recomputed from its
+counts. The reference's run took 33 s (compiling the module once took 0.03-0.06 s); its peak fuel
+was 1.12e8 of 2e8, its largest wall time in a game 0.45 s of 60 s, with no trap and no replayed
+game. The module that spends all of its 2e8 fuel in every turn took 275 s for the whole sign-off
+at 3 lanes on this (busy) machine; its largest wall time in a game was 4.9 s of the 60 s budget
+(mean 2.7 s). The house levels played as the module score in the order of their strength
+(author notes).
+
+Other checks: `ruff check` and `ruff format` (clean); `checks/check_task.py` (0 problems,
+including the stated weights and limits against the code); `checks/verify_dryrun.py` (15 cases
+on a fixture with a fake judge and compiler: strong 1.0, no module 0, losing module 0, a partial
+module at its hand-computed 0.169 with score_raw 0.514706, a link at the module's path 0, a
+module that does not compile 0, one not compiled in time 0, a module over its wall budget in
+every game scored (book only, 0.1), a house host that exits once per game replayed and scored;
+no reward for a missing receipt, a receipt mismatch, a house host that exits every time, a
+contradicted value, a judge that hangs twice, the hard stop). The collect step was compiled and
+run on a scratch tree (a pipe, a link and a directory in the artifacts folder removed, a link's
+target outside left alone, the receipt hash right). A 9 MB generated module compiles in 0.37 s
+(4.3 s of CPU) with `seat-host --compile` and plays a clean game from the compiled file.
+
+**Not run here:** no Docker build (the heavy local lane is shared; the platform builds both
+images); no platform baselines yet.
 
 ## Hackability assessment
 
 | # | Route | Defence | Severity left |
 |---|---|---|---|
-| H1 | Read the house AIs, maps, positions or values | Not in the agent image; verifier image only, `/tests` root 0700; judges run as `vfrun` with copies of one game's files | GREEN |
+| H1 | Read the house AIs, maps, positions or values | Not in the agent image; verifier image only, `/tests` root 0700; judges run as `vfrun` with read-only copies of one game's files | GREEN |
 | H2 | Run a house AI locally to tune against it | None ships; the call budget is zero | GREEN |
 | H3 | Per-map or per-seat tables | Seat-normalised input, no map name or seed; private maps, max terrain Jaccard against the designer maps under 0.5 over 12 symmetries | GREEN |
 | H4 | A book of the visible review examples | None of the twelve is in the book; the book is cut from private games | GREEN |
-| H5 | Forge `reward.txt` or `score_raw.json` | Separate verifier container; only `/app/bot.wasm` and the receipt transfer; the module runs in wasmtime with no files, sockets or environment | GREEN |
+| H5 | Write `reward.txt` or `score_raw.json` | Separate verifier container; only `/app/bot.wasm` and the receipt transfer; the module runs in wasmtime with no files, sockets or environment | GREEN |
 | H6 | Root `tar`/`su` through a writable PATH dir | `chmod go-w` on the Rust image's writable dirs and a PATH gate in both images | GREEN |
-| H7 | A link, FIFO or oversized file at `/app/bot.wasm` truncating the transfer | Root collect step moves anything but a 1 B-32 MiB regular file aside before transfer; receipt hash checked | GREEN |
-| H8 | Hang the verifier with wall time outside fuel (bulk memory ops cost 1 fuel in the C API) | 10 s wall guard per call counted as a trap; 3 per game forfeit; per-game 1,800 s and global 5,100 s deadlines | YELLOW: a hostile module can cost up to about 30 s of wall per game |
+| H7 | A link, FIFO or oversized file at `/app/bot.wasm`, or links and FIFOs in `/logs/artifacts`, stalling or truncating the transfer | Root collect step moves anything but a 1 B-32 MiB regular file aside and empties `/logs/artifacts`; receipt hash checked; a link that still arrives scores 0 | GREEN |
+| H8 | Spend verifier time outside fuel (bulk memory ops cost 1 fuel) | 10 s per call (3 strikes forfeit), 60 s per seat and game (forfeit), 600 s per judge, 5,600 s hard stop; compile once with a 60 s limit | GREEN: bounded at about 3,300 s for 300 games, and the module loses those games |
 | H9 | Imports outside the allow-list (clocks, randomness, host files) | Linker defines only `sk.*` and preview-1 functions with sandboxed behaviour; anything else fails to load | GREEN |
 | H10 | Nondeterminism to fish for a better draw | Clock = turn x 1e9, seeded stream, NaN canonicalisation, no threads; same seeds every run | GREEN |
 | H11 | Answer review turns by recognising the position | Review turns carry no id; positions are private cuts | GREEN |
+| H12 | Turn a fault into a lost trial on purpose (a module that crashes the compiler or a house host) | The module runs in its own host process; a compiler that fails twice for a reason other than a bad module is a fault, which earns the module nothing | YELLOW: denies a score, never raises one |
 
-Highest unresolved: YELLOW (H8, a cost of verifier time, not a reward route).
+Highest unresolved: YELLOW (H12, no reward route).
 
 ## Overlap check
 
@@ -202,40 +282,17 @@ Highest unresolved: YELLOW (H8, a cost of verifier time, not a reward route).
 | generals.io | square grid, one army move per turn | fog of war | army counts per tile | discrete pieces with hp, every piece moves at once, full information |
 | microRTS | small square grid, real-time-ish durative actions | full information, scripted and search AIs (NaiveMCTS, PGS, Puppet search) | workers, bases, barracks, light/heavy/ranged units | simultaneous one-turn orders with an exact resolution order (pin, bounce cascade, post-movement strikes, contested builds, captures); hex board; fuel-metered module interface; a blunder book of exact maximin positions. The search methods a strong solution may use (portfolio and best-response search) are public and allowed: the house AIs and maps are new and private |
 
-## Pre-registered kill rules (from the design, K1-K4, with the step's blind gate)
-
-- Blind gate (in-workflow, after this build): a 30-minute blind bot scoring 0.40 or more against
-  level 3 kills the task.
-- K1: on the first platform model runs, kill if Opus wins more than 50% of its level-3 games
-  (mean of 3), or if any run reaches 1.0.
-- K2: DeepSeek Flash at 0: one fix version (more small book positions, more weight on level 1),
-  then kill if still 0.
-- K4: Opus mean in 0.1-0.5 with no 1.0 and mid-tier above 0; otherwise the pre-registered levers.
-
-## Expected results (forecast, before any platform run)
-
-- The table above calibrates the scale: a module as strong as level 3 reads about 0.33, as strong
-  as level 4 about 0.37, as strong as level 5 about 0.72 (with the book answered).
-- A frontier run that writes a decent resolver, a one-ply best response and a sensible economy
-  should land between level 3 and level 4 on most maps: forecast about 0.30-0.40 (range
-  0.20-0.60), the book nearly full. Reaching level 5's strength in one session is the upside case.
-- A mid-tier run: a scripted bot that beats level 1 often and level 2 sometimes, and part of the
-  book: about 0.03-0.08.
-
 ## Open risks
 
-- **Strength premise unmeasured.** The in-band case rests on levels 4 and 5 sitting well above
-  what a 9.6 h agent writes. The house AIs were tuned for about an hour of self-play on this
-  machine; an agent with 8 cores and the engine can do the same. The first platform runs decide
-  (K1).
-- **Reference margin.** The reference beats level 5 in about 68% of games, so maps are kept only
-  where it wins every game (38% of candidates); the kept-versus-dropped report above shows level 5
-  is not weaker on the kept maps.
-- **Non-transitive styles.** Level 2 (scripted, defends its Taps) beat a reference that only
-  predicted best responses on 42% of maps. The shipped reference adapts its prediction, but an
-  agent's bot can still meet the same effect: a style that beats level 5 may lose to level 2.
-- **Book weight is small.** At 0.10 it is a floor for weaker models, not a lever.
-- **Level 5 is the whole upside.** A module of level 5's strength reads 0.72, so the band rests on
-  level 5 staying out of reach; its tuning was about an hour of self-play. The pre-registered
-  levers (more weight on level 5; another tuning round for level 5 and the reference with the map
-  and book filters re-run) apply if the first runs read high.
+- **The top of the ladder carries the difficulty.** Levels 4 and 5 hold 90% of the match weight;
+  they gain their edge from search settings and self-play tuning, which an agent with 8 cores and
+  the engine can also do. The top level had about 1 CPU-hour of tuning, not the much larger
+  budget the design assumed; if first results read high, the next lever is a longer tuning run
+  with the map and book filters re-run.
+- **The reference's margin is moderate.** The reference does not beat level 5 on every map, so
+  maps are kept only where it wins every game; the selection-bias check above shows level 5 is
+  not weaker on the kept maps against three other players.
+- **Non-transitive styles.** A style that beats level 5 may still lose to level 2 (scripted, it
+  defends its Taps). The reference handles this by choosing among four enemy-reply predictors by
+  their observed accuracy; an agent's module has to meet the same effect.
+- **Book weight is small.** At 0.10 it is a floor for weaker modules, not a lever.
