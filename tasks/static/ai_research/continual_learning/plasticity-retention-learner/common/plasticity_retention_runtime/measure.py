@@ -11,7 +11,12 @@ from typing import Protocol
 import numpy as np
 import torch
 
-from plasticity_retention_runtime.checkpoint import CheckpointError, read_network_state
+from plasticity_retention_runtime.checkpoint import (
+    CheckpointError,
+    load_checkpoint,
+    network_options,
+    network_state,
+)
 from plasticity_retention_runtime.networks import build_network
 from plasticity_retention_runtime.spec import StreamSpec
 from plasticity_retention_runtime.streams import Stream, spec_for
@@ -151,17 +156,44 @@ class NetworkReader:
         """
         self.stream = stream
         self.spec = spec
-        self.network = build_network(spec)
-        self.expected = {
-            name: tensor.shape for name, tensor in self.network.state_dict().items()
-        }
+        self.network: torch.nn.Module | None = None
+        self.options: tuple[str, str] | None = None
+
+    def read_state(self, path: Path) -> dict[str, torch.Tensor]:
+        """Read and validate the network a saved file holds.
+
+        The first file read fixes the activation and normalisation; the
+        measuring network is built with them.
+
+        Args:
+            path: A file written by save().
+
+        Returns:
+            The validated network state.
+
+        Raises:
+            CheckpointError: The file breaks the checkpoint format, declares
+                options off the menu, or declares options that differ from
+                those of an earlier file of this stream.
+        """
+        saved = load_checkpoint(path, self.spec.state_limit_bytes)
+        options = network_options(saved)
+        if self.options is None:
+            try:
+                self.network = build_network(self.spec, *options)
+            except ValueError as error:
+                raise CheckpointError(str(error)) from error
+            self.options = options
+        elif options != self.options:
+            raise CheckpointError("The network options changed during the stream")
+        return network_state(saved, self.network.state_dict())
 
     @torch.no_grad()
     def accuracy(self, state: dict[str, torch.Tensor], task_index: int) -> float:
         """Return the held-out accuracy of saved parameters on one task.
 
         Args:
-            state: Network parameters as returned by read_network_state.
+            state: Network state as returned by read_state.
             task_index: The task whose held-out set is classified.
 
         Returns:
@@ -244,7 +276,7 @@ class NetworkReader:
             raise CheckpointError(
                 f"Checkpoint is {size} bytes; the allowance is {self.spec.state_limit_bytes}"
             )
-        state = read_network_state(path, self.expected, self.spec.state_limit_bytes)
+        state = self.read_state(path)
         self.predict_incoming(state, plan, batches, result)
         if batches in plan.earlier:
             scores = [self.accuracy(state, task) for task in plan.earlier[batches]]

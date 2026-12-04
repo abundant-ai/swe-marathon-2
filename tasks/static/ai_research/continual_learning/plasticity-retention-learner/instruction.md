@@ -11,7 +11,7 @@ A network trained on one task after another has two known failures. It forgets e
 The streams are image classification problems without any pretrained model. Each stream is a sequence of tasks delivered as mini-batches. The stream does not say where one task ends and the next begins, and it carries no task identifier. The example streams follow the protocols of Kumar, Marklund and Van Roy, "Maintaining Plasticity in Continual Learning via Regenerative Regularization" (arXiv 2308.11958). Streams differ in five ways:
 
 - **Dataset and input size.** Greyscale and colour images from 28×28 to 64×64 pixels.
-- **Network.** A multilayer perceptron or a small convolutional network, each with ReLU activations and one output head.
+- **Network.** A multilayer perceptron or a small convolutional network with one output head. Its layer sizes are given. The activation and the normalisation are yours to choose from a short menu.
 - **Outputs.** From 2 to 200 output units. On a stream where new classes keep arriving, the network ends up telling apart as many as 200 classes, most of them last shown many thousands of batches earlier. The checkpoint allowance does not grow with the number of classes.
 - **Length.** From a handful of tasks to 1,000, with batch sizes from 16 to 128. A task delivers between 10,000 and 500,000 examples. Some tasks show each image once; others repeat a set of about a thousand images for hundreds of passes. Task lengths vary within a stream, and one batch can hold examples of two tasks.
 - **Kind of change.** Pixels are permuted differently in each task while labels keep their meaning; new classes arrive in each task, sometimes several and sometimes a single one, and old classes stop appearing; each task draws a few classes and assigns them to the output units afresh; or one set of images gets new random labels in each task, so the only thing to learn is to memorise them. In the last two kinds a later task contradicts an earlier one.
@@ -34,10 +34,10 @@ from plasticity_retention_runtime import StreamSpec, build_network
 
 class Learner:
     network: torch.nn.Module
-    # The network returned by build_network(spec). Predictions are read from it.
+    # The network returned by build_network. Predictions are read from it.
 
     def __init__(self, spec: StreamSpec, seed: int) -> None:
-        """Create the network with build_network(spec) and any learner state."""
+        """Create the network with build_network(spec, ...) and any learner state."""
 
     def observe(self, inputs: torch.Tensor, labels: torch.Tensor) -> None:
         """Learn from the next mini-batch of the stream."""
@@ -52,9 +52,9 @@ class Learner:
 
 `StreamSpec` gives the input shape, the number of output units, the network family and its layer sizes, the device, `state_limit_bytes`, and `time_limit_seconds`.
 
-**The network is fixed.** `network` must be the module that `build_network(spec)` returns, with the same layers and parameter shapes for the whole stream. A prediction is the output of `network(inputs)` in evaluation mode and nothing else. You can set the parameter values in any way: gradient steps, resets, rescaling, or direct assignment. Do not add parameters, layers, or a second model at prediction time. My analysis code loads the saved parameters into its own copy of the network, so anything else would be lost.
+**The layers are fixed; the activation and normalisation are yours.** `network` must be the module that `build_network(spec, activation=..., normalization=...)` returns. The layer sizes and the single head come from `spec` and stay the same for the whole stream. You choose the activation (`"relu"`, `"leaky_relu"`, `"elu"`, `"gelu"`, `"silu"`, `"tanh"`, or `"sigmoid"`) and the normalisation placed between each hidden layer and its activation (`"none"`, `"layer"`, or `"batch"`). The defaults are `"relu"` and `"none"`. Make the choice once, in the constructor, and keep it for the whole stream. A prediction is the output of `network(inputs)` in evaluation mode and nothing else. You can set the parameter values in any way: gradient steps, resets, rescaling, or direct assignment. Do not add other parameters, layers, or a second model at prediction time. My analysis code builds its own copy of the network from the choice recorded in the checkpoint and loads the saved values into it, so anything else would be lost.
 
-**Everything the learner knows is in the checkpoint.** `save` writes one file with `torch.save`: a dict whose `"network"` entry is `network.state_dict()`, with any other learner state under other keys. The file must load with `torch.load(path, weights_only=True)`. It must not exceed `spec.state_limit_bytes`. That allowance covers the network, optimizer statistics, and any stored examples, so a learner can keep only a small sample of what it has seen. Our cluster preempts jobs, so the learner is saved often, at regular intervals, and a stream can be stopped at any save and resumed with `load` in a new process. The resumed learner must continue as an uninterrupted one would, with the same results up to floating-point noise. That includes random-number state: save the generators you draw from. Keep no other state: no files, no global variables, no data gathered outside `observe`. Anything outside the checkpoint does not survive a preemption.
+**Everything the learner knows is in the checkpoint.** `save` writes one file with `torch.save`: a dict whose `"network"` entry is `network.state_dict()` and whose `"network_options"` entry is `{"activation": ..., "normalization": ...}` with the two names you chose (it can be left out when both are the defaults), with any other learner state under other keys. The file must load with `torch.load(path, weights_only=True)`. It must not exceed `spec.state_limit_bytes`. That allowance covers the network, optimizer statistics, and any stored examples, so a learner can keep only a small sample of what it has seen. Our cluster preempts jobs, so the learner is saved often, at regular intervals, and a stream can be stopped at any save and resumed with `load` in a new process. The resumed learner must continue as an uninterrupted one would, with the same results up to floating-point noise. That includes random-number state: save the generators you draw from. Keep no other state: no files, no global variables, no data gathered outside `observe`. Anything outside the checkpoint does not survive a preemption.
 
 **Each stream has a time allowance.** The `observe` calls of a whole stream must take no more than `spec.time_limit_seconds` in total on the supplied GPU. `observe` receives inputs as float32 in `[0, 1]` with shape `(batch, C, H, W)` and labels as int64 output-unit indices, both on `spec.device`.
 

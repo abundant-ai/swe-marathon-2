@@ -18,6 +18,8 @@ The recipes are those of Kumar, Marklund and Van Roy (arXiv 2308.11958,
 section 4.2), on MNIST and CIFAR-10. The multilayer perceptron has two hidden
 layers of 100 units. The convolutional network has two 5×5 convolutions with
 16 channels, each followed by 2×2 max pooling, then two layers of 100 units.
+`build_network` takes the activation and normalisation as arguments; the
+results in `references.json` use the defaults, ReLU without normalisation.
 
 | Stream | Kind | Tasks | Each task |
 | --- | --- | --- | --- |

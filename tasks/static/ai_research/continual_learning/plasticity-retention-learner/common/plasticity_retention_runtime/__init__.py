@@ -1,6 +1,5 @@
 """Supplied runtime for continual learners: stream specification, network, and streams."""
 
-from plasticity_retention_runtime.checkpoint import read_network_state
 from plasticity_retention_runtime.measure import (
     StreamMeasurement,
     plan_reads,
@@ -30,7 +29,6 @@ __all__ = [
     "load_dataset",
     "network_bytes",
     "plan_reads",
-    "read_network_state",
     "run_stream",
     "spec_for",
     "state_limit_bytes",

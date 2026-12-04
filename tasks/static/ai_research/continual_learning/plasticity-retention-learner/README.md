@@ -1529,3 +1529,35 @@ on the A100, and how long three-stream grading takes.
 
 Author question: can the network constraint be relaxed. Answered with pros
 and cons; no change made.
+
+### 2026-12-04 (twenty-second entry)
+
+Author decision: relax the network constraint by the middle option.
+
+Changes:
+
+- `common/plasticity_retention_runtime/networks.py`: `build_network(spec,
+  activation="relu", normalization="none")`. Activation is one of relu,
+  leaky_relu, elu, gelu, silu, tanh, sigmoid; normalisation is none, layer
+  (LayerNorm, or a one-group GroupNorm after a convolution) or batch, and
+  sits between each hidden layer and its activation. Layer sizes and the
+  single head are unchanged.
+- `checkpoint.py`, `measure.py`: a checkpoint may carry `"network_options"`.
+  The reader builds its own network from the options of the first file of a
+  stream and refuses a later file that declares others, names off the menu,
+  or entries that do not match the declared network. A file without the
+  entry means the defaults, so every learner saved so far still grades.
+- `tests/verifier/runner.py`: the resume comparison reads files through the
+  same reader and compares integer buffers as numbers.
+- `instruction.md`: the "Network" bullet and the contract paragraph now
+  describe the choice and the checkpoint entry.
+  `environment/resources/README.md` says the reference results use the
+  defaults.
+- `checks/test_network_options.py`: ten new tests. All 45 local tests pass;
+  Ruff is clean.
+
+Uploaded as version 9 without trials. Not done: no learner using a
+non-default option has been run on a GPU; the floors and ceilings reported
+beside the reward were measured on the default network; the checkpoint
+allowance is still computed from the default network, so normalisation
+parameters come out of the learner's share.

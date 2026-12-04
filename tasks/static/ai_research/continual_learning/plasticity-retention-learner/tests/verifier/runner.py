@@ -21,7 +21,7 @@ from typing import Any
 import numpy as np
 import torch
 from plasticity_retention_runtime import StreamSpec, spec_for
-from plasticity_retention_runtime.checkpoint import CheckpointError, read_network_state
+from plasticity_retention_runtime.checkpoint import CheckpointError
 from plasticity_retention_runtime.measure import (
     NetworkReader,
     ReadPlan,
@@ -371,8 +371,12 @@ def state_divergence(
         uninterrupted run moved from the start; 0 when they are identical.
         A non-finite value counts as infinite.
     """
-    apart = sum(float(((uninterrupted[k] - restarted[k]) ** 2).sum()) for k in start)
-    moved = sum(float(((uninterrupted[k] - start[k]) ** 2).sum()) for k in start)
+
+    def gap(a: torch.Tensor, b: torch.Tensor) -> float:
+        return float(((a.double() - b.double()) ** 2).sum())
+
+    apart = sum(gap(uninterrupted[k], restarted[k]) for k in start)
+    moved = sum(gap(uninterrupted[k], start[k]) for k in start)
     if not np.isfinite(apart) or not np.isfinite(moved):
         return float("inf")
     if apart == 0.0:
@@ -587,9 +591,7 @@ def run_stream_isolated(
                     run.divergence.append(
                         state_divergence(
                             *(
-                                read_network_state(
-                                    file, reader.expected, spec.state_limit_bytes
-                                )
+                                reader.read_state(file)
                                 for file in (window_start, held, replayed)
                             )
                         )

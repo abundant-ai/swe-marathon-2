@@ -14,27 +14,20 @@ class CheckpointError(Exception):
     """A saved file does not follow the checkpoint format."""
 
 
-def read_network_state(
-    path: Path, expected: dict[str, torch.Size], limit_bytes: int
-) -> dict[str, torch.Tensor]:
-    """Read and validate the network parameters stored in a checkpoint.
-
-    Used by run_stream whenever the network is read. The file must be a
-    torch.save() of a dict whose "network" entry is the network's state_dict.
-    Only tensors are loaded; other Python objects in the file are refused.
+def load_checkpoint(path: Path, limit_bytes: int) -> dict:
+    """Load a checkpoint file as tensors and plain values only.
 
     Args:
         path: The file written by save(). Links are not followed.
-        expected: Parameter names and shapes of build_network(spec).
         limit_bytes: The stream's state allowance.
 
     Returns:
-        A float32 CPU tensor for each expected parameter name.
+        The saved dict.
 
     Raises:
         CheckpointError: The file is missing, is not a regular file, exceeds
-            the allowance, cannot be loaded as tensors only, lacks "network",
-            or its parameter names, shapes, or types differ from expected.
+            the allowance, cannot be loaded as tensors only, or is not a dict
+            with a "network" state_dict.
     """
     try:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
@@ -53,15 +46,57 @@ def read_network_state(
         saved = torch.load(io.BytesIO(content), map_location="cpu", weights_only=True)
     except Exception as error:
         raise CheckpointError(f"Checkpoint is not tensors-only: {error}") from error
-    state = saved.get("network") if isinstance(saved, dict) else None
-    if not isinstance(state, dict):
+    if not isinstance(saved, dict) or not isinstance(saved.get("network"), dict):
         raise CheckpointError('Checkpoint has no "network" state_dict')
+    return saved
+
+
+def network_options(saved: dict) -> tuple[str, str]:
+    """Read the activation and normalisation a checkpoint declares.
+
+    Args:
+        saved: A dict returned by load_checkpoint.
+
+    Returns:
+        (activation, normalization). A checkpoint without a
+        "network_options" entry declares ("relu", "none").
+
+    Raises:
+        CheckpointError: The entry is not a dict of two strings.
+    """
+    options = saved.get("network_options", {})
+    if not isinstance(options, dict):
+        raise CheckpointError('"network_options" is not a dict')
+    activation = options.get("activation", "relu")
+    normalization = options.get("normalization", "none")
+    if not isinstance(activation, str) or not isinstance(normalization, str):
+        raise CheckpointError('"network_options" values are not strings')
+    return activation, normalization
+
+
+def network_state(
+    saved: dict, expected: dict[str, torch.Tensor]
+) -> dict[str, torch.Tensor]:
+    """Validate the network entries of a loaded checkpoint.
+
+    Args:
+        saved: A dict returned by load_checkpoint.
+        expected: The state_dict of the network built with the options the
+            checkpoint declares.
+
+    Returns:
+        A CPU tensor for each expected name.
+
+    Raises:
+        CheckpointError: The names, shapes, or types differ from expected.
+    """
+    state = saved["network"]
     if set(state) != set(expected):
-        raise CheckpointError("Network parameter names differ from build_network(spec)")
-    for name, shape in expected.items():
+        raise CheckpointError("Network entries differ from the declared network")
+    for name, like in expected.items():
         tensor = state[name]
-        if not isinstance(tensor, torch.Tensor) or tensor.shape != shape:
-            raise CheckpointError(f"Parameter {name} has the wrong shape")
-        if tensor.dtype != torch.float32:
-            raise CheckpointError(f"Parameter {name} is not float32")
+        if not isinstance(tensor, torch.Tensor) or tensor.shape != like.shape:
+            raise CheckpointError(f"Entry {name} has the wrong shape")
+        if tensor.dtype != like.dtype:
+            raise CheckpointError(f"Entry {name} is not {like.dtype}")
     return {name: state[name].detach().clone() for name in expected}
