@@ -319,6 +319,14 @@ planted result files and links, the planted twin-diff checker, and the stand-ins
 Not run: any Docker build, the platform reference and empty runs, the platform audit, and the
 hostile trees on the platform.
 
+### 2026-12-04 (packaging for the first upload)
+
+- `scripts/package.py` names the bundle folder after the task
+  (`swe-m2_software-engineering_noir-1-0-checker`), as the upload's own check requires;
+  `environment/.dockerignore` and `tests/.dockerignore` keep `.git` folders and Python caches
+  out of both image builds. No file the images or the checking program read changed. The
+  upload's own check passes on the bundle.
+
 ## Hackability assessment
 
 | # | Attack | Boundary | Evidence | Mitigation | Residual |

@@ -2,13 +2,16 @@
 
 usage: package.py OUTDIR
 
-Copies task.toml, instruction.md, environment/, solution/ and tests/ into OUTDIR/<task>, leaving
-out the README, checks/, scripts/, caches and anything else. Refuses to build without the private
-packages, the fixed counts or the seal value, and prints the bundle's file count, size and digest.
+Copies task.toml, instruction.md, environment/, solution/ and tests/ into OUTDIR/<name>, where
+<name> is the task name in task.toml without its "abundant/" prefix (the upload requires the
+folder to carry the task's name), leaving out the README, checks/, scripts/, caches and anything
+else. Refuses to build without the private packages, the fixed counts or the seal value, and
+prints the bundle's file count, size and digest.
 """
 
 import hashlib
 import os
+import re
 import shutil
 import sys
 
@@ -26,7 +29,11 @@ def main():
     for rel in NEEDED:
         if not os.path.isfile(os.path.join(TASK, rel)):
             sys.exit(f"missing {rel}")
-    out = os.path.join(sys.argv[1], os.path.basename(TASK))
+    with open(os.path.join(TASK, "task.toml")) as f:
+        name = re.search(r'^name = "abundant/([^"]+)"', f.read(), re.MULTILINE)
+    if not name:
+        sys.exit("task.toml has no abundant/ task name")
+    out = os.path.join(sys.argv[1], name.group(1))
     if os.path.lexists(out):
         shutil.rmtree(out)
     os.makedirs(out)
