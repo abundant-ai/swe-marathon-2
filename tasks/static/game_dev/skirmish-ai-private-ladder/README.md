@@ -281,6 +281,33 @@ images); no platform baselines yet.
     formula recomputed from its counts. The collect receipt matched every time.
   - The platform's own review of this version is pending.
 
+### 2026-12-04 (blind solve check on version 1, before deep review)
+
+- **What ran.** One fresh Opus 5.5 session, started on its own (not from an authoring session),
+  with only what the working machine ships: the brief with `/app` mapped to a local folder, the
+  three documents, the engine, arena and sandbox sources, both sparring AIs, the ten designer maps,
+  the twelve review examples and the starting crate, plus `arena` and `seat-host` built natively
+  from this tree. No `tests/`, `solution/`, private set or house AI. No network; the session was
+  sandboxed to its folder and stopped at 40 minutes. The module at the brief's path was then
+  scored with `checks/local_signoff.py` (this tree's `tests/verify.py`, with the judge and seat
+  host built natively and house levels 1-5 built from the staged sources). A control run of
+  sparring B in the same setup gave 0.0594, the same as in the Validation entry.
+- **Result (measured).** The session installed its module 12.5 minutes in. It then tuned
+  variants by self-play until the cap, but did not install them again. Formula `veinfront-signoff`
+  v2:
+  - reward **0.596**; score_raw 0.776;
+  - points against levels 1-5: 60, 44, 52, 44, 24 of 60, so shares 1.00, 0.73, 0.87, 0.73, 0.40;
+  - book 20 + 20 of 20 + 20. The review code is about 250 lines of exact one-turn search, on top
+    of the session's own 930-line resolver.
+  - No trap or forfeit. Peak fuel was 1.92e8 of 2e8, and the largest wall time in one game was
+    1.1 s. Of its 224 wins, 68 took the enemy Hearth and 156 led at the turn limit.
+- **L3 proxy (reported apart).** The share against level 3 alone, on 20 probe maps from both seats,
+  was 0.75: 15 maps won from both seats and 5 lost from both. The kill line is 0.40.
+- **Reading.** Both the reward and the proxy are well above the 0.40 line. A module built blind in
+  12 minutes beats level 4 about three games in four, splits level 5 and answers the whole book.
+  Version 1 is too easy, and it needs a measured difficulty step before deep review or any model
+  trial. The session record, launcher and per-game results are kept outside this repository.
+
 ## Hackability assessment
 
 | # | Route | Defence | Severity left |
