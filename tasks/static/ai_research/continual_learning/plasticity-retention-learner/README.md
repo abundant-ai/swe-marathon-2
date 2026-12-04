@@ -1341,3 +1341,10 @@ the reward changes. Replaced the four-step list with four typeset equations
 stream score over plasticity and retention on `cifar100-five-plus-one`,
 with plain Adam, the two ceilings, the reference solution (0.81) and
 `codex` (0.28) plotted.
+
+### 2026-12-04 (fourteenth entry)
+
+Author request: remove the last two sections of the explanatory page ("How
+the learner is trained, and how it is tested" and the one-learner,
+one-stream worked example). Removed both with their scripts. The page now
+holds the research problem section and the four-step agent walk-through.
